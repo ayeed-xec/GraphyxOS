@@ -92,7 +92,10 @@ for tool in "$ld64_bin/ld64" "$ld64_bin/cctools-libtool" "$ld64_bin/cctools-stri
         exit 1
     }
 done
-"$ld64_bin/ld64" -v 2>&1 | grep -q 'PROJECT:ld64-' || {
+# Not through a pipe: grep -q stops reading at the match, and a program still
+# printing its version then dies of SIGPIPE, which pipefail reports as a failure.
+ld64_version=$("$ld64_bin/ld64" -v 2>&1) || true
+grep -q 'PROJECT:ld64-' <<<"$ld64_version" || {
     echo "error: $ld64_bin/ld64 does not report itself as Apple ld64" >&2
     exit 1
 }
@@ -107,7 +110,8 @@ case $driven in
         ;;
 esac
 for tool in "$ld64_bin"/* "$nm_tool" "$lipo_tool" "$dsym_tool"; do
-    if "$tool" --version </dev/null 2>&1 | grep -q 'GNU Binutils'; then
+    tool_version=$("$tool" --version </dev/null 2>&1) || true
+    if grep -q 'GNU Binutils' <<<"$tool_version"; then
         echo "error: $tool is a GNU binary utility" >&2
         exit 1
     fi

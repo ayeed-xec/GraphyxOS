@@ -49,6 +49,7 @@ if [ ! -d "$framework/PrivateHeaders" ]; then
 fi
 if [ ! -d "$framework/PrivateHeaders" ]; then
     bad "installhdrs produced no Kernel.framework PrivateHeaders under $run"
+    tail -n 15 "$work/installhdrs.log" >&2 || true
     echo "kext-probe: $pass passed, $fail failed"
     exit 1
 fi
