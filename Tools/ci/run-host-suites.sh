@@ -57,6 +57,20 @@ record()
 	printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$summary"
 }
 
+# stated_verdict <test.toml>: the text of its `expect`, or nothing.
+stated_verdict()
+{
+	local line pattern='^expect[[:space:]]*=[[:space:]]*"(.*)"[[:space:]]*$'
+
+	[ -f "$1" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [[ $line =~ $pattern ]]; then
+			printf '%s\n' "${BASH_REMATCH[1]}"
+			return 0
+		fi
+	done <"$1"
+}
+
 for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/apfs_core/ \
 	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
 	"$root"/Tests/host/libkeymgr_behaviour/ "$root"/Tests/host/libxpc_behaviour/; do
@@ -144,7 +158,7 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/apfs_core/ \
 	fi
 	# The verdict line test.toml states, as forge test requires it: a suite that
 	# runs fewer cases, or more, than it says is not a pass.
-	expect=$(sed -n 's/^expect[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$suite/test.toml" 2>/dev/null)
+	expect=$(stated_verdict "$suite/test.toml")
 	if [ -n "$expect" ] && ! grep -qxF -- "$expect" "$log"; then
 		echo "run-host-suites: $name FAILED: no output line is \"$expect\", the last is:" >&2
 		tail -n 1 "$log" >&2
