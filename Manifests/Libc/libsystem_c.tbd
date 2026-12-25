@@ -43,7 +43,7 @@ exports:
                        ___rec_close, ___rec_delete, ___rec_dleaf, ___rec_fd, ___rec_fmap,
                        ___rec_fpipe, ___rec_get, ___rec_iput, ___rec_open, ___rec_put, ___rec_ret,
                        ___rec_search, ___rec_seq, ___rec_sync, ___rec_vmap, ___rec_vpipe,
-                       ___reclaim_buf, ___rshift_D2A, ___alloc_D2A, ___s2b_D2A, ___sF, ___sclose,
+                       ___reclaim_buf, ___rshift_D2A, ___rv_alloc_D2A, ___s2b_D2A, ___sF, ___sclose,
                        ___sdidinit, ___setonlyClocaleconv, ___sflags, ___sflush, ___sfp,
                        ___sfvwrite, ___sglue, ___sinit, ___slbexpand, ___smakebuf, ___snprintf_chk,
                        ___snprintf_object_size_chk, ___split_page, ___sprintf_chk,
