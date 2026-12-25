@@ -5,11 +5,12 @@
  * The random interface of corecrypto: anything that produces random bytes
  * implements `struct ccrng_state`, and consumers call only through the
  * vtable. The entropy source belongs to the caller: this library never reads
- * a hardware RNG or a pool of its own. `ccrng_get()` returns the kernel's
- * DRBG-backed instance, which the kernel must seed with `ccrng_seed()` first;
- * until then it returns NULL and no bytes can be drawn.
+ * a hardware RNG or a pool of its own. `ccrng_get()` returns the kernel PRNG
+ * once register_and_init_prng() has seeded it, else the instance
+ * `ccrng_seed()` seeds, else NULL, and then no bytes can be drawn.
  *
- * Instances are single-threaded; the caller serialises access.
+ * The kernel PRNG may be called from several CPUs at once. Any other instance
+ * is single-threaded; the caller serialises access.
  */
 
 #ifndef _CORECRYPTO_CCRAND_H_
@@ -35,9 +36,9 @@ static inline int ccrng_generate(struct ccrng_state *rng, size_t out_len, void *
 }
 
 /*
- * The kernel's singleton instance, backed by CTR_DRBG/AES-256
- * (NIST SP 800-90A section 10.2.1 with the derivation function). NULL until
- * `ccrng_seed()` has succeeded.
+ * The system instance: the kernel PRNG when it is running, else a singleton
+ * that `ccrng_seed()` seeds. Both are CTR_DRBG/AES-256 (NIST SP 800-90A section
+ * 10.2.1 with the derivation function). NULL until one of them is seeded.
  */
 struct ccrng_state *ccrng_get(void);
 

@@ -10,18 +10,22 @@
 #      (ADR-12, ADR-63), into the kernel instead, so no kext starts; the patch
 #      makes the two registrations at the top of that function, the point the
 #      kext would have reached, with the table and the PRNG the library
-#      provides (<corecrypto/cckext.h>).
+#      provides (<corecrypto/cckext.h>). Then it draws once through
+#      cc_rand_generate() and stops if that fails: callers such as the swap and
+#      necp key setup ignore the error in a RELEASE kernel and would go on
+#      with keys of zeros.
 # fate: delete if corecrypto ever ships as a loadable kernel external
 #       component again, whose start routine then registers itself.
 --- a/libsa/bootstrap.cpp
 +++ b/libsa/bootstrap.cpp
-@@ -30,6 +30,13 @@
+@@ -30,6 +30,14 @@
  #include <libkern/kernel_mach_header.h>
  #include <libkern/prelink.h>
  #include <libkern/crypto/sha2.h>
 +#include <libkern/crypto/register_crypto.h>
 +#include <corecrypto/cckext.h>
 +#include <corecrypto/cckprng.h>
++#include <libkern/crypto/rand.h>
 +/* osfmk/prng/random.h declares this, but that header includes
 + * kern/simple_lock.h inside its __BEGIN_DECLS and so cannot be compiled as
 + * C++; the declaration is repeated here with the same signature. */
@@ -29,7 +33,7 @@
  }
  
  #define IOKIT_ENABLE_SHARED_PTR
-@@ -618,6 +625,20 @@
+@@ -618,6 +626,31 @@
  	    kOSKextLogLoadFlag,
  	    "Loading Kernel External Components.");
  
@@ -46,6 +50,17 @@
 +	struct cckprng_ctx *prng_ctx = NULL;
 +	const struct cckprng_funcs *prng_funcs = cckeckext_kprng_funcs(&prng_ctx);
 +	register_and_init_prng(prng_ctx, prng_funcs);
++
++	/* Keys come from here, and not every caller looks at the result. */
++	uint8_t random_probe[32] = {};
++	uint8_t random_bits = 0;
++	int random_error = cc_rand_generate(random_probe, sizeof(random_probe));
++	for (size_t i = 0; i < sizeof(random_probe); i++) {
++		random_bits |= random_probe[i];
++	}
++	if (random_error != 0 || random_bits == 0) {
++		panic("corecrypto: no random bytes after the PRNG started (%d)", random_error);
++	}
 +
  	extensionsDict = OSKext::copyKexts();
  	if (!extensionsDict) {

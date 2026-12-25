@@ -4,6 +4,7 @@
 #include <corecrypto/ccctrdrbg.h>
 #include <corecrypto/cckext.h>
 #include <corecrypto/cckprng.h>
+#include <corecrypto/ccrand.h>
 
 #include <pthread.h>
 #include <signal.h>
@@ -466,7 +467,12 @@ static void *worker(void *arg)
 
     memset(e, (int)t, sizeof(e));
     for (unsigned r = 0; r < ROUNDS; r++) {
-        funcs->generate(ctx, t % 3, CHUNK, thread_out[t][r]);
+        if (t % 2 == 0) {
+            funcs->generate(ctx, t % 3, CHUNK, thread_out[t][r]);
+        }
+        else if (ccrng_generate(ccrng_get(), CHUNK, thread_out[t][r]) != 0) {
+            abort();
+        }
         if (r % 50 == 0) {
             funcs->reseed(ctx, sizeof(e), e);
         }
@@ -475,6 +481,46 @@ static void *worker(void *arg)
         }
     }
     return NULL;
+}
+
+/* The ccrng interface, which cc_rand_generate() uses, draws from the same PRNG. */
+static void test_rng(void)
+{
+    static unsigned char big[CCKPRNG_GENERATE_MAX_NBYTES + 100];
+    static unsigned char parts[CCKPRNG_GENERATE_MAX_NBYTES + 100];
+    unsigned char e[64];
+    unsigned char first[32];
+    unsigned char second[32];
+    unsigned char reseeded[32];
+    int ok = 1;
+
+    boot(4, 0);
+    check(ccrng_get() != NULL && ccrng_get() == cckeckext_kprng_rng(),
+          "ccrng_get is the kernel PRNG once it is seeded");
+    check(ccrng_generate(ccrng_get(), sizeof(big), big) == 0, "ccrng takes a large request");
+    boot(4, 0);
+    funcs->generate(ctx, 0, CCKPRNG_GENERATE_MAX_NBYTES, parts);
+    funcs->generate(ctx, 0, 100, parts + CCKPRNG_GENERATE_MAX_NBYTES);
+    check(memcmp(big, parts, sizeof(big)) == 0, "ccrng output is the kernel PRNG's output");
+
+    boot(4, 0);
+    ok &= ccrng_generate(ccrng_get(), 32, first) == 0;
+    ok &= ccrng_generate(ccrng_get(), 32, second) == 0;
+    boot(4, 0);
+    ok &= ccrng_generate(ccrng_get(), 32, reseeded) == 0;
+    ok &= memcmp(first, reseeded, 32) == 0;
+    memset(e, 9, sizeof(e));
+    funcs->reseed(ctx, sizeof(e), e);
+    ok &= ccrng_generate(ccrng_get(), 32, reseeded) == 0;
+    check(ok && memcmp(second, reseeded, 32) != 0, "a kernel reseed reaches ccrng");
+
+    ok = 1;
+    for (int i = 0; i < 4096; i++) {
+        ok &= ccrng_generate(ccrng_get(), 1, first) == 0;
+    }
+    check(ok, "one-byte draws never fail");
+    check(ccrng_generate(ccrng_get(), 0, NULL) == 0, "ccrng accepts an empty request");
+    check(ccrng_generate(ccrng_get(), 1, NULL) != 0, "ccrng refuses a NULL buffer");
 }
 
 static int cmp_chunk(const void *a, const void *b)
@@ -521,8 +567,10 @@ int main(void)
     all = all && funcs->reseed != NULL && funcs->refresh != NULL;
     check(all && funcs->generate != NULL, "every entry is set");
 
+    check(cckeckext_kprng_rng() == NULL && ccrng_get() == NULL, "no ccrng before seeding");
     test_refusals();
     test_model();
+    test_rng();
     test_no_source();
     test_wrap();
     test_large();

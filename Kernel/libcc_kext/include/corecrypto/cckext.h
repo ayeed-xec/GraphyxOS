@@ -43,4 +43,12 @@ struct cckprng_ctx;
 struct cckprng_funcs;
 const struct cckprng_funcs *cckeckext_kprng_funcs(struct cckprng_ctx **ctx);
 
+/*
+ * The kernel PRNG as a ccrng instance, or NULL until register_and_init_prng()
+ * has seeded it. ccrng_get() returns this one when there is one. It is safe to
+ * call from several CPUs at once.
+ */
+struct ccrng_state;
+struct ccrng_state *cckeckext_kprng_rng(void);
+
 #endif /* _CORECRYPTO_CCKEXT_H_ */

@@ -6,6 +6,7 @@
 #include <corecrypto/cckext.h>
 #include <corecrypto/cckprng.h>
 #include <corecrypto/ccmem.h>
+#include <corecrypto/ccrand.h>
 
 #define KPRNG_MAX_GENS 256u
 #define KPRNG_KEY_NBYTES CCCTRDRBG_AES256_KEY_SIZE
@@ -72,11 +73,73 @@ static uint32_t kprng_swap_acquire(uint32_t *word, uint32_t value)
 #endif
 }
 
-static void kprng_lock(uint32_t *lock)
+/*
+ * A spinning lock's holder must not lose its CPU: a higher-priority thread or
+ * an interrupt handler that wants the lock there would spin for ever. The
+ * kernel build therefore masks interrupts while one is held; each section is a
+ * few AES blocks long.
+ */
+#if defined(__x86_64__) && (defined(KERNEL) || defined(__KERNEL__))
+static uint64_t kprng_mask(void)
 {
+    uint64_t state;
+
+    __asm__ __volatile__("pushfq; popq %0; cli" : "=r"(state) : : "memory");
+    return state;
+}
+
+static void kprng_unmask(uint64_t state)
+{
+    if ((state & (1u << 9)) != 0) { /* RFLAGS.IF */
+        __asm__ __volatile__("sti" : : : "memory");
+    }
+}
+#elif defined(__aarch64__) && (defined(KERNEL) || defined(__KERNEL__))
+static uint64_t kprng_mask(void)
+{
+    uint64_t state;
+
+    __asm__ __volatile__("mrs %0, daif; msr daifset, #3" : "=r"(state) : : "memory");
+    return state;
+}
+
+static void kprng_unmask(uint64_t state)
+{
+    __asm__ __volatile__("msr daif, %0" : : "r"(state) : "memory");
+}
+#elif defined(__riscv) && (defined(KERNEL) || defined(__KERNEL__))
+static uint64_t kprng_mask(void)
+{
+    uint64_t state;
+
+    __asm__ __volatile__("csrrci %0, sstatus, 2" : "=r"(state) : : "memory");
+    return state & 2u;
+}
+
+static void kprng_unmask(uint64_t state)
+{
+    __asm__ __volatile__("csrs sstatus, %0" : : "r"(state) : "memory");
+}
+#else
+static uint64_t kprng_mask(void)
+{
+    return 0;
+}
+
+static void kprng_unmask(uint64_t state)
+{
+    (void)state;
+}
+#endif
+
+static uint64_t kprng_lock(uint32_t *lock)
+{
+    uint64_t state = kprng_mask();
+
     while (kprng_swap_acquire(lock, 1u) != 0) {
         kprng_pause();
     }
+    return state;
 }
 
 static int kprng_trylock(uint32_t *lock)
@@ -96,9 +159,17 @@ static struct kprng_gen *kprng_claim(struct cckprng_ctx *ctx, unsigned gen_idx)
     }
 }
 
-static void kprng_unlock(uint32_t *lock)
+/* Releases what kprng_claim() took. Nobody waits for one claimed generator:
+ * kprng_claim() moves on to the next, so its holder keeps interrupts on. */
+static void kprng_release(uint32_t *lock)
 {
     __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+}
+
+static void kprng_unlock(uint32_t *lock, uint64_t state)
+{
+    kprng_release(lock);
+    kprng_unmask(state);
 }
 
 static void kprng_check(const struct cckprng_ctx *ctx)
@@ -131,11 +202,12 @@ static int32_t kprng_fetch(struct cckprng_ctx *ctx, size_t *nbytes, unsigned cha
 {
     int32_t samples = ctx->getentropy(nbytes, entropy, ctx->getentropy_arg);
     uint32_t failures;
+    uint64_t state;
 
-    kprng_lock(&ctx->lock);
+    state = kprng_lock(&ctx->lock);
     ctx->health_failures = samples < 0 ? ctx->health_failures + 1u : 0u;
     failures = ctx->health_failures;
-    kprng_unlock(&ctx->lock);
+    kprng_unlock(&ctx->lock, state);
     if (failures >= KPRNG_MAX_HEALTH_FAILURES) {
         kprng_fail();
     }
@@ -149,11 +221,12 @@ static void kprng_master_renew(struct cckprng_ctx *ctx)
 {
     unsigned char entropy[KPRNG_ENTROPY_NBYTES];
     size_t nbytes = sizeof(entropy);
+    uint64_t state;
 
     if (ctx->getentropy != NULL && kprng_fetch(ctx, &nbytes, entropy) > 0) {
-        kprng_lock(&ctx->lock);
+        state = kprng_lock(&ctx->lock);
         kprng_master_mix(ctx, nbytes, entropy, 0);
-        kprng_unlock(&ctx->lock);
+        kprng_unlock(&ctx->lock, state);
     }
     cc_clear(sizeof(entropy), entropy);
 }
@@ -163,17 +236,18 @@ static void kprng_gen_seed(struct cckprng_ctx *ctx, struct kprng_gen *gen)
     unsigned char seed[KPRNG_SEED_NBYTES];
     uint32_t index = (uint32_t)(gen - ctx->gens);
     uint64_t epoch;
+    uint64_t state;
     int rc;
 
-    kprng_lock(&ctx->lock);
+    state = kprng_lock(&ctx->lock);
     if (ctx->master.reseed_counter >= KPRNG_MASTER_RESEED_AT) {
-        kprng_unlock(&ctx->lock);
+        kprng_unlock(&ctx->lock, state);
         kprng_master_renew(ctx);
-        kprng_lock(&ctx->lock);
+        state = kprng_lock(&ctx->lock);
     }
     epoch = ctx->epoch;
     rc = ccctrdrbg_generate(&ctx->info, &ctx->master, sizeof(seed), seed, 0, NULL);
-    kprng_unlock(&ctx->lock);
+    kprng_unlock(&ctx->lock, state);
     if (rc == 0) {
         if (gen->ready != 0) {
             rc =
@@ -224,25 +298,28 @@ static void kprng_init_with_getentropy(struct cckprng_ctx *ctx, unsigned max_nge
 static void kprng_initgen(struct cckprng_ctx *ctx, unsigned gen_idx)
 {
     struct kprng_gen *gen;
+    uint64_t state;
 
     kprng_check(ctx);
     gen = kprng_gen_at(ctx, gen_idx);
-    kprng_lock(&gen->lock);
+    state = kprng_lock(&gen->lock);
     if (gen->ready == 0) {
         kprng_gen_seed(ctx, gen);
     }
-    kprng_unlock(&gen->lock);
+    kprng_unlock(&gen->lock, state);
 }
 
 static void kprng_reseed(struct cckprng_ctx *ctx, size_t entropy_nbytes, const void *entropy)
 {
+    uint64_t state;
+
     kprng_check(ctx);
     if (entropy_nbytes != 0 && entropy == NULL) {
         kprng_fail();
     }
-    kprng_lock(&ctx->lock);
+    state = kprng_lock(&ctx->lock);
     kprng_master_mix(ctx, entropy_nbytes, entropy, 1);
-    kprng_unlock(&ctx->lock);
+    kprng_unlock(&ctx->lock, state);
 }
 
 static void kprng_refresh(struct cckprng_ctx *ctx)
@@ -250,6 +327,7 @@ static void kprng_refresh(struct cckprng_ctx *ctx)
     unsigned char entropy[KPRNG_ENTROPY_NBYTES];
     size_t nbytes = sizeof(entropy);
     int32_t samples;
+    uint64_t state;
 
     kprng_check(ctx);
     if (ctx->getentropy == NULL) {
@@ -257,13 +335,13 @@ static void kprng_refresh(struct cckprng_ctx *ctx)
     }
     samples = kprng_fetch(ctx, &nbytes, entropy);
     if (samples > 0) {
-        kprng_lock(&ctx->lock);
+        state = kprng_lock(&ctx->lock);
         ctx->pending_samples += (uint64_t)samples;
         kprng_master_mix(ctx, nbytes, entropy, ctx->pending_samples >= KPRNG_RESEED_SAMPLES);
         if (ctx->pending_samples >= KPRNG_RESEED_SAMPLES) {
             ctx->pending_samples = 0;
         }
-        kprng_unlock(&ctx->lock);
+        kprng_unlock(&ctx->lock, state);
     }
     cc_clear(sizeof(entropy), entropy);
 }
@@ -292,7 +370,7 @@ static void kprng_generate(struct cckprng_ctx *ctx, unsigned gen_idx, size_t out
         p += n;
         out_nbytes -= n;
     }
-    kprng_unlock(&gen->lock);
+    kprng_release(&gen->lock);
 }
 
 static const struct cckprng_funcs kprng_funcs = {
@@ -309,4 +387,36 @@ const struct cckprng_funcs *cckeckext_kprng_funcs(struct cckprng_ctx **ctx)
         *ctx = &kprng_storage;
     }
     return &kprng_funcs;
+}
+
+/*
+ * The same generators behind the ccrng interface. kprng_generate() takes a
+ * free generator, so callers on several CPUs need no lock of their own. It
+ * does not refresh from the entropy source: a ccrng caller may hold a
+ * spinlock, and the source takes a mutex. read_random() does the refreshing,
+ * and new entropy reaches this path through the shared epoch.
+ */
+static int kprng_rng_generate(struct ccrng_state *rng, size_t out_len, void *out)
+{
+    unsigned char *p = out;
+
+    (void)rng;
+    if (out_len != 0 && out == NULL) {
+        return -1;
+    }
+    while (out_len > 0) {
+        size_t n = out_len < CCKPRNG_GENERATE_MAX_NBYTES ? out_len : CCKPRNG_GENERATE_MAX_NBYTES;
+
+        kprng_generate(&kprng_storage, 0, n, p);
+        p += n;
+        out_len -= n;
+    }
+    return 0;
+}
+
+static struct ccrng_state kprng_rng = {kprng_rng_generate};
+
+struct ccrng_state *cckeckext_kprng_rng(void)
+{
+    return __atomic_load_n(&kprng_storage.ready, __ATOMIC_ACQUIRE) != 0 ? &kprng_rng : NULL;
 }

@@ -34,7 +34,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define EXPECTED_CHECKS 85
+#define EXPECTED_CHECKS 86
 #define MAXBYTES 192
 
 static int failed;
@@ -494,6 +494,14 @@ static void test_ccrng_singleton(void)
                   ccrng_reseed(16, fresh, 0, NULL));
     expect_true("ccrng_generate(NULL) fails", ccrng_generate(NULL, sizeof(out), out) == -1);
 
+    {
+        int all = 1;
+
+        for (int i = 0; i < 4096; i++) {
+            all &= ccrng_generate(rng, 1, out) == 0;
+        }
+        expect_true("one-byte draws never trip the repetition test", all);
+    }
     small = ccrng_uniform(rng, 100);
     expect_true("ccrng_uniform on the live instance stays in range", small < 100);
 

@@ -3997,3 +3997,20 @@ ADR-47 set macOS 26 as the parity target, but binaries were still stamped 27.2.
   Apple components are the ones that release publishes.
 - **Why.** One release whose sources are published can be built and checked.
 - **Trade-off.** A program built with a newer minimum version is refused.
+
+### ADR-163 — ccrng draws from the kernel PRNG
+
+`cc_rand_generate()` asks libcc_kext for a `ccrng_state`. Nothing in the kernel ever
+called `ccrng_seed()`, so every call failed, and callers that ignore the result (the necp
+and swap keys in a RELEASE kernel) went on with keys of zeros.
+
+- **Decision.** `ccrng_get()` returns the kernel PRNG once `register_and_init_prng()` has
+  seeded it. The instance `ccrng_seed()` seeds remains for code outside the kernel.
+  The registration patch (ADR-75) draws once through `cc_rand_generate()` and panics
+  if that gives nothing. The PRNG masks interrupts while it holds a spinning lock.
+- **Alternatives rejected.** Calling `ccrng_seed()` once at boot: a second generator that
+  needs its own lock and is never fed again. Refreshing the entropy pool on each ccrng
+  draw: that takes a mutex, and a caller may hold a spinlock. Calling
+  `ml_set_interrupts_enabled()`: the library stays free of xnu symbols (ADR-75).
+- **Trade-off.** New entropy reaches ccrng callers only when `read_random()` refreshes
+  the PRNG or something reseeds it.

@@ -10,7 +10,7 @@
 # fate: none; the GRAPHYX namespace stays distinct from Apple's.
 --- a/libsa/bootstrap.cpp
 +++ b/libsa/bootstrap.cpp
-@@ -610,6 +610,7 @@
+@@ -611,6 +611,7 @@
  *********************************************************************/
  
 -#define COM_APPLE_KEC  "com.apple.kec."
@@ -19,7 +19,7 @@
  
  void
  KLDBootstrap::loadKernelExternalComponents(void)
-@@ -656,12 +657,14 @@
+@@ -668,12 +669,14 @@
  	while ((bundleID = OSDynamicCast(OSString, keyIterator->getNextObject()))) {
  		const char * bundle_id = bundleID->getCStringNoCopy();
  

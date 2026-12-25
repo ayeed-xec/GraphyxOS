@@ -22,6 +22,7 @@ units+=(
 	"$library/src/ccn/zp.c"
 	"$library/src/ccn/prime.c"
 	"$library/src/rand/rng.c"
+	"$library/src/rand/kprng.c"
 	"$library/src/rand/drbg_hmac.c"
 	"$library/src/rand/ctr_drbg.c"
 	"$library/src/modes/aes_core.c"

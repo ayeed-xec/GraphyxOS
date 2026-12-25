@@ -2,11 +2,14 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * The kernel-facing random interface: a single CTR_DRBG/AES-256 instance
+ * The kernel-facing random interface. In a kernel whose PRNG is running,
+ * ccrng_get() is that PRNG (kprng.c), which the kernel seeds and keeps fed.
+ * Everywhere else it is the instance in this file: a single CTR_DRBG/AES-256
  * (NIST SP 800-90A Rev 1 section 10.2.1 with the derivation function) behind
  * `struct ccrng_state`, plus unbiased ranged draws. The entropy is supplied by
  * the caller (`ccrng_seed`/`ccrng_reseed`); this file only expands it. No
- * allocation, and `ccrng_get()` is NULL until seeding succeeds.
+ * allocation, and `ccrng_get()` is NULL until one of the two is seeded. The
+ * instance here has no lock; its caller serialises access.
  *
  * Requests larger than the CTR_DRBG per-request limit are served in chunks, so
  * a caller asking for a megabyte is not refused. The leading block of every
@@ -17,6 +20,7 @@
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccctrdrbg.h>
+#include <corecrypto/cckext.h>
 #include <corecrypto/ccrand.h>
 
 #include <corecrypto/ccmem.h>
@@ -26,20 +30,18 @@ static struct ccctrdrbg_state system_drbg;
 static unsigned char system_last[CCCTRDRBG_BLOCK_SIZE];
 static int system_seeded;
 
-/* Returns non-zero when the leading bytes of `out` repeat the previous
- * chunk's; `out` becomes the new reference either way. */
+/* Returns non-zero when the leading block of `out` repeats the previous
+ * chunk's; `out` becomes the new reference either way. A request shorter than
+ * a block is not tested: one byte equals the last one in 256 times by chance. */
 static int repetition_test(const void *out, size_t len)
 {
-    unsigned char block[CCCTRDRBG_BLOCK_SIZE] = {0};
-    size_t take = len < sizeof(block) ? len : sizeof(block);
     int repeat;
 
-    if (take == 0) {
+    if (len < sizeof(system_last)) {
         return 0;
     }
-    memcpy(block, out, take);
-    repeat = memcmp(block, system_last, take) == 0;
-    memcpy(system_last, block, sizeof(system_last));
+    repeat = memcmp(out, system_last, sizeof(system_last)) == 0;
+    memcpy(system_last, out, sizeof(system_last));
     return repeat;
 }
 
@@ -75,6 +77,11 @@ static struct ccrng_state system_rng = {system_generate};
 
 struct ccrng_state *ccrng_get(void)
 {
+    struct ccrng_state *kernel = cckeckext_kprng_rng();
+
+    if (kernel != NULL) {
+        return kernel;
+    }
     return system_seeded ? &system_rng : NULL;
 }
 

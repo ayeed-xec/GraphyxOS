@@ -38,7 +38,7 @@ and the two GCM helpers added here.)
 |---|---|
 | ccchacha20poly1305_fns | `src/table/chacha_fns.c` (ten-member vtable over `ccmode_chacha20poly1305`; `info()` is zeroed and documented, since our mode has no `info`) |
 | ccpad_cts3_encrypt, ccpad_cts3_decrypt | `src/table/cts3_compat.c`, six-argument shape; carries forward C_{n-1} |
-| ccrng_fn | `src/table/random.c`, `struct ccrng_state *(*)(int *error)` over the seeded DRBG |
+| ccrng_fn | `src/table/random.c`, `struct ccrng_state *(*)(int *error)` over the kernel PRNG once it runs, else the seeded DRBG |
 | ccrsa_make_pub | `src/table/rsa_make_pub.c`, SPKI or raw exp/mod, OID and 4096-bit checks |
 | random_generate, random_uniform, random_kmem_ctx_size, random_kmem_init | `src/table/random.c` over `ccdrbg_hmac` + `ccrng_state` |
 | crypto_digest_ctx_size, crypto_digest_init, crypto_digest_update, crypto_digest_final, crypto_digest | `src/table/cryptodispatch.c` over `crypto_digest_alg_t` |
