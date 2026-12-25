@@ -19,6 +19,9 @@
 # A log that talks about skipping without either marker fails the run: a skip
 # nobody can account for is the thing this harness exists to stop.
 #
+# A suite that runs in full must print the line its test.toml has in `expect`,
+# exactly, as `forge test` requires.
+#
 # Environment:
 #   SUITE_SKIP   space-separated exact suite names to leave out (the suites a
 #                target cannot build: x86 asm on arm64, cross builds without a
@@ -137,6 +140,17 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/apfs_core/ \
 		failed=$((failed + 1))
 		failed_names="$failed_names $name"
 		record "$name" fail "exit 77 without a marker"
+		continue
+	fi
+	# The verdict line test.toml states, as forge test requires it: a suite that
+	# runs fewer cases, or more, than it says is not a pass.
+	expect=$(sed -n 's/^expect[[:space:]]*=[[:space:]]*"\(.*\)"$/\1/p' "$suite/test.toml" 2>/dev/null)
+	if [ -n "$expect" ] && ! grep -qxF -- "$expect" "$log"; then
+		echo "run-host-suites: $name FAILED: no output line is \"$expect\", the last is:" >&2
+		tail -n 1 "$log" >&2
+		failed=$((failed + 1))
+		failed_names="$failed_names $name"
+		record "$name" fail "expected verdict line missing"
 		continue
 	fi
 	passed=$((passed + 1))

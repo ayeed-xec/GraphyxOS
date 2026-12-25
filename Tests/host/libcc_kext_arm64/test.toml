@@ -5,4 +5,4 @@ name = "libcc_kext_arm64"
 kind = "script"
 run = "bash run.sh"
 # The arm64 backends against the portable oracles, run under qemu.
-expect = "libcc_kext_arm64: 1650 passed, 0 failed"
+expect = "libcc_kext_arm64: 1651 passed, 0 failed"
