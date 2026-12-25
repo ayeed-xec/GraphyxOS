@@ -1140,6 +1140,16 @@ fn sdk(
     manifests: &BTreeMap<String, manifest::Manifest>,
     target: &str,
 ) -> Result<(), String> {
+    sdk_in(&build_root(tree), manifests, target)
+}
+
+/// `sdk` with the build root (`build_root`'s answer) passed in, so a caller
+/// such as a test names its own outputs instead of reading `BUILD_DIR`.
+fn sdk_in(
+    build: &std::path::Path,
+    manifests: &BTreeMap<String, manifest::Manifest>,
+    target: &str,
+) -> Result<(), String> {
     if flags::target(target).is_none() {
         return Err(format!(
             "error: E-SCHEMA: unknown target '{target}' (S01 target table)"
@@ -1150,7 +1160,7 @@ fn sdk(
             "error: E-SCHEMA: a component named usr stages into sysroot/usr/, where forge sdk merges every component",
         ));
     }
-    let sysroot = build_root(tree).join(target).join(flags::SYSROOT);
+    let sysroot = build.join(target).join(flags::SYSROOT);
     // A fresh tree each run, swapped in at the end, so a header gone from
     // the staged parts is gone from the SDK too. The tree it replaces is
     // renamed aside, not deleted (AGENTS.md): each run leaves one
@@ -1219,7 +1229,7 @@ fn sdk(
     let bundles = sdkfw::framework_bundles(&sysroot, manifests)?;
     sdkfw::write_sdk_settings(&sysroot)?;
     let seam = sdkfw::write_libsystem_tbd(&sysroot)?;
-    let sdk_link = build_root(tree).join("sdk");
+    let sdk_link = build.join("sdk");
     let sdk_dir = sdk_link.join(format!("graphyx-{}.sdk", sdkfw::GENERATION));
     if let Some(parent) = sdk_dir.parent() {
         std::fs::create_dir_all(parent)
@@ -1351,7 +1361,8 @@ mod tests {
     #[test]
     fn sdk_merges_the_staged_parts() {
         let root = std::env::temp_dir().join(format!("forge-sdk-{}", std::process::id()));
-        let sysroot = root.join("build/x86_64-graphyx/sysroot");
+        let build = root.join("build");
+        let sysroot = build.join("x86_64-graphyx/sysroot");
         for (rel, body) in [
             ("libdispatch/usr/include/dispatch/d.h", "d"),
             ("libdispatch/usr/lib/libdispatch.dylib", "lib"),
@@ -1364,7 +1375,7 @@ mod tests {
         let mut m = tree(&[("libdispatch", "", &[]), ("xnu", "", &[])]);
         m.get_mut("libdispatch").unwrap().exports.headers = vec![String::from("dispatch/**.h")];
         m.get_mut("xnu").unwrap().dir = std::path::PathBuf::from("Kernel/xnu");
-        let merged = sdk(&root, &m, "x86_64-graphyx");
+        let merged = sdk_in(&build, &m, "x86_64-graphyx");
         let read = |rel: &str| std::fs::read_to_string(sysroot.join(rel)).ok();
         let found = (
             read("usr/include/dispatch/d.h"),
@@ -1372,20 +1383,20 @@ mod tests {
             read("usr/include/sys/x.h"),
         );
         std::fs::remove_file(sysroot.join("xnu/usr/include/sys/x.h")).unwrap();
-        let rerun = sdk(&root, &m, "x86_64-graphyx");
+        let rerun = sdk_in(&build, &m, "x86_64-graphyx");
         let dropped = !sysroot.join("usr/include/sys/x.h").exists();
         std::fs::write(sysroot.join("xnu/usr/include/sys/x.h"), "x").unwrap();
         std::fs::create_dir_all(sysroot.join("libdispatch/usr/include/sys")).unwrap();
         std::fs::write(sysroot.join("libdispatch/usr/include/sys/x.h"), "y").unwrap();
-        let clash = sdk(&root, &m, "x86_64-graphyx");
+        let clash = sdk_in(&build, &m, "x86_64-graphyx");
         std::fs::write(sysroot.join("libdispatch/usr/include/sys/x.h"), "x").unwrap();
-        let unrelated = sdk(&root, &m, "x86_64-graphyx");
+        let unrelated = sdk_in(&build, &m, "x86_64-graphyx");
         for name in ["libdispatch", "xnu"] {
             m.get_mut(name).unwrap().source_root = String::from("Kernel/shared");
         }
-        let shared = sdk(&root, &m, "x86_64-graphyx");
+        let shared = sdk_in(&build, &m, "x86_64-graphyx");
         std::fs::write(sysroot.join("libdispatch/usr/include/sys/x.h"), "y").unwrap();
-        let differs = sdk(&root, &m, "x86_64-graphyx");
+        let differs = sdk_in(&build, &m, "x86_64-graphyx");
         std::fs::remove_dir_all(&root).ok();
         shared.expect("components that build one source_root may stage one file");
         unrelated.expect_err("equal bytes from two source directories");
