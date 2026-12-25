@@ -103,6 +103,8 @@ jobs:
             os: ubuntu-24.04
             compiler: gcc-14
             clang_link: /usr/bin/gcc-14
+            # GCC has no Blocks, so libxpc_behaviour names its own compiler.
+            blocks_cc: clang-18
             require_tools: "1"
             skip: ""
             bench: "0"
@@ -174,6 +176,7 @@ jobs:
           SUITE_ONLY: ${{ matrix.only }}
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
+          BLOCKS_CC: ${{ matrix.blocks_cc }}
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh

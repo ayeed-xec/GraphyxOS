@@ -7,13 +7,16 @@
 # messages between simulated tasks. Once with AddressSanitizer and
 # UndefinedBehaviorSanitizer, once with ThreadSanitizer.
 #
-# LIBXPC_SRC names another source directory to test instead.
+# LIBXPC_SRC names another source directory to test instead. BLOCKS_CC names the
+# compiler: XPC's interface is made of Blocks, which GCC has not, so a job whose
+# `clang` is GCC names a real one there.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libxpc_behaviour.XXXXXX")}
 library=${LIBXPC_SRC:-$root/Libraries/libxpc/src}
+cc=${BLOCKS_CC:-clang}
 mkdir -p "$dir"
 
 flags=(-std=gnu11 -O1 -g -fblocks -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE
@@ -30,17 +33,17 @@ build() {
 		"$library"/misc.c)
 			# bootstrap_parent() and xpc_main() need a launchd; only the
 			# error objects are wanted.
-			clang "${flags[@]}" "$@" -Wno-unused -c -o "$object" "$file"
+			"$cc" "${flags[@]}" "$@" -Wno-unused -c -o "$object" "$file"
 			;;
 		"$library"/*)
-			clang "${flags[@]}" "$@" -Dpthread_create=task_thread_create \
+			"$cc" "${flags[@]}" "$@" -Dpthread_create=task_thread_create \
 				-c -o "$object" "$file"
 			;;
-		*) clang "${flags[@]}" "$@" -c -o "$object" "$file" ;;
+		*) "$cc" "${flags[@]}" "$@" -c -o "$object" "$file" ;;
 		esac
 		objects+=("$object")
 	done
-	clang "$@" -o "$dir/$name" "${objects[@]}" -lpthread
+	"$cc" "$@" -o "$dir/$name" "${objects[@]}" -lpthread
 }
 
 if [ "$(uname -s)" != Linux ]; then
@@ -49,10 +52,10 @@ if [ "$(uname -s)" != Linux ]; then
 	exit 0
 fi
 
-# links <sanitizer>: whether clang has its runtime here
+# links <sanitizer>: whether $cc has its runtime here
 links() {
 	printf 'int main(void) { return 0; }\n' |
-		clang -x c "-fsanitize=$1" -o "$dir/probe-$1" - >/dev/null 2>&1
+		"$cc" -x c "-fsanitize=$1" -o "$dir/probe-$1" - >/dev/null 2>&1
 }
 
 status=0
@@ -63,10 +66,10 @@ if links thread; then
 	build check-tsan -fsanitize=thread
 	TSAN_OPTIONS=halt_on_error=1 "$dir/check-tsan" " tsan" "$@" || status=1
 elif [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
-	echo "libxpc_behaviour: clang must link a ThreadSanitizer runtime here" >&2
+	echo "libxpc_behaviour: $cc must link a ThreadSanitizer runtime here" >&2
 	status=1
 else
-	echo "libxpc_behaviour: PARTIAL SKIP tsan: clang links no ThreadSanitizer runtime here"
+	echo "libxpc_behaviour: PARTIAL SKIP tsan: $cc links no ThreadSanitizer runtime here"
 fi
 wait "$asan" || status=1
 exit "$status"
