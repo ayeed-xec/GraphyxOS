@@ -49,22 +49,24 @@ if [ "$(uname -s)" != Linux ]; then
 	exit 0
 fi
 
-for sanitizer in address,undefined thread; do
-	if ! printf 'int main(void) { return 0; }\n' |
-		clang -x c "-fsanitize=$sanitizer" -o "$dir/probe-$sanitizer" - >/dev/null 2>&1; then
-		if [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
-			echo "libxpc_behaviour: clang must link the $sanitizer runtime here" >&2
-			exit 1
-		fi
-		echo "libxpc_behaviour: SKIP: clang links no $sanitizer runtime here"
-		exit 0
-	fi
-done
-build check-asan -fsanitize=address,undefined -fno-sanitize-recover=undefined
-build check-tsan -fsanitize=thread
+# links <sanitizer>: whether clang has its runtime here
+links() {
+	printf 'int main(void) { return 0; }\n' |
+		clang -x c "-fsanitize=$1" -o "$dir/probe-$1" - >/dev/null 2>&1
+}
+
 status=0
+build check-asan -fsanitize=address,undefined -fno-sanitize-recover=undefined
 ASAN_OPTIONS=detect_leaks=1 "$dir/check-asan" "" "$@" &
 asan=$!
-TSAN_OPTIONS=halt_on_error=1 "$dir/check-tsan" " tsan" "$@" || status=1
+if links thread; then
+	build check-tsan -fsanitize=thread
+	TSAN_OPTIONS=halt_on_error=1 "$dir/check-tsan" " tsan" "$@" || status=1
+elif [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
+	echo "libxpc_behaviour: clang must link a ThreadSanitizer runtime here" >&2
+	status=1
+else
+	echo "libxpc_behaviour: PARTIAL SKIP tsan: clang links no ThreadSanitizer runtime here"
+fi
 wait "$asan" || status=1
 exit "$status"
