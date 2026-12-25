@@ -20,7 +20,10 @@ targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
 # The archive runs inside the kernel: without these the sources take their
 # user-space side, which reads /dev/urandom and asks sysctlbyname(3) for the CPU
 # features. Tools/ci/check-freestanding-link.sh compiles with the same two.
-# The arm64 kernel is arm64e, and its link ignores an arm64 archive.
+# The arm64 kernel is the plain-arm64 VIRTBOARD board (ADR-11), whose link ignores
+# an arm64e archive, and it maps kernel text guarded, so every function xnu can
+# reach through a pointer (cckeckext_crypto_functions, cckeckext_kprng_funcs)
+# needs a BTI landing pad.
 # -mno-red-zone: these objects run in the x86_64 kernel, where a trap or
 # interrupt pushes its frame below RSP and would overwrite a leaf function's
 # red-zone locals (an interrupt clobbered add_round_key's saved pointer during
@@ -29,7 +32,7 @@ targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
 cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone"]
 
 [flags.arm64-graphyx]
-cflags = ["-DKERNEL", "-D__KERNEL__", "-arch", "arm64e"]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-mbranch-protection=bti"]
 
 [flags.riscv64-graphyx]
 cflags = ["-DKERNEL", "-D__KERNEL__"]

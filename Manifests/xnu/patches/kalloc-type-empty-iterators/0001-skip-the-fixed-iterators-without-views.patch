@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: kalloc-type-empty-budget covers a kernel whose kalloc_type views are
+#      all data-only (the host clang emulation of __builtin_xnu_type_summary),
+#      so kalloc_type_view_parse finds no fixed views. On a DEVELOPMENT kernel
+#      (arm64 VIRTBOARD, ADR-168) kalloc_type_create_iterators_fixed then reaches
+#      its final update with p_idx still UINT16_MAX and panics on
+#      "kalloc.c:1348 Assertion failed: c_idx == p_idx". With no views there
+#      is no size class to record; the skip list keeps its count word.
+# fate: delete with kalloc-type-empty-budget.
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -1271,6 +1271,16 @@
+ 	const char *c_name = NULL;
+ 
+ 	/*
++	 * GRAPHYX: with no fixed views (every one data-only, see the
++	 * kalloc-type-empty-budget series) there is no size class to close, and
++	 * the final update below would assert c_idx == p_idx on DEVELOPMENT.
++	 */
++	if (count == 0) {
++		*kt_skip_list = 0;
++		return ++kt_skip_list;
++	}
++
++	/*
+ 	 * Walk over each kalloc_type_view
+ 	 */
+ 	for (uint16_t i = 0; i < count; i++) {

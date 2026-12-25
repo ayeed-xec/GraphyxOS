@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.graphyx.driver.VirtBoardPlatform</string>
+	<key>CFBundleName</key>
+	<string>VirtBoardPlatform</string>
+	<key>CFBundleExecutable</key>
+	<string>VirtBoardPlatform</string>
+	<key>CFBundlePackageType</key>
+	<string>KEXT</string>
+	<key>CFBundleVersion</key>
+	<string>1.0.0</string>
+	<key>OSBundleCompatibleVersion</key>
+	<string>1.0.0</string>
+	<key>OSBundleRequired</key>
+	<string>Root</string>
+	<key>OSBundleLibraries</key>
+	<dict>
+		<key>com.apple.kpi.iokit</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.libkern</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.mach</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.private</key>
+		<string>8.0.0</string>
+		<key>com.apple.kpi.unsupported</key>
+		<string>8.0.0</string>
+	</dict>
+		<key>IOKitPersonalities</key>
+	<dict>
+		<key>VirtBoardPlatformExpert</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.graphyx.driver.VirtBoardPlatform</string>
+			<key>IOClass</key>
+			<string>VirtBoardPlatformExpert</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformExpertDevice</string>
+			<key>IONameMatch</key>
+			<string>graphyx,virtboard</string>
+			<key>IOProbeScore</key>
+			<integer>10000</integer>
+		</dict>
+		<key>GICv3</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.graphyx.driver.VirtBoardPlatform</string>
+			<key>IOClass</key>
+			<string>GICv3</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+			<key>IONameMatch</key>
+			<string>arm,gic-v3</string>
+		</dict>
+		<key>VirtBoardPMGR</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.graphyx.driver.VirtBoardPlatform</string>
+			<key>IOClass</key>
+			<string>VirtBoardPMGR</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+			<key>IONameMatch</key>
+			<string>arm,psci-1.0</string>
+		</dict>
+		<key>PL031RTC</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.graphyx.driver.VirtBoardPlatform</string>
+			<key>IOClass</key>
+			<string>PL031RTC</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+			<key>IONameMatch</key>
+			<string>arm,pl031</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

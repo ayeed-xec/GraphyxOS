@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a DEVELOPMENT kernel compiles iokit/Tests, whose TestDextRematch.iig.cpp
+#      includes <DriverKit/TestDextRematch.h>, but the Tests/TestServices
+#      makefile writes the generated header only beside itself, outside any
+#      DriverKit/ directory on the include path, so the unit stops on a missing
+#      header. The rule also puts a copy in the component's DriverKit/
+#      directory, where the other generated DriverKit headers are found.
+#      RELEASE never sees it: the unit's body is under DEBUG || DEVELOPMENT.
+# fate: delete when the xnu pin resolves the include itself.
+--- a/iokit/Tests/TestServices/Makefile
++++ b/iokit/Tests/TestServices/Makefile
+@@ -37,6 +37,7 @@
+ 	$(_v)$(ECHO) '#if DEBUG || DEVELOPMENT' > $(patsubst %.h,%.iig.cpp,$@)
+ 	$(_v)$(CAT) $(patsubst %.h,%.iig.cpp.tmp,$@) >> $(patsubst %.h,%.iig.cpp,$@)
+ 	$(_v)$(ECHO) '#endif' >> $(patsubst %.h,%.iig.cpp,$@)
++	$(_v)$(CP) $@ ../../DriverKit/$(notdir $@)
+ 
+ $(GENERATED_IMPL) : $(GENERATED_HEADERS)
+ 

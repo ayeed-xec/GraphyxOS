@@ -19,7 +19,15 @@
 // osfmk/mach/arm/vm_param.h); the arithmetic lives here so the host test can
 // check both architectures on either host.
 #define KERNEL_BASE_X86_64 0xffffff8000000000ull
-#define KERNEL_BASE_ARM64 0xfffffe0000000000ull
+// arm64 (design-arm64-board.md D-8): VM_MIN_KERNEL_ADDRESS maps to 0x60000000,
+// 512 MiB into QEMU virt's RAM (which starts at 0x40000000), past what AAVMF
+// allocates for itself low in RAM and below what it keeps at the top. It is a
+// multiple of the 32 MiB L2 block, so the kernel's link address
+// 0xfffffe0007004000 lands at 0x67004000 and VA and PA stay congruent modulo
+// the block, as start.s's bootstrap mapping needs.
+#define KERNEL_VMIN_ARM64 0xfffffe0000000000ull
+#define KERNEL_PHYS_ARM64 0x60000000ull
+#define KERNEL_BASE_ARM64 (KERNEL_VMIN_ARM64 - KERNEL_PHYS_ARM64)
 
 // 0 on success, -1 when [vaddr, vaddr + size) breaks the rule.
 static inline int kernel_slide(uint64_t vaddr, uint64_t size, uint64_t base, uint64_t *paddr)
@@ -36,6 +44,13 @@ static inline int kernel_slide(uint64_t vaddr, uint64_t size, uint64_t base, uin
 // The ELF test kernel's e_machine, and whether its image must end at or below
 // 4 GB, which S04 states for x86_64 only. The host test overrides both to
 // check the other architectures' rules.
+static inline int arm64_phys(uint64_t vaddr, uint64_t size, uint64_t *paddr)
+{
+    if (vaddr < KERNEL_VMIN_ARM64)
+        return -1;
+    return kernel_slide(vaddr, size, KERNEL_BASE_ARM64, paddr);
+}
+
 #ifndef ELF_MACHINE
 #if defined(__x86_64__)
 #define ELF_MACHINE 62u

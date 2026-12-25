@@ -19,6 +19,7 @@ mod collection;
 mod macho;
 mod plist;
 mod sha256;
+mod split;
 mod util;
 mod version;
 mod vtable;

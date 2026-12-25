@@ -51,6 +51,7 @@ dir   Kernel/Extensions
 comp  Kernel/Extensions/ACPIPlatform
 comp  Kernel/Extensions/Image4
 comp  Kernel/Extensions/Pthread
+comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IOFireWireFamily
@@ -175,6 +176,7 @@ part  Tools/kernelcache
 comp  Tools/mig
 comp  Tools/xnu-setup
 part  Tools/forge
+part  Tools/tcsign
 group Tools/toolchain
 part  Tools/toolchain/buildtools
 tool  Tools/toolchain/byacc

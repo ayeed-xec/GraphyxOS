@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+//
+// Host test of the loader's FDT reader and VIRTBOARD Apple device tree builder
+// (Boot/loader/fdt.c, adt-arm64.c; design-arm64-board.md S3). The input is
+// the DTB QEMU's virt machine dumps for the VIRTBOARD machine options (argv[1]).
+// The test reads the platform facts out of it, builds the Apple tree, decodes
+// the flattened result the way xnu's pexpert/gen/device_tree.c walks it and
+// checks every property the boot path and the VirtBoard kexts depend on; then it
+// damages copies of the DTB and checks each is refused with its own error.
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "adt-arm64.h"
+#include "dtree.h"
+#include "fdt.h"
+#include "util.h"
+
+void fill_bytes(void *dst, uint8_t value, uint64_t size)
+{
+    memset(dst, value, (size_t)size);
+}
+
+void copy_bytes(void *dst, const void *src, uint64_t size)
+{
+    memcpy(dst, src, (size_t)size);
+}
+
+int streq(const char *a, const char *b)
+{
+    return strcmp(a, b) == 0;
+}
+
+static int passed, failed;
+
+static void check(int ok, const char *what)
+{
+    if (ok) {
+        passed++;
+        printf("ok: %s\n", what);
+    }
+    else {
+        failed++;
+        printf("FAIL: %s\n", what);
+    }
+}
+
+// --- a reader of the flattened Apple tree (pexpert/gen/device_tree.c) ---
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+struct adt_node {
+    const uint8_t *at; // node header
+    uint32_t nprops, nchildren;
+};
+
+// The size of the subtree at `at`, or 0 when it runs past `end`.
+static uint32_t subtree(const uint8_t *at, const uint8_t *end)
+{
+    const uint8_t *p = at;
+    if (end - p < 8)
+        return 0;
+    uint32_t nprops = le32(p), nchildren = le32(p + 4);
+    p += 8;
+    for (uint32_t i = 0; i < nprops; i++) {
+        if (end - p < 36)
+            return 0;
+        uint32_t len = le32(p + 32) & 0x7fffffffu;
+        p += 36 + ((len + 3u) & ~3u);
+    }
+    for (uint32_t i = 0; i < nchildren; i++) {
+        uint32_t n = subtree(p, end);
+        if (n == 0)
+            return 0;
+        p += n;
+    }
+    return p > end ? 0 : (uint32_t)(p - at);
+}
+
+static const uint8_t *adt_prop(const uint8_t *node, const char *name, uint32_t *len)
+{
+    uint32_t nprops = le32(node);
+    const uint8_t *p = node + 8;
+    for (uint32_t i = 0; i < nprops; i++) {
+        uint32_t l = le32(p + 32) & 0x7fffffffu;
+        if (strncmp((const char *)p, name, 32) == 0) {
+            *len = l;
+            return p + 36;
+        }
+        p += 36 + ((l + 3u) & ~3u);
+    }
+    return NULL;
+}
+
+static const uint8_t *adt_child(const uint8_t *node, const uint8_t *end, const char *name)
+{
+    uint32_t nprops = le32(node), nchildren = le32(node + 4);
+    const uint8_t *p = node + 8;
+    for (uint32_t i = 0; i < nprops; i++)
+        p += 36 + (((le32(p + 32) & 0x7fffffffu) + 3u) & ~3u);
+    for (uint32_t i = 0; i < nchildren; i++) {
+        uint32_t len = 0;
+        const uint8_t *n = adt_prop(p, "name", &len);
+        if (n != NULL && strcmp((const char *)n, name) == 0)
+            return p;
+        p += subtree(p, end);
+    }
+    return NULL;
+}
+
+static const uint8_t *adt_path(const uint8_t *root, const uint8_t *end, const char *path)
+{
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s", path);
+    const uint8_t *node = root;
+    for (char *part = strtok(buf, "/"); part != NULL && node != NULL; part = strtok(NULL, "/"))
+        node = adt_child(node, end, part);
+    return node;
+}
+
+static int prop_is_string(const uint8_t *node, const char *name, const char *want)
+{
+    uint32_t len = 0;
+    const uint8_t *v = adt_prop(node, name, &len);
+    return v != NULL && len == strlen(want) + 1 && memcmp(v, want, len) == 0;
+}
+
+static int prop_is_u32(const uint8_t *node, const char *name, uint32_t want)
+{
+    uint32_t len = 0;
+    const uint8_t *v = adt_prop(node, name, &len);
+    return v != NULL && len == 4 && le32(v) == want;
+}
+
+static int prop_is_u64s(const uint8_t *node, const char *name, const uint64_t *want, uint32_t n)
+{
+    uint32_t len = 0;
+    const uint8_t *v = adt_prop(node, name, &len);
+    return v != NULL && len == 8 * n && memcmp(v, want, 8 * n) == 0;
+}
+
+static uint8_t *read_file(const char *path, long *size)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    *size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buf = malloc((size_t)*size);
+    if (buf == NULL || fread(buf, 1, (size_t)*size, f) != (size_t)*size) {
+        fclose(f);
+        free(buf);
+        return NULL;
+    }
+    fclose(f);
+    return buf;
+}
+
+// Replaces the first `from` in [blob, blob + size) by `to` (same length).
+static int patch(uint8_t *blob, long size, const char *from, const char *to)
+{
+    size_t n = strlen(from);
+    for (long i = 0; i + (long)n <= size; i++)
+        if (memcmp(blob + i, from, n) == 0) {
+            memcpy(blob + i, to, n);
+            return 0;
+        }
+    return -1;
+}
+
+static int refused_with(const uint8_t *dtb, long size, const char *from, const char *to, int want)
+{
+    uint8_t *copy = malloc((size_t)size);
+    memcpy(copy, dtb, (size_t)size);
+    struct fdt fdt;
+    struct arm64_platform p;
+    int got = -100;
+    if (patch(copy, size, from, to) == 0 && fdt_open(&fdt, copy, (uint64_t)size) == 0)
+        got = arm64_platform_from_fdt(&fdt, &p);
+    free(copy);
+    return got == want;
+}
+
+// The pl031 node's "interrupts" renamed to its "clock-names" (a duplicate
+// the reader never looks up): the RTC then has no interrupt.
+static int rtc_without_interrupt_refused(const uint8_t *dtb, long size)
+{
+    uint8_t *copy = malloc((size_t)size);
+    memcpy(copy, dtb, (size_t)size);
+    struct fdt fdt;
+    struct arm64_platform p;
+    int got = -100;
+    uint32_t len = 0;
+    if (fdt_open(&fdt, copy, (uint64_t)size) == 0) {
+        int rtc = fdt_compatible(&fdt, -1, "arm,pl031");
+        const uint8_t *irq = rtc < 0 ? NULL : fdt_prop(&fdt, rtc, "interrupts", &len);
+        const uint8_t *names = rtc < 0 ? NULL : fdt_prop(&fdt, rtc, "clock-names", &len);
+        if (irq != NULL && names != NULL) {
+            // A property is {FDT_PROP, len, nameoff} then its value.
+            memcpy((uint8_t *)irq - 4, names - 4, 4);
+            got = arm64_platform_from_fdt(&fdt, &p);
+        }
+    }
+    free(copy);
+    return got == ARM64_FDT_NO_INTERRUPT;
+}
+
+static uint64_t storage[8192];
+
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        fprintf(stderr, "usage: fdt-adt <virt.dtb> <virt-smp2.dtb>\n");
+        return 2;
+    }
+    long size = 0;
+    uint8_t *dtb = read_file(argv[1], &size);
+    if (dtb == NULL) {
+        fprintf(stderr, "fdt-adt: cannot read %s\n", argv[1]);
+        return 2;
+    }
+
+    struct fdt fdt;
+    check(fdt_open(&fdt, dtb, (uint64_t)size) == 0, "the QEMU virt DTB opens");
+    struct arm64_platform p;
+    int err = arm64_platform_from_fdt(&fdt, &p);
+    check(err == ARM64_FDT_OK, "the VIRTBOARD platform facts are all found");
+    printf("platform: ram=0x%llx+0x%llx soc=0x%llx+0x%llx gicd=0x%llx+0x%llx gicr=0x%llx+0x%llx "
+           "uart=0x%llx intid=%u rtc=0x%llx intid=%u pmu=%u mpidr=0x%x psci=%s seed=%u\n",
+           (unsigned long long)p.ram_base, (unsigned long long)p.ram_size,
+           (unsigned long long)p.soc_base, (unsigned long long)p.soc_size,
+           (unsigned long long)p.gicd, (unsigned long long)p.gicd_size, (unsigned long long)p.gicr,
+           (unsigned long long)p.gicr_size, (unsigned long long)p.uart, p.uart_intid,
+           (unsigned long long)p.rtc, p.rtc_intid, p.pmu_intid, p.mpidr, p.psci_method,
+           p.fdt_seed_len);
+    // QEMU 8.2's virt memory map (design-arm64-board.md 2.8).
+    check(p.ram_base == 0x40000000ull && p.ram_size == 0x80000000ull, "RAM at 0x40000000, 2 GiB");
+    check(p.gicd == 0x08000000ull && p.gicd_size == 0x10000ull, "GICD at 0x08000000");
+    check(p.gicr == 0x080a0000ull && p.gicr_size == 0xf60000ull, "GICR at 0x080a0000");
+    check(p.uart == 0x09000000ull && p.uart_intid == 33, "PL011 at 0x09000000, INTID 33");
+    check(p.rtc == 0x09010000ull && p.rtc_intid == 34, "PL031 at 0x09010000, INTID 34");
+    check(p.pmu_intid == 23, "the PMU is PPI 7, INTID 23");
+    check(p.mpidr == 0, "cpu@0 has MPIDR affinity 0");
+    check(strcmp(p.psci_method, "hvc") == 0, "PSCI goes through hvc without EL2");
+    check(p.soc_base == 0x08000000ull && p.soc_size == 0x38000000ull,
+          "the /arm-io window is 0x08000000 up to RAM");
+
+    struct device_tree dt;
+    dt_init(&dt, storage, sizeof(storage), 64);
+    int root = dt_root(&dt, "/");
+    int chosen = dt_node(&dt, root, "chosen");
+    uint8_t seed[ADT_SEED_LENGTH];
+    for (int i = 0; i < (int)ADT_SEED_LENGTH; i++)
+        seed[i] = (uint8_t)i;
+    check(adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 1) == 0, "the Apple tree builds");
+    uint32_t tree_size = dt_size(&dt);
+    uint8_t *tree = calloc(1, tree_size);
+    check(tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size, "the Apple tree flattens");
+    const uint8_t *end = tree + tree_size;
+    check(subtree(tree, end) == tree_size, "the flattened tree walks to its exact end");
+
+    check(prop_is_string(tree, "compatible", "graphyx,virtboard"),
+          "/ compatible is graphyx,virtboard (VirtBoardPlatform matches it)");
+    const uint8_t *n = adt_path(tree, end, "chosen");
+    const uint64_t dram_base = 0x40000000ull, dram_size = 0x80000000ull;
+    check(n != NULL && prop_is_u64s(n, "dram-base", &dram_base, 1) &&
+              prop_is_u64s(n, "dram-size", &dram_size, 1),
+          "/chosen dram-base and dram-size are u64 (arm_init.c)");
+    uint32_t len = 0;
+    check(n != NULL && adt_prop(n, "random-seed", &len) != NULL && len == 256,
+          "/chosen random-seed is the 256 bytes arm64 prng_random.c asks for");
+    check(n != NULL && prop_is_u32(n, "debug-enabled", 1), "/chosen debug-enabled is 1");
+    check(n != NULL && prop_is_u32(n, "kernel-ctrr-to-be-enabled", 1),
+          "/chosen kernel-ctrr-to-be-enabled is 1 (ml_unsafe_kernel_text)");
+
+    n = adt_path(tree, end, "cpus/cpu0");
+    check(n != NULL && prop_is_string(n, "device_type", "cpu") &&
+              prop_is_string(n, "state", "running") && prop_is_u32(n, "reg", 0) &&
+              prop_is_u32(n, "cpu-id", 0) && prop_is_u32(n, "timebase-frequency", 62500000u),
+          "/cpus/cpu0 has device_type, state, reg, cpu-id and timebase-frequency");
+    const uint8_t *irqs = n == NULL ? NULL : adt_prop(n, "interrupts", &len);
+    check(irqs != NULL && len == 12 && le32(irqs) == 0 && le32(irqs + 4) == 23 &&
+              le32(irqs + 8) == 1,
+          "/cpus/cpu0 has three interrupt specifiers <SGI 0> <PMU 23> <SGI 1> (AppleARMSMP)");
+    check(n != NULL && prop_is_u32(n, "interrupt-parent", ADT_PHANDLE_GIC) &&
+              prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_CPU0),
+          "/cpus/cpu0 names the GIC as its interrupt parent");
+
+    n = adt_path(tree, end, "arm-io");
+    const uint64_t ranges[3] = {0, 0x08000000ull, 0x38000000ull};
+    check(n != NULL && prop_is_string(n, "device_type", "virtboard-io") &&
+              prop_is_u64s(n, "ranges", ranges, 3),
+          "/arm-io ranges' second word is the SoC base (pe_identify_machine.c)");
+    n = adt_path(tree, end, "arm-io/gic");
+    const uint64_t gic_reg[4] = {0, 0x10000ull, 0xa0000ull, 0xf60000ull};
+    check(n != NULL && prop_is_u64s(n, "reg", gic_reg, 4) &&
+              prop_is_string(n, "compatible", "arm,gic-v3"),
+          "/arm-io/gic reg is four u64 relative to the SoC base (pe_fiq.c)");
+    check(n != NULL && adt_prop(n, "interrupt-controller", &len) != NULL &&
+              !prop_is_string(n, "interrupt-controller", "master") &&
+              prop_is_u32(n, "#interrupt-cells", 1) &&
+              prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_GIC),
+          "/arm-io/gic is an IOKit interrupt controller, not the AIC 'master'");
+    n = adt_path(tree, end, "arm-io/uart0");
+    const uint64_t uart_reg[2] = {0x01000000ull, 0x1000ull};
+    check(n != NULL && prop_is_string(n, "compatible", "arm,pl011") &&
+              prop_is_u64s(n, "reg", uart_reg, 2) &&
+              prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_UART) && prop_is_u32(n, "interrupts", 33),
+          "/arm-io/uart0 is the PL011 (pe_serial.c)");
+    n = adt_path(tree, end, "arm-io/rtc");
+    const uint64_t rtc_reg[2] = {0x01010000ull, 0x1000ull};
+    check(n != NULL && prop_is_string(n, "compatible", "arm,pl031") &&
+              prop_is_u64s(n, "reg", rtc_reg, 2) && prop_is_u32(n, "interrupts", 34),
+          "/arm-io/rtc is the PL031");
+    n = adt_path(tree, end, "arm-io/psci");
+    check(n != NULL && prop_is_string(n, "method", "hvc"), "/arm-io/psci method is hvc");
+    n = adt_path(tree, end, "defaults");
+    check(n != NULL && prop_is_u32(n, "serial-device", ADT_PHANDLE_UART),
+          "/defaults serial-device names uart0 (pe_serial.c)");
+    n = adt_path(tree, end, "product");
+    check(n != NULL && prop_is_string(n, "product-name", "VIRTBOARD"), "/product names VIRTBOARD");
+
+    // Without debug=, no debug-enabled.
+    dt_init(&dt, storage, sizeof(storage), 64);
+    root = dt_root(&dt, "/");
+    chosen = dt_node(&dt, root, "chosen");
+    adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0);
+    tree_size = dt_size(&dt);
+    uint8_t *tree2 = calloc(1, tree_size);
+    dt_build(&dt, tree2, tree_size);
+    n = adt_path(tree2, tree2 + tree_size, "chosen");
+    check(n != NULL && adt_prop(n, "debug-enabled", &len) == NULL,
+          "without debug= /chosen has no debug-enabled");
+
+    // Damaged trees.
+    struct fdt bad;
+    check(fdt_open(&bad, dtb, 39) != 0, "a truncated header is refused");
+    check(fdt_open(&bad, dtb, (uint64_t)size / 2) != 0 || size / 2 >= (long)fdt.size,
+          "a blob shorter than its totalsize is refused");
+    uint8_t *copy = malloc((size_t)size);
+    memcpy(copy, dtb, (size_t)size);
+    copy[0] ^= 0xff;
+    check(fdt_open(&bad, copy, (uint64_t)size) != 0, "a bad magic is refused");
+    free(copy);
+    check(refused_with(dtb, size, "arm,gic-v3", "arm,gic-v9", ARM64_FDT_NO_GIC),
+          "no arm,gic-v3 node: refused as NO_GIC");
+    check(refused_with(dtb, size, "arm,pl011", "arm,pl099", ARM64_FDT_NO_UART),
+          "no arm,pl011 node: refused as NO_UART");
+    check(refused_with(dtb, size, "arm,pl031", "arm,pl099", ARM64_FDT_NO_RTC),
+          "no arm,pl031 node: refused as NO_RTC");
+    check(refused_with(dtb, size, "arm,armv8-pmuv3", "arm,armv8-pmuv9", ARM64_FDT_NO_PMU),
+          "no PMU node: refused as NO_PMU");
+    check(refused_with(dtb, size, "memory@", "memorx@", ARM64_FDT_NO_MEMORY),
+          "no /memory node: refused as NO_MEMORY");
+    check(rtc_without_interrupt_refused(dtb, size),
+          "a pl031 node without interrupts: refused as NO_INTERRUPT, not read as SGI 0");
+
+    long smp_size = 0;
+    uint8_t *smp = read_file(argv[2], &smp_size);
+    struct fdt smp_fdt;
+    struct arm64_platform smp_p;
+    check(smp != NULL && fdt_open(&smp_fdt, smp, (uint64_t)smp_size) == 0 &&
+              fdt_child_count(&smp_fdt, fdt_path(&smp_fdt, "/cpus"), "cpu@") == 2 &&
+              arm64_platform_from_fdt(&smp_fdt, &smp_p) == ARM64_FDT_SMP,
+          "a two-CPU virt DTB: refused as SMP (the board boots one CPU)");
+    free(smp);
+
+    printf("fdt-adt tests: %d passed, %d failed\n", passed, failed);
+    free(dtb);
+    free(tree);
+    free(tree2);
+    return failed == 0 ? 0 : 1;
+}

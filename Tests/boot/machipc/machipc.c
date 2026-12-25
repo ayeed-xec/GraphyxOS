@@ -29,7 +29,8 @@ extern kern_return_t port_request_notification(mach_port_t task, mach_port_t nam
                                                mach_port_mscount_t sync, mach_port_t notify,
                                                mach_msg_type_name_t type, mach_port_t *previous);
 extern mach_port_t task_self(void);
-extern mach_port_t reply_port(void);
+extern kern_return_t port_construct(mach_port_t task, const void *options, uint64_t context,
+                                    mach_port_t *name);
 extern mach_msg_return_t message_trap(void *data, uint64_t options, uint64_t bits_and_send_size,
                                       uint64_t remote_and_local, uint64_t voucher_and_id,
                                       uint64_t descriptors_and_receive_name,
@@ -41,6 +42,14 @@ extern mach_msg_return_t message_trap(void *data, uint64_t options, uint64_t bit
 
 /* mach_port_request_notification in osfmk/mach/mach_port.defs. */
 #define REQUEST_NOTIFICATION_ID 3213
+
+/* mach_port_options_t and its MPO_REPLY_PORT flag in osfmk/mach/port.h. */
+struct port_options {
+    uint32_t flags;
+    uint32_t queue_limit;
+    uint64_t reserved[2];
+};
+#define PORT_IS_REPLY_PORT 0x1000u
 
 #define MESSAGE_ID 0x58504331
 #define BUFFER 8192
@@ -102,7 +111,10 @@ static mach_msg_return_t message(void *data, mach_msg_option_t option, mach_msg_
 
 /*
  * Takes back a dead-name request. The trap refuses to: libsystem_kernel then
- * asks with a message to the task, and so does this.
+ * asks with a message to the task, and so does this. The reply has to go to a
+ * port made as a reply port, as mig_get_reply_port() makes it: this program is
+ * in the static trust cache, and the kernel ends a platform binary that names
+ * any other kind.
  */
 static mach_port_t disarm(mach_port_t name)
 {
@@ -118,7 +130,12 @@ static mach_port_t disarm(mach_port_t name)
         uint32_t room[16];
     } __attribute__((packed, aligned(8))) call;
     const mach_msg_size_t size = (mach_msg_size_t)offsetof(__typeof__(call), room);
-    mach_port_t reply = reply_port();
+    static const struct port_options options = {.flags = PORT_IS_REPLY_PORT};
+    mach_port_t reply = MACH_PORT_NULL;
+
+    if (port_construct(self, &options, 0, &reply) != KERN_SUCCESS) {
+        return MACH_PORT_NULL;
+    }
 
     call.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
                             MACH_MSGH_BITS_COMPLEX;

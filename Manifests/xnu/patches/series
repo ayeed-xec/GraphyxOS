@@ -25,8 +25,13 @@ x86-cpu-vendor
 mockfs-in-filesys-base
 x86-bare-kernel-kalloc-type
 kalloc-type-empty-budget
+kalloc-type-empty-iterators
 kext-vtable-exports
 kext-version-five-digit-major
 kec-project-prefix
 iomedia-class-guard
+storage-class-asserts
 mockfs-memdev-base-64
+mockfs-memdev-4k-pages
+development-iokit-tests
+arm64-virtboard

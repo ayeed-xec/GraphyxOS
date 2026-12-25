@@ -4,7 +4,9 @@
 // The Image4 and AMFI interfaces xnu's trust cache code registers against
 // (libkern/img4/interface.h, libkern/amfi/amfi.h, TrustCache/API.h). Every
 // trust cache object must be a GRAPHYX TCHE image (trustcache.h) signed by
-// the production build key; anything else is refused.
+// the production key (key id 1) or, when this build was compiled with one, by
+// the key Tools/tcsign generated for this build (key id 2, ADR-165); anything
+// else is refused.
 
 /* libkern.h provides kern_return_t and the kernel types amfi.h uses. */
 #include <libkern/libkern.h>
@@ -17,6 +19,12 @@
 #undef XNU_KERNEL_PRIVATE
 
 #include "../include/trustcache.h"
+#include "Image4Internal.h"
+
+#if defined(TC_HAVE_BUILD_KEY)
+/* Written by Tools/tcsign into the build directory; never in the tree. */
+#include "tc_build_key.h"
+#endif
 
 #define IMAGE4_COMPONENT_IMAGE4 1u
 #define IMAGE4_COMPONENT_TC 3u
@@ -26,6 +34,29 @@
 static const TrustCache_t *loaded_caches[IMAGE4_MAX_CACHES];
 static tc_validated_t validated_caches[IMAGE4_MAX_CACHES];
 static uint32_t cache_count;
+
+static const tc_key_t tc_keys[] = {
+    {.key_id = TC_KEY_ID, .public_key = TC_PRODUCTION_PUBLIC_KEY},
+#if defined(TC_HAVE_BUILD_KEY)
+    {.key_id = TC_BUILD_KEY_ID, .public_key = TC_BUILD_PUBLIC_KEY},
+#endif
+};
+
+static tc_result_t tc_check(const uint8_t *data, size_t length, tc_validated_t *out)
+{
+    return tc_validate_keys(data, length, tc_keys, sizeof(tc_keys) / sizeof(tc_keys[0]), out);
+}
+
+static void hex(char *out, const uint8_t *bytes, size_t count)
+{
+    static const char digits[] = "0123456789abcdef";
+
+    for (size_t i = 0; i < count; i++) {
+        out[2 * i] = digits[bytes[i] >> 4];
+        out[2 * i + 1] = digits[bytes[i] & 0x0f];
+    }
+    out[2 * count] = 0;
+}
 
 static TCReturn_t tc_return(TCReturnError_t error, uint32_t component, uint32_t unique)
 {
@@ -67,8 +98,10 @@ static TCReturn_t tc_add(TrustCacheRuntime_t *runtime, TCType_t type, TrustCache
             return tc_return(kTCReturnInvalidParam, IMAGE4_COMPONENT_TC, 0);
         }
     }
-    result = tc_validate(data, data_size, tc_production_public_key, TC_KEY_ID, &validated);
+    result = tc_check(data, data_size, &validated);
     if (result != TC_OK) {
+        printf("Image4: %s trust cache refused: %s\n", static_load ? "static" : "loadable",
+               tc_result_name(result));
         return tc_return(kTCReturnError, IMAGE4_COMPONENT_TC, (uint32_t)result);
     }
     if (cache_count >= IMAGE4_MAX_CACHES) {
@@ -88,6 +121,15 @@ static TCReturn_t tc_add(TrustCacheRuntime_t *runtime, TCType_t type, TrustCache
     cache_count++;
     if (runtime != NULL) {
         runtime->numCaches = cache_count;
+    }
+    {
+        char uuid[2 * TC_UUID_SIZE + 1];
+        hex(uuid, validated.uuid, TC_UUID_SIZE);
+        printf(
+            "Image4: %s trust cache loaded: %u entries, key id %u, uuid %s\n",
+            static_load ? "static" : "loadable", validated.entry_count,
+            (unsigned)(data[24] | (data[25] << 8) | (data[26] << 16) | ((uint32_t)data[27] << 24)),
+            uuid);
     }
     return tc_ok();
 }
@@ -295,7 +337,7 @@ static TCReturn_t tc_extract_module(TrustCache_t *trustCache, const uint8_t *dat
     if (trustCache == NULL || dataAddr == NULL || dataSize == 0) {
         return tc_return(kTCReturnInvalidParam, IMAGE4_COMPONENT_TC, 0);
     }
-    result = tc_validate(dataAddr, dataSize, tc_production_public_key, TC_KEY_ID, &validated);
+    result = tc_check(dataAddr, dataSize, &validated);
     if (result != TC_OK) {
         return tc_return(kTCReturnError, IMAGE4_COMPONENT_TC, (uint32_t)result);
     }
@@ -517,9 +559,30 @@ static const amfi_t amfi_interface = {
         },
 };
 
+/*
+ * The trust cache a cdhash is in, for the MAC policy (Image4Policy.c):
+ * static caches first, as query does. Returns the cache's type, or
+ * kTCTypeInvalid when no cache holds the cdhash.
+ */
+TCType_t image4_lookup(const uint8_t cdhash[TC_HASH_SIZE])
+{
+    TrustCacheQueryToken_t token;
+    TCReturn_t result = tc_query(NULL, kTCQueryTypeAll, cdhash, &token);
+
+    if (result.error != kTCReturnSuccess || token.trustCache == NULL) {
+        return kTCTypeInvalid;
+    }
+    return token.trustCache->type;
+}
+
+void image4_hex(char *out, const uint8_t *bytes, size_t count)
+{
+    hex(out, bytes, count);
+}
+
 int image4_register(void)
 {
     img4_interface_register(&image4_interface);
     amfi_interface_register(&amfi_interface);
-    return 0;
+    return image4_policy_register();
 }

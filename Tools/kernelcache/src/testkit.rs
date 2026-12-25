@@ -16,6 +16,8 @@ pub struct SegmentSpec {
     pub maxprot: u32,
     pub initprot: u32,
     pub sections: Vec<(String, usize, usize)>,
+    pub section_flags: Vec<u32>,
+    pub vmsize: Option<u64>,
 }
 
 impl SegmentSpec {
@@ -27,11 +29,27 @@ impl SegmentSpec {
             initprot,
             body: body.to_vec(),
             sections: Vec::new(),
+            section_flags: Vec::new(),
+            vmsize: None,
         }
     }
 
     pub fn section(mut self, name: &str, offset: usize, size: usize) -> Self {
         self.sections.push((name.to_string(), offset, size));
+        self.section_flags.push(0);
+        self
+    }
+
+    /// A section of instructions (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS).
+    pub fn code_section(mut self, name: &str, offset: usize, size: usize) -> Self {
+        self.sections.push((name.to_string(), offset, size));
+        self.section_flags.push(0x8000_0400);
+        self
+    }
+
+    /// The segment's vmsize, instead of its file size rounded to a page.
+    pub fn vmsize(mut self, vmsize: u64) -> Self {
+        self.vmsize = Some(vmsize);
         self
     }
 }
@@ -57,6 +75,9 @@ pub struct FixtureSpec {
     pub uuid: Option<[u8; 16]>,
     pub flags: u32,
     pub extra_commands: Vec<Vec<u8>>,
+    /// linkedit_data_command payloads (cmd, bytes), placed after the
+    /// relocations in __LINKEDIT.
+    pub linkedit_blobs: Vec<(u32, Vec<u8>)>,
 }
 
 impl FixtureSpec {
@@ -110,6 +131,11 @@ impl FixtureSpec {
         self
     }
 
+    pub fn linkedit_blob(mut self, cmd: u32, bytes: Vec<u8>) -> Self {
+        self.linkedit_blobs.push((cmd, bytes));
+        self
+    }
+
     pub fn build(&self) -> Vec<u8> {
         build_fixture(self)
     }
@@ -127,6 +153,7 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
     for command in &spec.extra_commands {
         cmds_len += command.len();
     }
+    cmds_len += spec.linkedit_blobs.len() * 16;
     let header_len = 32usize;
     let body_start_text = header_len + cmds_len;
 
@@ -150,6 +177,8 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
     for command in &spec.extra_commands {
         load.extend_from_slice(command);
     }
+    let blobs_at = load.len();
+    load.resize(load.len() + spec.linkedit_blobs.len() * 16, 0);
     assert_eq!(load.len(), cmds_len);
 
     let last_linkedit = spec
@@ -213,6 +242,13 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
         file.extend_from_slice(&address.to_le_bytes());
         file.extend_from_slice(&info.to_le_bytes());
     }
+    for (index, (cmd, bytes)) in spec.linkedit_blobs.iter().enumerate() {
+        let at = round_up(file.len(), 8);
+        file.resize(at, 0);
+        file.extend_from_slice(bytes);
+        let command = linkedit_command(*cmd, at as u32, bytes.len() as u32);
+        load[blobs_at + index * 16..blobs_at + index * 16 + 16].copy_from_slice(&command);
+    }
     let tail_end = file.len();
 
     for (index, segment) in spec.segments.iter().enumerate() {
@@ -224,7 +260,9 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
         } else {
             segment.body.len()
         };
-        let vmsize = round_up(filesize.max(1), 0x1000) as u64;
+        let vmsize = segment
+            .vmsize
+            .unwrap_or(round_up(filesize.max(1), 0x1000) as u64);
         let at = segment_cmd_at[index];
         put_u32(&mut load, at, LC_SEGMENT_64);
         put_u32(&mut load, at + 4, 72 + segment.sections.len() as u32 * 80);
@@ -249,6 +287,7 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
             put_u64(&mut load, base + 32, addr);
             put_u64(&mut load, base + 40, *size as u64);
             put_u32(&mut load, base + 48, (body_start + offset) as u32);
+            put_u32(&mut load, base + 64, segment.section_flags[sect_index]);
         }
     }
     put_u32(&mut load, symtab_at, LC_SYMTAB);
@@ -267,7 +306,8 @@ fn build_fixture(spec: &FixtureSpec) -> Vec<u8> {
     let ncmds = seg_count as u32
         + 2
         + spec.uuid.map(|_| 1).unwrap_or(0) as u32
-        + spec.extra_commands.len() as u32;
+        + spec.extra_commands.len() as u32
+        + spec.linkedit_blobs.len() as u32;
     let mut header = vec![0u8; 32];
     put_u32(&mut header, 0, MH_MAGIC_64);
     put_u32(&mut header, 4, spec.cputype);

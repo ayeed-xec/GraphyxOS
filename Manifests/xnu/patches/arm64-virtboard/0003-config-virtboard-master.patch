@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: VIRTBOARD's configuration differences live in xnu's own MASTER file. doconf
+#      gets a SOC_IS_VIRTBOARD symbol that it always defines or undefines (as it
+#      does SOC_IS_VIRTUALIZED), so unifdef resolves the new branches for every
+#      board and no other board's configuration changes. virtboard selects the
+#      published classic pmap and assembly (nos_arm_asm, nos_arm_pmap) that
+#      Apple boards take from a closed archive, and no CPU counters (Apple
+#      PMU). The amcc_rorgn sources are not published and VIRTBOARD has no
+#      kernel integrity regions, so they move behind a new nos_arm_rorgn
+#      option that no configuration sets.
+# fate: permanent while VIRTBOARD is a board.
+--- a/SETUP/config/doconf
++++ b/SETUP/config/doconf
+@@ -76,6 +76,7 @@
+ set DEF_SEED=""
+ set DEF_EXCLAVES="-UMASTER_CONFIG_ENABLE_EXCLAVES"
+ set DEF_SPTM="-UMASTER_CONFIG_ENABLE_SPTM"
++set DEF_VIRTBOARD="-USOC_IS_VIRTBOARD"
+ set DEF_BUILD=""
+ set DEF_TAG=""
+ 
+@@ -113,6 +114,11 @@
+ 	    else
+ 	        set DEF_AVP="-USOC_IS_VIRTUALIZED"
+ 	    endif
++	    if ("$SOC_CONFIG" == "virtboard") then
++	        set DEF_VIRTBOARD="-DSOC_IS_VIRTBOARD"
++	    else
++	        set DEF_VIRTBOARD="-USOC_IS_VIRTBOARD"
++	    endif
+ 	    shift
+ 	    breaksw
+ 	case "-platform":
+@@ -209,7 +215,7 @@
+     cat $MASTER $MASTER_CPU - \
+         $MASTER $MASTER_CPU \
+     | \
+-    unifdef -t -DPLATFORM_${PLATFORM} -DCPU_$cpu -DSOC_CONFIG_${SOC_CONFIG} -DSYS_${SYS} $DEF_AVP $DEF_SEED $DEF_EXCLAVES $DEF_SPTM $DEF_BUILD $DEF_TAG - \
++    unifdef -t -DPLATFORM_${PLATFORM} -DCPU_$cpu -DSOC_CONFIG_${SOC_CONFIG} -DSYS_${SYS} $DEF_AVP $DEF_VIRTBOARD $DEF_SEED $DEF_EXCLAVES $DEF_SPTM $DEF_BUILD $DEF_TAG - \
+     | \
+     sed -n \
+ 	-e "/^+/{" \
+--- a/config/MASTER.arm64.MacOSX
++++ b/config/MASTER.arm64.MacOSX
+@@ -18,6 +18,8 @@
+ #  ARM_EXTRAS_BASE = [ config_sptm config_sptm_iommu config_exclaves ]
+ #elif MASTER_CONFIG_ENABLE_SPTM
+ #  ARM_EXTRAS_BASE = [ config_sptm config_sptm_iommu ]
++#elif SOC_IS_VIRTBOARD
++#  ARM_EXTRAS_BASE = [ config_pmap_ppl nos_arm_asm nos_arm_pmap ]
+ #else
+ #  ARM_EXTRAS_BASE = [ config_pmap_ppl ]
+ #endif
+@@ -58,9 +60,9 @@
+ #  LIBKERN_RELEASE =[ LIBKERN_BASE zlib ]
+ #  LIBKERN_DEV =    [ LIBKERN_BASE zlib iotracking ]
+ #  LIBKERN_DEBUG =  [ LIBKERN_BASE zlib iotracking ]
+-#if SOC_IS_VIRTUALIZED
++#if SOC_IS_VIRTUALIZED || SOC_IS_VIRTBOARD
+ #  CPU_COUNTERS_BASE = [ ]
+-#else /*!SOC_IS_VIRTUALIZED*/
++#else /*!(SOC_IS_VIRTUALIZED || SOC_IS_VIRTBOARD)*/
+ #  CPU_COUNTERS_BASE = [ config_cpu_counters config_pervasive_cpi config_pervasive_energy ]
+ #endif /*SOC_IS_VIRTUALIZED*/
+ #  PERF_DBG_BASE =  [ config_dtrace mach_kdp config_serial_kdp kdp_interactive_debugging config_kdp_coredump_encryption CPU_COUNTERS_BASE kperf ]
+--- a/config/MASTER
++++ b/config/MASTER
+@@ -330,6 +330,7 @@
+ 
+ options   NOS_ARM_ASM			# <nos_arm_asm>
+ options   NOS_ARM_PMAP			# <nos_arm_pmap>
++options   NOS_ARM_RORGN			# <nos_arm_rorgn>
+ 
+ # support dynamic signing of code
+ #
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -35,10 +35,10 @@
+ osfmk/arm64/WKdmData.s		standard
+ osfmk/arm64/lz4_decode_arm64.s  standard
+ osfmk/arm64/lz4_encode_arm64.s  standard
+-osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
+-osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm
++osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl nos_arm_rorgn
++osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl nos_arm_rorgn
++osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm nos_arm_rorgn
++osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm nos_arm_rorgn
+ osfmk/arm64/bcopy.s standard
+ osfmk/arm64/bzero.s standard
+ osfmk/arm/caches.c		standard

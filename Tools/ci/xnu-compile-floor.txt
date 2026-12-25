@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 x86_64 1065
-arm64 1023
+arm64 1080

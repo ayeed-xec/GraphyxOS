@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 #include "acpi.h"
+#if defined(__aarch64__)
+#include "adt-arm64.h"
+#endif
 #include "boot_args.h"
 #include "cmdline.h"
 #include "dtree.h"
@@ -106,7 +109,7 @@ static int read_all(void *file, uint8_t **data_out, uint64_t *size_out)
     return 0;
 }
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 // Size of a file open for reading, leaving it at offset 0.
 static int query_file_size(void *file, uint64_t *size_out)
 {
@@ -142,6 +145,27 @@ static int read_into(void *file, void *dst, uint64_t size)
         remaining -= chunk;
     }
     return 0;
+}
+
+// The static trust cache region xnu's load_static_trust_cache() reads
+// (bsd/kern/kern_trustcache.c): a trust_cache_offsets_t, {uint32_t num_caches,
+// uint32_t offsets[num_caches]} packed (bsd/sys/trust_caches.h), then the
+// modules. The loader carries one module, the TCHE image, right after it.
+#define TRUST_CACHE_OFFSETS_BYTES 8u
+// TCHE v1 holds at most 4096 entries: 64 + 4096 * 32 + 64 bytes.
+#define TRUST_CACHE_MAX_BYTES 131200u
+
+// The image is read whole as soon as the file is open, so the handle is closed
+// on every path, and copied into the arena once it is laid out.
+static uint8_t trust_cache_image[TRUST_CACHE_MAX_BYTES];
+
+// Fills the trust cache region at dst: the offsets table, then the image.
+static void place_trust_cache(void *dst, uint64_t size)
+{
+    uint32_t *offsets = dst;
+    offsets[0] = 1;
+    offsets[1] = TRUST_CACHE_OFFSETS_BYTES;
+    copy_bytes((uint8_t *)dst + TRUST_CACHE_OFFSETS_BYTES, trust_cache_image, size);
 }
 
 static const char default_command_line[] = "bootline w1-harness debug=0x14e";
@@ -438,10 +462,13 @@ static int tree_begin(struct boot_tree *tree)
     int acpi = acpi_present(gST);
     if (dt_prop(&tree->dt, tree->root, "compatible", acpi ? compatible_acpi : compatible_plain,
                 acpi ? sizeof(compatible_acpi) : sizeof(compatible_plain)) != 0)
-#else
-    if (dt_string(&tree->dt, tree->root, "compatible", "graphyx,vm") != 0)
-#endif
         return -1;
+#elif !defined(__aarch64__)
+    // (arm64 names the root once it knows whether the firmware described an
+    // VIRTBOARD machine: tree_arm64.)
+    if (dt_string(&tree->dt, tree->root, "compatible", "graphyx,vm") != 0)
+        return -1;
+#endif
     if (dt_string(&tree->dt, tree->chosen, "boot-args", command_line) != 0)
         return -1;
     // NVRAM geometry and contents for IONVRAM's CHRP handler (IONVRAM.cpp:1304
@@ -455,6 +482,120 @@ static int tree_begin(struct boot_tree *tree)
         return -1;
     return 0;
 }
+
+#if defined(__aarch64__)
+// EFI_DTB_TABLE_GUID b1b621d5-f19c-41a5-830b-d9152c69aae0, as stored.
+static const uint8_t dtb_guid[16] = {0xd5, 0x21, 0xb6, 0xb1, 0x9c, 0xf1, 0xa5, 0x41,
+                                     0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0};
+
+static const void *firmware_dtb(void)
+{
+    const struct efi_configuration_table *tables = gST->configuration_table;
+    efi_uintn count = tables != 0 ? gST->number_of_table_entries : 0;
+    for (efi_uintn i = 0; i < count; i++) {
+        uint32_t same = 1;
+        for (uint32_t b = 0; b < 16; b++)
+            same &= tables[i].guid[b] == dtb_guid[b];
+        if (same)
+            return tables[i].table;
+    }
+    return 0;
+}
+
+static int boot_args_have(const char *word)
+{
+    uint64_t n = string_length(word);
+    for (uint64_t i = 0; command_line[i] != 0; i++) {
+        if (i != 0 && command_line[i - 1] != ' ')
+            continue;
+        uint64_t k = 0;
+        while (k < n && command_line[i + k] == word[k])
+            k++;
+        if (k == n)
+            return 1;
+    }
+    return 0;
+}
+
+/*
+ * The VIRTBOARD Apple device tree (design-arm64-board.md 4.3) when the firmware
+ * publishes QEMU virt's FDT (it does with -machine virt,acpi=off). Without
+ * one the tree keeps the minimal shape the arm64 test kernels check.
+ * *virtboard says which was built.
+ */
+static int tree_arm64(struct boot_tree *tree, int *virtboard)
+{
+    struct device_tree *dt = &tree->dt;
+    const void *blob = firmware_dtb();
+    *virtboard = 0;
+    if (blob == 0) {
+        serial_puts("LOADER fdt none\n");
+        return dt_string(dt, tree->root, "compatible", "graphyx,vm");
+    }
+    struct fdt fdt;
+    // The table holds the blob and nothing says how big it may be; the
+    // header's totalsize bounds every read, so 16 MiB is only a ceiling.
+    if (fdt_open(&fdt, blob, 16ull << 20) != 0) {
+        serial_puts("LOADER ERR fdt header\n");
+        return -1;
+    }
+    static struct arm64_platform platform;
+    int err = arm64_platform_from_fdt(&fdt, &platform);
+    if (err == ARM64_FDT_SMP)
+        serial_puts("LOADER ERR the VIRTBOARD board boots one CPU only (QEMU -smp 1)\n");
+    if (err != ARM64_FDT_OK) {
+        serial_puts("LOADER ERR fdt platform=");
+        serial_hex16((uint32_t)err);
+        serial_puts("\n");
+        return -1;
+    }
+    // Four independent draws fill the 256 bytes arm64 xnu asks for. Each
+    // must find a firmware or CPU source, as the one x86_64 draw must: a
+    // failed draw leaves its 64 bytes zero, and QEMU's /chosen rng-seed only
+    // covers the first 32 bytes, so it is mixed in but never stands in for
+    // a draw.
+    static uint8_t seed[ADT_SEED_LENGTH];
+    uint32_t sources = 0;
+    int draw_failed = 0;
+    for (uint32_t at = 0; at < ADT_SEED_LENGTH; at += RANDOM_SEED_LENGTH) {
+        uint32_t draw = random_seed(gBS, seed + at);
+        if (draw == 0)
+            draw_failed = 1;
+        sources |= draw;
+    }
+    for (uint32_t i = 0; i < platform.fdt_seed_len; i++)
+        seed[i] ^= platform.fdt_seed[i];
+    if (platform.fdt_seed_len != 0)
+        sources |= 0x100u; // QEMU's /chosen rng-seed, mixed in
+    serial_puts("LOADER random-seed sources=");
+    serial_hex16(sources);
+    serial_puts("\n");
+    if (draw_failed) {
+        serial_puts("LOADER ERR random-seed\n");
+        return -1;
+    }
+    uint64_t cntfrq = 0;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
+    int debug_enabled = boot_args_have("debug=");
+    if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
+                        debug_enabled) != 0)
+        return -1;
+    // /chosen/memory-map: {physical address, length} as two 64-bit words
+    // (DTMemoryMapRange); filled in once the arena is laid out.
+    static const uint64_t no_range[2] = {0, 0};
+    tree->memory_map = dt_node(dt, tree->chosen, "memory-map");
+    if (tree->memory_map < 0 ||
+        dt_prop(dt, tree->memory_map, "DeviceTree", no_range, sizeof(no_range)) != 0)
+        return -1;
+    serial_field("LOADER adt virtboard soc-base=", platform.soc_base);
+    serial_field(" gicd=", platform.gicd);
+    serial_field(" uart=", platform.uart);
+    serial_field(" cntfrq=", cntfrq);
+    serial_puts(debug_enabled ? " debug-enabled=1\n" : " debug-enabled=0\n");
+    *virtboard = 1;
+    return 0;
+}
+#endif
 
 static int tree_cpus(struct boot_tree *tree)
 {
@@ -554,17 +695,19 @@ static const char *table_alias(const char *guid)
 static int tree_x86_64(struct boot_tree *tree, const struct firmware_info *fw)
 {
     struct device_tree *dt = &tree->dt;
-    static const uint32_t no_range[2] = {0, 0};
 
     if (dt_prop(dt, tree->chosen, "random-seed", fw->seed, RANDOM_SEED_LENGTH) != 0)
         return -1;
     // /chosen/memory-map: one property per range of loader memory, {physical
-    // address, length}. The device tree's own range is filled in once the
-    // arena is laid out. A later stage adds RAMDisk, Driver-<address> and
-    // kernel-collection ranges here the same way.
+    // address, length}: RAMDisk and TrustCache are filled in once the arena is
+    // laid out. There is no DeviceTree entry (ADR-165): IODeviceTreeAlloc reads
+    // it as two vm_offset_t (iokit/Kernel/IODeviceTreeSupport.cpp:124) but
+    // accepts only an 8-byte property (:189-192), so on x86_64 it took
+    // {paddr | size << 32, the next property's bytes} and ml_static_mfree freed
+    // live kernel memory. Without the entry xnu keeps the flattened tree, which
+    // load_static_trust_cache reads; the tree's arena pages are never reused.
     tree->memory_map = dt_node(dt, tree->chosen, "memory-map");
-    if (tree->memory_map < 0 ||
-        dt_prop(dt, tree->memory_map, "DeviceTree", no_range, sizeof(no_range)) != 0)
+    if (tree->memory_map < 0)
         return -1;
 
     int efi = dt_node(dt, tree->root, "efi");
@@ -898,6 +1041,7 @@ static void boot_args_begin(const struct boot_plan *plan, struct xnu_boot_args *
 #if defined(__aarch64__)
     ba->physBase = plan->image.base_paddr;
     ba->virtBase = plan->image.base_vaddr;
+    // A whole 16 KiB kernel page past the arena (efi_main sizes it so).
     ba->topOfKernelData = plan->arena.end;
 #else
     ba->efiMode = BOOT_ARGS_EFIMODE64;
@@ -970,8 +1114,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     read_config(sfs);
     set_command_line(loaded);
 
+    // Each list ends with an empty string, the loop's stop.
     static const char paths[] = "\\system\\kernelcache\0\\system\\kernel\0"
-                                "\\system\\kernel.elf\0\\kernel.elf\0\\kernel";
+                                "\\system\\kernel.elf\0\\kernel.elf\0\\kernel\0";
     void *file = 0;
     const char *opened = 0;
     for (const char *p = paths; *p != 0; p += string_length(p) + 1) {
@@ -1001,8 +1146,8 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     // its place in the arena once that exists, so no pool block can sit there.
     void *ramdisk_file = 0;
     uint64_t ramdisk_size = 0;
-#if defined(__x86_64__)
-    static const char ramdisk_paths[] = "\\system\\ramdisk.dmg\0\\ramdisk.dmg";
+#if defined(__x86_64__) || defined(__aarch64__)
+    static const char ramdisk_paths[] = "\\system\\ramdisk.dmg\0\\ramdisk.dmg\0";
     const char *ramdisk_opened = 0;
     for (const char *p = ramdisk_paths; *p != 0; p += string_length(p) + 1) {
         if (open_file(sfs, p, &ramdisk_file) == 0) {
@@ -1011,14 +1156,45 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         }
     }
     if (ramdisk_file) {
+        serial_puts("LOADER ramdisk ");
+        serial_puts(ramdisk_opened);
         if (query_file_size(ramdisk_file, &ramdisk_size) != 0 || ramdisk_size > 0xffffffffull) {
+            serial_puts("\n");
             ((struct efi_file_protocol *)ramdisk_file)->close(ramdisk_file);
             boot_fail("ramdisk-size", EFI_BAD_BUFFER_SIZE);
             return EFI_LOAD_ERROR;
         }
-        serial_puts("LOADER ramdisk ");
-        serial_puts(ramdisk_opened);
         serial_field(" size=", ramdisk_size);
+        serial_puts("\n");
+    }
+#endif
+
+    // An optional static trust cache (ADR-165): a signed TCHE image built
+    // with the kernel. The loader does not judge it; Image4 checks its
+    // signature when xnu's load_static_trust_cache() hands it over, and a
+    // refused one stops the boot there.
+    uint64_t trust_cache_size = 0;
+    int have_trust_cache = 0;
+#if defined(__x86_64__) || defined(__aarch64__)
+    void *trust_cache_file = 0;
+    static const char trust_cache_path[] = "\\system\\trustcache.img";
+    if (open_file(sfs, trust_cache_path, &trust_cache_file) == 0) {
+        if (query_file_size(trust_cache_file, &trust_cache_size) != 0 || trust_cache_size == 0 ||
+            trust_cache_size > TRUST_CACHE_MAX_BYTES) {
+            ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
+            boot_fail("trust-cache-size", EFI_BAD_BUFFER_SIZE);
+            return EFI_LOAD_ERROR;
+        }
+        int tc_status = read_into(trust_cache_file, trust_cache_image, trust_cache_size);
+        ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
+        if (tc_status != 0) {
+            boot_fail("trust-cache-read", EFI_LOAD_ERROR);
+            return EFI_LOAD_ERROR;
+        }
+        have_trust_cache = 1;
+        serial_puts("LOADER trust cache ");
+        serial_puts(trust_cache_path);
+        serial_field(" size=", trust_cache_size);
         serial_puts("\n");
     }
 #endif
@@ -1086,10 +1262,32 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     if (tree_ok && ramdisk_size != 0 &&
         dt_prop(&tree.dt, tree.memory_map, "RAMDisk", ramdisk_zero, sizeof(ramdisk_zero)) != 0)
         tree_ok = 0;
+    // load_static_trust_cache() reads TrustCache as a DTTrustCacheRange,
+    // {vm_offset_t paddr, size_t length} (bsd/sys/trust_caches.h).
+    static const uint64_t trust_cache_zero[2] = {0, 0};
+    if (tree_ok && trust_cache_size != 0 &&
+        dt_prop(&tree.dt, tree.memory_map, "TrustCache", trust_cache_zero,
+                sizeof(trust_cache_zero)) != 0)
+        tree_ok = 0;
 #else
     tree_ok = tree_ok && dt_string(&tree.dt, tree.chosen, "firmware-vendor", "GRAPHYX") == 0;
 #endif
-    tree_ok = tree_ok && tree_cpus(&tree) == 0;
+#if defined(__aarch64__)
+    int virtboard = 0;
+    tree_ok = tree_ok && tree_arm64(&tree, &virtboard) == 0;
+    static const uint64_t ramdisk_zero64[2] = {0, 0};
+    if (tree_ok && virtboard && ramdisk_size != 0 &&
+        dt_prop(&tree.dt, tree.memory_map, "RAMDisk", ramdisk_zero64, sizeof(ramdisk_zero64)) != 0)
+        tree_ok = 0;
+    // The trust cache rides on the VIRTBOARD board only (ADR-173): the same
+    // {u64 paddr, u64 length} DTTrustCacheRange as on x86_64.
+    if (tree_ok && trust_cache_size != 0 &&
+        (!virtboard || dt_prop(&tree.dt, tree.memory_map, "TrustCache", ramdisk_zero64,
+                               sizeof(ramdisk_zero64)) != 0))
+        tree_ok = 0;
+    if (!virtboard)
+#endif
+        tree_ok = tree_ok && tree_cpus(&tree) == 0;
     uint32_t tree_size = tree_ok ? dt_size(&tree.dt) : 0;
     if (tree_size == 0) {
         boot_fail("device-tree", EFI_BAD_BUFFER_SIZE);
@@ -1112,17 +1310,40 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         runtime_pages = count_runtime_pages(&snap) + RUNTIME_SLACK_PAGES;
 #endif
     uint64_t map_bytes = snap.size + MAP_SLACK_DESCRIPTORS * snap.descriptor_size;
-    if (arena_layout(plan.image_end, tree_size, map_bytes, ramdisk_size, runtime_pages,
-                     &plan.arena) != 0) {
+    uint64_t trust_cache_bytes =
+        trust_cache_size != 0 ? TRUST_CACHE_OFFSETS_BYTES + trust_cache_size : 0;
+#if defined(__aarch64__)
+    // XNU maps a RAMDisk root in kernel pages, 16 KiB on arm64 (mockfs).
+    const uint64_t ramdisk_align = 0x4000;
+#else
+    const uint64_t ramdisk_align = EFI_PAGE_SIZE;
+#endif
+    if (arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
+                             trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
         gBS->free_pool(snap.buf);
         boot_fail("arena", EFI_BAD_BUFFER_SIZE);
         return EFI_LOAD_ERROR;
     }
+#if defined(__aarch64__)
+    // arm_vm_physmap_init (arm_vm_init.c, ARM_LARGE_MEMORY) maps the physical
+    // aperture in two runs, each moved up to agree with its physical address
+    // modulo 32 MiB, and asserts they end within physBase + memSize from a
+    // randomly slid start. That holds when topOfKernelData lies at least
+    // 32 MiB above the kernel's lowest page, so the arena reaches that far
+    // (the extra pages are reserved with it and stay unused) and ends on a
+    // 16 KiB kernel page.
+    {
+        uint64_t floor = plan.image.base_paddr + 0x2000000ull;
+        uint64_t end = (plan.arena.end + 0x3fffull) & ~0x3fffull;
+        plan.arena.end = end > floor ? end : floor;
+    }
+#endif
     serial_field("LOADER arena base=", plan.arena.base);
     serial_field(" device-tree=", plan.arena.device_tree);
     serial_field(" memory-map=", plan.arena.memory_map);
     serial_field(" ramdisk=", plan.arena.ramdisk);
     serial_field(" ramdisk-pages=", plan.arena.ramdisk_pages);
+    serial_field(" trust-cache=", plan.arena.trust_cache);
     serial_field(" runtime=", plan.arena.runtime);
     serial_field(" end=", plan.arena.end);
     serial_puts("\n");
@@ -1152,6 +1373,8 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 return EFI_LOAD_ERROR;
             }
         }
+        if (have_trust_cache)
+            place_trust_cache(staged_address(&plan, plan.arena.trust_cache), trust_cache_size);
     }
 #endif
     if (!plan.staged) {
@@ -1189,6 +1412,8 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 return EFI_LOAD_ERROR;
             }
         }
+        if (have_trust_cache)
+            place_trust_cache((void *)(uintptr_t)plan.arena.trust_cache, trust_cache_size);
     }
 
     struct xnu_boot_args *ba = staged_address(&plan, plan.arena.boot_args);
@@ -1200,12 +1425,40 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     ba->deviceTreeP = (uint32_t)plan.arena.device_tree;
 #endif
     ba->deviceTreeLength = tree_size;
-#if defined(__x86_64__)
-    const uint32_t tree_range[2] = {(uint32_t)plan.arena.device_tree, tree_size};
-    if (dt_set(&tree.dt, tree.memory_map, "DeviceTree", tree_range, sizeof(tree_range)) != 0) {
-        boot_fail("device-tree-range", EFI_BAD_BUFFER_SIZE);
-        return EFI_LOAD_ERROR;
+#if defined(__aarch64__)
+    if (virtboard) {
+        const uint64_t tree_range[2] = {plan.arena.device_tree, tree_size};
+        if (dt_set(&tree.dt, tree.memory_map, "DeviceTree", tree_range, sizeof(tree_range)) != 0) {
+            boot_fail("device-tree-range", EFI_BAD_BUFFER_SIZE);
+            return EFI_LOAD_ERROR;
+        }
+        if (ramdisk_size != 0) {
+            // ADR-130's rule on arm64 too: mdevadd registers whole pages.
+            const uint64_t ramdisk_range[2] = {plan.arena.ramdisk,
+                                               plan.arena.ramdisk_pages * EFI_PAGE_SIZE};
+            if (dt_set(&tree.dt, tree.memory_map, "RAMDisk", ramdisk_range,
+                       sizeof(ramdisk_range)) != 0) {
+                boot_fail("ramdisk-range", EFI_BAD_BUFFER_SIZE);
+                return EFI_LOAD_ERROR;
+            }
+        }
+        if (trust_cache_size != 0) {
+            // The exact length, as on x86_64 (ADR-165). It lies above the
+            // kernel, past segLOWEST: a DEVELOPMENT kernel accepts that
+            // (arm_vm_init.c), a RELEASE one would panic (ADR-173).
+            const uint64_t trust_cache_range[2] = {plan.arena.trust_cache, trust_cache_bytes};
+            if (dt_set(&tree.dt, tree.memory_map, "TrustCache", trust_cache_range,
+                       sizeof(trust_cache_range)) != 0) {
+                boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
+                return EFI_LOAD_ERROR;
+            }
+            serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+            serial_field(" length=", trust_cache_bytes);
+            serial_puts(" modules=1\n");
+        }
     }
+#endif
+#if defined(__x86_64__)
     if (ramdisk_size != 0) {
         // xnu's mdevadd registers whole pages and mockfs reports that size, so
         // hand it the padded region; the arena zero-fills the tail of the page.
@@ -1216,6 +1469,19 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
             boot_fail("ramdisk-range", EFI_BAD_BUFFER_SIZE);
             return EFI_LOAD_ERROR;
         }
+    }
+    if (trust_cache_size != 0) {
+        // The exact length: xnu hands the module everything from its offset to
+        // the end of the range, and TCHE refuses trailing bytes.
+        const uint64_t trust_cache_range[2] = {plan.arena.trust_cache, trust_cache_bytes};
+        if (dt_set(&tree.dt, tree.memory_map, "TrustCache", trust_cache_range,
+                   sizeof(trust_cache_range)) != 0) {
+            boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
+            return EFI_LOAD_ERROR;
+        }
+        serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+        serial_field(" length=", trust_cache_bytes);
+        serial_puts(" modules=1\n");
     }
 #endif
 

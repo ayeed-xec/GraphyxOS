@@ -16,15 +16,25 @@ shift
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
 
+target=$arch-graphyx
+# arm64 is the VIRTBOARD board (ADR-11): plain arm64, xnu's own machine config
+# from the arm64-virtboard patch series, and a KDKROOT that holds our board
+# support (Manifests/xnu/KernelSupport/VIRTBOARD) instead of Apple's Kernel Debug
+# Kit. It builds DEVELOPMENT: a RELEASE arm64 kernel refuses the static T0
+# (bsd/kern/mach_loader.c), so DEVELOPMENT is the configuration that boots.
 case "$arch" in
-    x86_64) configs=(ARCH_CONFIGS=X86_64) ;;
-    arm64) configs=(ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=VMAPPLE) ;;
+    x86_64) configs=(ARCH_CONFIGS=X86_64 KERNEL_CONFIGS=RELEASE) ;;
+    arm64)
+        kdk=$run/$target/kdk
+        kernel_configs=DEVELOPMENT
+        configs=(ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=VIRTBOARD ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64
+            KDKROOT="$kdk" KERNEL_CONFIGS="$kernel_configs")
+        ;;
     *)
         echo "error: arch must be x86_64 or arm64, not $arch" >&2
         exit 2
         ;;
 esac
-target=$arch-graphyx
 
 bsdutils=$(dirname "$(command -v byacc)")/../libexec/bsdutils
 PATH=$bsdutils:$PATH
@@ -121,6 +131,11 @@ BUILD_DIR=$run "$FORGE" build xnu -t "$target" --ninja-only
 "$FORGE" sdk -t "$target" >/dev/null
 
 src=$run/$target/xnu/src
+if [ "$arch" = arm64 ]; then
+    # KernelSupport headers (start.s's tunables, pmap.c's SART) are on every
+    # unit's include path through KDKROOT, so they are staged before any pass.
+    bash Manifests/xnu/KernelSupport/VIRTBOARD/build.sh stage "$kdk"
+fi
 # xnu's config generator is a csh script with #!/bin/csh; hosts without
 # /bin/csh (Linux build servers) run the copy in this build through the csh
 # that the check above found on PATH. The pristine tree is not touched.
@@ -226,7 +241,7 @@ done
 # static destructor would be registered through __cxa_atexit, which the kernel
 # does not have.
 vars=(SRCROOT="$src" OBJROOT="$obj" DSTROOT="$run/$target/xnu/dst"
-    "${configs[@]}" KERNEL_CONFIGS=RELEASE PLATFORM=MacOSX
+    "${configs[@]}" PLATFORM=MacOSX
     RC_DARWIN_KERNEL_VERSION=12377.121.6
     MIGCC="$(type -P clang)" CC="clang --target=$target-macosx" CXX="clang++ --target=$target-macosx"
     OTHER_IIG_FLAGS="--target=$target-macosx"
@@ -255,13 +270,21 @@ hdrs=0
     make -k -j"$jobs" --output-sync=target "${vars[@]}" exporthdrs || exit 3
     bash "$root/Manifests/libfirehose_kernel/build.sh" archive "$arch" "$root/build/vendor/apple-libdispatch" \
         "$src" "$obj" "$ksdk" || exit 4
+    if [ "$arch" = arm64 ]; then
+        # The board archive the kernel link force-loads (MakeInc.def), built
+        # against the headers the first pass exported.
+        for config in $kernel_configs; do
+            bash "$root/Manifests/xnu/KernelSupport/VIRTBOARD/build.sh" lib "$kdk" "$config" "$src" "$obj" \
+                "$ld64_bin/cctools-libtool" || exit 5
+        done
+    fi
     # The Kernel.framework kexts compile against (ADR-P7): DSTROOT already
     # carries exporthdrs' Headers; an installhdrs pass adds PrivateHeaders and
     # stops before the kernel link.
     make -k -j"$jobs" --output-sync=target "${vars[@]}" "$@"
 ) >"$run/$target/make.log" 2>&1 || code=$?
 case $code in
-    3 | 4) hdrs=$code ;;
+    3 | 4 | 5) hdrs=$code ;;
 esac
 
 # xnu's own units: not the SETUP programs, not libfirehose_kernel's object. A

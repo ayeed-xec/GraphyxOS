@@ -46,11 +46,10 @@ static int macho_phys(uint64_t vaddr, uint64_t size, uint64_t *paddr)
     // the whole image must also lie below 4 GB.
     return kernel_slide(vaddr, size, KERNEL_BASE_X86_64, paddr);
 #elif defined(__aarch64__)
-    // PA = VA - 0xfffffe0000000000 (MakeInc.def's ARM64_LINK_ADDR sits at
-    // 0xfffffe0007004000, so the mach header lands at 0x7004000). The loader
-    // still reports kaddr and ksize in 32-bit fields, so the image stays below
-    // 4 GB.
-    return kernel_slide(vaddr, size, KERNEL_BASE_ARM64, paddr);
+    // PA = VA - 0xfffffe0000000000 + 0x60000000 (kernelimg.h): MakeInc.def's
+    // ARM64_LINK_ADDR 0xfffffe0007004000 lands at 0x67004000, in QEMU virt's
+    // RAM and congruent with the VA modulo 32 MiB. The image stays below 4 GB.
+    return arm64_phys(vaddr, size, paddr);
 #else
     // riscv64 has no rule yet (WP1.2): the other arches' bases would load the
     // kernel at the wrong physical address.
@@ -476,9 +475,13 @@ static int parse_collection(const uint8_t *data, uint64_t size, uint64_t hdr,
             if (ret != 0)
                 return ret;
             if (segname_is(seg, "__TEXT")) {
-                // boot_args.KC_hdrs_vaddr names the mapped header, and the
-                // top-level __TEXT maps the bytes at the header's file offset.
-                if (paddr != hdr)
+                // boot_args.KC_hdrs_vaddr names the mapped header: the
+                // top-level __TEXT maps the bytes at the header's file offset
+                // (x86_64: K_end; arm64: offset 0, at the link address), with
+                // the file-to-physical shift the kernel member's __TEXT has
+                // (x86_64: PA = file offset; arm64: the header's PA).
+                const struct image_segment *ktext = &image->segments[0];
+                if (rd64(seg + 40) != hdr || paddr - hdr != ktext->paddr - ktext->file_offset)
                     return -1;
                 image->kc_hdrs_paddr = paddr;
             }

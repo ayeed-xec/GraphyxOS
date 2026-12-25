@@ -13,6 +13,7 @@ KERNEL=""
 TEST_KERNEL=""
 KERNELCACHE=""
 RAMDISK=""
+TRUSTCACHE=""
 OUTPUT=""
 SIZE=34
 OVMF_DIR=/usr/share/OVMF
@@ -42,6 +43,10 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--ramdisk)
 		RAMDISK="$2"
+		shift 2
+		;;
+	--trustcache)
+		TRUSTCACHE="$2"
 		shift 2
 		;;
 	--output)
@@ -122,6 +127,15 @@ if [[ -n "$RAMDISK" ]]; then
 		exit 2
 	}
 	ESP_FILES+=("SYSTEM/RAMDISK.DMG" "$RAMDISK")
+fi
+if [[ -n "$TRUSTCACHE" ]]; then
+	# The loader publishes \system\trustcache.img as the static trust cache
+	# (/chosen/memory-map TrustCache, ADR-165).
+	[[ -f "$TRUSTCACHE" ]] || {
+		echo "image.sh: no trust cache at $TRUSTCACHE" >&2
+		exit 2
+	}
+	ESP_FILES+=("SYSTEM/TRUSTCACHE.IMG" "$TRUSTCACHE")
 fi
 if [[ -n "$CONFIG" ]]; then
 	# The loader reads \boot.cfg from this volume for its boot arguments.

@@ -110,7 +110,7 @@ for arch in x86_64 arm64; do
     # llvm-lipo cannot name the architecture of a thin archive (it takes one
     # for a bitcode file and crashes), so the member's header is read.
     cpu="X86_64 ALL"
-    [ "$arch" != arm64 ] || cpu="ARM64 E"
+    [ "$arch" != arm64 ] || cpu="ARM64 ALL"
     read -r -a magic <<<"$(llvm-objdump --macho --private-header "$archive" 2>/dev/null | grep -F MH_MAGIC_64)"
     check "$arch: the archive holds a $cpu object (got: ${magic[*]:1:2})" test "${magic[*]:1:2}" = "$cpu"
 
@@ -141,7 +141,7 @@ for arch in x86_64 arm64; do
     # (-I$(SDKROOT)/usr/local/include/kernel), with xnu's exported headers.
     case $arch in
         x86_64) flags=(--target=x86_64-graphyx-macosx -mmacos-version-min=26.0 -arch x86_64 -Dx86_64 -DX86_64 -D__X86_64__ -DLP64 -DPAGE_SIZE_FIXED -mkernel -msoft-float) ;;
-        arm64) flags=(--target=arm64-graphyx-macosx -mmacos-version-min=26.0 -arch arm64e -DARM64_BOARD_CONFIG_VMAPPLE -march=armv8.5a+sme2 -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED -DXNU_BUILT_WITH_BTI -DARM_LARGE_MEMORY=1 -mkernel) ;;
+        arm64) flags=(--target=arm64-graphyx-macosx -mmacos-version-min=26.0 -arch arm64 -DARM64_BOARD_CONFIG_VIRTBOARD -march=armv8.5a -mbranch-protection=bti -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED -DXNU_BUILT_WITH_BTI -DARM_LARGE_MEMORY=1 -mkernel) ;;
     esac
     includes=()
     for dir in libkern osfmk bsd iokit pexpert libsa security san; do

@@ -502,7 +502,8 @@ bool ed25519_verify(const uint8_t signature[64], const uint8_t *message, size_t 
 
 #ifdef ED25519_ENABLE_SIGN
 /*
- * Test-only Ed25519 signing (RFC 8032). Never compiled into the kext.
+ * Host-only Ed25519 signing (RFC 8032), for the host suite and Tools/tcsign.
+ * Never compiled into the kext.
  */
 static void scalar_add_l(uint8_t out[32], const uint8_t a[32], const uint8_t b[32])
 {

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: open-source xnu has no IOMedia or IOBlockStorageDriver class (they come
+#      from IOStorageFamily). IOService::setRootMedia() and publishHiddenMedia()
+#      assert that OSMetaClass::getMetaClassWithName() found them. RELEASE
+#      (x86_64) compiles the asserts out, but the arm64 kernel is DEVELOPMENT
+#      (ADR-168), where IOFindBSDRoot on a RAM disk root panics
+#      "IOService.cpp:5457 Assertion failed: ioblockstoragedriverClass".
+#      Without the class no block storage driver can provide the root, so
+#      the walk starts from NULL: metaCast(NULL) would only compare (checkMetaCast,
+#      OSMetaClass.cpp:1381-1397), but no ancestor can match and the root's
+#      provider chain would be walked for nothing. The IOMedia assert goes,
+#      leaving iomedia-class-guard's early return, whose comment about the
+#      assert being compiled out in RELEASE is reworded to match.
+# fate: delete with iomedia-class-guard when IOStorageFamily is in the
+#      collection.
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5396,10 +5396,8 @@
+ 	bool                wasHiding;
+ 
+ 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
+-	assert(iomediaClass);
+ 	if (!iomediaClass) {
+-		/* GRAPHYX: no IOMedia class in the collection yet; the assert
+-		 * above is compiled out in RELEASE. */
++		/* GRAPHYX: no IOMedia class in the collection yet. */
+ 		return;
+ 	}
+ 
+@@ -5454,7 +5452,11 @@
+ 	bool unhide;
+ 
+ 	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
+-	assert(ioblockstoragedriverClass);
++	if (!ioblockstoragedriverClass) {
++		/* GRAPHYX: no IOBlockStorageDriver class in the collection yet,
++		 * so no block storage driver provides the root (a RAM disk). */
++		root = NULL;
++	}
+ 
+ 	while (root) {
+ 		if (root->metaCast(ioblockstoragedriverClass)) {

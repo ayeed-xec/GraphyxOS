@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+#include "adt-arm64.h"
+
+#include <stddef.h>
+
+uint32_t arm64_intid(uint32_t type, uint32_t number)
+{
+    // Devicetree binding arm,gic-v3: type 0 is an SPI (INTID 32 + n), 1 a PPI
+    // (INTID 16 + n).
+    return type == 1 ? 16u + number : 32u + number;
+}
+
+static void copy_string(char *dst, uint32_t cap, const uint8_t *src, uint32_t len)
+{
+    uint32_t n = 0;
+    while (src != NULL && n + 1 < cap && n < len && src[n] != '\0') {
+        dst[n] = (char)src[n];
+        n++;
+    }
+    dst[n] = '\0';
+}
+
+// The first interrupt of `node` as a GIC INTID in *intid; -1 when it has
+// none (0 would read as SGI 0, the IPI).
+static int first_intid(const struct fdt *fdt, int node, uint32_t *intid)
+{
+    uint32_t len = 0;
+    const uint8_t *p = fdt_prop(fdt, node, "interrupts", &len);
+    if (p == NULL || len < 8)
+        return -1;
+    *intid = arm64_intid(fdt_be32(p), fdt_be32(p + 4));
+    return 0;
+}
+
+static int device(const struct fdt *fdt, const char *compatible, uint64_t *base, uint64_t *size)
+{
+    int node = fdt_compatible(fdt, -1, compatible);
+    if (node < 0 || fdt_reg(fdt, node, 0, base, size) != 0)
+        return FDT_ERR;
+    return node;
+}
+
+int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
+{
+    uint32_t len = 0;
+    for (uint32_t i = 0; i < sizeof(*out); i++)
+        ((uint8_t *)out)[i] = 0;
+
+    int memory = fdt_path(fdt, "/memory");
+    if (memory < 0 || fdt_reg(fdt, memory, 0, &out->ram_base, &out->ram_size) != 0 ||
+        out->ram_size == 0)
+        return ARM64_FDT_NO_MEMORY;
+
+    int gic = fdt_compatible(fdt, -1, "arm,gic-v3");
+    if (gic < 0 || fdt_reg(fdt, gic, 0, &out->gicd, &out->gicd_size) != 0 ||
+        fdt_reg(fdt, gic, 1, &out->gicr, &out->gicr_size) != 0)
+        return ARM64_FDT_NO_GIC;
+
+    int uart = device(fdt, "arm,pl011", &out->uart, &out->uart_size);
+    if (uart < 0)
+        return ARM64_FDT_NO_UART;
+    if (first_intid(fdt, uart, &out->uart_intid) != 0)
+        return ARM64_FDT_NO_INTERRUPT;
+
+    int rtc = device(fdt, "arm,pl031", &out->rtc, &out->rtc_size);
+    if (rtc < 0)
+        return ARM64_FDT_NO_RTC;
+    if (first_intid(fdt, rtc, &out->rtc_intid) != 0)
+        return ARM64_FDT_NO_INTERRUPT;
+
+    int cpus = fdt_path(fdt, "/cpus");
+    int cpu = cpus < 0 ? FDT_ERR : fdt_child(fdt, cpus, "cpu@");
+    uint64_t mpidr = 0, unused = 0;
+    if (cpu < 0 || fdt_reg(fdt, cpu, 0, &mpidr, &unused) != 0)
+        return ARM64_FDT_NO_CPU;
+    out->mpidr = (uint32_t)mpidr;
+    if (fdt_child_count(fdt, cpus, "cpu@") != 1)
+        return ARM64_FDT_SMP;
+
+    int pmu = fdt_compatible(fdt, -1, "arm,armv8-pmuv3");
+    if (pmu < 0 || first_intid(fdt, pmu, &out->pmu_intid) != 0 || out->pmu_intid < 16 ||
+        out->pmu_intid >= 32)
+        return ARM64_FDT_NO_PMU;
+
+    int psci = fdt_path(fdt, "/psci");
+    const uint8_t *method = psci < 0 ? NULL : fdt_prop(fdt, psci, "method", &len);
+    if (method == NULL)
+        return ARM64_FDT_NO_PSCI;
+    copy_string(out->psci_method, sizeof(out->psci_method), method, len);
+
+    int root = fdt_path(fdt, "/");
+    copy_string(out->model, sizeof(out->model), fdt_prop(fdt, root, "model", &len), len);
+    int chosen = fdt_path(fdt, "/chosen");
+    const uint8_t *seed = chosen < 0 ? NULL : fdt_prop(fdt, chosen, "rng-seed", &len);
+    if (seed != NULL) {
+        out->fdt_seed_len = len < ARM64_SEED_MAX ? len : ARM64_SEED_MAX;
+        for (uint32_t i = 0; i < out->fdt_seed_len; i++)
+            out->fdt_seed[i] = seed[i];
+    }
+
+    // /arm-io: one window from the lowest device, on 16 MiB, up to RAM, which
+    // every device has to lie in (pexpert adds its base to every reg).
+    uint64_t low = out->gicd;
+    if (out->gicr < low)
+        low = out->gicr;
+    if (out->uart < low)
+        low = out->uart;
+    if (out->rtc < low)
+        low = out->rtc;
+    out->soc_base = low & ~(ARM64_SOC_ALIGN - 1);
+    if (out->soc_base == 0 || out->ram_base <= out->soc_base)
+        return ARM64_FDT_SOC_RANGE;
+    out->soc_size = out->ram_base - out->soc_base;
+    const uint64_t ends[4] = {out->gicd + out->gicd_size, out->gicr + out->gicr_size,
+                              out->uart + out->uart_size, out->rtc + out->rtc_size};
+    for (uint32_t i = 0; i < 4; i++)
+        if (ends[i] > out->ram_base)
+            return ARM64_FDT_SOC_RANGE;
+    return ARM64_FDT_OK;
+}
+
+static int phandle(struct device_tree *dt, int node, uint32_t value)
+{
+    return dt_u32(dt, node, "AAPL,phandle", value);
+}
+
+static int reg2(struct device_tree *dt, int node, uint64_t base, uint64_t size)
+{
+    const uint64_t reg[2] = {base, size};
+    return dt_prop(dt, node, "reg", reg, sizeof(reg));
+}
+
+static int interrupts(struct device_tree *dt, int node, const uint32_t *cells, uint32_t count)
+{
+    if (dt_u32(dt, node, "interrupt-parent", ADT_PHANDLE_GIC) != 0)
+        return -1;
+    return dt_prop(dt, node, "interrupts", cells, count * 4u);
+}
+
+int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
+                    uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled)
+{
+    static const char compatible[] = "graphyx,virtboard";
+    int bad = 0;
+
+    // The root: what VirtBoardPlatform matches, and 64-bit cells below it.
+    bad |= dt_prop(dt, root, "compatible", compatible, sizeof(compatible));
+    bad |= dt_string(dt, root, "model", p->model[0] != '\0' ? p->model : "VIRTBOARD");
+    bad |= dt_u32(dt, root, "#address-cells", 2);
+    bad |= dt_u32(dt, root, "#size-cells", 2);
+
+    // /chosen: the RAM range arm_init.c reads, the seed pe_gen.c reads, and
+    // debug-enabled, without which pe_init.c ignores debug= (2.6 item 2).
+    bad |= dt_u64(dt, chosen, "dram-base", p->ram_base);
+    bad |= dt_u64(dt, chosen, "dram-size", p->ram_size);
+    bad |= dt_prop(dt, chosen, "random-seed", seed, ADT_SEED_LENGTH);
+    if (debug_enabled)
+        bad |= dt_u32(dt, chosen, "debug-enabled", 1);
+    // DEVELOPMENT kernels assert that iBoot said whether CTRR locks kernel
+    // text (machine_routines.c ml_unsafe_kernel_text). VIRTBOARD has no CTRR,
+    // but its text is mapped read-only and executable, so it is reported
+    // locked: DTrace SDT then stays restricted instead of patching text.
+    bad |= dt_u32(dt, chosen, "kernel-ctrr-to-be-enabled", 1);
+
+    // /cpus/cpu0 (machine_routines.c ml_parse_cpu_topology, pe_identify_machine.c).
+    int cpus = dt_node(dt, root, "cpus");
+    int cpu = cpus < 0 ? -1 : dt_node(dt, cpus, "cpu0");
+    if (cpu < 0)
+        return -1;
+    bad |= dt_u32(dt, cpus, "#address-cells", 1);
+    bad |= dt_u32(dt, cpus, "#size-cells", 0);
+    bad |= dt_string(dt, cpu, "device_type", "cpu");
+    bad |= dt_string(dt, cpu, "compatible", "arm,armv8");
+    bad |= dt_string(dt, cpu, "state", "running");
+    bad |= dt_u32(dt, cpu, "reg", p->mpidr);
+    bad |= dt_u32(dt, cpu, "cpu-id", 0);
+    bad |= dt_u32(dt, cpu, "timebase-frequency", cntfrq);
+    bad |= phandle(dt, cpu, ADT_PHANDLE_CPU0);
+    const uint32_t cpu_irqs[3] = {ADT_SGI_IPI, p->pmu_intid, ADT_SGI_DEFERRED};
+    bad |= interrupts(dt, cpu, cpu_irqs, 3);
+
+    // /arm-io: ranges is {child base, parent base, size} in 64-bit words, and
+    // pexpert takes the second as the SoC base (pe_identify_machine.c).
+    int io = dt_node(dt, root, "arm-io");
+    if (io < 0)
+        return -1;
+    const uint64_t ranges[3] = {0, p->soc_base, p->soc_size};
+    bad |= dt_string(dt, io, "device_type", "virtboard-io");
+    bad |= dt_string(dt, io, "compatible", "graphyx,virtboard-io");
+    bad |= dt_prop(dt, io, "ranges", ranges, sizeof(ranges));
+    bad |= dt_u32(dt, io, "#address-cells", 2);
+    bad |= dt_u32(dt, io, "#size-cells", 2);
+    bad |= phandle(dt, io, ADT_PHANDLE_ARM_IO);
+
+    // /arm-io/gic: four u64 relative to the SoC base (pe_fiq.c), and the
+    // properties IOKit needs to treat it as an interrupt controller.
+    int gic = dt_node(dt, io, "gic");
+    if (gic < 0)
+        return -1;
+    const uint64_t gic_reg[4] = {p->gicd - p->soc_base, p->gicd_size, p->gicr - p->soc_base,
+                                 p->gicr_size};
+    bad |= dt_string(dt, gic, "compatible", "arm,gic-v3");
+    bad |= dt_string(dt, gic, "device_type", "interrupt-controller");
+    bad |= dt_prop(dt, gic, "reg", gic_reg, sizeof(gic_reg));
+    // Not "master": that value sends pe_identify_machine.c down the AIC path.
+    bad |= dt_prop(dt, gic, "interrupt-controller", "", 1);
+    bad |= dt_u32(dt, gic, "#interrupt-cells", 1);
+    bad |= phandle(dt, gic, ADT_PHANDLE_GIC);
+
+    // /arm-io/uart0: pe_serial.c's PL011 (compatible compared with strcmp).
+    int uart = dt_node(dt, io, "uart0");
+    if (uart < 0)
+        return -1;
+    bad |= dt_string(dt, uart, "compatible", "arm,pl011");
+    bad |= dt_string(dt, uart, "device_type", "serial");
+    bad |= reg2(dt, uart, p->uart - p->soc_base, p->uart_size);
+    bad |= phandle(dt, uart, ADT_PHANDLE_UART);
+    bad |= interrupts(dt, uart, &p->uart_intid, 1);
+
+    // /arm-io/rtc: the PL031 VirtBoardPlatform reads the time of day from.
+    int rtc = dt_node(dt, io, "rtc");
+    if (rtc < 0)
+        return -1;
+    bad |= dt_string(dt, rtc, "compatible", "arm,pl031");
+    bad |= dt_string(dt, rtc, "device_type", "rtc");
+    bad |= reg2(dt, rtc, p->rtc - p->soc_base, p->rtc_size);
+    bad |= phandle(dt, rtc, ADT_PHANDLE_RTC);
+    bad |= interrupts(dt, rtc, &p->rtc_intid, 1);
+
+    // /arm-io/psci: how VirtBoardPlatform starts and stops CPUs.
+    int psci = dt_node(dt, io, "psci");
+    if (psci < 0)
+        return -1;
+    bad |= dt_string(dt, psci, "compatible", "arm,psci-1.0");
+    bad |= dt_string(dt, psci, "method", p->psci_method);
+    bad |= phandle(dt, psci, ADT_PHANDLE_PSCI);
+
+    // /defaults: the serial device (pe_serial.c panics without the node) and
+    // the pmap defaults node pmap.c asserts on.
+    int defaults = dt_node(dt, root, "defaults");
+    if (defaults < 0)
+        return -1;
+    bad |= dt_u32(dt, defaults, "serial-device", ADT_PHANDLE_UART);
+
+    int product = dt_node(dt, root, "product");
+    if (product < 0)
+        return -1;
+    bad |= dt_string(dt, product, "product-name", "VIRTBOARD");
+    return bad ? -1 : 0;
+}

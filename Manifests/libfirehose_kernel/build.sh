@@ -28,7 +28,8 @@
 # gives its own units for the architecture (XNU_KERNEL_PRIVATE included: the
 # other view of kern/debug.h wants the SDK's TargetConditionals.h). The
 # architecture argument is Kernel/make.sh's and selects those flags: x86_64
-# is RELEASE X86_64, arm64 is RELEASE ARM64 VMAPPLE (arm64e). Flags after
+# is RELEASE X86_64, arm64 is ARM64 VIRTBOARD (plain arm64 with BTI
+# landing pads, ADR-11). Flags after
 # "--" are added last, for a caller that builds another configuration.
 #
 # An installed file is replaced only when its content changes, by renaming a
@@ -156,8 +157,8 @@ case $command in
                     -DLP64 -DPAGE_SIZE_FIXED -mkernel -msoft-float)
                 ;;
             arm64)
-                flags=(--target=arm64-graphyx-macosx -arch arm64e -DARM64_BOARD_CONFIG_VMAPPLE
-                    -march=armv8.5a+sme2 -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED
+                flags=(--target=arm64-graphyx-macosx -arch arm64 -DARM64_BOARD_CONFIG_VIRTBOARD
+                    -march=armv8.5a -mbranch-protection=bti -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED
                     -DXNU_BUILT_WITH_BTI -DARM_LARGE_MEMORY=1 -UARM_LARGE_MEMORY_KERNONLY
                     -momit-leaf-frame-pointer -fno-strict-aliasing -D__API__=v4 -mkernel)
                 ;;

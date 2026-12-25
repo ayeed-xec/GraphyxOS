@@ -60,7 +60,7 @@ usage: forge check-links [-t <target>] [<component>...]
 usage: forge image [-t <target>] <name>
 usage: forge vendors check | import <name> --tag <tag>
 usage: forge audit [license|size] [-t <target>]
-usage: forge codesign [--verify] [--identifier <id>] <mach-o>...
+usage: forge codesign [--verify | --cdhash] [--identifier <id>] <mach-o>...
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)";

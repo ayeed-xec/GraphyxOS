@@ -277,10 +277,49 @@ static void test_trustcache(void)
     check(tc_validate(image, ilen, pub, TC_KEY_ID, &tc) == TC_ERR_ENTRY, "zero cdhash refused");
 }
 
+/* The key ring: the image's key id picks the key; an id not in the ring is refused. */
+static void test_key_ring(void)
+{
+    static const uint8_t seed[32] = {0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
+                                     0xba, 0x84, 0x4f, 0xa4, 0x92, 0xec, 0x2c, 0xc4,
+                                     0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19,
+                                     0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60};
+    uint8_t body[TC_HEADER_SIZE + TC_ENTRY_SIZE];
+    uint8_t image[TC_HEADER_SIZE + TC_ENTRY_SIZE + TC_SIGNATURE_SIZE];
+    uint8_t entries[TC_ENTRY_SIZE], pub[32];
+    tc_key_t ring[2];
+    tc_validated_t tc;
+    size_t blen, ilen;
+
+    make_entry(entries, 0x30, TC_HASH_SHA256, TC_FLAG_PLATFORM);
+    blen = make_body(body, 'E', TC_VERSION, TC_BUILD_KEY_ID, 0, 1, entries, sizeof(entries));
+    memcpy(image, body, blen);
+    ilen = sign_image(image, blen, seed, pub);
+
+    ring[0].key_id = TC_KEY_ID;
+    memcpy(ring[0].public_key, tc_production_public_key, 32);
+    ring[1].key_id = TC_BUILD_KEY_ID;
+    memcpy(ring[1].public_key, pub, 32);
+    check(tc_validate_keys(image, ilen, ring, 2, &tc) == TC_OK && tc.entry_count == 1,
+          "build-key image accepted by a ring holding the build key");
+    check(tc_validate_keys(image, ilen, ring, 1, &tc) == TC_ERR_KEY_ID,
+          "build-key image refused by a production-only ring");
+    image[TC_HEADER_SIZE] ^= 0x01;
+    check(tc_validate_keys(image, ilen, ring, 2, &tc) == TC_ERR_SIGNATURE,
+          "tampered build-key image refused by the ring");
+    image[TC_HEADER_SIZE] ^= 0x01;
+    memcpy(ring[1].public_key, tc_production_public_key, 32);
+    check(tc_validate_keys(image, ilen, ring, 2, &tc) == TC_ERR_SIGNATURE,
+          "build-key image refused under another key with its id");
+    check(tc_validate_keys(image, ilen, NULL, 0, &tc) == TC_ERR_KEY_ID,
+          "empty ring refuses everything");
+}
+
 int main(void)
 {
     test_crypto();
     test_trustcache();
+    test_key_ring();
     printf("image4: %d passed, %d failed\n", checks - failures, failures);
     return failures == 0 ? 0 : 1;
 }

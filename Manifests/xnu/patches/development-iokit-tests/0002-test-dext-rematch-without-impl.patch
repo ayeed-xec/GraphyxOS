@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: TestDextRematchKernel.cpp (DEVELOPMENT only) defines three methods with
+#      the IMPL() macro of DriverKit/OSObject.iig. Tools/iig does not carry
+#      that multi-line macro into the generated OSObject.h, so the unit does
+#      not compile. OSObject.iig itself says IMPL is discouraged in favour of
+#      a plain `<method>_Impl` definition with the method's arguments; the
+#      three definitions are written that way, with the same arguments the
+#      generated _Args macros name. No behaviour changes.
+# fate: delete when Tools/iig emits IMPL/DEFN, or the xnu pin drops the macro
+#       from this file.
+--- a/iokit/Tests/TestServices/TestDextRematchKernel.cpp
++++ b/iokit/Tests/TestServices/TestDextRematchKernel.cpp
+@@ -512,19 +512,19 @@
+ }
+ 
+ bool
+-IMPL(TestDextRematch, ShouldStartFail)
++TestDextRematch::ShouldStartFail_Impl()
+ {
+ 	return _provider->shouldStartFail(false);
+ }
+ 
+ kern_return_t
+-IMPL(TestDextRematch, Start)
++TestDextRematch::Start_Impl(IOService * provider)
+ {
+ 	return Start(provider, SUPERDISPATCH);
+ }
+ 
+ kern_return_t
+-IMPL(TestDextRematch, Stop)
++TestDextRematch::Stop_Impl(IOService * provider)
+ {
+ 	return Stop(provider, SUPERDISPATCH);
+ }

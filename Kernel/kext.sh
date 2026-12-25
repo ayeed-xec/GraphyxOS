@@ -72,6 +72,13 @@ if [ "$private_first" = 1 ]; then
 else
     fw_inc=(-I"$kframework/Headers" -I"$kframework/PrivateHeaders")
 fi
+# arm64 kexts run from the guarded kext text range (arm_vm_init.c maps
+# __PLK_TEXT_EXEC with BTI): every indirect branch target needs a landing pad
+# (ADR-167, Tools/ci/check-bti.sh).
+arch_flags=()
+if [ "$arch" = arm64 ]; then
+    arch_flags=(-mbranch-protection=bti)
+fi
 ld64_bin=$(bash Tools/toolchain/ld64.sh --print-bin)
 ld64_tool=$ld64_bin/ld64
 [ -x "$ld64_tool" ] || { echo "error: ld64 is missing at $ld64_tool" >&2; exit 1; }
@@ -99,7 +106,7 @@ for source in "$src"/*.c "$src"/*.cpp; do
         lang=(-nostdinc -std=gnu11)
     fi
     "${compiler[@]}" --target="$arch"-apple-macos26.5 -mkernel -fapple-kext \
-        "${lang[@]}" -fno-builtin \
+        "${arch_flags[@]+"${arch_flags[@]}"}" "${lang[@]}" -fno-builtin \
         -fno-common -DKERNEL -DKERNEL_PRIVATE -DAPPLE -DNeXT -DPRIVATE -D__MACHO__=1 \
         -Wno-framework-include-private-from-public \
         "${fw_inc[@]}" \
@@ -120,6 +127,7 @@ printf '%s\n' \
     "KMOD_EXPLICIT_DECL(org.graphyx.driver.$name, \"1.0.0\", ${module}_start, ${module}_stop);" \
     >"$kmod_info_c"
 clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
+        "${arch_flags[@]+"${arch_flags[@]}"}" \
     -fno-builtin -fno-common -DKERNEL -DKERNEL_PRIVATE -DAPPLE -DNeXT -DPRIVATE \
     -Wno-framework-include-private-from-public \
     "${fw_inc[@]}" \
@@ -131,6 +139,7 @@ objs+=("$objdir/kmod_info.o")
 for start in cplus_start cplus_stop; do
     obj=$objdir/$start.o
     clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
+        "${arch_flags[@]+"${arch_flags[@]}"}" \
         -fno-builtin -fno-common -DKERNEL -DKERNEL_PRIVATE -DAPPLE -DNeXT -DPRIVATE \
         -Wno-framework-include-private-from-public \
         "${fw_inc[@]}" \

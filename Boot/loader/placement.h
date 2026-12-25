@@ -51,9 +51,10 @@ void placement_check(const struct firmware_memory_map *map, uint64_t start, uint
  * (IODTFreeLoaderInfo), and repoints the runtime window's addresses at the
  * firmware's runtime regions (runtime.h).
  *
- * A later stage that adds a RAM disk or kext images puts them between the
- * memory map and the runtime window, where the static map also covers them,
- * and records them in /chosen/memory-map.
+ * The RAM disk and the static trust cache (ADR-165) sit between the memory
+ * map and the runtime window, where the static map also covers them, and are
+ * recorded in /chosen/memory-map; a later stage that adds kext images puts
+ * them there too.
  */
 struct boot_arena {
     uint64_t base; // == boot_args
@@ -64,6 +65,8 @@ struct boot_arena {
     uint64_t memory_map_pages;
     uint64_t ramdisk;
     uint64_t ramdisk_pages;
+    uint64_t trust_cache;
+    uint64_t trust_cache_pages;
     uint64_t runtime;
     uint64_t runtime_pages;
     uint64_t end;
@@ -74,6 +77,16 @@ struct boot_arena {
 // Lays the arena out from the sizes of its contents. Returns 0, or -1 when it
 // would not end at or below 4 GB, where boot_args' 32-bit fields stop.
 int arena_layout(uint64_t image_end, uint64_t device_tree_bytes, uint64_t memory_map_bytes,
-                 uint64_t ramdisk_bytes, uint64_t runtime_pages, struct boot_arena *out);
+                 uint64_t ramdisk_bytes, uint64_t trust_cache_bytes, uint64_t runtime_pages,
+                 struct boot_arena *out);
+
+// The same, with the RAM disk in whole pages of ramdisk_align bytes, a power
+// of two of at least EFI_PAGE_SIZE: the kernel's page size, since XNU maps a
+// RAMDisk root page by page (16 KiB on arm64). ramdisk_pages still counts
+// EFI pages, and the trust cache follows the RAM disk. Returns -1 also for an
+// alignment it cannot use.
+int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_t memory_map_bytes,
+                         uint64_t ramdisk_bytes, uint64_t ramdisk_align, uint64_t trust_cache_bytes,
+                         uint64_t runtime_pages, struct boot_arena *out);
 
 #endif

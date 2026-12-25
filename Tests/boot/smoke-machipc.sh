@@ -5,7 +5,8 @@
 # Boot the x86_64 kernel collection with Tests/boot/machipc as /sbin/launchd.
 # It checks the Mach behaviour Libraries/libxpc relies on, and the model in
 # Tests/host/libxpc_behaviour copies, against the kernel itself. XNU_KERNELCACHE names
-# the collection and MACHIPC_RAMDISK the program (Tests/boot/machipc/build.sh).
+# the collection, MACHIPC_RAMDISK the signed program (Tests/boot/machipc/build.sh)
+# and XNU_TRUSTCACHE the static trust cache that lists it (ADR-165).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -24,9 +25,14 @@ COLLECTION=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 	echo "smoke-machipc: no kernel collection at $COLLECTION (set XNU_KERNELCACHE)" >&2
 	exit 1
 }
-RAMDISK=${MACHIPC_RAMDISK:-$ROOT/build/xnu-boot/t0/machipc}
+RAMDISK=${MACHIPC_RAMDISK:-$ROOT/build/xnu-boot/machipc}
 [[ -f "$RAMDISK" ]] || {
 	echo "smoke-machipc: no machipc at $RAMDISK (set MACHIPC_RAMDISK)" >&2
+	exit 1
+}
+TRUSTCACHE=${XNU_TRUSTCACHE:-$ROOT/build/xnu-boot/trustcache.img}
+[[ -f "$TRUSTCACHE" ]] || {
+	echo "smoke-machipc: no static trust cache at $TRUSTCACHE (set XNU_TRUSTCACHE)" >&2
 	exit 1
 }
 command -v qemu-system-x86_64 >/dev/null 2>&1 || {
@@ -43,6 +49,7 @@ OUT=$BUILD/boot-machipc
 bash "$BOOT/run-xnu.sh" \
 	--kernel "$COLLECTION" \
 	--ramdisk "$RAMDISK" \
+	--trustcache "$TRUSTCACHE" \
 	--out "$OUT" \
 	--ovmf-dir "$OVMF_DIR" \
 	--timeout 300 \

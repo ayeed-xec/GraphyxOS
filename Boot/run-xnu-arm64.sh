@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Boot an arm64 XNU built for the VIRTBOARD board (ADR-166; a kernel or a kernel
+# collection) under QEMU's virt machine and AAVMF, the way
+# design-arm64-board.md 4.5 fixes it:
+#
+#   -machine virt,gic-version=3,virtualization=off,secure=off,acpi=off
+#                    GICv3 (VIRTBOARD.h), the kernel entered at EL1 with PSCI
+#                    over hvc, group 0 reaching non-secure EL1 as FIQ, and no
+#                    ACPI tables, so AAVMF publishes the FDT the loader turns
+#                    into the Apple device tree (Boot/loader/adt-arm64.c).
+#   -cpu max -accel tcg
+#                    a CPU with the 16K granule, BTI and PAN the board needs.
+#
+# Same options and outputs as run-xnu.sh, with --aavmf-dir in place of
+# --ovmf-dir. QEMU_ARGS adds QEMU options for debugging (-d int, -s).
+set -euo pipefail
+set -C
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+KERNEL=""
+RAMDISK=""
+TRUSTCACHE=""
+OUT=""
+LOADER=""
+# -noprogress: the machine has no framebuffer, and with a 0x0 display
+# pe_init.c's progress-indicator placement asserts (*delta >= 0) on DEVELOPMENT.
+BOOT_ARGS="debug=0x14e serial=3 -v keepsyms=1 -noprogress"
+CPU=max
+MEM=2G
+SMP=1
+TIMEOUT=120
+UNTIL=""
+AAVMF_DIR=/usr/share/AAVMF
+
+usage() {
+	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
+	echo "                  [--loader BOOTAA64.EFI]" >&2
+	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--timeout SECONDS] [--until TEXT] [--aavmf-dir DIR]" >&2
+	exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+	[[ $# -ge 2 ]] || usage
+	case "$1" in
+	--kernel) KERNEL="$2" ;;
+	--ramdisk) RAMDISK="$2" ;;
+	--trustcache) TRUSTCACHE="$2" ;;
+	--out) OUT="$2" ;;
+	--loader) LOADER="$2" ;;
+	--boot-args) BOOT_ARGS="$2" ;;
+	--cpu) CPU="$2" ;;
+	--mem) MEM="$2" ;;
+	--smp) SMP="$2" ;;
+	--timeout) TIMEOUT="$2" ;;
+	--until) UNTIL="$2" ;;
+	--aavmf-dir) AAVMF_DIR="$2" ;;
+	*)
+		echo "run-xnu-arm64.sh: unknown option $1" >&2
+		usage
+		;;
+	esac
+	shift 2
+done
+[[ -n "$KERNEL" && -n "$OUT" ]] || usage
+# The VIRTBOARD board brings up the boot CPU only: the device tree carries one
+# cpu node, the GIC CPU interface is set up on that CPU alone and CPU_OFF is
+# not wired, so a second CPU would be left half started.
+[[ "$SMP" = 1 ]] || {
+	echo "run-xnu-arm64.sh: --smp $SMP: the VIRTBOARD board boots one CPU only (--smp 1)" >&2
+	exit 2
+}
+[[ -f "$KERNEL" ]] || {
+	echo "run-xnu-arm64.sh: no kernel at $KERNEL" >&2
+	exit 2
+}
+if [[ -n "$RAMDISK" ]]; then
+	[[ -f "$RAMDISK" ]] || {
+		echo "run-xnu-arm64.sh: no ramdisk at $RAMDISK" >&2
+		exit 2
+	}
+	case " $BOOT_ARGS " in
+	*" rd="*) ;;
+	*) BOOT_ARGS="$BOOT_ARGS rd=md0" ;;
+	esac
+fi
+if [[ -n "$TRUSTCACHE" && ! -f "$TRUSTCACHE" ]]; then
+	echo "run-xnu-arm64.sh: no trust cache at $TRUSTCACHE" >&2
+	exit 2
+fi
+[[ ! -e "$OUT" ]] || {
+	echo "run-xnu-arm64.sh: $OUT exists; every run gets a new directory" >&2
+	exit 2
+}
+case "$BOOT_ARGS" in
+*$'\n'*)
+	echo "run-xnu-arm64.sh: --boot-args is one line" >&2
+	exit 2
+	;;
+esac
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+
+AAVMF_CODE=$AAVMF_DIR/AAVMF_CODE.no-secboot.fd
+[[ -f "$AAVMF_CODE" ]] || AAVMF_CODE=$AAVMF_DIR/AAVMF_CODE.fd
+AAVMF_VARS=$AAVMF_DIR/AAVMF_VARS.fd
+if [[ ! -f "$AAVMF_CODE" || ! -f "$AAVMF_VARS" ]]; then
+	echo "run-xnu-arm64.sh: no AAVMF code+vars pair found in $AAVMF_DIR" >&2
+	exit 1
+fi
+
+export BOOT_BUILD_DIR=$OUT
+if [[ -z "$LOADER" ]]; then
+	paths=$(bash "$ROOT/build.sh")
+	while IFS= read -r line; do
+		if [[ $line == loader-aarch64=* ]]; then
+			LOADER=${line#loader-aarch64=}
+			break
+		fi
+	done <<<"$paths"
+fi
+[[ -f "$LOADER" ]] || {
+	echo "run-xnu-arm64.sh: no loader at ${LOADER:-<none built>}" >&2
+	exit 1
+}
+
+printf 'boot-args=%s\n' "$BOOT_ARGS" >"$OUT/boot.cfg"
+# The volume holds the loader, the kernel and the configuration; sized in MiB
+# from the kernel, with room for the file system's own tables.
+kernel_bytes=$(wc -c <"$KERNEL")
+ramdisk_bytes=0
+ramdisk_opt=()
+if [[ -n "$RAMDISK" ]]; then
+	ramdisk_bytes=$(wc -c <"$RAMDISK")
+	ramdisk_opt=(--ramdisk "$RAMDISK")
+fi
+if [[ -n "$TRUSTCACHE" ]]; then
+	ramdisk_opt+=(--trustcache "$TRUSTCACHE")
+fi
+image_mib=$(((kernel_bytes + ramdisk_bytes) / 1048576 + 34))
+bash "$ROOT/image.sh" \
+	--loader "$LOADER" \
+	--kernel "$KERNEL" \
+	"${ramdisk_opt[@]}" \
+	--config "$OUT/boot.cfg" \
+	--size "$image_mib" \
+	--boot-name BOOTAA64.EFI \
+	--output "$OUT/esp.img" >/dev/null
+
+LOG="$OUT/serial.log"
+# Firmware copies in the run's own new directory, padded to the pflash size.
+cp "$AAVMF_CODE" "$OUT/AAVMF_CODE.fd"
+cp "$AAVMF_VARS" "$OUT/AAVMF_VARS.fd"
+truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
+: >"$LOG"
+echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
+echo "run-xnu-arm64.sh: serial log $LOG"
+
+timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
+	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
+	-accel tcg \
+	-cpu "$CPU" \
+	-smp "$SMP" \
+	-m "$MEM" \
+	-display none \
+	-serial "file:$LOG" \
+	-monitor none \
+	-no-reboot \
+	-no-shutdown \
+	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
+	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
+	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
+	-device virtio-blk-device,drive=hd0 \
+	${QEMU_ARGS:+$QEMU_ARGS} &
+QEMU=$!
+
+found=0
+if [[ -n "$UNTIL" ]]; then
+	# Stop the machine as soon as the text is on the serial port; the
+	# timeout above still ends a machine that never prints it.
+	while kill -0 "$QEMU" 2>/dev/null; do
+		if grep -a -q -F -- "$UNTIL" "$LOG"; then
+			found=1
+			kill "$QEMU" 2>/dev/null || true
+			break
+		fi
+		sleep 1
+	done
+fi
+STATUS=0
+wait "$QEMU" || STATUS=$?
+if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+	found=1
+fi
+
+# 124: the timeout ended the machine; 143: this script did, after --until.
+if [[ $STATUS -ne 0 && $STATUS -ne 124 && $STATUS -ne 143 ]]; then
+	echo "run-xnu-arm64.sh: qemu exited with status $STATUS" >&2
+	exit 1
+fi
+if [[ -n "$UNTIL" ]]; then
+	if [[ "$found" == 1 ]]; then
+		echo "run-xnu-arm64.sh: '$UNTIL' reached"
+		exit 0
+	fi
+	echo "run-xnu-arm64.sh: '$UNTIL' not reached within $TIMEOUT s; last lines of $LOG:" >&2
+	tail -n 40 "$LOG" >&2
+	exit 1
+fi
+echo "run-xnu-arm64.sh: machine ran for its $TIMEOUT s (qemu status $STATUS)"

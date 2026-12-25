@@ -69,6 +69,7 @@ fi
 
 expect_ok "sign" "$FORGE" codesign "$dir/small"
 expect_contains "sign reports one page" "1 code page(s)"
+expect_contains "an x86_64 image is hashed in 4 KiB pages" "of 4096 bytes"
 expect_ok "verify" "$FORGE" codesign --verify "$dir/small"
 expect_contains "verify names the identifier" 'identifier "small"'
 
@@ -76,13 +77,20 @@ expect_fail "sign --verify together is refused" "$FORGE" codesign --identifier o
 
 expect_ok "fixture 2" "$mkmacho" "$dir/big" 0x9000
 expect_ok "sign multi-page" "$FORGE" codesign --identifier org.graphyx.big "$dir/big"
-expect_contains "sign reports three pages" "3 code page(s)"
+expect_contains "sign reports nine pages" "9 code page(s)"
 expect_ok "verify multi-page" "$FORGE" codesign --verify "$dir/big"
-expect_contains "verify reports three pages" "3 code page(s)"
+expect_contains "verify reports nine pages" "9 code page(s)"
+expect_ok "cdhash" "$FORGE" codesign --cdhash "$dir/big"
+cdhash=$out
+if [[ $cdhash =~ ^[0-9a-f]{40}$ ]]; then ok; else bad "cdhash is not 40 hex digits: $cdhash"; fi
+expect_ok "verify" "$FORGE" codesign --verify "$dir/big"
+expect_contains "verify names the same cdhash" "cdhash $cdhash"
+expect_fail "--cdhash with --verify is refused" "$FORGE" codesign --cdhash --verify "$dir/big"
 
 expect_ok "tamper" "$mkmacho" tamper "$dir/big" 64
 expect_fail "verify refuses a tampered page" "$FORGE" codesign --verify "$dir/big"
 expect_contains "verify says the page does not match" "the file is tampered"
+expect_fail "cdhash refuses a tampered file" "$FORGE" codesign --cdhash "$dir/big"
 
 expect_fail "an ELF is refused" "$FORGE" codesign "$mkmacho"
 expect_contains "the refusal names the format" "not a 64-bit Mach-O"

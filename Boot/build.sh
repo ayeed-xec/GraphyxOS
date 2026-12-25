@@ -209,11 +209,11 @@ if [[ "$kext_needs_link" == 1 ]]; then
 fi
 
 # The arm64 Mach-O test kernel takes the same shape with the arm64 slide rule
-# (S04): high half at 0xfffffe0040200000, which is 0x40200000 physical, the
-# base the ELF arm64 test kernel already boots at on QEMU's virt machine. The
+# (S04, kernelimg.h): high half at 0xfffffe0000200000, which is 0x60200000 physical, in
+# QEMU virt's RAM. The
 # kernel runs with the MMU off at that physical address, as the loader hands
 # it over, so every reference has to be PC-relative as well.
-TK_A64_MACHO_BASE=0xfffffe0040200000
+TK_A64_MACHO_BASE=0xfffffe0000200000
 A64_M64_CFLAGS=(--target=aarch64-graphyx-macosx"$MACHO_VERSION"
 	-ffreestanding
 	-fno-builtin
@@ -226,7 +226,7 @@ A64_M64_CFLAGS=(--target=aarch64-graphyx-macosx"$MACHO_VERSION"
 	-Werror
 	-I"$ROOT/include"
 	-I"$ROOT/loader"
-	-DKERNEL_VBASE=0xfffffe0000000000ull
+	-DKERNEL_VBASE=0xfffffdffa0000000ull
 )
 
 clang "${A64_M64_CFLAGS[@]}" -c "$ROOT/testkernel/kernel.c" -o "$BUILD/tk-a64macho-kernel.o"
@@ -285,7 +285,7 @@ A64_UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf macho memmap util-arm64 dtree acpi cmdline video placement; do
+for src in main elf macho memmap util-arm64 dtree acpi cmdline video placement fdt adt-arm64 rng; do
 	clang "${A64_UEFI_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/a64-loader-$src.o"
 done
 clang --target="$A64_UEFI_TARGET" -c "$ROOT/loader/handoff-arm64.S" -o "$BUILD/a64-loader-handoff.o"

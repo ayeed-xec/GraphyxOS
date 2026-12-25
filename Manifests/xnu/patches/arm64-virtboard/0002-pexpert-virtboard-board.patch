@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the VIRTBOARD board header and board_config.h block: VMAPPLE's GICv3,
+#      PL011 and 16K-page settings without Apple's paravirtual CTRR and PAC
+#      hypercalls, Apple pointer authentication or SME, plus NO_CPU_OVRD (no
+#      Apple CPU override register under QEMU). No XNU_MONITOR (no PPL).
+# fate: permanent while VIRTBOARD is a board.
+--- /dev/null
++++ b/pexpert/pexpert/arm64/VIRTBOARD.h
+@@ -0,0 +1,95 @@
++/*
++ * Copyright (c) 2019 Apple Inc. All rights reserved.
++ * Copyright (c) 2026 The GRAPHYX Authors (VIRTBOARD changes).
++ *
++ * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
++ *
++ * This file contains Original Code and/or Modifications of Original Code
++ * as defined in and that are subject to the Apple Public Source License
++ * Version 2.0 (the 'License'). You may not use this file except in
++ * compliance with the License. The rights granted to you under the License
++ * may not be used to create, or enable the creation or redistribution of,
++ * unlawful or unlicensed copies of an Apple operating system, or to
++ * circumvent, violate, or enable the circumvention or violation of, any
++ * terms of an Apple operating system software license agreement.
++ *
++ * Please obtain a copy of the License at
++ * http://www.opensource.apple.com/apsl/ and read it before using this file.
++ *
++ * The Original Code and all software distributed under the License are
++ * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
++ * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
++ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
++ * Please see the License for the specific language governing rights and
++ * limitations under the License.
++ *
++ * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
++ */
++
++/*
++ * VIRTBOARD: the GRAPHYX board for QEMU's `virt` machine (ADR-11), derived from
++ * VMAPPLE.h. Differences from VMAPPLE: no paravirtual CTRR or PAC (QEMU is not
++ * Apple's hypervisor), no Apple pointer authentication (the kernel is plain
++ * arm64), no SME, and no implementation-defined CPU override register
++ * (NO_CPU_OVRD). The GIC, UART and page-size settings are VMAPPLE's.
++ */
++
++#ifndef _PEXPERT_ARM64_VIRTBOARD_H
++#define _PEXPERT_ARM64_VIRTBOARD_H
++
++#define NO_MONITOR                1
++#define NO_ECORE                  1
++#define NO_CPU_OVRD               1
++
++#define VIRTBOARD                    1
++#define APPLEVIRTUALPLATFORM      1
++
++#define HAS_GIC_V3                1
++#define HAS_ARM_FEAT_SSBS2        1
++#define HAS_ARM_FEAT_PAN3         1
++
++#define __ARM_PAN_AVAILABLE__     1
++#define __ARM_16K_PG__            1
++#define __ARM_RANGE_TLBI__        1
++
++#define ARM_PARAMETERIZED_PMAP    1
++#define __ARM_MIXED_PAGE_SIZE__   1
++
++
++#include <pexpert/arm64/apple_arm64_common.h>
++#undef  __ARM64_PMAP_SUBPAGE_L1__
++#undef  __ARM64_PMAP_KERN_SUBPAGE_L1__
++
++#ifndef ASSEMBLER
++#define PL011_UART
++#define PLATFORM_PANIC_LOG_DISABLED
++#endif /* ! ASSEMBLER */
++
++#define GIC_SPURIOUS_IRQ          1023    // IRQ no. for GIC spurious interrupt
++
++#define GICR_PE_SIZE              0x20000 // Size of each redistributor region
++
++
++/* GICv3 reigster definitions; see GICv3 spec (Arm IHI 0069G) for more about these registers */
++#define GICD_CTLR                 0x0
++
++#define GICD_CTLR_ENABLEGRP0      0x1
++
++#define GICR_TYPER                              0x08
++#define GICR_WAKER                              0x14
++#define GICR_IGROUPR0                           0x10080
++#define GICR_ISENABLER0                         0x10100
++
++#define GICR_TYPER_AFFINITY_VALUE_SHIFT         32
++#define GICR_TYPER_LAST                         0x10
++
++#define GICR_WAKER_PROCESSORSLEEP               0x2
++#define GICR_WAKER_CHILDRENASLEEP               0x4
++
++#define ICC_CTLR_EOIMODE                        0x1
++
++#define ICC_SRE_SRE                             0x1
++/* End of GICv3 register definitions */
++
++#endif /* ! _PEXPERT_ARM64_VIRTBOARD_H */
+--- a/pexpert/pexpert/arm64/board_config.h
++++ b/pexpert/pexpert/arm64/board_config.h
+@@ -318,6 +318,19 @@
+ 
+ #endif  /* ARM64_BOARD_CONFIG_VMAPPLE */
+ 
++#ifdef ARM64_BOARD_CONFIG_VIRTBOARD
++#include <pexpert/arm64/VIRTBOARD.h>
++
++#define MAX_L2_CLINE                   7
++#define MAX_CPUS                       32 /* limited by CPU copy window size and cpu checkin mask */
++#define MAX_CPU_CLUSTERS               1
++
++#define USE_APPLEARMSMP                1
++
++#define NO_XNU_PLATFORM_ERROR_HANDLER  1
++
++#endif  /* ARM64_BOARD_CONFIG_VIRTBOARD */
++
+ 
+ 
+ #ifndef HAS_UNCORE_CTRS
+--- a/pexpert/pexpert/arm64/Makefile
++++ b/pexpert/pexpert/arm64/Makefile
+@@ -33,7 +33,8 @@
+ 	H15.h \
+ 	H16.h \
+ 	H17.h \
+-	VMAPPLE.h
++	VMAPPLE.h \
++	VIRTBOARD.h
+ 
+ 
+ # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).

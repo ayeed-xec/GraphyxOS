@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: ARM64_STACK_PROLOG marks the entry of an assembly function that spills
+#      LR. Under pointer authentication its pacibsp is also a BTI landing pad;
+#      without it (plain arm64, VIRTBOARD, ADR-167) the macro emits nothing, so
+#      with BTI_ENFORCED (apple_arm64_common.h) an indirect call to such a
+#      function (strlen, strncmp, copyin/copyout, the cache routines, lz4)
+#      takes a branch-target exception. The macro now emits `bti c` when
+#      there is no ptrauth and BTI is enforced, as ARM64_PROLOG does.
+# fate: upstreamable; delete when the pin's asm.h does the same.
+--- a/osfmk/arm64/asm.h
++++ b/osfmk/arm64/asm.h
+@@ -161,6 +161,8 @@
+ .macro ARM64_STACK_PROLOG
+ #if __has_feature(ptrauth_returns)
+ 	pacibsp
++#elif BTI_ENFORCED
++	bti c
+ #endif
+ .endmacro
+ 

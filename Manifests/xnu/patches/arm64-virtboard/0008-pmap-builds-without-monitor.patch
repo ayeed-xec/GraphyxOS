@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the published classic pmap (osfmk/arm/pmap) does not compile without
+#      XNU_MONITOR, which no Apple board builds from this source (their pmap
+#      comes from the closed board archive). Three gaps, none a behaviour
+#      change: pmap_phys_write_disable is used by pmap_enter before its static
+#      definition, so a forward declaration is added; the code-signing
+#      lockdown helpers call pmap_ppl_lockdown_pages, which exists only for a
+#      PPL monitor, and their only callers are under PMAP_CS_PPL_MONITOR, so
+#      the helpers move under the same condition; and a panic message names
+#      ptep_get_iommu, which the classic pmap_data.h lacks, so it is added from
+#      the pointer encoding pmap_data.h documents for PVH_FLAG_IOMMU.
+# fate: delete when the xnu pin's pmap builds without a monitor.
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -132,6 +132,7 @@
+ static void flush_mmu_tlb_region_asid_async(vm_offset_t va, size_t length, pmap_t pmap, bool last_level_only, bool strong);
+ static void flush_mmu_tlb_full_asid_async(pmap_t pmap);
+ static pt_entry_t wimg_to_pte(unsigned int wimg, pmap_paddr_t pa);
++MARK_AS_PMAP_TEXT static void pmap_phys_write_disable(vm_address_t va);
+ 
+ const struct page_table_ops native_pt_ops =
+ {
+@@ -12236,6 +12237,7 @@
+ #endif /* !XNU_MONITOR */
+ 
+ 
++#if PMAP_CS_PPL_MONITOR
+ MARK_AS_PMAP_TEXT static inline void
+ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ {
+@@ -12255,6 +12257,7 @@
+ 	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
+ #endif
+ }
++#endif /* PMAP_CS_PPL_MONITOR */
+ 
+ /**
+  * Perform basic validation checks on the destination only and
+--- a/osfmk/arm/pmap/pmap_data.h
++++ b/osfmk/arm/pmap/pmap_data.h
+@@ -478,6 +478,28 @@
+ #endif /* PVH_FLAG_IOMMU */
+ }
+ 
++#ifdef PVH_FLAG_IOMMU
++/**
++ * The IOMMU descriptor that owns an IOMMU mapping, for diagnostics. Per the
++ * PVH_FLAG_IOMMU_TABLE comment above, an IOMMU PTE pointer without that bit
++ * is the owning descriptor with PVH_FLAG_IOMMU set.
++ *
++ * @param ptep A PTE pointer from the pv_head_table for which
++ *             pvh_ptep_is_iommu() is true.
++ *
++ * @return The owner, or NULL when the entry points into an IOMMU page table.
++ */
++static inline const void *
++ptep_get_iommu(const pt_entry_t *ptep)
++{
++	const vm_offset_t pte_va = (vm_offset_t)ptep;
++	if (pte_va & PVH_FLAG_IOMMU_TABLE) {
++		return NULL;
++	}
++	return (const void *)(pte_va & ~PVH_FLAG_IOMMU);
++}
++#endif /* PVH_FLAG_IOMMU */
++
+ /**
+  * Sometimes the PTE pointers retrieved from the pv_head_table (from an entry of
+  * type PVH_TYPE_PTEP or PVH_TYPE_PVEP) contain flags themselves. This function

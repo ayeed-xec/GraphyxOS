@@ -390,16 +390,18 @@ int main(void)
     check(parse(&image) == 0 && image.segment_count == 1 && image.base_paddr == 0,
           "__PAGEZERO is skipped");
 
-    // S04's arm64 rule, checked where the host test can reach it: the arm64
-    // base is VM_MIN_KERNEL_ADDRESS, so the kernel's link address
-    // (MakeInc.def ARM64_LINK_ADDR 0xfffffe0007004000) slides to PA 0x7004000.
+    // S04's arm64 rule (design-arm64-board.md D-8), checked where the host
+    // test can reach it: VM_MIN_KERNEL_ADDRESS maps to 0x60000000 in QEMU
+    // virt's RAM, so the kernel's link address (MakeInc.def ARM64_LINK_ADDR
+    // 0xfffffe0007004000) lands at PA 0x67004000, congruent modulo 32 MiB.
     uint64_t pa = 0;
-    check(kernel_slide(0xfffffe0007004000ull, 0x1000, KERNEL_BASE_ARM64, &pa) == 0 &&
-              pa == 0x7004000ull,
-          "arm64: the kernel link address slides to PA 0x7004000");
-    check(kernel_slide(0xfffffdfffffff000ull, 0x1000, KERNEL_BASE_ARM64, &pa) == -1,
+    check(arm64_phys(0xfffffe0007004000ull, 0x1000, &pa) == 0 && pa == 0x67004000ull,
+          "arm64: the kernel link address lands at PA 0x67004000");
+    check(((0xfffffe0007004000ull - pa) & 0x1ffffffull) == 0,
+          "arm64: VA and PA are congruent modulo the 32 MiB L2 block");
+    check(arm64_phys(0xfffffdfffffff000ull, 0x1000, &pa) == -1,
           "arm64: an address below VM_MIN_KERNEL_ADDRESS is refused");
-    check(kernel_slide(0xfffffe0100000000ull, 0x1000, KERNEL_BASE_ARM64, &pa) == -1,
+    check(arm64_phys(0xfffffe00c0000000ull, 0x1000, &pa) == -1,
           "arm64: an image at or above 4 GB is refused");
 
     // WP1.10: a kernel collection whose header sits at K_end (FILESET_HDR), not

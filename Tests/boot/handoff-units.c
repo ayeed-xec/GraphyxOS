@@ -145,28 +145,53 @@ static void test_placement(void)
 static void test_arena(void)
 {
     struct boot_arena a;
-    int ok = arena_layout(0x211234, 0xd10, 0x1800, 0, 0x785, &a) == 0;
+    int ok = arena_layout(0x211234, 0xd10, 0x1800, 0, 0, 0x785, &a) == 0;
     check("arena: layout",
           ok && a.base == 0x212000 && a.boot_args == 0x212000 && a.device_tree == 0x213000 &&
               a.device_tree_pages == 1 && a.memory_map == 0x214000 && a.memory_map_pages == 2 &&
-              a.ramdisk == 0x216000 && a.ramdisk_pages == 0 && a.runtime == 0x216000 &&
-              a.runtime_pages == 0x785 && a.end == 0x99b000 && a.content_pages == 4);
-    ok = arena_layout(0x212000, 0x1001, 0x1000, 0x2345, 0, &a) == 0;
+              a.ramdisk == 0x216000 && a.ramdisk_pages == 0 && a.trust_cache == 0x216000 &&
+              a.trust_cache_pages == 0 && a.runtime == 0x216000 && a.runtime_pages == 0x785 &&
+              a.end == 0x99b000 && a.content_pages == 4);
+    ok = arena_layout(0x212000, 0x1001, 0x1000, 0x2345, 0, 0, &a) == 0;
     check("arena: sized from content, no window",
           ok && a.base == 0x212000 && a.device_tree_pages == 2 && a.memory_map == 0x215000 &&
               a.memory_map_pages == 1 && a.ramdisk == 0x216000 && a.ramdisk_pages == 3 &&
               a.runtime == a.end && a.end == 0x219000 && a.content_pages == 7);
+    ok = arena_layout(0x212000, 0x1000, 0x1000, 0x1108, 0xc8, 0x10, &a) == 0;
+    check("arena: the trust cache follows the RAM disk, before the window",
+          ok && a.ramdisk == 0x215000 && a.ramdisk_pages == 2 && a.trust_cache == 0x217000 &&
+              a.trust_cache_pages == 1 && a.runtime == 0x218000 && a.end == 0x228000 &&
+              a.content_pages == 6);
     check("arena: ends exactly at 4 GB",
-          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 1, &a) == 0 &&
+          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 0, 1, &a) == 0 &&
               a.end == 0x100000000ull);
     check("arena: past 4 GB refused",
-          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 2, &a) != 0);
+          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 0, 2, &a) != 0 &&
+              arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 1, 1, &a) != 0);
     check("arena: absurd sizes refused",
-          arena_layout(0x200000, UINT64_MAX, 0x1000, 0, 0, &a) != 0 &&
-              arena_layout(0x200000, 0x1000, UINT64_MAX, 0, 0, &a) != 0 &&
-              arena_layout(0x200000, 0x1000, 0x1000, UINT64_MAX, 0, &a) != 0 &&
-              arena_layout(0x200000, 0x1000, 0x1000, 0, UINT64_MAX, &a) != 0 &&
-              arena_layout(UINT64_MAX, 0x1000, 0x1000, 0, 0, &a) != 0);
+          arena_layout(0x200000, UINT64_MAX, 0x1000, 0, 0, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, UINT64_MAX, 0, 0, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, 0x1000, UINT64_MAX, 0, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, 0x1000, 0, UINT64_MAX, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, 0x1000, 0, 0, UINT64_MAX, &a) != 0 &&
+              arena_layout(UINT64_MAX, 0x1000, 0x1000, 0, 0, 0, &a) != 0);
+    ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0, 0, &a) == 0;
+    check("arena: ramdisk in whole 16 KiB pages",
+          ok && a.memory_map == 0x214000 && a.memory_map_pages == 2 && a.ramdisk == 0x218000 &&
+              a.ramdisk_pages == 8 && a.runtime == 0x220000 && a.end == 0x220000 &&
+              a.content_pages == 14);
+    ok = arena_layout_aligned(0x212000, 0x1001, 0x1000, 0x2345, 0x1000, 0, 0, &a) == 0;
+    check("arena: 4 KiB alignment is the plain layout",
+          ok && a.ramdisk == 0x216000 && a.ramdisk_pages == 3 && a.end == 0x219000);
+    check("arena: unusable ramdisk alignments refused",
+          arena_layout_aligned(0x200000, 0x1000, 0x1000, 0, 0x800, 0, 0, &a) != 0 &&
+              arena_layout_aligned(0x200000, 0x1000, 0x1000, 0, 0x3000, 0, 0, &a) != 0 &&
+              arena_layout_aligned(0x200000, 0x1000, 0x1000, 0, UINT64_MAX, 0, 0, &a) != 0);
+    ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0xc8, 0, &a) == 0;
+    check("arena: the trust cache follows a 16 KiB-page RAM disk",
+          ok && a.ramdisk == 0x218000 && a.ramdisk_pages == 8 && a.trust_cache == 0x220000 &&
+              a.trust_cache_pages == 1 && a.runtime == 0x221000 && a.end == 0x221000 &&
+              a.content_pages == 15);
 }
 
 // SetVirtualAddressMap as a firmware sees it: the arguments, in the order the

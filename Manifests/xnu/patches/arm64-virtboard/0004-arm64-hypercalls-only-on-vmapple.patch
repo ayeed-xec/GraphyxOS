@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the Apple OEM hypercalls (hvc #0 with Apple function numbers) exist only
+#      under Apple's hypervisor. APPLEVIRTUALPLATFORM is set for VIRTBOARD too;
+#      the hypercalls are tied to VMAPPLE, and VIRTBOARD takes Apple's own
+#      no-hypervisor branch.
+# fate: permanent while VIRTBOARD is a board.
+--- a/osfmk/arm64/arm64_hypercall.c
++++ b/osfmk/arm64/arm64_hypercall.c
+@@ -32,7 +32,7 @@
+ 
+ #include "hv_hvc.h"
+ 
+-#if APPLEVIRTUALPLATFORM
++#if VMAPPLE
+ 
+ static inline void
+ regs_to_uuid(const uint32_t (*const regs)[4], uuid_string_t uuid_str)

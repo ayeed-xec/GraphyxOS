@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Global text symbols of the arm64 kernel that are not function entries an
+# indirect call can reach, so Tools/ci/check-bti.sh does not ask them for a
+# `bti c`. One symbol per line, then the reason. Every name here is a label
+# xnu's own arm64 assembly defines (osfmk/arm64); a new entry needs the same
+# kind of reason.
+_ExceptionVectorsBase                         exception vector table, entered by the CPU through VBAR_EL1
+_LowExceptionVectorBase                       exception vector table, entered by the CPU through VBAR_EL1
+_el1_sp1_synchronous_vector_long_spill_failed reached by a direct branch from the vector after a stack overflow
+_fleh_synchronous                             first-level handler, entered from the vectors by br; starts with bti j
+_fleh_irq                                     first-level handler, entered from the vectors by br; starts with bti j
+_fleh_fiq                                     first-level handler, entered from the vectors by br; starts with bti j
+_fleh_serror                                  first-level handler, entered from the vectors by br; starts with bti j
+_fleh_fiq_generic                             a tbd_ops handler pointer for the AIC timer path, which VIRTBOARD does not install (pe_identify_machine.c)
+_return_to_kernel                             reached by direct branches from the exception return path
+_LowResetVectorBase                           reset vector: a CPU starts here with the MMU off (PSCI CPU_ON entry)
+_reset_vector                                 reached by a direct branch from the reset vector, MMU off
+_resume_idle_cpu                              entered from the reset path with the MMU off
+_start_cpu                                    entered from the reset path with the MMU off
+_start_first_cpu                              the boot CPU's entry from the loader, MMU off
+_arm64_panic_lockdown_test_copyio_fault_pc    a fault-PC label inside a test routine, not a function entry
+_arm64_brk_lr_fault                           a deliberate-fault label of the DEVELOPMENT trap tests
+_arm64_bti_test_func_with_no_landing_pad      the DEVELOPMENT BTI test's deliberately unguarded target
+_arm64_bti_test_func_with_jump_landing_pad    the DEVELOPMENT BTI test's bti j target

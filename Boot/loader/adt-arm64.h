@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+#ifndef LOADER_ADT_ARM64_H
+#define LOADER_ADT_ARM64_H
+
+#include <stdint.h>
+
+#include "dtree.h"
+#include "fdt.h"
+
+/*
+ * The VIRTBOARD board's Apple device tree (design-arm64-board.md 4.3), built from
+ * the flattened tree QEMU's virt machine hands the firmware. The facts xnu
+ * and the VirtBoard kexts read are taken from the FDT into arm64_platform;
+ * adt_arm64_build lays them out the way pexpert and IOKit look for them.
+ */
+
+// Why arm64_platform_from_fdt refused a tree.
+enum arm64_fdt_error {
+    ARM64_FDT_OK = 0,
+    ARM64_FDT_NO_MEMORY = 1,
+    ARM64_FDT_NO_GIC = 2,
+    ARM64_FDT_NO_UART = 3,
+    ARM64_FDT_NO_CPU = 4,
+    ARM64_FDT_NO_PMU = 5,
+    ARM64_FDT_NO_PSCI = 6,
+    ARM64_FDT_NO_RTC = 7,
+    ARM64_FDT_SOC_RANGE = 8,
+    // More than one cpu@ node: the VIRTBOARD board brings up the boot CPU only
+    // (no secondary start, GIC CPU interface on one CPU, no CPU_OFF).
+    ARM64_FDT_SMP = 9,
+    // A device the tree describes without an interrupt.
+    ARM64_FDT_NO_INTERRUPT = 10,
+};
+
+#define ARM64_SOC_ALIGN 0x1000000ull // the I/O window starts on 16 MiB
+#define ARM64_SEED_MAX 64u
+// arm64 xnu asks the boot loader for 4 * SHA512_DIGEST_LENGTH seed bytes
+// (osfmk/prng/prng_random.c BOOTLOADER_ENTROPY_REQUEST_SIZE) and panics on fewer.
+#define ADT_SEED_LENGTH 256u
+
+struct arm64_platform {
+    uint64_t ram_base, ram_size;
+    uint64_t soc_base, soc_size; // the /arm-io window, below RAM
+    uint64_t gicd, gicd_size, gicr, gicr_size;
+    uint64_t uart, uart_size;
+    uint64_t rtc, rtc_size;
+    uint32_t mpidr;
+    uint32_t uart_intid, rtc_intid, pmu_intid;
+    char psci_method[8];
+    char model[64];
+    uint8_t fdt_seed[ARM64_SEED_MAX];
+    uint32_t fdt_seed_len;
+};
+
+// GIC INTIDs from an FDT "interrupts" triple <type number flags>.
+uint32_t arm64_intid(uint32_t type, uint32_t number);
+
+int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out);
+
+// The phandles the tree gives the nodes other nodes name.
+#define ADT_PHANDLE_GIC 1u
+#define ADT_PHANDLE_UART 2u
+#define ADT_PHANDLE_CPU0 3u
+#define ADT_PHANDLE_RTC 4u
+#define ADT_PHANDLE_ARM_IO 5u
+#define ADT_PHANDLE_PSCI 6u
+
+// The CPU nub's interrupt specifiers, one cell each (2.9 step 3): SGI 0 is the
+// immediate IPI, the PMU's PPI the PMI, SGI 1 the deferred IPI.
+#define ADT_SGI_IPI 0u
+#define ADT_SGI_DEFERRED 1u
+
+struct adt_arm64 {
+    int chosen;
+    int memory_map;
+};
+
+/*
+ * Adds the VIRTBOARD nodes to `dt`, whose root and /chosen exist: the root's
+ * identity, /chosen's RAM range, seed and debug flag, /cpus/cpu0, /arm-io and
+ * its gic, uart0, rtc and psci, /defaults and /product. `cntfrq` is
+ * CNTFRQ_EL0. Returns 0, or -1 when the tree storage is full.
+ */
+int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
+                    uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled);
+
+#endif

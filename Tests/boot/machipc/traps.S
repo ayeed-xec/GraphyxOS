@@ -20,7 +20,7 @@
 	mach_trap _port_deallocate, 18
 	mach_trap _port_mod_refs, 19
 	mach_trap _port_insert_right, 21
-	mach_trap _reply_port, 26
+	mach_trap _port_construct, 24
 	mach_trap _task_self, 28
 	mach_trap _message_trap, 47
 	mach_trap _port_request_notification, 77

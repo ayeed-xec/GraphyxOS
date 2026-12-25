@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: proc_reg.h picks the cache line sizes per CPU family and stops on any
+#      other board; VIRTBOARD takes VMAPPLE's (64-byte lines, which QEMU's TCG
+#      cache maintenance does not depend on).
+# fate: permanent while VIRTBOARD is a board.
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -243,7 +243,7 @@
+ /* D-Cache, 128KB for Acc8 PCore, 8-way. 64KB for ECore, 8-way. */
+ #define MMU_CLINE   6                      /* cache line size is 1<<MMU_CLINE (64) */
+ 
+-#elif defined (VMAPPLE)
++#elif defined (VMAPPLE) || defined (VIRTBOARD)
+ 
+ /* I-Cache. */
+ #define MMU_I_CLINE 6

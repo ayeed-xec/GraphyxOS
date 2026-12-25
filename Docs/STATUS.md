@@ -93,8 +93,8 @@ the criteria table at the end of this file, and each was re-scored at the final 
 commit (`73cf101e40`) before it counted as passed.
 
 Both arm64 and x86_64 are primary (ADR-19). No Darwin program has run (GAP-07), the
-x86_64 kernel links and `Kernel/make.sh` exits 0 with no undefined symbols, arm64 does
-not link yet, and nothing above the kernel exists yet. Tiers T0–T5 are all open.
+x86_64 and arm64 (VIRTBOARD, Wave 2 lane A) kernels link and `Kernel/make.sh` exits 0
+with no undefined symbols, and nothing above the kernel exists yet. Tiers T0–T5 are all open.
 
 What exists, and whether it is a real implementation:
 
@@ -983,11 +983,28 @@ firmware IDT left loaded across the hand-off (BUG-03). The arm64 smoke uses
   `cckeckext_kprng_funcs`, GAP-kprng, is supplied by PR #20 at `173983959b`; the
   duplicate symbols between xnu and libcc_kext are closed under the owner request below.
   The 182 kernel-side DriverKit methods and 2 compiler-rt profile functions are resolved,
-  and the 18 generated DriverKit headers compile in kernel mode. arm64: the link stops on
-  Apple's closed board archive `libVMAPPLE.os.RELEASE.a` (never used); without it
-  291 board symbols, 22 symbols of closed IOKit classes, 133 iig methods and 13 corecrypto
-  symbols (libcc_kext built arm64, kernel arm64e) are undefined. No final arm64 kernel
-  image yet (arm64 stops on the board and the same symbols).
+  and the 18 generated DriverKit headers compile in kernel mode. arm64 (Wave 2 lane A): the
+  VMAPPLE link stopped on Apple's closed board archive `libVMAPPLE.os.RELEASE.a` (never
+  used). The kernel is now the VIRTBOARD board (ADR-166..169): the classic pmap and arm64
+  assembly compiled from the published tree supply what the archive held, the
+  Apple-SoC/monitor-only KPIs are not exported on VIRTBOARD, and
+  `Manifests/xnu/KernelSupport/VIRTBOARD` supplies 8 board functions and the
+  `APPLY_TUNABLES` macro. Accounting of first-link.md Appendix B against the
+  forge-08 link (`llvm-nm --defined-only`; the appendix's code block parses to 290
+  distinct names, its heading says 291): 222 are defined in the kernel, 218 from
+  xnu's published sources and 4 from the board archive (`ml_device_is_prod_fused`,
+  `ml_enable_monitor`, `pmap_cs_configuration`,
+  `pmap_has_iofilter_protected_write`; the archive's other 4 are not in the
+  appendix); 68 are no longer referenced by VIRTBOARD: 6 `rorgn_*`, 30
+  DART/SART/UAT/NVMe names, 14 IOMMU pmap calls (`pmap_iommu_*`,
+  `pmap_*_iommu_*`) and 18 PAC/JOP, SME and monitor helpers (`ml_*_jop_*`,
+  `pmap_sign_user_ptr`, `machine_thread_*sme*`, `bootstrap_instructions`, ...). The 19 `IOUnifiedAddressTranslator` class symbols are
+  not compiled on VIRTBOARD: they belong to the KPIs VIRTBOARD does not export
+  (ADR-169), not to anything we wrote. With the plain arm64 link (ADR-167) none of
+  the 133 iig methods or 3 `OSAction_IOUserClient_KernelCompletion` symbols is
+  undefined any more. xnu's `check_all_exports` no longer checks the 65 moved KPIs
+  on the Apple boards (ADR-169). `Kernel/make.sh arm64` exits 0, `llvm-nm -u` prints
+  nothing, and the image is `MH_EXECUTE ARM64 ALL` (see S07).
 - GAP-15 Owner request Closed: `Kernel/libcc_kext` no longer exports any of the
   five strong names xnu defines, and no algorithm or mode changed. Using the
   library's kernel build defines (`KERNEL`/`__KERNEL__`, as in `src/cpu/probe.c`),
@@ -1029,8 +1046,15 @@ firmware IDT left loaded across the hand-off (BUG-03). The arm64 smoke uses
   symbols it stopped on next are closed under the GAP-15 owner request above.
 - GAP-cc-kext-profile Closed: the 6 compiler-rt profile sources are built into
   libclang_rt.cc_kext.a; `Tests/toolchain/compiler-rt-kext/run.sh` passes 69 checks.
-- GAP-libcc-arm64e: forge builds libcc_kext for arm64; the arm64 kernel is arm64e and ld64
-  ignores the archive.
+- GAP-libcc-arm64e Closed by ADR-167 (Wave 2 lane A); the owner agreed to the libcc_kext
+  manifest change (2026-12-25):
+  the arm64 kernel is plain arm64, and `Manifests/libcc_kext/manifest.toml` builds the
+  arm64 archive `-mbranch-protection=bti` instead of `-arch arm64e` (`Kernel/libcc_kext`
+  is unchanged). Before, the VIRTBOARD link printed
+  `ld: warning: ignoring file .../libcc_kext/libcc_kext.a, building for macOS-arm64 but
+  attempting to link with file built for macOS-arm64e` and left 16 corecrypto symbols
+  (`_cc_clear`, `_cchmac*`, `_ccdrbg_*`, `_ccsha256_di`, `_cckeckext_*`, ...)
+  undefined. If the owner keeps arm64e, the arm64 kernel cannot link it.
 - GAP-trustcache: no trust cache load/query provider (AMFI interface); xnu's
   trust_cache_runtime_init() panics at boot without Image4 and AMFI interfaces. The
   runtime setup and the per-type load policy are ours (patch trustcache-runtime).
@@ -1078,17 +1102,81 @@ firmware IDT left loaded across the hand-off (BUG-03). The arm64 smoke uses
   42 (`initproc failed to start ... exit status 42`); `Tests/boot/smoke-xnu.sh`
   checks the chain in CI (the loader publishes the RAMDisk range rounded up to
   whole pages, since `mdevadd` counts pages and mockfs otherwise truncates T0 to
-  4096 bytes; ADR-130). Open: CPU start, IORTC time and arm64 are not verified;
-  the static trust-cache handoff from `/chosen/memory-map` is not reached on
-  x86_64 (`SecureDTLookupEntry` returns -1 and x86_64 has no static trust
-  caches).
+  4096 bytes; ADR-130). The static trust-cache handoff now runs on x86_64
+  (ADR-165, `Docs/design/w2d/static-trustcache.md`): the `-1` was
+  `IODeviceTreeAlloc` releasing the flattened tree during `PE_init_iokit`
+  (`SecureDTIsLockedDown()` is false on x86_64), before
+  `load_static_trust_cache()`, and that free misread the loader's `{u32, u32}`
+  `DeviceTree` entry as two `vm_offset_t` and freed live kernel memory (random
+  `IODeviceTreeAlloc` panics). The loader no longer publishes `DeviceTree`, so
+  xnu keeps the tree; it publishes `/chosen/memory-map` `TrustCache`
+  `{u64 paddr, u64 length}` over `{num_caches = 1, offsets[0] = 8}` and a signed
+  TCHE image, the stock lookup finds it (no xnu change), Image4 loads it as
+  module 0 and finds
+  T0's cdhash in it at exec; `Tests/boot/smoke-xnu.sh` and
+  `Tests/boot/smoke-xnu-trustcache.sh` (a tampered cache, a T0 outside it and an
+  unsigned T0 are refused) check this in CI. Open: CPU start, IORTC time and arm64 are not
+  verified; arm64 publishes no `TrustCache` yet (it must lie below `segLOWEST`,
+  after the device tree, `osfmk/arm64/arm_vm_init.c:1313-1347`).
 - GAP-47 `IOACPIFamily` has no AML interpreter, prints `STUB` from unimplemented paths,
   and `startCPU` is a stub, so there is no SMP (BUG-14). Plan: uACPI (MIT) under our
   own platform expert, per S06.
 - GAP-53 No PCIe ECAM support; configuration space is reached only through port I/O.
 
-**S07 arm64 platform** — GAP-19: no VIRTBOARD board; `Kernel/port/arm64/` to be deleted
-(BUG-07, BUG-16).
+**S07 arm64 platform** — GAP-19 (Wave 2 lane A, partly closed): the VIRTBOARD board exists
+as the `arm64-virtboard` patch series plus `Manifests/xnu/KernelSupport/VIRTBOARD`
+(ADR-166..169); `Kernel/make.sh arm64` links a DEVELOPMENT `MH_EXECUTE ARM64 ALL`
+kernel with nothing undefined, required by `Tools/ci/gates.sh`; every global
+function starts with a BTI landing pad (`Tools/ci/check-bti.sh`, in the gates).
+The owner accepted lane A's ADR-166 to ADR-173 (2026-12-25).
+The loader builds the VIRTBOARD Apple device tree from AAVMF's FDT (ADR-170,
+ADR-171; `Tests/boot/fdt-adt.sh`), and `Boot/run-xnu-arm64.sh` boots the plain
+kernel on `qemu-system-aarch64 -M virt` with AAVMF to the "Darwin Kernel
+Version 12377.121.6" banner, through VM, zone, kalloc_type (patchseries
+`kalloc-type-empty-iterators`) and IOKit start (IONVRAM), then panics
+"image4 interface not available @kern_trustcache.c:584": Image4 has to
+ride in an arm64 kernel collection. `kernelcache --arch arm64` now builds the
+arm64 collection layout (ADR-172, E5: header at the link address, members
+regrouped through their split-seg v2 info, the `arm_vm_init` rules checked).
+`Kernel/Extensions/VirtBoardPlatform` (platform expert, `GICv3`, `VirtBoardPMGR`
+over PSCI, `PL031RTC`; design-arm64-board.md 2.9) builds for arm64 with
+`Kernel/kext.sh`, as do Image4 and Pthread, all BTI-clean, and the
+four-member collection boots: "Image4: Image4 and AMFI trust cache
+interfaces registered", "VirtBoardPlatform: VIRTBOARD board, 1 CPU node(s), 4
+/arm-io device(s), PSCI hvc", "VirtBoardPMGR: PSCI over hvc", "GICv3: child of
+the platform interrupt controller" (the self-IPI arrives, `cpu_boot_thread`
+completes). With the ramdisk read on arm64 too, two kernel stops fixed
+(patchseries `storage-class-asserts`: "IOService.cpp:5457 Assertion failed:
+ioblockstoragedriverClass"; `mockfs-memdev-4k-pages`: mockfs shifted memdev's
+4 KiB page number by PAGE_SHIFT 14, "failed to create fictitious pages ...
+rvalue = 5") and the RAM disk in whole 16 KiB pages (`arena_layout_aligned`),
+it boots to T0: "BSD root: md0, major 1, minor 0", "argv[0]=/sbin/launchd",
+"t0: exit 42", "initproc failed to start -- no exit reason available --
+(signal 0, exit status 42 )". `Tests/boot/smoke-xnu-arm64.sh` checks that in
+the CI boot job; the gates job builds the arm64 kexts and `boot.kc`. Since
+ADR-165's exec policy the boot needs a trust cache ("Image4: exec of
+launchd refused: no accepted code signature" without one): the loader
+publishes `/chosen/memory-map TrustCache` on VIRTBOARD, the gates sign T0 with
+16 KiB pages and build its TCHE cache with a per-build key (ADR-173), and the
+smoke shows "Image4: cdhash ... is in the static trust cache: platform
+binary" before exit 42 and boots a tampered cache to "panic ... failed to
+load static trust cache module: 0". The cache lies above the kernel, which
+only a DEVELOPMENT kernel accepts (`arm_vm_init.c`; ADR-173).
+One CPU only, enforced: `run-xnu-arm64.sh` refuses `--smp` other than 1 and
+the loader refuses an FDT with more than one `cpu@` node (the device tree
+names cpu0 alone, `GICv3` sets `ICC_BPR1_EL1`/`ICC_IGRPEN1_EL1` on the boot
+CPU only, `VirtBoardPMGR` has no PSCI CPU_OFF). Open: after the init panic xnu
+panics again in `SavePanicInfo` ("Kernel data abort") and then
+"pe_init.c:722 Assertion failed: panic_info", up to "Nested panic count
+exceeds limit 5": the loader gives no panic region, so gPanicBase stays unset
+("debug_log_init: Error!! gPanicBase is still not initialized"); routing
+panic restarts to PSCI does not change it, since the nested panics come
+first. Known limitations, unchanged: `GICv3` assumes the GICv3
+redistributor stride of 128 KiB per CPU and the board pins
+`gic-version=3`; `Tools/ci/check-bti.sh` checks global functions only
+(local functions and code reached by indirect branch outside them are not
+covered).
+`Kernel/port/arm64/` to be deleted (BUG-07, BUG-16).
 
 **S08 riscv64** — GAP-20: no build of `Kernel/port/riscv64/`; no LLVM triple patch
 (BUG-15).
@@ -1190,9 +1278,16 @@ implementation. GAP-25: nothing parses or applies signatures; no
 Component loaded by `InitIOKit` (patchseries `kec-project-prefix` accepts the
 `org.graphyx.kec.` prefix with `AppleKernelExternalComponent`). It validates every
 trust cache as a TCHE image signed by the GRAPHYX production key and refuses
-unsigned, unknown or malformed images (`Tests/host/image4`). Left for later
-waves: AMFI code signing and entitlements of userland, IMG4/IM4P parsing, and an
-TCHE signing tool in CI.
+unsigned, unknown or malformed images (`Tests/host/image4`). ADR-165 adds the
+build-time signer `Tools/tcsign` (`Tests/host/tcsign`): each build signs its static trust
+cache with a key generated for it (key id 2), whose public half only that build's
+Image4 accepts besides the production key; `forge codesign` hashes 4 KiB pages for
+x86_64 and prints the cdhash (`--cdhash`); the loader publishes the cache on x86_64 and
+Image4's MAC policy (`mpo_vnode_check_signature`) makes a cdhash in a static cache a
+platform binary; its exec check (`mpo_cred_label_update_execve`) refuses an executable
+that is unsigned or whose cdhash is in no trust cache. Left for later waves: fault-time
+page validation and checks of dylibs and mapped code, AMFI entitlements of userland, IMG4/IM4P parsing, signing userland beyond T0, and
+the production-key signing step (the seed is the owner's and is not in CI).
 
 **S13–S18 runtime and services** — GAP-50: `Kernel/IOKitUser/stubs/` held stub
 functions, which the design forbids; `Kernel/IOKitUser/` was removed with WP0.0 and

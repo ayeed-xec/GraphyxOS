@@ -6,6 +6,12 @@
 //! the ad-hoc flag set. `--verify` recomputes the page hashes and refuses a
 //! tampered file. The kernel's trust-cache check reads the same structure
 //! (`TrustCache/API.h`), so the tool writes the format it will be checked in.
+//! `--cdhash` prints a signed file's cdhash, the first 20 bytes of the SHA-256
+//! of its `CodeDirectory`, which is what a trust cache entry names (ADR-165).
+//!
+//! The hashed page is the target's: 4 KiB for x86_64 and 16 KiB otherwise, as
+//! xnu accepts only its own `PAGE_SHIFT` or 4 KiB (`bsd/kern/ubc_subr.c`,
+//! `cs_validate_codedirectory`), and x86_64's `PAGE_SHIFT` is 12.
 //!
 //! Only thin, little-endian 64-bit Mach-O images are signed: nothing in the tree
 //! produces a universal file, and a big-endian image is not a target output.
@@ -20,22 +26,28 @@ const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
 const CSSLOT_CODEDIRECTORY: u32 = 0;
 const CS_ADHOC: u32 = 0x2;
 const CD_VERSION: u32 = 0x20100;
-/// `CodeDirectory` v=0x20100 is 44 bytes; runtime fields come with v=0x20400.
-const CD_HEADER: usize = 44;
+/// `CodeDirectory` v=0x20100 is 48 bytes: the 44 of v=0x20001 and
+/// `scatterOffset`, left zero (`osfmk/kern/cs_blobs.h`). xnu reads that field
+/// for every v>=0x20100 directory, so a 44-byte header put the identifier's
+/// first bytes there and `cs_validate_codedirectory` refused the signature.
+const CD_HEADER: usize = 48;
 const HASH_SIZE: usize = 32;
-const PAGE_SHIFT: u8 = 14;
-const PAGE: usize = 1 << PAGE_SHIFT;
+const CPU_TYPE_X86_64: u32 = 0x0100_0007;
+/// Bytes of a cdhash: a trust cache entry's key.
+const CDHASH_SIZE: usize = 20;
 /// The empty info, requirements and resource slots: -1, -2 and -3.
 const N_SPECIAL_SLOTS: usize = 3;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut verify = false;
+    let mut cdhash = false;
     let mut identifier: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--verify" => verify = true,
+            "--cdhash" => cdhash = true,
             "--identifier" => match rest.next() {
                 Some(id) => identifier = Some(id.clone()),
                 None => return Err(String::from("error: E-USAGE: --identifier needs a value")),
@@ -48,17 +60,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(String::from(
-            "error: E-USAGE: forge codesign [--verify] [--identifier <id>] <mach-o>...",
+            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] <mach-o>...",
         ));
     }
-    if verify && identifier.is_some() {
+    if (verify || cdhash) && identifier.is_some() {
         return Err(String::from(
-            "error: E-USAGE: --identifier signs; --verify does not read it",
+            "error: E-USAGE: --identifier signs; --verify and --cdhash do not read it",
+        ));
+    }
+    if verify && cdhash {
+        return Err(String::from(
+            "error: E-USAGE: --cdhash verifies too; give one of --verify and --cdhash",
         ));
     }
     for file in &files {
         let path = Path::new(file);
-        if verify {
+        if cdhash {
+            verify_file(path)?;
+            let data =
+                std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+            let sig = read_signature(&data)?;
+            println!("{}", hex(&sig.cdhash));
+        } else if verify {
             let info = verify_file(path)?;
             println!("codesign ok: {file}: {info}");
         } else {
@@ -67,6 +90,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The code page of the image's CPU, as a shift (see the module comment).
+fn page_shift(data: &[u8]) -> u8 {
+    if data.len() >= 8 && get_u32(data, 4) == CPU_TYPE_X86_64 {
+        12
+    } else {
+        14
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// What the header's load commands say about where the file's data starts.
@@ -176,8 +212,8 @@ fn round_up(value: usize, unit: usize) -> usize {
     (value + unit - 1) & !(unit - 1)
 }
 
-fn pages(code_limit: usize) -> usize {
-    code_limit.div_ceil(PAGE)
+fn pages(code_limit: usize, shift: u8) -> usize {
+    code_limit.div_ceil(1usize << shift)
 }
 
 fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
@@ -203,13 +239,14 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| fail("the path has no file name for the identifier"))?,
     };
+    let shift = page_shift(&data);
     let mut out = data;
     // The hashes cover the finished file up to the blob, so the header's new
     // load command and the grown __LINKEDIT are patched before hashing; the
     // blob's own length is known in advance, which is what lets that work.
     let code_limit = round_up(out.len(), 16);
     out.resize(code_limit, 0);
-    let blob_len = superblob_len(&ident, code_limit);
+    let blob_len = superblob_len(&ident, code_limit, shift);
     let data_off = code_limit;
 
     let lc = 32 + l.sizeofcmds as usize;
@@ -229,11 +266,11 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
         put_u64(
             &mut out,
             at + 32,
-            round_up(filesize as usize, 0x4000) as u64,
+            round_up(filesize as usize, 1usize << shift) as u64,
         );
     }
 
-    let blob = superblob(&ident, &out[..code_limit]);
+    let blob = superblob(&ident, &out[..code_limit], shift);
     if blob.len() != blob_len {
         return Err(fail("internal: the superblob length moved between passes"));
     }
@@ -241,17 +278,22 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
 
     std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
     Ok(format!(
-        "ad-hoc signature, {} code page(s), {blob_len} byte signature",
-        pages(code_limit)
+        "ad-hoc signature, {} code page(s) of {} bytes, {blob_len} byte signature",
+        pages(code_limit, shift),
+        1usize << shift
     ))
 }
 
-fn superblob_len(ident: &str, code_limit: usize) -> usize {
-    20 + CD_HEADER + ident.len() + 1 + N_SPECIAL_SLOTS * HASH_SIZE + pages(code_limit) * HASH_SIZE
+fn superblob_len(ident: &str, code_limit: usize, shift: u8) -> usize {
+    20 + CD_HEADER
+        + ident.len()
+        + 1
+        + N_SPECIAL_SLOTS * HASH_SIZE
+        + pages(code_limit, shift) * HASH_SIZE
 }
 
-fn superblob(ident: &str, code: &[u8]) -> Vec<u8> {
-    let cd = code_directory(ident, code);
+fn superblob(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
+    let cd = code_directory(ident, code, shift);
     let mut out = Vec::with_capacity(20 + cd.len());
     out.extend_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
     out.extend_from_slice(&((20 + cd.len()) as u32).to_be_bytes());
@@ -262,8 +304,8 @@ fn superblob(ident: &str, code: &[u8]) -> Vec<u8> {
     out
 }
 
-fn code_directory(ident: &str, code: &[u8]) -> Vec<u8> {
-    let slots = pages(code.len());
+fn code_directory(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
+    let slots = pages(code.len(), shift);
     let ident_offset = CD_HEADER;
     let hash_offset = ident_offset + ident.len() + 1 + N_SPECIAL_SLOTS * HASH_SIZE;
     let length = hash_offset + slots * HASH_SIZE;
@@ -280,11 +322,11 @@ fn code_directory(ident: &str, code: &[u8]) -> Vec<u8> {
     out[36] = HASH_SIZE as u8;
     out[37] = 2; // hashType: SHA-256
     out[38] = 0; // platform: none
-    out[39] = PAGE_SHIFT;
+    out[39] = shift;
     // spare2 and the special slots stay zero: an ad-hoc signature has no info
     // plist, requirements or resource directory to hash.
     out[ident_offset..ident_offset + ident.len()].copy_from_slice(ident.as_bytes());
-    for (index, page) in code.chunks(PAGE).enumerate() {
+    for (index, page) in code.chunks(1usize << shift).enumerate() {
         let at = hash_offset + index * HASH_SIZE;
         out[at..at + HASH_SIZE].copy_from_slice(&sha256(page));
     }
@@ -293,6 +335,8 @@ fn code_directory(ident: &str, code: &[u8]) -> Vec<u8> {
 
 struct Signature {
     code_limit: usize,
+    page_shift: u8,
+    cdhash: [u8; CDHASH_SIZE],
     n_code_slots: usize,
     ident: String,
     flags: u32,
@@ -334,9 +378,19 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
     if be32(cd, 0) != CSMAGIC_CODEDIRECTORY {
         return Err(fail("the CodeDirectory magic is wrong"));
     }
-    if be32(cd, 4) as usize > cd.len() {
+    let cd_len = be32(cd, 4) as usize;
+    if cd_len > cd.len() || cd_len < CD_HEADER {
         return Err(fail("the CodeDirectory length runs past the blob"));
     }
+    let cd = &cd[..cd_len];
+    let shift = cd[39];
+    if shift != 12 && shift != 14 {
+        return Err(fail(&format!(
+            "the CodeDirectory page shift {shift} is not 12 or 14"
+        )));
+    }
+    let mut cdhash = [0u8; CDHASH_SIZE];
+    cdhash.copy_from_slice(&sha256(cd)[..CDHASH_SIZE]);
     if be32(cd, 8) < CD_VERSION {
         return Err(fail("the CodeDirectory is older than v=0x20100"));
     }
@@ -371,6 +425,8 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
     }
     Ok(Signature {
         code_limit,
+        page_shift: shift,
+        cdhash,
         n_code_slots: n_code,
         ident,
         flags: be32(cd, 12),
@@ -387,10 +443,20 @@ fn verify_file(path: &Path) -> Result<String, String> {
     if sig.code_limit > data.len() {
         return Err(fail("the signed range runs past the end of the file"));
     }
-    if sig.n_code_slots != pages(sig.code_limit) {
+    if sig.page_shift != page_shift(&data) {
+        return Err(fail(&format!(
+            "the CodeDirectory hashes {}-byte pages, not this CPU's {}",
+            1usize << sig.page_shift,
+            1usize << page_shift(&data)
+        )));
+    }
+    if sig.n_code_slots != pages(sig.code_limit, sig.page_shift) {
         return Err(fail("the slot count does not match the signed range"));
     }
-    for (index, page) in data[..sig.code_limit].chunks(PAGE).enumerate() {
+    for (index, page) in data[..sig.code_limit]
+        .chunks(1usize << sig.page_shift)
+        .enumerate()
+    {
         if sig.hashes[index] != sha256(page) {
             return Err(fail(&format!(
                 "page {index} does not match the signature: the file is tampered"
@@ -398,8 +464,10 @@ fn verify_file(path: &Path) -> Result<String, String> {
         }
     }
     Ok(format!(
-        "ad-hoc, identifier \"{}\", {} code page(s)",
-        sig.ident, sig.n_code_slots
+        "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}",
+        sig.ident,
+        sig.n_code_slots,
+        hex(&sig.cdhash)
     ))
 }
 
@@ -479,10 +547,6 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
     #[test]
     fn sha256_known_answers() {
         assert_eq!(
@@ -497,9 +561,19 @@ mod tests {
 
     #[test]
     fn page_count_rounds_up() {
-        assert_eq!(pages(0), 0);
-        assert_eq!(pages(1), 1);
-        assert_eq!(pages(PAGE), 1);
-        assert_eq!(pages(PAGE + 1), 2);
+        assert_eq!(pages(0, 14), 0);
+        assert_eq!(pages(1, 14), 1);
+        assert_eq!(pages(1 << 14, 14), 1);
+        assert_eq!(pages((1 << 14) + 1, 14), 2);
+        assert_eq!(pages((1 << 14) + 1, 12), 5);
+    }
+
+    #[test]
+    fn page_shift_follows_the_cpu() {
+        let mut header = [0u8; 32];
+        header[4..8].copy_from_slice(&CPU_TYPE_X86_64.to_le_bytes());
+        assert_eq!(page_shift(&header), 12);
+        header[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
+        assert_eq!(page_shift(&header), 14);
     }
 }

@@ -13,6 +13,8 @@ use crate::sha256::sha256;
 use crate::util::*;
 use crate::version;
 
+mod arm64;
+
 pub struct BuildOptions {
     pub kernel: PathBuf,
     pub pseudo: Option<PathBuf>,
@@ -776,11 +778,7 @@ fn validate_kernel(
     }
     let expected_cpu = match arch {
         "x86_64" => CPU_TYPE_X86_64,
-        "arm64" => {
-            return Err(fail(
-                "arm64 collection layout is not implemented yet (E5: split segment relocation)",
-            ));
-        }
+        "arm64" => CPU_TYPE_ARM64,
         other => return Err(fail(&format!("unknown architecture {other}"))),
     };
     if kernel.cputype != expected_cpu {
@@ -1630,6 +1628,14 @@ pub fn build_inner(
         return Err(fail(
             "--unsafe-omit-linkedit exists only with the negative-fixtures feature",
         ));
+    }
+    if arch == "arm64" {
+        if unsafe_omit_linkedit {
+            return Err(fail(
+                "--unsafe-omit-linkedit is an x86_64 negative fixture only",
+            ));
+        }
+        return arm64::build(kernel_bytes, kernel_name, pseudo_path, kext_paths);
     }
     let base = X86_KERNEL_BASE;
     let mut kernel = MachFile::parse(kernel_name, kernel_bytes)?;

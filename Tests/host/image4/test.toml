@@ -5,4 +5,4 @@
 name = "image4"
 kind = "script"
 run = "bash run.sh"
-expect = "image4: 30 passed, 0 failed"
+expect = "image4: 35 passed, 0 failed"

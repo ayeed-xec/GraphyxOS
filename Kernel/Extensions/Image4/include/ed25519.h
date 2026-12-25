@@ -29,7 +29,10 @@ bool ed25519_verify(const uint8_t signature[64], const uint8_t *message, size_t 
                     const uint8_t public_key[32]);
 
 #ifdef ED25519_ENABLE_SIGN
-/* Test-only signer, compiled only when the host suite defines the macro. */
+/*
+ * Host-only signer, compiled only when the host suite or the build-time
+ * signing tool (Tools/tcsign) defines the macro; never compiled into the kext.
+ */
 void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message_length,
                   uint8_t signature[64], uint8_t public_key[32]);
 #endif

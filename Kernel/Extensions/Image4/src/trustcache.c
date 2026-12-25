@@ -7,9 +7,7 @@
 #include "../include/trustcache.h"
 #include "../include/ed25519.h"
 
-const uint8_t tc_production_public_key[32] = {
-    0x45, 0x74, 0x99, 0x25, 0x0a, 0x0b, 0xff, 0xac, 0x8c, 0x97, 0x4d, 0x83, 0x22, 0x4a, 0xbf, 0x1f,
-    0x97, 0x3b, 0x28, 0x9d, 0x9c, 0x00, 0x5f, 0x50, 0x4b, 0xbf, 0xad, 0x98, 0x31, 0x02, 0xb4, 0x43};
+const uint8_t tc_production_public_key[32] = TC_PRODUCTION_PUBLIC_KEY;
 
 static uint32_t load32_le(const uint8_t *p)
 {
@@ -142,6 +140,23 @@ tc_result_t tc_validate(const uint8_t *data, size_t length, const uint8_t public
         out->uuid[i] = data[28 + i];
     }
     return TC_OK;
+}
+
+tc_result_t tc_validate_keys(const uint8_t *data, size_t length, const tc_key_t *keys,
+                             size_t key_count, tc_validated_t *out)
+{
+    tc_result_t result = TC_ERR_KEY_ID;
+
+    if (keys == NULL) {
+        return TC_ERR_KEY_ID;
+    }
+    for (size_t i = 0; i < key_count; i++) {
+        result = tc_validate(data, length, keys[i].public_key, keys[i].key_id, out);
+        if (result != TC_ERR_KEY_ID) {
+            return result;
+        }
+    }
+    return result;
 }
 
 bool tc_entry_contains(const tc_validated_t *tc, const uint8_t cdhash[TC_HASH_SIZE],

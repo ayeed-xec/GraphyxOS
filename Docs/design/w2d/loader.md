@@ -138,7 +138,7 @@ changed/new file was re-read. State found:
 | X1 map dump | done | `dump_memory_map` (main.c): one line per run, `mmap-end` summary with runs/printed so truncation shows |
 | X1 placement decision | done | `placement.{c,h}` classify free/reclaim/blocked; `stage_kernel` refuses blocked before EBS, reserves the free pages, stages below 4 GB; re-checked after EBS; `handoff.S` copies with paging off |
 | X2 random-seed | done | `rng.{c,h}`: EFI_RNG_PROTOCOL xor RDSEED xor RDRAND; refusal with no source |
-| X2 /chosen/memory-map | done | `DeviceTree` {u32 addr, u32 len}; room documented (arena order in `arena_layout`) |
+| X2 /chosen/memory-map | done, revised | `RAMDisk` and `TrustCache` {u64, u64}; no `DeviceTree` entry since ADR-165 (xnu misread the {u32, u32} form and freed live memory; see static-trustcache.md §2) |
 | X2 /efi/platform | done | `tsc.{c,h}`: PM timer (or HPET) after EBS, error bound computed; `InitialTSC` at efi_main entry; `ARTFrequency` only when CPUID 15H has a crystal |
 | X2 /efi nodes | done | firmware-vendor/-revision/-abi, runtime-services/table (patched after SVAM), configuration-table/<GUID>/{guid,table,alias} |
 | X2 arena from content | done | tree built in loader-image storage first, then sized; map + 64 descriptors; runtime window + 64 pages |

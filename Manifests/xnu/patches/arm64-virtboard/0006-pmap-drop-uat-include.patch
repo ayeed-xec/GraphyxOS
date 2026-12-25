@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: pmap.c includes <arm64/ppl/uat.h>, which xnu does not publish and of
+#      which the file uses nothing (no uat_ identifier).
+# fate: delete when the xnu pin drops the include or publishes the header.
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -85,7 +85,6 @@
+ #include <arm64/proc_reg.h>
+ #include <pexpert/arm64/boot.h>
+ #include <arm64/ppl/sart.h>
+-#include <arm64/ppl/uat.h>
+ 
+ #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
+ #include <arm64/amcc_rorgn.h>

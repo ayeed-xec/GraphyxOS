@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: memdev keeps a device's base as a 4 KiB page number (mdBase, "pages
+#      are assumed to be 4K", memdev.c), and IOFindBSDRoot passes the RAMDisk
+#      address shifted by 12. mockfs_fsnode_vnode turns it back into an
+#      address with PAGE_SHIFT, which is 14 on arm64, so the RAMDisk root
+#      hands pager_map_to_phys_contiguous an unmapped address and panics
+#      "failed to create fictitious pages for a memory-backed device;
+#      rvalue = 5". Shift by 12, as memdev does. The populate loop then walks
+#      kernel pages, so the loader gives an arm64 RAMDisk whole 16 KiB pages.
+# fate: delete when upstream mockfs uses memdev's page size.
+--- a/bsd/miscfs/mockfs/mockfs_fsnode.c
++++ b/bsd/miscfs/mockfs/mockfs_fsnode.c
+@@ -346,7 +346,8 @@
+ 				panic("mockfs_fsvnode failed to get ubc_mem_object for a new vnode");
+ 			}
+ 
+-			rvalue = pager_map_to_phys_contiguous(ubc_mem_object, 0, ((addr64_t)mockfs_mnt->mockfs_memdev_base << PAGE_SHIFT), fsnp->size);
++			/* GRAPHYX: memdev counts its base in 4 KiB pages (memdev.c). */
++			rvalue = pager_map_to_phys_contiguous(ubc_mem_object, 0, ((addr64_t)mockfs_mnt->mockfs_memdev_base << 12), fsnp->size);
+ 
+ 			if (rvalue) {
+ 				panic("mockfs_fsnode_vnode failed to create fictitious pages for a memory-backed device; rvalue = %d", rvalue);

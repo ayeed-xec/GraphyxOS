@@ -86,10 +86,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -115,6 +115,10 @@ bash Tests/gates/bench-compare-test.sh
 
 step "bench-floor: a ratio under its stored floor twice must fail"
 bash Tests/gates/bench-floor-test.sh
+
+step "check-bti: a global arm64 function without a landing pad must fail"
+bash Tests/gates/check-bti-test.sh
+
 
 step "boot loader: malformed ELF is refused"
 Tests/boot/elf-parse.sh
@@ -143,6 +147,9 @@ Tests/boot/handoff-units.sh
 # so the forge builds below update build/<arch>-graphyx as ninja does, and the
 # checks read build.ninja there.
 out_base=${BUILD_DIR:-$ROOT/build}/gates
+
+step "boot loader: the qemu virt fdt becomes the virtboard apple device tree"
+BOOT_BUILD_DIR="$out_base" bash Tests/boot/fdt-adt.sh
 mkdir -p "$out_base"
 cargo_out=$(mktemp -d "$out_base/run.XXXXXX")
 
@@ -324,19 +331,131 @@ while read -r arch floor; do
         exit 1
         ;;
     esac
-    # Only x86_64 links today. arm64 compiles with no failures but cannot link
-    # until our board library replaces the closed one (lane E); its link is
-    # required here once that lands.
+    # Both kernels must link: x86_64, and arm64 as the VIRTBOARD board with our
+    # board library (Manifests/xnu/KernelSupport/VIRTBOARD) in place of Apple's
+    # closed one.
     case $exit_part in
     *" exit 0") ;;
     *)
-        if [ "$arch" = x86_64 ]; then
-            echo "error: xnu $arch build exited non-zero: $result" >&2
-            exit 1
-        fi
-        echo "notice: xnu $arch does not link yet (board library, lane E): $result"
+        echo "error: xnu $arch build exited non-zero: $result" >&2
+        exit 1
         ;;
     esac
+    if [ "$arch" = arm64 ]; then
+        # Wave 2 lane A: the arm64 image is a plain arm64 (ADR-11) static
+        # kernel with nothing undefined and the version banner in it; the boot
+        # job packs the same file into the arm64 kernel collection.
+        facts="$xnu_run/$arch-graphyx/link-facts.txt"
+        [ -f "$facts" ] || {
+            echo "error: xnu $arch wrote no link facts at $facts" >&2
+            exit 1
+        }
+        while IFS= read -r pattern; do
+            grep -Eq -- "$pattern" "$facts" || {
+                echo "error: xnu $arch link facts ($facts) lack /$pattern/" >&2
+                exit 1
+            }
+        done <<'FACTS'
+^headers-pass ok$
+^kernel .+$
+^size [0-9]+$
+^filetype MH_MAGIC_64[[:space:]]+ARM64[[:space:]]+ALL[[:space:]]+0x00[[:space:]]+EXECUTE([[:space:]]|$)
+^segment __TEXT 0xfffffe0007004000$
+^undefined 0$
+^version Darwin Kernel Version 12377\.121\.6$
+FACTS
+        unstripped=""
+        while read -r key value; do
+            if [ "$key" = kernel ]; then unstripped=$value; fi
+        done <"$facts"
+        image=$(dirname "$unstripped")/$(basename "$unstripped" .unstripped)
+        [ -f "$image" ] || image=$unstripped
+        # design-arm64-board.md D-7: VIRTBOARD enforces BTI, so every global
+        # function must start with a landing pad. Every arm64 kext the boot
+        # collection carries goes through the same check when it is built.
+        Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt "$unstripped"
+        boot_out=$out_base/xnu-boot-arm64
+        mkdir -p "$boot_out"
+        cp "$image" "$boot_out/kernel"
+        cp "$facts" "$boot_out/link-facts.txt"
+        # The arm64 boot collection (ADR-172): the kernel regrouped with
+        # VirtBoardPlatform.kext (platform expert, GICv3, PSCI, PL031),
+        # Image4.kext and Pthread.kext, as on x86_64; the boot job
+        # boots it to T0 with Tests/boot/smoke-xnu-arm64.sh.
+        hdrs_run=$(mktemp -d "$out_base/xnu-hdrs.XXXXXX")
+        FORGE="$FORGE" Kernel/make.sh "$arch" "$hdrs_run" installhdrs
+        kframework="$hdrs_run/$arch-graphyx/xnu/dst/System/Library/Frameworks/Kernel.framework"
+        xnu_src="$xnu_run/$arch-graphyx/xnu/src"
+        # The static trust cache on arm64 (ADR-173), as on x86_64 (ADR-165):
+        # T0 built here (Tests/boot/t0/run.sh builds both arches, so this
+        # block does not lean on the x86_64 pass), a copy ad-hoc signed with
+        # 16 KiB pages, its cdhash in a TCHE image signed with a key made for
+        # this build, Image4 compiled with that key's public half, and a
+        # copy of the cache with one entry byte flipped that tcsign must refuse.
+        # The boot job boots both with Tests/boot/smoke-xnu-arm64.sh.
+        T0_BUILD_DIR=$boot_out/t0 bash Tests/boot/t0/run.sh
+        [ -f "$boot_out/t0/t0-arm64" ] || {
+            echo "error: Tests/boot/t0/run.sh wrote no $boot_out/t0/t0-arm64" >&2
+            exit 1
+        }
+        tc_run=$(mktemp -d "$out_base/trustcache-arm64.XXXXXX")
+        Tools/tcsign/build.sh --out "$tc_run/tcsign"
+        cp "$boot_out/t0/t0-arm64" "$tc_run/launchd"
+        "$FORGE" codesign --identifier org.graphyx.t0 "$tc_run/launchd"
+        cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd")
+        mkdir "$tc_run/key"
+        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
+            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash"
+        "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
+        cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
+        printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
+        if "$tc_run/tcsign" verify "$tc_run/trustcache-tampered.img" \
+            --key-header "$tc_run/key/tc_build_key.h"; then
+            echo "error: tcsign accepted an arm64 trust cache with a flipped entry byte" >&2
+            exit 1
+        fi
+        printf '%s\n' "$cdhash" >"$tc_run/launchd.cdhash"
+        for f in launchd launchd.cdhash trustcache.img trustcache-tampered.img; do
+            cp "$tc_run/$f" "$boot_out/$f"
+        done
+        platform_out=$boot_out/VirtBoardPlatform.kext
+        image4_out=$boot_out/Image4.kext
+        pthread_out=$boot_out/Pthread.kext
+        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+            --kernel-framework "$kframework" \
+            --xnu-src "$xnu_src" \
+            --src Kernel/Extensions/VirtBoardPlatform/src \
+            --plist Kernel/Extensions/VirtBoardPlatform/Info.plist \
+            --out "$platform_out"
+        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+            --kernel-framework "$kframework" \
+            --xnu-src "$xnu_src" \
+            --src Kernel/Extensions/Image4/src \
+            --plist Kernel/Extensions/Image4/Info.plist \
+            --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --out "$image4_out"
+        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+            --kernel-framework "$kframework" \
+            --xnu-src "$xnu_src" \
+            --src Libraries/libpthread/kern \
+            --plist Kernel/Extensions/Pthread/Info.plist \
+            --module pthread \
+            --include Libraries/libpthread --include Libraries/libpthread/include \
+            --include Libraries/libpthread/private --private-first \
+            --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
+            --out "$pthread_out"
+        for kext in "$platform_out" "$image4_out" "$pthread_out"; do
+            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
+                "$kext/Contents/MacOS/$(basename "$kext" .kext)"
+        done
+        pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
+        [ -d "$pseudo" ] || {
+            echo "error: xnu $arch wrote no pseudo kexts under $xnu_run/$arch-graphyx/xnu/obj" >&2
+            exit 1
+        }
+        "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out"
+    fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
         # Boot/run-xnu.sh place on the machine, with nothing undefined and the
@@ -384,6 +503,50 @@ FACTS
         FORGE="$FORGE" Kernel/make.sh "$arch" "$hdrs_run" installhdrs
         kframework="$hdrs_run/$arch-graphyx/xnu/dst/System/Library/Frameworks/Kernel.framework"
         xnu_src="$xnu_run/$arch-graphyx/xnu/src"
+        # Wave 2 lane B (ADR-165): T0 as the ramdisk root (/sbin/launchd,
+        # mockfs, md0), built first because the static trust cache names it.
+        # The xnu build above left ld64 in build/toolchain, which T0 links
+        # with. A copy is ad-hoc signed (4 KiB pages for x86_64) and its cdhash
+        # goes into a TCHE image that Tools/tcsign signs with a key generated
+        # for this build; Image4 below is compiled with that key's public
+        # half, and the private half is never written. A second copy signed
+        # under another identifier has a cdhash in no cache, and a copy of the
+        # cache with one entry byte flipped must be refused; the boot job boots
+        # all three with Tests/boot/smoke-xnu.sh and smoke-xnu-trustcache.sh.
+        # machipc, the program Tests/boot/smoke-machipc.sh boots as launchd, is
+        # signed the same way and is the cache's second entry.
+        T0_BUILD_DIR=$boot_out/t0 bash Tests/boot/t0/run.sh
+        tc_run=$(mktemp -d "$out_base/trustcache.XXXXXX")
+        Tools/tcsign/build.sh --out "$tc_run/tcsign"
+        cp "$boot_out/t0/t0-x86_64" "$tc_run/launchd"
+        "$FORGE" codesign --identifier org.graphyx.t0 "$tc_run/launchd"
+        cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd")
+        bash Tests/boot/machipc/build.sh "$tc_run/machipc"
+        "$FORGE" codesign --identifier org.graphyx.machipc "$tc_run/machipc"
+        machipc_cdhash=$("$FORGE" codesign --cdhash "$tc_run/machipc")
+        cp "$boot_out/t0/t0-x86_64" "$tc_run/launchd-unknown"
+        "$FORGE" codesign --identifier org.graphyx.t0.unknown "$tc_run/launchd-unknown"
+        unknown_cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd-unknown")
+        mkdir "$tc_run/key"
+        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
+            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
+            --cdhash "$machipc_cdhash"
+        "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
+        cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
+        # Byte 84 is the first entry's hash type, 2 (SHA-256); 1 (SHA-1) is a
+        # well-formed entry, so only the signature can catch the change.
+        printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
+        if "$tc_run/tcsign" verify "$tc_run/trustcache-tampered.img" \
+            --key-header "$tc_run/key/tc_build_key.h"; then
+            echo "error: tcsign accepted a trust cache with a flipped entry byte" >&2
+            exit 1
+        fi
+        printf '%s\n' "$cdhash" >"$tc_run/launchd.cdhash"
+        printf '%s\n' "$unknown_cdhash" >"$tc_run/launchd-unknown.cdhash"
+        for f in launchd launchd.cdhash launchd-unknown launchd-unknown.cdhash machipc \
+            trustcache.img trustcache-tampered.img; do
+            cp "$tc_run/$f" "$boot_out/$f"
+        done
         kext_out=$boot_out/ACPIPlatform.kext
         image4_out=$boot_out/Image4.kext
         pthread_out=$boot_out/Pthread.kext
@@ -398,6 +561,7 @@ FACTS
             --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
+            --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
             --out "$image4_out"
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
@@ -416,13 +580,6 @@ FACTS
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
             "$kext_out" "$image4_out" "$pthread_out"
-        # Wave 2 lane D: T0 as the ramdisk root (/sbin/launchd, mockfs, md0).
-        # The xnu build above left ld64 in build/toolchain, which T0 links
-        # with; the boot job boots the x86_64 image with Tests/boot/smoke-xnu.sh.
-        T0_BUILD_DIR=$boot_out/t0 bash Tests/boot/t0/run.sh
-        if [ "$arch" = x86_64 ]; then
-            bash Tests/boot/machipc/build.sh "$boot_out/t0/machipc"
-        fi
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

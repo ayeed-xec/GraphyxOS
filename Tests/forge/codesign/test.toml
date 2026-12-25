@@ -8,4 +8,4 @@ kind   = "script"
 run    = "bash run.sh"
 # The count is run.sh's number of cases: update it with every case run.sh
 # adds or removes.
-expect = "codesign: 20 passed, 0 failed"
+expect = "codesign: 27 passed, 0 failed"

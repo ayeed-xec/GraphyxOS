@@ -174,6 +174,13 @@ jobs:
           path: build/gates/xnu-boot/
           if-no-files-found: error
 
+      - name: Keep the linked arm64 kernel (VIRTBOARD) for the boot job
+        uses: actions/upload-artifact@v4
+        with:
+          name: xnu-arm64-kernel
+          path: build/gates/xnu-boot-arm64/
+          if-no-files-found: error
+
   boot:
     name: boot smokes in the pinned image (QEMU TCG)
     needs: [llvm, gates]
@@ -202,14 +209,24 @@ jobs:
           name: xnu-x86_64-kernel
           path: build/xnu-boot
 
-      - name: x86_64, Mach-O, arm64 (EL1 and EL2) and riscv64 smokes
+      - name: The arm64 (VIRTBOARD) kernel collection the gates job built and checked
+        uses: actions/download-artifact@v4
+        with:
+          name: xnu-arm64-kernel
+          path: build/xnu-boot-arm64
+
+      - name: x86_64, Mach-O, arm64 (EL1, EL2 and xnu to T0) and riscv64 smokes
         env:
           LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
           XNU_KERNEL: build/xnu-boot/kernel
           XNU_KERNELCACHE: build/xnu-boot/boot.kc
-          XNU_RAMDISK: build/xnu-boot/t0/t0-x86_64
+          XNU_RAMDISK: build/xnu-boot/launchd
+          XNU_TRUSTCACHE: build/xnu-boot/trustcache.img
+          XNU_ARM64_KERNELCACHE: build/xnu-boot-arm64/boot.kc
+          XNU_ARM64_RAMDISK: build/xnu-boot-arm64/launchd
+          XNU_ARM64_TRUSTCACHE: build/xnu-boot-arm64/trustcache.img
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK graphyx-gates bash -eu -c '
+          docker run --rm -v "$PWD:/src" -w /src -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK -e XNU_TRUSTCACHE -e XNU_ARM64_KERNELCACHE -e XNU_ARM64_RAMDISK -e XNU_ARM64_TRUSTCACHE graphyx-gates bash -eu -c '
             PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
             Tests/boot/smoke.sh
             Tests/boot/smoke-macho.sh
@@ -217,7 +234,9 @@ jobs:
             Tests/boot/smoke-xnu-handoff.sh
             Tests/boot/smoke-xnu.sh
             Tests/boot/smoke-machipc.sh
+            Tests/boot/smoke-xnu-trustcache.sh
             Tests/boot/smoke-acpiplatform.sh
             Tests/boot/smoke-arm64.sh
+            Tests/boot/smoke-xnu-arm64.sh
             Tests/boot/smoke-riscv64.sh
           '

@@ -616,6 +616,11 @@ fn check_member(
             mapped_size = mapped_size.max(end - text.vmaddr);
         }
     }
+    // An arm64 kext is split across the collection's regions; its executable
+    // wrapper (`_PrelinkExecutableSize`) is the header's __TEXT.
+    if cputype == CPU_TYPE_ARM64 {
+        mapped_size = text.vmsize;
+    }
     if mapped_size == 0 || mapped_size >= MAX_IMAGE_SIZE {
         return Err(bad(&format!("{id}: mapped image size is out of range")));
     }
@@ -643,14 +648,10 @@ fn filetype_name(filetype: u32) -> &'static str {
 pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     let hdr_off = find_header(bytes)?;
     let top = MachFile::parse_at("collection", bytes.to_vec(), hdr_off)?;
-    if top.cputype == CPU_TYPE_ARM64 {
-        return Err(bad(
-            "arm64 collection layout checking is not implemented yet (E5)",
-        ));
-    }
-    if top.cputype != CPU_TYPE_X86_64 {
+    let arm64 = top.cputype == CPU_TYPE_ARM64;
+    if !arm64 && top.cputype != CPU_TYPE_X86_64 {
         return Err(bad(&format!(
-            "collection cputype 0x{:x} is not x86_64",
+            "collection cputype 0x{:x} is neither x86_64 nor arm64",
             top.cputype
         )));
     }
@@ -663,10 +664,20 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     if !top.linkedit_data.is_empty() || !top.dyld_infos.is_empty() {
         return Err(bad("collection header carries dyld/linkedit data commands"));
     }
-    let base = X86_KERNEL_BASE;
     let text = top
         .segment("__TEXT")
         .ok_or_else(|| bad("collection has no top-level __TEXT"))?;
+    // x86_64 places the collection after the kernel in a file that starts at
+    // K_base; arm64 starts the file with the header, at the link address
+    // (design-kernel-collection.md 2.7).
+    let base = if arm64 {
+        if hdr_off != 0 {
+            return Err(bad("arm64 collection header is not at file offset 0"));
+        }
+        text.vmaddr
+    } else {
+        X86_KERNEL_BASE
+    };
     let hdr_va = base
         .checked_add(hdr_off as u64)
         .ok_or_else(|| bad("collection header VA overflows"))?;
@@ -688,7 +699,15 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     let prelink_text = top
         .segment("__PRELINK_TEXT")
         .ok_or_else(|| bad("collection has no top-level __PRELINK_TEXT"))?;
-    if prelink_text.maxprot != VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE
+    if arm64 {
+        // arm64 kext text runs from the top-level __TEXT_EXEC; __PRELINK_TEXT
+        // holds the kexts' headers and read-only __TEXT.
+        if prelink_text.maxprot != VM_PROT_READ | VM_PROT_WRITE
+            || prelink_text.initprot != VM_PROT_READ
+        {
+            return Err(bad("top-level __PRELINK_TEXT protections are not rw-/r--"));
+        }
+    } else if prelink_text.maxprot != VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE
         || prelink_text.initprot != VM_PROT_READ | VM_PROT_EXECUTE
     {
         return Err(bad("top-level __PRELINK_TEXT protections are not rwx/r-x"));
@@ -739,8 +758,10 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     for entry in &top.filesets {
         let is_kernel = entry.entry_id == "com.apple.kernel";
         let member = check_member(&entry.entry_id, entry, bytes, base, top.cputype, is_kernel)?;
+        // On arm64 the kernel's symbols ride in the top-level __LINKEDIT, as
+        // in Apple's collections; keepsyms keeps them (OSKext.cpp:1382-1386).
         if is_kernel {
-            if let Some(kernel_linkedit) = member.mach.segment("__LINKEDIT") {
+            if let Some(kernel_linkedit) = member.mach.segment("__LINKEDIT").filter(|_| !arm64) {
                 if ranges_overlap(
                     kernel_linkedit.vmaddr,
                     kernel_linkedit.vmsize,
@@ -801,6 +822,121 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     }
 
     check_prelink_info(&top, bytes, base, &members)?;
+    if arm64 {
+        check_arm64_layout(&top, &members)?;
+    }
+    Ok(())
+}
+
+fn top_range(top: &MachFile, name: &str) -> Result<(u64, u64), String> {
+    let segment = top
+        .segment(name)
+        .ok_or_else(|| bad(&format!("arm64 collection has no top-level {name}")))?;
+    Ok((segment.vmaddr, segment.vmaddr + segment.vmsize))
+}
+
+fn kernel_segment<'a>(kernel: &'a MachFile, name: &str) -> Result<&'a Segment, String> {
+    kernel
+        .segment(name)
+        .ok_or_else(|| bad(&format!("arm64 kernel member has no {name}")))
+}
+
+/// arm_vm_init's fileset rules (osfmk/arm64/arm_vm_init.c:2025-2075), which
+/// are assert()s and so only checked at boot on a DEVELOPMENT kernel, and the
+/// kext placement they imply (design-kernel-collection.md 2.7).
+fn check_arm64_layout(
+    top: &MachFile,
+    members: &BTreeMap<String, MemberInfo>,
+) -> Result<(), String> {
+    let kernel = &members
+        .get("com.apple.kernel")
+        .ok_or_else(|| bad("collection has no com.apple.kernel member"))?
+        .mach;
+    let (hdr_va, _) = top_range(top, "__TEXT")?;
+    if kernel_segment(kernel, "__TEXT")?.vmaddr == hdr_va {
+        return Err(bad(
+            "arm64 kernel __TEXT sits at the collection header VA; it must move (arm_init.c:252)",
+        ));
+    }
+    for name in [
+        "__PLK_TEXT_EXEC",
+        "__PLK_DATA_CONST",
+        "__PRELINK_DATA",
+        "__PRELINK_TEXT",
+        "__PRELINK_INFO",
+    ] {
+        let segment = kernel_segment(kernel, name)?;
+        if segment.vmaddr == 0 || segment.vmsize != 0 {
+            return Err(bad(&format!(
+                "arm64 kernel {name} must be empty with an address (arm_vm_init.c:2030-2072)"
+            )));
+        }
+    }
+    let last = kernel_segment(kernel, "__LAST")?;
+    let text_exec = kernel_segment(kernel, "__TEXT_EXEC")?;
+    let (tx, tx_end) = top_range(top, "__TEXT_EXEC")?;
+    if tx != text_exec.vmaddr {
+        return Err(bad(
+            "top-level __TEXT_EXEC does not start at the kernel's __TEXT_EXEC",
+        ));
+    }
+    if last.vmaddr < tx || last.vmaddr + last.vmsize > tx_end {
+        return Err(bad(
+            "top-level __TEXT_EXEC does not contain the kernel's __LAST",
+        ));
+    }
+    let plk_text = (last.vmaddr + last.vmsize, tx_end);
+    let lastdc = kernel_segment(kernel, "__LASTDATA_CONST")?;
+    if lastdc.vmsize == 0 {
+        return Err(bad("arm64 kernel __LASTDATA_CONST is empty"));
+    }
+    let (dc, dc_end) = top_range(top, "__DATA_CONST")?;
+    if lastdc.vmaddr < dc || lastdc.vmaddr + lastdc.vmsize > dc_end {
+        return Err(bad(
+            "top-level __DATA_CONST does not contain the kernel's __LASTDATA_CONST",
+        ));
+    }
+    let plk_dc = (lastdc.vmaddr + lastdc.vmsize, dc_end);
+    let prelink_data = kernel_segment(kernel, "__PRELINK_DATA")?;
+    let (data, data_end) = top_range(top, "__DATA")?;
+    if prelink_data.vmaddr < data || prelink_data.vmaddr > data_end {
+        return Err(bad(
+            "top-level __DATA does not contain the kernel's __PRELINK_DATA",
+        ));
+    }
+    let plk_data = (prelink_data.vmaddr, data_end);
+    if plk_text.1 <= plk_text.0 || plk_dc.1 <= plk_dc.0 {
+        return Err(bad(
+            "kext __TEXT_EXEC and __DATA_CONST ranges must both be non-empty (arm_vm_init.c:2081)",
+        ));
+    }
+    let ptext = top_range(top, "__PRELINK_TEXT")?;
+    let linkedit = top_range(top, "__LINKEDIT")?;
+    for (id, member) in members {
+        if id == "com.apple.kernel" {
+            continue;
+        }
+        for segment in &member.mach.segments {
+            let range = match segment.name.as_str() {
+                "__TEXT" => ptext,
+                "__TEXT_EXEC" => plk_text,
+                "__DATA_CONST" => plk_dc,
+                "__DATA" => plk_data,
+                "__LINKEDIT" => linkedit,
+                other => {
+                    return Err(bad(&format!(
+                        "{id}: arm64 kext segment {other} has no collection range"
+                    )))
+                }
+            };
+            if segment.vmaddr < range.0 || segment.vmaddr + segment.vmsize > range.1 {
+                return Err(bad(&format!(
+                    "{id}: segment {} at 0x{:x} lies outside its collection range 0x{:x}-0x{:x}",
+                    segment.name, segment.vmaddr, range.0, range.1
+                )));
+            }
+        }
+    }
     Ok(())
 }
 

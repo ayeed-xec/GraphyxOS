@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: pmap_mark_page_for_cache_flush is defined in pmap_data.c with no
+#      prototype in scope; xnu compiles with -Werror=missing-prototypes, so the
+#      published pmap does not compile outside Apple's board archive.
+# fate: delete when the xnu pin declares it.
+--- a/osfmk/arm/pmap/pmap_data.h
++++ b/osfmk/arm/pmap/pmap_data.h
+@@ -2080,6 +2080,8 @@
+  */
+ extern void pmap_flush_noncoherent_page(pmap_paddr_t paddr);
+ 
++extern void pmap_mark_page_for_cache_flush(pmap_paddr_t pa);
++
+ #if DEBUG || DEVELOPMENT
+ extern unsigned int pmap_wcrt_on_non_dram_count_get(void);
+ extern void pmap_wcrt_on_non_dram_count_increment_atomic(void);
