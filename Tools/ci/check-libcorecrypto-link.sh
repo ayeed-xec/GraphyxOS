@@ -98,7 +98,7 @@ for arch in arm64 x86_64; do
 		for sym in $unexpected; do
 			echo "  $sym" >&2
 			for obj in "$dir/$arch"/*.o; do
-				if "$nm" -u "$obj" 2>/dev/null | awk 'NF { print $NF }' | grep -qx "$sym"; then
+				if "$nm" -u "$obj" 2>/dev/null | awk 'NF { print $NF }' | grep -x "$sym" >/dev/null; then
 					echo "    from ${obj##*/}" >&2
 				fi
 			done

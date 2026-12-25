@@ -621,7 +621,7 @@ test_llvm_fetch() {
 	if [ -f "$src/llvm/CMakeLists.txt" ] && [ ! -e "$src/llvm/cmake/config.guess" ]; then ok; else
 		bad "llvm fetch kept a pruned path or dropped another: $(cat "$out")"
 	fi
-	if git -C "$src" rev-list --objects --missing=print HEAD | grep -qx "?$(git -C "$src" rev-parse HEAD:llvm/cmake/config.guess)"; then ok; else
+	if git -C "$src" rev-list --objects --missing=print HEAD | grep -x "?$(git -C "$src" rev-parse HEAD:llvm/cmake/config.guess)" >/dev/null; then ok; else
 		bad "llvm fetch downloaded the pruned config.guess"
 	fi
 	expect_ok "llvm fetch takes its own pruned checkout" bash "$fetch"
@@ -804,10 +804,10 @@ test_fetch_pin() {
 	fi
 	# The tree names the pruned blob; the object store must not hold it, and
 	# nothing may fetch it later.
-	if git -C "$dest" cat-file --batch-all-objects --batch-check='%(objectname)' | grep -qx "$gpl"; then
+	if git -C "$dest" cat-file --batch-all-objects --batch-check='%(objectname)' | grep -x "$gpl" >/dev/null; then
 		bad "fetch downloaded the pruned blob $gpl"
 	else ok; fi
-	if git -C "$dest" rev-list --objects --missing=print HEAD | grep -qx "?$gpl"; then ok; else
+	if git -C "$dest" rev-list --objects --missing=print HEAD | grep -x "?$gpl" >/dev/null; then ok; else
 		bad "the pinned tree does not name the pruned blob as missing"
 	fi
 	expect_fail "a pruned blob cannot be fetched into the checkout later" git -C "$dest" cat-file -p HEAD:config.guess

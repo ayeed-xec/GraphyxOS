@@ -86,7 +86,7 @@ if [ -n "$unexpected" ]; then
 	for sym in $unexpected; do
 		echo "  $sym" >&2
 		for obj in "$dir"/obj/*.o; do
-			if nm -u "$obj" 2>/dev/null | awk 'NF { s = $NF; sub(/^_/, "", s); print s }' | grep -qx "$sym"; then
+			if nm -u "$obj" 2>/dev/null | awk 'NF { s = $NF; sub(/^_/, "", s); print s }' | grep -x "$sym" >/dev/null; then
 				echo "    from ${obj#"$dir"/obj/}" >&2
 			fi
 		done
@@ -110,7 +110,7 @@ if [ -n "$collisions" ]; then
 	for sym in $collisions; do
 		echo "  $sym" >&2
 		for obj in "$dir"/obj/*.o; do
-			if nm --defined-only -g "$obj" 2>/dev/null | awk 'NF { s = $NF; sub(/^_/, "", s); print s }' | grep -qx "$sym"; then
+			if nm --defined-only -g "$obj" 2>/dev/null | awk 'NF { s = $NF; sub(/^_/, "", s); print s }' | grep -x "$sym" >/dev/null; then
 				echo "    defined in ${obj#"$dir"/obj/}" >&2
 			fi
 		done
