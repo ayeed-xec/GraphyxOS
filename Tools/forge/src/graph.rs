@@ -44,6 +44,37 @@ fn may_depend(from: &str, to: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// A framework compiles against SDK headers installed by the kernel
+/// (`sys/_types`, Mach) from a header-only component (ADR-182). Kernel code
+/// and libraries stay fenced.
+fn header_dependency(
+    from_layer: &str,
+    dep_layer: &str,
+    dep_kind: &str,
+    dep_compiles: bool,
+    dep_has_libs: bool,
+    dep_has_install_list: bool,
+) -> bool {
+    from_layer == "frameworks"
+        && dep_layer == "kernel"
+        && dep_kind == "data"
+        && !dep_compiles
+        && !dep_has_libs
+        && dep_has_install_list
+}
+
+fn edge_allowed(m: &crate::manifest::Manifest, dep_m: &crate::manifest::Manifest) -> bool {
+    may_depend(&m.layer, &dep_m.layer)
+        || header_dependency(
+            &m.layer,
+            &dep_m.layer,
+            &dep_m.kind,
+            !dep_m.sources.is_empty(),
+            !dep_m.exports.libs.is_empty(),
+            !dep_m.install_list.is_empty(),
+        )
+}
+
 pub fn resolve(
     manifests: &BTreeMap<String, crate::manifest::Manifest>,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
@@ -56,7 +87,7 @@ pub fn resolve(
                     m.name, dep
                 ));
             };
-            if !may_depend(&m.layer, &dep_m.layer) {
+            if !edge_allowed(m, dep_m) {
                 return Err(format!(
                     "error: E-LAYER: {} -> {} (private) violates layer rules\n       {} may not depend on {} layer\n       (02-architecture.md, layer table)",
                     m.name, dep, m.layer, dep_m.layer
@@ -137,7 +168,7 @@ pub fn rejected_edges(
     for m in manifests.values() {
         for dep in &m.deps.internal {
             if let Some(dep_m) = manifests.get(dep) {
-                if !may_depend(&m.layer, &dep_m.layer) {
+                if !edge_allowed(m, dep_m) {
                     rejected.push((m.name.clone(), dep.clone()));
                 }
             }
@@ -221,6 +252,53 @@ mod tests {
         assert!(!may_depend("server", "kernel"));
         assert!(!may_depend("kernel", "foundation"));
         assert!(!may_depend("compat", "foundation"));
+    }
+
+    #[test]
+    fn frameworks_may_depend_on_kernel_header_only_components() {
+        assert!(header_dependency(
+            "frameworks",
+            "kernel",
+            "data",
+            false,
+            false,
+            true
+        ));
+        assert!(!header_dependency(
+            "frameworks",
+            "kernel",
+            "data",
+            true,
+            false,
+            true
+        ));
+        assert!(!header_dependency(
+            "frameworks",
+            "kernel",
+            "data",
+            false,
+            true,
+            true
+        ));
+        assert!(!header_dependency(
+            "frameworks",
+            "kernel",
+            "dylib",
+            false,
+            false,
+            true
+        ));
+        assert!(!header_dependency(
+            "frameworks",
+            "kernel",
+            "data",
+            false,
+            false,
+            false
+        ));
+        assert!(!header_dependency(
+            "apps", "kernel", "data", false, false, true
+        ));
     }
 
     #[test]

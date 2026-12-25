@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CFUtilities.c includes <vproc.h> without calling any vproc_ function; the
+# header comes from libsystem_configuration, whose dylib CoreFoundation must
+# not load (only libSystem.B and libcorecrypto).
+--- a/Sources/CoreFoundation/CFUtilities.c
++++ b/Sources/CoreFoundation/CFUtilities.c
+@@ -57,5 +57,4 @@
+ #include <dlfcn.h>
+-#include <vproc.h>
+ #include <libproc.h>
+ #include <sys/sysctl.h>
+ #include <sys/stat.h>

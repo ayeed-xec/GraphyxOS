@@ -11,9 +11,10 @@ Aliases in `libplatform.aliases`: `__platform_bzero` -> `___bzero`,
 `__os_lock_type_spin` -> `__os_lock_type_eliding`,
 `__os_lock_type_spin` -> `__os_lock_type_transactional`.
 
-The built dylib has **221** exports on `x86_64-graphyx` and **215** on
-`arm64-graphyx` (measured with `llvm-nm -gUj`). Both export every symbol
-below except the documented per-target differences.
+The built dylib has **222** exports on `x86_64-graphyx` and **216** on
+`arm64-graphyx` (measured with `llvm-nm -gUj`; `_flsl` added by patch
+`0001-export-flsl.patch`). Both export every symbol below except the
+documented per-target differences.
 
 ## Core and locks (both targets)
 
@@ -103,7 +104,7 @@ Both targets: `__platform_bzero`, `__platform_memccpy`, `__platform_memchr`,
 `__platform_strchr`, `__platform_strcmp`, `__platform_strcpy`,
 `__platform_strlcat`, `__platform_strlcpy`, `__platform_strlen`,
 `__platform_strncmp`, `__platform_strncpy`, `__platform_strnlen`,
-`__platform_strstr`, `___bzero`, `_bcmp`, `_bzero`, `_ffsll`, `_flsll`,
+`__platform_strstr`, `___bzero`, `_bcmp`, `_bzero`, `_ffsll`, `_flsll`, `_flsl`,
 `_memccpy`, `_memchr`, `_memcmp`, `_memcpy`, `_memmove`, `_memset`,
 `_memset_pattern4`, `_memset_pattern8`, `_memset_pattern16`, `_strchr`,
 `_strcmp`, `_strcpy`, `_strlcat`, `_strlcpy`, `_strlen`, `_strncmp`,

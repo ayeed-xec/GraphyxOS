@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libxpc installs on macOS, as `forge` stages them (Tools/forge/src/install.rs
+# has the format).
+
+* - usr/include/xpc/base.h include/xpc/base.h
+* - usr/include/xpc/connection.h include/xpc/connection.h
+* - usr/include/xpc/endpoint.h include/xpc/endpoint.h
+* - usr/include/xpc/xpc.h include/xpc/xpc.h

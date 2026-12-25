@@ -1,15 +1,26 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
-* Imported from GitHub: apple-oss-distributions/CF.git
-* Tag: CF-1153.18
-* Commit: dc54c6bb1c1e5e0b9486c1d26dd5bef110b20bf3
-* Upstream URL: https://github.com/apple-oss-distributions/CF
-* Files vendored: the complete tree at the tag, into Frameworks/CoreFoundation
-* License: APSL-2.0 (APPLE_LICENSE)
+* Imported from GitHub: swiftlang/swift-corelibs-foundation, release tag
+  swift-6.4.4-RELEASE, directory Sources/CoreFoundation only (ADR-174)
+* Tag: swift-6.4.4-RELEASE
+* Commit: 1d24f752ca119132ccc983faaf7006da2af9cde3
+* Upstream URL: https://github.com/swiftlang/swift-corelibs-foundation
+* License: Apache-2.0 WITH Swift-exception (LICENSE at the repository root;
+  the Swift Runtime Library Exception is accepted by ADR-174)
+* Files vendored: the complete Sources/CoreFoundation directory at the pin,
+  into Frameworks/CoreFoundation/Sources/CoreFoundation. The directory's git
+  tree id is 2bc29bac7023abbcc895d64d1e943f39f08d426b, the id VENDORS pins;
+  `forge vendors check` compares it against
+  `git rev-parse HEAD:Frameworks/CoreFoundation/Sources/CoreFoundation`.
+* Local patches: Manifests/CoreFoundation/patches (applied by `forge` to its
+  build copy, never to this tree)
+* Licence of the vendored tree: Apache-2.0 WITH Swift-exception, an accepted
+  licence expression under Tools/ci/licence-policy.txt (ADR-174); every file's
+  SPDX/Swift header names the same licence, so VENDORS carries no prune entry.
 
-Frameworks/CoreFoundation is the pristine upstream tree and is never edited
-(DESIGN.md and ADR-10). `forge vendors check` holds its git tree to the `tree` id
-in VENDORS, and holds this file's upstream URL, tag, commit and licence to the
-VENDORS entry. CF-1153.18 is the newest release Apple has published. Some files
-carry CRLF line endings upstream and are pinned verbatim, which is why the
-repository sets core.autocrlf=false locally.
+Frameworks/CoreFoundation/Sources/CoreFoundation is the pristine upstream tree
+and is never edited (DESIGN.md and ADR-10).
+
+APPLE_LICENSE (APSL-2.0) covers the code the patches take from the previous
+base, apple-oss-distributions/CF at tag CF-1153.18: CFMachPort, CFMessagePort
+and the CFXML headers (ADR-180). ADR-174 superseded that base.

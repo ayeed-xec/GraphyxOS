@@ -414,6 +414,8 @@ header	compiler-rt	Apache-2.0 WITH LLVM-exception	fe7a0aee434b9acea94bdb8bb60546
 header	compiler-rt	Apache-2.0 WITH LLVM-exception	feccbd5082677a6111234c877e7148e5e61bf0d101358490ba136e8767338c7f	Libraries/compiler-rt/builtins/fixunsxfti.c
 header	compiler-rt	Apache-2.0 WITH LLVM-exception	ff7837b290637a989066b3316202a901864bc34ad56755c6061e9cbc1c28d328	Libraries/compiler-rt/builtins/arm/sync_synchronize.S
 header	compiler-rt	Apache-2.0 WITH LLVM-exception	ff89c13b098b55aed90473cde432df5b3009e867558c9fa9a6fd3789fc5b0e6d	Libraries/compiler-rt/builtins/fixunstfdi.c
+header	corefoundation	Apache-2.0	37a08a646d21f5b822dc7e069009f65ec639bf7378d29c720e59aa5df83ca165	Frameworks/CoreFoundation/Sources/CoreFoundation/CMakeLists.txt
+header	corefoundation	Apache-2.0	8fb9795276e930b7ca3e813607248adf9a6e7ccde722d8ca09a60c8570d698a6	Frameworks/CoreFoundation/Sources/CoreFoundation/BlockRuntime/CMakeLists.txt
 header	file-cmds	APSL-1.0	380a7f27b39040b3580078d05144bba88fd9949d8935e396e3ce410fd7c45e6c	Commands/file_cmds/gzip/tests/apple_gzip_test.sh
 header	file-cmds	BSD-2-Clause	3d2223f9997fca8e12be3212dfe3602e70d17ffb8dc771409beeb69419f7a022	Commands/file_cmds/cp/tests/cp_test.sh
 header	file-cmds	BSD-2-Clause	6971161fe24e0ae36f37f5d107d577f130998a698ae1e4298257be3fa09e7cef	Commands/file_cmds/touch/tests/touch_test.sh
@@ -2902,7 +2904,7 @@ header	xnu	BSD-3-Clause	380308a7d6a60fb2b1feb7949d3cb5237b887a29397ef1e13cc83462
 licence-file	compiler-rt	Apache-2.0 WITH LLVM-exception	1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d	Libraries/compiler-rt/LICENSE.TXT
 licence-file	configd	APSL-2.0	e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b	Services/configd/APPLE_LICENSE
 licence-file	copyfile	APSL-2.0	4407579a41ee5062dd5451539a05b495e699c4f1c4965c8ad65c9bc3b38d9860	Libraries/libcopyfile/APPLE_LICENSE
-licence-file	corefoundation	APSL-2.0	212846e0145aa50fb3a5aef254a370311a93acf6c1e792e47e0068d64c8c3885	Frameworks/CoreFoundation/APPLE_LICENSE
+licence-file	corefoundation	Apache-2.0 WITH Swift-exception	212846e0145aa50fb3a5aef254a370311a93acf6c1e792e47e0068d64c8c3885	Frameworks/CoreFoundation/APPLE_LICENSE
 licence-file	diskdev-cmds	APSL-2.0	e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b	Commands/diskdev_cmds/APPLE_LICENSE
 licence-file	dyld	APSL-2.0	e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b	Libraries/dyld/APPLE_LICENSE
 licence-file	iofirewirefamily	APSL-1.1	359a21ed59e82096455398ea10c5bc8c3ff28e7acf7935b77751d70e3630fc95	Kernel/Extensions/IOFireWireFamily/APPLE_LICENSE

@@ -30,6 +30,7 @@ include_dirs = [
 private_headers = true
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+install_list = "Manifests/libsystem_configuration/installhdrs.txt"
 
 [[generate]]
 outputs = ["vproc.h"]

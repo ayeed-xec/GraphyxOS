@@ -206,6 +206,7 @@ deps.internal = [
     "IOFireWireFamily-headers",
     "IOKitUser-headers",
     "CoreFoundation-headers",
+    "libsystem_m-headers",
     "CarbonHeaders-headers",
     "libdispatch-headers",
 ]

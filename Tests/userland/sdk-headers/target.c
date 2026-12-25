@@ -27,6 +27,9 @@
 #if TARGET_OS_WIN32 || TARGET_OS_WINDOWS || TARGET_OS_UNIX || TARGET_OS_LINUX || TARGET_OS_UEFI
 #error "not another system"
 #endif
+#if TARGET_OS_BSD || TARGET_OS_ANDROID || TARGET_OS_CYGWIN || TARGET_OS_WASI
+#error "not BSD, Android, Cygwin or WASI"
+#endif
 
 #if TARGET_CPU_X86_64 + TARGET_CPU_ARM64 != 1
 #error "one of the two processors"

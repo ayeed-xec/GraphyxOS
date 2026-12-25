@@ -40,9 +40,11 @@ header `Libraries/TargetConditionals` installs as `usr/include/TargetConditional
    compiler does not (`-fno-define-target-os-macros`, or a compiler without the
    extension). Defining one the compiler has defined is an error under `-Werror`. (C1)
 5. The header always defines the operating system macros the sources test and clang
-   does not define, all 0: `TARGET_OS_BRIDGE`, `TARGET_OS_XR`, `TARGET_OS_EXCLAVEKIT`,
-   `TARGET_OS_EXCLAVECORE`. Each is tested with `#if` in at least one file that does
-   not supply its own 0. (O1, C1)
+   does not define, all 0: `TARGET_OS_UEFI`, `TARGET_OS_BRIDGE`, `TARGET_OS_XR`, `TARGET_OS_EXCLAVEKIT`,
+   `TARGET_OS_EXCLAVECORE`, `TARGET_OS_BSD`, `TARGET_OS_ANDROID`, `TARGET_OS_CYGWIN`,
+   `TARGET_OS_WASI`. Each is tested with `#if` in at least one file that does
+   not supply its own 0: the BSD, Android, Cygwin and WASI names by the
+   swift-corelibs CoreFoundation headers, the others by GRAPHYX sources. (O1, C1)
 6. Processor macros follow the compiler: `TARGET_CPU_X86_64` is 1 when `__x86_64__` is
    defined, `TARGET_CPU_ARM64` is 1 when `__arm64__` or `__aarch64__` is, and the other
    of the two is 0. `TARGET_CPU_X86`, `TARGET_CPU_ARM`, `TARGET_CPU_PPC`,

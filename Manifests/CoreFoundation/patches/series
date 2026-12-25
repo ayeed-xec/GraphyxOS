@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patch series applied to the swift-corelibs-foundation 6.4.4 CoreFoundation
+# tree (ADR-174).
+0001-cfdateintervalformatter-apple-icu-attribute.patch
+0002-cfutilities-drop-vproc-header.patch
+0003-cfmachport-from-cf-lite.patch
+0004-cfmessageport-from-cf-lite.patch
+0005-cfxml-headers-from-cf-lite.patch

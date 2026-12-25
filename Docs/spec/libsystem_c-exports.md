@@ -350,7 +350,7 @@ reason in the entry); the component test requires the list to be exact:
 - `libdispatch` (5, both targets): `_dispatch_get_global_queue`,
   `_dispatch_group_async_f`, `_dispatch_group_create`, `_dispatch_group_wait`,
   `_dispatch_release`
-- `libplatform` (3, both targets): `_ffs`, `_flsl`, `_index`
+- `libplatform` (2, both targets): `_ffs`, `_index`
 - `libsystem_asl` (11, both targets): `_asl_append`, `_asl_get`, `_asl_match`,
   `_asl_new`, `_asl_next`, `_asl_open`, `_asl_release`, `_asl_send`, `_asl_set`,
   `_asl_set_query`, `_syslog$DARWIN_EXTSN`

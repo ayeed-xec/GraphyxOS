@@ -222,3 +222,10 @@ strip //Begin-Libc //End-Libc
 * - usr/local/include/subsystem.h darwin/subsystem.h
 * - usr/local/include/thread_stack_pcs.h gen/thread_stack_pcs.h
 * - usr/local/include/utmpx_thread.h gen/utmpx_thread.h
+* - usr/include/pwd.h gen:pwd.h
+* - usr/include/grp.h gen:grp.h
+* - usr/include/bootstrap_priv.h gen:bootstrap_priv.h
+* - usr/include/servers/bootstrap.h gen:servers/bootstrap.h
+* - usr/include/checkint.h gen:checkint.h
+* - usr/include/asl.h gen:asl.h
+* - usr/include/notify.h gen:notify.h

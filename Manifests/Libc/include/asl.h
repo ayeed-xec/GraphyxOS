@@ -16,6 +16,9 @@
 __BEGIN_DECLS
 
 typedef struct asl_object_s *asl_object_t;
+typedef asl_object_t aslmsg;
+typedef asl_object_t aslclient;
+typedef asl_object_t aslresponse;
 
 #define ASL_TYPE_MSG 0
 #define ASL_TYPE_QUERY 1
@@ -71,6 +74,7 @@ int asl_set_query(asl_object_t, const char *, const char *, uint32_t);
 int asl_append(asl_object_t, asl_object_t);
 int asl_send(asl_object_t, asl_object_t);
 int asl_close(asl_object_t);
+void asl_free(asl_object_t);
 void asl_release(asl_object_t);
 const char *asl_get(asl_object_t, const char *);
 asl_object_t asl_next(asl_object_t);

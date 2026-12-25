@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+* Imported from GitHub: unicode-org/icu, release tag release-79.1, directory
+  icu4c/source/i18n/unicode only (the public i18n ICU headers, ADR-176)
+* Tag: release-79.1
+* Commit: ddc6b66926bfac6036144ca9902992a0d6d50af9
+* Upstream URL: https://github.com/unicode-org/icu
+* License: Unicode-3.0 (icu/LICENSE; accepted by Tools/ci/licence-policy.txt)
+* Files vendored: icu4c/source/i18n/unicode at the pin, into
+  Libraries/ICU/icu4c/source/i18n/unicode. Its git tree id is
+  dc4b1b4910bb5c0691653d95822b6520ef581f73, the id VENDORS pins.
+* Local patches: none

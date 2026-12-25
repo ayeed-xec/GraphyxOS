@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# ICU 76.1 public headers, as Apple's libicucore installs them: unicode/ under
+# usr/include. Copied unchanged from the vendored tree (Manifests/ICU/PROVENANCE).
+* - usr/include/unicode icu4c/source/common/unicode/*.h
+* - usr/include/_foundation_unicode icu4c/source/common/unicode/*.h
+* - usr/include/unicode icu4c/source/i18n/unicode/*.h
+* - usr/include/_foundation_unicode icu4c/source/i18n/unicode/*.h

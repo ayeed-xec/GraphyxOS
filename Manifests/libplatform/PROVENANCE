@@ -7,4 +7,7 @@
 * Files vendored: the complete tree at the tag, into Libraries/libplatform, without
   the pruned paths listed under `prune` in VENDORS
 * License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
-* Local patches: none
+* Local patches: Manifests/libplatform/patches
+
+0001-export-flsl.patch builds `flsl()` for the device variant too (ADR-177);
+upstream builds it only for `VARIANT_DYLD && TARGET_OS_SIMULATOR`

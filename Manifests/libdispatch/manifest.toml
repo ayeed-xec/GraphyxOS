@@ -107,6 +107,11 @@ cflags = [
     "-Wno-unused-function", "-Wno-unused-variable",
     "-DDISPATCH_USE_DTRACE=0",
 ]
+# init.c leaves _dispatch_queue_attr_concurrent to the -alias_list of Apple's
+# ld64; ld64.lld has no -alias_list, so the alias is passed with -alias (ADR-178).
+ldflags = [
+    "-alias", "__dispatch_queue_attrs", "__dispatch_queue_attr_concurrent",
+]
 
 [flags.arm64-graphyx]
 cflags = [
@@ -121,6 +126,9 @@ cflags = [
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-unused-variable",
     "-DDISPATCH_USE_DTRACE=0",
+]
+ldflags = [
+    "-alias", "__dispatch_queue_attrs", "__dispatch_queue_attr_concurrent",
 ]
 
 [exports]

@@ -48,6 +48,7 @@ internal = [
     "libmalloc-headers",
     "libdispatch-headers",
     "CoreFoundation-headers",
+    "libsystem_m-headers",
     "CarbonHeaders-headers",
     "libsystem_trace-headers",
     "dyld-headers",

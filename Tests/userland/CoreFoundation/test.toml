@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreFoundation.framework, built by forge from swift-corelibs-foundation 6.4.4
+# (ADR-174), for x86_64 and arm64.
+name    = "CoreFoundation"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "CoreFoundation: 14 passed, 0 failed"

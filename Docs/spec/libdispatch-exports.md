@@ -10,9 +10,11 @@ Expected symbol list for `libdispatch.dylib` from the pinned tree
 in `Manifests/libdispatch/sources.md` (ADR-124, ADR-125). The list was recorded
 from the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**682** exports on `x86_64-graphyx` and **684** on `arm64-graphyx`
-(measured with `llvm-nm -gUj`). Both targets export the **682** symbols
-listed under Both targets; `arm64-graphyx` additionally exports 2
+**683** exports on `x86_64-graphyx` and **685** on `arm64-graphyx`
+(measured with `llvm-nm -gUj`). Both targets export the **683** symbols
+listed under Both targets; `__dispatch_queue_attr_concurrent` is the alias
+xcodeconfig/libdispatch.aliases asks ld64 to make of `__dispatch_queue_attrs`
+(ADR-178). `arm64-graphyx` additionally exports 2
 arm64-only symbols (`__dispatch_host_time_mach2nano`,
 `__dispatch_host_time_nano2mach`); `x86_64-graphyx` exports no x86_64-only
 symbols.
@@ -136,6 +138,7 @@ Both targets:
   `__dispatch_prohibit_transition_to_multithreaded`
   `__dispatch_pthread_root_queue_create_with_observer_hooks_4IOHID`
   `__dispatch_pthread_root_queue_dispose`, `__dispatch_queue_atfork_child`
+  `__dispatch_queue_attr_concurrent`
   `__dispatch_queue_attr_to_info`, `__dispatch_queue_attrs`
   `__dispatch_queue_compute_priority_and_wlh`, `__dispatch_queue_debug`
   `__dispatch_queue_debug_attr`, `__dispatch_queue_invoke_finish`

@@ -142,15 +142,19 @@ fetch      = true
 # Both trees are byte-identical to the tag they name: the commit and the git tree
 # id (ADR-51) are the ones Apple's repository gives for that tag.
 
+# CoreFoundation 26 (ADR-174): swift-corelibs-foundation's Sources/CoreFoundation
+# at release tag swift-6.4.4-RELEASE, as the component's Sources/ subtree.
 [[vendor]]
 name       = "corefoundation"
 path       = "Frameworks/CoreFoundation"
-upstream   = "https://github.com/apple-oss-distributions/CF"
-tag        = "CF-1153.18"
-commit     = "dc54c6bb1c1e5e0b9486c1d26dd5bef110b20bf3"
-tree       = "e72a27c8f97033e6914993a78ccd2095fd51cd84"
-license    = "APSL-2.0"
+subdirs    = ["Sources/CoreFoundation"]
+upstream   = "https://github.com/swiftlang/swift-corelibs-foundation"
+tag        = "swift-6.4.4-RELEASE"
+commit     = "1d24f752ca119132ccc983faaf7006da2af9cde3"
+tree       = "2bc29bac7023abbcc895d64d1e943f39f08d426b"
+license    = "Apache-2.0 WITH Swift-exception"
 provenance = "Manifests/CoreFoundation/PROVENANCE"
+patches    = "Manifests/CoreFoundation/patches"
 fetch      = false
 
 [[vendor]]
@@ -210,6 +214,7 @@ commit     = "b7ed7cf5cf7dd12b98672435db2225a860f199d8"
 tree       = "6ba670d5e9e29d3f2c638796a0502980b7384470"
 license    = "APSL-2.0"
 provenance = "Manifests/libplatform/PROVENANCE"
+patches    = "Manifests/libplatform/patches"
 
 [[vendor]]
 name       = "libpthread"
@@ -551,3 +556,34 @@ tree       = "1cc5b6e92d924b2a4ec6cf90778524f1ba2868c0"
 license    = "Apache-2.0 WITH LLVM-exception"
 provenance = "Manifests/libcxxabi/PROVENANCE"
 prune      = ["CMakeLists.txt", "cmake", "fuzz", "lib", "test", "www"]
+
+# ICU for CoreFoundation (ADR-176, lane D1): the pin is upstream's
+# release-79.1, the version swift-corelibs-foundation 6.4.4 needs. macOS 26.5
+# itself ships the 76.1 series (76142.5.1.200). This first stage imports the
+# public unicode/ headers only; the library sources and data follow.
+[[vendor]]
+name       = "icu-headers"
+path       = "Libraries/ICU"
+subdirs    = ["icu4c/source/common/unicode"]
+upstream   = "https://github.com/unicode-org/icu"
+tag        = "release-79.1"
+commit     = "ddc6b66926bfac6036144ca9902992a0d6d50af9"
+tree       = "ec75b57eed83e8136b3bca3e26bd6f47f96295b7"
+license    = "Unicode-3.0"
+provenance = "Manifests/ICU/PROVENANCE"
+fetch      = false
+
+# ICU's i18n public headers (ucal.h, udat.h, unum.h, ucol.h, uregex.h and the
+# rest) live in icu4c/source/i18n/unicode, not in common/unicode; CoreFoundation
+# includes them as <_foundation_unicode/...>. Same tag and commit as icu-headers.
+[[vendor]]
+name       = "icu-i18n-headers"
+path       = "Libraries/ICU"
+subdirs    = ["icu4c/source/i18n/unicode"]
+upstream   = "https://github.com/unicode-org/icu"
+tag        = "release-79.1"
+commit     = "ddc6b66926bfac6036144ca9902992a0d6d50af9"
+tree       = "dc4b1b4910bb5c0691653d95822b6520ef581f73"
+license    = "Unicode-3.0"
+provenance = "Manifests/ICU/PROVENANCE-i18n"
+fetch      = false

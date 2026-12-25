@@ -61,7 +61,7 @@ exports:
                        __platform_memset_pattern16, __platform_strchr, __platform_strcmp, __platform_strcpy,
                        __platform_strlcat, __platform_strlcpy, __platform_strlen, __platform_strncmp,
                        __platform_strncpy, __platform_strnlen, __platform_strstr, _bcmp, _bzero, _ffsll,
-                       _flsll, _memccpy, _memchr, _memcmp, _memcpy, _memmove, _memset, _memset_pattern4,
+                       _flsll, _flsl, _memccpy, _memchr, _memcmp, _memcpy, _memmove, _memset, _memset_pattern4,
                        _memset_pattern8, _memset_pattern16, _strchr, _strcmp, _strcpy, _strlcat, _strlcpy,
                        _strlen, _strncmp, _strncpy, _strnlen, _strstr, _timingsafe_enable_if_supported,
                        _timingsafe_restore_if_supported, __simple_asl_log, __simple_asl_log_prog,

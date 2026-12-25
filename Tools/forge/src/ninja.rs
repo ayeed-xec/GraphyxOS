@@ -95,6 +95,38 @@ pub fn emit(
     let mut upward_stubs: BTreeSet<String> = BTreeSet::new();
     let mut edges = String::new();
     let mut staged: BTreeMap<&str, Staged> = BTreeMap::new();
+    let mut aliases: BTreeSet<String> = BTreeSet::new();
+    let mut buildable: BTreeSet<String> = order.iter().cloned().collect();
+    for name in order {
+        for up in &manifests[name.as_str()].deps.upward {
+            buildable.insert(up.clone());
+        }
+    }
+    for (name, m) in manifests {
+        if !buildable.contains(name) {
+            continue;
+        }
+        if let Some((alias, link)) = stub_alias(m) {
+            if !aliases.insert(alias.clone()) {
+                continue;
+            }
+            let source = alias_source(m).expect("stub_alias has a source");
+            // A real library may depend on a stub this alias points at, so
+            // the link is created without waiting for that library; whoever
+            // links the re-exporting library already orders its build.
+            let input = if stub_output(m).is_some() {
+                format!(" {}", esc(&source)?)
+            } else {
+                String::new()
+            };
+            edges.push_str(&format!(
+                "build {}: symlink{}\n  link = {}\n",
+                esc(&alias)?,
+                input,
+                esc(&link)?
+            ));
+        }
+    }
     for name in order {
         let m = &manifests[name];
         let src_dir = source_dirs
@@ -218,6 +250,10 @@ pub fn emit(
         for dir in lib_dirs {
             artifact.flags.push(format!("-L {dir}"));
         }
+        artifact
+            .flags
+            .push(format!("-L {}", sysroot_path("reexports", "")));
+        artifact.implicit.extend(stub_closure(m, manifests));
         let mut libs = Vec::new();
         for dep in &m.deps.internal {
             if let Some(stub) = stub_output(&manifests[dep]) {
@@ -977,6 +1013,66 @@ fn stub_output(m: &Manifest) -> Option<String> {
     Some(sysroot_path(&m.name, &format!("usr/lib/{stem}.stub.dylib")))
 }
 
+/// ld64 finds a re-exported library by the basename of its install name in
+/// the `-L` directories. A component's stub is staged under its own
+/// `.stub.dylib` name, so expose a link in `sysroot/reexports/<basename>`
+/// pointing at it; that lets a dependent of a re-exporting library resolve
+/// the re-exports without a second copy of the stub.
+fn alias_source(m: &Manifest) -> Option<String> {
+    stub_output(m).or_else(|| {
+        if stages_lib(m) && m.kind == "dylib" {
+            Some(staged_lib(m))
+        } else {
+            None
+        }
+    })
+}
+
+fn stub_alias(m: &Manifest) -> Option<(String, String)> {
+    if m.install_name.is_empty() {
+        return None;
+    }
+    let source = alias_source(m)?;
+    let base = m
+        .install_name
+        .rsplit('/')
+        .next()
+        .filter(|b| !b.is_empty())?;
+    let alias = sysroot_path("reexports", base);
+    let link = format!("../{}", source.trim_start_matches("sysroot/"));
+    Some((alias, link))
+}
+
+/// Every stub alias a component's link may have to resolve through its
+/// dependency closure (re-exporting libraries name their members).
+fn stub_closure(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut out = BTreeSet::new();
+    let mut queue: Vec<String> = m
+        .deps
+        .internal
+        .iter()
+        .chain(m.deps.upward.iter())
+        .cloned()
+        .collect();
+    while let Some(dep) = queue.pop() {
+        if !seen.insert(dep.clone()) {
+            continue;
+        }
+        let dep_m = &manifests[&dep];
+        if let Some((alias, _)) = stub_alias(dep_m) {
+            out.insert(alias);
+        }
+        for next in &dep_m.deps.internal {
+            queue.push(next.clone());
+        }
+        for next in &dep_m.deps.upward {
+            queue.push(next.clone());
+        }
+    }
+    out.into_iter().collect()
+}
+
 fn is_stub(m: &Manifest) -> bool {
     m.exports.libs.iter().any(|l| l.ends_with(".tbd"))
 }
@@ -1187,6 +1283,23 @@ pub(crate) fn dep_dirs(
         }
         if stages_lib(dep_m) {
             lib.push(sysroot_path(dep, "usr/lib"));
+        }
+    }
+    // A re-exporting library names its members by install name, and ld64
+    // resolves those with -L alone: give the linker the library directories
+    // of the whole dependency closure, not only the direct ones.
+    let mut seen: BTreeSet<String> = m.deps.internal.iter().cloned().collect();
+    let mut queue: Vec<String> = m.deps.internal.clone();
+    while let Some(dep) = queue.pop() {
+        let dep_m = &manifests[&dep];
+        for next in &dep_m.deps.internal {
+            if !seen.insert(next.clone()) {
+                continue;
+            }
+            if stages_lib(&manifests[next]) {
+                lib.push(sysroot_path(next, "usr/lib"));
+            }
+            queue.push(next.clone());
         }
     }
     (include, lib)

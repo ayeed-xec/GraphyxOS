@@ -23,3 +23,45 @@ sources = []
 source_root  = "Libraries/Libc"
 install_list = "Manifests/Libc-headers/installhdrs.txt"
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The clean-room password and group database headers live in the Libc
+# manifest tree, as every libSystem project includes them (CoreFoundation's
+# CFStringDefaultEncoding.h and CFPlatform.c include <pwd.h>).
+[[generate]]
+outputs = ["pwd.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/pwd.h", "$out"]
+
+[[generate]]
+outputs = ["grp.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/grp.h", "$out"]
+
+[[generate]]
+outputs = ["bootstrap_priv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/bootstrap_priv.h", "$out"]
+
+[[generate]]
+outputs = ["servers/bootstrap.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/servers/bootstrap.h", "$out"]
+
+# notify.h is the in-tree libsystem_notify header; CoreFoundation's
+# CFUtilities.c includes it from usr/include.
+[[generate]]
+outputs = ["notify.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/Libnotify/notify.h", "$out"]
+
+[[generate]]
+outputs = ["asl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/asl.h", "$out"]
+
+# checkint(3) is header-only and lives in the libremovefile tree in this
+# repository; CoreFoundation's CFRunLoop.c includes it from usr/include.
+[[generate]]
+outputs = ["checkint.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libremovefile/checkint.h", "$out"]

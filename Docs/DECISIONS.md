@@ -4325,3 +4325,268 @@ request to a service that died waited forever.
   DEVELOPMENT.
 - **Fate.** Revisit with an arm64 RELEASE kernel (ADR-168) or CTRR-locked
   device trees: then the loader puts the cache below `segLOWEST`.
+
+
+### ADR-174 — CoreFoundation 26 is based on swift-corelibs-foundation, not CF-Lite
+
+**Accepted.** The parity target is macOS 26.5's CoreFoundation on x86_64 and
+arm64, with iOS and watchOS built from the same tree (ADR-175). ADR-165 and
+its tree (PR #49, CF-Lite 1153.18 from 2015) are superseded by this ADR and
+that PR is closed in favour of the PR that carries this one.
+
+**Options compared.**
+
+- **Apple CF-Lite, CF-1153.18 (APSL-2.0)**, the last CoreFoundation release
+  Apple published as source. It is Darwin-native (Mach ports in CFRunLoop and
+  CFMachPort, the cfprefsd client, the XPC bridge), but it stopped in 2015:
+  it lacks the API added since (CFRegularExpression, CFURLComponents,
+  CFDateInterval, CFListFormatter, CFRelativeDateTimeFormatter,
+  CFDateComponents, the modern CFBundle plist keys and binary plist
+  versions), and its 67 built sources export 1304 symbols against a macOS
+  26.5 surface that is larger. Rebuilding parity on it means writing the
+  missing ten years clean-room.
+- **swift-corelibs-foundation at swift-6.4.4-RELEASE** (commit
+  `1d24f752ca119132ccc983faaf7006da2af9cde3`, tree
+  `2bc29bac7023abbcc895d64d1e943f39f08d426b` of `Sources/CoreFoundation`,
+  Apache-2.0 WITH Swift-exception). Apple's current C implementation of the
+  same framework, 86 C sources, kept in step with the Swift Foundation that
+  ships with current releases. It carries the newer API families above, the
+  `TARGET_OS_MAC` branches for Darwin behaviour, CFBundle's modern layout and
+  fat-binary architecture code, and CFRunLoop's libdispatch 4CF hooks. What
+  it does not implement is recorded as gaps below.
+
+**Decision.** Base the framework on swift-corelibs-foundation's
+`Sources/CoreFoundation` at the pin above, imported pristine under
+`Frameworks/CoreFoundation/Sources/CoreFoundation` (VENDORS entry
+`corefoundation-adopt`). Apple's CF-Lite tree stays readable in history at
+darwin-clean's `Frameworks/CoreFoundation` (tree
+`0de21562a0cd84e29d29c48e06eb31649cd3a2d8`) and may be consulted for Darwin
+behaviour; nothing is copied from it. Every change to the base source is a
+patch in `Manifests/CoreFoundation/patches/`; new clean-room files live in
+`Frameworks/CoreFoundation/graphyx/` with the GRAPHYX SPDX header and a
+citation per function in `Docs/spec/CoreFoundation-26.5.md`.
+
+**Licence.** The Swift Runtime Library Exception is accepted alongside the
+already accepted LLVM exception: `Tools/ci/licence-policy.txt` gains
+`exception Swift-exception`, and the VENDORS entry and manifest use
+`Apache-2.0 WITH Swift-exception`. It adds permission to Apache-2.0 and
+imposes nothing beyond it (ADR-48).
+
+**Gaps in the base.** The base ships no implementation of CFMachPort,
+CFMessagePort, CFNotificationCenter, CFFileDescriptor, CFURLEnumerator,
+CFFileSecurity, CFUserNotification, CFStringTokenizer or the XPC bridge, and
+its CFPreferences reads plist files directly rather than through cfprefsd.
+Each is a spec row with status `gap`, `needs-daemon` or `needs-objc4`, and a
+closing lane (clean-room file or patch) can land without changing the pin.
+
+**Consequences.** PR #49's CF-Lite wiring, gap list and smoke test are reused
+where they still apply; its patches and manifest source list are not.
+
+### ADR-175 — CoreFoundation 26 builds in Darwin mode with daemons and bridging behind one switch
+
+**Accepted.**
+
+- **Darwin mode.** The framework is compiled with GRAPHYX's
+  `TargetConditionals.h` (`TARGET_OS_MAC` 1, `TARGET_OS_IPHONE` 0),
+  `DEPLOYMENT_TARGET_MACOSX`, `TARGET_OS_MAC` and `CF_BUILDING_CF` as on
+  Darwin. A patch series makes the base's `CFTargetConditionals.h` defer to
+  the system header and maps its `TARGET_OS_DARWIN`/`TARGET_OS_LINUX` names so
+  no Linux-only path is selected on any target. Platform differences in new
+  code stay behind `TARGET_OS_*` conditionals; `arm64_32` (watchOS) struct
+  layout differences are listed in the spec.
+- **Run loop and IPC.** CFRunLoop runs on Mach ports and integrates with
+  libdispatch's main queue through `_dispatch_main_queue_callback_4CF` and
+  the 4CF port hooks. CFMachPort and CFMessagePort are Mach ports; CFSocket is
+  BSD sockets. CFNotificationCenter uses Darwin notify through libnotify for
+  the local and Darwin-notify centres.
+- **Daemons.** CFPreferences is a client of cfprefsd over XPC with the
+  macOS domain layout (`~/Library/Preferences`, `/Library/Preferences`,
+  `ByName`/`ByHost`, per-user and per-host). Until cfprefsd exists it has a
+  direct-file fallback behind one manifest flag (`CF_PREFS_DAEMON=0`), and
+  the spec marks the daemon rows `needs-daemon`. The distributed notification
+  centre needs distnoted; it is `needs-daemon` until the daemon lands.
+- **Bridging.** objc4 is not built. The CF side is compiled as macOS does it:
+  the class table, `CF_IS_OBJC` dispatch and the `__CFRuntimeObjCClassTable`
+  hooks are present, and constant CFStrings reference
+  `___CFConstantStringClassReference` with the layout clang emits. The objc
+  side is recorded as `needs-objc4`.
+- **Platforms.** Every change is shared by macOS, iOS and watchOS through
+  `TARGET_OS_*` conditionals; no macOS-only assumption goes into a shared
+  file. A watchOS build uses the same tree with `TARGET_OS_WATCH` 1.
+
+### ADR-176 — ICU 79.1 headers for CoreFoundation 26, library in lane D1
+
+**Accepted.** CoreFoundation 26 compiles against ICU's public `unicode/`
+headers, staged by the `ICU` component (kind `data`) into `usr/include/unicode`
+and `usr/include/_foundation_unicode` (the spelling swift-corelibs-foundation
+6.4.4 includes). VENDORS pins two pruned imports from unicode-org/icu at tag
+`release-79.1`, commit `ddc6b66926bfac6036144ca9902992a0d6d50af9`:
+`icu-headers` (`icu4c/source/common/unicode`, tree
+`ec75b57eed83e8136b3bca3e26bd6f47f96295b7`) and `icu-i18n-headers`
+(`icu4c/source/i18n/unicode`, tree
+`dc4b1b4910bb5c0691653d95822b6520ef581f73`). Licence Unicode-3.0, already in
+`Tools/ci/licence-policy.txt`.
+
+**Why 79.1 and not 76.1.** 76.1 was imported first, matching the series
+macOS 26.5 reports in apple-open-source/macos release.txt (76142.5.1.200).
+`CFDateIntervalFormatter.c` in the pin uses Apple's ICU extension
+`udtitvfmt_setAttribute` with `UDateIntervalFormatAttributeValue` and
+`uDateIntervalMinimizationStyle`, which neither upstream 76.1 nor 79.1 has;
+79.1 is the newest upstream release, so the header pins follow it and patch
+`0001-cfdateintervalformatter-apple-icu-attribute.patch` keeps that code
+behind `defined(UDTITVFMT_MINIMIZE_TYPE)` until an allowed ICU implementation
+exists (the boundary style is a spec gap).
+
+**Consequences.** The headers are not the library: `libicucore.A.dylib` from
+ICU 79.1 sources and data is the rest of lane D1. Until it links, the 176
+`*_79` symbols CoreFoundation imports are listed under provider `libicucore`
+in `Manifests/known-gaps.toml`.
+
+### ADR-177 — libsystem_platform exports `_flsl` for CoreFoundation 26
+
+**Accepted.** CoreFoundation 26's `CFSortFunctions.c` and the built `libsystem_c`
+import `_flsl`, which Apple's `libsystem_platform.dylib` exports but the pinned
+libplatform-375.120.2 builds only for `VARIANT_DYLD && TARGET_OS_SIMULATOR`.
+Patch `Manifests/libplatform/patches/0001-export-flsl.patch` builds `flsl()`
+for the device variant too, leaving `fls()` simulator-only; the dylib now
+exports 222 (x86_64) and 216 (arm64) symbols and `_flsl` leaves the libplatform
+gap of `libsystem_c`. `Manifests/libsyscall`, `libsyscall_static` and
+`libsystem_dnssd` also depend on `libsystem_m-headers`: the swift-corelibs
+`CoreFoundation.h`/`CFPriv.h` now staged under `CoreFoundation-headers` include
+`<math.h>`, which libsyscall builds reach through the IOKit headers.
+
+### ADR-178 — libdispatch exports `_dispatch_queue_attr_concurrent` through `-alias`
+
+**Accepted.** CoreFoundation 26's `CFSortFunctions.c` passes
+`DISPATCH_QUEUE_CONCURRENT`, whose address is `_dispatch_queue_attr_concurrent`.
+Upstream `src/init.c` defines that C symbol only when `__APPLE__` is not set,
+because Apple's build takes the alias from `xcodeconfig/libdispatch.aliases`
+with ld64's `-alias_list`; GRAPHYX is a Darwin target (`__APPLE__` is 1) and
+ld64.lld has no `-alias_list` (ADR-104). Both target flag blocks in
+`Manifests/libdispatch/manifest.toml` therefore pass
+`-alias __dispatch_queue_attrs __dispatch_queue_attr_concurrent` (ld64.lld
+takes the existing symbol first, verified against `libplatform`'s lock-type
+aliases). The dylib now exports 683 symbols per target (684 on arm64 with its
+two extra mach time helpers), the count in
+`Docs/spec/libdispatch-exports.md` and the link stub are updated, and the
+CoreFoundation gap for `__dispatch_queue_attr_concurrent` closes.
+
+### ADR-179 — CoreFoundation loads only libSystem.B and libcorecrypto
+
+**Accepted.** The swift-corelibs `CFUtilities.c` includes `<vproc.h>` without
+calling any `vproc_` function, and the header is staged by
+`libsystem_configuration`, whose dylib then appeared as a third
+`LC_LOAD_DYLIB` beside `libSystem.B.dylib` and `libcorecrypto.dylib`.
+`Manifests/CoreFoundation/manifest.toml` drops the dependency and
+`Manifests/CoreFoundation/patches/0002-cfutilities-drop-vproc-header.patch`
+removes the unused include; CoreFoundation is back to the two libraries the
+`Tests/userland/CoreFoundation` check requires.
+
+### ADR-180 — CFMachPort, CFMessagePort and CFXML headers come from CF-Lite
+
+**Accepted.** The swift-corelibs-foundation 6.4.4 tree registers
+`__CFMachPortClass` for type ID 36 and declares neither the Mach port
+implementation nor the CFXML headers, while both are part of the parity
+target. No newer allowed source exists (upstream swift-corelibs-foundation
+has no `CFMachPort.c` or `CFMessagePort.c`), so
+`Manifests/CoreFoundation/patches/0003-cfmachport-from-cf-lite.patch` and
+`0004-cfmessageport-from-cf-lite.patch` add Apple CF-Lite CF-1153.18
+(APSL-2.0) `CFMachPort.c` and `CFMessagePort.c`, adapted to the CF 26
+runtime only: `__CFRuntimeGetFlag`/`SetFlag` for the base flags, the
+constant type ID for CFMachPort, and no-GC memory copies and allocator
+flags. `0005-cfxml-headers-from-cf-lite.patch` stages the CF-Lite
+`CFXMLNode.h` and `CFXMLParser.h` public headers; the CFXML implementation
+stays a declared gap in `Docs/spec/CoreFoundation-exports.md`. CFMessagePort's
+four `bootstrap_*` calls are declared link gaps under `libxpc`, which does
+not export launchd's bootstrap API yet.
+
+### ADR-181 — CFLocaleKeys public aliases through ld64.lld `-alias`
+
+**Accepted.** Swift-corelibs-foundation leaves the public CFLocaleKeys alias
+names (`kCFLocaleIdentifier`, `kCFDateFormatterAMSymbol`,
+`kCFNumberFormatterZeroSymbol`, ...) out of the Darwin compile through an
+`alias` attribute guarded to non-Darwin platforms; Apple exports them with
+ld64 `-alias_list` (`DarwinSymbolAliases` in the vendored tree). Clang rejects
+C `alias` on Mach-O ("aliases are not supported on darwin") and ld64.lld has
+no `-alias_list`, so `Manifests/CoreFoundation/manifest.toml` passes one
+`-alias <new> <existing>` flag per name in both target `ldflags`, the same
+mechanism as ADR-178 for libdispatch. The 98 aliased names of
+`DarwinSymbolAliases` whose target the framework defines, plus the
+CFLocaleKeys.c-only `_kCFLocaleTemperatureUnit`, become exports: 99 new
+symbols per target, including `_kCFDateFormatterCalendarIdentifier`, which
+`DarwinSymbolAliases` lists but the CF-Lite 1153.18 target list did not name.
+Parity counts in `Docs/spec/CoreFoundation-exports.md`: total 2503; built
+2348; gap-icu 12; gap-objc4 3; gap-daemon 45; gap-other 95.
+
+### ADR-182 — A framework may compile against the kernel's header-only components
+
+**Accepted (2026-12-25, in the CoreFoundation session).** A component in the
+`frameworks` layer may declare a `kernel`-layer dependency only when the
+dependency is a header-only component: `kind = "data"`, no sources, no
+exported libraries, and an `install_list` staging headers. `Tools/forge/src/graph.rs`
+enforces this, and `forge graph --forbid` reports other framework-to-kernel edges
+as before.
+
+- **Context.** CoreFoundation is a framework-layer component built from C
+  sources that include the user-space SDK headers (`stdint.h`, Mach and BSD
+  headers) staged by `xnu-headers`. That component is kernel-layer because the
+  kernel also compiles against it (ADR-96), and the layer table forbids
+  frameworks from depending on the kernel layer. forge searches only a
+  component's declared dependencies' staged headers, so CoreFoundation could
+  not see `sys/_types/_int8_t.h` without either duplicating the SDK headers or
+  weakening the fence for kernel code.
+- **Decision.** Permit the edge for header-only `data` components only, and
+  keep code, libraries and every other kernel-layer dependency fenced. The
+  exception is checked on both `forge graph` resolution and `--forbid` reporting.
+- **Why.** The fence exists to stop frameworks linking or calling into kernel
+  code. A header-only component stages the SDK's declarations and no object
+  code; depending on it is how Xcode frameworks see the same SDK headers.
+- **Trade-off.** The layer table gains one narrow, kind-checked exception;
+  a new kernel-layer component with sources or libraries still needs a
+  layer-table or architecture decision. ADR-96's rule that a component
+  searches only declared deps' staged headers is unchanged.
+- **Rollback.** Revert the `edge_allowed` helper and its test in
+  `Tools/forge/src/graph.rs` and this ADR; then CoreFoundation's manifest can no
+  longer list `xnu-headers`.
+
+
+### ADR-183 — forge gives the linker the dependency closure's library directories and re-export aliases
+
+**Accepted (2026-12-25, in the CoreFoundation session).** forge gives the linker
+the library directories of a component's transitive internal dependency
+closure (`dep_dirs` in `Tools/forge/src/ninja.rs`), adds `-L sysroot/reexports` to
+every link, and stages a symlink `sysroot/reexports/<install-name basename>`
+to each buildable component's stub or staged dylib whose manifest declares an
+`install_name`, so a re-exported member name resolves. The alias edges and
+the closure's aliases as implicit link inputs are emitted by `ninja.rs`
+(`stub_alias`, `alias_source`, `stub_closure`).
+
+- **Context.** Apple's umbrella and member libraries (`libSystem.B.dylib`,
+  libdyld, libxpc) name the libraries they re-export by install name. ld64 (and
+  ld64.lld) looks those names up only in `-L` directories, while forge staged a
+  stub under its component name (`libmalloc.stub.dylib`) and passed `-L` only
+  for direct dependencies' `usr/lib`. CoreFoundation's link against
+  `libSystem.B.dylib` failed with `unknown library` for member names such as
+  `/usr/lib/system/libsystem_kernel.dylib` (ADR-159 lays out the re-exports).
+- **Options.** (a) Keep the flat stub name only and teach every re-exporting
+  manifest the stub filenames: needs a second copy of each stub per alias and
+  edit to manifests that should record only Apple's layout. (b) Let forge resolve
+  by install name: link `sysroot/reexports/<basename>` to the stub (or staged
+  dylib) and add the closure's `usr/lib` directories to `-L`. (c) Make forge read
+  TBD re-exports and rewrite link arguments: larger change to the linker
+  contract and redundant with what ld64 already does.
+- **Decision.** Option (b). The re-exports directory is a single shared
+  `sysroot/reexports`; each alias is a relative symlink, so no library bytes
+  are duplicated and the install name in the stub stays the one Apple uses.
+  Linking still names only the direct dependencies (`libSystem.B.dylib`), so
+  `forge check-links` stays unchanged.
+- **Why.** It follows the linker's own resolution rule, leaves manifests
+  honest to Apple's layout, and fixes every re-exporting library at once
+  rather than per component.
+- **Trade-off.** The shared `reexports` directory is global to a build tree;
+  two components with the same install-name basename would collide (none do,
+  and the first alias wins). `-L` lists more directories than before, which
+  slows a link only in proportion to the closure size.
+- **Rollback.** Revert the `stub_alias`, `stub_closure`, `-L reexports` lines
+  and the closure walk in `dep_dirs` in `Tools/forge/src/ninja.rs` and this ADR;
+  no manifest or staged library changes shape.

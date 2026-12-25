@@ -125,6 +125,8 @@ comp  Libraries/libsystem_notify
 comp  Libraries/libsystem_sandbox
 comp  Libraries/libunwind
 comp  Libraries/libxpc
+comp  Libraries/libxpc-headers
+comp  Libraries/ICU
 comp  Libraries/Libc-headers
 comp  Libraries/libcxx-headers
 comp  Libraries/libsystem_m-headers

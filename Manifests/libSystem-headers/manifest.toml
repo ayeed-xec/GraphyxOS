@@ -18,3 +18,10 @@ sources = []
 source_root  = "Libraries/libSystem"
 install_list = "Manifests/libSystem-headers/installhdrs.txt"
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# <mach-o/getsect.h> is cctools' header, restated here; CoreFoundation's
+# CFBundle includes it.
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]

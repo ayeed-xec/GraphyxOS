@@ -271,6 +271,9 @@ for arch in x86_64 arm64; do
     fi
 done
 
+step "CoreFoundation exports match Docs/spec/CoreFoundation-exports.md on both targets"
+Tools/ci/exports.sh --build-dir "$ROOT/build"
+
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
 # the build's own copies left as linked. A flipped byte then has to make

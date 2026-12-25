@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# ICU 76.1 for CoreFoundation (ADR-176, lane D1): the first stage stages the
+# public unicode/ headers under usr/include. The library sources and data
+# follow as their own imports; the headers are what CoreFoundation compiles
+# against today.
+name    = "ICU"
+layer   = "foundation"
+license = "Unicode-3.0"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root  = "Libraries/ICU"
+install_list = "Manifests/ICU/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

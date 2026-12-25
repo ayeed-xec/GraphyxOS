@@ -30,6 +30,8 @@
 __BEGIN_DECLS
 
 char *bootstrap_strerror(kern_return_t);
+kern_return_t bootstrap_register2(mach_port_t bp, name_t service_name, mach_port_t sp,
+                                  uint64_t flags);
 
 __END_DECLS
 

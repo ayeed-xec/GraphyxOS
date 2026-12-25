@@ -147,7 +147,8 @@ graphyx/
 │   │                             libclosure-headers, libmalloc-headers,
 │   │                             libplatform-headers, libpthread-headers, objc4-headers,
 │   │                             libSystem-headers, libsystem_trace-headers,
-│   │                             libsystem_coreservices-headers, libmacho-headers)
+│   │                             libsystem_coreservices-headers, libmacho-headers,
+│   │                             libxpc-headers)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
@@ -164,6 +165,7 @@ graphyx/
 │   ├── libsystem_notify/         our component folder; Libnotify is in Services/Libnotify
 │   ├── libunwind/                LLVM libunwind, vendored
 │   ├── libxpc/                   clean-room XPC library, ours (Docs/spec/libxpc.md)
+│   ├── ICU/                      ICU's unicode/ headers and library, vendored (Manifests/ICU)
 ├── Frameworks/                   → /System/Library/Frameworks
 │   ├── AppKit/                   Objective-C (Foundation joins it when it is written)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C

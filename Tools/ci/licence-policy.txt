@@ -91,3 +91,6 @@ text AGPL LICENSE: AGPL
 text GFDL LICENSE: GFDL
 
 exception LLVM-exception
+# The Swift Runtime Library Exception, which swift-corelibs-foundation carries
+# with Apache-2.0 (ADR-174). It adds permission and imposes no term beyond it.
+exception Swift-exception

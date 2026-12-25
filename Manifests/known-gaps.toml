@@ -167,11 +167,11 @@ symbols = [
 
 # Libc -> libsystem_c.dylib (ADR-120). Every symbol is exported by the named
 # library on macOS 26.5 (libplatform 375.120.2, Libc 1752.120.2) and each
-# provider is out of scope for this change. _ffs and _flsl are libsystem_platform
-# exports in Apple's build but the published libplatform source compiles them
-# only for the simulator dyld variant (ffsll.c:60, flsll.c:60), and _index is
-# libsystem_c's re-export alias of __platform_strchr through -alias_list, which
-# ld64.lld lacks (ADR-106).
+# provider is out of scope for this change. _ffs is a libsystem_platform export
+# in Apple's build but the published libplatform source compiles it only for
+# the simulator dyld variant (ffsll.c:60; _flsl was patched in, ADR-177), and
+# _index is libsystem_c's re-export alias of __platform_strchr through
+# -alias_list, which ld64.lld lacks (ADR-106).
 
 [[gap]]
 component = "Libc"
@@ -187,7 +187,7 @@ component = "Libc"
 target = "x86_64-graphyx"
 provider = "libplatform"
 symbols = [
-    "_ffs", "_flsl", "_index",
+    "_ffs", "_index",
 ]
 
 [[gap]]
@@ -250,7 +250,7 @@ component = "Libc"
 target = "arm64-graphyx"
 provider = "libplatform"
 symbols = [
-    "_ffs", "_flsl", "_index",
+    "_ffs", "_index",
 ]
 
 [[gap]]
@@ -752,4 +752,227 @@ target = "arm64-graphyx"
 provider = "libxpc"
 symbols = [
     "_xpc_connection_create_mach_service",
+]
+
+# CoreFoundation 26 (ADR-174, ADR-176): undefined symbols left at link after all
+# 84 sources compile (`forge build --ninja-only` + ninja, x86_64, run10/run11). Each
+# group names the library that will export them: libicucore is lane D1, the
+# Swift/ObjC bridging symbols need objc4 and the Swift runtime (needs-objc4),
+# libdispatch and libSystem are single members, and CoreFoundation's own are
+# CFMachPort and the sysdir-backed search paths (gap rows in the spec).
+
+[[gap]]
+component = "CoreFoundation"
+target = "x86_64-graphyx"
+provider = "libicucore"
+symbols = [
+    "_UCNV_FROM_U_CALLBACK_STOP_79", "_UCNV_TO_U_CALLBACK_STOP_79",
+    "_u_charDigitValue_79", "_u_charsToUChars_79", "_u_errorName_79",
+    "_u_formatMessage_79", "_u_getIntPropertyValue_79",
+    "_u_hasBinaryProperty_79", "_u_strlen_79", "_ucal_add_79",
+    "_ucal_clear_79", "_ucal_clone_79", "_ucal_close_79",
+    "_ucal_getAttribute_79", "_ucal_getCanonicalTimeZoneID_79",
+    "_ucal_getDayOfWeekType_79", "_ucal_getFieldDifference_79",
+    "_ucal_getGregorianChange_79", "_ucal_getKeywordValuesForLocale_79",
+    "_ucal_getLimit_79", "_ucal_getMillis_79", "_ucal_getNow_79",
+    "_ucal_getTZDataVersion_79", "_ucal_getTimeZoneDisplayName_79",
+    "_ucal_getTimeZoneTransitionDate_79", "_ucal_getWeekendTransition_79",
+    "_ucal_get_79", "_ucal_isWeekend_79", "_ucal_open_79", "_ucal_roll_79",
+    "_ucal_setAttribute_79", "_ucal_setGregorianChange_79",
+    "_ucal_setMillis_79", "_ucal_setTimeZone_79", "_ucal_set_79",
+    "_ucnv_close_79", "_ucnv_countAliases_79", "_ucnv_countAvailable_79",
+    "_ucnv_fromUnicode_79", "_ucnv_getAlias_79", "_ucnv_getAvailableName_79",
+    "_ucnv_getInvalidChars_79", "_ucnv_getInvalidUChars_79",
+    "_ucnv_getStandardName_79", "_ucnv_open_79", "_ucnv_resetFromUnicode_79",
+    "_ucnv_setFromUCallBack_79", "_ucnv_setSubstChars_79",
+    "_ucnv_setToUCallBack_79", "_ucnv_toUnicode_79", "_ucol_closeElements_79",
+    "_ucol_close_79", "_ucol_getOffset_79", "_ucol_next_79",
+    "_ucol_openElements_79", "_ucol_open_79", "_ucol_setAttribute_79",
+    "_ucol_strcoll_79", "_ucurr_getDefaultFractionDigits_79",
+    "_ucurr_getName_79", "_ucurr_getRoundingIncrement_79",
+    "_ucurr_openISOCurrencies_79", "_udat_applyPatternRelative_79",
+    "_udat_applyPattern_79", "_udat_clone_79", "_udat_close_79",
+    "_udat_countSymbols_79", "_udat_formatForFields_79", "_udat_format_79",
+    "_udat_getCalendar_79", "_udat_getContext_79", "_udat_getSymbols_79",
+    "_udat_isLenient_79", "_udat_open_79", "_udat_parseCalendar_79",
+    "_udat_set2DigitYearStart_79", "_udat_setCalendar_79",
+    "_udat_setContext_79", "_udat_setLenient_79", "_udat_setSymbols_79",
+    "_udat_toPatternRelativeDate_79", "_udat_toPatternRelativeTime_79",
+    "_udat_toPattern_79", "_udatpg_close_79", "_udatpg_getBestPattern_79",
+    "_udatpg_getSkeleton_79", "_udatpg_open_79", "_udtitvfmt_close_79",
+    "_udtitvfmt_format_79", "_udtitvfmt_open_79", "_uenum_close_79",
+    "_uenum_next_79", "_uenum_unext_79", "_ufieldpositer_close_79",
+    "_ufieldpositer_next_79", "_ufieldpositer_open_79", "_ulistfmt_close_79",
+    "_ulistfmt_format_79", "_ulistfmt_open_79", "_uloc_addLikelySubtags_79",
+    "_uloc_canonicalize_79", "_uloc_countAvailable_79",
+    "_uloc_getAvailable_79", "_uloc_getCharacterOrientation_79",
+    "_uloc_getCountry_79", "_uloc_getDisplayCountry_79",
+    "_uloc_getDisplayKeywordValue_79", "_uloc_getDisplayLanguage_79",
+    "_uloc_getDisplayName_79", "_uloc_getDisplayScript_79",
+    "_uloc_getDisplayVariant_79", "_uloc_getISOCountries_79",
+    "_uloc_getISOLanguages_79", "_uloc_getKeywordValue_79",
+    "_uloc_getLCID_79", "_uloc_getLanguage_79", "_uloc_getLineOrientation_79",
+    "_uloc_getLocaleForLCID_79", "_uloc_getScript_79", "_uloc_getVariant_79",
+    "_uloc_openKeywords_79", "_uloc_setKeywordValue_79", "_ulocdata_close_79",
+    "_ulocdata_getDelimiter_79", "_ulocdata_getExemplarSet_79",
+    "_ulocdata_getMeasurementSystem_79", "_ulocdata_open_79",
+    "_unum_applyPattern_79", "_unum_close_79", "_unum_formatDecimal_79",
+    "_unum_formatDouble_79", "_unum_getAttribute_79", "_unum_getContext_79",
+    "_unum_getDoubleAttribute_79", "_unum_getSymbol_79",
+    "_unum_getTextAttribute_79", "_unum_open_79", "_unum_parseDecimal_79",
+    "_unum_setAttribute_79", "_unum_setContext_79",
+    "_unum_setDoubleAttribute_79", "_unum_setSymbol_79",
+    "_unum_setTextAttribute_79", "_unum_toPattern_79", "_unumsys_close_79",
+    "_unumsys_getName_79", "_unumsys_getRadix_79",
+    "_unumsys_isAlgorithmic_79", "_unumsys_open_79", "_uregex_clone_79",
+    "_uregex_close_79", "_uregex_end64_79", "_uregex_findNext_79",
+    "_uregex_groupCount_79", "_uregex_groupNumberFromName_79",
+    "_uregex_hitEnd_79", "_uregex_open_79", "_uregex_requireEnd_79",
+    "_uregex_setFindProgressCallback_79", "_uregex_setMatchCallback_79",
+    "_uregex_setRegion64_79", "_uregex_setText_79", "_uregex_start64_79",
+    "_uregex_useAnchoringBounds_79", "_uregex_useTransparentBounds_79",
+    "_ureldatefmt_close_79", "_ureldatefmt_formatNumeric_79",
+    "_ureldatefmt_format_79", "_ureldatefmt_open_79", "_uset_clear_79",
+    "_uset_close_79", "_uset_getItemCount_79", "_uset_getItem_79",
+    "_utrans_close_79", "_utrans_openU_79", "_utrans_trans_79",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "arm64-graphyx"
+provider = "libicucore"
+symbols = [
+    "_UCNV_FROM_U_CALLBACK_STOP_79", "_UCNV_TO_U_CALLBACK_STOP_79",
+    "_u_charDigitValue_79", "_u_charsToUChars_79", "_u_errorName_79",
+    "_u_formatMessage_79", "_u_getIntPropertyValue_79",
+    "_u_hasBinaryProperty_79", "_u_strlen_79", "_ucal_add_79",
+    "_ucal_clear_79", "_ucal_clone_79", "_ucal_close_79",
+    "_ucal_getAttribute_79", "_ucal_getCanonicalTimeZoneID_79",
+    "_ucal_getDayOfWeekType_79", "_ucal_getFieldDifference_79",
+    "_ucal_getGregorianChange_79", "_ucal_getKeywordValuesForLocale_79",
+    "_ucal_getLimit_79", "_ucal_getMillis_79", "_ucal_getNow_79",
+    "_ucal_getTZDataVersion_79", "_ucal_getTimeZoneDisplayName_79",
+    "_ucal_getTimeZoneTransitionDate_79", "_ucal_getWeekendTransition_79",
+    "_ucal_get_79", "_ucal_isWeekend_79", "_ucal_open_79", "_ucal_roll_79",
+    "_ucal_setAttribute_79", "_ucal_setGregorianChange_79",
+    "_ucal_setMillis_79", "_ucal_setTimeZone_79", "_ucal_set_79",
+    "_ucnv_close_79", "_ucnv_countAliases_79", "_ucnv_countAvailable_79",
+    "_ucnv_fromUnicode_79", "_ucnv_getAlias_79", "_ucnv_getAvailableName_79",
+    "_ucnv_getInvalidChars_79", "_ucnv_getInvalidUChars_79",
+    "_ucnv_getStandardName_79", "_ucnv_open_79", "_ucnv_resetFromUnicode_79",
+    "_ucnv_setFromUCallBack_79", "_ucnv_setSubstChars_79",
+    "_ucnv_setToUCallBack_79", "_ucnv_toUnicode_79", "_ucol_closeElements_79",
+    "_ucol_close_79", "_ucol_getOffset_79", "_ucol_next_79",
+    "_ucol_openElements_79", "_ucol_open_79", "_ucol_setAttribute_79",
+    "_ucol_strcoll_79", "_ucurr_getDefaultFractionDigits_79",
+    "_ucurr_getName_79", "_ucurr_getRoundingIncrement_79",
+    "_ucurr_openISOCurrencies_79", "_udat_applyPatternRelative_79",
+    "_udat_applyPattern_79", "_udat_clone_79", "_udat_close_79",
+    "_udat_countSymbols_79", "_udat_formatForFields_79", "_udat_format_79",
+    "_udat_getCalendar_79", "_udat_getContext_79", "_udat_getSymbols_79",
+    "_udat_isLenient_79", "_udat_open_79", "_udat_parseCalendar_79",
+    "_udat_set2DigitYearStart_79", "_udat_setCalendar_79",
+    "_udat_setContext_79", "_udat_setLenient_79", "_udat_setSymbols_79",
+    "_udat_toPatternRelativeDate_79", "_udat_toPatternRelativeTime_79",
+    "_udat_toPattern_79", "_udatpg_close_79", "_udatpg_getBestPattern_79",
+    "_udatpg_getSkeleton_79", "_udatpg_open_79", "_udtitvfmt_close_79",
+    "_udtitvfmt_format_79", "_udtitvfmt_open_79", "_uenum_close_79",
+    "_uenum_next_79", "_uenum_unext_79", "_ufieldpositer_close_79",
+    "_ufieldpositer_next_79", "_ufieldpositer_open_79", "_ulistfmt_close_79",
+    "_ulistfmt_format_79", "_ulistfmt_open_79", "_uloc_addLikelySubtags_79",
+    "_uloc_canonicalize_79", "_uloc_countAvailable_79",
+    "_uloc_getAvailable_79", "_uloc_getCharacterOrientation_79",
+    "_uloc_getCountry_79", "_uloc_getDisplayCountry_79",
+    "_uloc_getDisplayKeywordValue_79", "_uloc_getDisplayLanguage_79",
+    "_uloc_getDisplayName_79", "_uloc_getDisplayScript_79",
+    "_uloc_getDisplayVariant_79", "_uloc_getISOCountries_79",
+    "_uloc_getISOLanguages_79", "_uloc_getKeywordValue_79",
+    "_uloc_getLCID_79", "_uloc_getLanguage_79", "_uloc_getLineOrientation_79",
+    "_uloc_getLocaleForLCID_79", "_uloc_getScript_79", "_uloc_getVariant_79",
+    "_uloc_openKeywords_79", "_uloc_setKeywordValue_79", "_ulocdata_close_79",
+    "_ulocdata_getDelimiter_79", "_ulocdata_getExemplarSet_79",
+    "_ulocdata_getMeasurementSystem_79", "_ulocdata_open_79",
+    "_unum_applyPattern_79", "_unum_close_79", "_unum_formatDecimal_79",
+    "_unum_formatDouble_79", "_unum_getAttribute_79", "_unum_getContext_79",
+    "_unum_getDoubleAttribute_79", "_unum_getSymbol_79",
+    "_unum_getTextAttribute_79", "_unum_open_79", "_unum_parseDecimal_79",
+    "_unum_setAttribute_79", "_unum_setContext_79",
+    "_unum_setDoubleAttribute_79", "_unum_setSymbol_79",
+    "_unum_setTextAttribute_79", "_unum_toPattern_79", "_unumsys_close_79",
+    "_unumsys_getName_79", "_unumsys_getRadix_79",
+    "_unumsys_isAlgorithmic_79", "_unumsys_open_79", "_uregex_clone_79",
+    "_uregex_close_79", "_uregex_end64_79", "_uregex_findNext_79",
+    "_uregex_groupCount_79", "_uregex_groupNumberFromName_79",
+    "_uregex_hitEnd_79", "_uregex_open_79", "_uregex_requireEnd_79",
+    "_uregex_setFindProgressCallback_79", "_uregex_setMatchCallback_79",
+    "_uregex_setRegion64_79", "_uregex_setText_79", "_uregex_start64_79",
+    "_uregex_useAnchoringBounds_79", "_uregex_useTransparentBounds_79",
+    "_ureldatefmt_close_79", "_ureldatefmt_formatNumeric_79",
+    "_ureldatefmt_format_79", "_ureldatefmt_open_79", "_uset_clear_79",
+    "_uset_close_79", "_uset_getItemCount_79", "_uset_getItem_79",
+    "_utrans_close_79", "_utrans_openU_79", "_utrans_trans_79",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "x86_64-graphyx"
+provider = "swiftFoundation"
+symbols = [
+    "_$s15SwiftFoundation10__NSCFTypeCN",
+    "_$s15SwiftFoundation13NSMutableDataCN",
+    "_$s15SwiftFoundation13__NSCFBooleanCN",
+    "_$s15SwiftFoundation19_NSCFConstantStringCN",
+    "_$s15SwiftFoundation6NSNullCN", "_$s15SwiftFoundation8NSNumberCN",
+    "___CFInitializeSwift", "___CFSwiftGetBaseClass", "_swift_allocObject",
+    "_swift_release", "_swift_retain",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "arm64-graphyx"
+provider = "swiftFoundation"
+symbols = [
+    "_$s15SwiftFoundation10__NSCFTypeCN",
+    "_$s15SwiftFoundation13NSMutableDataCN",
+    "_$s15SwiftFoundation13__NSCFBooleanCN",
+    "_$s15SwiftFoundation19_NSCFConstantStringCN",
+    "_$s15SwiftFoundation6NSNullCN", "_$s15SwiftFoundation8NSNumberCN",
+    "___CFInitializeSwift", "___CFSwiftGetBaseClass", "_swift_allocObject",
+    "_swift_release", "_swift_retain",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "x86_64-graphyx"
+provider = "CoreFoundation"
+symbols = [
+    "_CFCopySearchPathForDirectoriesInDomains", "__CFGetCurrentDirectory",
+    "___CFMachMessageCheckForAndDestroyUnsentMessage",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "arm64-graphyx"
+provider = "CoreFoundation"
+symbols = [
+    "_CFCopySearchPathForDirectoriesInDomains", "__CFGetCurrentDirectory",
+    "___CFMachMessageCheckForAndDestroyUnsentMessage",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "x86_64-graphyx"
+provider = "libxpc"
+symbols = [
+    "_bootstrap_check_in", "_bootstrap_look_up2", "_bootstrap_register2",
+    "_bootstrap_strerror",
+]
+
+[[gap]]
+component = "CoreFoundation"
+target = "arm64-graphyx"
+provider = "libxpc"
+symbols = [
+    "_bootstrap_check_in", "_bootstrap_look_up2", "_bootstrap_register2",
+    "_bootstrap_strerror",
 ]

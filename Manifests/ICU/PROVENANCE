@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+* Imported from GitHub: unicode-org/icu, release tag release-79.1, directory
+  icu4c/source/common/unicode only (the public ICU headers, ADR-176)
+* Tag: release-79.1
+* Commit: ddc6b66926bfac6036144ca9902992a0d6d50af9
+* Upstream URL: https://github.com/unicode-org/icu
+* License: Unicode-3.0 (icu/LICENSE; accepted by Tools/ci/licence-policy.txt)
+* Files vendored: icu4c/source/common/unicode at the pin, into
+  Libraries/ICU/icu4c/source/common/unicode. Its git tree id is
+  ec75b57eed83e8136b3bca3e26bd6f47f96295b7, the id VENDORS pins.
+* Local patches: none
+
+The library sources and data (libicucore.A.dylib) are the rest of lane D1
+and are not imported yet; CoreFoundation's ICU-dependent translation units are
+listed `needs-ICU` in Docs/spec/CoreFoundation-26.5.md until they are.

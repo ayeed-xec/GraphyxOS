@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libxpc installs: xpc/ under usr/include. CoreFoundation's
+# CFBundlePriv.h includes <xpc/xpc.h> when TARGET_OS_MAC, and libxpc's own
+# builds are not wanted for a mere include, so the headers are a component of
+# their own, as libdispatch-headers is (ADR-90, ADR-96).
+name    = "libxpc-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libxpc"
+install_list = "Manifests/libxpc-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

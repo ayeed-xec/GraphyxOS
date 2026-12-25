@@ -34,14 +34,20 @@
 #define TARGET_OS_WINDOWS 0
 #define TARGET_OS_UNIX 0
 #define TARGET_OS_LINUX 0
-#define TARGET_OS_UEFI 0
 #endif
 
 /* The operating systems clang has no macro for (5). */
+#define TARGET_OS_UEFI 0
 #define TARGET_OS_BRIDGE 0
 #define TARGET_OS_XR 0
 #define TARGET_OS_EXCLAVEKIT 0
 #define TARGET_OS_EXCLAVECORE 0
+
+/* The systems swift-corelibs headers test; clang defines none of them. */
+#define TARGET_OS_BSD 0
+#define TARGET_OS_ANDROID 0
+#define TARGET_OS_CYGWIN 0
+#define TARGET_OS_WASI 0
 
 /* The processor (6). */
 #if defined(__x86_64__)

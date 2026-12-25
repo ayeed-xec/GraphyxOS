@@ -6,3 +6,4 @@
 # ATTRIBUTES = (Private,) to usr/local/include/os. libpthread includes it from
 # src/internal.h. Plain copy; the project runs no unifdef on it.
 * - usr/local/include/os/alloc_once_private.h alloc_once_private.h
+* - usr/include/mach-o/getsect.h gen:mach-o/getsect.h

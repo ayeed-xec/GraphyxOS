@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+--- a/Sources/CoreFoundation/CFDateIntervalFormatter.c
++++ b/Sources/CoreFoundation/CFDateIntervalFormatter.c
+@@ -167,7 +167,7 @@
+             CFLog(kCFLogLevelError, CFSTR("udtitvfmt_open failed!  Formatter is NULL! -- locale: %s, template: %@, timezone: %@, status: %s"), localeBuffer, unretainedTemplate, unretainedTimeZoneName, u_errorName(status));
+         }
+         
+-#if TARGET_OS_MAC
++#if TARGET_OS_MAC && defined(UDTITVFMT_MINIMIZE_TYPE)
+         UDateIntervalFormatAttributeValue uDateIntervalMinimizationStyle = UDTITVFMT_MINIMIZE_NONE;
+         const _CFDateIntervalFormatterBoundaryStyle type = dif->_boundaryStyle;
+         switch (type) {
