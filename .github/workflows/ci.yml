@@ -216,6 +216,7 @@ jobs:
             Tests/boot/smoke-kernelcache.sh
             Tests/boot/smoke-xnu-handoff.sh
             Tests/boot/smoke-xnu.sh
+            Tests/boot/smoke-machipc.sh
             Tests/boot/smoke-acpiplatform.sh
             Tests/boot/smoke-arm64.sh
             Tests/boot/smoke-riscv64.sh

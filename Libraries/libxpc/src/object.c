@@ -76,7 +76,7 @@ xpc_object_t xpc_retain(xpc_object_t object)
     if (o == NULL) {
         return NULL;
     }
-    if (o->refcount >= XPC_IMMORTAL_REFCOUNT) {
+    if (__atomic_load_n(&o->refcount, __ATOMIC_RELAXED) >= XPC_IMMORTAL_REFCOUNT) {
         return object;
     }
     __atomic_add_fetch(&o->refcount, 1, __ATOMIC_RELAXED);
@@ -90,7 +90,7 @@ void xpc_release(xpc_object_t object)
     if (o == NULL) {
         return;
     }
-    if (o->refcount >= XPC_IMMORTAL_REFCOUNT) {
+    if (__atomic_load_n(&o->refcount, __ATOMIC_RELAXED) >= XPC_IMMORTAL_REFCOUNT) {
         return;
     }
     if (__atomic_sub_fetch(&o->refcount, 1, __ATOMIC_ACQ_REL) != 0) {
@@ -124,9 +124,13 @@ void xpc_release(xpc_object_t object)
         free(o->u.dict.entries);
     }
     else if (o->type == XPC_TYPE_ENDPOINT) {
-        if (o->u.endpoint.port != MACH_PORT_NULL) {
+        if (MACH_PORT_VALID(o->u.endpoint.port)) {
             mach_port_deallocate(mach_task_self(), o->u.endpoint.port);
         }
+    }
+    else if (o->type == XPC_TYPE_ERROR) {
+        /* Decoded from a message; the library's own errors are immortal. */
+        free((void *)(uintptr_t)o->u.error_desc);
     }
     free(o);
 }

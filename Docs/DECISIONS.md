@@ -4014,3 +4014,18 @@ and swap keys in a RELEASE kernel) went on with keys of zeros.
   `ml_set_interrupts_enabled()`: the library stays free of xnu symbols (ADR-75).
 - **Trade-off.** New entropy reaches ccrng callers only when `read_random()` refreshes
   the PRNG or something reseeds it.
+
+### ADR-164 — XPC identity and lifetime come from the kernel
+
+libxpc took a sender's pid, uid and gid from fields the sender wrote, so any client could
+be root to a service. Neither side learned that the other had ended, and a synchronous
+request to a service that died waited forever.
+
+- **Decision.** Who sent a message is what its audit trailer says, and a connection is
+  bound to the pid and pid version heard first. The end of a remote is what the kernel's
+  no-senders and dead-name notifications say, with a closed flag for a peer whose listener
+  lives on. Wire version 2 has no credentials. Every connection has its own serial queue.
+- **Alternatives rejected.** Checking the claimed credentials against the trailer: the claim
+  adds nothing. A timeout on synchronous requests: a slow answer is not a dead service.
+- **Trade-off.** Version 1 peers are refused; none was ever shipped. A client that does not
+  read its inbox is cut off after a second, where it used to block the service.

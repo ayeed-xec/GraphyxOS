@@ -9,6 +9,7 @@
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,10 +63,11 @@ union xpc_payload {
 
 struct _xpc_object_s {
     xpc_type_t type;
-    volatile int refcount;
+    int refcount;
     union xpc_payload u;
     xpc_object_t reply_connection;
     uint64_t reply_message_id;
+    /* XPC_MSG_FLAG_REPLY on a dictionary from xpc_dictionary_create_reply(). */
     uint32_t message_flags;
 };
 
@@ -79,12 +81,14 @@ char *xpc_strndup(const char *string, size_t length);
 xpc_object_t xpc_string_create_owned(char *string);
 
 void xpc_connection_dispose(xpc_object_t object);
-void xpc_connection_send_internal(xpc_connection_t connection, xpc_object_t message,
-                                  uint64_t message_id, uint32_t flags);
 
 #define XPC_WIRE_MAGIC 0x57435058u
-#define XPC_WIRE_VERSION 1u
+#define XPC_WIRE_VERSION 2u
 #define XPC_MSG_FLAG_REPLY_EXPECTED 0x1u
+#define XPC_MSG_FLAG_REPLY 0x2u
+#define XPC_MSG_FLAG_CLOSE 0x4u
+
+/* Says nothing about the sender: who that is comes from the kernel. */
 
 struct xpc_wire_header {
     uint32_t magic;
@@ -93,9 +97,6 @@ struct xpc_wire_header {
     uint32_t body_length;
     uint32_t port_count;
     uint64_t message_id;
-    int32_t pid;
-    uint32_t euid;
-    uint32_t egid;
 };
 
 struct xpc_serialized {
@@ -106,7 +107,7 @@ struct xpc_serialized {
     size_t port_capacity;
 };
 
-bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint32_t flags,
+bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint16_t flags,
                    struct xpc_serialized *out);
 xpc_object_t xpc_deserialize(const unsigned char *data, size_t length, mach_port_t *ports,
                              size_t port_count);

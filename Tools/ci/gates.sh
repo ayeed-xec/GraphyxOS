@@ -420,6 +420,9 @@ FACTS
         # The xnu build above left ld64 in build/toolchain, which T0 links
         # with; the boot job boots the x86_64 image with Tests/boot/smoke-xnu.sh.
         T0_BUILD_DIR=$boot_out/t0 bash Tests/boot/t0/run.sh
+        if [ "$arch" = x86_64 ]; then
+            bash Tests/boot/machipc/build.sh "$boot_out/t0/machipc"
+        fi
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

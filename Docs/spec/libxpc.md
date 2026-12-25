@@ -122,7 +122,7 @@ or NULL otherwise. `xpc_dictionary_set_connection` stores a connection object
 
 `xpc_dictionary_create_reply(original)` returns a new dictionary bound to the
 connection and message id that delivered `original`, or NULL if `original`
-did not ask for a reply. Passing that dictionary to
+did not ask for a reply or is a reply itself. Passing that dictionary to
 `xpc_connection_send_message(connection, reply)` serializes it and sends it
 on the bound connection with the stored message id; the caller keeps its
 reference and releases it. `xpc_dictionary_get_remote_connection` returns the
@@ -130,18 +130,20 @@ borrowed connection that sent the message.
 
 ## Wire format
 
-Messages are carried in a single Mach message. The payload is a
+Messages are carried in a single Mach message with id `0x58504331`. The payload is a
 `struct xpc_wire_header` followed by one tagged value:
 
 | field | type | meaning |
 | --- | --- | --- |
 | `magic` | u32 | `0x57435058` ("XPCW") |
-| `version` | u16 | 1 |
-| `flags` | u16 | bit 0: sender expects a reply on this message id |
+| `version` | u16 | 2 |
+| `flags` | u16 | bit 0: a request, the sender expects a reply; bit 1: the reply to a request; bit 2: the listener's side closed this connection, with a null value |
 | `body_length` | u32 | length of the tagged value in bytes |
 | `port_count` | u32 | number of port rights in the Mach message |
-| `message_id` | u64 | 0 for a plain message, otherwise a process-wide counter |
-| `pid`, `euid`, `egid` | i32, u32, u32 | sender credentials for the peer |
+| `message_id` | u64 | 0 for a plain message, otherwise a counter of the requesting process; a reply repeats it |
+
+The header says nothing about who sent the message. Version 1 did, and any client could
+claim to be root.
 
 Integers in the tagged value are little-endian. Tags: 0 null, 1 bool, 2
 int64, 3 uint64, 4 double (IEEE bits), 5 date, 6 string (u32 length + bytes),
@@ -149,72 +151,102 @@ int64, 3 uint64, 4 double (IEEE bits), 5 date, 6 string (u32 length + bytes),
 (u32 count + values), 10 dictionary (u32 count + key string + value), 11
 endpoint (u32 index into the port list), 12 error (string). Nesting is
 limited to 64 levels; a value that cannot be encoded (a connection, a
-malformed length) fails the send rather than sending a partial message.
+malformed length) fails the send rather than sending a partial message. Only a
+dictionary can be sent as a message.
 
-When the value contains endpoints, the Mach message is complex: one
-out-of-line memory descriptor (`MACH_MSG_VIRTUAL_COPY`, `deallocate = false`)
-holds the payload and one `MACH_MSG_PORT_DESCRIPTOR` per endpoint carries a
-send right (`MACH_MSG_TYPE_COPY_SEND`). Without endpoints the payload is
-inline right after the header. The receiver maps the OOL region, decodes it
-and `vm_deallocate`s it; unused port rights are deallocated.
+A payload of at most 4096 bytes without endpoints is inline after the Mach header.
+Any other makes the message complex: one out-of-line memory descriptor
+(`MACH_MSG_VIRTUAL_COPY`) holds the payload, then one `MACH_MSG_PORT_DESCRIPTOR` per
+endpoint, at most 32, carries a send right (`MACH_MSG_TYPE_COPY_SEND`). So a message
+always fits the receiver's 8 KB buffer, whatever its payload.
+
+A receiver takes exactly those two shapes. Anything else, and any payload that does not
+decode to a dictionary, is destroyed with the rights and memory it carried. A Mach
+message too large for the buffer is dropped by the kernel. Neither ends the connection.
+A decoded endpoint has a reference of its own on its port; one whose listener is gone
+decodes to an endpoint that cannot be connected to.
 
 ## Connections
 
-A connection is an object of type `connection` over its own receive right.
+A connection is an object of type `connection`, one of three kinds:
 
-- `xpc_connection_create(NULL, targetq)` creates an anonymous listener: it
-  allocates a receive port and inserts a send right for it. It is created
-  suspended; `xpc_connection_resume` or `xpc_connection_activate` starts a
-  receive thread and releases queued events. A non-NULL name returns NULL
-  because named service lookup needs launchd (Gap).
-- `xpc_endpoint_create(listener)` returns an endpoint object holding another
-  send right to the listener's port. Endpoints survive serialization: the
-  port right is passed in the Mach message.
-- `xpc_connection_create_from_endpoint(endpoint)` creates a client
-  connection with its own receive port and a send right to the listener as
-  its peer port. It starts suspended.
+- `xpc_connection_create(NULL, targetq)` creates an anonymous **listener**, which owns a
+  receive right. A non-NULL name returns NULL because named service lookup needs
+  launchd (Gap).
+- `xpc_connection_create_from_endpoint(endpoint)` creates a **client**, which owns a
+  receive right, its inbox, and a send right to the listener. `xpc_endpoint_create(listener)`
+  makes the endpoint, which holds a send right to the listener's port and survives
+  serialization.
+- A **peer** is the listener's side of one client. It owns a send right to the client's
+  inbox and no receive right: the listener's thread reads for all its peers.
 
-Every message a client sends carries the send right to its own inbox as the
-Mach message's local port (`MACH_MSG_TYPE_COPY_SEND`), and its own inbox
-send right is the reply port field. On the listener thread a message from an
-unknown sender port creates a peer connection object whose peer port is the
-received right; the listener's event handler is given that connection object
-as an event (type `connection`) and the message is queued on the peer until
-the handler sets an event handler and resumes/activates the peer. Peer
-connections have no inbox of their own: the listener thread keeps receiving
-on the listener port and demultiplexes by the sender's port name. A message
-from a known peer is delivered to that peer's event handler.
+Listeners and clients start suspended. `xpc_connection_resume` or
+`xpc_connection_activate` starts the receive thread.
 
-On the client side the receive thread matches `message_id` against pending
-reply handlers; an unmatched message goes to the connection's event handler.
-`xpc_connection_send_message_with_reply` registers a handler and reply queue
-and sends with the reply flag; `..._with_reply_sync` waits on a dispatch
-semaphore. A reply dictionary from `xpc_dictionary_create_reply`, sent with
-`xpc_connection_send_message`, goes directly to the peer's inbox send right.
-When a pending reply's connection is cancelled, its handler (or the sync
-caller) receives `XPC_ERROR_CONNECTION_INVALID`.
+Every message a client sends carries a send right to its inbox, made for that message
+(`MACH_MSG_TYPE_MAKE_SEND`); the client keeps none itself. The listener tells peers apart
+by the name of that right. The first message with an unknown one creates a peer, which
+the listener's event handler gets as an event; messages wait on it until the handler
+gives it an event handler and activates it. The listener keeps a reference on the peer
+until its client is gone.
 
-Event handlers run asynchronously on the connection's target queue when one
-is set (`dispatch_async_f`), and on the receive thread when it is NULL.
-`xpc_connection_set_event_handler`, `xpc_connection_set_target_queue`,
-`xpc_connection_set_context`, `xpc_connection_get_context` and
-`xpc_connection_set_finalizer_f` store per-connection state; the finalizer
-runs when the connection object is released. `xpc_connection_send_barrier`
-runs its block on the target queue after messages already sent (messages are
-sent synchronously).
+### Requests
 
-`xpc_connection_suspend` raises the suspension count and `resume` lowers it;
-events queue while suspended. `activate` clears suspension and starts the
-connection. `cancel` marks the connection cancelled, delivers
-`XPC_ERROR_CONNECTION_INVALID` to its handler, fails pending requests, and
-cancels every peer of a listener. The receive thread leaves `mach_msg` within
-50 ms of cancel and closes its receive port. `xpc_connection_copy_invalidation_reason`
-returns a malloc'd copy of `"Connection invalid"` after cancel.
+Either side can send a request, `xpc_connection_send_message_with_reply` or
+`..._with_reply_sync`. The answer is a dictionary from `xpc_dictionary_create_reply`
+passed to `xpc_connection_send_message`; it goes to the request's sender whatever
+connection is named, and it alone has the reply flag. A received reply is matched by id to
+a waiting request, and dropped if there is none. Any other dictionary, including one that
+was itself received, goes to the connection named.
 
-`xpc_connection_get_pid`, `get_euid` and `get_egid` return the peer's
-credentials from the wire header of its messages (its own for a client, the
-process's own credentials before any message arrives). `xpc_connection_get_name`
-returns NULL for anonymous connections.
+Every request is answered once: by its reply or, when it cannot be sent or the connection
+ends first, by `XPC_ERROR_CONNECTION_INVALID`. A synchronous request on a client that was
+never activated fails at once, since nothing would read the answer.
+
+### Who the remote is
+
+The receiver asks for the audit trailer, which the kernel fills in. An all-zero audit
+token is the kernel's own, and only from that sender is a message taken as a port
+notification. A connection belongs to the first process heard on it, by pid and pid version;
+messages from any other are dropped, so that neither a leaked send right nor a program
+started by `exec` in the same pid can speak for it.
+
+`xpc_connection_get_pid`, `get_euid` and `get_egid` return what the last accepted
+message's token says. Before any message, and for something that is not a connection,
+they return pid 0 and `(uid_t)-1`, `(gid_t)-1`: an unknown remote is never root.
+`xpc_connection_get_name` returns NULL for anonymous connections.
+
+### The end of a connection
+
+A connection ends once, for good. Its event handler then gets
+`XPC_ERROR_CONNECTION_INVALID` as its last event and is released, its waiting requests fail,
+and `xpc_connection_copy_invalidation_reason` returns a malloc'd `"Connection invalid"`.
+The causes:
+
+- `xpc_connection_cancel` here. Events not yet delivered are dropped. Cancelling a
+  listener cancels its peers. A cancelled peer sends its client a message with the closed
+  flag, again for each message the client still sends.
+- The remote closed or its process ended; events already received are delivered first. A
+  client learns it from the closed flag or, since only the listener's side holds send
+  rights to its inbox, from a no-senders notification. A listener has a dead-name request on
+  every peer's right.
+- A send finds the remote's port dead.
+- A client does not read: a peer waits one second for room in its inbox, then is
+  cancelled. An inbox holds 1024 messages.
+
+The receive thread notices a cancel within 50 ms and closes its port. The port's name stays
+reserved, as a dead name, until the object is freed. Before that a listener takes back its
+dead-name requests and reads out the notifications already sent, since each carries a
+reference on a name.
+
+### Delivery
+
+Every connection has a serial dispatch queue, targeting the queue the caller gave, if any.
+Events, reply handlers with a NULL reply queue and barriers run on it, never on the receive
+thread, so events are in order and a handler may send synchronous requests on other
+connections. Nothing is delivered before activation or while
+`xpc_connection_suspend` calls outnumber `resume` calls; events wait. The finalizer
+from `xpc_connection_set_finalizer_f` runs when the object is freed.
 
 ## Bootstrap
 
@@ -248,7 +280,19 @@ identity, the declared sibling links, `forge check-links`, the exact export
 list from `Docs/spec/libxpc-exports.md`, a set of core exports, and a syntax
 probe of the public headers with blocks. `forge test libxpc` runs it.
 
+`Tests/host/libxpc_behaviour` runs the library's own sources on the build host, against a
+model of Mach ports, libdispatch and the blocks runtime, with AddressSanitizer and with
+ThreadSanitizer. It covers what Connections and Wire format say: identity, forged and
+malformed messages, either side ending in every way, requests both ways, suspension
+and load. Every case ends by checking that no port name, queue or block is left.
+
+`Tests/boot/smoke-machipc.sh` boots the x86_64 kernel into a static program that checks
+the behaviour the library relies on, and the model copies, with raw Mach traps.
+
 ## Open points
+
+Known limits: decoding a dictionary takes time quadratic in its number of keys; the events
+waiting on a suspended peer, and the peers one process may open, are not limited.
 
 Of the 125 exports (123 plus `_xpc_type_fd` and `_xpc_type_shmem` for
 libsystem_asl), 104 are documented on D1–D4, 20 type and error tokens

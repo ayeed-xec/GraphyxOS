@@ -400,7 +400,8 @@ xpc_object_t xpc_dictionary_create_reply(xpc_object_t original)
     struct _xpc_object_s *reply;
 
     if (request == NULL || request->type != &_xpc_type_dictionary ||
-        request->reply_connection == NULL) {
+        request->reply_connection == NULL || request->reply_message_id == 0 ||
+        (request->message_flags & XPC_MSG_FLAG_REPLY) != 0) {
         return NULL;
     }
     reply = xpc_object_alloc(&_xpc_type_dictionary);
@@ -409,6 +410,7 @@ xpc_object_t xpc_dictionary_create_reply(xpc_object_t original)
     }
     reply->reply_connection = xpc_retain(request->reply_connection);
     reply->reply_message_id = request->reply_message_id;
+    reply->message_flags = XPC_MSG_FLAG_REPLY;
     return reply;
 }
 

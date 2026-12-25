@@ -41,6 +41,8 @@ on:
       - "Tools/ci/freestanding/**"
       - "Libraries/libkeymgr/**"
       - "Tests/host/libkeymgr_behaviour/**"
+      - "Libraries/libxpc/**"
+      - "Tests/host/libxpc_behaviour/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -67,6 +69,8 @@ on:
       - "Tools/ci/freestanding/**"
       - "Libraries/libkeymgr/**"
       - "Tests/host/libkeymgr_behaviour/**"
+      - "Libraries/libxpc/**"
+      - "Tests/host/libxpc_behaviour/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:

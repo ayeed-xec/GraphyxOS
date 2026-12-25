@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-#include <unistd.h>
-
 #include "internal.h"
 
 #define XPC_SERIALIZE_MAX_DEPTH 64
@@ -194,7 +192,7 @@ static void encode_object(struct xpc_writer *writer, xpc_object_t object, int de
     }
 }
 
-bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint32_t flags,
+bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint16_t flags,
                    struct xpc_serialized *out)
 {
     struct xpc_writer writer = {0};
@@ -212,13 +210,10 @@ bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint32_t flags,
     memset(&header, 0, sizeof(header));
     header.magic = XPC_WIRE_MAGIC;
     header.version = XPC_WIRE_VERSION;
-    header.flags = (uint16_t)flags;
+    header.flags = flags;
     header.body_length = (uint32_t)(writer.length - sizeof(header));
     header.port_count = (uint32_t)writer.port_count;
     header.message_id = message_id;
-    header.pid = (int32_t)getpid();
-    header.euid = (uint32_t)geteuid();
-    header.egid = (uint32_t)getegid();
     memcpy(writer.data, &header, sizeof(header));
     out->data = writer.data;
     out->length = writer.length;
@@ -394,11 +389,18 @@ static xpc_object_t decode_tagged(struct xpc_reader *reader, uint8_t tag, int de
             reader->failed = true;
             return NULL;
         }
-        mach_port_t port = reader->ports[index];
-        reader->ports[index] = MACH_PORT_NULL;
         object = xpc_object_alloc(&_xpc_type_endpoint);
-        if (object != NULL) {
-            object->u.endpoint.port = port;
+        if (object == NULL) {
+            return NULL;
+        }
+        /* A reference of its own: two endpoints may name one port, and the
+         * caller releases the message's. A listener that is gone leaves an
+         * endpoint nothing can connect to. */
+        object->u.endpoint.port = reader->ports[index];
+        if (!MACH_PORT_VALID(object->u.endpoint.port) ||
+            mach_port_mod_refs(mach_task_self(), object->u.endpoint.port, MACH_PORT_RIGHT_SEND,
+                               1) != KERN_SUCCESS) {
+            object->u.endpoint.port = MACH_PORT_DEAD;
         }
         return object;
     }
@@ -411,6 +413,10 @@ static xpc_object_t decode_tagged(struct xpc_reader *reader, uint8_t tag, int de
         object = xpc_object_alloc(&_xpc_type_error);
         if (object != NULL) {
             object->u.error_desc = xpc_strndup((const char *)bytes, length);
+            if (object->u.error_desc == NULL) {
+                xpc_release(object);
+                return NULL;
+            }
         }
         return object;
     }
