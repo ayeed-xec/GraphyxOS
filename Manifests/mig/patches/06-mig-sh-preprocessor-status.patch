@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mig.sh judged the preprocessor-to-migcom pipeline by migcom's status
+#      alone, so a preprocessor error (a missing include, an #error) still
+#      exited 0 whenever migcom accepted the output clang managed to write.
+#      Fail when either side of the pipeline fails.
+# fate: upstream
+diff -u a/migcom.tproj/mig.sh b/migcom.tproj/mig.sh
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -202,11 +202,13 @@
+     then
+       env CC_PRINT_HEADERS_FORMAT=json CC_PRINT_HEADERS_FILTERING=only-direct-system CC_PRINT_HEADERS_FILE="$MIG_TRACE_HEADERS" \
+         "$C" -E "${target[@]}" "${cppflags[@]}" "${depflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++      status=( "${PIPESTATUS[@]}" )
+     else
+       env -u CC_PRINT_HEADERS_FORMAT \
+         "$C" -E "${target[@]}" "${cppflags[@]}" "${depflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++      status=( "${PIPESTATUS[@]}" )
+     fi
+-    if [ $? -ne 0 ]
++    if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]
+     then
+       rm -rf "${temp}.c" "${temp}.d" "${WORKTMP}"
+       exit 1

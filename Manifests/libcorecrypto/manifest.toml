@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# User-space corecrypto: the Foundation dylib built from the same corecrypto
+# sources the kernel uses (Kernel/libcc_kext). Foundation may not depend on the
+# kernel layer, so there is no dependency on libcc_kext; `source_root` shares
+# the sources and the exported <corecrypto/*.h> surface with a second tree
+# instead of forking them into Libraries/, exactly as Kernel/xnu/libsyscall
+# shares XNU's sources (SYSTEM-DESIGN S01).
+
+name = "libcorecrypto"
+layer = "foundation"
+license = "BSD-2-Clause"
+state = "working"
+kind = "dylib"
+
+source_root = "Kernel/libcc_kext"
+
+sources = [
+	"src/**/*.c",
+	"include/**.h",
+]
+
+install_name = "/usr/lib/libcorecrypto.dylib"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# This dylib is built freestanding and has neither libkern nor libSystem behind
+# it, so <corecrypto/ccmem.h>'s builtins have nothing to lower to: the four
+# out-of-line routines come from the sources instead
+# (src/glue/mem_primitives.c). The kernel archive does not set this, because
+# libkern supplies them there and a second definition would collide.
+[flags.x86_64-graphyx]
+cflags = ["-DCCGLUE_FREESTANDING=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-DCCGLUE_FREESTANDING=1"]
+
+[exports]
+headers = ["include/**.h"]
+libs = ["libcorecrypto.dylib"]

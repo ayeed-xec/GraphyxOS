@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# cSHAKE128/256 and KMAC128/256 in Kernel/libcc_kext (SP 800-185): five KMAC
+# values fixed by OpenSSL's EVP_MAC KMAC-128/KMAC-256 — long keys, long
+# customization strings, non-default tag lengths — and the standard's rule that
+# an empty function name and customization string is SHAKE.
+name   = "libcc_kext_kmac"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_kmac: 8 passed, 0 failed"

@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libplatform_dyld.a: libplatform's dyld static variant, the archive dyld
+# links. libplatform.xcconfig compiles the same sources as the dylib with
+# GCC_PREPROCESSOR_DEFINITIONS_dyld = VARIANT_DYLD=1 VARIANT_NO_RESOLVERS=1
+# VARIANT_STATIC=1; the three definitions are applied to every source, as
+# the project does for its dyld variant (the dylib manifest only defines
+# VARIANT_STATIC for src/string/generic/*, where libsystem_c needs the
+# public names).
+
+name    = "libplatform_dyld"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "static-lib"
+
+source_root = "Libraries/libplatform"
+
+sources = [
+    "src/force_libplatform_to_build.c",
+    "src/atomics/init.c",
+    "src/os/security_config.c",
+    "src/os/script_config.c",
+    "src/init.c",
+    "src/simple/asl.c",
+    "src/simple/log_simple.c",
+    "src/simple/string_io.c",
+    "src/os/atomic.c",
+    "src/os/alloc_once.c",
+    "src/os/lock.c",
+    "src/os/semaphore.c",
+    "src/simple/getenv.c",
+    "src/cachecontrol/generic/cache.c",
+    "src/setjmp/generic/setjmperr.c",
+    "src/setjmp/generic/sigaction.c",
+    "src/setjmp/generic/sigtramp.c",
+    "src/ucontext/generic/getmcontext.c",
+    "src/ucontext/generic/makecontext.c",
+    "src/ucontext/generic/setcontext.c",
+    "src/ucontext/generic/swapcontext.c",
+    "src/string/generic/bzero.c",
+    "src/string/generic/ffsll.c",
+    "src/string/generic/flsll.c",
+    "src/string/generic/memccpy.c",
+    "src/string/generic/memchr.c",
+    "src/string/generic/memcmp.c",
+    "src/string/generic/memcmp_zero.c",
+    "src/string/generic/memmove.c",
+    "src/string/generic/memset_pattern.c",
+    "src/string/generic/strchr.c",
+    "src/string/generic/strcmp.c",
+    "src/string/generic/strcpy.c",
+    "src/string/generic/strlcat.c",
+    "src/string/generic/strlcpy.c",
+    "src/string/generic/strlen.c",
+    "src/string/generic/strncmp.c",
+    "src/string/generic/strncpy.c",
+    "src/string/generic/strnlen.c",
+    "src/string/generic/strstr.c",
+]
+
+
+
+
+include_dirs = [
+    "src",
+    "src/os",
+    "src/os/resolver",
+    "src/atomics",
+    "src/string",
+    "private",
+    "include",
+    "internal",
+    "internal/os",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# Apple's build finds the x86_64 assembly macros outside the project; stage
+# them from the pinned xnu the way libsyscall and libpthread do.
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[exports]
+libs = ["libplatform_dyld.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "AppleFeatures",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libdispatch-headers",
+    "architecture",
+    # Apple links these upward (libplatform <- libsyscall); ld64.lld drops an
+    # -upward_library (GAP-66), so they are ordinary dependencies for now.
+]
+
+# Per-target assembly, atomics and timingsafe sources (ADR-97).
+[flags.x86_64-graphyx]
+sources = [
+    "src/atomics/x86_64/OSAtomic.s",
+    "src/atomics/x86_64/OSAtomicFifo.c",
+    "src/atomics/x86_64/pfz.s",
+    "src/cachecontrol/x86_64/cache.s",
+    "src/setjmp/x86_64/_setjmp.s",
+    "src/setjmp/x86_64/_sigtramp.s",
+    "src/setjmp/x86_64/setjmp.s",
+    "src/ucontext/x86_64/_ctx_start.s",
+    "src/ucontext/x86_64/_setcontext.s",
+    "src/ucontext/x86_64/getcontext.s",
+    "src/timingsafe/x86_64/timingsafe.c",
+]
+# xcodeconfig/libplatform.aliases: ld64.lld has no -alias_list, so the lock
+# type aliases are passed as -alias. __platform_bzero -> ___bzero is already
+# the real public wrapper from VARIANT_STATIC bzero.c (ADR-109).
+cflags = [
+    "-DVARIANT_DYLD=1", "-DVARIANT_NO_RESOLVERS=1", "-DVARIANT_STATIC=1",
+    "-fno-builtin",
+    "-Wall", "-Wmost", "-Werror",
+    "-Wno-availability", "-Wno-int-conversion", "-fno-stack-protector",
+    "-Wno-deprecated-declarations", "-Wno-void-pointer-to-int-cast",
+    "-Wno-macro-redefined", "-D_FORTIFY_SOURCE=0",
+]
+
+[flags.arm64-graphyx]
+sources = [
+    "src/atomics/arm64/OSAtomic.c",
+    "src/cachecontrol/arm64/cache.s",
+    "src/setjmp/arm64/setjmp.s",
+    "src/ucontext/arm64/_ctx_start.s",
+    "src/ucontext/arm64/_setcontext.s",
+    "src/ucontext/arm64/getcontext.s",
+    "src/ucontext/arm64/mcontext.c",
+    "src/timingsafe/arm64/timingsafe.c",
+]
+cflags = [
+    "-DVARIANT_DYLD=1", "-DVARIANT_NO_RESOLVERS=1", "-DVARIANT_STATIC=1",
+    "-fno-builtin",
+    "-Wall", "-Wmost", "-Werror",
+    "-Wno-availability", "-Wno-int-conversion", "-fno-stack-protector",
+    "-Wno-deprecated-declarations", "-Wno-void-pointer-to-int-cast",
+    "-Wno-macro-redefined", "-D_FORTIFY_SOURCE=0",
+]
+
+# ffsll.c publishes ffs()/ffsl() only under the simulator variant; the dyld
+# static link needs the published implementation of ffs() for libc's
+# locale/xlocale.c (ADR-134).
+[[file_flags]]
+files  = ["src/string/generic/ffsll.c"]
+cflags = ["-DTARGET_OS_SIMULATOR=1"]

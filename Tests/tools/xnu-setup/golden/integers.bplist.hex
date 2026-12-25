@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# integers.plist in binary, assembled by hand: every integer width, a count
+# of 16 (which no longer fits the marker), and a repeated value written once.
+62 70 6c 69 73 74 30 30                             # "bplist00"
+af 10 10 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 01   # 0 @8: array of 16; the last 0 is object 1
+10 00                                               # 1 @27: 0
+10 ff                                               # 2 @29: 255
+11 01 00                                            # 3 @31: 256
+11 ff ff                                            # 4 @34: 65535
+12 00 01 00 00                                      # 5 @37: 65536
+12 ff ff ff ff                                      # 6 @42: 4294967295
+13 00 00 00 01 00 00 00 00                          # 7 @47: 4294967296
+13 7f ff ff ff ff ff ff ff                          # 8 @56: INT64_MAX
+13 ff ff ff ff ff ff ff ff                          # 9 @65: -1
+13 80 00 00 00 00 00 00 00                          # 10 @74: INT64_MIN
+10 01                                               # 11 @83
+10 02                                               # 12 @85
+10 03                                               # 13 @87
+10 04                                               # 14 @89
+10 05                                               # 15 @91
+08 1b 1d 1f 22 25 2a 2f 38 41 4a 53 55 57 59 5b     # @93: 16 offsets
+00 00 00 00 00 00 01 01
+00 00 00 00 00 00 00 10                             # 16 objects
+00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 5d                             # offset table at 93

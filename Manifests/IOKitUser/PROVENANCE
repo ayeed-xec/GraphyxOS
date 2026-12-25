@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOKitUser.git
+* Tag: IOKitUser-100231.120.3
+* Commit: 23a611d9d194b63465f6df2abfdda63d71c87e97
+* Upstream URL: https://github.com/apple-oss-distributions/IOKitUser
+* Files vendored: the complete tree at the tag, into Frameworks/IOKitUser, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none
+* Pruned (ADR-17, a generated file): the licence gate reads every vendored file, and
+  these are the ones it refuses, with the reason each is excluded:
+  - IOCFUnserialize.tab.c: licence text names GPL

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: OS_PTRAUTH_SIGNED_PTR_AUTH_NULL passes `__ptrauth` a fourth argument,
+#      the option string "authenticates-null-values". Only the clang Apple
+#      ships in Xcode parses it. No published clang does: LLVM 21.1.6 (the
+#      stage-1 pin), llvm-project main and release/22.x, and Apple's own
+#      swiftlang/llvm-project (stable/21.x, next) all build the qualifier
+#      with `AuthenticatesNullValues=false` (clang/lib/Sema/SemaType.cpp)
+#      and take at most three arguments, so the stage-1 clang stops with
+#      `'__ptrauth' qualifier must take between 1 and 3 arguments` in every
+#      unit that sees struct ipc_port, struct ucred, struct task_watchport_elem
+#      or struct ipc_service_port_label: 623 of 846 arm64 units.
+#      The option changes how a null pointer is stored in the seven fields
+#      that use the macro (ipc_port.h:160,184,185, ipc_service_port.h:41,56,
+#      task.h:752, ucred.h:173): with it null is signed like any other value,
+#      so zeroed memory does not read back as a valid null; without it null
+#      is stored as 0 and read without authentication, which is how every
+#      other signed field in the kernel (OS_PTRAUTH_SIGNED_PTR) already
+#      behaves. Key, address diversity and discriminator are unchanged, and
+#      the one hand-written store (kern_credential.c:3729, cr_label, never
+#      null) still authenticates. What is lost under a compiler without the
+#      option is the hardening of those seven fields against a zeroing
+#      write, not any behaviour; xnu carries no feature test for the option,
+#      so the compiler is told apart by `__apple_build_version__`, which
+#      Apple's clang predefines and LLVM's does not.
+# fate: delete when the stage-1 clang parses the option (a clang change this
+#       project would have to carry or wait for), or when the xnu pin moves to
+#       a tree that guards the option itself.
+--- a/libkern/os/base.h
++++ b/libkern/os/base.h
+@@ -355,7 +355,11 @@
+ #if __has_feature(ptrauth_calls)
+ #include <ptrauth.h>
+ #define OS_PTRAUTH_SIGNED_PTR(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
++#if defined(__apple_build_version__)
+ #define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type), "authenticates-null-values")
++#else
++#define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type) __ptrauth(ptrauth_key_process_independent_data, 1, ptrauth_string_discriminator(type))
++#endif
+ #define OS_PTRAUTH_DISCRIMINATOR(str) ptrauth_string_discriminator(str)
+ #define __ptrauth_only
+ #else //  __has_feature(ptrauth_calls)

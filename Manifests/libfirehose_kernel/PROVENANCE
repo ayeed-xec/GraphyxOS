@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: apple-oss-distributions/libdispatch.git (fetch = true,
+  never committed)
+* Tag: libdispatch-1542.100.32
+* Commit: 701f4d1a24ae9c6863901bbbb22624b7d1b87321
+* Upstream URL: https://github.com/apple-oss-distributions/libdispatch
+* Files used: src/firehose/firehose_buffer.c, src/firehose/firehose_buffer_internal.h,
+  src/firehose/firehose_inline_internal.h, os/firehose_buffer_private.h
+* License: Apache-2.0 (LICENSE is the Apache License 2.0; the files carry
+  APPLE_APACHE_LICENSE_HEADER)
+* Local patches: none
+#
+# Why this tag: apple-oss-distributions/distribution-macOS at tag macos-265
+# (macOS 26.5) lists "libdispatch" at "libdispatch-1542.100.32" in
+# release.json, next to "xnu" at "xnu-12377.121.6", the kernel in Kernel/xnu.
+# The commit is what
+#   git ls-remote https://github.com/apple-oss-distributions/libdispatch \
+#       'refs/tags/libdispatch-1542.100.32^{}'
+# prints.
+#
+# Why not the swift-corelibs-libdispatch tree VENDORS already pins for the
+# host ld64: it carries src/firehose too, but from an older libdispatch; its
+# firehose_buffer.c, both internal headers and os/firehose_buffer_private.h
+# differ from this tag's (compared by SHA-256, 2026-12-17). The kernel side of
+# the firehose chunk format is xnu's libkern/firehose, so the library has to
+# be the one of the same release.
+#
+# How Apple builds the kernel variant (libdispatch.xcodeproj, target
+# "libfirehose_kernel", xcodeconfig/libfirehose_kernel.xcconfig at this tag):
+#   sources   src/firehose/firehose_buffer.c, alone
+#   defines   KERNEL=1 DISPATCH_USE_DTRACE=0
+#             OS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1
+#             OS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0
+#   flags     -mkernel -nostdinc -Wno-packed, against the kernel headers
+#   product   /usr/local/lib/kernel/libfirehose_kernel.a
+#   header    os/firehose_buffer_private.h through unifdef -DKERNEL=1
+#             -DOS_FIREHOSE_SPI=1 -DOS_VOUCHER_ACTIVITY_SPI_TYPES=1
+#             -UOS_VOUCHER_ACTIVITY_SPI, into /usr/local/include/kernel/os
+# build.sh does the same. When the system's own libdispatch is adopted from
+# this tag (SYSTEM-DESIGN.md S13), this pin becomes that component's and this
+# file names it.

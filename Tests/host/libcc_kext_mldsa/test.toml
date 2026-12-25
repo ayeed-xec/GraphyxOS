@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# ML-DSA (FIPS 204) in Kernel/libcc_kext: the three parameter sets against
+# vectors from an independent implementation, the deterministic and hedged
+# signing paths, the context string, and the argument checks the header
+# promises. Host-only, like the other module suites.
+name   = "libcc_kext_mldsa"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_mldsa: 38 passed, 0 failed"

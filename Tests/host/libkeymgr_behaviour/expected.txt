@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+4,5,6,7 pw-key-4660 fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+8 pw-key-0 fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+8 pw-key-302 fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+8 pw-key-minus-1 fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+8 pw-key-int-min fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+8 pw-key-int-max fresh-null=1 locks=1 set-ret=0 set-releases=1 other-saw-value=1 other-unlocked=1 reread-same=1 unlock-ret=0 kept-after-unlock=1 clears=1 outcome=exit:0
+5,8 pw-scan pw-scanned=401 last=400 pw-preset=none pw-stored=0-400 outcome=exit:0
+4,7,8 pw-excludes other-blocked=1 other-key-free=1 unlock-ret=0 other-got-after-unlock=1 outcome=exit:0
+4,18 pw-contended threads=8 laps=2000 total-exact=1 td-own=1 outcome=exit:0
+10 pw-relock first-same=1 second-same=1 other-blocked=1 unlock1-ret=0 other-got-after-one-release=0 unlock2-ret=0 other-got-after-two-releases=1 other-saw=first outcome=exit:0
+10 pw-relock-set first-same=1 second-same=1 other-blocked=1 set-ret=0 other-got-after-one-release=0 unlock2-ret=0 other-got-after-two-releases=1 other-saw=second outcome=exit:0
+11 pw-unlock-unheld never-used-ret=0 released-ret=0 get-after=returned never-used-excludes=1 released-excludes=1 outcome=exit:0
+11 pw-unlock-others holder-got=1 ret=0 lock-broken=0 outcome=exit:0
+12 pw-set-unlocked never-used-ret=0 released-ret=0 never-used-stored=1 released-stored=1 never-used-excludes=1 released-excludes=1 outcome=exit:0
+12 pw-set-others holder-got=1 outcome=timeout
+9 pw-2-value skipped=missing-symbol
+9 pw-2-key-4660 skipped=missing-symbol
+9 pw-2-key-0 skipped=missing-symbol
+9 pw-2-key-302 skipped=missing-symbol
+9 pw-2-key-minus-1 skipped=missing-symbol
+9 pw-2-key-int-min skipped=missing-symbol
+9 pw-2-key-int-max skipped=missing-symbol
+9 pw-2-relock skipped=missing-symbol
+9 pw-2-null-out skipped=missing-symbol
+14 pw-lock-count skipped=missing-symbol
+14 pw-lockmode-0 skipped=missing-symbol
+14 pw-lockmode-1 skipped=missing-symbol
+14 pw-lockmode-2 skipped=missing-symbol
+14 pw-lockmode-3 skipped=missing-symbol
+16,17 td-scan td-scanned=401 last=400 td-preset=none td-ret-zero=0-400 td-stored=0-400 outcome=exit:0
+15,16 td-key-4660 default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+17 td-key-0 default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+17 td-key-302 default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+17 td-key-minus-1 default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+17 td-key-int-min default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+17 td-key-int-max default-null=1 set-ret=0 reread-same=1 clears=1 outcome=exit:0
+16,18 td-separate other-default-null=1 other-reread-same=1 main-kept=1 outcome=exit:0
+19 td-exit-0 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-1 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-2 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-3 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-4 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-5 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-4660 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-minus-1 set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-int-min set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+19 td-exit-int-max set-ret=0 joined=1 next-thread-default-null=1 outcome=exit:0
+20 cross-pw-first td-sees=null td-set-ret=0 td-reread=td pw-reread=pw unlock-ret=0 outcome=exit:0
+20 cross-td-first td-set-ret=0 pw-sees=null locks=1 set-ret=0 td-reread=td other-saw=pw outcome=exit:0
+20 td-while-pw-held holder-got=1 td-get=null td-set-ret=0 td-reread=td outcome=exit:0
+21 dwarf2-first skipped=missing-symbol
+21 dwarf2-late skipped=missing-symbol
+22 initializer-first skipped=missing-symbol
+22 initializer-late skipped=missing-symbol
+23 init-keymgr-first skipped=missing-symbol
+23 init-keymgr-late skipped=missing-symbol
+24 fork-held-by-other holder-got=1 child-other-key-kept=1 child-get=blocked outcome=exit:0
+24 fork-held-by-self child-td-kept=1 child-unlock-ret=0 child-get-after-unlock=returned child=returned parent-still-holds=1 outcome=exit:0

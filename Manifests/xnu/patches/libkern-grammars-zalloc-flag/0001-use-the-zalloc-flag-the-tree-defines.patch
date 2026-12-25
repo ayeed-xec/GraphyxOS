@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: both libkern grammars allocate their parser objects with
+#      `kalloc_type(type, Z_SET_NOTSHARED)`, and this tree defines no such
+#      flag: zalloc.h names it Z_SET_NOT_EARLY (0x0040, "skip the early
+#      (shared) zone for that sizeclass", osfmk/kern/zalloc.h:416,466), which
+#      is what the rest of libkern passes (libkern/c++/OSLib.h:62,75). Apple
+#      compiles the checked-in Bison output of these grammars, not the
+#      grammars, so the stale name never reaches its compiler; VENDORS prunes
+#      that output (GPL-generated) and the build regenerates the parsers from
+#      the grammars with byacc, where it is `use of undeclared identifier
+#      'Z_SET_NOTSHARED'` in OSUnserialize.cpp and OSUnserializeXML.cpp.
+# fate: delete when the xnu pin moves to a tree whose grammars use the flag
+#       zalloc.h defines.
+--- a/libkern/c++/OSUnserialize.y
++++ b/libkern/c++/OSUnserialize.y
+@@ -107,7 +107,7 @@
+ #ifndef __clang_analyzer__
+ 
+ #define malloc(size)         malloc_impl(size)
+-#define malloc_type(type)    kalloc_type(type, Z_SET_NOTSHARED)
++#define malloc_type(type)    kalloc_type(type, Z_SET_NOT_EARLY)
+ static inline void *
+ malloc_impl(size_t size)
+ {
+--- a/libkern/c++/OSUnserializeXML.y
++++ b/libkern/c++/OSUnserializeXML.y
+@@ -136,7 +136,7 @@
+ __END_DECLS
+ 
+ #define malloc(size)         malloc_impl(size)
+-#define malloc_type(type)    kalloc_type(type, Z_SET_NOTSHARED)
++#define malloc_type(type)    kalloc_type(type, Z_SET_NOT_EARLY)
+ static inline void *
+ malloc_impl(size_t size)
+ {

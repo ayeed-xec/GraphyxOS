@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The stage-1 ld64 component (S02, WP1.4a, ADR-04): Apple's linker for the
+# static, kernel and kext links, with the two cctools programs those links
+# need and LLVM has no compatible form of (the static archiver and strip,
+# installed as cctools-libtool and cctools-strip), built from the cctools-port tree that VENDORS pins and linked
+# statically against the pinned libdispatch (Tools/toolchain/libdispatch).
+# The recipe builds the cache entry build/toolchain/ld64-<key>/usr/bin; the
+# linker is handed to clang as --ld-path=<entry>/usr/bin/ld64 and is never on
+# PATH. It is built without libLTO, so it links Mach-O objects only: the
+# kernel is built with BUILD_LTO=0.
+#
+#   Tools/toolchain/ld64.sh [--verify] [--refetch] [--print-bin] [-j <jobs>]
+#   Tools/toolchain/ld64/fetch.sh [--refetch]  the pinned tree, pruned
+#   Tools/toolchain/ld64/build.sh <src> <install> <obj> [<jobs>]
+#   Tools/toolchain/ld64/key.sh                the cache key
+#   Tools/toolchain/ld64/hash-tools.sh <dir>   the hashes --verify compares
+#
+# Tests/toolchain/ld64-kernel-link links x86_64 and arm64 kernels with xnu's
+# flag families and checks the images.
+name    = "ld64"
+layer   = "build-toolchain"
+license = "APSL-2.0"
+state   = "working"
+kind    = "host-tool"
+sources = []
+recipe  = "Tools/toolchain/ld64.sh"

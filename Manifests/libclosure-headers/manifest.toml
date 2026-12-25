@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libclosure (the Blocks runtime) installs on macOS: what the
+# Headers build phase of its Blocks-dynamic target, which builds
+# libsystem_blocks, puts under usr/include and usr/local/include. Other
+# libSystem projects compile against them before libsystem_blocks itself
+# builds, so they are a component of their own (ADR-90).
+#
+# installhdrs.txt is the list: one row per header, written by hand from
+# Blocks.xcodeproj and Blocks.xcconfig. Both rows are plain copies, because
+# the project does not run its headers through unifdef.
+name    = "libclosure-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libclosure"
+install_list = "Manifests/libclosure-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

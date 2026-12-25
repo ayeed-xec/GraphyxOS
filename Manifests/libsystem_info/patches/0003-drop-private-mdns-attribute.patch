@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: lookup.subproj/mdns_module.c includes <dns.h> and <dns_util.h>, private
+# Libinfo headers that are not part of the published source, only to pass
+# kDNSServiceAttrAllowFailover to DNSServiceQueryRecordWithAttribute. The
+# pinned mDNSResponder client stub has no failover-policy attribute to send,
+# so use the public DNSServiceQueryRecord call the source already has as its
+# fallback. The failover attribute is recorded as a gap (ADR-140).
+--- a/lookup.subproj/mdns_module.c
++++ b/lookup.subproj/mdns_module.c
+@@ -115,8 +115,6 @@
+ #include <time.h>
+ #include <unistd.h>
+ #include <os/log.h>
+-#include <dns.h>
+-#include <dns_util.h>
+ #include <TargetConditionals.h>
+ #include <dispatch/dispatch.h>
+ 
+@@ -1326,11 +1324,7 @@
+ 
+ 	_mdns_debug_message(";; mdns query %s type %d class %d ifindex %d [ctx %p]\n", qname, type, class, (int)iface, ctx);
+ 
+-#if _DNS_SD_H >= 15030000
+-	status = DNSServiceQueryRecordWithAttribute(&ctx->sd, flags, iface, qname, type, class, &kDNSServiceAttrAllowFailover, _mdns_query_callback, ctx);
+-#else
+ 	status = DNSServiceQueryRecord(&ctx->sd, flags, iface, qname, type, class, _mdns_query_callback, ctx);
+-#endif
+ 	if (qname != name) free(qname);
+ 
+ 	/* keep a linked list of all in-flight queries */

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Not fetched: the source is already in this tree, at
+  Kernel/xnu/SETUP/config (parser.y, main.c, mkheaders.c, mkioconf.c,
+  mkmakefile.c, openp.c, searchp.c, externs.c, config.h). Its provenance is
+  XNU's, in Manifests/xnu/PROVENANCE.
+* What is added, in Tools/toolchain/buildtools/config/:
+  - build.sh: byacc for parser.y, clang for the rest, into <obj>/config.o etc.
+    Nothing runs the tree's Makefile: it wants XNU's makedefs, Apple's SDK and
+    a `lex`.
+  - lexer.c: a hand-written scanner derived from Kernel/xnu/SETUP/config/lexer.l
+    (168 lines, 13 rules; no start conditions, REJECT, yyless, yymore or
+    unput; one rule with a character of trailing context). Each case names the
+    lexer.l rule it replaces.
+* Licence of lexer.c: BSD-2-Clause for this repository. The derivation rule is
+  ADR-21/ADR-39: a transcription of a .l takes the source's licence terms; the
+  lexer.l rules here are short regular expressions, and the .l is itself under
+  the CMU and Apple notices in its header. Recorded rather than assumed: if
+  the licence audit disagrees, the fix is to carry the CMU notice into
+  lexer.c, not to change the code.
+* Why a transcription rather than vendoring a lexer: `lex` and `flex` are
+  denied by name in Tools/ci/check-host-tools.sh; flex is GPL. A BSD lex
+  (OpenBSD) would be a second vendored compiler to prove, for 13 rules.
+  Precedent: Manifests/mig/scanner/lexxer.c does the same for mig's .l.
+* Proof: Tests/toolchain/config/run.sh builds the tool, checks nine token
+  cases against the lexer.l rules, then runs the real `config` on a machine
+  description and asserts it wrote Makefile and ioconf.c with the parsed
+  options in them.

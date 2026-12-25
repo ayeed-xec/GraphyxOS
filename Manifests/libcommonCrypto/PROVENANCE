@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/CommonCrypto.git
+* Tag: CommonCrypto-600035
+* Commit: a0ac082c490b65585ade764511acfdbf1d97bc5e
+* Upstream URL: https://github.com/apple-oss-distributions/CommonCrypto
+* Files vendored: the whole tree at the tag into Libraries/libcommonCrypto.
+* License: APSL-2.0
+* Local patches: Manifests/libcommonCrypto/patches

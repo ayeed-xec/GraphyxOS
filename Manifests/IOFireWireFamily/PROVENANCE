@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOFireWireFamily.git
+* Tag: IOFireWireFamily-492
+* Commit: ad9f879946570c786a80c731c8e9baaa490994ed
+* Upstream URL: https://github.com/apple-oss-distributions/IOFireWireFamily
+* Files vendored: the complete tree at the tag, into Kernel/Extensions/IOFireWireFamily
+* License: APSL-1.1 (APPLE_LICENSE is the Apple Public Source License 1.1, and 135 of
+  the 136 files with a notice state it; ADR-22 accepts APSL-1.x)
+* Local patches: none
+* Built from it: only the headers it installs into IOKit.framework, by
+  IOFireWireFamily-headers (ADR-96); the kext itself is not built yet. This is the newest
+  tag Apple publishes of the project.

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the static libmalloc archive bounds its own __TEXT segment with
+# segment$start$__TEXT. With -dylinker ld64 synthesizes that boundary ahead
+# of __mach_header, which pushes __text out of the slot the dyld layout
+# requires, so name the Mach-O header symbol for the boundary instead.
+
+diff -ruN a/dyld/dyldStaticGlue.cpp b/dyld/dyldStaticGlue.cpp
+--- a/dyld/dyldStaticGlue.cpp	2026-12-22 14:49:41.991882442 +0000
++++ b/dyld/dyldStaticGlue.cpp	2026-12-22 14:50:02.813071524 +0000
+@@ -19,6 +19,16 @@
+ #include "ThreadLocalVariables.h"
+ extern "C" void abort_report_np(const char* format, ...) __attribute__((noreturn, format(printf, 1, 2)));
+ 
++// The static libmalloc archive bounds its own __TEXT segment with
++// segment$start$__TEXT.  In a dyld image the segment starts at the Mach-O
++// header, which the linker only announces as __mh_dylinker_header, and it
++// cannot synthesize the start boundary here without moving __text out of its
++// fixed slot after the header, so name the header symbol for that boundary.
++__asm__(
++    ".globl segment$start$__TEXT\n"
++    ".set segment$start$__TEXT, __mh_dylinker_header\n"
++);
++
+ namespace dyld4 {
+     APIs* sStaticLinkAPIs = nullptr;
+ }

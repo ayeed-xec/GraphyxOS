@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_m.dylib: the math library of libSystem. FreeBSD msun (pinned at
+# Libraries/msun, release/14.5.0) compiled from source, plus the Darwin-only
+# entry points and the Darwin <fenv.h> implementation in
+# Libraries/libsystem_m (ADR-121).
+
+name    = "libsystem_m"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+include_dirs = [
+    "gen",
+    "libsystem_m/include",
+    "msun/src",
+    "msun/ld80",
+]
+
+# FreeBSD's COMMON_SRCS (Libraries/msun/Makefile lines 61-135) resolved to
+# the files that exist in the pinned tree, minus fenv.c (the Darwin fenv
+# replaces it), plus the C99 complex sources it adds.
+sources = [
+    # msun/src/s_copysignl.c .. s_modfl.c and catrig .. s_ctanhf
+    "msun/bsdsrc/b_tgamma.c", "msun/src/e_acos.c", "msun/src/e_acosf.c", "msun/src/e_acosh.c",
+    "msun/src/e_acoshf.c", "msun/src/e_asin.c", "msun/src/e_asinf.c", "msun/src/e_atan2.c",
+    "msun/src/e_atan2f.c", "msun/src/e_atanh.c", "msun/src/e_atanhf.c", "msun/src/e_cosh.c",
+    "msun/src/e_coshf.c", "msun/src/e_exp.c", "msun/src/e_expf.c", "msun/src/e_fmod.c",
+    "msun/src/e_fmodf.c", "msun/src/e_gamma.c", "msun/src/e_gamma_r.c", "msun/src/e_gammaf.c",
+    "msun/src/e_gammaf_r.c", "msun/src/e_hypot.c", "msun/src/e_hypotf.c", "msun/src/e_j0.c",
+    "msun/src/e_j0f.c", "msun/src/e_j1.c", "msun/src/e_j1f.c", "msun/src/e_jn.c",
+    "msun/src/e_jnf.c", "msun/src/e_lgamma.c", "msun/src/e_lgamma_r.c", "msun/src/e_lgammaf.c",
+    "msun/src/e_lgammaf_r.c", "msun/src/e_log.c", "msun/src/e_log10.c", "msun/src/e_log10f.c",
+    "msun/src/e_log2.c", "msun/src/e_log2f.c", "msun/src/e_logf.c", "msun/src/e_pow.c",
+    "msun/src/e_powf.c", "msun/src/e_rem_pio2.c", "msun/src/e_rem_pio2f.c", "msun/src/e_remainder.c",
+    "msun/src/e_remainderf.c", "msun/src/e_scalb.c", "msun/src/e_scalbf.c", "msun/src/e_sinh.c",
+    "msun/src/e_sinhf.c", "msun/src/e_sqrt.c", "msun/src/e_sqrtf.c", "msun/src/k_cos.c",
+    "msun/src/k_cosf.c", "msun/src/k_exp.c", "msun/src/k_expf.c", "msun/src/k_rem_pio2.c",
+    "msun/src/k_sin.c", "msun/src/k_sinf.c", "msun/src/k_tan.c", "msun/src/k_tanf.c",
+    "msun/src/s_asinh.c", "msun/src/s_asinhf.c", "msun/src/s_atan.c", "msun/src/s_atanf.c",
+    "msun/src/s_carg.c", "msun/src/s_cargf.c", "msun/src/s_cargl.c", "msun/src/s_cbrt.c",
+    "msun/src/s_cbrtf.c", "msun/src/s_ceil.c", "msun/src/s_ceilf.c", "msun/src/s_clog.c",
+    "msun/src/s_clogf.c", "msun/src/s_copysign.c", "msun/src/s_copysignf.c", "msun/src/s_cos.c",
+    "msun/src/s_cosf.c", "msun/src/s_csqrt.c", "msun/src/s_csqrtf.c", "msun/src/s_erf.c",
+    "msun/src/s_erff.c", "msun/src/s_exp2.c", "msun/src/s_exp2f.c", "msun/src/s_expm1.c",
+    "msun/src/s_expm1f.c", "msun/src/s_fabs.c", "msun/src/s_fabsf.c",
+    "msun/src/s_modf.c", "msun/src/s_fdim.c", "msun/src/s_finite.c",
+    "msun/src/s_finitef.c", "msun/src/s_floor.c", "msun/src/s_floorf.c", "msun/src/s_fma.c",
+    "msun/src/s_fmaf.c", "msun/src/s_fmax.c", "msun/src/s_fmaxf.c", "msun/src/s_fmin.c",
+    "msun/src/s_fminf.c", "msun/src/s_frexp.c", "msun/src/s_frexpf.c", "msun/src/s_ilogb.c",
+    "msun/src/s_ilogbf.c", "msun/src/s_ilogbl.c", "msun/src/s_isfinite.c", "msun/src/s_isnan.c",
+    "msun/src/s_isnormal.c", "msun/src/s_llrint.c", "msun/src/s_llrintf.c", "msun/src/s_llround.c",
+    "msun/src/s_llroundf.c", "msun/src/s_llroundl.c", "msun/src/s_log1p.c", "msun/src/s_log1pf.c",
+    "msun/src/s_logb.c", "msun/src/s_logbf.c", "msun/src/s_lrint.c", "msun/src/s_lrintf.c",
+    "msun/src/s_lround.c", "msun/src/s_lroundf.c", "msun/src/s_lroundl.c", "msun/src/s_modff.c",
+    "msun/src/s_nan.c", "msun/src/s_nearbyint.c", "msun/src/s_nextafter.c", "msun/src/s_nextafterf.c",
+    "msun/src/s_nexttowardf.c", "msun/src/s_remquo.c", "msun/src/s_remquof.c", "msun/src/s_rint.c",
+    "msun/src/s_rintf.c", "msun/src/s_round.c", "msun/src/s_roundf.c", "msun/src/s_rsqrt.c",
+    "msun/src/s_rsqrtf.c", "msun/src/s_scalbln.c", "msun/src/s_scalbn.c", "msun/src/s_scalbnf.c",
+    "msun/src/s_signbit.c", "msun/src/s_signgam.c", "msun/src/s_significand.c", "msun/src/s_significandf.c",
+    "msun/src/s_sin.c", "msun/src/s_sincos.c", "msun/src/s_sincosf.c", "msun/src/s_sinf.c",
+    "msun/src/s_tan.c", "msun/src/s_tanf.c", "msun/src/s_tanh.c", "msun/src/s_tanhf.c",
+    "msun/src/s_tgammaf.c", "msun/src/s_trunc.c", "msun/src/s_truncf.c", "msun/src/w_cabs.c",
+    "msun/src/w_cabsf.c", "msun/src/w_drem.c", "msun/src/w_dremf.c", "msun/src/s_cospi.c",
+    "msun/src/s_cospif.c", "msun/src/s_sinpi.c", "msun/src/s_sinpif.c", "msun/src/s_tanpi.c",
+    "msun/src/s_tanpif.c", "msun/src/s_copysignl.c", "msun/src/s_fabsl.c", "msun/src/s_llrintl.c",
+    "msun/src/s_lrintl.c", "msun/src/s_modfl.c", "msun/src/catrig.c", "msun/src/catrigf.c",
+    "msun/src/s_ccosh.c", "msun/src/s_ccoshf.c", "msun/src/s_cexp.c", "msun/src/s_cexpf.c",
+    "msun/src/s_cimag.c", "msun/src/s_cimagf.c", "msun/src/s_cimagl.c", "msun/src/s_conj.c",
+    "msun/src/s_conjf.c", "msun/src/s_conjl.c", "msun/src/s_cpow.c", "msun/src/s_cpowf.c",
+    "msun/src/s_cpowl.c", "msun/src/s_cproj.c", "msun/src/s_cprojf.c", "msun/src/s_creal.c",
+    "msun/src/s_crealf.c", "msun/src/s_creall.c", "msun/src/s_csinh.c", "msun/src/s_csinhf.c",
+    "msun/src/s_ctanh.c", "msun/src/s_ctanhf.c",
+
+    # Darwin-only entry points and the Darwin fenv (Libraries/libsystem_m).
+    "libsystem_m/fenv.c",
+    "libsystem_m/ldexp.c",
+    "libsystem_m/darwin_math.c",
+    "libsystem_m/darwin_complex.c",
+    "libsystem_m/darwin_extra.c",
+    "libsystem_m/darwin_inline.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_m.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-include", "msun_compat.h",
+    "-fno-math-errno",
+    "-fno-stack-protector",
+    "-U_FORTIFY_SOURCE",
+]
+# FreeBSD's COMMON_SRCS for LDBL_PREC != 53 (the 80-bit long double set),
+# resolved to src/ and ld80/.
+sources = [
+    "msun/ld80/b_tgammal.c", "msun/src/catrigl.c", "msun/src/e_acoshl.c", "msun/src/e_acosl.c",
+    "msun/src/e_asinl.c", "msun/src/e_atan2l.c", "msun/src/e_atanhl.c", "msun/src/e_coshl.c",
+    "msun/src/e_fmodl.c", "msun/src/e_hypotl.c", "msun/src/e_lgammal.c", "msun/ld80/e_lgammal_r.c",
+    "msun/src/e_remainderl.c", "msun/src/e_sinhl.c", "msun/src/e_sqrtl.c",
+    "msun/ld80/invtrig.c", "msun/ld80/k_cosl.c", "msun/ld80/k_sinl.c", "msun/ld80/k_tanl.c",
+    "msun/src/s_asinhl.c", "msun/src/s_atanl.c", "msun/src/s_cbrtl.c", "msun/src/s_ceill.c",
+    "msun/ld80/s_cexpl.c", "msun/src/s_clogl.c", "msun/src/s_cosl.c", "msun/ld80/s_cospil.c",
+    "msun/src/s_cprojl.c", "msun/src/s_csqrtl.c", "msun/ld80/s_erfl.c", "msun/ld80/s_exp2l.c",
+    "msun/ld80/s_expl.c", "msun/src/s_floorl.c", "msun/src/s_fmal.c", "msun/src/s_fmaxl.c",
+    "msun/src/s_fminl.c", "msun/src/s_frexpl.c", "msun/src/s_logbl.c", "msun/ld80/s_logl.c",
+    "msun/ld80/s_nanl.c", "msun/src/s_nextafterl.c", "msun/src/s_nexttoward.c", "msun/src/s_remquol.c",
+    "msun/src/s_rintl.c", "msun/src/s_roundl.c", "msun/src/s_scalbnl.c", "msun/src/s_sinl.c",
+    "msun/src/s_sincosl.c", "msun/ld80/s_sinpil.c", "msun/src/s_rsqrtl.c", "msun/src/s_tanhl.c",
+    "msun/src/s_tanl.c", "msun/ld80/s_tanpil.c", "msun/src/s_truncl.c", "msun/src/w_cabsl.c",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-include", "msun_compat.h",
+    "-fno-math-errno",
+    "-fno-stack-protector",
+    "-U_FORTIFY_SOURCE",
+]
+# On arm64 long double is double (as on macOS): the double sources carry the
+# l aliases through __weak_reference and no ld80 source is compiled.
+sources = []
+
+[exports]
+libs = ["libsystem_m.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libSystem-headers",
+    "libplatform-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libplatform",
+]
+
+# The public headers the library is built against (and that stay in the
+# system for its callers), staged from Manifests/Libc/include where Libc
+# takes them from too (ADR-121).
+[[generate]]
+outputs = ["math.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/math.h", "$out"]
+
+[[generate]]
+outputs = ["fenv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/fenv.h", "$out"]
+
+[[generate]]
+outputs = ["complex.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/complex.h", "$out"]
+
+[[generate]]
+outputs = ["tgmath.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/tgmath.h", "$out"]

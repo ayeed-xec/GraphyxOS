@@ -1,0 +1,553 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# Pinned upstream trees (SYSTEM-DESIGN.md S01, ADR-10).
+#
+# `forge vendors check` compares `git rev-parse HEAD:<path>` with `tree` and fails
+# on any difference. A vendored tree is never edited: deltas live in
+# Manifests/<component>/patches and are applied by patchseries to a build copy.
+# `prune` lists paths, relative to `path`, that are deliberately absent because
+# the upstream tree ships generator output or other copyleft files no license
+# rule accepts (ADR-17). The pin covers the pruned tree; a listed path that
+# reappears fails the check. A fetched tree's pruned paths are never
+# downloaded: Tools/toolchain/fetch-pruned.sh fetches without them (ADR-41).
+# `fetch = true` trees are downloaded to `build/vendor/<name>` and verified by
+# `commit`; they are never committed, so they carry no `tree`.
+# `provenance` names the tree's provenance file (SYSTEM-DESIGN.md 2.1). Its
+# upstream URL, tag, commit, licence and patch directory must be the ones
+# here; `forge vendors check` compares them (ADR-37).
+
+[[vendor]]
+name       = "xnu"
+path       = "Kernel/xnu"
+upstream   = "https://github.com/apple-oss-distributions/xnu"
+tag        = "xnu-12377.121.6"
+commit     = "ac9718fb1af618d5ce8678d0dc6e8a58f252216f"
+tree       = "237954f3817bfb67ff6a06c77916cb1afd9dec41"
+license    = "APSL-2.0"
+provenance = "Manifests/xnu/PROVENANCE"
+patches    = "Manifests/xnu/patches"
+prune      = ["libkern/c++/OSUnserialize.cpp", "iokit/System/OSUnserializeXMLSharedImplementation.h", "libkern/libkern/c++/OSUnserializeXMLSharedImplementation.h", "bsd/crypto/doc/KernelCrypto.txt", "osfmk/corecrypto/cc_abort.c", "osfmk/corecrypto/cc_clear.c", "osfmk/corecrypto/cc_cmp_safe.c", "osfmk/corecrypto/cc_debug.h", "osfmk/corecrypto/cc_dit.c", "osfmk/corecrypto/cc_internal.h", "osfmk/corecrypto/cc_macros.h", "osfmk/corecrypto/cc_memory.h", "osfmk/corecrypto/cc_runtime_config.h", "osfmk/corecrypto/cc_try_abort.c", "osfmk/corecrypto/cc_workspaces.h", "osfmk/corecrypto/cc_workspaces_generated.h", "osfmk/corecrypto/ccaes_vng_gcm.h", "osfmk/corecrypto/cccbc.c", "osfmk/corecrypto/ccdigest_final_64be.c", "osfmk/corecrypto/ccdigest_init.c", "osfmk/corecrypto/ccdigest_internal.h", "osfmk/corecrypto/ccdigest_update.c", "osfmk/corecrypto/ccdrbg.c", "osfmk/corecrypto/ccdrbg_internal.h", "osfmk/corecrypto/ccdrbg_nisthmac.c", "osfmk/corecrypto/ccgcm.c", "osfmk/corecrypto/cchkdf.c", "osfmk/corecrypto/cchmac.c", "osfmk/corecrypto/cchmac_final.c", "osfmk/corecrypto/cchmac_init.c", "osfmk/corecrypto/cchmac_update.c", "osfmk/corecrypto/ccmode_gcm_gf_mult.c", "osfmk/corecrypto/ccmode_gcm_internal.h", "osfmk/corecrypto/ccmode_gcm_mult_h.c", "osfmk/corecrypto/ccmode_internal.h", "osfmk/corecrypto/ccn_internal.h", "osfmk/corecrypto/ccsha256_K.c", "osfmk/corecrypto/ccsha256_di.c", "osfmk/corecrypto/ccsha256_initial_state.c", "osfmk/corecrypto/ccsha256_ltc_compress.c", "osfmk/corecrypto/ccsha256_ltc_di.c", "osfmk/corecrypto/ccsha2_internal.h", "osfmk/corecrypto/ccsha512_K.c", "osfmk/corecrypto/ccsha512_di.c", "osfmk/corecrypto/ccsha512_initial_state.c", "osfmk/corecrypto/ccsha512_ltc_compress.c", "osfmk/corecrypto/ccsha512_ltc_di.c", "osfmk/corecrypto/fipspost_trace.h", "EXTERNAL_HEADERS/corecrypto/cc.h", "EXTERNAL_HEADERS/corecrypto/cc_config.h", "EXTERNAL_HEADERS/corecrypto/cc_error.h", "EXTERNAL_HEADERS/corecrypto/cc_fault_canary.h", "EXTERNAL_HEADERS/corecrypto/cc_impl.h", "EXTERNAL_HEADERS/corecrypto/cc_lock.h", "EXTERNAL_HEADERS/corecrypto/cc_macros.h", "EXTERNAL_HEADERS/corecrypto/cc_priv.h", "EXTERNAL_HEADERS/corecrypto/cc_runtime_config.h", "EXTERNAL_HEADERS/corecrypto/ccaes.h", "EXTERNAL_HEADERS/corecrypto/ccasn1.h", "EXTERNAL_HEADERS/corecrypto/ccchacha20poly1305.h", "EXTERNAL_HEADERS/corecrypto/cccmac.h", "EXTERNAL_HEADERS/corecrypto/ccder.h", "EXTERNAL_HEADERS/corecrypto/ccder_blob.h", "EXTERNAL_HEADERS/corecrypto/ccdes.h", "EXTERNAL_HEADERS/corecrypto/ccdigest.h", "EXTERNAL_HEADERS/corecrypto/ccdigest_priv.h", "EXTERNAL_HEADERS/corecrypto/ccdrbg.h", "EXTERNAL_HEADERS/corecrypto/ccdrbg_df.h", "EXTERNAL_HEADERS/corecrypto/ccdrbg_impl.h", "EXTERNAL_HEADERS/corecrypto/ccentropy.h", "EXTERNAL_HEADERS/corecrypto/cchkdf.h", "EXTERNAL_HEADERS/corecrypto/cchmac.h", "EXTERNAL_HEADERS/corecrypto/cckprng.h", "EXTERNAL_HEADERS/corecrypto/ccmd4.h", "EXTERNAL_HEADERS/corecrypto/ccmode.h", "EXTERNAL_HEADERS/corecrypto/ccmode_factory.h", "EXTERNAL_HEADERS/corecrypto/ccmode_impl.h", "EXTERNAL_HEADERS/corecrypto/ccmode_siv.h", "EXTERNAL_HEADERS/corecrypto/ccmode_siv_hmac.h", "EXTERNAL_HEADERS/corecrypto/ccn.h", "EXTERNAL_HEADERS/corecrypto/ccpad.h", "EXTERNAL_HEADERS/corecrypto/ccrng.h", "EXTERNAL_HEADERS/corecrypto/ccrng_crypto.h", "EXTERNAL_HEADERS/corecrypto/ccrng_fortuna.h", "EXTERNAL_HEADERS/corecrypto/ccrng_schedule.h", "EXTERNAL_HEADERS/corecrypto/ccrsa.h", "EXTERNAL_HEADERS/corecrypto/ccsha1.h", "EXTERNAL_HEADERS/corecrypto/ccsha2.h", "EXTERNAL_HEADERS/corecrypto/cczp.h", "EXTERNAL_HEADERS/corecrypto/fipspost_trace.h", "osfmk/arm64/corecrypto/arm64_isa_compatibility.h", "osfmk/arm64/corecrypto/ccarm_pac_bti_macros.h", "osfmk/arm64/corecrypto/sha256_compress_arm64.s"]
+
+[[vendor]]
+name       = "migcom"
+path       = "Tools/mig"
+upstream   = "https://github.com/apple-oss-distributions/bootstrap_cmds"
+tag        = "bootstrap_cmds-138"
+commit     = "c71d2d72f48995baaea76148f61002e5299841de"
+tree       = "7ab1533c050d5104f0ad64956a03bd640464b160"
+license    = "APSL-2.0 AND APSL-1.0"
+provenance = "Manifests/mig/PROVENANCE"
+patches    = "Manifests/mig/patches"
+subdirs    = ["migcom.tproj"]
+prune      = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
+
+[[vendor]]
+name       = "llvm-project"
+path       = "build/vendor/llvm-project"
+upstream   = "https://github.com/llvm/llvm-project"
+tag        = "llvmorg-21.1.6"
+commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Tools/toolchain/llvm/_PROVENANCE"
+prune      = ["llvm/cmake/config.guess", "llvm/docs/WritingAnLLVMPass.rst", "flang/docs/Real16MathSupport.md", "polly/lib/External/isl/doc/user.pod"]
+fetch      = true
+
+[[vendor]]
+name       = "byacc"
+path       = "build/vendor/byacc"
+upstream   = "https://github.com/ThomasDickey/byacc-snapshots"
+tag        = "t20260126"
+commit     = "7856d035dd27104782612818630adc5011214c31"
+license    = "LicenseRef-PublicDomain AND X11"
+provenance = "Tools/toolchain/byacc/_PROVENANCE"
+patches    = "Tools/toolchain/buildtools/byacc/patches"
+prune      = ["config.guess", "config.sub", "configure", "aclocal.m4", "package/debian/byacc2.docs", "package/debian/byacc2.postinst", "package/debian/byacc2.prerm", "package/debian/changelog", "package/debian/control", "package/debian/copyright", "package/debian/rules", "package/debian/source/format", "package/debian/watch"]
+fetch      = true
+
+[[vendor]]
+name       = "unifdef"
+path       = "build/vendor/unifdef"
+upstream   = "https://github.com/fanf2/unifdef"
+tag        = "unifdef-2.12"
+commit     = "99d17074b9ba66cc9da2ce60fb29c6b1beb0370a"
+license    = "BSD-2-Clause"
+provenance = "Tools/toolchain/unifdef/_PROVENANCE"
+fetch      = true
+
+[[vendor]]
+name       = "cctools-port"
+path       = "build/vendor/cctools-port"
+upstream   = "https://github.com/tpoechtrager/cctools-port"
+tag        = "1035.1.102-ld64-957.1"
+commit     = "7c795a0577400813459beed403ac1399197cd9a5"
+license    = "APSL-2.0"
+provenance = "Tools/toolchain/ld64/_PROVENANCE"
+prune      = ["cctools/compile", "cctools/config.guess", "cctools/config.sub", "cctools/configure", "cctools/ltmain.sh", "cctools/missing"]
+fetch      = true
+
+[[vendor]]
+name       = "libdispatch"
+path       = "build/vendor/libdispatch"
+upstream   = "https://github.com/swiftlang/swift-corelibs-libdispatch"
+tag        = "swift-6.4.3-RELEASE"
+commit     = "2017c8a7ed86a201604cec55cd648b725afadab5"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Tools/toolchain/libdispatch/_PROVENANCE"
+fetch      = true
+
+# Apple's libdispatch at the tag macOS 26.5 ships (distribution-macOS
+# macos-265), for libfirehose_kernel: the swift-corelibs tree above carries an
+# older src/firehose (Manifests/libfirehose_kernel/PROVENANCE).
+[[vendor]]
+name       = "apple-libdispatch"
+path       = "build/vendor/apple-libdispatch"
+upstream   = "https://github.com/apple-oss-distributions/libdispatch"
+tag        = "libdispatch-1542.100.32"
+commit     = "701f4d1a24ae9c6863901bbbb22624b7d1b87321"
+license    = "Apache-2.0"
+provenance = "Manifests/libfirehose_kernel/PROVENANCE"
+fetch      = true
+
+# The mirror publishes no git tags (`api.github.com/repos/arichardson/bmake/tags`
+# returns an empty list), so the pin names the branch its commit is the tip of:
+# `master` at 2804df52 (checked 2026-12-13), whose message names the release
+# ("Update to bmake-20200212.tar.gz"). The ref check then holds the pin to that
+# commit and fails when the mirror moves, which is what the check is for.
+[[vendor]]
+name       = "bmake"
+path       = "build/vendor/bmake"
+upstream   = "https://github.com/arichardson/bmake"
+tag        = "master"
+commit     = "2804df52f8f85eeefed64670bbb44895cd703478"
+license    = "BSD-3-Clause"
+provenance = "Tools/toolchain/bmake/_PROVENANCE"
+prune      = ["configure", "configure.in", "boot-strap", "aclocal.m4", "PSD.doc/Makefile", "PSD.doc/tutorial.ms", "mk/ChangeLog"]
+fetch      = true
+
+[[vendor]]
+name       = "chimerautils"
+path       = "build/vendor/chimerautils"
+upstream   = "https://github.com/chimera-linux/chimerautils"
+tag        = "v15.1.2"
+commit     = "6937121c68e2ae4d3741280671a98d7ebfbf0d56"
+license    = "BSD-2-Clause"
+provenance = "Tools/toolchain/chimerautils/_PROVENANCE"
+fetch      = true
+
+# An adopted tree is its component's folder (ADR-71), and `path` names it: it is
+# what every gate skips, so the component's manifest, provenance and README stay
+# under the licence gate in Manifests/<component>/. `upstream` names the project
+# the code comes from.
+#
+# Both trees are byte-identical to the tag they name: the commit and the git tree
+# id (ADR-51) are the ones Apple's repository gives for that tag.
+
+[[vendor]]
+name       = "corefoundation"
+path       = "Frameworks/CoreFoundation"
+upstream   = "https://github.com/apple-oss-distributions/CF"
+tag        = "CF-1153.18"
+commit     = "dc54c6bb1c1e5e0b9486c1d26dd5bef110b20bf3"
+tree       = "e72a27c8f97033e6914993a78ccd2095fd51cd84"
+license    = "APSL-2.0"
+provenance = "Manifests/CoreFoundation/PROVENANCE"
+fetch      = false
+
+[[vendor]]
+name       = "objc4"
+path       = "Libraries/objc4"
+upstream   = "https://github.com/apple-oss-distributions/objc4"
+tag        = "objc4-951.7"
+commit     = "ebfe77e64331034c867285a95d3ac205203291d5"
+tree       = "49dfd3368b9d03480e1492401ab68953b44628b0"
+license    = "APSL-2.0"
+provenance = "Manifests/objc4/PROVENANCE"
+fetch      = false
+
+# The macOS 26.5 components (distribution-macOS tag macos-265, Docs/STATUS.md).
+# Each is imported at the tag the release names for it, whole, as the
+# component's folder; `forge vendors import` wrote the tag, commit and tree.
+
+[[vendor]]
+name       = "libclosure"
+path       = "Libraries/libclosure"
+upstream   = "https://github.com/apple-oss-distributions/libclosure"
+tag        = "libclosure-96"
+commit     = "3668b0837f47be3cc1c404fb5e360f4ff178ca13"
+tree       = "c6d5c1b3a0065a5cc38d349701e7865d1577381e"
+license    = "APSL-2.0"
+provenance = "Manifests/libclosure/PROVENANCE"
+patches    = "Manifests/libclosure/patches"
+
+[[vendor]]
+name       = "dyld"
+path       = "Libraries/dyld"
+upstream   = "https://github.com/apple-oss-distributions/dyld"
+tag        = "dyld-1378"
+commit     = "fd8d0c4d52320ebf64db34f3cb280310d905c5ae"
+tree       = "cdbcfd102ff9362f35efd4f7d20dba74f92610dd"
+license    = "APSL-2.0"
+provenance = "Manifests/dyld/PROVENANCE"
+patches    = "Manifests/dyld/patches"
+
+[[vendor]]
+name       = "libsystem"
+path       = "Libraries/libSystem"
+upstream   = "https://github.com/apple-oss-distributions/Libsystem"
+tag        = "Libsystem-1356"
+commit     = "c23b51183e46e613375dc7639fb4bf11fbf59ba8"
+tree       = "356525d5c044705426652fb18beca10f65c4d415"
+license    = "APSL-2.0"
+provenance = "Manifests/libSystem/PROVENANCE"
+patches    = "Manifests/libSystem/patches"
+
+[[vendor]]
+name       = "libplatform"
+path       = "Libraries/libplatform"
+upstream   = "https://github.com/apple-oss-distributions/libplatform"
+tag        = "libplatform-375.120.2"
+commit     = "b7ed7cf5cf7dd12b98672435db2225a860f199d8"
+tree       = "6ba670d5e9e29d3f2c638796a0502980b7384470"
+license    = "APSL-2.0"
+provenance = "Manifests/libplatform/PROVENANCE"
+
+[[vendor]]
+name       = "libpthread"
+path       = "Libraries/libpthread"
+upstream   = "https://github.com/apple-oss-distributions/libpthread"
+tag        = "libpthread-539.100.4"
+commit     = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
+tree       = "2174b64c664eb8b474dd387f826ae57d6f8d18a9"
+license    = "APSL-2.0"
+provenance = "Manifests/libpthread/PROVENANCE"
+
+[[vendor]]
+name       = "libmalloc"
+path       = "Libraries/libmalloc"
+upstream   = "https://github.com/apple-oss-distributions/libmalloc"
+tag        = "libmalloc-812.100.31"
+commit     = "c49dafa25f1efe8607701ae6014a663ad2ee437f"
+tree       = "e8c9b2f80c1cb2484e5528b43154b9be74008770"
+license    = "APSL-2.0"
+provenance = "Manifests/libmalloc/PROVENANCE"
+patches    = "Manifests/libmalloc/patches"
+
+[[vendor]]
+name       = "libc"
+path       = "Libraries/Libc"
+upstream   = "https://github.com/apple-oss-distributions/Libc"
+tag        = "Libc-1752.120.2"
+commit     = "4e34d0559e3a1b081afeb8604d9e204a1f31321d"
+tree       = "ece5bf04fd86adf79df3452e161a2f8765176ad2"
+license    = "APSL-2.0"
+provenance = "Manifests/Libc/PROVENANCE"
+patches    = "Manifests/Libc/patches"
+
+[[vendor]]
+name       = "iokituser"
+path       = "Frameworks/IOKitUser"
+upstream   = "https://github.com/apple-oss-distributions/IOKitUser"
+tag        = "IOKitUser-100231.120.3"
+commit     = "23a611d9d194b63465f6df2abfdda63d71c87e97"
+tree       = "a2dab73adb87e41ee99c531802624b18123048a7"
+license    = "APSL-2.0"
+provenance = "Manifests/IOKitUser/PROVENANCE"
+prune      = ["IOCFUnserialize.tab.c"]
+
+[[vendor]]
+name       = "kext-tools"
+path       = "Commands/kext_tools"
+upstream   = "https://github.com/apple-oss-distributions/kext_tools"
+tag        = "kext_tools-779"
+commit     = "3343f4b73df0084403d4fd96006f86b495c11149"
+tree       = "92955856e3839b84533d0eae804ec3ba427a7bf7"
+license    = "APSL-2.0"
+provenance = "Manifests/kext_tools/PROVENANCE"
+
+[[vendor]]
+name       = "security"
+path       = "Frameworks/Security"
+upstream   = "https://github.com/apple-oss-distributions/Security"
+tag        = "Security-61901.120.67"
+commit     = "97c3a4296c1ea06b0fe1877a7e616aa84450b5b2"
+tree       = "76284cdb16ea10c41756ffeaa53c283bb014d3db"
+license    = "APSL-2.0"
+provenance = "Manifests/Security/PROVENANCE"
+prune      = ["OSX/include/security_smime/cmsreclist.c", "OSX/include/security_smime/cmspubkey.c", "OSX/include/security_smime/cmscipher.c", "OSX/include/security_smime/cmsdigest.c", "OSX/include/security_smime/secalgid.c", "OSX/include/security_smime/secoid.h", "OSX/include/security_smime/secitem.h", "OSX/include/security_smime/cryptohi.h", "OSX/include/security_smime/cmsrecinfo.c", "OSX/include/security_smime/cmscinfo.c", "OSX/include/security_smime/cmssiginfo.c", "OSX/include/security_smime/cmsutil.c", "OSX/include/security_smime/plhash.c", "OSX/include/security_smime/cmstpriv.h", "OSX/include/security_smime/secoidt.h", "OSX/include/security_smime/cmslocal.h", "OSX/include/security_smime/cmsencdata.c", "OSX/include/security_smime/cmsencode.c", "OSX/include/security_smime/cmsreclist.h", "OSX/include/security_smime/cmsdecode.c", "OSX/include/security_smime/cmsarray.c", "OSX/include/security_smime/cmsenvdata.c", "OSX/include/security_smime/secitem.c", "OSX/include/security_smime/cmsdigdata.c", "OSX/include/security_smime/cmsmessage.c", "OSX/include/security_smime/secoid.c", "OSX/include/security_smime/smimeutil.c", "OSX/include/security_smime/cmsasn1.c", "OSX/include/security_smime/plhash.h", "OSX/include/security_smime/cmssigdata.c", "OSX/include/security_smime/cryptohi.c", "OSX/include/security_smime/cmsattr.c", "OSX/include/security_smime/cmspriv.h", "OSX/include/security_asn1/plarena.c", "OSX/include/security_asn1/prlock.h", "OSX/include/security_asn1/secasn1e.c", "OSX/include/security_asn1/prtypes.h", "OSX/include/security_asn1/prmem.h", "OSX/include/security_asn1/prmon.h", "OSX/include/security_asn1/secerr.h", "OSX/include/security_asn1/prlong.h", "OSX/include/security_asn1/prerror.h", "OSX/include/security_asn1/prcvar.h", "OSX/include/security_asn1/prtime.h", "OSX/include/security_asn1/secasn1.h", "OSX/include/security_asn1/seccomon.h", "OSX/include/security_asn1/nsslocks.h", "OSX/include/security_asn1/prvrsion.h", "OSX/include/security_asn1/prlog.h", "OSX/include/security_asn1/secport.h", "OSX/include/security_asn1/plstr.h", "OSX/include/security_asn1/nssilckt.h", "OSX/include/security_asn1/prinit.h", "OSX/include/security_asn1/nssilock.h", "OSX/include/security_asn1/plarena.h", "OSX/include/security_asn1/prbit.h", "OSX/include/security_asn1/prthread.h", "OSX/include/security_asn1/secasn1u.c", "OSX/include/security_asn1/prcpucfg.h", "OSX/include/security_asn1/prinrval.h", "OSX/include/security_asn1/SecAsn1Types.h", "OSX/include/security_asn1/secport.c", "OSX/include/security_asn1/prenv.h", "OSX/include/security_asn1/prerr.h", "OSX/include/security_asn1/secasn1d.c", "OSX/include/security_asn1/secasn1t.h", "OSX/include/security_asn1/plarenas.h", "OSX/include/security_asn1/protypes.h", "OSX/libsecurity_asn1/MozillaPublicLicense1.1.html", "OSX/libsecurity_asn1/docs/libsecurity_asn1.txt", "OSX/libsecurity_asn1/security_asn1/plarena.c", "OSX/libsecurity_asn1/security_asn1/prlock.h", "OSX/libsecurity_asn1/security_asn1/secasn1e.c", "OSX/libsecurity_asn1/security_asn1/prtypes.h", "OSX/libsecurity_asn1/security_asn1/prmem.h", "OSX/libsecurity_asn1/security_asn1/prmon.h", "OSX/libsecurity_asn1/security_asn1/secerr.h", "OSX/libsecurity_asn1/security_asn1/prlong.h", "OSX/libsecurity_asn1/security_asn1/prerror.h", "OSX/libsecurity_asn1/security_asn1/prcvar.h", "OSX/libsecurity_asn1/security_asn1/prtime.h", "OSX/libsecurity_asn1/security_asn1/secasn1.h", "OSX/libsecurity_asn1/security_asn1/seccomon.h", "OSX/libsecurity_asn1/security_asn1/nsslocks.h", "OSX/libsecurity_asn1/security_asn1/prvrsion.h", "OSX/libsecurity_asn1/security_asn1/prlog.h", "OSX/libsecurity_asn1/security_asn1/secport.h", "OSX/libsecurity_asn1/security_asn1/plstr.h", "OSX/libsecurity_asn1/security_asn1/nssilckt.h", "OSX/libsecurity_asn1/security_asn1/prinit.h", "OSX/libsecurity_asn1/security_asn1/nssilock.h", "OSX/libsecurity_asn1/security_asn1/plarena.h", "OSX/libsecurity_asn1/security_asn1/prbit.h", "OSX/libsecurity_asn1/security_asn1/prthread.h", "OSX/libsecurity_asn1/security_asn1/secasn1u.c", "OSX/libsecurity_asn1/security_asn1/prcpucfg.h", "OSX/libsecurity_asn1/security_asn1/prinrval.h", "OSX/libsecurity_asn1/security_asn1/SecAsn1Types.h", "OSX/libsecurity_asn1/security_asn1/secport.c", "OSX/libsecurity_asn1/security_asn1/prenv.h", "OSX/libsecurity_asn1/security_asn1/prerr.h", "OSX/libsecurity_asn1/security_asn1/secasn1d.c", "OSX/libsecurity_asn1/security_asn1/secasn1t.h", "OSX/libsecurity_asn1/security_asn1/plarenas.h", "OSX/libsecurity_asn1/security_asn1/protypes.h", "OSX/libsecurity_asn1/lib/plarena.c", "OSX/libsecurity_asn1/lib/prlock.h", "OSX/libsecurity_asn1/lib/secasn1e.c", "OSX/libsecurity_asn1/lib/prtypes.h", "OSX/libsecurity_asn1/lib/prmem.h", "OSX/libsecurity_asn1/lib/prmon.h", "OSX/libsecurity_asn1/lib/secerr.h", "OSX/libsecurity_asn1/lib/prlong.h", "OSX/libsecurity_asn1/lib/prerror.h", "OSX/libsecurity_asn1/lib/prcvar.h", "OSX/libsecurity_asn1/lib/prtime.h", "OSX/libsecurity_asn1/lib/secasn1.h", "OSX/libsecurity_asn1/lib/seccomon.h", "OSX/libsecurity_asn1/lib/nsslocks.h", "OSX/libsecurity_asn1/lib/prvrsion.h", "OSX/libsecurity_asn1/lib/prlog.h", "OSX/libsecurity_asn1/lib/secport.h", "OSX/libsecurity_asn1/lib/plstr.h", "OSX/libsecurity_asn1/lib/nssilckt.h", "OSX/libsecurity_asn1/lib/prinit.h", "OSX/libsecurity_asn1/lib/nssilock.h", "OSX/libsecurity_asn1/lib/plarena.h", "OSX/libsecurity_asn1/lib/prbit.h", "OSX/libsecurity_asn1/lib/prthread.h", "OSX/libsecurity_asn1/lib/secasn1u.c", "OSX/libsecurity_asn1/lib/prcpucfg.h", "OSX/libsecurity_asn1/lib/prinrval.h", "OSX/libsecurity_asn1/lib/SecAsn1Types.h", "OSX/libsecurity_asn1/lib/secport.c", "OSX/libsecurity_asn1/lib/prenv.h", "OSX/libsecurity_asn1/lib/prerr.h", "OSX/libsecurity_asn1/lib/secasn1d.c", "OSX/libsecurity_asn1/lib/secasn1t.h", "OSX/libsecurity_asn1/lib/plarenas.h", "OSX/libsecurity_asn1/lib/protypes.h", "OSX/libsecurity_asn1/CHANGES.Apple", "OSX/libsecurity_smime/docs/libsecurity_cms.txt", "OSX/libsecurity_smime/lib/cmsreclist.c", "OSX/libsecurity_smime/lib/cmspubkey.c", "OSX/libsecurity_smime/lib/cmscipher.c", "OSX/libsecurity_smime/lib/cmsdigest.c", "OSX/libsecurity_smime/lib/secalgid.c", "OSX/libsecurity_smime/lib/secoid.h", "OSX/libsecurity_smime/lib/secitem.h", "OSX/libsecurity_smime/lib/cryptohi.h", "OSX/libsecurity_smime/lib/cmsrecinfo.c", "OSX/libsecurity_smime/lib/cmscinfo.c", "OSX/libsecurity_smime/lib/cmssiginfo.c", "OSX/libsecurity_smime/lib/cmsutil.c", "OSX/libsecurity_smime/lib/plhash.c", "OSX/libsecurity_smime/lib/cmstpriv.h", "OSX/libsecurity_smime/lib/secoidt.h", "OSX/libsecurity_smime/lib/cmslocal.h", "OSX/libsecurity_smime/lib/cmsencdata.c", "OSX/libsecurity_smime/lib/cmsencode.c", "OSX/libsecurity_smime/lib/cmsreclist.h", "OSX/libsecurity_smime/lib/cmsdecode.c", "OSX/libsecurity_smime/lib/cmsarray.c", "OSX/libsecurity_smime/lib/cmsenvdata.c", "OSX/libsecurity_smime/lib/secitem.c", "OSX/libsecurity_smime/lib/cmsdigdata.c", "OSX/libsecurity_smime/lib/cmsmessage.c", "OSX/libsecurity_smime/lib/secoid.c", "OSX/libsecurity_smime/lib/smimeutil.c", "OSX/libsecurity_smime/lib/cmsasn1.c", "OSX/libsecurity_smime/lib/plhash.h", "OSX/libsecurity_smime/lib/cmssigdata.c", "OSX/libsecurity_smime/lib/cryptohi.c", "OSX/libsecurity_smime/lib/cmsattr.c", "OSX/libsecurity_smime/lib/cmspriv.h", "SecurityTool/macOS/cmsutil.c", "libsecurity_smime/security_smime/SecAsn1Item.c", "libsecurity_smime/security_smime/cmsreclist.c", "libsecurity_smime/security_smime/cmspubkey.c", "libsecurity_smime/security_smime/cmscipher.c", "libsecurity_smime/security_smime/cmsdigest.c", "libsecurity_smime/security_smime/secalgid.c", "libsecurity_smime/security_smime/secoid.h", "libsecurity_smime/security_smime/cryptohi.h", "libsecurity_smime/security_smime/cmsrecinfo.c", "libsecurity_smime/security_smime/cmscinfo.c", "libsecurity_smime/security_smime/cmssiginfo.c", "libsecurity_smime/security_smime/cmsutil.c", "libsecurity_smime/security_smime/plhash.c", "libsecurity_smime/security_smime/cmstpriv.h", "libsecurity_smime/security_smime/secoidt.h", "libsecurity_smime/security_smime/cmslocal.h", "libsecurity_smime/security_smime/cmsencdata.c", "libsecurity_smime/security_smime/cmsencode.c", "libsecurity_smime/security_smime/SecAsn1Item.h", "libsecurity_smime/security_smime/cmsreclist.h", "libsecurity_smime/security_smime/cmsdecode.c", "libsecurity_smime/security_smime/cmsarray.c", "libsecurity_smime/security_smime/cmsenvdata.c", "libsecurity_smime/security_smime/cmsdigdata.c", "libsecurity_smime/security_smime/cmsmessage.c", "libsecurity_smime/security_smime/secoid.c", "libsecurity_smime/security_smime/smimeutil.c", "libsecurity_smime/security_smime/cmsasn1.c", "libsecurity_smime/security_smime/plhash.h", "libsecurity_smime/security_smime/cmssigdata.c", "libsecurity_smime/security_smime/cmsattr.c", "libsecurity_smime/security_smime/cmspriv.h", "libsecurity_smime/Security/SecAsn1Item.c", "libsecurity_smime/Security/cmsreclist.c", "libsecurity_smime/Security/cmspubkey.c", "libsecurity_smime/Security/cmscipher.c", "libsecurity_smime/Security/cmsdigest.c", "libsecurity_smime/Security/secalgid.c", "libsecurity_smime/Security/secoid.h", "libsecurity_smime/Security/cryptohi.h", "libsecurity_smime/Security/cmsrecinfo.c", "libsecurity_smime/Security/cmscinfo.c", "libsecurity_smime/Security/cmssiginfo.c", "libsecurity_smime/Security/cmsutil.c", "libsecurity_smime/Security/plhash.c", "libsecurity_smime/Security/cmstpriv.h", "libsecurity_smime/Security/secoidt.h", "libsecurity_smime/Security/cmslocal.h", "libsecurity_smime/Security/cmsencdata.c", "libsecurity_smime/Security/cmsencode.c", "libsecurity_smime/Security/SecAsn1Item.h", "libsecurity_smime/Security/cmsreclist.h", "libsecurity_smime/Security/cmsdecode.c", "libsecurity_smime/Security/cmsarray.c", "libsecurity_smime/Security/cmsenvdata.c", "libsecurity_smime/Security/cmsdigdata.c", "libsecurity_smime/Security/cmsmessage.c", "libsecurity_smime/Security/secoid.c", "libsecurity_smime/Security/smimeutil.c", "libsecurity_smime/Security/cmsasn1.c", "libsecurity_smime/Security/plhash.h", "libsecurity_smime/Security/cmssigdata.c", "libsecurity_smime/Security/cmsattr.c", "libsecurity_smime/Security/cmspriv.h", "libsecurity_smime/lib/SecAsn1Item.c", "libsecurity_smime/lib/cmsreclist.c", "libsecurity_smime/lib/cmspubkey.c", "libsecurity_smime/lib/cmscipher.c", "libsecurity_smime/lib/cmsdigest.c", "libsecurity_smime/lib/secalgid.c", "libsecurity_smime/lib/secoid.h", "libsecurity_smime/lib/cryptohi.h", "libsecurity_smime/lib/cmsrecinfo.c", "libsecurity_smime/lib/cmscinfo.c", "libsecurity_smime/lib/cmssiginfo.c", "libsecurity_smime/lib/cmsutil.c", "libsecurity_smime/lib/plhash.c", "libsecurity_smime/lib/cmstpriv.h", "libsecurity_smime/lib/secoidt.h", "libsecurity_smime/lib/cmslocal.h", "libsecurity_smime/lib/cmsencdata.c", "libsecurity_smime/lib/cmsencode.c", "libsecurity_smime/lib/SecAsn1Item.h", "libsecurity_smime/lib/cmsreclist.h", "libsecurity_smime/lib/cmsdecode.c", "libsecurity_smime/lib/cmsarray.c", "libsecurity_smime/lib/cmsenvdata.c", "libsecurity_smime/lib/cmsdigdata.c", "libsecurity_smime/lib/cmsmessage.c", "libsecurity_smime/lib/secoid.c", "libsecurity_smime/lib/smimeutil.c", "libsecurity_smime/lib/cmsasn1.c", "libsecurity_smime/lib/plhash.h", "libsecurity_smime/lib/cmssigdata.c", "libsecurity_smime/lib/cmsattr.c", "libsecurity_smime/lib/cmspriv.h", "header_symlinks/Security/SecAsn1Types.h", "header_symlinks/Security/secasn1t.h", "SecurityTool/sharedTool/macOS/security2.1", "keychain/TrustedPeersHelperUnitTests/TestData/prepopulatedTests/testLoadManyPeersFromDB/tph.db"]
+
+[[vendor]]
+name       = "configd"
+path       = "Services/configd"
+upstream   = "https://github.com/apple-oss-distributions/configd"
+tag        = "configd-1405.120.5"
+commit     = "f6245c30f907567887bd7b4e1639dc3f3edea4f7"
+tree       = "f7109c8a7beaa0665048e8d40f0971cd6d528f96"
+license    = "APSL-2.0"
+provenance = "Manifests/configd/PROVENANCE"
+patches    = "Manifests/configd/patches"
+
+[[vendor]]
+name       = "libnotify"
+path       = "Services/Libnotify"
+upstream   = "https://github.com/apple-oss-distributions/Libnotify"
+tag        = "Libnotify-348.120.4"
+commit     = "227c145bcf26ec93e18304ba81306a3014d9bd56"
+tree       = "8499ed86dd0eea068473f0e6264fd02d7c3d8a7c"
+license    = "APSL-2.0"
+provenance = "Manifests/Libnotify/PROVENANCE"
+patches    = "Manifests/Libnotify/patches"
+
+[[vendor]]
+name       = "mdnsresponder"
+path       = "Services/mDNSResponder"
+upstream   = "https://github.com/apple-oss-distributions/mDNSResponder"
+tag        = "mDNSResponder-2881.120.11"
+commit     = "641cdf73ef46e1824895cbc44ad8ac7647da2479"
+tree       = "9354d66c9bdac53c65d6b475531e9b8e38a38b64"
+license    = "Apache-2.0"
+provenance = "Manifests/mDNSResponder/PROVENANCE"
+patches    = "Manifests/mDNSResponder/patches"
+
+[[vendor]]
+name       = "shell-cmds"
+path       = "Commands/shell_cmds"
+upstream   = "https://github.com/apple-oss-distributions/shell_cmds"
+tag        = "shell_cmds-329"
+commit     = "298787009e5432c5e4c378a077f98267077e3495"
+tree       = "a1ebe33640d70bee19bb80cd1ad1957be6647caf"
+license    = "APSL-2.0"
+provenance = "Manifests/shell_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "file-cmds"
+path       = "Commands/file_cmds"
+upstream   = "https://github.com/apple-oss-distributions/file_cmds"
+tag        = "file_cmds-479"
+commit     = "659a8a301e2acf0343f8b8673a154a2ca4d07084"
+tree       = "0c1db2ae86bdc9a0281c90384624244b3bac5353"
+license    = "APSL-2.0"
+provenance = "Manifests/file_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "text-cmds"
+path       = "Commands/text_cmds"
+upstream   = "https://github.com/apple-oss-distributions/text_cmds"
+tag        = "text_cmds-199"
+commit     = "592aaf8a50aa5810ee8183df20f0ba48bb23aa7e"
+tree       = "119584b6aa670086de3378802b4b92f36835c86c"
+license    = "APSL-2.0"
+provenance = "Manifests/text_cmds/PROVENANCE"
+prune      = ["jq/m4/ax_pthread.m4", "jq/modules/oniguruma/config.guess", "jq/modules/oniguruma/depcomp", "jq/modules/oniguruma/missing", "jq/modules/oniguruma/config.sub", "jq/modules/oniguruma/compile", "jq/modules/oniguruma/test-driver", "jq/src/parser.h", "jq/src/parser.c"]
+
+[[vendor]]
+name       = "system-cmds"
+path       = "Commands/system_cmds"
+upstream   = "https://github.com/apple-oss-distributions/system_cmds"
+tag        = "system_cmds-1042.120.1"
+commit     = "15832a892bdd86cf3e3f2fde9265142f714437c8"
+tree       = "9dee6df4219925ab4089d0a1842c3b99c6a5eec7"
+license    = "APSL-2.0"
+provenance = "Manifests/system_cmds/PROVENANCE"
+prune      = ["gcore/gcore-internal.1"]
+
+[[vendor]]
+name       = "network-cmds"
+path       = "Commands/network_cmds"
+upstream   = "https://github.com/apple-oss-distributions/network_cmds"
+tag        = "network_cmds-741.100.2"
+commit     = "97e27e6244c16d399bfeb254315ddc5828711c56"
+tree       = "238da95b4dc9c2f43ec2b101c3de31213e8f977e"
+license    = "APSL-2.0"
+provenance = "Manifests/network_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "adv-cmds"
+path       = "Commands/adv_cmds"
+upstream   = "https://github.com/apple-oss-distributions/adv_cmds"
+tag        = "adv_cmds-237"
+commit     = "6bed8737a34dbb54782a18f47dccf933a9967a12"
+tree       = "f149994bc7225d51eb5b78af5a515d5214b539f2"
+license    = "APSL-2.0"
+provenance = "Manifests/adv_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "misc-cmds"
+path       = "Commands/misc_cmds"
+upstream   = "https://github.com/apple-oss-distributions/misc_cmds"
+tag        = "misc_cmds-45"
+commit     = "aeb838800e90bbf8e9d1262ec8a17bc99ee6a30f"
+tree       = "62ef4494634e04046e8464928eccf35c56aa24ee"
+license    = "APSL-2.0"
+provenance = "Manifests/misc_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "diskdev-cmds"
+path       = "Commands/diskdev_cmds"
+upstream   = "https://github.com/apple-oss-distributions/diskdev_cmds"
+tag        = "diskdev_cmds-757"
+commit     = "cc6766b9d585a43609a24e0b9e56cf9665e63198"
+tree       = "9ee0d351c81f5894df1048c3b6e3bbd9fb93a2b3"
+license    = "APSL-2.0"
+provenance = "Manifests/diskdev_cmds/PROVENANCE"
+
+[[vendor]]
+name       = "availabilityversions"
+path       = "Libraries/AvailabilityVersions"
+upstream   = "https://github.com/apple-oss-distributions/AvailabilityVersions"
+tag        = "AvailabilityVersions-157.2"
+commit     = "149b1777f3e8c2133042d8e188f72e3adf6a7110"
+tree       = "5ef0d7adc721993d24b1c190f51b170ef35118fe"
+license    = "APSL-2.0"
+provenance = "Manifests/AvailabilityVersions/PROVENANCE"
+patches    = "Manifests/AvailabilityVersions/patches"
+
+[[vendor]]
+name       = "iousbfamily"
+path       = "Kernel/Extensions/IOUSBFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOUSBFamily"
+tag        = "IOUSBFamily-560.4.2"
+commit     = "aa1bde6708ab287ab8d5098287a957f5d34df372"
+tree       = "1d35dae6c5267a77be6eea40693ebb6d51867777"
+license    = "APSL-2.0"
+provenance = "Manifests/IOUSBFamily/PROVENANCE"
+
+[[vendor]]
+name       = "iofirewirefamily"
+path       = "Kernel/Extensions/IOFireWireFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOFireWireFamily"
+tag        = "IOFireWireFamily-492"
+commit     = "ad9f879946570c786a80c731c8e9baaa490994ed"
+tree       = "c20c997d608e3a728db11d97d922b37e16fa5c2d"
+license    = "APSL-1.1"
+provenance = "Manifests/IOFireWireFamily/PROVENANCE"
+
+[[vendor]]
+name       = "carbonheaders"
+path       = "Libraries/CarbonHeaders"
+upstream   = "https://github.com/apple-oss-distributions/CarbonHeaders"
+tag        = "CarbonHeaders-18.1"
+commit     = "214a9ae7ab3c0c78ddb50328ca226e6313c4c782"
+tree       = "168494265e8fc0b682fe0dbd4654acd29c866244"
+license    = "APSL-2.0"
+provenance = "Manifests/CarbonHeaders/PROVENANCE"
+
+[[vendor]]
+name       = "libdispatch-darwin"
+path       = "Libraries/libdispatch"
+upstream   = "https://github.com/apple-oss-distributions/libdispatch"
+tag        = "libdispatch-1542.100.32"
+commit     = "701f4d1a24ae9c6863901bbbb22624b7d1b87321"
+tree       = "75c9833f8d74ea68c3542a17efa0a8f35d53b111"
+license    = "Apache-2.0"
+provenance = "Manifests/libdispatch/PROVENANCE"
+
+[[vendor]]
+name       = "msun"
+path       = "Libraries/msun"
+upstream   = "https://github.com/freebsd/freebsd-src"
+tag        = "release/14.5.0"
+commit     = "4099b5c828800776fda3eccd6537ceed638a2a8b"
+tree       = "4f707144da81687a70290c947a4fedb8d49b8a36"
+license    = "BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND MIT AND SunPro AND LicenseRef-PublicDomain"
+provenance = "Manifests/msun/PROVENANCE"
+patches    = "Manifests/msun/patches"
+
+[[vendor]]
+name       = "compiler-rt"
+path       = "Libraries/compiler-rt"
+upstream   = "https://github.com/llvm/llvm-project"
+tag        = "llvmorg-21.1.6"
+commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
+tree       = "69afa9ec726e448b26e0258fcd5471b0eeff767d"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Manifests/compiler-rt/PROVENANCE"
+
+[[vendor]]
+name       = "libinfo"
+path       = "Libraries/libsystem_info"
+upstream   = "https://github.com/apple-oss-distributions/Libinfo"
+tag        = "Libinfo-600"
+commit     = "39b70c515baee5b609e7e91693edbd934b6845a1"
+tree       = "a5dea2cd13f046b9b6d601e066c51a8215c0d161"
+license    = "APSL-2.0"
+provenance = "Manifests/libsystem_info/PROVENANCE"
+patches    = "Manifests/libsystem_info/patches"
+prune      = ["nis.subproj/getnetgrent.c"]
+
+[[vendor]]
+name       = "syslog"
+path       = "Libraries/libsystem_asl"
+upstream   = "https://github.com/apple-oss-distributions/syslog"
+tag        = "syslog-406"
+commit     = "69d8586e9a599c304e1b702a9c2830e2f78126d5"
+tree       = "c496b2d2c9c69b74822a0cb47d2c1e49ff3d9d10"
+license    = "APSL-2.0"
+provenance = "Manifests/libsystem_asl/PROVENANCE"
+patches    = "Manifests/libsystem_asl/patches"
+
+[[vendor]]
+name       = "copyfile"
+path       = "Libraries/libcopyfile"
+upstream   = "https://github.com/apple-oss-distributions/copyfile"
+tag        = "copyfile-240"
+commit     = "9f91eb6ced021952278816cdc76ad68da8631ccb"
+tree       = "977aa3c236a9e9f697e78f670ebc63d259340825"
+license    = "APSL-2.0"
+provenance = "Manifests/libcopyfile/PROVENANCE"
+patches    = "Manifests/libcopyfile/patches"
+
+[[vendor]]
+name       = "removefile"
+path       = "Libraries/libremovefile"
+upstream   = "https://github.com/apple-oss-distributions/removefile"
+tag        = "removefile-85.100.6"
+commit     = "ff74f69107ce34faea8a8cfd831debd7de5f759d"
+tree       = "602e0b46580960dcbdb489cd9961299bb2c5f95b"
+license    = "APSL-2.0"
+provenance = "Manifests/libremovefile/PROVENANCE"
+patches    = "Manifests/libremovefile/patches"
+
+[[vendor]]
+name       = "commoncrypto"
+path       = "Libraries/libcommonCrypto"
+upstream   = "https://github.com/apple-oss-distributions/CommonCrypto"
+tag        = "CommonCrypto-600035"
+commit     = "a0ac082c490b65585ade764511acfdbf1d97bc5e"
+tree       = "4954360ed188141c7a1870e624cde1b73e8d9c70"
+license    = "APSL-2.0"
+provenance = "Manifests/libcommonCrypto/PROVENANCE"
+patches    = "Manifests/libcommonCrypto/patches"
+prune      = ["doc/CommonCrypto.txt"]
+
+[[vendor]]
+name       = "libunwind"
+path       = "Libraries/libunwind"
+upstream   = "https://github.com/llvm/llvm-project"
+tag        = "llvmorg-21.1.6"
+commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
+tree       = "a231c39d37e178fef1323d030da689f9020429a9"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Manifests/libunwind/PROVENANCE"
+patches    = "Manifests/libunwind/patches"
+
+[[vendor]]
+name       = "libcxx"
+path       = "Libraries/libcxx"
+upstream   = "https://github.com/llvm/llvm-project"
+tag        = "llvmorg-21.1.6"
+commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
+tree       = "619444c124b7c000fea5dd5dfedf3cf665fa0462"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Manifests/libcxx/PROVENANCE"
+prune      = ["CMakeLists.txt", "Maintainers.md", "TODO.TXT", "cmake", "docs", "lib", "modules", "test", "utils", "vendor"]
+
+[[vendor]]
+name       = "libcxxabi"
+path       = "Libraries/libcxxabi"
+upstream   = "https://github.com/llvm/llvm-project"
+tag        = "llvmorg-21.1.6"
+commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
+tree       = "1cc5b6e92d924b2a4ec6cf90778524f1ba2868c0"
+license    = "Apache-2.0 WITH LLVM-exception"
+provenance = "Manifests/libcxxabi/PROVENANCE"
+prune      = ["CMakeLists.txt", "cmake", "fuzz", "lib", "test", "www"]

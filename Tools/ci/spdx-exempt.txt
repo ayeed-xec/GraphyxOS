@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The tracked files outside the VENDORS trees that may go without an SPDX
+# header, each for the reason ADR-37 gives. Every other tracked file names its
+# licence in its first two lines (SYSTEM-DESIGN.md 2.1). An exemption waives
+# the header only: a header the file has is judged by the licence policy, and
+# without one its first 40 lines must not be a prohibited licence text.
+# Tools/ci/check-spdx.sh and `forge audit license` (license::judge_owned) both
+# read this file and apply that rule, so the two judge the same files.
+#
+# A line is blank, a comment starting in column one, or one tracked file's
+# tree-relative path. Both readers refuse any other line and an entry that
+# matches no tracked file.
+
+# Licence texts: the file is the licence, and its first line names it.
+LICENSE
+Libraries/libhello/LICENSE
+Kernel/libcc_kext/LICENSE
+Kernel/libapfs/LICENSE
+# libplatform's tag ships no licence file, so the licence its headers name is
+# kept with its provenance (ADR-71).
+Manifests/libplatform/APPLE_LICENSE
+
+# Written by cargo, which rewrites them whole and drops any line it did not
+# write.
+Tools/forge/Cargo.lock
+Tools/kernelcache/Cargo.lock
+
+# One value, read verbatim: by forge with include_str!, by the shell scripts
+# with `read -r`.
+Tools/forge/deployment-version
+
+# The owner's commit identity, one line read by check-commit-subjects.sh.
+Tools/ci/commit-owner
+
+# An LLVM cache key input: a header moves the key and rebuilds stage 1. It
+# gets one with the next change to an LLVM input; Tests/tools/run.sh fails
+# once the LLVM inputs change while this line is here.
+Tools/toolchain/llvm/_PROVENANCE
+
+# The pinned snapshot's own ca-certificates bundle, extracted from the deb at
+# the snapshot and copied whole into the gate image so the bootstrap fetch can
+# verify snapshot.ubuntu.com over https (Tools/ci/Containerfile). It is 120 PEM
+# roots in Mozilla's certdata order, not our work: an SPDX tag would claim a
+# licence for text we did not write, and the first 40 lines hold no licence
+# text. The sha256 of the bundle is recorded in the commit that added it.
+Tools/ci/ca-certificates.crt
+
+# mig's output for the Tests/fixtures/mig/*.defs files, compared byte for byte.
+Tests/fixtures/mig/golden/kernel.h
+Tests/fixtures/mig/golden/kernelServer.c
+Tests/fixtures/mig/golden/kernelUser.c
+Tests/fixtures/mig/golden/keywords.h
+Tests/fixtures/mig/golden/keywordsServer.c
+Tests/fixtures/mig/golden/keywordsUser.c
+Tests/fixtures/mig/golden/trivial.h
+Tests/fixtures/mig/golden/trivialServer.c
+Tests/fixtures/mig/golden/trivialUser.c
+
+# Made by Tools/apfs/make-corpus.sh on a Mac and compared byte for byte by
+# Tests/host/apfs_read: gzip images, the manifests the script writes, and the
+# fsck_apfs output it records. A header would change what the script wrote;
+# the images are binary (ADR-131).
+Tests/fixtures/apfs/aged.fsck.txt
+Tests/fixtures/apfs/aged.raw.gz
+Tests/fixtures/apfs/aged.raw.manifest.json
+Tests/fixtures/apfs/casesens.fsck.txt
+Tests/fixtures/apfs/casesens.raw.gz
+Tests/fixtures/apfs/casesens.raw.manifest.json
+Tests/fixtures/apfs/clones.fsck.txt
+Tests/fixtures/apfs/clones.raw.gz
+Tests/fixtures/apfs/clones.raw.manifest.json
+Tests/fixtures/apfs/compressed.fsck.txt
+Tests/fixtures/apfs/compressed.raw.gz
+Tests/fixtures/apfs/compressed.raw.manifest.json
+Tests/fixtures/apfs/full.fsck.txt
+Tests/fixtures/apfs/full.raw.gz
+Tests/fixtures/apfs/full.raw.manifest.json
+Tests/fixtures/apfs/hardlinks.fsck.txt
+Tests/fixtures/apfs/hardlinks.raw.gz
+Tests/fixtures/apfs/hardlinks.raw.manifest.json
+Tests/fixtures/apfs/normalization.fsck.txt
+Tests/fixtures/apfs/normalization.raw.gz
+Tests/fixtures/apfs/normalization.raw.manifest.json
+Tests/fixtures/apfs/plain.fsck.txt
+Tests/fixtures/apfs/plain.raw.gz
+Tests/fixtures/apfs/plain.raw.manifest.json
+Tests/fixtures/apfs/roles.fsck.txt
+Tests/fixtures/apfs/roles.raw.gz
+Tests/fixtures/apfs/roles.raw.manifest.json
+Tests/fixtures/apfs/sparse.fsck.txt
+Tests/fixtures/apfs/sparse.raw.gz
+Tests/fixtures/apfs/sparse.raw.manifest.json
+Tests/fixtures/apfs/xattrs.fsck.txt
+Tests/fixtures/apfs/xattrs.raw.gz
+Tests/fixtures/apfs/xattrs.raw.manifest.json

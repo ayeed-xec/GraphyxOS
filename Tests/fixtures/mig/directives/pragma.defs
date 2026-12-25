@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+/*
+ * migcom skips a #pragma line, which cpp passes through unchanged, and keeps
+ * counting lines: the undefined type below must be reported on line 9.
+ */
+subsystem directives 2000;
+#pragma graphyx probe
+routine probe(port : undefined_t);

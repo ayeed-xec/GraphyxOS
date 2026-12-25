@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_collections.dylib, built by forge from the pinned Libc collections
+# for x86_64 and arm64 (ADR-142).
+name    = "libsystem_collections"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_collections: 10 passed, 0 failed"

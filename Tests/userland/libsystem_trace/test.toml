@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_trace.dylib, built by forge from clean-room
+# Libraries/libsystem_trace/src/trace.c for x86_64 and arm64, plus the host
+# behaviour harness over the same source.
+name    = "libsystem_trace"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_trace: 11 passed, 0 failed"

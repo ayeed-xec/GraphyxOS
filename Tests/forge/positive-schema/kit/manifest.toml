@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "kit"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "framework"
+sources = ["kit.c"]
+install_name = "/System/Library/Frameworks/Kit.framework/Versions/C/Kit"
+install_path = "/System/Library/Frameworks/Kit.framework/Versions/C"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+info_plist = "Info.plist"
+bundle_id = "org.graphyx.Kit"
+resources = ["Resources/**"]
+entitlements = "Kit.entitlements"
+sign = "adhoc"
+embed = ["helper"]
+framework_version = "C"
+
+[deps]
+internal = ["liba"]

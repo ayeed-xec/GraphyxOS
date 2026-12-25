@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Libinfo/darwin_directory_enabled.h includes <os/feature_private.h> and
+# <os/variant_private.h>, which GRAPHYX's libplatform does not stage, outside
+# the `#ifdef DARWIN_DIRECTORY_AVAILABLE` that uses them. The DarwinDirectory
+# module is off in this build (ADR-155), so guard the includes with that
+# definition; when it is defined the behaviour is unchanged.
+--- a/Libinfo/darwin_directory_enabled.h
++++ b/Libinfo/darwin_directory_enabled.h
+@@ -6,8 +6,10 @@
+ #define DARWIN_DIRECTORY_ENABLED_H
+ 
+ #include <TargetConditionals.h>
++#ifdef DARWIN_DIRECTORY_AVAILABLE
+ #include <os/feature_private.h>
+ #include <os/variant_private.h>
++#endif
+ 
+ OS_ALWAYS_INLINE
+ static inline bool

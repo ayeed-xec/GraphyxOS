@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/misc_cmds.git
+* Tag: misc_cmds-45
+* Commit: aeb838800e90bbf8e9d1262ec8a17bc99ee6a30f
+* Upstream URL: https://github.com/apple-oss-distributions/misc_cmds
+* Files vendored: the complete tree at the tag, into Commands/misc_cmds, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what those files state (ADR-49).

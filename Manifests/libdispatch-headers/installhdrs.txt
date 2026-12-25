@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libdispatch installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the libdispatch
+# target of Libraries/libdispatch/libdispatch.xcodeproj and its two header
+# scripts. The folder settings (PUBLIC_, PRIVATE_ and OS_PUBLIC_/
+# OS_PRIVATE_HEADERS_FOLDER_PATH) are in an Apple-internal xcconfig that the
+# source release leaves out; the folders below are where the macOS SDK has
+# these headers: usr/include/dispatch, usr/local/include/dispatch,
+# usr/include/os and usr/local/include/os.
+
+# xcodeconfig/libdispatch.xcconfig: COPY_HEADERS_RUN_UNIFDEF = YES with
+set headers -U__DISPATCH_BUILDING_DISPATCH__ -U__linux__ -DTARGET_OS_WIN32=0 -U__ANDROID__
+
+# The Headers build phase, ATTRIBUTES = (Public, ): usr/include/dispatch.
+* headers usr/include/dispatch/base.h dispatch/base.h
+* headers usr/include/dispatch/block.h dispatch/block.h
+* headers usr/include/dispatch/data.h dispatch/data.h
+* headers usr/include/dispatch/dispatch.h dispatch/dispatch.h
+* headers usr/include/dispatch/dispatch_swift_shims.h dispatch/dispatch_swift_shims.h
+* headers usr/include/dispatch/group.h dispatch/group.h
+* headers usr/include/dispatch/io.h dispatch/io.h
+* headers usr/include/dispatch/object.h dispatch/object.h
+* headers usr/include/dispatch/once.h dispatch/once.h
+* headers usr/include/dispatch/queue.h dispatch/queue.h
+* headers usr/include/dispatch/semaphore.h dispatch/semaphore.h
+* headers usr/include/dispatch/source.h dispatch/source.h
+* headers usr/include/dispatch/time.h dispatch/time.h
+* headers usr/include/dispatch/workloop.h dispatch/workloop.h
+
+# The Headers build phase, ATTRIBUTES = (Private, ): usr/local/include/dispatch.
+* headers usr/local/include/dispatch/apply_private.h private/apply_private.h
+* headers usr/local/include/dispatch/benchmark.h private/benchmark.h
+* headers usr/local/include/dispatch/channel_private.h private/channel_private.h
+* headers usr/local/include/dispatch/data_private.h private/data_private.h
+* headers usr/local/include/dispatch/io_private.h private/io_private.h
+* headers usr/local/include/dispatch/layout_private.h private/layout_private.h
+* headers usr/local/include/dispatch/mach_private.h private/mach_private.h
+* headers usr/local/include/dispatch/private.h private/private.h
+* headers usr/local/include/dispatch/queue_private.h private/queue_private.h
+* headers usr/local/include/dispatch/source_private.h private/source_private.h
+* headers usr/local/include/dispatch/swift_concurrency_private.h private/swift_concurrency_private.h
+* headers usr/local/include/dispatch/time_private.h private/time_private.h
+* headers usr/local/include/dispatch/workloop_private.h private/workloop_private.h
+
+# xcodescripts/install-headers.sh copies its inputs 1 to 7 to
+# OS_PUBLIC_HEADERS_FOLDER_PATH and 8 to 14 to OS_PRIVATE_HEADERS_FOLDER_PATH
+# unchanged; xcodescripts/postprocess-headers.sh then runs unifdef with
+# COPY_HEADERS_UNIFDEF_FLAGS over the four installed headers its phase names.
+* - usr/include/os/object.h os/object.h
+* - usr/include/os/workgroup.h os/workgroup.h
+* - usr/include/os/workgroup_base.h os/workgroup_base.h
+* headers usr/include/os/workgroup_interval.h os/workgroup_interval.h
+* headers usr/include/os/workgroup_object.h os/workgroup_object.h
+* headers usr/include/os/workgroup_parallel.h os/workgroup_parallel.h
+* - usr/include/os/clock.h os/clock.h
+* - usr/local/include/os/object_private.h os/object_private.h
+* - usr/local/include/os/voucher_private.h os/voucher_private.h
+* - usr/local/include/os/voucher_activity_private.h os/voucher_activity_private.h
+* - usr/local/include/os/workgroup_private.h os/workgroup_private.h
+* - usr/local/include/os/workgroup_object_private.h os/workgroup_object_private.h
+* - usr/local/include/os/workgroup_interval_private.h os/workgroup_interval_private.h
+* headers usr/local/include/os/eventlink_private.h os/eventlink_private.h

@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libclosure -> libsystem_blocks.dylib, the Blocks runtime, from the pinned
+# tree (libclosure-96). Builds for both targets.
+# runtime.cpp is patched to replace its use of libc++'s std::pair, std::make_pair
+# and std::tie with a local two-field struct; libc++ is not vendored (ADR-104).
+# HAVE_OBJC=1 compiles data.m (the NSBlock classes) against objc4-headers, the
+# way Apple's macOS build does. The six Blocks.alias names are exported with
+# ld64.lld -alias; data.m is patched to default visibility so the aliases
+# export. Imports not exported by a declared link dependency (Libc, libunwind,
+# objc4) are listed as known gaps in Manifests/known-gaps.toml and forge allows
+# only those names with -U (ADR-114).
+
+name    = "libclosure"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+
+source_root = "Libraries/libclosure"
+
+sources = [
+    "data.c",
+    "data.m",
+    "generic_helpers.c",
+    "runtime.cpp",
+]
+
+stub                  = "libsystem_blocks.tbd"
+install_name          = "/usr/lib/system/libsystem_blocks.dylib"
+current_version       = "96.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    ".",
+    "private",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libsystem_blocks.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libSystem-headers",
+    "objc4-headers",
+    "dyld-headers",
+    "libplatform-headers",
+    "libplatform",
+    "libmalloc",
+    "compiler-rt",
+    "AppleFeatures",
+    # libdyld links libsystem_blocks upward (ADR-133).
+    "libdyld",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-momit-leaf-frame-pointer",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DHAVE_OBJC=1", "-DHAVE_UNWIND=1",
+]
+ldflags = [
+    "-alias", "_OBJC_CLASS_$___NSStackBlock__", "__NSConcreteStackBlock",
+    "-alias", "_OBJC_CLASS_$___NSMallocBlock__", "__NSConcreteMallocBlock",
+    "-alias", "_OBJC_CLASS_$___NSAutoBlock__", "__NSConcreteAutoBlock",
+    "-alias", "_OBJC_CLASS_$___NSFinalizingBlock__", "__NSConcreteFinalizingBlock",
+    "-alias", "_OBJC_CLASS_$___NSGlobalBlock__", "__NSConcreteGlobalBlock",
+    "-alias", "_OBJC_CLASS_$___NSBlockVariable__", "__NSConcreteWeakBlockVariable",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DHAVE_OBJC=1", "-DHAVE_UNWIND=1",
+]
+ldflags = [
+    "-alias", "_OBJC_CLASS_$___NSStackBlock__", "__NSConcreteStackBlock",
+    "-alias", "_OBJC_CLASS_$___NSMallocBlock__", "__NSConcreteMallocBlock",
+    "-alias", "_OBJC_CLASS_$___NSAutoBlock__", "__NSConcreteAutoBlock",
+    "-alias", "_OBJC_CLASS_$___NSFinalizingBlock__", "__NSConcreteFinalizingBlock",
+    "-alias", "_OBJC_CLASS_$___NSGlobalBlock__", "__NSConcreteGlobalBlock",
+    "-alias", "_OBJC_CLASS_$___NSBlockVariable__", "__NSConcreteWeakBlockVariable",
+]

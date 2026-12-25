@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Stage 1, LLVM component (SYSTEM-DESIGN.md S02): `forge bootstrap llvm` builds
+# clang, lld and the LLVM tools into build/toolchain/<key>/, and
+# `forge bootstrap --verify llvm` rebuilds them from source in a second job and
+# compares hashes. It runs only when an LLVM input changes, weekly, or by hand,
+# never for a build-tools change (stage1-buildtools.yml), because a rebuild
+# takes hours. Tools/forge/src/bootstrap.rs and the image recipe trigger it because
+# they drive the LLVM build; they are not key inputs, so an edit to them that
+# leaves the key alone finds the cached entry and skips the verify (below).
+#
+# Both jobs run forge inside the stage0 target of Tools/ci/Containerfile (GAP-40),
+# which .github/actions/ci-image builds once per recipe change and then loads
+# from the Actions cache: the gate image plus the stage-0 clang, lld and cmake,
+# every package at the Containerfile's SNAPSHOT. The key is computed in that
+# image and hashes, for each host tool build.sh runs (cmake, ninja, clang,
+# clang++, ld.lld, llvm-ar, llvm-ranlib), its version line, the bytes of its
+# executable and the bytes of every shared object the loader maps for it
+# (llvm/key.sh). A runner image change does not reach the key, and a stage-0
+# compiler or linker that changes in any byte moves it, so an entry is never
+# handed back to a build with a different compiler. What the key does not
+# hash, the system headers and C runtime the build compiles and links against,
+# is fixed by the same SNAPSHOT.
+#
+# Actions caches are branch-scoped: a branch reads its own entries and those
+# of the default branch (main). The weekly schedule also runs only on
+# the default branch; a branch runs the same jobs by hand (workflow_dispatch)
+# and reuses main's entry.
+name: stage1-llvm
+
+on:
+  push:
+    branches: [main, 'wp/**']
+    paths:
+      - 'Tools/toolchain/stage1.sh'
+      - 'Tools/toolchain/fetch-pruned.sh'
+      - 'Tools/toolchain/host-tool.sh'
+      - 'Tools/toolchain/llvm/**'
+      # The manifest names the component for forge; it is not a key input. If it
+      # ever becomes one (llvm/key.sh), this exclusion must go.
+      - '!Tools/toolchain/llvm/manifest.toml'
+      - 'Tools/forge/src/bootstrap.rs'
+      - 'Tools/ci/Containerfile'
+      - '.github/actions/ci-image/**'
+      - '.github/workflows/stage1-llvm.yml'
+  # A pull request reads only the caches of its own ref and of its base, so an
+  # entry for an LLVM input it changes has to be built here, in its scope.
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Tools/toolchain/stage1.sh'
+      - 'Tools/toolchain/fetch-pruned.sh'
+      - 'Tools/toolchain/host-tool.sh'
+      - 'Tools/toolchain/llvm/**'
+      # The manifest names the component for forge; it is not a key input. If it
+      # ever becomes one (llvm/key.sh), this exclusion must go.
+      - '!Tools/toolchain/llvm/manifest.toml'
+      - 'Tools/forge/src/bootstrap.rs'
+      - 'Tools/ci/Containerfile'
+      - '.github/actions/ci-image/**'
+      - '.github/workflows/stage1-llvm.yml'
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: stage1-llvm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: forge bootstrap llvm
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      built: ${{ steps.cache.outputs.cache-hit != 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The stage-0 image
+        uses: ./.github/actions/ci-image
+        with:
+          target: stage0
+
+      - name: Cache key
+        id: key
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-stage0 bash Tools/toolchain/llvm/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the LLVM component
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/${{ steps.key.outputs.key }}
+          key: stage1-llvm-${{ runner.arch }}-${{ steps.key.outputs.key }}
+
+      # A warm entry is already built and its hashes are checked by the verify
+      # job's rebuild; only a cold entry needs the hours-long build here.
+      - name: forge bootstrap llvm
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-stage0 cargo run --locked --quiet --manifest-path Tools/forge/Cargo.toml -- bootstrap llvm
+
+      # stage1.sh builds in build/toolchain/stage1-runs/<key>.*/ and moves
+      # only the installed tools into the entry, so the object tree and the
+      # log stay outside what the cache saves.
+      - name: LLVM build log
+        if: failure()
+        run: tail -n 200 build/toolchain/stage1-runs/*/obj/build.log || true
+
+      # The container runs as root; the cache step must be able to read what
+      # it wrote.
+      - name: Hand the build tree back to the runner user
+        run: sudo chown -R "$(id -u):$(id -g)" build
+
+  verify:
+    name: forge bootstrap --verify llvm
+    needs: bootstrap
+    # A push or pull request whose key already has an entry, verified by the run that built it
+    # (an edit to the image or to this file that leaves the key alone), skips
+    # the hours-long rebuild; a new entry, the weekly run and a run by hand
+    # always verify.
+    if: >-
+      needs.bootstrap.outputs.built == 'true' ||
+      (github.event_name != 'push' && github.event_name != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The stage-0 image
+        uses: ./.github/actions/ci-image
+        with:
+          target: stage0
+
+      - name: The key matches the bootstrap job
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-stage0 bash Tools/toolchain/llvm/key.sh)
+          test "$key" = "${{ needs.bootstrap.outputs.key }}"
+
+      - name: Restore the LLVM component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/${{ needs.bootstrap.outputs.key }}
+          key: stage1-llvm-${{ runner.arch }}-${{ needs.bootstrap.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: forge bootstrap --verify llvm
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-stage0 cargo run --locked --quiet --manifest-path Tools/forge/Cargo.toml -- bootstrap --verify llvm
+
+      - name: LLVM rebuild log
+        if: failure()
+        run: tail -n 200 build/toolchain/stage1-runs/verify-*/obj/build.log || true

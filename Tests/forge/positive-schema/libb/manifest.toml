@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libb"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "static-lib"
+sources = ["lib.c"]
+
+[exports]
+headers = ["lib.h"]
+libs    = ["libb.a"]

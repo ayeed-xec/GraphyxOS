@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: xnu's mach/exclaves.h marks declarations API_AVAILABLE(..., xros(26.4)),
+#      and Availability.h only knows the names the table gives a platform.
+#      Apple's table gives visionOS `xros` as a command-line alias only
+#      (cmd_aliases), so the generated headers have no __API_AVAILABLE_PLATFORM_xros
+#      and the attribute does not expand. availability_aliases=xros is the
+#      table's own way to give a platform a second name in the headers.
+#      Docs/spec/AvailabilityVersions-table.md, part 1.
+# fate: delete when Apple publishes a table that names xros in the headers.
+--- a/availability.dsl
++++ b/availability.dsl
+@@ -317,7 +317,7 @@
+ version     bridgeos            8.0
+ version     driverkit           23.0
+ set         fall_2023           2023.9.1    23.0.0
+-platform    visionos            visionOS    VISIONOS      min_max_define_name=VISION_OS   cmd_aliases=xros ios_implicit_min=17.1
++platform    visionos            visionOS    VISIONOS      min_max_define_name=VISION_OS   cmd_aliases=xros availability_aliases=xros ios_implicit_min=17.1
+ variant     visionos            visionOSApplicationExtension    VISIONOSAPPLICATIONEXTENSION
+ version     visionos            1.0
+ version     macos               14.1

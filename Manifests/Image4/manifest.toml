@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Image4.kext: the Image4 and AMFI interfaces and the GRAPHYX trust cache
+# validator (ADR-127). The parser and Ed25519 verifier have their host suite
+# (Tests/host/image4).
+# Kernel/kext.sh builds the kext in the gates' xnu step, against the
+# Kernel.framework Kernel/make.sh installs; forge does not build kexts, so
+# state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "Image4"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "kext"
+sources = []

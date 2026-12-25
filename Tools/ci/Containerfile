@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The gate image (SYSTEM-DESIGN.md 2.2, 5.6, GAP-40). The base is pinned by
+# digest and every installed package is the version the Ubuntu archive had at
+# SNAPSHOT (snapshot.ubuntu.com); the build fails otherwise. Changing either
+# pin is a reviewed change to this file.
+#
+# Two targets. `gates` runs the gates and the boot smokes; it has no C compiler
+# or linker of its own and takes clang and lld from the cached stage-1 LLVM
+# component, so it carries no GNU binutils either. `stage0` adds the stage-0
+# compiler (clang, lld and LLVM 18) and cmake, and builds that component
+# (stage1-llvm.yml). stage0 is the last stage, so a plain `docker build` gives
+# the image that can build everything from nothing.
+ARG BASE=ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+ARG SNAPSHOT=20261127T000000Z
+FROM ${BASE} AS gates
+ARG SNAPSHOT
+# Rust comes from rustup at the version rust-toolchain.toml names (the gate
+# job checks that the two agree); rustup-init itself is pinned by version and
+# checksum. x86_64 hosts only, like the CI runners.
+ARG RUST=1.97.0
+ARG RUSTUP=1.29.3
+ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# The base image has no CA certificates and no curl, and apt reaches
+# snapshot.ubuntu.com over https, so the trust anchor cannot be fetched from
+# the snapshot itself. Fetching it from the live archive over http would put a
+# live package in the image — the pin below would then describe the second
+# layer, not the first — and makes the build depend on egress to
+# archive.ubuntu.com on port 80, which is throttled and sometimes unreachable
+# on the runners.
+#
+# So the CA bundle is vendored: Tools/ci/ca-certificates.crt holds the 120
+# roots of the snapshot's own ca-certificates package
+# (pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.24.04.2_all.deb),
+# sha256 64e7c24b0536b525fb19b145768bd5e6e12ced0df3db837c34553ea789acd143.
+# It verifies the snapshot once and is removed as soon as the package that owns
+# it is installed, so neither image keeps it. It is written to /tmp rather than to
+# /usr/local/share/ca-certificates: a file under that directory is a trust root
+# the finished image would keep and `update-ca-certificates` would fold in. Refresh it in the same commit that moves SNAPSHOT,
+# from the ca-certificates_*_all.deb in that snapshot.
+COPY ca-certificates.crt /tmp/ca-certificates.crt
+# The snapshot answers 503 for minutes at a time. In run 46390626161 attempt 2
+# the Packages index was refused; in the local rebuild of the same layer the
+# index fetched and then libsystemd0 and libudev1 returned 503 on every node for
+# about three minutes, then served in under a second. Acquire::Retries gives up
+# within seconds, so every apt layer retries the whole command until it lands,
+# up to eight times a minute apart; apt resumes from /var/cache/apt/archives, so
+# a retry refetches only what was still missing.
+RUN printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        "$SNAPSHOT" >/etc/apt/sources.list.d/ubuntu.sources \
+ && printf 'Package: *\nPin: origin "snapshot.ubuntu.com"\nPin-Priority: 1001\n' \
+        >/etc/apt/preferences.d/snapshot \
+ && printf 'Acquire::https::CaInfo "/tmp/ca-certificates.crt";\n' \
+        >/etc/apt/apt.conf.d/99bootstrap-ca \
+ && set -e; apt_try=0; \
+    until apt-get -o Acquire::Retries=8 update \
+       && apt-get -o Acquire::Retries=8 install -y --no-install-recommends \
+            ca-certificates openssl; do \
+        apt_try=$((apt_try + 1)); \
+        [ "${apt_try}" -lt 8 ] || { echo "snapshot unreachable after ${apt_try} attempts"; exit 1; }; \
+        echo "snapshot fetch failed; attempt ${apt_try} of 8, retrying in 60s"; \
+        sleep 60; \
+    done; \
+    rm -f /etc/apt/apt.conf.d/99bootstrap-ca /tmp/ca-certificates.crt; \
+    rm -rf /var/lib/apt/lists/*
+
+# libc6-dev and libgcc-13-dev are the C library, crt files and libgcc that the
+# stage-1 clang links the host build tools against. They, and the libstdc++ and
+# libgcc_s that the stage-1 LLVM binaries load, are the build host's system
+# libraries, which ship in nothing GRAPHYX builds (ADR-40). libstdc++-13-dev is
+# the C++ headers Tools/iig is compiled against (C++17, ADR-61). The -cross
+# packages are the same C library and libgcc for arm64 and riscv64, and
+# qemu-user runs what the libcc_kext suites build with them. zlib1g-dev is the
+# system zlib that Tests/host/apfs_codec checks the libapfs decoder against; no
+# build links it (the stage-1 LLVM sets LLVM_ENABLE_ZLIB=OFF).
+# clang-format stays at 18 because the format gate pins its output to this
+# version (check-format.sh). ninja for forge's output, QEMU with firmware for the
+# boot smokes, shellcheck, git and jq for the gates. byacc and the other stage-1
+# build tools are built from their pins by Tools/toolchain/buildtools.sh, not
+# installed from apt. No GCC, bison or flex (ADR-17, ADR-24). GNU make and
+# tcsh (BSD-3-Clause) are host programs for Kernel/make.sh alone: xnu's own
+# Makefiles need make, and SETUP/config/doconf is a csh script (ADR-60, ADR-69).
+RUN set -e; apt_try=0; \
+    until apt-get -o Acquire::Retries=8 update \
+       && apt-get -o Acquire::Retries=8 install -y --no-install-recommends \
+            libc6-dev libgcc-13-dev libstdc++-13-dev clang-format-18 ninja-build \
+            qemu-system-x86 qemu-system-arm qemu-system-misc qemu-user \
+            libc6-dev-arm64-cross libgcc-13-dev-arm64-cross \
+            libc6-dev-riscv64-cross libgcc-13-dev-riscv64-cross \
+            ovmf qemu-efi-aarch64 qemu-efi-riscv64 opensbi \
+            git curl ca-certificates openssl python3 shellcheck file jq make tcsh \
+            zlib1g-dev \
+       && apt-get -o Acquire::Retries=8 -y --allow-downgrades dist-upgrade; do \
+        apt_try=$((apt_try + 1)); \
+        [ "${apt_try}" -lt 8 ] || { echo "snapshot unreachable after ${apt_try} attempts"; exit 1; }; \
+        echo "snapshot fetch failed; attempt ${apt_try} of 8, retrying in 60s"; \
+        sleep 60; \
+    done; \
+    if apt-get -s --allow-downgrades dist-upgrade | grep '^Inst'; then \
+        echo "installed packages differ from snapshot $SNAPSHOT"; exit 1; fi; \
+    rm -rf /var/lib/apt/lists/*; \
+    ln -sfn "$(command -v clang-format-18)" /usr/local/bin/clang-format
+
+# No auto-install: a checkout whose rust-toolchain.toml names another version
+# fails instead of quietly downloading it. The musl target is what forge links
+# statically against (S02, GAP-08).
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo RUSTUP_AUTO_INSTALL=0
+ENV PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' -sSf -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP}/x86_64-unknown-linux-gnu/rustup-init" \
+ && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal \
+        --default-toolchain "${RUST}" -c rustfmt -c clippy \
+        -t x86_64-unknown-linux-musl \
+ && rm /tmp/rustup-init \
+ && rustc --version
+
+# SYSTEM-DESIGN 2.2 and S02: no GCC, GNU patch, gawk, bison, flex, m4
+# or autotools in the image, and in the gate target no GNU binutils. A package
+# that pulls one in fails the image build here. GNU sed, mawk and perl-base are
+# essential packages of the base image, and git depends on the full perl (with
+# liberror-perl), so sed, awk and perl stay installed and are not checked here;
+# the host-tool gate keeps every script from running them (2.2, ADR-40, ADR-41).
+RUN for tool in gcc g++ cc c++ cpp patch gawk bison yacc flex lex m4 autoconf automake libtool gperf gdb ld ld.bfd ld.gold as ar ranlib nm objcopy objdump strip; do \
+        if command -v "${tool}" >/dev/null; then echo "${tool} is in the gate image"; exit 1; fi; \
+    done
+
+WORKDIR /src
+
+# The gates scan a bind-mounted checkout, which is owned by a different uid than
+# the container user; without this git refuses the mount and the gates would
+# report on an empty file list.
+RUN git config --system --add safe.directory /src
+
+FROM gates AS stage0
+ARG SNAPSHOT
+
+# The stage-0 compiler. clang-18 depends on GNU binutils, which therefore is in
+# this target (ADR-35). The LLVM build links with lld and archives with llvm-ar
+# (Tools/toolchain/llvm/build.sh); GNU ld runs only in cmake's configure step,
+# for two compiler-identification links and five --help probes whose output is
+# discarded (ADR-35). The host-tool gate keeps every script from calling
+# binutils.
+RUN set -e; apt_try=0; \
+    until apt-get -o Acquire::Retries=8 update \
+       && apt-get -o Acquire::Retries=8 install -y --no-install-recommends clang-18 lld-18 llvm-18 cmake \
+       && apt-get -o Acquire::Retries=8 -y --allow-downgrades dist-upgrade; do \
+        apt_try=$((apt_try + 1)); \
+        [ "${apt_try}" -lt 8 ] || { echo "snapshot unreachable after ${apt_try} attempts"; exit 1; }; \
+        echo "snapshot fetch failed; attempt ${apt_try} of 8, retrying in 60s"; \
+        sleep 60; \
+    done; \
+    if apt-get -s --allow-downgrades dist-upgrade | grep '^Inst'; then \
+        echo "installed packages differ from snapshot $SNAPSHOT"; exit 1; fi; \
+    rm -rf /var/lib/apt/lists/*
+
+# The unversioned names are what forge and the scripts invoke.
+RUN for tool in clang clang++ ld.lld ld64.lld lld-link llvm-ar llvm-nm llvm-objcopy \
+        llvm-objdump llvm-ranlib llvm-strip llvm-symbolizer; do \
+        src=$(command -v "${tool}-18" || echo "/usr/lib/llvm-18/bin/${tool}"); \
+        [ -x "${src}" ] || { echo "missing ${tool}"; exit 1; }; \
+        ln -sfn "${src}" "/usr/local/bin/${tool}"; \
+    done \
+ && clang --version && ld64.lld --version && ninja --version \
+ && for tool in gcc g++ cc c++ cpp patch gawk bison yacc flex lex m4 autoconf automake libtool gperf gdb; do \
+        if command -v "${tool}" >/dev/null; then echo "${tool} is in the image"; exit 1; fi; \
+    done

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# bmake, fetched at its VENDORS pin and built with clang alone (S02). The
+# build-tools recipe builds it with byacc, unifdef, patchseries, mkfat, elf2pe and
+# mig into build/toolchain/buildtools-<key>/; `forge bootstrap buildtools` runs
+# the same script (ADR-36).
+name    = "bmake"
+layer   = "build-toolchain"
+license = "BSD-3-Clause"
+state   = "working"
+kind    = "host-tool"
+sources = []
+recipe  = "Tools/toolchain/buildtools.sh"

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: open-source xnu has no IOMedia class (on macOS it comes from Apple's
+#      closed IOKit.kext). IOService::publishHiddenMedia() looks it up with
+#      OSMetaClass::getMetaClassWithName(gIOMediaKey) and asserts the result,
+#      but RELEASE builds compile the assert out, so IOFindBSDRoot ->
+#      IOService::setRootMedia() dereferences NULL when there is no IOMedia
+#      class in the kernel collection and the RAMDisk root panics with a fault
+#      at CR2 0x8. Return early when the class is absent; the hidden-media
+#      pass has nothing to publish without IOMedia instances anyway.
+# fate: delete when a GRAPHYX IOMedia class is linked into the collection.
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5397,6 +5397,11 @@ IOService::publishHiddenMedia(IOService * parent)
+ 
+ 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
+ 	assert(iomediaClass);
++	if (!iomediaClass) {
++		/* GRAPHYX: no IOMedia class in the collection yet; the assert
++		 * above is compiled out in RELEASE. */
++		return;
++	}
+ 
+ 	LOCKWRITENOTIFY();
+ 	wasHiding = gIOServiceHideIOMedia;

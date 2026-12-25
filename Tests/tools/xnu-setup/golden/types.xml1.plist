@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleVersion</key>
+	<string>25.5.0</string>
+	<key>a</key>
+	<array>
+		<integer>1</integer>
+		<integer>-1</integer>
+		<integer>300</integer>
+		<real>1.5</real>
+		<true/>
+		<false/>
+		<date>2026-12-17T10:11:12Z</date>
+		<data>
+		AAEC/w==
+		</data>
+		<string>25.5.0</string>
+		<dict/>
+		<array/>
+	</array>
+	<key>b</key>
+	<string>x &amp; y ☺ </string>
+</dict>
+</plist>

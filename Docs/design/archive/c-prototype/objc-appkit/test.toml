@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The Objective-C object model check: real classes, real message sends, driven
+# against the C core the UI runtime already tests directly.
+name   = "objc-appkit"
+kind   = "script"
+run    = "bash ../../Tools/ci/check-objc.sh"
+expect = "objc gate: OK"

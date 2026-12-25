@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libfirehose_kernel.a, the kernel half of the firehose log buffer: xnu's
+# link names it (makedefs/MakeInc.def LD_KERNEL_ARCHIVES) and three of its
+# units include <os/firehose_buffer_private.h>. Both come from Apple's
+# libdispatch at the tag of the same macOS release as the kernel; PROVENANCE
+# says which and how Apple builds it. The component has no folder of its own
+# (ADR-71): it builds one file of the fetched libdispatch tree.
+#
+#   Manifests/libfirehose_kernel/fetch.sh [--refetch]
+#   Manifests/libfirehose_kernel/build.sh header <libdispatch> <sdkroot>
+#   Manifests/libfirehose_kernel/build.sh archive <x86_64|arm64> <libdispatch>
+#       <xnu-src> <xnu-obj> <sdkroot> [-- <compiler flags>]
+#
+# state = "incomplete" with no sources: forge carries the component but does
+# not build it. The archive is compiled against the headers xnu's own build
+# exports (obj/EXPORT_HDRS), which exist only inside a kernel build, so the
+# kernel build has to run build.sh between xnu's exporthdrs pass and its link.
+# Kernel/make.sh does not do that yet; Tests/toolchain/libfirehose-kernel runs
+# those steps and links the result.
+name    = "libfirehose_kernel"
+layer   = "kernel"
+license = "Apache-2.0"
+state   = "incomplete"
+kind    = "static-lib"
+sources = []

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# DES and Triple-DES EDE in Kernel/libcc_kext pinned to FIPS 46-3, SP 800-67
+# appendix B.2 and the FIPS 81 CBC example, plus decryption, in-place calls,
+# IV chaining, weak/semi-weak keys, odd parity and a rejected key length.
+name = "libcc_kext_des"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_des: 316 passed, 0 failed"

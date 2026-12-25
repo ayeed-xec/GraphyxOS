@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/xnu.git
+* Tag: xnu-12377.121.6
+* Commit: ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+* Upstream URL: https://github.com/apple-oss-distributions/xnu
+* Files vendored: the complete tree at the tag, under Kernel/xnu, except the
+  paths listed under `prune` in VENDORS: the Bison output, regenerated with
+  byacc by the build, and bsd/crypto/doc/KernelCrypto.txt, a licence note for
+  Brian Gladman's SHA-2 and AES code that offers it under the GNU GPL as an
+  alternative. The tree holds none of that code and nothing builds or reads
+  the note (its KernelCrypto.plist lists it for Apple's open-source notices),
+  so it is left out (ADR-17). The corecrypto sources are left out as well,
+  osfmk/corecrypto and osfmk/arm64/corecrypto included: their notice is
+  Apple's Internal Use License, which forbids redistribution (ADR-12, ADR-161).
+  Kernel/libcc_kext is our own implementation of what the kernel calls
+* License: APSL-2.0 (APPLE_LICENSE; the files that carry another licence
+  header are fingerprinted in Tools/ci/vendored-licenses.txt)
+* Local patches: Manifests/xnu/patches (the series is applied by patchseries to the
+  build copy in build/<target>/xnu/src)
+
+Kernel/xnu is the pristine upstream tree and is never edited (SYSTEM-DESIGN.md
+S01 and ADR-10). `forge vendors check` holds its git tree to the `tree` id in
+VENDORS, and holds this file's tag, commit, licence and patch directory to the
+VENDORS entry.

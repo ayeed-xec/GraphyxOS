@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libc_dyld.a (-DVARIANT_STATIC) links into dyld with no libsystem_trace
+# (ADR-133).  The crash path that formats through os_log and the os_log
+# redirect section it looks up through getsectiondata stay out of the static
+# variant; the libsystem_c dylib build is unchanged.
+--- a/os/assumes.c
++++ b/os/assumes.c
+@@ -155,7 +155,7 @@
+ {
+ 	os_redirect_t result = NULL;
+ 
+-#if !TARGET_OS_DRIVERKIT
++#if !TARGET_OS_DRIVERKIT && !defined(VARIANT_STATIC)
+ 	unsigned long size = 0;
+ 	uint8_t *data = getsectiondata(hdr, OS_ASSUMES_REDIRECT_SEG, OS_ASSUMES_REDIRECT_SECT, &size);
+ 	if (data && size >= sizeof(struct _os_redirect_assumes_s)) {
+@@ -232,7 +232,7 @@
+ #endif
+ }
+ 
+-#if !TARGET_OS_DRIVERKIT
++#if !TARGET_OS_DRIVERKIT && !defined(VARIANT_STATIC)
+ __attribute__((always_inline))
+ static inline bool
+ _os_crash_fmt_impl(os_log_pack_t pack, size_t pack_size)
+@@ -351,7 +351,7 @@
+ 	_os_crash_impl(message);
+ }
+ 
+-#if !TARGET_OS_DRIVERKIT
++#if !TARGET_OS_DRIVERKIT && !defined(VARIANT_STATIC)
+ void _os_crash_fmt(os_log_pack_t pack, size_t pack_size)
+ {
+ 	_os_crash_fmt_impl(pack, pack_size);

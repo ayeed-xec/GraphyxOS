@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+//
+// Host-side tests for the parts of the x86_64 hand-off that are arithmetic
+// and bookkeeping (Docs/BootArgs.md): where the kernel can be placed, how the
+// arena is laid out, which virtual addresses the firmware's runtime regions
+// get and how the firmware is told, what the two frequencies and their error
+// bounds are for a given pair of observations, how a seed is put together,
+// and the device tree builder. The smokes prove the same code against a real
+// firmware; these cases are the ones a real firmware does not produce.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dtree.h"
+#include "placement.h"
+#include "rng.h"
+#include "runtime.h"
+#include "tsc.h"
+#include "util.h"
+
+// The loader's own freestanding helpers (Boot/loader/util.c), which also
+// drive the serial port and so cannot be linked into a host program.
+void fill_bytes(void *dst, uint8_t value, uint64_t size)
+{
+    memset(dst, value, size);
+}
+
+void copy_bytes(void *dst, const void *src, uint64_t size)
+{
+    memcpy(dst, src, size);
+}
+
+int streq(const char *a, const char *b)
+{
+    return strcmp(a, b) == 0;
+}
+
+uint64_t string_length(const char *s)
+{
+    return strlen(s);
+}
+
+static int failures;
+static int checks;
+
+static void check(const char *name, int ok)
+{
+    checks++;
+    if (!ok) {
+        printf("handoff-units: %s: FAIL\n", name);
+        failures++;
+    }
+}
+
+// Firmware descriptors are longer than the structure the loader knows.
+#define DESC_SIZE 48u
+#define MAX_DESC 16u
+static uint8_t map_bytes[MAX_DESC * DESC_SIZE];
+static struct firmware_memory_map map;
+
+static void map_reset(void)
+{
+    memset(map_bytes, 0xa5, sizeof(map_bytes));
+    memset(&map, 0, sizeof(map));
+    map.buf = (struct efi_memory_descriptor *)(void *)map_bytes;
+    map.capacity = sizeof(map_bytes);
+    map.descriptor_size = DESC_SIZE;
+    map.descriptor_version = EFI_MEMORY_DESCRIPTOR_VERSION;
+}
+
+static void map_add(uint32_t type, uint64_t start, uint64_t pages, uint64_t attribute)
+{
+    struct efi_memory_descriptor *d = memory_map_at(&map, memory_map_count(&map));
+    d->type = type;
+    d->pad = 0;
+    d->physical_start = start;
+    d->virtual_start = 0x1111;
+    d->number_of_pages = pages;
+    d->attribute = attribute;
+    map.size += DESC_SIZE;
+}
+
+// The shape OVMF gives a q35 machine that offers S3 (W2d notes): free memory
+// from 1 MB, ACPI NVS at 8 MB, boot-services data from 9 MB.
+static void map_ovmf(uint32_t type_at_8m)
+{
+    map_reset();
+    map_add(EfiConventionalMemory, 0x0, 0xa0, 0xf);
+    map_add(EfiConventionalMemory, 0x100000, 0x700, 0xf);
+    map_add(type_at_8m, 0x800000, 0x100, 0xf);
+    map_add(EfiBootServicesData, 0x900000, 0xe80, 0xf);
+    map_add(EfiConventionalMemory, 0x1780000, 0x10000, 0xf);
+    map_add(EfiRuntimeServicesData, 0x7f00e000, 0xc1, EFI_MEMORY_RUNTIME | 0xf);
+    map_add(EfiRuntimeServicesCode, 0x7f9ed000, 0x100, EFI_MEMORY_RUNTIME | 0xf);
+    map_add(EfiMemoryMappedIO, 0xffc00000, 0x400, EFI_MEMORY_RUNTIME | 1);
+}
+
+static void test_placement(void)
+{
+    struct kernel_placement p;
+
+    map_ovmf(EfiACPIMemoryNVS);
+    placement_check(&map, 0x100000, 0x800000, &p);
+    check("placement: free range",
+          p.kind == PLACEMENT_FREE && p.free_pages == 0x700 && p.reclaim_pages == 0);
+    placement_check(&map, 0x100000, 0x801000, &p);
+    check("placement: ACPI NVS blocks", p.kind == PLACEMENT_BLOCKED && p.blocked_at == 0x800000 &&
+                                            p.blocked_type == EfiACPIMemoryNVS);
+    placement_check(&map, 0x900000, 0x1800000, &p);
+    check("placement: boot-services data is reclaimed",
+          p.kind == PLACEMENT_RECLAIM && p.reclaim_pages == 0xe80 && p.free_pages == 0x80);
+
+    map_ovmf(EfiBootServicesData);
+    placement_check(&map, 0x100000, 0x2000000, &p);
+    check("placement: whole kernel range without S3", p.kind == PLACEMENT_RECLAIM &&
+                                                          p.free_pages == 0x700 + 0x880 &&
+                                                          p.reclaim_pages == 0x100 + 0xe80);
+    placement_check(&map, 0xa0000, 0x200000, &p);
+    check("placement: a hole in the map blocks", p.kind == PLACEMENT_BLOCKED &&
+                                                     p.blocked_at == 0xa0000 &&
+                                                     p.blocked_type == PLACEMENT_NO_DESCRIPTOR);
+    placement_check(&map, 0x7f00e000, 0x7f010000, &p);
+    check("placement: runtime memory blocks", p.kind == PLACEMENT_BLOCKED &&
+                                                  p.blocked_at == 0x7f00e000 &&
+                                                  p.blocked_type == EfiRuntimeServicesData);
+
+    // Loader memory that carries the runtime attribute is the firmware's.
+    map_reset();
+    map_add(EfiLoaderData, 0x100000, 0x10, EFI_MEMORY_RUNTIME | 0xf);
+    placement_check(&map, 0x100000, 0x110000, &p);
+    check("placement: the runtime attribute blocks any type", p.kind == PLACEMENT_BLOCKED);
+    map_reset();
+    map_add(EfiLoaderCode, 0x100000, 0x8, 0xf);
+    map_add(EfiLoaderData, 0x108000, 0x8, 0xf);
+    map_add(EfiBootServicesCode, 0x110000, 0x10, 0xf);
+    placement_check(&map, 0x100000, 0x120000, &p);
+    check("placement: loader and boot-services code are reclaimed",
+          p.kind == PLACEMENT_RECLAIM && p.reclaim_pages == 0x20);
+    placement_check(&map, 0x100000, 0x100000, &p);
+    check("placement: an empty range is free", p.kind == PLACEMENT_FREE && p.free_pages == 0);
+}
+
+static void test_arena(void)
+{
+    struct boot_arena a;
+    int ok = arena_layout(0x211234, 0xd10, 0x1800, 0, 0x785, &a) == 0;
+    check("arena: layout",
+          ok && a.base == 0x212000 && a.boot_args == 0x212000 && a.device_tree == 0x213000 &&
+              a.device_tree_pages == 1 && a.memory_map == 0x214000 && a.memory_map_pages == 2 &&
+              a.ramdisk == 0x216000 && a.ramdisk_pages == 0 && a.runtime == 0x216000 &&
+              a.runtime_pages == 0x785 && a.end == 0x99b000 && a.content_pages == 4);
+    ok = arena_layout(0x212000, 0x1001, 0x1000, 0x2345, 0, &a) == 0;
+    check("arena: sized from content, no window",
+          ok && a.base == 0x212000 && a.device_tree_pages == 2 && a.memory_map == 0x215000 &&
+              a.memory_map_pages == 1 && a.ramdisk == 0x216000 && a.ramdisk_pages == 3 &&
+              a.runtime == a.end && a.end == 0x219000 && a.content_pages == 7);
+    check("arena: ends exactly at 4 GB",
+          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 1, &a) == 0 &&
+              a.end == 0x100000000ull);
+    check("arena: past 4 GB refused",
+          arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 2, &a) != 0);
+    check("arena: absurd sizes refused",
+          arena_layout(0x200000, UINT64_MAX, 0x1000, 0, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, UINT64_MAX, 0, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, 0x1000, UINT64_MAX, 0, &a) != 0 &&
+              arena_layout(0x200000, 0x1000, 0x1000, 0, UINT64_MAX, &a) != 0 &&
+              arena_layout(UINT64_MAX, 0x1000, 0x1000, 0, 0, &a) != 0);
+}
+
+// SetVirtualAddressMap as a firmware sees it: the arguments, in the order the
+// specification gives them.
+static struct {
+    int calls;
+    efi_uintn size;
+    efi_uintn descriptor_size;
+    uint32_t version;
+    struct efi_memory_descriptor *buf;
+    efi_status result;
+} svam;
+
+static efi_status EFIAPI fake_svam(efi_uintn size, efi_uintn descriptor_size, uint32_t version,
+                                   struct efi_memory_descriptor *buf)
+{
+    svam.calls++;
+    svam.size = size;
+    svam.descriptor_size = descriptor_size;
+    svam.version = version;
+    svam.buf = buf;
+    return svam.result;
+}
+
+#define KERNEL_BASE 0xffffff8000000000ull
+
+static void test_runtime(void)
+{
+    map_ovmf(EfiBootServicesData);
+    check("runtime: pages counted by attribute", count_runtime_pages(&map) == 0xc1 + 0x100 + 0x400);
+
+    struct runtime_window w = {0x234000, 0xc1 + 0x100 + 0x400, KERNEL_BASE + 0x234000, 0, 0};
+    int ok = runtime_assign(&map, &w) == 0;
+    const struct efi_memory_descriptor *data = memory_map_at(&map, 5);
+    const struct efi_memory_descriptor *code = memory_map_at(&map, 6);
+    const struct efi_memory_descriptor *mmio = memory_map_at(&map, 7);
+    check("runtime: regions packed into the window in map order",
+          ok && w.regions == 3 && w.used == 0x5c1 &&
+              data->virtual_start == KERNEL_BASE + 0x234000 &&
+              code->virtual_start == KERNEL_BASE + 0x234000 + 0xc1 * 0x1000ull &&
+              mmio->virtual_start == KERNEL_BASE + 0x234000 + 0x1c1 * 0x1000ull);
+    int boot_zero = 1;
+    for (efi_uintn i = 0; i < 5; i++)
+        boot_zero = boot_zero && memory_map_at(&map, i)->virtual_start == 0;
+    check("runtime: other memory gets no virtual address", boot_zero);
+    check("runtime: a table's new address",
+          runtime_virtual(&map, 0x7f9ee018) == code->virtual_start + 0x1018 &&
+              runtime_virtual(&map, 0xffffffff) == mmio->virtual_start + 0x3fffff);
+    check("runtime: an address outside every runtime region has none",
+          runtime_virtual(&map, 0x900000) == 0 && runtime_virtual(&map, 0x7f9ed000 - 1) == 0 &&
+              runtime_virtual(&map, 0x100000000ull) == 0);
+
+    struct efi_runtime_services rt;
+    memset(&rt, 0, sizeof(rt));
+    rt.set_virtual_address_map = fake_svam;
+    memset(&svam, 0, sizeof(svam));
+    svam.result = EFI_SUCCESS;
+    check("runtime: SetVirtualAddressMap argument order",
+          apply_virtual_address_map(&rt, &map) == EFI_SUCCESS && svam.calls == 1 &&
+              svam.size == 8 * DESC_SIZE && svam.descriptor_size == DESC_SIZE &&
+              svam.version == EFI_MEMORY_DESCRIPTOR_VERSION && svam.buf == map.buf);
+    svam.result = EFI_UNSUPPORTED;
+    check("runtime: the firmware's refusal is reported",
+          apply_virtual_address_map(&rt, &map) == EFI_UNSUPPORTED);
+    svam.calls = 0;
+    rt.set_virtual_address_map = 0;
+    check("runtime: no service, no call",
+          apply_virtual_address_map(&rt, &map) == EFI_INVALID_PARAMETER &&
+              apply_virtual_address_map(0, &map) == EFI_INVALID_PARAMETER && svam.calls == 0);
+
+    // A window one page short changes nothing.
+    map_ovmf(EfiBootServicesData);
+    struct runtime_window small = {0x234000, 0x5c0, KERNEL_BASE + 0x234000, 0, 0};
+    check("runtime: window too small refused, map untouched",
+          runtime_assign(&map, &small) != 0 && memory_map_at(&map, 5)->virtual_start == 0x1111 &&
+              memory_map_at(&map, 0)->virtual_start == 0x1111);
+    struct runtime_window odd = {0x234000, 0x1000, KERNEL_BASE + 0x234800, 0, 0};
+    check("runtime: unaligned window refused", runtime_assign(&map, &odd) != 0);
+    struct runtime_window wrap = {0x234000, 0x1000, 0xfffffffffffff000ull, 0, 0};
+    check("runtime: window that wraps refused", runtime_assign(&map, &wrap) != 0);
+
+    map_reset();
+    map_add(EfiConventionalMemory, 0x100000, 0x100, 0xf);
+    struct runtime_window none = {0x234000, 0, KERNEL_BASE + 0x234000, 7, 7};
+    check("runtime: a firmware without runtime regions", count_runtime_pages(&map) == 0 &&
+                                                             runtime_assign(&map, &none) == 0 &&
+                                                             none.used == 0 && none.regions == 0);
+}
+
+static void test_tsc(void)
+{
+    struct tsc_result r;
+    // 2.5 GHz TSC, PM timer at 3579545 Hz, a 50 ms window: 178977 counts
+    // (rounded down) and 125 000 000 TSC ticks. Brackets of 2000 ticks.
+    struct tsc_sample a = {1000000, 0xfffff0, 1002000, 0xffffffffu, 1004000};
+    struct tsc_sample b = {126000000, (0xfffff0 + 178977) & 0xffffff, 126002000,
+                           0xffffffffu - 50000000u, 126004000};
+    int ok = tsc_compute(&a, &b, 3579545, 0xffffff, 0, 1, &r) == 0;
+    // 125e6 * 3579545 / 178977 = 2 500 003 492: the count was rounded down.
+    check("tsc: frequency from the PM timer across its 24-bit wrap",
+          ok && r.tsc_hz == 2500003492ull && r.reference_ticks == 178977);
+    // Half of each bracket (2000 ticks) over 125e6, plus two counts in 178977.
+    check("tsc: error bound is bracket plus quantisation", ok && r.tsc_error_ppm == 16 + 12);
+    check("tsc: the true frequency lies inside the bound",
+          ok && 2500000000ull >= r.tsc_hz - r.tsc_hz / 1000000 * r.tsc_error_ppm &&
+              2500000000ull <= r.tsc_hz + r.tsc_hz / 1000000 * r.tsc_error_ppm);
+    // 50e6 APIC counts in 125e6 TSC ticks at the measured rate.
+    check("tsc: bus frequency from the APIC count", ok && r.bus_hz == 1000001396ull &&
+                                                        r.bus_error_ppm >= r.tsc_error_ppm &&
+                                                        r.bus_error_ppm <= r.tsc_error_ppm + 17);
+
+    ok = tsc_compute(&a, &b, 3579545, 0xffffff, 0, 0, &r) == 0;
+    check("tsc: no APIC, no bus frequency", ok && r.bus_hz == 0 && r.bus_error_ppm == 0);
+
+    ok = tsc_compute(&a, &b, 0, 0, 2400000000ull, 1, &r) == 0;
+    check("tsc: a stated frequency is taken as is",
+          ok && r.tsc_hz == 2400000000ull && r.tsc_error_ppm == 0 && r.bus_hz == 960000000ull);
+    check("tsc: nothing to go by is refused", tsc_compute(&a, &b, 0, 0, 0, 1, &r) != 0);
+
+    struct tsc_sample stuck = b;
+    stuck.reference = a.reference;
+    check("tsc: a reference that stood still is refused",
+          tsc_compute(&a, &stuck, 3579545, 0xffffff, 0, 1, &r) != 0);
+    stuck = b;
+    stuck.lapic = a.lapic;
+    check("tsc: an APIC count that stood still is refused",
+          tsc_compute(&a, &stuck, 3579545, 0xffffff, 0, 1, &r) != 0);
+    check("tsc: a window that runs backwards is refused",
+          tsc_compute(&b, &a, 3579545, 0xffffff, 0, 0, &r) != 0);
+    struct tsc_sample torn = a;
+    torn.tsc_b = torn.tsc_a - 1;
+    check("tsc: a bracket that runs backwards is refused",
+          tsc_compute(&torn, &b, 3579545, 0xffffff, 0, 0, &r) != 0);
+    struct tsc_sample huge = b;
+    huge.tsc_a = UINT64_MAX - 4000;
+    huge.tsc_b = UINT64_MAX - 2000;
+    huge.tsc_c = UINT64_MAX;
+    check("tsc: a product that does not fit is refused",
+          tsc_compute(&a, &huge, 3579545, 0xffffff, 0, 0, &r) != 0);
+}
+
+// EFI_RNG_PROTOCOL as a firmware offers it.
+static struct {
+    int present;
+    int fail;
+    int calls;
+    uint8_t byte;
+} rng;
+
+static efi_status EFIAPI fake_get_rng(struct efi_rng_protocol *self, const uint8_t *algorithm,
+                                      efi_uintn length, uint8_t *value)
+{
+    (void)self;
+    (void)algorithm;
+    rng.calls++;
+    if (rng.fail)
+        return EFI_UNSUPPORTED;
+    for (efi_uintn i = 0; i < length; i++)
+        value[i] = (uint8_t)(rng.byte + i);
+    return EFI_SUCCESS;
+}
+
+static struct efi_rng_protocol rng_protocol;
+
+static efi_status fake_locate_protocol(const uint8_t *guid, void *registration, void **interface)
+{
+    (void)registration;
+    if (!rng.present || memcmp(guid, EFI_RNG_PROTOCOL_GUID, 16) != 0)
+        return EFI_NOT_FOUND;
+    *interface = &rng_protocol;
+    return EFI_SUCCESS;
+}
+
+static int all_zero(const uint8_t *p, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++)
+        if (p[i] != 0)
+            return 0;
+    return 1;
+}
+
+static void test_rng(void)
+{
+    struct efi_boot_services bs;
+    memset(&bs, 0, sizeof(bs));
+    bs.locate_protocol = fake_locate_protocol;
+    rng_protocol.get_rng = fake_get_rng;
+
+    uint8_t cpu_only[RANDOM_SEED_LENGTH], with_protocol[RANDOM_SEED_LENGTH];
+    memset(cpu_only, 0xee, sizeof(cpu_only));
+    memset(&rng, 0, sizeof(rng));
+    uint32_t cpu = random_seed(&bs, cpu_only);
+    check("rng: without a protocol only the processor contributes",
+          (cpu & RNG_SOURCE_PROTOCOL) == 0 && rng.calls == 0);
+    check("rng: no source means no seed, and zero bytes rather than stale ones",
+          cpu != 0 || all_zero(cpu_only, RANDOM_SEED_LENGTH));
+
+    rng.present = 1;
+    rng.byte = 0x40;
+    uint32_t both = random_seed(&bs, with_protocol);
+    check("rng: the firmware's generator is used when present",
+          both == (cpu | RNG_SOURCE_PROTOCOL) && rng.calls == 1 &&
+              !all_zero(with_protocol, RANDOM_SEED_LENGTH));
+    if (cpu == 0) {
+        int same = 1;
+        for (uint32_t i = 0; i < RANDOM_SEED_LENGTH; i++)
+            same = same && with_protocol[i] == (uint8_t)(0x40 + i);
+        check("rng: the protocol's bytes are the seed when nothing else answers", same);
+    }
+    else {
+        // The processor's bytes are mixed in, so the seed is not what the
+        // firmware returned and two seeds are not the same.
+        uint8_t again[RANDOM_SEED_LENGTH];
+        random_seed(&bs, again);
+        check("rng: sources are mixed, seeds differ",
+              memcmp(again, with_protocol, sizeof(again)) != 0);
+    }
+
+    rng.fail = 1;
+    uint8_t failed[RANDOM_SEED_LENGTH];
+    uint32_t after = random_seed(&bs, failed);
+    check("rng: a protocol that fails contributes nothing",
+          after == cpu && (cpu != 0 || all_zero(failed, RANDOM_SEED_LENGTH)));
+}
+
+// XNU's walk of a flattened tree (pexpert/pexpert/device_tree.h): a node is
+// {properties, children}; a property is a 32-byte name, a 32-bit length and
+// the value padded to four bytes.
+static uint32_t word(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static const uint8_t *flat_prop(const uint8_t *node, const char *name, uint32_t *length)
+{
+    const uint8_t *p = node + 8;
+    for (uint32_t i = 0; i < word(node); i++) {
+        uint32_t len = word(p + 32);
+        if (strcmp((const char *)p, name) == 0) {
+            *length = len;
+            return p + 36;
+        }
+        p += 36 + ((len + 3u) & ~3u);
+    }
+    return 0;
+}
+
+static const uint8_t *flat_skip(const uint8_t *node)
+{
+    const uint8_t *p = node + 8;
+    for (uint32_t i = 0; i < word(node); i++)
+        p += 36 + ((word(p + 32) + 3u) & ~3u);
+    for (uint32_t i = 0; i < word(node + 4); i++)
+        p = flat_skip(p);
+    return p;
+}
+
+static const uint8_t *flat_child(const uint8_t *node, const char *name)
+{
+    const uint8_t *p = node + 8;
+    for (uint32_t i = 0; i < word(node); i++)
+        p += 36 + ((word(p + 32) + 3u) & ~3u);
+    for (uint32_t i = 0; i < word(node + 4); i++) {
+        uint32_t len = 0;
+        const uint8_t *n = flat_prop(p, "name", &len);
+        if (n != 0 && strcmp((const char *)n, name) == 0)
+            return p;
+        p = flat_skip(p);
+    }
+    return 0;
+}
+
+static void test_dtree(void)
+{
+    static uint64_t storage[512];
+    static uint8_t flat[4096];
+    struct device_tree dt;
+    uint32_t len = 0;
+
+    dt_init(&dt, storage, sizeof(storage), 8);
+    check("dtree: a node needs a root first", dt_node(&dt, 0, "early") < 0);
+    dt_init(&dt, storage, sizeof(storage), 8);
+    int root = dt_root(&dt, "/");
+    int chosen = dt_node(&dt, root, "chosen");
+    int map_node = dt_node(&dt, chosen, "memory-map");
+    int efi = dt_node(&dt, root, "efi");
+    char line[40];
+    strcpy(line, "debug=0x14e");
+    int ok = root == 0 && chosen > 0 && map_node > 0 && efi > 0 &&
+             dt_string(&dt, chosen, "boot-args", line) == 0 && dt_u64(&dt, efi, "table", 0) == 0 &&
+             dt_u32(&dt, efi, "revision", 0x10000) == 0;
+    // The builder keeps no pointer into the caller's memory.
+    memset(line, 'x', sizeof(line) - 1);
+    static const uint32_t range[2] = {0x213000, 0xd10};
+    ok = ok && dt_prop(&dt, map_node, "DeviceTree", range, sizeof(range)) == 0;
+    check("dtree: build", ok);
+    check("dtree: a second root is refused", dt_root(&dt, "/") < 0);
+    dt_init(&dt, storage, sizeof(storage), 8);
+    root = dt_root(&dt, "/");
+    chosen = dt_node(&dt, root, "chosen");
+    map_node = dt_node(&dt, chosen, "memory-map");
+    efi = dt_node(&dt, root, "efi");
+    strcpy(line, "debug=0x14e");
+    dt_string(&dt, chosen, "boot-args", line);
+    memset(line, 'x', sizeof(line) - 1);
+    dt_u64(&dt, efi, "table", 0);
+    dt_u32(&dt, efi, "revision", 0x10000);
+    dt_prop(&dt, map_node, "DeviceTree", range, sizeof(range));
+    check("dtree: a duplicate property is refused",
+          dt_u32(&dt, efi, "revision", 1) != 0 && dt_size(&dt) == 0);
+
+    // A failed builder stays failed; start again for the rest.
+    dt_init(&dt, storage, sizeof(storage), 8);
+    root = dt_root(&dt, "/");
+    chosen = dt_node(&dt, root, "chosen");
+    map_node = dt_node(&dt, chosen, "memory-map");
+    efi = dt_node(&dt, root, "efi");
+    strcpy(line, "debug=0x14e");
+    dt_string(&dt, chosen, "boot-args", line);
+    memset(line, 'x', sizeof(line) - 1);
+    dt_u64(&dt, efi, "table", 0);
+    dt_u32(&dt, efi, "revision", 0x10000);
+    dt_prop(&dt, map_node, "DeviceTree", range, sizeof(range));
+    uint32_t size = dt_size(&dt);
+    // Four nodes with a name each, plus four properties: 4 * 8 bytes of node
+    // headers, 8 * 36 of property headers, and the padded values.
+    uint32_t values = 4 /* "/" */ + 8 /* chosen */ + 12 /* memory-map */ + 4 /* efi */ +
+                      12 /* boot-args */ + 8 + 4 + 8;
+    check("dtree: size is the content's", size == 4 * 8 + 8 * 36 + values);
+    check("dtree: a late value of the same length replaces the old one",
+          dt_set_u64(&dt, efi, "table", 0xffffff80003f4b98ull) == 0 && dt_size(&dt) == size);
+    check("dtree: a late value of another length is refused",
+          dt_set(&dt, efi, "table", range, 4) != 0 && dt_set(&dt, efi, "absent", range, 8) != 0 &&
+              dt_size(&dt) == size);
+    check("dtree: a buffer that is too small gets nothing", dt_build(&dt, flat, size - 1) == 0);
+    memset(flat, 0xcc, sizeof(flat));
+    check("dtree: flatten", dt_build(&dt, flat, sizeof(flat)) == size);
+    const uint8_t *f_chosen = flat_child(flat, "chosen");
+    const uint8_t *f_efi = flat_child(flat, "efi");
+    const uint8_t *f_map = f_chosen != 0 ? flat_child(f_chosen, "memory-map") : 0;
+    check("dtree: XNU's walk finds every node", word(flat) == 1 && word(flat + 4) == 2 &&
+                                                    f_chosen != 0 && f_efi != 0 && f_map != 0 &&
+                                                    flat_skip(flat) == flat + size);
+    const uint8_t *v = f_chosen != 0 ? flat_prop(f_chosen, "boot-args", &len) : 0;
+    check("dtree: strings are copied with their NUL",
+          v != 0 && len == 12 && strcmp((const char *)v, "debug=0x14e") == 0);
+    uint64_t table = 0;
+    v = f_efi != 0 ? flat_prop(f_efi, "table", &len) : 0;
+    if (v != 0)
+        memcpy(&table, v, 8);
+    check("dtree: the late value is in the flattened tree",
+          v != 0 && len == 8 && table == 0xffffff80003f4b98ull);
+    v = f_map != 0 ? flat_prop(f_map, "DeviceTree", &len) : 0;
+    check("dtree: a range is two 32-bit words",
+          v != 0 && len == 8 && word(v) == 0x213000 && word(v + 4) == 0xd10);
+    check("dtree: padding is zero, not what the buffer held",
+          f_chosen != 0 && flat_prop(f_chosen, "name", &len) != 0 && len == 7 &&
+              flat_prop(f_chosen, "name", &len)[7] == 0);
+
+    // Storage that runs out fails the builder for good, never a short tree.
+    static uint64_t tiny[32];
+    dt_init(&dt, tiny, sizeof(tiny), 2);
+    root = dt_root(&dt, "/");
+    static const uint8_t blob[512];
+    check("dtree: storage exhausted is an error",
+          root == 0 && dt_prop(&dt, root, "blob", blob, sizeof(blob)) != 0 && dt_size(&dt) == 0 &&
+              dt_u32(&dt, root, "small", 1) != 0);
+    dt_init(&dt, storage, sizeof(storage), 2);
+    root = dt_root(&dt, "/");
+    check("dtree: the node table is bounded",
+          dt_node(&dt, root, "a") > 0 && dt_node(&dt, root, "b") < 0 && dt_size(&dt) == 0);
+    dt_init(&dt, storage, sizeof(storage), 4);
+    root = dt_root(&dt, "/");
+    check("dtree: a property name must fit XNU's 32 bytes",
+          dt_u32(&dt, root, "a-property-name-of-thirty-two-ch", 1) != 0);
+}
+
+int main(void)
+{
+    test_placement();
+    test_arena();
+    test_runtime();
+    test_tsc();
+    test_rng();
+    test_dtree();
+    if (failures != 0) {
+        printf("handoff-units: %d of %d checks failed\n", failures, checks);
+        return 1;
+    }
+    printf("handoff-units: all cases passed\n");
+    return 0;
+}

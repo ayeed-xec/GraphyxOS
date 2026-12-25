@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libsystem_m_static.a: the math pieces the dyld executable's static link needs.
+# libc_dyld's strtofp.c calls fma, and msun's software fma uses the rounding and
+# exception helpers from libsystem_m's Darwin fenv. The other msun members stay
+# in libsystem_m.dylib.
+
+name    = "libsystem_m_static"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root = "Libraries"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+include_dirs = [
+    "gen",
+    "libsystem_m/include",
+    "msun/src",
+    "msun/ld80",
+]
+
+sources = [
+    "msun/src/s_fma.c",
+    "msun/src/s_scalbn.c",
+    "msun/src/s_frexp.c",
+    "msun/src/s_ilogb.c",
+    "msun/src/s_copysign.c",
+    "msun/src/s_nextafter.c",
+    "msun/src/s_isfinite.c",
+    "msun/src/s_isnormal.c",
+    "libsystem_m/fenv.c",
+    "libsystem_m/ldexp.c",
+]
+
+private_headers = true
+
+[exports]
+libs = ["libsystem_m_static.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libSystem-headers",
+    "libplatform-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-include", "msun_compat.h",
+    "-fno-math-errno",
+    "-fno-stack-protector",
+    "-U_FORTIFY_SOURCE",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-include", "msun_compat.h",
+    "-fno-math-errno",
+    "-fno-stack-protector",
+    "-U_FORTIFY_SOURCE",
+]

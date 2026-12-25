@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Boot an x86_64 XNU (a kernel or a kernel collection) under QEMU and OVMF on
+# the platform Docs/spec/QEMU-MINIMAL-PLATFORM.md describes for it. run.sh
+# stays what the test-kernel smokes use; this script differs from it where
+# XNU does:
+#
+#   -cpu Skylake-Client
+#                    XNU refuses a processor it does not know ("Unsupported
+#                    CPU", osfmk/i386/cpuid.c): GenuineIntel, family 6, and a
+#                    model from its list. QEMU's "max" is none of them under
+#                    TCG. Skylake-Client is the model the platform design
+#                    names (S06, ADR-20). Under TCG it has no CPUID leaf 15H,
+#                    which stock osfmk/i386/tsc.c divides by for this family,
+#                    so it needs the kernel to take the TSC frequency from
+#                    the loader's /efi/platform TSCFrequency (the
+#                    x86-cpu-vendor patch of S06). The Nehalem-to-Broadwell
+#                    models fail too: tsc.c takes their bus ratio from
+#                    MSR_PLATFORM_INFO, which TCG reads as 0, and divides by
+#                    it. --cpu Penryn selects the one family whose stock path
+#                    survives TCG: it multiplies FSBFrequency by the ratio
+#                    QEMU reports in IA32_PERF_STS (4), so that kernel boots
+#                    with a time base that runs at the wrong rate.
+#   virtio-rng-pci   OVMF offers EFI_RNG_PROTOCOL once the machine has this
+#                    device, and the loader mixes it into the random seed XNU
+#                    needs. With --cpu Penryn, which has no RDRAND or RDSEED,
+#                    it is the only source; without any source the loader
+#                    refuses to boot rather than invent a seed.
+#   disable_s3=1     XNU runs at the physical address it was linked for.
+#                    While ACPI S3 is offered OVMF keeps memory at 8 MB for
+#                    good, in the middle of that range, and the loader
+#                    refuses the placement (Docs/BootArgs.md, "Placement").
+#
+# The kernel's command line is the `boot-args` line of \boot.cfg on the
+# boot volume, which this script writes. The default is the smoke line of the
+# boot design: debug=0x4e (DB_PRT, DB_NMI, DB_KPRT and DB_ARP of
+# osfmk/kern/debug.h: panics and kprintf go to the serial port), serial=3
+# (serial console, output and input), -v (verbose boot), keepsyms=1 (symbol
+# names in backtraces). --boot-args replaces all of it.
+#
+# usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
+#                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
+#                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
+#
+# Everything is written into NEWDIR, which must not exist: the boot image,
+# the firmware's variable store and serial.log. Without --loader the loader
+# is built there first. The machine runs until --timeout (default 120 s) or,
+# with --until, until TEXT appears in the serial log.
+#
+# exit status: 0 the machine ran (and, with --until, TEXT appeared);
+#              1 TEXT did not appear before the timeout, or QEMU failed;
+#              2 usage.
+set -euo pipefail
+set -C
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+KERNEL=""
+RAMDISK=""
+OUT=""
+LOADER=""
+BOOT_ARGS="debug=0x4e serial=3 -v keepsyms=1"
+CPU=Skylake-Client
+MEM=2G
+SMP=1
+TIMEOUT=120
+UNTIL=""
+OVMF_DIR=/usr/share/OVMF
+
+usage() {
+	echo "usage: run-xnu.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--loader BOOTX64.EFI]" >&2
+	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]" >&2
+	exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+	[[ $# -ge 2 ]] || usage
+	case "$1" in
+	--kernel) KERNEL="$2" ;;
+	--ramdisk) RAMDISK="$2" ;;
+	--out) OUT="$2" ;;
+	--loader) LOADER="$2" ;;
+	--boot-args) BOOT_ARGS="$2" ;;
+	--cpu) CPU="$2" ;;
+	--mem) MEM="$2" ;;
+	--smp) SMP="$2" ;;
+	--timeout) TIMEOUT="$2" ;;
+	--until) UNTIL="$2" ;;
+	--ovmf-dir) OVMF_DIR="$2" ;;
+	*)
+		echo "run-xnu.sh: unknown option $1" >&2
+		usage
+		;;
+	esac
+	shift 2
+done
+[[ -n "$KERNEL" && -n "$OUT" ]] || usage
+[[ -f "$KERNEL" ]] || {
+	echo "run-xnu.sh: no kernel at $KERNEL" >&2
+	exit 2
+}
+if [[ -n "$RAMDISK" ]]; then
+	[[ -f "$RAMDISK" ]] || {
+		echo "run-xnu.sh: no ramdisk at $RAMDISK" >&2
+		exit 2
+	}
+	case " $BOOT_ARGS " in
+	*" rd="*) ;;
+	*) BOOT_ARGS="$BOOT_ARGS rd=md0" ;;
+	esac
+fi
+[[ ! -e "$OUT" ]] || {
+	echo "run-xnu.sh: $OUT exists; every run gets a new directory" >&2
+	exit 2
+}
+case "$BOOT_ARGS" in
+*$'\n'*)
+	echo "run-xnu.sh: --boot-args is one line" >&2
+	exit 2
+	;;
+esac
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+
+OVMF_CODE=""
+OVMF_VARS=""
+for code in "$OVMF_DIR"/OVMF_CODE_4M.fd "$OVMF_DIR"/OVMF_CODE.fd; do
+	if [[ -f "$code" ]]; then
+		OVMF_CODE="$code"
+		OVMF_VARS="${code/OVMF_CODE/OVMF_VARS}"
+		break
+	fi
+done
+if [[ -z "$OVMF_CODE" || ! -f "$OVMF_VARS" ]]; then
+	echo "run-xnu.sh: no OVMF code+vars pair found in $OVMF_DIR" >&2
+	exit 1
+fi
+
+export BOOT_BUILD_DIR=$OUT
+if [[ -z "$LOADER" ]]; then
+	paths=$(bash "$ROOT/build.sh")
+	while IFS= read -r line; do
+		if [[ $line == loader=* ]]; then
+			LOADER=${line#loader=}
+			break
+		fi
+	done <<<"$paths"
+fi
+[[ -f "$LOADER" ]] || {
+	echo "run-xnu.sh: no loader at ${LOADER:-<none built>}" >&2
+	exit 1
+}
+
+printf 'boot-args=%s\n' "$BOOT_ARGS" >"$OUT/boot.cfg"
+# The volume holds the loader, the kernel and the configuration; sized in MiB
+# from the kernel, with room for the file system's own tables.
+kernel_bytes=$(wc -c <"$KERNEL")
+ramdisk_bytes=0
+ramdisk_opt=()
+if [[ -n "$RAMDISK" ]]; then
+	ramdisk_bytes=$(wc -c <"$RAMDISK")
+	ramdisk_opt=(--ramdisk "$RAMDISK")
+fi
+image_mib=$(((kernel_bytes + ramdisk_bytes) / 1048576 + 34))
+bash "$ROOT/image.sh" \
+	--loader "$LOADER" \
+	--kernel "$KERNEL" \
+	"${ramdisk_opt[@]}" \
+	--config "$OUT/boot.cfg" \
+	--size "$image_mib" \
+	--ovmf-dir "$OVMF_DIR" \
+	--output "$OUT/esp.img" >/dev/null
+
+LOG="$OUT/serial.log"
+cp "$OVMF_VARS" "$OUT/OVMF_VARS.fd"
+: >"$LOG"
+echo "run-xnu.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
+echo "run-xnu.sh: serial log $LOG"
+
+timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
+	-machine q35 \
+	-global ICH9-LPC.disable_s3=1 \
+	-cpu "$CPU" \
+	-smp "$SMP" \
+	-m "$MEM" \
+	-device virtio-rng-pci \
+	-display none \
+	-vga none \
+	-serial "file:$LOG" \
+	-monitor none \
+	-no-reboot \
+	-no-shutdown \
+	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
+	-drive "format=raw,file=$OUT/esp.img,if=ide" &
+QEMU=$!
+
+found=0
+if [[ -n "$UNTIL" ]]; then
+	# Stop the machine as soon as the text is on the serial port; the
+	# timeout above still ends a machine that never prints it.
+	while kill -0 "$QEMU" 2>/dev/null; do
+		if grep -a -q -F -- "$UNTIL" "$LOG"; then
+			found=1
+			kill "$QEMU" 2>/dev/null || true
+			break
+		fi
+		sleep 1
+	done
+fi
+STATUS=0
+wait "$QEMU" || STATUS=$?
+if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+	found=1
+fi
+
+# 124: the timeout ended the machine; 143: this script did, after --until.
+if [[ $STATUS -ne 0 && $STATUS -ne 124 && $STATUS -ne 143 ]]; then
+	echo "run-xnu.sh: qemu exited with status $STATUS" >&2
+	exit 1
+fi
+if [[ -n "$UNTIL" ]]; then
+	if [[ "$found" == 1 ]]; then
+		echo "run-xnu.sh: '$UNTIL' reached"
+		exit 0
+	fi
+	echo "run-xnu.sh: '$UNTIL' not reached within $TIMEOUT s; last lines of $LOG:" >&2
+	tail -n 40 "$LOG" >&2
+	exit 1
+fi
+echo "run-xnu.sh: machine ran for its $TIMEOUT s (qemu status $STATUS)"

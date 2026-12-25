@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+#include "placement.h"
+
+#define PLACEMENT_4G 0x100000000ull
+
+static const struct efi_memory_descriptor *descriptor_of(const struct firmware_memory_map *map,
+                                                         uint64_t addr)
+{
+    efi_uintn count = memory_map_count(map);
+    for (efi_uintn i = 0; i < count; i++) {
+        const struct efi_memory_descriptor *d = memory_map_at(map, i);
+        if (addr < d->physical_start)
+            continue;
+        if ((addr - d->physical_start) / EFI_PAGE_SIZE < d->number_of_pages)
+            return d;
+    }
+    return 0;
+}
+
+void placement_check(const struct firmware_memory_map *map, uint64_t start, uint64_t end,
+                     struct kernel_placement *out)
+{
+    out->kind = PLACEMENT_FREE;
+    out->free_pages = 0;
+    out->reclaim_pages = 0;
+    out->blocked_at = 0;
+    out->blocked_type = 0;
+
+    uint64_t at = start;
+    while (at < end) {
+        const struct efi_memory_descriptor *d = descriptor_of(map, at);
+        int free = 0;
+        int reclaim = 0;
+        if (d != 0 && (d->attribute & EFI_MEMORY_RUNTIME) == 0) {
+            free = d->type == EfiConventionalMemory;
+            reclaim = d->type == EfiLoaderCode || d->type == EfiLoaderData ||
+                      d->type == EfiBootServicesCode || d->type == EfiBootServicesData;
+        }
+        if (!free && !reclaim) {
+            out->kind = PLACEMENT_BLOCKED;
+            out->blocked_at = at;
+            out->blocked_type = d != 0 ? d->type : PLACEMENT_NO_DESCRIPTOR;
+            return;
+        }
+        uint64_t d_end = d->physical_start + d->number_of_pages * EFI_PAGE_SIZE;
+        uint64_t stop = d_end < end ? d_end : end;
+        uint64_t pages = (stop - at) / EFI_PAGE_SIZE;
+        if (free)
+            out->free_pages += pages;
+        else
+            out->reclaim_pages += pages;
+        at = stop;
+    }
+    if (out->reclaim_pages != 0)
+        out->kind = PLACEMENT_RECLAIM;
+}
+
+int arena_layout(uint64_t image_end, uint64_t device_tree_bytes, uint64_t memory_map_bytes,
+                 uint64_t ramdisk_bytes, uint64_t runtime_pages, struct boot_arena *out)
+{
+    if (image_end > PLACEMENT_4G || device_tree_bytes > PLACEMENT_4G ||
+        memory_map_bytes > PLACEMENT_4G || ramdisk_bytes > PLACEMENT_4G ||
+        runtime_pages > PLACEMENT_4G / EFI_PAGE_SIZE)
+        return -1;
+    out->base = (image_end + EFI_PAGE_SIZE - 1) & ~(uint64_t)(EFI_PAGE_SIZE - 1);
+    out->boot_args = out->base;
+    out->device_tree = out->boot_args + EFI_PAGE_SIZE;
+    out->device_tree_pages = EFI_SIZE_TO_PAGES(device_tree_bytes);
+    out->memory_map = out->device_tree + out->device_tree_pages * EFI_PAGE_SIZE;
+    out->memory_map_pages = EFI_SIZE_TO_PAGES(memory_map_bytes);
+    out->ramdisk = out->memory_map + out->memory_map_pages * EFI_PAGE_SIZE;
+    out->ramdisk_pages = EFI_SIZE_TO_PAGES(ramdisk_bytes);
+    out->runtime = out->ramdisk + out->ramdisk_pages * EFI_PAGE_SIZE;
+    out->runtime_pages = runtime_pages;
+    out->end = out->runtime + runtime_pages * EFI_PAGE_SIZE;
+    out->content_pages = (out->runtime - out->base) / EFI_PAGE_SIZE;
+    if (out->end > PLACEMENT_4G)
+        return -1;
+    return 0;
+}

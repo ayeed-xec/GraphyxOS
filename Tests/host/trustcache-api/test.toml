@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# S12 / WP1.11: TrustCache/API.h gives XNU's includers the types, enum order
+# and signatures they read, and the sizes its cdhash and UUID buffers use; the
+# trustcache-runtime patch's source sets the runtime up and holds the load policy.
+name   = "trustcache-api"
+kind   = "script"
+run    = "bash run.sh"
+expect = "trustcache api: 25 passed, 0 failed"

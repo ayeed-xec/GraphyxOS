@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers Apple's objc4 project installs on macOS under usr/include and
+# usr/local/include: the runtime's public interface (objc/objc.h,
+# objc/runtime.h, objc/message.h), the private one (objc/objc-internal.h,
+# objc/objc-abi.h), and the module maps and API notes that describe them.
+# They come from Apple's tree, Libraries/objc4, not from the substrates in
+# Manifests/objc4, and none of them needs the runtime to build, so they are a
+# component of their own (ADR-90).
+#
+# installhdrs.txt is the list, read from objc.xcodeproj and objc.xcconfig; it
+# names the lines each group of rows comes from. Every row goes through
+# unifdef, with the flags the project gives the target that installs it.
+name    = "objc4-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/objc4"
+install_list = "Manifests/objc4-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

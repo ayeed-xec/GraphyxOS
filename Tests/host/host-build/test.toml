@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name   = "host-build"
+kind   = "host"
+run    = "host-build"
+expect = "host-build: built and run on the build host"

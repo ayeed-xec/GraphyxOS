@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <vproc_priv.h>, ours from Docs/spec/vproc-priv.md: dyld and libdyld compile
+# against it before liblaunch itself exists (the symbol is a known gap to
+# provider launchd).
+name    = "liblaunch-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root = "Libraries/Libc"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+install_list = "Manifests/liblaunch-headers/install.txt"
+
+[[generate]]
+outputs = ["vproc_priv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc_priv.h", "$out"]

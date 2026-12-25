@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_sandbox -> libsystem_sandbox.dylib: the process-sandbox entry
+# points of libSystem. Clean-room BSD-2-Clause code written from the callers
+# in Frameworks/Security and Apple's sandbox_init(3) manual page
+# (Docs/spec/libsystem_sandbox.md, ADR-149).
+
+name    = "libsystem_sandbox"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libsystem_sandbox"
+
+sources = [
+    "src/sandbox.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_sandbox.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[exports]
+# include/sandbox/private.h is dyld's, and dyld-headers stages it.
+headers = ["include/sandbox.h"]
+libs    = ["libsystem_sandbox.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "Libc",
+    "libsyscall",
+    "libmalloc",
+]

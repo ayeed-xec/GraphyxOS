@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libbase"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+sources = ["src/*.c"]
+
+# No exports.libs: the dylib takes its name from the component, and libuser
+# must link the file that name gives.
+[exports]
+headers = ["include/*.h"]

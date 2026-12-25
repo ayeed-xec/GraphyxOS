@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: bsd/sys/make_symbol_aliasing.sh reads the --macosx and --ios tables
+#      from $SDKROOT/usr/local/libexec/availability.pl, a file Apple ships
+#      inside its SDK. Our sysroot is assembled by `forge sdk` from the
+#      components in this tree, and no component stages that table, so a
+#      build that runs xnu's own Makefiles stops at _symbol_aliasing.h with
+#      "Unable to locate .../availability.pl (or not executable)". The same
+#      tables are ours at Tools/toolchain/availability.pl; letting the
+#      environment name the file keeps our build host from having to write
+#      into a sysroot that forge rebuilds from scratch on every SDK query.
+# fate: delete when a component stages the table into usr/local/libexec/ the
+#       way Apple's SDK carries it.
+--- a/bsd/sys/make_symbol_aliasing.sh
++++ b/bsd/sys/make_symbol_aliasing.sh
+@@ -34,7 +34,7 @@
+ SDKROOT="$1"
+ OUTPUT="$2"
+ 
+-AVAILABILITY_PL="${SDKROOT}/${DRIVERKITROOT}/usr/local/libexec/availability.pl"
++AVAILABILITY_PL="${AVAILABILITY_PL:-${SDKROOT}/${DRIVERKITROOT}/usr/local/libexec/availability.pl}"
+ 
+ if [ ! -x "${AVAILABILITY_PL}" ] ; then
+     echo "Unable to locate ${AVAILABILITY_PL} (or not executable)" >&2

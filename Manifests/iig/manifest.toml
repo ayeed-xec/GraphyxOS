@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# iig, the interface generator for the .iig dialect that xnu's DriverKit
+# headers are written in (ADR-61). Apple's own iig is not published, and
+# without one every iokit unit fails on `DriverKit/OSObject.h file not
+# found`. It is C++17 linked to libclang — native parsing, no shelling out
+# to clang — because the dialect is C++ with attributes and macro blocks
+# that a hand-rolled parser cannot see through. The vendored clang-c
+# headers under include/ are LLVM's, Apache-2.0 WITH LLVM-exception (the
+# licence ADR-22 accepts); a host clang ships libclang.dylib but not
+# those headers. They are clang-formatted in tree: the format gate holds
+# every C header we carry to .clang-format, and Tools/ci is not this
+# tool's to carve exceptions into, so only whitespace differs from the
+# SDK copies. The earlier Rust version (parse.rs, emit.rs) is replaced,
+# not extended: it could not parse the dialect at all.
+name    = "iig"
+layer   = "build-toolchain"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "host-tool"
+source_root = "Tools/iig"
+sources = ["src/**.cc", "src/**.hh", "include/**.h"]

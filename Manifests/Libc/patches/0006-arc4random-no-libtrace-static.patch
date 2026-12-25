@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libc_dyld.a (-DVARIANT_STATIC) links into dyld with no libsystem_trace
+# (ADR-133), so arc4random's failure report uses the plain os_crash path;
+# the libsystem_c dylib build is unchanged.
+--- a/gen/FreeBSD/arc4random.c
++++ b/gen/FreeBSD/arc4random.c
+@@ -44,7 +44,7 @@
+ #include <pthread.h>
+ 
+ #include <TargetConditionals.h>
+-#if !TARGET_OS_DRIVERKIT
++#if !TARGET_OS_DRIVERKIT && !defined(VARIANT_STATIC)
+ #define OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE 1
+ #endif
+ #include <os/assumes.h>

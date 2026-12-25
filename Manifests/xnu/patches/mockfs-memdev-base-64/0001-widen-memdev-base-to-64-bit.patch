@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: DKIOCGETMEMDEVINFO narrows a memory device's base page number to
+#      uint32_t and mockfs keeps it in a uint32_t, so the kernel virtual page
+#      of a RAMDisk (rd=md0) loses its high bits and mockfs_fsnode_vnode
+#      hands pager_map_to_phys_contiguous an unmapped low address; the root
+#      mount panics with "failed to create fictitious pages". Keep the base
+#      page number 64-bit from memdev_info through mockfs_mount_data and
+#      widen back to an address in mockfs_fsnode_vnode.
+# fate: delete when upstream widens memdev_info.mi_base and mockfs_memdev_base.
+--- a/bsd/sys/disk_private.h
++++ b/bsd/sys/disk_private.h
+@@ -44,7 +44,7 @@
+ typedef struct{
+ 	boolean_t mi_mdev; /* Is this a memdev device? */
+ 	boolean_t mi_phys; /* Physical memory? */
+-	uint32_t mi_base; /* Base page number of the device? */
++	uint64_t mi_base; /* Base page number of the device? */
+ 	uint64_t mi_size; /* Size of the device (in ) */
+ } dk_memdev_info_t;
+ 
+--- a/bsd/dev/memdev.c
++++ b/bsd/dev/memdev.c
+@@ -450,7 +450,7 @@
+ 		}
+ 		memdev_info->mi_mdev = TRUE;
+ 		memdev_info->mi_phys = (mdev[devid].mdFlags & mdPhys) ? TRUE : FALSE;
+-		memdev_info->mi_base = (uint32_t)mdev[devid].mdBase;
++		memdev_info->mi_base = mdev[devid].mdBase;
+ 		memdev_info->mi_size = mdev[devid].mdSize;
+ 		break;
+ 
+--- a/bsd/miscfs/mockfs/mockfs.h
++++ b/bsd/miscfs/mockfs/mockfs.h
+@@ -59,7 +59,7 @@
+ 	mockfs_fsnode_t mockfs_root;            /* Root of the node tree */
+ 	boolean_t       mockfs_memory_backed;   /* Does the backing store reside in memory */
+ 	boolean_t       mockfs_physical_memory; /* (valid if memory backed) */
+-	uint32_t        mockfs_memdev_base;     /* Base page of the backing store (valid if memory backed) */
++	uint64_t        mockfs_memdev_base;     /* Base page of the backing store (valid if memory backed) */
+ 	uint64_t        mockfs_memdev_size;     /* Size of the backing store (valid if memory backed) */
+ };
+ 
+--- a/bsd/miscfs/mockfs/mockfs_fsnode.c
++++ b/bsd/miscfs/mockfs/mockfs_fsnode.c
+@@ -346,7 +346,7 @@
+ 				panic("mockfs_fsvnode failed to get ubc_mem_object for a new vnode");
+ 			}
+ 
+-			rvalue = pager_map_to_phys_contiguous(ubc_mem_object, 0, (mockfs_mnt->mockfs_memdev_base << PAGE_SHIFT), fsnp->size);
++			rvalue = pager_map_to_phys_contiguous(ubc_mem_object, 0, ((addr64_t)mockfs_mnt->mockfs_memdev_base << PAGE_SHIFT), fsnp->size);
+ 
+ 			if (rvalue) {
+ 				panic("mockfs_fsnode_vnode failed to create fictitious pages for a memory-backed device; rvalue = %d", rvalue);

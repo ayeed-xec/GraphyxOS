@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libmalloc installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written by hand from
+# Libraries/libmalloc/libmalloc.xcodeproj/project.pbxproj: the Headers build
+# phase 3FE91FE616A90AEC00D1238A of the target libsystem_malloc, the only
+# target of the aggregate `libmalloc` that marks a header Public or Private.
+# Xcode copies each one flat into the folder the target's xcconfig names
+# (xcodeconfig/libmalloc_resolver.xcconfig includes libmalloc.xcconfig).
+#
+# No row names a set: neither the project nor its xcconfig files set
+# COPY_HEADERS_RUN_UNIFDEF, so every header is copied as it is.
+# SDK_INSTALL_HEADERS_ROOT is set for sdk=driverkit* only and is empty on
+# macOS.
+
+# ATTRIBUTES = (Public, ), to
+# PUBLIC_HEADERS_FOLDER_PATH = $(SDK_INSTALL_HEADERS_ROOT)/usr/include/malloc
+# (libmalloc.xcconfig).
+* - usr/include/malloc/_malloc.h include/malloc/_malloc.h
+* - usr/include/malloc/_malloc_type.h include/malloc/_malloc_type.h
+* - usr/include/malloc/_platform.h include/malloc/_platform.h
+* - usr/include/malloc/_ptrcheck.h include/malloc/_ptrcheck.h
+* - usr/include/malloc/malloc.h include/malloc/malloc.h
+
+# ATTRIBUTES = (Private, ), to
+# PRIVATE_HEADERS_FOLDER_PATH = $(SDK_INSTALL_HEADERS_ROOT)/usr/local/include
+# (libmalloc.xcconfig). malloc_private.modulemap is in the same phase with
+# the same attribute.
+* - usr/local/include/malloc_implementation.h private/malloc_implementation.h
+* - usr/local/include/malloc_private.h private/malloc_private.h
+* - usr/local/include/malloc_private.modulemap private/malloc_private.modulemap
+* - usr/local/include/malloc_type_private.h private/malloc_type_private.h
+* - usr/local/include/stack_logging.h private/stack_logging.h

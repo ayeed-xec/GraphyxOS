@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Run every Tests/host/libcc_kext*/, Tests/host/apfs_core/,
+# Tests/host/apfs_read/, Tests/host/apfs_codec/ and
+# Tests/host/libkeymgr_behaviour/ run.sh suite,
+# each in its own build directory, and fail if any suite fails. The last line
+# a passing suite printed is repeated here. Used by the corecrypto CI matrix.
+#
+# A suite that does not run its checks says so, and is counted as a skip, never
+# as a pass. The two markers a suite prints, both on stdout or stderr:
+#
+#   <name>: SKIP: <reason>            the whole suite did not run
+#   <name>: PARTIAL SKIP <leg>: <r>   one leg of a suite did not run
+#
+# A suite may exit 77 after printing a marker; that is not a failure here.
+#
+# A log that talks about skipping without either marker fails the run: a skip
+# nobody can account for is the thing this harness exists to stop.
+#
+# Environment:
+#   SUITE_SKIP   space-separated exact suite names to leave out (the suites a
+#                target cannot build: x86 asm on arm64, cross builds without a
+#                cross compiler, ...). Every skipped name is printed.
+#   SUITE_ONLY   space-separated exact suite names to run instead of all.
+#   LIBCC_REQUIRE_TOOLCHAIN  passed to the suites; 1 turns a missing gcc/gcov
+#                or sanitizer runtime into a failure instead of a skip.
+#
+# Writes $out/summary.tsv: <name> TAB <state> TAB <reason>, state one of
+# pass, partial, skip, fail.
+#
+# Bash 3.2 compatible: macOS runs this with /bin/bash.
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+skip=" ${SUITE_SKIP:-} "
+only=" ${SUITE_ONLY:-} "
+out=${SUITE_OUT:-"$root/.scratch/ci-suites"}
+mkdir -p "$out"
+summary="$out/summary.tsv"
+: >"$summary"
+
+failed=0
+ran=0
+skipped=0
+partial=0
+passed=0
+failed_names=""
+skip_count=0
+
+record()
+{
+	printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$summary"
+}
+
+for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/apfs_core/ \
+	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
+	"$root"/Tests/host/libkeymgr_behaviour/; do
+	name=$(basename "$suite")
+	[ -f "$suite/run.sh" ] || continue
+	if [ "$only" != "  " ]; then
+		case "$only" in
+		*" $name "*) ;;
+		*) continue ;;
+		esac
+	fi
+	case "$skip" in
+	*" $name "*)
+		echo "run-host-suites: skip $name (not buildable on this target)"
+		skipped=$((skipped + 1))
+		skip_count=$((skip_count + 1))
+		record "$name" skip "left out by SUITE_SKIP"
+		continue
+		;;
+	esac
+	ran=$((ran + 1))
+	echo "run-host-suites: $name"
+	log="$out/$name.log"
+	if command -v timeout >/dev/null 2>&1; then
+		BUILD_DIR="$out/$name" timeout 2400 bash "$suite/run.sh" >"$log" 2>&1
+	else
+		BUILD_DIR="$out/$name" bash "$suite/run.sh" >"$log" 2>&1
+	fi
+	status=$?
+	# 77 is a suite saying a leg could not run here (forge test counts it as a
+	# skip); its marker below decides whether that was partial or whole.
+	said_skip=0
+	if [ "$status" -eq 77 ]; then
+		said_skip=1
+		status=0
+	fi
+	if [ "$status" -ne 0 ]; then
+		echo "run-host-suites: $name FAILED (exit $status), tail of $log:" >&2
+		tail -20 "$log" >&2
+		failed=$((failed + 1))
+		failed_names="$failed_names $name"
+		record "$name" fail "exit $status"
+		continue
+	fi
+
+	whole=$(grep -E "^${name}: SKIP(:| )" "$log" 2>/dev/null)
+	legs=$(grep -E "^${name}: PARTIAL SKIP(:| )" "$log" 2>/dev/null)
+	if [ -n "$whole" ]; then
+		skipped=$((skipped + 1))
+		skip_count=$((skip_count + 1))
+		reason=${whole#"$name": SKIP: }
+		reason=${reason//$'\n'/;}
+		echo "run-host-suites: SKIP $name: $reason"
+		record "$name" skip "$reason"
+		continue
+	fi
+	# No marker, but the log talks about skipping: refuse to call that a pass.
+	# Marker lines and a plain "<n> skipped" count on a verdict line are the
+	# accounted forms; anything else is a skip nobody wrote down.
+	residual=$(grep -i 'skip' "$log" 2>/dev/null |
+		grep -vE "^${name}: (PARTIAL )?SKIP(:| )" |
+		grep -vE '[0-9]+ skipped')
+	if [ -n "$residual" ]; then
+		echo "run-host-suites: $name FAILED: its log mentions a skip without a '${name}: SKIP:' or 'PARTIAL SKIP' marker:" >&2
+		printf '%s\n' "$residual" >&2
+		failed=$((failed + 1))
+		failed_names="$failed_names $name"
+		record "$name" fail "unlabelled skip text"
+		continue
+	fi
+	if [ -n "$legs" ]; then
+		partial=$((partial + 1))
+		reason=${legs#"$name": PARTIAL SKIP }
+		reason=${reason//$'\n'/;}
+		echo "run-host-suites: PARTIAL $name: $reason"
+		record "$name" partial "$reason"
+		continue
+	fi
+	if [ "$said_skip" -eq 1 ]; then
+		echo "run-host-suites: $name FAILED: it exited 77 (skip) without a SKIP or PARTIAL SKIP marker" >&2
+		failed=$((failed + 1))
+		failed_names="$failed_names $name"
+		record "$name" fail "exit 77 without a marker"
+		continue
+	fi
+	passed=$((passed + 1))
+	echo "run-host-suites: PASS $name: $(tail -n 1 "$log")"
+	record "$name" pass ""
+done
+
+if [ "$failed" -ne 0 ]; then
+	echo "run-host-suites: $failed of $ran suites failed:$failed_names" >&2
+	echo "run-host-suites: $passed passed, $skipped skipped, $partial with partial skips, $failed failed" >&2
+	exit 1
+fi
+echo "run-host-suites: $passed passed, $skipped skipped, $partial with partial skips, 0 failed ($ran run)"

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# WP0.1: every manifest here uses the keys of the S01 schema, each with a
+# legal value, so forge must accept the whole tree and print its graph.
+name   = "positive-schema"
+kind   = "script"
+run    = "\"$FORGE\" --root . graph"
+expect = "liba (foundation) -> libb"

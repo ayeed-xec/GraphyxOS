@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+//! `forge codesign`, the ad-hoc signer (S12, WP1.11): an embedded `LC_CODE_SIGNATURE`
+//! holding a `SuperBlob` whose `CodeDirectory` is SHA-256 pages of the file, with
+//! the ad-hoc flag set. `--verify` recomputes the page hashes and refuses a
+//! tampered file. The kernel's trust-cache check reads the same structure
+//! (`TrustCache/API.h`), so the tool writes the format it will be checked in.
+//!
+//! Only thin, little-endian 64-bit Mach-O images are signed: nothing in the tree
+//! produces a universal file, and a big-endian image is not a target output.
+
+use std::path::Path;
+
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+const LC_SEGMENT_64: u32 = 0x19;
+const LC_CODE_SIGNATURE: u32 = 0x1d;
+const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
+const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
+const CSSLOT_CODEDIRECTORY: u32 = 0;
+const CS_ADHOC: u32 = 0x2;
+const CD_VERSION: u32 = 0x20100;
+/// `CodeDirectory` v=0x20100 is 44 bytes; runtime fields come with v=0x20400.
+const CD_HEADER: usize = 44;
+const HASH_SIZE: usize = 32;
+const PAGE_SHIFT: u8 = 14;
+const PAGE: usize = 1 << PAGE_SHIFT;
+/// The empty info, requirements and resource slots: -1, -2 and -3.
+const N_SPECIAL_SLOTS: usize = 3;
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let mut verify = false;
+    let mut identifier: Option<String> = None;
+    let mut files: Vec<String> = Vec::new();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--verify" => verify = true,
+            "--identifier" => match rest.next() {
+                Some(id) => identifier = Some(id.clone()),
+                None => return Err(String::from("error: E-USAGE: --identifier needs a value")),
+            },
+            other if other.starts_with('-') => {
+                return Err(format!("error: E-USAGE: unknown switch {other}"));
+            }
+            other => files.push(other.to_string()),
+        }
+    }
+    if files.is_empty() {
+        return Err(String::from(
+            "error: E-USAGE: forge codesign [--verify] [--identifier <id>] <mach-o>...",
+        ));
+    }
+    if verify && identifier.is_some() {
+        return Err(String::from(
+            "error: E-USAGE: --identifier signs; --verify does not read it",
+        ));
+    }
+    for file in &files {
+        let path = Path::new(file);
+        if verify {
+            let info = verify_file(path)?;
+            println!("codesign ok: {file}: {info}");
+        } else {
+            let info = sign(path, identifier.as_deref())?;
+            println!("codesign: {file}: {info}");
+        }
+    }
+    Ok(())
+}
+
+/// What the header's load commands say about where the file's data starts.
+struct Layout {
+    ncmds: u32,
+    sizeofcmds: u32,
+    /// Offset of the `__LINKEDIT` segment command, if the image has one.
+    linkedit: Option<usize>,
+    /// Bytes between the last load command and the first file data, where the
+    /// new `LC_CODE_SIGNATURE` goes.
+    headroom: usize,
+    /// The `LC_CODE_SIGNATURE` command offset, when the file already has one.
+    codesig: Option<usize>,
+}
+
+fn fail(what: &str) -> String {
+    format!("error: E-CODESIGN: {what}")
+}
+
+fn get_u32(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+}
+
+fn get_u64(data: &[u8], at: usize) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&data[at..at + 8]);
+    u64::from_le_bytes(bytes)
+}
+
+fn put_u32(data: &mut [u8], at: usize, value: u32) {
+    data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+fn put_u64(data: &mut [u8], at: usize, value: u64) {
+    data[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+fn layout(data: &[u8]) -> Result<Layout, String> {
+    if data.len() < 32 {
+        return Err(fail("is shorter than a Mach-O header"));
+    }
+    let magic = get_u32(data, 0);
+    if magic == MH_MAGIC_64.swap_bytes() {
+        return Err(fail(
+            "is a big-endian Mach-O; the targets are little-endian",
+        ));
+    }
+    if magic != MH_MAGIC_64 {
+        return Err(fail("is not a 64-bit Mach-O image"));
+    }
+    let ncmds = get_u32(data, 16);
+    let sizeofcmds = get_u32(data, 20);
+    let cmds_end = 32usize + sizeofcmds as usize;
+    if cmds_end > data.len() {
+        return Err(fail("its load commands run past the end of the file"));
+    }
+    let mut at = 32usize;
+    let mut linkedit = None;
+    let mut codesig = None;
+    let mut first_data = data.len();
+    for _ in 0..ncmds {
+        if at + 8 > cmds_end {
+            return Err(fail("a load command runs past sizeofcmds"));
+        }
+        let cmd = get_u32(data, at);
+        let size = get_u32(data, at + 4) as usize;
+        if size < 8 || at + size > cmds_end {
+            return Err(fail("a load command has a bad cmdsize"));
+        }
+        if cmd == LC_SEGMENT_64 {
+            if size < 72 {
+                return Err(fail("LC_SEGMENT_64 is shorter than its structure"));
+            }
+            if data[at + 8..at + 24].starts_with(b"__LINKEDIT\0") {
+                linkedit = Some(at);
+            }
+            let fileoff = get_u64(data, at + 40);
+            if fileoff > 0 && (fileoff as usize) < first_data {
+                first_data = fileoff as usize;
+            }
+            let nsects = get_u32(data, at + 64) as usize;
+            if 72 + nsects * 80 > size {
+                return Err(fail("a segment's sections run past its cmdsize"));
+            }
+            for section in 0..nsects {
+                let off = get_u32(data, at + 72 + section * 80 + 48) as usize;
+                if off > 0 && off < first_data {
+                    first_data = off;
+                }
+            }
+        }
+        if cmd == LC_CODE_SIGNATURE {
+            codesig = Some(at);
+        }
+        at += size;
+    }
+    Ok(Layout {
+        ncmds,
+        sizeofcmds,
+        linkedit,
+        headroom: first_data.saturating_sub(cmds_end),
+        codesig,
+    })
+}
+
+fn round_up(value: usize, unit: usize) -> usize {
+    (value + unit - 1) & !(unit - 1)
+}
+
+fn pages(code_limit: usize) -> usize {
+    code_limit.div_ceil(PAGE)
+}
+
+fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
+    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    let l = layout(&data)?;
+    if l.codesig.is_some() {
+        return Err(fail(&format!(
+            "{}: already carries LC_CODE_SIGNATURE; strip it first",
+            path.display()
+        )));
+    }
+    if l.headroom < 16 {
+        return Err(fail(&format!(
+            "{}: no room for LC_CODE_SIGNATURE ({} bytes before the first segment data, 16 needed)",
+            path.display(),
+            l.headroom
+        )));
+    }
+    let ident = match identifier {
+        Some(id) => id.to_string(),
+        None => path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .ok_or_else(|| fail("the path has no file name for the identifier"))?,
+    };
+    let mut out = data;
+    // The hashes cover the finished file up to the blob, so the header's new
+    // load command and the grown __LINKEDIT are patched before hashing; the
+    // blob's own length is known in advance, which is what lets that work.
+    let code_limit = round_up(out.len(), 16);
+    out.resize(code_limit, 0);
+    let blob_len = superblob_len(&ident, code_limit);
+    let data_off = code_limit;
+
+    let lc = 32 + l.sizeofcmds as usize;
+    put_u32(&mut out, lc, LC_CODE_SIGNATURE);
+    put_u32(&mut out, lc + 4, 16);
+    put_u32(&mut out, lc + 8, data_off as u32);
+    put_u32(&mut out, lc + 12, blob_len as u32);
+    put_u32(&mut out, 16, l.ncmds + 1);
+    put_u32(&mut out, 20, l.sizeofcmds + 16);
+
+    // The signature lives at the end of __LINKEDIT: grow that segment to cover
+    // it, as the linker would have, and page-align its vmsize.
+    if let Some(at) = l.linkedit {
+        let fileoff = get_u64(&out, at + 40);
+        let filesize = data_off as u64 + blob_len as u64 - fileoff;
+        put_u64(&mut out, at + 48, filesize);
+        put_u64(
+            &mut out,
+            at + 32,
+            round_up(filesize as usize, 0x4000) as u64,
+        );
+    }
+
+    let blob = superblob(&ident, &out[..code_limit]);
+    if blob.len() != blob_len {
+        return Err(fail("internal: the superblob length moved between passes"));
+    }
+    out.extend_from_slice(&blob);
+
+    std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    Ok(format!(
+        "ad-hoc signature, {} code page(s), {blob_len} byte signature",
+        pages(code_limit)
+    ))
+}
+
+fn superblob_len(ident: &str, code_limit: usize) -> usize {
+    20 + CD_HEADER + ident.len() + 1 + N_SPECIAL_SLOTS * HASH_SIZE + pages(code_limit) * HASH_SIZE
+}
+
+fn superblob(ident: &str, code: &[u8]) -> Vec<u8> {
+    let cd = code_directory(ident, code);
+    let mut out = Vec::with_capacity(20 + cd.len());
+    out.extend_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
+    out.extend_from_slice(&((20 + cd.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
+    out.extend_from_slice(&20u32.to_be_bytes());
+    out.extend_from_slice(&cd);
+    out
+}
+
+fn code_directory(ident: &str, code: &[u8]) -> Vec<u8> {
+    let slots = pages(code.len());
+    let ident_offset = CD_HEADER;
+    let hash_offset = ident_offset + ident.len() + 1 + N_SPECIAL_SLOTS * HASH_SIZE;
+    let length = hash_offset + slots * HASH_SIZE;
+    let mut out = vec![0u8; length];
+    out[0..4].copy_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
+    out[4..8].copy_from_slice(&(length as u32).to_be_bytes());
+    out[8..12].copy_from_slice(&CD_VERSION.to_be_bytes());
+    out[12..16].copy_from_slice(&CS_ADHOC.to_be_bytes());
+    out[16..20].copy_from_slice(&(hash_offset as u32).to_be_bytes());
+    out[20..24].copy_from_slice(&(ident_offset as u32).to_be_bytes());
+    out[24..28].copy_from_slice(&(N_SPECIAL_SLOTS as u32).to_be_bytes());
+    out[28..32].copy_from_slice(&(slots as u32).to_be_bytes());
+    out[32..36].copy_from_slice(&(code.len() as u32).to_be_bytes());
+    out[36] = HASH_SIZE as u8;
+    out[37] = 2; // hashType: SHA-256
+    out[38] = 0; // platform: none
+    out[39] = PAGE_SHIFT;
+    // spare2 and the special slots stay zero: an ad-hoc signature has no info
+    // plist, requirements or resource directory to hash.
+    out[ident_offset..ident_offset + ident.len()].copy_from_slice(ident.as_bytes());
+    for (index, page) in code.chunks(PAGE).enumerate() {
+        let at = hash_offset + index * HASH_SIZE;
+        out[at..at + HASH_SIZE].copy_from_slice(&sha256(page));
+    }
+    out
+}
+
+struct Signature {
+    code_limit: usize,
+    n_code_slots: usize,
+    ident: String,
+    flags: u32,
+    hashes: Vec<[u8; HASH_SIZE]>,
+}
+
+fn be32(data: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+}
+
+fn read_signature(data: &[u8]) -> Result<Signature, String> {
+    let l = layout(data)?;
+    let at = l
+        .codesig
+        .ok_or_else(|| fail("carries no LC_CODE_SIGNATURE"))?;
+    let data_off = get_u32(data, at + 8) as usize;
+    let data_size = get_u32(data, at + 12) as usize;
+    if data_off + data_size > data.len() || data_size < 20 {
+        return Err(fail("LC_CODE_SIGNATURE lies outside the file"));
+    }
+    let blob = &data[data_off..data_off + data_size];
+    if be32(blob, 0) != CSMAGIC_EMBEDDED_SIGNATURE {
+        return Err(fail("the signature is not an embedded-signature SuperBlob"));
+    }
+    let count = be32(blob, 8) as usize;
+    if 12 + count * 8 > blob.len() {
+        return Err(fail("the SuperBlob index runs past the blob"));
+    }
+    let mut cd_at = None;
+    for index in 0..count {
+        let kind = be32(blob, 12 + index * 8);
+        let offset = be32(blob, 16 + index * 8) as usize;
+        if kind == CSSLOT_CODEDIRECTORY && offset + CD_HEADER <= blob.len() {
+            cd_at = Some(offset);
+        }
+    }
+    let cd = cd_at.ok_or_else(|| fail("the SuperBlob holds no CodeDirectory"))?;
+    let cd = &blob[cd..];
+    if be32(cd, 0) != CSMAGIC_CODEDIRECTORY {
+        return Err(fail("the CodeDirectory magic is wrong"));
+    }
+    if be32(cd, 4) as usize > cd.len() {
+        return Err(fail("the CodeDirectory length runs past the blob"));
+    }
+    if be32(cd, 8) < CD_VERSION {
+        return Err(fail("the CodeDirectory is older than v=0x20100"));
+    }
+    let hash_size = cd[36] as usize;
+    if hash_size != HASH_SIZE || cd[37] != 2 {
+        return Err(fail("the CodeDirectory does not use SHA-256 hashes"));
+    }
+    let hash_offset = be32(cd, 16) as usize;
+    let ident_offset = be32(cd, 20) as usize;
+    let n_special = be32(cd, 24) as usize;
+    let n_code = be32(cd, 28) as usize;
+    let code_limit = be32(cd, 32) as usize;
+    if hash_offset < CD_HEADER + n_special * HASH_SIZE
+        || hash_offset + n_code * HASH_SIZE > cd.len()
+        || code_limit > data_off
+        || ident_offset >= cd.len()
+    {
+        return Err(fail("the CodeDirectory's offsets are out of range"));
+    }
+    let ident_end = cd[ident_offset..]
+        .iter()
+        .position(|b| *b == 0)
+        .map(|n| ident_offset + n)
+        .unwrap_or(ident_offset);
+    let ident = String::from_utf8_lossy(&cd[ident_offset..ident_end]).into_owned();
+    let mut hashes = Vec::with_capacity(n_code);
+    for index in 0..n_code {
+        let at = hash_offset + index * HASH_SIZE;
+        let mut hash = [0u8; HASH_SIZE];
+        hash.copy_from_slice(&cd[at..at + HASH_SIZE]);
+        hashes.push(hash);
+    }
+    Ok(Signature {
+        code_limit,
+        n_code_slots: n_code,
+        ident,
+        flags: be32(cd, 12),
+        hashes,
+    })
+}
+
+fn verify_file(path: &Path) -> Result<String, String> {
+    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    let sig = read_signature(&data)?;
+    if sig.flags & CS_ADHOC == 0 {
+        return Err(fail("the CodeDirectory is not ad-hoc"));
+    }
+    if sig.code_limit > data.len() {
+        return Err(fail("the signed range runs past the end of the file"));
+    }
+    if sig.n_code_slots != pages(sig.code_limit) {
+        return Err(fail("the slot count does not match the signed range"));
+    }
+    for (index, page) in data[..sig.code_limit].chunks(PAGE).enumerate() {
+        if sig.hashes[index] != sha256(page) {
+            return Err(fail(&format!(
+                "page {index} does not match the signature: the file is tampered"
+            )));
+        }
+    }
+    Ok(format!(
+        "ad-hoc, identifier \"{}\", {} code page(s)",
+        sig.ident, sig.n_code_slots
+    ))
+}
+
+/// SHA-256 (FIPS 180-4), here so the tool has no dependency the kernel-side
+/// verification code would not have.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+        0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut message = data.to_vec();
+    let bit_len = (data.len() as u64) * 8;
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+
+    for block in message.chunks(64) {
+        let mut w = [0u32; 64];
+        for (i, word) in block.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let mut v = h;
+        for i in 0..64 {
+            let s1 = v[4].rotate_right(6) ^ v[4].rotate_right(11) ^ v[4].rotate_right(25);
+            let ch = (v[4] & v[5]) ^ (!v[4] & v[6]);
+            let t1 = v[7]
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = v[0].rotate_right(2) ^ v[0].rotate_right(13) ^ v[0].rotate_right(22);
+            let maj = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+            let t2 = s0.wrapping_add(maj);
+            v[7] = v[6];
+            v[6] = v[5];
+            v[5] = v[4];
+            v[4] = v[3].wrapping_add(t1);
+            v[3] = v[2];
+            v[2] = v[1];
+            v[1] = v[0];
+            v[0] = t1.wrapping_add(t2);
+        }
+        for (i, word) in v.iter().enumerate() {
+            h[i] = h[i].wrapping_add(*word);
+        }
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn sha256_known_answers() {
+        assert_eq!(
+            hex(&sha256(b"")),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            hex(&sha256(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn page_count_rounds_up() {
+        assert_eq!(pages(0), 0);
+        assert_eq!(pages(1), 1);
+        assert_eq!(pages(PAGE), 1);
+        assert_eq!(pages(PAGE + 1), 2);
+    }
+}

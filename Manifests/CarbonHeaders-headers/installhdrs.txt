@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers CarbonHeaders installs, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from
+# Libraries/CarbonHeaders/Makefile: its install_carbon_core_headers rule copies
+# CCFILES unchanged into usr/include. Its other list, FILES (Availability.h,
+# AvailabilityInternal.h, AvailabilityMacros.h, TargetConditionals.h,
+# AssertMacros.h), is filled by sed from @CONFIG_*@ markers; AvailabilityVersions
+# and TargetConditionals install newer copies of the first four, and nothing
+# includes AssertMacros.h yet, so FILES is left out.
+#
+# xnu's libkern/OSTypes.h includes <MacTypes.h> outside the kernel, and
+# CoreFoundation's CFBase.h includes OSTypes.h.
+
+# CCFILES: usr/include
+* - usr/include/ConditionalMacros.h ConditionalMacros.h
+* - usr/include/Endian.h Endian.h
+* - usr/include/MacErrors.h MacErrors.h
+* - usr/include/MacTypes.h MacTypes.h

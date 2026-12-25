@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: MakeInc.cmd:106,111 assign XCRUN = /usr/bin/xcrun, so XNU's build can
+#      only ever use Apple's locator. forge answers the same four queries natively
+#      (`forge sdk --show-sdk-path|--show-sdk-version|--show-sdk-platform-path|
+#      --find <tool>`), reading the staged sysroot and the stage-1 bin, so the
+#      build must be able to point XCRUN at it. `?=` keeps Apple's default when
+#      the environment says nothing, so the vendored tree still builds the way
+#      it shipped.
+# fate: delete when the xnu pin moves to a tree that takes XCRUN from the
+#       environment, or when forge stops running makedefs through make.
+--- a/makedefs/MakeInc.cmd
++++ b/makedefs/MakeInc.cmd
+@@ -103,12 +103,12 @@
+ 	_v =
+ 	_vstdout =
+ 	_vstderr =
+-	XCRUN = /usr/bin/xcrun -verbose
++	XCRUN ?= /usr/bin/xcrun -verbose
+ else
+ 	_v = @
+ 	_vstdout = > /dev/null
+ 	_vstderr = 2> /dev/null
+-	XCRUN = /usr/bin/xcrun
++	XCRUN ?= /usr/bin/xcrun
+ endif
+ 
+ VERBOSE_GENERATED_MAKE_FRAGMENTS = NO

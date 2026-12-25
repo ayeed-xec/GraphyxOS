@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# S02 `forge test byacc-realloc`: byacc's skeleton patch, against a grammar shaped
+# like the XNU ones — the patched skeleton compiles and grows its stack, the
+# unpatched one is refused by the grammar's three-argument realloc macro.
+name   = "byacc-realloc"
+kind   = "script"
+run    = "bash run.sh"
+expect = "byacc-realloc: patched parser builds and runs, unpatched refused"

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# dudect-style timing measurements (Welch t-test, |t| > 10) of the libcc_kext
+# modules the constant-time audit marks variable-time: AES at all three key
+# sizes (expand, encrypt, decrypt), DES/3DES blocks, CMAC, CBC-CS3,
+# ccrng_uniform and the DER decoder.  The pass line counts the known-answer
+# guards and the completed measurements; the per-entry |t| and verdict are
+# printed and recorded in Docs/design/LIBCC_KEXT-CONSTANT-TIME.md.
+name = "libcc_kext_ct"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_ct: 22 passed, 0 failed"

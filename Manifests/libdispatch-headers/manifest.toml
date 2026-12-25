@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libdispatch installs on macOS: dispatch/ and os/ under
+# usr/include and usr/local/include. CoreFoundation's CFStream.h and
+# CFRunLoop.h include <dispatch/dispatch.h>, and libSystem's members compile
+# against them before libdispatch itself builds, so the headers are a
+# component of their own (ADR-90, ADR-96).
+name    = "libdispatch-headers"
+layer   = "foundation"
+license = "Apache-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libdispatch"
+install_list = "Manifests/libdispatch-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals", "libpthread-headers", "libplatform-headers", "libclosure-headers"]

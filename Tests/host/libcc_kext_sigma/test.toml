@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Signed key exchange (ccsigma) in Kernel/libcc_kext: transcript agreement,
+# sealing in both directions, and the refusal paths.
+name   = "libcc_kext_sigma"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_sigma: 43 passed, 0 failed"

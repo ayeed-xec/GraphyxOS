@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# AES-CMAC in Kernel/libcc_kext pinned to RFC 4493 section 4 and NIST
+# SP 800-38B appendices D.1, D.2 and D.3: empty, one-block, 40-byte and
+# 64-byte messages with AES-128/192/256, one block plus one byte, the K1/K2
+# subkeys, streaming calls in odd chunks, a flipped tag bit and rejected
+# key lengths.
+name = "libcc_kext_cmac"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_cmac: 75 passed, 0 failed"

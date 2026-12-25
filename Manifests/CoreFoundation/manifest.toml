@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "CoreFoundation"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "dylib"
+
+sources = ["src/**.c", "include/**.h"]
+
+deps.internal = ["libSystem"]
+
+# The Darwin rows land with W2: forge only admits <stddef.h>, <stdbool.h> and the rest
+# of the C headers for a Darwin target once the sysroot ships them, and that is
+# the Libsystem header set (S02). Until then this builds for the host.
+targets = ["host"]
+
+[exports]
+headers = ["include/**.h"]
+libs    = ["CoreFoundation.dylib"]
+
+# The seed this framework adopts its API from. It is pristine third-party code,
+# never built as part of the framework, and pinned in VENDORS under this path.
+[vendored]
+path    = "Frameworks/CoreFoundation"
+license = "APSL-2.0"

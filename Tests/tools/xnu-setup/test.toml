@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The host tools of Tools/xnu-setup (setsegname, kextsymboltool, installfile,
+# newvers, plutil), built by their build.sh and checked against independent
+# readers (llvm-objdump, llvm-nm), FIPS 180-4 digests, what config/newvers.pl
+# stamps, and binary plists assembled by hand from the format.
+name   = "xnu-setup"
+kind   = "script"
+run    = "bash run.sh"
+# The count is run.sh's number of checks: update it with every check added.
+expect = "xnu-setup: 230 checks passed, 0 failed"

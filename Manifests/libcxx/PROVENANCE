@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: llvm/llvm-project.git
+* Tag: llvmorg-21.1.6
+* Commit: a832a5222e489298337fbb5876f8dcaf072c5cca
+* Upstream URL: https://github.com/llvm/llvm-project
+* Files vendored: libcxx/include and libcxx/src into Libraries/libcxx, plus
+  libcxx/LICENSE.TXT and libcxx/CREDITS.TXT from the same commit the toolchain's
+  LLVM 21.1.6 is built from; tests, benchmarks, docs, cmake modules, modules,
+  utils and the ABI ignore lists are pruned
+* Also from the same commit: the 138 headers of libc/shared, libc/hdr,
+  libc/include and libc/src/__support that src/charconv.cpp reaches through
+  its shared floating-point charconv headers, copied into
+  Libraries/libcxx/src/libc with their paths unchanged. LLVM's CMake puts the
+  libc source root on libc++'s include path for the same reason
+* License: Apache-2.0 WITH LLVM-exception (LLVM Release License in LICENSE.TXT)
+* Local patches: none

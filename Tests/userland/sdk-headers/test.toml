@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers user space compiles against, staged by forge for both targets from
+# twelve components: the kernel's, libsyscall's, AvailabilityVersions,
+# TargetConditionals, libsystem_trace's os/log.h, and the installed headers of Libc, libpthread,
+# libplatform, libmalloc, libclosure, dyld and objc4. The probes include them together, the way a
+# source file of libSystem does. run.sh lists the checks and the headers that
+# still wait for a component.
+name    = "sdk-headers"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "sdk-headers: 24 passed, 0 failed"

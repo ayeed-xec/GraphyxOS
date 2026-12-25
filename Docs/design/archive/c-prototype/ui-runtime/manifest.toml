@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "ui-runtime"
+layer   = "apps"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "executable"
+
+sources = ["main.c"]
+deps.internal = ["AppKit", "CoreGraphics", "CoreText"]
+
+# The Darwin rows land with W2: forge only admits <stddef.h>, <stdbool.h> and the rest
+# of the C headers for a Darwin target once the sysroot ships them, and that is
+# the Libsystem header set (S02). Until then this builds for the host.
+targets = ["host"]

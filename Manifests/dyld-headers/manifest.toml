@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers Apple's dyld project installs on macOS under usr/include and
+# usr/local/include: the loader's public interface (mach-o/dyld.h, dlfcn.h)
+# and the private one the rest of libSystem is written against
+# (mach-o/dyld_priv.h, dlfcn_private.h, objc-shared-cache.h). None of them
+# needs dyld or libdyld to build, and the libSystem projects include each
+# other's headers, so they are a component of their own (ADR-90).
+#
+# installhdrs.txt is the list, read from dyld.xcodeproj and configs/*.xcconfig;
+# it names the lines each group of rows comes from. Every row is a plain copy:
+# the project runs no unifdef and no script over a header.
+name    = "dyld-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/dyld"
+install_list = "Manifests/dyld-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# cctools' headers in the SDK's usr/include, which mach-o/dyld.h and
+# mach-o/utils.h include: Apple's cctools is not imported because it bundles
+# GNU as (GPL-2). xnu carries the same headers in EXTERNAL_HEADERS, so they
+# are taken from the pinned tree and staged with the rest of the SDK's
+# mach-o and architecture headers (ADR-98).
+#
+# xnu's loader.h and nlist.h predate PLATFORM_FIRMWARE, PLATFORM_SEPOS,
+# TOOL_LLD and N_COLD_FUNC, which dyld 1378's Platform.cpp, UnsafeHeader.cpp
+# and NListSymbolTable.cpp use and newer cctools headers define; GRAPHYX
+# stages each under a private name and wraps it with the missing constants
+# (Docs/spec/mach-o-sdk-compat.md).
+[[generate]]
+outputs = ["mach-o/loader_xnu.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/loader.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/loader.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld-headers/include/mach-o/loader.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/nlist_xnu.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/nlist.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/nlist.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld-headers/include/mach-o/nlist.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/fat.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld-headers/include/mach-o/fat.h", "$out"]
+
+# xnu's EXTERNAL_HEADERS has no mach-o/ranlib.h, and Libc's ranlib.h lacks
+# the 64-bit table-of-contents names dyld's mach_o code uses; GRAPHYX stages
+# its own (Docs/spec/mach-o-ranlib.md).
+[[generate]]
+outputs = ["mach-o/ranlib.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld-headers/include/mach-o/ranlib.h", "$out"]
+
+# The Mach-O reader includes mach-o/reloc.h (Image.cpp) and mach-o/stab.h
+# (NListSymbolTable.cpp); both are cctools SDK headers carried by xnu's
+# EXTERNAL_HEADERS, like loader.h and nlist.h above.
+[[generate]]
+outputs = ["mach-o/reloc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/reloc.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/stab.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/stab.h", "$out"]
+
+# The Mach-O reader includes the per-architecture reloc.h files
+# (MachOFile.cpp, MachOLayout.cpp, MachOAnalyzer.cpp).
+[[generate]]
+outputs = ["mach-o/x86_64/reloc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/x86_64/reloc.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/arm64/reloc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/arm64/reloc.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/byte_order.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/byte_order.h", "$out"]
+
+# dyld's SharedCacheRuntime.cpp includes cctools' mach-o/ldsyms.h; cctools is
+# not imported, so GRAPHYX writes the header (Docs/spec/mach-o-ldsyms.md).
+[[generate]]
+outputs = ["mach-o/ldsyms.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld-headers/include/mach-o/ldsyms.h", "$out"]
+
+# dyld includes <libamfi.h> and <sandbox/private.h> under BUILDING_DYLD; both
+# are GRAPHYX's own, built from their Libraries trees (Docs/spec/libamfi.md,
+# Docs/spec/sandbox-private.md).
+[[generate]]
+outputs = ["libamfi.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libamfi/include/libamfi.h", "$out"]
+
+[[generate]]
+outputs = ["sandbox/private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_sandbox/include/sandbox/private.h", "$out"]

@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_coreservices -> libsystem_coreservices.dylib: the per-user
+# directory helper of libSystem. Clean-room BSD-2-Clause code written from
+# the callers in Libc, libSystem and Frameworks/Security and Apple's
+# dirhelper(8) manual page (Docs/spec/libsystem_coreservices.md, ADR-150).
+
+name    = "libsystem_coreservices"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libsystem_coreservices"
+
+sources = [
+    "src/dirhelper.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_coreservices.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[exports]
+libs = ["libsystem_coreservices.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "libsystem_coreservices-headers",
+    "Libc",
+    "libplatform-headers",
+    "libsyscall",
+    "libmalloc",
+    "libplatform",
+]

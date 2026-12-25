@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mig.sh rewrites the -MD rule and the MIG_TRACE_HEADERS record with
+#      sed, which the build may not run (SYSTEM-DESIGN 2.2); do both in bash.
+#      The rewrite did not work on Linux either:
+#      - clang -E writes the rule to ./<input>.d unless -MF names a file, so
+#        mig.sh never found it and left a rule naming its temporary copy in
+#        the caller's directory; pass -MT and -MF.
+#      - clang wraps the rule, so a long name moved the temporary copy to a
+#        line the line-wise rewrite never looked at; join the lines first.
+#      - the rule went to one file named after all outputs joined by blanks,
+#        which fails for outputs in other directories, and to ./.d when every
+#        output is /dev/null. mig(1) documents no name; write <output>.d
+#        beside each output this run wrote, spell names as clang does, warn
+#        when no rule is written, and stop on a failed write or on a .defs
+#        or output path with a backslash, which clang's rule would spell as /.
+#      - the rewrite looped with "target" as its variable, which overwrote
+#        the -target array the next .defs file was preprocessed with.
+# fate: permanent
+diff -u a/migcom.tproj/mig.sh b/migcom.tproj/mig.sh
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -63,6 +63,14 @@
+ 	return 1
+ }
+ 
++# A path as clang spells it in a make rule: $ doubled, # and blanks escaped.
++depquote()
++{
++	local s="${1//\$/\$\$}"
++	s="${s//#/\\#}"
++	printf '%s' "${s// /\\ }"
++}
++
+ scriptPath=$(realpath "$0")
+ scriptRoot=$(dirname "$scriptPath")
+ migcomPath=$(realpath "${scriptRoot}/../libexec/migcom")
+@@ -181,59 +189,81 @@
+       exit 1
+     fi
+     rm -f "${temp}.c" "${temp}.d"
++    depflags=()
++    if [ "${sawMD}" ]
++    then
++      # clang -E writes the -MD rule to ./<input>.d unless -MF names a file.
++      depflags=( -MT "${temp}.o" -MF "${temp}.d" )
++      # Outputs not older than this are this run's (or dated in the future).
++      : > "${temp}.stamp"
++    fi
+     (echo '#line 1 '\"${file}\" ; cat "${file}" ) > "${temp}.c"
+     if [ -n "$MIG_TRACE_HEADERS" ]
+     then
+       env CC_PRINT_HEADERS_FORMAT=json CC_PRINT_HEADERS_FILTERING=only-direct-system CC_PRINT_HEADERS_FILE="$MIG_TRACE_HEADERS" \
+-        "$C" -E "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++        "$C" -E "${target[@]}" "${cppflags[@]}" "${depflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
+     else
+       env -u CC_PRINT_HEADERS_FORMAT \
+-        "$C" -E "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++        "$C" -E "${target[@]}" "${cppflags[@]}" "${depflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
+     fi
+     if [ $? -ne 0 ]
+     then
+       rm -rf "${temp}.c" "${temp}.d" "${WORKTMP}"
+       exit 1
+     fi
+-    if [ "${sawMD}" -a -f "${temp}.d" ]
++    if [ "${sawMD}" ]
+     then
+-	deps=
+-	s=
+-	rheader="${header-${base}.h}"
+-	if [ "${rheader}" != /dev/null ]; then
+-		deps="${deps}${s}${rheader}"; s=" "
+-	fi
+-	ruser="${user-${base}User.c}"
+-	if [ "${ruser}" != /dev/null ]; then
+-		deps="${deps}${s}${ruser}"; s=" "
+-	fi
+-	rserver="${server-${base}Server.c}"
+-	if [ "${rserver}" != /dev/null ]; then
+-		deps="${deps}${s}${rserver}"; s=" "
+-	fi
+-	rsheader="${sheader-/dev/null}"
+-	if [ "${rsheader}" != /dev/null ]; then
+-		deps="${deps}${s}${rsheader}"; s=" "
+-	fi
+-	riheader="${iheader-/dev/null}"
+-	if [ "${riheader}" != /dev/null ]; then
+-		deps="${deps}${s}${riheader}"; s=" "
+-	fi
+-	rdheader="${dheader-/dev/null}"
+-	if [ "${rdheader}" != /dev/null ]; then
+-		deps="${deps}${s}${rdheader}"; s=" "
+-	fi
+-	for target in "${deps}"
++	# clang wrote "<temp>.o: <temp>.c <includes>", the target as -MT gave
++	# it, the rest escaped and wrapped at about 75 columns. Each output this
++	# run wrote gets <output>.d beside it, naming the output, the .defs file
++	# and the includes; a build edge with several outputs (rv's .defs rule)
++	# takes the header's .d as its depfile. A default output name is only a
++	# guess, since migcom names it after the subsystem, so a missing or stale
++	# file under that name gets no rule.
++	rule=$(<"${temp}.d") || { rm -rf "${WORKTMP}"; exit 1; }
++	rule=${rule//$' \\\n  '/ }
++	rule=${rule//$'\\\n'/ }
++	includes=${rule#"${temp}.o:"}
++	includes=${includes#"${includes%%[! ]*}"}
++	# clang writes a backslash in a path it read as /.
++	tempsrc=$(depquote "${temp//\\//}.c")
++	if [ "${includes#"${tempsrc}"}" = "${includes}" ]
++	then
++	  echo "error: unexpected dependency rule from ${C}: ${rule}" >&2
++	  rm -rf "${WORKTMP}"
++	  exit 1
++	fi
++	includes=${includes#"${tempsrc}"}
++	rules=0
++	for out in "${header-${base}.h}" "${user-${base}User.c}" "${server-${base}Server.c}" \
++	    "${sheader-/dev/null}" "${iheader-/dev/null}" "${dheader-/dev/null}"
+ 	do
+-		sed -e 's;^'"${temp}"'.o[ 	]*:;'"${target}"':;' \
+-		    -e 's;: '"${temp}"'.c;: '"$file"';' \
+-		< "${temp}.d" > "${target}.d"
++	  [ "${out}" != /dev/null ] && [ -e "${out}" ] && [ ! "${out}" -ot "${temp}.stamp" ] || continue
++	  case "${file}${out}" in
++	    *\\*)
++	      echo "error: -MD cannot write a rule for ${out} from ${file}: a backslash in a path is not supported" >&2
++	      rm -rf "${WORKTMP}"
++	      exit 1;;
++	  esac
++	  if ! printf '%s: %s%s\n' "$(depquote "${out}")" "$(depquote "${file}")" "${includes}" > "${out}.d"
++	  then
++	    echo "error: cannot write ${out}.d" >&2
++	    rm -rf "${WORKTMP}"
++	    exit 1
++	  fi
++	  rules=$((rules + 1))
+ 	done
+-	rm -f "${temp}.d"
++	if [ "${rules}" -eq 0 ]
++	then
++	  echo "warning: -MD wrote no rule for ${file}; name its outputs with -header, -user and -server" >&2
++	fi
++	rm -f "${temp}.d" "${temp}.stamp"
+     fi
+     if [ -n "$MIG_TRACE_HEADERS" ]
+     then
+-    sed -e 's;"'"${temp}"'.c";"'"$file"'";' -i "" "$MIG_TRACE_HEADERS"
++    trace=$(<"$MIG_TRACE_HEADERS")
++    trace=${trace//"\"${temp}.c\""/"\"${file}\""}
++    printf '%s\n' "${trace}" > "$MIG_TRACE_HEADERS"
+     fi
+     rm -f "${temp}.c"
+ done

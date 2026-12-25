@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: EXTERNAL_HEADERS/ptrauth.h chooses between the real pointer
+#      authentication intrinsics and its no-op fallbacks with
+#      `#ifdef __PTRAUTH_INTRINSICS__`. Only Apple's clang predefines that
+#      name; the stage-1 clang (LLVM 21.1.6) predefines `__PTRAUTH__` under
+#      -fptrauth-intrinsics and answers `__has_feature(ptrauth_intrinsics)`,
+#      which is what its own <ptrauth.h> tests. The arm64 kernel is built
+#      `-arch arm64e` (MakeInc.def:381), so pointer authentication is on and
+#      `__has_feature(ptrauth_calls)` is true, yet this header took the
+#      fallback branch, whose `ptrauth_string_discriminator(s)` is the
+#      statement expression `({ (void)s; (int)0; })`. Every header that
+#      writes `__ptrauth(key, 1, ptrauth_string_discriminator("..."))` on a
+#      struct member under `__has_feature(ptrauth_calls)` (mach/port.h:238 is
+#      the first, mach/message.h, kern/task.h, ... follow) then fails with
+#      `statement expression not allowed at file scope`: 712 of 771 arm64
+#      units, which is why the arm64 gate compiled 59. The feature test is
+#      true for both compilers, so Apple's clang takes the same branch as
+#      before.
+# fate: delete when the xnu pin moves to a tree whose ptrauth.h tests the
+#       feature, or when the stage-1 clang predefines __PTRAUTH_INTRINSICS__.
+--- a/EXTERNAL_HEADERS/ptrauth.h
++++ b/EXTERNAL_HEADERS/ptrauth.h
+@@ -122,7 +122,7 @@
+    Because of this, if a pointer may validly be null, you should
+    check for null before attempting to authenticate it. */
+ 
+-#ifdef __PTRAUTH_INTRINSICS__
++#if defined(__PTRAUTH_INTRINSICS__) || __has_feature(ptrauth_intrinsics)
+ 
+ /* Strip the signature from a value without authenticating it.
+ 

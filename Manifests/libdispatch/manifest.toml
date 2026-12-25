@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libdispatch.dylib: the Grand Central Dispatch runtime from the pinned
+# Libraries/libdispatch tree (Apple libdispatch-1542.100.32), built for both
+# targets from the C sources of the libdispatch Xcode target (ADR-124).
+#
+# The Objective-C and Objective-C++ members of that target (object.m,
+# client_callout.mm, data.m) are surveyed in Manifests/libdispatch/sources.md
+# and excluded: they need the ObjC object model (objc4) that is not part of
+# this build yet. block.cpp is C++ and builds against the staged libc++ headers.
+#
+# src/provider.d is the DTrace provider, compiled out with
+# DISPATCH_USE_DTRACE=0 the way Apple's macOS build compiles it.
+
+name    = "libdispatch"
+layer   = "foundation"
+license = "Apache-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libdispatch"
+
+stub                  = "libdispatch.tbd"
+install_name          = "/usr/lib/system/libdispatch.dylib"
+current_version       = "1542.100.32"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+# src/shims must not be on the search path: it holds time.h, lock.h and
+# friends that would shadow the system headers of the same name.
+include_dirs = [
+    ".",
+    "src",
+    "private",
+]
+
+sources = [
+    "resolver/resolver.c",
+    "src/init.c",
+    "src/object.c",
+    "src/shims/lock.c",
+    "src/semaphore.c",
+    "src/once.c",
+    "src/eventlink.c",
+    "src/queue.c",
+    "src/apply.c",
+    "src/source.c",
+    "src/workgroup.c",
+    "src/shims/yield.c",
+    "src/mach.c",
+    "src/event/event.c",
+    "src/event/event_kevent.c",
+    "src/event/event_epoll.c",
+    "src/voucher.c",
+    "src/firehose/firehose_buffer.c",
+    "src/io.c",
+    "src/data.c",
+    "src/transform.c",
+    "src/time.c",
+    "src/allocator.c",
+    "src/benchmark.c",
+    "src/block.cpp",
+    "src/protocol.defs",
+    "src/firehose/firehose.defs",
+    "src/firehose/firehose_reply.defs",
+]
+
+# Server-side mig C is compiled for the two protocols whose handlers live in
+# this dylib: protocolServer.c (event_kevent.c) and firehose_replyServer.c
+# (firehose_buffer.c). firehose.defs is client-only here; its server half is
+# libfirehose_server, not part of libdispatch.dylib.
+mig_server = [
+    "src/protocol.defs",
+    "src/firehose/firehose_reply.defs",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# forge refuses ".." in include_dirs, so the SDK's top-level
+# firehose_types_private.h is staged into gen/ (which is on the search path)
+# from Manifests/libdispatch/include.
+[[generate]]
+outputs = ["firehose_types_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libdispatch/include/firehose_types_private.h", "$out"]
+
+[[generate]]
+outputs = ["dispatch_compat.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libdispatch/include/dispatch_compat.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
+    "-DUSE_OBJC=0", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
+    "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",
+    "-D__DARWIN_UNIX03=1", "-D__DARWIN_64_BIT_INO_T=1",
+    "-D__DARWIN_NON_CANCELABLE=1", "-D__DARWIN_VERS_1050=1",
+    "-include", "dispatch_compat.h",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-momit-leaf-frame-pointer",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-unused-variable",
+    "-DDISPATCH_USE_DTRACE=0",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
+    "-DUSE_OBJC=0", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
+    "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",
+    "-D__DARWIN_UNIX03=1", "-D__DARWIN_64_BIT_INO_T=1",
+    "-D__DARWIN_NON_CANCELABLE=1", "-D__DARWIN_VERS_1050=1",
+    "-include", "dispatch_compat.h",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-unused-variable",
+    "-DDISPATCH_USE_DTRACE=0",
+]
+
+[exports]
+libs = ["libdispatch.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libcxx-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libdispatch-headers",
+    "AppleFeatures",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "Libc",
+    "libsystem_m-headers",
+    "libsyscall",
+    "libclosure",
+    "compiler-rt",
+    # libdyld links libdispatch upward (ADR-133).
+    "libdyld",
+]

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Text stub for link-only use (`deps.upward`, ADR-133): the exports in
+# Docs/spec/libsystem_blocks-exports.md.
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/system/libsystem_blocks.dylib'
+current-version: 1
+compatibility-version: 1
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [_Block_size, _OBJC_CLASS_$___NSAutoBlock__, _OBJC_CLASS_$___NSBlockVariable__,
+                       _OBJC_CLASS_$___NSFinalizingBlock__, _OBJC_CLASS_$___NSGlobalBlock__,
+                       _OBJC_CLASS_$___NSMallocBlock__, _OBJC_CLASS_$___NSStackBlock__,
+                       _OBJC_IVAR_$___NSBlockVariable__.byref_destroy,
+                       _OBJC_IVAR_$___NSBlockVariable__.byref_keep,
+                       _OBJC_IVAR_$___NSBlockVariable__.containedObject,
+                       _OBJC_IVAR_$___NSBlockVariable__.flags,
+                       _OBJC_IVAR_$___NSBlockVariable__.forwarding,
+                       _OBJC_IVAR_$___NSBlockVariable__.size, _OBJC_METACLASS_$___NSAutoBlock__,
+                       _OBJC_METACLASS_$___NSBlockVariable__,
+                       _OBJC_METACLASS_$___NSFinalizingBlock__, _OBJC_METACLASS_$___NSGlobalBlock__,
+                       _OBJC_METACLASS_$___NSMallocBlock__, _OBJC_METACLASS_$___NSStackBlock__,
+                       __Block_copy, __Block_extended_layout, __Block_has_signature,
+                       __Block_isDeallocating, __Block_layout, __Block_object_assign,
+                       __Block_object_dispose, __Block_release, __Block_signature,
+                       __Block_tryRetain, __Block_use_RR2, __Block_use_stret, __NSConcreteAutoBlock,
+                       __NSConcreteFinalizingBlock, __NSConcreteGlobalBlock,
+                       __NSConcreteMallocBlock, __NSConcreteStackBlock,
+                       __NSConcreteWeakBlockVariable ]
+...

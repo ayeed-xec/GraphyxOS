@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# X-Wing (draft-connolly-cfrg-xwing-kem-11) in Kernel/libcc_kext: the draft's
+# Appendix C vectors (key, ciphertext and shared-secret digests), decapsulation
+# of the draft's ciphertext, the FIPS 203 section 7.2 encapsulation-key check,
+# the implicit-rejection path and the argument checks the header promises.
+name   = "libcc_kext_xwing"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_xwing: 33 passed, 0 failed"

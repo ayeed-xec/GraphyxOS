@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# S01: touching one exported header rebuilds only its includers and the links
+# that follow them.
+name   = "header-edit"
+kind   = "script"
+run    = "bash run.sh"
+expect = "header-edit: base.h rebuilds its 2 includers and 2 links only"

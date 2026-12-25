@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IOUSBFamily installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the copy-files phases of the
+# installhdrs target of Kernel/Extensions/IOUSBFamily/IOUSBFamily.xcodeproj
+# whose dstPath is in IOKit.framework; the phases into Kernel.framework are
+# the kext SDK and are left out, as xnu-headers leaves Kernel.framework out.
+# No header is run through unifdef (a copy-files phase copies), so every row is a plain copy.
+
+# dstPath = IOKit.framework/Versions/A/Headers/usb
+* - System/Library/Frameworks/IOKit.framework/Headers/usb/IOUSBLib.h IOUSBFamily/Headers/IOUSBLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/usb/IOUSBUserClient.h IOUSBUserClient/Headers/IOUSBUserClient.h
+* - System/Library/Frameworks/IOKit.framework/Headers/usb/USB.h IOUSBFamily/Headers/USB.h
+* - System/Library/Frameworks/IOKit.framework/Headers/usb/USBSpec.h IOUSBFamily/Headers/USBSpec.h
+
+# dstPath = IOKit.framework/Versions/A/PrivateHeaders/usb
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb/USBTracepoints.h IOUSBFamily/Headers/USBTracepoints.h

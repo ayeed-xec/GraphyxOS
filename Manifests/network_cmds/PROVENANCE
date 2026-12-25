@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/network_cmds.git
+* Tag: network_cmds-741.100.2
+* Commit: 97e27e6244c16d399bfeb254315ddc5828711c56
+* Upstream URL: https://github.com/apple-oss-distributions/network_cmds
+* Files vendored: the complete tree at the tag, into Commands/network_cmds, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# AES-CCM in Kernel/libcc_kext: SP 800-38C Appendix C examples 1 and 2,
+# round trips for payloads 0..40 bytes with tag 16 and a 13-byte nonce,
+# in-place operation, tamper rejection, and the length/tag rejections.
+# The two example ciphertexts were cross-checked with Python's `cryptography`
+# AESCCM before being written into the test.
+name = "libcc_kext_ccm"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_ccm: 62 passed, 0 failed"

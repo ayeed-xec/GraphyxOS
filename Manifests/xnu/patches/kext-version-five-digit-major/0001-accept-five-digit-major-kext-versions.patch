@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The kernel version of record is 12377.121.6 (ADR-01), and the kernel
+#      components (com.apple.kpi.* pseudo-kexts and the com.apple.kernel
+#      kmod) carry that same version as CFBundleVersion (OSKext.cpp:7207-7230).
+#      OSKextVersion.c allows only four digits in the major field, so booting
+#      a collection rejects every pseudo-kext with "CFBundleVersion bad value
+#      '12377.121.6'" and every kext dependency on com.apple.kpi.* then fails.
+#      Accept a five-digit major and size the version buffer for it.
+# fate: delete if the kernel version drops to a four-digit major or Apple's
+#       parser accepts five digits.
+--- a/libkern/OSKextVersion.c
++++ b/libkern/OSKextVersion.c
+@@ -37,13 +37,13 @@
+ 
+ #include <libkern/OSKextLibPrivate.h>
+ 
+-#define VERS_MAJOR_DIGITS        (4)
++#define VERS_MAJOR_DIGITS        (5)
+ #define VERS_MINOR_DIGITS        (4)
+ #define VERS_REVISION_DIGITS     (4)
+ #define VERS_STAGE_DIGITS        (1)
+ #define VERS_STAGE_LEVEL_DIGITS  (3)
+ 
+-#define VERS_MAJOR_MAX           (9999)
++#define VERS_MAJOR_MAX           (99999)
+ #define VERS_STAGE_LEVEL_MAX      (255)
+ 
+ #define VERS_MAJOR_MULT  (1000000000000)
+--- a/libkern/libkern/OSKextLibPrivate.h
++++ b/libkern/libkern/OSKextLibPrivate.h
+@@ -667,9 +667,9 @@
+  *
+  * @discussion
+  * Kext versions use an extended Mac OS 'vers' format with double the number
+- * of digits before the build stage: ####.##.##s{1-255} where 's'
++ * of digits before the build stage: #####.##.##s{1-255} where 's'
+  * is a build stage 'd', 'a', 'b', 'f' or 'fc'.
+  */
+-#define kOSKextVersionMaxLength (20)
++#define kOSKextVersionMaxLength (24)
+ // with a few bytes to spare including a nul byte
+ // xx-review: Should we make this much bigger in case we ever need longer strings?

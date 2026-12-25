@@ -1,0 +1,21 @@
+{
+  "schema": "apfs-corpus-manifest/1",
+  "case": "hardlinks",
+  "image": "hardlinks.raw",
+  "image_size": 33554432,
+  "image_sha256": "230366679a3d0924e5905352090c8e00e7bd74f3debc902c1f4fbd92bff95850",
+  "volume_index": 0,
+  "volume": {"name": "apfs-hardlinks", "case_insensitive": 1},
+  "made_on": {"product_version": "26.3", "build_version": "25D125", "arch": "arm64"},
+  "entries": [
+    {"path": ".fseventsd", "type": "dir", "mode": 448, "inode": 22, "size": 160, "uid": 501, "gid": 20, "nlink": 5, "flags": 0, "birth_ns": 1797851339.144817348, "mtime_ns": 1797851339.237442170, "ctime_ns": 1797851339.237442170},
+    {"path": ".fseventsd/000000000588bd2c", "type": "file", "mode": 384, "inode": 24, "size": 139, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851339.235284666, "mtime_ns": 1797851339.235834490, "ctime_ns": 1797851339.235834490, "sha256": "c350567e59cf15fbeaadf4a512d04476aae286676a09797dca5b66c0563c5c59"},
+    {"path": ".fseventsd/000000000588bd2d", "type": "file", "mode": 384, "inode": 25, "size": 72, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851339.237428379, "mtime_ns": 1797851339.237978286, "ctime_ns": 1797851339.237978286, "sha256": "f41f3991fba3544f3a46d80bd5d73e77c7383250ca054cb813ba6d14b7dd5e92"},
+    {"path": ".fseventsd/fseventsd-uuid", "type": "file", "mode": 384, "inode": 23, "size": 36, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851339.145086593, "mtime_ns": 1797851339.238093000, "ctime_ns": 1797851339.238171408, "sha256": "ca53179431bf474970fe4ff0c309423a34fab31d352274ef8429b51e96dbfbb9"},
+    {"path": "CaseProbeFile", "type": "file", "mode": 420, "inode": 21, "size": 0, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851339.107408200, "mtime_ns": 1797851339.107408200, "ctime_ns": 1797851339.107437491, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "xattrs": ["com.apple.provenance"]},
+    {"path": "first.txt", "type": "file", "mode": 420, "inode": 16, "size": 15, "uid": 501, "gid": 20, "nlink": 3, "flags": 0, "birth_ns": 1797851339.099858996, "mtime_ns": 1797851339.100330280, "ctime_ns": 1797851339.106795794, "sha256": "8446e508a4da5677a0090292177a20068adb8fcc2c048b1759c0137d7bb4926f", "xattrs": ["com.apple.provenance"]},
+    {"path": "second.txt", "type": "file", "mode": 420, "inode": 16, "size": 15, "uid": 501, "gid": 20, "nlink": 3, "flags": 0, "birth_ns": 1797851339.099858996, "mtime_ns": 1797851339.100330280, "ctime_ns": 1797851339.106795794, "sha256": "8446e508a4da5677a0090292177a20068adb8fcc2c048b1759c0137d7bb4926f", "xattrs": ["com.apple.provenance"]},
+    {"path": "sub", "type": "dir", "mode": 493, "inode": 19, "size": 96, "uid": 501, "gid": 20, "nlink": 3, "flags": 0, "birth_ns": 1797851339.104530541, "mtime_ns": 1797851339.106796210, "ctime_ns": 1797851339.106796210, "xattrs": ["com.apple.provenance"]},
+    {"path": "sub/third.txt", "type": "file", "mode": 420, "inode": 16, "size": 15, "uid": 501, "gid": 20, "nlink": 3, "flags": 0, "birth_ns": 1797851339.099858996, "mtime_ns": 1797851339.100330280, "ctime_ns": 1797851339.106795794, "sha256": "8446e508a4da5677a0090292177a20068adb8fcc2c048b1759c0137d7bb4926f", "xattrs": ["com.apple.provenance"]}
+  ]
+}

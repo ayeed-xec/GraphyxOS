@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/shell_cmds.git
+* Tag: shell_cmds-329
+* Commit: 298787009e5432c5e4c378a077f98267077e3495
+* Upstream URL: https://github.com/apple-oss-distributions/shell_cmds
+* Files vendored: the complete tree at the tag, into Commands/shell_cmds, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what those files state (ADR-49).

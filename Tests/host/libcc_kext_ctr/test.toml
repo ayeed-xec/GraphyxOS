@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# AES-CTR in Kernel/libcc_kext against a per-block oracle: one AES block per
+# counter for every case, so a batch that builds a second group from the first
+# group's counter, or a tail that restarts the stream, diverges immediately.
+# Lengths 1..64 blocks plus partial tails, streaming splits at every offset,
+# counters that wrap each field, SP 800-38A, in-place calls and — hosted only —
+# CommonCrypto's kCCModeCTR/kCCModeOptionCTR_BE, in both acceleration modes.
+name = "libcc_kext_ctr"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_ctr: 2715 passed, 0 failed (2715 streams)"

@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The licence policy of the tree, in one place: SYSTEM-DESIGN.md 2.1 with
+# ADR-24 (permissive first), ADR-17 (no GPL anywhere), ADR-22 (APSL-1.x) and
+# ADR-33 (the expression rule). `forge audit license` and forge's manifest and source
+# checks (Tools/forge/src/license.rs) and the two shell gates
+# (Tools/ci/licence-policy.sh) read this file and spell no id of their own, so
+# the manifest, source, crate and vendored checks cannot drift.
+#
+# A line is blank, a comment starting in column one, or `<kind> <id>` with one
+# space and nothing after it. Both readers refuse any other line.
+#
+#   allow <id>        an accepted licence, by exact SPDX id compared without
+#                     regard to ASCII case. AND needs every branch accepted; OR
+#                     needs one, and the tree takes the code under that one.
+#                     Adding an id needs an ADR.
+#   exception <id>    an accepted WITH exception, matched the same way.
+#   prohibit <name>   a copyleft family, refused anywhere in an expression,
+#                     inside OR as well. It is matched as ADR-33 says: GPL,
+#                     GPL-2.0-only, GPL_2.0, GPLv2, GPL2, LGPLv2.1+, GNU-GPL-2.0
+#                     and LicenseRef-GPL-2.0 are GPL-family; GPLish is another id.
+#   text <family> <phrase>
+#                     a licence text that names a prohibited family: a file
+#                     with no SPDX header whose first 40 lines hold the phrase,
+#                     in any ASCII case, is refused, and every family whose
+#                     phrase it holds is reported (a GPL text names the Library
+#                     GPL too). The phrase is words separated by single spaces.
+#
+# Section 2.1 refuses MPL, LGPL, GPL, AGPL and CC BY-SA, and the owner excludes
+# the whole GNU family, so the GNU Free Documentation License (GFDL) too. It
+# accepts CDDL for XNU's DTrace files only (ADR-22); no tree here carries them,
+# so CDDL is not listed and needs an entry when DTrace is vendored.
+
+allow 0BSD
+allow APSL-1.0
+allow APSL-1.1
+allow APSL-1.2
+allow APSL-2.0
+allow BSD-2-Clause
+allow BSD-3-Clause
+allow BSD-4-Clause
+# The deprecated SPDX spellings FreeBSD and NetBSD files carry (ADR-55); each
+# is BSD-2-Clause with a third clause only in an unrelated file, and the tree
+# takes the code under BSD-2-Clause.
+allow BSD-2-Clause-FreeBSD
+allow BSD-2-Clause-NetBSD
+allow MIT
+# The SunPro notice ("Permission to use, copy, modify, and distribute this
+# software is freely granted, provided that this notice is preserved") that
+# FreeBSD msun's fdlibm-derived sources carry (ADR-121).
+allow SunPro
+allow Apache-2.0
+allow Zlib
+allow ISC
+allow CC0-1.0
+allow LicenseRef-PublicDomain
+allow BSL-1.0
+allow FTL
+allow libpng-2.0
+allow X11
+allow bzip2-1.0.6
+allow IJG
+allow libtiff
+allow ZSH
+allow curl
+allow Less
+allow SCOWL
+allow OpenSSL
+allow Unicode-3.0
+
+prohibit MPL
+prohibit GPL
+prohibit LGPL
+prohibit AGPL
+prohibit CC-BY-SA
+prohibit GFDL
+
+text AGPL GNU AFFERO GENERAL PUBLIC LICENSE
+text LGPL GNU LESSER GENERAL PUBLIC LICENSE
+text LGPL GNU LIBRARY GENERAL PUBLIC LICENSE
+text GPL GNU GENERAL PUBLIC LICENSE
+text MPL MOZILLA PUBLIC LICENSE
+text CC-BY-SA ATTRIBUTION-SHAREALIKE
+text GFDL GNU FREE DOCUMENTATION LICENSE
+# The Debian copyright format names a licence by short name only, and
+# byacc's package/debian/copyright did so for config.guess.
+text GPL LICENSE: GPL
+text LGPL LICENSE: LGPL
+text AGPL LICENSE: AGPL
+text GFDL LICENSE: GFDL
+
+exception LLVM-exception

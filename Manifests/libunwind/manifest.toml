@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libunwind -> libunwind.dylib, the unwind runtime, built from the pinned
+# LLVM 21.1.6 libunwind tree (ADR-153). The source list is the shared
+# library's in Libraries/libunwind/src/CMakeLists.txt minus the wasm and AIX
+# sources. Linux-only pieces are not compiled because the target is Darwin.
+# The C sources build with -fexceptions and the C++ ones with -fno-rtti,
+# -fno-exceptions and no C++ standard library, as CMakeLists.txt does.
+
+name    = "libunwind"
+layer   = "foundation"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libunwind"
+
+sources = [
+    "src/libunwind.cpp",
+    "src/Unwind-EHABI.cpp",
+    "src/Unwind-seh.cpp",
+    "src/UnwindLevel1.c",
+    "src/UnwindLevel1-gcc-ext.c",
+    "src/Unwind-sjlj.c",
+    "src/UnwindRegistersRestore.S",
+    "src/UnwindRegistersSave.S",
+]
+
+install_name          = "/usr/lib/system/libunwind.dylib"
+current_version       = "21.1.6"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    "include",
+    "src",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libunwind.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "libplatform-headers",
+    "libplatform",
+    "libmalloc",
+    "AppleFeatures",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+]

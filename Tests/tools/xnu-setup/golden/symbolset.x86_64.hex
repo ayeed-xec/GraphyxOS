@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What kextsymboltool must write for -arch x86_64 from the imports
+# _a _c _old _wx _wy _zz and the exports "_a", "_b:_c", "_old -obsolete",
+# "_w*": the load commands, and the symbol and string tables that start one
+# 4 KiB page into the file. Assembled by hand from <mach-o/loader.h> and
+# <mach-o/nlist.h>. The 16 bytes of LC_UUID are left out here; the test
+# derives them from the rest of the file.
+#
+# mach_header_64
+cf fa ed fe          # MH_MAGIC_64
+07 00 00 01          # CPU_TYPE_X86_64
+03 00 00 00          # CPU_SUBTYPE_X86_64_ALL
+0b 00 00 00          # MH_KEXT_BUNDLE
+03 00 00 00          # ncmds
+78 00 00 00          # sizeofcmds 72 + 24 + 24
+02 00 00 00          # MH_INCRLINK
+00 00 00 00          # reserved
+# segment_command_64
+19 00 00 00 48 00 00 00                             # LC_SEGMENT_64, 72 bytes
+5f 5f 4c 49 4e 4b 45 44 49 54 00 00 00 00 00 00     # "__LINKEDIT"
+00 00 00 00 00 00 00 00                             # vmaddr
+6c 00 00 00 00 00 00 00                             # vmsize: 5 * 16 + 28
+00 10 00 00 00 00 00 00                             # fileoff
+6c 00 00 00 00 00 00 00                             # filesize
+01 00 00 00 01 00 00 00                             # maxprot, initprot: read
+00 00 00 00 04 00 00 00                             # nsects 0, SG_NORELOC
+# symtab_command
+02 00 00 00 18 00 00 00                             # LC_SYMTAB, 24 bytes
+00 10 00 00 05 00 00 00                             # symoff 4096, nsyms 5
+50 10 00 00 1c 00 00 00                             # stroff 4176, strsize 28
+# uuid_command, without its uuid
+1b 00 00 00 18 00 00 00
+# nlist_64 x 5, at 4096: n_strx, n_type, n_sect, n_desc, n_value
+04 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00     # _a: N_UNDF|N_EXT
+07 00 00 00 0b 00 00 00 0a 00 00 00 00 00 00 00     # _b: N_INDR|N_EXT, value = strx of _c
+0d 00 00 00 01 00 20 00 00 00 00 00 00 00 00 00     # _old: N_DESC_DISCARDED
+12 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00     # _wx
+16 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00     # _wy
+# string table, at 4176: four zero bytes, the names, padding to 4
+00 00 00 00
+5f 61 00 5f 62 00 5f 63 00 5f 6f 6c 64 00 5f 77 78 00 5f 77 79 00
+00 00

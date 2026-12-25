@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SPAKE2+ (RFC 9383) in Kernel/libcc_kext: Appendix C's P-256/SHA-256 vector
+# end to end, a handshake the RFC does not fix, and the refusal paths.
+name   = "libcc_kext_spake"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_spake: 50 passed, 0 failed"

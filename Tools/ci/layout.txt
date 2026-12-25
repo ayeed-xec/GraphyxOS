@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The tree holds only the layout of Docs/DESIGN.md 3.2 (ADR-30), in the form
+# Tools/ci/check-layout.sh reads. One directory per line, as "<kind> <path>".
+#
+#   dir    a container that builds nothing; it holds no manifest.toml, and
+#          every subdirectory in it is declared here
+#   group  a container whose subdirectories are declared here
+#   comp   a component's source root (ADR-71): an upstream project as its tag
+#          has it, or our own src/ and include/. Its manifest.toml, PROVENANCE
+#          and patches are in Manifests/<name>/, never in the folder itself.
+#          The folder is absent when the component builds another one's sources
+#          (libcorecrypto builds Kernel/libcc_kext)
+#   tool   a stage-1 recipe under Tools/toolchain: its manifest.toml and
+#          _PROVENANCE sit beside its build scripts, because the LLVM cache key
+#          hashes them there (ADR-71)
+#   part   a non-component subtree: tests, CI gates and build steps, whose
+#          contents are free-form because the globs of gates.sh name them
+#   new    not created yet; it must stay absent until its first component
+#          lands, and then it becomes a comp or a group
+#
+# The gate also refuses a "Legacy" path anywhere in the tree: the old GRAPHYX
+# desktop tree is not parked in the tree, it is read from history at commit
+# 5112c72bc and named old:<path>. Add a directory here and in DESIGN.md 3.2
+# together; the gate checks the two against each other.
+#
+# A directory that the target needs and no component fills yet is declared dir
+# and carries a README saying what lands there (DESIGN.md 3.2), so the shape of
+# the tree is visible now and the README answers "what goes here" without a
+# design document open.
+
+dir   Docs
+dir   Docs/design
+part  Docs/design/apfs
+part  Docs/design/archive
+part  Docs/design/w2d
+part  Docs/spec
+
+new   Images
+
+dir   Kernel
+comp  Kernel/xnu
+comp  Kernel/xnu-headers
+comp  Kernel/libsyscall-headers
+comp  Kernel/libsyscall
+comp  Kernel/libcc_kext
+comp  Kernel/libapfs
+comp  Kernel/libfirehose_kernel
+dir   Kernel/Extensions
+comp  Kernel/Extensions/ACPIPlatform
+comp  Kernel/Extensions/Image4
+comp  Kernel/Extensions/Pthread
+comp  Kernel/Extensions/IOUSBFamily
+comp  Kernel/Extensions/IOUSBFamily-headers
+comp  Kernel/Extensions/IOFireWireFamily
+comp  Kernel/Extensions/IOFireWireFamily-headers
+
+dir   Boot
+part  Boot/elf2pe
+part  Boot/include
+part  Boot/loader
+part  Boot/mkfat
+part  Boot/mkkernel
+part  Boot/testkernel
+
+group Libraries
+comp  Libraries/libhello
+comp  Libraries/libcorecrypto
+comp  Libraries/libcorecrypto_static
+comp  Libraries/libSystem
+comp  Libraries/libSystem-headers
+comp  Libraries/objc4
+comp  Libraries/dyld
+comp  Libraries/Libc
+comp  Libraries/libc_dyld
+comp  Libraries/libCrashReporterClient
+comp  Libraries/libclosure
+comp  Libraries/libclosure_static
+comp  Libraries/compiler-rt
+comp  Libraries/compiler-rt_static
+comp  Libraries/libcxx
+comp  Libraries/libcxxabi
+comp  Libraries/libdispatch
+comp  Libraries/libsystem_m
+comp  Libraries/libsystem_m_static
+comp  Libraries/libkeymgr
+comp  Libraries/msun
+comp  Libraries/libmalloc
+comp  Libraries/libmalloc_static
+comp  Libraries/libmach_o
+comp  Libraries/libplatform
+comp  Libraries/libplatform_dyld
+comp  Libraries/libpthread
+comp  Libraries/libpthread_static
+comp  Libraries/libpthread_dyld
+comp  Libraries/libdyld
+comp  Libraries/libamfi
+comp  Libraries/libsystem_sandbox_static
+comp  Libraries/libsyscall_static
+comp  Libraries/AvailabilityVersions
+comp  Libraries/AppleFeatures
+comp  Libraries/architecture
+comp  Libraries/CarbonHeaders
+comp  Libraries/CarbonHeaders-headers
+comp  Libraries/TargetConditionals
+comp  Libraries/libsystem_trace
+comp  Libraries/libsystem_trace-headers
+comp  Libraries/libcache
+comp  Libraries/libcommonCrypto
+comp  Libraries/libcopyfile
+comp  Libraries/libmacho
+comp  Libraries/libmacho-headers
+comp  Libraries/libremovefile
+comp  Libraries/libsystem_asl
+comp  Libraries/libsystem_collections
+comp  Libraries/libsystem_configuration
+comp  Libraries/libsystem_coreservices
+comp  Libraries/libsystem_coreservices-headers
+comp  Libraries/libsystem_darwin
+comp  Libraries/libsystem_dnssd
+comp  Libraries/libsystem_info
+comp  Libraries/libsystem_notify
+comp  Libraries/libsystem_sandbox
+comp  Libraries/libunwind
+comp  Libraries/libxpc
+comp  Libraries/Libc-headers
+comp  Libraries/libcxx-headers
+comp  Libraries/libsystem_m-headers
+comp  Libraries/liblaunch-headers
+comp  Libraries/dyld-headers
+comp  Libraries/libclosure-headers
+comp  Libraries/libdispatch-headers
+comp  Libraries/libmalloc-headers
+comp  Libraries/libplatform-headers
+comp  Libraries/libpthread-headers
+comp  Libraries/objc4-headers
+
+group Frameworks
+comp  Frameworks/AppKit
+comp  Frameworks/CoreFoundation
+comp  Frameworks/CoreFoundation-headers
+comp  Frameworks/CoreGraphics
+comp  Frameworks/CoreText
+comp  Frameworks/IOKitUser
+comp  Frameworks/IOKitUser-headers
+comp  Frameworks/Security
+
+dir   PrivateFrameworks
+dir   Services
+comp  Services/configd
+comp  Services/Libnotify
+comp  Services/mDNSResponder
+dir   Commands
+comp  Commands/adv_cmds
+comp  Commands/diskdev_cmds
+comp  Commands/file_cmds
+comp  Commands/kext_tools
+comp  Commands/misc_cmds
+comp  Commands/network_cmds
+comp  Commands/shell_cmds
+comp  Commands/system_cmds
+comp  Commands/text_cmds
+dir   Applications
+dir   Manifests
+dir   SDK
+dir   Toolchain
+
+dir   Tools
+part  Tools/apfs
+part  Tools/ci
+part  Tools/fetch
+comp  Tools/iig
+part  Tools/kernelcache
+comp  Tools/mig
+comp  Tools/xnu-setup
+part  Tools/forge
+group Tools/toolchain
+part  Tools/toolchain/buildtools
+tool  Tools/toolchain/byacc
+tool  Tools/toolchain/bmake
+tool  Tools/toolchain/chimerautils
+tool  Tools/toolchain/compiler-rt-kext
+tool  Tools/toolchain/config
+tool  Tools/toolchain/ld64
+tool  Tools/toolchain/libdispatch
+tool  Tools/toolchain/llvm
+tool  Tools/toolchain/unifdef
+
+dir   Tests
+part  Tests/apps
+part  Tests/boot
+dir   Tests/conformance
+part  Tests/fixtures
+part  Tests/gates
+part  Tests/host
+part  Tests/iig
+part  Tests/kexts
+part  Tests/probes
+part  Tests/forge
+part  Tests/toolchain
+part  Tests/tools
+part  Tests/userland

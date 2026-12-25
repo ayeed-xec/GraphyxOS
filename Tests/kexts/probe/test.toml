@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "kext-probe"
+kind = "script"
+run = "bash run.sh"
+expect = "kext-probe: 6 passed, 0 failed"

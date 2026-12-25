@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# /usr/lib/system/libdyld.dylib: dyld's stable API dylib (Xcode target
+# libdyld.dylib in Libraries/dyld/dyld.xcodeproj, configs/libdyld.xcconfig).
+# Its 21 sources are the libdyld group and the introspection and lsl files it
+# compiles into itself; the survey and coverage notes are in
+# Manifests/libdyld/sources.md.
+#
+# Apple links libsystem_platform, libsystem_malloc, libsystem_c,
+# libsystem_pthread, libxpc, libsystem_blocks, libsystem_kernel, libdispatch
+# and libcompiler_rt upward and libCrashReporterClient statically. Here
+# `deps.upward` names the GRAPHYX components for those libraries (ADR-133):
+# each producer's `.tbd` text stub becomes a Mach-O stub dylib that Apple's
+# ld64 reads for the upward load, so the real dylib that loads at runtime is
+# the producer's own. libxpc is not built yet, so it is left out until its
+# component exists; libpthread_dyld stays internal because the two
+# __pthread_atomic_xchg_* helpers live only in its VARIANT_DYLD objects.
+# libcorecrypto_static and compiler-rt_static are static archives; libmach_o,
+# libCrashReporterClient and the C++ runtime are linked statically.
+
+name    = "libdyld"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+source_root = "Libraries/dyld"
+install_name = "/usr/lib/system/libdyld.dylib"
+install_path = "/usr/lib/system"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella = "System"
+
+sources = [
+    "common/CRC32c.cpp",
+    "common/CachePatching.cpp",
+    "common/Diagnostics.cpp",
+    "common/DyldSharedCache.cpp",
+    "common/FileManager.cpp",
+    "common/MachOFile.cpp",
+    "common/MachOLayout.cpp",
+    "common/MachOLoaded.cpp",
+    "common/ProcessAtlas.cpp",
+    "common/SafeVMPrimitives.cpp",
+    "common/TargetPolicy.cpp",
+    "common/Utilities.cpp",
+    "libdyld/LibSystemHelpers.cpp",
+    "libdyld/ThreadLocalVariables.cpp",
+    "libdyld/dyld_process_info.cpp",
+    "libdyld/dyld_process_info_notify.cpp",
+    "libdyld/libdyldGlue.cpp",
+    "libdyld/threadLocalHelpers.s",
+    "libdyld/utils.cpp",
+    "libdyld_introspection/dyld_introspection.cpp",
+    "lsl/Allocator.cpp",
+    "lsl/PVLEInt64.cpp",
+]
+
+include_dirs = ["dyld", "common", "mach_o", "lsl", "include", "include/mach-o", "cache_builder", "other-tools", "libdyld"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["PrebuiltLoader_version.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/dyld/include/PrebuiltLoader_version.h", "$out"]
+
+[[generate]]
+outputs = ["CrashReporterClient.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libCrashReporterClient/include/CrashReporterClient.h", "$out"]
+
+# getsectiondata() is clean-room (Docs/spec/getsectiondata.md): dyld has no
+# source for it, and nothing in libdyld references it, so it is compiled into
+# the dylib itself rather than archived where the linker would not pull it.
+[[generate]]
+outputs = ["getsectiondata.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libdyld/getsectiondata.c", "$out"]
+
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]
+
+[[file_flags]]
+files  = ["**.cpp"]
+cflags = ["-std=c++20", "-fno-exceptions", "-fno-rtti"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include", "TargetConditionals.h"]
+ldflags = [
+    "-no_inits", "-data_const",
+    "-unexported_symbol", "__ZNSt3*",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-Xclang", "-target-feature", "-Xclang", "+mte",
+    "-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1",
+    "-include", "TargetConditionals.h",
+]
+ldflags = [
+    "-no_inits", "-data_const",
+    "-unexported_symbol", "__ZNSt3*",
+]
+
+[exports]
+libs = ["libdyld.dylib"]
+
+[deps]
+upward = [
+    "Libc",
+    "libclosure",
+    "libdispatch",
+    "libmalloc",
+    "libplatform",
+    "libpthread",
+    "libsyscall",
+]
+internal = [
+    "libmach_o",
+    "libcxx",
+    "libcxxabi",
+    "libCrashReporterClient",
+    "libpthread_dyld",
+    "libcorecrypto_static",
+    "compiler-rt_static",
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "liblaunch-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libmalloc-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libSystem-headers",
+    "libcxx-headers",
+    "dyld-headers",
+    "AppleFeatures",
+]

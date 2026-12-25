@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# S02 `forge test toolchain`: build the fixture for both Darwin targets; forge runs
+# the Mach-O assertion after each link.
+name   = "toolchain"
+kind   = "build"
+run    = "toolchain-fixture"
+arches = ["x86_64", "arm64"]

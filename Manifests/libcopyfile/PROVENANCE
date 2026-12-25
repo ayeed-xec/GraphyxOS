@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/copyfile.git
+* Tag: copyfile-240
+* Commit: 9f91eb6ced021952278816cdc76ad68da8631ccb
+* Upstream URL: https://github.com/apple-oss-distributions/copyfile
+* Files vendored: the whole tree at the tag into Libraries/libcopyfile.
+* License: APSL-2.0
+* Local patches: Manifests/libcopyfile/patches

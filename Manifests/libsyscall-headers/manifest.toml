@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libsyscall installs on macOS. libsyscall is the user side of the
+# kernel interface and is published inside xnu (Kernel/xnu/libsyscall); its
+# product is libsystem_kernel. `<unistd.h>`, `<mach/mach.h>` and
+# `<malloc/malloc.h>` include these headers, so they are a component of their
+# own that every libSystem project can compile against (ADR-90).
+#
+# installhdrs.txt is the list. Seventeen of the mach headers and
+# servers/netname.h are not in the tree: mig writes each from its .defs file,
+# as xcodescripts/mach_install_mig.sh does, and `forge syscalls mig-attributes`
+# (a port of xcodescripts/filter_mig.awk) then puts the availability
+# attributes of mach/add_attributes_to_mig.txt before the functions it names.
+#
+# mig's arguments are the script's: -novouchers, -DLIBSYSCALL_INTERFACE for
+# the public form of an interface, and -I osfmk for the .defs files a .defs
+# file includes. The script gives mig a 32-bit -arch, armv7 when arm64 is
+# among the architectures as it is for macOS; the headers mig writes here are
+# the same for every architecture. The script runs mig with -header alone and
+# lets it drop the user and server sources in its build directory; here they
+# go to /dev/null, since only the header is installed.
+name    = "libsyscall-headers"
+layer   = "kernel"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/xnu/libsyscall"
+install_list = "Manifests/libsyscall-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# mach_install_mig.sh, "special case because we only have one to do here":
+# no -DLIBSYSCALL_INTERFACE and no attribute filter.
+[[generate]]
+outputs = ["servers/netname.h"]
+inputs  = ["mach/servers/netname.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mig/clock.h"]
+inputs  = ["mach/clock.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/clock.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/clock.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/clock_priv.h"]
+inputs  = ["mach/clock_priv.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/clock_priv.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/clock_priv.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/clock_reply.h"]
+inputs  = ["mach/clock_reply.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/clock_reply.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/clock_reply.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/exc.h"]
+inputs  = ["mach/exc.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/exc.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/exc.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/host_priv.h"]
+inputs  = ["mach/host_priv.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/host_priv.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/host_priv.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/host_security.h"]
+inputs  = ["mach/host_security.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/host_security.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/host_security.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/mach_eventlink.h"]
+inputs  = ["mach/mach_eventlink.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_eventlink.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/mach_eventlink.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/mach_host.h"]
+inputs  = ["mach/mach_host.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_host.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/mach_host.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/mach_port.h"]
+inputs  = ["mach/mach_port.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_port.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/mach_port.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/mach_voucher.h"]
+inputs  = ["mach/mach_voucher.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_voucher.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/mach_voucher.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/memory_entry.h"]
+inputs  = ["mach/memory_entry.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/memory_entry.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/memory_entry.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/processor.h"]
+inputs  = ["mach/processor.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/processor.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/processor.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/processor_set.h"]
+inputs  = ["mach/processor_set.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/processor_set.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/processor_set.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/task.h"]
+inputs  = ["mach/task.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/task.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/task.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/thread_act.h"]
+inputs  = ["mach/thread_act.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/thread_act.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/thread_act.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/vm_map.h"]
+inputs  = ["mach/vm_map.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/vm_map.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/vm_map.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]
+
+[[generate]]
+outputs = ["mig/mach_vm.h"]
+inputs  = ["mach/mach_vm.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-DLIBSYSCALL_INTERFACE", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_vm.h"]
+inputs  = ["mach/add_attributes_to_mig.txt", "gen:mig/mach_vm.h"]
+tool    = "forge"
+argv    = ["syscalls", "mig-attributes", "$in", "$out"]

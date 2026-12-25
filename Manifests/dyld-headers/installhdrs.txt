@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers dyld installs on macOS, as `forge` stages them (Tools/forge/src/install.rs
+# has the format). Read by hand from Libraries/dyld/dyld.xcodeproj/project.pbxproj
+# and Libraries/dyld/configs; the line numbers below are of that pin. The project
+# keeps its headers in file-system-synchronized groups, so a header's visibility
+# is in the `publicHeaders` / `privateHeaders` lists of the group's exception
+# set for a target, and Xcode copies each one flat into the target's
+# PUBLIC_HEADERS_FOLDER_PATH or PRIVATE_HEADERS_FOLDER_PATH. SYSTEM_PREFIX and
+# COPY_FILES_BASE_DIR are empty for macOS. No row is edited on the way: the
+# project sets no COPY_HEADERS_RUN_UNIFDEF and no script phase touches a header.
+
+# Target libdyld.dylib, `publicHeaders` of the `include` group (project.pbxproj
+# 3053-3058), into PUBLIC_HEADERS_FOLDER_PATH = /usr/include/mach-o
+# (configs/libdyld.xcconfig 11).
+* - usr/include/mach-o/dyld.h include/mach-o/dyld.h
+* - usr/include/mach-o/dyld_images.h include/mach-o/dyld_images.h
+* - usr/include/mach-o/fixup-chains.h include/mach-o/fixup-chains.h
+* - usr/include/mach-o/utils.h include/mach-o/utils.h
+
+# Target libdyld.dylib, copy-files phase "Install Public Headers (usr/include)"
+# (project.pbxproj 1517-1526, its one file at 3511-3517), dstPath
+# SECOND_PUBLIC_HEADERS_FOLDER_PATH = /usr/include (configs/libdyld.xcconfig 17).
+* - usr/include/dlfcn.h include/dlfcn.h
+
+# Target libdyld.dylib, `privateHeaders` of the `include` group (project.pbxproj
+# 3044-3052), into PRIVATE_HEADERS_FOLDER_PATH = /usr/local/include/mach-o
+# (configs/libdyld.xcconfig 13).
+* - usr/local/include/mach-o/dyld-interposing.h include/mach-o/dyld-interposing.h
+* - usr/local/include/mach-o/dyld_cache_format.h include/mach-o/dyld_cache_format.h
+* - usr/local/include/mach-o/dyld_introspection.h include/mach-o/dyld_introspection.h
+* - usr/local/include/mach-o/dyld_priv.h include/mach-o/dyld_priv.h
+* - usr/local/include/mach-o/dyld_process_info.h include/mach-o/dyld_process_info.h
+* - usr/local/include/mach-o/function-variant-macros.h include/mach-o/function-variant-macros.h
+* - usr/local/include/mach-o/utils_priv.h include/mach-o/utils_priv.h
+
+# Target libdyld.dylib, copy-files phase "Install Private Headers
+# (usr/local/include)" (project.pbxproj 1527-1536, its files at 3518-3543,
+# both filtered to the platforms that include macos), dstPath
+# SECOND_PRIVATE_HEADERS_FOLDER_PATH = /usr/local/include
+# (configs/libdyld.xcconfig 19).
+* - usr/local/include/dlfcn_private.h include/dlfcn_private.h
+* - usr/local/include/objc-shared-cache.h include/objc-shared-cache.h
+
+# Target libdsc, which the `libdyld` aggregate builds for macos:
+# `privateHeaders` of the `other-tools` group (project.pbxproj 2771-2774), into
+# PRIVATE_HEADERS_FOLDER_PATH = /usr/local/include/mach-o
+# (configs/libdsc.xcconfig 5).
+* - usr/local/include/mach-o/dsc_extractor.h other-tools/dsc_extractor.h
+* - usr/local/include/mach-o/dsc_iterator.h other-tools/dsc_iterator.h
+
+# cctools' SDK headers. Apple's cctools installs mach-o/{loader,nlist,fat}.h and
+# architecture/byte_order.h into the SDK, and cctools is not imported (GNU as,
+# GPL-2). xnu carries them in EXTERNAL_HEADERS; they are generated above from
+# the pinned tree and staged here (ADR-98).
+* - usr/include/mach-o/loader.h gen:mach-o/loader.h
+* - usr/include/mach-o/nlist.h gen:mach-o/nlist.h
+# The pinned xnu headers behind the two wrappers above. The public wrappers
+# include them, so they are staged beside them and not in usr/local/include.
+* - usr/include/mach-o/loader_xnu.h gen:mach-o/loader_xnu.h
+* - usr/include/mach-o/nlist_xnu.h gen:mach-o/nlist_xnu.h
+* - usr/include/mach-o/fat.h gen:mach-o/fat.h
+* - usr/include/mach-o/ranlib.h gen:mach-o/ranlib.h
+* - usr/include/mach-o/reloc.h gen:mach-o/reloc.h
+* - usr/include/mach-o/stab.h gen:mach-o/stab.h
+* - usr/include/mach-o/x86_64/reloc.h gen:mach-o/x86_64/reloc.h
+* - usr/include/mach-o/arm64/reloc.h gen:mach-o/arm64/reloc.h
+* - usr/include/architecture/byte_order.h gen:architecture/byte_order.h
+
+# Headers dyld includes that cctools or the macOS SDK would supply;
+# GRAPHYX's own, written from Docs/spec (mach-o-ldsyms.md, libamfi.md,
+# sandbox-private.md).
+* - usr/include/mach-o/ldsyms.h gen:mach-o/ldsyms.h
+* - usr/include/libamfi.h gen:libamfi.h
+* - usr/include/sandbox/private.h gen:sandbox/private.h

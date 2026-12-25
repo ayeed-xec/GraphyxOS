@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libpthread installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written by hand from the
+# libsystem_pthread target of Libraries/libpthread/libpthread.xcodeproj, whose
+# settings are xcodescripts/resolver.xcconfig, which includes pthread.xcconfig.
+# No other target marks a header Public or Private. SDK_INSTALL_HEADERS_ROOT
+# is set for DriverKit only, so it is empty here.
+
+# pthread.xcconfig: COPY_HEADERS_RUN_UNIFDEF = YES with
+# COPY_HEADERS_UNIFDEF_FLAGS, for the headers Xcode copies.
+set headers -U__PTHREAD_BUILDING_PTHREAD__
+# install-sys-headers.sh: `unifdef -t ${COPY_HEADERS_UNIFDEF_FLAGS}`.
+set sys -t -U__PTHREAD_BUILDING_PTHREAD__
+
+# The Headers build phase, files with ATTRIBUTES = (Public, ): copied flat to
+# PUBLIC_HEADERS_FOLDER_PATH = usr/include/pthread.
+* headers usr/include/pthread/introspection.h include/pthread/introspection.h
+* headers usr/include/pthread/pthread.h include/pthread/pthread.h
+* headers usr/include/pthread/pthread_impl.h include/pthread/pthread_impl.h
+* headers usr/include/pthread/pthread_spis.h include/pthread/pthread_spis.h
+* headers usr/include/pthread/qos.h include/pthread/qos.h
+* headers usr/include/pthread/sched.h include/pthread/sched.h
+* headers usr/include/pthread/spawn.h include/pthread/spawn.h
+* headers usr/include/pthread/stack_np.h include/pthread/stack_np.h
+
+# The Headers build phase, files with ATTRIBUTES = (Private, ): copied flat to
+# PRIVATE_HEADERS_FOLDER_PATH = usr/local/include/pthread.
+* headers usr/local/include/pthread/dependency_private.h private/pthread/dependency_private.h
+* headers usr/local/include/pthread/introspection_private.h private/pthread/introspection_private.h
+* headers usr/local/include/pthread/jit_private.h private/pthread/jit_private.h
+* headers usr/local/include/pthread/posix_sched.h private/pthread/posix_sched.h
+* headers usr/local/include/pthread/private.h private/pthread/private.h
+* headers usr/local/include/pthread/qos_private.h private/pthread/qos_private.h
+* headers usr/local/include/pthread/spinlock_private.h private/pthread/spinlock_private.h
+* headers usr/local/include/pthread/tsd_private.h private/pthread/tsd_private.h
+* headers usr/local/include/pthread/workgroup_private.h private/pthread/workgroup_private.h
+* headers usr/local/include/pthread/workqueue_private.h private/pthread/workqueue_private.h
+
+# The "Install sys headers" phase, xcodescripts/install-sys-headers.sh:
+# `install_headers "include/sys" "/usr/include"` copies the whole folder. A
+# file a later tag adds to it needs a row here.
+* sys usr/include/sys/_pthread/_pthread_attr_t.h include/sys/_pthread/_pthread_attr_t.h
+* sys usr/include/sys/_pthread/_pthread_cond_t.h include/sys/_pthread/_pthread_cond_t.h
+* sys usr/include/sys/_pthread/_pthread_condattr_t.h include/sys/_pthread/_pthread_condattr_t.h
+* sys usr/include/sys/_pthread/_pthread_key_t.h include/sys/_pthread/_pthread_key_t.h
+* sys usr/include/sys/_pthread/_pthread_mutex_t.h include/sys/_pthread/_pthread_mutex_t.h
+* sys usr/include/sys/_pthread/_pthread_mutexattr_t.h include/sys/_pthread/_pthread_mutexattr_t.h
+* sys usr/include/sys/_pthread/_pthread_once_t.h include/sys/_pthread/_pthread_once_t.h
+* sys usr/include/sys/_pthread/_pthread_rwlock_t.h include/sys/_pthread/_pthread_rwlock_t.h
+* sys usr/include/sys/_pthread/_pthread_rwlockattr_t.h include/sys/_pthread/_pthread_rwlockattr_t.h
+* sys usr/include/sys/_pthread/_pthread_t.h include/sys/_pthread/_pthread_t.h
+* sys usr/include/sys/_pthread/_pthread_types.h include/sys/_pthread/_pthread_types.h
+* sys usr/include/sys/qos.h include/sys/qos.h
+
+# The same script: `install_headers "private/sys" "/usr/local/include"`.
+* sys usr/local/include/sys/qos_private.h private/sys/qos_private.h
+
+# The "Symlink Old Header Location" phase, xcodescripts/install-symlinks.sh:
+# each of these is a symbolic link to the header named in `from`. The list has
+# no link row, so a second copy is staged, through the flags its target gets.
+* headers usr/include/pthread.h include/pthread/pthread.h
+* headers usr/include/pthread_impl.h include/pthread/pthread_impl.h
+* headers usr/include/pthread_spis.h include/pthread/pthread_spis.h
+* headers usr/include/sched.h include/pthread/sched.h
+* headers usr/local/include/posix_sched.h private/pthread/posix_sched.h
+* headers usr/local/include/pthread_spinlock.h private/pthread/spinlock_private.h
+* headers usr/local/include/pthread_workqueue.h private/pthread/workqueue_private.h
+
+# The same script links System.framework/Versions/B/PrivateHeaders/
+# pthread_machdep.h to usr/local/include/pthread/tsd_private.h. It is staged
+# at System.framework/PrivateHeaders, without the Versions/B level, as
+# Manifests/xnu-headers stages that folder.
+* headers System/Library/Frameworks/System.framework/PrivateHeaders/pthread_machdep.h private/pthread/tsd_private.h

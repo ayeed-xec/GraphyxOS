@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: GRAPHYX libcorecrypto seeds one global rng returned by ccrng_get() and
+# ccrng_uniform(rng, bound) returns the value; Apple 10.x ccrng(&err) takes an
+# error out-parameter and ccrng_uniform writes the value to an out-argument.
+# Adapt the two calls so arc4random builds against the corecrypto in this tree
+# without touching Libraries/libcorecrypto (ADR-118).
+diff --git a/gen/FreeBSD/arc4random.c b/gen/FreeBSD/arc4random.c
+--- a/gen/FreeBSD/arc4random.c
++++ b/gen/FreeBSD/arc4random.c
+@@ -61,17 +61,12 @@ static struct ccrng_state *rng;
+ static void
+ arc4_init(void)
+ {
+-	int err;
+-
+ 	if (rng != NULL) return;
+ 
+-	rng = ccrng(&err);
++	/* GRAPHYX corecrypto's singleton; it returns NULL until seeded. */
++	rng = ccrng_get();
+ 	if (rng == NULL) {
+-#if OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE
+-		os_crash("arc4random: unable to get ccrng() handle (%d)", err);
+-#else
+ 		os_crash("arc4random: unable to get ccrng() handle");
+-#endif
+ 	}
+ }
+ 
+@@ -107,12 +102,8 @@ arc4random_stir(void)
+ uint32_t
+ arc4random_uniform(uint32_t upper_bound)
+ {
+-	uint64_t rand;
+-
+ 	arc4_init();
+-	ccrng_uniform(rng, upper_bound, &rand);
+-
+-	return (uint32_t)rand;
++	return (uint32_t)ccrng_uniform(rng, upper_bound);
+ }
+ 
+ __private_extern__ void

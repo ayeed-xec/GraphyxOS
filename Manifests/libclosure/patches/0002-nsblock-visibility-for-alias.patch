@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the six NSBlock classes are marked visibility("hidden") for ld64, whose
+# -alias_list still exports the Blocks.alias names as globals. ld64.lld has
+# only -alias and it copies the target's hidden visibility, so the aliases
+# come out non-external. Default visibility lets the aliases export; ADR-104.
+diff --git a/data.m b/data.m
+--- a/data.m
++++ b/data.m
+@@ -24,7 +24,7 @@
+ @class NSZone;
+ 
+ // the class for stack instances created by block expressions
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSStackBlock__ : NSObject
+ @end
+ 
+@@ -48,7 +48,7 @@
+ @end
+ 
+ // the class for Blocks copied under retain/release (non-GC) scenarios
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSMallocBlock__ : NSObject
+ @end
+ 
+@@ -80,7 +80,7 @@
+ 
+ // the class for Blocks copied under GC scenarios
+ // Note: even though we no longer support garbage collection, we leave this in for compatibility reasons.
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSAutoBlock__ : NSObject
+ @end
+ 
+@@ -98,7 +98,7 @@
+ @end
+ 
+ // inherit copy methods
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSFinalizingBlock__ : __NSAutoBlock__
+ @end
+ 
+@@ -134,7 +134,7 @@
+ #pragma GCC diagnostic pop
+ 
+ // the class for blocks in global scope
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSGlobalBlock__ : NSObject
+ @end
+ 
+@@ -172,7 +172,7 @@
+ 
+ // The following class is not a Block but rather a wrapper object around a __block variable.
+ //
+-__attribute__((objc_nonlazy_class, visibility("hidden")))
++__attribute__((objc_nonlazy_class))
+ @interface __NSBlockVariable__ : NSObject
+ {
+     //struct Block_byref, minus the duplicated isa

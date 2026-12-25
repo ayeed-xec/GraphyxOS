@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libkern's crypto wrappers dereference g_crypto_funcs, which stays NULL
+#      until register_crypto_functions() runs, and read_random() and
+#      random_cpu_init() need the PRNG register_and_init_prng() installs.
+#      Apple's corecrypto kext (com.apple.kec.corecrypto, a kernel external
+#      component) makes both calls from its start routine, which
+#      KLDBootstrap::loadKernelExternalComponents() runs during IOKit
+#      bootstrap. GRAPHYX links its own corecrypto, Kernel/libcc_kext
+#      (ADR-12, ADR-63), into the kernel instead, so no kext starts; the patch
+#      makes the two registrations at the top of that function, the point the
+#      kext would have reached, with the table and the PRNG the library
+#      provides (<corecrypto/cckext.h>).
+# fate: delete if corecrypto ever ships as a loadable kernel external
+#       component again, whose start routine then registers itself.
+--- a/libsa/bootstrap.cpp
++++ b/libsa/bootstrap.cpp
+@@ -30,6 +30,13 @@
+ #include <libkern/kernel_mach_header.h>
+ #include <libkern/prelink.h>
+ #include <libkern/crypto/sha2.h>
++#include <libkern/crypto/register_crypto.h>
++#include <corecrypto/cckext.h>
++#include <corecrypto/cckprng.h>
++/* osfmk/prng/random.h declares this, but that header includes
++ * kern/simple_lock.h inside its __BEGIN_DECLS and so cannot be compiled as
++ * C++; the declaration is repeated here with the same signature. */
++void register_and_init_prng(struct cckprng_ctx *ctx, const struct cckprng_funcs *funcs);
+ }
+ 
+ #define IOKIT_ENABLE_SHARED_PTR
+@@ -618,6 +625,20 @@
+ 	    kOSKextLogLoadFlag,
+ 	    "Loading Kernel External Components.");
+ 
++	/*
++	 * corecrypto is linked into this kernel rather than loaded as the
++	 * com.apple.kec.corecrypto external component, so no kext start routine
++	 * registers it. Register it here, where that component would have
++	 * started: before any other external component and before personalities
++	 * reach the IOCatalogue, on the boot CPU.
++	 */
++	if (register_crypto_functions(cckeckext_crypto_functions()) != 0) {
++		panic("corecrypto: crypto functions already registered");
++	}
++	struct cckprng_ctx *prng_ctx = NULL;
++	const struct cckprng_funcs *prng_funcs = cckeckext_kprng_funcs(&prng_ctx);
++	register_and_init_prng(prng_ctx, prng_funcs);
++
+ 	extensionsDict = OSKext::copyKexts();
+ 	if (!extensionsDict) {
+ 		return;

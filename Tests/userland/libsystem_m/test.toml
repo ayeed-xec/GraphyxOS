@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_m.dylib, built by forge from the pinned FreeBSD msun tree and the
+# clean-room Darwin layer for both targets: its identity, declared sibling
+# link, link subset, exact export list from Docs/spec/libsystem_m-exports.md,
+# core math/complex/fenv exports, and a syntax probe of the public math
+# headers. run.sh lists the checks.
+name    = "libsystem_m"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "libsystem_m: 12 passed, 0 failed"

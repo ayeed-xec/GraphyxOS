@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Which VENDORS entry pins a manifest's source_root. forge (vendors::pin_for)
+# builds from that entry and tests its lookup against these cases.
+# `pin` is the entry's path; a case without one has no entry.
+
+vendors = """
+[[vendor]]
+name = "xnu"
+path = "Kernel/xnu"
+
+[[vendor]]
+name = "kernel"
+path = "Kernel"
+
+[[vendor]]
+name = "llvm"
+path = "Toolchain/llvm"
+fetch = true
+
+[[vendor]]
+name = "libs"
+path = "Libraries"
+
+[[vendor]]
+name = "libdispatch"
+path = "Libraries/libdispatch"
+"""
+
+[[case]]
+source_root = "Kernel/xnu"
+pin = "Kernel/xnu"
+
+[[case]]
+source_root = "Kernel/xnu/libkern"
+pin = "Kernel/xnu"
+
+# The first entry that holds the path, in file order, even where a later
+# one holds it more closely.
+[[case]]
+source_root = "Libraries/libdispatch/src"
+pin = "Libraries"
+
+# A name prefix is not a directory above.
+[[case]]
+source_root = "Kernel/xnu-old"
+pin = "Kernel"
+
+# A fetched tree is never a component's source.
+[[case]]
+source_root = "Toolchain/llvm"
+
+[[case]]
+source_root = "Tools/forge"

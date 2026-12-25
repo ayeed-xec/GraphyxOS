@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "text_cmds"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "executable"
+sources = []

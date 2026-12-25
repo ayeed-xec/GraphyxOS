@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers CoreFoundation installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from HEADERS and PRIVATE_HEADERS of
+# Frameworks/CoreFoundation/Makefile, the Darwin makefile of the adopted tree,
+# which installs them flat into the framework's Headers and PrivateHeaders.
+# No header is run through unifdef (the makefile copies them), so every row is a plain copy.
+
+# HEADERS: CoreFoundation.framework/Versions/A/Headers
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFArray.h CFArray.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFAvailability.h CFAvailability.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFBag.h CFBag.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFBase.h CFBase.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFBinaryHeap.h CFBinaryHeap.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFBitVector.h CFBitVector.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFBundle.h CFBundle.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFByteOrder.h CFByteOrder.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFCalendar.h CFCalendar.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFCharacterSet.h CFCharacterSet.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFData.h CFData.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFDate.h CFDate.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFDateFormatter.h CFDateFormatter.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFDictionary.h CFDictionary.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFError.h CFError.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFLocale.h CFLocale.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFMachPort.h CFMachPort.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFMessagePort.h CFMessagePort.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFNumber.h CFNumber.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFNumberFormatter.h CFNumberFormatter.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFPlugIn.h CFPlugIn.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFPlugInCOM.h CFPlugInCOM.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFPreferences.h CFPreferences.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFPropertyList.h CFPropertyList.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFRunLoop.h CFRunLoop.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFSet.h CFSet.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFSocket.h CFSocket.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFStream.h CFStream.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFString.h CFString.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFStringEncodingExt.h CFStringEncodingExt.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFTimeZone.h CFTimeZone.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFTree.h CFTree.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFURL.h CFURL.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFURLAccess.h CFURLAccess.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFUUID.h CFUUID.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFUserNotification.h CFUserNotification.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFUtilities.h CFUtilities.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFXMLNode.h CFXMLNode.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CFXMLParser.h CFXMLParser.h
+* - System/Library/Frameworks/CoreFoundation.framework/Headers/CoreFoundation.h CoreFoundation.h
+
+# PRIVATE_HEADERS: CoreFoundation.framework/Versions/A/PrivateHeaders
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFBundlePriv.h CFBundlePriv.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFBurstTrie.h CFBurstTrie.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFCharacterSetPriv.h CFCharacterSetPriv.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFError_Private.h CFError_Private.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFICULogging.h CFICULogging.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFLogUtilities.h CFLogUtilities.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFPriv.h CFPriv.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFRuntime.h CFRuntime.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStorage.h CFStorage.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStreamAbstract.h CFStreamAbstract.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStreamInternal.h CFStreamInternal.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStreamPriv.h CFStreamPriv.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStringDefaultEncoding.h CFStringDefaultEncoding.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStringEncodingConverter.h CFStringEncodingConverter.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFStringEncodingConverterExt.h CFStringEncodingConverterExt.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFUniChar.h CFUniChar.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFUnicodeDecomposition.h CFUnicodeDecomposition.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/CFUnicodePrecomposition.h CFUnicodePrecomposition.h
+* - System/Library/Frameworks/CoreFoundation.framework/PrivateHeaders/ForFoundationOnly.h ForFoundationOnly.h

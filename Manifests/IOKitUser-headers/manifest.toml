@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers IOKitUser installs into IOKit.framework and
+# usr/local/include: IOKitLib.h, IOCFPlugIn.h and the subprojects'.
+#
+# Headers only (ADR-96): the layer is that of the lowest component that
+# compiles against them, as every header of Apple's SDK is there before
+# anything links; installhdrs.txt says where each row comes from.
+name    = "IOKitUser-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Frameworks/IOKitUser"
+install_list = "Manifests/IOKitUser-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

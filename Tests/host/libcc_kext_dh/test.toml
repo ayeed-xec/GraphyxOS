@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# `ccdh` over Curve25519 in Kernel/libcc_kext: RFC 7748 section 6.1's exchange
+# in both directions, and the rejections the header promises — short keys, a
+# low-order public point, a NULL length.
+name   = "libcc_kext_dh"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_dh: 8 passed, 0 failed"

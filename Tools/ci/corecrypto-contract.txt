@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libcc_kext units that do not compile against the shipped
+# corecrypto headers in Kernel/libcc_kext/include/corecrypto alone.
+# Regenerate with: Tools/ci/check-corecrypto-contract.sh --write
+# The list may only shrink: a unit that compiles must be removed
+# from it, and the gate fails on an entry that is stale.

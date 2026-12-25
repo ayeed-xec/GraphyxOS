@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: fanf2/unifdef.git (fetch = true, never committed)
+* Tag: unifdef-2.12
+* Commit: 99d17074b9ba66cc9da2ce60fb29c6b1beb0370a
+* Upstream URL: https://github.com/fanf2/unifdef
+* Files fetched: the upstream tree at the tag, under build/vendor/unifdef;
+  Tools/toolchain/buildtools/fetch.sh refuses a checkout at another commit or
+  with local changes
+* License: BSD-2-Clause (COPYING; the manual page and the FreeBSD/ support
+  code are BSD-3-Clause and are not built)
+* Local patches: none (Tools/toolchain/buildtools/build.sh writes version.h
+  from the VENDORS tag in place of upstream's git-describe script)
+
+Tools/toolchain/buildtools/build.sh compiles unifdef.c with clang alone
+(SYSTEM-DESIGN.md S02). `forge vendors check` holds this file's tag, commit and
+licence to the VENDORS entry.

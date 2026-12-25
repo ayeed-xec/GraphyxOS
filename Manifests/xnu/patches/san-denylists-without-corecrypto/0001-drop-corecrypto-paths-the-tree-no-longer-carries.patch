@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: san/tools/validate_denylist.sh exits 1 for every denylisted path that is
+#      not in the tree, and both x86_64 denylists name osfmk/corecrypto and
+#      EXTERNAL_HEADERS/corecrypto files. ADR-12 made Kernel/libcc_kext the
+#      corecrypto provider, so this tree carries neither directory: build_setup
+#      stops with "KASan: denylisted file .../osfmk/corecrypto/cc_clear.c not
+#      found" before one kernel source is compiled, for every configuration.
+#      libcc_kext is built as its own component, outside SRCROOT, so no denylist
+#      entry can name it; the intent these lines carried (leave corecrypto
+#      uninstrumented) is kept by libcc_kext's own build flags. The arm64
+#      denylists never named corecrypto and are untouched.
+# fate: delete when the xnu pin carries denylists that match what this tree
+#       builds, or when the corecrypto sources rejoin SRCROOT.
+--- a/san/coverage/kcov-denylist-x86_64
++++ b/san/coverage/kcov-denylist-x86_64
+@@ -3,8 +3,6 @@
+ # Early boot AUTOGEN
+ src:./bsd/kern/kdebug.c
+ src:./bsd/kern/kern_csr.c
+-src:./osfmk/corecrypto/cc_clear.c
+-src:./osfmk/corecrypto/ccdrbg_nisthmac.c
+ src:./osfmk/device/subrs.c
+ src:./osfmk/i386/Diagnostics.c
+ src:./osfmk/i386/acpi.c
+@@ -36,7 +34,6 @@
+ src:./osfmk/mach/dyld_kernel_fixups.h
+ 
+ # Nothing below is needed before kasan init, so most of it should go away.
+-src:./osfmk/corecrypto/*.c
+ src:./pexpert/*
+ src:./osfmk/console/video_console.c
+ src:./bsd/dev/unix_startup.c
+@@ -73,8 +70,6 @@
+ fun:getsectbynamefromheader
+ 
+ src:./osfmk/i386/*.h
+-src:./EXTERNAL_HEADERS/corecrypto/*.h
+-src:./osfmk/corecrypto/*.h
+ src:./osfmk/kern/queue.h
+ src:*/libkern/libkern/*.h
+ 
+--- a/san/memory/kasan-denylist-x86_64
++++ b/san/memory/kasan-denylist-x86_64
+@@ -5,8 +5,6 @@
+ # Early boot AUTOGEN
+ src:./bsd/kern/kdebug.c
+ src:./bsd/kern/kern_csr.c
+-src:./osfmk/corecrypto/cc_clear.c
+-src:./osfmk/corecrypto/ccdrbg_nisthmac.c
+ src:./osfmk/device/subrs.c
+ src:./osfmk/i386/Diagnostics.c
+ src:./osfmk/i386/acpi.c
+@@ -36,7 +34,6 @@
+ src:./osfmk/mach/dyld_kernel_fixups.h
+ 
+ # Nothing below is needed before kasan init, so most of it should go away.
+-src:./osfmk/corecrypto/*.c
+ src:./pexpert/*
+ src:./osfmk/console/video_console.c
+ src:./bsd/dev/unix_startup.c
+@@ -74,8 +71,6 @@
+ fun:getsectbynamefromseg
+ 
+ src:./osfmk/i386/*.h
+-src:./EXTERNAL_HEADERS/corecrypto/*.h
+-src:./osfmk/corecrypto/*.h
+ src:./osfmk/kern/queue.h
+ src:*/libkern/libkern/*.h
+ 
+--- a/san/memory/ubsan-denylist
++++ b/san/memory/ubsan-denylist
+@@ -3,7 +3,6 @@
+ src:./san/memory/ubsan_log.c
+ 
+ [bounds]
+-src:./osfmk/corecrypto/*
+ 
+ [alignment]
+ 

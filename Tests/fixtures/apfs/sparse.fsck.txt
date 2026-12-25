@@ -1,0 +1,18 @@
+** Checking the container superblock.
+   Checking the checkpoint with transaction ID 5.
+** Checking the space manager.
+** Checking the space manager free queue trees.
+** Checking the object map.
+** Checking volume /dev/rdisk7s1.
+** Checking the APFS volume superblock.
+   The volume apfs-sparse was formatted by newfs_apfs (2632.80.1.0.1) and last modified by apfs_kext (2632.80.1.0.1).
+** Checking the object map.
+** Checking the snapshot metadata tree.
+** Checking the snapshot metadata.
+** Checking the fsroot tree.
+** Checking the extent ref tree.
+** Verifying volume object map space.
+** The volume /dev/rdisk7s1 with UUID 59812BC9-3DCD-4969-B5E9-7AAAD57C28F2 appears to be OK.
+** Verifying allocated space.
+** The container /dev/disk6 appears to be OK.
+fsck_apfs exit 0

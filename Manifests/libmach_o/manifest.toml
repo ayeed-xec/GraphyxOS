@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libmach_o.a: dyld's Mach-O reader and writer, linked statically into dyld
+# and libdyld. The dyld project builds it as its own static target
+# (libmach_o.xcconfig leaves off versioning and stripping); forge archives the
+# same 30 mach_o sources for both targets.
+name    = "libmach_o"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "static-lib"
+source_root = "Libraries/dyld"
+
+sources = [
+    "mach_o/Architecture.cpp",
+    "mach_o/Archive.cpp",
+    "mach_o/BindOpcodes.cpp",
+    "mach_o/ChainedFixups.cpp",
+    "mach_o/CompactUnwind.cpp",
+    "mach_o/DataInCode.cpp",
+    "mach_o/DwarfDebug.cpp",
+    "mach_o/Error.cpp",
+    "mach_o/ExportsTrie.cpp",
+    "mach_o/Fixups.cpp",
+    "mach_o/FunctionStarts.cpp",
+    "mach_o/FunctionVariants.cpp",
+    "mach_o/GradedArchitectures.cpp",
+    "mach_o/Image.cpp",
+    "mach_o/Instructions.cpp",
+    "mach_o/LazyLoadDylib.cpp",
+    "mach_o/LinkerOptimizationHints.cpp",
+    "mach_o/LoggingStub.cpp",
+    "mach_o/Misc.cpp",
+    "mach_o/NListSymbolTable.cpp",
+    "mach_o/ObjC.cpp",
+    "mach_o/Platform.cpp",
+    "mach_o/Policy.cpp",
+    "mach_o/RebaseOpcodes.cpp",
+    "mach_o/SplitSeg.cpp",
+    "mach_o/Symbol.cpp",
+    "mach_o/Universal.cpp",
+    "mach_o/UnsafeHeader.cpp",
+    "mach_o/Version32.cpp",
+    "mach_o/Version64.cpp",
+]
+
+include_dirs = ["mach_o", "common", "dyld", "lsl", "include"]
+# Apple's build searches the SDK's usr/local/include too; lsl/Allocator.h
+# includes <_simple.h> from there.
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# lsl/Allocator.h includes <CrashReporterClient.h> when ENABLE_CRASH_REPORTER
+# is on; the header is private to libCrashReporterClient, so stage a copy
+# into gen/ as dyld does.
+[[generate]]
+outputs = ["CrashReporterClient.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libCrashReporterClient/include/CrashReporterClient.h", "$out"]
+
+# base.xcconfig: C++20, -Os, no exceptions, no RTTI. libmach_o.xcconfig adds
+# INTERNAL_BUILD=0 for Release and turns libc++ hardening off.
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=c++20", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-DINTERNAL_BUILD=0", "-D_LIBCPP_HARDENING_MODE_NONE",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=c++20", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-DINTERNAL_BUILD=0", "-D_LIBCPP_HARDENING_MODE_NONE",
+]
+
+[exports]
+libs = ["libmach_o.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libmalloc-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libSystem-headers",
+    "libdispatch-headers",
+    "libcxx-headers",
+    "dyld-headers",
+]

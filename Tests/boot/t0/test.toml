@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# T0: the first Darwin program, a static Mach-O for both targets, linked with
+# the stage-1 ld64 (Tools/toolchain/ld64.sh; the run fails when it is not
+# built, and Tools/ci/gates.sh leaves this test out until CI builds ld64).
+# The harness judges the artifact on the build host by what XNU's exec
+# requires of a program with no dyld; the boot that executes it is blocked on
+# the kernel link (GAP-12..GAP-16) and GAP-07. x86_64 exec accepts a static
+# MH_EXECUTE in every kernel config; arm64 only in DEVELOPMENT/DEBUG
+# (bsd/kern/mach_loader.c), so the RELEASE kernel Kernel/make.sh builds needs
+# a kernel-lane patchseries or a DEVELOPMENT config before arm64 T0 can run.
+name   = "boot-t0"
+kind   = "script"
+run    = "bash run.sh"
+expect = "t0: 28 checks passed, 0 failed"

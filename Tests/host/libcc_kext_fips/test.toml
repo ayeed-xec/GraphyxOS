@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# FIPS 140-3 style power-on self-tests in Kernel/libcc_kext: one published
+# known-answer test per algorithm (FIPS 197/180-4/203/204, SP 800-38A/C/D,
+# SP 800-90A, RFC 4231/6979/8032/8439, the X-Wing draft and the NIST ACVP
+# sets), driven through ccfips_post() and through each per-algorithm entry
+# point.
+name = "libcc_kext_fips"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_fips: 27 passed, 0 failed"

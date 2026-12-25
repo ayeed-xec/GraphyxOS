@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "hello-cli"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+
+sources = ["hello.c"]
+
+deps.internal = ["libhello"]
+
+# riscv64 is dropped with libhello, which needs a Mach-O riscv64 target (ADR-03).
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = []
+libs    = []

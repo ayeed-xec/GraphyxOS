@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CBC-CS3 from the SP 800-38A Addendum, pinned to published Kerberos 5
+# AES-CTS known answers and to the addendum's own algorithm over the SP
+# 800-38A F.2.1 inputs, plus in-place round trips.
+name = "libcc_kext_cts3"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_cts3: 196 passed, 0 failed"

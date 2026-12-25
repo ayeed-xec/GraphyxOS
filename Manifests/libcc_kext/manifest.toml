@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libcc_kext"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "static-lib"
+
+source_root = "Kernel/libcc_kext"
+sources = [
+    "src/**/*.c",
+    "include/**.h",
+]
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
+
+# The archive runs inside the kernel: without these the sources take their
+# user-space side, which reads /dev/urandom and asks sysctlbyname(3) for the CPU
+# features. Tools/ci/check-freestanding-link.sh compiles with the same two.
+# The arm64 kernel is arm64e, and its link ignores an arm64 archive.
+# -mno-red-zone: these objects run in the x86_64 kernel, where a trap or
+# interrupt pushes its frame below RSP and would overwrite a leaf function's
+# red-zone locals (an interrupt clobbered add_round_key's saved pointer during
+# BSD init). xnu's own units get this from -mkernel; forge does not pass it.
+[flags.x86_64-graphyx]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone"]
+
+[flags.arm64-graphyx]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-arch", "arm64e"]
+
+[flags.riscv64-graphyx]
+cflags = ["-DKERNEL", "-D__KERNEL__"]
+
+# The headers the kernel includes as <corecrypto/*.h>. Apple's files of the
+# same names stay in EXTERNAL_HEADERS/corecrypto (they are under the Internal
+# Use License Agreement), so this directory has to precede that one.
+[exports]
+headers = ["include/**.h"]
+# The archive the kernel links as -lcc_kext (Kernel/xnu/makedefs/MakeInc.def).
+libs    = ["libcc_kext.a"]

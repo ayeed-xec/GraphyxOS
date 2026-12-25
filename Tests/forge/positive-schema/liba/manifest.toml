@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "liba"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+sources = ["src/**.c", "src/**.h"]
+install_name = "/usr/lib/system/liba.dylib"
+install_path = "/usr/lib/system"
+current_version = "1.2.0"
+compatibility_version = "1.0.0"
+reexports = ["libb"]
+umbrella = "System"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["src/**.h"]
+libs    = ["liba.dylib"]
+
+[deps]
+internal = ["libb"]
+upward   = ["libsys"]
+system   = []
+
+[flags.x86_64-graphyx]
+cflags = ["-O2"]
+ldflags = ["-Wl,-fixup-chains"]
+
+[flags.arm64-graphyx]
+cflags = ["-Oz"]

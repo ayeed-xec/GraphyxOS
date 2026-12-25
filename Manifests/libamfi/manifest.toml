@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libamfi.a: amfi_check_dyld_policy_self(), the dyld policy query dyld makes
+# when BUILDING_DYLD. Unrestricted processes allow every policy; restricted
+# ones (setuid/setgid, __RESTRICT, CS_RESTRICT) may not redirect library
+# loads (Docs/spec/libamfi.md). Clean-room BSD-2-Clause code; statically
+# linked into dyld, which cannot depend on a dylib.
+name    = "libamfi"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+private_headers = true
+
+source_root = "Libraries/libamfi"
+sources = ["amfi.c"]
+include_dirs = ["include"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libamfi.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libplatform-headers",
+    "AppleFeatures",
+]

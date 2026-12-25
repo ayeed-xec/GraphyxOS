@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#ifndef APFS_HOST_H
+#define APFS_HOST_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define APFS_HOST_VERSION 1
+
+struct apfs_crypto;
+struct apfs_host {
+    void *dev;
+    int (*read_blocks)(void *dev, uint64_t paddr, uint32_t count, void *buf);
+    int (*write_blocks)(void *dev, uint64_t paddr, uint32_t count, const void *buf);
+    int (*barrier)(void *dev);
+    void *(*alloc)(size_t n);
+    void (*free)(void *p, size_t n);
+    void (*lock)(void *l);
+    void (*unlock)(void *l);
+    void *lock_ctx;
+    const struct apfs_crypto *crypto;
+    void (*log)(int level, const char *fmt, void *arg);
+    void *log_arg;
+};
+
+int apfs_host_check(const struct apfs_host *host, int read_only);
+
+#endif

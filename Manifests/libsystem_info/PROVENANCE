@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/Libinfo.git
+* Tag: Libinfo-600
+* Commit: 39b70c515baee5b609e7e91693edbd934b6845a1
+* Upstream URL: https://github.com/apple-oss-distributions/Libinfo
+* Files vendored: the whole tree at the tag into Libraries/libsystem_info.
+* License: APSL-2.0
+* Local patches: Manifests/libsystem_info/patches

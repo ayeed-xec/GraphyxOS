@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_darwin -> libsystem_darwin.dylib, the os_variant, os_bsd,
+# os_ctl, os_errno, os_stdio, os_stdlib and os_string helpers and directory
+# statistics from the pinned Libc tree (Libraries/Libc/libdarwin, APSL-2.0).
+
+name    = "libsystem_darwin"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/Libc/libdarwin"
+
+sources = [
+    "bsd.c",
+    "ctl.c",
+    "dirstat.c",
+    "dirstat_collection.c",
+    "err.c",
+    "exception.c",
+    "init.c",
+    "mach.c",
+    "stdio.c",
+    "stdlib.c",
+    "string.c",
+    "variant.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_darwin.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    ".",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["dirstat.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/libdarwin/h/dirstat.h", "$out"]
+
+[[generate]]
+outputs = ["dirstat_collection.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/libdarwin/h/dirstat_collection.h", "$out"]
+
+[[generate]]
+outputs = ["System/sys/csr.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/bsd/sys/csr.h", "$out"]
+
+[[generate]]
+outputs = ["System/machine/cpu_capabilities.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/machine/cpu_capabilities.h", "$out"]
+
+[[generate]]
+outputs = ["os/variant_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/os/variant_private.h", "$out"]
+
+[[generate]]
+outputs = ["os/boot_mode_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/os/boot_mode_private.h", "$out"]
+
+[[generate]]
+outputs = ["os/assumes.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/os/assumes.h", "$out"]
+
+[[generate]]
+outputs = ["os/lock_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libplatform/private/os/lock_private.h", "$out"]
+
+[[generate]]
+outputs = ["os/log_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_trace/include/os/log_private.h", "$out"]
+
+[[generate]]
+outputs = ["os/log.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_trace/include/os/log.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/ldsyms.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/mach-o/ldsyms.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/loader.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/loader.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/byte_order.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/byte_order.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]
+
+[[generate]]
+outputs = ["darwin_internal_prefix.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/darwin_internal_prefix.h", "$out"]
+
+[[file_flags]]
+files = [
+    "bsd.c",
+    "ctl.c",
+    "dirstat.c",
+    "dirstat_collection.c",
+    "err.c",
+    "exception.c",
+    "init.c",
+    "mach.c",
+    "stdio.c",
+    "stdlib.c",
+    "string.c",
+    "variant.c",
+]
+cflags = ["-include", "darwin_internal_prefix.h"]
+
+[[generate]]
+outputs = ["servers/bootstrap.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/servers/bootstrap.h", "$out"]
+
+[[generate]]
+outputs = ["bootstrap_priv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/bootstrap_priv.h", "$out"]
+
+[[generate]]
+outputs = ["bsm/libbsm.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/bsm/libbsm.h", "$out"]
+
+[[generate]]
+outputs = ["os/transaction_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/os/transaction_private.h", "$out"]
+
+[[generate]]
+outputs = ["xpc/private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
+
+[[generate]]
+outputs = ["os/linker_set.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/os/linker_set.h", "$out"]
+
+[exports]
+libs = ["libsystem_darwin.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "libxpc",
+    "libSystem-headers",
+    "libplatform",
+    "libclosure",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "libdispatch",
+    "compiler-rt",
+    "libunwind",
+    "libsystem_trace",
+    "AppleFeatures",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]

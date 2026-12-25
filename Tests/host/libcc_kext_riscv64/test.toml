@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "libcc_kext_riscv64"
+kind = "script"
+run = "bash run.sh"
+# The riscv64 SHA-256 backend against the portable oracle, run under qemu.
+expect = "libcc_kext_riscv64: 203 passed, 0 failed"

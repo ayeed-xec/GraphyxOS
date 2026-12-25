@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Kernel External Components are loaded synchronously by KLDBootstrap from
+#      InitIOKit, before IOKit matching starts and before trust_cache_runtime_init()
+#      (osfmk/kern/startup.c:867), so they can register kernel-vended KPI
+#      (Image4, AMFI trust cache) in time. xnu selects them by the bundle ID
+#      prefix com.apple.kec.; GRAPHYX KPI kexts live under org.graphyx.kec. and
+#      declare themselves with the same AppleKernelExternalComponent property.
+#      The prefix and the property are both still required.
+# fate: none; the GRAPHYX namespace stays distinct from Apple's.
+--- a/libsa/bootstrap.cpp
++++ b/libsa/bootstrap.cpp
+@@ -610,6 +610,7 @@
+ *********************************************************************/
+ 
+-#define COM_APPLE_KEC  "com.apple.kec."
++#define COM_APPLE_KEC   "com.apple.kec."
++#define PROJECT_KEC "org.graphyx.kec."
+ 
+ void
+ KLDBootstrap::loadKernelExternalComponents(void)
+@@ -656,12 +657,14 @@
+ 	while ((bundleID = OSDynamicCast(OSString, keyIterator->getNextObject()))) {
+ 		const char * bundle_id = bundleID->getCStringNoCopy();
+ 
+-		/* Skip extensions whose bundle IDs don't start with "com.apple.kec.".
++		/* Skip extensions whose bundle IDs don't start with "com.apple.kec."
++		 * or "org.graphyx.kec.".
+ 		 */
+ 		if (!bundle_id ||
+-		    (strncmp(bundle_id, COM_APPLE_KEC, CONST_STRLEN(COM_APPLE_KEC)) != 0)) {
++		    (strncmp(bundle_id, COM_APPLE_KEC, CONST_STRLEN(COM_APPLE_KEC)) != 0 &&
++		     strncmp(bundle_id, PROJECT_KEC, CONST_STRLEN(PROJECT_KEC)) != 0)) {
+ 			continue;
+ 		}
+ 
+ 		theKext = OSDynamicCast(OSKext, extensionsDict->getObject(bundleID));
+ 		if (!theKext) {

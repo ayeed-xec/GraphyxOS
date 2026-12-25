@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# ccecies: P-256 ECIES (HKDF-SHA256 key schedule, AES-128-GCM DEM).
+# Round trip with a fixed ephemeral, tamper refusal on each composite
+# part, wrong-key and salt-change refusal, size helpers, NULL refusals.
+name = "libcc_kext_ecies"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_ecies: 18 passed, 0 failed"

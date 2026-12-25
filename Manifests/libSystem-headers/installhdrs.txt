@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The private headers libSystem (Libraries/libSystem/Libsystem.xcodeproj)
+# installs: its Headers build phase copies alloc_once_private.h with
+# ATTRIBUTES = (Private,) to usr/local/include/os. libpthread includes it from
+# src/internal.h. Plain copy; the project runs no unifdef on it.
+* - usr/local/include/os/alloc_once_private.h alloc_once_private.h

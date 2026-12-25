@@ -1,0 +1,222 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Every gate runs inside the gates target of Tools/ci/Containerfile
+# (SYSTEM-DESIGN.md 2.2, 5.6): its base, packages and Rust are pinned, and it
+# holds no bison, flex, m4 or GNU binutils. Nothing here installs from the
+# runner's apt. The image has no compiler: forge, the build tools, the loader and
+# the test kernels are built with the stage-1 clang and lld from the cached LLVM
+# component (WP0.4). Its key is computed in the stage0 target, which holds the
+# compiler that builds the entry, so the gates get exactly the entry
+# stage1-llvm.yml saves and verifies for this tree.
+#
+# A push that changes an LLVM input fails here first: the entry for the new
+# key does not exist until stage1-llvm.yml has built it, hours later. When
+# that workflow succeeds, workflow_run starts this one again for the commit
+# it built, so the gates run without anyone re-running them. The `rerun` job
+# skips that second run when the push's own run already passed (an LLVM
+# input that left the key alone). GitHub reads a workflow_run trigger from
+# the default branch, so a branch gets it once this file has merged there.
+name: ci
+
+on:
+  push:
+    branches: [main, 'wp/**']
+  pull_request:
+    branches: [main]
+  workflow_run:
+    workflows: [stage1-llvm]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  rerun:
+    name: run again after stage1-llvm
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.earlier.outputs.needed }}
+    steps:
+      - name: Did this commit's own run pass already?
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "pull_request")
+                   | select(.conclusion == "success")] | length')
+          if [ "$passed" -eq 0 ]; then needed=true; else needed=false; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  llvm:
+    name: stage-1 LLVM component
+    needs: rerun
+    if: >-
+      !cancelled() && (github.event_name != 'workflow_run' || needs.rerun.outputs.needed == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
+
+      - name: The stage-0 image
+        uses: ./.github/actions/ci-image
+        with:
+          target: stage0
+
+      - name: Cache key
+        id: key
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src graphyx-stage0 bash Tools/toolchain/llvm/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # stage1-llvm.yml builds and verifies the entry; the gates only use it.
+      # Looking it up here turns a missing entry into one clear failure.
+      - name: The LLVM component is cached
+        id: lookup
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/${{ steps.key.outputs.key }}
+          key: stage1-llvm-${{ runner.arch }}-${{ steps.key.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Say where a missing entry comes from
+        if: failure() && steps.lookup.outcome == 'failure'
+        run: |
+          echo "error: no readable stage-1 LLVM entry for key ${{ steps.key.outputs.key }} on this branch." >&2
+          echo "       stage1-llvm.yml builds it when an LLVM input changes, and this workflow runs again" >&2
+          echo "       for this commit by itself once that succeeds. If stage1-llvm did not start, run it" >&2
+          echo "       by hand (workflow_dispatch) on this branch." >&2
+
+  gates:
+    name: gates in the pinned image
+    needs: llvm
+    # The rerun job is skipped on a push, and a skipped job anywhere up the
+    # chain would skip this one without an explicit condition.
+    if: ${{ !cancelled() && needs.llvm.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
+          fetch-depth: 0
+
+      - name: The gate image
+        uses: ./.github/actions/ci-image
+        with:
+          target: gates
+
+      - name: Restore the stage-1 LLVM component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/${{ needs.llvm.outputs.key }}
+          key: stage1-llvm-${{ runner.arch }}-${{ needs.llvm.outputs.key }}
+          fail-on-cache-miss: true
+
+      # Every commit the push brings is checked, not only the last one. A new
+      # branch has no "before"; its commits are the ones main lacks.
+      - name: Commit range of this push
+        id: range
+        env:
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RERUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # A pull request checks out GitHub's synthetic merge commit; the range
+          # ends at the branch head so that commit is not judged. A run started
+          # by stage1-llvm has no "before": on main, where the owner
+          # pushes merges, the commits are those the merge brought in.
+          if [ -n "$BASE" ]; then
+            range="$BASE..$HEAD_SHA"
+          elif [ "$RERUN_BRANCH" = main ]; then
+            range="HEAD^1..HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+              && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..HEAD"
+          else
+            range="origin/main..HEAD"
+          fi
+          echo "range=$range" >> "$GITHUB_OUTPUT"
+
+      - name: Run every gate inside it
+        run: |
+          set +e
+          set -o pipefail
+          log=$(mktemp)
+          docker run --rm -v "$PWD:/src" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-gates Tools/ci/gates.sh "build/toolchain/${{ needs.llvm.outputs.key }}" \
+            "${{ steps.range.outputs.range }}" 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            while IFS= read -r line; do
+              line=${line//'%'/'%25'}
+              line=${line//$'\r'/'%0D'}
+              printf '::error::gates: %s\n' "$line"
+            done < <(tail -n 8 "$log")
+          fi
+          exit "$rc"
+
+      - name: Keep the linked x86_64 kernel for the boot job
+        uses: actions/upload-artifact@v4
+        with:
+          name: xnu-x86_64-kernel
+          path: build/gates/xnu-boot/
+          if-no-files-found: error
+
+  boot:
+    name: boot smokes in the pinned image (QEMU TCG)
+    needs: [llvm, gates]
+    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
+
+      - name: The gate image
+        uses: ./.github/actions/ci-image
+        with:
+          target: gates
+
+      - name: Restore the stage-1 LLVM component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/${{ needs.llvm.outputs.key }}
+          key: stage1-llvm-${{ runner.arch }}-${{ needs.llvm.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: The linked x86_64 kernel the gates job built and checked
+        uses: actions/download-artifact@v4
+        with:
+          name: xnu-x86_64-kernel
+          path: build/xnu-boot
+
+      - name: x86_64, Mach-O, arm64 (EL1 and EL2) and riscv64 smokes
+        env:
+          LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
+          XNU_KERNEL: build/xnu-boot/kernel
+          XNU_KERNELCACHE: build/xnu-boot/boot.kc
+          XNU_RAMDISK: build/xnu-boot/t0/t0-x86_64
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK graphyx-gates bash -eu -c '
+            PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
+            Tests/boot/smoke.sh
+            Tests/boot/smoke-macho.sh
+            Tests/boot/smoke-kernelcache.sh
+            Tests/boot/smoke-xnu-handoff.sh
+            Tests/boot/smoke-xnu.sh
+            Tests/boot/smoke-acpiplatform.sh
+            Tests/boot/smoke-arm64.sh
+            Tests/boot/smoke-riscv64.sh
+          '

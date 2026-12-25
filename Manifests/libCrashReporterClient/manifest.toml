@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libCrashReporterClient.a: the crash log message cell dyld and libdyld link
+# statically (-lCrashReporterClient in libdyld.xcconfig). Apple's SDK library
+# has no source in the pinned trees; GRAPHYX's is written from the pinned
+# callers (Docs/spec/crash-reporter-client.md).
+name    = "libCrashReporterClient"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+source_root = "Libraries/libCrashReporterClient"
+sources = ["CrashReporterClient.c"]
+include_dirs = ["include"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libCrashReporterClient.a"]
+# The header is not exported: components that already guard it with
+# __has_include (Libc, libplatform, libcxx, libcxxabi, objc4) would otherwise
+# have to declare this dependency. dyld and libdyld stage the header into
+# their own gen/ directory with a [[generate]] step.

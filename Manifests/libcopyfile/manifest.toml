@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libcopyfile -> libcopyfile.dylib, Apple's copyfile(3) library from the
+# pinned copyfile-240 tree (Libraries/libcopyfile, APSL-2.0; ADR-144). One
+# local patch selects the source's own no-quarantine fallback because
+# libquarantine is not part of GRAPHYX; the clean-room Kernel/sys/decmpfs.h
+# is the userspace subset of the pinned xnu header copyfile.c reads.
+
+name    = "libcopyfile"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libcopyfile"
+
+sources = [
+    "copyfile.c",
+    "xattr_flags.c",
+]
+
+install_name          = "/usr/lib/system/libcopyfile.dylib"
+current_version       = "240.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    ".",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["System/sys/fsctl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/bsd/sys/fsctl.h", "$out"]
+
+[[generate]]
+outputs = ["System/sys/content_protection.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/bsd/sys/content_protection.h", "$out"]
+
+[[generate]]
+outputs = ["Kernel/sys/decmpfs.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libcopyfile/include/Kernel/sys/decmpfs.h", "$out"]
+
+[[generate]]
+outputs = ["xpc/private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
+
+[[generate]]
+outputs = ["membership.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/membership.h", "$out"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "libplatform",
+    "libclosure",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "libdispatch",
+    "libxpc",
+    "libsystem_info",
+    "libsystem_asl",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-DCOPYFILE_NO_QUARANTINE", "-include", "stdbool.h", "-DPRIVATE",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-DCOPYFILE_NO_QUARANTINE", "-include", "stdbool.h", "-DPRIVATE",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[exports]
+libs = ["libcopyfile.dylib"]

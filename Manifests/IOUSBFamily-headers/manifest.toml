@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOUSBFamily installs these into IOKit.framework's usb folders. libsyscall's
+# mach/err_iokit.sub includes <IOKit/usb/USB.h> for the USB error codes.
+#
+# Headers only (ADR-96): the layer is that of the lowest component that
+# compiles against them, as every header of Apple's SDK is there before
+# anything links; installhdrs.txt says where each row comes from.
+name    = "IOUSBFamily-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/Extensions/IOUSBFamily"
+install_list = "Manifests/IOUSBFamily-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["IOKitUser-headers", "CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

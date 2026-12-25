@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The kalloc-type-host-clang patch emulates __builtin_xnu_type_summary as
+#      0, so every kalloc_type_view is emitted data-only and
+#      kalloc_type_view_parse copies no signatures: both frequency lists stay
+#      empty. kalloc_type_distribute_budget then divides by total_sig == 0
+#      (#DE, "Unexpected kernel trap number 0x0") during kalloc_init before
+#      the kernel reaches IOPanicPlatform. With no signatures there are no
+#      zones to share, so the distribution step is a no-op.
+# fate: delete when the type-summary builtins are emulated truthfully, or xnu
+#       guards an empty frequency list itself.
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -1420,1 +1420,10 @@
+-	assigned_zones += min_sig;
++	assigned_zones += min_sig;
++
++	/*
++	 * GRAPHYX: when every kalloc_type view is data-only (the host clang
++	 * patch emulates __builtin_xnu_type_summary as 0), the fixed views
++	 * yield no signatures and total_sig is 0: there are no zones to share.
++	 */
++	if (total_sig == 0) {
++		return 0;
++	}
+@@ -1506,1 +1506,4 @@
+ 	cur_count = count;
++	if (count == 0 || top_zone_total == 0) {
++		return;
++	}
+@@ -1996,1 +1996,5 @@
+-	assert(kt_count < UINT32_MAX);
++	assert(kt_count < UINT32_MAX);
++	if (kt_count == 0) {
++		/* Every variable view was data-only and redirected to the data heap. */
++		return;
++	}

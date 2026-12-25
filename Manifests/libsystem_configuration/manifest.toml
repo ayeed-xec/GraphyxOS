@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_configuration -> libsystem_configuration.dylib, the client half
+# of Apple's libSystemConfiguration from the pinned configd-1405.120.5 tree
+# (Services/configd, APSL-2.0; ADR-145). The server half needs the
+# SystemConfiguration.fproj headers and is not built here.
+
+name    = "libsystem_configuration"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Services/configd"
+
+sources = [
+    "libSystemConfiguration/libSystemConfiguration_client.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_configuration.dylib"
+current_version       = "1405.120.5"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    "libSystemConfiguration",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["vproc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_configuration/include/vproc.h", "$out"]
+
+[[generate]]
+outputs = ["vproc_priv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_configuration/include/vproc_priv.h", "$out"]
+
+[[generate]]
+outputs = ["xpc/private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "libsystem_trace-headers",
+    "libxpc",
+    "libdispatch",
+    "libsystem_trace",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "libclosure",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[exports]
+libs = ["libsystem_configuration.dylib"]

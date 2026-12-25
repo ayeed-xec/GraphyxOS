@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libmalloc_static.a: the same libmalloc sources as libmalloc, as the static
+# archive the dyld executable links (Apple's /usr/local/lib/dyld/libsystem_malloc.a).
+# Only header components are deps, because the dylib producers libmalloc links
+# reach libdyld, which links this archive.
+
+name    = "libmalloc_static"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "static-lib"
+private_headers = true
+
+source_root = "Libraries/libmalloc"
+sources = [
+    "src/bitarray.c",
+    "src/early_malloc.c",
+    "src/frozen_malloc.c",
+    "src/has_section.c",
+    "src/instrumentation.c",
+    "src/legacy_malloc.c",
+    "src/magazine_large.c",
+    "src/magazine_malloc.c",
+    "src/magazine_medium.c",
+    "src/magazine_rack.c",
+    "src/magazine_small.c",
+    "src/magazine_tiny.c",
+    "src/malloc.c",
+    "src/malloc_common.c",
+    "src/malloc_config.c",
+    "src/malloc_printf.c",
+    "src/malloc_type.c",
+    "src/msl_lite_support.c",
+    "src/nano_malloc_common.c",
+    "src/nanov2_malloc.c",
+    "src/pgm_malloc.c",
+    "src/purgeable_malloc.c",
+    "src/sanitizer_malloc.c",
+    "src/stack_trace.c",
+    "src/vm.c",
+    "src/wrapper_zones.c",
+    "src/xzone_malloc/xzone_introspect.c",
+    "src/xzone_malloc/xzone_malloc.c",
+    "src/xzone_malloc/xzone_metapool.c",
+    "src/xzone_malloc/xzone_segment.c",
+    "resolver/resolver.c",
+]
+
+include_dirs = [
+    "src",
+    "src/xzone_malloc",
+    "include",
+    "private",
+    "resolver",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libsystem_malloc.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libsystem_trace-headers",
+    "libcorecrypto_static",
+    "AppleFeatures",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-int-conversion", "-Wno-deprecated-declarations",
+    "-D_FORTIFY_SOURCE=0", "-DOSATOMIC_USE_INLINED=1", "-DOS_UNFAIR_LOCK_INLINE=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-DOS_VARIANT_NOTRESOLVED=1", "-DOS_VARIANT_RESOLVED=1", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1",
+]
+
+# dyld, Libc and libclosure are not exported by a declared link dependency:
+# those imports are listed as known gaps in Manifests/known-gaps.toml and forge
+# allows only those names with -U (ADR-113). libclosure is built, but it links
+# libmalloc, so declaring it here would make the build graph cyclic.
+
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-int-conversion", "-Wno-deprecated-declarations",
+    "-D_FORTIFY_SOURCE=0", "-DOSATOMIC_USE_INLINED=1", "-DOS_UNFAIR_LOCK_INLINE=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-DOS_VARIANT_NOTRESOLVED=1", "-DOS_VARIANT_RESOLVED=1", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1",
+]
+
+# dyld, Libc and libclosure are not exported by a declared link dependency:
+# those imports are listed as known gaps in Manifests/known-gaps.toml and forge
+# allows only those names with -U (ADR-113). libclosure is built, but it links
+# libmalloc, so declaring it here would make the build graph cyclic.
+
+
+[[generate]]
+outputs = ["ptrcheck.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libmalloc/include/ptrcheck.h", "$out"]
+
+[[generate]]
+outputs = ["os/feature_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libmalloc/include/os/feature_private.h", "$out"]
+
+[[generate]]
+outputs = ["magmallocProvider.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libmalloc/include/magmallocProvider.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]

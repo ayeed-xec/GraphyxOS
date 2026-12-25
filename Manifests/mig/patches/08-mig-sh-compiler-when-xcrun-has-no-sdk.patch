@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mig.sh asks /usr/bin/xcrun -sdk "$sdkRoot" -find cc whenever xcrun
+#      exists, and takes whatever comes back. On a host that builds its own
+#      sysroot (every host this project builds xnu on) xcrun is present, the
+#      -sdk it is handed is ours and has no Apple SDK behind it, and it answers
+#      nothing: "$C -E" then runs an empty command, so every MIG step fails with
+#      "line 213: : command not found" and xnu's build stops at the first
+#      header it has to generate. The compiler the caller named, then the one
+#      on PATH, is the answer that exists.
+# fate: upstream
+diff -u a/migcom.tproj/mig.sh b/migcom.tproj/mig.sh
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -93,6 +93,15 @@
+   fi
+ fi
+ 
++# xcrun exists on every macOS host, but it only answers when an Apple SDK is
++# behind the -sdk it is given. A host that builds its own sysroot gets nothing
++# back, and the preprocessor line then runs an empty command. Fall back to the
++# compiler the caller named, then to the one on PATH.
++if [ -z "${MIGCC}" ]; then
++  MIGCC="${CC:-clang}"
++  command -v "${MIGCC}" >/dev/null 2>&1 || MIGCC=clang
++fi
++
+ C=${MIGCC}
+ M=${MIGCOM-${migcomPath}}
+ 

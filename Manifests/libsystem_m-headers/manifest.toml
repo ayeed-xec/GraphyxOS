@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The clean-room C17 math headers (math.h, fenv.h, complex.h, tgmath.h) of
+# libsystem_m, staged under usr/include for every component that compiles
+# against libSystem's C headers. They are kept apart from Libc: static
+# components (libc++, libc++abi, libmach_o, libdyld, dyld) need the headers
+# without linking libsystem_c.dylib. Docs/spec/libsystem_c-headers.md records
+# the interfaces; the files live in Manifests/Libc/include.
+name    = "libsystem_m-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root = "Libraries/Libc"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+install_list = "Manifests/libsystem_m-headers/install.txt"
+
+[[generate]]
+outputs = ["math.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/math.h", "$out"]
+
+[[generate]]
+outputs = ["fenv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/fenv.h", "$out"]
+
+[[generate]]
+outputs = ["complex.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/complex.h", "$out"]
+
+[[generate]]
+outputs = ["tgmath.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/tgmath.h", "$out"]

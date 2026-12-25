@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IOKitUser installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the IOKit target of
+# Frameworks/IOKitUser/IOKitUser.xcodeproj, the macOS framework; the
+# Embedded, iOSSimulator and ShadowExternalHeaders targets are other
+# platforms or internal and are left out.
+# No header is run through unifdef (COPY_HEADERS_RUN_UNIFDEF is not set), so every row is a plain copy.
+
+# ATTRIBUTES = (Private, ): the framework's PrivateHeaders
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/IOKitLibPrivate.h IOKitLibPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/IOMIGMachPort.h IOMIGMachPort.h
+
+# ATTRIBUTES = (Public, ): the framework's Headers
+* - System/Library/Frameworks/IOKit.framework/Headers/IOCFBundle.h IOCFBundle.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IOCFPlugIn.h IOCFPlugIn.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IOCFSerialize.h IOCFSerialize.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IOCFURLAccess.h IOCFURLAccess.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IOCFUnserialize.h IOCFUnserialize.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IODataQueueClient.h IODataQueueClient.h
+* - System/Library/Frameworks/IOKit.framework/Headers/IOKitLib.h IOKitLib.h
+
+# copy-files phase, dstPath = $(INSTALL_PATH_PREFIX)/usr/local/include
+* - usr/local/include/bootfiles.h kext.subproj/bootfiles.h
+
+# copy-files phases, dstPath = Versions/$(FRAMEWORK_VERSION)/<Headers|PrivateHeaders>/<folder>
+* - System/Library/Frameworks/IOKit.framework/Headers/audio/IOAudioLib.h audio.subproj/IOAudioLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/graphics/IOGraphicsLib.h graphics.subproj/IOGraphicsLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDBase.h hid.subproj/IOHIDBase.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDevice.h hid.subproj/IOHIDDevice.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDDevicePlugIn.h hid.subproj/IOHIDDevicePlugIn.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDElement.h hid.subproj/IOHIDElement.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDLib.h hid.subproj/IOHIDLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDManager.h hid.subproj/IOHIDManager.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDQueue.h hid.subproj/IOHIDQueue.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDTransaction.h hid.subproj/IOHIDTransaction.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDValue.h hid.subproj/IOHIDValue.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDEventSystemClient.h hidsystem.subproj/IOHIDEventSystemClient.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDLib.h hidsystem.subproj/IOHIDLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDServiceClient.h hidsystem.subproj/IOHIDServiceClient.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hidsystem/IOHIDUserDevice.h hidsystem.subproj/IOHIDUserDevice.h
+* - System/Library/Frameworks/IOKit.framework/Headers/hidsystem/event_status_driver.h hidsystem.subproj/event_status_driver.h
+* - System/Library/Frameworks/IOKit.framework/Headers/kext/KextManager.h kext.subproj/KextManager.h
+* - System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkLib.h network.subproj/IONetworkLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/ps/IOPSKeys.h ps.subproj/IOPSKeys.h
+* - System/Library/Frameworks/IOKit.framework/Headers/ps/IOPowerSources.h ps.subproj/IOPowerSources.h
+* - System/Library/Frameworks/IOKit.framework/Headers/ps/IOUPSPlugIn.h ps.subproj/IOUPSPlugIn.h
+* - System/Library/Frameworks/IOKit.framework/Headers/pwr_mgt/IOPMKeys.h pwr_mgt.subproj/IOPMKeys.h
+* - System/Library/Frameworks/IOKit.framework/Headers/pwr_mgt/IOPMLib.h pwr_mgt.subproj/IOPMLib.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVAudioInterface.h audio_video.subproj/IOAVAudioInterface.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVControlInterface.h audio_video.subproj/IOAVControlInterface.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVController.h audio_video.subproj/IOAVController.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVDevice.h audio_video.subproj/IOAVDevice.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVDisplayMemory.h audio_video.subproj/IOAVDisplayMemory.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVLib.h audio_video.subproj/IOAVLib.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVLibUtil.h audio_video.subproj/IOAVLibUtil.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVService.h audio_video.subproj/IOAVService.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/audio_video/IOAVVideoInterface.h audio_video.subproj/IOAVVideoInterface.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPController.h display_port.subproj/IODPController.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPDevice.h display_port.subproj/IODPDevice.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPHDMIController.h display_port.subproj/IODPHDMIController.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPLib.h display_port.subproj/IODPLib.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPPort.h display_port.subproj/IODPPort.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/display_port/IODPService.h display_port.subproj/IODPService.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/graphics/IOAccelSurfaceControl.h graphics.subproj/IOAccelSurfaceControl.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/graphics/IOGraphicsLibPrivate.h graphics.subproj/IOGraphicsLibPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDAnalytics.h hid.subproj/IOHIDAnalytics.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDDevicePrivate.h hid.subproj/IOHIDDevicePrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEvent.h hid.subproj/IOHIDEvent.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventLegacySupport.h hid.subproj/IOHIDEventLegacySupport.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventPrivate.h hid.subproj/IOHIDEventPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventPrivateKeys.h hid.subproj/IOHIDEventPrivateKeys.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventQueue.h hid.subproj/IOHIDEventQueue.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystem.h hid.subproj/IOHIDEventSystem.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemClient.h hid.subproj/IOHIDEventSystemClient.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemClientPrivate.h hid.subproj/IOHIDEventSystemClientPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemConnection.h hid.subproj/IOHIDEventSystemConnection.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemKeys.h hid.subproj/IOHIDEventSystemKeys.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemKeysPrivate.h hid.subproj/IOHIDEventSystemKeysPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDEventSystemPrivate.h hid.subproj/IOHIDEventSystemPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDHelpersPrivate.h hid.subproj/IOHIDHelpersPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDLibPrivate.h hid.subproj/IOHIDLibPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDNotification.h hid.subproj/IOHIDNotification.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDPreferences.h hid.subproj/IOHIDPreferences.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDService.h hid.subproj/IOHIDService.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServiceClient.h hid.subproj/IOHIDServiceClient.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServiceConnectionCache.h hid.subproj/IOHIDServiceConnectionCache.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServiceFilterPlugIn.h hid.subproj/IOHIDServiceFilterPlugIn.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServiceKeys.h hid.subproj/IOHIDServiceKeys.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServicePlugIn.h hid.subproj/IOHIDServicePlugIn.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDServicePrivate.h hid.subproj/IOHIDServicePrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDSession.h hid.subproj/IOHIDSession.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDSessionFilterPlugIn.h hid.subproj/IOHIDSessionFilterPlugIn.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDTypes.h hid.subproj/IOHIDTypes.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hid/IOHIDUserDevice.h hid.subproj/IOHIDUserDevice.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDConnectionBase.h hid.subproj/HIDConnectionBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDConnectionIvar.h hid.subproj/HIDConnectionIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDDeviceBase.h hid.subproj/HIDDeviceBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDDeviceIvar.h hid.subproj/HIDDeviceIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDElementBase.h hid.subproj/HIDElementBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDElementIvar.h hid.subproj/HIDElementIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDEventBase.h hid.subproj/HIDEventBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDEventIvar.h hid.subproj/HIDEventIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDServiceBase.h hid.subproj/HIDServiceBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDServiceClientBase.h hid.subproj/HIDServiceClientBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDServiceClientIvar.h hid.subproj/HIDServiceClientIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDServiceIvar.h hid.subproj/HIDServiceIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDSessionBase.h hid.subproj/HIDSessionBase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/HIDSessionIvar.h hid.subproj/HIDSessionIvar.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidobjc/hidobjcbase.h hid.subproj/hidobjcbase.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/hidsystem/IOHIDLibSPI.h hidsystem.subproj/IOHIDLibSPI.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/kext/KextManagerPriv.h kext.subproj/KextManagerPriv.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/kext/fat_util.h kext.subproj/fat_util.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/kext/kextmanager_types.h kext.subproj/kextmanager_types.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/kext/macho_util.h kext.subproj/macho_util.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/kext/misc_util.h kext.subproj/misc_util.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/network/IOUserEthernetController.h network.subproj/IOUserEthernetController.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/platform/IOPlatformSupportPrivate.h platform.subproj/IOPlatformSupportPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/ps/IOPSKeysPrivate.h ps.subproj/IOPSKeysPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/ps/IOPowerSourcesPrivate.h ps.subproj/IOPowerSourcesPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/pwr_mgt/IOPMAssertionCategories.h pwr_mgt.subproj/IOPMAssertionCategories.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/pwr_mgt/IOPMLibPrivate.h pwr_mgt.subproj/IOPMLibPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/pwr_mgt/IOPMUPSPrivate.h pwr_mgt.subproj/IOPMUPSPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/pwr_mgt/powermanagement_mig.h pwr_mgt.subproj/powermanagement_mig.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDeviceController.h usb_device.subproj/IOUSBDeviceController.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDeviceControllerLib.h usb_device.subproj/IOUSBDeviceControllerLib.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDeviceControllerTypes.h usb_device.subproj/IOUSBDeviceControllerTypes.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDeviceData.h usb_device.subproj/IOUSBDeviceData.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDeviceDescription.h usb_device.subproj/IOUSBDeviceDescription.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/usb_device/IOUSBDevicePrivate.h usb_device.subproj/IOUSBDevicePrivate.h

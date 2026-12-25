@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Every job that runs in the CI image gets it here. The image is pinned by
+# Tools/ci/Containerfile (base digest, archive snapshot, rustup-init by version
+# and checksum, Rust by version), so it is built once per change to that file
+# and kept in the Actions cache; the other jobs load it instead of reaching
+# snapshot.ubuntu.com, which has failed whole runs before any gate ran. The key
+# hashes the recipe and this file, and only an exact hit is loaded, so a
+# change to either builds afresh. The recipe copies nothing from its build
+# context, so the recipe alone decides the image.
+#
+# Only main saves. Every branch can read the default branch's
+# entries, and the repository's 10 GB cache evicts the least recently used
+# entry first: image copies saved per branch could push out the stage-1 LLVM
+# entry, which takes hours to rebuild. A branch that changes the recipe builds
+# the image in each job until it merges. Jobs that miss at the same time each
+# build the image; the first save wins and the cache action only warns for the
+# others. An entry that does not load is not trusted: the job builds instead.
+# It cannot replace the entry, because a cache key is never saved twice, so
+# every later job would load the same broken tarball and build again; the
+# warning names the key for the owner to delete (gh cache delete), and the
+# next main run saves a good one.
+name: CI image
+description: Load a Tools/ci/Containerfile target from the Actions cache, or build and cache it.
+inputs:
+  target:
+    description: Containerfile target (gates or stage0); the image is tagged graphyx-<target>.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore the ${{ inputs.target }} image
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ci-image/${{ inputs.target }}.tar
+        key: ci-image-${{ inputs.target }}-${{ runner.arch }}-${{ hashFiles('Tools/ci/Containerfile', '.github/actions/ci-image/action.yml') }}
+
+    - name: Load the ${{ inputs.target }} image
+      id: load
+      if: steps.restore.outputs.cache-hit == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TARBALL: ${{ runner.temp }}/ci-image/${{ inputs.target }}.tar
+        KEY: ${{ steps.restore.outputs.cache-primary-key }}
+      run: |
+        status=0
+        docker load -i "$TARBALL" \
+          && docker image inspect --format "graphyx-$TARGET {{.Id}}" "graphyx-$TARGET" \
+          || status=$?
+        if [ "$status" -ne 0 ]; then
+          echo "::warning::the cached graphyx-$TARGET image did not load; building it instead." \
+            "The entry cannot be replaced while it exists: delete it with" \
+            "gh cache delete '$KEY' --repo $GITHUB_REPOSITORY, and the next main run saves a new one."
+        fi
+        exit "$status"
+
+    - name: Build the ${{ inputs.target }} image
+      if: steps.restore.outputs.cache-hit != 'true' || steps.load.outcome == 'failure'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        docker build -f Tools/ci/Containerfile --target "$TARGET" -t "graphyx-$TARGET" Tools/ci
+
+    - name: Write the ${{ inputs.target }} tarball
+      if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        TARBALL: ${{ runner.temp }}/ci-image/${{ inputs.target }}.tar
+      run: |
+        mkdir -p "${TARBALL%/*}"
+        docker save -o "$TARBALL" "graphyx-$TARGET"
+
+    # The cache action compresses the entry with zstd, so the tarball is saved
+    # as docker writes it.
+    - name: Save the ${{ inputs.target }} image
+      if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/ci-image/${{ inputs.target }}.tar
+        key: ${{ steps.restore.outputs.cache-primary-key }}
+
+    # The one cleanup of this action (AGENTS.md): once the image is in docker,
+    # its tarball in the runner's temp directory is a second copy of several
+    # gigabytes, and the LLVM build that follows needs that disk. Nothing in
+    # the checkout is touched, and the step names the file it removes.
+    - name: Drop the ${{ inputs.target }} tarball
+      if: always()
+      shell: bash
+      env:
+        TARBALL: ${{ runner.temp }}/ci-image/${{ inputs.target }}.tar
+      run: |
+        if [ -e "$TARBALL" ]; then
+          rm -v "$TARBALL"
+        fi

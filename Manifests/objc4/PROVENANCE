@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/objc4.git
+* Tag: objc4-951.7
+* Commit: ebfe77e64331034c867285a95d3ac205203291d5
+* Upstream URL: https://github.com/apple-oss-distributions/objc4
+* Files vendored: the complete tree, into Libraries/objc4. Nothing was
+  excluded: the audit (licence_scan_tree over the tree, plus a full-text scan
+  for prohibited licence grants) found no GPL, LGPL, MPL or CC-BY-SA text
+  anywhere in it, so VENDORS carries no prune entry. The one file with its own
+  SPDX header, runtime/llvm-type_traits.h (Apache-2.0 WITH LLVM-exception), is
+  accepted by ADR-39 and fingerprinted in Tools/ci/vendored-licenses.txt.
+* License: APSL-2.0 (APPLE_LICENSE; the test/applescriptobjc.m name match is a
+  file name, not a licence)
+
+Libraries/objc4 is the pristine upstream tree and is never edited
+(DESIGN.md and ADR-10). `forge vendors check` holds its git tree to the `tree` id
+in VENDORS, and holds this file's upstream URL, tag, commit and licence to the
+VENDORS entry.
+
+The asm/ subtree of this component is owned by another cut and is not part of
+this vendored tree.

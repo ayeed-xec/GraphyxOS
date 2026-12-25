@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned Libinfo tree takes, applied in order.
+
+0001-guard-private-platform-headers.patch
+0002-add-configuration-profile-includes.patch
+0003-drop-private-mdns-attribute.patch
+0004-align-yp-prototypes.patch

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "chimerautils"
+layer   = "build-toolchain"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "host-tool"
+sources = []
+recipe  = "Tools/toolchain/buildtools.sh"

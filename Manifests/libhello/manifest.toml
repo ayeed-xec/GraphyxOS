@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libhello"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+
+source_root = "Libraries/libhello"
+sources = [
+    "src/**.c",
+    "src/**.h",
+    "include/**.h",
+]
+
+install_name          = "/usr/lib/libhello.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+
+deps.internal = []
+
+# No riscv64: its Mach-O target needs the LLVM patch of ADR-03 first.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]
+libs    = ["libhello.dylib"]

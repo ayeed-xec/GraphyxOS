@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the dyld executable links the static lower half of libSystem (libmalloc,
+# libc_dyld, libsystem_kernel, libmach_o) with no libdyld.dylib present.  Those
+# archives call the dyld C API functions (libdyldGlue.cpp only defines them for
+# libdyld.dylib, where gAPIs is filled in by dyld at load time), ask for
+# dyld4::defaultFileManager() in dyld_introspection.cpp under BUILDING_DYLD, and
+# mach_msg.c asks for the voucher_mach_msg functions that only the dynamic
+# libsyscall wrappers define.  Add a small file that forwards the API calls to
+# dyld's own running APIs object (published by dyldMain.cpp), return the state's
+# FileManager for defaultFileManager(), and answer the voucher calls the way
+# the empty voucher table does when no libdispatch is present.
+
+diff -ruN a/dyld/dyldMain.cpp b/dyld/dyldMain.cpp
+--- a/dyld/dyldMain.cpp	2026-12-22 13:04:16.139290031 +0000
++++ b/dyld/dyldMain.cpp	2026-12-22 13:04:16.150290119 +0000
+@@ -99,6 +99,9 @@
+ using mach_o::Universal;
+ using lsl::Allocator;
+ 
++// Used by the C API wrappers in dyldStaticGlue.cpp.
++namespace dyld4 { extern APIs* sStaticLinkAPIs; }
++
+ #if TARGET_OS_EXCLAVEKIT
+   extern "C" void bootinfo_init(uintptr_t bootinfo);
+   extern "C" void plat_common_parse_entry_vec(xrt__entry_vec_t vec[10], xrt__entry_args_t *args);
+@@ -1442,6 +1445,7 @@
+ #endif
+         // create APIs (aka RuntimeState) object in the allocator
+         state = new (allocator.aligned_alloc(alignof(APIs), sizeof(APIs))) APIs(config, locks, allocator);
++        dyld4::sStaticLinkAPIs = state;
+         MemoryManager::memoryManager().setProtectedStack(state->protectedStack());
+         // set initial state for ExternallyViewableState
+         state->externallyViewable = externalState;
+diff -ruN a/dyld/dyldStaticGlue.cpp b/dyld/dyldStaticGlue.cpp
+--- /dev/null
++++ b/dyld/dyldStaticGlue.cpp	2026-12-22 13:04:28.611389028 +0000
+@@ -0,0 +1,108 @@
++// SPDX-License-Identifier: APSL-2.0
++// Copyright (c) 2026 The GRAPHYX Authors
++//
++// The C API calls that dyld's statically linked lower half makes back into
++// dyld, forwarded to the running APIs object.
++
++#include <TargetConditionals.h>
++#include <stdint.h>
++#include <stddef.h>
++#include <dlfcn.h>
++#include <uuid/uuid.h>
++#include <mach-o/dyld.h>
++#include <mach-o/dyld_priv.h>
++#include <mach-o/dyld_images.h>
++#include <mach/mach.h>
++
++#include "DyldAPIs.h"
++#include "DyldRuntimeState.h"
++
++namespace dyld4 {
++    APIs* sStaticLinkAPIs = nullptr;
++}
++
++using dyld4::sStaticLinkAPIs;
++
++extern "C" {
++
++const mach_header* _dyld_get_image_header(uint32_t index)
++{
++    return sStaticLinkAPIs->_dyld_get_image_header(index);
++}
++
++int32_t NSVersionOfLinkTimeLibrary(const char* libraryName)
++{
++    return sStaticLinkAPIs->NSVersionOfLinkTimeLibrary(libraryName);
++}
++
++intptr_t _dyld_get_image_slide(const mach_header* mh)
++{
++    return sStaticLinkAPIs->_dyld_get_image_slide(mh);
++}
++
++bool dyld_process_is_restricted()
++{
++    return sStaticLinkAPIs->dyld_process_is_restricted();
++}
++
++bool _dyld_is_memory_immutable(const void* addr, size_t length)
++{
++    return sStaticLinkAPIs->_dyld_is_memory_immutable(addr, length);
++}
++
++const void* _dyld_get_shared_cache_range(size_t* length)
++{
++    return sStaticLinkAPIs->_dyld_get_shared_cache_range(length);
++}
++
++dyld_platform_t dyld_get_active_platform()
++{
++    return sStaticLinkAPIs->dyld_get_active_platform();
++}
++
++bool dyld_program_sdk_at_least(dyld_build_version_t version)
++{
++    return sStaticLinkAPIs->dyld_program_sdk_at_least(version);
++}
++
++uint64_t dyld_get_program_sdk_version_token(void)
++{
++    return sStaticLinkAPIs->dyld_get_program_sdk_version_token();
++}
++
++bool _dyld_get_image_uuid(const mach_header* mh, uuid_t uuid)
++{
++    return sStaticLinkAPIs->_dyld_get_image_uuid(mh, uuid);
++}
++
++void _dyld_images_for_addresses(unsigned count, const void* addresses[], dyld_image_uuid_offset infos[])
++{
++    sStaticLinkAPIs->_dyld_images_for_addresses(count, addresses, infos);
++}
++
++void _dyld_stack_range(const void** stack_bottom, const void** stack_top)
++{
++    sStaticLinkAPIs->_dyld_stack_range(stack_bottom, stack_top);
++}
++
++int dladdr(const void* addr, Dl_info* result)
++{
++    return sStaticLinkAPIs->dladdr(addr, result);
++}
++
++// dyld runs without libdispatch, so no voucher implementation is registered.
++voucher_mach_msg_state_t voucher_mach_msg_adopt(mach_msg_header_t* msg)
++{
++    return VOUCHER_MACH_MSG_STATE_UNCHANGED;
++}
++
++void voucher_mach_msg_revert(voucher_mach_msg_state_t state)
++{
++}
++
++} // extern "C"
++
++dyld4::FileManager& defaultFileManager()
++{
++    return sStaticLinkAPIs->fileManager;
++}

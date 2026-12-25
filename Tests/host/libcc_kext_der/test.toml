@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# DER in Kernel/libcc_kext: a real SubjectPublicKeyInfo blob decoded and
+# re-encoded byte-identically, INTEGER/VOID/OID/BIT STRING edges, the
+# high-tag-number form from 31 up to 16384, and every rejection X.690
+# allows (indefinite and non-minimal length, truncation, empty OID).
+name = "libcc_kext_der"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_der: 397 passed, 0 failed"

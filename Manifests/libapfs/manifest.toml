@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libapfs"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "static-lib"
+
+source_root = "Kernel/libapfs"
+sources = [
+    "src/*.c",
+    "include/apfs/*.h",
+]
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
+
+[exports]
+headers = ["include/apfs/*.h"]
+libs    = ["libapfs.a"]

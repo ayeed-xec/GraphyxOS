@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned Libc tree takes, applied in order (ADR-118).
+
+0001-assumes-includes.patch
+0002-arc4random-corecrypto-api.patch
+0003-debug-section-symbols-weak.patch
+# libc_dyld.a (VARIANT_STATIC) only: no libsystem_trace in the dyld static link
+0004-assumes-no-libtrace-static.patch
+0005-vfprintf-no-libtrace-static.patch
+0006-arc4random-no-libtrace-static.patch
+0007-localtime-no-notify-static.patch
+0008-libdarwin-drop-apfs-dirstat.patch

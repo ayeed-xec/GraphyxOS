@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "xnu"
+layer   = "kernel"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "executable"
+sources = []
+source_root = "Kernel/xnu"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["libcc_kext"]
+
+[vendored]
+upstream = "https://github.com/apple-oss-distributions/xnu"
+tag      = "xnu-12377.121.6"
+license  = "APSL-2.0"
+patches  = "Manifests/xnu/patches"

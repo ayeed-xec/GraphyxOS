@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: gen.subproj/configuration_profile.c calls asprintf, snprintf, mmap,
+# munmap and open and uses MAXPATHLEN without including the headers that
+# declare them; Apple's private xpc/private.h pulled them in. Include
+# <fcntl.h>, <stdio.h>, <sys/mman.h> and <sys/param.h> directly.
+--- a/gen.subproj/configuration_profile.c
++++ b/gen.subproj/configuration_profile.c
+@@ -21,8 +21,12 @@
+  * @APPLE_LICENSE_HEADER_END@
+  */
+ 
++#include <fcntl.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/mman.h>
++#include <sys/param.h>
+ #include <xpc/private.h>
+ #include <sys/stat.h>
+ #include <TargetConditionals.h>

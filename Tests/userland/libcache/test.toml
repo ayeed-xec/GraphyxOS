@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libcache.dylib, the in-memory cache API, for x86_64 and arm64 (ADR-151).
+name    = "libcache"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libcache: 11 passed, 0 failed"

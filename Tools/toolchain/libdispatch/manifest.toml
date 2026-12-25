@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The host libdispatch the stage-1 ld64 links against (WP1.4a, WP1.6): five of
+# ld64's C++ sources and src/ld/libcodedirectory.c include
+# <dispatch/dispatch.h>, and Ubuntu's archive has no libdispatch package. Built
+# from the swift-corelibs-libdispatch tree VENDORS pins, by build.sh, with no
+# cmake or make (both denied host tools), as libdispatch.a and
+# libBlocksRuntime.a. It has no cache entry of its own: the ld64 recipe builds
+# it and links it into ld64 statically, and ld64/key.sh keys this directory's
+# scripts and pin with the linker's.
+#
+#   Tools/toolchain/libdispatch/fetch.sh          the pinned tree
+#   Tools/toolchain/libdispatch/build.sh <src> <prefix> <obj> [<jobs>]
+#   Tools/toolchain/libdispatch/key.sh            a key for a build of the
+#                                                 library alone (the ld64
+#                                                 recipe does not use it)
+#
+# This is not the kernel's firehose library: Manifests/libfirehose_kernel
+# builds that from Apple's own libdispatch.
+# "host-libdispatch": the component libdispatch (Manifests/libdispatch) builds
+# libdispatch.dylib under the plain name, and forge requires names to be unique.
+name    = "host-libdispatch"
+layer   = "build-toolchain"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "working"
+kind    = "host-tool"
+sources = []
+recipe  = "Tools/toolchain/ld64.sh"

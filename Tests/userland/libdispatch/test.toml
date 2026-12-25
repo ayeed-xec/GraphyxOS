@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libdispatch.dylib, built by forge from the pinned libdispatch tree (C members)
+# for both targets: its identity, declared sibling links, link subset, exact
+# export list from Docs/spec/libdispatch-exports.md, core dispatch exports,
+# and a syntax probe of the public dispatch and os headers. run.sh lists the
+# checks.
+name    = "libdispatch"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 3600
+expect  = "libdispatch: 12 passed, 0 failed"

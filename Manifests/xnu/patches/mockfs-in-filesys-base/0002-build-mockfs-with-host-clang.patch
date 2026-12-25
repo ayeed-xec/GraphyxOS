@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mockfs was never built before it was selected in FILESYS_BASE, and
+#      host clang rejects two upstream defects: mockfs_fsnode.c allocates
+#      kalloc_type(mockfs_fsnode_t) (the pointer typedef, 8 bytes) instead of
+#      struct mockfs_fsnode, and mockfs_vnops.c casts vn_default_error as
+#      (VOPFUNC) directly where the other vnode tables cast it through
+#      (void (*)(void)) to silence -Wcast-function-type-mismatch.
+# fate: delete when xnu fixes both in its own tree and the pin moves past them.
+--- a/bsd/miscfs/mockfs/mockfs_fsnode.c
++++ b/bsd/miscfs/mockfs/mockfs_fsnode.c
+@@ -85,7 +85,8 @@
+ 		goto done;
+ 	}
+ 
+-	*fsnpp = kalloc_type(mockfs_fsnode_t, Z_WAITOK | Z_ZERO | Z_NOFAIL);
++	*fsnpp = (mockfs_fsnode_t)kalloc_type(struct mockfs_fsnode,
++	    Z_WAITOK | Z_ZERO | Z_NOFAIL);
+ 	(*fsnpp)->size = new_size;
+ 	(*fsnpp)->type = type;
+ 	(*fsnpp)->mnt = mp;
+--- a/bsd/miscfs/mockfs/mockfs_vnops.c
++++ b/bsd/miscfs/mockfs/mockfs_vnops.c
+@@ -408,7 +408,7 @@
+ 
+ int(**mockfs_vnodeop_p)(void *);
+ const struct vnodeopv_entry_desc mockfs_vnodeop_entries[] = {
+-	{ .opve_op = &vnop_default_desc, .opve_impl = (VOPFUNC) vn_default_error }, /* default */
++	{ .opve_op = &vnop_default_desc, .opve_impl = (VOPFUNC)(void (*)(void))vn_default_error }, /* default */
+ 	{ .opve_op = &vnop_lookup_desc, .opve_impl = (VOPFUNC) mockfs_lookup }, /* lookup */
+ 	{ .opve_op = &vnop_create_desc, .opve_impl = (VOPFUNC) err_create },/* create */
+ 	{ .opve_op = &vnop_open_desc, .opve_impl = (VOPFUNC) err_open }, /* open */

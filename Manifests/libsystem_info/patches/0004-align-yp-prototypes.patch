@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the nis.subproj XDR encoders in the pinned tree were written against
+# the system <rpcsvc/yp_prot.h>, not the FreeBSD copy kept in nis.subproj:
+# they read ypresp_*.stat/val/key, ypmaplist.map/next, ypbind_resp_u and a
+# char-array ypbind_binding, and declare xdr_keydat/xdr_valdat. Align the
+# struct and prototype names, and drop the duplicate dom_binding (ypinternal.h
+# defines it). Layout and wire encoding are unchanged (ADR-140).
+--- a/nis.subproj/yp_prot.h
++++ b/nis.subproj/yp_prot.h
+@@ -107,7 +107,7 @@ struct ypmap_parms {
+ struct ypreq_key {
+ 	char *domain;
+ 	char *map;
+-	datum keydat;
++	keydat key;
+ };
+ 
+ struct ypreq_nokey {
+@@ -127,23 +127,23 @@ struct ypreq_xfr {
+ #define ypxfr_owner	map_parms.owner
+ 
+ struct ypresp_val {
+-	u_int status;
+-	datum valdat;
++	ypstat stat;
++	valdat val;
+ };
+ 
+ struct ypresp_key_val {
+-	u_int status;
+-	datum keydat;
+-	datum valdat;
++	ypstat stat;
++	keydat key;
++	valdat val;
+ };
+ 
+ struct ypresp_master {
+-	u_int status;
+-	char *master;
++	ypstat stat;
++	char *peer;
+ };
+ 
+ struct ypresp_order {
+-	u_int status;
++	ypstat stat;
+ 	u_int ordernum;
+ };
+ 
+@@ -155,13 +155,13 @@ struct ypresp_all {
+ };
+ 
+ struct ypmaplist {
+-	char *ypml_name;
+-	struct ypmaplist *ypml_next;
++	mapname map;
++	struct ypmaplist *next;
+ };
+ 
+ struct ypresp_maplist {
+-	u_int status;
+-	struct ypmaplist *list;
++	ypstat stat;
++	struct ypmaplist *maps;
+ };
+ 
+ /* ypserv procedure numbers */
+@@ -203,16 +203,7 @@ struct ypresp_maplist {
+  * it. But, just in case anyone does actually expect it to be available..
+  * we provide this.. exactly as Sun wants it.
+  */
+-struct dom_binding {
+-	struct dom_binding *dom_pnext;
+-	char dom_domain[YPMAXDOMAIN + 1];
+-	struct sockaddr_in dom_server_addr;
+-	u_short dom_server_port;
+-	int dom_socket;
+-	CLIENT *dom_client;
+-	u_short dom_local_port;
+-	long dom_vers;
+-};
++
+ 
+ /*
+  * YPBIND PROTOCOL:
+@@ -245,8 +236,8 @@ enum ypbind_resptype {
+ 
+ /* network order, of course */
+ struct ypbind_binding {
+-	struct in_addr	ypbind_binding_addr;
+-	u_short		ypbind_binding_port;
++	char	ypbind_binding_addr[4];
++	char	ypbind_binding_port[2];
+ };
+ 
+ struct ypbind_resp {
+@@ -254,7 +245,7 @@ struct ypbind_resp {
+ 	union {
+ 		u_int			ypbind_error;
+ 		struct ypbind_binding	ypbind_bindinfo;
+-	} ypbind_respbody;
++	} ypbind_resp_u;
+ };
+ 
+ /* error code in ypbind_resp.ypbind_respbody.ypbind_error */
+@@ -319,7 +310,8 @@ __BEGIN_DECLS
+ bool_t xdr_domainname __P((XDR *, char *));
+ bool_t xdr_peername __P((XDR *, char *));
+ #if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
+-bool_t xdr_datum __P((XDR *, datum *));
++bool_t xdr_keydat __P((XDR *, keydat *));
++bool_t xdr_valdat __P((XDR *, valdat *));
+ #endif
+ bool_t xdr_mapname __P((XDR *, char *));
+ bool_t xdr_ypreq_key __P((XDR *, struct ypreq_key *));

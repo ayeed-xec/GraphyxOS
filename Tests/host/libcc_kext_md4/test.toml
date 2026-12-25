@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# MD4 in Kernel/libcc_kext against the worked examples of RFC 1320 A.5.
+name = "libcc_kext_md4"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_md4: 6 passed, 0 failed"

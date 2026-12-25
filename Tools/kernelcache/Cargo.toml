@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+[package]
+name = "kernelcache"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "kernelcache"
+path = "src/main.rs"
+
+[features]
+negative-fixtures = []

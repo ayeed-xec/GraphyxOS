@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: ipc_space.h defines struct ipc_space with `lck_ticket_t is_lock` and
+#      declares `extern lck_attr_t ipc_lck_attr` under MACH_KERNEL_PRIVATE, but
+#      includes nothing that declares those types. Its siblings that use the
+#      same types do include kern/locks.h (kern/task.h, kern/thread.h,
+#      ipc/ipc_voucher.h), and its own include list reaches no lock header:
+#      osfmk/ipc/port.h:71 includes this header before any kernel-private type
+#      exists, so every osfmk TU that reaches it through port.h fails to
+#      compile. The include sits inside the header's existing
+#      `#ifdef MACH_KERNEL_PRIVATE` block, which is the only place the struct
+#      and the declaration are visible.
+# fate: delete when the xnu pin moves to a tree that includes kern/locks.h here,
+#       or when the kernel stops defining MACH_KERNEL_PRIVATE for osfmk.
+--- a/osfmk/ipc/ipc_space.h
++++ b/osfmk/ipc/ipc_space.h
+@@ -82,4 +82,5 @@
+ #ifdef MACH_KERNEL_PRIVATE
+ #include <ptrauth.h>
++#include <kern/locks.h>
+ #include <kern/smr.h>
+ #include <ipc/ipc_entry.h>

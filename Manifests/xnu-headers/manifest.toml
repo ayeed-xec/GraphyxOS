@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers the kernel gives user space: what xnu's own `make installhdrs`
+# puts under usr/include, usr/local/include, System.framework's
+# PrivateHeaders and IOKit.framework. Every libSystem project compiles against them, and none of
+# them needs a kernel that links or boots, so they are a component of their
+# own and not a step of the `xnu` build.
+#
+# installhdrs.txt is the list: one row per header with the unifdef flags
+# xnu's Makefiles give it, written from a run of those Makefiles by
+# installhdrs-list.sh. Three headers are not in the tree and are generated
+# here the way xnu generates them: two by xnu's own shell scripts, and
+# sys/syscall.h by `forge syscalls`, a port of the part of makesyscalls.sh (awk)
+# that writes it.
+name    = "xnu-headers"
+layer   = "kernel"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/xnu"
+install_list = "Manifests/xnu-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["sys/_posix_availability.h"]
+inputs  = ["bsd/sys/make_posix_availability.sh"]
+argv    = ["bash", "$in", "$out"]
+
+# The script asks $AVAILABILITY_PL for the release table (the patch in
+# Manifests/xnu/patches/availability-table-from-environment); its first
+# argument is an SDK path it then has no use for.
+[[generate]]
+outputs = ["sys/_symbol_aliasing.h"]
+inputs  = ["bsd/sys/make_symbol_aliasing.sh"]
+argv    = ["env", "AVAILABILITY_PL=$tree/Tools/toolchain/availability.pl", "bash", "$in", "/", "$out"]
+
+[[generate]]
+outputs = ["sys/syscall.h"]
+inputs  = ["bsd/kern/syscalls.master"]
+tool    = "forge"
+argv    = ["syscalls", "header", "$in", "$out"]

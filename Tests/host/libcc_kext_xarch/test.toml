@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The cross-architecture differential corpus in
+# Tests/host/libcc_kext_xarch: one source, one set of committed digests, run on
+# every architecture this host can execute -- the host itself and, on arm64,
+# x86_64 under Rosetta -- accelerated and with CC_NO_ACCEL=1. Any leg that
+# disagrees, or cannot build, fails the suite.
+name = "libcc_kext_xarch"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_xarch: 13 digests match on every leg, plain and CC_NO_ACCEL"

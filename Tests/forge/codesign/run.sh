@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# S12 / WP1.11: forge codesign writes an ad-hoc signature a reader can check.
+# mkmacho writes a thin x86_64 Mach-O with headroom after its load commands; the
+# cases sign it, verify it, tamper with it and feed it things that are not an
+# unsigned Mach-O. forge test sets FORGE to the forge that runs this script.
+#
+# Every run works in a new directory under forge-tests/ in BUILD_DIR (default:
+# the generated build/) and deletes nothing (AGENTS.md), so runs accumulate.
+
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
+work=${BUILD_DIR:-$root/build}/forge-tests
+mkdir -p "$work"
+dir=$(mktemp -d "$work/codesign.XXXXXX")
+mkmacho=$dir/mkmacho
+
+passed=0
+failed=0
+
+ok() {
+	passed=$((passed + 1))
+}
+
+bad() {
+	echo "FAIL: $1" >&2
+	failed=$((failed + 1))
+}
+
+out=''
+expect_ok() {
+	local name=$1
+	shift
+	if out=$("$@" 2>&1); then ok; else bad "$name: exited non-zero: $out"; fi
+}
+
+expect_fail() {
+	local name=$1
+	shift
+	if out=$("$@" 2>&1); then bad "$name: accepted the input"; else ok; fi
+}
+
+expect_contains() {
+	local name=$1
+	local needle=$2
+	case $out in
+	*"$needle"*) ok ;;
+	*) bad "$name: expected \"$needle\", got \"$out\"" ;;
+	esac
+}
+
+# The fixture generator has to build before any case means anything.
+if ! clang -O2 -std=gnu11 -Wall -Wextra -Werror -o "$mkmacho" \
+	"$root/Tests/forge/codesign/mkmacho.c" >"$dir/clang.log" 2>&1; then
+	echo "FAIL: mkmacho did not build: $(cat "$dir/clang.log")" >&2
+	echo "codesign: 0 passed, 1 failed"
+	exit 1
+fi
+
+expect_ok "fixture" "$mkmacho" "$dir/small" 0x1000
+if [ "$(stat -c %s "$dir/small")" -eq 4096 ]; then
+	ok
+else
+	bad "fixture is not 4096 bytes"
+fi
+
+expect_ok "sign" "$FORGE" codesign "$dir/small"
+expect_contains "sign reports one page" "1 code page(s)"
+expect_ok "verify" "$FORGE" codesign --verify "$dir/small"
+expect_contains "verify names the identifier" 'identifier "small"'
+
+expect_fail "sign --verify together is refused" "$FORGE" codesign --identifier org.graphyx.hello --verify "$dir/small"
+
+expect_ok "fixture 2" "$mkmacho" "$dir/big" 0x9000
+expect_ok "sign multi-page" "$FORGE" codesign --identifier org.graphyx.big "$dir/big"
+expect_contains "sign reports three pages" "3 code page(s)"
+expect_ok "verify multi-page" "$FORGE" codesign --verify "$dir/big"
+expect_contains "verify reports three pages" "3 code page(s)"
+
+expect_ok "tamper" "$mkmacho" tamper "$dir/big" 64
+expect_fail "verify refuses a tampered page" "$FORGE" codesign --verify "$dir/big"
+expect_contains "verify says the page does not match" "the file is tampered"
+
+expect_fail "an ELF is refused" "$FORGE" codesign "$mkmacho"
+expect_contains "the refusal names the format" "not a 64-bit Mach-O"
+expect_fail "double signing is refused" "$FORGE" codesign "$dir/small"
+expect_contains "the refusal names the existing signature" "already carries"
+expect_fail "a missing file is refused" "$FORGE" codesign "$dir/absent"
+
+echo "codesign: $passed passed, $failed failed"
+echo "codesign: work left in $dir"
+[ "$failed" -eq 0 ]

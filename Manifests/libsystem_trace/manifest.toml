@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_trace.dylib: the unified logging library. Apple does not publish
+# its source, so it is ours, written from Docs/spec/libsystem_trace.md and
+# Docs/spec/os-log.md (ADR-160, ADR-139). Messages are formatted with
+# vsnprintf and sent through libsystem_platform's simple ASL transport.
+
+name    = "libsystem_trace"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libsystem_trace"
+
+sources = ["src/trace.c"]
+
+install_name          = "/usr/lib/system/libsystem_trace.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libsystem_trace.dylib"]
+
+[deps]
+internal = [
+    "libsystem_trace-headers",
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "AppleFeatures",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "Libc",
+    "libsyscall",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
+]

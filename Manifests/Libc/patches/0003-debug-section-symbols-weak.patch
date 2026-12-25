@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: ld64.lld does not synthesise the section$start$__TEXT$__text and
+# section$end$__TEXT$__text symbols Apple ld64 creates for the weak override
+# check of _os_debug_log_redirect_func. Declaring the two externs weak makes
+# them resolve to NULL, so the check sees no in-image override, as it already
+# does in this Libc; no -undefined dynamic_lookup is needed (ADR-120).
+diff --git a/os/debug_private.c b/os/debug_private.c
+--- a/os/debug_private.c
++++ b/os/debug_private.c
+@@ -99,8 +99,8 @@ _os_debug_log_redirect_func(const char *message)
+ 	return false;
+ }
+ 
+-extern char __text_start __asm__("section$start$__TEXT$__text");
+-extern char __text_end __asm__("section$end$__TEXT$__text");
++extern char __text_start __asm__("section$start$__TEXT$__text") __attribute__((weak));
++extern char __text_end __asm__("section$end$__TEXT$__text") __attribute__((weak));
+ 
+ static
+ void

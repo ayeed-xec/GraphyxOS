@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The kernel personalities, which keywords.defs cannot use: KernelUser refuses
+ * Overwrite, and both refuse UseSpecialReplyPort.
+ */
+subsystem KernelUser KernelServer mig_kernel 4300;
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+type kernel_data_t = ^array[] of uint8_t;
+type kernel_name_t = c_string[*:64];
+
+routine kernel_exchange(
+		server	: mach_port_t;
+	in	data	: kernel_data_t, Dealloc;
+	in	name	: kernel_name_t;
+	out	port	: mach_port_move_send_t;
+	out	reply	: kernel_data_t);

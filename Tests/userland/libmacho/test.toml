@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libmacho.dylib, the clean-room arch/swap/section lookup library, for
+# x86_64 and arm64 (ADR-148).
+name    = "libmacho"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libmacho: 11 passed, 0 failed"

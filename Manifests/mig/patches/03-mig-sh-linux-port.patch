@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mig.sh is the mig driver shell script; port for Linux:
+#      - /usr/bin/arch does not exist; leave the arch unset and turn an
+#        explicit -arch into a target triple, never the host's arch (BUG-32);
+#        build.sh fills in the deployment version when it installs mig
+#      - /usr/bin/xcrun does not exist; preprocess with clang, not cc
+#        (cc is gcc on Debian, GPL-3; clang -E is the same C preprocessor)
+#      - clang on Linux rejects -arch; drop it from the preprocessor line
+# fate: permanent
+diff -u a/migcom.tproj/mig.sh b/migcom.tproj/mig.sh
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -76,7 +76,7 @@
+   if [ -x "${xcrunPath}" ]; then
+     MIGCC=`"${xcrunPath}" -sdk "$sdkRoot" -find cc`
+   else
+-    MIGCC=$(realpath "${scriptRoot}/cc")
++    MIGCC=clang
+   fi
+ fi
+ 
+@@ -91,7 +91,9 @@
+ cppflags="-D__MACH30__"
+ 
+ files=
+-arch=`/usr/bin/arch`
++# Linux: /usr/bin/arch does not exist. Leave the arch unset instead of
++# guessing the host's: a cross build must not inherit it (BUG-32).
++arch=
+ 
+ WORKTMP=`/usr/bin/mktemp -d "${TMPDIR:-/tmp}/mig.XXXXXX"`
+ if [ $? -ne 0 ]; then
+@@ -131,6 +133,12 @@
+     esac
+ done
+ 
++# -arch becomes the target triple unless -target was given; Manifests/mig/build.sh
++# puts the line of Tools/forge/deployment-version in place of @DEPLOYMENT_VERSION@.
++if [ -n "${arch}" ] && [ -z "${target+x}" ]; then
++    target=( "--target=${arch}-graphyx-macosx@DEPLOYMENT_VERSION@" )
++fi
++
+ # process the rest as files
+ until [ $# -eq 0 ]
+ do
+@@ -177,10 +186,10 @@
+     if [ -n "$MIG_TRACE_HEADERS" ]
+     then
+       env CC_PRINT_HEADERS_FORMAT=json CC_PRINT_HEADERS_FILTERING=only-direct-system CC_PRINT_HEADERS_FILE="$MIG_TRACE_HEADERS" \
+-        "$C" -E -arch ${arch} "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++        "$C" -E "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
+     else
+       env -u CC_PRINT_HEADERS_FORMAT \
+-        "$C" -E -arch ${arch} "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
++        "$C" -E "${target[@]}" "${cppflags[@]}" -I "${sourcedir}" "${iSysRootParm[@]}" "${temp}.c" | "$M" "${migflags[@]}"
+     fi
+     if [ $? -ne 0 ]
+     then

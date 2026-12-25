@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Undefined symbols the libcorecrypto dylib may carry: none.
+#
+# The dylib links nothing (no libSystem, no libkern), so a symbol listed here is
+# a call the dylib cannot make. Kernel/libcc_kext/src/glue/mem_primitives.c
+# supplies memcpy, memmove, memset, memcmp, strlen and bzero under
+# -DCCGLUE_FREESTANDING, which is why the list is empty rather than four names
+# long. An entry belongs here only with a comment saying who resolves it.

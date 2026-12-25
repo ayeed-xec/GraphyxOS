@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Availability.h and its family: the macros every Apple header marks its
+# declarations with (__OSX_AVAILABLE, API_AVAILABLE), the release numbers they
+# take (__MAC_10_15), and the version tables dyld is built with. xnu carries a
+# kernel-only copy from 2017 in EXTERNAL_HEADERS; user space gets its own from
+# this project, and no header of libSystem compiles without it.
+#
+# The project has no headers, only templates: a `// @@NAME()@@` line in one is
+# replaced by text written from availability.dsl, the table of every
+# platform's releases. Apple's generator is a Python script, so the build runs
+# `forge availability`, a port of it (Tools/forge/src/availability.rs), once per
+# template. installhdrs.txt puts the results where the project's
+# CMakeLists.txt installs them.
+name    = "AvailabilityVersions"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/AvailabilityVersions"
+install_list = "Manifests/AvailabilityVersions/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["Availability.h"]
+inputs  = ["availability.dsl", "templates/Availability.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityInternal.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityInternal.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityInternalLegacy.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityInternalLegacy.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityInternalPrivate.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityInternalPrivate.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityMacros.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityMacros.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityProhibitedInternal.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityProhibitedInternal.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["AvailabilityVersions.h"]
+inputs  = ["availability.dsl", "templates/AvailabilityVersions.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["VersionMap.h"]
+inputs  = ["availability.dsl", "templates/VersionMap.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["dyld_version_defines.h"]
+inputs  = ["availability.dsl", "templates/dyld_version_defines.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["for_dyld_priv.inc"]
+inputs  = ["availability.dsl", "templates/for_dyld_priv.inc"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]
+
+[[generate]]
+outputs = ["os_availability.h"]
+inputs  = ["availability.dsl", "templates/os_availability.h"]
+tool    = "forge"
+argv    = ["availability", "preprocess", "$in", "$out"]

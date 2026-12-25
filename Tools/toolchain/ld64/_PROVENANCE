@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: tpoechtrager/cctools-port.git (fetch = true, never
+  committed)
+* Tag: 1035.1.102-ld64-957.1
+* Commit: 7c795a0577400813459beed403ac1399197cd9a5
+* Upstream URL: https://github.com/tpoechtrager/cctools-port
+* License: APSL-2.0 (Apple Public Source License Version 2.0)
+* Local patches: none
+#
+# The pin was resolved with:
+#   git ls-remote https://github.com/tpoechtrager/cctools-port \
+#       refs/heads/1035.1.102-ld64-957.1
+# and the commit is what that command prints. It is the fork's default branch,
+# which names the cctools and ld64 versions Apple ships as 1035.1.102 and 957.1,
+# the pair WP1.4a asks for; the fork's cctools-877.8-ld64-253.9-1 tag is older.
+#
+# Why this fork and not apple-oss-distributions: Apple's ld64 and cctools trees
+# ship an Xcode project and no Linux build at all, so a stage-1 build cannot use
+# them (WP1.4a). cctools-port carries the same ld64 and cctools sources with a
+# configure/Makefile Linux build; the fork's tags name both the cctools and the
+# ld64 version it contains.
+#
+# The branch moves: on 2026-12 it had advanced by one commit over the first pin
+# (ef969083ae..7c795a0577: 15 lines in ld64's relocatable-file parser that
+# act only when the environment sets OSXCROSS_GCC_LIBSTDCXX), so
+# the pin follows it; fetch.sh refuses a tree whose branch head is not the
+# pinned commit, which is how the move showed.
+#
+# Tools/toolchain/ld64.sh fetches the tree and builds ld64, cctools' libtool
+# and cctools' strip from it (ld64/build.sh, no configure or make run: both are
+# denied host tools) into build/toolchain/ld64-<key>/usr/bin; no binary is
+# committed (SYSTEM-DESIGN.md S02: fetched tools live outside git).

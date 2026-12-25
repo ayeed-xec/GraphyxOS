@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Apple's CarbonHeaders, pinned and pristine in Libraries/CarbonHeaders.
+# Headers only; CarbonHeaders-headers stages the ones that are still used.
+name    = "CarbonHeaders"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "data"
+sources = []

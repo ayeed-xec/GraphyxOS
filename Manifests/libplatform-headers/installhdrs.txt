@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libplatform installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). `from` is relative to
+# Libraries/libplatform.
+#
+# Apple does not publish libplatform.xcodeproj: the tree at the pinned tag
+# (libplatform-375.120.2) has none, and neither has any earlier tag of
+# apple-oss-distributions/libplatform. The Headers build phases that say which
+# header is Public and which Private could therefore not be read. What the
+# tree does carry is the folder each target installs into
+# (xcodeconfig/*.xcconfig) and a source layout that mirrors it: include/ holds
+# the public headers, private/ the private ones, each in the subfolder its
+# target's folder setting names. Every row below is one header of those two
+# folders, placed by the setting named above its group.
+#
+# No set is declared: no xcconfig sets COPY_HEADERS_RUN_UNIFDEF or
+# COPY_HEADERS_UNIFDEF_FLAGS, and no header has a conditional unifdef would
+# resolve. No row stands for a symlink: the tree has no script that makes one.
+#
+# Not staged:
+#   include/exclavekit/os/*.h   the ExclaveKit target's own os/lock.h and
+#                               os/lock_private.h
+#                               (xcodeconfig/libplatform-exclavekit.xcconfig,
+#                               SDKROOT = exclavekit.iphoneos.internal)
+#   internal/os/*.h             on the project's own search path
+#                               (libplatform.xcconfig, SRCROOT_SEARCH_PATHS)
+#                               and included only by its sources. The folder
+#                               os.xcconfig still names for internal headers,
+#                               OS_INTERNAL_HEADERS_FOLDER_PATH
+#                               (usr/local/include/os/internal), held
+#                               os/internal/{atomic,crashlog,internal_shared}.h
+#                               up to libplatform-220.100.1; the tree has no
+#                               such file now.
+
+# xcodeconfig/libplatform.xcconfig: PUBLIC_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/include (the tree sets that root for
+# driverkit only, so it is empty for macosx). The headers directly in
+# include/.
+* - usr/include/setjmp.h include/setjmp.h
+* - usr/include/string_x86.h include/string_x86.h
+* - usr/include/timingsafe.h include/timingsafe.h
+* - usr/include/ucontext.h include/ucontext.h
+
+# xcodeconfig/atomics.xcconfig: PUBLIC_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/include/libkern. The headers in
+# include/libkern/.
+* - usr/include/libkern/OSAtomic.h include/libkern/OSAtomic.h
+* - usr/include/libkern/OSAtomicDeprecated.h include/libkern/OSAtomicDeprecated.h
+* - usr/include/libkern/OSAtomicQueue.h include/libkern/OSAtomicQueue.h
+* - usr/include/libkern/OSCacheControl.h include/libkern/OSCacheControl.h
+* - usr/include/libkern/OSSpinLockDeprecated.h include/libkern/OSSpinLockDeprecated.h
+
+# xcodeconfig/os.xcconfig: PUBLIC_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/include/os. The headers in include/os/.
+* - usr/include/os/lock.h include/os/lock.h
+* - usr/include/os/os_sync_wait_on_address.h include/os/os_sync_wait_on_address.h
+* - usr/include/os/security_config.h include/os/security_config.h
+
+# xcodeconfig/libplatform.xcconfig: PRIVATE_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/local/include. The header directly in
+# private/.
+* - usr/local/include/_simple.h private/_simple.h
+
+# xcodeconfig/atomics.xcconfig: PRIVATE_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/local/include/libkern. The header in
+# private/libkern/.
+* - usr/local/include/libkern/OSAtomicPrivate.h private/libkern/OSAtomicPrivate.h
+
+# xcodeconfig/os.xcconfig: PRIVATE_HEADERS_FOLDER_PATH =
+# $(SDK_INSTALL_HEADERS_ROOT)/usr/local/include/os. The headers in
+# private/os/.
+* - usr/local/include/os/alloc_once_impl.h private/os/alloc_once_impl.h
+* - usr/local/include/os/apt_private.h private/os/apt_private.h
+* - usr/local/include/os/crashlog_private.h private/os/crashlog_private.h
+* - usr/local/include/os/lock_private.h private/os/lock_private.h
+* - usr/local/include/os/log_simple_private.h private/os/log_simple_private.h
+* - usr/local/include/os/log_simple_private_impl.h private/os/log_simple_private_impl.h
+* - usr/local/include/os/once_private.h private/os/once_private.h
+* - usr/local/include/os/script_config_private.h private/os/script_config_private.h
+* - usr/local/include/os/security_config_private.h private/os/security_config_private.h
+* - usr/local/include/os/semaphore_private.h private/os/semaphore_private.h
+
+# No xcconfig names usr/local/include/platform. The two headers of
+# private/platform/ are placed by the tree's layout and by how they are
+# included (<platform/string.h> in private/platform/compat.h, and both names
+# in libpthread's and libmalloc's src/internal.h);
+# xcodeconfig/libsimple.xcconfig sets INSTALLHDRS_COPY_PHASE = YES, so a
+# copy-files phase of the unpublished project most likely carries them.
+* - usr/local/include/platform/compat.h private/platform/compat.h
+* - usr/local/include/platform/string.h private/platform/string.h

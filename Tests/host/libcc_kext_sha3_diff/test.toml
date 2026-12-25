@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "libcc_kext_sha3_diff"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_sha3_diff: accelerated output equals the portable oracle (886572 bytes)"

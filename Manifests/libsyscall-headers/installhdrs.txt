@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libsyscall installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written by hand from
+# Kernel/xnu/libsyscall: xcodescripts/mach_install_mig.sh, and in
+# Libsyscall.xcodeproj/project.pbxproj the build phases of the target
+# Libsyscall_static, the one a macOS build installs headers from. The folders
+# are Libsyscall.xcconfig's: PUBLIC_HEADERS_FOLDER_PATH is usr/include and
+# PRIVATE_HEADERS_FOLDER_PATH is usr/local/include.
+#
+# No row names a set: the project does not set COPY_HEADERS_RUN_UNIFDEF, so
+# every header is copied as it is.
+
+# mach_install_mig.sh, MACH_HDRS, into mig_hdr/include/mach; the copy phase
+# BA4414A818336A1300AAE813 puts that folder under usr/include.
+* - usr/include/mach/mach.h mach/mach/mach.h
+* - usr/include/mach/mach_error.h mach/mach/mach_error.h
+* - usr/include/mach/mach_init.h mach/mach/mach_init.h
+* - usr/include/mach/mach_interface.h mach/mach/mach_interface.h
+* - usr/include/mach/mach_right.h mach/mach/mach_right.h
+* - usr/include/mach/port_obj.h mach/mach/port_obj.h
+* - usr/include/mach/sync.h mach/mach/sync.h
+* - usr/include/mach/vm_task.h mach/mach/vm_task.h
+* - usr/include/mach/vm_page_size.h mach/mach/vm_page_size.h
+* - usr/include/mach/thread_state.h mach/mach/thread_state.h
+
+# MIGS, the same folder: the headers mig writes, attributes added. mach_vm.defs
+# is among them on macOS (it is private on the embedded platforms only).
+* - usr/include/mach/clock.h gen:mach/clock.h
+* - usr/include/mach/clock_priv.h gen:mach/clock_priv.h
+* - usr/include/mach/clock_reply.h gen:mach/clock_reply.h
+* - usr/include/mach/exc.h gen:mach/exc.h
+* - usr/include/mach/host_priv.h gen:mach/host_priv.h
+* - usr/include/mach/host_security.h gen:mach/host_security.h
+* - usr/include/mach/mach_eventlink.h gen:mach/mach_eventlink.h
+* - usr/include/mach/mach_host.h gen:mach/mach_host.h
+* - usr/include/mach/mach_port.h gen:mach/mach_port.h
+* - usr/include/mach/mach_voucher.h gen:mach/mach_voucher.h
+* - usr/include/mach/memory_entry.h gen:mach/memory_entry.h
+* - usr/include/mach/processor.h gen:mach/processor.h
+* - usr/include/mach/processor_set.h gen:mach/processor_set.h
+* - usr/include/mach/task.h gen:mach/task.h
+* - usr/include/mach/thread_act.h gen:mach/thread_act.h
+* - usr/include/mach/vm_map.h gen:mach/vm_map.h
+* - usr/include/mach/mach_vm.h gen:mach/mach_vm.h
+
+# SERVER_HDRS and the one mig header beside them, into mig_hdr/include/servers;
+# the same copy phase puts that folder under usr/include.
+* - usr/include/servers/key_defs.h mach/servers/key_defs.h
+* - usr/include/servers/ls_defs.h mach/servers/ls_defs.h
+* - usr/include/servers/netname_defs.h mach/servers/netname_defs.h
+* - usr/include/servers/nm_defs.h mach/servers/nm_defs.h
+* - usr/include/servers/netname.h gen:servers/netname.h
+
+# MACH_PRIVATE_HDRS, into mig_hdr/local/include/mach; the copy phase
+# BA4414AC18336A7700AAE813 puts that folder under usr/local/include.
+* - usr/local/include/mach/port_descriptions.h mach/mach/port_descriptions.h
+* - usr/local/include/mach/mach_right_private.h mach/mach/mach_right_private.h
+* - usr/local/include/mach/mach_sync_ipc.h mach/mach/mach_sync_ipc.h
+
+# The Headers build phase D2AAC0600554660B00DB518D, ATTRIBUTES = (Public, ).
+* - usr/include/gethostuuid.h wrappers/gethostuuid.h
+* - usr/include/spawn.h wrappers/spawn/spawn.h
+
+# The same phase, ATTRIBUTES = (Private, ).
+* - usr/local/include/_libkernel_init.h wrappers/_libkernel_init.h
+* - usr/local/include/gethostuuid_private.h wrappers/gethostuuid_private.h
+* - usr/local/include/libproc_internal.h wrappers/libproc/libproc_internal.h
+* - usr/local/include/libproc_private.h wrappers/libproc/libproc_private.h
+* - usr/local/include/spawn_filtering_private.h wrappers/spawn/spawn_filtering_private.h
+* - usr/local/include/spawn_private.h wrappers/spawn/spawn_private.h
+
+# The script phase "Copy Embedded Private Headers": libproc.h to
+# EMBEDDED_PRIVATE_HEADERS_FOLDER_PATH, which is the public folder on macOS.
+* - usr/include/libproc.h wrappers/libproc/libproc.h
+
+# The copy phase 72950DF722418F7F00EFD5E0, to OS_PUBLIC_HEADERS_FOLDER_PATH.
+* - usr/include/os/proc.h os/proc.h
+
+# The copy phase F970F2482F60894500D1A8EC, to OS_PUBLIC_HEADERS_FOLDER_PATH/arch:
+# the one member of the os/arch folder the phase names.
+* - usr/include/os/arch/arm64.h os/arch/arm64.h
+
+# The copy phase C63F480B1654203800A1F78F, to OS_PRIVATE_HEADERS_FOLDER_PATH.
+* - usr/local/include/os/thread_self_restrict.h os/thread_self_restrict.h
+* - usr/local/include/os/tsd.h os/tsd.h

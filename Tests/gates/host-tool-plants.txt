@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Files Tests/gates/planted.sh writes into a scratch tree for the host-tool
+# gate. `== caught <path> [<line>...]` starts a file whose listed lines (every
+# line when none is listed) the gate must report; `== clean <path>` one it
+# must pass. The lines live here, not in planted.sh,
+# because the gate scans planted.sh too and would report them there.
+#
+# The caught files hold the forms the gate once missed: a program run by a
+# wrapper, a shell keyword, find or a `sh -c` string, one named by an absolute
+# path or a #! line, the GNU names SYSTEM-DESIGN.md 2.2 rules out, a
+# test.toml `run`, which forge test hands to sh -c, and the Rust and Python ways
+# of running one. The clean file holds what a draft of the wider rule
+# reported although nothing runs: a parenthesis inside a message, a long option
+# in a case pattern, alternations of tool names in strings, a `for` word list.
+== caught Boot/forms.sh
+exec perl -e 1
+sudo -u nobody perl -e 1
+doas perl -e 1
+setsid sed -n 1p f
+watch sed -n 1p f
+parallel sed -i s/a/b/ ::: f g
+busybox sed -n 1p f
+coproc sed -n 1p f
+cat <(awk 1 f)
+tee >(sed -n 1p) <f
+x) sed -n 1p f ;;
+f() { sed -n 1p f; }
+mawk 1 f
+nawk 1 f
+perl5.38.2 -e 1
+x86_64-linux-gnu-ld -o x y.o
+x86_64-linux-gnu-gcc -c x.c
+/usr/bin/aarch64-linux-gnu-objcopy x
+eval "sed -n 1p f"
+$(which sed) s/a/b/ f
+xargs sed -i s/a/b/ <list
+xargs -n 1 sed -i s/a/b/ <list
+env LC_ALL=C awk '{print}' f
+/usr/bin/env awk 1 f
+if sed -n 1p f; then :; fi
+while awk 1 f; do :; done
+find . -name x -exec sed -i s/a/b/ {} +
+time perl -e 1
+nohup perl -e 1
+bash -c "sed s/a/b/ f"
+sh -ec 'make all'
+! sed -n 1p f
+x=`awk 1 f`
+"$(command -v sed)" s/a/b/ f
+/usr/bin/sed s/a/b/ f
+"/usr/bin/gcc" -c x.c
+( cd x && perl -e 1 )
+{ gmake all; }
+CC=x make all
+gawk '{print}' f
+gsed s/a/b/ f
+gmake all
+grub-mkrescue -o x.iso d
+grub2-install /dev/x
+as -o x.o x.s
+strip x
+gpatch -p1 <x.patch
+== caught Boot/gen.sh
+#!/usr/bin/env perl
+== caught Tools/sub/Makefile
+	@sed -n 1p in
+	-gawk 1 in
+	+perl -e 1
+== caught .github/workflows/w.yml
+      - run: sed -n 1p in
+== caught .github/workflows/s.yml 2
+      - run: print 1
+        shell: perl {0}
+== caught Tools/forge/src/p.rs
+fn a() { std::process::Command::new("/usr/bin/sed"); }
+fn b() { std::process::Command::new("gawk"); }
+const R: &str = "rule gen\n  command = awk -f x $in\n";
+const S: &str = "rule gen\n  command = cd x && sed -n 1p $in\n";
+== caught Tools/forge/src/q.rs 1
+let out = std::process::Command::new(
+    "/usr/bin/perl",
+)
+== caught Tools/forge/src/r.rs 1 5
+let out = Command::new("sh")
+    .arg("-c")
+    .arg("sed -n 1p f")
+    .output();
+let env = Command::new("env").args(["LC_ALL=C", "awk"]).status();
+== caught Tests/planted/test.toml
+run = 'sed -n 1p f'
+== caught Tools/gen.py
+subprocess.run(["sed", "-n", "1p", "f"])
+os.system("awk 1 f")
+subprocess.check_call("cd x && perl -e 1", shell=True)
+from subprocess import run; run(["sed", "-n", "1p", "f"])
+subprocess.run(["env", "sed", "-n", "1p", "f"])
+subprocess.run(["sh", "-c", "awk 1 f"])
+== caught Tools/popen.py 1
+p = subprocess.Popen(
+    ["/usr/bin/awk", "1", "f"],
+)
+== clean Boot/prose.sh
+echo "firmware not found (apt-get install opensbi)" >&2
+case $1 in --size) ;; esac
+deny='make|m4|gperf'
+other='cmake|python3?'
+for t in sed awk perl; do command -v "$t"; done
+grep -c x f | wc -l
+cargo build --target x86_64-unknown-linux-musl
+llvm-objdump -d x
+f() { echo "$(date) done"; }
+# ADR-69: GNU make runs from Kernel/make.sh alone, and the Containerfile may
+# name it as a package; nothing else about either file is exempt.
+== clean Kernel/make.sh
+make -k -j8 all
+(cd src && chop make all)
+== caught Kernel/make.sh
+gmake all
+sed -n 1p f
+awk 1 f
+patch -p1 <f
+== caught Kernel/other.sh
+make all
+== caught Libraries/libfoo/build.sh
+make -C src all
+== caught Tools/ci/Containerfile
+RUN make all

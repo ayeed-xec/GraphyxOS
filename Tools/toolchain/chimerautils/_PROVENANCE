@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: chimera-linux/chimerautils.git (fetch = true, never committed)
+* Tag: v15.1.2
+* Commit: 6937121c68e2ae4d3741280671a98d7ebfbf0d56
+* Upstream URL: https://github.com/chimera-linux/chimerautils
+* Upstream, in plain words: FreeBSD's userland ported to Linux. Only two of its
+  programs are built: FreeBSD sed (src.freebsd/sed) and the one true awk
+  (src.freebsd/awk), with the four src.compat files they call.
+* Local patches: none
+* Files fetched: the upstream tree at that commit, under build/vendor/chimerautils;
+  Tools/toolchain/buildtools/fetch.sh refuses a checkout that is not that tree
+* License: BSD-2-Clause (LICENSE, COPYRIGHT and the sed sources). awk carries
+  the Lucent Technologies 1997 permission notice (src.freebsd/awk/LICENSE), an
+  all-permissive notice without copyleft. No file under GPL was found by scanning
+  the fetched tree (2026-12-14).
+* Pruned: nothing.
+* Why: xnu's own scripts (bsd/kern/makesyscalls.sh, SETUP/config/doconf) call
+  sed and awk by name. These are installed under libexec/bsdutils of the
+  build-tools entry and put first on PATH by Kernel/make.sh only, so the xnu
+  build runs no GNU sed or GNU awk (ADR-17, ADR-69).
+* What the build does instead of meson: Tools/toolchain/buildtools/chimerautils/build.sh
+  writes config-compat.h with the HAVE_* answers of glibc 2.39 and compiles
+  with clang alone; awk's grammar runs through the stage-1 byacc.

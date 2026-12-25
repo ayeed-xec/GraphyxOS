@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <TargetConditionals.h>: the TARGET_OS_*, TARGET_CPU_* and TARGET_RT_* macros
+# that nearly every header of libSystem tests. No project of the macOS 26.5
+# source release provides it, so this one is ours, written from
+# Docs/spec/TargetConditionals.md.
+name    = "TargetConditionals"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+
+source_root = "Libraries/TargetConditionals"
+sources = ["include/**.h"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]

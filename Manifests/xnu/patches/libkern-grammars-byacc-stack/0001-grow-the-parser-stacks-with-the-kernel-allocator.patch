@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the grammars' kernel prologue maps the allocator names a Bison skeleton
+#      uses (malloc, free) onto kalloc, and gives realloc three arguments
+#      because krealloc_data() must be told the size of the block it grows.
+#      The build generates the parsers with byacc (ADR-17; the Bison output is
+#      pruned), whose skeleton keeps its stacks on the heap and grows them
+#      with a two-argument realloc: the kernel defines no such function, so
+#      the generated parser needed `_realloc` at link. byacc's skeleton (our
+#      patch 02, Tools/toolchain/buildtools/byacc/patches) passes the old
+#      size through YYSTACK_REALLOC; define it as the grammars' own
+#      three-argument realloc, so the parser stacks come from and return to
+#      the same heap (free() is already free_impl(), kfree_data_addr()).
+#      OSUnserialize.y is not a pure parser, and for those the skeleton keeps
+#      its stacks after yyparse() returns unless YY_NO_LEAKS is defined: the
+#      grammar's free() was then never called (`unused function 'free_impl'`,
+#      an error under -Werror) and the kernel would hold the stacks for good,
+#      which the Bison skeleton these grammars were written for does not do.
+#      Applies after libkern-grammars-zalloc-flag.
+# fate: keep while the parsers are generated with byacc; delete if the
+#       grammars gain their own stack allocator hook upstream.
+--- a/libkern/c++/OSUnserialize.y
++++ b/libkern/c++/OSUnserialize.y
+@@ -139,6 +139,20 @@
+ 		Z_VM_TAG_BT(Z_WAITOK_ZERO, VM_KERN_MEMORY_LIBKERN));
+ }
+ 
++/*
++ * byacc's skeleton grows the parser stacks through YYSTACK_REALLOC and passes
++ * the size the stack has; the default is the C library's realloc(), which the
++ * kernel does not have.
++ */
++#define YYSTACK_REALLOC(addr, osize, nsize) realloc(addr, osize, nsize)
++
++/*
++ * This parser is not reentrant, and for one that is not byacc's skeleton keeps
++ * the stacks allocated when yyparse() returns unless YY_NO_LEAKS is defined.
++ * Release them with free(), as a Bison skeleton does.
++ */
++#define YY_NO_LEAKS 1
++
+ %}
+ %token NUMBER
+ %token STRING
+--- a/libkern/c++/OSUnserializeXML.y
++++ b/libkern/c++/OSUnserializeXML.y
+@@ -167,6 +167,13 @@
+ 	return krealloc_data(addr, osize, nsize,
+ 		Z_VM_TAG_BT(Z_WAITOK_ZERO, VM_KERN_MEMORY_LIBKERN));
+ }
++
++/*
++ * byacc's skeleton grows the parser stacks through YYSTACK_REALLOC and passes
++ * the size the stack has; the default is the C library's realloc(), which the
++ * kernel does not have.
++ */
++#define YYSTACK_REALLOC(addr, osize, nsize) realloc(addr, osize, nsize)
+ #else /* !KERNEL */
+ #define malloc(size)      malloc_impl(size)
+ #define malloc_type(type) (type *) calloc(1, sizeof(type))

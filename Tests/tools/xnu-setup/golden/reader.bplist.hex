@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A binary plist with the encodings our writer never produces but Apple's
+# does, assembled by hand, for the reader: a 4-byte real, a 2-byte integer
+# (unsigned), an 8-byte negative integer, a UID and a UTF-16 string with a
+# surrogate pair.
+62 70 6c 69 73 74 30 30
+a5 01 02 03 04 05                                   # 0 @8: array of 5
+22 3f c0 00 00                                      # 1 @14: 1.5 as a float
+11 ff ff                                            # 2 @19: 65535
+13 ff ff ff ff ff ff ff fe                          # 3 @22: -2
+80 07                                               # 4 @31: UID 7
+63 00 e9 d8 3d de 00                                # 5 @33: U+00E9 U+1F600
+08 0e 13 16 1f 21                                   # @40: offsets
+00 00 00 00 00 00 01 01
+00 00 00 00 00 00 00 06
+00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 28

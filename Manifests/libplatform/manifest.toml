@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libplatform, the lowest library of libSystem's lower half: the primitives
+# Libc, libpthread, libdispatch and libmalloc build on — string functions the
+# compiler generates calls to, atomic operations, timingsafe, cache control
+# and the _simple environment lookup — built from the pinned tree.
+#
+# Built from Apple's pinned libplatform-375.120.2 tree: src/init.c,
+# src/simple/*, src/os/{lock,semaphore,alloc_once,atomic,security_config,
+# script_config}.c, src/atomics/init.c and the per-target OSAtomic sources,
+# src/cachecontrol generic and per-architecture cache control,
+# src/setjmp generic and per-architecture setjmp/longjmp,
+# src/ucontext generic and per-architecture context switching,
+# src/string/generic/* (the tag ships no per-architecture string sources),
+# and src/timingsafe per architecture.
+#
+# -Wno-availability: platform/string.h and include/os/security_config.h mark
+# declarations available on bridgeOS, a platform upstream clang does not
+# know (it ignores the attribute and warns), as libsyscall's gethostuuid.c
+# already does.
+# -Wno-int-conversion: OSAtomicFifo.h's commpage pointer is void * while
+# init.c's base is uintptr_t (the ptrauth macro is empty off arm64e), as
+# libsyscall's flags already allow for its mach wrappers.
+
+name    = "libplatform"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+
+stub    = "libsystem_platform.tbd"
+
+source_root = "Libraries/libplatform"
+
+sources = [
+    "src/force_libplatform_to_build.c",
+    "src/atomics/init.c",
+    "src/os/security_config.c",
+    "src/os/script_config.c",
+    "src/init.c",
+    "src/simple/asl.c",
+    "src/simple/log_simple.c",
+    "src/simple/string_io.c",
+    "src/os/atomic.c",
+    "src/os/alloc_once.c",
+    "src/os/lock.c",
+    "src/os/semaphore.c",
+    "src/simple/getenv.c",
+    "src/cachecontrol/generic/cache.c",
+    "src/setjmp/generic/setjmperr.c",
+    "src/setjmp/generic/sigaction.c",
+    "src/setjmp/generic/sigtramp.c",
+    "src/ucontext/generic/getmcontext.c",
+    "src/ucontext/generic/makecontext.c",
+    "src/ucontext/generic/setcontext.c",
+    "src/ucontext/generic/swapcontext.c",
+    "src/string/generic/bzero.c",
+    "src/string/generic/ffsll.c",
+    "src/string/generic/flsll.c",
+    "src/string/generic/memccpy.c",
+    "src/string/generic/memchr.c",
+    "src/string/generic/memcmp.c",
+    "src/string/generic/memcmp_zero.c",
+    "src/string/generic/memmove.c",
+    "src/string/generic/memset_pattern.c",
+    "src/string/generic/strchr.c",
+    "src/string/generic/strcmp.c",
+    "src/string/generic/strcpy.c",
+    "src/string/generic/strlcat.c",
+    "src/string/generic/strlcpy.c",
+    "src/string/generic/strlen.c",
+    "src/string/generic/strncmp.c",
+    "src/string/generic/strncpy.c",
+    "src/string/generic/strnlen.c",
+    "src/string/generic/strstr.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_platform.dylib"
+current_version       = "375.120.2"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+
+
+include_dirs = [
+    "src",
+    "src/os",
+    "src/os/resolver",
+    "src/atomics",
+    "src/string",
+    "private",
+    "include",
+    "internal",
+    "internal/os",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# Apple's build finds the x86_64 assembly macros outside the project; stage
+# them from the pinned xnu the way libsyscall and libpthread do.
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[exports]
+libs = ["libsystem_platform.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "AppleFeatures",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libdispatch-headers",
+    "architecture",
+    # Apple links these upward (libplatform <- libsyscall); ld64.lld drops an
+    # -upward_library (GAP-66), so they are ordinary dependencies for now.
+    "libsyscall",
+]
+
+# Per-target assembly, atomics and timingsafe sources (ADR-97).
+[flags.x86_64-graphyx]
+sources = [
+    "src/atomics/x86_64/OSAtomic.s",
+    "src/atomics/x86_64/OSAtomicFifo.c",
+    "src/atomics/x86_64/pfz.s",
+    "src/cachecontrol/x86_64/cache.s",
+    "src/setjmp/x86_64/_setjmp.s",
+    "src/setjmp/x86_64/_sigtramp.s",
+    "src/setjmp/x86_64/setjmp.s",
+    "src/ucontext/x86_64/_ctx_start.s",
+    "src/ucontext/x86_64/_setcontext.s",
+    "src/ucontext/x86_64/getcontext.s",
+    "src/timingsafe/x86_64/timingsafe.c",
+]
+# xcodeconfig/libplatform.aliases: ld64.lld has no -alias_list, so the lock
+# type aliases are passed as -alias. __platform_bzero -> ___bzero is already
+# the real public wrapper from VARIANT_STATIC bzero.c (ADR-109).
+ldflags = [
+    "-alias", "__os_lock_type_spin", "__os_lock_type_eliding",
+    "-alias", "__os_lock_type_spin", "__os_lock_type_transactional",
+]
+cflags = [
+    "-fno-builtin",
+    "-Wall", "-Wmost", "-Werror",
+    "-Wno-availability", "-Wno-int-conversion", "-fno-stack-protector",
+    "-Wno-deprecated-declarations", "-Wno-void-pointer-to-int-cast",
+    "-Wno-macro-redefined", "-D_FORTIFY_SOURCE=0",
+]
+
+[flags.arm64-graphyx]
+sources = [
+    "src/atomics/arm64/OSAtomic.c",
+    "src/cachecontrol/arm64/cache.s",
+    "src/setjmp/arm64/setjmp.s",
+    "src/ucontext/arm64/_ctx_start.s",
+    "src/ucontext/arm64/_setcontext.s",
+    "src/ucontext/arm64/getcontext.s",
+    "src/ucontext/arm64/mcontext.c",
+    "src/timingsafe/arm64/timingsafe.c",
+]
+ldflags = [
+    "-alias", "__os_lock_type_spin", "__os_lock_type_eliding",
+    "-alias", "__os_lock_type_spin", "__os_lock_type_transactional",
+]
+cflags = [
+    "-fno-builtin",
+    "-Wall", "-Wmost", "-Werror",
+    "-Wno-availability", "-Wno-int-conversion", "-fno-stack-protector",
+    "-Wno-deprecated-declarations", "-Wno-void-pointer-to-int-cast",
+    "-Wno-macro-redefined", "-D_FORTIFY_SOURCE=0",
+]
+
+# VARIANT_STATIC adds the public C names (memchr, memmove, strncmp, ...) as
+# wrappers over the _platform_* primitives, as Apple's static variant does.
+# libsystem_c imports those public names, and ld64.lld cannot alias undefined
+# symbols to libsystem_platform's exports (ADR-106).
+[[file_flags]]
+files  = ["src/string/generic/*"]
+cflags = ["-DVARIANT_STATIC=1"]

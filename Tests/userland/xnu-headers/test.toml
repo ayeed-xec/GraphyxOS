@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The kernel's user headers, staged by forge for both targets: every row of the
+# install list lands, the generated sys/syscall.h carries the numbers, and a
+# probe compiles against the result. With XNU_INSTALLHDRS set to a run of
+# xnu's own `make installhdrs`, the staged trees are also compared with it
+# byte for byte (run.sh says how to make that run).
+name    = "xnu-headers"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "xnu-headers: 8 passed, 0 failed"

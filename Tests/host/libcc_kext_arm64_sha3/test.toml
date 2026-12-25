@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Keccak-f[1600] on the ARMv8.2 SHA-3 instructions in Kernel/libcc_kext: the
+# accelerated permutation against a reference written from FIPS 202 over 60
+# random states and the zero state, FIPS 202 SHA3-256 and SHAKE128 vectors
+# through the public interface, and an objdump check that EOR3/RAX1/XAR are in
+# the binary so a silent fallback cannot pass.
+name = "libcc_kext_arm64_sha3"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_arm64_sha3: 4 passed, 0 failed"

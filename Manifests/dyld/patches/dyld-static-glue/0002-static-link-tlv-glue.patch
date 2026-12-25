@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the statically linked libc_dyld and libc++ call the thread-local-variable
+# terminator helpers (_tlv_atexit, _tlv_exit) and the dyld C API calls dlopen,
+# _dyld_get_shared_cache_uuid, _dyld_get_image_header_containing_address and
+# dyld_image_header_containing_address, and _dyld_lazy_load_internal for
+# threadLocalHelpers.s. ThreadLocalVariables is compiled into dyld so it can
+# own the terminators, and dyldMain initializes it once the APIs object
+# exists; threadLocalHelpers.s needs _tlv_bootstrap_error.
+
+diff -ruN a/dyld/dyldMain.cpp b/dyld/dyldMain.cpp
+--- a/dyld/dyldMain.cpp	2026-12-22 13:45:41.985560697 +0000
++++ b/dyld/dyldMain.cpp	2026-12-22 13:47:06.642255245 +0000
+@@ -82,6 +82,7 @@
+ #include "DyldProcessConfig.h"
+ #include "DyldRuntimeState.h"
+ #include "DyldAPIs.h"
++#include "ThreadLocalVariables.h"
+ #include "ExternallyViewableState.h"
+ 
+ #if !TARGET_OS_EXCLAVEKIT
+@@ -1446,6 +1447,7 @@
+         // create APIs (aka RuntimeState) object in the allocator
+         state = new (allocator.aligned_alloc(alignof(APIs), sizeof(APIs))) APIs(config, locks, allocator);
+         dyld4::sStaticLinkAPIs = state;
++        dyld::sThreadLocalVariables.initialize();
+         MemoryManager::memoryManager().setProtectedStack(state->protectedStack());
+         // set initial state for ExternallyViewableState
+         state->externallyViewable = externalState;
+diff -ruN a/dyld/dyldStaticGlue.cpp b/dyld/dyldStaticGlue.cpp
+--- a/dyld/dyldStaticGlue.cpp	2026-12-22 13:45:41.985560697 +0000
++++ b/dyld/dyldStaticGlue.cpp	2026-12-22 13:47:06.641255236 +0000
+@@ -16,6 +16,8 @@
+ 
+ #include "DyldAPIs.h"
+ #include "DyldRuntimeState.h"
++#include "ThreadLocalVariables.h"
++extern "C" void abort_report_np(const char* format, ...) __attribute__((noreturn, format(printf, 1, 2)));
+ 
+ namespace dyld4 {
+     APIs* sStaticLinkAPIs = nullptr;
+@@ -90,6 +92,47 @@
+     return sStaticLinkAPIs->dladdr(addr, result);
+ }
+ 
++bool _dyld_get_shared_cache_uuid(uuid_t uuid)
++{
++    return sStaticLinkAPIs->_dyld_get_shared_cache_uuid(uuid);
++}
++
++const mach_header* _dyld_get_image_header_containing_address(const void* address)
++{
++    return sStaticLinkAPIs->dyld_image_header_containing_address(address);
++}
++
++const mach_header* dyld_image_header_containing_address(const void* address)
++{
++    return sStaticLinkAPIs->dyld_image_header_containing_address(address);
++}
++
++void _dyld_lazy_load_internal(uint32_t* flag, const mach_header* mh)
++{
++    sStaticLinkAPIs->_dyld_lazy_load(flag, mh);
++}
++
++void _tlv_bootstrap_error()
++{
++    abort_report_np("thread locals not initialized");
++}
++
++void* dlopen(const char* path, int mode)
++{
++    return sStaticLinkAPIs->dlopen(path, mode);
++}
++
++// Thread-local variable terminators for the images libSystem manages itself.
++void _tlv_atexit(void (*termFunc)(void* objAddr), void* objAddr)
++{
++    dyld::sThreadLocalVariables.addTermFunc(termFunc, objAddr);
++}
++
++void _tlv_exit()
++{
++    dyld::sThreadLocalVariables.exit();
++}
++
+ // dyld runs without libdispatch, so no voucher implementation is registered.
+ voucher_mach_msg_state_t voucher_mach_msg_adopt(mach_msg_header_t* msg)
+ {
+diff -ruN a/libdyld/ThreadLocalVariables.cpp b/libdyld/ThreadLocalVariables.cpp
+--- a/libdyld/ThreadLocalVariables.cpp	2026-12-22 06:35:14.142185507 +0000
++++ b/libdyld/ThreadLocalVariables.cpp	2026-12-22 13:47:06.641255236 +0000
+@@ -119,10 +119,10 @@
+ 
+ static void finalizeListTLV(void* list)
+ {
+-#if BUILDING_LIBDYLD
++#if BUILDING_LIBDYLD || BUILDING_DYLD
+     // Called by libc/pthreads when the current thread is going away
+     sThreadLocalVariables.finalizeList(list);
+-#endif // BUILDING_LIBDYLD
++#endif // BUILDING_LIBDYLD || BUILDING_DYLD
+ }
+ 
+ 
+@@ -390,7 +390,7 @@
+ #endif // __has_feature(tls)
+ 
+ 
+-#if BUILDING_LIBDYLD
++#if BUILDING_LIBDYLD || BUILDING_DYLD
+ ThreadLocalVariables sThreadLocalVariables;
+ #endif
+ 
+diff -ruN a/libdyld/ThreadLocalVariables.h b/libdyld/ThreadLocalVariables.h
+--- a/libdyld/ThreadLocalVariables.h	2026-12-22 06:35:14.142185507 +0000
++++ b/libdyld/ThreadLocalVariables.h	2026-12-22 13:47:06.638255212 +0000
+@@ -199,7 +199,7 @@
+ };
+ 
+ 
+-#if BUILDING_LIBDYLD
++#if BUILDING_LIBDYLD || BUILDING_DYLD
+ extern ThreadLocalVariables sThreadLocalVariables;
+ #endif
+ 

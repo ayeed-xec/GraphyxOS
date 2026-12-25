@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# HKDF in Kernel/libcc_kext pinned to the RFC 5869 Appendix A vectors: A.1-A.3
+# on SHA-256 and A.4-A.7 on SHA-1, the empty OKM, the exact 255*HashLen
+# boundary, rejection one byte past it and a canary that expansion does not
+# write past okm_len.
+name = "libcc_kext_hkdf"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_hkdf: 52 passed, 0 failed"

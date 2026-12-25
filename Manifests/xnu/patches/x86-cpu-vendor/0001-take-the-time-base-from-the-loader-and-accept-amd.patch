@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: XNU x86 boot panics on a processor whose vendor is not Intel and
+#      derives the TSC frequency from Intel-only model-specific registers
+#      (ADR-20). The loader measures TSCFrequency and FSBFrequency and
+#      publishes them in /efi/platform; tsc.c takes them when present and
+#      cpuid.c accepts modern AMD families, mapped to the nearest Intel
+#      family for scheduler and cache decisions.
+# fate: delete when xnu has upstream support for non-Intel x86 CPUs and a
+#       loader-supplied time base.
+--- a/osfmk/i386/tsc.c
++++ b/osfmk/i386/tsc.c
+@@ -139,6 +139,35 @@
+ tsc_init(void)
+ {
+ 	boolean_t       N_by_2_bus_ratio = FALSE;
++	uint64_t        efi_tsc;
++	uint64_t        efi_bus;
++
++	/*
++	 * GRAPHYX: prefer the TSC and bus frequencies the loader measured and
++	 * published in /efi/platform.  This is the only path that works on
++	 * processors the Intel model-specific registers do not cover (ADR-20).
++	 */
++	efi_tsc = EFI_get_frequency("TSCFrequency");
++	efi_bus = EFI_get_frequency("FSBFrequency");
++	if (efi_tsc != 0) {
++		if (efi_bus == 0) {
++			efi_bus = efi_tsc;
++		}
++		tscFreq = efi_tsc;
++		busFreq = efi_bus;
++		tscGranularity = tscFreq / busFreq;
++		tscFCvtt2n = ((1 * Giga) << 32) / tscFreq;
++		tscFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / tscFCvtt2n;
++		busFCvtt2n = ((1 * Giga) << 32) / busFreq;
++		busFCvtn2t = 0xFFFFFFFFFFFFFFFFULL / busFCvtt2n;
++		bus2tsc = tmrCvt(busFCvtt2n, tscFCvtn2t);
++		kprintf(" TSC: Frequency = %6d.%06dMHz, bus = %6d.%06dMHz, gran = %lld"
++		    " (loader)\n",
++		    (uint32_t)(tscFreq / Mega), (uint32_t)(tscFreq % Mega),
++		    (uint32_t)(busFreq / Mega), (uint32_t)(busFreq % Mega),
++		    tscGranularity);
++		return;
++	}
+ 
+ 	if (cpuid_vmm_present()) {
+ 		kprintf("VMM vendor %s TSC frequency %u KHz bus frequency %u KHz\n",
+--- a/osfmk/i386/cpuid.c
++++ b/osfmk/i386/cpuid.c
+@@ -937,6 +937,17 @@
+ 		break;
+ 	}
+ 
++	/*
++	 * GRAPHYX: accept modern AMD processors (ADR-20).  The loader supplies
++	 * the time base (tsc.c), and the nearest Intel family gives the rest of
++	 * the kernel a scheduler and cache model to use.
++	 */
++	if (cpufamily == CPUFAMILY_UNKNOWN &&
++	    strcmp(CPUID_VID_AMD, info_p->cpuid_vendor) == 0 &&
++	    info_p->cpuid_family >= 0x17) {
++		cpufamily = CPUFAMILY_INTEL_SKYLAKE;
++	}
++
+ 	info_p->cpuid_cpufamily = cpufamily;
+ 	DBG("cpuid_set_cpufamily(%p) returning 0x%x\n", info_p, cpufamily);
+ 	return cpufamily;
+@@ -959,6 +970,9 @@
+ 	/* verify we are running on a supported CPU */
+ 	if ((strncmp(CPUID_VID_INTEL, info_p->cpuid_vendor,
+ 	    min(strlen(CPUID_STRING_UNKNOWN) + 1,
++	    sizeof(info_p->cpuid_vendor))) &&
++	    strncmp(CPUID_VID_AMD, info_p->cpuid_vendor,
++	    min(strlen(CPUID_STRING_UNKNOWN) + 1,
+ 	    sizeof(info_p->cpuid_vendor)))) ||
+ 	    (cpuid_set_cpufamily(info_p) == CPUFAMILY_UNKNOWN)) {
+ 		panic("Unsupported CPU");

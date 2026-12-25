@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/CarbonHeaders.git
+* Tag: CarbonHeaders-18.1
+* Commit: 214a9ae7ab3c0c78ddb50328ca226e6313c4c782
+* Upstream URL: https://github.com/apple-oss-distributions/CarbonHeaders
+* Files vendored: the complete tree at the tag, into Libraries/CarbonHeaders
+* License: APSL-2.0 (each header states the Apple Public Source License 2.0)
+* Local patches: none
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what those files state (ADR-49).
+* Built from it: MacTypes.h and the three headers it travels with, by
+  CarbonHeaders-headers (ADR-96). The tree's Availability*.h and
+  TargetConditionals.h are older than AvailabilityVersions' and ours and are
+  not installed. This is the newest tag Apple publishes of the project.

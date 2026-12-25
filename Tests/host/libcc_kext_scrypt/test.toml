@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# scrypt in Kernel/libcc_kext: RFC 7914's three published parameter sets, the
+# smallest legal N, the workspace sizing, and every parameter the header says
+# it refuses. Expected values cross-checked against OpenSSL's EVP_PBE_scrypt.
+name   = "libcc_kext_scrypt"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_scrypt: 13 passed, 0 failed"

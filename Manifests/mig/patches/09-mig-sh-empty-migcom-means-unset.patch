@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: makedefs exports MIGCOM from `xcrun -find migcom`, and on a host that
+#      builds its own sysroot that lookup answers nothing, so MIGCOM is
+#      exported empty. `${MIGCOM-...}` substitutes only when the variable is
+#      unset, so an exported empty MIGCOM becomes `M=` and the preprocessor
+#      pipeline ends in an empty command: "line 222: : command not found",
+#      after the compiler that patch 08 fixed. An empty MIGCOM means "not
+#      named"; migcom is installed beside this script.
+# fate: upstream
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -103,7 +103,11 @@
+ fi
+ 
+ C=${MIGCC}
+-M=${MIGCOM-${migcomPath}}
++# An empty MIGCOM must mean "not named", not "run nothing": makedefs exports
++# MIGCOM from `xcrun -find migcom`, which answers nothing on a host without an
++# Apple SDK, and `-` alone keeps that empty value, so the preprocessor's
++# pipeline ends in an empty command. migcom sits beside this script either way.
++M=${MIGCOM:-${migcomPath}}
+ 
+ if [ $# -eq 1 ] && [ "$1" = "-version" ] ; then
+ 	"$M" "$@"

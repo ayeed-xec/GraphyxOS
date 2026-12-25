@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "objc4"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "static-lib"
+
+# Our own substrates only: the message-send assembly and the ISA header they are
+# written against. Libraries/objc4 is the pristine tree this is derived from
+# and is never built (VENDORS pins it): objc-runtime-new.mm and its
+# C++ headers need the Darwin SDK and a C++ front end, so the runtime proper is
+# adopted in slices -- the messengers first, then the cache and class tables.
+sources = ["asm/**.s", "asm/**.S", "include/**.h"]
+
+deps.internal = []
+
+targets = ["host"]
+
+[exports]
+headers = ["include/**.h"]
+libs    = ["libobjc4.a"]

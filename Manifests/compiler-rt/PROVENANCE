@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: llvm/llvm-project.git
+* Tag: llvmorg-21.1.6
+* Commit: a832a5222e489298337fbb5876f8dcaf072c5cca
+* Upstream URL: https://github.com/llvm/llvm-project
+* Files vendored: compiler-rt/lib/builtins into Libraries/compiler-rt/builtins and
+  compiler-rt/LICENSE.TXT into Libraries/compiler-rt/LICENSE.TXT, from the same
+  commit the toolchain's LLVM 21.1.6 is built from; the rest of the tree is not
+  imported (ADR-105)
+* License: Apache-2.0 WITH LLVM-exception (LLVM Release License in LICENSE.TXT)
+* Local patches: none

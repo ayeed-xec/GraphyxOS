@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "host-tools"
+kind = "script"
+run = "bash run.sh"
+# The count is run.sh's number of cases: update it with every case run.sh
+# adds or removes.
+expect = "host tool tests: 243 passed, 0 failed"

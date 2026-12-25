@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+//
+// libc++ configuration for GRAPHYX. Upstream generates this file from
+// __config_site.in with CMake; GRAPHYX stages this one instead. The values
+// match the defaults of a libc++ build with threads (pthread), filesystem,
+// localization, unicode, wide characters, random device and the time zone
+// database, ABI version 1 and the default (unstable-free) hardening mode.
+// dyld builds libc++ with -fno-exceptions -fno-rtti; libc++ derives those
+// from the compiler flags, not from this file.
+
+#ifndef _LIBCPP___CONFIG_SITE
+#define _LIBCPP___CONFIG_SITE
+
+#define _LIBCPP_ABI_VERSION 1
+#define _LIBCPP_ABI_NAMESPACE __1
+#define _LIBCPP_ABI_FORCE_ITANIUM 0
+#define _LIBCPP_ABI_FORCE_MICROSOFT 0
+#define _LIBCPP_HAS_THREADS 1
+#define _LIBCPP_HAS_MONOTONIC_CLOCK 1
+#define _LIBCPP_HAS_TERMINAL 1
+#define _LIBCPP_HAS_MUSL_LIBC 0
+#define _LIBCPP_HAS_THREAD_API_PTHREAD 1
+#define _LIBCPP_HAS_THREAD_API_EXTERNAL 0
+#define _LIBCPP_HAS_THREAD_API_WIN32 0
+#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0
+#define _LIBCPP_HAS_FILESYSTEM 1
+#define _LIBCPP_HAS_RANDOM_DEVICE 1
+#define _LIBCPP_HAS_LOCALIZATION 1
+#define _LIBCPP_HAS_UNICODE 1
+#define _LIBCPP_HAS_WIDE_CHARACTERS 1
+#define _LIBCPP_HAS_TIME_ZONE_DATABASE 1
+#define _LIBCPP_HARDENING_MODE_DEFAULT 2
+#define _LIBCPP_INSTRUMENTED_WITH_ASAN 0
+// _LIBCPP_BUILDING_LIBRARY turns on the experimental parts of libc++, which
+// need a parallel-algorithms backend. The serial one needs no thread or
+// libdispatch support beyond the library itself.
+#define _LIBCPP_PSTL_BACKEND_SERIAL 1
+
+#endif // _LIBCPP___CONFIG_SITE

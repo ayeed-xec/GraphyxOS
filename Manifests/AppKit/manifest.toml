@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "AppKit"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "dylib"
+
+# The Objective-C implementation lands in Wave 2 (DESIGN.md 7). The C prototype
+# and the classes it wrapped are archived, with their harness, under
+# Docs/design/archive/c-prototype/; nothing here is built until the rewrite, so
+# this component lists no sources and exports nothing.
+
+sources = []
+targets = ["host"]
+
+deps.internal = ["CoreGraphics", "CoreText", "libSystem"]

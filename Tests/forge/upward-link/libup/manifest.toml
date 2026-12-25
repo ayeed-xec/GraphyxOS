@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libup"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+sources = ["up.c"]
+stub    = "libup.tbd"
+install_name = "/usr/lib/system/libup.dylib"
+
+deps.internal = ["liblo"]
+
+[exports]
+libs = ["libup.dylib"]

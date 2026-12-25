@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Stage 1, build-tools component (SYSTEM-DESIGN.md S02): `forge bootstrap
+# buildtools` builds byacc, unifdef, patchseries, mkfat, elf2pe and mig into
+# build/toolchain/buildtools-<key>/, and `forge bootstrap --verify buildtools`
+# rebuilds them in a second job and compares hashes. Both run inside the gates
+# target of Tools/ci/Containerfile with the cached stage-1 clang first on PATH,
+# as the gates do (ci.yml), so this run and the gates compute the same key; the
+# gates build their own copy rather than restore this entry. forge is the static
+# musl build the gates use. It never builds LLVM: a missing LLVM entry fails
+# the run. Caches are branch-scoped (see stage1-llvm.yml).
+#
+# An LLVM change does not trigger this workflow, because the new LLVM entry does
+# not exist yet when that push lands. The key hashes the clang and ld.lld
+# binaries, so a new stage-1 LLVM moves it, and the gates then build the tools
+# afresh instead of using ones from the old compiler; this workflow verifies
+# that new key on its next run or weekly.
+name: stage1-buildtools
+
+on:
+  push:
+    branches: [main, 'wp/**']
+    paths:
+      - 'Tools/toolchain/buildtools.sh'
+      - 'Tools/toolchain/buildtools/**'
+      - 'Tools/toolchain/fetch-pruned.sh'
+      - 'Tools/toolchain/host-tool.sh'
+      - 'Tools/mig/**'
+      - 'Manifests/mig/**'
+      - 'Tools/forge/deployment-version'
+      - 'Boot/mkfat/**'
+      - 'Boot/elf2pe/**'
+      - 'Tools/forge/src/bootstrap.rs'
+      - 'Tools/ci/Containerfile'
+      - '.github/actions/ci-image/**'
+      - 'Tools/ci/stage1-llvm-bin.sh'
+      - 'VENDORS'
+      - '.github/workflows/stage1-buildtools.yml'
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  llvm-key:
+    name: stage-1 LLVM cache key
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The stage-0 image
+        uses: ./.github/actions/ci-image
+        with:
+          target: stage0
+
+      - name: Cache key
+        id: key
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src graphyx-stage0 bash Tools/toolchain/llvm/key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+  bootstrap:
+    name: forge bootstrap buildtools
+    needs: llvm-key
+    runs-on: ubuntu-latest
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    env:
+      LLVM: build/toolchain/${{ needs.llvm-key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The gate image
+        uses: ./.github/actions/ci-image
+        with:
+          target: gates
+
+      - name: Restore the stage-1 LLVM component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LLVM }}
+          key: stage1-llvm-${{ runner.arch }}-${{ needs.llvm-key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Cache key
+        id: key
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src -e LLVM graphyx-gates bash -ec '
+            PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
+            bash Tools/toolchain/buildtools/key.sh')
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the build-tools component
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/buildtools-${{ steps.key.outputs.key }}
+          key: stage1-buildtools-${{ steps.key.outputs.key }}
+
+      - name: forge bootstrap buildtools
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e LLVM \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-gates bash -ec '
+              PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
+              cargo run --locked --quiet --release --target x86_64-unknown-linux-musl --manifest-path Tools/forge/Cargo.toml -- bootstrap buildtools'
+
+      # The container runs as root; the cache step on the runner must be able
+      # to read what it wrote.
+      - name: Hand the build tree back to the runner user
+        run: sudo chown -R "$(id -u):$(id -g)" build
+
+  verify:
+    name: forge bootstrap --verify buildtools
+    needs: [llvm-key, bootstrap]
+    runs-on: ubuntu-latest
+    env:
+      LLVM: build/toolchain/${{ needs.llvm-key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The gate image
+        uses: ./.github/actions/ci-image
+        with:
+          target: gates
+
+      - name: Restore the stage-1 LLVM component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LLVM }}
+          key: stage1-llvm-${{ runner.arch }}-${{ needs.llvm-key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: The key matches the bootstrap job
+        run: |
+          key=$(docker run --rm -v "$PWD:/src" -w /src -e LLVM graphyx-gates bash -ec '
+            PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
+            bash Tools/toolchain/buildtools/key.sh')
+          test "$key" = "${{ needs.bootstrap.outputs.key }}"
+
+      - name: Restore the build-tools component
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/toolchain/buildtools-${{ needs.bootstrap.outputs.key }}
+          key: stage1-buildtools-${{ needs.bootstrap.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: forge bootstrap --verify buildtools
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e LLVM \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            graphyx-gates bash -ec '
+              PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
+              cargo run --locked --quiet --release --target x86_64-unknown-linux-musl --manifest-path Tools/forge/Cargo.toml -- bootstrap --verify buildtools'

@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_collections -> libsystem_collections.dylib, Apple's os_map/os_set
+# collections from the pinned Libc tree (Libraries/Libc/collections,
+# APSL-2.0). The generated .c files include their .in.c templates.
+
+name    = "libsystem_collections"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/Libc/collections"
+
+sources = [
+    "Source/collections_map.c",
+    "Source/collections_set.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_collections.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    "Source",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["os/collections.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/collections.h", "$out"]
+
+[[generate]]
+outputs = ["os/collections_map.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/collections_map.h", "$out"]
+
+[[generate]]
+outputs = ["os/collections_set.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/collections_set.h", "$out"]
+
+[[generate]]
+outputs = ["os/_collections_map.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/_collections_map.h", "$out"]
+
+[[generate]]
+outputs = ["os/_collections_set.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/_collections_set.h", "$out"]
+
+[[generate]]
+outputs = ["os/_collections_map.in.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/_collections_map.in.h", "$out"]
+
+[[generate]]
+outputs = ["os/_collections_set.in.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/collections/PublicHeader/_collections_set.in.h", "$out"]
+
+[[generate]]
+outputs = ["os/base_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_collections/include/os/base_private.h", "$out"]
+
+[exports]
+libs = ["libsystem_collections.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "libplatform",
+    "libclosure",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function",
+]

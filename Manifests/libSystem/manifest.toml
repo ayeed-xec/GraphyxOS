@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libSystem.B.dylib: the umbrella library of libSystem (ADR-157, ADR-159).
+# forge reads Libraries/libSystem/{requiredlibs,optionallibs} itself and
+# re-exports every member that is built; the compatibility symlinks and the
+# System.framework links are install steps. Docs/spec/libSystem-members.md
+# lists the members and the ones still absent. init.c and CompatibilityHacks.c
+# take one local patch (Manifests/libSystem/patches) that guards the calls to
+# members the tree does not build yet behind HAVE_* defaults of 0, and
+# SYSTEM_VERSION_COMPAT_ENABLED is 0 while those guards are.
+
+name    = "libSystem"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libSystem"
+
+sources = [
+    "init.c",
+    "CompatibilityHacks.c",
+]
+
+install_name          = "/usr/lib/libSystem.B.dylib"
+current_version       = "1356.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+private_headers       = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
+    "-DSYSTEM_VERSION_COMPAT_ENABLED=0",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
+    "-DSYSTEM_VERSION_COMPAT_ENABLED=0",
+]
+
+[exports]
+libs = ["libSystem.B.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libsyscall-headers",
+    "libdispatch-headers",
+    "libplatform-headers",
+    "libsystem_trace",
+    "libsystem_trace-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "AppleFeatures",
+    "Libc",
+    "libsyscall",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "libclosure",
+    "libdispatch",
+    "compiler-rt",
+    "libcorecrypto",
+    "libsystem_m",
+    "libxpc",
+]

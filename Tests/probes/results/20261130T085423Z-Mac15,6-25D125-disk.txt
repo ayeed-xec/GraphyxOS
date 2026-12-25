@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-11-30T08:54:23Z
+commit: 34ea9f80bdd56b067479489ed4b6bb51f850c01d
+macos.product: macOS
+macos.version: 26.3
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.2
+sdk.build: 25C58
+clang: Apple clang version 17.0.0 (clang-1700.6.4.2)
+== probe syscall/exit arch=arm64 translated=0
+libc-0 status=0x0 exited=1 code=0
+libc-42 status=0x2a00 exited=1 code=42
+libc-255 status=0xff00 exited=1 code=255
+libc-256 status=0x0 exited=1 code=0
+libc-minus-1 status=0xff00 exited=1 code=255
+trap-0 status=0x0 exited=1 code=0
+trap-42 status=0x2a00 exited=1 code=42
+trap-0x1234 status=0x3400 exited=1 code=52
+trap-minus-1 status=0xff00 exited=1 code=255
+== exit 0
+== probe syscall/files arch=arm64 translated=0
+filesystem type=apfs
+mkdir ret=0
+mkdir-mode mode=0755
+empty-dir-nlink nlink=2
+empty-dir-listing entries=2 dot=1 dotdot=1
+mkdir-exists ret=-1 errno=EEXIST(17)
+mkdir-missing-parent ret=-1 errno=ENOENT(2)
+stat-file regular=1 size=3 nlink=1
+stat-missing ret=-1 errno=ENOENT(2)
+stat-through-file ret=-1 errno=ENOTDIR(20)
+mkdir-over-file ret=-1 errno=EEXIST(17)
+one-file-listing entries=3 dot=1 dotdot=1
+stat-other-case ret=0
+rmdir-not-empty ret=-1 errno=ENOTEMPTY(66)
+rmdir-on-file ret=-1 errno=ENOTDIR(20)
+unlink-on-dir ret=-1 errno=EPERM(1)
+unlink-missing ret=-1 errno=ENOENT(2)
+rename-over-file ret=0
+rename-over-file-content new=1
+rename-missing ret=-1 errno=ENOENT(2)
+rename-file-over-dir ret=-1 errno=EISDIR(21)
+rename-dir-over-file ret=-1 errno=ENOTDIR(20)
+rename-dir-over-non-empty-dir ret=-1 errno=ENOTEMPTY(66)
+unlink ret=0
+rmdir ret=0
+rmdir-dot ret=-1 errno=EINVAL(22)
+== exit 0
+== probe syscall/mmap arch=arm64 translated=0
+page-size getpagesize=16384
+anon aligned=1 zero-filled=1
+munmap-unaligned ret=-1 errno=EINVAL(22)
+munmap ret=0
+fixed same-address=1
+len-0 ret=-1 errno=EINVAL(22)
+neither-private-nor-shared ret=-1 errno=EINVAL(22)
+file-bad-fd ret=-1 errno=EBADF(9)
+unaligned-offset ret=-1 errno=EINVAL(22)
+file-private content=1 tail-zero=1
+file-private-write file-changed=0
+file-shared-write file-changed=1
+shared-write-on-rdonly-fd ret=-1 errno=EACCES(13)
+private-write-on-rdonly-fd mapped=1
+== exit 0
+== probe syscall/open-close arch=arm64 translated=0
+create-mode mode=0644
+lowest-free first=3 second=4 reopened=3
+missing ret=-1 errno=ENOENT(2)
+empty-path ret=-1 errno=ENOENT(2)
+excl-exists ret=-1 errno=EEXIST(17)
+file-as-dir-component ret=-1 errno=ENOTDIR(20)
+o-directory-on-file ret=-1 errno=ENOTDIR(20)
+dir-wronly ret=-1 errno=EISDIR(21)
+dir-rdwr ret=-1 errno=EISDIR(21)
+dir-rdonly ok=1
+name-256 ret=-1 errno=ENAMETOOLONG(63)
+trunc size=0
+cloexec fd_flags=1
+close-once ret=0
+close-again ret=-1 errno=EBADF(9)
+close-minus-1 ret=-1 errno=EBADF(9)
+console-node type=chr mode=0622 uid=501 gid=20
+console-open-user ret=0
+== exit 0
+== probe syscall/read-write arch=arm64 translated=0
+write-5 ret=5
+write-0 ret=0
+read-short ret=5
+read-at-eof ret=0
+read-0 ret=0
+write-efault ret=-1 errno=EFAULT(14)
+read-efault ret=-1 errno=EFAULT(14)
+write-on-rdonly ret=-1 errno=EBADF(9)
+read-on-wronly ret=-1 errno=EBADF(9)
+append size=6 offset=6
+read-on-dir ret=-1 errno=EISDIR(21)
+read-minus-1 ret=-1 errno=EBADF(9)
+write-closed ret=-1 errno=EBADF(9)
+== exit 0
+== probe syscall/reboot arch=arm64 translated=0
+halt-as-user carry=1 value=1 second=0
+== exit 0
+== probe syscall/trap arch=arm64 translated=0
+write-ok carry=0 value=2 second=0
+write-ok-bytes match=1
+pipe-two-results carry=0 value=5 second=6
+pipe-two-results-connected wrote=1 read=1 match=1
+write-ebadf carry=1 value=9 second=0
+write-efault carry=1 value=14 second=0
+pread-4-args carry=0 value=2 second=0
+pread-4-args-bytes match=1
+absent carry=1 value=78 second=0
+absent-sigsys count=1
+== exit 0
+== probe syscall/exit arch=x86_64 translated=1
+libc-0 status=0x0 exited=1 code=0
+libc-42 status=0x2a00 exited=1 code=42
+libc-255 status=0xff00 exited=1 code=255
+libc-256 status=0x0 exited=1 code=0
+libc-minus-1 status=0xff00 exited=1 code=255
+trap-0 status=0x0 exited=1 code=0
+trap-42 status=0x2a00 exited=1 code=42
+trap-0x1234 status=0x3400 exited=1 code=52
+trap-minus-1 status=0xff00 exited=1 code=255
+== exit 0
+== probe syscall/files arch=x86_64 translated=1
+filesystem type=apfs
+mkdir ret=0
+mkdir-mode mode=0755
+empty-dir-nlink nlink=2
+empty-dir-listing entries=2 dot=1 dotdot=1
+mkdir-exists ret=-1 errno=EEXIST(17)
+mkdir-missing-parent ret=-1 errno=ENOENT(2)
+stat-file regular=1 size=3 nlink=1
+stat-missing ret=-1 errno=ENOENT(2)
+stat-through-file ret=-1 errno=ENOTDIR(20)
+mkdir-over-file ret=-1 errno=EEXIST(17)
+one-file-listing entries=3 dot=1 dotdot=1
+stat-other-case ret=0
+rmdir-not-empty ret=-1 errno=ENOTEMPTY(66)
+rmdir-on-file ret=-1 errno=ENOTDIR(20)
+unlink-on-dir ret=-1 errno=EPERM(1)
+unlink-missing ret=-1 errno=ENOENT(2)
+rename-over-file ret=0
+rename-over-file-content new=1
+rename-missing ret=-1 errno=ENOENT(2)
+rename-file-over-dir ret=-1 errno=EISDIR(21)
+rename-dir-over-file ret=-1 errno=ENOTDIR(20)
+rename-dir-over-non-empty-dir ret=-1 errno=ENOTEMPTY(66)
+unlink ret=0
+rmdir ret=0
+rmdir-dot ret=-1 errno=EINVAL(22)
+== exit 0
+== probe syscall/mmap arch=x86_64 translated=1
+page-size getpagesize=4096
+anon aligned=1 zero-filled=1
+munmap-unaligned ret=-1 errno=EINVAL(22)
+munmap ret=0
+fixed same-address=1
+len-0 ret=-1 errno=EINVAL(22)
+neither-private-nor-shared ret=-1 errno=EINVAL(22)
+file-bad-fd ret=-1 errno=EBADF(9)
+unaligned-offset ret=-1 errno=EINVAL(22)
+file-private content=1 tail-zero=1
+file-private-write file-changed=0
+file-shared-write file-changed=1
+shared-write-on-rdonly-fd ret=-1 errno=EACCES(13)
+private-write-on-rdonly-fd mapped=1
+== exit 0
+== probe syscall/open-close arch=x86_64 translated=1
+create-mode mode=0644
+lowest-free first=3 second=4 reopened=3
+missing ret=-1 errno=ENOENT(2)
+empty-path ret=-1 errno=ENOENT(2)
+excl-exists ret=-1 errno=EEXIST(17)
+file-as-dir-component ret=-1 errno=ENOTDIR(20)
+o-directory-on-file ret=-1 errno=ENOTDIR(20)
+dir-wronly ret=-1 errno=EISDIR(21)
+dir-rdwr ret=-1 errno=EISDIR(21)
+dir-rdonly ok=1
+name-256 ret=-1 errno=ENAMETOOLONG(63)
+trunc size=0
+cloexec fd_flags=1
+close-once ret=0
+close-again ret=-1 errno=EBADF(9)
+close-minus-1 ret=-1 errno=EBADF(9)
+console-node type=chr mode=0622 uid=501 gid=20
+console-open-user ret=0
+== exit 0
+== probe syscall/read-write arch=x86_64 translated=1
+write-5 ret=5
+write-0 ret=0
+read-short ret=5
+read-at-eof ret=0
+read-0 ret=0
+write-efault ret=-1 errno=EFAULT(14)
+read-efault ret=-1 errno=EFAULT(14)
+write-on-rdonly ret=-1 errno=EBADF(9)
+read-on-wronly ret=-1 errno=EBADF(9)
+append size=6 offset=6
+read-on-dir ret=-1 errno=EISDIR(21)
+read-minus-1 ret=-1 errno=EBADF(9)
+write-closed ret=-1 errno=EBADF(9)
+== exit 0
+== probe syscall/reboot arch=x86_64 translated=1
+halt-as-user carry=1 value=1 second=0
+== exit 0
+== probe syscall/trap arch=x86_64 translated=1
+write-ok carry=0 value=2 second=0
+write-ok-bytes match=1
+pipe-two-results carry=0 value=5 second=6
+pipe-two-results-connected wrote=1 read=1 match=1
+write-ebadf carry=1 value=9 second=0
+write-efault carry=1 value=14 second=0
+pread-4-args carry=0 value=2 second=0
+pread-4-args-bytes match=1
+absent carry=1 value=33558432 second=0
+absent-sigsys count=1
+== exit 0

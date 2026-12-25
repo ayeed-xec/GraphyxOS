@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libpthread installs on macOS: what the Headers build phase and
+# the two header scripts of its libsystem_pthread target put under
+# usr/include, usr/local/include and System.framework's PrivateHeaders. xnu's
+# own sys/types.h and sys/_types.h include the sys/_pthread headers from here,
+# and Libc and the rest of libSystem compile against pthread.h before
+# libsystem_pthread itself builds, so the headers are a component of their own
+# (ADR-90).
+#
+# installhdrs.txt is the list: one row per installed header, written by hand
+# from libpthread.xcodeproj and xcodescripts/. The licence is what the staged
+# files state: pthread/stack_np.h is Apache-2.0 and every other one APSL-2.0.
+# Five of those also keep an Open Software Foundation permission notice above
+# Apple's, which Tools/ci/licence-policy.txt has no id for.
+name    = "libpthread-headers"
+layer   = "foundation"
+license = "APSL-2.0 AND Apache-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libpthread"
+install_list = "Manifests/libpthread-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

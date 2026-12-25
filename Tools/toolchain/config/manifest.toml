@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# XNU's `config`, built in-tree from Kernel/xnu/SETUP/config with byacc and a
+# hand-written scanner (Tools/toolchain/buildtools/config/lexer.c). Part of the
+# build-tools recipe, so `forge bootstrap buildtools` produces it next to byacc.
+name    = "config"
+layer   = "build-toolchain"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "host-tool"
+sources = []
+recipe  = "Tools/toolchain/buildtools.sh"

@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+/* migcom refuses a # line that is neither a line marker nor #pragma. */
+subsystem directives 2000;
+#ident "GRAPHYX"

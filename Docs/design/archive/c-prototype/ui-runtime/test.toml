@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The UI runtime check: a real app driven by synthetic events, asserted against
+# the model and against the pixels it rendered.
+name   = "ui-runtime"
+kind   = "script"
+run    = "bash run-host.sh"
+expect = "checks passed"

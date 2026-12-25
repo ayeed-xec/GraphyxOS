@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/removefile.git
+* Tag: removefile-85.100.6
+* Commit: ff74f69107ce34faea8a8cfd831debd7de5f759d
+* Upstream URL: https://github.com/apple-oss-distributions/removefile
+* Files vendored: the whole tree at the tag into Libraries/libremovefile.
+* License: APSL-2.0
+* Local patches: Manifests/libremovefile/patches

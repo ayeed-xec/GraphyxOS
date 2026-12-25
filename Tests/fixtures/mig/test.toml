@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# S02 `forge test mig`: the stage-1 mig over each *.defs here, compared with
+# golden/, plus the -arch and -MD driver tests.
+name   = "mig"
+kind   = "script"
+run    = "bash ../../../Manifests/mig/tests/run.sh"
+expect = "mig tests: all passed"

@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The corecrypto host matrix (LIBCC_KEXT-PROGRESS.md phase 0): every
+# Tests/host/libcc_kext*/ suite on linux-x86_64 with clang and gcc, on
+# linux-arm64 natively, on macOS arm64 for the portable core, and the
+# freestanding kernel archive link. The libapfs suites run here too; only the
+# macOS lane has libcompression, so only it runs apfs_codec in full. The qemu lanes (arm64 and riscv64) run in
+# the x86_64 jobs, where both cross compilers and qemu-user are installed.
+#
+# These jobs use the distribution toolchains, not the pinned gates image: the
+# gates workflow (ci.yml) checks tree-wide rules, this one checks the crypto
+# library itself on the targets it ships to.
+name: corecrypto
+
+on:
+  # A branch with a pull request is checked by that event alone: a second run per
+  # push only competes for the few macOS runners.
+  push:
+    branches: [main, 'wp/**']
+    paths:
+      - "Kernel/libcc_kext/**"
+      - "Manifests/libcorecrypto/**"
+      - "Manifests/libcc_kext/**"
+      - "Tests/host/libcc_kext*/**"
+      - "Tools/ci/check-freestanding-link.sh"
+      - "Tools/ci/check-corecrypto-contract.sh"
+      - "Tools/ci/check-libcorecrypto-link.sh"
+      - "Tools/ci/libcorecrypto-symbols.txt"
+      - "Tools/ci/xnu-corecrypto-symbols.txt"
+      - "Tools/ci/bench-compare.sh"
+      - "Tools/ci/bench-floor.sh"
+      - "Tools/ci/run-host-suites.sh"
+      - "Kernel/libapfs/**"
+      - "Tests/host/apfs_core/**"
+      - "Tests/host/apfs_read/**"
+      - "Tests/host/apfs_codec/**"
+      - "Tests/fixtures/apfs/**"
+      - "Tools/apfs/**"
+      - ".github/workflows/apfs.yml"
+      - "Tools/ci/freestanding/**"
+      - "Libraries/libkeymgr/**"
+      - "Tests/host/libkeymgr_behaviour/**"
+      - "Tests/probes/keymgr/**"
+      - ".github/workflows/corecrypto.yml"
+  pull_request:
+    paths:
+      - "Kernel/libcc_kext/**"
+      - "Manifests/libcorecrypto/**"
+      - "Manifests/libcc_kext/**"
+      - "Tests/host/libcc_kext*/**"
+      - "Tools/ci/check-freestanding-link.sh"
+      - "Tools/ci/check-corecrypto-contract.sh"
+      - "Tools/ci/check-libcorecrypto-link.sh"
+      - "Tools/ci/libcorecrypto-symbols.txt"
+      - "Tools/ci/xnu-corecrypto-symbols.txt"
+      - "Tools/ci/bench-compare.sh"
+      - "Tools/ci/bench-floor.sh"
+      - "Tools/ci/run-host-suites.sh"
+      - "Kernel/libapfs/**"
+      - "Tests/host/apfs_core/**"
+      - "Tests/host/apfs_read/**"
+      - "Tests/host/apfs_codec/**"
+      - "Tests/fixtures/apfs/**"
+      - "Tools/apfs/**"
+      - ".github/workflows/apfs.yml"
+      - "Tools/ci/freestanding/**"
+      - "Libraries/libkeymgr/**"
+      - "Tests/host/libkeymgr_behaviour/**"
+      - "Tests/probes/keymgr/**"
+      - ".github/workflows/corecrypto.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: corecrypto-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64-clang
+            os: ubuntu-24.04
+            compiler: clang-18
+            clang_link: /usr/bin/clang-18
+            require_tools: "1"
+            skip: ""
+            bench: "1"
+            gates: "1"
+          - name: linux-x86_64-gcc
+            os: ubuntu-24.04
+            compiler: gcc-14
+            clang_link: /usr/bin/gcc-14
+            require_tools: "1"
+            skip: ""
+            bench: "0"
+            gates: "1"
+          - name: linux-arm64-clang
+            os: ubuntu-24.04-arm
+            compiler: clang
+            clang_link: ""
+            require_tools: "1"
+            # x86 asm suites and the cross lanes belong to the x86_64 jobs.
+            skip: >-
+              libcc_kext_arch libcc_kext_arm64 libcc_kext_arm64_chacha
+              libcc_kext_arm64_sha3 libcc_kext_riscv64 libcc_kext_riscv64_ghash
+              libcc_kext_sha1_shani libcc_kext_ghash libcc_kext_rsa_sign
+            bench: "0"
+            gates: "1"
+          - name: macos-arm64-clang
+            os: macos-15
+            compiler: clang
+            clang_link: ""
+            require_tools: "0"
+            # The portable core proven on Darwin so far. Linux-only units
+            # (getauxval, getrandom, /proc) and the x86 asm lanes stay out
+            # until phase 6 runs the suites inside the booted system.
+            skip: ""
+            only: >-
+              libcc_kext_aes_ref libcc_kext_aes_kat libcc_kext_blowfish
+              libcc_kext_cast libcc_kext_cclr libcc_kext_ccm libcc_kext_ccn
+              libcc_kext_chacha libcc_kext_cmac libcc_kext_cts3 libcc_kext_des
+              libcc_kext_errors libcc_kext_gcm libcc_kext_hkdf libcc_kext_kdf
+              libcc_kext_kmac libcc_kext_kw libcc_kext_md2 libcc_kext_md4
+              libcc_kext_mem libcc_kext_modes libcc_kext_p256 libcc_kext_pbkdf2
+              libcc_kext_rc2 libcc_kext_rc4 libcc_kext_registry
+              libcc_kext_ripemd libcc_kext_sha3 libcc_kext_xof libcc_kext_xts
+              libcc_kext_zp libcc_kext libcc_kext_aes_diff
+              libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
+              libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
+              apfs_codec
+              libkeymgr_behaviour
+            bench: "0"
+            gates: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install toolchains
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 gcc-14 gcc gcc-aarch64-linux-gnu gcc-14-riscv64-linux-gnu \
+            libc6-dev-arm64-cross libc6-dev-riscv64-cross \
+            qemu-user jq libssl-dev
+
+      - name: Put the job's compiler on PATH as clang
+        run: |
+          set -euo pipefail
+          mkdir -p .scratch/ci-bin
+          if [ -n "${{ matrix.clang_link }}" ]; then
+            ln -s "${{ matrix.clang_link }}" .scratch/ci-bin/clang
+          fi
+          echo "$PWD/.scratch/ci-bin" >> "$GITHUB_PATH"
+
+      - name: Run every suite
+        env:
+          SUITE_SKIP: ${{ matrix.skip }}
+          SUITE_ONLY: ${{ matrix.only }}
+          LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
+          CC_RISCV64: riscv64-linux-gnu-gcc-14
+        run: |
+          set -euo pipefail
+          bash Tools/ci/run-host-suites.sh
+
+      # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
+      # ASan and UBSan on every push in the Linux clang lane. The nightly
+      # 24-hour run is apfs-nightly in apfs.yml.
+      - name: APFS fuzz smoke (60 s, ASan and UBSan)
+        if: matrix.name == 'linux-x86_64-clang'
+        run: |
+          set -euo pipefail
+          dir="$PWD/.scratch/apfs-fuzz-${GITHUB_SHA}"
+          mkdir -p "$dir/seed"
+          seed=""
+          for gz in Tests/fixtures/apfs/*.raw.gz; do
+            [ -f "$gz" ] || continue
+            gzip -dc "$gz" > "$dir/seed/seed.raw"
+            seed="$dir/seed/seed.raw"
+            break
+          done
+          BUILD_DIR="$dir" FUZZ_SECONDS=60 APFS_IMAGE="$seed" \
+            bash Tests/host/apfs_core/fuzz.sh
+          # The smoke run counts only when libFuzzer guided it; fuzz.sh falls
+          # back to a single replay of the seeds without the fuzzer runtime.
+          if [ ! -x "$dir/fuzz" ]; then
+            echo "error: libFuzzer runtime is missing; the standalone fallback ran" >&2
+            exit 1
+          fi
+
+      - name: Freestanding kernel archive link
+        if: matrix.gates == '1'
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/.scratch/freestanding-${{ matrix.name }}" \
+            bash Tools/ci/check-freestanding-link.sh
+
+      - name: corecrypto contract against the shipped headers
+        if: matrix.gates == '1'
+        env:
+          CC: ${{ matrix.compiler }}
+        run: |
+          set -euo pipefail
+          bash Tools/ci/check-corecrypto-contract.sh
+
+      - name: Benchmark against the parent commit
+        if: matrix.bench == '1'
+        run: |
+          set -euo pipefail
+          mkdir -p .scratch/bench
+          # The commit to compare against: the first parent whose bench harness
+          # writes BENCH_JSON. A pull_request checkout is GitHub's merge ref
+          # (base + PR head), so there the PR head's parents are the ones read;
+          # on a push HEAD is the real commit, a merge included. One side of a
+          # merge can predate the harness and has no numbers to compare.
+          head=HEAD
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            head=HEAD^2
+          fi
+          parent=
+          for candidate in $(git rev-parse "$head^@"); do
+            if git grep -q BENCH_JSON "$candidate" -- Tests/host/libcc_kext_bench/run.sh; then
+              parent=$candidate
+              break
+            fi
+          done
+          if [ -z "$parent" ]; then
+            echo "error: no parent of $head has a bench harness that writes BENCH_JSON" >&2
+            exit 1
+          fi
+          echo "comparing against $parent"
+          mkdir -p .scratch/bench/parent-src
+          # Only the trees the bench reads: a bare archive of the whole tree
+          # also exports Frameworks/Security, whose .gitattributes
+          # marks tph.db as LFS and whose object is not on the server, so the
+          # smudge filter fails the step. Tests/host/libcc_kext_bench/run.sh
+          # reads Kernel/libcc_kext/{src,include} and its own bench.c, and
+          # sources nothing else.
+          git archive "$parent" Kernel/libcc_kext Tests/host \
+            | tar -x -C .scratch/bench/parent-src
+          # One benchmark run: <source tree> <json name> <build dir name>.
+          run_bench() {
+            BENCH_JSON="$PWD/.scratch/bench/$2.json" \
+              BUILD_DIR="$PWD/.scratch/bench/$3" \
+              bash "$1/Tests/host/libcc_kext_bench/run.sh"
+          }
+          # The two sides use names of equal length: the benchmark binary
+          # inherits BENCH_JSON and BUILD_DIR, and a length difference moves
+          # the initial stack by a 16-byte boundary, changing the timing of a
+          # latency-bound primitive by a noticeable fraction for reasons
+          # unrelated to the code under test.
+          run_bench .scratch/bench/parent-src old1 old1-build
+          run_bench . new1 new1-build
+          # One flagged primitive is a strike, not a verdict: the comparison
+          # exits 2 and the benchmarks are rerun once in the opposite order
+          # (head first), because drift that follows the run order -- a warm
+          # cache, a throttled core -- is not a regression. 1 is a defect
+          # (a lost primitive, a row without an OpenSSL ratio) and fails here.
+          rc=0
+          bash Tools/ci/bench-compare.sh .scratch/bench/old1.json .scratch/bench/new1.json || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+          run_bench . new2 new2-build
+          run_bench .scratch/bench/parent-src old2 old2-build
+          bash Tools/ci/bench-compare.sh .scratch/bench/old1.json .scratch/bench/new1.json \
+            .scratch/bench/old2.json .scratch/bench/new2.json
+
+      - name: Hold the stored OpenSSL floors
+        if: matrix.bench == '1'
+        run: |
+          set -euo pipefail
+          floors=Tests/host/libcc_kext_bench/floors.txt
+          arch=$(uname -m)
+          # Below a floor once is a strike, as in the step above: the head is
+          # measured a second time and only a row low in both runs fails.
+          rc=0
+          bash Tools/ci/bench-floor.sh "$floors" "$arch" .scratch/bench/new1.json || rc=$?
+          if [ "$rc" -ne 2 ]; then
+            exit "$rc"
+          fi
+          BENCH_JSON="$PWD/.scratch/bench/floor.json" \
+            BUILD_DIR="$PWD/.scratch/bench/floor-build" \
+            bash Tests/host/libcc_kext_bench/run.sh
+          bash Tools/ci/bench-floor.sh "$floors" "$arch" .scratch/bench/new1.json \
+            .scratch/bench/floor.json
+
+      - name: Store the benchmark result
+        if: matrix.bench == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: libcc_kext-bench-${{ github.sha }}
+          path: .scratch/bench/new1.json
+          if-no-files-found: error
+
+  freestanding-gcc:
+    name: linux-x86_64-gcc-freestanding
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gcc 14
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-14
+      - name: Link every unit freestanding with gcc 14
+        env:
+          CC: gcc-14
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/.scratch/freestanding-gcc-${GITHUB_SHA}" \
+            bash Tools/ci/check-freestanding-link.sh
+      - name: Contract gate with gcc 14
+        env:
+          CC: gcc-14
+        run: bash Tools/ci/check-corecrypto-contract.sh

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "objc-appkit"
+layer   = "apps"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "executable"
+
+sources = ["main.m"]
+deps.internal = ["AppKit", "CoreGraphics"]
+
+# Host only, for the same reason Tests/apps/ui-runtime is: the Darwin rows need
+# the sysroot's libSystem header set and an objective-c runtime in the tree, and
+# objc4's runtime is vendored but not yet built. The class layer is what this
+# check measures, and it is the same code either way.
+targets = ["host"]

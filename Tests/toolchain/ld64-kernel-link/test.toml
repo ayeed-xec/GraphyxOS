@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# WP1.4a, ADR-04: the stage-1 Apple ld64 (Tools/toolchain/ld64.sh) links a
+# freestanding object with the flag families of xnu's kernel link, through
+# the clang++ driver as xnu's LD does, for x86_64 and arm64e (xnu's arm64
+# kernel is only ever built as arm64e). The output must be MH_EXECUTE with
+# LC_UNIXTHREAD (Boot/loader reads the entry from it) and every segment where
+# the flags put it; the arm64e image must carry the PAC subtype and
+# kernel-format chained fixups (DYLD_CHAINED_PTR_ARM64E_KERNEL), whose rebase
+# and authenticated-rebase words are decoded. The same run covers -r, the
+# cctools archiver's "-ca -filelist", cctools strip and llvm-nm on the linked
+# image, and the refusal of a bitcode object (the entry is built without LTO).
+name   = "ld64-kernel-link"
+kind   = "script"
+run    = "bash run.sh"
+expect = "ld64-kernel-link: 65 checks passed, 0 failed"

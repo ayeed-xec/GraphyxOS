@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patch series for Apple's AvailabilityVersions, applied in this order by
+# patchseries onto build/<target>/AvailabilityVersions/src/ (the pristine
+# Libraries/AvailabilityVersions copy). The three patches extend the table
+# past macOS 14.3; Docs/spec/AvailabilityVersions-table.md says where each
+# part comes from and which part is ours.
+
+xros-name
+releases-after-macos-14-3
+version-sets-after-2023

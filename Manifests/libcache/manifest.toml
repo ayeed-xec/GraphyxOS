@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libcache -> libcache.dylib: the in-memory cache of libcache(3). Clean-room
+# BSD-2-Clause code written from Apple's libcache(3), cache_create(3),
+# cache_set_and_retain(3) and cache_callbacks(3) manual pages
+# (Docs/spec/libcache.md, ADR-151).
+
+name    = "libcache"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libcache"
+
+sources = [
+    "src/cache.c",
+    "src/cache_callbacks.c",
+]
+
+install_name          = "/usr/lib/system/libcache.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+
+[exports]
+headers = ["include/**.h"]
+libs    = ["libcache.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "libplatform",
+]

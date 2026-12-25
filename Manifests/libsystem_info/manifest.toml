@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_info.dylib: Apple's name, user, group, interface and RPC lookup
+# library, built from the pinned Libinfo-600 tree in Libraries/libsystem_info
+# (APSL-2.0, Manifests/libsystem_info/PROVENANCE; import plan ADR-152).
+# Only the public headers and the libplatform/libxpc APIs it calls are used;
+# the ds_module, darwin_directory and muser modules stay off (no private
+# frameworks in the tree: ADR-155).
+name    = "libsystem_info"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libsystem_info"
+sources = [
+    "Libinfo/*.c",
+    "dns.subproj/*.c",
+    "gen.subproj/*.c",
+    "lookup.subproj/*.c",
+    "membership.subproj/*.c",
+    "nis.subproj/*.c",
+    "rpc.subproj/*.c",
+    "util.subproj/*.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_info.dylib"
+current_version       = "600.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+targets               = ["x86_64-graphyx", "arm64-graphyx"]
+
+include_dirs = [
+    "Libinfo",
+    "dns.subproj",
+    "gen.subproj",
+    "lookup.subproj",
+    "membership.subproj",
+    "nis.subproj",
+    "rpc.subproj",
+    "util.subproj",
+]
+private_headers = true
+
+# Headers of sibling projects and of the pinned configd/mDNSResponder trees
+# that libsystem_info compiles against, staged into its own generated include
+# directory (the same pattern Libc uses for notify.h and asl.h).
+[[generate]]
+outputs = ["arpa/nameser.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/arpa/nameser.h", "$out"]
+
+[[generate]]
+outputs = ["nameser.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/nameser.h", "$out"]
+
+[[generate]]
+outputs = ["arpa/nameser_compat.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/include/arpa/nameser_compat.h", "$out"]
+
+[[generate]]
+outputs = ["notify.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/Libnotify/notify.h", "$out"]
+
+[[generate]]
+outputs = ["notify_keys.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/Libnotify/notify_keys.h", "$out"]
+
+[[generate]]
+outputs = ["asl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/asl.h", "$out"]
+
+[[generate]]
+outputs = ["dnsinfo.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/configd/dnsinfo/dnsinfo.h", "$out"]
+
+[[generate]]
+outputs = ["dns_sd.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/mDNSResponder/mDNSShared/dns_sd.h", "$out"]
+
+[[generate]]
+outputs = ["dns_sd_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/mDNSResponder/mDNSShared/dns_sd_private.h", "$out"]
+
+[[generate]]
+outputs = ["servers/bootstrap.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/servers/bootstrap.h", "$out"]
+
+[[generate]]
+outputs = ["resolv.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/include/resolv.h", "$out"]
+
+[[generate]]
+outputs = ["xpc/private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/auth.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/auth.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/auth_unix.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/auth_unix.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/clnt.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/clnt.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/pmap_clnt.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/pmap_clnt.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/pmap_prot.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/pmap_prot.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/pmap_rmt.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/pmap_rmt.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/rpc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/rpc.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/rpc_msg.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/rpc_msg.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/svc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/svc.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/svc_auth.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/svc_auth.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/types.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/types.h", "$out"]
+
+[[generate]]
+outputs = ["rpc/xdr.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/rpc.subproj/xdr.h", "$out"]
+
+[[generate]]
+outputs = ["rpcsvc/yp_prot.h"]
+tool    = "forge"
+argv    = ["stage", "$src/nis.subproj/yp_prot.h", "$out"]
+
+[[generate]]
+outputs = ["rpcsvc/ypclnt.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/nis.subproj/ypclnt.h", "$out"]
+
+[[generate]]
+outputs = ["rpcsvc/yp.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/rpcsvc/yp.h", "$out"]
+
+[[generate]]
+outputs = ["rpcsvc/yp_types.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/rpcsvc/yp_types.h", "$out"]
+
+[[generate]]
+outputs = ["rpcsvc/yppasswd.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_info/include/rpcsvc/yppasswd.h", "$out"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "libplatform-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libsystem_trace-headers",
+    "AppleFeatures",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "Libc",
+    "libsyscall",
+    "libclosure",
+    "libdispatch",
+    "libxpc",
+    "libsystem_notify",
+    "libsystem_trace",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fno-builtin", "-fno-common", "-DINET6=1",
+    "-fno-stack-protector", "-fvisibility=hidden",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-format-nonliteral", "-Wno-unused-parameter",
+    "-Wno-unused-function", "-Wno-parentheses", "-Wno-pointer-sign",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fno-builtin", "-fno-common", "-DINET6=1",
+    "-fno-stack-protector", "-fvisibility=hidden",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-format-nonliteral", "-Wno-unused-parameter",
+    "-Wno-unused-function", "-Wno-parentheses", "-Wno-pointer-sign",
+]

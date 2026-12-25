@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/diskdev_cmds.git
+* Tag: diskdev_cmds-757
+* Commit: cc6766b9d585a43609a24e0b9e56cf9665e63198
+* Upstream URL: https://github.com/apple-oss-distributions/diskdev_cmds
+* Files vendored: the complete tree at the tag, into Commands/diskdev_cmds, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none

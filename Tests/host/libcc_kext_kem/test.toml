@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# cckem: Apple's KEM interface over our ML-KEM, both parameter sets
+# (Kyber768/Kyber1024 on the wire). The checks pin the size accessors
+# against the wire numbers, fixed-seed key generation, deterministic
+# encapsulation, secret agreement, implicit rejection of tampered
+# ciphertexts, and the NULL refusals.
+name = "libcc_kext_kem"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_kem: 40 passed, 0 failed"

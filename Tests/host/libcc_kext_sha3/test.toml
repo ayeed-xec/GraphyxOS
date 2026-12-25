@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SHA-3 and SHAKE in Kernel/libcc_kext pinned to FIPS 202: SHA3-224/256/384/512
+# on the empty message, "abc" and the million-'a' case, streaming calls, and
+# SHAKE128("abc") at 32 and 200 streamed bytes with SHAKE256("abc") at 64.
+name = "libcc_kext_sha3"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_sha3: 43 passed, 0 failed"

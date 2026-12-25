@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libkeymgr_behaviour"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libkeymgr_behaviour: 58 passed, 0 failed"

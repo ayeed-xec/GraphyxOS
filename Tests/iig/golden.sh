@@ -1,0 +1,92 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# WP1.9: the generated output is checked in and byte-compared, so a change to
+# Tools/iig that alters a header is a visible diff rather than a silent one.
+# Every one of the 19 inputs is generated twice, into separate directories, and
+# the two runs must agree with each other and with Tests/iig/golden/.
+#
+#   Tests/iig/golden.sh            compare
+#   Tests/iig/golden.sh --update   rewrite the checked-in copies
+#
+# The checked-in copies are clang-formatted output: the tool emits the SPDX
+# header and readable code, and both this script and Tests/iig/golden/ run it
+# through the repository's .clang-format, so the goldens pass the format gate
+# like any other header we own (Tools/ci/check-format.sh). Determinism is
+# compared on the raw bytes, before formatting.
+#
+# The tool must be built first (Tools/iig/build.sh); IIG= names another binary.
+set -euo pipefail
+
+tree=$(cd "$(dirname "$0")/../.." && pwd)
+iig=${IIG:-$tree/build/host/bin/iig}
+update=no
+if [ "${1:-}" = "--update" ]; then
+	update=yes
+fi
+if [ ! -x "$iig" ]; then
+	echo "golden.sh: no iig at $iig (run Tools/iig/build.sh, or set IIG)" >&2
+	exit 1
+fi
+if ! command -v clang-format >/dev/null 2>&1; then
+	echo "golden.sh: clang-format is required to format the goldens" >&2
+	exit 1
+fi
+
+sdk=$(xcrun --show-sdk-path)
+flags=(-I "$tree/Kernel/xnu/iokit" -I "$tree/Kernel/xnu/osfmk" -I "$tree/Kernel/xnu/bsd"
+       -I "$tree/Kernel/xnu/EXTERNAL_HEADERS" -isysroot "$sdk" -xc++ -std=gnu++2b
+       -D__IIG=1 -DDRIVERKIT_PRIVATE=1)
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/iig-golden.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+generate() {  # $1 = output root
+	local out=$1
+	mkdir -p "$out/DriverKit" "$out/Tests/TestServices"
+	local f stem
+	for f in "$tree"/Kernel/xnu/iokit/DriverKit/*.iig; do
+		stem=$(basename "$f" .iig)
+		"$iig" --def "$f" --header "$out/DriverKit/$stem.h" \
+		       --impl "$out/DriverKit/$stem.iig.cpp" --framework-name DriverKit -- \
+		       "${flags[@]}"
+	done
+	"$iig" --def "$tree/Kernel/xnu/iokit/Tests/TestServices/TestDextRematch.iig" \
+	       --header "$out/Tests/TestServices/TestDextRematch.h" \
+	       --impl "$out/Tests/TestServices/TestDextRematch.iig.cpp" \
+	       --framework-name DriverKit -- "${flags[@]}" \
+	       -I "$tree/Kernel/xnu/iokit/Tests/TestServices"
+}
+
+generate "$scratch/one"
+generate "$scratch/two"
+
+# Determinism: two runs, byte-identical.
+if ! diff -r "$scratch/one" "$scratch/two" >/dev/null; then
+	echo "golden.sh: two runs disagree" >&2
+	diff -r "$scratch/one" "$scratch/two" | head -20 >&2
+	exit 1
+fi
+
+count=$(find "$scratch/one" -name '*.h' -o -name '*.iig.cpp' | wc -l | tr -d ' ')
+
+# The checked-in copies are formatted: the same .clang-format the gate resolves,
+# named explicitly because the scratch tree is outside the repository.
+find "$scratch/one" -name '*.h' -o -name '*.iig.cpp' | while read -r f; do
+	clang-format -i --style="file:$tree/.clang-format" "$f"
+done
+
+if [ "$update" = yes ]; then
+	mkdir -p "$tree/Tests/iig/golden/DriverKit" "$tree/Tests/iig/golden/Tests/TestServices"
+	cp -R "$scratch/one/." "$tree/Tests/iig/golden/"
+	echo "golden.sh: wrote $count files to Tests/iig/golden"
+	exit 0
+fi
+
+if ! diff -r "$scratch/one" "$tree/Tests/iig/golden" >/dev/null; then
+	echo "golden.sh: output differs from Tests/iig/golden" >&2
+	diff -r "$scratch/one" "$tree/Tests/iig/golden" | head -40 >&2
+	exit 1
+fi
+echo "golden.sh: $count files, two runs identical, matches Tests/iig/golden"

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: asl_msg_list_match returns asl_msg_list_t * but returned the match
+# count n in two stop conditions (count reached, timeout), which does not
+# compile and would discard the matched list; return the built list out, as
+# the function does at its end (ADR-141).
+--- a/libsystem_asl.tproj/src/asl_msg_list.c
++++ b/libsystem_asl.tproj/src/asl_msg_list.c
+@@ -445,12 +445,12 @@
+ 			n++;
+ 		}
+ 
+-		if (n >= count) return n;
++		if (n >= count) return out;
+ 
+ 		/* check the timer */
+ 		if ((finish.tv_sec != 0) && (gettimeofday(&now, NULL) == 0))
+ 		{
+-			if ((now.tv_sec > finish.tv_sec) || ((now.tv_sec == finish.tv_sec) && (now.tv_usec > finish.tv_usec))) return n;
++			if ((now.tv_sec > finish.tv_sec) || ((now.tv_sec == finish.tv_sec) && (now.tv_usec > finish.tv_usec))) return out;
+ 		}
+ 
+ 		i += direction;

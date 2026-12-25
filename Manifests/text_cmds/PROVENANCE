@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/text_cmds.git
+* Tag: text_cmds-199
+* Commit: 592aaf8a50aa5810ee8183df20f0ba48bb23aa7e
+* Upstream URL: https://github.com/apple-oss-distributions/text_cmds
+* Files vendored: the complete tree at the tag, into Commands/text_cmds, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none
+* Pruned (ADR-17, third-party build scripts): the licence gate reads every vendored file, and
+  these are the ones it refuses, with the reason each is excluded:
+  - jq/m4/ax_pthread.m4: licence text names GPL
+  - jq/modules/oniguruma/config.guess: licence text names GPL
+  - jq/modules/oniguruma/depcomp: licence text names GPL
+  - jq/modules/oniguruma/missing: licence text names GPL
+  - jq/modules/oniguruma/config.sub: licence text names GPL
+  - jq/modules/oniguruma/compile: licence text names GPL
+  - jq/modules/oniguruma/test-driver: licence text names GPL
+  - jq/src/parser.h: licence text names GPL
+  - jq/src/parser.c: licence text names GPL
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what those files state (ADR-49).

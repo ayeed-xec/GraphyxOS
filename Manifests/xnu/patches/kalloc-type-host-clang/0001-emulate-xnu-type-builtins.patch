@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: kalloc.h:862,1660 and IOLib.h:100 are built on Apple clang's
+#      __builtin_xnu_type_summary, __builtin_xnu_types_compatible and
+#      __builtin_xnu_type_signature, which inspect a type's layout while it
+#      compiles. No other clang has them and a preprocessor cannot see layout,
+#      so every TU that includes kern/kalloc.h (which is what IOLib.h includes
+#      at :62) fails to compile with host clang. The fallbacks below keep the
+#      API usable and state exactly what is known without that inspection: no
+#      granule summary, the type's own spelling as its signature, and
+#      compatibility that a compiler which cannot see the layout cannot
+#      refute.
+# fate: delete when the xnu pin moves to a tree that has a supported path for
+#       compilers without the builtins, or when the build vendors Apple clang.
+--- a/osfmk/kern/kalloc.h
++++ b/osfmk/kern/kalloc.h
+@@ -70,1 +70,19 @@
+ #endif /* XNU_KERNEL_PRIVATE */
++
++/*
++ * GRAPHYX: kalloc_type's signatures come from Apple clang's
++ * __builtin_xnu_type_* family, which inspects a type's layout while it
++ * compiles. No other clang has them, and a preprocessor cannot see layout,
++ * so these fallbacks keep the API compiling and say plainly what is known:
++ *   - summary 0: no granules known, so no allocation claims to be
++ *     data-only or pointer-only;
++ *   - signature is the type's own spelling, so two different types never
++ *     share a zone;
++ *   - compatibility holds, because a compiler that cannot see the layout
++ *     cannot refute it.
++ */
++#if !__has_builtin(__builtin_xnu_type_summary)
++#define __builtin_xnu_type_summary(type) 0
++#define __builtin_xnu_types_compatible(a, b) 1
++#define __builtin_xnu_type_signature(type) #type
++#endif

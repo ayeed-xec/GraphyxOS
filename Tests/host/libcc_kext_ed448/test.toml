@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# X448 and Ed448 in Kernel/libcc_kext against the RFC vectors: the RFC 7748
+# section 5.2 pair and its one-iteration follow-on, a Diffie-Hellman round trip
+# over 20 key pairs, and the three RFC 8032 section 7.4 Ed448 vectors with
+# public key, signature, verification and both rejection paths.
+name = "libcc_kext_ed448"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_ed448: 36 passed, 0 failed"

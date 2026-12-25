@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: clang -Wall reports six warnings in migcom: blanks after the line
+#      continuation in server.c's __KernelServer_unreachable(), a subindex
+#      that WriteInitKPD_port never prints, a counter CheckRPCCall never
+#      reads, and three real_it pointers that only code under
+#      MIG_KERNEL_PORT_CONVERSION(S) reads, which nothing defines. real_it
+#      moves inside the #ifdef that reads it. With the build silent,
+#      build.sh compiles migcom with -Werror, so a new warning stops it.
+# fate: upstream
+diff -u a/migcom.tproj/server.c b/migcom.tproj/server.c
+--- a/migcom.tproj/server.c
++++ b/migcom.tproj/server.c
+@@ -73,7 +73,7 @@
+ #define __KernelServer_unreachable() \
+ do {\
+   if (UseMachMsg2) \
+-    fatal("mach_msg2 KernelServer support for this code block is unimplemented."); \   
++    fatal("mach_msg2 KernelServer support for this code block is unimplemented."); \
+ } while (0)
+ 
+ static void
+@@ -1549,7 +1549,6 @@
+ WriteInitKPD_port(FILE *file, argument_t *arg)
+ {
+   ipc_type_t *it = arg->argType;
+-  char *subindex = "";
+   boolean_t close = FALSE;
+   char firststring[MAX_STR_LEN];
+   char string[MAX_STR_LEN];
+@@ -1558,7 +1557,6 @@
+     WriteKPD_Iterator(file, FALSE, FALSE, arg, TRUE);
+     (void)sprintf(firststring, "\t*ptr");
+     (void)sprintf(string, "\tptr->");
+-    subindex = "[i]";
+     close = TRUE;
+   }
+   else {
+@@ -1747,7 +1745,6 @@
+   char *recast = "";
+   boolean_t close = FALSE;
+   char string[MAX_STR_LEN];
+-  ipc_type_t *real_it;
+ 
+   if (akCheck(arg->argKind, akbVarNeeded)) {
+     if (IS_MULTIPLE_KPD(it)) {
+@@ -1755,13 +1752,12 @@
+       (void)sprintf(string, "\tptr->");
+       subindex = "[i]";
+       close = TRUE;
+-      real_it = it->itElement;
+     }
+     else {
+       (void)sprintf(string, "%s->%s.", arg->argOutSegment, arg->argMsgField);
+-      real_it = it;
+     }
+ #ifdef MIG_KERNEL_PORT_CONVERSIONS
++    ipc_type_t *real_it = (IS_MULTIPLE_KPD(it)) ? it->itElement : it;
+     if (IsKernelServer && streql(real_it->itTransType, "ipc_port_t"))
+       recast = "(mach_port_t)";
+ #endif
+diff -u a/migcom.tproj/user.c b/migcom.tproj/user.c
+--- a/migcom.tproj/user.c
++++ b/migcom.tproj/user.c
+@@ -778,22 +778,20 @@
+   char firststring[MAX_STR_LEN];
+   char string[MAX_STR_LEN];
+   char *ref = arg->argByReferenceUser ? "*" : "";
+-  ipc_type_t *real_it;
+ 
+   if (IS_MULTIPLE_KPD(it)) {
+     WriteKPD_Iterator(file, TRUE, FALSE, it->itVarArray, arg, TRUE);
+     (void)sprintf(firststring, "\t*ptr");
+     (void)sprintf(string, "\tptr->");
+     subindex = "[i]";
+-    real_it = it->itElement;
+   }
+   else {
+     (void)sprintf(firststring, "InP->%s", arg->argMsgField);
+     (void)sprintf(string, "InP->%s.", arg->argMsgField);
+-    real_it = it;
+   }
+ 
+ #ifdef MIG_KERNEL_PORT_CONVERSION
++  ipc_type_t *real_it = (IS_MULTIPLE_KPD(it)) ? it->itElement : it;
+   if (IsKernelUser && streql(real_it->itUserType, "ipc_port_t"))
+     recast = "(mach_port_t)";
+ #endif
+@@ -1615,10 +1613,9 @@
+   char *ref = arg->argByReferenceUser ? "*" : "";
+   char *subindex;
+   char *recast = "";
+-  ipc_type_t *real_it;
+ 
+-  real_it = (IS_MULTIPLE_KPD(it)) ? it->itElement : it;
+ #ifdef MIG_KERNEL_PORT_CONVERSION
++  ipc_type_t *real_it = (IS_MULTIPLE_KPD(it)) ? it->itElement : it;
+   if (IsKernelUser && streql(real_it->itUserType, "ipc_port_t"))
+     recast = "(mach_port_t)";
+ #endif
+@@ -2258,9 +2255,7 @@
+ CheckRPCCall(routine_t *rt)
+ {
+   argument_t *arg;
+-  int i;
+ 
+-  i = 0;
+   for (arg = rt->rtArgs; arg != argNULL; arg = arg->argNext) {
+     if (akCheck(arg->argKind, akbUserArg) &&
+         ((arg->argType->itOutName == -1) || (arg->argType->itInName == -1))) {

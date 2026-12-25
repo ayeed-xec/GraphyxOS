@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# dyld, libdyld.dylib, libc++.a and libc++abi.a, built by forge from the pinned
+# Libraries/dyld (dyld-1378), Libraries/libcxx and Libraries/libcxxabi trees
+# for both targets: their Mach-O kinds, dyld's exports, libdyld's upward
+# links, exports and link subset, and the two static archives. run.sh lists
+# the checks.
+name    = "dyld"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "dyld: 16 passed, 0 failed"

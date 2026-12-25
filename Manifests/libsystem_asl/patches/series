@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned asl tree takes, applied in order.
+
+0001-drop-os-activity.patch
+0002-return-match-list.patch

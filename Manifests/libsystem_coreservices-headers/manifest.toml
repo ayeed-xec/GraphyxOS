@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The header libsystem_coreservices installs: <dirhelper_priv.h>, ours,
+# written from the callers and dirhelper(8) (Docs/spec/libsystem_coreservices.md,
+# ADR-150). Libc's confstr.c includes it when it is present, and the dylib
+# links Libc, so the header is a component of its own to avoid a cycle,
+# following libsystem_trace-headers (ADR-90).
+name    = "libsystem_coreservices-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+
+source_root = "Libraries/libsystem_coreservices"
+sources = ["include/**.h"]
+
+deps.internal = ["xnu-headers", "AvailabilityVersions", "Libc-headers"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]

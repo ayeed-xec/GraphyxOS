@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patch series for byacc at its VENDORS pin. Tools/toolchain/buildtools/byacc/
+# build.sh applies exactly these patches, in this order, with `patchseries -p1` onto
+# a copy of the fetched tree in the object directory; the fetched tree itself is
+# never touched. Every patch starts with the licence of the file it patches and
+# the why:/fate: header of SYSTEM-DESIGN.md section 2.5.
+01-yaccpar-parenthesised-realloc.patch
+02-yaccpar-stack-realloc-hook.patch

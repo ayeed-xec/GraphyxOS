@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# APFS nightly fuzzing (Docs/design/apfs/test-plan.md, fuzzing section): the
+# libFuzzer harness over Kernel/libapfs with ASan and UBSan, in chunks of
+# three hours across eight runners, so one nightly schedule gives 24
+# runner-hours. Crashers are kept as artifacts, never hidden. The short
+# 60-second run on every push lives in the linux-x86_64-clang lane of
+# corecrypto.yml, beside the host suite run.
+name: apfs-nightly
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: apfs-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: apfs-fuzz-chunk-${{ matrix.chunk }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the compilers
+        run: |
+          set -euo pipefail
+          clang --version
+
+      - name: Prepare a seed from the corpus fixtures
+        run: |
+          set -euo pipefail
+          dir="$PWD/.scratch/apfs-fuzz/chunk-${{ matrix.chunk }}"
+          mkdir -p "$dir/seed"
+          echo "FUZZ_DIR=$dir" >> "$GITHUB_ENV"
+          for gz in Tests/fixtures/apfs/*.raw.gz; do
+            [ -f "$gz" ] || continue
+            gzip -dc "$gz" > "$dir/seed/seed.raw"
+            echo "APFS_IMAGE=$dir/seed/seed.raw" >> "$GITHUB_ENV"
+            break
+          done
+
+      - name: Fuzz for three hours (ASan and UBSan)
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$FUZZ_DIR" FUZZ_SECONDS=10800 APFS_IMAGE="${APFS_IMAGE:-}" \
+            bash Tests/host/apfs_core/fuzz.sh
+          # The long run counts only when libFuzzer guided it; fuzz.sh falls
+          # back to a single replay of the seeds without the fuzzer runtime.
+          if [ ! -x "$FUZZ_DIR/fuzz" ]; then
+            echo "error: libFuzzer runtime is missing; the standalone fallback ran" >&2
+            exit 1
+          fi
+
+      - name: Keep crashers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apfs-crashers-chunk-${{ matrix.chunk }}-${{ github.run_id }}
+          path: |
+            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/crash-*
+            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/leak-*
+            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/timeout-*
+            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/oom-*
+            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/slow-unit-*
+          if-no-files-found: ignore

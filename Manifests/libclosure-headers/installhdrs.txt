@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libclosure installs on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written by hand from
+# Libraries/libclosure/Blocks.xcodeproj/project.pbxproj: the Headers build
+# phase D2AAC0C305546C1D00DB518D of the target Blocks-dynamic, whose product
+# is libsystem_blocks.dylib. Xcode copies each header flat into the folder
+# Blocks.xcconfig names.
+#
+# No row names a set: neither the project nor its xcconfig files set
+# COPY_HEADERS_RUN_UNIFDEF, so both headers are copied as they are.
+# SYSTEM_PREFIX is not set in the project and is empty on macOS.
+
+# ATTRIBUTES = (Public, ), to
+# PUBLIC_HEADERS_FOLDER_PATH = $(SYSTEM_PREFIX)/usr/include (Blocks.xcconfig).
+* - usr/include/Block.h Block.h
+
+# ATTRIBUTES = (Private, ), to
+# PRIVATE_HEADERS_FOLDER_PATH = $(SYSTEM_PREFIX)/usr/local/include
+# (Blocks.xcconfig).
+* - usr/local/include/Block_private.h Block_private.h

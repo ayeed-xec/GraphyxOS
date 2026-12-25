@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_platform.dylib, built by forge from the pinned libplatform tree for
+# both targets: its identity, no undefined symbol, the link subset check and
+# the string, atomic and timingsafe exports. run.sh lists the checks.
+name    = "libplatform"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "libplatform: 12 passed, 0 failed"

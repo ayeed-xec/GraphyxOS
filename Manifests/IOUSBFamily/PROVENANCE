@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOUSBFamily.git
+* Tag: IOUSBFamily-560.4.2
+* Commit: aa1bde6708ab287ab8d5098287a957f5d34df372
+* Upstream URL: https://github.com/apple-oss-distributions/IOUSBFamily
+* Files vendored: the complete tree at the tag, into Kernel/Extensions/IOUSBFamily
+* License: APSL-2.0 (APPLE_LICENSE is the Apple Public Source License 2.0; 213 of the
+  215 files with a notice state it, and two state APSL-1.1, which ADR-22 accepts)
+* Local patches: none
+* Built from it: only the headers it installs into IOKit.framework, by
+  IOUSBFamily-headers (ADR-96); the kext itself is not built yet. This is the newest
+  tag Apple publishes of the project whose headers have content: the newer
+  IOUSBFamily-630.4.5 ships USB.h, IOUSBLog.h, IOUSBController.h and others
+  as empty files, so the error codes libsyscall needs are not in it.

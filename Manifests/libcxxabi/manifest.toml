@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libc++abi.a: the C++ ABI runtime dyld and libdyld link statically, built
+# without exceptions or RTTI like libc++ next to it. Upstream's source list
+# with LIBCXXABI_ENABLE_EXCEPTIONS off selects cxa_noexception.cpp in place
+# of cxa_exception.cpp and cxa_personality.cpp. Left out:
+# - stdlib_new_delete.cpp: libc++'s new.cpp provides operator new/delete;
+# - cxa_thread_atexit.cpp: upstream leaves it out on Apple platforms.
+# The shared libc++abi.dylib is a separate component and needs libunwind.
+name    = "libcxxabi"
+layer   = "foundation"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "experimental"
+kind    = "static-lib"
+source_root = "Libraries/libcxxabi"
+
+sources = [
+    "src/abort_message.cpp",
+    "src/cxa_aux_runtime.cpp",
+    "src/cxa_default_handlers.cpp",
+    "src/cxa_demangle.cpp",
+    "src/cxa_exception_storage.cpp",
+    "src/cxa_guard.cpp",
+    "src/cxa_handlers.cpp",
+    "src/cxa_noexception.cpp",
+    "src/cxa_vector.cpp",
+    "src/cxa_virtual.cpp",
+    "src/fallback_malloc.cpp",
+    "src/private_typeinfo.cpp",
+    "src/stdlib_exception.cpp",
+    "src/stdlib_stdexcept.cpp",
+    "src/stdlib_typeinfo.cpp",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+# System project: it sees the private headers under usr/local/include.
+private_headers = true
+
+# Two headers live in libc++'s src/include and are included as
+# "include/..."; forge search adds gen/ to the include path, so they are staged
+# there from the pinned libc++ tree.
+[[generate]]
+outputs = ["include/atomic_support.h"]
+tool = "forge"
+argv = ["stage", "$tree/Libraries/libcxx/src/include/atomic_support.h", "$out"]
+
+[[generate]]
+outputs = ["include/refstring.h"]
+tool = "forge"
+argv = ["stage", "$tree/Libraries/libcxx/src/include/refstring.h", "$out"]
+
+# libcxxabi's CMakeLists builds with C++23 and defines both
+# _LIBCXXABI_BUILDING_LIBRARY and _LIBCPP_BUILDING_LIBRARY. RTTI stays on
+# here even though dyld and libdyld build with -fno-rtti: private_typeinfo.cpp
+# is the implementation of dynamic_cast and typeid and cannot be compiled
+# without RTTI (upstream has no switch for it). No-RTTI consumers never pull
+# that member out of the archive.
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=c++23", "-Os", "-fno-exceptions",
+    "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=c++23", "-Os", "-fno-exceptions",
+    "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
+]
+
+[exports]
+libs = ["libc++abi.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libSystem-headers",
+    "libcxx-headers",
+    "dyld-headers",
+    "AppleFeatures",
+    "libsystem_m-headers",
+]

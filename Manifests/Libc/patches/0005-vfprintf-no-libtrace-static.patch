@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libc_dyld.a (-DVARIANT_STATIC) links into dyld with no libsystem_trace
+# (ADR-133), so the %n refusal reports through the plain os_crash path instead
+# of os_log; the libsystem_c dylib build is unchanged.
+--- a/stdio/FreeBSD/vfprintf.c
++++ b/stdio/FreeBSD/vfprintf.c
+@@ -34,7 +34,7 @@
+ #pragma clang diagnostic ignored "-Wint-conversion"
+ 
+ #include <TargetConditionals.h>
+-#if !TARGET_OS_DRIVERKIT
++#if !TARGET_OS_DRIVERKIT && !defined(VARIANT_STATIC)
+ #define OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE 1
+ #endif
+ 

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_coreservices.dylib, the per-user directory helper, for x86_64
+# and arm64 (ADR-150).
+name    = "libsystem_coreservices"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_coreservices: 11 passed, 0 failed"

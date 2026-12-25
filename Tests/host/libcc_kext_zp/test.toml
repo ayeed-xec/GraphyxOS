@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# cczp and ccprime in Kernel/libcc_kext: add, sub, mul, sqr, pow and the Fermat
+# inverse in the RFC 5054 1024-bit, RFC 3526 2048-bit and P-256 fields against
+# python3-computed vectors, the 2^32 limb boundary, values at or above the
+# modulus and even moduli refused, and Miller-Rabin on the Mersenne primes
+# 2^127-1 and 2^521-1, the Carmichael numbers 561 and 1105, 2047 and the strong
+# pseudoprime 3215031751, plus the shape of ccprime_random's candidates.
+name = "libcc_kext_zp"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_zp: 124 passed, 0 failed"

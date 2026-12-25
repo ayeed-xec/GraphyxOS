@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libmalloc installs on macOS: what the Headers build phase of its
+# libsystem_malloc target puts under usr/include/malloc and usr/local/include.
+# Other libSystem projects compile against them before libsystem_malloc itself
+# builds, so they are a component of their own (ADR-90).
+#
+# installhdrs.txt is the list: one row per header, written by hand from
+# libmalloc.xcodeproj and xcodeconfig/libmalloc.xcconfig. Every row is a plain
+# copy, because the project does not run its headers through unifdef.
+name    = "libmalloc-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libmalloc"
+install_list = "Manifests/libmalloc-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

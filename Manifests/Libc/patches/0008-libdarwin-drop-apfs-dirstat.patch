@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: dirstat.c includes <apfs/apfs_fsctl.h> and defines HAS_APFS, which no
+# published source defines (the same gap as ADR-137). Without HAS_APFS only
+# the fallback directory-stat path compiles, which is the path every
+# non-APFS filesystem takes (ADR-143).
+diff --git a/libdarwin/dirstat.c b/libdarwin/dirstat.c
+--- a/libdarwin/dirstat.c
++++ b/libdarwin/dirstat.c
+@@ -38,13 +38,7 @@
+ #include "dirstat.h"
+ #include "dirstat_collection.h"
+ 
+-#if !TARGET_OS_SIMULATOR
+-#define HAS_APFS
+-#endif
+-
+-#ifdef HAS_APFS
+-#include <apfs/apfs_fsctl.h>
+-#endif
++/* APFS directory-stat passthrough is not defined by any published source (ADR-143). */
+ 
+ #if DEBUG
+ #define DEBUGPRINT(...) fprintf(stderr, __VA_ARGS__)

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "hosttool"
+layer   = "build-toolchain"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "host-tool"
+sources = ["src/**.rs"]
+cargo   = "hosttool/Cargo.toml"
+
+[deps]
+system = ["libz"]

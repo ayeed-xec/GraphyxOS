@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <architecture/arm/asm_help.h>, ours, from Docs/spec/architecture-arm-asm_help.md:
+# the SDK has it from Apple's unpublished architecture project, and
+# libplatform's arm64 assembly includes it.
+name    = "architecture"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+
+source_root = "Libraries/architecture"
+sources = ["include/**.h"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]

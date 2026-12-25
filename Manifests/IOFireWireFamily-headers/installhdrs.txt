@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IOFireWireFamily installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the Headers build phase of the
+# IOFireWireLib.plugin target of
+# Kernel/Extensions/IOFireWireFamily/IOFireWireFamily.xcodeproj, whose
+# PUBLIC_ and PRIVATE_HEADERS_FOLDER_PATH are IOKit.framework's firewire
+# folders. The IOFireWireFamily.kext target installs into Kernel.framework,
+# the kext SDK, and is left out.
+# No header is run through unifdef (COPY_HEADERS_RUN_UNIFDEF is not set), so every row is a plain copy.
+
+# ATTRIBUTES = (Public, ): IOKit.framework/Versions/A/Headers/firewire
+* - System/Library/Frameworks/IOKit.framework/Headers/firewire/IOFWIsoch.h IOFireWireFamily.kmodproj/IOFWIsoch.h
+* - System/Library/Frameworks/IOKit.framework/Headers/firewire/IOFireWireFamilyCommon.h IOFireWireFamily.kmodproj/IOFireWireFamilyCommon.h
+* - System/Library/Frameworks/IOKit.framework/Headers/firewire/IOFireWireLib.h IOFireWireLib.CFPlugInProj/IOFireWireLib.h
+* - System/Library/Frameworks/IOKit.framework/Headers/firewire/IOFireWireLibIsoch.h IOFireWireLib.CFPlugInProj/IOFireWireLibIsoch.h
+
+# ATTRIBUTES = (Private, ): IOKit.framework/Versions/A/PrivateHeaders/firewire
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/firewire/FWTracepoints.h IOFireWireFamily.kmodproj/FWTracepoints.h

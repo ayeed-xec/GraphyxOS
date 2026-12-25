@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/CF.git
+* Tag: CF-1153.18
+* Commit: dc54c6bb1c1e5e0b9486c1d26dd5bef110b20bf3
+* Upstream URL: https://github.com/apple-oss-distributions/CF
+* Files vendored: the complete tree at the tag, into Frameworks/CoreFoundation
+* License: APSL-2.0 (APPLE_LICENSE)
+
+Frameworks/CoreFoundation is the pristine upstream tree and is never edited
+(DESIGN.md and ADR-10). `forge vendors check` holds its git tree to the `tree` id
+in VENDORS, and holds this file's upstream URL, tag, commit and licence to the
+VENDORS entry. CF-1153.18 is the newest release Apple has published. Some files
+carry CRLF line endings upstream and are pinned verbatim, which is why the
+repository sets core.autocrlf=false locally.

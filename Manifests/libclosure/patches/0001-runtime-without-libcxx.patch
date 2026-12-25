@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: runtime.cpp includes <tuple> and <utility> for std::pair, std::make_pair
+# and std::tie; libc++ is not vendored and the generic helper decoder needs
+# only one (opcode, count) result. A local two-field struct replaces the
+# templates with the same values (ADR-104).
+diff --git a/runtime.cpp b/runtime.cpp
+--- a/runtime.cpp
++++ b/runtime.cpp
+@@ -12,8 +12,13 @@
+ #include <stdint.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <tuple>
+-#include <utility>
++
++/// The (opcode, count) pair the generic helper layout decoders return.
++/// libc++ headers are not part of this tree, so this is a plain struct
++/// instead of a standard pair (ADR-104).
++struct BlockOpcodeAndCount {
++    unsigned opcode, count;
++};
+ 
+ #if __has_include(<os/assumes.h>)
+  #include <os/assumes.h>
+@@ -275,8 +280,8 @@
+ /// Read the opcode and count from a byte in an out-of-line string. The opcode
+ /// is in the upper four bits and the count is in the lower four bits. The
+ /// compiler subtracts one from the real count, so we add it back here.
+-static std::pair<unsigned, unsigned> getOutOfLineOpcodeCount(unsigned char c) {
+-    return std::make_pair((unsigned)(c >> 4 & 0xf), (unsigned)(c & 0xf) + 1);
++static BlockOpcodeAndCount getOutOfLineOpcodeCount(unsigned char c) {
++    return { (unsigned)(c >> 4 & 0xf), (unsigned)(c & 0xf) + 1 };
+ }
+ 
+ /// This is the CRTP base class of the four derived classes that copy/destroy
+@@ -365,8 +370,8 @@
+ 
+         // Keep copying the captutes until opcode BCK_DONE is seen.
+         while (true) {
+-            unsigned opcode, count;
+-            std::tie(opcode, count) = derived().getNextOpcodeAndCount();
++            BlockOpcodeAndCount next = derived().getNextOpcodeAndCount();
++            unsigned opcode = next.opcode, count = next.count;
+ 
+             switch (opcode) {
+             case BCK_DONE:
+@@ -451,9 +456,8 @@
+ 
+         // Keep destroying the captutes until opcode BCK_DONE is seen.
+         while (true) {
+-            unsigned count;
+-            unsigned opcode;
+-            std::tie(opcode, count) = derived().getNextOpcodeAndCount();
++            BlockOpcodeAndCount next = derived().getNextOpcodeAndCount();
++            unsigned opcode = next.opcode, count = next.count;
+ 
+             bool earlyExit = false;
+ 
+@@ -540,7 +544,7 @@
+ 
+     void nextState() { pos += 4; }
+ 
+-    std::pair<unsigned, unsigned> getNextOpcodeAndCount() {
++    BlockOpcodeAndCount getNextOpcodeAndCount() {
+         // __strong captures are processed first, then block captutes, then
+         // byref captures, and then __weak captures.
+         unsigned opcode;
+@@ -583,7 +587,7 @@
+         ++layoutstr;
+     }
+     void nextState() { ++layoutstr; }
+-    std::pair<unsigned, unsigned> getNextOpcodeAndCount() {
++    BlockOpcodeAndCount getNextOpcodeAndCount() {
+         return ::getOutOfLineOpcodeCount(*layoutstr);
+     }
+     const unsigned char *layoutstr;
+@@ -604,7 +608,7 @@
+ 
+     void nextState() { pos -= 4; }
+ 
+-    std::pair<unsigned, unsigned> getNextOpcodeAndCount() {
++    BlockOpcodeAndCount getNextOpcodeAndCount() {
+         // __strong captures are processed first, then byref captures, and then
+         // __weak captures.
+         unsigned opcode;
+@@ -651,9 +655,9 @@
+ 
+     void nextState() { ++layoutstr; }
+ 
+-    std::pair<unsigned, unsigned> getNextOpcodeAndCount() {
+-        unsigned opcode, count;
+-        std::tie(opcode, count) = ::getOutOfLineOpcodeCount(*layoutstr);
++    BlockOpcodeAndCount getNextOpcodeAndCount() {
++        BlockOpcodeAndCount next = ::getOutOfLineOpcodeCount(*layoutstr);
++        unsigned opcode = next.opcode, count = next.count;
+ 
+         switch (opcode) {
+         case BLOCK_LAYOUT_ESCAPE:

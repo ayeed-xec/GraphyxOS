@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Luby-Rackoff over AES in Kernel/libcc_kext pinned to vectors from an
+# independent construction of the same definition (F(r, R) = first half of
+# AES-ECB on the round number, the half and zero fill), plus decryption,
+# in-place calls and every refused argument.
+name = "libcc_kext_cclr"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_cclr: 22 passed, 0 failed"

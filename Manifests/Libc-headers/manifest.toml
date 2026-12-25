@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers Apple's Libc installs on macOS: the C library's public headers
+# under usr/include, its private ones under usr/local/include, and the few it
+# adds to System.framework's PrivateHeaders. Every libSystem project compiles
+# against them, so they are a component of their own and not a step of the
+# `Libc` build (ADR-90).
+#
+# installhdrs.txt is the list: one row per header, with the unifdef flags
+# Libc's xcodescripts/headers.sh gives the ones it filters, written by
+# installhdrs-list.sh from a run of that script and from the Headers build
+# phases of Libc.xcodeproj. Two things Apple's install does are not done yet:
+# headers.sh deletes the //Begin-Libc ... //End-Libc lines of the headers the
+# list names in its first comment, and libc-features.h, which Libc's own
+# sources include and no one installs, is written by generate_features.pl.
+name    = "Libc-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/Libc"
+install_list = "Manifests/Libc-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

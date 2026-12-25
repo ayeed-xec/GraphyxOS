@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The libc++ and libc++abi headers, staged under usr/include/c++/v1, and
+# LLVM libunwind's mach-o/compact_unwind_encoding.h that dyld, compiler-rt
+# and libc++abi include. Vendored from llvmorg-21.1.6 (VENDORS, ADR-13);
+# __config_site is GRAPHYX's own, since it is generated per target upstream.
+name    = "libcxx-headers"
+layer   = "foundation"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libcxx"
+install_list = "Manifests/libcxx-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["Libc-headers", "libpthread-headers", "libplatform-headers", "xnu-headers", "TargetConditionals", "AvailabilityVersions"]
+
+[[generate]]
+outputs = ["__config_site"]
+tool = "forge"
+argv = ["stage", "$tree/Manifests/libcxx-headers/include/__config_site", "$out"]
+
+[[generate]]
+outputs = ["__assertion_handler"]
+tool = "forge"
+argv = ["stage", "$tree/Manifests/libcxx-headers/include/__assertion_handler", "$out"]
+
+[[generate]]
+outputs = ["cxxabi.h"]
+tool = "forge"
+argv = ["stage", "$tree/Libraries/libcxxabi/include/cxxabi.h", "$out"]
+
+[[generate]]
+outputs = ["__cxxabi_config.h"]
+tool = "forge"
+argv = ["stage", "$tree/Libraries/libcxxabi/include/__cxxabi_config.h", "$out"]
+
+[[generate]]
+outputs = ["mach-o/compact_unwind_encoding.h"]
+tool = "forge"
+argv = ["stage", "$tree/Manifests/libcxx-headers/include/mach-o/compact_unwind_encoding.h", "$out"]

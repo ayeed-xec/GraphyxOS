@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: os/assumes.h uses size_t, strlcpy, kern_return_t and mach_port_t in the
+# OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE path (os_crash/os_assert_log) that the
+# libsystem_c target compiles; its own includes do not provide them on this
+# tree (ADR-118).
+diff --git a/os/assumes.h b/os/assumes.h
+--- a/os/assumes.h
++++ b/os/assumes.h
+@@ -25,6 +25,10 @@
+ 
+ #include <sys/cdefs.h>
+ #include <stdalign.h>
++#include <stddef.h>
++#include <string.h>
++#include <mach/kern_return.h>
++#include <mach/port.h>
+ 
+ #ifdef __LIBC_STAGED_BOUNDS_SAFETY_ATTRIBUTES
+ #define __OS_CSTR __null_terminated

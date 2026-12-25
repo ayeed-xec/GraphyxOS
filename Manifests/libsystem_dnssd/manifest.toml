@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_dnssd -> libsystem_dnssd.dylib, the DNS-SD client library from
+# the pinned mDNSResponder-2881.120.11 tree (Services/mDNSResponder,
+# Apache-2.0 with BSD-3-Clause parts; ADR-147): the dns_sd.h client API
+# talking to mDNSResponder over the local IPC socket.
+
+name    = "libsystem_dnssd"
+layer   = "foundation"
+license = "Apache-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Services/mDNSResponder"
+
+sources = [
+    "mDNSShared/dnssd_clientstub.c",
+    "mDNSShared/dnssd_clientlib.c",
+    "mDNSShared/dnssd_ipc.c",
+    "mDNSShared/dnssd_errstring.c",
+]
+
+install_name          = "/usr/lib/system/libsystem_dnssd.dylib"
+current_version       = "2881.120.11"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    "mDNSShared",
+    "mDNSCore",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "CoreFoundation-headers",
+    "CarbonHeaders-headers",
+    "libsystem_trace-headers",
+    "dyld-headers",
+    "Libc",
+    "libsyscall",
+    "libpthread",
+    "libmalloc",
+    "libdispatch",
+    "libsystem_trace",
+    "libsystem_asl",
+    "libplatform",
+    "libclosure",
+    "compiler-rt",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[exports]
+libs = ["libsystem_dnssd.dylib"]

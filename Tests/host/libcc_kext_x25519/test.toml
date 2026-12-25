@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# X25519 in Kernel/libcc_kext pinned to RFC 7748: section 5.2's two
+# scalar-multiplication examples and the iterated test after 1 and 1000
+# rounds, section 6.1's Alice/Bob public keys and both directions of the
+# shared secret, the all-zero output from low-order points, the scalar
+# clamp and the masking of the point's top bit.
+name = "libcc_kext_x25519"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_x25519: 21 passed, 0 failed"

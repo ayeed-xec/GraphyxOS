@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libclosure_static.a: the Blocks runtime for the dyld executable's static
+# link (Xcode target Blocks-staticlib). libc's atexit.c registers Block-based
+# exit handlers through _Block_copy. Built without ObjC and libunwind
+# (HAVE_OBJC=0 HAVE_UNWIND=0, the driverkit variant of Blocks.xcconfig), so
+# data.m (the NSBlock classes) is left out; the dyld link has no objc4.
+
+name    = "libclosure_static"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root = "Libraries/libclosure"
+
+sources = [
+    "data.c",
+    "generic_helpers.c",
+    "runtime.cpp",
+]
+
+private_headers = true
+
+include_dirs = [
+    ".",
+    "private",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libclosure_static.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libplatform-headers",
+    "AppleFeatures",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fexceptions", "-momit-leaf-frame-pointer",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DHAVE_OBJC=0", "-DHAVE_UNWIND=0",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fexceptions",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DHAVE_OBJC=0", "-DHAVE_UNWIND=0",
+]

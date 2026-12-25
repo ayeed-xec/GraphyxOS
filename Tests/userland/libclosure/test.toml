@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_blocks.dylib, built by forge from the pinned libclosure tree for both
+# targets: its identity, the libraries it links, its link subset, and the
+# Blocks exports.
+# run.sh lists the checks.
+name    = "libclosure"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "libclosure: 10 passed, 0 failed"

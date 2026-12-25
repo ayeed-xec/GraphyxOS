@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_dnssd.dylib, built by forge from the pinned mDNSResponder tree for
+# x86_64 and arm64 (ADR-147).
+name    = "libsystem_dnssd"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_dnssd: 10 passed, 0 failed"

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/mDNSResponder.git
+* Tag: mDNSResponder-2881.120.11
+* Commit: 641cdf73ef46e1824895cbc44ad8ac7647da2479
+* Upstream URL: https://github.com/apple-oss-distributions/mDNSResponder
+* Files vendored: the complete tree at the tag, into Services/mDNSResponder, without
+  the pruned paths listed under `prune` in VENDORS
+* License: Apache-2.0 (LICENSE is the Apache License 2.0; the sources also carry the BSD-3-Clause grant)
+* Local patches: Manifests/mDNSResponder/patches

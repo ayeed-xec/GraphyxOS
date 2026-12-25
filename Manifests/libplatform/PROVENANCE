@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/libplatform.git
+* Tag: libplatform-375.120.2
+* Commit: b7ed7cf5cf7dd12b98672435db2225a860f199d8
+* Upstream URL: https://github.com/apple-oss-distributions/libplatform
+* Files vendored: the complete tree at the tag, into Libraries/libplatform, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none

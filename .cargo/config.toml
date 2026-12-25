@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The stage-1 Linux toolchain ships clang and ld64.lld, and the gate image has no
+# other linker, so Linux builds pin both. A macOS build host has Apple's clang,
+# which rejects -fuse-ld outright and links with the system ld, so the pin is
+# scoped to Linux rather than applied to every target (it made `cargo build` fail
+# on any Mac before it reached a line of forge).
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "linker=clang", "-C", "link-arg=-fuse-ld=lld"]
+
+# A cross build (forge for musl) links build scripts and proc macros for the host
+# without the rustflags above: cargo applies only a host triple's `linker`, not
+# its rustflags, to those. So they link with clang's default linker, which for
+# the stage-1 clang is lld; the gate image has no other.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+
+[target.aarch64-unknown-linux-gnu]
+linker = "clang"

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: dyld-1378 ships mach_o/LinkerOptimizationHints.cpp with valid() left
+# unfinished ("return std::move(lohErr);", lohErr undeclared), which does not
+# compile. The open-source release defines no LOH kind beyond Kind::unknown, so
+# no segment contents can be checked; valid() decodes the hint stream the way
+# forEachLOH() does and reports malformed uleb128
+# (Docs/spec/linker-optimization-hints-valid.md).
+--- a/mach_o/LinkerOptimizationHints.cpp
++++ b/mach_o/LinkerOptimizationHints.cpp
+@@ -121,8 +121,26 @@
+ 
+ Error LinkerOptimizationHints::valid(std::span<const MappedSegment> segments, uint64_t loadAddress) const
+ {
+-
+-    return std::move(lohErr);
++    // No LOH kind other than Kind::unknown exists in this release, so there is
++    // no segment content to check; reject a stream that does not decode as
++    // kind/count/address uleb128 triples.
++    (void)segments;
++    (void)loadAddress;
++    bool malformed = false;
++    std::span<const uint8_t> buffer = _buffer;
++    while ( !buffer.empty() ) {
++        uint64_t kind = read_uleb128(buffer, malformed);
++        if ( malformed || kind == 0 )
++            break;
++        uint64_t count = read_uleb128(buffer, malformed);
++        if ( malformed || count == 0 )
++            break;
++        for ( uint64_t i = 0; (i < count) && !malformed; ++i )
++            (void)read_uleb128(buffer, malformed);
++    }
++    if ( malformed )
++        return Error("malformed uleb128");
++    return Error::none();
+ }
+ 
+ } // namespace mach_o

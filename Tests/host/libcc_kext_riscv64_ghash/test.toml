@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# GHASH on the riscv64 Zvbc carry-less multiply against the specification's
+# bit-at-a-time fold: the published GCM blocks, every block count from 1 to 17,
+# 200 randomised (H, Y, data) cases, and the zero-block no-op. Cross-compiled
+# for riscv64 and run under qemu's `max` CPU, the only Zvbc model here.
+name = "libcc_kext_riscv64_ghash"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_riscv64_ghash: 220 passed, 0 failed"

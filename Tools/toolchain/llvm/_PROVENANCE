@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: llvm/llvm-project.git (fetch=true, never committed)
+* Tag: llvmorg-21.1.6
+* Commit: a832a5222e489298337fbb5876f8dcaf072c5cca
+* Upstream URL: https://github.com/llvm/llvm-project
+* Files fetched: the upstream tree at the pinned commit (shallow clone) under
+  build/vendor/llvm-project, less the pruned paths below; every Linux delta is
+  carried in the stage-1 build scripts, not in the source tree
+* License: Apache-2.0 WITH LLVM-exception (Apache License v2.0 with LLVM
+  Exceptions)
+* Pruned: four files that carry GNU-family licence text, listed under `prune`
+  in VENDORS. llvm/fetch.sh never downloads them, not even into the checkout's
+  .git (ADR-41), and refuses a checkout that differs from the commit by
+  anything else or holds any GNU-family text; `forge vendors check` fails if one
+  is in build/vendor/llvm-project.
+  - llvm/cmake/config.guess: GPL-2.0-or-later with the Autoconf exception.
+    cmake ran it on every configure to guess the host triple; build.sh now
+    passes LLVM_HOST_TRIPLE and host-triple.cmake answers get_host_triple
+    without it.
+  - llvm/docs/WritingAnLLVMPass.rst: quotes GDB's GNU General Public License
+    banner.
+  - flang/docs/Real16MathSupport.md: says libquadmath is under the GNU Library
+    General Public License.
+  - polly/lib/External/isl/doc/user.pod: says GMP is under the GNU Lesser
+    General Public License.
+  The last three are documentation; the stage-1 build reads none of the four.
+  A scan of the whole tree at the pinned commit for GPL, LGPL and AGPL text and
+  SPDX ids found nothing else under a GNU-family licence: the other matches
+  name the GPL in prose (the LLVM exception in each LICENSE.TXT, the developer
+  policy and FAQ, Polly's and isl's notes on GMP), and the GDB target
+  descriptions in lldb's tests are FSF all-permissive.
+
+This file pins the exact upstream revision the stage-1 toolchain is built
+from. The stage-1 cache key is a content hash over this file, the fetch
+script, the build scripts and the driver (Tools/toolchain/stage1.sh), so any
+pin or build-rule change produces a new toolchain directory
+(Docs/design/archive/SYSTEM-DESIGN.md, S02 stage-1/D8; Docs/design/archive/ROADMAP.md WP0.4).

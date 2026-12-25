@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libmacho exports: <mach-o/arch.h> and <mach-o/swap.h>, ours,
+# written from Docs/spec/libmacho.md (ADR-148). A component of its own so the
+# dylib and its callers both build against them without a dependency cycle.
+name    = "libmacho-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+
+source_root = "Libraries/libmacho"
+sources = ["include/**.h"]
+
+deps.internal = ["xnu-headers", "dyld-headers"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]

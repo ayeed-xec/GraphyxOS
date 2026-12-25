@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Darwin's ldexp() is a wrapper around scalbn() in libsystem_m
+# (darwin_math.c).  The static libsystem_m_static archive pulls s_fma.c for
+# libc_dyld's strtofp.c and has no room for all of darwin_math.c, so s_fma.c
+# calls scalbn() directly (same result, same rounding, ADR-133).
+--- a/msun/src/s_fma.c
++++ b/msun/src/s_fma.c
+@@ -130,7 +130,7 @@
+ 			INSERT_WORD64(sum.hi, hibits);
+ 		}
+ 	}
+-	return (ldexp(sum.hi, scale));
++	return (scalbn(sum.hi, scale));
+ }
+ 
+ /*
+@@ -239,7 +239,7 @@
+ 		}
+ 	}
+ 	if (spread <= DBL_MANT_DIG * 2)
+-		zs = ldexp(zs, -spread);
++		zs = scalbn(zs, -spread);
+ 	else
+ 		zs = copysign(DBL_MIN, zs);
+ 
+@@ -279,12 +279,12 @@
+ 		/* work around clang issue #8472 */
+ 		volatile double vrlo = r.lo;
+ 		adj = vrlo + xy.lo;
+-		return (ldexp(r.hi + adj, spread));
++		return (scalbn(r.hi + adj, spread));
+ 	}
+ 
+ 	adj = add_adjusted(r.lo, xy.lo);
+ 	if (spread + ilogb(r.hi) > -1023)
+-		return (ldexp(r.hi + adj, spread));
++		return (scalbn(r.hi + adj, spread));
+ 	else
+ 		return (add_and_denormalize(r.hi, adj, spread));
+ }

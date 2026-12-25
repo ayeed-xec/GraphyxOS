@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libcompiler_rt.dylib, built by forge from the pinned compiler-rt builtins tree
+# for both targets: its identity, the libraries it links, and the compiler
+# builtins exports.
+# run.sh lists the checks.
+name    = "compiler-rt"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "compiler-rt: 10 passed, 0 failed"

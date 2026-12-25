@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the skeleton grows its parser stacks with the C library's two-argument
+#      realloc. A grammar that runs where no such function exists has nothing
+#      to give it: XNU's kernel allocator must be told the size of the block
+#      it is growing (krealloc_data(addr, osize, nsize), which is what the
+#      grammars' own three-argument realloc macro wraps), and the kernel
+#      defines no `realloc` symbol at all, so a parser generated for it
+#      compiled and then failed to link on `_realloc`. The skeleton knows the
+#      old size (data->stacksize elements); pass it through YYSTACK_REALLOC,
+#      which a grammar may define in its prologue and which defaults to the
+#      call patch 01 left there, so every other grammar gets the same parser.
+#      Releasing a stack stays free(): a grammar already owns that name.
+# fate: upstream
+diff -u a/yaccpar.c b/yaccpar.c
+--- a/yaccpar.c
++++ b/yaccpar.c
+@@ -143,6 +143,11 @@
+     "#include <stdlib.h>	/* needed for malloc, etc */",
+     "#include <string.h>	/* needed for memset */",
+     "",
++    "/* a grammar whose allocator must be told the old size defines this itself */",
++    "#ifndef YYSTACK_REALLOC",
++    "#define YYSTACK_REALLOC(ptr, osize, nsize) (realloc)(ptr, nsize)",
++    "#endif",
++    "",
+     "/* allocate initial stack or double stack size, up to YYMAXDEPTH */",
+     "static int yygrowstack(YYSTACKDATA *data)",
+     "{",
+@@ -159,14 +164,16 @@
+     "        newsize = YYMAXDEPTH;",
+     "",
+     "    i = (int) (data->s_mark - data->s_base);",
+-    "    newss = (YYINT *)(realloc)(data->s_base, newsize * sizeof(*newss));",
++    "    newss = (YYINT *)YYSTACK_REALLOC(data->s_base,",
++    "        data->stacksize * sizeof(*newss), newsize * sizeof(*newss));",
+     "    if (newss == NULL)",
+     "        return YYENOMEM;",
+     "",
+     "    data->s_base = newss;",
+     "    data->s_mark = newss + i;",
+     "",
+-    "    newvs = (YYSTYPE *)(realloc)(data->l_base, newsize * sizeof(*newvs));",
++    "    newvs = (YYSTYPE *)YYSTACK_REALLOC(data->l_base,",
++    "        data->stacksize * sizeof(*newvs), newsize * sizeof(*newvs));",
+     "    if (newvs == NULL)",
+     "        return YYENOMEM;",
+     "",
+diff -u a/yaccpar.skel b/yaccpar.skel
+--- a/yaccpar.skel
++++ b/yaccpar.skel
+@@ -102,6 +102,11 @@
+ #include <stdlib.h>	/* needed for malloc, etc */
+ #include <string.h>	/* needed for memset */
+ 
++/* a grammar whose allocator must be told the old size defines this itself */
++#ifndef YYSTACK_REALLOC
++#define YYSTACK_REALLOC(ptr, osize, nsize) (realloc)(ptr, nsize)
++#endif
++
+ /* allocate initial stack or double stack size, up to YYMAXDEPTH */
+ static int yygrowstack(YYSTACKDATA *data)
+ {
+@@ -118,14 +123,16 @@
+         newsize = YYMAXDEPTH;
+ 
+     i = (int) (data->s_mark - data->s_base);
+-    newss = (YYINT *)(realloc)(data->s_base, newsize * sizeof(*newss));
++    newss = (YYINT *)YYSTACK_REALLOC(data->s_base,
++        data->stacksize * sizeof(*newss), newsize * sizeof(*newss));
+     if (newss == 0)
+         return YYENOMEM;
+ 
+     data->s_base = newss;
+     data->s_mark = newss + i;
+ 
+-    newvs = (YYSTYPE *)(realloc)(data->l_base, newsize * sizeof(*newvs));
++    newvs = (YYSTYPE *)YYSTACK_REALLOC(data->l_base,
++        data->stacksize * sizeof(*newvs), newsize * sizeof(*newvs));
+     if (newvs == 0)
+         return YYENOMEM;
+ 

@@ -1,0 +1,143 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# libxpc exports
+
+Expected symbol list for `libxpc.dylib` from the clean-room library in
+`Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
+the built dylib with `llvm-nm -gUj` and is the contract the component test
+enforces; Mach-O names carry a leading underscore. The built dylib has
+**125** exports on `x86_64-graphyx` and **125** on `arm64-graphyx` (measured
+with `llvm-nm -gUj`); both targets export the same 125 symbols. The library
+installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
+install name and current/compatibility versions are `pending-probe`
+(libxpc has no published source; the values come from the probe in
+`Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
+records **798** symbols for each of its targets, and all 125 here are among
+them. Those name and count facts come from the symbol-name comparison
+ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
+Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
+listed Sources.
+
+The dylib imports 41 undefined symbols per target, all supplied by declared
+sibling libraries: the eight `LC_LOAD_DYLIB` entries are
+`libsystem_platform.dylib`, `libsystem_pthread.dylib`,
+`libsystem_malloc.dylib`, `libsystem_c.dylib`, `libsystem_kernel.dylib`,
+`libsystem_blocks.dylib`, `libdispatch.dylib` and `libcompiler_rt.dylib`
+(the same list on both targets). The internal helpers the sources share
+(`xpc_alloc`, `xpc_object_alloc`, `xpc_serialize` and so on) are compiled with
+hidden visibility and are not exported.
+
+## Exports
+
+Both targets:
+  `__xpc_error_connection_interrupted`, `__xpc_error_connection_invalid`,
+  `__xpc_error_key_description`, `__xpc_error_termination_imminent`,
+  `__xpc_type_array`, `__xpc_type_bool`, `__xpc_type_connection`,
+  `__xpc_type_data`, `__xpc_type_date`, `__xpc_type_dictionary`,
+  `__xpc_type_double`, `__xpc_type_endpoint`, `__xpc_type_error`,
+  `__xpc_type_fd`, `__xpc_type_int64`, `__xpc_type_null`,
+  `__xpc_type_shmem`,
+  `__xpc_type_string`, `__xpc_type_uint64`, `__xpc_type_uuid`,
+  `_bootstrap_parent`, `_xpc_array_append_value`, `_xpc_array_apply`,
+  `_xpc_array_create`, `_xpc_array_create_empty`,
+  `_xpc_array_get_array`, `_xpc_array_get_bool`, `_xpc_array_get_count`,
+  `_xpc_array_get_data`, `_xpc_array_get_date`, `_xpc_array_get_dictionary`,
+  `_xpc_array_get_double`, `_xpc_array_get_int64`,
+  `_xpc_array_get_string`, `_xpc_array_get_uint64`, `_xpc_array_get_uuid`,
+  `_xpc_array_get_value`, `_xpc_array_set_bool`, `_xpc_array_set_data`,
+  `_xpc_array_set_date`, `_xpc_array_set_double`, `_xpc_array_set_int64`,
+  `_xpc_array_set_string`, `_xpc_array_set_uint64`,
+  `_xpc_array_set_uuid`, `_xpc_array_set_value`, `_xpc_bool_create`,
+  `_xpc_bool_get_value`, `_xpc_connection_activate`, `_xpc_connection_cancel`,
+  `_xpc_connection_copy_invalidation_reason`, `_xpc_connection_create`,
+  `_xpc_connection_create_from_endpoint`, `_xpc_connection_get_context`,
+  `_xpc_connection_get_egid`, `_xpc_connection_get_euid`,
+  `_xpc_connection_get_name`, `_xpc_connection_get_pid`,
+  `_xpc_connection_resume`, `_xpc_connection_send_barrier`,
+  `_xpc_connection_send_message`, `_xpc_connection_send_message_with_reply`,
+  `_xpc_connection_send_message_with_reply_sync`,
+  `_xpc_connection_set_context`, `_xpc_connection_set_event_handler`,
+  `_xpc_connection_set_finalizer_f`, `_xpc_connection_set_target_queue`,
+  `_xpc_connection_suspend`, `_xpc_copy`,
+  `_xpc_copy_description`, `_xpc_data_create`,
+  `_xpc_data_get_bytes`, `_xpc_data_get_bytes_ptr`,
+  `_xpc_data_get_length`, `_xpc_date_create`, `_xpc_date_create_from_current`,
+  `_xpc_date_get_value`, `_xpc_dictionary_apply`,
+  `_xpc_dictionary_create`, `_xpc_dictionary_create_reply`,
+  `_xpc_dictionary_get_array`, `_xpc_dictionary_get_bool`,
+  `_xpc_dictionary_get_count`,
+  `_xpc_dictionary_get_data`, `_xpc_dictionary_get_date`,
+  `_xpc_dictionary_get_dictionary`, `_xpc_dictionary_get_double`,
+  `_xpc_dictionary_get_int64`,
+  `_xpc_dictionary_get_remote_connection`, `_xpc_dictionary_get_string`,
+  `_xpc_dictionary_get_uint64`, `_xpc_dictionary_get_uuid`,
+  `_xpc_dictionary_get_value`,
+  `_xpc_dictionary_set_bool`, `_xpc_dictionary_set_connection`,
+  `_xpc_dictionary_set_data`, `_xpc_dictionary_set_date`,
+  `_xpc_dictionary_set_double`, `_xpc_dictionary_set_int64`,
+  `_xpc_dictionary_set_string`,
+  `_xpc_dictionary_set_uint64`, `_xpc_dictionary_set_uuid`,
+  `_xpc_dictionary_set_value`, `_xpc_double_create`, `_xpc_double_get_value`,
+  `_xpc_endpoint_create`, `_xpc_equal`,
+  `_xpc_get_type`, `_xpc_hash`, `_xpc_int64_create`, `_xpc_int64_get_value`,
+  `_xpc_main`, `_xpc_null_create`,
+  `_xpc_release`, `_xpc_retain`,
+  `_xpc_string_create`,
+  `_xpc_string_create_with_format`,
+  `_xpc_string_create_with_format_and_arguments`, `_xpc_string_get_length`,
+  `_xpc_string_get_string_ptr`, `_xpc_type_get_name`,
+  `_xpc_uint64_create`,
+  `_xpc_uint64_get_value`, `_xpc_uuid_create`, `_xpc_uuid_get_bytes`
+
+## Gap
+
+Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
+dylib does not export 673 of them, in these families (the survey counts
+below total 675 because they were made when `_xpc_type_fd` and
+`_xpc_type_shmem`, since exported for libsystem_asl, were still counted as
+gaps):
+
+- `xpc_endpoint_compare` and 15 further names with no allowed source for
+  their behaviour, removed from the export list in ADR-158:
+  `_xpc_type_pointer`, `xpc_array_apply_f`, `xpc_array_get_pointer`,
+  `xpc_array_set_pointer`, `xpc_copy_clean_description`,
+  `xpc_copy_short_description`, `xpc_data_get_inline_max`,
+  `xpc_dictionary_apply_f`, `xpc_dictionary_get_connection`,
+  `xpc_dictionary_get_pointer`, `xpc_dictionary_send_reply`,
+  `xpc_dictionary_set_pointer`, `xpc_pointer_create`, `xpc_pointer_get_value`
+  and `xpc_string_create_no_copy`. The type and error tokens
+  (`_xpc_type_*`, `_xpc_error_*`) that remain exported, including
+  `_xpc_type_fd` and `_xpc_type_shmem` (added for libsystem_asl), are
+  sourced from Apple's public XPC documentation pages for the matching
+  `XPC_TYPE_*` (`XPC_TYPE_FD`, `XPC_TYPE_SHMEM`) and `XPC_ERROR_*` macros
+  (`Docs/spec/libxpc.md`, D5).
+- launchd and bootstrap protocol helpers carried in Apple's libxpc (136
+  `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
+  `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
+  entries): launchd's own ABI, not the XPC API. Only `bootstrap_parent` is
+  provided, for Libc's known gap.
+- 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions: the activity
+  scheduler, which talks to launchd.
+- 84 extensions of the implemented object and connection types that need
+  launchd, entitlements or Mach rights the clean-room wire format does not
+  carry: named and Mach services (`xpc_connection_create_mach_service`,
+  `xpc_connection_create_listener`, 9 more), audit tokens and entitlements on
+  connections, file descriptors and send rights in arrays and dictionaries,
+  transactions and bundle identifiers.
+- 57 private `_xpc_*` / `__xpc_*` exports: Apple-internal helpers.
+- 63 other subsystems: `xpc_binprefs_*`, `xpc_atfork_*`, `xpc_coalition_*`
+  and `XPC_COALITION_INFO_KEY_*`, `xpc_event_publisher_*`, shared memory,
+  bundle domains and `xpc_get_*` service lookups.
+- 73 other `xpc_*` functions: plist/CE/format-based creation (`xpc_create_*`),
+  NSXPC bridges, impersonation, service and pointer/description helpers.
+- 28 `xpc_service_*` and 18 `xpc_bundle_*` / `xpc_add_bundle*`: the launchd
+  service and bundle classes.
+- 19 session (`xpc_session_*`), 17 pipe (`xpc_pipe_*`), 12 file transfer
+  (`xpc_file_transfer_*`) and 7 rich-error / code-signing entries.
+- 9 miscellaneous version helpers and constants.
+
+The family counts above total 666 of the 675 gaps; the remaining 9 names were
+not classified in this survey and are to be listed when the name record is
+rerun under ADR-13. Every other symbol in the tbd is exported. The complete
+behaviour of the implemented subset is in `Docs/spec/libxpc.md`.

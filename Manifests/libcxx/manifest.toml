@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libc++.a: the static C++ standard library dyld and libdyld link. It is
+# built with upstream's library settings: C++23 (libcxx/CMakeLists.txt sets
+# CXX_STANDARD 23; the headers gate parts of <expected> etc. on _LIBCPP_STD_VER
+# >= 23), -Os, and dyld's no exceptions, no RTTI (configs/base.xcconfig,
+# configs/dyld.xcconfig). dyld's own sources still compile as C++20.
+#
+# Upstream's CMakeLists builds every src/*.cpp, the filesystem sources and
+# ryu for a static archive with threads, random device, localization and
+# filesystem enabled (the __config_site settings). Left out:
+# - src/experimental/*: the time zone database and C++26 hardening helpers;
+# - src/pstl/*: the parallel algorithms backend;
+# - src/support/win32/*, src/support/ibm/*: other platforms;
+# - src/filesystem/int128_builtins.cpp: upstream leaves it out when
+#   compiler-rt is linked (LIBCXX_USE_COMPILER_RT), since compiler-rt has
+#   __muloti4;
+# - src/filesystem/operations.cpp: on __APPLE__ it takes the copyfile path and
+#   includes <copyfile.h>, which no component in the tree publishes (Apple's
+#   Libcopyfile has no source here). Recorded in ADR-132; dyld and libdyld do
+#   not use <filesystem>.
+# The shared libc++.1.dylib is a separate component and needs libunwind.
+name    = "libcxx"
+layer   = "foundation"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "experimental"
+kind    = "static-lib"
+source_root = "Libraries/libcxx"
+# The subset of llvm-project's libc headers (libc/shared, libc/hdr, libc/include
+# and libc/src/__support) that src/charconv.cpp needs, under the names upstream
+# includes them.
+include_dirs = ["src", "src/libc"]
+# System project: it sees the private headers under usr/local/include.
+private_headers = true
+
+sources = [
+    "src/*.cpp",
+    "src/filesystem/directory_entry.cpp",
+    "src/filesystem/directory_iterator.cpp",
+    "src/filesystem/filesystem_clock.cpp",
+    "src/filesystem/filesystem_error.cpp",
+    "src/filesystem/path.cpp",
+    "src/ryu/d2fixed.cpp",
+    "src/ryu/d2s.cpp",
+    "src/ryu/f2s.cpp",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES is what upstream's CMake passes to
+# make sure the sources include what they use; _LIBCPP_BUILDING_LIBRARY tells
+# the headers they are building the library itself.
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
+]
+
+[exports]
+libs = ["libc++.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libSystem-headers",
+    "libcxx-headers",
+    "dyld-headers",
+    "AppleFeatures",
+    "libsystem_m-headers",
+]

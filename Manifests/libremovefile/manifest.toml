@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libremovefile -> libremovefile.dylib, Apple's removefile(3) library, built
+# from the pinned removefile-85.100.6 tree (Libraries/libremovefile) with one
+# patch, Manifests/libremovefile/patches/0001-drop-apfs-purgeable-path.patch
+# (ADR-137). Sources are the C files in the tree; checkint.h is header-only
+# here (the checkint functions are static inline).
+
+name    = "libremovefile"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libremovefile"
+
+sources = [
+    "removefile.c",
+    "removefile_random.c",
+    "removefile_rename_unlink.c",
+    "removefile_sunlink.c",
+    "removefile_tree_walker.c",
+]
+
+install_name          = "/usr/lib/system/libremovefile.dylib"
+current_version       = "85.100.6"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    ".",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libremovefile.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem-headers",
+    "libsyscall-headers",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "Libc",
+    "libsyscall",
+    "compiler-rt",
+    "AppleFeatures",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fexceptions", "-fno-builtin",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-Wno-unused-function", "-Wno-format",
+]

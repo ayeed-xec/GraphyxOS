@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/syslog.git
+* Tag: syslog-406
+* Commit: 69d8586e9a599c304e1b702a9c2830e2f78126d5
+* Upstream URL: https://github.com/apple-oss-distributions/syslog
+* Files vendored: the whole tree at the tag into Libraries/libsystem_asl.
+* License: APSL-2.0
+* Local patches: Manifests/libsystem_asl/patches

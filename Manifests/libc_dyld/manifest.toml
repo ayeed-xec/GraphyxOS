@@ -1,0 +1,345 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libc_dyld.a: the static Libc variant dyld and libdyld link (Xcode target
+# libc_dyld, VARIANT=DYLD; build-scripts/configure-dyld-archives.sh picks it
+# from the dyld archives directory). It compiles the VARIANT_DYLD_INCLUDE list
+# and forceLibcToBuild.c from xcodescripts/variants.xcconfig with
+# VARIANT_DYLD_MACROS. reallocf.c is in that list upstream but absent from the
+# pinned Libraries/Libc tree, so it is left out.
+
+name    = "libc_dyld"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root = "Libraries/Libc"
+
+sources = [
+    "gen/FreeBSD/arc4random.c",
+    "gen/FreeBSD/closedir.c",
+    "gen/dirfd.c",
+    "gen/FreeBSD/getcwd.c",
+    "gen/FreeBSD/getpagesize.c",
+    "gen/nanosleep.c",
+    "gen/FreeBSD/opendir.c",
+    "gen/FreeBSD/readdir.c",
+    "gen/FreeBSD/scandir.c",
+    "gen/errlst.c",
+    "gen/FreeBSD/sysconf.c",
+    "gen/FreeBSD/sysctl.c",
+    "gen/FreeBSD/sysctlbyname.c",
+    "gen/FreeBSD/telldir.c",
+    "gen/FreeBSD/usleep.c",
+    "stdlib/FreeBSD/atexit.c",
+    "stdlib/FreeBSD/exit.c",
+    "sys/gettimeofday.c",
+    "stdlib/FreeBSD/heapsort.c",
+    "stdlib/FreeBSD/merge.c",
+    "stdlib/FreeBSD/qsort.c",
+    "stdlib/FreeBSD/realpath.c",
+    "string/bcopy.c",
+    "string/strcat.c",
+    "string/FreeBSD/strdup.c",
+    "string/FreeBSD/strrchr.c",
+    "sys/_libc_init.c",
+    "darwin/subsystem.c",
+    "darwin/forceLibcToBuild.c",
+    # dyld's static link reaches these through libdyld's uuid and wmem calls;
+    # both are in the pinned Libc tree.
+    "uuid/uuidsrc/isnull.c",
+    "string/FreeBSD/wmemchr.c",
+    # The dyld executable links libc++ and libmach_o statically; these pinned
+    # Libc files supply the conversions, wide-string, stdio, uuid and ctype
+    # calls they make.
+    "stdlib/strtofp.c",
+    "stdlib/FreeBSD/strtol.c",
+    "stdlib/FreeBSD/strtoul.c",
+    "locale/FreeBSD/wcstof.c",
+    "locale/FreeBSD/wcstod.c",
+    "locale/FreeBSD/wcstold.c",
+    "locale/FreeBSD/wcstol.c",
+    "locale/FreeBSD/wcstoul.c",
+    "locale/FreeBSD/wcstoll.c",
+    "locale/FreeBSD/wcstoull.c",
+    "string/strncat.c",
+    "string/FreeBSD/wcslen.c",
+    "string/FreeBSD/wmemcmp.c",
+    "stdio/FreeBSD/swprintf.c",
+    "uuid/uuidsrc/unparse.c",
+    "locale/FreeBSD/toupper.c",
+    "locale/FreeBSD/table.c",
+    # The rest of what dyld's static link reaches: locale internals, string and
+    # stdlib helpers, environment, backtrace, uuid, stdio and sleep.
+    "locale/xlocale.c",
+    "locale/isctype.c",
+    "locale/FreeBSD/nomacros.c",
+    "locale/FreeBSD/none.c",
+    "locale/FreeBSD/localeconv.c",
+    "locale/FreeBSD/wcrtomb.c",
+    "locale/FreeBSD/runetype.c",
+    "string/FreeBSD/strnstr.c",
+    "stdlib/FreeBSD/getenv.c",
+    "stdlib/FreeBSD/setenv.c",
+    "stdlib/FreeBSD/strtoll.c",
+    "stdlib/FreeBSD/strtoull.c",
+    "sys/crt_externs.c",
+    "gen/FreeBSD/getprogname.c",
+    "gen/FreeBSD/isatty.c",
+    "gen/FreeBSD/sleep.c",
+    "gen/backtrace.c",
+    "gen/thread_stack_pcs.c",
+    "uuid/uuidsrc/compare.c",
+    "uuid/uuidsrc/copy.c",
+    "stdio/FreeBSD/printf.c",
+    "stdio/FreeBSD/vfprintf.c",
+    "stdio/FreeBSD/vswprintf.c",
+    "stdio/FreeBSD/vfwprintf.c",
+    # The rest of what the static dyld link reaches (ADR-133): locale loading,
+    # printf internals, gdtoa, stdio buffering, crash reporting, termios, uuid
+    # and the libc hooks that printf calls.
+    "locale/FreeBSD/tolower.c",
+    "locale/FreeBSD/collate.c",
+    "locale/FreeBSD/fix_grouping.c",
+    "locale/FreeBSD/setlocale.c",
+    "locale/FreeBSD/setrunelocale.c",
+    "locale/FreeBSD/ldpart.c",
+    "locale/FreeBSD/lmessages.c",
+    "locale/FreeBSD/lmonetary.c",
+    "locale/FreeBSD/lnumeric.c",
+    "locale/FreeBSD/btowc.c",
+    "locale/FreeBSD/mbrlen.c",
+    "locale/FreeBSD/mbrtowc.c",
+    "locale/FreeBSD/mbsrtowcs.c",
+    "locale/FreeBSD/wcsrtombs.c",
+    "stdtime/FreeBSD/timelocal.c",
+    "gdtoa/FreeBSD/gdtoa-dtoa.c",
+    "gdtoa/FreeBSD/gdtoa-dmisc.c",
+    "gdtoa/FreeBSD/_hdtoa.c",
+    "gdtoa/FreeBSD/_ldtoa.c",
+    "stdio/FreeBSD/fflush.c",
+    "stdio/FreeBSD/fvwrite.c",
+    "stdio/FreeBSD/wsetup.c",
+    "stdio/FreeBSD/fputwc.c",
+    "stdio/FreeBSD/_flock_stub.c",
+    "stdio/FreeBSD/printf-pos.c",
+    "stdio/FreeBSD/xprintf.c",
+    "stdio/FreeBSD/xprintf_errno.c",
+    "stdio/FreeBSD/xprintf_float.c",
+    "stdio/FreeBSD/xprintf_hexdump.c",
+    "stdio/FreeBSD/xprintf_int.c",
+    "stdio/FreeBSD/xprintf_quote.c",
+    "stdio/FreeBSD/xprintf_str.c",
+    "stdio/FreeBSD/xprintf_time.c",
+    "stdio/FreeBSD/xprintf_vis.c",
+    "stdio/xprintf_comp.c",
+    "stdio/xprintf_domain.c",
+    "stdio/xprintf_exec.c",
+    "stdio/FreeBSD/asprintf.c",
+    "stdio/FreeBSD/vasprintf.c",
+    "darwin/libc_hooks.c",
+    "uuid/uuidsrc/unpack.c",
+    "gen/FreeBSD/termios.c",
+    "os/assumes.c",
+    "os/debug_private.c",
+    # rune tables and multibyte conversion reached from setrunelocale.c,
+    # mbsrtowcs.c and collate.c
+    "locale/FreeBSD/big5.c",
+    "locale/FreeBSD/euc.c",
+    "locale/FreeBSD/gb18030.c",
+    "locale/FreeBSD/gb2312.c",
+    "locale/FreeBSD/gbk.c",
+    "locale/FreeBSD/mskanji.c",
+    "locale/FreeBSD/utf2.c",
+    "locale/FreeBSD/utf8.c",
+    "locale/FreeBSD/rune.c",
+    "locale/FreeBSD/mbsnrtowcs.c",
+    "locale/FreeBSD/wcsnrtombs.c",
+    # gdtoa: __gdtoa and the big-integer helpers _ldtoa.c calls
+    "gdtoa/FreeBSD/gdtoa-gdtoa.c",
+    "gdtoa/FreeBSD/gdtoa-gmisc.c",
+    "gdtoa/FreeBSD/gdtoa-misc.c",
+    "gdtoa/FreeBSD/gdtoa-smisc.c",
+    "gdtoa/FreeBSD/gdtoa-sum.c",
+    "gdtoa/FreeBSD/gdtoa-ulp.c",
+    # stdio internals behind vfprintf, swprintf and libc++'s string streams
+    "stdio/FreeBSD/findfp.c",
+    "stdio/FreeBSD/makebuf.c",
+    "stdio/FreeBSD/refill.c",
+    "stdio/FreeBSD/wbuf.c",
+    "stdio/FreeBSD/fwalk.c",
+    "stdio/FreeBSD/stdio.c",
+    "stdio/FreeBSD/fclose.c",
+    "stdio/FreeBSD/fdopen.c",
+    "stdio/FreeBSD/fprintf.c",
+    "stdio/FreeBSD/fileno.c",
+    "stdio/FreeBSD/flags.c",
+    "stdio/FreeBSD/fputs.c",
+    "stdio/FreeBSD/puts.c",
+    "stdio/FreeBSD/sprintf.c",
+    "stdio/FreeBSD/dprintf.c",
+    "stdio/FreeBSD/vsprintf.c",
+    "stdio/FreeBSD/vdprintf.c",
+    "gen/FreeBSD/err.c",
+    "gen/FreeBSD/vis.c",
+    "gdtoa/FreeBSD/glue.c",
+    "locale/FreeBSD/ascii.c",
+    "locale/iswctype.c",
+    "locale/runedepreciated.c",
+    "stdtime/FreeBSD/localtime.c",
+    "stdtime/FreeBSD/asctime.c",
+    "stdtime/FreeBSD/strftime.c",
+    "stdtime/timezone_unix03.c",
+    "string/FreeBSD/strerror.c",
+    "string/FreeBSD/wcschr.c",
+    "string/FreeBSD/wcscpy.c",
+    "string/FreeBSD/wcsdup.c",
+    "string/FreeBSD/wmemcpy.c",
+    "string/FreeBSD/wcsncmp.c",
+    "string/FreeBSD/wcsncpy.c",
+    "uuid/uuidsrc/clear.c",
+]
+
+include_dirs = [
+    ".",
+    "include",
+    "gen",
+    "locale",
+    "locale/FreeBSD",
+    "stdtime/FreeBSD",
+    "darwin",
+    "fbsdcompat",
+    "gdtoa",
+    "gdtoa/FreeBSD",
+    "nbsdcompat",
+    "regex/TRE",
+    "regex/FreeBSD",
+    "stdio",
+    "stdio/FreeBSD",
+    "uuid",
+]
+
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["libc-features.h"]
+inputs  = ["Platforms/macosx/Makefile.inc", "Platforms/macosx/Makefile.x86_64.inc"]
+tool    = "forge"
+argv    = ["libc-features", "$src", "macosx", "$out"]
+
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]
+
+[[file_flags]]
+files  = ["**/FreeBSD/*"]
+cflags = ["-include", "_fbsd_compat_.h"]
+
+[[file_flags]]
+files  = ["gen/FreeBSD/closedir.c", "gen/FreeBSD/opendir.c",
+          "gen/FreeBSD/readdir.c", "gen/FreeBSD/scandir.c",
+          "gen/FreeBSD/telldir.c"]
+cflags = ["-include", "gen/__dirent.h"]
+
+[[file_flags]]
+files  = ["gen/FreeBSD/closedir.c"]
+cflags = ["-DLIBC_ALIAS_CLOSEDIR"]
+
+# sleep$NOCANCEL calls nanosleep$NOCANCEL, so compile nanosleep.c as the
+# non-cancelable symbol too.
+[[file_flags]]
+files  = ["gen/nanosleep.c"]
+cflags = ["-UVARIANT_CANCELABLE", "-U__DARWIN_NON_CANCELABLE",
+          "-D__DARWIN_NON_CANCELABLE=1", "-DLIBC_ALIAS_NANOSLEEP"]
+
+[[file_flags]]
+files  = ["gen/FreeBSD/opendir.c"]
+cflags = ["-DLIBC_ALIAS___OPENDIR2", "-DLIBC_ALIAS_OPENDIR"]
+
+[[file_flags]]
+files  = ["gen/FreeBSD/telldir.c"]
+cflags = ["-DLIBC_ALIAS__SEEKDIR", "-DLIBC_ALIAS_TELLDIR"]
+
+[[file_flags]]
+files  = ["gen/FreeBSD/usleep.c"]
+cflags = ["-DLIBC_ALIAS_USLEEP"]
+
+[[file_flags]]
+files  = ["stdlib/FreeBSD/realpath.c"]
+cflags = ["-DLIBC_ALIAS_REALPATH"]
+
+[[file_flags]]
+files  = ["uuid/uuidsrc/*"]
+cflags = ["-include", "uuid-config.h"]
+
+# dyld calls the plain fdopen symbol; the EXTSN variant would rename it
+# to fdopen$DARWIN_EXTSN.
+[[file_flags]]
+files  = ["stdio/FreeBSD/fdopen.c"]
+cflags = ["-UVARIANT_DARWINEXTSN", "-DLIBC_ALIAS_FDOPEN"]
+
+# libmalloc's static build calls sleep$NOCANCEL; the rest of this archive is
+# the cancelable variant, so compile sleep.c as the non-cancelable symbol.
+[[file_flags]]
+files  = ["gen/FreeBSD/sleep.c"]
+cflags = ["-UVARIANT_CANCELABLE", "-U__DARWIN_NON_CANCELABLE",
+          "-D__DARWIN_NON_CANCELABLE=1", "-DLIBC_ALIAS_SLEEP"]
+
+# Libc OTHER_CFLAGS plus VARIANT_PREPROCESSOR_MACROS with VARIANT=DYLD
+# (variants.xcconfig), in Apple's order so -U__DARWIN_NON_CANCELABLE and
+# -D__DARWIN_NON_CANCELABLE=0 win over the base definition.
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-momit-leaf-frame-pointer",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DDARWIN_BUILDING_LIBSYSTEM_DARWIN=1",
+    "-fdollars-in-identifiers",
+    "-DBUILDING_VARIANT", "-UBUILDING_VARIANT", "-DVARIANT_STATIC",
+    "-DVARIANT_CANCELABLE", "-DVARIANT_DARWINEXTSN",
+    "-U__DARWIN_NON_CANCELABLE", "-D__DARWIN_NON_CANCELABLE=0",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-deprecated-declarations",
+    "-D__LIBC__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-DDARWIN_BUILDING_LIBSYSTEM_DARWIN=1",
+    "-fdollars-in-identifiers",
+    "-DBUILDING_VARIANT", "-UBUILDING_VARIANT", "-DVARIANT_STATIC",
+    "-DVARIANT_CANCELABLE", "-DVARIANT_DARWINEXTSN",
+    "-U__DARWIN_NON_CANCELABLE", "-D__DARWIN_NON_CANCELABLE=0",
+]
+
+[exports]
+libs = ["libc_dyld.a"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libSystem-headers",
+    "dyld-headers",
+    "libplatform-headers",
+    "AppleFeatures",
+    "libcorecrypto_static",
+    "libsystem_trace-headers",
+]

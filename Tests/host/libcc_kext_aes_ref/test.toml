@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# AES block encryption and decryption in Kernel/libcc_kext against an
+# independent reference implementation, over fixed-seed random keys of all
+# three sizes plus the all-zero and all-ones corner cases.
+name = "libcc_kext_aes_ref"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_aes_ref: 15018 passed, 0 failed"

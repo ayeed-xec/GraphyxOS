@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+	<real>1.5</real>
+	<integer>65535</integer>
+	<integer>-2</integer>
+	<dict>
+		<key>CF$UID</key>
+		<integer>7</integer>
+	</dict>
+	<string>é😀</string>
+</array>
+</plist>

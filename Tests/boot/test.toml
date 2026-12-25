@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The x86_64 boot smoke under forge test. qemu tests take an image name once S09
+# builds images; until then run is the boot script.
+name    = "boot-smoke"
+kind    = "qemu"
+run     = "bash smoke.sh"
+arches  = ["x86_64"]
+timeout = 600
+expect  = "boot probe: hand-off validated"

@@ -1,0 +1,184 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * Every keyword of mig's scanner, each where it changes the generated code, so
+ * the golden output holds Manifests/mig/scanner/lexxer.c to lexxer.l's table: a
+ * keyword mapped to the wrong token, flag or port disposition changes a stub.
+ * migcom writes no other IPC type number into a stub, so a data type such as
+ * MACH_MSG_TYPE_PORT_NAME whose number is mapped to another data type's goes
+ * unseen. Left out: the KernelUser and KernelServer personalities
+ * (kernel.defs), which refuse Overwrite and UseSpecialReplyPort;
+ * PointerToIfNot, on which migcom crashes (BUG-34); and `~`, `<`, `>` and
+ * `+`, which no grammar rule uses.
+ */
+subsystem mig_keywords 4200;
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+userprefix	kw_user_;
+serverprefix	kw_server_;
+serverdemux	kw_demux;
+error		kw_error;
+rcsid		"$Id: keywords.defs $";
+UserTypeLimit	64;
+OnStackLimit	512;
+
+import		<kw_import.h>;
+uimport		"kw_uimport.h";
+simport		"kw_simport.h";
+dimport		"kw_dimport.h";
+iimport		"kw_iimport.h";
+
+ConsumeOnSendError	Timeout;
+
+type kw_bit_t		= MACH_MSG_TYPE_BIT;
+type kw_boolean_t	= MACH_MSG_TYPE_BOOLEAN;
+type kw_int8_t		= MACH_MSG_TYPE_INTEGER_8;
+type kw_int16_t		= MACH_MSG_TYPE_INTEGER_16;
+type kw_int32_t		= MACH_MSG_TYPE_INTEGER_32;
+type kw_int64_t		= MACH_MSG_TYPE_INTEGER_64;
+type kw_real32_t	= MACH_MSG_TYPE_REAL_32;
+type kw_real64_t	= MACH_MSG_TYPE_REAL_64;
+type kw_char_t		= MACH_MSG_TYPE_CHAR;
+type kw_byte_t		= MACH_MSG_TYPE_BYTE;
+type kw_unstructured_t	= MACH_MSG_TYPE_UNSTRUCTURED | MACH_MSG_TYPE_INTEGER_32;
+
+type kw_move_receive_t	= MACH_MSG_TYPE_MOVE_RECEIVE;
+type kw_copy_send_t	= MACH_MSG_TYPE_COPY_SEND;
+type kw_make_send_t	= MACH_MSG_TYPE_MAKE_SEND;
+type kw_move_send_t	= MACH_MSG_TYPE_MOVE_SEND;
+type kw_make_send_once_t = MACH_MSG_TYPE_MAKE_SEND_ONCE;
+type kw_move_send_once_t = MACH_MSG_TYPE_MOVE_SEND_ONCE;
+type kw_port_name_t	= MACH_MSG_TYPE_PORT_NAME;
+type kw_port_receive_t	= MACH_MSG_TYPE_PORT_RECEIVE;
+type kw_port_send_t	= MACH_MSG_TYPE_PORT_SEND;
+type kw_port_send_once_t = MACH_MSG_TYPE_PORT_SEND_ONCE;
+type kw_poly_t		= MACH_MSG_TYPE_POLYMORPHIC;
+type kw_polymorphic_t	= polymorphic;
+type kw_copy_or_make_t	= MACH_MSG_TYPE_COPY_SEND | MACH_MSG_TYPE_MAKE_SEND;
+
+type kw_fixed_t		= array[8] of int32_t;
+type kw_bounded_t	= array[*:(8 - 4) * 8 / 2] of int32_t;
+type kw_ool_t		= ^array[] of int32_t;
+type kw_ports_t		= ^array[] of kw_copy_send_t;
+type kw_struct_t	= struct[3] of int32_t;
+type kw_name_t		= c_string[32];
+type kw_path_t		= c_string[*:1024];
+
+type kw_object_t = mach_port_t
+		ctype: mach_port_t
+		intran: kw_object_ref_t kw_object_in(mach_port_t)
+		outtran: mach_port_t kw_object_out(kw_object_ref_t)
+		destructor: kw_object_release(kw_object_ref_t);
+type kw_split_t = int32_t
+		cusertype: kw_user_int_t
+		cservertype: kw_server_int_t;
+
+type kw_native_t	= PointerTo(kw_native_s);
+type kw_value_t		= ValueOf(kw_value_s);
+
+routine kw_scalars(
+		server	: mach_port_t;
+	in	bit	: kw_bit_t;
+	in	flag	: kw_boolean_t;
+	in	i8	: kw_int8_t;
+	in	i16	: kw_int16_t;
+	in	i32	: kw_int32_t;
+	in	i64	: kw_int64_t;
+	in	r32	: kw_real32_t;
+	in	r64	: kw_real64_t;
+	in	ch	: kw_char_t;
+	in	by	: kw_byte_t;
+	in	raw	: kw_unstructured_t;
+	inout	both	: int32_t);
+
+routine kw_ports(
+		server	: mach_port_t;
+	in	rcv	: kw_move_receive_t;
+	in	cps	: kw_copy_send_t;
+	in	mks	: kw_make_send_t;
+	in	mvs	: kw_move_send_t;
+	in	mko	: kw_make_send_once_t;
+	in	mvo	: kw_move_send_once_t;
+	in	nm	: kw_port_name_t;
+	in	poly	: kw_poly_t;
+	in	cm	: kw_copy_or_make_t;
+	out	prcv	: kw_port_receive_t;
+	out	psnd	: kw_port_send_t;
+	out	pso	: kw_port_send_once_t;
+	out	ppoly	: kw_polymorphic_t);
+
+routine kw_arrays(
+		server	: mach_port_t;
+	in	fixed	: kw_fixed_t;
+	in	bounded	: kw_bounded_t;
+	in	same	: kw_bounded_t, SameCount;
+	in	ool	: kw_ool_t, Dealloc;
+	in	copied	: kw_ool_t, PhysicalCopy;
+	in	maybe	: kw_ool_t, Dealloc[];
+	in	ports	: kw_ports_t, NotDealloc;
+	in	st	: kw_struct_t;
+	in	name	: kw_name_t;
+	in	path	: kw_path_t;
+	out	back	: kw_ool_t, Overwrite;
+	out	counted	: kw_bounded_t, CountInOut;
+	out	kept	: kw_ool_t, Dealloc, Auto, Const);
+
+routine kw_translated(
+		server	: mach_port_t;
+	in	object	: kw_object_t;
+	in	split	: kw_split_t;
+	in	native	: kw_native_t;
+	in	value	: kw_value_t);
+
+routine kw_special(
+	requestport	server	: mach_port_t;
+	replyport	reply	: mach_port_make_send_once_t;
+	waittime	wait	: natural_t;
+	msgoption	option	: mach_msg_options_t;
+	sectoken	token	: security_token_t;
+	audittoken	audit	: audit_token_t;
+	msgseqno	seqno	: mach_port_seqno_t;
+	serverimpl	simpl	: int32_t;
+	userimpl	uimpl	: int32_t);
+
+routine kw_tokens(
+		server	: mach_port_t;
+	ureplyport	ureply	: mach_port_make_send_once_t;
+	serversectoken	ssec	: security_token_t;
+	usersectoken	usec	: security_token_t;
+	serveraudittoken saudit	: audit_token_t;
+	useraudittoken	uaudit	: audit_token_t;
+	servercontexttoken ctx	: vm_address_t;
+	sendtime	send	: natural_t);
+
+skip;
+
+routine kw_sreply(
+		server	: mach_port_t;
+	sreplyport	sreply	: mach_port_make_send_once_t);
+
+WaitTime		KW_WAIT;
+MsgOption		MACH_SEND_TIMEOUT;
+UseSpecialReplyPort	1;
+
+routine kw_waits(
+		server	: mach_port_t);
+
+NoWaitTime;
+SendTime		KW_SEND;
+
+simpleroutine kw_sends(
+		server	: mach_port_t;
+	in	result	: kern_return_t, RetCode);
+
+NoSendTime;
+ConsumeOnSendError	None;
+MsgOption		MACH_MSG_OPTION_NONE;
+UseSpecialReplyPort	0;
+
+routine kw_plain(
+		server	: mach_port_t;
+	out	done	: int32_t);

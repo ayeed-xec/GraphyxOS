@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/libdispatch.git
+* Tag: libdispatch-1542.100.32
+* Commit: 701f4d1a24ae9c6863901bbbb22624b7d1b87321
+* Upstream URL: https://github.com/apple-oss-distributions/libdispatch
+* Files vendored: the complete tree at the tag, into Libraries/libdispatch
+* License: Apache-2.0 (LICENSE is the Apache License 2.0, and the sources carry
+  Apple's APPLE_APACHE_LICENSE notice)
+* Local patches: none
+* Built from it: its headers by libdispatch-headers (ADR-96), and the C
+  sources of its libdispatch Xcode target by libdispatch (ADR-124) as
+  /usr/lib/system/libdispatch.dylib for x86_64 and arm64; the Objective-C
+  and C++ members of that target are excluded (ADR-125).
+* The tag is the one Apple's macOS 26.5 source release names. The host
+  toolchain's libdispatch (swift-corelibs-libdispatch, VENDORS entry
+  "libdispatch") is a different project and is not replaced by this one.

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: bsd/kern/kern_trustcache.c calls trustCacheInitializeRuntime() and reads
+#      TCTypeConfig[] (load_trust_cache_with_type), both declared by the
+#      trustcache-api header and defined by Apple's closed TrustCache library,
+#      so the kernel does not link without them. The patch adds a source file
+#      of ours with the runtime setup and the per-type entitlement policy,
+#      written from that header and those call sites, and lists it in
+#      bsd/conf/files. Loading and querying caches stay with the AMFI
+#      interface kern_trustcache.c calls on a kernel without a code signing
+#      monitor; GRAPHYX has no provider of it yet (Docs/STATUS.md).
+# fate: delete when a TrustCache library of ours (S12, WP1.11) is linked into
+#       the kernel and defines both names.
+--- a/bsd/conf/files
++++ b/bsd/conf/files
+@@ -433,6 +433,7 @@
+ bsd/kern/kern_sfi.c			standard
+ bsd/kern/kern_time.c			standard
+ bsd/kern/kern_trustcache.c  standard
++bsd/kern/trustcache_runtime.c  standard
+ bsd/kern/kern_codesigning.c standard
+ bsd/kern/code_signing/txm.c standard
+ bsd/kern/code_signing/ppl.c standard
+--- /dev/null
++++ b/bsd/kern/trustcache_runtime.c
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++
++/*
++ * The trust cache runtime half the kernel calls directly: the runtime setup
++ * and the per-type load policy. Written from the contract in
++ * EXTERNAL_HEADERS/TrustCache/API.h and from how bsd/kern/kern_trustcache.c
++ * uses it; Apple's TrustCache library was not consulted.
++ *
++ * Loading and querying caches is not here. On a kernel without a code signing
++ * monitor kern_trustcache.c does both through the AMFI interface
++ * (amfi->TrustCache.load/query/checkRuntimeForUUID), and GRAPHYX has no AMFI
++ * provider yet, so the runtime set up here holds no cache.
++ */
++
++#include <TrustCache/API.h>
++
++/*
++ * What a user space load of each type must present: the value of the
++ * caller's com.apple.private.pmap.load-trust-cache entitlement
++ * (kern_trustcache.c, load_trust_cache_with_type). Every type the kernel lets
++ * user space load requires one, and each type its own value, so holding the
++ * entitlement for one kind of cache does not admit another. The values are
++ * GRAPHYX's own names for the types, not Apple's.
++ *
++ * Static, engineering and legacy caches come from the boot loader or not at
++ * all: the kernel refuses them before it reads this table, so they carry
++ * NULL. So does kTCTypeInvalid, which no cache has.
++ */
++const TCTypeConfig_t TCTypeConfig[kTCTypeTotal] = {
++	[kTCTypeLTRS] = {.entitlementValue = "ltrs"},
++	[kTCTypeDTRS] = {.entitlementValue = "dtrs"},
++	[kTCTypeCryptex1BootOS] = {.entitlementValue = "cryptex1.boot.os"},
++	[kTCTypeCryptex1BootApp] = {.entitlementValue = "cryptex1.boot.app"},
++};
++
++/*
++ * Starts both halves of the runtime empty and records the boot's policy where
++ * the kernel reads it back (load_static_trust_cache reads allowSecondStaticTC
++ * and allowEngineeringTC). Legacy caches are a BridgeOS policy and the image4
++ * runtime is what a loader would evaluate manifests in; nothing that runs on
++ * this runtime loads a cache, so neither is recorded.
++ */
++void
++trustCacheInitializeRuntime(TrustCacheRuntime_t *runtime,
++    TrustCacheMutableRuntime_t *mutableRuntime,
++    bool allowSecondStaticCache, bool allowEngineeringCaches,
++    bool allowLegacyCaches, const struct _img4_runtime *image4RT)
++{
++	(void)allowLegacyCaches;
++	(void)image4RT;
++
++	*runtime = (TrustCacheRuntime_t){
++		.numCaches = 0,
++		.allowSecondStaticTC = allowSecondStaticCache,
++		.allowEngineeringTC = allowEngineeringCaches,
++	};
++	*mutableRuntime = (TrustCacheMutableRuntime_t){
++		.reserved = 0,
++	};
++}

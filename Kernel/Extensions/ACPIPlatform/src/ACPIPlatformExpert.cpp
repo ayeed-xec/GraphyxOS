@@ -1,0 +1,439 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOLocks.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/rtc/IORTCController.h>
+#include <libkern/c++/OSArray.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSIterator.h>
+#include <mach/kmod.h>
+
+#include "ACPICPU.h"
+#include "ACPICPUInterruptController.h"
+#include "ACPIPlatformExpert.h"
+#include "x86_io.h"
+
+#define super IODTPlatformExpert
+OSDefineMetaClassAndStructors(ACPIPlatformExpert, IODTPlatformExpert);
+
+IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score)
+{
+    IOService *result = super::probe(provider, score);
+
+    if (!result)
+        return NULL;
+    if (findRSDP(provider) == 0) {
+        IOLog("ACPIPlatform: no ACPI RSDP in /efi/configuration-table\n");
+        return NULL;
+    }
+    return result;
+}
+
+int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *out)
+{
+    const uint64_t page_size = 4096;
+    uint64_t page, offset, map_len;
+    IOMemoryDescriptor *desc;
+    IOMemoryMap *map;
+
+    if (len == 0 || len > 0x100000 || phys + len < phys)
+        return -1;
+    page = phys & ~(page_size - 1);
+    offset = phys - page;
+    if (offset + len > 0x200000 || offset + len < offset)
+        return -1;
+    map_len = (offset + len + page_size - 1) & ~(page_size - 1);
+    desc = IOMemoryDescriptor::withAddressRange(page, map_len, kIODirectionIn | kIOMemoryMapperNone,
+                                                NULL);
+    if (!desc)
+        return -1;
+    map = desc->map();
+    if (!map)
+        return -1;
+    out->base = (const uint8_t *)map->getVirtualAddress() + offset;
+    out->phys = phys;
+    out->len = len;
+    return 0;
+}
+
+uint64_t ACPIPlatformExpert::findRSDP(IOService *provider)
+{
+    IORegistryEntry *table = provider->childFromPath("efi/configuration-table", gIODTPlane);
+    OSIterator *iter;
+    IORegistryEntry *child;
+    uint64_t best = 0;
+    int best_rank = 0;
+
+    if (!table)
+        return 0;
+    iter = table->getChildIterator(gIODTPlane);
+    if (!iter)
+        return 0;
+    while ((child = (IORegistryEntry *)iter->getNextObject()) != NULL) {
+        OSData *alias = OSDynamicCast(OSData, child->getProperty("alias"));
+        OSData *tbl = OSDynamicCast(OSData, child->getProperty("table"));
+        const uint8_t *b;
+        uint64_t addr;
+        int rank = 0;
+
+        if (!alias || !tbl || tbl->getLength() != 8)
+            continue;
+        const char *a = (const char *)alias->getBytesNoCopy();
+        unsigned alen = alias->getLength();
+        if (alen >= 7 && memcmp(a, "ACPI_20", 7) == 0)
+            rank = 2;
+        else if (alen >= 4 && memcmp(a, "ACPI", 4) == 0)
+            rank = 1;
+        if (rank == 0 || rank <= best_rank)
+            continue;
+        b = (const uint8_t *)tbl->getBytesNoCopy();
+        addr = (uint64_t)b[0] | ((uint64_t)b[1] << 8) | ((uint64_t)b[2] << 16) |
+               ((uint64_t)b[3] << 24) | ((uint64_t)b[4] << 32) | ((uint64_t)b[5] << 40) |
+               ((uint64_t)b[6] << 48) | ((uint64_t)b[7] << 56);
+        if (addr == 0)
+            continue;
+        best = addr;
+        best_rank = rank;
+    }
+    iter->release();
+    return best;
+}
+
+uint32_t ACPIPlatformExpert::bspAPICID(void)
+{
+    return bsp_apic_id();
+}
+
+bool ACPIPlatformExpert::start(IOService *provider)
+{
+    uint64_t rsdp;
+    int err;
+
+    rsdp = findRSDP(provider);
+    if (rsdp == 0) {
+        IOLog("ACPIPlatform: no ACPI RSDP in /efi/configuration-table\n");
+        return false;
+    }
+    err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, &_acpi);
+    if (err != ACPI_OK) {
+        IOLog("ACPIPlatform: ACPI tables unreadable (%d)\n", err);
+        return false;
+    }
+    IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
+          "century=%u\n",
+          (unsigned long long)rsdp, (unsigned)_acpi.rsdp_rev, _acpi.ncpus, _acpi.nioapics,
+          _acpi.irst, (unsigned)_acpi.century);
+    IOLog("ACPIPlatform: %u CPUs (MADT type 0 enabled)\n", _acpi.ncpus);
+
+    if (_acpi.madt_flags & 1) {
+        port_write8(0x21, 0xff);
+        port_write8(0xa1, 0xff);
+    }
+    if (_acpi.ncpus == 0) {
+        IOLog("ACPIPlatform: MADT lists no enabled CPUs\n");
+        return false;
+    }
+
+    _cpuLock = IOLockAlloc();
+    _cpus = OSArray::withCapacity(_acpi.ncpus);
+    _cpuIC = new ACPICPUInterruptController;
+    if (!_cpuLock || !_cpus || !_cpuIC || !_cpuIC->init()) {
+        IOLog("ACPIPlatform: out of memory\n");
+        return false;
+    }
+    if (_cpuIC->initCPUInterruptController((int)_acpi.ncpus) != kIOReturnSuccess) {
+        IOLog("ACPIPlatform: CPU interrupt controller init failed\n");
+        return false;
+    }
+
+    if (!super::start(provider)) {
+        IOLog("ACPIPlatform: platform expert start failed\n");
+        return false;
+    }
+
+    if (!_phase2) {
+        _workLoop = IOWorkLoop::workLoop();
+        if (_workLoop) {
+            _timer = IOTimerEventSource::timerEventSource(this, &ACPIPlatformExpert::timerFired);
+            if (_timer && _workLoop->addEventSource(_timer) == kIOReturnSuccess)
+                _timer->setTimeoutMS(10000);
+            else if (_timer) {
+                _timer->release();
+                _timer = NULL;
+            }
+        }
+    }
+    return true;
+}
+
+void ACPIPlatformExpert::publishCPUNub(const struct acpi_cpu *cpu, bool boot)
+{
+    IOPlatformDevice *nub;
+    OSData *data;
+    static const char compatible[] = "ACPI0007";
+    static const char device_type[] = "cpu";
+    uint8_t reg[4] = {(uint8_t)(cpu->apic_id >> 24), (uint8_t)(cpu->apic_id >> 16),
+                      (uint8_t)(cpu->apic_id >> 8), (uint8_t)cpu->apic_id};
+    uint8_t uid[4] = {(uint8_t)(cpu->uid >> 24), (uint8_t)(cpu->uid >> 16),
+                      (uint8_t)(cpu->uid >> 8), (uint8_t)cpu->uid};
+
+    nub = new IOPlatformDevice;
+    if (!nub || !nub->init()) {
+        IOLog("ACPIPlatform: cannot create CPU nub\n");
+        if (nub)
+            nub->release();
+        return;
+    }
+    nub->setName("cpu");
+    data = OSData::withBytes(compatible, sizeof(compatible));
+    if (data) {
+        nub->setProperty("compatible", data);
+        data->release();
+    }
+    data = OSData::withBytes(device_type, sizeof(device_type));
+    if (data) {
+        nub->setProperty("device_type", data);
+        data->release();
+    }
+    data = OSData::withBytes(reg, sizeof(reg));
+    if (data) {
+        nub->setProperty("reg", data);
+        data->release();
+    }
+    data = OSData::withBytes(uid, sizeof(uid));
+    if (data) {
+        nub->setProperty("acpi-uid", data);
+        data->release();
+    }
+    if (boot) {
+        data = OSData::withCapacity(0);
+        if (data) {
+            nub->setProperty("boot-cpu", data);
+            data->release();
+        }
+    }
+    nub->attach(this);
+    nub->registerService();
+}
+
+void ACPIPlatformExpert::publishRTCNub(void)
+{
+    IOPlatformDevice *nub;
+    OSData *data;
+    static const char compatible[] = "PNP0B00";
+    uint8_t io_base[2] = {0x70, 0x00};
+    uint8_t century = _acpi.century;
+
+    if (_acpi.irst & 0x20) {
+        IOLog("ACPIPlatform: FADT IRST 0x%02x says no RTC\n", _acpi.irst);
+        return;
+    }
+    nub = new IOPlatformDevice;
+    if (!nub || !nub->init()) {
+        IOLog("ACPIPlatform: cannot create RTC nub\n");
+        if (nub)
+            nub->release();
+        return;
+    }
+    nub->setName("rtc");
+    data = OSData::withBytes(compatible, sizeof(compatible));
+    if (data) {
+        nub->setProperty("compatible", data);
+        data->release();
+    }
+    data = OSData::withBytes(io_base, sizeof(io_base));
+    if (data) {
+        nub->setProperty("io-base", data);
+        data->release();
+    }
+    data = OSData::withBytes(&century, sizeof(century));
+    if (data) {
+        nub->setProperty("century-index", data);
+        data->release();
+    }
+    nub->attach(this);
+    nub->registerService();
+}
+
+bool ACPIPlatformExpert::configure(IOService *provider)
+{
+    uint32_t bsp = bspAPICID();
+    bool found = false;
+
+    if (_cpuIC)
+        _cpuIC->registerCPUInterruptController();
+    if (!super::configure(provider))
+        return false;
+
+    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
+        if (_acpi.cpus[i].apic_id == bsp) {
+            publishCPUNub(&_acpi.cpus[i], true);
+            found = true;
+        }
+    }
+    if (!found)
+        IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT\n", bsp);
+    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
+        if (_acpi.cpus[i].apic_id != bsp)
+            publishCPUNub(&_acpi.cpus[i], false);
+    }
+    publishRTCNub();
+    return true;
+}
+
+void ACPIPlatformExpert::cpuRegistered(ACPICPU *cpu)
+{
+    bool ready = false;
+
+    if (!_cpuLock || !_cpus)
+        return;
+    IOLockLock(_cpuLock);
+    _cpus->setObject(cpu);
+    _registered++;
+    if (_registered >= _acpi.ncpus && !_phase2)
+        ready = true;
+    IOLockUnlock(_cpuLock);
+    if (ready)
+        startPhase2();
+}
+
+void ACPIPlatformExpert::startPhase2(void)
+{
+    ACPICPU *list[ACPI_MAX_CPUS];
+    uint32_t n = 0, count;
+
+    _phase2 = true;
+    if (_timer)
+        _timer->cancelTimeout();
+    count = _cpus ? _cpus->getCount() : 0;
+    if (count > ACPI_MAX_CPUS)
+        count = ACPI_MAX_CPUS;
+    for (uint32_t i = 0; i < count; i++) {
+        ACPICPU *cpu = OSDynamicCast(ACPICPU, _cpus->getObject(i));
+        if (!cpu)
+            continue;
+        uint32_t j = n;
+        while (j > 0 && !cpu->isBootCPU() &&
+               (list[j - 1]->isBootCPU() || list[j - 1]->apicID() > cpu->apicID())) {
+            list[j] = list[j - 1];
+            j--;
+        }
+        list[j] = cpu;
+        n++;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        kern_return_t kr = list[i]->startPhase2();
+        if (kr != KERN_SUCCESS) {
+            IOLog("ACPIPlatform: CPU apic %u failed to start (%d)\n", list[i]->apicID(), kr);
+            panic("ACPIPlatform: CPU %u failed to start", list[i]->apicID());
+        }
+    }
+}
+
+void ACPIPlatformExpert::timerFired(OSObject *owner, IOTimerEventSource *sender)
+{
+    ACPIPlatformExpert *pe = OSDynamicCast(ACPIPlatformExpert, owner);
+
+    if (pe && !pe->_phase2)
+        IOLog("ACPIPlatform: waiting for CPU drivers (%u of %u registered)\n", pe->_registered,
+              pe->_acpi.ncpus);
+    sender->setTimeoutMS(10000);
+}
+
+const char *ACPIPlatformExpert::deleteList(void)
+{
+    return "('cpus')";
+}
+
+const char *ACPIPlatformExpert::excludeList(void)
+{
+    return "('chosen','options','efi','memory-map')";
+}
+
+void ACPIPlatformExpert::getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs)
+{
+    IOService *res = IOService::getResourceService();
+    OSObject *obj = res ? res->copyProperty("IORTC") : NULL;
+    IORTC *rtc = OSDynamicCast(IORTC, obj);
+
+    *secs = 0;
+    *nsecs = 0;
+    if (rtc)
+        *secs = (clock_sec_t)rtc->getGMTTimeOfDay();
+    if (obj)
+        obj->release();
+}
+
+void ACPIPlatformExpert::setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs)
+{
+    IOService *res = IOService::getResourceService();
+    OSObject *obj = res ? res->copyProperty("IORTC") : NULL;
+    IORTC *rtc = OSDynamicCast(IORTC, obj);
+
+    (void)nsecs;
+    if (rtc)
+        rtc->setGMTTimeOfDay((long)secs);
+    if (obj)
+        obj->release();
+}
+
+int ACPIPlatformExpert::haltRestart(unsigned int type)
+{
+    if (type == kPERestartCPU) {
+        if ((_acpi.fadt_flags & (1u << 10)) && _acpi.reset_reg_present &&
+            _acpi.reset_reg.space_id == 1) {
+            port_write8((uint16_t)_acpi.reset_reg.address, _acpi.reset_value);
+            return 0;
+        }
+        IOLog("ACPIPlatform: FADT has no usable reset register\n");
+        return -1;
+    }
+    if (type == kPEHaltCPU) {
+        IOLog("ACPIPlatform: halt needs the AML _S5 object\n");
+        return -1;
+    }
+    return super::haltRestart(type);
+}
+
+void ACPIPlatformExpert::free(void)
+{
+    if (_timer) {
+        _timer->cancelTimeout();
+        if (_workLoop)
+            _workLoop->removeEventSource(_timer);
+        _timer->release();
+        _timer = NULL;
+    }
+    if (_cpuIC) {
+        _cpuIC->release();
+        _cpuIC = NULL;
+    }
+    if (_cpus) {
+        _cpus->release();
+        _cpus = NULL;
+    }
+    if (_cpuLock) {
+        IOLockFree(_cpuLock);
+        _cpuLock = NULL;
+    }
+    super::free();
+}
+
+extern "C" kern_return_t ACPIPlatform_start(struct kmod_info *, void *);
+extern "C" kern_return_t ACPIPlatform_stop(struct kmod_info *, void *);
+
+extern "C" kern_return_t ACPIPlatform_start(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}
+
+extern "C" kern_return_t ACPIPlatform_stop(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}

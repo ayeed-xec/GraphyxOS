@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/kext_tools.git
+* Tag: kext_tools-779
+* Commit: 3343f4b73df0084403d4fd96006f86b495c11149
+* Upstream URL: https://github.com/apple-oss-distributions/kext_tools
+* Files vendored: the complete tree at the tag, into Commands/kext_tools, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: none

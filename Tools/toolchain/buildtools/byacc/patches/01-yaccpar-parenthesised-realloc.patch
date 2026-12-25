@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: byacc's skeleton grows its parser stack with `realloc(p, n)`, and both
+#      XNU grammars define `realloc` as a three-argument macro over their own
+#      allocator (OSUnserialize.y:134, OSUnserializeXML.y:163). A generated
+#      parser therefore expands the skeleton's calls with two arguments and
+#      does not compile; the grammars already defeat the macro in their own
+#      two-argument uses by writing `(realloc)(addr, nsize)`
+#      (OSUnserializeXML.y:195). Parenthesise the skeleton's two calls the same
+#      way, so the macro cannot reach them. The banner is left alone: the
+#      skeleton generates the same parser, it only stops fighting the macro.
+# fate: upstream
+diff -u a/yaccpar.c b/yaccpar.c
+--- a/yaccpar.c
++++ b/yaccpar.c
+@@ -159,14 +159,14 @@
+     "        newsize = YYMAXDEPTH;",
+     "",
+     "    i = (int) (data->s_mark - data->s_base);",
+-    "    newss = (YYINT *)realloc(data->s_base, newsize * sizeof(*newss));",
++    "    newss = (YYINT *)(realloc)(data->s_base, newsize * sizeof(*newss));",
+     "    if (newss == NULL)",
+     "        return YYENOMEM;",
+     "",
+     "    data->s_base = newss;",
+     "    data->s_mark = newss + i;",
+     "",
+-    "    newvs = (YYSTYPE *)realloc(data->l_base, newsize * sizeof(*newvs));",
++    "    newvs = (YYSTYPE *)(realloc)(data->l_base, newsize * sizeof(*newvs));",
+     "    if (newvs == NULL)",
+     "        return YYENOMEM;",
+     "",
+diff -u a/yaccpar.skel b/yaccpar.skel
+--- a/yaccpar.skel
++++ b/yaccpar.skel
+@@ -118,14 +118,14 @@
+         newsize = YYMAXDEPTH;
+ 
+     i = (int) (data->s_mark - data->s_base);
+-    newss = (YYINT *)realloc(data->s_base, newsize * sizeof(*newss));
++    newss = (YYINT *)(realloc)(data->s_base, newsize * sizeof(*newss));
+     if (newss == 0)
+         return YYENOMEM;
+ 
+     data->s_base = newss;
+     data->s_mark = newss + i;
+ 
+-    newvs = (YYSTYPE *)realloc(data->l_base, newsize * sizeof(*newvs));
++    newvs = (YYSTYPE *)(realloc)(data->l_base, newsize * sizeof(*newvs));
+     if (newvs == 0)
+         return YYENOMEM;
+ 

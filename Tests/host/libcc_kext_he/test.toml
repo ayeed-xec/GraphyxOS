@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# cche (BFV homomorphic encryption) in Kernel/libcc_kext: the round trip,
+# homomorphic add, homomorphic plaintext multiply, a depth-3 chain and the
+# parameter refusals. Host-only, like the other module suites.
+name   = "libcc_kext_he"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_he: 63 passed, 0 failed"

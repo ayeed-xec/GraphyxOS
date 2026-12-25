@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The clean-room C17 math headers, generated from Manifests/Libc/include and
+# staged for every component that compiles C or C++ against libSystem's C
+# headers (Libc, libc++, libc++abi, libmach_o, libdispatch, libdyld, dyld).
+* - usr/include/math.h gen:math.h
+* - usr/include/fenv.h gen:fenv.h
+* - usr/include/complex.h gen:complex.h
+* - usr/include/tgmath.h gen:tgmath.h

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libsystem_asl.tproj/src/asl.c includes <os/activity.h> and calls
+# os_activity_get_identifier to set the ASL_KEY_OS_ACTIVITY_ID auxiliary key.
+# os/activity.h and os_activity_* are not in the tree's libplatform, and the
+# key is optional metadata for the message, so drop it (ADR-141).
+--- a/libsystem_asl.tproj/src/asl.c
++++ b/libsystem_asl.tproj/src/asl.c
+@@ -51,7 +51,6 @@
+ #include <pthread.h>
+ #include <dispatch/dispatch.h>
+ #include <libkern/OSAtomic.h>
+-#include <os/activity.h>
+ #include <os/log.h>
+ #include <os/log_private.h>
+ #include <asl_ipc.h>
+@@ -1058,7 +1057,6 @@
+ 	char aux_val[64];
+ 	asl_msg_t *aux;
+ 	int status;
+-	os_activity_id_t osaid;
+ 
+ 	aux = asl_msg_new(ASL_TYPE_MSG);
+ 	if (aux == NULL) return NULL;
+@@ -1083,14 +1081,6 @@
+ 	snprintf(aux_val, sizeof(aux_val), "%u", getpid());
+ 	asl_msg_set_key_val(aux, ASL_KEY_PID, aux_val);
+ 
+-	/* OSActivityID */
+-	osaid = os_activity_get_identifier(OS_ACTIVITY_CURRENT, NULL);
+-	if (osaid)
+-	{
+-		snprintf(aux_val, sizeof(aux_val), "0x%016llx", osaid);
+-		asl_msg_set_key_val(aux, ASL_KEY_OS_ACTIVITY_ID, aux_val);
+-	}
+-
+ 	/* Sender */
+ 	if ((sstr == NULL) && (asl != NULL))
+ 	{

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Symbols XNU defines itself in the kernel link, so Kernel/libcc_kext must not
+# export them: a strong definition in the archive collides with XNU's strong
+# definition. One symbol per line; "#" starts a comment.
+# Owners in XNU:
+#   cc_rand_generate
+#       Kernel/xnu/libkern/crypto/corecrypto_rand.c
+#   the mode and digest entries
+#       Kernel/xnu/bsd/nfs/gss/ccrypto.c
+# Tools/ci/check-freestanding-link.sh fails while any of these is a global
+# definition in the linked kernel archive.
+cc_rand_generate
+ccsha1_di
+ccdes_key_set_odd_parity
+ccaes_cbc_encrypt_mode
+ccaes_cbc_decrypt_mode

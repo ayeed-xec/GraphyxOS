@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libkeymgr"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libkeymgr"
+
+sources = [
+    "keymgr.c",
+    "globals_darwin.c",
+]
+
+install_name          = "/usr/lib/system/libkeymgr.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libkeymgr.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libSystem-headers",
+    "libplatform-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsyscall-headers",
+    "libsyscall",
+    "libplatform",
+    "libpthread",
+    "libmalloc",
+    "Libc",
+]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os"]

@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libnotify.c and notify_client.c include <xpc/private.h> for SPIs GRAPHYX
+# libxpc does not implement (they are undocumented and outside its documented
+# export list): xpc_event_publisher_*, xpc_get_service_identifier_for_token,
+# xpc_copy_entitlement_for_token and XPC_BOOL_TRUE. The XPC event registration
+# and delivery paths are used only by the unbuilt notifyd service; the
+# entitlement lookups (loopback-mode and root-access) have no provider on
+# GRAPHYX. Use the public <xpc/xpc.h>, drop the event publisher path with a
+# failure status, and return "no entitlement". (ADR-138)
+
+--- a/libnotify.h
++++ b/libnotify.h
+@@ -29,7 +29,7 @@
+ #include <pthread.h>
+ #include <mach/mach.h>
+ #include <dispatch/dispatch.h>
+-#include <xpc/private.h>
++#include <xpc/xpc.h>
+ #include "table.h"
+ #include <os/variant_private.h>
+ 
+@@ -210,7 +210,7 @@
+ 	table_n_t proc_table;
+ 	os_map_64_t event_table;
+ 	name_info_t **controlled_name;
+-	xpc_event_publisher_t event_publisher;
++	void *event_publisher;
+ 	uint32_t flags;
+ 	uint32_t controlled_name_count;
+ 	os_unfair_lock lock;
+--- a/libnotify.c
++++ b/libnotify.c
+@@ -39,7 +39,7 @@
+ #include <dispatch/dispatch.h>
+ #include <string.h>
+ #include <os/collections.h>
+-#include <xpc/private.h>
++#include <xpc/xpc.h>
+ #include <os/log_simple_private.h>
+ #include <os/reason_private.h>
+ 
+@@ -532,39 +532,8 @@
+ 
+ 		case NOTIFY_TYPE_XPC_EVENT:
+ 		{
+-			xpc_object_t payload = xpc_dictionary_create(NULL, NULL, 0);
+-			xpc_dictionary_set_string(payload, NOTIFY_XPC_EVENT_PAYLOAD_KEY_NAME, c->name_info->name);
+-
+-			name_info_t *n = _nc_table_find_64(&ns->name_id_table, c->name_info->name_id);
+-			if (n != NULL) {
+-				xpc_dictionary_set_uint64(payload, NOTIFY_XPC_EVENT_PAYLOAD_KEY_STATE, n->state);
+-			}
+-
+-			int rc = xpc_event_publisher_fire_noboost(ns->event_publisher, c->deliver.event_token, payload);
+-			xpc_release(payload);
+-			if (rc != 0) {
+-				if (rc == ENOBUFS) {
+-					if (!c->simulated_crash) {
+-						c->simulated_crash = true;
+-
+-						event_name_t service_name;
+-						if (xpc_get_service_identifier_for_token(c->deliver.event_token, service_name)) {
+-							simulate_crash("BUG IN CLIENT OF NOTIFYD: %s has not dequeued the last %d messages", service_name, INFLIGHT_XPC_EVENT_SOFT_LIMIT);
+-						}
+-					}
+-
+-					c->state_and_type |= NOTIFY_CLIENT_STATE_THROTTLED;
+-					return NOTIFY_STATUS_TOKEN_BACKPRESSURE;
+-				} else {
+-					return NOTIFY_STATUS_TOKEN_FIRE_FAILED;
+-				}
+-			}
+-
+-			c->state_and_type &= ~NOTIFY_CLIENT_STATE_THROTTLED;
+-			c->state_and_type &= ~NOTIFY_CLIENT_STATE_PENDING;
+-			c->state_and_type &= ~NOTIFY_CLIENT_STATE_TIMEOUT;
+-
+-			return NOTIFY_STATUS_OK;
++			/* The XPC event publisher SPI is not part of libxpc (ADR-138). */
++			return NOTIFY_STATUS_FAILED;
+ 		}
+ 
+ 		case NOTIFY_TYPE_COMMON_PORT:
+@@ -1099,29 +1068,10 @@
+ uint32_t
+ _notify_lib_register_xpc_event(notify_state_t *ns, const char *name, pid_t pid, int token, uint64_t event_token, uid_t uid, gid_t gid, uint64_t *out_nid)
+ {
+-	client_t *c = NULL;
+-	uint32_t status;
+-
+-	if (name == NULL) return NOTIFY_STATUS_INVALID_NAME;
+-
+-	_notify_state_lock(&ns->lock);
+-
+-	assert(ns->event_publisher != NULL);
+-
+-	status = _internal_register_common(ns, name, pid, token, uid, gid, &c);
+-	if (status != NOTIFY_STATUS_OK)
+-	{
+-		_notify_state_unlock(&ns->lock);
+-		return status;
+-	}
+-
+-	c->state_and_type &= ~NOTIFY_TYPE_MASK;
+-	c->state_and_type |= NOTIFY_TYPE_XPC_EVENT;
+-	c->deliver.event_token = event_token;
+-	*out_nid = c->name_info->name_id;
+-
+-	_notify_state_unlock(&ns->lock);
+-	return NOTIFY_STATUS_OK;
++	/* XPC event registration needs the xpc_event_publisher SPI, which is not
++	 * part of libxpc (ADR-138); the unbuilt notifyd service is its only user. */
++	(void)ns; (void)pid; (void)token; (void)event_token; (void)uid; (void)gid; (void)out_nid;
++	return NOTIFY_STATUS_FAILED;
+ }
+ 
+ /*
+--- a/notify_client.c
++++ b/notify_client.c
+@@ -53,7 +53,7 @@
+ #include <Block.h>
+ #include <dispatch/dispatch.h>
+ #include <dispatch/private.h>
+-#include <xpc/private.h>
++#include <xpc/xpc.h>
+ #include <_simple.h>
+ 
+ #include <mach-o/dyld_priv.h> // _dyld_is_memory_immutable
+@@ -1879,15 +1879,12 @@
+ static bool
+ check_entitlement(const char *entitlement, bool (^evaluate)(xpc_object_t))
+ {
+-	bool result = false;
+-
+-	xpc_object_t value = xpc_copy_entitlement_for_token(entitlement, NULL);
+-	if (value) {
+-		result = evaluate(value);
+-		xpc_release(value);
+-	}
+-
+-	return result;
++	/* GRAPHYX has no entitlement provider for the undocumented
++	 * xpc_copy_entitlement_for_token SPI (ADR-138): no process carries the
++	 * loopback or root-access entitlements. */
++	(void)entitlement;
++	(void)evaluate;
++	return false;
+ }
+ 
+ static void
+@@ -1977,7 +1974,7 @@
+ 
+ 	dispatch_once(&once, ^{
+ 		cached_result = check_entitlement(LOOPBACK_MODE_ENTITLEMENT, ^bool (xpc_object_t entitlement){
+-			return (entitlement == XPC_BOOL_TRUE);
++			return (xpc_get_type(entitlement) == XPC_TYPE_BOOL && xpc_bool_get_value(entitlement));
+ 		});
+ 	});
+ 
+@@ -1996,7 +1993,7 @@
+ 
+ 	dispatch_once(&once, ^{
+ 		cached_result = check_entitlement(ROOT_ENTITLEMENT_KEY, ^bool (xpc_object_t entitlement){
+-			return (entitlement == XPC_BOOL_TRUE);
++			return (xpc_get_type(entitlement) == XPC_TYPE_BOOL && xpc_bool_get_value(entitlement));
+ 		});
+ 	});
+ 

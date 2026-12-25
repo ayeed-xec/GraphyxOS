@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Branch and line coverage over every libcc_kext unit, run against the suites
+# that the coverage list names. The floor is 98% of branches and 95% of lines.
+# gcc/gcov only: where they are absent the script prints a skip line, and the
+# corecrypto CI matrix sets LIBCC_REQUIRE_TOOLCHAIN=1 so it cannot skip there.
+name = "libcc_kext_coverage"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_coverage: every floor held"
+timeout = 2400

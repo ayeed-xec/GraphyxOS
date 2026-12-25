@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patch series for Apple migcom on Linux. Manifests/mig/build.sh applies
+# exactly these patches, in this order, with `patchseries -p1` onto a pristine
+# copy of Tools/mig/migcom.tproj. Every patch starts with the
+# licence of the file it patches and the why:/fate: header of
+# SYSTEM-DESIGN.md section 2.5.
+
+01-type-h-u_int-on-linux.patch
+02-strdefs-h-bool-keyword.patch
+03-mig-sh-linux-port.patch
+04-mig-sh-depfile-without-sed.patch
+05-migcom-clang-warnings.patch
+06-mig-sh-preprocessor-status.patch
+07-mig-sh-clear-inherited-options.patch
+08-mig-sh-compiler-when-xcrun-has-no-sdk.patch
+09-mig-sh-empty-migcom-means-unset.patch

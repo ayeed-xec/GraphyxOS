@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/libmalloc.git
+* Tag: libmalloc-812.100.31
+* Commit: c49dafa25f1efe8607701ae6014a663ad2ee437f
+* Upstream URL: https://github.com/apple-oss-distributions/libmalloc
+* Files vendored: the complete tree at the tag, into Libraries/libmalloc, without
+  the pruned paths listed under `prune` in VENDORS
+* License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
+* Local patches: Manifests/libmalloc/patches (one-hunk series, ADR-103)
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what those files state (ADR-49).

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libquarantine is not part of GRAPHYX and its qtn_file flags are not
+# published by Apple (QTN_FLAG_DO_NOT_TRANSLOCATE is only third-party sourced).
+# copyfile.c already carries its own no-quarantine fallback; selecting it with
+# COPYFILE_NO_QUARANTINE uses that authored path instead of guessing a header
+# (ADR-144).
+diff --git a/copyfile.c b/copyfile.c
+--- a/copyfile.c
++++ b/copyfile.c
+@@ -55,7 +55,7 @@
+ #endif
+ 
+ #include <TargetConditionals.h>
+-#if !TARGET_OS_IPHONE
++#if !TARGET_OS_IPHONE && !defined(COPYFILE_NO_QUARANTINE)
+ #include <quarantine.h>
+ 
+ #define	XATTR_QUARANTINE_NAME qtn_xattr_name

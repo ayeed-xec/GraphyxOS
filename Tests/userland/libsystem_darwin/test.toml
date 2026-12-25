@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_darwin.dylib, built by forge from the pinned Libc libdarwin
+# sources for x86_64 and arm64 (ADR-143).
+name    = "libsystem_darwin"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_darwin: 10 passed, 0 failed"

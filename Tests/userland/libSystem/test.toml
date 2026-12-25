@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libSystem.B.dylib, built by forge from the pinned Libraries/libSystem for both
+# targets: its identity, the built members it re-exports, the
+# compatibility symlinks and System.framework links it installs, forge
+# check-links over its undefined imports, a link probe that links a dylib
+# against the umbrella alone, and a syntax probe of System/surface.h. run.sh
+# lists the checks.
+name    = "libSystem"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 3600
+expect  = "libSystem: 12 passed, 0 failed"

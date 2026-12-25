@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: MakeInc.def:472 passes -mno-implicit-sme, an option only Apple's clang
+#      has; the stage-1 clang refuses it, so no arm64 file compiles. It stops
+#      the compiler from using SME on its own. The stage-1 clang emits SME only
+#      for code that asks for it, so there is nothing to turn off.
+# fate: delete when the stage-1 clang accepts the option.
+--- a/makedefs/MakeInc.def
++++ b/makedefs/MakeInc.def
+@@ -471,3 +471,3 @@
+ CFLAGS_ARM64	= -Darm64 -DARM64 -D__ARM64__ -DLP64 -DPAGE_SIZE_FIXED -DVM_KERNEL_LINK_ADDRESS=$(ARM64_LINK_ADDR) \
+-				$(ARM64_EXTRA_BUILD_FLAGS) -mno-implicit-sme -momit-leaf-frame-pointer -fno-strict-aliasing -D__API__=v4 $(CFLAGS_KERNEL)
++				$(ARM64_EXTRA_BUILD_FLAGS) -momit-leaf-frame-pointer -fno-strict-aliasing -D__API__=v4 $(CFLAGS_KERNEL)
+ 

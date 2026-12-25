@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_pthread.dylib, built by forge from the pinned libpthread tree for both
+# targets: its identity, the lower libraries it links, the link subset check
+# and the pthread exports. run.sh lists the checks.
+name    = "libpthread"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "libpthread: 10 passed, 0 failed"

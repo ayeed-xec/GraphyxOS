@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <AppleFeatures/AppleFeatures.h>, ours, from Docs/spec/AppleFeatures.md:
+# Apple's internal SDK has it and libplatform and dyld include it.
+name    = "AppleFeatures"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+
+source_root = "Libraries/AppleFeatures"
+sources = ["include/**.h"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/**.h"]

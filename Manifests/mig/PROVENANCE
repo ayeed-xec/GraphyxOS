@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/bootstrap_cmds.git
+* Tag: bootstrap_cmds-138
+* Commit: c71d2d72f48995baaea76148f61002e5299841de
+* Upstream URL: https://github.com/apple-oss-distributions/bootstrap_cmds
+* Files vendored: migcom.tproj/* (unmodified) and APPLE_LICENSE, except the
+  two files VENDORS prunes: migcom.tproj/parser.c and migcom.tproj/lexxer.c,
+  the bison and flex output, which the build replaces with byacc's parser and
+  Manifests/mig/scanner/lexxer.c (GAP-46)
+* Not vendored: mig.xcodeproj, xcodescripts (Xcode-only build glue; replaced
+  by Manifests/mig/build.sh)
+* License: APSL-2.0 AND APSL-1.0 (APPLE_LICENSE is APSL-2.0;
+  migcom.tproj/mig.sh and migcom.tproj/lexxer.l carry the APSL-1.0 header,
+  and so does Manifests/mig/scanner/lexxer.c, which is derived from lexxer.l)
+* Local patches: Manifests/mig/patches (applied in series order by
+  Manifests/mig/build.sh)
+
+This is the pristine upstream copy; every Linux delta is a patch in
+Manifests/mig/patches/ applied by Manifests/mig/build.sh at build time
+(SYSTEM-DESIGN.md S01 and ADR-10: vendored trees stay pristine; changes live in
+patches/ and are applied by patchseries).
+
+Manifests/mig/include/mach/ is not part of the vendored tree. Its five headers
+(boolean.h, kern_return.h, message.h, ndr.h, std_types.h) restate the subset
+of xnu's osfmk/mach headers of the same names (Kernel/xnu, pinned in VENDORS
+and Manifests/xnu/PROVENANCE) that migcom compiles against on Linux. Being excerpts
+of those files, each keeps the notices of the header it restates, beside The
+GRAPHYX Authors' line for the rest:
+- every shim: its original's APSL-2.0 licence and Apple copyright line;
+- boolean.h, kern_return.h, message.h and std_types.h: the Carnegie Mellon
+  University copyright and permission notice, copied verbatim, since that
+  notice must appear in all copies, derivative works and portions; ndr.h's
+  original carries no CMU notice;
+- not kept: message.h's "Copyright (c) 2005 SPARTA, Inc." line, which covers
+  the mandatory access control additions McAfee Research made in 2004 (the
+  MAC trailer and security labels); the shim restates none of them, only the
+  header and body structs, descriptor types and MACH_MSG_TYPE_* constants.

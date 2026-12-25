@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: ChainedFixups.h declares PointerFormat::writeChainEntry() as a virtual
+# with a default body, but dyld-1378 ships no definition of it. Formats that
+# do not override the method need the default body to return an Error naming
+# the format (Docs/spec/chained-fixups-write-chain-entry.md).
+--- a/mach_o/ChainedFixups.cpp
++++ b/mach_o/ChainedFixups.cpp
+@@ -1252,6 +1252,11 @@ Error ChainedFixups::PointerFormat::badVmOffset(const Fixup& fixup) const
+                  (uintptr_t)fixup.location - (uintptr_t)fixup.segment->content);
+ }
+ 
++Error ChainedFixups::PointerFormat::writeChainEntry(const Fixup&, const void*, uint64_t, std::span<const MappedSegment*>) const
++{
++    return Error("pointer format '%s' does not support writing chained fixups", name());
++}
++
+ Error ChainedFixups::PointerFormat::badVmAddr(const Fixup& fixup, uint64_t baseAddress) const
+ {
+     return Error("vmAddress (0x%0llX) cannot fit in fixup at %.*s+0x%0lX",

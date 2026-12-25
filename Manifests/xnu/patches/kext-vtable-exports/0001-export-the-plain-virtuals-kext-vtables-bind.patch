@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Every C++ kext vtable carries a slot for each virtual of its base
+#      classes, and the compiler points inherited slots at the base class's
+#      plain implementation (IOService::Start(IOService*) and the other
+#      OSDeclareDefaultStructorsWithDispatch methods). config/IOKit.exports
+#      lists only the suffixed OSDispatchMethod forms, so the collection
+#      builder rejects any kext that subclasses an IOKit class as having
+#      undefined symbols, although the plain symbols are in the kernel.
+#      Private KPI is the set these private companions belong to.
+# fate: replace with the plain names in IOKit.exports once the export lists
+#       are generated from the kernel symbol table.
+--- a/config/Private.exports
++++ b/config/Private.exports
+@@ -1462,3 +1462,45 @@
+ 
+ __Z34IOInterruptDispatchSourceInterruptP8OSObjectPvP9IOServicei
+ __ZN18IOMemoryDescriptor9withVNodeEP5vnodeyyj
++__ZN16IOPlatformDeviceC1Ev
++__ZN9IOService10AdjustBusyEi
++__ZN9IOService10JoinPMTreeEv
++__ZN9IOService10Stop_asyncEPS_
++__ZN9IOService12GetBusyStateEPj
++__ZN9IOService12UpdateReportEP6OSDatajPjyyP18IOMemoryDescriptor
++__ZN9IOService13ClientCrashedEPS_y
++__ZN9IOService13NewUserClientEjPP12IOUserClient
++__ZN9IOService13SetPowerStateEj
++__ZN9IOService13SetPropertiesEP12OSDictionary
++__ZN9IOService14CopyPropertiesEPP12OSDictionary
++__ZN9IOService14RemovePropertyEP8OSString
++__ZN9IOService14SearchPropertyEPKcS1_yPP8OSObject
++__ZN9IOService14_NewUserClientEjP12OSDictionaryPP12IOUserClient
++__ZN9IOService15ConfigureReportEP6OSDatajPj
++__ZN9IOService15RegisterServiceEv
++__ZN9IOService16ChangePowerStateEj
++__ZN9IOService16SetDispatchQueueEPKcP15IODispatchQueue
++__ZN9IOService16SetPowerOverrideEb
++__ZN9IOService16StringFromReturnEiPP8OSString
++__ZN9IOService17CopyDispatchQueueEPKcPP15IODispatchQueue
++__ZN9IOService17CreatePMAssertionEjPyb
++__ZN9IOService17UserSetPropertiesEP8OSObject
++__ZN9IOService18GetRegistryEntryIDEPy
++__ZN9IOService18ReleasePMAssertionEy
++__ZN9IOService18RequireMaxBusStallEy
++__ZN9IOService21_ClaimSystemWakeEventEPS_yPKcP8OSObject
++__ZN9IOService22CopyProviderPropertiesEP7OSArrayPS1_
++__ZN9IOService22CoreAnalyticsSendEventEyP8OSStringP12OSDictionary
++__ZN9IOService24StateNotificationItemSetEP8OSStringP12OSDictionary
++__ZN9IOService25StateNotificationItemCopyEP8OSStringPP12OSDictionary
++__ZN9IOService26CreateDefaultDispatchQueueEPP15IODispatchQueue
++__ZN9IOService27StateNotificationItemCreateEP8OSStringP12OSDictionary
++__ZN9IOService34CopySystemStateNotificationServiceEPPS_
++__ZN9IOService34SendIOMessageServicePropertyChangeEv
++__ZN9IOService4StopEPS_
++__ZN9IOService5StartEPS_
++__ZN9IOService6CreateEPS_PKcPS0_
++__ZN9IOService7SetNameEPKc
++__ZN9IOService8CopyNameEPP8OSString
++__ZN9IOService9SetLegendEP7OSArrayb
++__ZN9IOService9TerminateEy

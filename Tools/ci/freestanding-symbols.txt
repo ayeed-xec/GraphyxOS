@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Symbols a freestanding libcc_kext link may leave undefined.
+# One symbol per line; "#" starts a comment. Every entry here must be a
+# function XNU itself exports to a kext. Tools/ci/check-freestanding-link.sh
+# fails on anything else, which is how libgcc helpers, libc calls and
+# compiler-constructed CPU dispatch tables stay out of the kernel archive.
+memcpy
+memmove
+memset
+memcmp
+strlen
+bzero

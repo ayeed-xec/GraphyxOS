@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# getsectiondata: found sections, misses, slides and malformed load commands
+# under ASan and UBSan.
+name   = "getsectiondata"
+kind   = "script"
+run    = "bash run.sh"
+timeout = 60
+expect = "getsectiondata: 45 passed, 0 failed"

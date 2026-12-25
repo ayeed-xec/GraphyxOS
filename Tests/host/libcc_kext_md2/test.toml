@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# MD2 in Kernel/libcc_kext against every vector in RFC 1319 Appendix A.5,
+# one-shot and with the message split across updates.
+name = "libcc_kext_md2"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_md2: 8 passed, 0 failed"

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers Apple's libplatform installs on macOS: the public ones under
+# usr/include (setjmp.h, ucontext.h, libkern/OSAtomic*.h, os/lock.h) and the
+# private ones under usr/local/include (_simple.h, os/*_private.h,
+# platform/string.h). The other libSystem projects compile against them, so
+# they are a component of their own and not a step of the `libplatform` build
+# (ADR-90). installhdrs.txt is the list and says where each group comes from.
+# Ten of the staged headers (os/lock.h and most of os/*_private.h) state the
+# Apache License 2.0, the rest the APSL.
+name    = "libplatform-headers"
+layer   = "foundation"
+license = "APSL-2.0 AND Apache-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libplatform"
+install_list = "Manifests/libplatform-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

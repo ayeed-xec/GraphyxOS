@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libcorecrypto_static.a: the static corecrypto archive dyld and libdyld link
+# (build-scripts/configure-dyld-archives.sh takes
+# ${SDKROOT}/usr/local/lib/libcorecrypto_static.a). Built from the same pinned
+# Kernel/libcc_kext sources and exported <corecrypto/*.h> surface as
+# libcorecrypto, without forking them into Libraries/ (SYSTEM-DESIGN S01).
+#
+# Built freestanding like the libcorecrypto dylib: -DCCGLUE_FREESTANDING
+# compiles entropy.c, kernel_glue.c, probe.c and stack_guard.c without a
+# POSIX libc behind them. The mem primitives in src/glue/mem_primitives.c are
+# the same names libplatform_dyld's VARIANT_STATIC string sources define; dyld
+# lists libplatform_dyld before this archive, so ld64 takes them from
+# libplatform_dyld and never pulls mem_primitives.o.
+
+name = "libcorecrypto_static"
+layer = "foundation"
+license = "BSD-2-Clause"
+state = "experimental"
+kind = "static-lib"
+
+source_root = "Kernel/libcc_kext"
+
+sources = [
+	"src/**/*.c",
+	"include/**.h",
+]
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DCCGLUE_FREESTANDING=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-DCCGLUE_FREESTANDING=1"]
+
+[exports]
+headers = ["include/**.h"]
+libs = ["libcorecrypto_static.a"]

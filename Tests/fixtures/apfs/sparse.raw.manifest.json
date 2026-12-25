@@ -1,0 +1,18 @@
+{
+  "schema": "apfs-corpus-manifest/1",
+  "case": "sparse",
+  "image": "sparse.raw",
+  "image_size": 33554432,
+  "image_sha256": "399872bb04df01d1d8310e77b8a40b6c058ac702050a6669272a548203d9e481",
+  "volume_index": 0,
+  "volume": {"name": "apfs-sparse", "case_insensitive": 1},
+  "made_on": {"product_version": "26.3", "build_version": "25D125", "arch": "arm64"},
+  "entries": [
+    {"path": ".fseventsd", "type": "dir", "mode": 448, "inode": 18, "size": 160, "uid": 501, "gid": 20, "nlink": 5, "flags": 0, "birth_ns": 1797851345.743075260, "mtime_ns": 1797851345.850365760, "ctime_ns": 1797851345.850365760},
+    {"path": ".fseventsd/000000000588c517", "type": "file", "mode": 384, "inode": 20, "size": 93, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.849643850, "mtime_ns": 1797851345.850029055, "ctime_ns": 1797851345.850029055, "sha256": "6fb6bb71b0aef582a68ceba339e833bcc0461e5c8dbd54e3d55c303ad4e2c442"},
+    {"path": ".fseventsd/000000000588c518", "type": "file", "mode": 384, "inode": 21, "size": 72, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.850361593, "mtime_ns": 1797851345.850616883, "ctime_ns": 1797851345.850616883, "sha256": "4248ce87fa986ed12855254679b1b6e5c35361b25df8beefa1af15e56e4a44d1"},
+    {"path": ".fseventsd/fseventsd-uuid", "type": "file", "mode": 384, "inode": 19, "size": 36, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.743402048, "mtime_ns": 1797851345.850701000, "ctime_ns": 1797851345.850758131, "sha256": "62f9a83d37bd694af8275158eeda019572d2f9810050ec9f0e86796dcf08998f"},
+    {"path": "CaseProbeFile", "type": "file", "mode": 420, "inode": 17, "size": 0, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.712389546, "mtime_ns": 1797851345.712389546, "ctime_ns": 1797851345.712434587, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "xattrs": ["com.apple.provenance"]},
+    {"path": "sparse.bin", "type": "file", "mode": 384, "inode": 16, "size": 4194304, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.708466457, "mtime_ns": 1797851345.711614636, "ctime_ns": 1797851345.711614636, "sha256": "ce4a58428535d69da0a308f354b36913235137edbfff701c1c600c909a35ef37", "xattrs": ["com.apple.provenance"]}
+  ]
+}

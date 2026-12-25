@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: swiftlang/swift-corelibs-libdispatch.git (fetch = true,
+  never committed)
+* Tag: swift-6.4.3-RELEASE
+* Commit: 2017c8a7ed86a201604cec55cd648b725afadab5
+* Upstream URL: https://github.com/swiftlang/swift-corelibs-libdispatch
+* License: Apache-2.0 WITH LLVM-exception
+* Local patches: none
+#
+# The pin was resolved with:
+#   git ls-remote https://github.com/swiftlang/swift-corelibs-libdispatch \
+#       refs/tags/swift-6.4.3-RELEASE
+# and the commit is what that command prints. libdispatch is here because five
+# ld64 C++ sources and src/ld/libcodedirectory.c include
+# <dispatch/dispatch.h> (WP1.4a), and Ubuntu's archive has no libdispatch
+# package (`E: Unable to locate package libdispatch-dev`).
+#
+# Licence: Apache-2.0 WITH LLVM-exception, which ADR-17 accepts; a scan of the
+# tree for GPL/LGPL/AGPL text found none, so `prune` is empty.
+#
+# Tools/toolchain/libdispatch/build.sh compiles it; no binary is committed
+# (SYSTEM-DESIGN.md S02: fetched tools live outside git).

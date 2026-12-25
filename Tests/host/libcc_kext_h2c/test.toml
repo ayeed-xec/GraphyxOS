@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Hash to curve on P-256 in Kernel/libcc_kext pinned to RFC 9380 Appendix
+# J.1.1 and J.1.2: expand_message_xmd's field elements, the simplified SWU
+# map's two points and their sum, the non-uniform map, and every refused
+# argument.
+name = "libcc_kext_h2c"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_h2c: 69 passed, 0 failed"
+

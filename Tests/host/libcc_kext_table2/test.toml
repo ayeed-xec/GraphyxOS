@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The remaining g_crypto_funcs fields that needed a bridge: CTS3 through the
+# six-argument table signature (with the carried-forward IV being C_{n-1}),
+# the ChaCha20-Poly1305 vtable matching RFC 8439 §2.8.2, and ccrsa_make_pub
+# over a real SubjectPublicKeyInfo plus its rejections.
+name   = "libcc_kext_table2"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_table2: 136 passed, 0 failed"

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers libSystem installs on macOS: the Headers build phase of
+# Libsystem.xcodeproj puts alloc_once_private.h under usr/local/include/os.
+# libpthread compiles against it before libSystem itself builds, so they are a
+# component of their own (ADR-90).
+#
+# installhdrs.txt is the list: one row per header, written by hand from
+# Libsystem.xcodeproj. The row is a plain copy, because the project does not
+# run its headers through unifdef.
+name    = "libSystem-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libSystem"
+install_list = "Manifests/libSystem-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

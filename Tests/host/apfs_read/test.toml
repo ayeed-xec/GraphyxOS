@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libapfs read parity: every corpus fixture under Tests/fixtures/apfs/ is
+# compared with its manifest (tree, mode, inode, size, file SHA-256).
+# Skips (exit 77) when no fixture has been made on macOS 26.5 yet.
+name   = "apfs_read"
+kind   = "script"
+run    = "bash run.sh"
+expect = "apfs_read: all fixtures match"

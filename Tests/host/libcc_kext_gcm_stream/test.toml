@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# One GCM call against many small streaming calls (Tests/host/libcc_kext_gcm_stream):
+# every plaintext length from 0 to 300 blocks plus four partial tails, every AAD
+# length 0..100, two key sizes, both directions, tag rejection, and on Darwin a
+# byte-for-byte comparison with Apple's CCCryptorGCM. Four legs on an arm64 host
+# with Rosetta: arm64 and x86_64, each plain and with CC_NO_ACCEL=1.
+name = "libcc_kext_gcm_stream"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_gcm_stream: 243208 cases, 0 failed"

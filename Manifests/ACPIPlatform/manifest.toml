@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# ACPIPlatform.kext: the ACPI platform expert, ACPICPU/ACPICPUInterruptController
+# and ACPIRTC described in Docs/design/w2d/design-platform-kexts.md. The ACPI
+# table reader and CMOS calendar have their host suite (Tests/host/acpi-tables).
+# Kernel/kext.sh builds the kext in the gates' xnu step, against the
+# Kernel.framework Kernel/make.sh installs; forge does not build kexts, so
+# state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "ACPIPlatform"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "kext"
+sources = []

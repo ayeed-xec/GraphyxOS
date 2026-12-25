@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers objc4 installs on macOS, as `forge` stages them (Tools/forge/src/install.rs
+# has the format). Read by hand from Libraries/objc4/objc.xcodeproj/project.pbxproj
+# and Libraries/objc4/objc.xcconfig; the line numbers below are of that pin.
+# Xcode copies each Public or Private header of a Headers phase flat into the
+# target's PUBLIC_HEADERS_FOLDER_PATH or PRIVATE_HEADERS_FOLDER_PATH, and with
+# COPY_HEADERS_RUN_UNIFDEF = YES it runs unifdef with COPY_HEADERS_UNIFDEF_FLAGS
+# on the way. SYSTEM_PREFIX is empty for macOS, and the `[sdk=macosx*]` value
+# of a setting is the one taken here.
+
+# Target objc: COPY_HEADERS_RUN_UNIFDEF = YES and
+# "COPY_HEADERS_UNIFDEF_FLAGS[sdk=macosx*]" (project.pbxproj 1360-1362 for
+# Debug, 1526-1528 for Release).
+set objc -k -DBUILD_FOR_OSX
+# Target objc-trampolines: the same two settings (project.pbxproj 2134-2136
+# for Debug, 2183-2185 for Release).
+set trampolines -DBUILD_FOR_OSX
+
+# Target objc, Headers phase (project.pbxproj 782), the files marked
+# `ATTRIBUTES = (Public, )` (their PBXBuildFile entries, 99-146), into
+# PUBLIC_HEADERS_FOLDER_PATH = /usr/include/objc (1510, 1673).
+* objc usr/include/objc/NSObjCRuntime.h runtime/NSObjCRuntime.h
+* objc usr/include/objc/NSObject.h runtime/NSObject.h
+* objc usr/include/objc/message.h runtime/message.h
+* objc usr/include/objc/objc-api.h runtime/objc-api.h
+* objc usr/include/objc/objc-auto.h runtime/objc-auto.h
+* objc usr/include/objc/objc-exception.h runtime/objc-exception.h
+* objc usr/include/objc/objc-sync.h runtime/objc-sync.h
+* objc usr/include/objc/objc.h runtime/objc.h
+* objc usr/include/objc/runtime.h runtime/runtime.h
+
+# Target objc, script phase "Copy Extra Headers and API Notes and Module Maps"
+# (project.pbxproj 1142-1183): the eight headers that are public on macOS and
+# private elsewhere. Their folder is
+# "MACOSPUBLIC_OTHERWISEPRIVATE_HEADERS_FOLDER_PATH[sdk=macosx*]"
+# (objc.xcconfig 9), which is PUBLIC_HEADERS_FOLDER_PATH. The script runs
+# unifdef with the target's COPY_HEADERS_UNIFDEF_FLAGS on every file it copies.
+* objc usr/include/objc/List.h runtime/OldClasses.subproj/List.h
+* objc usr/include/objc/Object.h runtime/Object.h
+* objc usr/include/objc/Protocol.h runtime/Protocol.h
+* objc usr/include/objc/hashtable.h runtime/hashtable.h
+* objc usr/include/objc/hashtable2.h runtime/hashtable2.h
+* objc usr/include/objc/objc-class.h runtime/objc-class.h
+* objc usr/include/objc/objc-load.h runtime/objc-load.h
+* objc usr/include/objc/objc-runtime.h runtime/objc-runtime.h
+
+# The same script phase: the API notes and module maps, to the output paths
+# the phase names (project.pbxproj 1175-1178). They go through the same
+# unifdef; ObjectiveC.modulemap and ObjectiveC_Private.modulemap each hold a
+# BUILD_FOR_OSX conditional.
+* objc usr/include/ObjectiveC.apinotes runtime/Module/ObjectiveC.apinotes
+* objc usr/include/ObjectiveC.modulemap runtime/Module/ObjectiveC.modulemap
+* objc usr/local/include/ObjectiveC_Private.apinotes runtime/ModulePrivate/ObjectiveC_Private.apinotes
+* objc usr/local/include/ObjectiveC_Private.modulemap runtime/ModulePrivate/ObjectiveC_Private.modulemap
+
+# Target objc, Headers phase (project.pbxproj 782), the files marked
+# `ATTRIBUTES = (Private, )` (their PBXBuildFile entries, 80-97), into
+# PRIVATE_HEADERS_FOLDER_PATH = /usr/local/include/objc (1508, 1671).
+* objc usr/local/include/objc/NSObject-internal.h runtime/NSObject-internal.h
+* objc usr/local/include/objc/maptable.h runtime/maptable.h
+* objc usr/local/include/objc/objc-abi.h runtime/objc-abi.h
+* objc usr/local/include/objc/objc-gdb.h runtime/objc-gdb.h
+* objc usr/local/include/objc/objc-internal.h runtime/objc-internal.h
+
+# Target objc-trampolines, Headers phase (project.pbxproj 759), its one
+# Private header (PBXBuildFile entry, 83), into PRIVATE_HEADERS_FOLDER_PATH =
+# TRAMPOLINES_PRIVATE_HEADERS_PATH = /usr/local/include/objc (2163, 2174).
+* trampolines usr/local/include/objc/objc-block-trampolines.h runtime/objc-block-trampolines.h

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: freebsd/freebsd-src.git
+* Tag: release/14.5.0
+* Commit: 4099b5c828800776fda3eccd6537ceed638a2a8b
+* Upstream URL: https://github.com/freebsd/freebsd-src
+* Files vendored: the subtree `lib/msun` at the commit, into Libraries/msun.
+  VENDORS pins that subtree's own tree id (ADR-121); the rest of freebsd-src
+  is not imported.
+* License: BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause AND MIT AND SunPro AND LicenseRef-PublicDomain
+  (the SunPro notice of the fdlibm sources is accepted by
+  Tools/ci/licence-policy.txt per ADR-121; bsdsrc/mathimpl.h is BSD-4-Clause
+  and is not built)
+* Local patches: Manifests/msun/patches (applied by patchseries to the
+  build copy in build/<target>/libsystem_m/src)
+* Built from it: libsystem_m.dylib (ADR-121)

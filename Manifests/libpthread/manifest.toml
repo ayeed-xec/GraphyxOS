@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libpthread -> libsystem_pthread.dylib, the pthreads of libSystem's lower
+# half, from the pinned tree (ADR-101, ADR-102). Builds for both targets.
+# It links libsystem_kernel (libsyscall) and libplatform as ordinary
+# dependencies for now: Apple links both upward, but ld64.lld drops an
+# -upward_library (GAP-66). On arm64 it imports getsectiondata and
+# __dyld_register_for_bulk_image_loads from libdyld, not built yet, so that
+# target lists them as known gaps in Manifests/known-gaps.toml and forge allows
+# only those names with -U (ADR-112).
+# pthread_internal_prefix.h restates the os_thread_self_restrict_rwx_*
+# prototypes and _os_xbs_chrooted, which no pinned header declares; the
+# restrict functions are clean-room no-ops reporting unsupported, and
+# mach-o/getsect.h restates the section lookup cctools would install.
+
+name    = "libpthread"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+
+source_root = "Libraries/libpthread"
+
+sources = [
+    "src/pthread.c",
+    "src/pthread_asm.s",
+    "src/pthread_atfork.c",
+    "src/pthread_cancelable.c",
+    "src/variants/pthread_cancelable_cancel.c",
+    "src/pthread_cond.c",
+    "src/pthread_cwd.c",
+    "src/pthread_dependency.c",
+    "src/pthread_mutex.c",
+    "src/pthread_rwlock.c",
+    "src/pthread_tsd.c",
+    "src/qos.c",
+    "src/resolver/resolver.c",
+]
+
+stub                  = "libsystem_pthread.tbd"
+install_name          = "/usr/lib/system/libsystem_pthread.dylib"
+current_version       = "539.100.4"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+
+include_dirs = [
+    ".",
+    "src",
+    "src/resolver",
+    "private",
+    "include",
+]
+
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libsystem_pthread.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libpthread-headers",
+    "architecture",
+    "libdispatch-headers",
+    "libSystem-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "libsystem_trace-headers",
+    "AppleFeatures",
+    "libsyscall",
+    "libplatform",
+    # libdyld links libsystem_pthread upward (ADR-133).
+    "libdyld",
+]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-int-conversion",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-D__PTHREAD_BUILDING_PTHREAD__=1", "-D__PTHREAD_EXPOSE_INTERNALS__=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-Wno-availability", "-Wno-int-conversion",
+    "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
+    "-D__DARWIN_64_BIT_INO_T=1", "-D__DARWIN_NON_CANCELABLE=1",
+    "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
+    "-D__PTHREAD_BUILDING_PTHREAD__=1", "-D__PTHREAD_EXPOSE_INTERNALS__=1",
+    "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1",
+]
+
+# arm64 imports getsectiondata and __dyld_register_for_bulk_image_loads from
+# libdyld, which is not built yet; both are listed as known gaps in
+# Manifests/known-gaps.toml and forge allows only those names with -U (ADR-112).
+
+# Headers Apple's build finds outside the project, taken from the pinned xnu
+# the way libsyscall does (Manifests/libsyscall): asm_help.h for the x86_64
+# syscall_sw.h macro set and the kernel's machine_machdep.h for arm64, into
+# this component's gen/.
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[[generate]]
+outputs = ["arm64/machine_machdep.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/arm64/machine_machdep.h", "$out"]
+
+[[generate]]
+outputs = ["pthread_internal_prefix.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libpthread/include/pthread_internal_prefix.h", "$out"]
+
+[[generate]]
+outputs = ["pthread_self_restrict_impl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libpthread/include/pthread_self_restrict_impl.h", "$out"]
+
+[[file_flags]]
+files = [
+    "src/pthread.c",
+    "src/pthread_atfork.c",
+    "src/pthread_cancelable.c",
+    "src/variants/pthread_cancelable_cancel.c",
+    "src/pthread_cond.c",
+    "src/pthread_cwd.c",
+    "src/pthread_dependency.c",
+    "src/pthread_mutex.c",
+    "src/pthread_rwlock.c",
+    "src/pthread_tsd.c",
+    "src/qos.c",
+    "src/resolver/resolver.c",
+]
+cflags = ["-include", "pthread_internal_prefix.h"]
+
+[[file_flags]]
+files  = ["src/pthread.c"]
+cflags = ["-include", "pthread_self_restrict_impl.h"]
+
+[[generate]]
+outputs = ["mach-o/getsect.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libSystem-headers/include/mach-o/getsect.h", "$out"]

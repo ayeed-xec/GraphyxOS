@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libdyld/utils.cpp includes "Fixup.h", but the dyld-1378 release ships
+# mach_o/Fixups.h, where struct Fixup and Fixup::BindTarget are declared (the
+# Xcode project still names Fixup.h). Include the header the release ships.
+--- a/libdyld/utils.cpp
++++ b/libdyld/utils.cpp
+@@ -41,7 +41,7 @@
+ // mach_o
+ #include "Architecture.h"
+ #include "Error.h"
+-#include "Fixup.h"
++#include "Fixups.h"
+ #include "GradedArchitectures.h"
+ #include "UnsafeHeader.h"
+ #include "Image.h"

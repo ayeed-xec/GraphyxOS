@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libc_dyld.a (-DVARIANT_STATIC) links into dyld with no libnotify, so
+# timezone change notifications stay out of the static variant and localtime
+# reads the TZ files on each use.  The libsystem_c dylib build is unchanged.
+--- a/stdtime/FreeBSD/localtime.c
++++ b/stdtime/FreeBSD/localtime.c
+@@ -28,6 +28,9 @@
+ #include <time.h>
+ #include <fcntl.h>
+ #include <pthread.h>
++#if defined(VARIANT_STATIC) && defined(NOTIFY_TZ)
++#undef NOTIFY_TZ
++#endif
+ #ifdef NOTIFY_TZ
+ //#define NOTIFY_TZ_DEBUG
+ //#define NOTIFY_TZ_DEBUG_FILE	"/var/log/localtime.debug"

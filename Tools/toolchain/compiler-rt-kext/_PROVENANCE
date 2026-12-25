@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Fetched from GitHub: llvm/llvm-project.git (fetch = true, never committed)
+* Pin: the llvm-project entry of VENDORS (tag and commit), read by fetch.sh
+* Paths fetched: compiler-rt/lib/builtins, compiler-rt/lib/profile,
+  compiler-rt/include/profile, compiler-rt/LICENSE.TXT, and the .gitignore
+  files above them
+* Upstream URL: https://github.com/llvm/llvm-project
+* License: Apache-2.0 WITH LLVM-exception
+* Local patches: none
+#
+# The kernel builtins are compiler-rt's, at the commit the stage-1 compiler is
+# built from, so the library and the compiler that emits calls into it are
+# one release. There is no second pin: fetch.sh and key.sh read the tag and
+# the commit from the llvm-project entry of VENDORS, and a bump of LLVM is a
+# bump of this component.
+#
+# The checkout is a second, narrow one (build/vendor/compiler-rt-builtins,
+# about 2 MB of files): the stage-1 LLVM tree (build/vendor/llvm-project) is
+# only present where LLVM itself is built, and nothing that feeds the LLVM
+# cache key is read or changed here.

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "libcc_kext_arm64_chacha"
+kind = "script"
+run = "bash run.sh"
+# The arm64 ChaCha20 and Poly1305 NEON backends against the portable oracles,
+# run under qemu.
+expect = "libcc_kext_arm64_chacha: 455 passed, 0 failed"

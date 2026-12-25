@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The numbers Tools/ci/check-quality.sh measures and enforces. A row fails when
+# a run measures more than 5 % over these, or over the budget beside it (the
+# P10 compile budget in 11-quality.md). Re-record with:
+#
+#   bash Tools/ci/check-quality.sh --record
+#
+# Measured 2026-12-13T06:16Z on Darwin arm64, Apple clang version 17.0.0 (clang-1700.6.4.2).
+compile_p95_ms=64

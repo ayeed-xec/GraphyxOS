@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The CFString literal check: a real clang @"..." literal read through our
+# CoreFoundation, the two Foundation constant keys as objects, and the strong
+# NSString class definition winning the link.
+name   = "cf-string"
+kind   = "script"
+run    = "bash run-host.sh"
+expect = "cf-string: 23 checks passed"

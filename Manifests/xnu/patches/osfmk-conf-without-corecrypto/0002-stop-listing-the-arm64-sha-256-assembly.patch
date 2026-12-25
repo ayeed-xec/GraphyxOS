@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: osfmk/conf/files.arm64 compiles osfmk/arm64/corecrypto, which carries
+#      Apple's Internal Use License and is pruned from this tree (ADR-161).
+#      Kernel/libcc_kext defines the one symbol it gave the kernel,
+#      AccelerateCrypto_SHA256_compress, over its own SHA2-extension code.
+# fate: permanent; the pruned file cannot be redistributed.
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -119,7 +119,6 @@
+ osfmk/arm64/vm_mte_compress.c   standard
+ osfmk/arm64/sme.c		standard
+ osfmk/arm64/static_if.c	standard
+-osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
+ osfmk/arm64/x86_64_compat.c	standard
+ 
+ osfmk/arm/counter.c	standard

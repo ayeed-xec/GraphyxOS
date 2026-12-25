@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_configuration.dylib, built by forge from the pinned configd tree
+# for x86_64 and arm64 (ADR-145).
+name    = "libsystem_configuration"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 900
+expect  = "libsystem_configuration: 10 passed, 0 failed"

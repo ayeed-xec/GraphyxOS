@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: A bare x86_64 MH_EXECUTE kernel, booted without a kernel collection,
+#      reports KCFormatDynamic from PE_get_primary_kc_format (design-kernel-
+#      collection.md 2.9), and kalloc_type_view_parse panics on that format
+#      before the kernel reaches IOPanicPlatform. A bare kernel has no
+#      prelinked kexts, so its own __kalloc_type and __kalloc_var sections are
+#      all there is to parse, exactly as for KCFormatStatic.
+# fate: delete when xnu parses a bare x86_64 kernel's kalloc_type views, or
+#       when GRAPHYX only boots a kernel collection.
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -1040,3 +1040,8 @@
+-	if (kc_format == KCFormatStatic) {
++	/*
++	 * GRAPHYX: a bare x86_64 MH_EXECUTE kernel reports KCFormatDynamic
++	 * and has no prelinked kexts, so parse xnu's own views only; this is
++	 * the KCFormatStatic layout with no coalesced kext sections.
++	 */
++	if (kc_format == KCFormatStatic || kc_format == KCFormatDynamic) {
+ 		/*
+ 		 * If kc is static or KCGEN, __kalloc_type sections from kexts and

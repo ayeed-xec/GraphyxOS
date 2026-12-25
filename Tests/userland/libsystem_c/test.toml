@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libsystem_c.dylib, built by forge from the pinned Libc tree for both targets:
+# its identity, declared sibling links, link subset, exact export list from
+# Docs/spec/libsystem_c-exports.md, core exports, and a compile-only build of
+# the self-contained Libc tests. run.sh lists the checks.
+name    = "libsystem_c"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "libsystem_c: 12 passed, 0 failed"

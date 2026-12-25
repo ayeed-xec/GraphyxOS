@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/AvailabilityVersions.git
+* Tag: AvailabilityVersions-157.2
+* Commit: 149b1777f3e8c2133042d8e188f72e3adf6a7110
+* Upstream URL: https://github.com/apple-oss-distributions/AvailabilityVersions
+* Files vendored: the complete tree at the tag, into Libraries/AvailabilityVersions
+* License: APSL-2.0 (the header templates name the Apple Public Source License 2.0)
+* Local patches: Manifests/AvailabilityVersions/patches (the series is applied
+  by patchseries to the build copy in build/<target>/AvailabilityVersions/src; it
+  extends availability.dsl past macOS 14.3, Docs/spec/AvailabilityVersions-table.md)
+* Licence file: the tree carries none at its root at this tag; the grant is
+  per file, and the licence above is what the templates state (ADR-49). The
+  generator `availability` and its table `availability.dsl` carry no notice of
+  their own; they are published in the same tag of the same Apple project.

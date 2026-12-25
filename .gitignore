@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Build output
+/build/*
+/Boot/build/
+/Tools/build/
+.scratch/
+target/
+
+# Editors and the host system
+.DS_Store
+.idea/
+.vscode/
+*.bak

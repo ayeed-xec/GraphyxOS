@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libsystem_kernel.a: the static variant of libsyscall, the archive Apple's
+# Libsyscall_static target builds and dyld links. forge builds the same sources
+# as the dylib without the Libsyscall_dynamic wrappers (string/memory
+# fallbacks, _libc_funcptr, system-version-compat, posix_spawn_filtering),
+# which exist only to shape libsystem_kernel.dylib's exports.
+
+name    = "libsyscall_static"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "static-lib"
+
+source_root = "Kernel/xnu/libsyscall"
+sources = [
+    "mach/port_descriptions.c",
+    "wrappers/mach_bridge_remote_time.c",
+    "wrappers/skywalk/os_packet.c",
+    "wrappers/clonefile.c",
+    "mach/clock_priv.defs",
+    "mach/clock_reply.defs",
+    "mach/clock.defs",
+    "os/x18.c",
+    "mach/exc.defs",
+    "mach/host_priv.defs",
+    "wrappers/skywalk/cpu_in_cksum.s",
+    "mach/host_security.defs",
+    "mach/mach_host.defs",
+    "mach/mach_port.defs",
+    "mach/mach_vm.defs",
+    "mach/notify.defs",
+    "mach/processor_set.defs",
+    "mach/processor.defs",
+    "mach/servers/netname.defs",
+    "mach/task.defs",
+    "wrappers/reboot.c",
+    "mach/thread_act.defs",
+    "wrappers/mach_continuous_time.c",
+    "wrappers/unlinkat.c",
+    "mach/vm_map.defs",
+    "mach/clock_sleep.c",
+    "wrappers/renameat.c",
+    "mach/error_codes.c",
+    "mach/exc_catcher_state_identity.c",
+    "mach/exc_catcher_state.c",
+    "mach/exc_catcher.c",
+    "mach/fprintf_stderr.c",
+    "wrappers/guarded_open_dprotected_np.c",
+    "mach/host.c",
+    "mach/mach_error_string.c",
+    "mach/mach_error.c",
+    "mach/mach_init.c",
+    "wrappers/mach_absolute_time.s",
+    "wrappers/exclaves.c",
+    "mach/mach_msg.c",
+    "mach/mach_traps.s",
+    "mach/mig_allocate.c",
+    "mach/mig_deallocate.c",
+    "wrappers/quota_obsolete.c",
+    "wrappers/__commpage_gettimeofday.c",
+    "mach/mig_reply_setup.c",
+    "mach/mig_reply_port.c",
+    "mach/restartable.defs",
+    "mach/mig_strncpy.c",
+    "mach/ms_thread_switch.c",
+    "mach/panic.c",
+    "mach/port_obj.c",
+    "mach/semaphore.c",
+    "mach/slot_name.c",
+    "mach/string.c",
+    "wrappers/getiopolicy_np.c",
+    "wrappers/cancelable/pselect-darwinext.c",
+    "mach/mach_legacy.c",
+    "custom/errno.c",
+    "mach/mach_right.c",
+    "wrappers/proc.c",
+    "mach/vm_reclaim.c",
+    "wrappers/libproc/libproc.c",
+    "wrappers/legacy/accept.c",
+    "wrappers/legacy/bind.c",
+    "wrappers/mach_approximate_time.c",
+    "wrappers/gethostuuid.c",
+    "wrappers/legacy/getattrlist.c",
+    "wrappers/legacy/getpeername.c",
+    "wrappers/legacy/getsockname.c",
+    "wrappers/mach_boottime.c",
+    "wrappers/legacy/lchown.c",
+    "mach/task.c",
+    "wrappers/nfsclnt.c",
+    "wrappers/legacy/listen.c",
+    "wrappers/legacy/recvfrom.c",
+    "wrappers/open-base.c",
+    "mach/mach_eventlink.c",
+    "wrappers/utimensat.c",
+    "mach/thread_act.c",
+    "wrappers/legacy/recvmsg.c",
+    "wrappers/legacy/sendmsg.c",
+    "mach/memory_entry.defs",
+    "wrappers/legacy/sendto.c",
+    "wrappers/legacy/setattrlist.c",
+    "wrappers/legacy/socketpair.c",
+    "wrappers/thread_register_state.c",
+    "wrappers/renamex.c",
+    "wrappers/system-version-compat-support.c",
+    "wrappers/statfs_ext.c",
+    "wrappers/unix03/chmod.c",
+    "wrappers/legacy/connect.c",
+    "os/log_data.c",
+    "wrappers/unix03/fchmod.c",
+    "wrappers/spawn/posix_spawn.c",
+    "os/os_log_coprocessor.c",
+    "wrappers/stackshot.c",
+    "wrappers/setpriority.c",
+    "wrappers/cancelable/fcntl.c",
+    "wrappers/mach_get_times.c",
+    "wrappers/terminate_with_reason.c",
+    "wrappers/cancelable/fcntl-cancel.c",
+    "wrappers/unix03/getrlimit.c",
+    "wrappers/sfi.c",
+    "wrappers/ioctl.c",
+    "wrappers/skywalk/os_channel.c",
+    "wrappers/posix_sem_obsolete.c",
+    "wrappers/kill.c",
+    "wrappers/legacy/kill.c",
+    "mach/mach_eventlink.defs",
+    "wrappers/pid_shutdown_networking.c",
+    "wrappers/coalition.c",
+    "wrappers/unix03/mmap.c",
+    "wrappers/csr.c",
+    "wrappers/legacy/mprotect.c",
+    "wrappers/legacy/msync.c",
+    "wrappers/legacy/munmap.c",
+    "wrappers/fs_snapshot.c",
+    "wrappers/kern_debug.c",
+    "wrappers/mach_timebase_info.c",
+    "wrappers/legacy/select.c",
+    "wrappers/legacy/select-pre1050.c",
+    "wrappers/kdebug_trace.c",
+    "wrappers/event_wrappers.c",
+    "wrappers/mach_approximate_time.s",
+    "wrappers/cancelable/select-cancel.c",
+    "wrappers/cancelable/select.c",
+    "wrappers/unix03/setrlimit.c",
+    "wrappers/cancelable/sigsuspend.c",
+    "wrappers/skywalk/os_nexus.c",
+    "wrappers/cancelable/sigsuspend-cancel.c",
+    "mach/mach_voucher.defs",
+    "wrappers/legacy/sigsuspend.c",
+    "wrappers/unlink.c",
+    "wrappers/cancelable/open.c",
+    "wrappers/rmdir.c",
+    "wrappers/work_interval.c",
+    "wrappers/rename.c",
+    "wrappers/skywalk/cpu_copy_in_cksum.s",
+    "wrappers/remove-counter.c",
+    "wrappers/_libc_weak_funcptr.c",
+    "wrappers/__get_cpu_capabilities.s",
+    "wrappers/cancelable/pselect-darwinext-cancel.c",
+    "wrappers/skywalk/cpu_copy_in_cksum_gen.c",
+    "wrappers/init_cpu_capabilities.c",
+    "wrappers/skywalk/cpu_in_cksum_gen.c",
+    "wrappers/open_dprotected_np.c",
+    "wrappers/libproc/proc_listpidspath.c",
+    "wrappers/skywalk/os_channel_event.c",
+    "wrappers/varargs_wrappers.s",
+    "mach/mach_port.c",
+    "mach/mach_vm.c",
+    "wrappers/legacy/getaudit.c",
+    "os/alloc_once.c",
+    "wrappers/persona.c",
+    "wrappers/guarded_open_np.c",
+    "wrappers/carbon_delete.c",
+    "wrappers/unix03/munmap.c",
+]
+
+
+include_dirs = [
+    "mach",
+    "os",
+    "wrappers",
+    "wrappers/string",
+    "wrappers/libproc",
+    "wrappers/libproc/spawn",
+]
+private_headers = true
+
+mig_flags  = ["-novouchers", "-DKOBJECT_SERVER"]
+mig_server = ["mach/exc.defs"]
+
+deps.internal = [
+    "xnu-headers",
+    "libsyscall-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libplatform-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libsystem_trace-headers",
+    # mach/err_iokit.sub's USB and FireWire error codes (ADR-96).
+    "IOUSBFamily-headers",
+    "IOFireWireFamily-headers",
+    "IOKitUser-headers",
+    "CoreFoundation-headers",
+    "CarbonHeaders-headers",
+    "libdispatch-headers",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libsystem_kernel.a"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-common", "-fno-stack-protector", "-fno-stack-check",
+    "-fno-builtin-calloc", "-momit-leaf-frame-pointer",
+    "-DLIBSYSCALL_INTERFACE", "-D__DARWIN_VERS_1050=1", "-DNO_SYSCALL_LEGACY", "-DSYSCALL_PRE1050",
+    "-DCF_OPEN_SOURCE", "-DCF_EXCLUDE_CSTD_HEADERS", "-DDEBUG", "-D_FORTIFY_SOURCE=0",
+    "-Wmost", "-Wformat=2", "-Wno-int-conversion", "-Werror",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=gnu11", "-Os",
+    "-fno-common", "-fno-stack-protector", "-fno-stack-check",
+    "-fno-builtin-calloc", "-momit-leaf-frame-pointer",
+    "-DLIBSYSCALL_INTERFACE", "-D__DARWIN_VERS_1050=1", "-DNO_SYSCALL_LEGACY",
+    "-DCF_OPEN_SOURCE", "-DCF_EXCLUDE_CSTD_HEADERS", "-DDEBUG", "-D_FORTIFY_SOURCE=0",
+    "-Wmost", "-Wformat=2", "-Wno-int-conversion", "-Werror",
+]
+
+# OTHER_CFLAGS reaches the project's own sources only: Apple compiles the
+# generated stubs with compile-syscalls.pl's short list, and there the flag
+# would make `$SYSCALL_CONSTRUCT_MDEP(6)` one identifier, so the macro would
+# not expand. A generated source matches no `files` pattern.
+[[file_flags]]
+files  = ["**"]
+cflags = ["-fdollars-in-identifiers"]
+
+# gethostuuid.h marks a declaration unavailable on bridgeOS, a platform
+# upstream clang does not know (it ignores the attribute and warns).
+[[file_flags]]
+files  = ["wrappers/gethostuuid.c"]
+cflags = ["-Wno-availability"]
+
+[[file_flags]]
+files  = [
+    "wrappers/skywalk/cpu_copy_in_cksum_gen.c",
+    "wrappers/skywalk/cpu_in_cksum_gen.c",
+    "wrappers/skywalk/os_channel.c",
+    "wrappers/skywalk/os_channel_event.c",
+    "wrappers/skywalk/os_nexus.c",
+    "wrappers/skywalk/os_packet.c",
+]
+cflags = ["-fno-builtin"]
+
+[[generate]]
+outputs = ["mach/mach_port_internal.h"]
+inputs  = ["mach/mach_port.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/mach_vm_internal.h"]
+inputs  = ["mach/mach_vm.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/task_internal.h"]
+inputs  = ["mach/task.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/thread_act_internal.h"]
+inputs  = ["mach/thread_act.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = ["mach/vm_map_internal.h"]
+inputs  = ["mach/vm_map.defs"]
+argv    = ["mig", "-novouchers", "-arch", "armv7", "-header", "$out", "-user", "/dev/null", "-server", "/dev/null", "-I$tree/Kernel/xnu/osfmk", "$in"]
+
+[[generate]]
+outputs = [
+    "syscalls/SYS.h",
+    "syscalls/custom.S",
+    "syscalls/stubs.S",
+    "syscalls/__fork.S",
+    "syscalls/__getpid.S",
+    "syscalls/__gettimeofday.S",
+    "syscalls/__kdebug_trace_string.S",
+    "syscalls/__lseek.S",
+    "syscalls/__pipe.S",
+    "syscalls/__ptrace.S",
+    "syscalls/__sigaltstack.S",
+    "syscalls/__sigreturn.S",
+    "syscalls/__syscall.S",
+    "syscalls/__thread_selfid.S",
+    "syscalls/__thread_selfusage.S",
+    "syscalls/__vfork.S",
+]
+tool    = "forge"
+argv    = ["syscalls", "stubs", "$tree/Kernel/xnu/bsd/kern/syscalls.master", "$src", "MacOSX", "$out"]
+
+# Headers Apple's build finds outside the project: asm_help.h and reg_help.h
+# are in the SDK's usr/include (installed by Apple's architecture project, of
+# which xnu carries the kernel's copy), machine_machdep.h in Kernel.framework, and
+# ptrcheck.h ships with Apple's clang. xnu carries each, so they are taken
+# from the pinned tree into this component's gen/, which its compiles search,
+# and staged nowhere.
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[[generate]]
+outputs = ["arm64/machine_machdep.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/arm64/machine_machdep.h", "$out"]
+
+[[generate]]
+outputs = ["ptrcheck.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/ptrcheck.h", "$out"]

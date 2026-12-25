@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: dyld/glue.c defines fallback fprintf, __stdoutp/__stderrp and
+# Block runtime symbols for builds whose static libSystem lacks them. The
+# dyld executable links the real libc_dyld (stdio fprintf, findfp) and
+# libclosure_static (blocks data/runtime), so those definitions collide at
+# link (ADR-134).
+--- a/dyld/glue.c
++++ b/dyld/glue.c
+@@ -122,20 +122,6 @@
+ }
+ 
+ 
+-// called by misc code, assume using stderr
+-int	fprintf(FILE* file, const char* format, ...)
+-{
+-	va_list	list;
+-	va_start(list, format);
+-#if TARGET_OS_EXCLAVEKIT
+-    vfprintf(file, format, list);
+-#else
+-	_simple_vdprintf(STDERR_FILENO, format, list);
+-#endif
+-	va_end(list);
+-	return 0;
+-}
+-
+ // called by LIBC_ABORT
+ void abort_report_np(const char* format, ...)
+ {
+@@ -240,9 +240,5 @@
+ #endif // !TARGET_OS_EXCLAVEKIT
+ 
+-// _pthread_reap_thread calls fprintf(stderr).
+-// We map fprint to _simple_vdprintf and ignore FILE* stream, so ok for it to be NULL
+-FILE* __stderrp = NULL;
+-FILE* __stdoutp = NULL;
+ 
+ 
+ #if 0
+@@ -868,23 +868,7 @@
+ #endif  // TARGET_OS_SIMULATOR
+ 
+ 
+-void* _NSConcreteStackBlock[32];
+-void* _NSConcreteGlobalBlock[32];
+-
+-extern void _Block_object_assign(void * p1, const void * p2, const int p3);
+-void _Block_object_assign(void * p1, const void * p2, const int p3)
+-{
+-    halt("_Block_object_assign()", NULL);
+-}
+-
+-extern void _Block_object_dispose(const void* object, int flags);
+-void _Block_object_dispose(const void* object, int flags)
+-{
+-    // only support stack blocks in dyld: BLOCK_FIELD_IS_BYREF=8
+-    if ( flags != 8 )
+-        halt("_Block_object_dispose()", NULL);
+-}
+ 
+ 
+ 
+ #if !TARGET_OS_SIMULATOR

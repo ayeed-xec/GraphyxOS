@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: bsd/kern/kern_exec.c:193 and bsd/net/necp_client.c include
+#      <CodeSignature/Entitlements.h>, a header of Apple's closed code signing
+#      component that no open-source project publishes and the pinned XNU does
+#      not carry. The kernel reads four names from it
+#      (kCSWebBrowser{Host,GPU,Network,WebContent}Entitlement,
+#      kern_exec.c:1790-1793 and necp_client.c:12241); the patch adds a header
+#      of ours that defines those four as the entitlement keys Apple documents
+#      publicly for BrowserEngineKit, which keeps the vendored tree pristine
+#      (ADR-10) and both translation units whole.
+# fate: delete when a code signing component of ours (S12) installs the header,
+#       or when the xnu pin moves to a tree that carries it.
+--- /dev/null
++++ b/EXTERNAL_HEADERS/CodeSignature/Entitlements.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++
++/*
++ * CodeSignature/Entitlements.h - the entitlement names XNU reads from the code
++ * signing component.
++ *
++ * This is not Apple's header: that one belongs to a closed component and was
++ * not consulted. It defines the four names the vendored kernel uses
++ * (bsd/kern/kern_exec.c, where exec marks a process as part of a web browser
++ * engine, and bsd/net/necp_client.c) and nothing more. The values are the
++ * entitlement keys of Apple's public BrowserEngineKit documentation
++ * ("Web Browser Engine Entitlement", and the rendering, networking and web
++ * content process entitlements), which is where an application's signature
++ * carries them.
++ */
++
++#ifndef _CODESIGNATURE_ENTITLEMENTS_H_
++#define _CODESIGNATURE_ENTITLEMENTS_H_
++
++/* The browser application that hosts the engine's extension processes. */
++#define kCSWebBrowserHostEntitlement       "com.apple.developer.web-browser-engine.host"
++/* Its GPU (rendering) extension process. */
++#define kCSWebBrowserGPUEntitlement        "com.apple.developer.web-browser-engine.rendering"
++/* Its networking extension process. */
++#define kCSWebBrowserNetworkEntitlement    "com.apple.developer.web-browser-engine.networking"
++/* Its web content extension process. */
++#define kCSWebBrowserWebContentEntitlement "com.apple.developer.web-browser-engine.webcontent"
++
++#endif /* _CODESIGNATURE_ENTITLEMENTS_H_ */

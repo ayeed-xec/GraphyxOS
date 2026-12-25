@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# MacTypes.h and the three headers CarbonHeaders installs with it into
+# usr/include. Headers only (ADR-96).
+name    = "CarbonHeaders-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/CarbonHeaders"
+install_list = "Manifests/CarbonHeaders-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

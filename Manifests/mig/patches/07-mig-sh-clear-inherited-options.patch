@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mig.sh reads the variables its options set without ever clearing
+#      them, so one in the environment acts as an option nobody gave: an
+#      exported `target` overrides -arch (BUG-32's fix tests whether it is
+#      set), `header` or `sawMD` change the depfile, `migflags` reaches
+#      migcom. Unset them all before the options are read.
+# fate: upstream
+diff -u a/migcom.tproj/mig.sh b/migcom.tproj/mig.sh
+--- a/migcom.tproj/mig.sh
++++ b/migcom.tproj/mig.sh
+@@ -75,6 +75,11 @@
+ scriptRoot=$(dirname "$scriptPath")
+ migcomPath=$(realpath "${scriptRoot}/../libexec/migcom")
+ 
++# Every variable the options below set starts unset, so one inherited from
++# the environment (target, header, sawMD, ...) cannot act as an option that
++# was never given.
++unset sdkRoot target migflags sawI sawMD user server header sheader iheader dheader iSysRootParm
++
+ if [ -n "${SDKROOT}" ]; then
+ 	sdkRoot="${SDKROOT}";
+ fi

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# types.plist as "plutil -convert binary1" must write it, assembled by hand
+# from the bplist00 format: the container first, then a dictionary's keys and
+# then its values, each string and number once, keys in document order.
+# "N @O" is object N at file offset O.
+62 70 6c 69 73 74 30 30                             # "bplist00"
+d3 01 02 03 04 05 06                                # 0 @8: dict of 3: keys 1 2 3, values 4 5 6
+51 62                                               # 1 @15: "b"
+5f 10 0f 43 46 42 75 6e 64 6c 65 56 65 72 73 69 6f 6e   # 2 @17: "CFBundleVersion", length 15 as an integer
+51 61                                               # 3 @35: "a"
+68 00 78 00 20 00 26 00 20 00 79 00 20 26 3a 00 20  # 4 @37: UTF-16 "x & y U+263A ", 8 units
+56 32 35 2e 35 2e 30                                # 5 @54: "25.5.0"
+ab 07 08 09 0a 0b 0c 0d 0e 05 0f 10                 # 6 @61: array of 11; its "25.5.0" is object 5
+10 01                                               # 7 @73: 1
+13 ff ff ff ff ff ff ff ff                          # 8 @75: -1, negative numbers take 8 bytes
+11 01 2c                                            # 9 @84: 300
+23 3f f8 00 00 00 00 00 00                          # 10 @87: 1.5
+09                                                  # 11 @96: true
+08                                                  # 12 @97: false
+33 41 c8 69 f6 60 00 00 00                          # 13 @98: 819195072 s after 2001-01-01
+44 00 01 02 ff                                      # 14 @107: data
+d0                                                  # 15 @112: empty dict
+a0                                                  # 16 @113: empty array
+08 0f 11 23 25 36 3d 49 4b 54 57 60 61 62 6b 70 71  # @114: the 17 offsets, 1 byte each
+00 00 00 00 00 00 01 01                             # trailer: offsets 1 byte, references 1 byte
+00 00 00 00 00 00 00 11                             # 17 objects
+00 00 00 00 00 00 00 00                             # top object 0
+00 00 00 00 00 00 00 72                             # offset table at 114

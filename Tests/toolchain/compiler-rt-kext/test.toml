@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The kernel builtins archive (Tools/toolchain/compiler-rt-kext.sh), which
+# xnu's link names as -lcc_kext: universal for x86_64, arm64 and arm64e,
+# self-contained but for panic(), and found by the stage-1 ld64 both by path
+# and through the clang driver; without it the same link fails.
+name   = "compiler-rt-kext"
+kind   = "script"
+run    = "bash run.sh"
+expect = "compiler-rt-kext: 69 checks passed, 0 failed"
