@@ -180,6 +180,9 @@ static struct service *service_start(bool activate_peers)
     task_enter(service->task);
     service->listener = xpc_connection_create(NULL, NULL);
     xpc_connection_set_event_handler(service->listener, ^(xpc_object_t event) {
+      /* Before it is activated: a peer's own events come on another queue, and
+       * a case that has seen them counts on finding the peer here. */
+      box_put(peers, event);
       if (xpc_get_type(event) == XPC_TYPE_CONNECTION) {
           xpc_connection_set_event_handler(event, ^(xpc_object_t message) {
             box_put(messages, message);
@@ -192,7 +195,6 @@ static struct service *service_start(bool activate_peers)
               xpc_connection_activate(event);
           }
       }
-      box_put(peers, event);
     });
     xpc_connection_activate(service->listener);
     service->endpoint = xpc_endpoint_create(service->listener);
