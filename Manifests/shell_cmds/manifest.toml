@@ -48,10 +48,10 @@ include_dirs = ["sh", "sh/bltin", "kill", "test", "printf"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-DSHELL", "-Wno-deprecated-non-prototype", "-Wno-implicit-function-declaration", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types"]
+cflags = ["-DSHELL"]
 
 [flags.arm64-graphyx]
-cflags = ["-DSHELL", "-Wno-deprecated-non-prototype", "-Wno-implicit-function-declaration", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types"]
+cflags = ["-DSHELL"]
 
 [deps]
 internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libedit", "libSystem"]
