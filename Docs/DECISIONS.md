@@ -4482,6 +4482,9 @@ calling any `vproc_` function, and the header is staged by
 removes the unused include; CoreFoundation is back to the two libraries the
 `Tests/userland/CoreFoundation` check requires.
 
+**Amended by ADR-184:** libSystem now re-exports `libcorecrypto`, so
+CoreFoundation loads `libSystem.B.dylib` alone and the check requires that.
+
 ### ADR-180 — CFMachPort, CFMessagePort and CFXML headers come from CF-Lite
 
 **Accepted.** The swift-corelibs-foundation 6.4.4 tree registers
