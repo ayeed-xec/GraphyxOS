@@ -610,3 +610,15 @@ tree       = "83fe8d53a18da547da00a070f32fcb2163766fec"
 license    = "BSD-4-Clause"
 provenance = "Manifests/libtermcap/PROVENANCE"
 patches    = "Manifests/libtermcap/patches"
+
+[[vendor]]
+name       = "ncurses"
+path       = "Libraries/ncurses"
+upstream   = "https://github.com/apple-oss-distributions/ncurses"
+tag        = "ncurses-79"
+commit     = "1d2f7b26157890a542d967be0d1236e7a97f8f5b"
+tree       = "0000000000000000000000000000000000000000"
+license    = "MIT"
+provenance = "Manifests/ncurses/PROVENANCE"
+patches    = "none"
+prune      = ["Ada95", "c++", "doc", "man", "progs", "test", "config.guess", "config.sub"]

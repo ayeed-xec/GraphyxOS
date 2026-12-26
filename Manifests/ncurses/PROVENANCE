@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/ncurses.git
+* Tag: ncurses-79
+* Commit: 1d2f7b26157890a542d967be0d1236e7a97f8f5b
+* License: MIT (ncurses X11-style permission notice; COPYING)
+* Local patches: none
+* Tree: Libraries/ncurses, pruned of Ada95, c++, doc, man, progs and test
+  (not built or installed; test/package and Ada95/package carry Debian GPL
+  licence notices, and progs builds tic which GRAPHYX does not ship), and of
+  config.guess/config.sub (unused by the forge build).
