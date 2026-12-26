@@ -4,7 +4,8 @@
 #
 # Boot/mkapfs: images of several directories and sizes, each read back by
 # check.c, which also accounts for every block; what must be refused; and the
-# same bytes for the same directory. On macOS, fsck_apfs judges them too.
+# same bytes for the same directory. On macOS, fsck_apfs judges them too, and
+# the kernel mounts them.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -37,28 +38,38 @@ result() { # result <name> <status>
 	fi
 }
 
-# macOS makes a second device, of the container's volumes, as soon as it sees the
-# image, and lists the two by number, so the image's own is not always the first.
+# The image's own device is the first that hdiutil lists; the container's follow.
 fsck() { # fsck <image>
-	local disk="" device status=0
+	local disk status=0
 	[ "$(uname -s)" = Darwin ] || return 0
 	hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage "$1" >"$1.devices"
-	while read -r device _; do
-		if cmp -s <(head -c 4096 "$1") <(dd if="${device/disk/rdisk}" bs=4096 count=1 2>/dev/null); then
-			disk=$device
-		fi
-	done <"$1.devices"
-	if [ -n "$disk" ]; then
-		/sbin/fsck_apfs -n "$disk" >"$1.fsck" 2>&1 || status=1
-	else
-		echo "error: no device has the image's first block" >"$1.fsck"
-	fi
+	read -r disk _ <"$1.devices"
+	/sbin/fsck_apfs -n "$disk" >"$1.fsck" 2>&1 || status=1
 	if grep -iE 'warning|error|invalid' "$1.fsck"; then
 		status=1
 		cat "$1.devices"
 	fi
-	read -r device _ <"$1.devices"
-	hdiutil detach "${disk:-$device}" >/dev/null
+	hdiutil detach "$disk" >/dev/null
+	return "$status"
+}
+
+# fsck_apfs passes containers that the kernel of macOS does not mount, so it has to
+# do that too, and show the names, the contents and the links of the directory.
+contents() { # contents <directory>
+	(cd "$1" && find . | LC_ALL=C sort &&
+		find . -type f -exec cksum {} + | LC_ALL=C sort &&
+		find . -type l -exec readlink {} \; | LC_ALL=C sort)
+}
+mounted() { # mounted <image> <directory>
+	local at=$1.mounted status=0
+	[ "$(uname -s)" = Darwin ] || return 0
+	mkdir "$at"
+	hdiutil attach -readonly -nobrowse -mountpoint "$at" \
+		-imagekey diskimage-class=CRawDiskImage "$1" >"$1.volumes" || return 1
+	contents "$at" >"$1.shown"
+	contents "$2" >"$1.wanted"
+	cmp "$1.shown" "$1.wanted" || status=1
+	hdiutil detach "$at" >/dev/null
 	return "$status"
 }
 
@@ -67,7 +78,7 @@ good() { # good <name> <directory> [option]...
 	shift 2
 	"$dir/mkapfs" "$@" "$from" "$dir/$name.img" &&
 		"$dir/check" "$dir/$name.img" "$from" >"$dir/$name.log" &&
-		fsck "$dir/$name.img" || status=1
+		fsck "$dir/$name.img" && mounted "$dir/$name.img" "$from" || status=1
 	[ "$status" -eq 0 ] || head -30 "$dir/$name.log" "$dir/$name.img.fsck" 2>/dev/null || true
 	result "$name" "$status"
 }
@@ -134,6 +145,55 @@ else
 	elsewhere 1 "an image of 20000 MiB takes its whole size"
 fi
 
+# The sizes that newfs_apfs of macOS gives a container: descriptor and data blocks, volumes,
+# nodes for each of them, nodes of the pool's queue and of the main one, pool blocks.
+number() { # number <image> <offset> <bytes>
+	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
+}
+sizes() { # sizes <image> <first block of the space manager>
+	local space=$(($2 * 4096))
+	echo "$(number "$1" 104 4) $(number "$1" 108 4) $(number "$1" 180 4) $(number "$1" 1316 4)" \
+		"$(number "$1" $((space + 224)) 2) $(number "$1" $((space + 264)) 2)" \
+		"$(number "$1" $((space + 152)) 8)"
+}
+while read -r mebibytes want; do
+	if [ "$(uname -s)" != Linux ] && [ "$mebibytes" -gt 1024 ]; then
+		elsewhere 1 "an image of $mebibytes MiB takes its whole size"
+		continue
+	fi
+	status=0
+	"$dir/mkapfs" -s "$mebibytes" "$dir/none" "$dir/size-$mebibytes.img"
+	have=$(sizes "$dir/size-$mebibytes.img" $((1 + ${want%% *})))
+	if [ "$have" != "$want" ]; then
+		echo "mkapfs: $mebibytes MiB: $have, and macOS writes $want"
+		status=1
+	fi
+	result "size-$mebibytes" "$status"
+done <<-SIZES
+	4 8 52 1 1 1 1 6
+	17 8 52 1 1 1 1 6
+	18 8 124 1 3 1 3 6
+	64 8 160 1 4 1 4 6
+	96 8 232 1 6 1 6 6
+	128 8 304 1 8 1 8 6
+	129 8 304 1 8 1 8 9
+	256 8 332 1 8 1 15 9
+	512 8 388 1 8 1 29 15
+	576 12 660 2 8 1 33 18
+	1024 16 992 2 8 1 116 27
+	2048 24 1964 4 8 1 231 51
+	4096 48 4112 8 8 1 512 99
+	8192 68 6160 16 8 1 512 195
+	16384 108 10256 32 8 1 512 390
+	32768 188 18448 64 8 1 512 777
+	51200 280 27672 100 8 3 512 1212
+	131072 280 27672 100 8 3 512 3099
+SIZES
+# At the edges of those, macOS takes the container.
+good smallest "$dir/none" -s 4
+good below "$dir/none" -s 17
+good above "$dir/none" -s 18
+
 # The same directory at another path, copied at another time.
 cp -R "$dir/tree/usr" "$dir/usr-1"
 sleep 1
@@ -180,6 +240,7 @@ fi
 mkfifo "$dir/pipe/fifo"
 refused fifo "not a file" "$dir/pipe"
 refused small "does not fit" "$dir/large" -s 100
+refused tiny "at least 4 MiB" "$dir/none" -s 3
 refused huge "too large" "$dir/none" -s 4000000
 refused size "not a size" "$dir/none" -s 1x
 refused missing "No such file" "$dir/not-there"
@@ -192,8 +253,11 @@ damaged() { # damaged <name> <block> <byte>
 	if "$dir/check" "$dir/$1.img" "$dir/usr-1" >"$dir/$1.log"; then status=1; fi
 	result "$1" "$status"
 }
-damaged bitmap 150 '\0376'
-damaged contents 155 X
+# After the checkpoint area and the pool's 16 bitmaps: a block of chunks, the chunk's
+# bitmap, room for two more of each, and the first file.
+pool=$((1 + $(number "$dir/usr-1.img" 104 4) + $(number "$dir/usr-1.img" 108 4) + 16))
+damaged bitmap $((pool + 1)) '\0376'
+damaged contents $((pool + 6)) X
 
 echo "mkapfs: $passed passed, $failed failed, $other not possible here"
 [ "$failed" -eq 0 ]

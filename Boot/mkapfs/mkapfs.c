@@ -6,8 +6,8 @@
  *
  * Writes an APFS container with one volume that holds a copy of a directory. -c makes the volume
  * case-sensitive, -n names it, and -s gives its size, which otherwise is the smallest whole number
- * of mebibytes that fits. -z compresses the files that become smaller by a block or more, the way
- * macOS keeps the files of its own system volume.
+ * of mebibytes that fits, and 4 or more. -z compresses the files that become smaller by a block or
+ * more, the way macOS keeps the files of its own system volume.
  *
  * Everything belongs to root:wheel. The same directory gives the same image: entries are taken in
  * the order of their names, a time after SOURCE_DATE_EPOCH is replaced by it, and the UUIDs come
@@ -1011,33 +1011,66 @@ struct layout {
     uint32_t cibs;
     uint32_t descriptors;
     uint32_t data;
+    uint32_t volumes;
+    uint32_t main_queue, pool_queue; /* the most nodes of each queue */
+    uint32_t volume_nodes;
     uint64_t pool_bitmaps;
     uint64_t pool;
     uint64_t pool_blocks;
     uint64_t content;
 };
 
-/* The sizes of the two rings are those macOS gives containers of 32, 64 and 576 MiB. */
+/* macOS opens no container smaller than this, its own included. */
+#define MIN_MEBIBYTES 4
+/* Records in a leaf of a free queue, objects in a block of a checkpoint map. */
+#define QUEUE_LEAF_RECORDS 142
+#define MAP_OBJECTS 101
+#define QUEUE_NODES_MAX 512
+#define VOLUME_NODES_MAX 8
+#define VOLUME_TREES 8
+#define CHECKPOINTS 4
+#define BLOCKS_PER_VOLUME 131072 /* 512 MiB */
+#define BLOCKS_PER_GIB 262144
+
+/* The nodes of a queue with a leaf for every `per_leaf` blocks; two leaves take a root as well. */
+static uint32_t queue_nodes(uint64_t blocks, uint32_t per_leaf)
+{
+    const uint64_t leaves = (blocks + per_leaf - 1) / per_leaf;
+
+    return (uint32_t)(leaves == 2 ? 3 : leaves > QUEUE_NODES_MAX ? QUEUE_NODES_MAX : leaves);
+}
+
+/*
+ * The sizes macOS gives a container, found by formatting ones of 4 MiB to 128 GiB (ADR-185).
+ * The rings hold four checkpoints. The data of one is the space manager, the reaper, a spare
+ * block, the two queues at their largest, and eight trees for each volume there may be;
+ * its descriptors are the maps of those objects and a superblock.
+ */
 static struct layout lay_out(uint64_t blocks)
 {
     struct layout l = {.blocks = blocks};
-    const uint64_t scale = (blocks + 147455) / 147456;
+    uint32_t records = 32, objects;
 
     l.chunks = (blocks + BLOCKS_PER_CHUNK - 1) / BLOCKS_PER_CHUNK;
     if (l.chunks > (uint64_t)MAX_CIBS * CHUNKS_PER_CIB || l.chunks * 3 > BLOCKS_PER_CHUNK / 2)
         die("the volume is too large");
     l.cibs = (uint32_t)((l.chunks + CHUNKS_PER_CIB - 1) / CHUNKS_PER_CIB);
-    if (blocks <= 16384) {
-        l.descriptors = 8;
-        l.data = blocks <= 8192 ? 124 : 160;
-    }
-    else {
-        l.descriptors = (uint32_t)(12 * scale);
-        l.data = (uint32_t)(660 * scale);
-    }
+    l.pool_blocks = 3 * (l.chunks + l.cibs);
+    l.volumes = (uint32_t)((blocks + BLOCKS_PER_VOLUME - 1) / BLOCKS_PER_VOLUME);
+    if (l.volumes > APFS_NX_MAX_FILE_SYSTEMS)
+        l.volumes = APFS_NX_MAX_FILE_SYSTEMS;
+    if (blocks >= 4ull * BLOCKS_PER_GIB)
+        records = 8;
+    else if (blocks >= BLOCKS_PER_GIB)
+        records = 16;
+    l.main_queue = queue_nodes(blocks, QUEUE_LEAF_RECORDS * records);
+    l.pool_queue = queue_nodes(l.pool_blocks, QUEUE_LEAF_RECORDS * 8);
+    l.volume_nodes = l.main_queue < VOLUME_NODES_MAX ? l.main_queue : VOLUME_NODES_MAX;
+    objects = 3 + l.main_queue + l.pool_queue + VOLUME_TREES * l.volume_nodes * l.volumes;
+    l.data = CHECKPOINTS * objects;
+    l.descriptors = CHECKPOINTS * ((objects + MAP_OBJECTS - 1) / MAP_OBJECTS + 1);
     l.pool_bitmaps = 1 + (uint64_t)l.descriptors + l.data;
     l.pool = l.pool_bitmaps + POOL_BITMAPS;
-    l.pool_blocks = 3 * (l.chunks + l.cibs);
     l.content = l.pool + l.pool_blocks;
     return l;
 }
@@ -1106,14 +1139,6 @@ static void set_bits(unsigned char *bits, uint64_t count)
         bits[count / 8] = (unsigned char)((1u << count % 8) - 1);
 }
 
-/* How large a queue of freed blocks may grow, near what macOS allows a container of the size. */
-static uint16_t main_queue_limit(uint64_t blocks)
-{
-    const uint64_t n = (blocks + 4499) / 4500;
-
-    return (uint16_t)(n < 3 ? 3 : n > 0xffff ? 0xffff : n);
-}
-
 /* Every block before `used` is in use, and none after it. */
 static void write_space(const struct layout *l, uint64_t used)
 {
@@ -1142,9 +1167,9 @@ static void write_space(const struct layout *l, uint64_t used)
     s->pool_bitmaps = l->pool_bitmaps;
     s->pool = l->pool;
     s->queues[0].tree = POOL_QUEUE_OID;
-    s->queues[0].node_limit = 1;
+    s->queues[0].node_limit = (uint16_t)l->pool_queue;
     s->queues[1].tree = MAIN_QUEUE_OID;
-    s->queues[1].node_limit = main_queue_limit(l->blocks);
+    s->queues[1].node_limit = (uint16_t)l->main_queue;
     s->pool_xids = SPACEMAN_XIDS;
     s->pool_current = SPACEMAN_BITMAPS;
     s->pool_next = SPACEMAN_NEXT;
@@ -1276,15 +1301,10 @@ static void write_checkpoint(const struct layout *l, const struct metadata *m, u
     b.s.nx_spaceman_oid = SPACEMAN_OID;
     b.s.nx_omap_oid = map;
     b.s.nx_reaper_oid = REAPER_OID;
-    /* One volume for each 512 MiB, and at least one. */
-    b.s.nx_max_file_systems = (uint32_t)((l->blocks + 131071) / 131072);
-    if (b.s.nx_max_file_systems > APFS_NX_MAX_FILE_SYSTEMS)
-        b.s.nx_max_file_systems = APFS_NX_MAX_FILE_SYSTEMS;
+    b.s.nx_max_file_systems = l->volumes;
     b.s.nx_fs_oid[0] = VOLUME_OID;
     /* The least room for checkpoint data, the structures a volume may have there, version 1. */
-    b.s.nx_ephemeral_info[0] =
-        (uint64_t)(l->blocks > BLOCKS_PER_CHUNK ? 8 : main_queue_limit(l->blocks)) << 32 |
-        4u << 16 | 1;
+    b.s.nx_ephemeral_info[0] = (uint64_t)l->volume_nodes << 32 | 4u << 16 | 1;
     seal(&b, APFS_OID_NX_SUPERBLOCK, APFS_OBJ_EPHEMERAL | APFS_TYPE_NX_SUPERBLOCK, 0);
     write_at(&b, BLOCK, 2);
     write_at(&b, BLOCK, 0);
@@ -1366,6 +1386,8 @@ int main(int argc, char **argv)
             mebibytes = strtoull(optarg, &end, 10);
             if (*end != 0 || mebibytes == 0 || mebibytes > UINT32_MAX)
                 die("%s: not a size in mebibytes", optarg);
+            if (mebibytes < MIN_MEBIBYTES)
+                die("a container takes at least %d MiB", MIN_MEBIBYTES);
             break;
         case 'z':
             compress = 1;
@@ -1403,6 +1425,7 @@ int main(int argc, char **argv)
     metadata_blocks = m.count;
     if (mebibytes == 0) {
         /* The fixed part grows with the size it is for. */
+        mebibytes = MIN_MEBIBYTES - 1;
         do {
             l = lay_out(++mebibytes * 256);
         } while (l.content + content_blocks + metadata_blocks > l.blocks);

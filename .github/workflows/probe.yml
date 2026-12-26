@@ -15,19 +15,9 @@ jobs:
       - run: |
           set +e
           sw_vers
+          mkdir out none
           Boot/mkapfs/build.sh --out "$PWD/mk"
-          mkdir none
-          try() {
-            hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage "$2" >dev
-            first=$(awk 'NR==1{print $1}' dev); last=$(awk 'END{print $1}' dev)
-            echo "== $1 $(tr -s ' \t' ' ' <dev | tr '\n' ';')"
-            for d in "$first" "$last"; do
-              /sbin/fsck_apfs -n "$d" >out 2>&1; echo "fsck $d: $?"
-              grep -iE 'error|warning|OK' out | head -4
-            done
-            hdiutil detach "$first" -force >/dev/null
-          }
-          mkdir out some; echo hello >some/file
+          BUILD_DIR=$PWD/suite Tests/host/mkapfs/run.sh; echo "SUITE $?"
           cat >show.py <<'P'
           import struct,sys,mmap
           for nm in sys.argv[1:]:
@@ -49,12 +39,15 @@ jobs:
                       for f in range(3): print('  FQ',u('QQQHHIQ',k+200+40*f))
                       print('  tail',u('6I2Q',k+320))
           P
-          for k in 4500 4501 9000 9001 13500 13501 32768 32769 36000 36001 131072 131073 147456 262144 262145 393217 524288 1048576 2097152 4194304 8388608 13107200 16777216 26214400 33554432; do
-            mkfile -n $((k * 4))k out/n$k.img
-            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage out/n$k.img | awk 'NR==1{print $1}')
+          for m in 7 35 36 53 54 71 72 511 513 700 1000 1023 1025 1500 1700 3000 4000 4095 4097 48000 48127 48128 48129 60000 98000; do
+            mkfile -n ${m}m out/n$m.img
+            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage out/n$m.img | awk 'NR==1{print $1}')
             newfs_apfs -v Probe "$d"
             hdiutil detach "$d" -force >/dev/null
-            python3 show.py out/n$k.img
-            rm "out/n$k.img"
+            f() { sed -E "s/ xid.* desc / desc /; s/descidx.*//; s/^LAYOUT [^ ]*//; s/^  FQ .[0-9]+, [0-9]+, [0-9]+, ([0-9]+).*/ \\1/; s/.*ipblk .([0-9]+).*/ \\1/" | grep -v 'EPH\|SM\|tail' | tr '\n' ' '; }
+            a=$(python3 show.py out/n$m.img | f)
+            rm "out/n$m.img"
+            ./mk -s $m none out/o$m.img; b=$(python3 show.py out/o$m.img | f); rm "out/o$m.img"
+            [ "$a" = "$b" ] && echo "SAME $m $a" || echo "DIFFERS $m: $a / $b"
           done
           true
