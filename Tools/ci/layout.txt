@@ -71,6 +71,7 @@ group Libraries
 comp  Libraries/libhello
 comp  Libraries/libedit
 comp  Libraries/ncurses
+comp  Libraries/libtermcap
 comp  Libraries/libcorecrypto
 comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem

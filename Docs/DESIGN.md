@@ -154,6 +154,7 @@ graphyx/
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
 │   ├── libedit/                  Apple's libedit-65 line editing and history, vendored
 │   ├── ncurses/                  Apple's ncurses-79, widec libncurses.5.4.dylib (Docs/spec/ncurses-26.5.md)
+│   ├── libtermcap/               4.4BSD-Lite termcap, vendored for libedit (being retired)
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)
