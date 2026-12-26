@@ -27,14 +27,17 @@ jobs:
             done
             hdiutil detach "$first" -force >/dev/null
           }
-          for m in 1 2 4 8 11 12 15 16 17 18 19 20 24 32; do
+          for m in 32 20 18 17 16 12 8 5 4 3; do
             ./mk -s $m none ours$m.img; try "ours $m MiB" ours$m.img
           done
-          for m in 1 2 4 8 11 16 20 32; do
-            mkfile -n ${m}m apple$m.img
-            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage apple$m.img | awk 'NR==1{print $1}')
-            newfs_apfs -v Probe "$d"; echo "newfs $m: $?"
+          for k in 2052 2304 2560 2816 3000 3068 3072 3076 3328 3584 3840 4092; do
+            mkfile -n ${k}k a$k.img
+            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage a$k.img | awk 'NR==1{print $1}')
+            newfs_apfs -v Probe "$d"; echo "newfs $k: $?"
             hdiutil detach "$d" -force >/dev/null
-            try "apple $m MiB" apple$m.img
+            try "apple $k KiB" a$k.img
           done
+          ./mk -s 8 none w.img
+          hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage w.img; sleep 5
+          diskutil list; diskutil apfs list
           true
