@@ -90,7 +90,9 @@ for arch in "$@"; do
 		'^init: images exited with 0$' \
 		'^processes: 10 checks, 0 failed$' \
 		'^init: processes exited with 0$' \
-		'^init: 0 of 7 programs failed$' \
+		'^sh-ok$' \
+		'^init: sh exited with 0$' \
+		'^init: 0 of 8 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

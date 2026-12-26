@@ -322,6 +322,7 @@ commit     = "298787009e5432c5e4c378a077f98267077e3495"
 tree       = "a1ebe33640d70bee19bb80cd1ad1957be6647caf"
 license    = "APSL-2.0"
 provenance = "Manifests/shell_cmds/PROVENANCE"
+patches    = "Manifests/shell_cmds/patches"
 
 [[vendor]]
 name       = "file-cmds"

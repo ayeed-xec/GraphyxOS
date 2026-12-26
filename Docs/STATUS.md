@@ -2723,3 +2723,10 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   against are now in the tree (`Libraries/libcxx`, `Libraries/libcxxabi`, ADR-132); stage 1
   still builds clang and lld only.
 - CoreFoundation.framework (macOS 26.5 parity, ADR-174 to ADR-181) builds for x86_64 and arm64 from the pinned swift-corelibs-foundation 6.4.4 base with 87 sources; `Docs/spec/CoreFoundation-26.5.md` records it. Parity counts from `Docs/spec/CoreFoundation-exports.md`, checked by `Tools/ci/exports.sh` (wired into `Tools/ci/gates.sh`): total 2503; built 2348; gap-icu 12; gap-objc4 3; gap-daemon 45; gap-other 95. The public CFLocaleKeys aliases are exported through `-alias` flags (ADR-181). CFMachPort and CFMessagePort come from the CF-Lite patches (ADR-180); the CFXML public headers are staged from CF-Lite but the CFXML implementation is still a gap. Link gaps stay in `Manifests/known-gaps.toml` (ICU 79.1, Swift/objc4 bridging, sysdir, CFMessagePort's `bootstrap_*` under libxpc); the libdispatch `_dispatch_queue_attr_concurrent` alias (ADR-178) and libplatform's `_flsl` (ADR-177) are now exported (`forge test libdispatch` and `forge test libplatform`: `1 passed, 0 failed` each). Not yet run under GRAPHYX; PR #49 is superseded.
+- A2 shell step 1 (2026-12-26): `libtermcap.dylib` (4.4BSD-Lite termcap) and
+  `libedit.3.dylib` (apple libedit-65, ADR-190) build for x86_64 and arm64, and
+  `/bin/sh` from `Commands/shell_cmds/sh` builds and links them for both targets
+  with stock LLVM 21; `forge image -t <arch>-graphyx userland` includes all three
+  (43 Mach-O files). `Tests/images/userland/init.c` runs `sh -c 'echo sh-ok'` and
+  `Tests/boot/smoke-userland.sh` expects `sh-ok` and `init: sh exited with 0`. Not
+  yet booted here: the boot smokes are left to CI with the pinned LLVM.

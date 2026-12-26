@@ -45,11 +45,11 @@ install_name          = "/usr/lib/libedit.3.dylib"
 current_version       = "3.0.0"
 compatibility_version = "2.0.0"
 
-include_dirs = ["src", "local"]
+include_dirs = [".", "src", "local"]
+install_list = "Manifests/libedit/install.txt"
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [exports]
-headers = ["src/histedit.h", "src/editline/readline.h"]
 libs    = ["libedit.3.dylib"]
 
 [deps]

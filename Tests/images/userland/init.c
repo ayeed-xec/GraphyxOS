@@ -14,13 +14,15 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello", "hello-cli", "memory", "threads", "queues", "images", "processes",
+    "hello", "hello-cli", "memory", "threads", "queues", "images", "processes", "sh",
 };
 
 static int run(const char *name)
 {
     char path[64];
+    char *const sh_arguments[] = {path, "-c", "echo sh-ok", NULL};
     char *const arguments[] = {path, "one", "two", NULL};
+    char *const *argv = strcmp(name, "sh") == 0 ? sh_arguments : arguments;
     char *const environment[] = {"PATH=/usr/bin:/bin", "HOME=/", NULL};
     int status = 0;
     pid_t child;
@@ -29,7 +31,7 @@ static int run(const char *name)
     fflush(stdout);
     child = fork();
     if (child == 0) {
-        execve(path, arguments, environment);
+        execve(path, argv, environment);
         fprintf(stderr, "init: %s: %s\n", path, strerror(errno));
         _exit(127);
     }

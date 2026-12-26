@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers libedit installs under /usr/include, in the format
+# Tools/forge/src/install.rs parses: arch, flags, destination, source.
+# histedit.h from src/, readline.h under editline/ as sh's histedit.c includes.
+
+* - usr/include/histedit.h src/histedit.h
+* - usr/include/editline/readline.h src/editline/readline.h

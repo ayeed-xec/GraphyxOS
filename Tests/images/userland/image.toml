@@ -17,6 +17,7 @@ components = ["dyld", "libplugin"]
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
 "/bin/processes" = "test-processes"
+"/bin/sh"        = "sh"
 
 [directories]
 "/dev"             = "755"

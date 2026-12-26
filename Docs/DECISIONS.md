@@ -4718,3 +4718,20 @@ root, and writing.
 
 *Not yet:* a shared cache (dyld maps each library from its file), `launchd`, and an image
 of a whole system under `Images/`.
+
+### ADR-190 — The first shell uses 4.4BSD-Lite termcap, and commands take the kernel's headers
+
+**Accepted (2026-12-26, in the A2 shell session).** `Commands/shell_cmds/sh` needs line
+editing (`libedit-65`, apple-oss-distributions) and a terminal database. libedit's
+`terminal.c` calls only the six termcap functions, so the terminal library is the
+4.4BSD-Lite `libtermcap` (seven files, BSD-4-Clause) pinned from FreeBSD before ncurses
+replaced it, not ncurses' 342 files. libedit's Apple `config.h` is patched to drop the
+curses headers and wide-character paths and link `libtermcap`; Apple's pre-generated
+`local/` lists are compiled directly. The generated sh lists (`builtins`, `nodes`,
+`syntax`, `token`) are a patch series on the pinned shell_cmds tree.
+
+ADR-182's header-only kernel edge now also admits `commands`: `/bin/sh` and other
+commands compile against `sys/cdefs.h` and the rest of the SDK headers from `xnu-headers`,
+while any kernel component with code or a library stays fenced. The unit test
+`commands_may_depend_on_kernel_header_only_components` covers the edge; `commands`
+still cannot link kernel libraries.

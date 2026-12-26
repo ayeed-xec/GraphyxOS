@@ -1,9 +1,57 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-name    = "shell_cmds"
+# /bin/sh: the Almquist shell from apple-oss-distributions/shell_cmds-329,
+# linked to libedit.3.dylib and libSystem. The generated builtins, nodes,
+# syntax and token lists arrive through Manifests/shell_cmds/patches.
+name    = "sh"
 layer   = "commands"
 license = "APSL-2.0"
-state   = "incomplete"
+state   = "working"
 kind    = "executable"
-sources = []
+
+source_root = "Commands/shell_cmds"
+sources = [
+    "sh/alias.c",
+    "sh/arith_yacc.c",
+    "sh/arith_yylex.c",
+    "sh/cd.c",
+    "sh/error.c",
+    "sh/eval.c",
+    "sh/exec.c",
+    "sh/expand.c",
+    "sh/histedit.c",
+    "sh/input.c",
+    "sh/jobs.c",
+    "sh/mail.c",
+    "sh/main.c",
+    "sh/memalloc.c",
+    "sh/miscbltin.c",
+    "sh/mystring.c",
+    "sh/options.c",
+    "sh/output.c",
+    "sh/parser.c",
+    "sh/redir.c",
+    "sh/show.c",
+    "sh/trap.c",
+    "sh/var.c",
+    "sh/builtins.c",
+    "sh/nodes.c",
+    "sh/syntax.c",
+    "sh/bltin/echo.c",
+    "kill/kill.c",
+    "test/test.c",
+    "printf/printf.c",
+]
+
+include_dirs = ["sh", "sh/bltin", "kill", "test", "printf"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DSHELL", "-Wno-deprecated-non-prototype", "-Wno-implicit-function-declaration", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types"]
+
+[flags.arm64-graphyx]
+cflags = ["-DSHELL", "-Wno-deprecated-non-prototype", "-Wno-implicit-function-declaration", "-Wno-int-conversion", "-Wno-incompatible-function-pointer-types"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libedit", "libSystem"]
