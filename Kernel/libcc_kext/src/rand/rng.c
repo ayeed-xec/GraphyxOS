@@ -4,7 +4,8 @@
 /*
  * The kernel-facing random interface. In a kernel whose PRNG is running,
  * ccrng_get() is that PRNG (kprng.c), which the kernel seeds and keeps fed.
- * Everywhere else it is the instance in this file: a single CTR_DRBG/AES-256
+ * In a user process it is that process's own generator (user_rng.c). Everywhere
+ * else it is the instance in this file: a single CTR_DRBG/AES-256
  * (NIST SP 800-90A Rev 1 section 10.2.1 with the derivation function) behind
  * `struct ccrng_state`, plus unbiased ranged draws. The entropy is supplied by
  * the caller (`ccrng_seed`/`ccrng_reseed`); this file only expands it. No
@@ -24,6 +25,17 @@
 #include <corecrypto/ccrand.h>
 
 #include <corecrypto/ccmem.h>
+
+#include "user_rng.h"
+
+#if defined(CC_USERSPACE)
+
+struct ccrng_state *ccrng_get(void)
+{
+    return user_rng();
+}
+
+#else
 
 static struct ccctrdrbg_info system_info;
 static struct ccctrdrbg_state system_drbg;
@@ -113,6 +125,8 @@ int ccrng_reseed(size_t entropy_len, const void *entropy, size_t additional_len,
     return ccctrdrbg_reseed(&system_info, &system_drbg, entropy_len, entropy, additional_len,
                             additional);
 }
+
+#endif /* CC_USERSPACE */
 
 uint64_t ccrng_uniform(struct ccrng_state *rng, uint64_t bound)
 {

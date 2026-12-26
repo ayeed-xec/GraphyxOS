@@ -11,24 +11,20 @@
 
 #include "cc_cpu.h"
 #include "cc_cpu_x86.h"
+#include "commpage.h"
 
 #if defined(__aarch64__) && defined(__linux__) && !defined(__KERNEL__)
 #include <sys/auxv.h>
 #endif
 
-/* Hosted macOS user space: the kernel publishes the ARM features as sysctls. */
-#if defined(__aarch64__) && defined(__APPLE__) && !defined(KERNEL) && !defined(CCGLUE_FREESTANDING)
-#define CC_CPU_HAVE_APPLE_SYSCTL 1
-#include <stddef.h>
-#include <sys/sysctl.h>
-#include <sys/types.h>
-#endif
-
-/* Hosted builds read CC_NO_ACCEL; a kernel has no environment to read. */
+/*
+ * Hosted builds read CC_NO_ACCEL. A kernel has no environment to read, and the
+ * system's own library must not let one choose its code.
+ */
 #if defined(__linux__) && !defined(__KERNEL__)
 #define CC_CPU_HAVE_GETENV 1
 #include <stdlib.h>
-#elif defined(CC_CPU_HAVE_APPLE_SYSCTL)
+#elif defined(CC_HAVE_COMMPAGE) && !defined(CCGLUE_FREESTANDING) && !defined(CC_USERSPACE)
 #define CC_CPU_HAVE_GETENV 1
 #include <stdlib.h>
 #endif
@@ -140,17 +136,6 @@ static uint32_t probe_x86(void)
 }
 #endif
 
-#if defined(CC_CPU_HAVE_APPLE_SYSCTL)
-/* 1 when the named hw.optional sysctl exists and is non-zero. */
-static bool apple_feature(const char *name)
-{
-    int value = 0;
-    size_t size = sizeof(value);
-
-    return sysctlbyname(name, &value, &size, NULL, 0) == 0 && value != 0;
-}
-#endif
-
 #if defined(__aarch64__)
 static uint32_t probe_arm64(void)
 {
@@ -194,30 +179,19 @@ static uint32_t probe_arm64(void)
         have |= CC_CPU_ARM_NEON;
     }
 #endif
-#elif defined(CC_CPU_HAVE_APPLE_SYSCTL)
-    /*
-     * macOS traps MRS of the ID registers at EL0, so the kernel path below
-     * cannot run here; Apple publishes the same fields as hw.optional.arm.*.
-     */
-    if (apple_feature("hw.optional.arm.FEAT_AES")) {
-        have |= CC_CPU_ARM_AES;
+#elif defined(CC_HAVE_COMMPAGE)
+    uint64_t capabilities = cc_commpage_capabilities();
+
+    if ((capabilities & CC_COMMPAGE_CRYPTO) != 0) {
+        have |= CC_CPU_ARM_AES | CC_CPU_ARM_PMULL | CC_CPU_ARM_SHA1 | CC_CPU_ARM_SHA2;
     }
-    if (apple_feature("hw.optional.arm.FEAT_PMULL")) {
-        have |= CC_CPU_ARM_PMULL;
-    }
-    if (apple_feature("hw.optional.arm.FEAT_SHA256")) {
-        have |= CC_CPU_ARM_SHA2;
-    }
-    if (apple_feature("hw.optional.arm.FEAT_SHA1")) {
-        have |= CC_CPU_ARM_SHA1;
-    }
-    if (apple_feature("hw.optional.arm.FEAT_SHA3")) {
+    if ((capabilities & CC_COMMPAGE_SHA3) != 0) {
         have |= CC_CPU_ARM_SHA3;
     }
-    if (apple_feature("hw.optional.arm.FEAT_SHA512")) {
+    if ((capabilities & CC_COMMPAGE_SHA512) != 0) {
         have |= CC_CPU_ARM_SHA512;
     }
-    if (apple_feature("hw.optional.AdvSIMD") || apple_feature("hw.optional.neon")) {
+    if ((capabilities & CC_COMMPAGE_ADVSIMD) != 0) {
         have |= CC_CPU_ARM_NEON;
     }
 #elif (defined(__KERNEL__) || (defined(__STDC_HOSTED__) && !__STDC_HOSTED__))

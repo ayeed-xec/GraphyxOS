@@ -7,7 +7,7 @@
 # Kernel/libcc_kext sources and exported <corecrypto/*.h> surface as
 # libcorecrypto, without forking them into Libraries/ (SYSTEM-DESIGN S01).
 #
-# Built freestanding like the libcorecrypto dylib: -DCCGLUE_FREESTANDING
+# Built freestanding, unlike the libcorecrypto dylib: -DCCGLUE_FREESTANDING
 # compiles entropy.c, kernel_glue.c, probe.c and stack_guard.c without a
 # POSIX libc behind them. The mem primitives in src/glue/mem_primitives.c are
 # the same names libplatform_dyld's VARIANT_STATIC string sources define; dyld

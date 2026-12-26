@@ -21,24 +21,41 @@ sources = [
 	"include/**.h",
 ]
 
-install_name = "/usr/lib/libcorecrypto.dylib"
+install_name = "/usr/lib/system/libcorecrypto.dylib"
 current_version = "1.0.0"
 compatibility_version = "1.0.0"
 
-deps.internal = []
+# getentropy(2) seeds the process's generator and os_unfair_lock guards it
+# (src/rand/user_rng.c). The stack guard is libsystem_c's and the 128-bit
+# division compiler-rt's; both load this library, so those links are upward.
+deps.upward = [
+	"Libc",
+	"compiler-rt",
+]
+deps.internal = [
+	"libplatform-headers",
+	"xnu-headers",
+	"AvailabilityVersions",
+	"TargetConditionals",
+	"AppleFeatures",
+	"Libc-headers",
+	"libpthread-headers",
+	"libmalloc-headers",
+	"libsyscall-headers",
+	"libplatform",
+	"libsyscall",
+]
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-# This dylib is built freestanding and has neither libkern nor libSystem behind
-# it, so <corecrypto/ccmem.h>'s builtins have nothing to lower to: the four
-# out-of-line routines come from the sources instead
-# (src/glue/mem_primitives.c). The kernel archive does not set this, because
-# libkern supplies them there and a second definition would collide.
+# The user-space build: src/rand/user_rng.c is the process's generator, and the
+# memory routines, 128-bit division and stack guard are the other members'
+# rather than the copies src/glue has for dyld's static archive.
 [flags.x86_64-graphyx]
-cflags = ["-DCCGLUE_FREESTANDING=1"]
+cflags = ["-DCC_USERSPACE=1"]
 
 [flags.arm64-graphyx]
-cflags = ["-DCCGLUE_FREESTANDING=1"]
+cflags = ["-DCC_USERSPACE=1"]
 
 [exports]
 headers = ["include/**.h"]

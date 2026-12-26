@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The out-of-line memcpy, memmove, memset and memcmp the freestanding corecrypto
-# dylib supplies for itself: <corecrypto/ccmem.h> sends the four names to
+# archive supplies for itself: <corecrypto/ccmem.h> sends the four names to
 # clang's builtins, and a size the compiler cannot see becomes a call to the
 # function of that name, which neither libkern nor libSystem is there to answer.
 name = "libcc_kext_mem"

@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The four out-of-line routines the freestanding corecrypto dylib needs, from
-# the source the dylib is built from. The implementation is compiled with the
-# define the dylib's manifest sets and under its own symbol names, so the
+# The four out-of-line routines the freestanding corecrypto archive needs, from
+# the source it is built from. The implementation is compiled with the
+# define the archive's manifest sets and under its own symbol names, so the
 # harness keeps libc's copies and no definition is interposed on the C library.
 set -euo pipefail
 

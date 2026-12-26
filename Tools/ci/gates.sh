@@ -229,9 +229,9 @@ step "vendored trees match their pins"
 Tools/ci/check-xnu-pristine.sh
 "$FORGE" vendors check
 
-step "libcorecrypto links freestanding for arm64 and x86_64"
-# libcorecrypto is the only component built with CCGLUE_FREESTANDING and no
-# libSystem behind it, so an undefined symbol there is a link failure CI cannot
+step "libcorecrypto_static links freestanding for arm64 and x86_64"
+# libcorecrypto_static is the only component built with CCGLUE_FREESTANDING and
+# no libSystem behind it, so an undefined symbol there is a link failure CI cannot
 # see until the whole-tree build reaches it.
 Tools/ci/check-libcorecrypto-link.sh
 

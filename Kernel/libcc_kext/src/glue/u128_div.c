@@ -13,8 +13,12 @@
  *
  * The restoring division loop is deliberately simple; it is reached only by
  * the homomorphic code, never by a primitive on a hot path.
+ *
+ * The corecrypto dylib uses libcompiler_rt's.
  */
 #include <stdint.h>
+
+#if !defined(CC_USERSPACE)
 
 typedef unsigned __int128 cc_u128;
 typedef __int128 cc_i128;
@@ -88,3 +92,5 @@ __attribute__((weak)) cc_i128 __modti3(cc_i128 n, cc_i128 d)
     }
     return (cc_i128)r;
 }
+
+#endif /* !CC_USERSPACE */

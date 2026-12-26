@@ -16,14 +16,7 @@
 
 #include <corecrypto/ccmem.h>
 
-#if defined(__APPLE__)
-/*
- * The one host call in this file, declared here rather than included: the
- * contract gate builds this unit freestanding with no host header, and that is
- * the contract the kernel build relies on too.
- */
-extern int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
-#endif
+#include "../cpu/commpage.h"
 
 static void *(*glue_alloc)(size_t size);
 static void (*glue_putc)(int c);
@@ -62,20 +55,6 @@ static bool cpuid_hypervisor(void)
  * auxv and no getauxval, so they fall through to the MRS paths below. */
 #if defined(__linux__) && !defined(__KERNEL__) && !defined(CCGLUE_FREESTANDING)
 #include <sys/auxv.h>
-#endif
-
-#if defined(__APPLE__) && !defined(KERNEL) && !defined(__KERNEL__) && !defined(CCGLUE_FREESTANDING)
-/*
- * Hosted Darwin runs at EL0, where a read of an ID register traps as an illegal
- * instruction, and it publishes the same fields as hw.optional.arm.*.
- */
-static bool apple_feature(const char *name)
-{
-    int value = 0;
-    size_t len = sizeof(value);
-
-    return sysctlbyname(name, &value, &len, NULL, 0) == 0 && value != 0;
-}
 #endif
 
 /* FEAT_RNG is HWCAP2_RNG, AT_HWCAP2 bit 16; AT_HWCAP bit 16 is DCPOP. */
@@ -225,11 +204,8 @@ bool cc_is_vmm_present(void)
 
 bool cc_dit_supported(void)
 {
-#if defined(__aarch64__) && defined(__APPLE__) && !defined(KERNEL) && !defined(__KERNEL__) &&      \
-    !defined(CCGLUE_FREESTANDING)
-    /* EL0 cannot read the ID registers on Darwin; FEAT_DIT is published. A
-     * kext and the freestanding dylib have no sysctlbyname to ask. */
-    return apple_feature("hw.optional.arm.FEAT_DIT");
+#if defined(CC_HAVE_COMMPAGE)
+    return (cc_commpage_capabilities() & CC_COMMPAGE_DIT) != 0;
 #elif defined(__aarch64__) && defined(__linux__) && !defined(__KERNEL__) &&                        \
     !defined(CCGLUE_FREESTANDING) && (defined(__GNUC__) || defined(__clang__))
     unsigned long hwcap;

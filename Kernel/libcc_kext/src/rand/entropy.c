@@ -7,12 +7,12 @@
  * buffer; a short read is a failure, not a reason to return less entropy.
  */
 
-#if defined(KERNEL) || defined(__KERNEL__) || defined(CCGLUE_FREESTANDING)
+#if defined(KERNEL) || defined(__KERNEL__) || defined(CCGLUE_FREESTANDING) || defined(CC_USERSPACE)
 
 /*
- * Neither the kernel nor the freestanding corecrypto dylib has getrandom(2) or
- * /dev/urandom: XNU supplies entropy to the DRBG through its own callback, and
- * the dylib has no libSystem behind it. The translation unit compiles to a
+ * XNU supplies entropy to the DRBG through its own callback, the freestanding
+ * archive draws none, and the corecrypto dylib seeds its generator in
+ * src/rand/user_rng.c. The translation unit compiles to a
  * declaration only, which lets both freestanding link gates compile and link
  * every unit without a POSIX header (Tools/ci/check-freestanding-link.sh,
  * Tools/ci/check-libcorecrypto-link.sh).

@@ -7,13 +7,13 @@
  * That header maps memcpy, memmove, memset, memcmp and strlen onto clang's
  * builtins, and a size the compiler cannot see at compile time is lowered to a
  * call to the function of that name. Inside the kernel libkern answers the call;
- * a dylib linked against libSystem would take it from libc. The user-space
- * corecrypto dylib (Libraries/libcorecrypto) has neither behind it and asks for
- * this file with -DCCGLUE_FREESTANDING, exactly as the kernel asks libkern for
- * the same names.
+ * for the user-space dylib
+ * libsystem_platform does. The static archive dyld links
+ * (Manifests/libcorecrypto_static) has neither behind it and asks for this file
+ * with -DCCGLUE_FREESTANDING.
  *
  * bzero is the sixth: on an arm64 Darwin target clang lowers a zero fill of
- * unknown length to bzero rather than memset, so the dylib link failed on it
+ * unknown length to bzero rather than memset, so that link failed on it
  * while x86_64 linked. It is the one name here that no header maps to.
  *
  * The wide copies are `__builtin_memcpy` of a constant size, which clang turns
