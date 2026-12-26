@@ -262,7 +262,7 @@ pub fn stub_dylib(tbd: &str, arch: &str) -> Result<Vec<u8>, String> {
             | p.next().unwrap_or(0).min(0xFF)
     };
     let (current, compat) = (version("current-version"), version("compatibility-version"));
-    let symbols = tbd_symbols(tbd);
+    let symbols = tbd_symbols(tbd, arch);
     if symbols.is_empty() {
         return Err(fail(format!("{install} exports no symbols")));
     }
@@ -517,34 +517,57 @@ fn pad16(name: &str) -> [u8; 16] {
     b
 }
 
-/// The names under every `symbols: [ ... ]` list of a TBD file, in order.
-fn tbd_symbols(tbd: &str) -> Vec<String> {
+/// The names one architecture has in a TBD file, in order: those of every
+/// `symbols: [ ... ]` list, less the lists whose group's `targets:` leave the
+/// architecture out.
+fn tbd_symbols(tbd: &str, arch: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut lines = tbd.lines();
+    let mut applies = true;
     while let Some(line) = lines.next() {
-        let Some(rest) = line.trim().strip_prefix("symbols:") else {
-            continue;
-        };
-        let mut text = rest.to_string();
-        while !text.contains(']') {
-            match lines.next() {
-                Some(next) => {
-                    text.push(' ');
-                    text.push_str(next);
+        let line = line.trim();
+        let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
+        let (is_targets, rest) =
+            match (line.strip_prefix("targets:"), line.strip_prefix("symbols:")) {
+                (Some(rest), _) => (true, rest),
+                (_, Some(rest)) => (false, rest),
+                _ => continue,
+            };
+        let items = tbd_list(rest, &mut lines);
+        if is_targets {
+            applies = items
+                .iter()
+                .any(|t| t.split_once('-').map_or(t.as_str(), |(a, _)| a) == arch);
+        } else if applies {
+            for name in items {
+                if !out.contains(&name) {
+                    out.push(name);
                 }
-                None => break,
-            }
-        }
-        let inner = text.split_once('[').map(|(_, r)| r).unwrap_or(&text);
-        let inner = inner.split_once(']').map(|(l, _)| l).unwrap_or(inner);
-        for item in inner.split(',') {
-            let name = item.trim().trim_matches('\'').trim_matches('"');
-            if !name.is_empty() && !out.iter().any(|s| s == name) {
-                out.push(name.to_string());
             }
         }
     }
     out
+}
+
+/// The items of a `[ ... ]` list that starts in `first` and may run on.
+fn tbd_list<'a>(first: &str, lines: &mut impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut text = first.to_string();
+    while !text.contains(']') {
+        match lines.next() {
+            Some(next) => {
+                text.push(' ');
+                text.push_str(next);
+            }
+            None => break,
+        }
+    }
+    let inner = text.split_once('[').map(|(_, r)| r).unwrap_or(&text);
+    let inner = inner.split_once(']').map(|(l, _)| l).unwrap_or(inner);
+    inner
+        .split(',')
+        .map(|item| item.trim().trim_matches('\'').trim_matches('"').to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -764,6 +787,26 @@ Load command 11
             );
         }
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_stub_has_only_the_names_of_its_own_architecture() {
+        let tbd = "\
+targets: [ x86_64-macos, arm64-macos ]
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [ _both ]
+  - targets: [ x86_64-macos ]
+    symbols: [ '_opendir$INODE64',
+               _old ]
+  - targets: [ arm64-macos ]
+    symbols: [ _new ]
+";
+        assert_eq!(
+            tbd_symbols(tbd, "x86_64"),
+            ["_both", "_opendir$INODE64", "_old"]
+        );
+        assert_eq!(tbd_symbols(tbd, "arm64"), ["_both", "_new"]);
     }
 
     /// ld64.lld refuses an arm64 stub without an export trie.

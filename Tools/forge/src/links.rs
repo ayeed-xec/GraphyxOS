@@ -195,6 +195,34 @@ fn dep_lib_path(build: &Path, dm: &Manifest) -> std::path::PathBuf {
     build.join(crate::ninja::staged_lib(dm))
 }
 
+/// The file that says what a link dependency exports: the library itself, or
+/// its stub when the build needed no more of it, as with an upward dependency
+/// (ADR-184). The stub is held to the library where that one is checked.
+fn dep_exports_path(build: &Path, dm: &Manifest) -> Option<std::path::PathBuf> {
+    let stub = crate::ninja::stub_output(dm).map(|s| build.join(s));
+    std::iter::once(dep_lib_path(build, dm))
+        .chain(stub)
+        .find(|p| p.is_file())
+}
+
+/// Every name a stub promises must be one the library exports.
+fn stub_holds(
+    component: &str,
+    target: &str,
+    stub: &str,
+    promised: &BTreeSet<String>,
+    exported: &BTreeSet<String>,
+) -> Result<(), String> {
+    let missing: Vec<&str> = promised.difference(exported).map(String::as_str).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "error: E-STUB-STALE: {component} ({target}): {stub} lists names the library does not export: {}",
+        missing.join(", ")
+    ))
+}
+
 pub fn check(
     tree: &Path,
     manifests: &BTreeMap<String, Manifest>,
@@ -233,6 +261,17 @@ pub fn check(
             ));
         }
         dynamic_lookup_refused(&m.name, target, m)?;
+        if let Some(stub) = crate::ninja::stub_output(m).map(|s| build.join(s)) {
+            if stub.is_file() {
+                stub_holds(
+                    name,
+                    target,
+                    &m.stub,
+                    &nm(&stub, &["-gUj"])?,
+                    &nm(&path, &["-gUj"])?,
+                )?;
+            }
+        }
         let imports = nm(&path, &["-u"])?;
         let mut deps = Vec::new();
         let mut exported = BTreeSet::new();
@@ -243,13 +282,12 @@ pub fn check(
             if dm.kind != "dylib" {
                 continue;
             }
-            let dep_path = dep_lib_path(&build, dm);
-            if !dep_path.is_file() {
+            let Some(dep_path) = dep_exports_path(&build, dm) else {
                 return Err(format!(
                     "error: E-NOT-BUILT {name}: link dependency {dep} ({}) is not built; run `forge build -t {target} {dep}` first",
-                    dep_path.display()
+                    dep_lib_path(&build, dm).display()
                 ));
-            }
+            };
             deps.push(dep.clone());
             exported.extend(nm(&dep_path, &["-gUj"])?);
         }
@@ -345,6 +383,59 @@ targets = ["arm64-graphyx"]
             dep_lib_path(Path::new("build/arm64-graphyx"), &m),
             Path::new("build/arm64-graphyx/sysroot/libdyld/usr/lib/system/libdyld.dylib")
         );
+    }
+
+    #[test]
+    fn a_stub_stands_in_for_a_library_that_is_not_built() {
+        let build = std::env::temp_dir().join(format!("forge-links-{}", std::process::id()));
+        let m = crate::manifest::parse(
+            r#"
+name = "libdep"
+layer = "foundation"
+license = "BSD-2-Clause"
+state = "experimental"
+kind = "dylib"
+sources = ["libdep/*.c"]
+source_root = ""
+install_name = "/usr/lib/libdep.dylib"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+reexports = []
+umbrella = "System"
+stub = "libdep.tbd"
+targets = ["arm64-graphyx"]
+"#,
+        )
+        .expect("valid manifest");
+        let stub = build.join("sysroot/libdep/usr/lib/libdep.stub.dylib");
+        let library = build.join("sysroot/libdep/usr/lib/libdep.dylib");
+        std::fs::create_dir_all(stub.parent().expect("has a parent")).expect("mkdir");
+        let neither = dep_exports_path(&build, &m);
+        std::fs::write(&stub, "").expect("write");
+        let only_stub = dep_exports_path(&build, &m);
+        std::fs::write(&library, "").expect("write");
+        let both = dep_exports_path(&build, &m);
+        std::fs::remove_dir_all(&build).expect("cleanup");
+        assert_eq!(neither, None);
+        assert_eq!(only_stub, Some(stub));
+        assert_eq!(both, Some(library));
+    }
+
+    #[test]
+    fn a_stub_may_not_promise_more_than_the_library_has() {
+        let holds = |promised: &[&str]| {
+            stub_holds(
+                "libdep",
+                "arm64-graphyx",
+                "libdep.tbd",
+                &set(promised),
+                &set(&["_a", "_b"]),
+            )
+        };
+        assert!(holds(&["_a"]).is_ok());
+        let err = holds(&["_a", "_c"]).expect_err("a stale stub fails");
+        assert!(err.contains("E-STUB-STALE"), "{err}");
+        assert!(err.contains("does not export: _c"), "{err}");
     }
 
     #[test]
@@ -493,11 +584,10 @@ symbols = []
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Manifests/known-gaps.toml");
         let text = std::fs::read_to_string(&path).expect("known-gaps.toml is tracked");
         let g = GapFile::parse(&text, KNOWN_GAPS_PATH).expect("repository gap list is valid");
-        let expected = g.expected("libmalloc", "x86_64-graphyx");
-        assert_eq!(expected.len(), 2);
-        assert!(expected["Libc"].contains("_abort"));
-        assert!(!expected.contains_key("dyld"));
-        assert!(expected["libclosure"].contains("__Block_object_assign"));
+        let expected = g.expected("CoreFoundation", "x86_64-graphyx");
+        assert!(!expected.is_empty());
+        assert!(!expected.contains_key("libxpc"));
+        assert!(g.expected("libmalloc", "x86_64-graphyx").is_empty());
         assert!(g.expected("libpthread", "arm64-graphyx").is_empty());
         assert!(g.expected("libpthread", "x86_64-graphyx").is_empty());
     }
