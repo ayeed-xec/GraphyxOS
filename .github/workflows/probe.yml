@@ -27,17 +27,25 @@ jobs:
             done
             hdiutil detach "$first" -force >/dev/null
           }
-          for m in 32 20 18 17 16 12 8 5 4 3; do
-            ./mk -s $m none ours$m.img; try "ours $m MiB" ours$m.img
+          mkdir out some; echo hello >some/file
+          for m in 4 8 17 18 32 64; do
+            ./mk -s $m some o$m.img
+            mkdir -p mnt$m
+            hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt$m" -imagekey diskimage-class=CRawDiskImage o$m.img
+            echo "mount $m: $? $(cat mnt$m/file)"
+            sleep 1
           done
-          for k in 2052 2304 2560 2816 3000 3068 3072 3076 3328 3584 3840 4092; do
-            mkfile -n ${k}k a$k.img
-            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage a$k.img | awk 'NR==1{print $1}')
-            newfs_apfs -v Probe "$d"; echo "newfs $k: $?"
+          sudo log show --last 3m --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "apfs"' --style compact | cut -c1-260 | tail -80
+          for m in 4 5 6 8 10 12 14 16 17 18 20 24 28 31 32 33 40 48 64 65 96 128; do
+            mkfile -n ${m}m out/n$m.img
+            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage out/n$m.img | awk 'NR==1{print $1}')
+            newfs_apfs -v Probe "$d"
             hdiutil detach "$d" -force >/dev/null
-            try "apple $k KiB" a$k.img
           done
-          ./mk -s 8 none w.img
-          hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage w.img; sleep 5
-          diskutil list; diskutil apfs list
+          gzip out/*.img
           true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layouts
+          path: out
+          retention-days: 1
