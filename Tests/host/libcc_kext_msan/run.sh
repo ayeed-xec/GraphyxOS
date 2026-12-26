@@ -4,7 +4,7 @@
 #
 # MemorySanitizer taint lane for the libcc_kext DES, RSA and SRP secrets.
 # The instrumented build needs clang with its MSan runtime; where that cannot
-# link, the script prints a skip line and exits, and
+# link, the script prints a skip line and exits 77, which counts as a skip, and
 # LIBCC_REQUIRE_TOOLCHAIN=1 turns the skip into a failure.
 set -euo pipefail
 
@@ -33,7 +33,7 @@ if [ -z "$msan_cc" ]; then
 		exit 1
 	fi
 	echo "libcc_kext_msan: SKIP: no compiler with a MemorySanitizer runtime"
-	exit 0
+	exit 77
 fi
 
 "$msan_cc" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow -Wconversion \
