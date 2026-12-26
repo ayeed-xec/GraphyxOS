@@ -8,7 +8,7 @@
 #   1. has our identity: LC_ID_DYLIB /usr/lib/system/libsystem_info.dylib,
 #      current version 600.0.0, compatibility version 1.0.0, umbrella System;
 #   2. links the libSystem libraries it calls;
-#   3. passes forge check-links against the gaps in Manifests/known-gaps.toml;
+#   3. passes forge check-links with every import resolved;
 #   4. exports exactly the symbols in Docs/spec/libsystem_info-exports.md;
 #   5. exports the lookup entry points (passwd, group, hosts, getaddrinfo,
 #      interfaces, files, membership, NIS).

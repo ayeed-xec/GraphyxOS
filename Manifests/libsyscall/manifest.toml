@@ -303,6 +303,12 @@ files  = [
 ]
 cflags = ["-fno-builtin"]
 
+# The work interval calls the published libsyscall lacks (libdispatch's).
+[[generate]]
+outputs = ["work_interval_instance.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsyscall/work_interval_instance.c", "$out"]
+
 [[generate]]
 outputs = ["mach/mach_port_internal.h"]
 inputs  = ["mach/mach_port.defs"]

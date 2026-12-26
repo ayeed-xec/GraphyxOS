@@ -407,6 +407,7 @@ static struct jval *jvalue(struct jparse *j)
         numbuf[nl] = 0;
         v = jnew(J_NUM);
         v->num = strtod(numbuf, NULL);
+        v->str = strdup(numbuf);
     }
     else {
         j->err = 1;
@@ -511,8 +512,7 @@ static uint8_t *load_file(const char *path, size_t *out_len)
 struct actual {
     char *path;
     uint64_t id;
-    uint16_t mode;
-    uint64_t size;
+    struct apfs_file_info info;
 };
 
 struct tree {
@@ -522,7 +522,8 @@ struct tree {
     int err;
 };
 
-static void tree_push(struct tree *t, const char *path, uint64_t id, uint16_t mode, uint64_t size)
+static void tree_push(struct tree *t, const char *path, uint64_t id,
+                      const struct apfs_file_info *info)
 {
     if (t->err)
         return;
@@ -542,8 +543,7 @@ static void tree_push(struct tree *t, const char *path, uint64_t id, uint16_t mo
         return;
     }
     t->a[t->n].id = id;
-    t->a[t->n].mode = mode;
-    t->a[t->n].size = size;
+    t->a[t->n].info = *info;
     t->n++;
 }
 
@@ -552,10 +552,119 @@ static int walk_dir(const struct apfs_volume *vol, uint64_t dir_id, const char *
 
 struct list_ctx {
     const struct apfs_volume *vol;
+    uint64_t dir_id;
     const char *prefix;
     struct tree *t;
     int depth;
 };
+
+/* A name finds its own entry, in either case only where the volume ignores case. */
+static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
+                       uint32_t name_len, uint64_t file_id)
+{
+    const int fold = (vol->incompat_flags & APFS_INCOMPAT_CASE_INSENSITIVE) != 0;
+    struct apfs_drec d;
+    struct apfs_file_info info;
+    uint8_t other[APFS_NAME_BYTES];
+    uint8_t stored[APFS_NAME_BYTES];
+    size_t stored_len;
+    uint32_t i;
+    int changed = 0;
+
+    if (apfs_volume_lookup(vol, dir_id, name, name_len, &d) != APFS_ERR_OK || d.file_id != file_id)
+        return 0;
+    if (apfs_volume_stat(vol, file_id, &info) != APFS_ERR_OK ||
+        apfs_volume_name(vol, file_id, stored, sizeof(stored), &stored_len) != APFS_ERR_OK)
+        return 0;
+    /* A file with several links carries the name of one of them. */
+    if ((S_ISDIR(info.mode) || info.links == 1) &&
+        (stored_len != name_len || memcmp(stored, name, name_len) != 0))
+        return 0;
+    for (i = 0; i < name_len; i++) {
+        other[i] = name[i];
+        if ((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z')) {
+            other[i] = name[i] ^ 0x20;
+            changed = 1;
+        }
+    }
+    if (changed) {
+        int rc = apfs_volume_lookup_name(vol, dir_id, other, name_len, &d, stored, sizeof(stored));
+
+        if (fold && rc == APFS_ERR_OK &&
+            (d.name_len != name_len || memcmp(stored, name, name_len) != 0))
+            return 0;
+        if (fold ? rc != APFS_ERR_OK || d.file_id != file_id
+                 : rc != APFS_ERR_NOTFOUND && (rc != APFS_ERR_OK || d.file_id == file_id))
+            return 0;
+    }
+    other[name_len] = 'x';
+    return apfs_volume_lookup(vol, dir_id, other, name_len + 1, &d) != APFS_ERR_OK ||
+           d.file_id != file_id;
+}
+
+/* An attribute read a few bytes at a time is the attribute read at once. */
+static int same_in_parts(const struct apfs_volume *vol, uint64_t ino, const char *name, size_t len)
+{
+    const size_t step = len / 5 + 1;
+    uint8_t *whole = malloc(len + 1);
+    uint8_t *part = malloc(step);
+    size_t at = 0;
+    size_t got = 0;
+    uint64_t size = 0;
+    int same =
+        whole != NULL && part != NULL &&
+        apfs_volume_getxattr(vol, ino, name, strlen(name), whole, len, &got) == APFS_ERR_OK &&
+        got == len;
+
+    while (same) {
+        same = apfs_volume_readxattr(vol, ino, name, strlen(name), at, part, step, &got, &size) ==
+                   APFS_ERR_OK &&
+               size == len && got == (len - at < step ? len - at : step) &&
+               memcmp(part, whole + at, got) == 0;
+        if (got == 0)
+            break;
+        at += got;
+    }
+    free(whole);
+    free(part);
+    return same;
+}
+
+/* The extents of a file that is not compressed cover it in order, and add up to its storage. */
+static int extents_cover(const struct apfs_volume *vol, const struct apfs_file_info *info)
+{
+    uint64_t at = 0;
+    uint64_t stored = 0;
+
+    if (!S_ISREG(info->mode) || (info->bsd_flags & 0x20u))
+        return 1;
+    while (at < info->size) {
+        struct apfs_extent x;
+
+        if (apfs_volume_extent(vol, info->private_id, at, &x) != APFS_ERR_OK)
+            return 0;
+        if (x.offset > at || x.length <= at - x.offset)
+            return 0;
+        if (x.paddr != 0)
+            stored += x.length;
+        at = x.offset + x.length;
+    }
+    return stored == info->allocated;
+}
+
+struct xattr_find {
+    const char *name;
+    int found;
+};
+
+static int xattr_find_cb(const char *name, uint32_t name_len, void *arg)
+{
+    struct xattr_find *f = (struct xattr_find *)arg;
+
+    if (strlen(f->name) == name_len && memcmp(f->name, name, name_len) == 0)
+        f->found++;
+    return 0;
+}
 
 static int list_cb(const uint8_t *name, uint32_t name_len, const struct apfs_drec *drec, void *arg)
 {
@@ -588,7 +697,14 @@ static int list_cb(const uint8_t *name, uint32_t name_len, const struct apfs_dre
         c->t->err = 1;
         return rc;
     }
-    tree_push(c->t, path, drec->file_id, info.mode, info.size);
+    if (!lookup_same(c->vol, c->dir_id, name, name_len, drec->file_id) ||
+        !extents_cover(c->vol, &info)) {
+        printf("apfs_read: %s: lookup or extents disagree\n", path);
+        free(path);
+        c->t->err = 1;
+        return APFS_ERR_CORRUPT;
+    }
+    tree_push(c->t, path, drec->file_id, &info);
     if (S_ISDIR(info.mode) && !c->t->err && c->depth < 32) {
         rc = walk_dir(c->vol, drec->file_id, path, c->t, c->depth + 1);
         if (rc != APFS_ERR_OK) {
@@ -600,15 +716,56 @@ static int list_cb(const uint8_t *name, uint32_t name_len, const struct apfs_dre
     return APFS_ERR_OK;
 }
 
+struct steps {
+    uint64_t id[512];
+    size_t n;
+    size_t limit;
+};
+
+static int step_cb(const uint8_t *name, uint32_t name_len, const struct apfs_drec *drec, void *arg)
+{
+    struct steps *s = (struct steps *)arg;
+
+    (void)name;
+    (void)name_len;
+    if (s->n == s->limit)
+        return 1;
+    s->id[s->n++] = drec->file_id;
+    return 0;
+}
+
+/* A directory read one entry at a time gives what one read of all of it gives. */
+static int stepwise_same(const struct apfs_volume *vol, uint64_t dir_id)
+{
+    static struct steps all, one;
+    uint64_t position = 0;
+    size_t before;
+
+    all.n = one.n = 0;
+    all.limit = 512;
+    if (apfs_volume_listdir(vol, dir_id, step_cb, &all) != APFS_ERR_OK || all.n == 512)
+        return 0;
+    do {
+        before = one.n;
+        one.limit = one.n + 1;
+        if (apfs_volume_readdir(vol, dir_id, &position, step_cb, &one) != APFS_ERR_OK)
+            return 0;
+    } while (one.n > before);
+    return one.n == all.n && memcmp(one.id, all.id, all.n * sizeof(all.id[0])) == 0;
+}
+
 static int walk_dir(const struct apfs_volume *vol, uint64_t dir_id, const char *prefix,
                     struct tree *t, int depth)
 {
     struct list_ctx c;
 
     c.vol = vol;
+    c.dir_id = dir_id;
     c.prefix = prefix;
     c.t = t;
     c.depth = depth;
+    if (!stepwise_same(vol, dir_id))
+        return APFS_ERR_CORRUPT;
     return apfs_volume_listdir(vol, dir_id, list_cb, &c);
 }
 
@@ -626,12 +783,11 @@ struct expect {
     const char *type;
     const char *sha256;
     const struct jval *xattrs;
+    const struct jval *entry;
     double mode;
     double inode;
-    double size;
     int has_mode;
     int has_inode;
-    int has_size;
 };
 
 static struct expect *expects;
@@ -677,6 +833,63 @@ static int sha256_file_content(const struct apfs_volume *vol, uint64_t id, char 
     }
     sha256_hex(&s, out);
     return APFS_ERR_OK;
+}
+
+/* A manifest time is seconds with nine decimals, too long for a double. */
+static uint64_t jtime(const struct jval *v)
+{
+    uint64_t ns = 0;
+    const char *p;
+
+    if (v == NULL || v->type != J_NUM || v->str == NULL)
+        return 0;
+    for (p = v->str; *p != 0; p++)
+        if (*p != '.')
+            ns = ns * 10 + (uint64_t)(*p - '0');
+    return ns;
+}
+
+static int info_diffs(const char *image, const struct actual *act, const struct jval *entry)
+{
+    const struct apfs_file_info *in = &act->info;
+    const int dir = S_ISDIR(in->mode);
+    const uint64_t links = dir ? (uint64_t)in->links + 2 : in->links;
+    const struct {
+        const char *key;
+        uint64_t got;
+    } n[] = {{"uid", in->owner},
+             {"gid", in->group},
+             {"nlink", links},
+             {"flags", in->bsd_flags},
+             {"size", dir ? links * 32 : in->size}},
+      t[] = {
+          {"birth_ns", in->create_time}, {"mtime_ns", in->mod_time}, {"ctime_ns", in->change_time}};
+    int diffs = 0;
+    size_t i;
+
+    /*
+     * The images were filled with ownership ignored, macOS's default for a disk image: the disk
+     * then holds uid and gid 99, and stat(2) showed whoever asked.
+     */
+    for (i = in->owner == 99 && in->group == 99 ? 2 : 0; i < sizeof(n) / sizeof(n[0]); i++) {
+        const struct jval *v = jget(entry, n[i].key);
+
+        if (v == NULL || v->type != J_NUM || v->num != (double)n[i].got) {
+            printf("apfs_read: %s: %s: %s %llu, manifest says %s\n", image, act->path, n[i].key,
+                   (unsigned long long)n[i].got, v && v->str ? v->str : "nothing");
+            diffs++;
+        }
+    }
+    for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const struct jval *v = jget(entry, t[i].key);
+
+        if (jtime(v) != t[i].got) {
+            printf("apfs_read: %s: %s: %s %llu, manifest says %s\n", image, act->path, t[i].key,
+                   (unsigned long long)t[i].got, v && v->str ? v->str : "nothing");
+            diffs++;
+        }
+    }
+    return diffs;
 }
 
 int main(int argc, char **argv)
@@ -802,6 +1015,7 @@ int main(int argc, char **argv)
         expects[i].type = jstr(jget(e, "type"));
         expects[i].sha256 = jstr(jget(e, "sha256"));
         expects[i].xattrs = jget(e, "xattrs");
+        expects[i].entry = e;
         x = jget(e, "mode");
         if (x != NULL && x->type == J_NUM) {
             expects[i].mode = x->num;
@@ -811,11 +1025,6 @@ int main(int argc, char **argv)
         if (x != NULL && x->type == J_NUM) {
             expects[i].inode = x->num;
             expects[i].has_inode = 1;
-        }
-        x = jget(e, "size");
-        if (x != NULL && x->type == J_NUM) {
-            expects[i].size = x->num;
-            expects[i].has_size = 1;
         }
         if (expects[i].path == NULL || expects[i].type == NULL) {
             printf("apfs_read: %s: entry %zu lacks path or type\n", manifest_path, i);
@@ -852,7 +1061,7 @@ int main(int argc, char **argv)
             {
                 const struct actual *act = &tree.a[a];
                 const struct expect *exp = &expects[e];
-                const char *got_type = type_of_mode(act->mode);
+                const char *got_type = type_of_mode(act->info.mode);
                 if (strcmp(got_type, exp->type) != 0) {
                     printf("apfs_read: %s: %s: type %s, manifest says %s\n", image_path, act->path,
                            got_type, exp->type);
@@ -863,11 +1072,12 @@ int main(int argc, char **argv)
                            act->path, (unsigned long long)act->id, exp->inode);
                     diffs++;
                 }
-                if (exp->has_mode && (double)(act->mode & 07777) != exp->mode) {
+                if (exp->has_mode && (double)(act->info.mode & 07777) != exp->mode) {
                     printf("apfs_read: %s: %s: mode %o, manifest says %.0f\n", image_path,
-                           act->path, act->mode & 07777, exp->mode);
+                           act->path, act->info.mode & 07777, exp->mode);
                     diffs++;
                 }
+                diffs += info_diffs(image_path, act, exp->entry);
                 if (exp->xattrs != NULL && exp->xattrs->type == J_ARR) {
                     size_t xi;
 
@@ -882,17 +1092,27 @@ int main(int argc, char **argv)
                             diffs++;
                         }
                         else {
+                            struct xattr_find f = {xn, 0};
+
+                            if (!same_in_parts(&vol, act->id, xn, xlen)) {
+                                printf("apfs_read: %s: %s: xattr %s differs when read in parts\n",
+                                       image_path, act->path, xn);
+                                diffs++;
+                            }
+
+                            if (apfs_volume_listxattr(&vol, act->id, xattr_find_cb, &f) !=
+                                    APFS_ERR_OK ||
+                                f.found != 1) {
+                                printf("apfs_read: %s: %s: xattr %s not listed\n", image_path,
+                                       act->path, xn);
+                                diffs++;
+                            }
                             xattrs_checked++;
                         }
                     }
                 }
                 if (strcmp(exp->type, "file") == 0) {
                     files_checked++;
-                    if (exp->has_size && (double)act->size != exp->size) {
-                        printf("apfs_read: %s: %s: size %llu, manifest says %.0f\n", image_path,
-                               act->path, (unsigned long long)act->size, exp->size);
-                        diffs++;
-                    }
                     if (exp->sha256 != NULL) {
                         rc = sha256_file_content(&vol, act->id, got_hash);
                         if (rc != APFS_ERR_OK) {
@@ -916,11 +1136,22 @@ int main(int argc, char **argv)
         }
     }
 
+    {
+        uint64_t free_blocks = 0;
+
+        rc = apfs_nx_free_blocks(&nx, &free_blocks);
+        if (rc != APFS_ERR_OK || free_blocks == 0 ||
+            free_blocks + vol.info.alloc_count > nx.block_count) {
+            printf("apfs_read: %s: %llu free blocks of %llu with %llu in use (%d)\n", image_path,
+                   (unsigned long long)free_blocks, (unsigned long long)nx.block_count,
+                   (unsigned long long)vol.info.alloc_count, rc);
+            diffs++;
+        }
+    }
+
     printf("apfs_read: %s: %zu entries (%zu files, %zu sha256, %zu xattrs), %d differences\n",
            image_path, tree.n, files_checked, sha_checked, xattrs_checked, diffs);
-    printf("apfs_read: %s: not compared (reader lacks): uid gid nlink flags times xattr values "
-           "target\n",
-           image_path);
+    printf("apfs_read: %s: not compared (reader lacks): xattr values\n", image_path);
     apfs_volume_close(&vol);
     free(mtext);
     free(img);

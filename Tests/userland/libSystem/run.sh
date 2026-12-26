@@ -60,7 +60,7 @@ identity() {
 # expected_reexports: the install names of the built members, sorted.
 expected_reexports() {
     cat <<'EOF' | LC_ALL=C sort
-/usr/lib/libcorecrypto.dylib
+/usr/lib/system/libcorecrypto.dylib
 /usr/lib/system/libcache.dylib
 /usr/lib/system/libcompiler_rt.dylib
 /usr/lib/system/libcopyfile.dylib

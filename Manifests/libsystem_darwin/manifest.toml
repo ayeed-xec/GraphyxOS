@@ -154,11 +154,6 @@ tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/os/transaction_private.h", "$out"]
 
 [[generate]]
-outputs = ["xpc/private.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
-
-[[generate]]
 outputs = ["os/linker_set.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Libraries/Libc/os/linker_set.h", "$out"]
@@ -191,6 +186,8 @@ internal = [
     "libunwind",
     "libsystem_trace",
     "AppleFeatures",
+    "libdyld",
+    "libmacho",
 ]
 
 [flags.x86_64-graphyx]

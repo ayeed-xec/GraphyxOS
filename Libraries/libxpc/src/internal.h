@@ -58,6 +58,7 @@ union xpc_payload {
         mach_port_t port;
     } endpoint;
     struct xpc_connection_state *connection;
+    struct xpc_pipe_state *pipe;
     const char *error_desc;
 };
 
@@ -69,10 +70,16 @@ struct _xpc_object_s {
     uint64_t reply_message_id;
     /* XPC_MSG_FLAG_REPLY on a dictionary from xpc_dictionary_create_reply(). */
     uint32_t message_flags;
+    /* The process the object was made in, counted in forks. */
+    uint32_t fork_generation;
 };
 
 struct _xpc_object_s *xpc_object_alloc(xpc_type_t type);
 xpc_object_t xpc_object_null(void);
+/* Whether a fork lies between the object's creation and now: then the port
+ * names in it are the parent's. */
+bool xpc_object_is_foreign(const struct _xpc_object_s *object);
+uint32_t xpc_fork_generation(void);
 
 void *xpc_alloc(size_t size);
 void *xpc_calloc(size_t count, size_t size);
@@ -81,15 +88,20 @@ char *xpc_strndup(const char *string, size_t length);
 xpc_object_t xpc_string_create_owned(char *string);
 
 void xpc_connection_dispose(xpc_object_t object);
+void xpc_pipe_dispose(xpc_object_t object);
+extern const struct _xpc_type_s xpc_type_pipe;
 
 #define XPC_WIRE_MAGIC 0x57435058u
 #define XPC_WIRE_VERSION 2u
 #define XPC_MSG_FLAG_REPLY_EXPECTED 0x1u
 #define XPC_MSG_FLAG_REPLY 0x2u
 #define XPC_MSG_FLAG_CLOSE 0x4u
+/* A Mach service's first message to a client: its message_id is that of the
+ * first message this process took from it. What the client sent before went to
+ * an earlier process of the service. */
+#define XPC_MSG_FLAG_SESSION 0x8u
 
 /* Says nothing about the sender: who that is comes from the kernel. */
-
 struct xpc_wire_header {
     uint32_t magic;
     uint16_t version;

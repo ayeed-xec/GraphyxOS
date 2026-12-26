@@ -42,11 +42,6 @@ outputs = ["vproc_priv.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libsystem_configuration/include/vproc_priv.h", "$out"]
 
-[[generate]]
-outputs = ["xpc/private.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
-
 [deps]
 internal = [
     "xnu-headers",

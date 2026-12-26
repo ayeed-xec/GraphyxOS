@@ -22,6 +22,7 @@ XPC_EXPORT const struct _xpc_type_s _xpc_type_connection = {"connection"};
 XPC_EXPORT const struct _xpc_type_s _xpc_type_error = {"error"};
 XPC_EXPORT const struct _xpc_type_s _xpc_type_fd = {"file port"};
 XPC_EXPORT const struct _xpc_type_s _xpc_type_shmem = {"shared memory"};
+const struct _xpc_type_s xpc_type_pipe = {"pipe"};
 
 struct _xpc_object_s *xpc_object_alloc(xpc_type_t type)
 {
@@ -32,6 +33,7 @@ struct _xpc_object_s *xpc_object_alloc(xpc_type_t type)
     }
     object->type = type;
     object->refcount = 1;
+    object->fork_generation = xpc_fork_generation();
     return object;
 }
 
@@ -124,9 +126,12 @@ void xpc_release(xpc_object_t object)
         free(o->u.dict.entries);
     }
     else if (o->type == XPC_TYPE_ENDPOINT) {
-        if (MACH_PORT_VALID(o->u.endpoint.port)) {
+        if (MACH_PORT_VALID(o->u.endpoint.port) && !xpc_object_is_foreign(o)) {
             mach_port_deallocate(mach_task_self(), o->u.endpoint.port);
         }
+    }
+    else if (o->type == &xpc_type_pipe) {
+        xpc_pipe_dispose(object);
     }
     else if (o->type == XPC_TYPE_ERROR) {
         /* Decoded from a message; the library's own errors are immortal. */

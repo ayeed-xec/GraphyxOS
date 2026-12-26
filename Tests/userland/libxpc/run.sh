@@ -185,7 +185,9 @@ for arch in x86_64 arm64; do
         __xpc_type_null __xpc_type_dictionary __xpc_type_array \
         __xpc_type_error __xpc_type_connection __xpc_type_endpoint \
         __xpc_error_key_description __xpc_error_connection_invalid \
-        _bootstrap_parent \
+        _bootstrap_parent _bootstrap_look_up2 _bootstrap_check_in _bootstrap_strerror \
+        _vproc_swap_integer _xpc_create_from_plist _xpc_pipe_create _xpc_pipe_routine \
+        _xpc_connection_create_mach_service __libxpc_initializer _xpc_atfork_child \
         _xpc_retain _xpc_release _xpc_get_type _xpc_equal \
         _xpc_copy _xpc_copy_description _xpc_hash \
         _xpc_int64_create _xpc_uint64_create _xpc_double_create \

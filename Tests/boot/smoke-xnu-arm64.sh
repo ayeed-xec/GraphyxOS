@@ -47,6 +47,9 @@ TAMPERED=${XNU_ARM64_TRUSTCACHE_TAMPERED:-$(dirname "$TRUSTCACHE")/trustcache-ta
 need "tampered trust cache" "$TAMPERED" XNU_ARM64_TRUSTCACHE_TAMPERED
 CDHASH_FILE=${XNU_ARM64_CDHASH:-$RAMDISK.cdhash}
 need "cdhash file" "$CDHASH_FILE" XNU_ARM64_CDHASH
+# How many entries the image says it has (Tools/tcsign): one for each signed program
+# and library that the boot tests run.
+ENTRIES=$(od -An -tu4 -j12 -N4 "$TRUSTCACHE" | tr -d ' ')
 read -r CDHASH <"$CDHASH_FILE"
 [[ $CDHASH =~ ^[0-9a-f]{40}$ ]] || {
 	echo "smoke-xnu-arm64: $CDHASH_FILE does not hold a cdhash" >&2
@@ -101,7 +104,7 @@ boot boot-xnu-arm64 "$TRUSTCACHE" 'exit status 42 )' \
 	'Darwin Kernel Version 12377\.121\.6' \
 	'Image4: Image4 and AMFI trust cache interfaces registered' \
 	'attempting to load 1 external trust cache modules' \
-	'Image4: static trust cache loaded: 1 entries, key id 2, uuid [0-9a-f]{32}' \
+	"Image4: static trust cache loaded: $ENTRIES entries, key id 2, uuid [0-9a-f]{32}" \
 	'loaded external trust cache module: 0' \
 	'^VirtBoardPlatform: VIRTBOARD board, 1 CPU node\(s\)' \
 	'^BSD root: md0,' \

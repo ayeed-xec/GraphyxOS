@@ -9,5 +9,6 @@
 * License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
 * Local patches: Manifests/libplatform/patches
 
-0001-export-flsl.patch builds `flsl()` for the device variant too (ADR-177);
-upstream builds it only for `VARIANT_DYLD && TARGET_OS_SIMULATOR`
+0001-export-ffs-and-fls.patch builds `ffs()`, `ffsl()`,
+`fls()` and `flsl()` for the device variant too (ADR-177, ADR-184);
+upstream builds them only for `VARIANT_DYLD && TARGET_OS_SIMULATOR`

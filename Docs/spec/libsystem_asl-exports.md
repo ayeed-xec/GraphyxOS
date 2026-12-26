@@ -110,12 +110,4 @@ Both targets: `_ASL_LEVEL_TO_STRING`, `__asl_evaluate_send`, `__asl_fork_child`,
 
 ## Gaps
 
-`libsystem_asl.dylib` leaves 9 symbols undefined per target
-(`Manifests/known-gaps.toml`, `forge check-links`): the Mach-service creation and
-privileged pipe entries the messagetracer shim needs (`_xpc_connection_create_mach_service`,
-`_xpc_pipe_create`, `_xpc_pipe_invalidate`, `_xpc_pipe_routine`; libxpc),
-the configuration-profile reader (`_configuration_profile_copy_property_list`;
-libsystem_info), the internal-security check (`_os_variant_is_basesystem`;
-libsystem_darwin), Libc's bootstrap lookup and bit-scan helper
-(`_bootstrap_look_up2`, `_fls`) and the unwind resume path (`__Unwind_Resume`;
-libunwind).
+None: every import is exported by a linked library.

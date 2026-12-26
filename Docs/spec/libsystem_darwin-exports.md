@@ -43,11 +43,4 @@ Both targets: `___libdarwin_init`, `___os_temporary_resource_shortage`,
 
 ## Gaps
 
-`libsystem_darwin.dylib` leaves 5 symbols undefined per target
-(`Manifests/known-gaps.toml`, `forge check-links`): the dyld image-slide and
-section-data lookups `ctl.c` uses to find its subcommand section
-(`__dyld_get_image_slide`, `_getsectdatafromheader_64`; dyld), Libc's
-bootstrap error text (`_bootstrap_strerror`; Libc), libsystem_trace's
-basesystem storage check (`__os_trace_basesystem_storage_available`;
-libsystem_trace) and libxpc's plist importer (`_xpc_create_from_plist`;
-libxpc).
+None: every import is exported by a linked library.

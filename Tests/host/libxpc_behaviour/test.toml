@@ -5,4 +5,4 @@ name    = "libxpc_behaviour"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 600
-expect  = "libxpc_behaviour: 19 passed, 0 failed"
+expect  = "libxpc_behaviour: 27 passed, 0 failed"

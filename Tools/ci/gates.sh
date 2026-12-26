@@ -232,16 +232,15 @@ step "vendored trees match their pins"
 Tools/ci/check-xnu-pristine.sh
 "$FORGE" vendors check
 
-step "libcorecrypto links freestanding for arm64 and x86_64"
-# libcorecrypto is the only component built with CCGLUE_FREESTANDING and no
-# libSystem behind it, so an undefined symbol there is a link failure CI cannot
+step "libcorecrypto_static links freestanding for arm64 and x86_64"
+# libcorecrypto_static is the only component built with CCGLUE_FREESTANDING and
+# no libSystem behind it, so an undefined symbol there is a link failure CI cannot
 # see until the whole-tree build reaches it.
 Tools/ci/check-libcorecrypto-link.sh
 
 step "forge build of the whole tree, which runs the S02 Mach-O assertion after every link"
-# hello and hello-cli are Mach-O files that make Linux system calls, not
-# Darwin programs (GAP-07); the assertion checks their format only. xnu is
-# built by Kernel/make.sh, not forge (ADR-69), so the whole-tree build has no
+# The programs run in the boot job (Tests/boot/smoke-userland.sh); the assertion
+# checks their format. xnu is built by Kernel/make.sh, not forge (ADR-69), so the whole-tree build has no
 # error. Each link output must pass the assertion, which forge prints as a
 # "mach-o ok" line. The outputs expected are the link edges forge wrote into
 # build.ninja, so a new component needs no change here.
@@ -315,6 +314,54 @@ if "$KC" "$KC" 2>/dev/null; then
     echo "error: kernelcache wrote no-named output" >&2
     exit 1
 fi
+
+# The APFS root (ADR-186), in two steps like T0's above and below. The program has to
+# be signed before the trust cache that lists it is; the images hold the signed one.
+# Both read the names the loop below sets for the architecture it is at.
+sign_apfsroot() {
+    bash Tests/boot/apfsroot/build.sh program "$arch" "$tc_run/apfsroot"
+    "$FORGE" codesign --identifier org.graphyx.apfsroot "$tc_run/apfsroot"
+    apfsroot_cdhash=$("$FORGE" codesign --cdhash "$tc_run/apfsroot")
+}
+build_apfs() {
+    apfs_out=$boot_out/apfs.kext
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --src Kernel/Extensions/apfs/src \
+        --library-src Kernel/libapfs/src --include Kernel/libapfs/include \
+        --plist Kernel/Extensions/apfs/Info.plist \
+        --private-first --cflag -Wframe-larger-than=2560 \
+        --out "$apfs_out"
+    Boot/mkapfs/build.sh --out "$tc_run/mkapfs"
+    bash Tests/boot/apfsroot/build.sh image "$tc_run/apfsroot" "$tc_run/mkapfs" \
+        "$boot_out/apfs/plain.img"
+    bash Tests/boot/apfsroot/build.sh image "$tc_run/apfsroot" "$tc_run/mkapfs" \
+        "$boot_out/apfs/packed.img" -z
+}
+
+# The root of dynamically linked programs (ADR-187): forge builds the image and
+# signs what is in it, and every code directory hash it wrote goes into the trust
+# cache, or the kernel refuses that program or library.
+build_userland() {
+    local report hash _
+    report=$("$FORGE" image -t "$arch-graphyx" userland 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    tail -n 1 <<<"$report"
+    userland=${report##* Mach-O files, }
+    userland=${userland%/root.img}
+    [ -f "$userland/root.img" ] || {
+        echo "error: forge image wrote no userland image for $arch" >&2
+        exit 1
+    }
+    userland_cdhashes=()
+    while read -r hash _; do
+        userland_cdhashes+=(--cdhash "$hash")
+    done <"$userland/cdhashes"
+    cp "$userland/root.img" "$boot_out/userland.img"
+}
 
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
 while read -r arch floor; do
@@ -410,8 +457,11 @@ FACTS
         "$FORGE" codesign --identifier org.graphyx.t0 "$tc_run/launchd"
         cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd")
         mkdir "$tc_run/key"
+        sign_apfsroot
+        build_userland
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash"
+            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
+            --cdhash "$apfsroot_cdhash" "${userland_cdhashes[@]}"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
@@ -450,7 +500,8 @@ FACTS
             --include Libraries/libpthread/private --private-first \
             --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
             --out "$pthread_out"
-        for kext in "$platform_out" "$image4_out" "$pthread_out"; do
+        build_apfs
+        for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out"; do
             Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
                 "$kext/Contents/MacOS/$(basename "$kext" .kext)"
         done
@@ -460,7 +511,7 @@ FACTS
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
-            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out"
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -534,9 +585,11 @@ FACTS
         "$FORGE" codesign --identifier org.graphyx.t0.unknown "$tc_run/launchd-unknown"
         unknown_cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd-unknown")
         mkdir "$tc_run/key"
+        sign_apfsroot
+        build_userland
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$machipc_cdhash"
+            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" "${userland_cdhashes[@]}"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         # Byte 84 is the first entry's hash type, 2 (SHA-256); 1 (SHA-1) is a
@@ -579,13 +632,14 @@ FACTS
             --include Libraries/libpthread/private --private-first \
             --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
             --out "$pthread_out"
+        build_apfs
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
             echo "error: xnu $arch wrote no pseudo kexts under $xnu_run/$arch-graphyx/xnu/obj" >&2
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
-            "$kext_out" "$image4_out" "$pthread_out"
+            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

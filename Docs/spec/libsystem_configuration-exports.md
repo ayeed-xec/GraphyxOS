@@ -24,5 +24,4 @@ are absent (33 names, export-subset gap; the same subset rule as ADR-152).
 The client's `libSC_info_available`, `libSC_info_client_create`,
 `libSC_info_client_release` and `libSC_send_message_with_reply_sync`, and
 the server's `libSC_info_server_*` functions, are `__private_extern__` and
-stay hidden. One import is recorded in `Manifests/known-gaps.toml`:
-`_xpc_connection_create_mach_service` (libxpc).
+stay hidden. 

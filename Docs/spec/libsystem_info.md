@@ -40,5 +40,4 @@ client the BSD sources provide.
   XDR encoding: `ypresp_*` encode `stat` then `val`/`key`, `ypmaplist` encodes
   `map` then `next`, and `ypbind_binding` is four address bytes then two
   port bytes (ADR-140).
-- **Gaps.** Imports not provided by a built sibling are listed under
-  `component = "libsystem_info"` in `Manifests/known-gaps.toml`.
+- **Links.** libsystem_dnssd loads this library, so that link is upward (ADR-184).

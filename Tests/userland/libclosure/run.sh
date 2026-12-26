@@ -10,9 +10,9 @@
 #      naming its umbrella, System;
 #   2. links libsystem_platform, libsystem_malloc and libcompiler_rt;
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or listed as a known gap (ADR-111);
-#   4. exports the Blocks runtime, the byref helpers, and the six NSBlock class
-#      names the compiler emits as a block's isa (Blocks.alias, ADR-104).
+#      dependency;
+#   4. exports the Blocks runtime, the byref helpers, and the six block class
+#      names the compiler emits as a block's isa (data.c, ADR-184).
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
 # directory under tests/ in BUILD_DIR and deletes nothing (AGENTS.md).
@@ -130,7 +130,7 @@ for arch in x86_64 arm64; do
         check-links -t "$arch-graphyx" libclosure
     check "$arch: export list matches Docs/spec/libsystem_blocks-exports.md" \
         export_list "$root/Docs/spec/libsystem_blocks-exports.md" "$arch" "$dylib"
-    check "$arch: Blocks runtime and NSBlock class exports" exports "$dylib" \
+    check "$arch: Blocks runtime and block class exports" exports "$dylib" \
         __Block_copy __Block_release __Block_object_assign __Block_object_dispose \
         __Block_use_RR2 __Block_layout \
         __NSConcreteStackBlock __NSConcreteMallocBlock __NSConcreteAutoBlock \

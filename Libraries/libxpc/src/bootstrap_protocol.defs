@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * What a process asks launchd over its bootstrap port. The message numbers of
+ * the first routines are those of the protocol Apple published with launchd
+ * (subsystem 400: create_server, check_in, register, look_up, parent); the
+ * argument lists are GRAPHYX's own, since the protocol of macOS 26 is not
+ * published. launchd builds the server side from this file.
+ */
+
+subsystem bootstrap_protocol 400;
+
+userprefix bootstrap_send_;
+serverprefix bootstrap_handle_;
+
+#include <mach/std_types.defs>
+#include <mach/mach_types.defs>
+
+type service_name_t = c_string[128];
+
+import <mach/message.h>;
+import "bootstrap_protocol_types.h";
+
+skip; /* 400: create_server */
+
+/* Takes over the receive right launchd holds for the name. */
+routine check_in(
+		requestport	bootstrap	: mach_port_t;
+	out	service		: mach_port_move_receive_t;
+		name		: service_name_t;
+		flags		: uint64_t);
+
+/* Names a port of the caller's. */
+routine register(
+		requestport	bootstrap	: mach_port_t;
+		service		: mach_port_t;
+		name		: service_name_t;
+		flags		: uint64_t);
+
+/* A send right to a service; `target` narrows a per-process one to it. */
+routine look_up(
+		requestport	bootstrap	: mach_port_t;
+	out	service		: mach_port_move_send_t;
+		name		: service_name_t;
+		target		: int;
+		flags		: uint64_t);
+
+/* The bootstrap port of the enclosing context. */
+routine parent(
+		requestport	bootstrap	: mach_port_t;
+	out	parent_port	: mach_port_move_send_t);
+
+/* Reads the launchd value `out_key` names and sets the one `in_key` names;
+ * a key of 0 does nothing. */
+routine swap_integer(
+		requestport	bootstrap	: mach_port_t;
+		in_key		: int;
+		out_key		: int;
+		in_value	: int64_t;
+	out	out_value	: int64_t);

@@ -27,8 +27,8 @@ Flags: `-Os -fexceptions -fno-builtin -fblocks` with `-Wno-availability
 Links libxpc, libdispatch, libsystem_trace, Libc, libsyscall, libpthread,
 libmalloc, libclosure and libcompiler_rt; `_dispatch_is_fork_of_multithreaded_parent`
 resolves to `__dispatch_is_fork_of_multithreaded_parent` in libdispatch.
-One undefined import per target remains as a gap in
-`Manifests/known-gaps.toml`: libxpc `_xpc_connection_create_mach_service`.
+Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184).
 Expected exports are in `Docs/spec/libsystem_configuration-exports.md`
 (3 names, both targets); the component test is
 `Tests/userland/libsystem_configuration/`.

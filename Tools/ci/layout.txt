@@ -50,6 +50,7 @@ comp  Kernel/libfirehose_kernel
 dir   Kernel/Extensions
 comp  Kernel/Extensions/ACPIPlatform
 comp  Kernel/Extensions/Image4
+comp  Kernel/Extensions/apfs
 comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/IOUSBFamily
@@ -61,6 +62,7 @@ dir   Boot
 part  Boot/elf2pe
 part  Boot/include
 part  Boot/loader
+part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
 part  Boot/testkernel
@@ -199,6 +201,7 @@ part  Tests/fixtures
 part  Tests/gates
 part  Tests/host
 part  Tests/iig
+part  Tests/images
 part  Tests/kexts
 part  Tests/probes
 part  Tests/forge

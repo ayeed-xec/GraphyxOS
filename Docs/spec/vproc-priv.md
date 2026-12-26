@@ -4,10 +4,9 @@
 # liblaunch: vproc_priv.h
 
 This spec covers the small part of launchd's private `<vproc_priv.h>` that
-dyld includes: the `vproc_gsk_t` keys and `vproc_swap_integer()`. The library
-that implements it (`liblaunch`) is not part of GRAPHYX yet, so the function
-is a known link gap for libdyld only, recorded in
-`Manifests/known-gaps.toml` with provider `launchd` (ADR-110, ADR-111).
+dyld includes: the `vproc_gsk_t` keys and `vproc_swap_integer()`. Apple's libxpc has the
+function, and so does ours (`Libraries/libxpc/src/bootstrap.c`, ADR-184); libdyld links it
+upward.
 
 ## Sources
 
@@ -38,10 +37,9 @@ initialiser and answers false.
 
 ## Open points
 
-- `liblaunch` (launchd's vproc client) is not built yet. libdyld links with
-  `_vproc_swap_integer` left undefined as a known gap; calling
-  `isLaunchdOwned()` needs liblaunch loaded before it can succeed.
-- dyld itself has no `_vproc_swap_integer` gap. `LibSystemHelpers.cpp` is
+- launchd itself is not built yet, so the call finds no server and fails,
+  which `isLaunchdOwned()` takes as "not managed by launchd".
+- dyld itself does not import `_vproc_swap_integer`. `LibSystemHelpers.cpp` is
   built into libdyld only; dyld calls `libSystemHelpers.isLaunchdOwned()`
   through the helper pointer that libSystem fills in at run time, so the
   dyld link never references `_vproc_swap_integer` (ADR-134).

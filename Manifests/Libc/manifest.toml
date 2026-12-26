@@ -628,6 +628,14 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs = ["libsystem_c.dylib"]
 
 [deps]
+upward = [
+    "libdispatch",
+    "libsystem_asl",
+    "libsystem_info",
+    "libsystem_notify",
+    "libsystem_trace",
+    "libxpc",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -803,6 +811,11 @@ argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_hel
 outputs = ["architecture/i386/reg_help.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[[generate]]
+outputs = ["index.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Libc/index.c", "$out"]
 
 [[generate]]
 outputs = ["mach-o/getsect.h"]

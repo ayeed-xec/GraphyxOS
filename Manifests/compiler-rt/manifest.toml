@@ -8,9 +8,8 @@
 # seven symbols Darwin's builtins export list (Darwin-excludes/osx.txt) leaves
 # to the system: addtf3, divtf3, multf3, powitf2, subtf3, trampoline_setup and
 # apple_versioning (ADR-105). BF16 and SME sources are not built.
-# Imports not exported by a declared link dependency (Libc, Libm, dyld,
-# libdispatch, libunwind) are listed as known gaps in Manifests/known-gaps.toml
-# and forge allows only those names with -U (ADR-115).
+# Libc and libdispatch load libraries that load this one, so those two links
+# are upward (ADR-184).
 
 name    = "compiler-rt"
 layer   = "foundation"
@@ -168,6 +167,7 @@ sources = [
     "trunctfsf2.c",
 ]
 
+stub                  = "libcompiler_rt.tbd"
 install_name          = "/usr/lib/system/libcompiler_rt.dylib"
 current_version       = "21.1.6"
 compatibility_version = "1.0.0"
@@ -181,6 +181,10 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs = ["libcompiler_rt.dylib"]
 
 [deps]
+upward = [
+    "Libc",
+    "libdispatch",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -200,6 +204,8 @@ internal = [
     "AppleFeatures",
     # compiler-rt calls dlsym; libdyld exports it (ADR-133).
     "libdyld",
+    "libsystem_m",
+    "libunwind",
 ]
 
 [flags.x86_64-graphyx]

@@ -59,17 +59,16 @@ vendored tree is not patched.
     (written from the encoding documented in that header; used by queue.c and
     mach.c).
   - `struct work_interval_data` and the `work_interval_instance_*()`
-    prototypes (newer instance-based work interval API). libpthread does not
-    provide those functions yet, so they are listed as link gaps in
-    `Manifests/known-gaps.toml` (ADR-125) until libpthread is re-pinned.
+    prototypes (newer instance-based work interval API). The
+    functions are libsystem_kernel's (`Docs/spec/work-interval.md`).
 
 ## Excluded, with reason (ADR-125)
 
 Members of the `libdispatch` Xcode target (4 of 32):
 
 - `src/object.m`: Objective-C object model (`_os_object` ObjC classes,
-  retain/release bridging). Needs objc4; its symbols are known gaps under
-  objc4 in `Manifests/known-gaps.toml`.
+  retain/release bridging). Needs objc4; `USE_OBJC=0` leaves
+  its symbols out.
 - `src/client_callout.mm`: Objective-C++ client callout (ObjC autorelease
   pool integration). Needs objc4.
 - `src/data.m`: Objective-C `dispatch_data` / XPCObject support. Needs objc4.

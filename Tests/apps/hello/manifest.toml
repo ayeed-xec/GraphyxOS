@@ -1,14 +1,21 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-name = "hello"
-layer = "test"
+# The first program: dyld, libSystem's start-up and stdio.
+name    = "hello"
+layer   = "test"
 license = "BSD-2-Clause"
-state = "working"
-kind = "executable"
+state   = "working"
+kind    = "executable"
 sources = ["main.c"]
-exports.headers = []
-exports.libs = []
-deps.internal = []
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libSystem",
+]

@@ -8,7 +8,7 @@
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 #      and version 150.0.0 (current and compatibility);
-#   2. loads exactly /usr/lib/libSystem.B.dylib and /usr/lib/libcorecrypto.dylib;
+#   2. loads exactly /usr/lib/libSystem.B.dylib, whose members come with it;
 #   3. links honestly: every undefined symbol not exported by a staged sysroot
 #      dylib is one of the gaps declared in Manifests/known-gaps.toml;
 #   4. exports exactly the symbols in Docs/spec/CoreFoundation-exports.md;
@@ -62,13 +62,12 @@ loads() {
     local headers load count
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     count=$(grep -c 'cmd LC_LOAD_DYLIB' <<<"$headers" || true)
-    if [ "$count" -ne 2 ]; then
+    if [ "$count" -ne 1 ]; then
         echo "LC_LOAD_DYLIB count: $count"
         return 1
     fi
     load=$(grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers") || return 1
-    grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load" &&
-        grep -q 'name /usr/lib/libcorecrypto.dylib ' <<<"$load"
+    grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load"
 }
 
 # expected_gaps <arch>: the symbols CoreFoundation imports that no staged
@@ -248,7 +247,7 @@ for arch in x86_64 arm64; do
     fi
     dylib=$out/$arch-graphyx/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
     check "$arch: identity" identity "$dylib"
-    check "$arch: loads only libSystem.B and libcorecrypto" loads "$dylib"
+    check "$arch: loads only libSystem.B" loads "$dylib"
     check "$arch: link gaps match known-gaps.toml" link_gaps "$dylib" "$out/$arch-graphyx"
     check "$arch: exports match Docs/spec/CoreFoundation-exports.md" export_list "$arch" "$dylib"
     check "$arch: core exports" core_exports "$dylib"

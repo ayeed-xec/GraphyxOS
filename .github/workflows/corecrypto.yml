@@ -5,7 +5,8 @@
 # Tests/host/libcc_kext*/ suite on linux-x86_64 with clang and gcc, on
 # linux-arm64 natively, on macOS arm64 for the portable core, and the
 # freestanding kernel archive link. The libapfs suites run here too; only the
-# macOS lane has libcompression, so only it runs apfs_codec in full. The qemu lanes (arm64 and riscv64) run in
+# macOS lane has libcompression and fsck_apfs, so only it runs apfs_codec and
+# mkapfs in full. The qemu lanes (arm64 and riscv64) run in
 # the x86_64 jobs, where both cross compilers and qemu-user are installed.
 #
 # These jobs use the distribution toolchains, not the pinned gates image: the
@@ -35,6 +36,8 @@ on:
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
+      - "Boot/mkapfs/**"
+      - "Tests/host/mkapfs/**"
       - "Tests/fixtures/apfs/**"
       - "Tools/apfs/**"
       - ".github/workflows/apfs.yml"
@@ -43,6 +46,7 @@ on:
       - "Tests/host/libkeymgr_behaviour/**"
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
+      - "Tests/host/libxpc_plist/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -63,6 +67,8 @@ on:
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
+      - "Boot/mkapfs/**"
+      - "Tests/host/mkapfs/**"
       - "Tests/fixtures/apfs/**"
       - "Tools/apfs/**"
       - ".github/workflows/apfs.yml"
@@ -71,6 +77,7 @@ on:
       - "Tests/host/libkeymgr_behaviour/**"
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
+      - "Tests/host/libxpc_plist/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -103,7 +110,7 @@ jobs:
             os: ubuntu-24.04
             compiler: gcc-14
             clang_link: /usr/bin/gcc-14
-            # GCC has no Blocks, so libxpc_behaviour names its own compiler.
+            # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
             skip: ""
@@ -142,7 +149,7 @@ jobs:
               libcc_kext_zp libcc_kext libcc_kext_aes_diff
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-              apfs_codec
+              apfs_codec mkapfs
               libkeymgr_behaviour
             bench: "0"
             gates: "0"

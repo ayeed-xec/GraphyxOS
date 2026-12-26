@@ -33,5 +33,5 @@ build copy; the pinned tree is untouched):
   export; the event publisher is notifyd-only.
 
 Expected exports are in `Docs/spec/libsystem_notify-exports.md`; the
-component test is `Tests/userland/libsystem_notify/`. Imports a built sibling
-does not provide are listed per target in `Manifests/known-gaps.toml`.
+component test is `Tests/userland/libsystem_notify/`. Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184).

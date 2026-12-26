@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The libcorecrypto dylib link gate. Libraries/libcorecrypto builds every unit
-# of Kernel/libcc_kext with -DCCGLUE_FREESTANDING=1 for both Darwin targets, and
-# the dylib has nothing behind it: no libSystem, no libkern, no libgcc. Every
+# The freestanding corecrypto link gate. Manifests/libcorecrypto_static builds
+# every unit of Kernel/libcc_kext with -DCCGLUE_FREESTANDING=1 for both Darwin
+# targets, and dyld, which links the archive, has nothing behind it: no
+# libSystem, no libkern, no libgcc. Every
 # symbol the linker would leave undefined is a symbol the real link fails on,
 # which is how an arm64 build found `undefined symbol: _bzero` while x86_64
 # linked: on arm64 Darwin clang lowers a zero fill of unknown length to bzero
 # rather than memset.
 #
-# So each unit is compiled for arm64 and for x86_64 with the dylib's own flags
+# So each unit is compiled for arm64 and for x86_64 with the archive's own flags
 # (no host header on the include path, -fno-builtin as the build passes it),
 # the objects are linked together, and any undefined symbol outside
 # Tools/ci/libcorecrypto-symbols.txt fails the gate. That file is empty on
-# purpose: the dylib supplies every symbol it calls, from
+# purpose: the archive supplies every symbol it calls, from
 # Kernel/libcc_kext/src/glue/mem_primitives.c and nowhere else. The link
 # does not resolve or refuse undefined symbols, so that nm can name every one of
 # them and the unit that calls it. ld64.lld has no -r and links a dylib; Apple's

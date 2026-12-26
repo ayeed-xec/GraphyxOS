@@ -153,7 +153,7 @@ pub fn emit(
             ));
             headers.push(to);
         }
-        let generated = generate_edges(m, &src_dir, &mut edges)?;
+        let generated = generate_edges(tree, m, &src_dir, &mut edges)?;
         if let Some(to) = stub_output(m) {
             let from = from_build(&m.dir.join(&m.stub));
             edges.push_str(&format!("build {}: stub {}\n", esc(&to)?, esc(&from)?));
@@ -649,8 +649,15 @@ fn compile_edges(
 }
 
 /// Writes a component's `generate` edges and returns every file they write,
-/// relative to `build/<target>/`. Each output lies under `<name>/gen/`.
-fn generate_edges(m: &Manifest, src_dir: &Path, edges: &mut String) -> Result<Vec<String>, String> {
+/// relative to `build/<target>/`. Each output lies under `<name>/gen/`. A file
+/// an argument names as `$tree/<path>` is an input of the step, so an edit to
+/// it runs the step again.
+fn generate_edges(
+    root: &Path,
+    m: &Manifest,
+    src_dir: &Path,
+    edges: &mut String,
+) -> Result<Vec<String>, String> {
     let gen = format!("{}/gen", m.name);
     let src = from_build(src_dir);
     let tree = match prefix().trim_end_matches('/') {
@@ -679,8 +686,13 @@ fn generate_edges(m: &Manifest, src_dir: &Path, edges: &mut String) -> Result<Ve
         // `tool = "forge"` is forge itself, the binary ninja already runs for
         // `stage`; the manifest check allows no other tool.
         let own = g.tool == "forge";
-        let implicit = if own { " | $forge" } else { "" };
+        let mut implicit: Vec<String> = Vec::new();
         for word in &g.argv {
+            if let Some(path) = word.strip_prefix("$tree/") {
+                if !root.join(path).is_dir() {
+                    implicit.push(esc(&format!("{tree}/{path}"))?);
+                }
+            }
             match word.as_str() {
                 "$in" => argv.extend(ins.iter().cloned()),
                 "$out" => argv.extend(outs.iter().cloned()),
@@ -698,6 +710,13 @@ fn generate_edges(m: &Manifest, src_dir: &Path, edges: &mut String) -> Result<Ve
                 .map(|p| esc(p))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(" "))
+        };
+        if own {
+            implicit.push("$forge".to_string());
+        }
+        let implicit = match implicit.is_empty() {
+            true => String::new(),
+            false => format!(" | {}", implicit.join(" ")),
         };
         edges.push_str(&format!(
             "build {}: generate {}{implicit}\n  argv = {}{}\n",
@@ -1003,7 +1022,7 @@ fn link_input(m: &Manifest) -> String {
 
 /// Where a component's hand-written `.tbd` stub is staged as the Mach-O stub
 /// dylib a linker reads: `sysroot/<name>/usr/lib/<stem>.stub.dylib` (ADR-133).
-fn stub_output(m: &Manifest) -> Option<String> {
+pub(crate) fn stub_output(m: &Manifest) -> Option<String> {
     if m.stub.is_empty() {
         return None;
     }
@@ -2103,7 +2122,9 @@ mod tests {
              [[generate]]\noutputs = [\"stubs.s\", \"nums.h\"]\ninputs = [\"master\"]\n\
              tool = \"forge\"\nargv = [\"stubs\", \"$in\", \"$gen\"]\n\
              [[generate]]\noutputs = [\"nums2.h\"]\ninputs = [\"master\", \"gen:nums.h\"]\n\
-             argv = [\"filter\", \"$in\", \"$out\"]\n",
+             argv = [\"filter\", \"$in\", \"$out\"]\n\
+             [[generate]]\noutputs = [\"own.h\"]\ntool = \"forge\"\n\
+             argv = [\"stage\", \"$tree/Manifests/libg/own.h\", \"$out\"]\n",
         )
         .unwrap();
         m.dir = PathBuf::from("Manifests/libg");
@@ -2126,8 +2147,9 @@ mod tests {
              argv = $forge stubs ../../Libraries/libg/master libg/gen\n",
             "build libg/gen/nums2.h: generate ../../Libraries/libg/master libg/gen/nums.h\n  \
              argv = filter ../../Libraries/libg/master libg/gen/nums.h libg/gen/nums2.h\n",
-            "build libg/gen/stubs.s.o: ascpp libg/gen/stubs.s || libg/gen/stubs.s libg/gen/nums.h libg/gen/nums2.h\n",
-            "build libg/src_x.c.o: cc ../../Libraries/libg/src/x.c || libg/gen/stubs.s libg/gen/nums.h libg/gen/nums2.h\n",
+            "build libg/gen/own.h: generate  | ../../Manifests/libg/own.h $forge\n",
+            "build libg/gen/stubs.s.o: ascpp libg/gen/stubs.s || libg/gen/stubs.s libg/gen/nums.h libg/gen/nums2.h libg/gen/own.h\n",
+            "build libg/src_x.c.o: cc ../../Libraries/libg/src/x.c || libg/gen/stubs.s libg/gen/nums.h libg/gen/nums2.h libg/gen/own.h\n",
             " -Ilibg/gen\n",
         ] {
             assert!(ninja.contains(line), "missing {line:?} in {ninja}");

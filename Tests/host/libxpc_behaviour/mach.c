@@ -64,6 +64,8 @@ struct entry {
     unsigned refs;
     struct port *port;
     struct port *dead_name;
+    /* A thread's reply port, which lives as long as the thread. */
+    bool reply;
 };
 
 struct task {
@@ -342,6 +344,16 @@ static bool copyin(int task, mach_port_t name, uint32_t disposition, struct righ
         }
         right->type = MACH_MSG_TYPE_PORT_SEND_ONCE;
     }
+    else if (disposition == MACH_MSG_TYPE_MOVE_SEND_ONCE) {
+        if (entry->type != SEND_ONCE) {
+            return false;
+        }
+        right->type = MACH_MSG_TYPE_PORT_SEND_ONCE;
+        right->port = entry->port;
+        entry->port = NULL;
+        entry_clear(entry);
+        return true;
+    }
     else if (disposition == MACH_MSG_TYPE_MOVE_RECEIVE) {
         if (entry->type != RECEIVE) {
             return false;
@@ -422,6 +434,23 @@ void task_exec(int task, uint32_t euid)
     pthread_mutex_unlock(&big);
 }
 
+void task_stop(int task)
+{
+    pthread_mutex_lock(&big);
+    tasks[task].alive = false;
+    pthread_mutex_unlock(&big);
+}
+
+void model_quiesce(bool quiet)
+{
+    if (quiet) {
+        pthread_mutex_lock(&big);
+    }
+    else {
+        pthread_mutex_unlock(&big);
+    }
+}
+
 void task_kill(int task)
 {
     pthread_mutex_lock(&big);
@@ -446,7 +475,7 @@ int task_names(int task)
 
     pthread_mutex_lock(&big);
     for (mach_port_t name = 1; name < MAX_NAMES; name++) {
-        used += tasks[task].names[name].type != 0;
+        used += tasks[task].names[name].type != 0 && !tasks[task].names[name].reply;
     }
     pthread_mutex_unlock(&big);
     return used;
@@ -463,6 +492,31 @@ mach_port_t task_copy_send(int from, mach_port_t name, int to)
     }
     pthread_mutex_unlock(&big);
     return copy;
+}
+
+mach_port_t task_move_receive(int from, mach_port_t name, int to)
+{
+    struct right right = {0};
+    struct entry *entry;
+    mach_port_t moved = MACH_PORT_NULL;
+
+    pthread_mutex_lock(&big);
+    entry = lookup(from, name);
+    if (entry != NULL && (entry->type & RECEIVE) != 0) {
+        right.port = entry->port;
+        right.type = MACH_MSG_TYPE_PORT_RECEIVE;
+        entry->port->refs++;
+        entry->type &= ~(unsigned)RECEIVE;
+        if (entry->type == 0) {
+            port_unref(entry->port);
+            entry->port = NULL;
+            entry_clear(entry);
+        }
+        moved = copyout(to, &right);
+    }
+    pthread_cond_broadcast(&changed);
+    pthread_mutex_unlock(&big);
+    return moved;
 }
 
 int task_queued(int task, mach_port_t name)
@@ -506,6 +560,28 @@ kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach
     tasks[current].names[*name].port = port;
     pthread_mutex_unlock(&big);
     return KERN_SUCCESS;
+}
+
+static _Thread_local mach_port_t reply_ports[MAX_TASKS];
+
+mach_port_t mig_get_reply_port(void)
+{
+    mach_port_t *port = &reply_ports[current];
+
+    if (*port == MACH_PORT_NULL) {
+        (void)mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, port);
+        pthread_mutex_lock(&big);
+        lookup(current, *port)->reply = true;
+        pthread_mutex_unlock(&big);
+    }
+    return *port;
+}
+
+void mig_dealloc_reply_port(mach_port_t port)
+{
+    (void)port;
+    (void)mach_port_mod_refs(mach_task_self(), reply_ports[current], MACH_PORT_RIGHT_RECEIVE, -1);
+    reply_ports[current] = MACH_PORT_NULL;
 }
 
 kern_return_t mach_port_insert_right(mach_port_t task, mach_port_t name, mach_port_t source,
@@ -678,7 +754,7 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
     struct entry *entry;
 
     entry = lookup(current, header->msgh_remote_port);
-    if (entry == NULL || (entry->type & SEND) == 0 ||
+    if (!tasks[current].alive || entry == NULL || (entry->type & (SEND | SEND_ONCE)) == 0 ||
         !copyin(current, header->msgh_remote_port, MACH_MSGH_BITS_REMOTE(header->msgh_bits),
                 &remote) ||
         remote.port == NULL) {
@@ -759,6 +835,11 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
     }
     if (remote.port->alive) {
         port_push(remote.port, message);
+        if (remote.type == MACH_MSG_TYPE_PORT_SEND_ONCE) {
+            /* Used up by this message, so it yields no other. */
+            port_unref(remote.port);
+            remote.port = NULL;
+        }
     }
     else {
         kmsg_free(message);
@@ -876,9 +957,13 @@ mach_msg_return_t mach_msg(mach_msg_header_t *message, mach_msg_option_t option,
         until = &deadline;
     }
     pthread_mutex_lock(&big);
-    kr = (option & MACH_SEND_MSG) != 0
-             ? send_message(message, until)
-             : receive_message(message, option, receive_limit, receive_name, until);
+    kr = MACH_MSG_SUCCESS;
+    if ((option & MACH_SEND_MSG) != 0) {
+        kr = send_message(message, until);
+    }
+    if (kr == MACH_MSG_SUCCESS && (option & MACH_RCV_MSG) != 0) {
+        kr = receive_message(message, option, receive_limit, receive_name, until);
+    }
     pthread_mutex_unlock(&big);
     return kr;
 }

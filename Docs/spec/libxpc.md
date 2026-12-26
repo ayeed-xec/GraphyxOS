@@ -37,13 +37,14 @@ data, string, uuid), arrays and dictionaries, deep equality, hashing,
 copying and description strings, the XPC error objects, endpoints, anonymous
 listener connections with endpoints and client connections built from them,
 asynchronous and synchronous request/reply, event handlers on a dispatch queue,
-context/finalizer, `xpc_main`, and `bootstrap_parent`.
+context/finalizer, `xpc_main`, Mach-service connections, pipes, property lists,
+the fork hooks, and a process's side of the bootstrap protocol.
 
-Not implemented (see Gap in the exports spec): named services through launchd
-(`xpc_connection_create_mach_service`, named `xpc_connection_create`), file
-descriptors and Mach send rights as XPC objects, shared memory, activities,
-session and pipe interfaces, bundle/service/rich-error classes, the launchd
-and `_vproc_*` / `_spawn_*` bootstrap routines other than `bootstrap_parent`.
+Not implemented (see Gap in the exports spec): file descriptors and Mach send
+rights as XPC objects, shared memory, activities, the session interface,
+bundle/service/rich-error classes, the server's side of pipes, and the `launch_*`,
+`_vproc_*` and `_spawn_*` calls. launchd, the other end of the bootstrap protocol, is
+not built yet.
 
 ## Objects
 
@@ -137,7 +138,7 @@ Messages are carried in a single Mach message with id `0x58504331`. The payload 
 | --- | --- | --- |
 | `magic` | u32 | `0x57435058` ("XPCW") |
 | `version` | u16 | 2 |
-| `flags` | u16 | bit 0: a request, the sender expects a reply; bit 1: the reply to a request; bit 2: the listener's side closed this connection, with a null value |
+| `flags` | u16 | bit 0: a request, the sender expects a reply; bit 1: the reply to a request; bit 2: the listener's side closed this connection, with a null value; bit 3: a new session of a Mach service begins, with a null value |
 | `body_length` | u32 | length of the tagged value in bytes |
 | `port_count` | u32 | number of port rights in the Mach message |
 | `message_id` | u64 | 0 for a plain message, otherwise a counter of the requesting process; a reply repeats it |
@@ -168,11 +169,12 @@ decodes to an endpoint that cannot be connected to.
 
 ## Connections
 
-A connection is an object of type `connection`, one of three kinds:
+A connection is an object of type `connection`, one of these kinds:
 
 - `xpc_connection_create(NULL, targetq)` creates an anonymous **listener**, which owns a
-  receive right. A non-NULL name returns NULL because named service lookup needs
-  launchd (Gap).
+  receive right. With a name it is `xpc_connection_create_mach_service(name, targetq, 0)`.
+- `xpc_connection_create_mach_service(name, targetq, flags)` creates the listener or a client
+  of a Mach service (Mach services, below).
 - `xpc_connection_create_from_endpoint(endpoint)` creates a **client**, which owns a
   receive right, its inbox, and a send right to the listener. `xpc_endpoint_create(listener)`
   makes the endpoint, which holds a send right to the listener's port and survives
@@ -214,7 +216,23 @@ started by `exec` in the same pid can speak for it.
 `xpc_connection_get_pid`, `get_euid` and `get_egid` return what the last accepted
 message's token says. Before any message, and for something that is not a connection,
 they return pid 0 and `(uid_t)-1`, `(gid_t)-1`: an unknown remote is never root.
-`xpc_connection_get_name` returns NULL for anonymous connections.
+`xpc_connection_get_name` returns a Mach service's name, and NULL for anonymous connections.
+
+### Mach services
+
+`XPC_CONNECTION_MACH_SERVICE_LISTENER` makes a listener, which gets the service's receive right
+from launchd by `bootstrap_check_in` when it is activated; if launchd refuses, the connection
+ends. Without the flag it is a client, which gets a send right by `bootstrap_look_up2`, from the
+privileged bootstrap alone with `XPC_CONNECTION_MACH_SERVICE_PRIVILEGED`.
+
+launchd keeps the service's port while the process that serves it comes and goes, so a client
+connection outlives it. When that process ends, the client's event handler gets
+`XPC_ERROR_CONNECTION_INTERRUPTED`, its unanswered requests fail with the same error, and the
+next message goes to the next process. The listener's side opens each session with a message
+that has the session flag and repeats the id of the message that began it; from then on the
+client takes messages from that process and no other. Which requests are lost is known from the
+kernel's count of the send rights the client's messages carried: the no-senders notification
+says how many had been made, and a request sent later than that is still on its way.
 
 ### The end of a connection
 
@@ -250,19 +268,46 @@ from `xpc_connection_set_finalizer_f` runs when the object is freed.
 
 ## Bootstrap
 
-`bootstrap_parent(bp, &parent_port)` sends the launchd bootstrap protocol's
-`parent` request (MIG subsystem 400, routine 4, so message id 404 and reply id
-504) to `bp` with a send-once reply port and waits for the reply. The reply
-carries one port descriptor: the parent bootstrap port, returned with a send
-right. A non-success return code in the MIG reply is returned as the
-`kern_return_t`; a send or receive error is returned as is. The subsystem and
-routine numbers come from Apple's published launchd
-`liblaunch/protocol_jobmgr.defs`; launchd itself is not built yet, so on a
-system without the bootstrap server the call fails at the Mach send.
+`src/bootstrap_protocol.defs` is the part of launchd's bootstrap protocol (O1, MIG subsystem
+400) a process speaks, and MIG writes its messages:
+
+| Routine | Id | Calls |
+|---|---|---|
+| `check_in` | 401 | `bootstrap_check_in` |
+| `register` | 402 | `bootstrap_register`, `bootstrap_register2` |
+| `look_up` | 403 | `bootstrap_look_up`, `bootstrap_look_up2` |
+| `parent` | 404 | `bootstrap_parent` |
+| `swap_integer` | 405 | `vproc_swap_integer` (`Docs/spec/vproc-priv.md`) |
+
+A name must be 1 to 127 bytes, else `BOOTSTRAP_BAD_COUNT`. `bootstrap_strerror` gives the text of
+a `BOOTSTRAP_*` code and `mach_error_string`'s for any other. With no server on the bootstrap
+port, a call returns the Mach send error.
+
+## Private interface
+
+`<xpc/private.h>` declares what libSystem's members use beyond the public interface.
+
+- **Pipes.** `xpc_pipe_create(name, flags)` looks a Mach service up. `xpc_pipe_routine` sends one
+  dictionary and waits for one in the calling thread, on its reply port. It returns 0, `EPIPE`
+  when the pipe is invalid or the service gone, `EINVAL` for a message that cannot be sent,
+  `EBADMSG` for an answer that is not one, `EIO` for another Mach error and `ENOMEM`.
+- **Property lists.** `xpc_create_from_plist(data, length)` takes an XML list or a `bplist00`
+  one. Nesting past 128 levels, an offset or length past the end, a loop and a list that refers
+  to its objects so often that it would grow out of proportion to its size give NULL.
+- `_xpc_runtime_is_app_sandboxed()` reads `com.apple.security.app-sandbox` from the entitlements
+  in the process's signature (`csops`), once.
+
+## Start-up and fork
+
+libSystem calls `_libxpc_initializer` and the three `xpc_atfork_*` hooks. The library builds its
+state on first use and holds no lock between calls, so only the child's hook does anything: a
+child has the memory of its parent's connections, endpoints and pipes but not their ports,
+threads or queues. Every object carries the count of forks it was made at, and one from before
+the last fork is inert: a call on it fails, and releasing it frees memory and touches no port.
 
 ## xpc_main
 
-`xpc_main(handler)` creates an anonymous listener on the main dispatch queue,
+`xpc_main(handler)` creates an anonymous listener (the service's name comes with launchd) on the main dispatch queue,
 resumes it, calls `handler(listener)`, and enters `dispatch_main()`.
 
 ## Threading
@@ -284,7 +329,11 @@ probe of the public headers with blocks. `forge test libxpc` runs it.
 model of Mach ports, libdispatch and the blocks runtime, with AddressSanitizer and with
 ThreadSanitizer. It covers what Connections and Wire format say: identity, forged and
 malformed messages, either side ending in every way, requests both ways, suspension
-and load. Every case ends by checking that no port name, queue or block is left.
+and load, and against a model of launchd it covers Mach services, sessions, pipes, the bootstrap
+calls and a fork. Every case ends by checking that no port name, queue or block is left.
+
+`Tests/host/libxpc_plist` runs the property list reader on lists written by Python's `plistlib`,
+on hand-made malformed ones and on mutations of both.
 
 `Tests/boot/smoke-machipc.sh` boots the x86_64 kernel into a static program that checks
 the behaviour the library relies on, and the model copies, with raw Mach traps.
@@ -294,7 +343,10 @@ the behaviour the library relies on, and the model copies, with raw Mach traps.
 Known limits: decoding a dictionary takes time quadratic in its number of keys; the events
 waiting on a suspended peer, and the peers one process may open, are not limited.
 
-Of the 125 exports (123 plus `_xpc_type_fd` and `_xpc_type_shmem` for
+Of the 142 exports, 17 are the Mach service, pipe, property list, bootstrap, vproc, start-up
+and fork entries above: `xpc_connection_create_mach_service` is documented on D2, the bootstrap
+and vproc calls come from O1, and the rest are named by their callers in Apple's published
+sources (Libsystem's `init.c`, libinfo, syslog, copyfile). Of the other 125 (123 plus `_xpc_type_fd` and `_xpc_type_shmem` for
 libsystem_asl), 104 are documented on D1–D4, 20 type and error tokens
 (`_xpc_error_*` and `_xpc_type_*` except `_xpc_type_pointer`) are sourced
 from Apple's public XPC documentation pages for the corresponding

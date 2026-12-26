@@ -23,6 +23,7 @@ sources = [
     "table.c",
 ]
 
+stub                  = "libsystem_notify.tbd"
 install_name          = "/usr/lib/system/libsystem_notify.dylib"
 current_version       = "348.120.4"
 compatibility_version = "1.0.0"
@@ -78,6 +79,9 @@ internal = [
     "libdispatch",
     "libxpc",
     "compiler-rt",
+    "libdyld",
+    "libsystem_collections",
+    "libsystem_darwin",
 ]
 
 [[generate]]

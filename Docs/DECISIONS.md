@@ -4482,6 +4482,9 @@ calling any `vproc_` function, and the header is staged by
 removes the unused include; CoreFoundation is back to the two libraries the
 `Tests/userland/CoreFoundation` check requires.
 
+**Amended by ADR-184:** libSystem now re-exports `libcorecrypto`, so
+CoreFoundation loads `libSystem.B.dylib` alone and the check requires that.
+
 ### ADR-180 — CFMachPort, CFMessagePort and CFXML headers come from CF-Lite
 
 **Accepted.** The swift-corelibs-foundation 6.4.4 tree registers
@@ -4592,3 +4595,126 @@ other alias.
 - **Rollback.** Revert the `stub_alias`, `link_closure`, `-L reexports` lines
   and the closure walk in `dep_dirs` in `Tools/forge/src/ninja.rs` and this ADR;
   no manifest or staged library changes shape.
+
+
+### ADR-184 — libSystem's members are all there: real hooks, upward links, no gaps
+
+**Accepted (2026-12-26, in the first dynamic program work).** Every import of every
+libSystem member is exported by a library it links, on both targets. libSystem calls the
+start-up and fork hook of every member it has, and `Manifests/known-gaps.toml` has entries for
+CoreFoundation alone. This replaces the guards of ADR-159 and the allowances of ADR-111 to
+ADR-115 and ADR-125 for these libraries.
+
+- **Context.** The members were built one by one, each before the libraries that load it. What
+  they lacked was allowed by name (`-U`), and the hooks libSystem calls compiled to nothing. An
+  import allowed that way is looked up by name in the whole process and stops the launch if it
+  is not found, so no program could have started.
+- **Decision.**
+  - *Circles.* The link that would close a circle in the build is upward (`deps.upward`,
+    ADR-133), as in Apple's build; `Docs/spec/libSystem-members.md` lists them. Each provider's
+    `.tbd` states its exports for each target.
+  - *Functions no published source has* are ours, each in the library Apple has it in:
+    libxpc's bootstrap calls, Mach services, pipes, property lists and hooks
+    (`Docs/spec/libxpc.md`); `work_interval_instance_*` (`Docs/spec/work-interval.md`);
+    `_availability_version_check`; libsystem_trace's three hooks.
+  - *Random numbers.* The corecrypto dylib is no longer built freestanding. Each process has a
+    generator of its own, seeded by `getentropy(2)` and reseeded in a forked child
+    (`Kernel/libcc_kext/src/rand/user_rng.c`). Its memory routines, 128-bit division and stack guard
+    are libsystem_platform's, compiler-rt's and libsystem_c's; the copies in `src/glue` stay in the
+    static archive dyld links. It installs in `/usr/lib/system`, as on macOS.
+  - *CPU features.* User space on arm64 reads them from the commpage. EL0 may not read the ID
+    registers under XNU, and the freestanding build tried to.
+  - *Blocks.* libclosure is built with `HAVE_OBJC=0`: the classes of `data.m` derive from
+    `NSObject`, which needs objc4. The `_NSConcrete*Block` symbols are the zeroed data Apple's
+    `data.c` has for that case.
+  - *Sanitizers.* `libsystem_sanitizers` is an optional member whose source is not published.
+    libSystem's one patch gives its hook the kind of condition the file already has for the
+    other optional members.
+  - *forge.* A file a `[[generate]]` step names as `$tree/<path>` is an input of the step, so an
+    edit to it rebuilds what is made from it.
+- **Why.** A library with an unresolved import cannot load, and a hook that does nothing makes
+  a forked child share its parent's random numbers, locks and ports.
+- **Trade-off.** Building one low-level member now stages the stubs of the libraries above it.
+  When objc4 is built, libclosure goes back to `HAVE_OBJC=1`, with its class aliases and an
+  upward link to libobjc.
+- **Rollback.** Revert this change; the guards and allowances come back with it.
+
+### ADR-185 — The root image is APFS, written by our own `Boot/mkapfs`
+
+**Accepted.** macOS 26.5 starts from an APFS volume, so ours does too. The
+image is made by `Boot/mkapfs`, a host tool written from
+`Docs/design/apfs/on-disk-format.md` and the images macOS made for
+`Tests/fixtures/apfs`; it shares only the checksum and name-hash code with
+`Kernel/libapfs`.
+
+- One transaction writes everything, so the free queues are empty and each file
+  is one run of blocks.
+- The bytes depend on the directory alone: names are sorted,
+  `SOURCE_DATE_EPOCH` limits times, and the UUIDs come from the contents.
+- Everything belongs to root:wheel. A name that is not UTF-8, two names the
+  volume cannot tell apart, and anything but a file, a directory or a symbolic
+  link are errors.
+- `Tests/host/mkapfs` reads each image back, accounts for every block without
+  the library, and on macOS has `fsck_apfs` judge it.
+
+Where the published format leaves a size open (the checkpoint rings, the free
+queues' node limits), the values are those `newfs_apfs` of macOS 15.8 writes. They
+were read from containers it formatted at 70 sizes from 4 MiB to 128 GiB, follow one
+rule (`lay_out()` in `mkapfs.c`), and are pinned by `Tests/host/mkapfs`. The kernel of
+macOS mounts no volume from a container whose rings differ from it, though `fsck_apfs`
+passes it, so the suite on macOS mounts each image as well. It opens no container under
+4 MiB, not even its own, so that is the least `mkapfs` writes.
+
+### ADR-186 — `apfs.kext` mounts the root, read-only, on `Kernel/libapfs`
+
+**Accepted.** Apple does not publish its APFS driver, so
+`Kernel/Extensions/apfs` is ours, written against xnu's published VFS interface
+and `Docs/design/apfs`.
+
+- The kext holds no knowledge of the format: `Kernel/libapfs` is compiled into it
+  (`Kernel/kext.sh --library-src`) with the kernel's flags, and the same source is
+  what the host suites test and fuzz.
+- Contents go through the unified buffer cache. A plain file is read by cluster
+  I/O straight into its pages; a compressed one is unpacked into them. Metadata
+  goes through the buffer cache, and the core's node cache has one lock for each
+  mount, never held over a copy to a user's memory.
+- A write, of whatever kind, is refused with EROFS. The compression of a file
+  shows in its flags, and its two attributes are hidden, as on macOS.
+- xnu tries its built-in file systems before those of a kext, and mockfs accepted
+  every root device. Patchseries `mockfs-only-macho` has it refuse one that does
+  not begin with a Mach-O header, the check its own TODO asks for. A bare program
+  as the ramdisk still boots.
+- `Tests/boot/smoke-apfs.sh` boots both architectures from an APFS root, with
+  files stored as they are and compressed; `mkapfs -z` writes the second with our
+  own LZVN encoder (compression types 7 and 8, those macOS uses for its system
+  files).
+- Kexts are now compiled with `-O2`, as xnu itself is; they had no optimisation.
+
+The compressed image found a fault in the core: a B-tree value longer than the
+part of the node before it was refused, though valid.
+
+*Not yet:* sealed volumes, more than one volume in a container, snapshots as a
+root, and writing.
+
+### ADR-187 — `forge image` builds the root of dynamically linked programs
+
+**Accepted.** `forge image -t <arch>-graphyx <name>` reads `Tests/images/<name>/image.toml`
+(or `Images/<name>/image.toml`), builds its components and writes an APFS image.
+
+- The file names programs, directories and links. The libraries are not named: forge
+  follows the load commands of each program, and every library and dynamic linker it
+  finds has to be the product of a component built for the image, or the image is
+  refused. One that is only weakly linked may be absent.
+- Each Mach-O file is signed ad hoc and its code directory hash written to `cdhashes`,
+  which the boot collection's one trust cache lists (ADR-165). Links are made without a
+  linker signature (`-no_adhoc_codesign`), so a file is signed once, for its place in the
+  image.
+- An executable enters at `main` through `LC_MAIN`, as on macOS. dyld and libSystem run
+  the start-up; nothing of ours stands in for them.
+- An image goes into a new directory each time; nothing is overwritten.
+- `Tests/images/userland` is the first. `Tests/boot/smoke-userland.sh` boots it on both
+  architectures; its init runs hello and the memory, thread, queue, image and process
+  checks one by one, and one failure fails the boot test.
+
+*Not yet:* a shared cache (dyld maps each library from its file), `launchd`, and an image
+of a whole system under `Images/`.

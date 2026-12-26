@@ -12,6 +12,7 @@
 struct apfs_crypto;
 struct apfs_host {
     void *dev;
+    uint32_t block_size; /* the unit of the block calls: 4096 until the container is open */
     int (*read_blocks)(void *dev, uint64_t paddr, uint32_t count, void *buf);
     int (*write_blocks)(void *dev, uint64_t paddr, uint32_t count, const void *buf);
     int (*barrier)(void *dev);

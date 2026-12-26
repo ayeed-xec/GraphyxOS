@@ -2,8 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # <vproc_priv.h>, ours from Docs/spec/vproc-priv.md: dyld and libdyld compile
-# against it before liblaunch itself exists (the symbol is a known gap to
-# provider launchd).
+# against it. libxpc has the function (Libraries/libxpc/src/bootstrap.c).
 name    = "liblaunch-headers"
 layer   = "foundation"
 license = "BSD-2-Clause"

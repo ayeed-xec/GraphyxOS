@@ -17,7 +17,7 @@ kernel interfaces in [xnu-integration.md](xnu-integration.md), crypto in
 | kext | `apfs.kext`: xnu VFS (`vfs_fsentry`, vfsops, vnops), IOKit container/volume media, buffer cache and UBC glue | `Kernel/Extensions/apfs/` | `Manifests/apfs-kext/` | BSD-2-Clause |
 | libapfs (user) | The same core built as a static library for user space, plus a block-device and image I/O back end | built from `Kernel/libapfs/` | `Manifests/libapfs-user/` | BSD-2-Clause |
 | tools | `newfs_apfs`, `fsck_apfs`, `apfs.util`, and the `diskutil apfs` verbs we need | `Commands/apfs_cmds/` | `Manifests/apfs_cmds/` | BSD-2-Clause |
-| image builder | Host tool that writes a bootable APFS container from a staged root (used by the build, like `Boot/mkfat`) | `Boot/mkapfs/` | `Manifests/mkapfs/` | BSD-2-Clause |
+| image builder | Host tool that writes a bootable APFS container from a staged root (used by the build, like `Boot/mkfat`) | `Boot/mkapfs/` | none, like `Boot/mkfat` | BSD-2-Clause |
 | boot reader | Read-only subset of the core linked into the UEFI loader | `Boot/loader/` (links `libapfs`) | existing loader manifest | BSD-2-Clause |
 | `apfs.fs` bundle | `/System/Library/Filesystems/apfs.fs` with `Info.plist` and `apfs.util`, shaped like Apple's `hfs.fs` (see xnu-integration.md, HFS worked example) | produced by `Manifests/apfs_cmds/` | — | BSD-2-Clause |
 

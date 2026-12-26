@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * The four out-of-line routines the freestanding corecrypto dylib needs because
+ * The four out-of-line routines the freestanding corecrypto archive needs because
  * <corecrypto/ccmem.h>'s builtins have no libc to lower to. Each is compiled
  * under its own name here (see run.sh) so the harness keeps using libc's, and
  * every case is a property of the C standard rather than of this tree: the

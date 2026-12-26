@@ -178,7 +178,7 @@ static void encode_object(struct xpc_writer *writer, xpc_object_t object, int de
             encode_object(writer, o->u.dict.entries[i].value, depth + 1);
         }
     }
-    else if (o->type == &_xpc_type_endpoint) {
+    else if (o->type == &_xpc_type_endpoint && !xpc_object_is_foreign(o)) {
         writer_u8(writer, XPC_TAG_ENDPOINT);
         writer_u32(writer, writer_port(writer, o->u.endpoint.port));
     }

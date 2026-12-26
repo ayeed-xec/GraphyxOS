@@ -72,7 +72,8 @@ static int node_entry(const struct apfs_btree *tree, const struct node_view *v, 
     span = val_end - v->key_base;
     if (klen == 0 || koff > span || klen > span - koff)
         return APFS_ERR_BOUNDS;
-    if (voff > val_end || vlen > val_end - voff)
+    /* A value starts this far before the end, and ends there or earlier. */
+    if (voff > val_end || vlen > voff)
         return APFS_ERR_BOUNDS;
     kpos = v->key_base + koff;
     vpos = val_end - voff;
@@ -516,79 +517,115 @@ int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const 
     return err;
 }
 
+/*
+ * The entries from the first one that is not below the target, in key order. Only the first node
+ * of each level is searched; every node after it lies wholly in range. A null comparison starts
+ * at the first entry of the tree.
+ */
+struct walk_from {
+    apfs_btree_cmp cmp;
+    const void *target;
+    uint32_t target_len;
+    apfs_btree_walk_cb cb;
+    void *arg;
+};
+
+static int walk_start(const struct apfs_btree *tree, const struct node_view *v,
+                      const struct walk_from *w, uint32_t *start)
+{
+    uint32_t lo = 0;
+    uint32_t hi = v->nkeys;
+
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        const uint8_t *k;
+        const uint8_t *val;
+        uint32_t kl;
+        uint32_t vl;
+        int err = node_entry(tree, v, mid, &k, &kl, &val, &vl);
+
+        if (err != APFS_ERR_OK)
+            return err;
+        if (w->cmp(k, kl, w->target, w->target_len) < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    /* An index entry holds the lowest key below it: the target may lie in the child before. */
+    *start = v->level > 0 && lo > 0 ? lo - 1 : lo;
+    return APFS_ERR_OK;
+}
+
 static int walk_node(const struct apfs_btree *tree, uint64_t oid, uint64_t paddr, int is_root,
-                     uint16_t level, apfs_btree_walk_cb cb, void *arg, uint32_t depth)
+                     uint16_t level, const struct walk_from *w, int bounded)
 {
     uint8_t *buf;
     struct node_view v;
+    uint32_t first = 0;
     uint32_t i;
     int err;
 
-    if (depth > BTREE_MAX_LEVEL)
-        return APFS_ERR_CORRUPT;
     buf = tree->host->alloc(tree->node_size);
     if (buf == NULL)
         return APFS_ERR_NOMEM;
     err = btree_read(tree, paddr, is_root ? tree->root_oid : oid, buf);
     if (err == APFS_ERR_OK)
         err = node_setup(tree, buf, oid, is_root, level, 1, &v);
-    if (err == APFS_ERR_OK) {
-        for (i = 0; i < v.nkeys; i++) {
-            const uint8_t *k;
-            const uint8_t *val;
-            uint32_t kl;
-            uint32_t vl;
-            err = node_entry(tree, &v, i, &k, &kl, &val, &vl);
-            if (err != APFS_ERR_OK)
-                break;
-            if (level == 0) {
-                struct apfs_btree_entry e;
-                e.key = k;
-                e.key_len = kl;
-                e.val = val;
-                e.val_len = vl;
-                err = cb(&e, arg);
-                if (err != 0) {
-                    tree->host->free(buf, tree->node_size);
-                    return err;
-                }
-            }
-            else {
-                uint64_t child;
-                uint64_t child_pa;
-                if (vl < 8) {
-                    err = APFS_ERR_CORRUPT;
-                    break;
-                }
-                child = apfs_le64(val);
-                err = child_paddr(tree, child, &child_pa);
-                if (err != APFS_ERR_OK)
-                    break;
-                if (child_pa == 0 || child_pa > UINT64_MAX / tree->block_size) {
-                    err = APFS_ERR_BOUNDS;
-                    break;
-                }
-                if (level == 0) {
-                    err = APFS_ERR_CORRUPT;
-                    break;
-                }
-                err =
-                    walk_node(tree, child, child_pa, 0, (uint16_t)(level - 1), cb, arg, depth + 1);
-                if (err != APFS_ERR_OK)
-                    break;
-            }
+    if (err == APFS_ERR_OK && bounded)
+        err = walk_start(tree, &v, w, &first);
+    for (i = first; err == APFS_ERR_OK && i < v.nkeys; i++) {
+        struct apfs_btree_entry e;
+        uint64_t child;
+        uint64_t child_pa;
+
+        err = node_entry(tree, &v, i, &e.key, &e.key_len, &e.val, &e.val_len);
+        if (err != APFS_ERR_OK)
+            break;
+        if (level == 0) {
+            err = w->cb(&e, w->arg);
+            continue;
         }
+        if (e.val_len < 8) {
+            err = APFS_ERR_CORRUPT;
+            break;
+        }
+        child = apfs_le64(e.val);
+        err = child_paddr(tree, child, &child_pa);
+        if (err != APFS_ERR_OK)
+            break;
+        if (child_pa == 0 || child_pa > UINT64_MAX / tree->block_size) {
+            err = APFS_ERR_BOUNDS;
+            break;
+        }
+        /* node_setup holds the level to what the parent says, so this ends at the leaves. */
+        err = walk_node(tree, child, child_pa, 0, (uint16_t)(level - 1), w, bounded && i == first);
     }
     tree->host->free(buf, tree->node_size);
     return err;
 }
 
-int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *arg)
+int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, const void *target,
+                         uint32_t target_len, apfs_btree_walk_cb cb, void *arg)
 {
+    struct walk_from w;
+
     if (tree == NULL || tree->host == NULL || cb == NULL)
         return APFS_ERR_INVAL;
-    if (tree->root_oid == 0 || tree->root_paddr == 0 || tree->block_size == 0 ||
-        tree->node_size == 0)
+    if (cmp != NULL && (target == NULL || target_len == 0))
         return APFS_ERR_INVAL;
-    return walk_node(tree, tree->root_paddr, tree->root_paddr, 1, tree->root_level, cb, arg, 0);
+    if (tree->root_oid == 0 || tree->root_paddr == 0 || tree->block_size == 0 ||
+        tree->node_size == 0 || tree->root_level > BTREE_MAX_LEVEL)
+        return APFS_ERR_INVAL;
+    w.cmp = cmp;
+    w.target = target;
+    w.target_len = target_len;
+    w.cb = cb;
+    w.arg = arg;
+    return walk_node(tree, tree->root_paddr, tree->root_paddr, 1, tree->root_level, &w,
+                     cmp != NULL);
+}
+
+int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *arg)
+{
+    return apfs_btree_walk_from(tree, NULL, NULL, 0, cb, arg);
 }

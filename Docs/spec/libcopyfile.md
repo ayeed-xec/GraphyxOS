@@ -28,9 +28,7 @@ clean-room include set (`Kernel/sys/decmpfs.h` userspace subset,
 `xpc/private.h`, `membership.h`, staged xnu `fsctl.h` and
 `content_protection.h`). No `-undefined dynamic_lookup`. It links
 libplatform, libclosure, Libc, libsyscall, libpthread, libmalloc,
-libdispatch, libxpc, libsystem_info, libsystem_asl and libcompiler_rt; one
-import is recorded as a gap in `Manifests/known-gaps.toml` (libxpc
-`__xpc_runtime_is_app_sandboxed`). Install name
+libdispatch, libxpc, libsystem_info, libsystem_asl and libcompiler_rt. Install name
 `/usr/lib/system/libcopyfile.dylib`, version 240.0.0.
 
 Expected exports are in `Docs/spec/libcopyfile-exports.md` (11 names, both

@@ -40,8 +40,5 @@ true` because the tree's private headers are staged next to its sources.
 
 Expected exports are in `Docs/spec/libsystem_asl-exports.md` (256 symbols,
 measured from the built dylib). The component test is
-`Tests/userland/libsystem_asl/`. Imports not provided by a built sibling are
-listed per target in `Manifests/known-gaps.toml` (libxpc Mach-service and
-pipe calls, libsystem_configuration's configuration-profile reader,
-libsystem_darwin's `os_variant_is_basesystem`, Libc's
-`bootstrap_look_up2`/`fls`, libunwind's `__Unwind_Resume`).
+`Tests/userland/libsystem_asl/`. Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184).

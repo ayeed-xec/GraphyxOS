@@ -33,5 +33,6 @@ iomedia-class-guard
 storage-class-asserts
 mockfs-memdev-base-64
 mockfs-memdev-4k-pages
+mockfs-only-macho
 development-iokit-tests
 arm64-virtboard

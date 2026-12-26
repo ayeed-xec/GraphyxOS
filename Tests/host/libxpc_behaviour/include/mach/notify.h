@@ -18,6 +18,13 @@ typedef struct {
     mach_port_name_t not_port;
     uint32_t trailer[2];
 } mach_dead_name_notification_t;
+
+typedef struct {
+    mach_msg_header_t not_header;
+    unsigned char NDR[8];
+    mach_msg_type_number_t not_count;
+    uint32_t trailer[2];
+} mach_no_senders_notification_t;
 #pragma pack(pop)
 
 #endif

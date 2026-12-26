@@ -7,19 +7,19 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**125** exports on `x86_64-graphyx` and **125** on `arm64-graphyx` (measured
-with `llvm-nm -gUj`); both targets export the same 125 symbols. The library
+**142** exports on `x86_64-graphyx` and **142** on `arm64-graphyx` (measured
+with `llvm-nm -gUj`); both targets export the same 142 symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 125 here are among
+records **798** symbols for each of its targets, and all 142 here are among
 them. Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
 listed Sources.
 
-The dylib imports 41 undefined symbols per target, all supplied by declared
+The dylib's imports are all supplied by declared
 sibling libraries: the eight `LC_LOAD_DYLIB` entries are
 `libsystem_platform.dylib`, `libsystem_pthread.dylib`,
 `libsystem_malloc.dylib`, `libsystem_c.dylib`, `libsystem_kernel.dylib`,
@@ -30,28 +30,30 @@ hidden visibility and are not exported.
 
 ## Exports
 
-Both targets:
-  `__xpc_error_connection_interrupted`, `__xpc_error_connection_invalid`,
-  `__xpc_error_key_description`, `__xpc_error_termination_imminent`,
+Both targets: `__libxpc_initializer`, `__xpc_error_connection_interrupted`,
+  `__xpc_error_connection_invalid`, `__xpc_error_key_description`,
+  `__xpc_error_termination_imminent`, `__xpc_runtime_is_app_sandboxed`,
   `__xpc_type_array`, `__xpc_type_bool`, `__xpc_type_connection`,
   `__xpc_type_data`, `__xpc_type_date`, `__xpc_type_dictionary`,
   `__xpc_type_double`, `__xpc_type_endpoint`, `__xpc_type_error`,
-  `__xpc_type_fd`, `__xpc_type_int64`, `__xpc_type_null`,
-  `__xpc_type_shmem`,
+  `__xpc_type_fd`, `__xpc_type_int64`, `__xpc_type_null`, `__xpc_type_shmem`,
   `__xpc_type_string`, `__xpc_type_uint64`, `__xpc_type_uuid`,
-  `_bootstrap_parent`, `_xpc_array_append_value`, `_xpc_array_apply`,
-  `_xpc_array_create`, `_xpc_array_create_empty`,
+  `_bootstrap_check_in`, `_bootstrap_look_up`, `_bootstrap_look_up2`,
+  `_bootstrap_parent`, `_bootstrap_register`, `_bootstrap_register2`,
+  `_bootstrap_strerror`, `_vproc_swap_integer`, `_xpc_array_append_value`,
+  `_xpc_array_apply`, `_xpc_array_create`, `_xpc_array_create_empty`,
   `_xpc_array_get_array`, `_xpc_array_get_bool`, `_xpc_array_get_count`,
   `_xpc_array_get_data`, `_xpc_array_get_date`, `_xpc_array_get_dictionary`,
-  `_xpc_array_get_double`, `_xpc_array_get_int64`,
-  `_xpc_array_get_string`, `_xpc_array_get_uint64`, `_xpc_array_get_uuid`,
-  `_xpc_array_get_value`, `_xpc_array_set_bool`, `_xpc_array_set_data`,
-  `_xpc_array_set_date`, `_xpc_array_set_double`, `_xpc_array_set_int64`,
-  `_xpc_array_set_string`, `_xpc_array_set_uint64`,
-  `_xpc_array_set_uuid`, `_xpc_array_set_value`, `_xpc_bool_create`,
-  `_xpc_bool_get_value`, `_xpc_connection_activate`, `_xpc_connection_cancel`,
-  `_xpc_connection_copy_invalidation_reason`, `_xpc_connection_create`,
-  `_xpc_connection_create_from_endpoint`, `_xpc_connection_get_context`,
+  `_xpc_array_get_double`, `_xpc_array_get_int64`, `_xpc_array_get_string`,
+  `_xpc_array_get_uint64`, `_xpc_array_get_uuid`, `_xpc_array_get_value`,
+  `_xpc_array_set_bool`, `_xpc_array_set_data`, `_xpc_array_set_date`,
+  `_xpc_array_set_double`, `_xpc_array_set_int64`, `_xpc_array_set_string`,
+  `_xpc_array_set_uint64`, `_xpc_array_set_uuid`, `_xpc_array_set_value`,
+  `_xpc_atfork_child`, `_xpc_atfork_parent`, `_xpc_atfork_prepare`,
+  `_xpc_bool_create`, `_xpc_bool_get_value`, `_xpc_connection_activate`,
+  `_xpc_connection_cancel`, `_xpc_connection_copy_invalidation_reason`,
+  `_xpc_connection_create`, `_xpc_connection_create_from_endpoint`,
+  `_xpc_connection_create_mach_service`, `_xpc_connection_get_context`,
   `_xpc_connection_get_egid`, `_xpc_connection_get_euid`,
   `_xpc_connection_get_name`, `_xpc_connection_get_pid`,
   `_xpc_connection_resume`, `_xpc_connection_send_barrier`,
@@ -59,44 +61,38 @@ Both targets:
   `_xpc_connection_send_message_with_reply_sync`,
   `_xpc_connection_set_context`, `_xpc_connection_set_event_handler`,
   `_xpc_connection_set_finalizer_f`, `_xpc_connection_set_target_queue`,
-  `_xpc_connection_suspend`, `_xpc_copy`,
-  `_xpc_copy_description`, `_xpc_data_create`,
-  `_xpc_data_get_bytes`, `_xpc_data_get_bytes_ptr`,
-  `_xpc_data_get_length`, `_xpc_date_create`, `_xpc_date_create_from_current`,
-  `_xpc_date_get_value`, `_xpc_dictionary_apply`,
-  `_xpc_dictionary_create`, `_xpc_dictionary_create_reply`,
-  `_xpc_dictionary_get_array`, `_xpc_dictionary_get_bool`,
-  `_xpc_dictionary_get_count`,
+  `_xpc_connection_suspend`, `_xpc_copy`, `_xpc_copy_description`,
+  `_xpc_create_from_plist`, `_xpc_data_create`, `_xpc_data_get_bytes`,
+  `_xpc_data_get_bytes_ptr`, `_xpc_data_get_length`, `_xpc_date_create`,
+  `_xpc_date_create_from_current`, `_xpc_date_get_value`,
+  `_xpc_dictionary_apply`, `_xpc_dictionary_create`,
+  `_xpc_dictionary_create_reply`, `_xpc_dictionary_get_array`,
+  `_xpc_dictionary_get_bool`, `_xpc_dictionary_get_count`,
   `_xpc_dictionary_get_data`, `_xpc_dictionary_get_date`,
   `_xpc_dictionary_get_dictionary`, `_xpc_dictionary_get_double`,
-  `_xpc_dictionary_get_int64`,
-  `_xpc_dictionary_get_remote_connection`, `_xpc_dictionary_get_string`,
-  `_xpc_dictionary_get_uint64`, `_xpc_dictionary_get_uuid`,
-  `_xpc_dictionary_get_value`,
+  `_xpc_dictionary_get_int64`, `_xpc_dictionary_get_remote_connection`,
+  `_xpc_dictionary_get_string`, `_xpc_dictionary_get_uint64`,
+  `_xpc_dictionary_get_uuid`, `_xpc_dictionary_get_value`,
   `_xpc_dictionary_set_bool`, `_xpc_dictionary_set_connection`,
   `_xpc_dictionary_set_data`, `_xpc_dictionary_set_date`,
   `_xpc_dictionary_set_double`, `_xpc_dictionary_set_int64`,
-  `_xpc_dictionary_set_string`,
-  `_xpc_dictionary_set_uint64`, `_xpc_dictionary_set_uuid`,
-  `_xpc_dictionary_set_value`, `_xpc_double_create`, `_xpc_double_get_value`,
-  `_xpc_endpoint_create`, `_xpc_equal`,
-  `_xpc_get_type`, `_xpc_hash`, `_xpc_int64_create`, `_xpc_int64_get_value`,
-  `_xpc_main`, `_xpc_null_create`,
-  `_xpc_release`, `_xpc_retain`,
-  `_xpc_string_create`,
-  `_xpc_string_create_with_format`,
+  `_xpc_dictionary_set_string`, `_xpc_dictionary_set_uint64`,
+  `_xpc_dictionary_set_uuid`, `_xpc_dictionary_set_value`,
+  `_xpc_double_create`, `_xpc_double_get_value`, `_xpc_endpoint_create`,
+  `_xpc_equal`, `_xpc_get_type`, `_xpc_hash`, `_xpc_int64_create`,
+  `_xpc_int64_get_value`, `_xpc_main`, `_xpc_null_create`, `_xpc_pipe_create`,
+  `_xpc_pipe_invalidate`, `_xpc_pipe_routine`, `_xpc_release`, `_xpc_retain`,
+  `_xpc_string_create`, `_xpc_string_create_with_format`,
   `_xpc_string_create_with_format_and_arguments`, `_xpc_string_get_length`,
-  `_xpc_string_get_string_ptr`, `_xpc_type_get_name`,
-  `_xpc_uint64_create`,
+  `_xpc_string_get_string_ptr`, `_xpc_type_get_name`, `_xpc_uint64_create`,
   `_xpc_uint64_get_value`, `_xpc_uuid_create`, `_xpc_uuid_get_bytes`
 
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 673 of them, in these families (the survey counts
-below total 675 because they were made when `_xpc_type_fd` and
-`_xpc_type_shmem`, since exported for libsystem_asl, were still counted as
-gaps):
+dylib does not export 656 of them, in these families (the survey counts
+below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
+since):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:
@@ -115,14 +111,13 @@ gaps):
 - launchd and bootstrap protocol helpers carried in Apple's libxpc (136
   `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
   `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
-  entries): launchd's own ABI, not the XPC API. Only `bootstrap_parent` is
-  provided, for Libc's known gap.
+  entries): launchd's own ABI, not the XPC API. The bootstrap calls
+  and `vproc_swap_integer` are provided (`Docs/spec/libxpc.md`, Bootstrap).
 - 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions: the activity
   scheduler, which talks to launchd.
 - 84 extensions of the implemented object and connection types that need
   launchd, entitlements or Mach rights the clean-room wire format does not
-  carry: named and Mach services (`xpc_connection_create_mach_service`,
-  `xpc_connection_create_listener`, 9 more), audit tokens and entitlements on
+  carry: named listeners (`xpc_connection_create_listener`, 9 more), audit tokens and entitlements on
   connections, file descriptors and send rights in arrays and dictionaries,
   transactions and bundle identifiers.
 - 57 private `_xpc_*` / `__xpc_*` exports: Apple-internal helpers.

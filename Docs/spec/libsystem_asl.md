@@ -61,11 +61,6 @@ masks, and the `asl_*` object functions measured in
 
 ## Gaps
 
-`forge check-links` passes with 9 undefined symbols per target, recorded in
-`Manifests/known-gaps.toml` under `libsystem_asl` (see
-`Docs/spec/libsystem_asl-exports.md`): the privileged messagetracer pipe
-(libxpc), the configuration-profile reader (libsystem_info),
-`_os_variant_is_basesystem` (libsystem_darwin), `_bootstrap_look_up2` and
-`_fls` (Libc) and `__Unwind_Resume` (libunwind). Until a notifyd/aslmanager
+`forge check-links` passes with no undefined symbol. Until a notifyd/aslmanager
 member listens, sends fail quietly the same way Apple's client behaves when
 the daemon is absent; the local store and file paths work without it.

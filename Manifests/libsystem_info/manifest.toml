@@ -25,6 +25,7 @@ sources = [
     "util.subproj/*.c",
 ]
 
+stub                  = "libsystem_info.tbd"
 install_name          = "/usr/lib/system/libsystem_info.dylib"
 current_version       = "600.0.0"
 compatibility_version = "1.0.0"
@@ -100,11 +101,6 @@ argv    = ["stage", "$tree/Manifests/Libc/include/servers/bootstrap.h", "$out"]
 outputs = ["resolv.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/Libc/include/resolv.h", "$out"]
-
-[[generate]]
-outputs = ["xpc/private.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
 
 [[generate]]
 outputs = ["rpc/auth.h"]
@@ -192,6 +188,9 @@ tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libsystem_info/include/rpcsvc/yppasswd.h", "$out"]
 
 [deps]
+upward = [
+    "libsystem_dnssd",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -217,7 +216,14 @@ internal = [
     "libsystem_notify",
     "libsystem_trace",
     "compiler-rt",
+    "libdyld",
+    "libsystem_darwin",
 ]
+
+# libsystem_asl calls configuration_profile_copy_property_list().
+[[file_flags]]
+files  = ["gen.subproj/configuration_profile.c"]
+cflags = ["-fvisibility=default"]
 
 [flags.x86_64-graphyx]
 cflags = [

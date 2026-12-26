@@ -2,13 +2,13 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * The stack protector's two symbols, for the freestanding user-space build.
+ * The stack protector's two symbols, for the static archive dyld links.
  *
  * clang enables -fstack-protector by default for a Darwin target, so every
  * object it compiles for one references __stack_chk_guard and __stack_chk_fail.
- * libSystem defines them, and the kernel takes its own from libkern; the
- * corecrypto dylib (Foundation/libcorecrypto, -DCCGLUE_FREESTANDING) has
- * neither, and this file is the definition it links against.
+ * libSystem defines them for the corecrypto dylib and libkern for the kernel;
+ * dyld runs before either, so its archive
+ * (Manifests/libcorecrypto_static, -DCCGLUE_FREESTANDING) has its own.
  *
  * The guard is filled from the component's own random source in an initialiser,
  * which the loader runs before any other function in the image. Until it runs

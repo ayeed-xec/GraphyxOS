@@ -11,23 +11,11 @@ current-version: 1
 compatibility-version: 1
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
-    symbols:         [_Block_size, _OBJC_CLASS_$___NSAutoBlock__, _OBJC_CLASS_$___NSBlockVariable__,
-                       _OBJC_CLASS_$___NSFinalizingBlock__, _OBJC_CLASS_$___NSGlobalBlock__,
-                       _OBJC_CLASS_$___NSMallocBlock__, _OBJC_CLASS_$___NSStackBlock__,
-                       _OBJC_IVAR_$___NSBlockVariable__.byref_destroy,
-                       _OBJC_IVAR_$___NSBlockVariable__.byref_keep,
-                       _OBJC_IVAR_$___NSBlockVariable__.containedObject,
-                       _OBJC_IVAR_$___NSBlockVariable__.flags,
-                       _OBJC_IVAR_$___NSBlockVariable__.forwarding,
-                       _OBJC_IVAR_$___NSBlockVariable__.size, _OBJC_METACLASS_$___NSAutoBlock__,
-                       _OBJC_METACLASS_$___NSBlockVariable__,
-                       _OBJC_METACLASS_$___NSFinalizingBlock__, _OBJC_METACLASS_$___NSGlobalBlock__,
-                       _OBJC_METACLASS_$___NSMallocBlock__, _OBJC_METACLASS_$___NSStackBlock__,
-                       __Block_copy, __Block_extended_layout, __Block_has_signature,
+    symbols:         [_Block_size, __Block_copy, __Block_extended_layout, __Block_has_signature,
                        __Block_isDeallocating, __Block_layout, __Block_object_assign,
                        __Block_object_dispose, __Block_release, __Block_signature,
-                       __Block_tryRetain, __Block_use_RR2, __Block_use_stret, __NSConcreteAutoBlock,
-                       __NSConcreteFinalizingBlock, __NSConcreteGlobalBlock,
+                       __Block_tryRetain, __Block_use_RR2, __Block_use_stret,
+                       __NSConcreteAutoBlock, __NSConcreteFinalizingBlock, __NSConcreteGlobalBlock,
                        __NSConcreteMallocBlock, __NSConcreteStackBlock,
                        __NSConcreteWeakBlockVariable ]
 ...

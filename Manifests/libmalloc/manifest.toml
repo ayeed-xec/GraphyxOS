@@ -68,6 +68,10 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs = ["libsystem_malloc.dylib"]
 
 [deps]
+upward = [
+    "Libc",
+    "libclosure",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -101,10 +105,7 @@ cflags = [
     "-D__DARWIN_VERS_1050=1",
 ]
 
-# dyld, Libc and libclosure are not exported by a declared link dependency:
-# those imports are listed as known gaps in Manifests/known-gaps.toml and forge
-# allows only those names with -U (ADR-113). libclosure is built, but it links
-# libmalloc, so declaring it here would make the build graph cyclic.
+# Libc and libclosure load libmalloc, so those two links are upward (ADR-184).
 
 
 [flags.arm64-graphyx]
@@ -119,10 +120,7 @@ cflags = [
     "-D__DARWIN_VERS_1050=1",
 ]
 
-# dyld, Libc and libclosure are not exported by a declared link dependency:
-# those imports are listed as known gaps in Manifests/known-gaps.toml and forge
-# allows only those names with -U (ADR-113). libclosure is built, but it links
-# libmalloc, so declaring it here would make the build graph cyclic.
+# Libc and libclosure load libmalloc, so those two links are upward (ADR-184).
 
 
 [[generate]]

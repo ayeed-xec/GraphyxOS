@@ -30,8 +30,7 @@ Build: twelve sources from the pinned tree, one Libc patch
 clean-room include set (`Manifests/libsystem_darwin/include`). No
 `-undefined dynamic_lookup`. It links libplatform, libclosure, Libc,
 libsyscall, libpthread, libmalloc, libdispatch, libxpc, libunwind,
-libsystem_trace and libcompiler_rt; five imports are recorded as gaps in
-`Manifests/known-gaps.toml` (dyld 2, Libc 1, libsystem_trace 1, libxpc 1).
+libsystem_trace, libdyld, libmacho and libcompiler_rt.
 Install name `/usr/lib/system/libsystem_darwin.dylib`, version 1.0.0.
 
 Expected exports are in `Docs/spec/libsystem_darwin-exports.md` (75 names,

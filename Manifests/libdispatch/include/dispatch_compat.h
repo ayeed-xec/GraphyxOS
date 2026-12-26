@@ -13,9 +13,8 @@
  *
  *  - work_interval_instance_*() and struct work_interval_data: the
  *    instance-based work interval API added after the pin. Only the
- *    types and prototypes are given here; the functions belong to
- *    libpthread and stay undefined until it is re-pinned, recorded as
- *    link gaps in Manifests/known-gaps.toml (ADR-125).
+ *    types and prototypes are given here; libsystem_kernel has the functions
+ *    (Docs/spec/work-interval.md).
  *
  * This header is force-included (-include dispatch_compat.h) and staged
  * into gen/ by the manifest's [[generate]] step (ADR-125).
