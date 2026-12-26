@@ -19,7 +19,7 @@ fail() {
 	exit 1
 }
 
-mkdir -p "$WORK/bin" "$WORK/ovmf" "$WORK/aavmf" "$WORK/riscv" "$WORK/files"
+mkdir -p "$WORK/bin" "$WORK/ovmf" "$WORK/aavmf" "$WORK/pair" "$WORK/riscv" "$WORK/files"
 for tool in qemu-system-x86_64 qemu-system-aarch64 qemu-system-riscv64; do
 	cat > "$WORK/bin/$tool" <<'EOF'
 #!/bin/sh
@@ -33,8 +33,10 @@ export QEMU_LOG="$WORK/qemu-args.log"
 printf 'OVMF code\n' > "$WORK/ovmf/OVMF_CODE.fd"
 printf 'OVMF vars\n' > "$WORK/ovmf/OVMF_VARS.fd"
 printf 'AAVMF code\n' > "$WORK/aavmf/QEMU_EFI.fd"
-printf 'AAVMF code\n' > "$WORK/aavmf/AAVMF_CODE.fd"
-printf 'AAVMF vars\n' > "$WORK/aavmf/AAVMF_VARS.fd"
+# The arm64 firmware comes in two folders, as it is installed: QEMU_EFI.fd alone,
+# and a code and variable-store pair without it.
+printf 'AAVMF code\n' > "$WORK/pair/AAVMF_CODE.fd"
+printf 'AAVMF vars\n' > "$WORK/pair/AAVMF_VARS.fd"
 printf 'RISCV code\n' > "$WORK/riscv/RISCV_VIRT_CODE.fd"
 printf 'RISCV vars\n' > "$WORK/riscv/RISCV_VIRT_VARS.fd"
 printf 'firmware\n' > "$WORK/files/opensbi.bin"
@@ -115,7 +117,7 @@ grep -q -F "file=$WORK/ovmf/OVMF_CODE.fd" "$QEMU_LOG" ||
 # run-xnu-arm64.sh: AAVMF_DIR names the folder the firmware pair is read from.
 mkdir -p "$WORK/x2"
 : > "$QEMU_LOG"
-out=$(AAVMF_DIR="$WORK/aavmf" BOOT_BUILD_DIR="$WORK/x2" \
+out=$(AAVMF_DIR="$WORK/pair" BOOT_BUILD_DIR="$WORK/x2" \
 	bash "$ROOT/Boot/run-xnu-arm64.sh" --kernel "$WORK/files/kernel" \
 	--loader "$WORK/files/BOOTAA64.EFI" --out "$WORK/x2/run" 2>&1) ||
 	fail "run-xnu-arm64.sh failed: $out"
@@ -137,6 +139,8 @@ if out=$(env -u AAVMF_DIR BOOT_BUILD_DIR="$WORK/x3" \
 	grep -q -F "file=$WORK/x3/run/AAVMF_CODE.fd" "$QEMU_LOG" ||
 		fail "run-xnu-arm64.sh default did not boot: $(cat "$QEMU_LOG")"
 else
+	[[ ! -f /usr/share/AAVMF/AAVMF_CODE.fd ]] ||
+		fail "run-xnu-arm64.sh failed with the installed firmware: $out"
 	[[ "$out" == *"/usr/share/AAVMF"* ]] ||
 		fail "run-xnu-arm64.sh default does not name /usr/share/AAVMF: $out"
 fi
@@ -149,6 +153,14 @@ out=$(AAVMF_DIR="$WORK/aavmf" BOOT_BUILD_DIR="$WORK/i1" \
 	fail "image.sh BOOTAA64.EFI failed: $out"
 [[ "$out" == *"firmware=$WORK/aavmf/QEMU_EFI.fd"* ]] ||
 	fail "image.sh BOOTAA64.EFI did not use AAVMF_DIR: $out"
+
+out=$(AAVMF_DIR="$WORK/pair" BOOT_BUILD_DIR="$WORK/i4" \
+	bash "$ROOT/Boot/image.sh" --boot-name BOOTAA64.EFI \
+	--loader "$WORK/files/BOOTAA64.EFI" --kernel "$WORK/files/kernel" \
+	--size 34 2>&1) ||
+	fail "image.sh BOOTAA64.EFI failed on a code and variable-store pair: $out"
+[[ "$out" == *"firmware=$WORK/pair/AAVMF_CODE.fd"* ]] ||
+	fail "image.sh BOOTAA64.EFI did not name the pair's code: $out"
 
 out=$(RISCV_EFI_DIR="$WORK/riscv" BOOT_BUILD_DIR="$WORK/i2" \
 	bash "$ROOT/Boot/image.sh" --boot-name BOOTRISCV64.EFI \
