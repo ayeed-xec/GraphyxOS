@@ -53,5 +53,10 @@ typedef uint64_t apfs_paddr_t;
 #define APFS_INCOMPAT_INCOMPLETE_RESTORE 0x10u
 #define APFS_INCOMPAT_SEALED_VOLUME 0x20u
 #define APFS_INCOMPAT_RESERVED_40 0x40u
+#define APFS_INCOMPAT_READABLE                                                                     \
+    (APFS_INCOMPAT_CASE_INSENSITIVE | APFS_INCOMPAT_DATALESS_SNAPS |                               \
+     APFS_INCOMPAT_NORMALIZATION_INSENSITIVE)
+
+#define APFS_FS_UNENCRYPTED 0x1u
 
 #endif

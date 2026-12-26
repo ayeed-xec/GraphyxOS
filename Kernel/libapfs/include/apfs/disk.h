@@ -40,6 +40,7 @@
 #define APFS_CHECKPOINT_MAP_LAST 0x1u
 
 #define APFS_NX_MAX_FILE_SYSTEMS 100
+#define APFS_MODIFIED_NAMELEN 32
 #define APFS_NX_RESERVED_COUNT 1024
 
 #define APFS_JKEY_TYPE_MASK 0xffffffff00000000ull
@@ -279,6 +280,12 @@ struct apfs_inode_val {
     uint16_t mode;
     uint16_t pad1;
     uint64_t uncompressed_size;
+} __attribute__((packed));
+
+struct apfs_file_extent_val {
+    uint64_t len_and_flags;
+    uint64_t phys_block_num;
+    uint64_t crypto_id;
 } __attribute__((packed));
 
 uint64_t apfs_fletcher64(const void *data, size_t len);

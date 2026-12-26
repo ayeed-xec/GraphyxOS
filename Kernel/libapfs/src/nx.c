@@ -166,7 +166,6 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
 {
-    uint8_t small[4096];
     uint8_t *buf;
     uint8_t *objbuf;
     uint8_t *mapbuf;
@@ -187,10 +186,14 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     rc = apfs_host_check(host, 1);
     if (rc != APFS_ERR_OK)
         return rc;
-    rc = host->read_blocks(host->dev, 0, 1, small);
+    buf = host->alloc(4096);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    rc = host->read_blocks(host->dev, 0, 1, buf);
+    block_size = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size));
+    host->free(buf, 4096);
     if (rc != 0)
         return APFS_ERR_IO;
-    block_size = apfs_le32(small + offsetof(struct apfs_nx_superblock, nx_block_size));
     if (!pow2_block(block_size))
         return APFS_ERR_CORRUPT;
     buf = host->alloc(block_size);
@@ -220,6 +223,11 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     if (apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size)) != block_size) {
         host->free(buf, block_size);
         return APFS_ERR_CORRUPT;
+    }
+    if (apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_incompatible_features)) !=
+        APFS_NX_INCOMPAT_VERSION2) {
+        host->free(buf, block_size);
+        return APFS_ERR_UNSUPPORTED;
     }
     block_count = apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_block_count));
     if (block_count < 2 || block_count > UINT64_MAX / block_size) {

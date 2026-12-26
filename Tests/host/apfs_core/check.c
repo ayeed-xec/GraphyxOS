@@ -133,6 +133,8 @@ static void make_sb_copy(uint8_t *blk, uint32_t block_size)
     put_le32(blk + offsetof(struct apfs_nx_superblock, nx_magic), APFS_NX_MAGIC_DISK);
     put_le32(blk + offsetof(struct apfs_nx_superblock, nx_block_size), block_size);
     put_le64(blk + offsetof(struct apfs_nx_superblock, nx_block_count), 16);
+    put_le64(blk + offsetof(struct apfs_nx_superblock, nx_incompatible_features),
+             APFS_NX_INCOMPAT_VERSION2);
     put_le32(blk + offsetof(struct apfs_nx_superblock, nx_xp_desc_blocks), 4);
     put_le64(blk + offsetof(struct apfs_nx_superblock, nx_xp_desc_base), 1);
     put_le32(blk + offsetof(struct apfs_nx_superblock, nx_xp_data_blocks), 4);
@@ -307,6 +309,22 @@ static void nx_reject_tests(void)
     seal_block(blk, 4096);
     memcpy(img, blk, 4096);
     CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_CORRUPT);
+
+    {
+        /* No version, version 1, a Fusion drive, and a feature nobody has defined. */
+        static const uint64_t refused[] = {0, APFS_NX_INCOMPAT_VERSION1,
+                                           APFS_NX_INCOMPAT_VERSION2 | APFS_NX_INCOMPAT_FUSION,
+                                           APFS_NX_INCOMPAT_VERSION2 | 1ull << 40};
+
+        for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+            make_sb_copy(blk, 4096);
+            put_le64(blk + offsetof(struct apfs_nx_superblock, nx_incompatible_features),
+                     refused[i]);
+            seal_block(blk, 4096);
+            memcpy(img, blk, 4096);
+            CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_UNSUPPORTED);
+        }
+    }
 
     make_sb_copy(blk, 4096);
     put_le64(blk + offsetof(struct apfs_nx_superblock, nx_block_count), 1);
