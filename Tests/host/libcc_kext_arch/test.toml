@@ -7,4 +7,4 @@
 name = "libcc_kext_arch"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_arch: 3 archs x 103 units compiled, 0 failed, 0 skipped"
+expect = "libcc_kext_arch: 3 archs x 104 units compiled, 0 failed, 0 skipped"
