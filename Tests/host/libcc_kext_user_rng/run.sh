@@ -30,7 +30,7 @@ clang -std=gnu11 -O1 -Wall -Wextra -Werror -Wshadow -DCC_USERSPACE=1 -D_GNU_SOUR
 	-o "$dir/check" "${units[@]}" "$here/check.c" -lpthread
 
 # The answer recorded from OpenSSL 3; recomputed wherever it can be.
-known=$(<"$here/known-answer.txt")
+known=$(grep -v '^#' "$here/known-answer.txt")
 if clang -o "$dir/expected" "$here/expected.c" -lcrypto 2>/dev/null; then
 	now=$("$dir/expected")
 	if [ "$now" != "$known" ]; then

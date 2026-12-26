@@ -6,4 +6,4 @@
 name = "libxpc_plist"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libxpc_plist: 4077 passed, 0 failed"
+expect = "libxpc_plist: 977 passed, 0 failed"

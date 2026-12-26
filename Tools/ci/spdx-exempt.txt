@@ -95,3 +95,6 @@ Tests/fixtures/apfs/sparse.raw.manifest.json
 Tests/fixtures/apfs/xattrs.fsck.txt
 Tests/fixtures/apfs/xattrs.raw.gz
 Tests/fixtures/apfs/xattrs.raw.manifest.json
+
+# Property lists, binary ones among them, that libxpc_plist/cases.py writes.
+Tests/host/libxpc_plist/cases.bin

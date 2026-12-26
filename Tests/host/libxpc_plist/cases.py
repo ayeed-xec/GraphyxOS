@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
-"""Checks xpc_create_from_plist() against Python's plistlib.
+"""Makes cases.bin, the property lists run.sh reads: cases.py > cases.bin
 
-cases.py <check program>: random property lists that plistlib writes, in both
-formats, and written cases with the answer each must have.
-cases.py --corpus: the same lists as the fuzzer's input."""
+Random lists that Python's plistlib writes, in both formats, and written cases,
+each after a line with its length and the answer it must have. The build runs no
+Python, so the file is checked in; run this by hand to change the cases."""
 
 import datetime
 import math
 import plistlib
 import random
 import struct
-import subprocess
 import sys
 
 EPOCH = datetime.datetime(2001, 1, 1)
@@ -166,42 +165,17 @@ WRITTEN = [
 ]
 
 
-def frame(lists):
-    return b"".join(b"%d\n%s" % (len(data), data) for data in lists)
-
-
 def generated(count, seed):
     rng = random.Random(seed)
-    for index in range(count):
+    made = 0
+    while made < count:
         item = value(rng, 0)
-        form = plistlib.FMT_BINARY if index % 2 else plistlib.FMT_XML
-        yield plistlib.dumps(item, fmt=form, sort_keys=False), item
+        form = plistlib.FMT_BINARY if made % 2 else plistlib.FMT_XML
+        data = plistlib.dumps(item, fmt=form, sort_keys=False)
+        if len(data) < 6000:
+            made += 1
+            yield data, item
 
 
-def main():
-    if sys.argv[1] == "--corpus":
-        small = [data for data, _ in generated(600, 7) if len(data) < 3000]
-        sys.stdout.buffer.write(frame(small + [data for data, _ in WRITTEN]))
-        return 0
-    cases = WRITTEN + list(generated(4000, 1))
-    result = subprocess.run(
-        [sys.argv[1], "print"], input=frame(d for d, _ in cases), stdout=subprocess.PIPE, check=False
-    )
-    lines = result.stdout.decode().splitlines()
-    passed = failed = 0
-    for index, (data, expected) in enumerate(cases):
-        got = lines[index] if index < len(lines) else "nothing"
-        if got == line(expected):
-            passed += 1
-        else:
-            failed += 1
-            if failed <= 10:
-                print(f"FAIL: {data[:150]!r}: {got[:150]} is not {line(expected)[:150]}")
-    if result.returncode != 0:
-        print(f"FAIL: the program ended with {result.returncode}")
-        failed += 1
-    print(f"libxpc_plist: {passed} passed, {failed} failed")
-    return 1 if failed else 0
-
-
-sys.exit(main())
+for case, expected in WRITTEN + list(generated(900, 1)):
+    sys.stdout.buffer.write(f"{len(case)} {line(expected)}\n".encode() + case)

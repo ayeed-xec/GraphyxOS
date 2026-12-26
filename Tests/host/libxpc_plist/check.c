@@ -2,10 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * check print: reads property lists from standard input, each after its length
- * in decimal and a newline, and prints each as one line that cases.py compares.
- * check fuzz <seconds> <seed>: the same input, mutated until the time is up;
- * the sanitizers judge.
+ * check <seconds> <seed> < cases.bin: each case is a length, the answer in the form print() has,
+ * a newline and the list. Then the lists again, mutated until the time is up; the sanitizers
+ * judge those.
  */
 
 #include "internal.h"
@@ -14,85 +13,86 @@
 #include <time.h>
 #include <xpc/private.h>
 
-static void print_bytes(const void *data, size_t length)
+static void print_bytes(FILE *out, const void *data, size_t length)
 {
     const unsigned char *bytes = data;
 
     for (size_t i = 0; i < length; i++) {
-        printf("%02x", bytes[i]);
+        fprintf(out, "%02x", bytes[i]);
     }
 }
 
-static void print(xpc_object_t object)
+static void print(FILE *out, xpc_object_t object)
 {
     xpc_type_t type;
 
     if (object == NULL) {
-        printf("none");
+        fprintf(out, "none");
         return;
     }
     type = xpc_get_type(object);
     if (type == XPC_TYPE_BOOL) {
-        printf(xpc_bool_get_value(object) ? "true" : "false");
+        fprintf(out, xpc_bool_get_value(object) ? "true" : "false");
     }
     else if (type == XPC_TYPE_INT64) {
-        printf("i%lld", (long long)xpc_int64_get_value(object));
+        fprintf(out, "i%lld", (long long)xpc_int64_get_value(object));
     }
     else if (type == XPC_TYPE_UINT64) {
-        printf("i%llu", (unsigned long long)xpc_uint64_get_value(object));
+        fprintf(out, "i%llu", (unsigned long long)xpc_uint64_get_value(object));
     }
     else if (type == XPC_TYPE_DOUBLE) {
         double value = xpc_double_get_value(object);
 
-        printf("r");
+        fprintf(out, "r");
         if (value != value) {
-            printf("nan");
+            fprintf(out, "nan");
         }
         else {
             uint64_t bits;
 
             memcpy(&bits, &value, sizeof(bits));
-            printf("%016llx", (unsigned long long)bits);
+            fprintf(out, "%016llx", (unsigned long long)bits);
         }
     }
     else if (type == XPC_TYPE_DATE) {
-        printf("t%lld", (long long)xpc_date_get_value(object));
+        fprintf(out, "t%lld", (long long)xpc_date_get_value(object));
     }
     else if (type == XPC_TYPE_STRING) {
-        printf("s");
-        print_bytes(xpc_string_get_string_ptr(object), xpc_string_get_length(object));
+        fprintf(out, "s");
+        print_bytes(out, xpc_string_get_string_ptr(object), xpc_string_get_length(object));
     }
     else if (type == XPC_TYPE_DATA) {
-        printf("d");
-        print_bytes(xpc_data_get_bytes_ptr(object), xpc_data_get_length(object));
+        fprintf(out, "d");
+        print_bytes(out, xpc_data_get_bytes_ptr(object), xpc_data_get_length(object));
     }
     else if (type == XPC_TYPE_ARRAY) {
-        printf("[");
+        fprintf(out, "[");
         for (size_t i = 0; i < xpc_array_get_count(object); i++) {
-            print(xpc_array_get_value(object, i));
-            printf(",");
+            print(out, xpc_array_get_value(object, i));
+            fprintf(out, ",");
         }
-        printf("]");
+        fprintf(out, "]");
     }
     else {
         struct _xpc_object_s *dictionary = object;
 
-        printf("{");
+        fprintf(out, "{");
         for (size_t i = 0; i < dictionary->u.dict.count; i++) {
             const char *key = dictionary->u.dict.entries[i].key;
 
-            print_bytes(key, strlen(key));
-            printf("=");
-            print(dictionary->u.dict.entries[i].value);
-            printf(",");
+            print_bytes(out, key, strlen(key));
+            fprintf(out, "=");
+            print(out, dictionary->u.dict.entries[i].value);
+            fprintf(out, ",");
         }
-        printf("}");
+        fprintf(out, "}");
     }
 }
 
 struct input {
     unsigned char *bytes;
     size_t length;
+    char *answer;
 };
 
 /* In a block of its own exact size, so that a read past the end is seen. */
@@ -184,33 +184,60 @@ static void fuzz(const struct input *inputs, size_t count, double limit, uint64_
     }
 }
 
+static int matches(const struct input *input)
+{
+    xpc_object_t object = parse(input->bytes, input->length);
+    char *got = NULL;
+    size_t got_length = 0;
+    FILE *out = open_memstream(&got, &got_length);
+    int same;
+
+    print(out, object);
+    fclose(out);
+    xpc_release(object);
+    same = strcmp(got, input->answer) == 0;
+    if (!same) {
+        printf("FAIL: %.150s is not %.150s\n", got, input->answer);
+    }
+    free(got);
+    return same;
+}
+
 int main(int argc, char **argv)
 {
-    struct input *inputs = calloc(200000, sizeof(*inputs));
+    static struct input inputs[4096];
     size_t count = 0;
+    size_t failed = 0;
     size_t length;
 
-    while (count < 200000 && scanf("%zu", &length) == 1 && getchar() == '\n') {
-        inputs[count].bytes = malloc(length != 0 ? length : 1);
-        inputs[count].length = length;
-        if (fread(inputs[count].bytes, 1, length, stdin) != length) {
+    if (argc != 3) {
+        return 2;
+    }
+    while (count < 4096 && scanf("%zu", &length) == 1 && getchar() == ' ') {
+        struct input *input = &inputs[count];
+        size_t room = 0;
+        ssize_t answer = getline(&input->answer, &room, stdin);
+
+        input->bytes = malloc(length != 0 ? length : 1);
+        input->length = length;
+        if (answer < 1 || fread(input->bytes, 1, length, stdin) != length) {
             return 2;
         }
+        input->answer[answer - 1] = 0;
         count++;
     }
-    if (argc == 4 && strcmp(argv[1], "fuzz") == 0 && count != 0) {
-        fuzz(inputs, count, atof(argv[2]), strtoull(argv[3], NULL, 10));
+    if (count < 900 || !feof(stdin)) {
+        printf("FAIL: cases.bin ends after %zu cases\n", count);
+        return 1;
     }
     for (size_t i = 0; i < count; i++) {
-        if (argc == 2) {
-            xpc_object_t object = parse(inputs[i].bytes, inputs[i].length);
-
-            print(object);
-            printf("\n");
-            xpc_release(object);
-        }
-        free(inputs[i].bytes);
+        failed += !matches(&inputs[i]);
     }
-    free(inputs);
-    return 0;
+    fuzz(inputs, count, atof(argv[1]), strtoull(argv[2], NULL, 10));
+    for (size_t i = 0; i < count; i++) {
+        free(inputs[i].bytes);
+        free(inputs[i].answer);
+    }
+    printf("libxpc_plist: %zu passed, %zu failed\n", count - failed, failed);
+    return failed != 0;
 }
