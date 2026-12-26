@@ -31,7 +31,7 @@ jobs:
           cat >show.py <<'P'
           import struct,sys,mmap
           for nm in sys.argv[1:]:
-              b=mmap.mmap(open(nm,'rb').fileno(),0,access=mmap.ACCESS_READ)
+              f0=open(nm,'rb'); b=mmap.mmap(f0.fileno(),0,access=mmap.ACCESS_READ)
               u=lambda f,o:struct.unpack_from('<'+f,b,o)
               dn,base=u('I',104)[0],u('Q',112)[0]
               best=max((u('Q',(base+i)*4096+16)[0],(base+i)*4096) for i in range(dn) if b[(base+i)*4096+32:(base+i)*4096+36]==b'NXSB')
