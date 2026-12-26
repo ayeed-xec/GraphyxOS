@@ -173,15 +173,20 @@ impl Target {
                 // Chained fixups are what Apple's linker emits for this
                 // deployment target, and binding through them needs no
                 // dyld_stub_binder from a libSystem that does not exist yet.
-                let tool = if apple { "ld64" } else { "ld64.lld" };
+                // Everything is signed when an image is put together, so
+                // ld64 must not sign what it links for arm64 itself.
+                let tool = if apple {
+                    "ld64 -no_adhoc_codesign"
+                } else {
+                    "ld64.lld -no_adhoc_codesign"
+                };
                 let ld = format!(
                     "{tool} -arch {} -platform_version macos {DEPLOYMENT} {DEPLOYMENT} -fixup_chains",
                     self.arch
                 );
                 let testkernel = self.name.ends_with("-testkernel");
                 match kind {
-                    "executable" if !testkernel => Some(format!("{ld} -e __start {tail}")),
-                    "app" if !testkernel => Some(format!("{ld} {tail}")),
+                    "executable" | "app" if !testkernel => Some(format!("{ld} {tail}")),
                     "dylib" | "framework" if !testkernel => {
                         Some(format!("{ld} -dylib -install_name $install_name {tail}"))
                     }
@@ -189,7 +194,7 @@ impl Target {
                     // -dylinker and writes MH_EXECUTE (GAP-66), so the
                     // dynamic linker uses Apple's ld64 (ADR-133).
                     "dynamic-linker" if !testkernel => Some(format!(
-                        "ld64 -arch {} -platform_version macos {DEPLOYMENT} {DEPLOYMENT} -fixup_chains \
+                        "ld64 -no_adhoc_codesign -arch {} -platform_version macos {DEPLOYMENT} {DEPLOYMENT} -fixup_chains \
                          -dylinker -dylinker_install_name $install_name -e __dyld_start {tail}",
                         self.arch
                     )),

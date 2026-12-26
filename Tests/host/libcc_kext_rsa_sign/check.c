@@ -442,6 +442,30 @@ int main(int argc, char **argv)
     ok("sign rejects a signature length other than the modulus",
        ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), digest_pkcs1, modulus_len - 1, sig) == -1);
 
+    /*
+     * A CRT value with one wrong bit makes a signature that is right modulo one
+     * prime only, which would give the other away: it may not come out.
+     */
+    for (size_t part = 0; part < 6; part++) {
+        struct ccrsa_priv_ctx damaged = part < 5 ? ctx : plain;
+        uint8_t *const values[] = {damaged.p,  damaged.q,    damaged.dp,
+                                   damaged.dq, damaged.qinv, damaged.d};
+        static const char *const names[] = {"p", "q", "dp", "dq", "qinv", "d"};
+        char what[64];
+        uint32_t left = 0;
+
+        values[part][100] ^= 0x10;
+        memset(sig_plain, 0xff, modulus_len);
+        snprintf(what, sizeof(what), "a damaged %s makes no signature", names[part]);
+        ok(what, ccrsa_sign_pkcs1v15(&damaged, ccsha256_di(), digest_pkcs1, modulus_len,
+                                     sig_plain) == -1);
+        for (size_t i = 0; i < modulus_len; i++) {
+            left |= sig_plain[i];
+        }
+        snprintf(what, sizeof(what), "a damaged %s leaves nothing in the output", names[part]);
+        ok(what, left == 0);
+    }
+
     /* RSASSA-PSS with a pinned salt of 32 bytes. */
     for (size_t i = 0; i < 32; i++) {
         salt[i] = (uint8_t)(0xa0 + i);

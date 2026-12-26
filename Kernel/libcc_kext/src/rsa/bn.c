@@ -14,28 +14,36 @@
 
 /* Little-endian limbs internally (word 0 least significant). */
 
-static int bn_cmp(const uint32_t *a, const uint32_t *b, size_t len)
-{
-    size_t i = len;
-
-    while (i-- > 0) {
-        if (a[i] != b[i]) {
-            return a[i] > b[i] ? 1 : -1;
-        }
-    }
-    return 0;
-}
-
-/* a -= b in place, both `len` words; the borrow is dropped. */
-static void bn_sub(uint32_t *a, const uint32_t *b, size_t len)
+static uint32_t bn_borrow(const uint32_t *a, const uint32_t *b, size_t len)
 {
     uint64_t borrow = 0;
 
     for (size_t i = 0; i < len; i++) {
         uint64_t d = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
+        borrow = (d >> 63) & 1u;
+    }
+    return (uint32_t)borrow;
+}
+
+/* a -= (b & mask), word by word; the final borrow is dropped. */
+static void bn_sub_mask(uint32_t *a, const uint32_t *b, size_t len, uint32_t mask)
+{
+    uint64_t borrow = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        uint64_t d = (uint64_t)a[i] - ((uint64_t)b[i] & mask) - borrow;
         a[i] = (uint32_t)d;
         borrow = (d >> 63) & 1u;
     }
+}
+
+/* a -= n when `force` is set or a >= n. */
+static void bn_reduce_once(uint32_t *a, const uint32_t *n, size_t len, uint32_t force)
+{
+    uint32_t borrow = bn_borrow(a, n, len);
+    uint32_t mask = 0u - ((force != 0) | (borrow ^ 1u));
+
+    bn_sub_mask(a, n, len, mask);
 }
 
 /* a = 2*a mod n for a < n; n >= 1. */
@@ -48,9 +56,7 @@ static void bn_double_mod(uint32_t *a, const uint32_t *n, size_t len)
         a[i] = (uint32_t)(a[i] << 1) | carry;
         carry = hi;
     }
-    if (carry != 0 || bn_cmp(a, n, len) >= 0) {
-        bn_sub(a, n, len);
-    }
+    bn_reduce_once(a, n, len, carry);
 }
 
 /* -n0^-1 mod 2^32, by five Newton steps (each doubles the correct bits). */
@@ -100,9 +106,7 @@ static void bn_mont_mul(uint32_t *z, const uint32_t *a, const uint32_t *b, const
         t[len + 1] = 0;
     }
 
-    if (t[len] != 0 || bn_cmp(t, n, len) >= 0) {
-        bn_sub(t, n, len);
-    }
+    bn_reduce_once(t, n, len, t[len]);
     for (size_t i = 0; i < len; i++) {
         z[i] = t[i];
     }
@@ -118,8 +122,8 @@ int ccbn_mod_exp_ref(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
     uint32_t bm[CCRSA_MAX_MODULUS_WORDS];
     uint32_t one[CCRSA_MAX_MODULUS_WORDS] = {0};
     uint32_t r2[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t prod[CCRSA_MAX_MODULUS_WORDS];
     uint32_t n0inv;
-    size_t top;
     int n_gt_one = 0;
 
     if (dst == NULL || base == NULL || exp == NULL || modulus == NULL || len_words == 0 ||
@@ -170,38 +174,20 @@ int ccbn_mod_exp_ref(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
         one[i] = r[i];
     }
 
-    if (bn_cmp(a, n, len_words) >= 0) {
-        bn_sub(a, n, len_words);
-    }
+    bn_reduce_once(a, n, len_words, 0);
     bn_mont_mul(bm, a, r2, n, len_words, n0inv);
-
-    /* Highest set exponent bit, scanning big-endian limb order. */
-    top = len_words * 32u;
-    while (top > 0) {
-        size_t bit = top - 1;
-        uint32_t limb = e[bit / 32u];
-        if (((limb >> (bit % 32u)) & 1u) != 0) {
-            break;
-        }
-        top--;
-    }
-    if (top == 0) {
-        /* exp == 0: the answer is 1 mod n, and n > 1 here. */
-        for (size_t i = 0; i < len_words; i++) {
-            dst[i] = 0;
-        }
-        dst[len_words - 1] = 1;
-        return 0;
-    }
 
     for (size_t i = 0; i < len_words; i++) {
         r[i] = one[i];
     }
-    for (size_t bit = top; bit-- > 0;) {
-        uint32_t limb = e[bit / 32u];
+    for (size_t bit = len_words * 32u; bit-- > 0;) {
+        uint32_t v = (e[bit / 32u] >> (bit % 32u)) & 1u;
+        uint32_t mask = 0u - v;
+
         bn_mont_mul(r, r, r, n, len_words, n0inv);
-        if (((limb >> (bit % 32u)) & 1u) != 0) {
-            bn_mont_mul(r, r, bm, n, len_words, n0inv);
+        bn_mont_mul(prod, r, bm, n, len_words, n0inv);
+        for (size_t i = 0; i < len_words; i++) {
+            r[i] ^= (r[i] ^ prod[i]) & mask;
         }
     }
 
@@ -215,6 +201,12 @@ int ccbn_mod_exp_ref(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
     for (size_t i = 0; i < len_words; i++) {
         dst[len_words - 1 - i] = r[i];
     }
+    cc_clear(sizeof(e), e);
+    cc_clear(sizeof(a), a);
+    cc_clear(sizeof(bm), bm);
+    cc_clear(sizeof(r), r);
+    cc_clear(sizeof(prod), prod);
+    cc_clear(sizeof(r2), r2);
     return 0;
 }
 
@@ -329,33 +321,59 @@ static void bn64_store(uint32_t *be, size_t len_words, const uint64_t *a)
     }
 }
 
-static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_words)
+/* Modulus content checks branch on the modulus words, so they are kept apart
+   from the Montgomery setup: a caller whose modulus is a secret CRT prime
+   must not run them. */
+static int bn64_valid_public(const uint32_t *modulus, size_t len_words)
+{
+    uint32_t any = 0;
+
+    if (modulus == NULL || len_words == 0 || len_words > CCRSA_MAX_MODULUS_WORDS) {
+        return -1;
+    }
+    for (size_t i = 0; i + 1 < len_words; i++) {
+        any |= modulus[i];
+    }
+    if ((modulus[len_words - 1] & 1u) == 0 || (any == 0 && modulus[len_words - 1] < 3u)) {
+        return -1;
+    }
+    return 0;
+}
+
+/* The number of the modulus's bits, which the caller may let show. */
+static size_t bn64_bits_public(const uint32_t *modulus, size_t len_words)
+{
+    size_t bits = 32u * len_words;
+
+    for (size_t i = 0; modulus[i] == 0; i++) {
+        bits -= 32u;
+    }
+    while (((modulus[len_words - 1 - (bits - 1) / 32u] >> ((bits - 1) % 32u)) & 1u) == 0) {
+        bits--;
+    }
+    return bits;
+}
+
+/* Requires an odd modulus greater than one, of at least `bits` bits. Nothing
+   here branches on or indexes by the modulus: R = 2^(64k) mod n is reached by
+   doubling 2^(bits - 1), so a secret modulus is given with 1, which says
+   nothing of it, and a public one with its size, which saves most of the work
+   that an operation with a small exponent takes. */
+static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_words, size_t bits)
 {
     uint64_t acc[BN_LIMBS];
     uint64_t inv = 1;
-    uint64_t any = 0;
-    size_t bits;
 
     if (modulus == NULL || len_words == 0 || len_words > CCRSA_MAX_MODULUS_WORDS) {
         return -1;
     }
     m->k = (len_words + 1) / 2;
     bn64_load(m->n, m->k, modulus, len_words);
-    for (size_t i = 1; i < m->k; i++) {
-        any |= m->n[i];
-    }
-    if ((m->n[0] & 1u) == 0 || (any == 0 && m->n[0] < 3u)) {
-        return -1;
-    }
     for (unsigned i = 0; i < 6; i++) {
         inv *= 2u - m->n[0] * inv;
     }
     m->n0 = 0u - inv;
 
-    bits = 64u * m->k;
-    while (((m->n[(bits - 1) / 64u] >> ((bits - 1) % 64u)) & 1u) == 0) {
-        bits--;
-    }
     for (size_t i = 0; i < m->k; i++) {
         m->one[i] = 0;
     }
@@ -390,8 +408,11 @@ static void bn64_finish(struct bn_mont *m, uint32_t *dst, size_t len_words, uint
     cc_clear(sizeof(*m), m);
 }
 
-int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
-                 size_t len_words)
+/* Windowed exponentiation that touches the modulus only through bn64_setup,
+   which takes `bits`. Used with a public modulus by ccbn_mod_exp and with the
+   secret CRT primes by ccbn_mod_exp_secret. */
+static int bn64_exp_private(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                            const uint32_t *modulus, size_t len_words, size_t bits)
 {
     struct bn_mont m;
     uint64_t table[BN_TABLE][BN_LIMBS];
@@ -399,7 +420,8 @@ int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const
     uint64_t pick[BN_LIMBS];
     const uint64_t plain[BN_LIMBS] = {1};
 
-    if (dst == NULL || base == NULL || exp == NULL || bn64_setup(&m, modulus, len_words) != 0) {
+    if (dst == NULL || base == NULL || exp == NULL ||
+        bn64_setup(&m, modulus, len_words, bits) != 0) {
         return -1;
     }
     bn64_load(r, m.k, base, len_words);
@@ -445,6 +467,22 @@ int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const
     return 0;
 }
 
+int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
+                 size_t len_words)
+{
+    if (bn64_valid_public(modulus, len_words) != 0) {
+        return -1;
+    }
+    return bn64_exp_private(dst, base, exp, modulus, len_words,
+                            bn64_bits_public(modulus, len_words));
+}
+
+int ccbn_mod_exp_secret(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                        const uint32_t *modulus, size_t len_words)
+{
+    return bn64_exp_private(dst, base, exp, modulus, len_words, 1);
+}
+
 int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
                         const uint32_t *modulus, size_t len_words)
 {
@@ -455,7 +493,8 @@ int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp
     const uint64_t plain[BN_LIMBS] = {1};
     size_t top;
 
-    if (dst == NULL || base == NULL || exp == NULL || bn64_setup(&m, modulus, len_words) != 0) {
+    if (dst == NULL || base == NULL || exp == NULL || bn64_valid_public(modulus, len_words) != 0 ||
+        bn64_setup(&m, modulus, len_words, bn64_bits_public(modulus, len_words)) != 0) {
         return -1;
     }
     bn64_load(x, m.k, base, len_words);
@@ -484,6 +523,12 @@ int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp
 
 int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
                  size_t len_words)
+{
+    return ccbn_mod_exp_ref(dst, base, exp, modulus, len_words);
+}
+
+int ccbn_mod_exp_secret(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                        const uint32_t *modulus, size_t len_words)
 {
     return ccbn_mod_exp_ref(dst, base, exp, modulus, len_words);
 }

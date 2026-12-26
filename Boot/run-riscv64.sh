@@ -9,8 +9,9 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 set -C
 BUILD=${BOOT_BUILD_DIR:?set BOOT_BUILD_DIR to the directory build.sh printed}
 
-RISCV_CODE=/usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd
-RISCV_VARS=/usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd
+RISCV_EFI_DIR=${RISCV_EFI_DIR:-/usr/share/qemu-efi-riscv64}
+RISCV_CODE=${RISCV_CODE:-$RISCV_EFI_DIR/RISCV_VIRT_CODE.fd}
+RISCV_VARS=${RISCV_VARS:-$RISCV_EFI_DIR/RISCV_VIRT_VARS.fd}
 OPENBSI_FW=/usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin
 IMAGE="$BUILD/esp-r64.img"
 LOG="$BUILD/serial-r64.log"

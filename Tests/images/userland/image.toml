@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-userland.sh: programs linked to libSystem,
+# which dyld starts. init.c runs each of them and tells how it ended.
+volume     = "Userland"
+compress   = true
+# images.c opens libplugin while it runs, so no load command names it.
+components = ["dyld", "libplugin"]
+
+[programs]
+"/sbin/launchd"  = "test-init"
+"/bin/hello"     = "hello"
+"/bin/hello-cli" = "hello-cli"
+"/bin/memory"    = "test-memory"
+"/bin/threads"   = "test-threads"
+"/bin/queues"    = "test-queues"
+"/bin/images"    = "test-images"
+"/bin/processes" = "test-processes"
+
+[directories]
+"/dev"             = "755"
+"/private/etc"     = "755"
+"/private/tmp"     = "1777"
+"/private/var/tmp" = "1777"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+"/usr/lib/libSystem.dylib" = "libSystem.B.dylib"

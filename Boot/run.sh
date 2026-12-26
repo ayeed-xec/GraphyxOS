@@ -11,7 +11,7 @@ BUILD=${BOOT_BUILD_DIR:?set BOOT_BUILD_DIR to the directory build.sh printed}
 IMAGE="$BUILD/esp.img"
 LOG="$BUILD/serial.log"
 TIMEOUT=90
-OVMF_DIR=/usr/share/OVMF
+OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 MEM=512
 # --entry names how the kernel in the image is entered. "elf" is the ELF test
 # kernel, entered in long mode on the firmware's page tables. "xnu" is a Mach-O

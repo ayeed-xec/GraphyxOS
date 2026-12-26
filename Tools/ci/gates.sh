@@ -141,6 +141,9 @@ Tests/boot/exit-boot.sh
 step "boot loader: placement, arena, runtime regions, frequencies and seed (S04)"
 Tests/boot/handoff-units.sh
 
+step "boot scripts: firmware folders come from the environment"
+Tests/boot/firmware-dir.sh
+
 # AGENTS.md: a run builds into a new directory and reuses none, so cargo
 # writes into one of its own under BUILD_DIR (or build/). forge has no such
 # option: S01 has it write build/<target>/build.ninja in the tree it builds,
@@ -236,9 +239,8 @@ step "libcorecrypto_static links freestanding for arm64 and x86_64"
 Tools/ci/check-libcorecrypto-link.sh
 
 step "forge build of the whole tree, which runs the S02 Mach-O assertion after every link"
-# hello and hello-cli are Mach-O files that make Linux system calls, not
-# Darwin programs (GAP-07); the assertion checks their format only. xnu is
-# built by Kernel/make.sh, not forge (ADR-69), so the whole-tree build has no
+# The programs run in the boot job (Tests/boot/smoke-userland.sh); the assertion
+# checks their format. xnu is built by Kernel/make.sh, not forge (ADR-69), so the whole-tree build has no
 # error. Each link output must pass the assertion, which forge prints as a
 # "mach-o ok" line. The outputs expected are the link edges forge wrote into
 # build.ninja, so a new component needs no change here.
@@ -338,6 +340,29 @@ build_apfs() {
         "$boot_out/apfs/packed.img" -z
 }
 
+# The root of dynamically linked programs (ADR-187): forge builds the image and
+# signs what is in it, and every code directory hash it wrote goes into the trust
+# cache, or the kernel refuses that program or library.
+build_userland() {
+    local report hash _
+    report=$("$FORGE" image -t "$arch-graphyx" userland 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    tail -n 1 <<<"$report"
+    userland=${report##* Mach-O files, }
+    userland=${userland%/root.img}
+    [ -f "$userland/root.img" ] || {
+        echo "error: forge image wrote no userland image for $arch" >&2
+        exit 1
+    }
+    userland_cdhashes=()
+    while read -r hash _; do
+        userland_cdhashes+=(--cdhash "$hash")
+    done <"$userland/cdhashes"
+    cp "$userland/root.img" "$boot_out/userland.img"
+}
+
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
 while read -r arch floor; do
     case $arch in "" | "#"*) continue ;; esac
@@ -433,9 +458,10 @@ FACTS
         cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd")
         mkdir "$tc_run/key"
         sign_apfsroot
+        build_userland
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$apfsroot_cdhash"
+            --cdhash "$apfsroot_cdhash" "${userland_cdhashes[@]}"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
@@ -560,9 +586,10 @@ FACTS
         unknown_cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd-unknown")
         mkdir "$tc_run/key"
         sign_apfsroot
+        build_userland
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash"
+            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" "${userland_cdhashes[@]}"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         # Byte 84 is the first entry's hash type, 2 (SHA-256); 1 (SHA-1) is a
@@ -620,7 +647,7 @@ done <Tools/ci/xnu-compile-floor.txt
 
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.
-"$FORGE" graph libhello | grep -x 'libhello (foundation)' >/dev/null
+"$FORGE" graph libhello | grep -x 'libhello (foundation) -> libSystem' >/dev/null
 read -r deployment <Tools/forge/deployment-version
 "$FORGE" shell -t arm64-graphyx --print libhello | grep -- "--target=arm64-graphyx-macosx$deployment " >/dev/null
 "$FORGE" sdk -t x86_64-graphyx

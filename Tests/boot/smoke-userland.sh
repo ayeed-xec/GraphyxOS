@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Boot xnu into dynamically linked programs: the root is the image that
+# `forge image userland` builds (Tests/images/userland), with dyld and libSystem
+# at their macOS paths. /sbin/launchd is Tests/images/userland/init.c, which runs
+# hello and the memory, thread, queue, image and process checks one by one.
+#
+#   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
+#
+# XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The image,
+# userland.img, and trustcache.img, which lists every Mach-O file in it (ADR-165),
+# are beside them.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+if [[ -n "${BOOT_BUILD_DIR:-}" ]]; then
+	BUILD=$BOOT_BUILD_DIR
+	mkdir -p "$BUILD"
+else
+	mkdir -p "$ROOT/build"
+	BUILD=$(mktemp -d "$ROOT/build/boot-smoke-userland.XXXXXX")
+fi
+export BOOT_BUILD_DIR=$BUILD
+
+fail() {
+	echo "smoke-userland: $*" >&2
+	exit 1
+}
+
+# boot ARCH PATTERN...: the serial log has to hold each pattern, in order.
+boot() {
+	local arch=$1 collection run timeout
+	shift
+	case $arch in
+	x86_64)
+		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
+		run="run-xnu.sh"
+		timeout=600
+		;;
+	arm64)
+		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
+		run="run-xnu-arm64.sh"
+		timeout=900
+		;;
+	*) fail "$arch: not x86_64 or arm64" ;;
+	esac
+	local from out=$BUILD/userland-$arch file
+	from=$(dirname "$collection")
+	for file in "$collection" "$from/userland.img" "$from/trustcache.img"; do
+		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
+	done
+	bash "$ROOT/Boot/$run" \
+		--kernel "$collection" \
+		--ramdisk "$from/userland.img" \
+		--trustcache "$from/trustcache.img" \
+		--out "$out" \
+		--timeout "$timeout" \
+		--until 'initproc failed to start'
+	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
+	grep -aE '^[a-z-]+: .*(FAILED|failed:)|^dyld' "$out/serial.txt" >&2 || true
+	local prev=0 line want
+	for want in "$@"; do
+		line=$(grep -anE "$want" "$out/serial.txt" | head -n 1 | cut -d: -f1 || true)
+		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			fail "$arch: the serial log lacks (or has out of order): $want"
+		fi
+		prev=$line
+	done
+	echo "smoke-userland: $arch: $(grep -acE '^init: .* exited with 0$' "$out/serial.txt") programs exited with 0"
+}
+
+[[ $# -gt 0 ]] || set -- x86_64 arm64
+for arch in "$@"; do
+	boot "$arch" \
+		'^BSD root: md0,' \
+		'^init: begin, process 1$' \
+		'^hello: /bin/hello was started with 3 arguments$' \
+		'^init: hello exited with 0$' \
+		'^hello from GRAPHYX$' \
+		'^init: hello-cli exited with 0$' \
+		'^memory: 7 checks, 0 failed$' \
+		'^init: memory exited with 0$' \
+		'^threads: 16 checks, 0 failed$' \
+		'^init: threads exited with 0$' \
+		'^queues: 7 checks, 0 failed$' \
+		'^init: queues exited with 0$' \
+		'^images: 12 checks, 0 failed$' \
+		'^init: images exited with 0$' \
+		'^processes: 10 checks, 0 failed$' \
+		'^init: processes exited with 0$' \
+		'^init: 0 of 7 programs failed$' \
+		'initproc failed to start .*\(signal 0, exit status 42 \)$'
+done
+echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

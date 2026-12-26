@@ -201,6 +201,7 @@ part  Tests/fixtures
 part  Tests/gates
 part  Tests/host
 part  Tests/iig
+part  Tests/images
 part  Tests/kexts
 part  Tests/probes
 part  Tests/forge

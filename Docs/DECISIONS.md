@@ -4695,3 +4695,26 @@ part of the node before it was refused, though valid.
 
 *Not yet:* sealed volumes, more than one volume in a container, snapshots as a
 root, and writing.
+
+### ADR-187 — `forge image` builds the root of dynamically linked programs
+
+**Accepted.** `forge image -t <arch>-graphyx <name>` reads `Tests/images/<name>/image.toml`
+(or `Images/<name>/image.toml`), builds its components and writes an APFS image.
+
+- The file names programs, directories and links. The libraries are not named: forge
+  follows the load commands of each program, and every library and dynamic linker it
+  finds has to be the product of a component built for the image, or the image is
+  refused. One that is only weakly linked may be absent.
+- Each Mach-O file is signed ad hoc and its code directory hash written to `cdhashes`,
+  which the boot collection's one trust cache lists (ADR-165). Links are made without a
+  linker signature (`-no_adhoc_codesign`), so a file is signed once, for its place in the
+  image.
+- An executable enters at `main` through `LC_MAIN`, as on macOS. dyld and libSystem run
+  the start-up; nothing of ours stands in for them.
+- An image goes into a new directory each time; nothing is overwritten.
+- `Tests/images/userland` is the first. `Tests/boot/smoke-userland.sh` boots it on both
+  architectures; its init runs hello and the memory, thread, queue, image and process
+  checks one by one, and one failure fails the boot test.
+
+*Not yet:* a shared cache (dyld maps each library from its file), `launchd`, and an image
+of a whole system under `Images/`.

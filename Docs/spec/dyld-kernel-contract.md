@@ -103,12 +103,14 @@ yet.
 - A userland that can make the syscalls above through the kernel's syscall
   table (the same table libsyscall is built against).
 
+## Boot run
+
+`Tests/boot/smoke-userland.sh` (ADR-187) starts dynamically linked programs under the
+GRAPHYX kernel on x86_64 and arm64: the kernel loads `/usr/lib/dyld`, which loads
+`libSystem.B.dylib` and the libraries of `/usr/lib/system` from an APFS root.
+
 ## Missing pieces
 
-- **No boot run yet.** The dyld binary is checked as a Mach-O on the build
-  host (`MH_DYLINKER`, `LC_ID_DYLINKER`, entry `__dyld_start`, no
-  `LC_LOAD_DYLIB`); running it under the GRAPHYX kernel is
-  "Not verified: runs at boot".
 - **No prebuilt shared cache.** dyld is built in no-cache mode (the shared
   cache builder is a separate target not built here); it starts programs from
   separate files. The `dyld_shared_cache` support code is compiled in but

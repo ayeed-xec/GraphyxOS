@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// The entry point, in assembler: forge links executables with -e __start.
+// The entry point, in assembler: the fixture is linked with -e __start.
 
     .text
     .globl __start

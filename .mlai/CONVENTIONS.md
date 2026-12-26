@@ -11,7 +11,7 @@
 ## Before pushing
 - `Tools/ci/check-format.sh`, `Tools/ci/check-spdx.sh`, `Tools/ci/check-layout.sh` and `Tools/ci/check-commit-subjects.sh origin/main..HEAD` must all pass. `Tests/gates/planted.sh` proves the gates still catch what they claim.
 - Commit subjects: a lowercase scope and a colon, then the change, at most 72 characters. The author line is the owner in `Tools/ci/commit-owner`.
-- `main` is the integration branch. Work happens on `wp/w1-kernel-link`; a finished batch is fast-forwarded with `git branch -f main HEAD` and pushed to both.
+- `main` is the integration branch. Work happens on one `wp/...` branch and one pull request per reviewable step, merged by fast-forward once every CI check is green, so the owner stays the committer. Never force-push `main`; if CI is red, find the cause and fix it. Commits use only the owner's git identity as author and committer, with no co-author, session or generated-by lines.
 
 ## Layout
 - `Docs/design/SYSTEM-DESIGN.md` §3.2 is the only tree of record. `Tools/ci/layout.txt` is the machine copy of it; `check-layout.sh` fails on an undeclared directory, a component without a manifest, or any drift between the two. A new directory is added to both in the same commit.

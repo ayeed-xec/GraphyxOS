@@ -1,76 +1,114 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
-use serde::Deserialize;
-use std::path::PathBuf;
 
-/// An image description (S08): `Tests/images/<name>/image.toml` for a test
-/// image, `Images/<name>/image.toml` for an OS image.
+//! `forge image`: a root volume from what the build made (ADR-187).
+//!
+//! `image.toml` names the programs of the volume and where each goes. What they
+//! load is not named: forge reads each file's load commands and takes the
+//! libraries and the dynamic linker from the components that provide them, to
+//! the paths of their install names, so a volume cannot lack a library that one
+//! of its files needs. Every Mach-O file is signed where it lies, and `cdhashes`
+//! lists the result for the trust cache, without which the kernel runs none.
+
+use crate::codesign;
+use crate::flags::Target;
+use crate::macho;
+use crate::manifest::Manifest;
+use crate::ninja;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `Tests/images/<name>/image.toml` for a test image, `Images/<name>/image.toml`
+/// for an OS image.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
-    pub kernel: String,
+    /// The volume's name.
+    pub volume: String,
+    /// Store the files compressed, as macOS keeps its system volume.
     #[serde(default)]
-    pub kexts: Vec<String>,
+    pub compress: bool,
+    /// Components to build, beyond the programs and what they are linked to.
+    /// A library among them is in the volume also when nothing loads it.
     #[serde(default)]
-    pub cmdline: String,
+    pub components: Vec<String>,
+    /// Path in the volume -> component.
+    pub programs: BTreeMap<String, String>,
+    /// Path -> mode, in octal. The directories that hold files need no entry.
     #[serde(default)]
-    pub ramdisk: Option<Ramdisk>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ramdisk {
+    pub directories: BTreeMap<String, String>,
+    /// Path -> what the symbolic link there says.
     #[serde(default)]
-    pub files: Vec<Copy>,
-    #[serde(default)]
-    pub dirs: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Copy {
-    pub from: String,
-    pub to: String,
+    pub links: BTreeMap<String, String>,
 }
 
 impl Spec {
-    /// The manifest's own checks: a kernel and every boot file are named, and
-    /// ramdisk destinations are absolute, as the boot collection expects.
     pub fn parse(text: &str) -> Result<Spec, String> {
         let spec: Spec = toml::from_str(text).map_err(|e| format!("error: E-SCHEMA: {e}"))?;
-        if spec.kernel.is_empty() {
-            return Err(String::from("error: E-SCHEMA: kernel is empty"));
+        if spec.volume.is_empty() {
+            return Err(String::from("error: E-SCHEMA: volume is empty"));
         }
-        if let Some(ramdisk) = &spec.ramdisk {
-            for copy in &ramdisk.files {
-                if copy.from.is_empty() {
-                    return Err(String::from("error: E-SCHEMA: ramdisk source is empty"));
-                }
-                if !copy.to.starts_with('/') {
-                    return Err(format!(
-                        "error: E-SCHEMA: ramdisk destination '{}' is not absolute",
-                        copy.to
-                    ));
-                }
+        if spec.programs.is_empty() {
+            return Err(String::from("error: E-SCHEMA: programs is empty"));
+        }
+        let mut seen = BTreeSet::new();
+        for path in spec
+            .programs
+            .keys()
+            .chain(spec.directories.keys())
+            .chain(spec.links.keys())
+        {
+            check_path(path).map_err(|e| format!("error: E-SCHEMA: {e}"))?;
+            if !seen.insert(path) {
+                return Err(format!("error: E-SCHEMA: '{path}' is named twice"));
             }
-            for dir in &ramdisk.dirs {
-                if !dir.starts_with('/') {
-                    return Err(format!(
-                        "error: E-SCHEMA: ramdisk directory '{dir}' is not absolute"
-                    ));
-                }
-            }
+        }
+        for (path, mode) in &spec.directories {
+            mode_of(mode).ok_or_else(|| {
+                format!("error: E-SCHEMA: '{mode}', the mode of '{path}', is not octal")
+            })?;
         }
         Ok(spec)
     }
+
+    /// What to build for this image.
+    pub fn components(&self) -> Vec<String> {
+        let names: BTreeSet<&String> = self
+            .components
+            .iter()
+            .chain(self.programs.values())
+            .collect();
+        names.into_iter().cloned().collect()
+    }
 }
 
-/// Find and validate one image. The image is not built yet: the boot
-/// collection and kernelcache come from S09, so the caller reports E-NOT-BUILT.
-pub fn load(tree: &std::path::Path, name: &str) -> Result<(PathBuf, Spec), String> {
-    if name.is_empty() {
+/// A path of the volume names one place below its root, in one spelling.
+fn check_path(path: &str) -> Result<(), String> {
+    let named = path.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.contains('\0'))
+    });
+    if named {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{path}' is not an absolute path without '.', '..' and empty parts"
+        ))
+    }
+}
+
+fn mode_of(text: &str) -> Option<u32> {
+    let mode = u32::from_str_radix(text, 8).ok()?;
+    (mode <= 0o7777 && text.bytes().all(|b| b.is_ascii_digit())).then_some(mode)
+}
+
+pub fn load(tree: &Path, name: &str) -> Result<Spec, String> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(String::from(
-            "error: E-USAGE: forge image -t <target> <name>",
+            "error: E-USAGE: forge image [-t <target>] <name>",
         ));
     }
     for base in ["Tests/images", "Images"] {
@@ -78,9 +116,7 @@ pub fn load(tree: &std::path::Path, name: &str) -> Result<(PathBuf, Spec), Strin
         if path.is_file() {
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("error: read {}: {e}", path.display()))?;
-            let spec =
-                Spec::parse(&text).map_err(|e| format!("{e}\n       in {}", path.display()))?;
-            return Ok((path, spec));
+            return Spec::parse(&text).map_err(|e| format!("{e}\n       in {}", path.display()));
         }
     }
     Err(format!(
@@ -88,62 +124,357 @@ pub fn load(tree: &std::path::Path, name: &str) -> Result<(PathBuf, Spec), Strin
     ))
 }
 
+/// A file of the volume: what the build made, and whose it is.
+#[derive(Debug, Clone, PartialEq)]
+struct Source {
+    component: String,
+    file: PathBuf,
+}
+
+/// Every Mach-O file of the volume by its path: the programs, the libraries
+/// among the named components, and all that these load, and so on.
+fn select(
+    spec: &Spec,
+    providers: &BTreeMap<String, Source>,
+    programs: &BTreeMap<String, Source>,
+    loads: &dyn Fn(&Path) -> Result<Vec<macho::Load>, String>,
+) -> Result<BTreeMap<String, Source>, String> {
+    let mut files = programs.clone();
+    for (path, source) in providers {
+        if spec.components.contains(&source.component)
+            && files.insert(path.clone(), source.clone()).is_some()
+        {
+            return Err(format!(
+                "error: E-IMAGE: a program and {} are both at {path}",
+                source.component
+            ));
+        }
+    }
+    let mut queue: Vec<String> = files.keys().cloned().collect();
+    while let Some(path) = queue.pop() {
+        for load in loads(&files[&path].file)? {
+            if files.contains_key(&load.name) {
+                continue;
+            }
+            match providers.get(&load.name) {
+                Some(source) => {
+                    files.insert(load.name.clone(), source.clone());
+                    queue.push(load.name);
+                }
+                // dyld starts a program without a weakly linked library.
+                None if load.weak => {}
+                None => {
+                    return Err(format!(
+                        "error: E-IMAGE: {path} loads {}, which no component built for this image \
+                         provides; name one under components",
+                        load.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The names of the libraries and of the dynamic linker that `order` built.
+fn providers(
+    manifests: &BTreeMap<String, Manifest>,
+    order: &[String],
+    target: &Target,
+    build_dir: &Path,
+) -> BTreeMap<String, Source> {
+    order
+        .iter()
+        .map(|name| &manifests[name])
+        .filter(|m| matches!(m.kind.as_str(), "dylib" | "framework" | "dynamic-linker"))
+        .filter(|m| m.install_name.starts_with('/'))
+        .filter_map(|m| {
+            let source = Source {
+                component: m.name.clone(),
+                file: build_dir.join(ninja::output_path(m, target)?),
+            };
+            Some((m.install_name.clone(), source))
+        })
+        .collect()
+}
+
+/// `<build>/images/<name>-<n>`, the first that is not there: a run writes over
+/// nothing that an earlier one made.
+fn new_directory(build_dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let images = build_dir.join("images");
+    std::fs::create_dir_all(&images)
+        .map_err(|e| format!("error: create {}: {e}", images.display()))?;
+    for n in 1u32.. {
+        let dir = images.join(format!("{name}-{n}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("error: create {}: {e}", dir.display())),
+        }
+    }
+    unreachable!("the numbers do not run out")
+}
+
+/// Makes the image from what `forge build` left for `order`; returns its
+/// directory, which holds `root/`, `root.img` and `cdhashes`.
+pub fn make(
+    tree: &Path,
+    manifests: &BTreeMap<String, Manifest>,
+    order: &[String],
+    target: &Target,
+    build_dir: &Path,
+    name: &str,
+    spec: &Spec,
+) -> Result<PathBuf, String> {
+    let mut programs = BTreeMap::new();
+    for (path, component) in &spec.programs {
+        let m = &manifests[component];
+        let output = (m.kind == "executable")
+            .then(|| ninja::output_path(m, target))
+            .flatten()
+            .ok_or_else(|| {
+                format!(
+                    "error: E-IMAGE: {component} at {path} is a {}, not an executable",
+                    m.kind
+                )
+            })?;
+        let source = Source {
+            component: component.clone(),
+            file: build_dir.join(output),
+        };
+        programs.insert(path.clone(), source);
+    }
+    let files = select(
+        spec,
+        &providers(manifests, order, target, build_dir),
+        &programs,
+        &macho::loads,
+    )?;
+
+    let out = new_directory(build_dir, name)?;
+    let root = out.join("root");
+    std::fs::create_dir(&root).map_err(|e| format!("error: create {}: {e}", root.display()))?;
+    set_mode(&root, 0o755)?;
+    for (path, mode) in &spec.directories {
+        directory(&root, path)?;
+        set_mode(
+            &below(&root, path),
+            mode_of(mode).expect("the schema checked it"),
+        )?;
+    }
+    let mut hashes = String::new();
+    for (path, source) in &files {
+        let file = below(&root, path);
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            directory(&root, parent)?;
+        }
+        std::fs::copy(&source.file, &file)
+            .map_err(|e| format!("error: copy {} to {path}: {e}", source.file.display()))?;
+        set_mode(&file, 0o755)?;
+        let m = &manifests[&source.component];
+        let identifier = if m.bundle_id.is_empty() {
+            let base = path.rsplit('/').next().unwrap_or(path);
+            format!(
+                "org.graphyx.{}",
+                base.strip_suffix(".dylib").unwrap_or(base)
+            )
+        } else {
+            m.bundle_id.clone()
+        };
+        let cdhash = codesign::sign_and_hash(&file, &identifier)?;
+        hashes.push_str(&format!("{cdhash} {path}\n"));
+    }
+    for (path, to) in &spec.links {
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            directory(&root, parent)?;
+        }
+        std::os::unix::fs::symlink(to, below(&root, path))
+            .map_err(|e| format!("error: link {path}: {e}"))?;
+    }
+    let list = out.join("cdhashes");
+    std::fs::write(&list, hashes).map_err(|e| format!("error: write {}: {e}", list.display()))?;
+    write_volume(tree, &out, &root, spec)?;
+    println!(
+        "image: {name}: {} Mach-O files, {}",
+        files.len(),
+        out.join("root.img").display()
+    );
+    Ok(out)
+}
+
+fn below(root: &Path, path: &str) -> PathBuf {
+    root.join(path.trim_start_matches('/'))
+}
+
+fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("error: set the mode of {}: {e}", path.display()))
+}
+
+/// Makes the directory and those above it, each with the mode 755 whatever the
+/// umask here is.
+fn directory(root: &Path, path: &str) -> Result<(), String> {
+    let mut dir = root.to_path_buf();
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => set_mode(&dir, 0o755)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {}
+            Err(e) => return Err(format!("error: create {}: {e}", dir.display())),
+        }
+    }
+    Ok(())
+}
+
+/// The volume itself, by Boot/mkapfs, which is built beside it.
+fn write_volume(tree: &Path, out: &Path, root: &Path, spec: &Spec) -> Result<(), String> {
+    let mkapfs = out.join("mkapfs");
+    run(Command::new("bash")
+        .arg(tree.join("Boot/mkapfs/build.sh"))
+        .arg("--out")
+        .arg(&mkapfs))?;
+    let mut command = Command::new(&mkapfs);
+    if spec.compress {
+        command.arg("-z");
+    }
+    run(command
+        .args(["-n", &spec.volume])
+        .arg(root)
+        .arg(out.join("root.img")))
+}
+
+fn run(command: &mut Command) -> Result<(), String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let status = command
+        .status()
+        .map_err(|e| format!("error: E-IMAGE: cannot run {program}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("error: E-IMAGE: {program}: {status}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
-    const BOOT_SMOKE: &str = "kernel = \"testkernel\"\nkexts = [\"hfs\"]\n\
-                              cmdline = \"debug=0x4e serial=3\"\n\
-                              [ramdisk]\nfiles = [{ from = \"t0\", to = \"/sbin/launchd\" }]\n\
-                              dirs = [\"/dev\", \"/tmp\"]\n";
+    const USERLAND: &str = "volume = \"Test\"\ncompress = true\ncomponents = [\"dyld\"]\n\
+                            [programs]\n\"/sbin/launchd\" = \"init\"\n\
+                            [directories]\n\"/dev\" = \"755\"\n\"/private/tmp\" = \"1777\"\n\
+                            [links]\n\"/tmp\" = \"private/tmp\"\n";
 
-    fn tree(label: &str, image: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("forge-image-{}-{label}", std::process::id()));
-        fs::create_dir_all(dir.join("Tests/images").join(image)).unwrap();
-        fs::write(
-            dir.join("Tests/images").join(image).join("image.toml"),
-            BOOT_SMOKE,
-        )
-        .unwrap();
-        dir
+    fn source(component: &str) -> Source {
+        Source {
+            component: component.to_string(),
+            file: PathBuf::from(component),
+        }
+    }
+
+    fn load_of(name: &str, weak: bool) -> macho::Load {
+        macho::Load {
+            name: name.to_string(),
+            weak,
+        }
     }
 
     #[test]
-    fn a_boot_smoke_image_parses() {
-        let spec = Spec::parse(BOOT_SMOKE).expect("parses");
-        assert_eq!(spec.kernel, "testkernel");
-        assert_eq!(spec.kexts, vec![String::from("hfs")]);
-        assert_eq!(spec.ramdisk.expect("ramdisk").dirs, vec!["/dev", "/tmp"]);
+    fn an_image_parses() {
+        let spec = Spec::parse(USERLAND).expect("parses");
+        assert_eq!(spec.components(), vec!["dyld", "init"]);
+        assert_eq!(mode_of(&spec.directories["/private/tmp"]), Some(0o1777));
+        assert!(spec.compress);
     }
 
     #[test]
-    fn a_missing_kernel_is_a_schema_error() {
-        let err = Spec::parse("kexts = []\n").unwrap_err();
-        assert!(err.contains("E-SCHEMA"), "{err}");
+    fn what_cannot_be_an_image_is_refused() {
+        for (from, to, why) in [
+            ("\"Test\"", "\"\"", "volume is empty"),
+            ("\"/sbin/launchd\" = \"init\"\n", "", "programs is empty"),
+            ("/sbin/launchd", "sbin/launchd", "not an absolute path"),
+            ("/sbin/launchd", "/sbin/../launchd", "not an absolute path"),
+            (
+                "/private/tmp\" =",
+                "/private//tmp\" =",
+                "not an absolute path",
+            ),
+            ("\"/tmp\" =", "\"/dev\" =", "named twice"),
+            ("\"1777\"", "\"1787\"", "not octal"),
+            ("\"1777\"", "\"17777\"", "not octal"),
+            ("compress", "kernel = \"xnu\"\ncompress", "unknown field"),
+        ] {
+            let text = USERLAND.replacen(from, to, 1);
+            assert_ne!(text, USERLAND, "{from}");
+            let err = Spec::parse(&text).expect_err(to);
+            assert!(err.contains("E-SCHEMA") && err.contains(why), "{err}");
+        }
     }
 
     #[test]
-    fn an_unknown_key_is_refused() {
-        let err = Spec::parse("kernel = \"xnu\"\nbootloader = \"loader\"\n").unwrap_err();
-        assert!(err.contains("E-SCHEMA"), "{err}");
+    fn the_volume_holds_what_its_programs_load() {
+        let spec = Spec::parse(USERLAND).unwrap();
+        let programs = BTreeMap::from([(String::from("/sbin/launchd"), source("init"))]);
+        let provided = |names: &[(&str, &str)]| -> BTreeMap<String, Source> {
+            names
+                .iter()
+                .map(|(path, component)| (path.to_string(), source(component)))
+                .collect()
+        };
+        // init loads System, which loads itself in a circle with Kernel.
+        let loads = |file: &Path| {
+            Ok(match file.to_str().unwrap() {
+                "init" => vec![
+                    load_of("/usr/lib/dyld", false),
+                    load_of("/usr/lib/System", false),
+                    load_of("/usr/lib/absent", true),
+                ],
+                "System" => vec![load_of("/usr/lib/Kernel", false)],
+                "Kernel" => vec![load_of("/usr/lib/System", false)],
+                _ => vec![],
+            })
+        };
+        let all = provided(&[
+            ("/usr/lib/dyld", "dyld"),
+            ("/usr/lib/System", "System"),
+            ("/usr/lib/Kernel", "Kernel"),
+            ("/usr/lib/other", "other"),
+        ]);
+        let files = select(&spec, &all, &programs, &loads).expect("complete");
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            [
+                "/sbin/launchd",
+                "/usr/lib/Kernel",
+                "/usr/lib/System",
+                "/usr/lib/dyld"
+            ]
+        );
+        let some = provided(&[("/usr/lib/dyld", "dyld"), ("/usr/lib/System", "System")]);
+        let err = select(&spec, &some, &programs, &loads).unwrap_err();
+        assert!(
+            err.contains("E-IMAGE: /usr/lib/System loads /usr/lib/Kernel"),
+            "{err}"
+        );
     }
 
     #[test]
-    fn a_relative_ramdisk_destination_is_refused() {
-        let text = "kernel = \"xnu\"\n[ramdisk]\nfiles = [{ from = \"t0\", to = \"bin/sh\" }]\n";
-        let err = Spec::parse(text).unwrap_err();
-        assert!(err.contains("not absolute"), "{err}");
+    fn a_run_writes_over_nothing() {
+        let dir = std::env::temp_dir().join(format!("forge-image-{}", std::process::id()));
+        let first = new_directory(&dir, "userland").unwrap();
+        let second = new_directory(&dir, "userland").unwrap();
+        assert!(first.ends_with("images/userland-1") && second.ends_with("images/userland-2"));
+        directory(&dir, "/private/var/tmp").unwrap();
+        directory(&dir, "/private/var").unwrap();
+        std::fs::write(dir.join("private/file"), "").unwrap();
+        assert!(directory(&dir, "/private/file").is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn load_finds_a_test_image_and_reports_a_missing_one() {
-        let dir = tree("find", "boot-smoke");
-        let (path, spec) = load(&dir, "boot-smoke").expect("found");
-        assert!(path.ends_with("Tests/images/boot-smoke/image.toml"));
-        assert_eq!(spec.kernel, "testkernel");
-        let err = load(&dir, "nope").unwrap_err();
+    fn a_missing_image_is_reported() {
+        let err = load(&std::env::temp_dir(), "nope").unwrap_err();
         assert!(err.contains("E-IMAGE"), "{err}");
-        fs::remove_dir_all(&dir).ok();
+        let err = load(&std::env::temp_dir(), "../nope").unwrap_err();
+        assert!(err.contains("E-USAGE"), "{err}");
     }
 }
