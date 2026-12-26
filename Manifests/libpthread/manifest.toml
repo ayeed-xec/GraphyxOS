@@ -6,9 +6,7 @@
 # It links libsystem_kernel (libsyscall) and libplatform as ordinary
 # dependencies for now: Apple links both upward, but ld64.lld drops an
 # -upward_library (GAP-66). On arm64 it imports getsectiondata and
-# __dyld_register_for_bulk_image_loads from libdyld, not built yet, so that
-# target lists them as known gaps in Manifests/known-gaps.toml and forge allows
-# only those names with -U (ADR-112).
+# __dyld_register_for_bulk_image_loads from libdyld.
 # pthread_internal_prefix.h restates the os_thread_self_restrict_rwx_*
 # prototypes and _os_xbs_chrooted, which no pinned header declares; the
 # restrict functions are clean-room no-ops reporting unsupported, and
@@ -107,8 +105,7 @@ cflags = [
 ]
 
 # arm64 imports getsectiondata and __dyld_register_for_bulk_image_loads from
-# libdyld, which is not built yet; both are listed as known gaps in
-# Manifests/known-gaps.toml and forge allows only those names with -U (ADR-112).
+# libdyld.
 
 # Headers Apple's build finds outside the project, taken from the pinned xnu
 # the way libsyscall does (Manifests/libsyscall): asm_help.h for the x86_64

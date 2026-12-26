@@ -88,8 +88,7 @@ cflags = [
 ]
 
 # arm64 imports getsectiondata and __dyld_register_for_bulk_image_loads from
-# libdyld, which is not built yet; both are listed as known gaps in
-# Manifests/known-gaps.toml and forge allows only those names with -U (ADR-112).
+# libdyld, which whatever links this archive provides.
 
 # Headers Apple's build finds outside the project, taken from the pinned xnu
 # the way libsyscall does (Manifests/libsyscall): asm_help.h for the x86_64

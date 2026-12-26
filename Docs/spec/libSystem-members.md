@@ -43,7 +43,7 @@ probe in R9 of `Tests/probes/REQUESTS.md` has been run on the owner's Mac.
 | dyld | `libdyld.dylib` | `dyld-1378` (`79fdd08288695d6dbbdac41f022a2851d20fa647`); pinned in `Libraries/dyld` | APSL-2.0 | 218/218 | 28 symbols imported by Libc (plus dyld entries of other libs) | built from the pinned tree (ADR-133, ADR-134) |
 | macho | `libmacho.dylib` | not published standalone; ships inside cctools, which cannot be imported (GPL GNU as) | ours: BSD-2-Clause | 90/90 | — | clean-room subset built (ADR-160, ADR-148): 72 exports match `Docs/spec/libmacho-exports.md` (21 arch/section + 51 `swap_*`), `forge test libmacho`; 18 names not declared in open-source headers still open |
 | removefile | `libremovefile.dylib` | `removefile-85.100.6` (`b1041f648fdff59cf0b97a3a1310c72ac5cb4602`) | APSL-2.0 | 14/14 | — | import |
-| system_asl | `libsystem_asl.dylib` | `syslog-406` (`4dd95e1a7351d6824f7fc83fb8e5dd64704ec52d`) | APSL-2.0 | 219/219 | 11 symbols for Libc (`asl_*`, `syslog`, `vsyslog`) | built import (ADR-141): 2 local patches, 256/256 exports match `Docs/spec/libsystem_asl-exports.md`, 9 imports in `Manifests/known-gaps.toml` |
+| system_asl | `libsystem_asl.dylib` | `syslog-406` (`4dd95e1a7351d6824f7fc83fb8e5dd64704ec52d`) | APSL-2.0 | 219/219 | 11 symbols for Libc (`asl_*`, `syslog`, `vsyslog`) | built import (ADR-141): 2 local patches, 256/256 exports match `Docs/spec/libsystem_asl-exports.md` |
 | system_collections | `libsystem_collections.dylib` | `Libc-1752.120.2` (`0ef5ecb01f25edd801d06d624fcc35740294c589`); source in pinned `Libraries/Libc/collections` | APSL-2.0 | 57/57 | — | built from the pinned Libc tree (ADR-142): 57/57 exports match `Docs/spec/libsystem_collections-exports.md`, clean-room `os/base_private.h`, no gaps |
 | system_configuration | `libsystem_configuration.dylib` | `configd-1405.120.5` (`559924ee23764d232f741cf558b56d8d02a8c6ab`); pinned in `Services/configd` | APSL-2.0 | 3/36 (subset) | 33 | built client half from the pinned tree (ADR-145): 3 exports match `Docs/spec/libsystem_configuration-exports.md`, 1 gap per target (libxpc) |
 | system_coreservices | `libsystem_coreservices.dylib` | not published (not in `release.json`; repo not found) | ours: BSD-2-Clause | 18/18 | — | clean-room subset built (ADR-150): 3 exports match `Docs/spec/libsystem_coreservices-exports.md`; 15 names open |
@@ -90,10 +90,10 @@ It links against every built required member and re-exports it: 26 today
 `libsystem_collections`, `libsystem_configuration`, `libsystem_coreservices`,
 `libsystem_darwin`, `libsystem_dnssd`, `libsystem_info`, `libsystem_notify`,
 `libsystem_sandbox`, `libsystem_trace`, `libcache`).
-`forge` resolves `requiredlibs` and `optionallibs` itself (ADR-159); unbuilt
-members are skipped and the calls to them in `init.c` are guarded behind
-`HAVE_*` defaults of 0 by `Manifests/libSystem/patches` (the deferred
-members are recorded in ADR-155/132/133). It installs the compatibility
+`forge` resolves `requiredlibs` and `optionallibs` itself (ADR-159); unbuilt members are
+skipped. `init.c` calls the start-up and fork hook of every built member; the optional
+`libsystem_sanitizers`, whose source is not published, is the one Apple's file had no condition
+for, and `Manifests/libSystem/patches` adds it (ADR-184). It installs the compatibility
 symlinks (`libc.dylib` ... `libgcc_s.1.dylib`) and the `System.framework`
 links from the upstream `xcodescripts` as install steps.
 
@@ -101,25 +101,20 @@ Umbrella policy: it is now allowed. Once every member it re-exports builds, buil
 the umbrella the way Apple's libSystem project does, linked honestly: no
 `-undefined dynamic_lookup`, and `forge check-links` passing for both targets.
 
-## Gap closure
+## Links between members
 
-The current `Manifests/known-gaps.toml` (macOS 26.5) entries by provider,
-and what closes them:
+Every import of every built member is exported by a library it links, on both targets, and
+`Manifests/known-gaps.toml` has no entry for a member. Members load each other in circles;
+the link that would close a circle in the build graph is upward (`deps.upward`, ADR-133,
+ADR-184), which is how Apple links them:
 
-| Provider | Symbols | Closed by |
-|---|---|---|
-| `libsystem_asl` | 11 | building `libsystem_asl` and linking it into Libc |
-| `libsystem_info` | 13 | building `libsystem_info` and linking it into Libc |
-| `libsystem_notify` | 5 | building `libsystem_notify` and linking it into Libc |
-| `libsystem_trace` | 3 | implementing the three logging entry points in `libsystem_trace` |
-| `libxpc` | 1 | building `libxpc` (`_bootstrap_parent`) and linking it into Libc |
-| `libunwind` | 6 | building `libunwind`; compiler-rt and libclosure link it |
-| `dyld` | 23 | closed: libdyld is built (ADR-134) |
-| `objc4` | 7 | stays: `objc4` is the later Objective-C runtime work |
-| `Libc` | 37 | declared dependency on Libc for compiler-rt/libclosure/libmalloc, or upward link where the pair is circular |
-| `Libm` | 3 | libsystem_m already exports them; the stale entries drop when check-links reruns |
-| `libclosure` | 4 | `libmalloc` declares libclosure as an upward link |
-| `libdispatch` | 6 | `Libc` declares libdispatch as an upward link; compiler-rt drops its unused `dispatch_once_f` use or links it upward |
-| `libdispatch (block.cpp)` | 2 | remove the placeholder entry; the block.cpp gap is recorded in the libdispatch spec |
-| `libplatform` | 3 | build `_ffs`, `_flsl`, `_index` in libplatform from its pinned source |
-| `libpthread` | 11 | implement the `work_interval_instance_*` API in libpthread (or link it upward) |
+| Member | Links upward |
+|---|---|
+| `libcorecrypto` | `Libc`, `compiler-rt` |
+| `libmalloc` | `Libc`, `libclosure` |
+| `libclosure` | `Libc` |
+| `libunwind` | `Libc` |
+| `compiler-rt` | `Libc`, `libdispatch` |
+| `libdyld` | `Libc`, `libclosure`, `libdispatch`, `libmalloc`, `libplatform`, `libpthread`, `libsyscall`, `libxpc` |
+| `Libc` | `libdispatch`, `libsystem_asl`, `libsystem_info`, `libsystem_notify`, `libsystem_trace`, `libxpc` |
+| `libsystem_info` | `libsystem_dnssd` |

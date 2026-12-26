@@ -17,8 +17,7 @@ Apple publishes the interfaces below through the macOS man pages and the POSIX
 and C standards, but the projects that ship them (`libsystem_info`,
 `libsystem_m`, `libsystem_asl`, `liblaunch`) are not ported yet (they are out of
 scope for libsystem_c; see the original task's out-of-scope list). Each header
-declares the interface only. The functions are named in Libc's known-gap list
-under their provider so the link stays honest.
+declares the interface only. The functions are linked from their provider so the link stays honest.
 
 | Header | Standard or man page | What it declares | Libc user |
 | --- | --- | --- | --- |

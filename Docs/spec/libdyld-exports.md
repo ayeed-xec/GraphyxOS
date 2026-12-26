@@ -6,8 +6,8 @@
 Expected symbol list for `/usr/lib/system/libdyld.dylib` from the pinned tree
 `Libraries/dyld` (dyld-1378). The list was recorded from the built dylib with
 `llvm-nm -gUj` and is the contract the component test enforces; Mach-O names
-carry a leading underscore. The built dylib has **359** exports on
-`x86_64-graphyx` and **358** on `arm64-graphyx` (measured with
+carry a leading underscore. The built dylib has **318** exports on
+`x86_64-graphyx` and **318** on `arm64-graphyx` (measured with
 `llvm-nm -gUj`). Both export every symbol below except the documented
 per-target differences.
 
@@ -22,26 +22,25 @@ The exports fall into these groups:
 - libc++'s only retained symbols (new/delete, `std::string` helpers and the
   throw helpers compiled into libdyld's static libc++); the rest of libc++
   is not exported;
-- libcorecrypto's digest and CPU-feature symbols pulled in for libdyld's
-  static libcorecrypto build (the `_cc*` symbols), which also cover the
-  `_ccsha*_di` calls libSystem uses;
+- `__availability_version_check`, which compiler-rt calls for `@available`
+  (`Manifests/libdyld/availability.c`);
 - dyld's in-tree C++ helpers (`PatchTable`, `PatchTableV2` to `PatchTableV4`)
   that the shared-cache patch table exports for `dyld_shared_cache_util`.
 
 ## Exports
 
-Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogMessage2`,
-  `_NSAddImage`, `_NSAddLibrary`, `_NSAddLibraryWithSearching`,
-  `_NSAddressOfSymbol`, `_NSCreateObjectFileImageFromFile`,
-  `_NSCreateObjectFileImageFromMemory`, `_NSDestroyObjectFileImage`,
-  `_NSGetSectionDataInObjectFileImage`, `_NSInstallLinkEditErrorHandlers`,
-  `_NSIsSymbolDefinedInObjectFileImage`, `_NSIsSymbolNameDefined`,
-  `_NSIsSymbolNameDefinedInImage`, `_NSIsSymbolNameDefinedWithHint`,
-  `_NSLibraryNameForModule`, `_NSLinkEditError`, `_NSLinkModule`,
-  `_NSLookupAndBindSymbol`, `_NSLookupAndBindSymbolWithHint`,
-  `_NSLookupSymbolInImage`, `_NSLookupSymbolInModule`, `_NSModuleForSymbol`,
-  `_NSNameOfModule`, `_NSNameOfSymbol`,
-  `_NSSymbolDefinitionCountInObjectFileImage`,
+Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`,
+  `_CRSetCrashLogMessage2`, `_NSAddImage`, `_NSAddLibrary`,
+  `_NSAddLibraryWithSearching`, `_NSAddressOfSymbol`,
+  `_NSCreateObjectFileImageFromFile`, `_NSCreateObjectFileImageFromMemory`,
+  `_NSDestroyObjectFileImage`, `_NSGetSectionDataInObjectFileImage`,
+  `_NSInstallLinkEditErrorHandlers`, `_NSIsSymbolDefinedInObjectFileImage`,
+  `_NSIsSymbolNameDefined`, `_NSIsSymbolNameDefinedInImage`,
+  `_NSIsSymbolNameDefinedWithHint`, `_NSLibraryNameForModule`,
+  `_NSLinkEditError`, `_NSLinkModule`, `_NSLookupAndBindSymbol`,
+  `_NSLookupAndBindSymbolWithHint`, `_NSLookupSymbolInImage`,
+  `_NSLookupSymbolInModule`, `_NSModuleForSymbol`, `_NSNameOfModule`,
+  `_NSNameOfSymbol`, `_NSSymbolDefinitionCountInObjectFileImage`,
   `_NSSymbolDefinitionNameInObjectFileImage`,
   `_NSSymbolReferenceCountInObjectFileImage`,
   `_NSSymbolReferenceNameInObjectFileImage`, `_NSUnLinkModule`,
@@ -56,8 +55,7 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `__ZNK10PatchTable34forEachPatchableUseOfExportInImageEjjjU13block_pointerFvjN5dyld39MachOFile15PointerMetaDataEybE`,
   `__ZNK10PatchTable4dumpEv`, `__ZNK10PatchTable4infoEv`,
   `__ZNK10PatchTable7versionEv`, `__ZNK10PatchTable9numImagesEv`,
-  `__ZNK12PatchTableV211exportNamesEv`,
-  `__ZNK12PatchTableV212imageClientsEv`,
+  `__ZNK12PatchTableV211exportNamesEv`, `__ZNK12PatchTableV212imageClientsEv`,
   `__ZNK12PatchTableV212imageExportsEv`,
   `__ZNK12PatchTableV213clientExportsEv`,
   `__ZNK12PatchTableV214imageHasClientEjj`,
@@ -117,15 +115,15 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `__ZdaPvRKSt9nothrow_t`, `__ZdaPvSt11align_val_t`,
   `__ZdaPvSt11align_val_tRKSt9nothrow_t`, `__ZdaPvm`,
   `__ZdaPvmSt11align_val_t`, `__ZdlPv`, `__ZdlPvRKSt9nothrow_t`,
-  `__ZdlPvSt11align_val_t`, `__ZdlPvSt11align_val_tRKSt9nothrow_t`,
-  `__ZdlPvm`, `__ZdlPvmSt11align_val_t`, `__Znam`, `__ZnamRKSt9nothrow_t`,
+  `__ZdlPvSt11align_val_t`, `__ZdlPvSt11align_val_tRKSt9nothrow_t`, `__ZdlPvm`,
+  `__ZdlPvmSt11align_val_t`, `__Znam`, `__ZnamRKSt9nothrow_t`,
   `__ZnamSt11align_val_t`, `__ZnamSt11align_val_tRKSt9nothrow_t`, `__Znwm`,
   `__ZnwmRKSt9nothrow_t`, `__ZnwmSt11align_val_t`,
   `__ZnwmSt11align_val_tRKSt9nothrow_t`, `___crashreporter_info2__`,
   `___crashreporter_info__`, `___cxa_deleted_virtual`, `___cxa_pure_virtual`,
-  `___progname`, `__dyld_all_twolevel_modules_prebound`,
-  `__dyld_atfork_parent`, `__dyld_atfork_prepare`,
-  `__dyld_bind_fully_image_containing_address`,
+  `___progname`, `__availability_version_check`,
+  `__dyld_all_twolevel_modules_prebound`, `__dyld_atfork_parent`,
+  `__dyld_atfork_prepare`, `__dyld_bind_fully_image_containing_address`,
   `__dyld_call_with_writable_tpro_memory`, `__dyld_dlopen_atfork_child`,
   `__dyld_dlopen_atfork_parent`, `__dyld_dlopen_atfork_prepare`,
   `__dyld_dlsym_blocked`, `__dyld_find_foreign_type_protocol_conformance`,
@@ -155,8 +153,7 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `__dyld_objc_register_callbacks`, `__dyld_objc_uses_large_shared_cache`,
   `__dyld_present`, `__dyld_process_info_create`,
   `__dyld_process_info_for_each_aot_image`,
-  `__dyld_process_info_for_each_image`,
-  `__dyld_process_info_for_each_segment`,
+  `__dyld_process_info_for_each_image`, `__dyld_process_info_for_each_segment`,
   `__dyld_process_info_get_aot_cache`, `__dyld_process_info_get_cache`,
   `__dyld_process_info_get_platform`, `__dyld_process_info_get_state`,
   `__dyld_process_info_notify`, `__dyld_process_info_notify_main`,
@@ -167,35 +164,22 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `__dyld_register_dlsym_notifier`, `__dyld_register_driverkit_main`,
   `__dyld_register_for_bulk_image_loads`, `__dyld_register_for_image_loads`,
   `__dyld_register_func_for_add_image`,
-  `__dyld_register_func_for_remove_image`,
-  `__dyld_shared_cache_contains_path`,
+  `__dyld_register_func_for_remove_image`, `__dyld_shared_cache_contains_path`,
   `__dyld_shared_cache_file_path_containing_address`,
   `__dyld_shared_cache_is_locally_built`, `__dyld_shared_cache_optimized`,
-  `__dyld_shared_cache_real_path`, `__dyld_stack_bottom`,
-  `__dyld_stack_range`, `__dyld_stack_top`,
-  `__dyld_swift_optimizations_version`, `__dyld_visit_objc_classes`,
-  `__tlv_atexit`, `__tlv_bootstrap`, `__tlv_exit`, `_cc_abort`, `_cc_clear`,
-  `_cc_cmp_safe`, `_cc_cpu_features`, `_cc_cpu_has`, `_cc_current_arch`,
-  `_cc_dit_supported`, `_cc_glue_puts`, `_cc_glue_set_allocator`,
-  `_cc_glue_set_console`, `_cc_is_vmm_present`, `_cc_malloc_clear`,
-  `_cc_platform_log`, `_cc_print`, `_cc_rand_generate`, `_cc_rdrand`,
-  `_ccdigest`, `_ccdigest_ccn`, `_ccdigest_init`, `_ccdigest_parallel`,
-  `_ccdigest_u16`, `_ccdigest_u32`, `_ccdigest_u64`, `_ccdigest_u8`,
-  `_ccdigest_update`, `_cck_digest_pad`, `_cckeckext_sha1_di`, `_ccsha1_di`,
-  `_ccsha1_ltc_di`, `_ccsha224_di`, `_ccsha256_compress_portable`,
-  `_ccsha256_di`, `_ccsha256_ltc_di`, `_ccsha384_di`, `_ccsha512_224_di`,
-  `_ccsha512_256_di`, `_ccsha512_compress_portable`, `_ccsha512_di`,
-  `_ccsha512_ltc_di`, `_dladdr`, `_dlclose`, `_dlerror`, `_dlopen`,
-  `_dlopen_audited`, `_dlopen_from`, `_dlopen_preflight`, `_dlsym`,
-  `_dyld_dynamic_interpose`, `_dyld_for_each_installed_shared_cache`,
+  `__dyld_shared_cache_real_path`, `__dyld_stack_bottom`, `__dyld_stack_range`,
+  `__dyld_stack_top`, `__dyld_swift_optimizations_version`,
+  `__dyld_visit_objc_classes`, `__tlv_atexit`, `__tlv_bootstrap`, `__tlv_exit`,
+  `_dladdr`, `_dlclose`, `_dlerror`, `_dlopen`, `_dlopen_audited`,
+  `_dlopen_from`, `_dlopen_preflight`, `_dlsym`, `_dyld_dynamic_interpose`,
+  `_dyld_for_each_installed_shared_cache`,
   `_dyld_for_each_installed_shared_cache_ex`,
   `_dyld_for_each_installed_shared_cache_with_system_path`,
   `_dyld_get_active_platform`, `_dyld_get_base_platform`,
   `_dyld_get_image_versions`, `_dyld_get_min_os_version`,
-  `_dyld_get_program_min_os_version`,
-  `_dyld_get_program_minos_version_token`, `_dyld_get_program_sdk_version`,
-  `_dyld_get_program_sdk_version_token`, `_dyld_get_sdk_version`,
-  `_dyld_has_inserted_or_interposing_libraries`,
+  `_dyld_get_program_min_os_version`, `_dyld_get_program_minos_version_token`,
+  `_dyld_get_program_sdk_version`, `_dyld_get_program_sdk_version_token`,
+  `_dyld_get_sdk_version`, `_dyld_has_inserted_or_interposing_libraries`,
   `_dyld_image_content_for_section`, `_dyld_image_content_for_segment`,
   `_dyld_image_copy_uuid`, `_dyld_image_for_each_section_info`,
   `_dyld_image_for_each_segment_info`, `_dyld_image_get_file_path`,
@@ -203,10 +187,10 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `_dyld_image_local_nlist_content_4Symbolication`,
   `_dyld_image_path_containing_address`, `_dyld_image_release_4HWTrace`,
   `_dyld_image_retain_4HWTrace`, `_dyld_image_segment_data_4HWTrace`,
-  `_dyld_is_simulator_platform`, `_dyld_minos_at_least`,
-  `_dyld_need_closure`, `_dyld_process_create_for_current_task`,
-  `_dyld_process_create_for_task`, `_dyld_process_dispose`,
-  `_dyld_process_has_objc_patches`, `_dyld_process_is_restricted`,
+  `_dyld_is_simulator_platform`, `_dyld_minos_at_least`, `_dyld_need_closure`,
+  `_dyld_process_create_for_current_task`, `_dyld_process_create_for_task`,
+  `_dyld_process_dispose`, `_dyld_process_has_objc_patches`,
+  `_dyld_process_is_restricted`,
   `_dyld_process_register_for_event_notification`,
   `_dyld_process_register_for_image_notifications`,
   `_dyld_process_snapshot_create_for_process`,
@@ -214,18 +198,16 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `_dyld_process_snapshot_create_metrics`, `_dyld_process_snapshot_dispose`,
   `_dyld_process_snapshot_for_each_image`,
   `_dyld_process_snapshot_get_shared_cache`,
-  `_dyld_process_unregister_for_notification`,
-  `_dyld_program_minos_at_least`, `_dyld_program_sdk_at_least`,
-  `_dyld_sdk_at_least`, `_dyld_shared_cache_copy_uuid`,
-  `_dyld_shared_cache_file_path`, `_dyld_shared_cache_find_iterate_text`,
-  `_dyld_shared_cache_for_each_file`, `_dyld_shared_cache_for_each_image`,
-  `_dyld_shared_cache_for_file`, `_dyld_shared_cache_get_base_address`,
-  `_dyld_shared_cache_get_mapped_size`,
+  `_dyld_process_unregister_for_notification`, `_dyld_program_minos_at_least`,
+  `_dyld_program_sdk_at_least`, `_dyld_sdk_at_least`,
+  `_dyld_shared_cache_copy_uuid`, `_dyld_shared_cache_file_path`,
+  `_dyld_shared_cache_find_iterate_text`, `_dyld_shared_cache_for_each_file`,
+  `_dyld_shared_cache_for_each_image`, `_dyld_shared_cache_for_file`,
+  `_dyld_shared_cache_get_base_address`, `_dyld_shared_cache_get_mapped_size`,
   `_dyld_shared_cache_is_mapped_private`, `_dyld_shared_cache_iterate_text`,
-  `_dyld_shared_cache_pin_mapping`,
-  `_dyld_shared_cache_some_image_overridden`,
+  `_dyld_shared_cache_pin_mapping`, `_dyld_shared_cache_some_image_overridden`,
   `_dyld_shared_cache_unpin_mapping`, `_dyld_version_token_at_least`,
-  `_dyld_version_token_get_platform`, `_environ`,
+  `_dyld_version_token_get_platform`, `_environ`, `_getsectiondata`,
   `_macho_arch_name_for_cpu_type`, `_macho_arch_name_for_mach_header`,
   `_macho_best_slice`, `_macho_best_slice_in_fd`,
   `_macho_cpu_type_for_arch_name`, `_macho_dylib_install_name`,
@@ -234,15 +216,13 @@ Both targets: `_CRGetCrashLogMessage`, `_CRSetCrashLogMessage`, `_CRSetCrashLogM
   `_macho_for_each_runnable_arch_name`, `_macho_for_each_slice`,
   `_macho_for_each_slice_in_fd`, `_macho_source_version`, `dyld_stub_binder`
 
-x86_64 only: `_ccsha1_compress_shani`, `_ccsha1_have_shani`,
-  `_ccsha256_compress_shani`, `_ccsha256_have_shani`
+x86_64 only: none
 
-arm64 only: `_ccsha1_compress_ce`, `_ccsha256_compress_ce`,
-  `_ccsha512_compress_ce`
+arm64 only: none
 
 ## Gap
 
-None: every export above is implemented from the pinned tree, the per-target
-differences are the platform-specific digest backends (x86_64 only 4, arm64
-only 3), and the built dylib is checked by `Tests/userland/dyld` for the
+None: every export above is implemented from the pinned tree or by the two files in
+`Manifests/libdyld`, both targets export the same names, and what libdyld's static corecrypto
+defines stays inside (ADR-184). The built dylib is checked by `Tests/userland/dyld` for the
 documented entry points and by `forge check-links` for its link subset.

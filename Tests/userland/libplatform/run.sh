@@ -63,7 +63,7 @@ links_kernel() {
 }
 
 # links_subset <arch> <component>: every undefined symbol is exported by a
-# declared link dependency or listed as a known gap, and the link asked for
+# declared link dependency, and the link asked for
 # no blanket dynamic lookup.
 links_subset() {
     BUILD_DIR=$out "$FORGE" --root "$root" check-links -t "$1-graphyx" "$2"
@@ -146,7 +146,7 @@ for arch in x86_64 arm64; do
         __platform_memmove __platform_bzero __platform_memcmp __platform_strlen \
         __platform_strlcpy __platform_strlcat __platform_strcmp __platform_strncmp \
         __platform_strnlen __platform_strstr __platform_memset_pattern4 \
-        __simple_getenv _ffsll _flsll _flsl _os_unfair_lock_lock_with_options \
+        __simple_getenv _ffs _ffsl _ffsll _fls _flsl _flsll _os_unfair_lock_lock_with_options \
         __os_semaphore_wait __os_semaphore_signal __os_alloc_once
     check "$arch: timingsafe exports" exports "$dylib" \
         _timingsafe_enable_if_supported _timingsafe_restore_if_supported

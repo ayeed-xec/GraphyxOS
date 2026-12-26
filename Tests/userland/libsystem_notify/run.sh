@@ -12,7 +12,7 @@
 #      libsystem_pthread, libsystem_malloc, libsystem_c, libsystem_kernel,
 #      libsystem_blocks, libdispatch, libxpc);
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or listed as a known gap (ADR-111);
+#      dependency;
 #   4. exports exactly the symbols in Docs/spec/libsystem_notify-exports.md
 #      (ADR-138), so the hidden notifyd-side helpers stay private;
 #   5. exports the public notify.h client entry points.

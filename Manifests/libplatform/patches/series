@@ -2,4 +2,4 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Patch series applied to the pinned libplatform-375.120.2 tree.
-0001-export-flsl.patch
+0001-export-ffs-and-fls.patch

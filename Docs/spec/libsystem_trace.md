@@ -69,13 +69,18 @@ shim uses.
    subsystem and `type`, ignoring `addr`; it returns void. (T1, T3)
 9. **Thread safety.** The library keeps no mutable globals; each call uses
    only its stack buffers and its own allocation. (T1)
+10. **Start-up and fork.** libSystem's `init.c` calls `_libtrace_init` and
+   `_libtrace_fork_child`. With no state to build or to drop (behaviour 9),
+   both return at once. `_os_trace_basesystem_storage_available`, which Libc's
+   `libdarwin/variant.c` calls, says whether a base system keeps the messages
+   logged in it. It is false: no message is stored. (ADR-184)
 
 ## Exports
 
-`Docs/spec/libsystem_trace-exports.md` lists the 8 exported symbols
-(`__os_log_default` and the 7 functions); internal helpers are `static`.
+`Docs/spec/libsystem_trace-exports.md` lists the 11 exported symbols
+(`__os_log_default` and the 10 functions); internal helpers are `static`.
 The Manifest links `libplatform`, `libmalloc`, Libc, `libpthread`, `libsyscall`
-and `compiler-rt`; no gaps are expected.
+and `compiler-rt`.
 
 ## Open points
 

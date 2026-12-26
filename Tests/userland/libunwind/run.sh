@@ -10,7 +10,7 @@
 #      LC_SUB_FRAMEWORK naming its umbrella, System;
 #   2. links libsystem_platform and libsystem_malloc;
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or listed as a known gap (ADR-111);
+#      dependency;
 #   4. exports exactly the symbols in Docs/spec/libunwind-exports.md, and
 #      includes the Itanium unwinder entry points compiler-rt and libclosure
 #      link against (ADR-153).

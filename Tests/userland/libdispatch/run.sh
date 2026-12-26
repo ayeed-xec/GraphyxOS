@@ -12,7 +12,7 @@
 #      libsystem_pthread, libsystem_malloc, libsystem_c, libsystem_kernel,
 #      libsystem_blocks, libcompiler_rt, libdyld);
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or named in the known-gap list;
+#      dependency;
 #   4. exports exactly the symbols in Docs/spec/libdispatch-exports.md for both
 #      targets and the target's own paragraph;
 #   5. exports the named core dispatch, block, data, io and os_workgroup

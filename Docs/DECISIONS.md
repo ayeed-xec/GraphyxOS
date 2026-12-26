@@ -4592,3 +4592,46 @@ other alias.
 - **Rollback.** Revert the `stub_alias`, `link_closure`, `-L reexports` lines
   and the closure walk in `dep_dirs` in `Tools/forge/src/ninja.rs` and this ADR;
   no manifest or staged library changes shape.
+
+
+### ADR-184 — libSystem's members are all there: real hooks, upward links, no gaps
+
+**Accepted (2026-12-26, in the first dynamic program work).** Every import of every
+libSystem member is exported by a library it links, on both targets. libSystem calls the
+start-up and fork hook of every member it has, and `Manifests/known-gaps.toml` has entries for
+CoreFoundation alone. This replaces the guards of ADR-159 and the allowances of ADR-111 to
+ADR-115 and ADR-125 for these libraries.
+
+- **Context.** The members were built one by one, each before the libraries that load it. What
+  they lacked was allowed by name (`-U`), and the hooks libSystem calls compiled to nothing. An
+  import allowed that way is looked up by name in the whole process and stops the launch if it
+  is not found, so no program could have started.
+- **Decision.**
+  - *Circles.* The link that would close a circle in the build is upward (`deps.upward`,
+    ADR-133), as in Apple's build; `Docs/spec/libSystem-members.md` lists them. Each provider's
+    `.tbd` states its exports for each target.
+  - *Functions no published source has* are ours, each in the library Apple has it in:
+    libxpc's bootstrap calls, Mach services, pipes, property lists and hooks
+    (`Docs/spec/libxpc.md`); `work_interval_instance_*` (`Docs/spec/work-interval.md`);
+    `_availability_version_check`; libsystem_trace's three hooks.
+  - *Random numbers.* The corecrypto dylib is no longer built freestanding. Each process has a
+    generator of its own, seeded by `getentropy(2)` and reseeded in a forked child
+    (`Kernel/libcc_kext/src/rand/user_rng.c`). Its memory routines, 128-bit division and stack guard
+    are libsystem_platform's, compiler-rt's and libsystem_c's; the copies in `src/glue` stay in the
+    static archive dyld links. It installs in `/usr/lib/system`, as on macOS.
+  - *CPU features.* User space on arm64 reads them from the commpage. EL0 may not read the ID
+    registers under XNU, and the freestanding build tried to.
+  - *Blocks.* libclosure is built with `HAVE_OBJC=0`: the classes of `data.m` derive from
+    `NSObject`, which needs objc4. The `_NSConcrete*Block` symbols are the zeroed data Apple's
+    `data.c` has for that case.
+  - *Sanitizers.* `libsystem_sanitizers` is an optional member whose source is not published.
+    libSystem's one patch gives its hook the kind of condition the file already has for the
+    other optional members.
+  - *forge.* A file a `[[generate]]` step names as `$tree/<path>` is an input of the step, so an
+    edit to it rebuilds what is made from it.
+- **Why.** A library with an unresolved import cannot load, and a hook that does nothing makes
+  a forked child share its parent's random numbers, locks and ports.
+- **Trade-off.** Building one low-level member now stages the stubs of the libraries above it.
+  When objc4 is built, libclosure goes back to `HAVE_OBJC=1`, with its class aliases and an
+  upward link to libobjc.
+- **Rollback.** Revert this change; the guards and allowances come back with it.

@@ -55,10 +55,8 @@ Flags: `-Os -fexceptions -fno-builtin` with `-Wno-availability
 -Wno-deprecated-declarations -Wno-unused-function -Wno-format`.
 
 Links libplatform, libclosure, Libc, libsyscall, libpthread, libmalloc,
-libdispatch, libxpc, libunwind, libsystem_trace and libcompiler_rt. Five
-undefined imports per target remain as gaps in `Manifests/known-gaps.toml`:
-dyld `__dyld_get_image_slide`, `_getsectdatafromheader_64`; Libc
-`_bootstrap_strerror`; libsystem_trace `__os_trace_basesystem_storage_available`;
-libxpc `_xpc_create_from_plist`. Expected exports are in
+libdispatch, libxpc, libunwind, libsystem_trace,
+libdyld, libmacho and libcompiler_rt. Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184). Expected exports are in
 `Docs/spec/libsystem_darwin-exports.md` (75 names, both targets); the component
 test is `Tests/userland/libsystem_darwin/`.

@@ -4,7 +4,7 @@
  * Clean-room <math.h>: the C17 mathematics interface (ISO/IEC 9899:2018
  * 7.12), restated in the Libc component so Libc's own sources compile before
  * libsystem_m is built. No implementation lives here; the functions are
- * exported by libsystem_m (listed as known gaps of libsystem_c).
+ * exported by libsystem_m.
  */
 
 #ifndef _MATH_H_

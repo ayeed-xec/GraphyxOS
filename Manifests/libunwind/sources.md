@@ -21,5 +21,5 @@ Flags follow the CMake build for a native shared library: `-Os -fexceptions
 OFF. `-nostdinc++` keeps the C++ sources on the sysroot headers only.
 
 Expected exports are in `Docs/spec/libunwind-exports.md`; the component test
-is `Tests/userland/libunwind/`. Imports not provided by a built sibling
-(Libc, dyld, libpthread) are listed per target in `Manifests/known-gaps.toml`.
+is `Tests/userland/libunwind/`. Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184).

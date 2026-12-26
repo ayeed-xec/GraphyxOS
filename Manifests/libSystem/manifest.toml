@@ -5,10 +5,10 @@
 # forge reads Libraries/libSystem/{requiredlibs,optionallibs} itself and
 # re-exports every member that is built; the compatibility symlinks and the
 # System.framework links are install steps. Docs/spec/libSystem-members.md
-# lists the members and the ones still absent. init.c and CompatibilityHacks.c
-# take one local patch (Manifests/libSystem/patches) that guards the calls to
-# members the tree does not build yet behind HAVE_* defaults of 0, and
-# SYSTEM_VERSION_COMPAT_ENABLED is 0 while those guards are.
+# lists the members and the ones still absent. HAVE_SYSTEM_CORESERVICES is the
+# condition Apple's own build sets for a member it has; init.c takes one local
+# patch (Manifests/libSystem/patches) that gives the sanitizers, whose source is
+# not published, the same kind of condition (ADR-184).
 
 name    = "libSystem"
 layer   = "foundation"
@@ -31,18 +31,28 @@ private_headers       = true
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
+[[generate]]
+outputs = ["os/feature_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libmalloc/include/os/feature_private.h", "$out"]
+
+[[generate]]
+outputs = ["os/variant_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/Libc/os/variant_private.h", "$out"]
+
 [flags.x86_64-graphyx]
 cflags = [
     "-Os", "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
-    "-DSYSTEM_VERSION_COMPAT_ENABLED=0",
+    "-DHAVE_SYSTEM_CORESERVICES=1",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
     "-Os", "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
-    "-DSYSTEM_VERSION_COMPAT_ENABLED=0",
+    "-DHAVE_SYSTEM_CORESERVICES=1",
 ]
 
 [exports]
@@ -76,4 +86,10 @@ internal = [
     "libcorecrypto",
     "libsystem_m",
     "libxpc",
+    "libdyld",
+    "libsystem_asl",
+    "libsystem_coreservices",
+    "libsystem_darwin",
+    "libsystem_info",
+    "libsystem_notify",
 ]

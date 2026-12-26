@@ -33,7 +33,4 @@ reaches them through `Services/Libnotify/libnotify.h`. The XPC event
 publisher registration in `libnotify.c` returns `NOTIFY_STATUS_FAILED`
 (ADR-138) because our libxpc has no event publisher.
 
-The link gaps are not exports: see the `libsystem_notify` entries in
-`Manifests/known-gaps.toml` (dyld 4, libsystem_collections 16,
-libsystem_darwin 1, libxpc 1 on each target), which `forge check-links` reports
-until those members are built.
+Every import is exported by a linked library.

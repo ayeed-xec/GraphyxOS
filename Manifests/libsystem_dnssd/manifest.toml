@@ -21,6 +21,7 @@ sources = [
     "mDNSShared/dnssd_errstring.c",
 ]
 
+stub                  = "libsystem_dnssd.tbd"
 install_name          = "/usr/lib/system/libsystem_dnssd.dylib"
 current_version       = "2881.120.11"
 compatibility_version = "1.0.0"

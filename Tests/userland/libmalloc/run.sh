@@ -11,7 +11,7 @@
 #   2. links libsystem_kernel, libsystem_platform, libsystem_pthread and
 #      libcorecrypto (the SHA-256 that xzone_malloc.c's bucketing keys use);
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or listed as a known gap (ADR-111);
+#      dependency;
 #   4. exports the malloc entry points and the zone API.
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
@@ -56,7 +56,7 @@ links_lower() {
             grep -q "name /usr/lib/system/$lib.dylib "
     done &&
         grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers" |
-        grep -q 'name /usr/lib/libcorecrypto.dylib '
+        grep -q 'name /usr/lib/system/libcorecrypto.dylib '
 }
 
 exports() {

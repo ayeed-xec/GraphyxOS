@@ -16,8 +16,7 @@ Build: one source (`libSystemConfiguration_client.c`) from the pinned tree,
 empty clean-room `vproc.h`/`vproc_priv.h` (included, unused), the shared
 clean-room `xpc/private.h`. No `-undefined dynamic_lookup`. It links libxpc,
 libdispatch, libsystem_trace, Libc, libsyscall, libpthread, libmalloc,
-libclosure and libcompiler_rt; one import is recorded as a gap in
-`Manifests/known-gaps.toml` (libxpc `_xpc_connection_create_mach_service`).
+libclosure and libcompiler_rt.
 Install name `/usr/lib/system/libsystem_configuration.dylib`, version
 1405.120.5.
 

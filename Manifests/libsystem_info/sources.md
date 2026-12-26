@@ -50,7 +50,7 @@ build copy; the pinned tree is untouched):
   field and union names with what the tree's XDR encoders use, and drops the
   duplicate `struct dom_binding` that `ypinternal.h` defines.
 
-Expected exports are in `Docs/spec/libsystem_info-exports.md` (420 symbols,
+Expected exports are in `Docs/spec/libsystem_info-exports.md` (422 symbols,
 measured from the built dylib). The component test is
-`Tests/userland/libsystem_info/`. Imports a built sibling does not provide are
-listed per target in `Manifests/known-gaps.toml`.
+`Tests/userland/libsystem_info/`. Every import is exported by a library the dylib links; the circular ones are
+upward links (ADR-184).

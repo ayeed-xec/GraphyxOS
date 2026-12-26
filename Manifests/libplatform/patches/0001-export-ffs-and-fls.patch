@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# Export ffs, ffsl, fls and flsl from libsystem_platform on device builds too
+# (ADR-177, ADR-184): programs, libsystem_c, libsystem_info and CoreFoundation
+# import them, and upstream builds them only for the simulator dyld variant.
+--- a/src/string/generic/ffsll.c
++++ b/src/string/generic/ffsll.c
+@@ -57,7 +57,6 @@
+ #endif
+ }
+ 
+-#if VARIANT_DYLD && TARGET_OS_SIMULATOR
+ int
+ ffsl(long mask)
+ {
+@@ -99,5 +98,3 @@
+ 	return (bit);
+ #endif
+ }
+-#endif
+-
+--- a/src/string/generic/flsll.c
++++ b/src/string/generic/flsll.c
+@@ -57,7 +57,6 @@
+ #endif
+ }
+ 
+-#if VARIANT_DYLD && TARGET_OS_SIMULATOR
+ int
+ flsl(long mask)
+ {
+@@ -99,4 +98,3 @@
+ 	return (bit);
+ #endif
+ }
+-#endif

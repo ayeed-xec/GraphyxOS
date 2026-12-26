@@ -10,7 +10,7 @@
 #   2. links the declared siblings (libsystem_kernel, libsystem_platform,
 #      libsystem_pthread, libsystem_malloc, libsystem_blocks) and libcorecrypto;
 #   3. passes forge check-links: every undefined symbol is exported by a declared
-#      dependency or named in the known-gap list;
+#      dependency;
 #   4. exports exactly the symbols in Docs/spec/libsystem_c-exports.md for both
 #      targets and the target's own paragraph;
 #   5. exports the named core C library entry points;
@@ -65,7 +65,7 @@ links_lower() {
             grep -q "name /usr/lib/system/$lib.dylib " <<<"$load" || return 1
     done &&
         load=$(grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers") &&
-        grep -q 'name /usr/lib/libcorecrypto.dylib ' <<<"$load"
+        grep -q 'name /usr/lib/system/libcorecrypto.dylib ' <<<"$load"
 }
 
 exports() {

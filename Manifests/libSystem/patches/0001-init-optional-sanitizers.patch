@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: libsystem_sanitizers is an optional member (optionallibs) whose source
+# Apple does not publish. init.c already leaves out the hooks of the other
+# optional members that are absent (HAVE_SYSTEM_SECINIT,
+# HAVE_SYSTEM_CONTAINERMANAGER), and this gives it the same condition (ADR-184).
+--- a/init.c
++++ b/init.c
+@@ -294,7 +294,7 @@
+ 	_libc_initializer(&libc_funcs, envp, apple, vars);
+ 	_libSystem_ktrace_init_func(LIBC);
+ 
+-#if !TARGET_OS_DRIVERKIT && defined(__LP64__)
++#if !TARGET_OS_DRIVERKIT && defined(__LP64__) && defined(HAVE_SYSTEM_SANITIZERS)
+ 	_sanitizers_init(envp, apple);
+ 	_libSystem_ktrace_init_func(SANITIZERS);
+ #endif

@@ -419,20 +419,13 @@ This dylib is built from the C members and `src/block.cpp` of the
   support. `USE_OBJC=0` selects the C object path (`src/object.c`); the class
   symbols (`_OBJC_CLASS_$_OS_dispatch_*` and friends) and the
   `_dispatch_objc_*` helpers are absent until objc4 is built.
-- Newer work-interval telemetry instance API: `_work_interval_instance_alloc`,
-  `_work_interval_instance_clear`, `_work_interval_instance_finish`,
-  `_work_interval_instance_free`, `_work_interval_instance_get_telemetry_data`,
-  `_work_interval_instance_set_complexity`,
-  `_work_interval_instance_set_deadline`, `_work_interval_instance_set_finish`,
-  `_work_interval_instance_set_start`, `_work_interval_instance_start` and
-  `_work_interval_instance_update` are declared by the clean-room
-  `dispatch_compat.h` but supplied by libpthread only after it is re-pinned
-  (gaps under provider `libpthread`).
+- Newer work-interval instance API: the `_work_interval_instance_*` functions are declared
+  by `dispatch_compat.h` and exported by libsystem_kernel (`Docs/spec/work-interval.md`).
 - `src/provider.d`: the DTrace provider is compiled out
   (`DISPATCH_USE_DTRACE=0`), so no `___dtrace_*` probe symbols exist.
 
 `forge check-links` passes on both targets: the dylib's undefined symbols are
-either exported by its eight declared siblings (`libsystem_platform.dylib`,
+all exported by its eight declared siblings (`libsystem_platform.dylib`,
 `libsystem_pthread.dylib`, `libsystem_malloc.dylib`, `libsystem_c.dylib`,
 `libsystem_kernel.dylib`, `libsystem_blocks.dylib`, `libcompiler_rt.dylib`,
-`libdyld.dylib`) or are the 11 known gaps listed above.
+`libdyld.dylib`) .

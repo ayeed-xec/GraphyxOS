@@ -34,6 +34,7 @@ sources = [
     "aslcommon/asl_ipc.defs",
 ]
 
+stub                  = "libsystem_asl.tbd"
 install_name          = "/usr/lib/system/libsystem_asl.dylib"
 current_version       = "406.0.0"
 compatibility_version = "1.0.0"
@@ -104,11 +105,6 @@ outputs = ["configuration_profile.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Libraries/libsystem_info/gen.subproj/configuration_profile.h", "$out"]
 
-[[generate]]
-outputs = ["xpc/private.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
-
 [exports]
 libs = ["libsystem_asl.dylib"]
 
@@ -139,6 +135,8 @@ internal = [
     "libsystem_trace",
     "libsystem_info",
     "compiler-rt",
+    "libsystem_darwin",
+    "libunwind",
 ]
 
 [flags.x86_64-graphyx]

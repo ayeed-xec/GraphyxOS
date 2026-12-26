@@ -49,11 +49,6 @@ tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libcopyfile/include/Kernel/sys/decmpfs.h", "$out"]
 
 [[generate]]
-outputs = ["xpc/private.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libsystem_info/include/xpc/private.h", "$out"]
-
-[[generate]]
 outputs = ["membership.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/Libc/include/membership.h", "$out"]

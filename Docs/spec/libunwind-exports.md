@@ -39,6 +39,4 @@ default in `Libraries/libunwind/CMakeLists.txt`), export 42 of them. The
 remaining name is an Apple private extension that the pinned sources do not
 provide, so ADR-153 leaves it out.
 
-The link gaps are not exports: see the `libunwind` entries in
-`Manifests/known-gaps.toml` (Libc 9, dyld 3, libpthread 3 on each target),
-which `forge check-links` reports until Libc and libpthread are built.
+Every import is exported by a linked library; Libc is linked upward (ADR-184).

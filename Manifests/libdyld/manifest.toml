@@ -13,11 +13,11 @@
 # `deps.upward` names the GRAPHYX components for those libraries (ADR-133):
 # each producer's `.tbd` text stub becomes a Mach-O stub dylib that Apple's
 # ld64 reads for the upward load, so the real dylib that loads at runtime is
-# the producer's own. libxpc is not built yet, so it is left out until its
-# component exists; libpthread_dyld stays internal because the two
+# the producer's own. libpthread_dyld stays internal because the two
 # __pthread_atomic_xchg_* helpers live only in its VARIANT_DYLD objects.
 # libcorecrypto_static and compiler-rt_static are static archives; libmach_o,
-# libCrashReporterClient and the C++ runtime are linked statically.
+# libCrashReporterClient and the C++ runtime are linked statically, and what
+# the corecrypto archive exports stays inside.
 
 name    = "libdyld"
 layer   = "foundation"
@@ -78,6 +78,12 @@ outputs = ["getsectiondata.c"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libdyld/getsectiondata.c", "$out"]
 
+# _availability_version_check(), which dyld's published source lacks too.
+[[generate]]
+outputs = ["availability.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libdyld/availability.c", "$out"]
+
 [[generate]]
 outputs = ["mach-o/getsect.h"]
 tool    = "forge"
@@ -92,6 +98,7 @@ cflags = ["-Os", "-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include"
 ldflags = [
     "-no_inits", "-data_const",
     "-unexported_symbol", "__ZNSt3*",
+    "-unexported_symbol", "_cc*", "-unexported_symbol", "_AccelerateCrypto_*",
 ]
 
 [flags.arm64-graphyx]
@@ -103,6 +110,7 @@ cflags = [
 ldflags = [
     "-no_inits", "-data_const",
     "-unexported_symbol", "__ZNSt3*",
+    "-unexported_symbol", "_cc*", "-unexported_symbol", "_AccelerateCrypto_*",
 ]
 
 [exports]
@@ -117,6 +125,7 @@ upward = [
     "libplatform",
     "libpthread",
     "libsyscall",
+    "libxpc",
 ]
 internal = [
     "libmach_o",

@@ -21,12 +21,31 @@
 /* The exported private sink of libsystem_platform (log_simple_private_impl.h). */
 extern void _os_log_simple_shim(uint8_t type, const char *subsystem, const char *message);
 
+extern void _libtrace_init(void);
+extern void _libtrace_fork_child(void);
+extern bool _os_trace_basesystem_storage_available(void);
+
 struct os_log_s {
     char *subsystem;
     char *category;
 };
 
 TRACE_EXPORT struct os_log_s _os_log_default = {NULL, NULL};
+
+/*
+ * libSystem's hooks. A message is formatted on the caller's stack and leaves in
+ * the same call, so the library has no state of the process to set up at
+ * launch or to mend in a forked child.
+ */
+TRACE_EXPORT void _libtrace_init(void) {}
+
+TRACE_EXPORT void _libtrace_fork_child(void) {}
+
+/* Whether a recovery system keeps the messages it logs. No log is stored. */
+TRACE_EXPORT bool _os_trace_basesystem_storage_available(void)
+{
+    return false;
+}
 
 static char *trace_strdup(const char *s)
 {

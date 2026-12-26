@@ -45,6 +45,9 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs = ["libunwind.dylib"]
 
 [deps]
+upward = [
+    "Libc",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -59,6 +62,8 @@ internal = [
     "libplatform",
     "libmalloc",
     "AppleFeatures",
+    "libdyld",
+    "libpthread",
 ]
 
 [flags.x86_64-graphyx]
