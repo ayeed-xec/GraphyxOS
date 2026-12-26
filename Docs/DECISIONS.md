@@ -4735,3 +4735,78 @@ commands compile against `sys/cdefs.h` and the rest of the SDK headers from `xnu
 while any kernel component with code or a library stays fenced. The unit test
 `commands_may_depend_on_kernel_header_only_components` covers the edge; `commands`
 still cannot link kernel libraries.
+
+### ADR-191 — The shell uses Apple's ncurses, wide-character libedit and a built-in C.UTF-8 locale, and runs its test suite in the image
+
+**Accepted (2026-12-26, in the A2 shell session).** Supersedes the libtermcap choice
+of ADR-190; the rest of ADR-190 (commands take the kernel's headers) stands.
+
+*Terminal library.* `libedit.3.dylib` builds as Apple builds it: `WIDECHAR` from
+the pinned libedit-65 configuration, linking `libncurses.5.4.dylib` (ncurses-79
+built `--enable-widec --enable-ext-colors --with-abi-version=5.4`, install name
+`/usr/lib/libncurses.5.4.dylib`; Docs/spec/ncurses-26.5.md). libedit's private
+symbols are hidden by `Libraries/libedit/unexports`; `Tools/ci/libedit-exports.sh`
+checks the exported set. The 4.4BSD-Lite libtermcap is retired.
+
+*Terminal database.* `forge tic` runs the host `tic -x` on ncurses' terminfo.src at
+generate time, writes each alias symlink as a file and mirrors the result to
+`ncurses/gen/terminfo`; the image installs it at `/usr/share/terminfo`, the macOS
+path. The 22 uppercase names are dropped: the APFS root is case-insensitive, so
+they collide with their lowercase twins.
+
+*UTF-8 without locale files.* Libc's `__setrunelocale`
+(`Libraries/Libc/locale/FreeBSD/setrunelocale.c`) accepts `C.UTF-8`, `UTF-8` and
+`en_US.UTF-8` as a rune locale built in memory from `_DefaultRuneXLocale` and
+`_DefaultRuneLocale` through `_UTF8_init`. `setlocale(LC_CTYPE, "")` in sh and
+libedit's `nl_langinfo(CODESET)` then report UTF-8 with no `/usr/share/locale` in
+the image.
+
+*Tests.* `Tests/images/userland/shell-edit.c` takes the console with
+`setsid`/`TIOCSCTTY`, forks `/bin/sh -i` with `TERM=xterm` and `LC_CTYPE=C.UTF-8`,
+types through `TIOCSTI` and checks 8 cases (insert, cursor-left
+insert, UTF-8 insert and erase, history recall, delete, backspace, exit).
+`Tests/images/userland/sh-suite.c` runs the 467 FreeBSD sh tests installed at
+`/usr/share/sh-tests` (staged from `Commands/shell_cmds/sh/tests` by a
+`forge stage` generate step): a test's suffix is the exit status it must end with,
+a `.stdout` or `.stderr` file beside it is compared byte for byte, and a test that
+fails only with `: not found` (a command the minimal image lacks) counts as
+skipped, not failed. `Tests/boot/smoke-userland.sh` expects `shell-edit: 8 checks,
+0 failed` and `sh-suite: N tests, 0 failed, S skipped`.
+
+*Alternatives considered.* Keeping libtermcap (not Apple's ABI, no wide
+characters, no terminfo); symlinking the uppercase terminfo names to lowercase
+(the target name still carries the uppercase name and still collides); installing
+FreeBSD's locale data (~100 MB of files for one locale); running the sh suite on
+the Linux host (the shell is a Mach-O binary and must run on GRAPHYX).
+
+*Consequences.* The image carries 2,611 terminfo files and the 517-file test
+suite. The in-guest results of shell-edit and sh-suite are checked by CI's boot
+job, not on the build host.
+
+### ADR-192 — One Commands source tree builds many command components
+
+**Accepted (2026-12-26, in the A2 shell session).** Each Apple Commands tree
+(`Commands/shell_cmds`, `file_cmds`, `text_cmds`, `system_cmds`, `adv_cmds`,
+`misc_cmds`, `network_cmds`, `diskdev_cmds`, `kext_tools`) holds many programs. A
+forge manifest builds one component: it names `source_root`, its own sources
+relative to that tree, its install entry and its dependencies, and forge works on
+a copy at `build/<target>/<name>/src` stamped by the VENDORS tree id and the
+project's patch series (`Tools/forge/src/patch.rs`). So every command that ships
+is its own manifest — `Manifests/shell_cmds/manifest.toml` for `/bin/sh` today,
+another `Manifests/shell_cmds/<command>.toml` for the next command in the same
+tree, with the same `source_root` and its own `[[generate]]` steps. Shared files
+(`sh/error.c`, `sh/error.h`) are listed by each command that compiles them, as
+Apple's Makefiles do. A tree's local changes live in the tree under `Libraries/`
+and its patch series (`Manifests/<project>/patches`), never per command.
+
+*Alternatives considered.* A multi-binary manifest kind (one component writing
+several executables): saves the per-command copy of the tree, but needs a new
+manifest schema and per-binary install-name and export handling in forge; copying
+each command's sources into its own tree: multiplies vendored files and breaks
+provenance; one combined binary: not how macOS lays out `/bin` and `/usr/bin`.
+
+*Consequences.* Adding a command is a manifest plus smoke expectations, no forge
+change. Each component copies its tree once (shell_cmds 2.9 MB, text_cmds 13 MB);
+if that disk cost matters at many commands, forge can later share one copy per
+vendored tree, keyed by the component list instead of the name. Order follows the
+boot image's needs: shell builtins first, then file and text commands.

@@ -53,5 +53,11 @@ cflags = ["-DSHELL"]
 [flags.arm64-graphyx]
 cflags = ["-DSHELL"]
 
+[[generate]]
+outputs = ["sh-tests"]
+inputs = []
+tool = "forge"
+argv = ["stage", "$tree/Commands/shell_cmds/sh/tests", "$out"]
+
 [deps]
 internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libedit", "libSystem"]

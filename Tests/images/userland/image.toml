@@ -17,7 +17,9 @@ components = ["dyld", "libplugin"]
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
 "/bin/processes" = "test-processes"
-"/bin/sh"        = "sh"
+"/bin/sh"         = "sh"
+"/bin/shell-edit" = "test-shell-edit"
+"/bin/sh-suite"   = "test-sh-suite"
 
 [directories]
 "/dev"             = "755"
@@ -35,3 +37,5 @@ components = ["dyld", "libplugin"]
 # The terminfo database sh's line editing reads through libncurses (ADR-190).
 # A generate output lands at build/<target>/<component>/gen/<name>.
 "/usr/share/terminfo" = "ncurses:gen/terminfo"
+# The FreeBSD sh test suite, run in the guest by /bin/sh-suite (Tests/images/userland/sh-suite.c).
+"/usr/share/sh-tests" = "sh:gen/sh-tests"

@@ -2730,3 +2730,27 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   (43 Mach-O files). `Tests/images/userland/init.c` runs `sh -c 'echo sh-ok'` and
   `Tests/boot/smoke-userland.sh` expects `sh-ok` and `init: sh exited with 0`. Not
   yet booted here: the boot smokes are left to CI with the pinned LLVM.
+- A2 shell step 2 (2026-12-26): ncurses-79 replaces libtermcap (ADR-191). It builds
+  `libncurses.5.4.dylib` (wide, install name `/usr/lib/libncurses.5.4.dylib`);
+  libedit-65 links it with `WIDECHAR` and hides its private symbols
+  (`Libraries/libedit/unexports`, checked by `Tools/ci/libedit-exports.sh`); `/bin/sh`
+  builds without `-Wno-` flags. `forge tic` builds `/usr/share/terminfo` (2,611
+  files) with the host `tic -x` and drops the 22 uppercase names. Libc's
+  `__setrunelocale` builds a C.UTF-8 rune locale in memory
+  (`Libraries/Libc/locale/FreeBSD/setrunelocale.c`), so `setlocale(LC_CTYPE, "")`
+  and `nl_langinfo(CODESET)` report UTF-8 with no locale files in the image.
+  `Tests/images/userland/shell-edit.c` drives `/bin/sh -i` over the console with
+  TIOCSTI (8 checks: insert, cursor-left, UTF-8 insert and erase, history recall,
+  delete, backspace, exit); `sh-suite.c` runs the 467 FreeBSD sh tests installed at
+  `/usr/share/sh-tests` (staged by `forge stage`, mirrored so removed tests leave
+  the image) and skips, without failing, tests that end with `: not found`.
+  `forge build` of Libc, sh, test-shell-edit and test-sh-suite and `forge image
+  userland` exit 0 for x86_64 and arm64; the images (`userland-11`, `userland-8`)
+  carry `/bin/sh-suite`, `/bin/shell-edit`, 2,611 terminfo files and 517 test files.
+  `smoke-userland.sh` expects the suite summary and `0 of 10 programs failed`.
+  ADR-192 records how one Commands tree builds many command components. Gates on
+  this tree: `forge vendors check` OK (45 trees, 53 provenance), `forge audit
+  license` OK (133 manifests), check-format OK, check-spdx OK, check-layout OK,
+  check-host-tools OK (491 files), shellcheck exit 0, `cargo test` for Tools/forge
+  261 passed, 0 failed. Not run here: the QEMU boot of the new smokes (CI's boot
+  job runs them).

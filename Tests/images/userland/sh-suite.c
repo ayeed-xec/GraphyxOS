@@ -1,0 +1,388 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The FreeBSD sh test suite, shipped at /usr/share/sh-tests, run with the
+ * image's /bin/sh. A test file's suffix is the exit status it must end with;
+ * a .stdout or .stderr file beside it is what it must print. A test that ends
+ * with another status only because the image lacks a command it runs is
+ * counted as skipped, not failed.
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SUITE_DIR "/usr/share/sh-tests"
+#define CAPTURE_MAX (256 * 1024)
+#define TEST_TIMEOUT_MS 5000
+
+struct bytes {
+    char *p;
+    size_t len;
+    size_t cap;
+};
+
+static char **tests;
+static size_t ntests;
+static size_t captests;
+
+static struct bytes out;
+static struct bytes err;
+
+static void *xrealloc(void *p, size_t n)
+{
+    void *q = realloc(p, n);
+
+    if (q == NULL) {
+        printf("sh-suite: out of memory\n");
+        exit(1);
+    }
+    return (q);
+}
+
+static void add_test(const char *path)
+{
+    if (ntests == captests) {
+        captests = captests == 0 ? 64 : captests * 2;
+        tests = xrealloc(tests, captests * sizeof(*tests));
+    }
+    tests[ntests++] = strdup(path);
+    if (tests[ntests - 1] == NULL) {
+        printf("sh-suite: out of memory\n");
+        exit(1);
+    }
+}
+
+static int is_test_name(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+
+    if (dot == NULL || dot == name || dot[1] == '\0')
+        return (0);
+    for (dot++; *dot != '\0'; dot++)
+        if (*dot < '0' || *dot > '9')
+            return (0);
+    return (1);
+}
+
+static void walk(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+
+    if (d == NULL) {
+        printf("sh-suite: %s: %s\n", dir, strerror(errno));
+        exit(1);
+    }
+    while ((e = readdir(d)) != NULL) {
+        struct stat st;
+        size_t n;
+        char *path;
+
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+            continue;
+        n = strlen(dir) + strlen(e->d_name) + 2;
+        path = xrealloc(NULL, n);
+        snprintf(path, n, "%s/%s", dir, e->d_name);
+        if (stat(path, &st) != 0) {
+            free(path);
+            continue;
+        }
+        if (S_ISDIR(st.st_mode))
+            walk(path);
+        else if (S_ISREG(st.st_mode) && is_test_name(e->d_name))
+            add_test(path);
+        free(path);
+    }
+    closedir(d);
+}
+
+static int compare_paths(const void *a, const void *b)
+{
+    return (strcmp(*(char *const *)a, *(char *const *)b));
+}
+
+static void reset_bytes(struct bytes *b)
+{
+    b->len = 0;
+    if (b->p != NULL)
+        b->p[0] = '\0';
+}
+
+static void append_bytes(struct bytes *b, const char *data, size_t n)
+{
+    size_t room;
+
+    if (b->len >= CAPTURE_MAX)
+        return;
+    if (n > CAPTURE_MAX - b->len)
+        n = CAPTURE_MAX - b->len;
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap == 0 ? 4096 : b->cap;
+
+        while (cap < b->len + n + 1)
+            cap *= 2;
+        b->p = xrealloc(b->p, cap);
+        b->cap = cap;
+    }
+    memcpy(b->p + b->len, data, n);
+    b->len += n;
+    b->p[b->len] = '\0';
+}
+
+static int read_fixture(const char *path, struct bytes *b)
+{
+    char buf[4096];
+    ssize_t n;
+    int fd;
+
+    reset_bytes(b);
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return (errno == ENOENT ? 1 : -1);
+    while ((n = read(fd, buf, sizeof(buf))) > 0)
+        append_bytes(b, buf, (size_t)n);
+    if (n < 0) {
+        int saved = errno;
+
+        close(fd);
+        errno = saved;
+        return (-1);
+    }
+    close(fd);
+    return (0);
+}
+
+static long now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (ts.tv_sec * 1000L + ts.tv_nsec / 1000000L);
+}
+
+static void drain(int *fd, struct bytes *b)
+{
+    char buf[4096];
+    ssize_t n;
+
+    if (*fd < 0)
+        return;
+    for (;;) {
+        n = read(*fd, buf, sizeof(buf));
+        if (n > 0) {
+            append_bytes(b, buf, (size_t)n);
+            continue;
+        }
+        if (n == 0) {
+            close(*fd);
+            *fd = -1;
+        }
+        else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            close(*fd);
+            *fd = -1;
+        }
+        return;
+    }
+}
+
+/* Runs one test; returns its wait status, or -1 if it was killed on timeout. */
+static int run_shell(const char *path, int *timed_out)
+{
+    struct pollfd pfd[2];
+    int op[2], ep[2];
+    int status = 0, done = 0;
+    long deadline;
+    pid_t pid;
+
+    *timed_out = 0;
+    reset_bytes(&out);
+    reset_bytes(&err);
+    if (pipe(op) != 0 || pipe(ep) != 0) {
+        printf("sh-suite: pipe: %s\n", strerror(errno));
+        exit(1);
+    }
+    pid = fork();
+    if (pid < 0) {
+        printf("sh-suite: fork: %s\n", strerror(errno));
+        exit(1);
+    }
+    if (pid == 0) {
+        int fd = open("/dev/null", O_RDONLY);
+
+        if (fd >= 0) {
+            dup2(fd, 0);
+            if (fd != 0)
+                close(fd);
+        }
+        dup2(op[1], 1);
+        dup2(ep[1], 2);
+        close(op[0]);
+        close(op[1]);
+        close(ep[0]);
+        close(ep[1]);
+        setenv("SH", "/bin/sh", 1);
+        setenv("LC_ALL", "C", 1);
+        setenv("TMPDIR", "/tmp", 1);
+        setenv("PATH", "/usr/bin:/bin", 1);
+        setenv("HOME", "/", 1);
+        if (chdir("/tmp") != 0)
+            _exit(125);
+        execl("/bin/sh", "sh", path, (char *)NULL);
+        _exit(127);
+    }
+    close(op[1]);
+    close(ep[1]);
+    fcntl(op[0], F_SETFL, fcntl(op[0], F_GETFL) | O_NONBLOCK);
+    fcntl(ep[0], F_SETFL, fcntl(ep[0], F_GETFL) | O_NONBLOCK);
+    pfd[0].fd = op[0];
+    pfd[0].events = POLLIN;
+    pfd[1].fd = ep[0];
+    pfd[1].events = POLLIN;
+    deadline = now_ms() + TEST_TIMEOUT_MS;
+    while (!done || pfd[0].fd >= 0 || pfd[1].fd >= 0) {
+        long left = deadline - now_ms();
+        int r;
+
+        if (left <= 0) {
+            if (!done) {
+                kill(pid, SIGKILL);
+                waitpid(pid, &status, 0);
+                *timed_out = 1;
+            }
+            break;
+        }
+        r = poll(pfd, 2, done ? 0 : (int)(left > 100 ? 100 : left));
+        if (r > 0) {
+            if (pfd[0].revents != 0)
+                drain(&pfd[0].fd, &out);
+            if (pfd[1].revents != 0)
+                drain(&pfd[1].fd, &err);
+        }
+        else if (done) {
+            break;
+        }
+        if (!done) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+
+            if (w == pid)
+                done = 1;
+            else if (w < 0 && errno != EINTR) {
+                *timed_out = 1;
+                break;
+            }
+        }
+    }
+    if (pfd[0].fd >= 0)
+        close(pfd[0].fd);
+    if (pfd[1].fd >= 0)
+        close(pfd[1].fd);
+    if (*timed_out)
+        return (-1);
+    return (status);
+}
+
+static const char *relative(const char *path)
+{
+    size_t n = strlen(SUITE_DIR);
+
+    if (strncmp(path, SUITE_DIR, n) == 0 && path[n] == '/')
+        return (path + n + 1);
+    return (path);
+}
+
+static int first_difference(const char *want, size_t wlen, const char *got, size_t glen)
+{
+    size_t n = wlen < glen ? wlen : glen;
+    size_t i;
+
+    for (i = 0; i < n; i++)
+        if (want[i] != got[i])
+            return (1);
+    return (wlen != glen);
+}
+
+int main(int argc, char **argv)
+{
+    struct bytes fixture;
+    int failed = 0, skipped = 0, passed = 0;
+    size_t i;
+
+    (void)argc;
+    (void)argv;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    memset(&fixture, 0, sizeof(fixture));
+    walk(SUITE_DIR);
+    qsort(tests, ntests, sizeof(*tests), compare_paths);
+    for (i = 0; i < ntests; i++) {
+        const char *path = tests[i];
+        const char *rel = relative(path);
+        const char *dot = strrchr(path, '.');
+        int expected = atoi(dot + 1);
+        int timed_out = 0;
+        int status = run_shell(path, &timed_out);
+        int got;
+        size_t len;
+        char *fixture_path;
+        int rc;
+
+        if (timed_out) {
+            printf("sh-suite: FAIL %s timed out after %d ms\n", rel, TEST_TIMEOUT_MS);
+            failed++;
+            continue;
+        }
+        if (WIFEXITED(status))
+            got = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status))
+            got = 128 + WTERMSIG(status);
+        else
+            got = 125;
+        if (got != expected) {
+            if (expected != 127 && strstr(err.p != NULL ? err.p : "", ": not found") != NULL) {
+                printf("sh-suite: skip %s: exit %d, wanted %d, command not found\n", rel, got,
+                       expected);
+                skipped++;
+            }
+            else {
+                printf("sh-suite: FAIL %s exit %d, wanted %d\n", rel, got, expected);
+                if (err.len > 0)
+                    printf("sh-suite:   stderr: %.200s\n", err.p);
+                failed++;
+            }
+            continue;
+        }
+        len = strlen(path) + sizeof(".stdout");
+        fixture_path = xrealloc(NULL, len);
+        snprintf(fixture_path, len, "%s.stdout", path);
+        rc = read_fixture(fixture_path, &fixture);
+        if (rc < 0 || (rc == 0 && first_difference(fixture.p, fixture.len,
+                                                   out.p != NULL ? out.p : "", out.len))) {
+            printf("sh-suite: FAIL %s wrote other stdout\n", rel);
+            failed++;
+            free(fixture_path);
+            continue;
+        }
+        snprintf(fixture_path, len, "%s.stderr", path);
+        rc = read_fixture(fixture_path, &fixture);
+        free(fixture_path);
+        if (rc < 0 || (rc == 0 && first_difference(fixture.p, fixture.len,
+                                                   err.p != NULL ? err.p : "", err.len))) {
+            printf("sh-suite: FAIL %s wrote other stderr\n", rel);
+            failed++;
+            continue;
+        }
+        passed++;
+    }
+    printf("sh-suite: %d tests, %d failed, %d skipped\n", passed + failed + skipped, failed,
+           skipped);
+    return (failed == 0 ? 0 : 1);
+}

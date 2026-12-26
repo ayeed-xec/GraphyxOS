@@ -102,17 +102,24 @@ for arch in "${archs[@]}"; do
     else
         failed=1
         echo "error: libedit $arch: expected $built exports, found $exported" >&2
+        # No sed or awk to indent: the host-tool gate keeps GPL tools out.
         if [ -n "$missing" ]; then
             echo "error: listed but missing from the dylib:" >&2
-            printf '%s\n' "$missing" | sed 's/^/  /' >&2
+            while IFS= read -r symbol; do
+                printf '  %s\n' "$symbol"
+            done <<< "$missing" >&2
         fi
         if [ -n "$unlisted" ]; then
             echo "error: exported but not listed:" >&2
-            printf '%s\n' "$unlisted" | sed 's/^/  /' >&2
+            while IFS= read -r symbol; do
+                printf '  %s\n' "$symbol"
+            done <<< "$unlisted" >&2
         fi
         if [ -n "$leaked" ]; then
             echo "error: private symbols exported (named in unexports):" >&2
-            printf '%s\n' "$leaked" | sed 's/^/  /' >&2
+            while IFS= read -r symbol; do
+                printf '  %s\n' "$symbol"
+            done <<< "$leaked" >&2
         fi
     fi
     rm -f "$actual"
