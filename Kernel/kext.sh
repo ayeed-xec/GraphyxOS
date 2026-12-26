@@ -112,7 +112,7 @@ for source in "$src"/*.c "$src"/*.cpp; do
         "${fw_inc[@]}" \
         "${xnu_inc[@]}" -I"$root/Kernel/xnu/EXTERNAL_HEADERS" -I"$src/include" \
         "${includes[@]}" "${defines[@]}" "${cflags[@]}" \
-        -isystem "$root/Frameworks/CoreFoundation" \
+        -isystem "$root/Libraries/TargetConditionals/include" \
         -isystem "$clang_res/include" -Wall -Wextra -Werror \
         -c "$source" -o "$obj"
     objs+=("$obj")
@@ -132,7 +132,7 @@ clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
     -Wno-framework-include-private-from-public \
     "${fw_inc[@]}" \
     "${xnu_inc[@]}" -I"$root/Kernel/xnu/EXTERNAL_HEADERS" \
-    -isystem "$root/Frameworks/CoreFoundation" \
+    -isystem "$root/Libraries/TargetConditionals/include" \
     -isystem "$clang_res/include" -Wall -Wextra -Werror \
     -c "$kmod_info_c" -o "$objdir/kmod_info.o"
 objs+=("$objdir/kmod_info.o")
@@ -144,7 +144,7 @@ for start in cplus_start cplus_stop; do
         -Wno-framework-include-private-from-public \
         "${fw_inc[@]}" \
         "${xnu_inc[@]}" -I"$root/Kernel/xnu/EXTERNAL_HEADERS" \
-        -isystem "$root/Frameworks/CoreFoundation" \
+        -isystem "$root/Libraries/TargetConditionals/include" \
         -isystem "$clang_res/include" -Wall -Wextra -Werror \
         -c "Kernel/xnu/libkern/kmod/$start.c" -o "$obj"
     objs+=("$obj")
