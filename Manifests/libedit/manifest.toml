@@ -10,83 +10,47 @@ layer   = "foundation"
 license = "BSD-3-Clause"
 state   = "working"
 kind    = "dylib"
-install_name = "/usr/lib/libedit.3.dylib"
-current_version = "3.0.0"
-compatibility_version = "2.0.0"
-source_root = "Libraries/libedit/src"
+
+source_root = "Libraries/libedit"
 sources = [
-    "chared.c",
-    "chartype.c",
-    "common.c",
-    "el.c",
-    "emacs.c",
-    "fgetln.c",
-    "filecomplete.c",
-    "hist.c",
-    "history.c",
-    "keymacro.c",
-    "map.c",
-    "parse.c",
-    "prompt.c",
-    "read.c",
-    "readline.c",
-    "refresh.c",
-    "search.c",
-    "sig.c",
-    "strlcat.c",
-    "strlcpy.c",
-    "terminal.c",
-    "tokenizer.c",
-    "tty.c",
-    "unvis.c",
-    "vi.c",
-    "vis.c",
-    "wcsdup.c",
+    "src/chared.c",
+    "src/chartype.c",
+    "src/common.c",
+    "src/el.c",
+    "src/emacs.c",
+    "src/filecomplete.c",
+    "src/hist.c",
+    "src/history.c",
+    "src/keymacro.c",
+    "src/map.c",
+    "src/parse.c",
+    "src/prompt.c",
+    "src/read.c",
+    "src/readline.c",
+    "src/refresh.c",
+    "src/search.c",
+    "src/sig.c",
+    "src/terminal.c",
+    "src/tokenizer.c",
+    "src/tty.c",
+    "src/unvis.c",
+    "src/vi.c",
+    "src/vis.c",
+    "src/wcsdup.c",
+    "local/fcns.c",
+    "local/help.c",
 ]
+
+install_name          = "/usr/lib/libedit.3.dylib"
+current_version       = "3.0.0"
+compatibility_version = "2.0.0"
+
+include_dirs = ["src", "local"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
-exports = { headers = ["histedit.h", "editline/readline.h"] }
 
-[[generate]]
-outputs = ["vi.h"]
-inputs  = ["vi.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/vi.c", "$out"]
-
-[[generate]]
-outputs = ["emacs.h"]
-inputs  = ["emacs.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/emacs.c", "$out"]
-
-[[generate]]
-outputs = ["common.h"]
-inputs  = ["common.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/common.c", "$out"]
-
-[[generate]]
-outputs = ["fcns.h"]
-inputs  = ["vi.c", "emacs.c", "common.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -fh \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
-
-[[generate]]
-outputs = ["help.h"]
-inputs  = ["vi.c", "emacs.c", "common.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -bh \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
-
-[[generate]]
-outputs = ["fcns.c"]
-inputs  = ["vi.c", "emacs.c", "common.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -fc \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
-
-[[generate]]
-outputs = ["help.c"]
-inputs  = ["vi.c", "emacs.c", "common.c"]
-argv    = ["bash", "-c", "sh \"$1\"/makelist -bc \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
+[exports]
+headers = ["src/histedit.h", "src/editline/readline.h"]
+libs    = ["libedit.3.dylib"]
 
 [deps]
-internal = [
-    "AvailabilityVersions",
-    "Libc-headers",
-    "xnu-headers",
-    "libpthread-headers",
-    "libtermcap",
-    "libSystem",
-]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libtermcap", "libSystem"]

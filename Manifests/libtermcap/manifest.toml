@@ -10,9 +10,7 @@ layer   = "foundation"
 license = "BSD-4-Clause"
 state   = "working"
 kind    = "dylib"
-install_name = "/usr/lib/libtermcap.dylib"
-current_version = "1.0.0"
-compatibility_version = "1.0.0"
+
 source_root = "Libraries/libtermcap"
 sources = [
     "termcap.c",
@@ -21,14 +19,20 @@ sources = [
     "tospeed.c",
     "tputs.c",
 ]
-targets = ["x86_64-graphyx", "arm64-graphyx"]
-exports = { headers = ["termcap.h"] }
 
-[deps]
-internal = [
-    "AvailabilityVersions",
-    "Libc-headers",
-    "xnu-headers",
-    "libpthread-headers",
-    "libSystem",
-]
+install_name          = "/usr/lib/libtermcap.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+
+deps.internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libSystem"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["termcap.h"]
+libs    = ["libtermcap.dylib"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Wno-incompatible-pointer-types-discards-qualifiers"]
+
+[flags.arm64-graphyx]
+cflags = ["-Wno-incompatible-pointer-types-discards-qualifiers"]

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: 4.4BSD-Lite tospeed.c defined __set_ospeed(speed_t) where its own
+# termcap.h declares unsigned int; on Darwin speed_t is not unsigned int.
+--- a/tospeed.c
++++ b/tospeed.c
+@@ -52,9 +52,10 @@
+ 	{-1,    -1}
+ };
+ 
+-void __set_ospeed(speed_t speed)
++void __set_ospeed(unsigned int uspeed)
+ {
+ 	struct stable *stable;
++	speed_t speed = (speed_t)uspeed;
+ 
+ 	if (speed == B0) {
+ 		ospeed = 0;

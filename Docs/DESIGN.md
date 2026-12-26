@@ -152,6 +152,8 @@ graphyx/
 │   │                             libxpc-headers)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
+│   ├── libedit/                  Apple's libedit-65 line editing and history, vendored
+│   ├── libtermcap/               4.4BSD-Lite termcap, vendored for libedit
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)

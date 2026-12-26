@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: GRAPHYX has libtermcap, not ncurses, and no wide-character libc paths;
+# config.h is Apple's configure output and names curses.h, ncurses.h and term.h.
 --- a/config.h
 +++ b/config.h
 @@ -5,7 +5,7 @@
