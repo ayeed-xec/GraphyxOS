@@ -3,8 +3,9 @@
 
 # libedit.3.dylib: Apple's line editing and history library, the one
 # Commands/shell_cmds/sh's histedit.c links for interactive line editing.
-# Terminal handling uses libtermcap instead of ncurses (ADR-189); Apple's
-# config.h is patched to drop the curses headers and wide-character paths.
+# Builds as Apple does: wide-character editing (WIDECHAR) against libncurses
+# (curses.h/term.h), linking /usr/lib/libncurses.5.4.dylib; private symbols
+# are hidden with Libraries/libedit/unexports (ADR-190).
 name    = "libedit"
 layer   = "foundation"
 license = "BSD-3-Clause"
@@ -41,6 +42,7 @@ sources = [
     "local/help.c",
 ]
 
+unexported_symbols = "Libraries/libedit/unexports"
 install_name          = "/usr/lib/libedit.3.dylib"
 current_version       = "3.0.0"
 compatibility_version = "2.0.0"
@@ -53,4 +55,4 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs    = ["libedit.3.dylib"]
 
 [deps]
-internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "libtermcap", "libSystem"]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libclosure-headers", "libdispatch-headers", "libSystem-headers", "dyld-headers", "libplatform-headers", "libsystem_trace-headers", "libsystem_coreservices-headers", "AppleFeatures", "ncurses", "libSystem"]

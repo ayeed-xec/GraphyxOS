@@ -7,5 +7,6 @@
 * Local patches: none
 * Tree: Libraries/ncurses, pruned of Ada95, c++, doc, man, progs and test
   (not built or installed; test/package and Ada95/package carry Debian GPL
-  licence notices, and progs builds tic which GRAPHYX does not ship), and of
+  licence notices, and progs builds tic which GRAPHYX does not ship), of
+  ncurses/package/debian* (Debian GPL packaging notices), and of
   config.guess/config.sub (unused by the forge build).

@@ -120,6 +120,10 @@ pub struct Manifest {
     /// each copied or run through unifdef first (`install.rs` has the format).
     #[serde(default)]
     pub install_list: String,
+    /// A linker list of private symbols a dylib hides: one symbol per line,
+    /// passed as `-unexported_symbols_list` (Apple's unexports).
+    #[serde(default)]
+    pub unexported_symbols: String,
     /// A hand-written text `.tbd` stub in the component directory that
     /// dependents link against (S03) before the dylib exists, for upward
     /// links (ADR-38, ADR-133).

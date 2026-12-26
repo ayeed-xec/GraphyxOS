@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers ncurses installs under /usr/include, in the format
+# Tools/forge/src/install.rs parses: arch, flags, destination, source.
+# curses.h and term.h come from the configured gen/ tree; termcap.h so
+# libedit and shell commands keep building against ncurses.
+
+* - usr/include/curses.h gen/curses.h
+* - usr/include/term.h gen/term.h
+* - usr/include/termcap.h gen/termcap.h
+* - usr/include/unctrl.h gen/unctrl.h
+* - usr/include/ncurses_dll.h gen/ncurses_dll.h

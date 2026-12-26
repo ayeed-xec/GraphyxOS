@@ -3,4 +3,4 @@
 #
 # The patch series the pinned libedit tree takes, applied in order.
 
-0001-config-drop-curses-and-wide-character-paths.patch
+

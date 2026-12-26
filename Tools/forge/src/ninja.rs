@@ -892,6 +892,12 @@ fn link_flags(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<Strin
     if !m.umbrella.is_empty() {
         flags.push(format!("-umbrella {}", m.umbrella));
     }
+    if !m.unexported_symbols.is_empty() {
+        flags.push(format!(
+            "-unexported_symbols_list ../../{}",
+            m.unexported_symbols
+        ));
+    }
     for dep in &m.reexports {
         flags.push(link_as(&manifests[dep], "reexport"));
     }
