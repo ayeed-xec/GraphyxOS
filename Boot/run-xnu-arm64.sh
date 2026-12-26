@@ -33,7 +33,7 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
-AAVMF_DIR=/usr/share/AAVMF
+AAVMF_DIR=${AAVMF_DIR:-/usr/share/AAVMF}
 
 usage() {
 	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
@@ -148,6 +148,7 @@ bash "$ROOT/image.sh" \
 	--config "$OUT/boot.cfg" \
 	--size "$image_mib" \
 	--boot-name BOOTAA64.EFI \
+	--aavmf-dir "$AAVMF_DIR" \
 	--output "$OUT/esp.img" >/dev/null
 
 LOG="$OUT/serial.log"
