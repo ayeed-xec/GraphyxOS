@@ -30,9 +30,17 @@
 #include <corecrypto/ccmode.h>
 #include <corecrypto/ccpad.h>
 #include <corecrypto/ccrand.h>
+#include <corecrypto/ccrsa_sign.h>
+#include <corecrypto/ccsha.h>
+#include <corecrypto/ccsha1.h>
+#include <corecrypto/ccsrp.h>
 
 /* Calls per input class in one module's measurement. */
 #define SAMPLES_PER_CLASS 100000u
+/* Modular exponentiation (RSA and SRP) is milliseconds per call, so those
+   entry points get fewer samples; the test still needs 500 per class to keep
+   99% of them after the crop. */
+#define SLOW_SAMPLES_PER_CLASS 1000u
 /* Untimed calls before the measured run, to warm caches and branch state. */
 #define WARMUP_SAMPLES 2000u
 #define MAX_SAMPLES (2u * SAMPLES_PER_CLASS)
@@ -131,15 +139,15 @@ static uint64_t now_cycles(void)
 #endif
 }
 
-static void setup_classes(void)
+static void setup_classes(size_t per_class)
 {
-    size_t i;
+    size_t i, n = 2u * per_class;
 
-    for (i = 0; i < SAMPLES_PER_CLASS; i++) {
+    for (i = 0; i < per_class; i++) {
         classes[i] = 0;
-        classes[SAMPLES_PER_CLASS + i] = 1;
+        classes[per_class + i] = 1;
     }
-    for (i = MAX_SAMPLES; i > 1; i--) {
+    for (i = n; i > 1; i--) {
         size_t j = (size_t)(rnd64() % (uint64_t)i);
         uint8_t tmp = classes[i - 1];
 
@@ -160,14 +168,10 @@ static uint8_t aes_in[AES_KEY_SIZE];
 static uint8_t aes_out[AES_KEY_SIZE];
 static uint8_t aes_dec_out[AES_KEY_SIZE];
 
-static uint8_t des_raw[POOL_SIZE][8];
-static struct ccdes_key des_keys[POOL_SIZE];
 static struct ccdes_key des_fixed;
 static uint8_t des_pt[8];
 static uint8_t des_out[8];
 
-static uint8_t des3_raw[POOL_SIZE][24];
-static struct ccdes_key des3_keys[POOL_SIZE];
 static struct ccdes_key des3_fixed;
 
 static uint8_t cmac_raw[POOL_SIZE][AES_KEY_SIZE];
@@ -187,6 +191,108 @@ static uint8_t der_pool[POOL_SIZE][DER_BUF_SIZE];
 static size_t der_pool_len[POOL_SIZE];
 static uint8_t der_fixed[DER_BUF_SIZE];
 static size_t der_fixed_len;
+
+static uint8_t des_in[8];
+
+static struct ccrsa_priv_ctx rsa_crt;
+static struct ccrsa_priv_ctx rsa_direct;
+static uint8_t rsa_digest[32];
+static uint8_t rsa_sig[CCRSA_MAX_MODULUS_BYTES];
+
+static const struct ccsrp_group *srp_gp;
+static uint8_t srp_k[20];
+static uint8_t srp_x_fixed[20];
+static uint8_t srp_a_fixed[32];
+static uint8_t srp_b_fixed[32];
+static uint8_t srp_v[CCSRP_MAX_GROUP_BYTES];
+static uint8_t srp_A[CCSRP_MAX_GROUP_BYTES];
+static uint8_t srp_B[CCSRP_MAX_GROUP_BYTES];
+static uint8_t srp_u[20];
+static uint8_t srp_x_in[20];
+static uint8_t srp_a_in[32];
+static uint8_t srp_b_in[32];
+static uint8_t srp_out[CCSRP_MAX_GROUP_BYTES];
+
+/* RFC 5054 Appendix B, the published 1024-bit SRP-6a handshake. */
+static const char *const rfc_srp_s = "beb25379d1a8581eb5a727673a2441ee";
+static const char *const rfc_srp_k = "7556aa045aef2cdd07abaf0f665c3e818913186f";
+static const char *const rfc_srp_x = "94b7555aabe9127cc58ccf4993db6cf84d16c124";
+static const char *const rfc_srp_v = "7e273de8696ffc4f4e337d05b4b375beb0dde1569e8fa00a9886d8129bada1f18"
+                                     "22223ca1a605b530e379ba4729fdc59f"
+                                     "105b4787e5186f5c671085a1447b52a48cf1970b4fb6f8400bbf4cebfbb168152"
+                                     "e08ab5ea53d15c1aff87b2b9da6e04e"
+                                     "058ad51cc72bfc9033b564e26480d78e955a5e29e7ab245db2be315e2099afb";
+static const char *const rfc_srp_a = "60975527035cf2ad1989806f0407210bc81edc04e2762a56afd529ddda2d4393";
+static const char *const rfc_srp_b = "e487cb59d31ac550471e81f00f6928e01dda08e974a004f49e61f5d105284d20";
+static const char *const rfc_srp_A = "61d5e490f6f1b79547b0704c436f523dd0e560f0c64115bb72557ec44352e8903"
+                                     "211c04692272d8b2d1a5358a2cf1b6e"
+                                     "0bfcf99f921530ec8e39356179eae45e42ba92aeaced825171e1e8b9af6d9c03e"
+                                     "1327f44be087ef06530e69f66615261"
+                                     "eef54073ca11cf5858f0edfdfe15efeab349ef5d76988a3672fac47b0769447b";
+static const char *const rfc_srp_B = "bd0c61512c692c0cb6d041fa01bb152d4916a1e77af46ae105393011baf38964d"
+                                     "c46a0670dd125b95a981652236f99d9"
+                                     "b681cbf87837ec996c6da04453728610d0c6ddb58b318885d7d82c7f8deb75ce7"
+                                     "bd4fbaa37089e6f9c6059f388838e7a"
+                                     "00030b331eb76840910440b1b27aaeaeeb4012b7d7665238a8e3fb004b117b58";
+static const char *const rfc_srp_u = "ce38b9593487da98554ed47d70a7ae5f462ef019";
+static const char *const rfc_srp_S = "b0dc82babcf30674ae450c0287745e7990a3381f63b387aaf271a10d233861e35"
+                                     "9b48220f7c4693c9ae12b0a6f67809f"
+                                     "0876e2d013800d6c41bb59b6d5979b5c00a172b4a2a5903a0bdcaf8a709585eb2"
+                                     "afafa8f3499b200210dcc1f10eb3394"
+                                     "3cd67fc88a2f39a4be5bec4ec0a3212dc346d7e474b29ede8a469ffeca686e5a";
+
+/* The 2048-bit RSA key and PKCS#1 v1.5 signature vector from
+   Tests/host/libcc_kext_rsa_sign, made with OpenSSL. */
+static const char *const rsa_modulus_hex =
+    "c30e99ba56d3a4d335da1e4628f0115690f01a1ab8d1ac1c1f5c6e45c5745753"
+    "be544bd2b3fcbdb4850082765956bb484828aabb64f2aa0eddba2e9b18053717"
+    "d4e94163b20ad0eed7f44a442c5e440c697217aed1bfff0c2bce6cbd37c11622"
+    "e313aa94dcd27c92679cca00a5451f138c37a6c4ea934e7cd6360887f973e1af"
+    "597ba6cbce23d5310987533d8105485c0c49e257f0856b1c6c53533c99a9e887"
+    "1d7f845299ba9b627f1f3bafe4d623894c619f434a8b454a4a04d802ee6ce422"
+    "e768508c4eac40ff2b1eee6c75b972779eaad253854f7f8b78f57e6b187a5259"
+    "b8fba9204c544b2e02a5036910e3a65f4f2a46b1b7062f249d285f734861dbef";
+static const char *const rsa_exponent_hex = "010001";
+static const char *const rsa_d_hex = "340a582f63ecf183bc51665457a5bd2a785ee6c80c593c6f005afbbcb7b2937d"
+                                     "ef40b43e11f13377cf2854a658ad9027f7c089d497593acfde8e46d2f034abff"
+                                     "3ab9c4cd617a0b463ded9a46d8038a6a3953cc47c304537a9ed1632794917a63"
+                                     "726c13cdc5a08ec5ccc90307eb1026fb632491e4e5a4c982faefcd94e193ee39"
+                                     "10005071b1e1c69ab09ee705b75c73be083e9aa91871e5f21ee83d4df9ba49ca"
+                                     "288fed1467e125ec01d63be1ca9ab78ebab8651b1d50e16f9409e2d03152ea5b"
+                                     "a82bdbe004a6ed2e61c3e1c8589ea2724547a88937dbc453978ae21407421b8a"
+                                     "242d6c3b3e403e036e2804aaa45855d4cb6a731b02536ea9458515ede7cf9981";
+static const char *const rsa_p_hex = "e5e6fa0f77bd3100bedb58709ec33bd39c98d2965e49398d4a103a99525c3f5f"
+                                     "5f3ab9b4281dbb165812940a40f4eba0b664debc27a2b669c42408a35787d1c0"
+                                     "69ffdba988457ab89f6b5bda923f9230bc5a8457fb43abed8cd0475a39e10b3c"
+                                     "dd022fc502789fec2657cd71f6be01ac4779ae652e9332489b98c82b5ffef641";
+static const char *const rsa_q_hex = "d933030f4291e9d462d5eac61d2fa1006065a1c304e78c2c3877a79eae453fca"
+                                     "8c1f23c74b0a3bcd5d2c939e1b8501991c1ce091e073d3fdb5dd6e1c7cb703f8"
+                                     "3005ac196c2f06087b97a4d6b22a41b7063e797430e1ca0d0ceb7d9f6cd991e5"
+                                     "5be2bebb2a889b24666f1b8b01ae9bc42f9193cfe306feb920d7ffd550c5262f";
+static const char *const rsa_dp_hex = "30db07d2d7a83dcca1c26d25e9a725848fa7ae40c4229d775800e0e30a2c8e4f"
+                                      "0f26a4a6134c5620a670b4430590c6aded74bc1c91f3b2fe00ef83626acc7317"
+                                      "87af16980d5c6e7ae36de62429a616c40292ddc2f0a36ddada6cbc6d0115c0d4"
+                                      "9b46c6ae001b7028b7f13ab8782de29f20c54bf9368f9344f8c3dbedd3c593c1";
+static const char *const rsa_dq_hex = "6db1e8caad395a5a2cac934d097283a2d80c9c3d0d5e101a494e8d3684176f57"
+                                      "519b6c8b7ba7a87a58a369ce816194640aa1befd8dd991e862107a4b22e59fb8"
+                                      "9a305331e7c47c0c8eb710c669e71397672ce8543957df9ee5b68d9495f9f048"
+                                      "6136cc5364f0e741e4061b68022a787b05f7452aca233f44aa84ccada4845d7b";
+static const char *const rsa_qinv_hex =
+    "b661eae70dcee473c165a2d7ba3dbb155095ad9de3aead6e70d3c43ed31fa872"
+    "90ffc20de36ab99241408d592298ed5dccd809e0c96ba81ba43b08dfca2be31f"
+    "187441307e8403adbeaaf50728fee779aba46989c3e9e5ea9a9fc9502d690db4"
+    "3e40506fc570a3678b8d88a0b0880ebd46421327edbf9307cb63a6b3e49867d3";
+static const char *const rsa_digest_hex =
+    "36f4bf079ffbe7db89c8ac963ab7111b2ea65c7156e6280075c9076719edd64d";
+static const char *const rsa_sig_hex =
+    "7fbdd68b7cf7831fd7a79a07762500d1456dba7c4b344a22e7098dfd483ef272"
+    "c11825d213b90040d890c7dbb9f6aea5436623ebac6126bc6215aa117dabb538"
+    "bec6faaa01f969c8a9234643b8ae295e1afb5ee98a74ee51e484bb81dbaf7c50"
+    "657f78ef3edf1798962a146b65f2e6e5e4678fa1102ed8fff608841d27db4329"
+    "b91d117b3605929f3ffcf7f83dedf7416a13382e23fdbaa667a5c72b6da1f8eb"
+    "ed7d12a8a453fe0cde8d3b97a77d8360eae20db0e338d310939cf9066cc6e15b"
+    "f7092300b8801cdb5091f132fc78785fec540cfca6180424e2ba406b89b67db7"
+    "b99404c2dc5dcf9326532104a332c523864dcd11266833048eab80d5f7d3c04f";
 
 /*
  * Builds a short DER SEQUENCE { INTEGER, OCTET STRING, BIT STRING }.  Class 0
@@ -261,30 +367,11 @@ static void init_pools(void)
         ccaes_expand_key(&aes_fixed_all[s], len, aes_raw_all[s][0]);
     }
 
-    from_hex(des_key_hex, des_raw[0], 8);
-    memcpy(raw, des_raw[0], 8);
+    from_hex(des_key_hex, raw, 8);
     ccdes_init(&des_fixed, 8, raw);
     from_hex("0123456789ABCDEF", des_pt, 8);
-    for (i = 0; i < POOL_SIZE; i++) {
-        if (i != 0) {
-            for (j = 0; j < 8; j++) {
-                des_raw[i][j] = (uint8_t)rnd64();
-            }
-        }
-        ccdes_init(&des_keys[i], 8, des_raw[i]);
-    }
-
-    from_hex(des3_key_hex, des3_raw[0], 24);
-    memcpy(raw, des3_raw[0], 24);
+    from_hex(des3_key_hex, raw, 24);
     ccdes_init(&des3_fixed, 24, raw);
-    for (i = 0; i < POOL_SIZE; i++) {
-        if (i != 0) {
-            for (j = 0; j < 24; j++) {
-                des3_raw[i][j] = (uint8_t)rnd64();
-            }
-        }
-        ccdes_init(&des3_keys[i], 24, des3_raw[i]);
-    }
 
     memcpy(cmac_fixed, aes_raw_all[0][0], AES_KEY_SIZE);
     memcpy(cmac_raw[0], aes_raw_all[0][0], AES_KEY_SIZE);
@@ -323,6 +410,63 @@ static void init_pools(void)
     }
 }
 
+static void init_slow_pools(void)
+{
+    const struct ccdigest_info *di = &ccsha1_ltc_di;
+    uint8_t modulus[256], exponent[3], d[256];
+    uint8_t p[128], q[128], dp[128], dq[128], qinv[128];
+    struct ccrsa_priv_key key;
+    size_t i;
+
+    from_hex(rsa_modulus_hex, modulus, sizeof modulus);
+    from_hex(rsa_exponent_hex, exponent, sizeof exponent);
+    from_hex(rsa_d_hex, d, sizeof d);
+    from_hex(rsa_p_hex, p, sizeof p);
+    from_hex(rsa_q_hex, q, sizeof q);
+    from_hex(rsa_dp_hex, dp, sizeof dp);
+    from_hex(rsa_dq_hex, dq, sizeof dq);
+    from_hex(rsa_qinv_hex, qinv, sizeof qinv);
+    memset(&key, 0, sizeof key);
+    key.modulus_bits = 2048;
+    key.modulus = modulus;
+    key.modulus_len = sizeof modulus;
+    key.exponent = exponent;
+    key.exponent_len = sizeof exponent;
+    key.d = d;
+    key.d_len = sizeof d;
+    key.p = p;
+    key.p_len = sizeof p;
+    key.q = q;
+    key.q_len = sizeof q;
+    key.dp = dp;
+    key.dp_len = sizeof dp;
+    key.dq = dq;
+    key.dq_len = sizeof dq;
+    key.qinv = qinv;
+    key.qinv_len = sizeof qinv;
+    (void)ccrsa_priv_ctx_init(&rsa_crt, &key);
+    key.p = key.q = key.dp = key.dq = key.qinv = NULL;
+    key.p_len = key.q_len = key.dp_len = key.dq_len = key.qinv_len = 0;
+    (void)ccrsa_priv_ctx_init(&rsa_direct, &key);
+
+    srp_gp = &ccsrp_group_1024;
+    for (i = 0; i < sizeof srp_x_fixed; i++) {
+        srp_x_fixed[i] = (uint8_t)(0x10u + i);
+    }
+    for (i = 0; i < sizeof srp_a_fixed; i++) {
+        srp_a_fixed[i] = (uint8_t)(0x40u + i);
+    }
+    for (i = 0; i < sizeof srp_b_fixed; i++) {
+        srp_b_fixed[i] = (uint8_t)(0x80u + i);
+    }
+    (void)ccsrp_k(di, srp_gp, srp_k);
+    (void)ccsrp_verifier(srp_gp, srp_x_fixed, sizeof srp_x_fixed, srp_v);
+    (void)ccsrp_client_public(srp_gp, srp_a_fixed, sizeof srp_a_fixed, srp_A);
+    (void)ccsrp_server_public(srp_gp, srp_k, sizeof srp_k, srp_v, srp_b_fixed,
+                              sizeof srp_b_fixed, srp_B);
+    (void)ccsrp_u(di, srp_A, srp_B, srp_gp->n_len, srp_u);
+}
+
 /* ------------------------------------------------------------------ */
 /* operations under test: one call per sample                           */
 
@@ -339,16 +483,21 @@ static void op_aes_expand_key(unsigned cls, size_t idx)
 /* The block is written into one fixed buffer with the same instructions for
    both classes; only the value differs, so no cache-locality difference is
    measured instead of the cipher. */
-static void fill_block(uint8_t b[16], uint64_t v)
+static void fill_bytes(uint8_t *b, size_t n, uint64_t v)
 {
-    unsigned i;
+    size_t i;
 
-    for (i = 0; i < 16; i++) {
+    for (i = 0; i < n; i++) {
         v ^= v >> 30;
         v *= 0xbf58476d1ce4e5b9ull;
         v ^= v >> 27;
         b[i] = (uint8_t)v;
     }
+}
+
+static void fill_block(uint8_t b[16], uint64_t v)
+{
+    fill_bytes(b, 16, v);
 }
 
 static void op_aes_encrypt_block(unsigned cls, size_t idx)
@@ -369,20 +518,113 @@ static void op_aes_decrypt_block(unsigned cls, size_t idx)
     sink ^= aes_dec_out[0];
 }
 
+/* The expanded key stays at one address and only the data block varies.  An
+   earlier version picked the key schedule out of a pool for class 1, which
+   measured the pool's cache distance rather than the cipher. */
 static void op_des_ecb_encrypt(unsigned cls, size_t idx)
 {
-    const struct ccdes_key *key = cls == 0 ? &des_fixed : &des_keys[idx % POOL_SIZE];
-
-    ccdes_ecb_encrypt(key, des_pt, des_out);
+    fill_bytes(des_in, sizeof des_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    ccdes_ecb_encrypt(&des_fixed, des_in, des_out);
     sink ^= des_out[0];
 }
 
 static void op_des3_ecb_encrypt(unsigned cls, size_t idx)
 {
-    const struct ccdes_key *key = cls == 0 ? &des3_fixed : &des3_keys[idx % POOL_SIZE];
-
-    ccdes3_ecb_encrypt(key, des_pt, des_out);
+    fill_bytes(des_in, sizeof des_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    ccdes3_ecb_encrypt(&des3_fixed, des_in, des_out);
     sink ^= des_out[7];
+}
+
+static void op_des_expand_key(unsigned cls, size_t idx)
+{
+    struct ccdes_key key;
+    uint8_t raw[8];
+
+    fill_bytes(raw, sizeof raw,
+               cls == 0 ? 0x133457799bbcdff1ull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    ccdes_init(&key, 8, raw);
+    sink ^= (unsigned char)key.subkeys[0];
+}
+
+static void op_des3_expand_key(unsigned cls, size_t idx)
+{
+    struct ccdes_key key;
+    uint8_t raw[24];
+
+    fill_bytes(raw, sizeof raw,
+               cls == 0 ? 0x133457799bbcdff1ull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    ccdes_init(&key, 24, raw);
+    sink ^= (unsigned char)key.subkeys3[0][0];
+}
+
+static void op_rsa_sign_crt(unsigned cls, size_t idx)
+{
+    fill_bytes(rsa_digest, sizeof rsa_digest,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccrsa_sign_pkcs1v15(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
+        sink ^= rsa_sig[0];
+    }
+}
+
+static void op_rsa_sign_direct(unsigned cls, size_t idx)
+{
+    fill_bytes(rsa_digest, sizeof rsa_digest,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccrsa_sign_pkcs1v15(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
+        sink ^= rsa_sig[0];
+    }
+}
+
+static void op_srp_verifier(unsigned cls, size_t idx)
+{
+    fill_bytes(srp_x_in, sizeof srp_x_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccsrp_verifier(srp_gp, srp_x_in, sizeof srp_x_in, srp_out) == 0) {
+        sink ^= srp_out[0];
+    }
+}
+
+static void op_srp_client_public(unsigned cls, size_t idx)
+{
+    fill_bytes(srp_a_in, sizeof srp_a_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccsrp_client_public(srp_gp, srp_a_in, sizeof srp_a_in, srp_out) == 0) {
+        sink ^= srp_out[0];
+    }
+}
+
+static void op_srp_server_public(unsigned cls, size_t idx)
+{
+    fill_bytes(srp_b_in, sizeof srp_b_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccsrp_server_public(srp_gp, srp_k, sizeof srp_k, srp_v, srp_b_in, sizeof srp_b_in,
+                            srp_out) == 0) {
+        sink ^= srp_out[0];
+    }
+}
+
+static void op_srp_client_secret(unsigned cls, size_t idx)
+{
+    uint64_t v = cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull;
+
+    fill_bytes(srp_a_in, sizeof srp_a_in, v);
+    fill_bytes(srp_x_in, sizeof srp_x_in, v ^ 0x5555555555555555ull);
+    if (ccsrp_client_secret(srp_gp, srp_B, srp_k, sizeof srp_k, srp_x_in, sizeof srp_x_in,
+                            srp_a_in, sizeof srp_a_in, srp_u, sizeof srp_u, srp_out) == 0) {
+        sink ^= srp_out[0];
+    }
+}
+
+static void op_srp_server_secret(unsigned cls, size_t idx)
+{
+    fill_bytes(srp_b_in, sizeof srp_b_in,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccsrp_server_secret(srp_gp, srp_A, srp_v, srp_u, sizeof srp_u, srp_b_in,
+                            sizeof srp_b_in, srp_out) == 0) {
+        sink ^= srp_out[0];
+    }
 }
 
 static void op_cccmac_one_shot(unsigned cls, size_t idx)
@@ -507,13 +749,18 @@ static double welch_t(const struct sample *v, size_t n)
     return (mean_a - mean_b) / den;
 }
 
-static void measure(const char *name, void (*op)(unsigned, size_t))
+static void measure_n(const char *name, void (*op)(unsigned, size_t), size_t per_class)
 {
-    size_t i, n = MAX_SAMPLES, kept, bucket;
+    size_t i, n = 2u * per_class, kept, bucket;
+    size_t warmup = n / 10u;
     double t, max_t = 0.0;
     int leak;
 
-    for (i = 0; i < WARMUP_SAMPLES; i++) {
+    if (warmup > WARMUP_SAMPLES) {
+        warmup = WARMUP_SAMPLES;
+    }
+    setup_classes(per_class);
+    for (i = 0; i < warmup; i++) {
         op((unsigned)classes[i], i);
     }
     for (i = 0; i < n; i++) {
@@ -569,6 +816,16 @@ static void measure(const char *name, void (*op)(unsigned, size_t))
     else {
         passed++;
     }
+}
+
+static void measure(const char *name, void (*op)(unsigned, size_t))
+{
+    measure_n(name, op, SAMPLES_PER_CLASS);
+}
+
+static void measure_slow(const char *name, void (*op)(unsigned, size_t))
+{
+    measure_n(name, op, SLOW_SAMPLES_PER_CLASS);
 }
 
 /* ------------------------------------------------------------------ */
@@ -672,6 +929,61 @@ static void guard_der(void)
     check(ok, "cck_der_decode SEQUENCE/INTEGER/OCTET STRING known encoding");
 }
 
+static void guard_rsa(void)
+{
+    uint8_t want[256];
+    int ok;
+
+    from_hex(rsa_digest_hex, rsa_digest, sizeof rsa_digest);
+    from_hex(rsa_sig_hex, want, sizeof want);
+    ok = ccrsa_sign_pkcs1v15(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
+         memcmp(rsa_sig, want, sizeof want) == 0;
+    ok = ok && ccrsa_sign_pkcs1v15(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
+         memcmp(rsa_sig, want, sizeof want) == 0;
+    check(ok, "RSA PKCS#1 v1.5 CRT and direct signatures match the OpenSSL vector");
+}
+
+static void guard_srp(void)
+{
+    const struct ccdigest_info *di = &ccsha1_ltc_di;
+    uint8_t s[16], k[20], x[20], a[32], b[32], u[20];
+    uint8_t v[128], A[128], B[128], S1[128], S2[128];
+    uint8_t want_k[20], want_x[20], want_a[32], want_b[32], want_u[20];
+    uint8_t want_v[128], want_A[128], want_B[128], want_S[128];
+    int ok;
+
+    from_hex(rfc_srp_s, s, sizeof s);
+    from_hex(rfc_srp_k, want_k, sizeof want_k);
+    from_hex(rfc_srp_x, want_x, sizeof want_x);
+    from_hex(rfc_srp_v, want_v, sizeof want_v);
+    from_hex(rfc_srp_a, want_a, sizeof want_a);
+    from_hex(rfc_srp_b, want_b, sizeof want_b);
+    from_hex(rfc_srp_u, want_u, sizeof want_u);
+    from_hex(rfc_srp_A, want_A, sizeof want_A);
+    from_hex(rfc_srp_B, want_B, sizeof want_B);
+    from_hex(rfc_srp_S, want_S, sizeof want_S);
+    memcpy(a, want_a, sizeof a);
+    memcpy(b, want_b, sizeof b);
+
+    ok = ccsrp_k(di, srp_gp, k) == 0 && memcmp(k, want_k, sizeof k) == 0;
+    ok = ok && ccsrp_x(di, s, sizeof s, "alice", 5, "password123", 11, x) == 0 &&
+         memcmp(x, want_x, sizeof x) == 0;
+    ok = ok && ccsrp_verifier(srp_gp, x, sizeof x, v) == 0 &&
+         memcmp(v, want_v, sizeof v) == 0;
+    ok = ok && ccsrp_client_public(srp_gp, a, sizeof a, A) == 0 &&
+         memcmp(A, want_A, sizeof A) == 0;
+    ok = ok && ccsrp_server_public(srp_gp, k, sizeof k, v, b, sizeof b, B) == 0 &&
+         memcmp(B, want_B, sizeof B) == 0;
+    ok = ok && ccsrp_u(di, A, B, srp_gp->n_len, u) == 0 &&
+         memcmp(u, want_u, sizeof u) == 0;
+    ok = ok && ccsrp_client_secret(srp_gp, B, k, sizeof k, x, sizeof x, a, sizeof a, u, sizeof u,
+                                   S1) == 0 &&
+         memcmp(S1, want_S, sizeof S1) == 0;
+    ok = ok && ccsrp_server_secret(srp_gp, A, v, u, sizeof u, b, sizeof b, S2) == 0 &&
+         memcmp(S2, want_S, sizeof S2) == 0 && memcmp(S1, S2, sizeof S1) == 0;
+    check(ok, "SRP-6a RFC 5054 Appendix B handshake matches the published values");
+}
+
 /* ------------------------------------------------------------------ */
 
 int main(void)
@@ -680,8 +992,9 @@ int main(void)
            SAMPLES_PER_CLASS, T_LEAK);
     printf("  (shared VM: absolute numbers are indicative, not a proof)\n");
 
-    setup_classes();
+    setup_classes(SAMPLES_PER_CLASS);
     init_pools();
+    init_slow_pools();
 
     /* A broken build must not be able to "pass" by timing nothing. */
     guard_aes();
@@ -690,6 +1003,8 @@ int main(void)
     guard_cts3();
     guard_rng();
     guard_der();
+    guard_rsa();
+    guard_srp();
     if (failed != 0) {
         printf("libcc_kext_ct: %d passed, %d failed\n", passed, failed);
         return 1;
@@ -712,12 +1027,21 @@ int main(void)
         snprintf(name, sizeof name, "%s_decrypt", sizes[aes_cur]);
         measure(name, op_aes_decrypt_block);
     }
+    measure("des_expand_key", op_des_expand_key);
     measure("des_ecb_encrypt", op_des_ecb_encrypt);
+    measure("des3_expand_key", op_des3_expand_key);
     measure("des3_ecb_encrypt", op_des3_ecb_encrypt);
     measure("cccmac_one_shot", op_cccmac_one_shot);
     measure("ccpad_cts3_encrypt", op_ccpad_cts3_encrypt);
     measure("ccrng_uniform", op_ccrng_uniform);
     measure("cck_der_decode", op_cck_der_decode);
+    measure_slow("rsa_sign_crt", op_rsa_sign_crt);
+    measure_slow("rsa_sign_direct", op_rsa_sign_direct);
+    measure_slow("srp_verifier", op_srp_verifier);
+    measure_slow("srp_client_public", op_srp_client_public);
+    measure_slow("srp_server_public", op_srp_server_public);
+    measure_slow("srp_client_secret", op_srp_client_secret);
+    measure_slow("srp_server_secret", op_srp_server_secret);
 
     printf("libcc_kext_ct: %d of %d entry points report a timing signal\n", leak_count,
            passed + failed);

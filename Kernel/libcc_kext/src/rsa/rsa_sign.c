@@ -275,7 +275,8 @@ static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint
 
     bn_mod_be(m1, emw, nwords, p, pwords);
     bn_mod_be(m2, emw, nwords, q, qwords);
-    if (ccbn_mod_exp(m1, m1, dp, p, pwords) == 0 && ccbn_mod_exp(m2, m2, dq, q, qwords) == 0) {
+    if (ccbn_mod_exp_secret(m1, m1, dp, p, pwords) == 0 &&
+        ccbn_mod_exp_secret(m2, m2, dq, q, qwords) == 0) {
         bn_mod_be(m2p, m2, qwords, p, pwords);
         bn_sub_mod_be(diff, m1, m2p, p, pwords);
         bn_mulmod_be(h, diff, qinv, p, pwords);

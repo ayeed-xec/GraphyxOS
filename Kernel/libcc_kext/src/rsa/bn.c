@@ -321,38 +321,49 @@ static void bn64_store(uint32_t *be, size_t len_words, const uint64_t *a)
     }
 }
 
+/* Modulus content checks branch on the modulus words, so they are kept apart
+   from the Montgomery setup: a caller whose modulus is a secret CRT prime
+   must not run them. */
+static int bn64_valid_public(const uint32_t *modulus, size_t len_words)
+{
+    uint32_t any = 0;
+
+    if (modulus == NULL || len_words == 0 || len_words > CCRSA_MAX_MODULUS_WORDS) {
+        return -1;
+    }
+    for (size_t i = 0; i + 1 < len_words; i++) {
+        any |= modulus[i];
+    }
+    if ((modulus[len_words - 1] & 1u) == 0 ||
+        (any == 0 && modulus[len_words - 1] < 3u)) {
+        return -1;
+    }
+    return 0;
+}
+
+/* Requires an odd modulus greater than one. Nothing here branches on or
+   indexes by the modulus bits: R = 2^(64k) mod n is reached from 1 by a fixed
+   64k doublings, so the modulus bit length is not observed. */
 static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_words)
 {
     uint64_t acc[BN_LIMBS];
     uint64_t inv = 1;
-    uint64_t any = 0;
-    size_t bits;
 
     if (modulus == NULL || len_words == 0 || len_words > CCRSA_MAX_MODULUS_WORDS) {
         return -1;
     }
     m->k = (len_words + 1) / 2;
     bn64_load(m->n, m->k, modulus, len_words);
-    for (size_t i = 1; i < m->k; i++) {
-        any |= m->n[i];
-    }
-    if ((m->n[0] & 1u) == 0 || (any == 0 && m->n[0] < 3u)) {
-        return -1;
-    }
     for (unsigned i = 0; i < 6; i++) {
         inv *= 2u - m->n[0] * inv;
     }
     m->n0 = 0u - inv;
 
-    bits = 64u * m->k;
-    while (((m->n[(bits - 1) / 64u] >> ((bits - 1) % 64u)) & 1u) == 0) {
-        bits--;
-    }
     for (size_t i = 0; i < m->k; i++) {
         m->one[i] = 0;
     }
-    m->one[(bits - 1) / 64u] = (uint64_t)1 << ((bits - 1) % 64u);
-    for (size_t i = bits - 1; i < 64u * m->k; i++) {
+    m->one[0] = 1;
+    for (size_t i = 0; i < 64u * m->k; i++) {
         bn64_double(m, m->one);
     }
 
@@ -382,8 +393,11 @@ static void bn64_finish(struct bn_mont *m, uint32_t *dst, size_t len_words, uint
     cc_clear(sizeof(*m), m);
 }
 
-int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
-                 size_t len_words)
+/* Windowed exponentiation that touches the modulus only through bn64_setup,
+   which is branchless in the modulus words. Used with a public modulus by
+   ccbn_mod_exp and with the secret CRT primes by ccbn_mod_exp_secret. */
+static int bn64_exp_private(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                            const uint32_t *modulus, size_t len_words)
 {
     struct bn_mont m;
     uint64_t table[BN_TABLE][BN_LIMBS];
@@ -437,6 +451,21 @@ int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const
     return 0;
 }
 
+int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
+                 size_t len_words)
+{
+    if (bn64_valid_public(modulus, len_words) != 0) {
+        return -1;
+    }
+    return bn64_exp_private(dst, base, exp, modulus, len_words);
+}
+
+int ccbn_mod_exp_secret(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                        const uint32_t *modulus, size_t len_words)
+{
+    return bn64_exp_private(dst, base, exp, modulus, len_words);
+}
+
 int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
                         const uint32_t *modulus, size_t len_words)
 {
@@ -447,7 +476,8 @@ int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp
     const uint64_t plain[BN_LIMBS] = {1};
     size_t top;
 
-    if (dst == NULL || base == NULL || exp == NULL || bn64_setup(&m, modulus, len_words) != 0) {
+    if (dst == NULL || base == NULL || exp == NULL || bn64_valid_public(modulus, len_words) != 0 ||
+        bn64_setup(&m, modulus, len_words) != 0) {
         return -1;
     }
     bn64_load(x, m.k, base, len_words);
@@ -476,6 +506,12 @@ int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp
 
 int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const uint32_t *modulus,
                  size_t len_words)
+{
+    return ccbn_mod_exp_ref(dst, base, exp, modulus, len_words);
+}
+
+int ccbn_mod_exp_secret(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                        const uint32_t *modulus, size_t len_words)
 {
     return ccbn_mod_exp_ref(dst, base, exp, modulus, len_words);
 }
