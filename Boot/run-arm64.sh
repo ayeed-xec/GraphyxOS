@@ -9,7 +9,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 set -C
 BUILD=${BOOT_BUILD_DIR:?set BOOT_BUILD_DIR to the directory build.sh printed}
 
-AAVMF_CODE=/usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+AAVMF_DIR=${AAVMF_DIR:-/usr/share/qemu-efi-aarch64}
+AAVMF_CODE=${AAVMF_CODE:-$AAVMF_DIR/QEMU_EFI.fd}
 IMAGE="$BUILD/esp-a64.img"
 LOG="$BUILD/serial-a64.log"
 MEM=1024

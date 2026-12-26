@@ -141,6 +141,9 @@ Tests/boot/exit-boot.sh
 step "boot loader: placement, arena, runtime regions, frequencies and seed (S04)"
 Tests/boot/handoff-units.sh
 
+step "boot scripts: firmware folders come from the environment"
+Tests/boot/firmware-dir.sh
+
 # AGENTS.md: a run builds into a new directory and reuses none, so cargo
 # writes into one of its own under BUILD_DIR (or build/). forge has no such
 # option: S01 has it write build/<target>/build.ninja in the tree it builds,
