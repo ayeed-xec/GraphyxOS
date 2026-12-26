@@ -237,6 +237,7 @@ jobs:
             Tests/boot/smoke-xnu-trustcache.sh
             Tests/boot/smoke-acpiplatform.sh
             Tests/boot/smoke-apfs.sh
+            Tests/boot/smoke-userland.sh
             Tests/boot/smoke-arm64.sh
             Tests/boot/smoke-xnu-arm64.sh
             Tests/boot/smoke-riscv64.sh

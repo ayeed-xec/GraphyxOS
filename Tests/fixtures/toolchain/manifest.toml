@@ -3,8 +3,8 @@
 
 # The S02 toolchain fixture: one C, one Objective-C and one assembler source,
 # compiled and linked by the stage-1 clang and ld64.lld for both Darwin targets.
-# Like hello, it is a Mach-O file that exits through a Linux system call
-# (GAP-07), so it checks the toolchain's output format, not a Darwin program.
+# It links to nothing and exits through a Linux system call, so it checks the
+# toolchain's output format, not a Darwin program.
 name    = "toolchain-fixture"
 layer   = "test"
 license = "BSD-2-Clause"
@@ -12,3 +12,9 @@ state   = "working"
 kind    = "executable"
 sources = ["main.c", "protocol.m", "start.S"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+ldflags = ["-e", "__start"]
+
+[flags.arm64-graphyx]
+ldflags = ["-e", "__start"]

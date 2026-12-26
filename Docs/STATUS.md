@@ -124,8 +124,8 @@ What exists, and whether it is a real implementation:
   byacc.
 - `Tools/ci/` — the gates (`gates.sh`), the licence policy and the pinned gate image
   (`Containerfile`, targets `gates` and `stage0`); the Mach-O assertion is inside forge.
-- `Tests/apps/hello`, `Tests/apps/hello-cli` — test programs that make Linux system
-  calls; neither is a Darwin program (GAP-07). Moved from `Apps/` by WP0.0.
+- `Tests/apps/hello`, `Tests/apps/hello-cli` — the smallest programs, linked to
+  libSystem and to libhello; `Tests/boot/smoke-userland.sh` runs both (ADR-187).
 - `Tests/probes/`, `Docs/spec/syscall/` — the spec room (WP0.10): a Mac runner, the
   request queue and seven system-call probes and specs; the probes ran on a Mac15,6
   (M3 Pro, macOS 26.3) and the specs cite them (WP0.10).
@@ -528,10 +528,10 @@ has since changed, the entry says so and points at the evidence.
   image against stage-1 LLVM `76b9aace…` at `4913e6e9c5` printed `test result: ok.
   151 passed; 0 failed`, `ok   header-edit`, `ok   forge-negative`, `test: 11 passed, 0
   failed, 0 skipped`, `sdk: 1 headers and 1 libraries` and `all gates passed`, exit
-  0, with no `no such sysroot directory` or `directory not found` warning in its log. Still open: `forge image` beyond its unit tests (no image exists),
-  and the riscv64-uefi link (ld.lld plus `elf2pe`) in the flag table. Neither is in
-  S01's done-when or the section 6 W0 criteria: `forge image` exists, has its unit tests
-  and reports `E-NOT-BUILT S09`, and the riscv64 loader is built by `Boot/build.sh`.
+  0, with no `no such sysroot directory` or `directory not found` warning in its log. Still open:
+  the riscv64-uefi link (ld.lld plus `elf2pe`) in the flag table. It is not in
+  S01's done-when or the section 6 W0 criteria: the riscv64 loader is built by
+  `Boot/build.sh`. `forge image` builds a root image since ADR-187.
   The 14 negative cases pass in the tree at `ad335f6fc7` (`forge negative tests: 14
   passed, 0 failed`, CI run 46330253714,
   gates job).
@@ -585,7 +585,10 @@ has since changed, the entry says so and points at the evidence.
   `<name>/<name>.a`.
 
 **S02 toolchain**
-- GAP-07 No Darwin program exists. Until crt1 and libSystem do, forge links every Darwin
+- GAP-07 **closed** (ADR-187): `Tests/apps/hello`, `Tests/apps/hello-cli` and the programs of
+  `Tests/images/userland` link to libSystem, enter at `main` and run on GRAPHYX
+  (`Tests/boot/smoke-userland.sh`, x86_64 and arm64). What it was: no Darwin program
+  existed. Until crt1 and libSystem did, forge linked every Darwin
   executable with `-e __start` (`flags.rs`), and a program that defines only `main`
   stops at `E-ENTRY` (the `no-entry` negative case). `Tests/apps/hello` and `Tests/apps/hello-cli` link
   as Mach-O for macOS 26.5, but they write and exit through Linux system calls (`syscall`
@@ -1166,6 +1169,12 @@ On both architectures the collection also carries `apfs.kext` (ADR-186), and
 `Tests/boot/smoke-apfs.sh` boots it from an APFS root that `Boot/mkapfs` wrote,
 plain and compressed (patchseries `mockfs-only-macho`: mockfs took any root
 device, so an APFS one was served as `/sbin/launchd`).
+Dynamically linked programs run on both (ADR-187): `Tests/boot/smoke-userland.sh`
+boots the root that `forge image userland` builds, with dyld, libSystem and the
+libraries of `/usr/lib/system` at their macOS paths, each signed and in the trust
+cache. Its init runs hello, hello-cli and the checks of memory, threads, queues,
+loaded images and processes (fork, exec, spawn, signals). There is no launchd, shell
+or shared cache yet, and no crash reporter reads the report of a program that dies.
 One CPU only, enforced: `run-xnu-arm64.sh` refuses `--smp` other than 1 and
 the loader refuses an FDT with more than one `cpu@` node (the device tree
 names cpu0 alone, `GICv3` sets `ICC_BPR1_EL1`/`ICC_IGRPEN1_EL1` on the boot
@@ -1575,7 +1584,7 @@ that backs it:
   and a negative case). `forge test` runs every `Tests/**/test.toml` of kind `script`,
   `host` or `qemu` (a qemu test runs a boot script until S09 builds images; a file
   without `kind` is a schema fixture), and `forge image`
-  validates `Tests/images/<name>` or `Images/<name>` before reporting E-NOT-BUILT S09.
+  builds `Tests/images/<name>` or `Images/<name>` (ADR-187).
   `symbolicate` (S34) reports E-NOT-BUILT and exits 3, which CI asserts. The boot
   collection moved to the `Tools/kernelcache` crate (ADR-84 step 1), so `forge kernelcache`
   is gone. `codesign` (S12) is built: `forge codesign [--verify] [--identifier <id>]`

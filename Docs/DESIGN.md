@@ -199,7 +199,7 @@ graphyx/
 ├── Tests/
 │   ├── conformance/<Framework>/  behavior tests run on macOS and on GRAPHYX
 │   ├── apps/                     the app corpus with launch scripts
-│   └── gates, host, kexts, forge, tools, boot, iig, probes, fixtures, toolchain, userland
+│   └── gates, host, kexts, forge, tools, boot, iig, probes, fixtures, images, toolchain, userland
 └── Images/                       not created yet: assembled OS images
 ```
 

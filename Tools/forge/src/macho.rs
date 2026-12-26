@@ -46,6 +46,75 @@ pub fn cpu(arch: &str) -> Option<&'static str> {
     }
 }
 
+/// A library, or the dynamic linker, that a file asks for by its install name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Load {
+    pub name: String,
+    /// The file works without it (`LC_LOAD_WEAK_DYLIB`).
+    pub weak: bool,
+}
+
+const LC_LOAD_DYLIB: u32 = 0xc;
+const LC_LOAD_DYLINKER: u32 = 0xe;
+const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
+const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+const LC_LOAD_UPWARD_DYLIB: u32 = 0x8000_0023;
+
+/// What the load commands of a 64-bit little-endian Mach-O file ask dyld to load.
+pub fn loads(path: &Path) -> Result<Vec<Load>, String> {
+    let data = std::fs::read(path).map_err(|e| format!("error: read {}: {e}", path.display()))?;
+    loads_of(&data).map_err(|e| format!("error: E-FORMAT: {}: {e}", path.display()))
+}
+
+fn loads_of(data: &[u8]) -> Result<Vec<Load>, String> {
+    const HEADER: usize = 32;
+    let word = |at: usize| -> Option<u32> {
+        let bytes = data.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    if word(0) != Some(0xfeed_facf) || data.len() < HEADER {
+        return Err(String::from("is not a 64-bit Mach-O file"));
+    }
+    let count = word(16).unwrap_or(0);
+    let end = word(20)
+        .map(|size| HEADER + size as usize)
+        .filter(|&end| end <= data.len())
+        .ok_or("its load commands run past the end of the file")?;
+    let mut found = Vec::new();
+    let mut at = HEADER;
+    for _ in 0..count {
+        let size = word(at + 4).unwrap_or(0) as usize;
+        if size < 8 || at + size > end {
+            return Err(String::from("a load command has a bad cmdsize"));
+        }
+        let command = word(at).unwrap_or(0);
+        if matches!(
+            command,
+            LC_LOAD_DYLIB
+                | LC_LOAD_DYLINKER
+                | LC_LOAD_WEAK_DYLIB
+                | LC_REEXPORT_DYLIB
+                | LC_LOAD_UPWARD_DYLIB
+        ) {
+            // The name's offset is the first field of either command.
+            let start = word(at + 8).unwrap_or(0) as usize;
+            let name = data[at..at + size]
+                .get(start..)
+                .filter(|_| start >= 12)
+                .and_then(|text| text.split(|&b| b == 0).next())
+                .and_then(|text| std::str::from_utf8(text).ok())
+                .filter(|text| !text.is_empty())
+                .ok_or("a load command has no name")?;
+            found.push(Load {
+                name: name.to_string(),
+                weak: command == LC_LOAD_WEAK_DYLIB,
+            });
+        }
+        at += size;
+    }
+    Ok(found)
+}
+
 pub fn check(path: &Path, expect: &Expect) -> Result<(), String> {
     let fail = |why: String| format!("error: E-FORMAT: {}: {why}", path.display());
     let mut magic = [0u8; 4];
@@ -639,6 +708,65 @@ Load command 11
         build_version: true,
         dylinker: true,
     };
+
+    fn with_commands(commands: &[(u32, &str)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (command, name) in commands {
+            let size = (24 + name.len() + 1).next_multiple_of(8);
+            let start = body.len();
+            for word in [*command, size as u32, 24] {
+                body.extend_from_slice(&word.to_le_bytes());
+            }
+            body.resize(start + 24, 0);
+            body.extend_from_slice(name.as_bytes());
+            body.resize(start + size, 0);
+        }
+        let mut data = vec![0u8; 32];
+        data[0..4].copy_from_slice(&0xfeed_facf_u32.to_le_bytes());
+        data[16..20].copy_from_slice(&(commands.len() as u32).to_le_bytes());
+        data[20..24].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        data.extend(body);
+        data
+    }
+
+    #[test]
+    fn the_loads_of_a_file_are_read() {
+        let data = with_commands(&[
+            (0xd, "/usr/lib/itself"),
+            (LC_LOAD_DYLINKER, "/usr/lib/dyld"),
+            (LC_LOAD_DYLIB, "/usr/lib/libSystem.B.dylib"),
+            (LC_LOAD_WEAK_DYLIB, "/usr/lib/weak"),
+            (LC_REEXPORT_DYLIB, "/a"),
+            (LC_LOAD_UPWARD_DYLIB, "/b"),
+        ]);
+        let found = loads_of(&data).expect("reads");
+        let names: Vec<&str> = found.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "/usr/lib/dyld",
+                "/usr/lib/libSystem.B.dylib",
+                "/usr/lib/weak",
+                "/a",
+                "/b"
+            ]
+        );
+        assert_eq!(found.iter().filter(|l| l.weak).count(), 1);
+    }
+
+    #[test]
+    fn a_damaged_file_has_no_loads() {
+        let good = with_commands(&[(LC_LOAD_DYLIB, "/usr/lib/x")]);
+        assert!(loads_of(&good).is_ok());
+        assert!(loads_of(&good[..good.len() - 1]).is_err());
+        assert!(loads_of(&good[..20]).is_err());
+        assert!(loads_of(b"\x7fELF").is_err());
+        for (at, value) in [(36, 4u32), (36, 4096), (40, 8), (40, 4096), (16, 2)] {
+            let mut bad = good.clone();
+            bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(loads_of(&bad).is_err(), "{value} at {at}");
+        }
+    }
 
     #[test]
     fn a_dynamic_linker_for_the_target_passes() {

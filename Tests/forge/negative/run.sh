@@ -199,7 +199,7 @@ kind = "executable"
 license = "BSD-2-Clause"
 state = "experimental"
 sources = ["main.c"]' apps/bare/main.c '/* no licence header here */
-int main(void) { return 0; }'
+int other(void) { return 0; }'
 
 # A copyleft identifier is not on the ADR-24 allowlist.
 case_with_source gpl-header E-LICENSE apps/copyleft 'name = "copyleft"
@@ -208,7 +208,7 @@ kind = "executable"
 license = "BSD-2-Clause"
 state = "experimental"
 sources = ["main.c"]' apps/copyleft/main.c '// SPDX-License-Identifier: GPL-2.0-or-later
-int main(void) { return 0; }'
+int other(void) { return 0; }'
 
 # A Darwin target must never see a header that exists only on the build host:
 # the include path is the target sysroot, not /usr/include (S01, GAP-06).
@@ -311,21 +311,20 @@ else
     bad "empty-link: expected E-SCHEMA, got: $(tail -1 "$WORK/out")"
 fi
 
-# Until crt1 and libSystem exist (GAP-07) a Darwin executable enters at
-# __start; one that defines only main must fail with forge's own code rather
-# than a bare linker error.
+# A program without main must fail with forge's own code rather than a bare
+# linker error.
 tree="$WORK/no-entry"
-mkdir -p "$tree/apps/main-only"
-printf '%s\n' 'name = "main-only"
+mkdir -p "$tree/apps/no-main"
+printf '%s\n' 'name = "no-main"
 layer = "apps"
 kind = "executable"
 license = "BSD-2-Clause"
 state = "experimental"
-sources = ["main.c"]' >"$tree/apps/main-only/manifest.toml"
+sources = ["main.c"]' >"$tree/apps/no-main/manifest.toml"
 printf '%s\n' '// SPDX-License-Identifier: BSD-2-Clause
-int main(void) { return 0; }' >"$tree/apps/main-only/main.c"
+int other(void) { return 0; }' >"$tree/apps/no-main/main.c"
 if "$FORGE" --root "$tree" build -t x86_64-graphyx >"$WORK/out" 2>&1; then
-    bad "no-entry: forge build linked an executable without __start"
+    bad "no-entry: forge build linked an executable without main"
 elif grep -q -- "E-ENTRY" "$WORK/out"; then
     ok
 else

@@ -51,6 +51,9 @@ UNKNOWN_CDHASH_FILE=${XNU_CDHASH_UNKNOWN:-$UNKNOWN.cdhash}
 need "cdhash file" "$UNKNOWN_CDHASH_FILE" XNU_CDHASH_UNKNOWN
 UNSIGNED=${XNU_RAMDISK_UNSIGNED:-$(dirname "$RAMDISK")/t0/t0-x86_64}
 need "unsigned T0" "$UNSIGNED" XNU_RAMDISK_UNSIGNED
+# How many entries the image says it has (Tools/tcsign): one for each signed program
+# and library that the boot tests run.
+ENTRIES=$(od -An -tu4 -j12 -N4 "$TRUSTCACHE" | tr -d ' ')
 read -r UNKNOWN_CDHASH <"$UNKNOWN_CDHASH_FILE"
 [[ $UNKNOWN_CDHASH =~ ^[0-9a-f]{40}$ ]] || {
 	echo "smoke-xnu-trustcache: $UNKNOWN_CDHASH_FILE does not hold a cdhash" >&2
@@ -108,7 +111,7 @@ boot tampered "$RAMDISK" "$TAMPERED" 'failed to load static trust cache module: 
 	'panic.*failed to load static trust cache module: 0'
 
 boot unknown "$UNKNOWN" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
-	'Image4: static trust cache loaded: 3 entries, key id 2' \
+	"Image4: static trust cache loaded: $ENTRIES entries, key id 2" \
 	'loaded external trust cache module: 0' \
 	'BSD root: md0' \
 	"Image4: cdhash $UNKNOWN_CDHASH is in no trust cache: refused" \
@@ -116,7 +119,7 @@ boot unknown "$UNKNOWN" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
 	'panic.*unexpected SIGKILL of launchd .*namespace 9 code 0x8'
 
 boot unsigned "$UNSIGNED" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
-	'Image4: static trust cache loaded: 3 entries, key id 2' \
+	"Image4: static trust cache loaded: $ENTRIES entries, key id 2" \
 	'BSD root: md0' \
 	'Image4: exec of launchd refused: no accepted code signature' \
 	'panic.*unexpected SIGKILL of launchd .*namespace 9 code 0x8'

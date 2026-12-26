@@ -1,0 +1,120 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/* fork, exec, spawn, pipes and signals. */
+
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "check.h"
+
+extern char **environ;
+
+static int at_fork[3];
+
+static void before(void)
+{
+    at_fork[0]++;
+}
+
+static void in_parent(void)
+{
+    at_fork[1]++;
+}
+
+static void in_child(void)
+{
+    at_fork[2]++;
+}
+
+/* The status with which the child ends, or 128 and the signal that ended it. */
+static int end_of(pid_t child)
+{
+    int status;
+
+    if (child <= 0 || waitpid(child, &status, 0) != child)
+        return -1;
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
+/* What the program writes to its output. */
+static int says(char *const *arguments, const char *wanted)
+{
+    char text[256];
+    size_t length = 0;
+    ssize_t n;
+    int ends[2];
+    posix_spawn_file_actions_t actions;
+    pid_t child;
+    int error;
+
+    if (pipe(ends) != 0)
+        return 0;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+    posix_spawn_file_actions_addclose(&actions, ends[0]);
+    posix_spawn_file_actions_addclose(&actions, ends[1]);
+    error = posix_spawn(&child, arguments[0], &actions, NULL, arguments, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[1]);
+    while (length < sizeof(text) - 1 &&
+           (n = read(ends[0], text + length, sizeof(text) - 1 - length)) > 0)
+        length += (size_t)n;
+    text[length] = 0;
+    close(ends[0]);
+    return error == 0 && end_of(child) == 0 && strcmp(text, wanted) == 0;
+}
+
+int main(int argc, char **argv)
+{
+    char *const hello[] = {"/bin/hello", "x", NULL};
+    char *const missing[] = {"/bin/missing", NULL};
+    pid_t child;
+
+    if (argc == 2 && strcmp(argv[1], "again") == 0)
+        return getenv("AGAIN") != NULL && strcmp(getenv("AGAIN"), "yes") == 0 ? 17 : 18;
+
+    CHECK(getenv("HOME") != NULL && strcmp(getenv("HOME"), "/") == 0);
+    CHECK(pthread_atfork(before, in_parent, in_child) == 0);
+    fflush(stdout);
+    child = fork();
+    if (child == 0) {
+        /* malloc and stdio have to work here too. */
+        char *text = malloc(100);
+
+        snprintf(text, 100, "%d%d%d", at_fork[0], at_fork[1], at_fork[2]);
+        _exit(strcmp(text, "101") == 0 && getppid() != getpid() ? 5 : 6);
+    }
+    CHECK(end_of(child) == 5);
+    CHECK(at_fork[0] == 1 && at_fork[1] == 1 && at_fork[2] == 0);
+
+    child = fork();
+    if (child == 0) {
+        setenv("AGAIN", "yes", 1);
+        execl(argv[0], argv[0], "again", NULL);
+        _exit(1);
+    }
+    CHECK(end_of(child) == 17);
+
+    CHECK(says(hello, "hello: /bin/hello was started with 2 arguments\n"));
+    CHECK(posix_spawn(&child, missing[0], NULL, NULL, missing, environ) == ENOENT);
+
+    child = fork();
+    if (child == 0) {
+        for (;;)
+            pause();
+    }
+    CHECK(kill(child, SIGTERM) == 0);
+    CHECK(end_of(child) == 128 + SIGTERM);
+    child = fork();
+    if (child == 0)
+        abort();
+    CHECK(end_of(child) == 128 + SIGABRT);
+    return finish("processes");
+}
