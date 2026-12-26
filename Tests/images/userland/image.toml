@@ -30,3 +30,8 @@ components = ["dyld", "libplugin"]
 "/tmp" = "private/tmp"
 "/var" = "private/var"
 "/usr/lib/libSystem.dylib" = "libSystem.B.dylib"
+
+[files]
+# The terminfo database sh's line editing reads through libncurses (ADR-190).
+# A generate output lands at build/<target>/<component>/gen/<name>.
+"/usr/share/terminfo" = "ncurses:gen/terminfo"

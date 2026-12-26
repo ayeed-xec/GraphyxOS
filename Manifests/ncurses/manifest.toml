@@ -206,3 +206,13 @@ cflags = ["-DNCURSES_WANT_BASEABI"]
 
 [flags.arm64-graphyx]
 cflags = ["-DNCURSES_WANT_BASEABI"]
+
+# The terminfo database the image ships at /usr/share/terminfo: the tree's own
+# misc/terminfo.src compiled by the host tic through `forge tic` (ADR-190).
+# One output, the whole letter tree, because tic names none of its files ahead
+# of the run.
+[[generate]]
+outputs = ["terminfo"]
+inputs  = ["misc/terminfo.src"]
+tool    = "forge"
+argv    = ["tic", "$out", "$in"]

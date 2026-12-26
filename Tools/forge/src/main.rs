@@ -22,6 +22,7 @@ mod scan;
 mod sdkfw;
 mod syscalls;
 mod testrun;
+mod tic;
 mod vendors;
 mod xcode;
 mod xcrun;
@@ -63,7 +64,8 @@ usage: forge audit [license|size] [-t <target>]
 usage: forge codesign [--verify | --cdhash] [--identifier <id>] <mach-o>...
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
-usage: forge stage <from> <to>   (internal: run by ninja's stage edges)";
+usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
+usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)";
 
 fn help() -> ! {
     println!("forge — the GRAPHYX build tool\n\n{USAGE}");
@@ -264,6 +266,17 @@ fn main() {
     // (Tools/forge/src/libc_features.rs).
     if cmd_arg == "libc-features" {
         report(libc_features::run(&args));
+        return;
+    }
+
+    // ninja's `generate` edges of ncurses run this: the terminfo database the
+    // image ships at /usr/share/terminfo, from the tree's own terminfo.src
+    // (Tools/forge/src/tic.rs, ADR-190).
+    if cmd_arg == "tic" {
+        match args.as_slice() {
+            [out, src] => report(tic::run(out, src)),
+            _ => usage(),
+        }
         return;
     }
 

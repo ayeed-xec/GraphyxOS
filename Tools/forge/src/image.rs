@@ -43,6 +43,11 @@ pub struct Spec {
     /// Path -> what the symbolic link there says.
     #[serde(default)]
     pub links: BTreeMap<String, String>,
+    /// Path -> "<component>:<path in its build>". A file, or a directory and
+    /// all below it, copied as it is: not Mach-O, so neither signed nor in the
+    /// trust cache. The build makes it with a generate step or a rule.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
 }
 
 impl Spec {
@@ -60,6 +65,7 @@ impl Spec {
             .keys()
             .chain(spec.directories.keys())
             .chain(spec.links.keys())
+            .chain(spec.files.keys())
         {
             check_path(path).map_err(|e| format!("error: E-SCHEMA: {e}"))?;
             if !seen.insert(path) {
@@ -71,18 +77,41 @@ impl Spec {
                 format!("error: E-SCHEMA: '{mode}', the mode of '{path}', is not octal")
             })?;
         }
+        for (path, value) in &spec.files {
+            if file_source(value).is_none() {
+                return Err(format!(
+                    "error: E-SCHEMA: '{value}', the file at '{path}', is not '<component>:<relative path>'"
+                ));
+            }
+        }
         Ok(spec)
     }
 
     /// What to build for this image.
     pub fn components(&self) -> Vec<String> {
-        let names: BTreeSet<&String> = self
+        let names: BTreeSet<&str> = self
             .components
             .iter()
-            .chain(self.programs.values())
+            .map(String::as_str)
+            .chain(self.programs.values().map(String::as_str))
+            .chain(
+                self.files
+                    .values()
+                    .map(|value| &value[..value.find(':').expect("the schema checked it")]),
+            )
             .collect();
-        names.into_iter().cloned().collect()
+        names.into_iter().map(str::to_string).collect()
     }
+}
+
+/// "<component>:<relative path>": the component whose build holds the file,
+/// and where below it, without '.', '..' or empty parts.
+fn file_source(text: &str) -> Option<(&str, &str)> {
+    let (component, from) = text.split_once(':')?;
+    let parts = |path: &str| path.split('/').all(|p| !matches!(p, "" | "." | ".."));
+    let name =
+        !component.is_empty() && component != "." && component != ".." && !component.contains('/');
+    (name && !from.is_empty() && !from.starts_with('/') && parts(from)).then_some((component, from))
 }
 
 /// A path of the volume names one place below its root, in one spelling.
@@ -284,6 +313,20 @@ pub fn make(
         let cdhash = codesign::sign_and_hash(&file, &identifier)?;
         hashes.push_str(&format!("{cdhash} {path}\n"));
     }
+    for (path, value) in &spec.files {
+        if files.contains_key(path) {
+            return Err(format!(
+                "error: E-IMAGE: a Mach-O file and the data file {value} are both at {path}"
+            ));
+        }
+        let (component, from) = file_source(value).expect("the schema checked it");
+        let source = build_dir.join(component).join(from);
+        if let Some((parent, _)) = path.rsplit_once('/') {
+            directory(&root, parent)?;
+        }
+        copy_data(&source, &below(&root, path))
+            .map_err(|e| format!("error: E-IMAGE: {path}: {e}"))?;
+    }
     for (path, to) in &spec.links {
         if let Some((parent, _)) = path.rsplit_once('/') {
             directory(&root, parent)?;
@@ -309,6 +352,33 @@ fn below(root: &Path, path: &str) -> PathBuf {
 fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .map_err(|e| format!("error: set the mode of {}: {e}", path.display()))
+}
+
+/// Copies a data file, or a directory and all below it, with the modes 644
+/// for files and 755 for directories whatever the umask here is.
+fn copy_data(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = std::fs::metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    if meta.is_dir() {
+        std::fs::create_dir(to).map_err(|e| format!("create {}: {e}", to.display()))?;
+        set_mode(to, 0o755)?;
+        let mut entries = std::fs::read_dir(from)
+            .map_err(|e| format!("read {}: {e}", from.display()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("read {}: {e}", from.display()))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            copy_data(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if meta.is_file() {
+        std::fs::copy(from, to).map_err(|e| format!("copy {}: {e}", from.display()))?;
+        set_mode(to, 0o644)?;
+    } else {
+        return Err(format!(
+            "{} is neither a file nor a directory",
+            from.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Makes the directory and those above it, each with the mode 755 whatever the
@@ -384,6 +454,57 @@ mod tests {
         assert_eq!(spec.components(), vec!["dyld", "init"]);
         assert_eq!(mode_of(&spec.directories["/private/tmp"]), Some(0o1777));
         assert!(spec.compress);
+    }
+
+    #[test]
+    fn data_files_name_a_component_and_build_it() {
+        let text =
+            format!("{USERLAND}[files]\n\"/usr/share/terminfo\" = \"ncurses:gen/terminfo\"\n");
+        let spec = Spec::parse(&text).expect("parses");
+        assert_eq!(
+            spec.components(),
+            vec!["dyld", "init", "ncurses"],
+            "a component named only by a data file is built too"
+        );
+        assert_eq!(
+            file_source("ncurses:gen/terminfo"),
+            Some(("ncurses", "gen/terminfo"))
+        );
+        for bad in [
+            "ncurses",
+            "ncurses:",
+            ":gen",
+            "ncurses:../x",
+            "a/b:x",
+            "ncurses:/x",
+        ] {
+            let text = format!("{USERLAND}[files]\n\"/usr/share/terminfo\" = \"{bad}\"\n");
+            let err = Spec::parse(&text).expect_err(bad);
+            assert!(
+                err.contains("E-SCHEMA") && err.contains("not '<component>:<relative path>'"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn data_files_copy_a_tree_with_fixed_modes() {
+        let dir = std::env::temp_dir().join(format!("forge-image-data-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("from/x")).unwrap();
+        std::fs::write(dir.join("from/x/entry"), "data").unwrap();
+        copy_data(&dir.join("from"), &dir.join("to")).unwrap();
+        let copied = dir.join("to/x/entry");
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "data");
+        let mode = std::fs::metadata(&copied).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let mode = std::fs::metadata(dir.join("to/x"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755);
+        assert!(copy_data(&dir.join("absent"), &dir.join("to2")).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

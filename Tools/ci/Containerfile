@@ -84,6 +84,8 @@ RUN printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: no
 # installed from apt. No GCC, bison or flex (ADR-17, ADR-24). GNU make and
 # tcsh (BSD-3-Clause) are host programs for Kernel/make.sh alone: xnu's own
 # Makefiles need make, and SETUP/config/doconf is a csh script (ADR-60, ADR-69).
+# ncurses-bin supplies the host tic that compiles the terminfo source into the
+# userland image's /usr/share/terminfo (ADR-190); ncurses is not GPL.
 RUN set -e; apt_try=0; \
     until apt-get -o Acquire::Retries=8 update \
        && apt-get -o Acquire::Retries=8 install -y --no-install-recommends \
@@ -93,7 +95,7 @@ RUN set -e; apt_try=0; \
             libc6-dev-riscv64-cross libgcc-13-dev-riscv64-cross \
             ovmf qemu-efi-aarch64 qemu-efi-riscv64 opensbi \
             git curl ca-certificates openssl python3 shellcheck file jq make tcsh \
-            zlib1g-dev \
+            ncurses-bin zlib1g-dev \
        && apt-get -o Acquire::Retries=8 -y --allow-downgrades dist-upgrade; do \
         apt_try=$((apt_try + 1)); \
         [ "${apt_try}" -lt 8 ] || { echo "snapshot unreachable after ${apt_try} attempts"; exit 1; }; \

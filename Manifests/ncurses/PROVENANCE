@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
-* Imported from GitHub: apple-oss-distributions/ncurses.git
+* Upstream URL: https://github.com/apple-oss-distributions/ncurses
 * Tag: ncurses-79
 * Commit: 1d2f7b26157890a542d967be0d1236e7a97f8f5b
 * License: MIT (ncurses X11-style permission notice; COPYING)
@@ -9,4 +9,8 @@
   (not built or installed; test/package and Ada95/package carry Debian GPL
   licence notices, and progs builds tic which GRAPHYX does not ship), of
   ncurses/package/debian* (Debian GPL packaging notices), and of
-  config.guess/config.sub (unused by the forge build).
+  config.guess/config.sub (unused by the forge build). The committed
+  ncurses/gen/ sources and headers are the ones Apple's xcodescripts
+  (bootstrap_sources.sh, bootstrap_headers.sh, derived_sources.sh,
+  derived_headers.sh) generate from include/Caps; Manifests/ncurses lists
+  them in sources like any other file.

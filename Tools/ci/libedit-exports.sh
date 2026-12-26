@@ -104,15 +104,15 @@ for arch in "${archs[@]}"; do
         echo "error: libedit $arch: expected $built exports, found $exported" >&2
         if [ -n "$missing" ]; then
             echo "error: listed but missing from the dylib:" >&2
-            printf '  %s\n' $missing >&2
+            printf '%s\n' "$missing" | sed 's/^/  /' >&2
         fi
         if [ -n "$unlisted" ]; then
             echo "error: exported but not listed:" >&2
-            printf '  %s\n' $unlisted >&2
+            printf '%s\n' "$unlisted" | sed 's/^/  /' >&2
         fi
         if [ -n "$leaked" ]; then
             echo "error: private symbols exported (named in unexports):" >&2
-            printf '  %s\n' $leaked >&2
+            printf '%s\n' "$leaked" | sed 's/^/  /' >&2
         fi
     fi
     rm -f "$actual"

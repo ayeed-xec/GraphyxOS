@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
-* Imported from GitHub: apple-oss-distributions/libedit.git
+* Upstream URL: https://github.com/apple-oss-distributions/libedit
 * Tag: libedit-65
 * Commit: 6e1e17138f87866e5605c809019d7d0c30801fe9
 * Tree: Libraries/libedit
-* Licence: BSD-3-Clause
-* Kept: the whole tagged tree; the patch series drops the curses headers
-  and the wide-character paths from config.h and links libtermcap.
+* License: BSD-3-Clause
+* Local patches: none
+* Kept: the whole tagged tree, unmodified. Its config.h enables WIDECHAR and
+  the curses.h/term.h headers as Apple builds it, so libedit links libncurses
+  (libncurses.5.4.dylib); private symbols are hidden with
+  Libraries/libedit/unexports (ADR-190).
