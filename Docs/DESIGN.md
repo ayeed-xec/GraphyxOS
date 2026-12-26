@@ -113,7 +113,7 @@ graphyx/
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
-├── Boot/                         loader, elf2pe, mkfat, mkkernel, testkernel, include
+├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, testkernel, include
 ├── Libraries/                    → /usr/lib
 │   ├── libSystem/  objc4/  libcorecrypto/  libhello/
 │   ├── dyld/  Libc/  libclosure/  compiler-rt/  libmalloc/  libplatform/  libpthread/

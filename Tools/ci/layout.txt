@@ -61,6 +61,7 @@ dir   Boot
 part  Boot/elf2pe
 part  Boot/include
 part  Boot/loader
+part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
 part  Boot/testkernel

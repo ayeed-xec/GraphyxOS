@@ -4638,3 +4638,25 @@ ADR-115 and ADR-125 for these libraries.
   When objc4 is built, libclosure goes back to `HAVE_OBJC=1`, with its class aliases and an
   upward link to libobjc.
 - **Rollback.** Revert this change; the guards and allowances come back with it.
+
+### ADR-185 — The root image is APFS, written by our own `Boot/mkapfs`
+
+**Accepted.** macOS 26.5 starts from an APFS volume, so ours does too. The
+image is made by `Boot/mkapfs`, a host tool written from
+`Docs/design/apfs/on-disk-format.md` and the images macOS made for
+`Tests/fixtures/apfs`; it shares only the checksum and name-hash code with
+`Kernel/libapfs`.
+
+- One transaction writes everything, so the free queues are empty and each file
+  is one run of blocks.
+- The bytes depend on the directory alone: names are sorted,
+  `SOURCE_DATE_EPOCH` limits times, and the UUIDs come from the contents.
+- Everything belongs to root:wheel. A name that is not UTF-8, two names the
+  volume cannot tell apart, and anything but a file, a directory or a symbolic
+  link are errors.
+- `Tests/host/mkapfs` reads each image back, accounts for every block without
+  the library, and on macOS has `fsck_apfs` judge it.
+
+Where the published format leaves a size open (the checkpoint rings, the free
+queues' node limits), the values are those macOS used at 32, 64 and 576 MiB,
+and grow with the container beyond that.
