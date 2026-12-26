@@ -73,35 +73,50 @@ static void be_words_to_bytes(const uint32_t *in, size_t nwords, size_t out_len,
     }
 }
 
-static int bn_cmp_be(const uint32_t *a, const uint32_t *b, size_t n)
+static uint32_t bn_borrow_be(const uint32_t *a, const uint32_t *b, size_t n)
 {
-    for (size_t i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
-            return a[i] > b[i] ? 1 : -1;
-        }
+    uint64_t borrow = 0;
+
+    for (size_t i = n; i-- > 0;) {
+        uint64_t d = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
+        borrow = (d >> 63) & 1u;
     }
-    return 0;
+    return (uint32_t)borrow;
+}
+
+/* a -= (b & mask), word by word; the final borrow is dropped. */
+static void bn_sub_mask_be(uint32_t *a, const uint32_t *b, size_t n, uint32_t mask)
+{
+    uint64_t borrow = 0;
+
+    for (size_t i = n; i-- > 0;) {
+        uint64_t d = (uint64_t)a[i] - ((uint64_t)b[i] & mask) - borrow;
+        a[i] = (uint32_t)d;
+        borrow = (d >> 63) & 1u;
+    }
+}
+
+/* r -= m when `force` is set or r >= m; `force` is a carry out of a word. */
+static void bn_reduce_once_be(uint32_t *r, const uint32_t *m, size_t n, uint32_t force)
+{
+    uint32_t borrow = bn_borrow_be(r, m, n);
+    uint32_t mask = 0u - ((force & 1u) | (borrow ^ 1u));
+
+    bn_sub_mask_be(r, m, n, mask);
 }
 
 /* r = (r << 1) + bit mod m for r < m. The carry out of the shift and the
  * borrow out of the subtraction are both one word and cancel each other. */
 static void bn_shift_add_bit_mod(uint32_t *r, const uint32_t *m, size_t n, uint32_t bit)
 {
-    uint32_t carry = bit;
+    uint32_t carry = bit & 1u;
 
     for (size_t i = n; i-- > 0;) {
         uint32_t next = r[i] >> 31;
         r[i] = (uint32_t)(r[i] << 1) | carry;
         carry = next;
     }
-    if (carry != 0 || bn_cmp_be(r, m, n) >= 0) {
-        uint64_t borrow = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t d = (uint64_t)r[i] - (uint64_t)m[i] - borrow;
-            r[i] = (uint32_t)d;
-            borrow = (d >> 63) & 1u;
-        }
-    }
+    bn_reduce_once_be(r, m, n, carry);
 }
 
 /* out = src mod m, bit by bit from the top of `src`. */
@@ -116,24 +131,18 @@ static void bn_mod_be(uint32_t *out, const uint32_t *src, size_t srcn, const uin
     }
 }
 
-/* r = r + a mod m for r, a < m. */
-static void bn_add_mod_be(uint32_t *r, const uint32_t *a, const uint32_t *m, size_t n)
+/* r = r + (a & mask) mod m for r, a < m. */
+static void bn_add_mod_be_masked(uint32_t *r, const uint32_t *a, const uint32_t *m, size_t n,
+                                 uint32_t mask)
 {
     uint32_t carry = 0;
 
     for (size_t i = n; i-- > 0;) {
-        uint64_t s = (uint64_t)r[i] + (uint64_t)a[i] + carry;
+        uint64_t s = (uint64_t)r[i] + ((uint64_t)a[i] & mask) + carry;
         r[i] = (uint32_t)s;
         carry = (uint32_t)(s >> 32);
     }
-    if (carry != 0 || bn_cmp_be(r, m, n) >= 0) {
-        uint64_t borrow = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t d = (uint64_t)r[i] - (uint64_t)m[i] - borrow;
-            r[i] = (uint32_t)d;
-            borrow = (d >> 63) & 1u;
-        }
-    }
+    bn_reduce_once_be(r, m, n, carry);
 }
 
 /* diff = a - b mod m for a, b < m. */
@@ -147,13 +156,12 @@ static void bn_sub_mod_be(uint32_t *diff, const uint32_t *a, const uint32_t *b, 
         diff[i] = (uint32_t)d;
         borrow = (d >> 63) & 1u;
     }
-    if (borrow != 0) {
-        uint32_t carry = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t s = (uint64_t)diff[i] + (uint64_t)m[i] + carry;
-            diff[i] = (uint32_t)s;
-            carry = (uint32_t)(s >> 32);
-        }
+    uint64_t addend = 0u - (uint32_t)borrow;
+    uint32_t carry = 0;
+    for (size_t i = n; i-- > 0;) {
+        uint64_t s = (uint64_t)diff[i] + ((uint64_t)m[i] & addend) + carry;
+        diff[i] = (uint32_t)s;
+        carry = (uint32_t)(s >> 32);
     }
 }
 
@@ -167,9 +175,7 @@ static void bn_mulmod_be(uint32_t *out, const uint32_t *a, const uint32_t *b, co
     for (size_t bit = n * 32u; bit-- > 0;) {
         uint32_t v = (b[n - 1 - bit / 32u] >> (bit % 32u)) & 1u;
         bn_shift_add_bit_mod(out, m, n, 0);
-        if (v != 0) {
-            bn_add_mod_be(out, a, m, n);
-        }
+        bn_add_mod_be_masked(out, a, m, n, 0u - v);
     }
 }
 
@@ -188,12 +194,10 @@ static void bn_mul_be(uint32_t *out, size_t outn, const uint32_t *a, size_t an, 
             out[outn - 1 - pos] = (uint32_t)acc;
             carry = acc >> 32;
         }
-        size_t pos = (an - 1 - i) + bn;
-        while (carry != 0 && pos < outn) {
+        for (size_t pos = (an - 1 - i) + bn; pos < outn; pos++) {
             uint64_t acc = (uint64_t)out[outn - 1 - pos] + carry;
             out[outn - 1 - pos] = (uint32_t)acc;
             carry = acc >> 32;
-            pos++;
         }
     }
 }
@@ -210,10 +214,9 @@ static void bn_add_low_be(uint32_t *out, size_t outn, const uint32_t *a, size_t 
         out[pos] = (uint32_t)s;
         carry = s >> 32;
     }
-    while (carry != 0 && pos > 0) {
-        pos--;
-        uint64_t s = (uint64_t)out[pos] + carry;
-        out[pos] = (uint32_t)s;
+    for (; pos > 0; pos--) {
+        uint64_t s = (uint64_t)out[pos - 1] + carry;
+        out[pos - 1] = (uint32_t)s;
         carry = s >> 32;
     }
 }
