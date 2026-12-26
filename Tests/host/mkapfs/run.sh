@@ -73,6 +73,15 @@ mounted() { # mounted <image> <directory>
 	return "$status"
 }
 
+number() { # number <image> <offset> <bytes>
+	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
+}
+# The space manager is the first block after the checkpoint descriptors.
+used() { # used <image>: its blocks less the free ones
+	local space=$((4096 * (1 + $(number "$1" 104 4))))
+	echo $(($(number "$1" $((space + 48)) 8) - $(number "$1" $((space + 72)) 8)))
+}
+
 good() { # good <name> <directory> [option]...
 	local name=$1 from=$2 status=0
 	shift 2
@@ -128,7 +137,7 @@ cat "$z/dense-65536" "$z/text-65536" "$z/dense-65536" >"$z/mixed"
 good packed "$z" -z
 good plain "$z"
 status=0
-[ "$(wc -c <"$dir/packed.img")" -lt "$(wc -c <"$dir/plain.img")" ] || status=1
+[ "$(used "$dir/packed.img")" -lt "$(used "$dir/plain.img")" ] || status=1
 grep -q '^check: compressed files: [1-9]' "$dir/packed.log" || status=1
 result smaller "$status"
 good packed-tree "$t" -z
@@ -147,9 +156,6 @@ fi
 
 # The sizes that newfs_apfs of macOS gives a container: descriptor and data blocks, volumes,
 # nodes for each of them, nodes of the pool's queue and of the main one, pool blocks.
-number() { # number <image> <offset> <bytes>
-	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
-}
 sizes() { # sizes <image> <first block of the space manager>
 	local space=$(($2 * 4096))
 	echo "$(number "$1" 104 4) $(number "$1" 108 4) $(number "$1" 180 4) $(number "$1" 1316 4)" \
