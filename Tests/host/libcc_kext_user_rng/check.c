@@ -79,7 +79,8 @@ static void check_first_use(void)
  */
 static void check_lengths(void)
 {
-    static const size_t lengths[] = {0, 1, 3, 4, 8, 127, 128, 129, 511, 512, 513, 65536, 65537, 200001};
+    static const size_t lengths[] = {0,   1,   3,   4,   8,     127,   128,
+                                     129, 511, 512, 513, 65536, 65537, 200001};
     unsigned char *buffer = malloc(200001 + 16);
     bool filled = true;
     bool bounded = true;

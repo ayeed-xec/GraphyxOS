@@ -67,8 +67,7 @@ static void generator_seed(void)
     else {
         ccctrdrbg_init_info(&generator.info, CCCTRDRBG_AES256_KEY_SIZE);
         status = ccctrdrbg_init(&generator.info, &generator.drbg, ENTROPY_BYTES, seed, NONCE_BYTES,
-                                seed + ENTROPY_BYTES, sizeof(personalization) - 1,
-                                personalization);
+                                seed + ENTROPY_BYTES, sizeof(personalization) - 1, personalization);
     }
     cc_clear(sizeof(seed), seed);
     if (status != 0) {
