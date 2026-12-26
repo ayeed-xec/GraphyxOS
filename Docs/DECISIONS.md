@@ -4658,8 +4658,12 @@ image is made by `Boot/mkapfs`, a host tool written from
   the library, and on macOS has `fsck_apfs` judge it.
 
 Where the published format leaves a size open (the checkpoint rings, the free
-queues' node limits), the values are those macOS used at 32, 64 and 576 MiB,
-and grow with the container beyond that.
+queues' node limits), the values are those `newfs_apfs` of macOS 15.8 writes. They
+were read from containers it formatted at 70 sizes from 4 MiB to 128 GiB, follow one
+rule (`lay_out()` in `mkapfs.c`), and are pinned by `Tests/host/mkapfs`. The kernel of
+macOS mounts no volume from a container whose rings differ from it, though `fsck_apfs`
+passes it, so the suite on macOS mounts each image as well. It opens no container under
+4 MiB, not even its own, so that is the least `mkapfs` writes.
 
 ### ADR-186 — `apfs.kext` mounts the root, read-only, on `Kernel/libapfs`
 
