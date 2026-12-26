@@ -1162,6 +1162,10 @@ smoke shows "Image4: cdhash ... is in the static trust cache: platform
 binary" before exit 42 and boots a tampered cache to "panic ... failed to
 load static trust cache module: 0". The cache lies above the kernel, which
 only a DEVELOPMENT kernel accepts (`arm_vm_init.c`; ADR-173).
+On both architectures the collection also carries `apfs.kext` (ADR-186), and
+`Tests/boot/smoke-apfs.sh` boots it from an APFS root that `Boot/mkapfs` wrote,
+plain and compressed (patchseries `mockfs-only-macho`: mockfs took any root
+device, so an APFS one was served as `/sbin/launchd`).
 One CPU only, enforced: `run-xnu-arm64.sh` refuses `--smp` other than 1 and
 the loader refuses an FDT with more than one `cpu@` node (the device tree
 names cpu0 alone, `GICv3` sets `ICC_BPR1_EL1`/`ICC_IGRPEN1_EL1` on the boot
@@ -1300,7 +1304,9 @@ notifyd. All need updating to current tags.
 **S19 filesystems** — GAP-27: hfs and msdosfs vendored, unbuilt. APFS is no longer
 the planned Rust `apfs-core` crate: ADR-117 made it a from-scratch, clean-room C
 implementation from Apple's public reference, in `Kernel/libapfs/` (phase 0
-read-only core merged; host suite `Tests/host/apfs_core/`; design set in
+read-only core merged; host suites `Tests/host/apfs_core/`, `apfs_read` and
+`mkapfs`; `Kernel/Extensions/apfs` mounts it read-only as the root, ADR-186; not
+yet: sealed volumes, several volumes in a container, writing; design set in
 `Docs/design/apfs/`; later phases in its `roadmap.md`). GAP-72 Open:
 `Tests/host/apfs_codec`, which checks the decmpfs decoders against the system zlib
 and libcompression, runs in full only on a Mac by hand. The gates image has no zlib

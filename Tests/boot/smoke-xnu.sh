@@ -82,7 +82,7 @@ for want in 'LOADER trust cache range paddr=0x[0-9a-f]+ length=0x[0-9a-f]+ modul
 	'Image4: Image4 and AMFI trust cache interfaces registered' \
 	'ACPIPlatform: RSDP 0x[0-9a-f]+ rev [0-9]+, MADT cpus=1' \
 	'attempting to load 1 external trust cache modules' \
-	'Image4: static trust cache loaded: 2 entries, key id 2, uuid [0-9a-f]{32}' \
+	'Image4: static trust cache loaded: 3 entries, key id 2, uuid [0-9a-f]{32}' \
 	'loaded external trust cache module: 0' \
 	'BSD root: md0' \
 	"Image4: cdhash $CDHASH is in the static trust cache: platform binary" \

@@ -108,7 +108,7 @@ boot tampered "$RAMDISK" "$TAMPERED" 'failed to load static trust cache module: 
 	'panic.*failed to load static trust cache module: 0'
 
 boot unknown "$UNKNOWN" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
-	'Image4: static trust cache loaded: 2 entries, key id 2' \
+	'Image4: static trust cache loaded: 3 entries, key id 2' \
 	'loaded external trust cache module: 0' \
 	'BSD root: md0' \
 	"Image4: cdhash $UNKNOWN_CDHASH is in no trust cache: refused" \
@@ -116,7 +116,7 @@ boot unknown "$UNKNOWN" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
 	'panic.*unexpected SIGKILL of launchd .*namespace 9 code 0x8'
 
 boot unsigned "$UNSIGNED" "$TRUSTCACHE" 'unexpected SIGKILL of launchd' \
-	'Image4: static trust cache loaded: 2 entries, key id 2' \
+	'Image4: static trust cache loaded: 3 entries, key id 2' \
 	'BSD root: md0' \
 	'Image4: exec of launchd refused: no accepted code signature' \
 	'panic.*unexpected SIGKILL of launchd .*namespace 9 code 0x8'

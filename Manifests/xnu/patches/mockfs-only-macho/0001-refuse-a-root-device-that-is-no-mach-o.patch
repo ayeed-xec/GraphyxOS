@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: mockfs mounts any root device and serves it as /sbin/launchd. It is the
+#      last file system xnu has built in, but one that a kext registers comes
+#      after it in vfsconf, so an APFS image on md0 was served as a program
+#      ("exec of /sbin/launchd failed, errno 8") and apfs.kext never saw it.
+#      Do the check upstream leaves as a TODO: refuse with EINVAL a device
+#      whose first block is no mach-o, and vfs_mountroot goes on to the next.
+# fate: delete when upstream mockfs checks the header.
+--- a/bsd/miscfs/mockfs/mockfs_vfsops.c
++++ b/bsd/miscfs/mockfs/mockfs_vfsops.c
+@@ -29,10 +29,13 @@
+ #include <kern/assert.h>
+ #include <kern/debug.h>
+ #include <libkern/libkern.h>
++#include <mach-o/fat.h>
++#include <mach-o/loader.h>
+ #include <miscfs/mockfs/mockfs.h>
+ #include <miscfs/mockfs/mockfs_fsnode.h>
+ #include <miscfs/mockfs/mockfs_vnops.h>
+ #include <miscfs/specfs/specdev.h>
++#include <sys/buf.h>
+ #include <sys/disk.h>
+ #include <sys/errno.h>
+ #include <sys/malloc.h>
+@@ -52,6 +55,39 @@
+ int mockfs_init(__unused struct vfsconf * vfsc);
+ 
+ /*
++ * mockfs_device_is_macho:
++ *   Reads the first block of the root device and looks for the magic of a mach-o.  The buffer is not kept: a
++ *   filesystem that is offered the device next may read block 0 in another size.
++ *
++ * Returns 0 for a mach-o, EINVAL for anything else, or the error of the read.
++ */
++static int
++mockfs_device_is_macho(vnode_t rvp, vfs_context_t ctx)
++{
++	uint32_t block_size = 0;
++	uint32_t magic = 0;
++	buf_t bp = NULL;
++	int error;
++
++	error = VNOP_IOCTL(rvp, DKIOCGETBLOCKSIZE, (caddr_t)&block_size, 0, ctx);
++	if (error) {
++		return error;
++	}
++	error = buf_meta_bread(rvp, 0, (int)block_size, NOCRED, &bp);
++	if (!error && buf_count(bp) - buf_resid(bp) >= sizeof(magic)) {
++		memcpy(&magic, (const void *)buf_dataptr(bp), sizeof(magic));
++	}
++	if (bp) {
++		buf_markinvalid(bp);
++		buf_brelse(bp);
++	}
++	if (error) {
++		return error;
++	}
++	return magic == MH_MAGIC_64 || magic == MH_MAGIC || magic == FAT_CIGAM ? 0 : EINVAL;
++}
++
++/*
+  * mockfs_mountroot:
+  *   Given a mount (mp) and a vnode for the root device (rvp), builds a fake filesystem for rvp.  This consists
+  *   of three nodes; a directory node (to serve as a mountpoint for devfs), a file node meant to serve as an
+@@ -62,7 +98,7 @@
+  * Returns 0 on success, or an error.
+  */
+ int
+-mockfs_mountroot(mount_t mp, vnode_t rvp, __unused vfs_context_t ctx)
++mockfs_mountroot(mount_t mp, vnode_t rvp, vfs_context_t ctx)
+ {
+ 	int rvalue = 0;
+ 	mockfs_fsnode_t root_fsnode = NULL;
+@@ -72,9 +108,12 @@
+ 	dk_memdev_info_t memdev_info;
+ 
+ 	/*
+-	 * TODO: Validate that the device at least LOOKS like a mach-o (has a sane header); this would prevent us
+-	 *   from causing EBADMACHO panics further along the boot path.
++	 * Every other device is left to the filesystems that are tried after this one.
+ 	 */
++	rvalue = mockfs_device_is_macho(rvp, ctx);
++	if (rvalue) {
++		return rvalue;
++	}
+ 
+ 	/*
+ 	 * There are no M_MOCKFS* definitions at the moment, just use M_TEMP.

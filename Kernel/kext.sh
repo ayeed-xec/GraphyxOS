@@ -16,6 +16,7 @@ plist=
 out=
 xnu_src=
 module=
+libraries=()
 includes=()
 defines=()
 cflags=()
@@ -29,6 +30,7 @@ while [ "$#" -gt 0 ]; do
         --out) out=${2:-}; shift 2 ;;
         --xnu-src) xnu_src=${2:-}; shift 2 ;;
         --module) module=${2:-}; shift 2 ;;
+        --library-src) libraries+=("${2:-}"); shift 2 ;;
         --include) includes+=(-I"${2:-}"); shift 2 ;;
         --define) defines+=(-D"${2:-}"); shift 2 ;;
         --cflag) cflags+=("${2:-}"); shift 2 ;;
@@ -50,9 +52,22 @@ if ! [ -d "$kframework/Headers" ] || ! [ -d "$kframework/PrivateHeaders" ]; then
 fi
 [ -f "$plist" ] || { echo "error: plist $plist is missing" >&2; exit 1; }
 [ -d "$src" ] || { echo "error: source directory $src is missing" >&2; exit 1; }
+# A library the kext carries is built with it, so that its code has the same
+# kernel flags and landing pads.
+sources=("$src"/*.c "$src"/*.cpp)
+for library in "${libraries[@]+"${libraries[@]}"}"; do
+    [ -d "$library" ] || { echo "error: source directory $library is missing" >&2; exit 1; }
+    sources+=("$library"/*.c)
+done
 # The paths are used from here and handed to a linker that resolves relative
 # -o and member names against its own working directory: pin them now.
 kframework=$(cd "$kframework" && pwd -P)
+for i in "${!sources[@]}"; do
+    case ${sources[$i]} in
+        /*) ;;
+        *) sources[i]=$PWD/${sources[$i]} ;;
+    esac
+done
 src=$(cd "$src" && pwd -P)
 plist=$(cd "$(dirname "$plist")" && pwd -P)/$(basename "$plist")
 
@@ -89,23 +104,31 @@ module=${module:-$name}
 objdir=$out.obj
 mkdir -p "$objdir" "$out/Contents/MacOS"
 
-# Every source under --src, then the kmod declaration (KMOD_EXPLICIT_DECL,
+# Every source under --src and --library-src, then the kmod declaration (KMOD_EXPLICIT_DECL,
 # osfmk/mach/kmod.h:155) and the C++ runtime entry objects from the pristine
 # tree (design-kernel-collection 9). EXTERNAL_HEADERS completes the header
 # root (design-platform-kexts 2.10).
 objs=()
-for source in "$src"/*.c "$src"/*.cpp; do
+for source in "${sources[@]}"; do
     [ -e "$source" ] || continue
     base=$(basename "$source")
     obj=$objdir/${base%.*}-${base##*.}.o
+    # Two folders may have files of one name; one object must not replace the other.
+    for built in "${objs[@]+"${objs[@]}"}"; do
+        [ "$built" != "$obj" ] || { echo "error: two sources are called $base" >&2; exit 1; }
+    done
     if [[ $base == *.cpp ]]; then
         compiler=(clang++)
         lang=(-nostdinc -nostdinc++ -std=gnu++17 -fno-rtti -fno-exceptions -fno-c++-static-destructors)
+        # xnu's typed allocators initialise their views the C way, in its headers
+        # (IOKit/IOLib.h); xnu builds itself with these off too.
+        warnings=(-Wno-c99-designator -Wno-reorder-init-list -Wno-missing-designated-field-initializers)
     else
         compiler=(clang)
         lang=(-nostdinc -std=gnu11)
+        warnings=()
     fi
-    "${compiler[@]}" --target="$arch"-apple-macos26.5 -mkernel -fapple-kext \
+    "${compiler[@]}" --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -O2 \
         "${arch_flags[@]+"${arch_flags[@]}"}" "${lang[@]}" -fno-builtin \
         -fno-common -DKERNEL -DKERNEL_PRIVATE -DAPPLE -DNeXT -DPRIVATE -D__MACHO__=1 \
         -Wno-framework-include-private-from-public \
@@ -114,7 +137,7 @@ for source in "$src"/*.c "$src"/*.cpp; do
         "${includes[@]}" "${defines[@]}" "${cflags[@]}" \
         -isystem "$root/Libraries/TargetConditionals/include" \
         -isystem "$clang_res/include" -Wall -Wextra -Werror \
-        -c "$source" -o "$obj"
+        "${warnings[@]+"${warnings[@]}"}" -c "$source" -o "$obj"
     objs+=("$obj")
 done
 [ "${#objs[@]}" -gt 0 ] || { echo "error: no sources under $src" >&2; exit 1; }

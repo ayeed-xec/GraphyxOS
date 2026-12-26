@@ -4660,3 +4660,34 @@ image is made by `Boot/mkapfs`, a host tool written from
 Where the published format leaves a size open (the checkpoint rings, the free
 queues' node limits), the values are those macOS used at 32, 64 and 576 MiB,
 and grow with the container beyond that.
+
+### ADR-186 — `apfs.kext` mounts the root, read-only, on `Kernel/libapfs`
+
+**Accepted.** Apple does not publish its APFS driver, so
+`Kernel/Extensions/apfs` is ours, written against xnu's published VFS interface
+and `Docs/design/apfs`.
+
+- The kext holds no knowledge of the format: `Kernel/libapfs` is compiled into it
+  (`Kernel/kext.sh --library-src`) with the kernel's flags, and the same source is
+  what the host suites test and fuzz.
+- Contents go through the unified buffer cache. A plain file is read by cluster
+  I/O straight into its pages; a compressed one is unpacked into them. Metadata
+  goes through the buffer cache, and the core's node cache has one lock for each
+  mount, never held over a copy to a user's memory.
+- A write, of whatever kind, is refused with EROFS. The compression of a file
+  shows in its flags, and its two attributes are hidden, as on macOS.
+- xnu tries its built-in file systems before those of a kext, and mockfs accepted
+  every root device. Patchseries `mockfs-only-macho` has it refuse one that does
+  not begin with a Mach-O header, the check its own TODO asks for. A bare program
+  as the ramdisk still boots.
+- `Tests/boot/smoke-apfs.sh` boots both architectures from an APFS root, with
+  files stored as they are and compressed; `mkapfs -z` writes the second with our
+  own LZVN encoder (compression types 7 and 8, those macOS uses for its system
+  files).
+- Kexts are now compiled with `-O2`, as xnu itself is; they had no optimisation.
+
+The compressed image found a fault in the core: a B-tree value longer than the
+part of the node before it was refused, though valid.
+
+*Not yet:* sealed volumes, more than one volume in a container, snapshots as a
+root, and writing.

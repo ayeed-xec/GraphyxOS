@@ -107,6 +107,7 @@ graphyx/
 │   ├── libfirehose_kernel/       Apple's kernel firehose buffer; fetched, never in the tree
 │   └── Extensions/               our IOKit drivers (storage, net, GPU, input)
 │       ├── ACPIPlatform/         ACPI platform expert, CPU and RTC drivers
+│       ├── apfs/                 APFS file system, read-only, on libapfs (ADR-186)
 │       ├── Image4/         Image4 and AMFI interfaces, trust cache (ADR-127)
 │       ├── Pthread/         pthread kernel external component (ADR-128)
 │       ├── VirtBoardPlatform/       VIRTBOARD (QEMU virt) platform expert, GICv3, PSCI, PL031

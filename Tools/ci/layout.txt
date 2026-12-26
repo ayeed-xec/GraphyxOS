@@ -50,6 +50,7 @@ comp  Kernel/libfirehose_kernel
 dir   Kernel/Extensions
 comp  Kernel/Extensions/ACPIPlatform
 comp  Kernel/Extensions/Image4
+comp  Kernel/Extensions/apfs
 comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/IOUSBFamily
