@@ -73,35 +73,50 @@ static void be_words_to_bytes(const uint32_t *in, size_t nwords, size_t out_len,
     }
 }
 
-static int bn_cmp_be(const uint32_t *a, const uint32_t *b, size_t n)
+static uint32_t bn_borrow_be(const uint32_t *a, const uint32_t *b, size_t n)
 {
-    for (size_t i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
-            return a[i] > b[i] ? 1 : -1;
-        }
+    uint64_t borrow = 0;
+
+    for (size_t i = n; i-- > 0;) {
+        uint64_t d = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
+        borrow = (d >> 63) & 1u;
     }
-    return 0;
+    return (uint32_t)borrow;
+}
+
+/* a -= (b & mask), word by word; the final borrow is dropped. */
+static void bn_sub_mask_be(uint32_t *a, const uint32_t *b, size_t n, uint32_t mask)
+{
+    uint64_t borrow = 0;
+
+    for (size_t i = n; i-- > 0;) {
+        uint64_t d = (uint64_t)a[i] - ((uint64_t)b[i] & mask) - borrow;
+        a[i] = (uint32_t)d;
+        borrow = (d >> 63) & 1u;
+    }
+}
+
+/* r -= m when `force` is set or r >= m; `force` is a carry out of a word. */
+static void bn_reduce_once_be(uint32_t *r, const uint32_t *m, size_t n, uint32_t force)
+{
+    uint32_t borrow = bn_borrow_be(r, m, n);
+    uint32_t mask = 0u - ((force & 1u) | (borrow ^ 1u));
+
+    bn_sub_mask_be(r, m, n, mask);
 }
 
 /* r = (r << 1) + bit mod m for r < m. The carry out of the shift and the
  * borrow out of the subtraction are both one word and cancel each other. */
 static void bn_shift_add_bit_mod(uint32_t *r, const uint32_t *m, size_t n, uint32_t bit)
 {
-    uint32_t carry = bit;
+    uint32_t carry = bit & 1u;
 
     for (size_t i = n; i-- > 0;) {
         uint32_t next = r[i] >> 31;
         r[i] = (uint32_t)(r[i] << 1) | carry;
         carry = next;
     }
-    if (carry != 0 || bn_cmp_be(r, m, n) >= 0) {
-        uint64_t borrow = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t d = (uint64_t)r[i] - (uint64_t)m[i] - borrow;
-            r[i] = (uint32_t)d;
-            borrow = (d >> 63) & 1u;
-        }
-    }
+    bn_reduce_once_be(r, m, n, carry);
 }
 
 /* out = src mod m, bit by bit from the top of `src`. */
@@ -116,24 +131,18 @@ static void bn_mod_be(uint32_t *out, const uint32_t *src, size_t srcn, const uin
     }
 }
 
-/* r = r + a mod m for r, a < m. */
-static void bn_add_mod_be(uint32_t *r, const uint32_t *a, const uint32_t *m, size_t n)
+/* r = r + (a & mask) mod m for r, a < m. */
+static void bn_add_mod_be_masked(uint32_t *r, const uint32_t *a, const uint32_t *m, size_t n,
+                                 uint32_t mask)
 {
     uint32_t carry = 0;
 
     for (size_t i = n; i-- > 0;) {
-        uint64_t s = (uint64_t)r[i] + (uint64_t)a[i] + carry;
+        uint64_t s = (uint64_t)r[i] + ((uint64_t)a[i] & mask) + carry;
         r[i] = (uint32_t)s;
         carry = (uint32_t)(s >> 32);
     }
-    if (carry != 0 || bn_cmp_be(r, m, n) >= 0) {
-        uint64_t borrow = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t d = (uint64_t)r[i] - (uint64_t)m[i] - borrow;
-            r[i] = (uint32_t)d;
-            borrow = (d >> 63) & 1u;
-        }
-    }
+    bn_reduce_once_be(r, m, n, carry);
 }
 
 /* diff = a - b mod m for a, b < m. */
@@ -147,13 +156,12 @@ static void bn_sub_mod_be(uint32_t *diff, const uint32_t *a, const uint32_t *b, 
         diff[i] = (uint32_t)d;
         borrow = (d >> 63) & 1u;
     }
-    if (borrow != 0) {
-        uint32_t carry = 0;
-        for (size_t i = n; i-- > 0;) {
-            uint64_t s = (uint64_t)diff[i] + (uint64_t)m[i] + carry;
-            diff[i] = (uint32_t)s;
-            carry = (uint32_t)(s >> 32);
-        }
+    uint64_t addend = 0u - (uint32_t)borrow;
+    uint32_t carry = 0;
+    for (size_t i = n; i-- > 0;) {
+        uint64_t s = (uint64_t)diff[i] + ((uint64_t)m[i] & addend) + carry;
+        diff[i] = (uint32_t)s;
+        carry = (uint32_t)(s >> 32);
     }
 }
 
@@ -167,9 +175,7 @@ static void bn_mulmod_be(uint32_t *out, const uint32_t *a, const uint32_t *b, co
     for (size_t bit = n * 32u; bit-- > 0;) {
         uint32_t v = (b[n - 1 - bit / 32u] >> (bit % 32u)) & 1u;
         bn_shift_add_bit_mod(out, m, n, 0);
-        if (v != 0) {
-            bn_add_mod_be(out, a, m, n);
-        }
+        bn_add_mod_be_masked(out, a, m, n, 0u - v);
     }
 }
 
@@ -188,12 +194,10 @@ static void bn_mul_be(uint32_t *out, size_t outn, const uint32_t *a, size_t an, 
             out[outn - 1 - pos] = (uint32_t)acc;
             carry = acc >> 32;
         }
-        size_t pos = (an - 1 - i) + bn;
-        while (carry != 0 && pos < outn) {
+        for (size_t pos = (an - 1 - i) + bn; pos < outn; pos++) {
             uint64_t acc = (uint64_t)out[outn - 1 - pos] + carry;
             out[outn - 1 - pos] = (uint32_t)acc;
             carry = acc >> 32;
-            pos++;
         }
     }
 }
@@ -210,16 +214,15 @@ static void bn_add_low_be(uint32_t *out, size_t outn, const uint32_t *a, size_t 
         out[pos] = (uint32_t)s;
         carry = s >> 32;
     }
-    while (carry != 0 && pos > 0) {
-        pos--;
-        uint64_t s = (uint64_t)out[pos] + carry;
-        out[pos] = (uint32_t)s;
+    for (; pos > 0; pos--) {
+        uint64_t s = (uint64_t)out[pos - 1] + carry;
+        out[pos - 1] = (uint32_t)s;
         carry = s >> 32;
     }
 }
 
 /* The private operation: sig = em^d mod n, through the CRT when it is set. */
-static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
+static int rsa_priv_power(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
 {
     size_t nwords = (ctx->modulus_len + 3) / 4;
     size_t pwords = (ctx->p_len + 3) / 4;
@@ -272,7 +275,8 @@ static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint
 
     bn_mod_be(m1, emw, nwords, p, pwords);
     bn_mod_be(m2, emw, nwords, q, qwords);
-    if (ccbn_mod_exp(m1, m1, dp, p, pwords) == 0 && ccbn_mod_exp(m2, m2, dq, q, qwords) == 0) {
+    if (ccbn_mod_exp_secret(m1, m1, dp, p, pwords) == 0 &&
+        ccbn_mod_exp_secret(m2, m2, dq, q, qwords) == 0) {
         bn_mod_be(m2p, m2, qwords, p, pwords);
         bn_sub_mod_be(diff, m1, m2p, p, pwords);
         bn_mulmod_be(h, diff, qinv, p, pwords);
@@ -294,6 +298,45 @@ static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint
     cc_clear(sizeof(m1), m1);
     cc_clear(sizeof(m2), m2);
     return rc;
+}
+
+/*
+ * The private operation, judged by the public one before anyone sees it. One
+ * wrong half of a CRT result, from a fault or a damaged key, gives away a
+ * factor of the modulus (Boneh, DeMillo and Lipton, 1997), so a result that is
+ * not a signature is cleared and refused.
+ */
+static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
+{
+    size_t nwords = (ctx->modulus_len + 3) / 4;
+    uint32_t n[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t e[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t s[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t want[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t wrong = 0;
+    uint32_t keep;
+
+    if (ctx->exponent_len > ctx->modulus_len || rsa_priv_power(ctx, em, sig) != 0) {
+        return -1;
+    }
+    be_words_from_bytes(ctx->modulus, ctx->modulus_len, n, nwords);
+    be_words_from_bytes(ctx->exponent, ctx->exponent_len, e, nwords);
+    be_words_from_bytes(sig, ctx->modulus_len, s, nwords);
+    be_words_from_bytes(em, ctx->modulus_len, want, nwords);
+    if (ccbn_mod_exp_public(s, s, e, n, nwords) != 0) {
+        cc_clear(ctx->modulus_len, sig);
+        return -1;
+    }
+    for (size_t i = 0; i < nwords; i++) {
+        wrong |= s[i] ^ want[i];
+    }
+    wrong = (wrong | (0u - wrong)) >> 31;
+    keep = wrong - 1u;
+    for (size_t i = 0; i < ctx->modulus_len; i++) {
+        sig[i] &= (uint8_t)keep;
+    }
+    cc_clear(sizeof(s), s);
+    return -(int)wrong;
 }
 
 /* MGF1 (RFC 8017 §B.2.1): mask = Hash(seed || counter) blocks. */

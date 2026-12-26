@@ -35,8 +35,10 @@ command -v llvm-objdump >/dev/null 2>&1 || {
 	echo "smoke-macho-arm64: llvm-objdump not installed" >&2
 	exit 1
 }
-if [[ ! -f /usr/share/qemu-efi-aarch64/QEMU_EFI.fd ]]; then
-	echo "smoke-macho-arm64: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd missing (qemu-efi-aarch64)" >&2
+AAVMF_DIR=${AAVMF_DIR:-/usr/share/qemu-efi-aarch64}
+AAVMF_CODE=${AAVMF_CODE:-$AAVMF_DIR/QEMU_EFI.fd}
+if [[ ! -f "$AAVMF_CODE" ]]; then
+	echo "smoke-macho-arm64: $AAVMF_CODE missing (qemu-efi-aarch64)" >&2
 	exit 1
 fi
 

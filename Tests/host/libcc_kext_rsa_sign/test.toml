@@ -9,4 +9,4 @@
 name   = "libcc_kext_rsa_sign"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_rsa_sign: 62 passed, 0 failed"
+expect = "libcc_kext_rsa_sign: 74 passed, 0 failed"

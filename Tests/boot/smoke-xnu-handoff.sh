@@ -37,8 +37,9 @@ command -v qemu-system-x86_64 >/dev/null 2>&1 || {
 	echo "smoke-xnu-handoff: qemu-system-x86_64 not installed" >&2
 	exit 1
 }
-if [[ ! -d /usr/share/OVMF ]]; then
-	echo "smoke-xnu-handoff: /usr/share/OVMF missing (ovmf package not installed yet)" >&2
+OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
+if [[ ! -d "$OVMF_DIR" ]]; then
+	echo "smoke-xnu-handoff: $OVMF_DIR missing (ovmf package not installed yet)" >&2
 	exit 1
 fi
 

@@ -48,36 +48,53 @@ const struct ccsrp_group ccsrp_group_1024 = {
 };
 
 /* Little-endian limb helpers, the order the Montgomery code works in. */
-static int limb_cmp(const uint32_t *a, const uint32_t *b, size_t len)
-{
-    for (size_t i = len; i-- > 0;) {
-        if (a[i] != b[i]) {
-            return a[i] > b[i] ? 1 : -1;
-        }
-    }
-    return 0;
-}
-
-static int limb_is_zero(const uint32_t *a, size_t len)
-{
-    for (size_t i = 0; i < len; i++) {
-        if (a[i] != 0) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static void limb_sub(uint32_t *a, const uint32_t *b, size_t len)
+static uint32_t limb_ge(const uint32_t *a, const uint32_t *b, size_t len)
 {
     uint64_t borrow = 0;
 
     for (size_t i = 0; i < len; i++) {
         uint64_t d = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
 
+        borrow = (d >> 63) & 1u;
+    }
+    return (uint32_t)(borrow ^ 1u);
+}
+
+static uint32_t limb_is_zero(const uint32_t *a, size_t len)
+{
+    uint32_t acc = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        acc |= a[i];
+    }
+    return ((acc | (0u - acc)) >> 31) ^ 1u;
+}
+
+/* a -= (b & mask); the final borrow is dropped. */
+static void limb_sub_mask(uint32_t *a, const uint32_t *b, size_t len, uint32_t mask)
+{
+    uint64_t borrow = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        uint64_t d = (uint64_t)a[i] - ((uint64_t)b[i] & mask) - borrow;
+
         a[i] = (uint32_t)d;
         borrow = (d >> 63) & 1u;
     }
+}
+
+/* a -= n when `force` is set or a >= n. */
+static void limb_reduce_once(uint32_t *a, const uint32_t *n, size_t len, uint32_t force)
+{
+    uint64_t borrow = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        uint64_t d = (uint64_t)a[i] - (uint64_t)n[i] - borrow;
+
+        borrow = (d >> 63) & 1u;
+    }
+    uint32_t mask = 0u - ((force != 0) | ((uint32_t)borrow ^ 1u));
+    limb_sub_mask(a, n, len, mask);
 }
 
 /* a = 2*a mod n, for a < n. */
@@ -91,9 +108,7 @@ static void limb_double_mod(uint32_t *a, const uint32_t *n, size_t len)
         a[i] = (a[i] << 1) | carry;
         carry = hi;
     }
-    if (carry != 0 || limb_cmp(a, n, len) >= 0) {
-        limb_sub(a, n, len);
-    }
+    limb_reduce_once(a, n, len, carry);
 }
 
 /* -n0^-1 mod 2^32 by five Newton steps. */
@@ -141,9 +156,7 @@ static void limb_mont_mul(uint32_t *z, const uint32_t *a, const uint32_t *b, con
         t[len + 1] = 0;
     }
 
-    if (t[len] != 0 || limb_cmp(t, n, len) >= 0) {
-        limb_sub(t, n, len);
-    }
+    limb_reduce_once(t, n, len, t[len]);
     for (size_t i = 0; i < len; i++) {
         z[i] = t[i];
     }
@@ -184,9 +197,17 @@ static void limbs_to_be(uint8_t *b, size_t len, const uint32_t *w)
     }
 }
 
+static uint32_t ct_eq_mask(unsigned a, unsigned b)
+{
+    uint32_t x = (uint32_t)(a ^ b);
+
+    return 0u - (((x | (0u - x)) >> 31) ^ 1u);
+}
+
 /*
- * out = base^exp mod n. `exp` is a big-endian byte string of any length and
- * may carry leading zero bits, which the loop skips; base must be below n.
+ * out = base^exp mod n. `exp` is a big-endian byte string of any length.
+ * Fixed four-bit windows and a masked table scan keep the work independent
+ * of the exponent bits and of its leading zeros; base must be below n.
  */
 static void mod_exp(uint32_t *out, const uint32_t *base, const uint8_t *exp, size_t exp_len,
                     const uint32_t *n, size_t len)
@@ -195,8 +216,8 @@ static void mod_exp(uint32_t *out, const uint32_t *base, const uint8_t *exp, siz
     uint32_t bm[SRP_MAX_WORDS];
     uint32_t r[SRP_MAX_WORDS];
     uint32_t one[SRP_MAX_WORDS] = {0};
+    uint32_t table[16][SRP_MAX_WORDS];
     uint32_t n0inv = limb_mont_inv(n[0]);
-    int seen = 0;
 
     limb_r2(r2, n, len);
     limb_mont_mul(bm, base, r2, n, len, n0inv);
@@ -207,31 +228,33 @@ static void mod_exp(uint32_t *out, const uint32_t *base, const uint8_t *exp, siz
         limb_double_mod(one, n, len);
     }
     for (size_t i = 0; i < len; i++) {
+        table[0][i] = one[i];
+        table[1][i] = bm[i];
+    }
+    for (unsigned i = 2; i < 16; i++) {
+        limb_mont_mul(table[i], table[i - 1], bm, n, len, n0inv);
+    }
+    for (size_t i = 0; i < len; i++) {
         r[i] = one[i];
     }
 
     for (size_t i = 0; i < exp_len; i++) {
-        for (unsigned bit = 0x80u; bit != 0; bit >>= 1) {
-            if (!seen) {
-                if ((exp[i] & bit) == 0) {
-                    continue;
-                }
-                seen = 1;
-            }
-            limb_mont_mul(r, r, r, n, len, n0inv);
-            if ((exp[i] & bit) != 0) {
-                limb_mont_mul(r, r, bm, n, len, n0inv);
-            }
-        }
-    }
+        for (unsigned half = 0; half < 2; half++) {
+            unsigned digit = half == 0 ? (unsigned)(exp[i] >> 4) : (unsigned)(exp[i] & 0x0fu);
+            uint32_t pick[SRP_MAX_WORDS] = {0};
 
-    if (!seen) {
-        /* exp == 0: 1 mod n, and 1 is below any group's prime. */
-        for (size_t i = 0; i < len; i++) {
-            out[i] = 0;
+            for (unsigned s = 0; s < 4; s++) {
+                limb_mont_mul(r, r, r, n, len, n0inv);
+            }
+            for (unsigned t = 0; t < 16; t++) {
+                uint32_t mask = ct_eq_mask(t, digit);
+
+                for (size_t j = 0; j < len; j++) {
+                    pick[j] |= table[t][j] & mask;
+                }
+            }
+            limb_mont_mul(r, r, pick, n, len, n0inv);
         }
-        out[0] = 1;
-        return;
     }
 
     /* Out of Montgomery form. */
@@ -243,6 +266,11 @@ static void mod_exp(uint32_t *out, const uint32_t *base, const uint8_t *exp, siz
     for (size_t i = 0; i < len; i++) {
         out[i] = r[i];
     }
+    cc_clear(sizeof(table), table);
+    cc_clear(sizeof(bm), bm);
+    cc_clear(sizeof(r), r);
+    cc_clear(sizeof(one), one);
+    cc_clear(sizeof(r2), r2);
 }
 
 /* a*b mod n for values already in limb order. */
@@ -268,17 +296,15 @@ static void mod_add(uint32_t *out, const uint32_t *a, const uint32_t *b, const u
                     size_t len)
 {
     uint32_t r[SRP_MAX_WORDS] = {0};
-    uint64_t carry = 0;
+    uint32_t carry = 0;
 
     for (size_t i = 0; i < len; i++) {
         uint64_t s = (uint64_t)a[i] + (uint64_t)b[i] + carry;
 
         r[i] = (uint32_t)s;
-        carry = s >> 32;
+        carry = (uint32_t)(s >> 32);
     }
-    if (carry != 0 || limb_cmp(r, n, len) >= 0) {
-        limb_sub(r, n, len);
-    }
+    limb_reduce_once(r, n, len, carry);
     for (size_t i = 0; i < len; i++) {
         out[i] = r[i];
     }
@@ -288,26 +314,30 @@ static void mod_add(uint32_t *out, const uint32_t *a, const uint32_t *b, const u
 static void mod_sub(uint32_t *out, const uint32_t *a, const uint32_t *b, const uint32_t *n,
                     size_t len)
 {
-    uint32_t r[SRP_MAX_WORDS] = {0};
+    uint64_t borrow = 0;
 
     for (size_t i = 0; i < len; i++) {
-        r[i] = a[i];
+        uint64_t d = (uint64_t)a[i] - (uint64_t)b[i] - borrow;
+
+        out[i] = (uint32_t)d;
+        borrow = (d >> 63) & 1u;
     }
-    if (limb_cmp(a, b, len) >= 0) {
-        limb_sub(r, b, len);
-        for (size_t i = 0; i < len; i++) {
-            out[i] = r[i];
-        }
-        return;
-    }
+    uint32_t mask = 0u - (uint32_t)borrow;
+    uint32_t carry = 0;
     for (size_t i = 0; i < len; i++) {
-        r[i] = b[i];
+        uint64_t s = (uint64_t)out[i] + ((uint64_t)n[i] & mask) + carry;
+
+        out[i] = (uint32_t)s;
+        carry = (uint32_t)(s >> 32);
     }
-    limb_sub(r, a, len);
+}
+
+/* Clears a secret that the caller must not have, without a branch on `bad`. */
+static void withhold(uint8_t *value, size_t len, uint32_t bad)
+{
     for (size_t i = 0; i < len; i++) {
-        out[i] = n[i];
+        value[i] &= (uint8_t)(bad - 1u);
     }
-    limb_sub(out, r, len);
 }
 
 /* The group's words, after checking the parameters this file can work with. */
@@ -371,7 +401,7 @@ static int group_pow(uint32_t *out, const struct ccsrp_group *gp, size_t len, co
         return -1;
     }
     be_to_limbs(n, len, gp->n);
-    if (scalar_to_limbs(gp->g, gp->g_len, g, len) != 0 || limb_cmp(g, n, len) >= 0) {
+    if (scalar_to_limbs(gp->g, gp->g_len, g, len) != 0 || limb_ge(g, n, len) != 0) {
         return -1;
     }
     if (scalar_len <= gp->n_len) {
@@ -386,15 +416,20 @@ static int group_pow(uint32_t *out, const struct ccsrp_group *gp, size_t len, co
     return 0;
 }
 
-/* Read a modulus-wide value and reject it unless it is below n. */
-static int read_value(uint32_t *out, const uint32_t *n, size_t len, const uint8_t *value,
-                      size_t value_len)
+/* Read a modulus-wide value; return 1 and zero it when it is not below n. */
+static uint32_t read_value(uint32_t *out, const uint32_t *n, size_t len, const uint8_t *value,
+                           size_t value_len)
 {
     if (value == NULL || value_len != len * 4) {
-        return -1;
+        return 1;
     }
     be_to_limbs(out, len, value);
-    return limb_cmp(out, n, len) < 0 ? 0 : -1;
+    uint32_t ge = limb_ge(out, n, len);
+    uint32_t mask = 0u - ge;
+    for (size_t i = 0; i < len; i++) {
+        out[i] &= ~mask;
+    }
+    return ge;
 }
 
 int ccsrp_k(const struct ccdigest_info *di, const struct ccsrp_group *gp, uint8_t *k)
@@ -482,11 +517,9 @@ int ccsrp_client_public(const struct ccsrp_group *gp, const uint8_t *a, size_t a
         return -1;
     }
     /* A == 0 is refused: it would make u and the secret degenerate. */
-    if (limb_is_zero(r, len)) {
-        return -1;
-    }
+    uint32_t zero = limb_is_zero(r, len);
     limbs_to_be(A, len, r);
-    return 0;
+    return -(int)zero;
 }
 
 int ccsrp_server_public(const struct ccsrp_group *gp, const uint8_t *k, size_t k_len,
@@ -504,10 +537,8 @@ int ccsrp_server_public(const struct ccsrp_group *gp, const uint8_t *k, size_t k
         return -1;
     }
     be_to_limbs(n, len, gp->n);
-    if (read_value(vv, n, len, v, gp->n_len) != 0) {
-        return -1;
-    }
-    if (scalar_to_limbs(k, k_len, kk, len) != 0 || limb_cmp(kk, n, len) >= 0) {
+    uint32_t bad_v = read_value(vv, n, len, v, gp->n_len);
+    if (scalar_to_limbs(k, k_len, kk, len) != 0 || limb_ge(kk, n, len) != 0) {
         return -1;
     }
     if (group_pow(r, gp, len, b, b_len) != 0) {
@@ -515,11 +546,9 @@ int ccsrp_server_public(const struct ccsrp_group *gp, const uint8_t *k, size_t k
     }
     mod_mul(kv, kk, vv, n, len);
     mod_add(r, r, kv, n, len);
-    if (limb_is_zero(r, len)) {
-        return -1;
-    }
+    uint32_t zero = limb_is_zero(r, len);
     limbs_to_be(B, len, r);
-    return 0;
+    return -(int)(bad_v | zero);
 }
 
 int ccsrp_u(const struct ccdigest_info *di, const uint8_t *A, const uint8_t *B, size_t n_len,
@@ -554,6 +583,7 @@ static int client_exponent(uint8_t *out, size_t *out_len, const uint8_t *a, size
     size_t x_words = (x_len + 3) / 4;
     size_t a_words = (a_len + 3) / 4;
     size_t total;
+    size_t base_len;
     uint64_t carry = 0;
 
     if (u_len == 0 || x_len == 0 || a_len == 0) {
@@ -569,7 +599,11 @@ static int client_exponent(uint8_t *out, size_t *out_len, const uint8_t *a, size
     }
 
     total = u_words + x_words;
-    for (size_t i = 0; i < total + 1; i++) {
+    base_len = total > a_words ? total : a_words;
+    if (base_len + 1 > SRP_MAX_WORDS + 16) {
+        return -1;
+    }
+    for (size_t i = 0; i < base_len + 1; i++) {
         prod[i] = 0;
     }
     for (size_t i = 0; i < u_words; i++) {
@@ -584,28 +618,20 @@ static int client_exponent(uint8_t *out, size_t *out_len, const uint8_t *a, size
         prod[i + x_words] = (uint32_t)c;
     }
 
-    if (total < a_words) {
-        for (size_t i = total; i < a_words; i++) {
-            prod[i] = 0;
-        }
-        total = a_words;
-    }
-    for (size_t i = 0; i < total; i++) {
-        uint64_t s = (uint64_t)prod[i] + (i < a_words ? (uint64_t)aw[i] : 0) + carry;
+    for (size_t i = 0; i < base_len + 1; i++) {
+        uint64_t add = i < a_words ? (uint64_t)aw[i] : 0u;
+        uint64_t s = (uint64_t)prod[i] + add + carry;
 
         prod[i] = (uint32_t)s;
         carry = s >> 32;
     }
-    if (carry != 0) {
-        prod[total] = (uint32_t)carry;
-        total++;
-    }
-    if (total > SRP_MAX_WORDS + 16) {
-        return -1;
-    }
+    total = base_len + 1;
     limbs_to_be(out, total, prod);
     *out_len = total * 4;
     cc_clear(sizeof(prod), prod);
+    cc_clear(sizeof(uw), uw);
+    cc_clear(sizeof(xw), xw);
+    cc_clear(sizeof(aw), aw);
     return 0;
 }
 
@@ -629,10 +655,8 @@ int ccsrp_client_secret(const struct ccsrp_group *gp, const uint8_t *B, const ui
         return -1;
     }
     be_to_limbs(n, len, gp->n);
-    if (read_value(bb, n, len, B, gp->n_len) != 0) {
-        return -1;
-    }
-    if (scalar_to_limbs(k, k_len, kk, len) != 0 || limb_cmp(kk, n, len) >= 0) {
+    uint32_t bad_b = read_value(bb, n, len, B, gp->n_len);
+    if (scalar_to_limbs(k, k_len, kk, len) != 0 || limb_ge(kk, n, len) != 0) {
         return -1;
     }
     if (group_pow(gx, gp, len, x, x_len) != 0) {
@@ -640,16 +664,20 @@ int ccsrp_client_secret(const struct ccsrp_group *gp, const uint8_t *B, const ui
     }
     mod_mul(kgx, kk, gx, n, len);
     mod_sub(base, bb, kgx, n, len);
-    if (limb_is_zero(base, len)) {
-        return -1;
-    }
+    uint32_t zero = limb_is_zero(base, len);
     if (client_exponent(exp, &exp_len, a, a_len, u, u_len, x, x_len) != 0) {
         return -1;
     }
     mod_exp(r, base, exp, exp_len, n, len);
     cc_clear(sizeof(exp), exp);
+    cc_clear(sizeof(bb), bb);
+    cc_clear(sizeof(gx), gx);
+    cc_clear(sizeof(kgx), kgx);
+    cc_clear(sizeof(base), base);
     limbs_to_be(S, len, r);
-    return 0;
+    cc_clear(sizeof(r), r);
+    withhold(S, gp->n_len, bad_b | zero);
+    return -(int)(bad_b | zero);
 }
 
 int ccsrp_server_secret(const struct ccsrp_group *gp, const uint8_t *A, const uint8_t *v,
@@ -668,18 +696,21 @@ int ccsrp_server_secret(const struct ccsrp_group *gp, const uint8_t *A, const ui
         return -1;
     }
     be_to_limbs(n, len, gp->n);
-    if (read_value(aa, n, len, A, gp->n_len) != 0 || read_value(vv, n, len, v, gp->n_len) != 0) {
-        return -1;
-    }
+    uint32_t bad_a = read_value(aa, n, len, A, gp->n_len);
+    uint32_t bad_v = read_value(vv, n, len, v, gp->n_len);
     mod_exp(vu, vv, u, u_len, n, len);
     mod_mul(base, aa, vu, n, len);
-    if (limb_is_zero(base, len)) {
-        return -1;
-    }
+    uint32_t zero = limb_is_zero(base, len);
     /* S = base^b mod N. */
     mod_exp(r, base, b, b_len, n, len);
+    cc_clear(sizeof(aa), aa);
+    cc_clear(sizeof(vv), vv);
+    cc_clear(sizeof(vu), vu);
+    cc_clear(sizeof(base), base);
     limbs_to_be(S, len, r);
-    return 0;
+    cc_clear(sizeof(r), r);
+    withhold(S, gp->n_len, bad_a | bad_v | zero);
+    return -(int)(bad_a | bad_v | zero);
 }
 
 int ccsrp_session_key(const struct ccdigest_info *di, const uint8_t *S, size_t s_len, uint8_t *K)

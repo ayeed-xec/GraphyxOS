@@ -16,9 +16,9 @@ RAMDISK=""
 TRUSTCACHE=""
 OUTPUT=""
 SIZE=34
-OVMF_DIR=/usr/share/OVMF
-AAVMF_DIR=/usr/share/qemu-efi-aarch64
-RISCV_EFI_DIR=/usr/share/qemu-efi-riscv64
+OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
+AAVMF_DIR=${AAVMF_DIR:-/usr/share/qemu-efi-aarch64}
+RISCV_EFI_DIR=${RISCV_EFI_DIR:-/usr/share/qemu-efi-riscv64}
 BOOT_NAME=BOOTX64.EFI
 STARTUP=""
 CONFIG=""
@@ -167,11 +167,19 @@ BOOTX64.EFI)
 	}
 	;;
 BOOTAA64.EFI)
-	FIRMWARE="$AAVMF_DIR/QEMU_EFI.fd"
-	[[ -f "$FIRMWARE" ]] || {
-		echo "image.sh: no AAVMF firmware found at $FIRMWARE" >&2
+	# Installed either as QEMU_EFI.fd or as a code and variable-store pair.
+	FIRMWARE=""
+	for candidate in "$AAVMF_DIR"/QEMU_EFI.fd "$AAVMF_DIR"/AAVMF_CODE.no-secboot.fd \
+		"$AAVMF_DIR"/AAVMF_CODE.fd; do
+		if [[ -f "$candidate" ]]; then
+			FIRMWARE="$candidate"
+			break
+		fi
+	done
+	if [[ -z "$FIRMWARE" ]]; then
+		echo "image.sh: no AAVMF firmware found in $AAVMF_DIR" >&2
 		exit 1
-	}
+	fi
 	;;
 BOOTRISCV64.EFI)
 	FIRMWARE="$RISCV_EFI_DIR/RISCV_VIRT_CODE.fd"

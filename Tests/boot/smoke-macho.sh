@@ -25,8 +25,9 @@ command -v ld64.lld >/dev/null 2>&1 || {
 	echo "smoke-macho: ld64.lld not installed" >&2
 	exit 1
 }
-if [[ ! -d /usr/share/OVMF ]]; then
-	echo "smoke-macho: /usr/share/OVMF missing (ovmf package not installed yet)" >&2
+OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
+if [[ ! -d "$OVMF_DIR" ]]; then
+	echo "smoke-macho: $OVMF_DIR missing (ovmf package not installed yet)" >&2
 	exit 1
 fi
 

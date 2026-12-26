@@ -67,7 +67,7 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
-OVMF_DIR=/usr/share/OVMF
+OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 
 usage() {
 	echo "usage: run-xnu.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2

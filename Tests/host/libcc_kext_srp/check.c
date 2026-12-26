@@ -20,7 +20,7 @@
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsrp.h>
 
-#define EXPECTED_CHECKS 52
+#define EXPECTED_CHECKS 53
 
 #define N_LEN 128
 #define K_BYTES 20 /* SHA-1 */
@@ -182,6 +182,8 @@ int main(void)
     expect(ccsrp_client_secret(gp, B_bad, k, sizeof(k), x, sizeof(x), a, sizeof(a), u, sizeof(u),
                                S) != 0,
            "a B at or above N is refused");
+    memset(S2, 0, sizeof(S2));
+    expect(memcmp(S, S2, sizeof(S)) == 0, "a refused B leaves no secret in the output");
     memset(A, 0, sizeof(A));
     expect(ccsrp_server_secret(gp, A, v, u, sizeof(u), b, sizeof(b), S) != 0,
            "an A of zero is refused");
