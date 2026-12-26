@@ -340,10 +340,26 @@ static int bn64_valid_public(const uint32_t *modulus, size_t len_words)
     return 0;
 }
 
-/* Requires an odd modulus greater than one. Nothing here branches on or
-   indexes by the modulus bits: R = 2^(64k) mod n is reached from 1 by a fixed
-   64k doublings, so the modulus bit length is not observed. */
-static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_words)
+/* The number of the modulus's bits, which the caller may let show. */
+static size_t bn64_bits_public(const uint32_t *modulus, size_t len_words)
+{
+    size_t bits = 32u * len_words;
+
+    for (size_t i = 0; modulus[i] == 0; i++) {
+        bits -= 32u;
+    }
+    while (((modulus[len_words - 1 - (bits - 1) / 32u] >> ((bits - 1) % 32u)) & 1u) == 0) {
+        bits--;
+    }
+    return bits;
+}
+
+/* Requires an odd modulus greater than one, of at least `bits` bits. Nothing
+   here branches on or indexes by the modulus: R = 2^(64k) mod n is reached by
+   doubling 2^(bits - 1), so a secret modulus is given with 1, which says
+   nothing of it, and a public one with its size, which saves most of the work
+   that an operation with a small exponent takes. */
+static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_words, size_t bits)
 {
     uint64_t acc[BN_LIMBS];
     uint64_t inv = 1;
@@ -361,8 +377,8 @@ static int bn64_setup(struct bn_mont *m, const uint32_t *modulus, size_t len_wor
     for (size_t i = 0; i < m->k; i++) {
         m->one[i] = 0;
     }
-    m->one[0] = 1;
-    for (size_t i = 0; i < 64u * m->k; i++) {
+    m->one[(bits - 1) / 64u] = (uint64_t)1 << ((bits - 1) % 64u);
+    for (size_t i = bits - 1; i < 64u * m->k; i++) {
         bn64_double(m, m->one);
     }
 
@@ -393,10 +409,10 @@ static void bn64_finish(struct bn_mont *m, uint32_t *dst, size_t len_words, uint
 }
 
 /* Windowed exponentiation that touches the modulus only through bn64_setup,
-   which is branchless in the modulus words. Used with a public modulus by
-   ccbn_mod_exp and with the secret CRT primes by ccbn_mod_exp_secret. */
+   which takes `bits`. Used with a public modulus by ccbn_mod_exp and with the
+   secret CRT primes by ccbn_mod_exp_secret. */
 static int bn64_exp_private(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
-                            const uint32_t *modulus, size_t len_words)
+                            const uint32_t *modulus, size_t len_words, size_t bits)
 {
     struct bn_mont m;
     uint64_t table[BN_TABLE][BN_LIMBS];
@@ -404,7 +420,8 @@ static int bn64_exp_private(uint32_t *dst, const uint32_t *base, const uint32_t 
     uint64_t pick[BN_LIMBS];
     const uint64_t plain[BN_LIMBS] = {1};
 
-    if (dst == NULL || base == NULL || exp == NULL || bn64_setup(&m, modulus, len_words) != 0) {
+    if (dst == NULL || base == NULL || exp == NULL ||
+        bn64_setup(&m, modulus, len_words, bits) != 0) {
         return -1;
     }
     bn64_load(r, m.k, base, len_words);
@@ -456,13 +473,14 @@ int ccbn_mod_exp(uint32_t *dst, const uint32_t *base, const uint32_t *exp, const
     if (bn64_valid_public(modulus, len_words) != 0) {
         return -1;
     }
-    return bn64_exp_private(dst, base, exp, modulus, len_words);
+    return bn64_exp_private(dst, base, exp, modulus, len_words,
+                            bn64_bits_public(modulus, len_words));
 }
 
 int ccbn_mod_exp_secret(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
                         const uint32_t *modulus, size_t len_words)
 {
-    return bn64_exp_private(dst, base, exp, modulus, len_words);
+    return bn64_exp_private(dst, base, exp, modulus, len_words, 1);
 }
 
 int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
@@ -476,7 +494,7 @@ int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp
     size_t top;
 
     if (dst == NULL || base == NULL || exp == NULL || bn64_valid_public(modulus, len_words) != 0 ||
-        bn64_setup(&m, modulus, len_words) != 0) {
+        bn64_setup(&m, modulus, len_words, bn64_bits_public(modulus, len_words)) != 0) {
         return -1;
     }
     bn64_load(x, m.k, base, len_words);

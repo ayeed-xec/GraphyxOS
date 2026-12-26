@@ -222,7 +222,7 @@ static void bn_add_low_be(uint32_t *out, size_t outn, const uint32_t *a, size_t 
 }
 
 /* The private operation: sig = em^d mod n, through the CRT when it is set. */
-static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
+static int rsa_priv_power(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
 {
     size_t nwords = (ctx->modulus_len + 3) / 4;
     size_t pwords = (ctx->p_len + 3) / 4;
@@ -298,6 +298,45 @@ static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint
     cc_clear(sizeof(m1), m1);
     cc_clear(sizeof(m2), m2);
     return rc;
+}
+
+/*
+ * The private operation, judged by the public one before anyone sees it. One
+ * wrong half of a CRT result, from a fault or a damaged key, gives away a
+ * factor of the modulus (Boneh, DeMillo and Lipton, 1997), so a result that is
+ * not a signature is cleared and refused.
+ */
+static int rsa_priv_op(const struct ccrsa_priv_ctx *ctx, const uint8_t *em, uint8_t *sig)
+{
+    size_t nwords = (ctx->modulus_len + 3) / 4;
+    uint32_t n[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t e[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t s[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t want[CCRSA_MAX_MODULUS_WORDS];
+    uint32_t wrong = 0;
+    uint32_t keep;
+
+    if (ctx->exponent_len > ctx->modulus_len || rsa_priv_power(ctx, em, sig) != 0) {
+        return -1;
+    }
+    be_words_from_bytes(ctx->modulus, ctx->modulus_len, n, nwords);
+    be_words_from_bytes(ctx->exponent, ctx->exponent_len, e, nwords);
+    be_words_from_bytes(sig, ctx->modulus_len, s, nwords);
+    be_words_from_bytes(em, ctx->modulus_len, want, nwords);
+    if (ccbn_mod_exp_public(s, s, e, n, nwords) != 0) {
+        cc_clear(ctx->modulus_len, sig);
+        return -1;
+    }
+    for (size_t i = 0; i < nwords; i++) {
+        wrong |= s[i] ^ want[i];
+    }
+    wrong = (wrong | (0u - wrong)) >> 31;
+    keep = wrong - 1u;
+    for (size_t i = 0; i < ctx->modulus_len; i++) {
+        sig[i] &= (uint8_t)keep;
+    }
+    cc_clear(sizeof(s), s);
+    return -(int)wrong;
 }
 
 /* MGF1 (RFC 8017 §B.2.1): mask = Hash(seed || counter) blocks. */

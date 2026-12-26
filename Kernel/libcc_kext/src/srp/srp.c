@@ -332,6 +332,14 @@ static void mod_sub(uint32_t *out, const uint32_t *a, const uint32_t *b, const u
     }
 }
 
+/* Clears a secret that the caller must not have, without a branch on `bad`. */
+static void withhold(uint8_t *value, size_t len, uint32_t bad)
+{
+    for (size_t i = 0; i < len; i++) {
+        value[i] &= (uint8_t)(bad - 1u);
+    }
+}
+
 /* The group's words, after checking the parameters this file can work with. */
 static int group_words(const struct ccsrp_group *gp, size_t *len)
 {
@@ -668,6 +676,7 @@ int ccsrp_client_secret(const struct ccsrp_group *gp, const uint8_t *B, const ui
     cc_clear(sizeof(base), base);
     limbs_to_be(S, len, r);
     cc_clear(sizeof(r), r);
+    withhold(S, gp->n_len, bad_b | zero);
     return -(int)(bad_b | zero);
 }
 
@@ -700,6 +709,7 @@ int ccsrp_server_secret(const struct ccsrp_group *gp, const uint8_t *A, const ui
     cc_clear(sizeof(base), base);
     limbs_to_be(S, len, r);
     cc_clear(sizeof(r), r);
+    withhold(S, gp->n_len, bad_a | bad_v | zero);
     return -(int)(bad_a | bad_v | zero);
 }
 

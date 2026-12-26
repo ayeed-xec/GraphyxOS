@@ -28,6 +28,13 @@ static int failed;
    nonzero return. That code is a declassified protocol outcome derived from
    the secret-bearing values, so the test folds it into a sink instead of
    branching on it; an internal branch on a secret still aborts under MSan. */
+/* A status says whether the operation was done, which its caller may know. */
+static int declassified(int rc)
+{
+    __msan_unpoison(&rc, sizeof rc);
+    return rc;
+}
+
 static unsigned rc_sink;
 
 static void take_rc(int rc)
@@ -270,11 +277,11 @@ static void test_rsa(void)
     __msan_poison(dq, sizeof dq);
     __msan_poison(qinv, sizeof qinv);
     expect(ccrsa_priv_ctx_init(&crt, &key) == 0, "RSA CRT context init with tainted key");
-    expect(ccrsa_sign_pkcs1v15(&crt, di, digest, 256, sig) == 0,
+    expect(declassified(ccrsa_sign_pkcs1v15(&crt, di, digest, 256, sig)) == 0,
            "RSA PKCS#1 v1.5 sign with tainted CRT key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, want, sizeof want) == 0, "RSA PKCS#1 v1.5 result with tainted CRT key");
-    expect(ccrsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig) == 0,
+    expect(declassified(ccrsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig)) == 0,
            "RSA PSS sign with tainted CRT key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, sig2, sizeof sig) == 0, "RSA PSS result with tainted CRT key");
@@ -290,11 +297,11 @@ static void test_rsa(void)
            "RSA direct PSS reference signature");
     __msan_poison(d, sizeof d);
     expect(ccrsa_priv_ctx_init(&direct, &key) == 0, "RSA direct context init with tainted key");
-    expect(ccrsa_sign_pkcs1v15(&direct, di, digest, 256, sig) == 0,
+    expect(declassified(ccrsa_sign_pkcs1v15(&direct, di, digest, 256, sig)) == 0,
            "RSA PKCS#1 v1.5 sign with tainted direct key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, want, sizeof want) == 0, "RSA PKCS#1 v1.5 result with tainted direct key");
-    expect(ccrsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig) == 0,
+    expect(declassified(ccrsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig)) == 0,
            "RSA PSS sign with tainted direct key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, sig2, sizeof sig) == 0, "RSA PSS result with tainted direct key");
