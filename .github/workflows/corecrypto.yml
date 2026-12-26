@@ -43,6 +43,7 @@ on:
       - "Tests/host/libkeymgr_behaviour/**"
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
+      - "Tests/host/libxpc_plist/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -71,6 +72,7 @@ on:
       - "Tests/host/libkeymgr_behaviour/**"
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
+      - "Tests/host/libxpc_plist/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -103,7 +105,7 @@ jobs:
             os: ubuntu-24.04
             compiler: gcc-14
             clang_link: /usr/bin/gcc-14
-            # GCC has no Blocks, so libxpc_behaviour names its own compiler.
+            # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
             skip: ""

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Text stub for link-only use (`deps.upward`, ADR-133): the exports in
+# Docs/spec/libxpc-exports.md.
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/usr/lib/system/libxpc.dylib'
+current-version: 1
+compatibility-version: 1
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [__libxpc_initializer, __xpc_error_connection_interrupted,
+                       __xpc_error_connection_invalid, __xpc_error_key_description,
+                       __xpc_error_termination_imminent, __xpc_runtime_is_app_sandboxed,
+                       __xpc_type_array, __xpc_type_bool, __xpc_type_connection, __xpc_type_data,
+                       __xpc_type_date, __xpc_type_dictionary, __xpc_type_double,
+                       __xpc_type_endpoint, __xpc_type_error, __xpc_type_fd, __xpc_type_int64,
+                       __xpc_type_null, __xpc_type_shmem, __xpc_type_string, __xpc_type_uint64,
+                       __xpc_type_uuid, _bootstrap_check_in, _bootstrap_look_up,
+                       _bootstrap_look_up2, _bootstrap_parent, _bootstrap_register,
+                       _bootstrap_register2, _bootstrap_strerror, _vproc_swap_integer,
+                       _xpc_array_append_value, _xpc_array_apply, _xpc_array_create,
+                       _xpc_array_create_empty, _xpc_array_get_array, _xpc_array_get_bool,
+                       _xpc_array_get_count, _xpc_array_get_data, _xpc_array_get_date,
+                       _xpc_array_get_dictionary, _xpc_array_get_double, _xpc_array_get_int64,
+                       _xpc_array_get_string, _xpc_array_get_uint64, _xpc_array_get_uuid,
+                       _xpc_array_get_value, _xpc_array_set_bool, _xpc_array_set_data,
+                       _xpc_array_set_date, _xpc_array_set_double, _xpc_array_set_int64,
+                       _xpc_array_set_string, _xpc_array_set_uint64, _xpc_array_set_uuid,
+                       _xpc_array_set_value, _xpc_atfork_child, _xpc_atfork_parent,
+                       _xpc_atfork_prepare, _xpc_bool_create, _xpc_bool_get_value,
+                       _xpc_connection_activate, _xpc_connection_cancel,
+                       _xpc_connection_copy_invalidation_reason, _xpc_connection_create,
+                       _xpc_connection_create_from_endpoint, _xpc_connection_create_mach_service,
+                       _xpc_connection_get_context, _xpc_connection_get_egid,
+                       _xpc_connection_get_euid, _xpc_connection_get_name, _xpc_connection_get_pid,
+                       _xpc_connection_resume, _xpc_connection_send_barrier,
+                       _xpc_connection_send_message, _xpc_connection_send_message_with_reply,
+                       _xpc_connection_send_message_with_reply_sync, _xpc_connection_set_context,
+                       _xpc_connection_set_event_handler, _xpc_connection_set_finalizer_f,
+                       _xpc_connection_set_target_queue, _xpc_connection_suspend, _xpc_copy,
+                       _xpc_copy_description, _xpc_create_from_plist, _xpc_data_create,
+                       _xpc_data_get_bytes, _xpc_data_get_bytes_ptr, _xpc_data_get_length,
+                       _xpc_date_create, _xpc_date_create_from_current, _xpc_date_get_value,
+                       _xpc_dictionary_apply, _xpc_dictionary_create, _xpc_dictionary_create_reply,
+                       _xpc_dictionary_get_array, _xpc_dictionary_get_bool,
+                       _xpc_dictionary_get_count, _xpc_dictionary_get_data,
+                       _xpc_dictionary_get_date, _xpc_dictionary_get_dictionary,
+                       _xpc_dictionary_get_double, _xpc_dictionary_get_int64,
+                       _xpc_dictionary_get_remote_connection, _xpc_dictionary_get_string,
+                       _xpc_dictionary_get_uint64, _xpc_dictionary_get_uuid,
+                       _xpc_dictionary_get_value, _xpc_dictionary_set_bool,
+                       _xpc_dictionary_set_connection, _xpc_dictionary_set_data,
+                       _xpc_dictionary_set_date, _xpc_dictionary_set_double,
+                       _xpc_dictionary_set_int64, _xpc_dictionary_set_string,
+                       _xpc_dictionary_set_uint64, _xpc_dictionary_set_uuid,
+                       _xpc_dictionary_set_value, _xpc_double_create, _xpc_double_get_value,
+                       _xpc_endpoint_create, _xpc_equal, _xpc_get_type, _xpc_hash,
+                       _xpc_int64_create, _xpc_int64_get_value, _xpc_main, _xpc_null_create,
+                       _xpc_pipe_create, _xpc_pipe_invalidate, _xpc_pipe_routine, _xpc_release,
+                       _xpc_retain, _xpc_string_create, _xpc_string_create_with_format,
+                       _xpc_string_create_with_format_and_arguments, _xpc_string_get_length,
+                       _xpc_string_get_string_ptr, _xpc_type_get_name, _xpc_uint64_create,
+                       _xpc_uint64_get_value, _xpc_uuid_create, _xpc_uuid_get_bytes ]
+...

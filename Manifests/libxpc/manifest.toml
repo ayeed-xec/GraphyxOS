@@ -3,8 +3,9 @@
 
 # libxpc.dylib: the XPC library of libSystem. Apple does not publish libxpc,
 # so it is ours, written from Docs/spec/libxpc.md (ADR-06, ADR-160). It
-# implements the object model, containers, serialization and anonymous
-# connections over Mach ports; the exported subset and the gap are recorded in
+# implements the object model, containers, serialization, connections over Mach
+# ports, pipes, property lists and the process's side of launchd's bootstrap
+# protocol; the exported subset and the gap are recorded in
 # Docs/spec/libxpc-exports.md.
 
 name    = "libxpc"
@@ -16,18 +17,29 @@ kind    = "dylib"
 source_root = "Libraries/libxpc"
 
 sources = [
-    "src/container.c",
+    "src/bootstrap.c",
+    "src/bootstrap_protocol.defs",
     "src/connection.c",
+    "src/container.c",
+    "src/message.c",
     "src/misc.c",
     "src/object.c",
+    "src/pipe.c",
+    "src/plist.c",
     "src/primitives.c",
+    "src/runtime.c",
     "src/serialize.c",
 ]
 
+# The header MIG writes includes src/bootstrap_protocol_types.h.
+include_dirs = ["src"]
+
+stub                  = "libxpc.tbd"
 install_name          = "/usr/lib/system/libxpc.dylib"
 current_version       = "3102.120.13"
 compatibility_version = "1.0.0"
 umbrella              = "System"
+private_headers       = true
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
@@ -58,6 +70,7 @@ internal = [
     "libclosure-headers",
     "libsyscall-headers",
     "libdispatch-headers",
+    "liblaunch-headers",
     "AppleFeatures",
     "libplatform",
     "libpthread",

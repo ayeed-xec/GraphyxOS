@@ -4,7 +4,7 @@
 #
 # Libraries/libxpc on the host: its own sources, built against a model of Mach
 # ports, libdispatch and the blocks runtime (mach.c, dispatch.c), exchanging
-# messages between simulated tasks. Once with AddressSanitizer and
+# messages between simulated tasks. launchd.c stands in for launchd. Once with AddressSanitizer and
 # UndefinedBehaviorSanitizer, once with ThreadSanitizer.
 #
 # LIBXPC_SRC names another source directory to test instead. BLOCKS_CC names the
@@ -17,10 +17,14 @@ root=$(cd "$here/../../.." && pwd)
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libxpc_behaviour.XXXXXX")}
 library=${LIBXPC_SRC:-$root/Libraries/libxpc/src}
 cc=${BLOCKS_CC:-clang}
-mkdir -p "$dir"
+mkdir -p "$dir/include/servers"
+# launchd's interface comes from the headers the library itself is built with.
+cp "$root/Manifests/Libc/include/servers/bootstrap.h" "$dir/include/servers/"
+cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
+cp "$root/Manifests/liblaunch-headers/include/vproc_priv.h" "$dir/include/"
 
 flags=(-std=gnu11 -O1 -g -fblocks -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE
-	-I"$here/include" -I"$library" -I"$root/Libraries/libxpc/include")
+	-I"$here/include" -I"$dir/include" -I"$library" -I"$root/Libraries/libxpc/include")
 
 # build <name> <sanitizer flags...>
 build() {
@@ -30,11 +34,6 @@ build() {
 	for file in "$library"/*.c "$here"/*.c; do
 		object=$dir/$name-$(basename "$file" .c).o
 		case $file in
-		"$library"/misc.c)
-			# bootstrap_parent() and xpc_main() need a launchd; only the
-			# error objects are wanted.
-			"$cc" "${flags[@]}" "$@" -Wno-unused -c -o "$object" "$file"
-			;;
 		"$library"/*)
 			"$cc" "${flags[@]}" "$@" -Dpthread_create=task_thread_create \
 				-c -o "$object" "$file"

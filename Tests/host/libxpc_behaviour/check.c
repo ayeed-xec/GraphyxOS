@@ -8,15 +8,21 @@
  * ends by checking that no port name, queue or block is left.
  */
 
-#include "internal.h"
+#include "message.h"
 #include "model.h"
 
+#include <bootstrap_priv.h>
+#include <errno.h>
 #include <mach/notify.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <vproc_priv.h>
+#include <xpc/private.h>
+
+void xpc_atfork_child(void);
 
 #define CASE_SECONDS 60
 #define CASES_AT_ONCE 4
@@ -972,6 +978,516 @@ static void test_load(void)
     service_stop(service);
 }
 
+/* A process serving `name`: `answer`s requests, records the rest. */
+static struct service *named_start(const char *name, uint32_t pid)
+{
+    struct service *service = calloc(1, sizeof(*service));
+    struct box *peers = box_create();
+    struct box *messages = box_create();
+
+    service->task = task_create(pid, 0, 0);
+    service->peers = peers;
+    service->messages = messages;
+    task_enter(service->task);
+    service->listener =
+        xpc_connection_create_mach_service(name, NULL, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+    xpc_connection_set_event_handler(service->listener, ^(xpc_object_t event) {
+      box_put(peers, event);
+      if (xpc_get_type(event) == XPC_TYPE_CONNECTION) {
+          xpc_connection_set_event_handler(event, ^(xpc_object_t message) {
+            box_put(messages, message);
+            if (xpc_get_type(message) == XPC_TYPE_DICTIONARY &&
+                !xpc_dictionary_get_bool(message, "mute")) {
+                answer(message);
+            }
+          });
+          xpc_connection_activate(event);
+      }
+    });
+    xpc_connection_activate(service->listener);
+    return service;
+}
+
+/* The process stops, and launchd has the port again with what is queued in it.
+ * Its other rights go in named_die(). */
+static void named_stop(struct service *service, const char *name)
+{
+    struct xpc_connection_state_view {
+        pthread_mutex_t lock;
+        mach_port_t port;
+    } *state = (void *)((struct _xpc_object_s *)service->listener)->u.connection;
+    mach_port_t port;
+
+    pthread_mutex_lock(&state->lock);
+    port = state->port;
+    pthread_mutex_unlock(&state->lock);
+    task_stop(service->task);
+    launchd_reclaim(name, port);
+}
+
+static void named_die(struct service *service, const char *name)
+{
+    named_stop(service, name);
+    task_kill(service->task);
+    task_enter(service->task);
+    xpc_connection_cancel(service->listener);
+    xpc_release(service->listener);
+    free(service);
+}
+
+static xpc_connection_t named_client(const char *name, int task, uint64_t flags, struct box *events)
+{
+    xpc_connection_t client;
+
+    task_enter(task);
+    client = xpc_connection_create_mach_service(name, NULL, flags);
+    xpc_connection_set_event_handler(client, ^(xpc_object_t event) {
+      box_put(events, event);
+    });
+    xpc_connection_activate(client);
+    return client;
+}
+
+static void test_mach_service(void)
+{
+    struct box *events = box_create();
+    struct box *unknown_events = box_create();
+    struct box *second_events = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    xpc_connection_t client;
+    xpc_connection_t unknown;
+    xpc_connection_t second;
+
+    launchd_start();
+    launchd_add("org.example.echo", false);
+    launchd_add("org.example.root", true);
+    service = named_start("org.example.echo", 100);
+    client = named_client("org.example.echo", task, 0, events);
+    check(ask(client, 7) == 7, "a client reaches a service by its name");
+    check(xpc_connection_get_pid(client) == 100, "and knows its process");
+    check(strcmp(xpc_connection_get_name(client), "org.example.echo") == 0,
+          "the connection has the service's name");
+
+    unknown = named_client("org.example.none", task, 0, unknown_events);
+    check(box_wait(unknown_events, 0) == XPC_ERROR_CONNECTION_INVALID,
+          "a name launchd does not know is an invalid connection");
+    client_stop(unknown, task);
+    unknown = named_client("org.example.echo", task, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED,
+                           unknown_events);
+    check(box_wait(unknown_events, 1) == XPC_ERROR_CONNECTION_INVALID,
+          "a privileged look-up does not find a user's service");
+    client_stop(unknown, task);
+    unknown = named_client("org.example.root", task, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED,
+                           unknown_events);
+    nap();
+    check(box_count(unknown_events) == 2, "it finds a privileged one");
+    client_stop(unknown, task);
+
+    second =
+        named_client("org.example.echo", task, XPC_CONNECTION_MACH_SERVICE_LISTENER, second_events);
+    check(box_wait(second_events, 0) == XPC_ERROR_CONNECTION_INVALID,
+          "a name being served cannot be taken over");
+    client_stop(second, task);
+    check(ask(client, 8) == 8, "the service still answers");
+    client_stop(client, task);
+    named_die(service, "org.example.echo");
+    launchd_stop();
+}
+
+static void test_service_restarts(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int task = task_create(501, 1501, 20);
+    xpc_object_t mute = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_object_t request = dict_with("n", 3);
+    struct service *service;
+    struct box *messages;
+    xpc_connection_t client;
+
+    xpc_dictionary_set_bool(mute, "mute", true);
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    client = named_client(name, task, 0, events);
+    check(ask(client, 1) == 1, "the first process answers");
+
+    /* It ends with a request in hand and nothing in the port. */
+    messages = service->messages;
+    xpc_connection_send_message_with_reply(client, mute, NULL, ^(xpc_object_t reply) {
+      box_put(replies, reply);
+    });
+    check(box_wait(messages, 1) != NULL, "it has the second request");
+    named_die(service, name);
+    task_enter(task);
+    check(box_wait(replies, 0) == XPC_ERROR_CONNECTION_INTERRUPTED,
+          "a request the ended process had is interrupted");
+    check(box_wait(events, 0) == XPC_ERROR_CONNECTION_INTERRUPTED, "and so is the connection");
+
+    /* Nobody serves the name now: the next request waits for who will. */
+    xpc_connection_send_message_with_reply(client, request, NULL, ^(xpc_object_t reply) {
+      box_put(replies, reply);
+    });
+    nap();
+    check(box_count(replies) == 1, "a request waits for the next process");
+    service = named_start(name, 101);
+    task_enter(task);
+    {
+        xpc_object_t reply = box_wait(replies, 1);
+
+        check(reply != NULL && xpc_get_type(reply) == XPC_TYPE_DICTIONARY &&
+                  xpc_dictionary_get_int64(reply, "n") == 3,
+              "which answers it");
+    }
+    check(xpc_connection_get_pid(client) == 101, "the connection knows the new process");
+
+    /* It ends with one request in hand and another still in the port, so the
+     * client's inbox never loses its last sender. */
+    messages = service->messages;
+    xpc_connection_send_message_with_reply(client, mute, NULL, ^(xpc_object_t reply) {
+      box_put(replies, reply);
+    });
+    check(box_wait(messages, 1) != NULL, "the second process has a request");
+    named_stop(service, name);
+    xpc_connection_send_message_with_reply(client, request, NULL, ^(xpc_object_t reply) {
+      box_put(replies, reply);
+    });
+    named_die(service, name);
+    service = named_start(name, 102);
+    task_enter(task);
+    check(eventually(^bool(void) {
+            return box_count(replies) == 4;
+          }),
+          "both requests end");
+    {
+        xpc_object_t third = box_wait(replies, 2);
+        xpc_object_t fourth = box_wait(replies, 3);
+        bool lost_first = third == XPC_ERROR_CONNECTION_INTERRUPTED;
+        xpc_object_t answered = lost_first ? fourth : third;
+
+        check(lost_first || fourth == XPC_ERROR_CONNECTION_INTERRUPTED,
+              "the one the ended process had is interrupted");
+        check(xpc_get_type(answered) == XPC_TYPE_DICTIONARY &&
+                  xpc_dictionary_get_int64(answered, "n") == 3,
+              "the one still in the port is answered");
+    }
+    check(box_wait(events, 1) == XPC_ERROR_CONNECTION_INTERRUPTED,
+          "the connection was interrupted once more");
+    check(ask(client, 9) == 9, "and goes on");
+    nap();
+    check(box_count(events) == 2, "one event for each process that ended");
+    xpc_release(mute);
+    xpc_release(request);
+    client_stop(client, task);
+    named_die(service, name);
+    launchd_stop();
+}
+
+/* A service that cancels its side of a named connection. */
+static void test_service_ends_session(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    xpc_connection_t client;
+
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    client = named_client(name, task, 0, events);
+    check(ask(client, 1) == 1, "the service answers");
+    task_enter(service->task);
+    xpc_connection_cancel(box_wait(service->peers, 0));
+    task_enter(task);
+    check(box_wait(events, 0) == XPC_ERROR_CONNECTION_INTERRUPTED,
+          "the client's connection is interrupted, not invalid");
+    check(ask(client, 2) == 2, "its next message starts another session");
+    task_enter(service->task);
+    check(box_wait(service->peers, 1) != NULL &&
+              xpc_get_type(box_wait(service->peers, 1)) == XPC_TYPE_CONNECTION,
+          "which the service sees as a new peer");
+    client_stop(client, task);
+    named_die(service, name);
+    launchd_stop();
+}
+
+struct pipe_server {
+    mach_port_t port;
+    int task;
+    /* Requests to answer; the one after that is dropped. */
+    int answers;
+};
+
+/* The other end of a pipe, by hand: it answers on the request's reply right. */
+static void *pipe_serve(void *argument)
+{
+    struct pipe_server *server = argument;
+    unsigned char buffer[XPC_RECEIVE_BUFFER] __attribute__((aligned(8)));
+    mach_msg_header_t *header = (mach_msg_header_t *)(void *)buffer;
+
+    for (int i = 0; i <= server->answers; i++) {
+        struct xpc_received received;
+        struct xpc_serialized serialized;
+        xpc_object_t request;
+        unsigned char *reply;
+
+        if (mach_msg(header, XPC_RECEIVE_OPTIONS, 0, sizeof(buffer), server->port, 5000,
+                     MACH_PORT_NULL) != MACH_MSG_SUCCESS) {
+            break;
+        }
+        check(MACH_MSGH_BITS_REMOTE(header->msgh_bits) == MACH_MSG_TYPE_PORT_SEND_ONCE,
+              "a pipe asks with a send-once right");
+        if (i == server->answers || !xpc_message_parse(header, buffer, &received)) {
+            mach_msg_destroy(header);
+            break;
+        }
+        request = xpc_deserialize(received.payload + sizeof(received.wire),
+                                  received.wire.body_length, received.ports, received.port_count);
+        (void)xpc_serialize(request, 0, XPC_MSG_FLAG_REPLY, &serialized);
+        reply = xpc_message_build(header->msgh_remote_port, MACH_PORT_NULL, 0, &serialized, 0);
+        ((mach_msg_header_t *)(void *)reply)->msgh_bits =
+            (((mach_msg_header_t *)(void *)reply)->msgh_bits & ~0x1fu) |
+            MACH_MSG_TYPE_MOVE_SEND_ONCE;
+        check(mach_msg((mach_msg_header_t *)(void *)reply, MACH_SEND_MSG,
+                       ((mach_msg_header_t *)(void *)reply)->msgh_size, 0, MACH_PORT_NULL, 0,
+                       MACH_PORT_NULL) == MACH_MSG_SUCCESS,
+              "the answer goes out");
+        header->msgh_remote_port = MACH_PORT_NULL;
+        free(reply);
+        xpc_serialized_dispose(&serialized);
+        xpc_release(request);
+        mach_msg_destroy(header);
+    }
+    return NULL;
+}
+
+static void test_pipe(void)
+{
+    static const char name[] = "org.example.pipe";
+    int task = task_create(501, 1501, 20);
+    struct pipe_server server = {.answers = 3};
+    unsigned char *large = calloc(1, 100000);
+    xpc_object_t request = dict_with("n", 5);
+    xpc_object_t reply = NULL;
+    size_t length = 0;
+    pthread_t thread;
+    xpc_pipe_t pipe;
+
+    launchd_start();
+    launchd_add(name, false);
+    server.task = task_create(100, 0, 0);
+    task_enter(server.task);
+    check(bootstrap_check_in(bootstrap_port, name, &server.port) == KERN_SUCCESS, "checks in");
+    task_thread_create(&thread, NULL, pipe_serve, &server);
+
+    task_enter(task);
+    check(xpc_pipe_create("org.example.none", 0) == NULL, "no pipe to an unknown name");
+    check(xpc_pipe_create(name, XPC_PIPE_PRIVILEGED) == NULL, "nor to an unprivileged one");
+    pipe = xpc_pipe_create(name, 0);
+    check(pipe != NULL, "a pipe to a service");
+    check(xpc_pipe_routine(pipe, NULL, &reply) == EINVAL, "a request must be a dictionary");
+    check(xpc_pipe_routine(pipe, request, &reply) == 0 && xpc_equal(request, reply),
+          "a request and its answer");
+    xpc_release(reply);
+    xpc_dictionary_set_data(request, "data", large, 100000);
+    check(xpc_pipe_routine(pipe, request, &reply) == 0 &&
+              xpc_dictionary_get_data(reply, "data", &length) != NULL && length == 100000,
+          "a large one, both ways");
+    xpc_release(reply);
+    check(xpc_pipe_routine(pipe, request, &reply) == 0, "the pipe goes on");
+    xpc_release(reply);
+    check(xpc_pipe_routine(pipe, request, &reply) == EPIPE && reply == NULL,
+          "a dropped request is EPIPE, not a wait without end");
+    pthread_join(thread, NULL);
+
+    /* The port goes away altogether. */
+    task_enter(server.task);
+    mach_port_mod_refs(mach_task_self(), server.port, MACH_PORT_RIGHT_RECEIVE, -1);
+    task_enter(task);
+    check(xpc_pipe_routine(pipe, request, &reply) == EPIPE, "a dead service is EPIPE");
+    xpc_pipe_invalidate(pipe);
+    check(xpc_pipe_routine(pipe, request, &reply) == EPIPE, "an invalidated pipe is EPIPE");
+    xpc_release(pipe);
+    xpc_release(request);
+    free(large);
+    launchd_stop();
+}
+
+/* A connection's listener is no pipe server: it drops the request. */
+static void test_pipe_to_listener(void)
+{
+    static const char name[] = "org.example.echo";
+    int task = task_create(501, 1501, 20);
+    xpc_object_t request = dict_with("n", 5);
+    xpc_object_t reply = NULL;
+    struct service *service;
+    xpc_pipe_t pipe;
+
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    task_enter(task);
+    pipe = xpc_pipe_create(name, 0);
+    check(xpc_pipe_routine(pipe, request, &reply) == EPIPE, "a listener does not answer a pipe");
+    xpc_release(pipe);
+    xpc_release(request);
+    named_die(service, name);
+    launchd_stop();
+}
+
+static void test_bootstrap(void)
+{
+    char longest[129];
+    mach_port_t port = 1;
+    int64_t value = 42;
+    int64_t old = -1;
+
+    launchd_start();
+    launchd_add("org.example.echo", false);
+    task_enter(task_create(501, 1501, 20));
+    memset(longest, 'a', sizeof(longest));
+    longest[128] = '\0';
+    check(bootstrap_look_up(bootstrap_port, longest, &port) == BOOTSTRAP_BAD_COUNT &&
+              port == MACH_PORT_NULL,
+          "a name of 128 bytes is too long");
+    longest[127] = '\0';
+    check(bootstrap_look_up(bootstrap_port, longest, &port) == BOOTSTRAP_UNKNOWN_SERVICE,
+          "one of 127 is not");
+    check(bootstrap_look_up(bootstrap_port, "", &port) == BOOTSTRAP_BAD_COUNT, "an empty name");
+    check(bootstrap_look_up(bootstrap_port, NULL, &port) == KERN_INVALID_ARGUMENT, "no name");
+    check(bootstrap_look_up(bootstrap_port, "org.example.echo", &port) == KERN_SUCCESS &&
+              MACH_PORT_VALID(port),
+          "a service");
+    check(bootstrap_register(bootstrap_port, (char *)(uintptr_t) "org.example.new", port) ==
+              KERN_SUCCESS,
+          "a port of one's own under a new name");
+    mach_port_deallocate(mach_task_self(), port);
+    check(bootstrap_look_up(bootstrap_port, "org.example.new", &port) == KERN_SUCCESS,
+          "is found there");
+    mach_port_deallocate(mach_task_self(), port);
+    check(bootstrap_parent(MACH_PORT_NULL, &port) == KERN_INVALID_ARGUMENT, "no bootstrap port");
+    check(bootstrap_parent(bootstrap_port, &port) == KERN_SUCCESS && port == bootstrap_port,
+          "the parent");
+    check(strcmp(bootstrap_strerror(BOOTSTRAP_UNKNOWN_SERVICE), "Unknown service name") == 0,
+          "an error in words");
+    check(vproc_swap_integer(NULL, VPROC_GSK_IDLE_TIMEOUT, &value, NULL) == NULL &&
+              vproc_swap_integer(NULL, VPROC_GSK_IDLE_TIMEOUT, NULL, &old) == NULL && old == 42,
+          "launchd keeps a value");
+    launchd_stop();
+}
+
+/*
+ * A child has its parent's memory and none of its ports. In it, the parent's
+ * objects are dead weight: no call on them hangs, sends, or gives back a port
+ * name, all of which may by now be the child's own.
+ */
+static void test_fork(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    xpc_connection_t client;
+    xpc_connection_t idle;
+    xpc_pipe_t pipe;
+    xpc_object_t endpoint;
+    pid_t child;
+    int status = 0;
+
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    endpoint = xpc_endpoint_create(service->listener);
+    client = named_client(name, task, 0, events);
+    idle = xpc_connection_create_mach_service(name, NULL, 0);
+    pipe = xpc_pipe_create(name, 0);
+    check(ask(client, 1) == 1, "the service answers the parent");
+    model_quiesce(true);
+    child = fork();
+    if (child == 0) {
+        xpc_object_t request = dict_with("n", 1);
+        xpc_object_t reply = NULL;
+        mach_port_t own[64];
+        int fresh;
+
+        alarm(10);
+        model_quiesce(false);
+        fresh = task_create(502, 1501, 20);
+        failures = 0;
+        xpc_atfork_child();
+        task_enter(fresh);
+        for (int i = 0; i < 64; i++) {
+            (void)mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &own[i]);
+        }
+        check(ask(client, 1) == -1, "a child's request on an old connection fails");
+        check(xpc_pipe_routine(pipe, request, &reply) == EPIPE, "and on an old pipe");
+        check(xpc_connection_create_from_endpoint(endpoint) == NULL, "an old endpoint is no use");
+        xpc_release(client);
+        xpc_release(idle);
+        xpc_release(pipe);
+        xpc_release(endpoint);
+        for (int i = 0; i < 64; i++) {
+            check(task_queued(fresh, own[i]) == 0, "the child's own ports are untouched");
+        }
+        pipe = xpc_pipe_create(name, 0);
+        check(pipe != NULL, "the child can make its own");
+        fflush(stdout);
+        _exit(failures == 0 ? 0 : 1);
+    }
+    model_quiesce(false);
+    waitpid(child, &status, 0);
+    check(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the child is well");
+    check(ask(client, 2) == 2, "the parent goes on");
+    xpc_release(pipe);
+    xpc_release(idle);
+    client_stop(client, task);
+    task_enter(service->task);
+    xpc_release(endpoint);
+    named_die(service, name);
+    launchd_stop();
+}
+
+static bool sandboxed_with(const char *entitlements)
+{
+    size_t length = strlen(entitlements);
+    unsigned char *blob = calloc(1, length + 8);
+    pid_t child;
+    int status = 0;
+
+    blob[0] = 0xfa;
+    blob[1] = 0xde;
+    blob[2] = 0x71;
+    blob[3] = 0x71;
+    blob[6] = (unsigned char)((length + 8) >> 8);
+    blob[7] = (unsigned char)(length + 8);
+    memcpy(blob + 8, entitlements, length);
+    /* The library asks once per process. */
+    child = fork();
+    if (child == 0) {
+        codesign_set(length != 0 ? blob : NULL, length + 8);
+        _exit(_xpc_runtime_is_app_sandboxed() ? 1 : 0);
+    }
+    waitpid(child, &status, 0);
+    free(blob);
+    check(WIFEXITED(status), "the question is answered");
+    return WIFEXITED(status) && WEXITSTATUS(status) == 1;
+}
+
+static void test_sandboxed(void)
+{
+    check(!sandboxed_with(""), "no entitlements");
+    check(sandboxed_with("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>"
+                         "<key>com.apple.security.app-sandbox</key><true/></dict></plist>"),
+          "an app with the sandbox entitlement");
+    check(!sandboxed_with("<plist><dict><key>com.apple.security.app-sandbox</key><false/>"
+                          "</dict></plist>"),
+          "one that says no");
+    check(!sandboxed_with("<plist><array><true/></array></plist>"), "one that makes no sense");
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -995,6 +1511,14 @@ static const struct {
     {"unactivated", test_unactivated},
     {"stalled_client", test_stalled_client},
     {"load", test_load},
+    {"mach_service", test_mach_service},
+    {"service_restarts", test_service_restarts},
+    {"service_ends_session", test_service_ends_session},
+    {"pipe", test_pipe},
+    {"pipe_to_listener", test_pipe_to_listener},
+    {"bootstrap", test_bootstrap},
+    {"fork", test_fork},
+    {"sandboxed", test_sandboxed},
 };
 
 static int run_case(void (*run)(void))
