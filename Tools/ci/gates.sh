@@ -644,7 +644,7 @@ done <Tools/ci/xnu-compile-floor.txt
 
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.
-"$FORGE" graph libhello | grep -x 'libhello (foundation)' >/dev/null
+"$FORGE" graph libhello | grep -x 'libhello (foundation) -> libSystem' >/dev/null
 read -r deployment <Tools/forge/deployment-version
 "$FORGE" shell -t arm64-graphyx --print libhello | grep -- "--target=arm64-graphyx-macosx$deployment " >/dev/null
 "$FORGE" sdk -t x86_64-graphyx
