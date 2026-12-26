@@ -17,37 +17,5 @@ jobs:
           sw_vers
           mkdir out none
           Boot/mkapfs/build.sh --out "$PWD/mk"
-          BUILD_DIR=$PWD/suite Tests/host/mkapfs/run.sh; echo "SUITE $?"
-          cat >show.py <<'P'
-          import struct,sys,mmap
-          for nm in sys.argv[1:]:
-              f0=open(nm,'rb'); b=mmap.mmap(f0.fileno(),0,access=mmap.ACCESS_READ)
-              u=lambda f,o:struct.unpack_from('<'+f,b,o)
-              dn,base=u('I',104)[0],u('Q',112)[0]
-              best=max((u('Q',(base+i)*4096+16)[0],(base+i)*4096) for i in range(dn) if b[(base+i)*4096+32:(base+i)*4096+36]==b'NXSB')
-              xid,o=best
-              q=lambda f,k:u(f,o+k)
-              desc,data=q('II',104); db=q('Q',120)[0]
-              print('LAYOUT',nm,'blocks',q('Q',40)[0],'xid',xid,'desc',desc,'data',data,'maxfs',q('I',180)[0],'eph',['%x'%x for x in q('4Q',1312)],'descidx',q('6I',128),'oids',q('3Q',152))
-              for i in range(data):
-                  k=(db+i)*4096
-                  t,sub=u('II',k+24)
-                  if u('Q',k+16)[0]==xid: print('  EPH',i,'oid',u('Q',k+8)[0],'type %x sub %x'%(t,sub))
-                  if t&0xffff==5 and u('Q',k+16)[0]==xid:
-                      print('  SM',u('4I',k+32),'main',u('QQIIQIIQ',k+48),'tier2',u('QQIIQIIQ',k+96))
-                      print('  SM flags,mult',u('II',k+144),'ipblk',u('QIIQQ',k+152),'resv',u('QQ',k+184))
-                      for f in range(3): print('  FQ',u('QQQHHIQ',k+200+40*f))
-                      print('  tail',u('6I2Q',k+320))
-          P
-          for m in 7 35 36 53 54 71 72 511 513 700 1000 1023 1025 1500 1700 3000 4000 4095 4097 48000 48127 48128 48129 60000 98000; do
-            mkfile -n ${m}m out/n$m.img
-            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage out/n$m.img | awk 'NR==1{print $1}')
-            newfs_apfs -v Probe "$d"
-            hdiutil detach "$d" -force >/dev/null
-            f() { sed -E "s/ xid.* desc / desc /; s/descidx.*//; s/^LAYOUT [^ ]*//; s/^  FQ .[0-9]+, [0-9]+, [0-9]+, ([0-9]+).*/ \\1/; s/.*ipblk .([0-9]+).*/ \\1/" | grep -v 'EPH\|SM\|tail' | tr '\n' ' '; }
-            a=$(python3 show.py out/n$m.img | f)
-            rm "out/n$m.img"
-            ./mk -s $m none out/o$m.img; b=$(python3 show.py out/o$m.img | f); rm "out/o$m.img"
-            [ "$a" = "$b" ] && echo "SAME $m $a" || echo "DIFFERS $m: $a / $b"
-          done
+          BUILD_DIR=$PWD/suite bash Tests/host/mkapfs/run.sh; echo "SUITE $?"
           true
