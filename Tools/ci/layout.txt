@@ -69,6 +69,8 @@ part  Boot/testkernel
 
 group Libraries
 comp  Libraries/libhello
+comp  Libraries/libedit
+comp  Libraries/libtermcap
 comp  Libraries/libcorecrypto
 comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem

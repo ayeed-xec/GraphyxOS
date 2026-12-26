@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libedit.3.dylib: Apple's line editing and history library, the one
+# Commands/shell_cmds/sh's histedit.c links for interactive line editing.
+# Terminal handling uses libtermcap instead of ncurses (ADR-189); Apple's
+# config.h is patched to drop the curses headers and wide-character paths.
+name    = "libedit"
+layer   = "foundation"
+license = "BSD-3-Clause"
+state   = "working"
+kind    = "dylib"
+install_name = "/usr/lib/libedit.3.dylib"
+current_version = "3.0.0"
+compatibility_version = "2.0.0"
+source_root = "Libraries/libedit/src"
+sources = [
+    "chared.c",
+    "chartype.c",
+    "common.c",
+    "el.c",
+    "emacs.c",
+    "fgetln.c",
+    "filecomplete.c",
+    "hist.c",
+    "history.c",
+    "keymacro.c",
+    "map.c",
+    "parse.c",
+    "prompt.c",
+    "read.c",
+    "readline.c",
+    "refresh.c",
+    "search.c",
+    "sig.c",
+    "strlcat.c",
+    "strlcpy.c",
+    "terminal.c",
+    "tokenizer.c",
+    "tty.c",
+    "unvis.c",
+    "vi.c",
+    "vis.c",
+    "wcsdup.c",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+exports = { headers = ["histedit.h", "editline/readline.h"] }
+
+[[generate]]
+outputs = ["vi.h"]
+inputs  = ["vi.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/vi.c", "$out"]
+
+[[generate]]
+outputs = ["emacs.h"]
+inputs  = ["emacs.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/emacs.c", "$out"]
+
+[[generate]]
+outputs = ["common.h"]
+inputs  = ["common.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -h \"$2\" > \"$3\"", "makelist", "$src", "$src/common.c", "$out"]
+
+[[generate]]
+outputs = ["fcns.h"]
+inputs  = ["vi.c", "emacs.c", "common.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -fh \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
+
+[[generate]]
+outputs = ["help.h"]
+inputs  = ["vi.c", "emacs.c", "common.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -bh \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
+
+[[generate]]
+outputs = ["fcns.c"]
+inputs  = ["vi.c", "emacs.c", "common.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -fc \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
+
+[[generate]]
+outputs = ["help.c"]
+inputs  = ["vi.c", "emacs.c", "common.c"]
+argv    = ["bash", "-c", "sh \"$1\"/makelist -bc \"$2\" \"$3\" \"$4\" > \"$5\"", "makelist", "$src", "$src/vi.c", "$src/emacs.c", "$src/common.c", "$out"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libtermcap",
+    "libSystem",
+]

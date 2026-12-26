@@ -587,3 +587,24 @@ tree       = "dc4b1b4910bb5c0691653d95822b6520ef581f73"
 license    = "Unicode-3.0"
 provenance = "Manifests/ICU/PROVENANCE-i18n"
 fetch      = false
+
+[[vendor]]
+name       = "libedit"
+path       = "Libraries/libedit"
+upstream   = "https://github.com/apple-oss-distributions/libedit"
+tag        = "libedit-65"
+commit     = "6e1e17138f87866e5605c809019d7d0c30801fe9"
+tree       = "9c451e25ca51be201803244cf309fd2c730cfd5e"
+license    = "BSD-3-Clause"
+provenance = "Manifests/libedit/PROVENANCE"
+patches    = "Manifests/libedit/patches"
+
+[[vendor]]
+name       = "libtermcap"
+path       = "Libraries/libtermcap"
+upstream   = "https://github.com/freebsd/freebsd-src"
+tag        = "none"
+commit     = "3f074b00c470a4bd7c14d0a4ec59845f9c28a579"
+tree       = "83fe8d53a18da547da00a070f32fcb2163766fec"
+license    = "BSD-4-Clause"
+provenance = "Manifests/libtermcap/PROVENANCE"

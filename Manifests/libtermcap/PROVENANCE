@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from 4.4BSD-Lite through the FreeBSD tree: freebsd/freebsd-src
+* Tag: none
+* Commit: 3f074b00c470a4bd7c14d0a4ec59845f9c28a579
+* Tree: Libraries/libtermcap
+* Licence: BSD-4-Clause
+* Kept: lib/libtermcap's sources (termcap.c, tgoto.c, tparm.c, tputs.c,
+  tospeed.c) and headers (termcap.h, pathnames.h) from the last FreeBSD
+  revision before ncurses replaced it; the Makefile is kept for reference.

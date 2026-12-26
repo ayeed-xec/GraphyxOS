@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/libedit.git
+* Tag: libedit-65
+* Commit: 6e1e17138f87866e5605c809019d7d0c30801fe9
+* Tree: Libraries/libedit
+* Licence: BSD-3-Clause
+* Kept: the whole tagged tree; the patch series drops the curses headers
+  and the wide-character paths from config.h and links libtermcap.
