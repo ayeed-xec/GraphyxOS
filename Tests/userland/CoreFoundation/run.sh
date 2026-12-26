@@ -155,7 +155,7 @@ export_list() {
 # CoreFoundation headers for the target.
 headers_probe() {
     local arch=$1 build=$2 sysroot=$2/sysroot dir probe=$out/probe-$1.c
-    local -a flags=(--target="$arch-graphyx-macosx27.2" -nostdlibinc -fblocks -std=gnu11)
+    local -a flags=(--target="$arch-graphyx-macosx26.5" -nostdlibinc -fblocks -std=gnu11)
     for dir in "$sysroot"/*; do
         [ -d "$dir/usr/include" ] && flags+=(-isystem "$dir/usr/include")
         [ -d "$dir/usr/local/include" ] && flags+=(-isystem "$dir/usr/local/include")
@@ -217,7 +217,7 @@ smoke_probe() {
     local arch=$1 build=$2 sysroot=$2/sysroot
     local dylib=$build/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
     local obj=$out/smoke-$arch.o exe=$out/cf-smoke-$arch dir load mh ftype
-    local -a flags=(--target="$arch-graphyx-macosx27.2" -ffreestanding -fno-builtin
+    local -a flags=(--target="$arch-graphyx-macosx26.5" -ffreestanding -fno-builtin
         -nostdlibinc -isysroot "$sysroot" -fblocks -fconstant-cfstrings
         -fno-stack-protector -Os)
     for dir in "$sysroot"/*; do
@@ -226,12 +226,12 @@ smoke_probe() {
         [ -d "$dir/System/Library/Frameworks" ] && flags+=(-F "$dir/System/Library/Frameworks")
     done
     clang "${flags[@]}" -c "$here/smoke.c" -o "$obj" || return 1
-    ld64.lld -arch "$arch" -platform_version macos 27.2 27.2 -fixup_chains \
+    ld64.lld -arch "$arch" -platform_version macos 26.5 26.5 -fixup_chains \
         -e __start -o "$exe" "$obj" "$dylib" -L "$sysroot/reexports" || return 1
     mh=$(llvm-objdump --macho --private-headers "$exe" | grep -m1 '^MH_MAGIC') || return 1
     read -r _ _ _ _ ftype _ <<<"$mh"
     [ "$ftype" = EXECUTE ] || return 1
-    load=$(llvm-otool -L "$exe") || return 1
+    load=$(llvm-objdump --macho --dylibs-used "$exe") || return 1
     [ "$(grep -c '^	' <<<"$load")" -eq 1 ] || {
         printf '%s\n' "$load"
         return 1
