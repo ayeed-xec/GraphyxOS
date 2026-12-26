@@ -313,6 +313,8 @@ static void compare_file(const struct apfs_volume *vol, uint64_t inode, const ch
     close(f);
 }
 
+static unsigned long packed;
+
 static int count_entry(const uint8_t *name, uint32_t length, const struct apfs_drec *d, void *arg)
 {
     (void)name;
@@ -336,6 +338,7 @@ static void compare(const struct apfs_volume *vol, uint64_t inode, const char *p
     if (S_ISREG(st.st_mode)) {
         CHECK(info.size == (uint64_t)st.st_size && info.links == st.st_nlink, "%s: %u links", path,
               info.links);
+        packed += (info.bsd_flags & 0x20) != 0;
         compare_file(vol, inode, path, &st);
     }
     else if (S_ISLNK(st.st_mode)) {
@@ -403,10 +406,19 @@ int main(int argc, char **argv)
         CHECK(0, "the volume does not open");
     }
     else {
+        uint64_t used = 0;
+        uint64_t unused = 0;
+
+        for (uint64_t b = 0; b < blocks; b++)
+            used += owned[b] != 0;
+        CHECK(apfs_nx_free_blocks(&nx, &unused) == APFS_ERR_OK && unused == blocks - used,
+              "%llu free blocks, not %llu", (unsigned long long)unused,
+              (unsigned long long)(blocks - used));
         compare(&vol, 2, argv[2]);
         apfs_volume_close(&vol);
     }
     free(owned);
+    printf("check: compressed files: %lu\n", packed);
     printf("check: %lu passed, %lu failed\n", passed, failed);
     return failed != 0;
 }

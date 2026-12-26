@@ -14,7 +14,7 @@ mkdir -p "$dir"
 flags=(-std=gnu17 -g -O1 -Wall -Wextra -Werror -Wshadow
 	"-fsanitize=address,undefined" -fno-sanitize-recover=undefined -I"$root/Kernel/libapfs/include")
 core=$root/Kernel/libapfs/src
-clang "${flags[@]}" -Wconversion -o "$dir/mkapfs" "$root/Boot/mkapfs/mkapfs.c" \
+clang "${flags[@]}" -Wconversion -o "$dir/mkapfs" "$root/Boot/mkapfs"/*.c \
 	"$core/fletcher.c" "$core/hash.c" "$core/unicode_tables.c"
 clang "${flags[@]}" -o "$dir/check" "$here/check.c" "$core"/*.c
 
@@ -22,6 +22,12 @@ passed=0
 failed=0
 export SOURCE_DATE_EPOCH=1700000000
 
+# A check whose source this machine's file system cannot hold.
+other=0
+elsewhere() { # elsewhere <checks> <why>
+	other=$((other + $1))
+	echo "mkapfs: $1 not possible here: $2"
+}
 result() { # result <name> <status>
 	if [ "$2" -eq 0 ]; then
 		passed=$((passed + 1))
@@ -80,13 +86,39 @@ for i in $(seq 1 6000); do echo "$i" >"$t/many/${long:0:60}-$i"; done
 good tree "$t"
 good sensitive "$t" -c -n "Another Name"
 
+# Compressed: what fits in an attribute, chunks of every kind, sizes around a
+# chunk's, runs, distances far and near, and what does not become smaller.
+z=$dir/packed
+mkdir -p "$z"
+cp "$root/Kernel/libapfs/src"/*.c "$z"
+cp "$dir/check" "$z/program"
+gzip -9 <"$dir/check" >"$z/no smaller"
+for size in 1 4 15 16 17 300 4096 65535 65536 65537 131072 200000; do
+	head -c "$size" "$dir/check" >"$z/program-$size"
+	head -c "$size" "$root/Boot/mkapfs/mkapfs.c" >"$z/text-$size"
+	truncate -s "$size" "$z/zeros-$size" 2>/dev/null || mkfile -n "$size" "$z/zeros-$size"
+	head -c "$size" "$z/no smaller" >"$z/dense-$size"
+done
+cat "$z/dense-65536" "$z/text-65536" "$z/dense-65536" >"$z/mixed"
+good packed "$z" -z
+good plain "$z"
+status=0
+[ "$(wc -c <"$dir/packed.img")" -lt "$(wc -c <"$dir/plain.img")" ] || status=1
+grep -q '^check: compressed files: [1-9]' "$dir/packed.log" || status=1
+result smaller "$status"
+good packed-tree "$t" -z
+
 mkdir -p "$dir/none" "$dir/large"
 good empty "$dir/none"
 # Across a chunk's end, with chunks after it that nothing uses.
 truncate -s 140M "$dir/large/zeros" 2>/dev/null || mkfile -n 140m "$dir/large/zeros"
 good chunks "$dir/large" -s 700
 # More chunks than one block of chunk information holds.
-[ "$(uname -s)" = Darwin ] || good disk "$dir/none" -s 20000
+if [ "$(uname -s)" = Linux ]; then
+	good disk "$dir/none" -s 20000
+else
+	elsewhere 1 "an image of 20000 MiB takes its whole size"
+fi
 
 # The same directory at another path, copied at another time.
 cp -R "$dir/tree/usr" "$dir/usr-1"
@@ -112,6 +144,8 @@ echo b >"$dir/case/name"
 if [ "$(cat "$dir/case/Name")" = a ]; then
 	refused case "the same name" "$dir/case"
 	good case-sensitive "$dir/case" -c
+else
+	elsewhere 2 "names that differ in case are one"
 fi
 # One letter, composed and as a letter with a mark: one name on either volume.
 printf a >"$dir/marks/$(printf 'e\314\201')"
@@ -119,11 +153,15 @@ printf b >"$dir/marks/$(printf '\303\251')"
 if [ "$(cat "$dir/marks"/*)" = ab ] || [ "$(cat "$dir/marks"/*)" = ba ]; then
 	refused marks "the same name" "$dir/marks"
 	refused marks-sensitive "the same name" "$dir/marks" -c
+else
+	elsewhere 2 "names that differ in composition are one"
 fi
 if [ "$(uname -s)" = Linux ]; then
 	mkdir -p "$dir/bytes"
 	: >"$dir/bytes/$(printf 'a\377')"
 	refused bytes "not UTF-8" "$dir/bytes"
+else
+	elsewhere 1 "every name is UTF-8"
 fi
 mkfifo "$dir/pipe/fifo"
 refused fifo "not a file" "$dir/pipe"
@@ -143,5 +181,10 @@ damaged() { # damaged <name> <block> <byte>
 damaged bitmap 150 '\0376'
 damaged contents 155 X
 
-echo "mkapfs: $passed passed, $failed failed"
+echo "mkapfs: $passed passed, $failed failed, $other not possible here"
 [ "$failed" -eq 0 ]
+if [ "$other" -ne 0 ] && [ "$(uname -s)" = Linux ]; then
+	echo "mkapfs: Linux has to run every check" >&2
+	exit 1
+fi
+echo "mkapfs: $((passed + other)) checks, 0 failed"

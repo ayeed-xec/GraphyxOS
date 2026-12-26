@@ -6,4 +6,4 @@
 name   = "mkapfs"
 kind   = "script"
 run    = "bash run.sh"
-expect = "mkapfs: 19 passed, 0 failed"
+expect = "mkapfs: 23 checks, 0 failed"

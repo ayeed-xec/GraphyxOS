@@ -2,11 +2,12 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * mkapfs [-c] [-n name] [-s mebibytes] <directory> <image>
+ * mkapfs [-cz] [-n name] [-s mebibytes] <directory> <image>
  *
  * Writes an APFS container with one volume that holds a copy of a directory. -c makes the volume
  * case-sensitive, -n names it, and -s gives its size, which otherwise is the smallest whole number
- * of mebibytes that fits.
+ * of mebibytes that fits. -z compresses the files that become smaller by a block or more, the way
+ * macOS keeps the files of its own system volume.
  *
  * Everything belongs to root:wheel. The same directory gives the same image: entries are taken in
  * the order of their names, a time after SOURCE_DATE_EPOCH is replaced by it, and the UUIDs come
@@ -38,6 +39,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "lzvn.h"
 
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "the structures are written as they lie in memory"
@@ -72,10 +75,20 @@ enum { ROOT_PARENT = 1, ROOT_INODE = 2, PRIVATE_INODE = 3, FIRST_INODE = 16 };
 #define TYPE_REAPER 0x11u
 #define TYPE_FREE_QUEUE 0x09u
 #define INODE_NO_RSRC_FORK 0x8000u
+#define INODE_HAS_RSRC_FORK 0x4000u
+#define INODE_HAS_UNCOMPRESSED_SIZE 0x40000u
+#define XATTR_STREAM 0x1u
 #define XATTR_EMBEDDED 0x2u
 #define XATTR_SYSTEM 0x4u
 #define XATTR_EMBEDDED_MAX 3804u
 #define SYMLINK_XATTR "com.apple.fs.symlink"
+#define FORK_XATTR "com.apple.ResourceFork"
+#define DECMPFS_XATTR "com.apple.decmpfs"
+#define COMPRESSED_FLAG 0x20u /* UF_COMPRESSED */
+#define DECMPFS_IN_XATTR 7u   /* one LZVN stream, after the header */
+#define DECMPFS_IN_FORK 8u    /* a stream for each 64 KiB, in the resource fork */
+#define DECMPFS_HEADER 16u
+#define DECMPFS_MAGIC 0x636d7066u
 
 #define FIELD_SIBLING 1u
 #define FIELD_NAME 4u
@@ -125,6 +138,11 @@ struct node {
     dev_t source_dev;
     ino_t source_ino;
     char *target;
+    /* What is stored of a compressed file: a stream, or a resource fork, which has contents. */
+    unsigned char *packed;
+    uint64_t packed_size;
+    uint32_t packing;
+    uint64_t fork;
     uint64_t parent; /* of its first link, as is the name */
     const char *name;
 };
@@ -144,6 +162,7 @@ static uint64_t content_blocks;
 static uint64_t time_limit = UINT64_MAX;
 static uint64_t newest;
 static uint64_t content_sum;
+static int compress;
 
 static uint64_t source_time(const struct stat *st)
 {
@@ -159,6 +178,84 @@ static uint64_t source_time(const struct stat *st)
     if (ns > newest)
         newest = ns;
     return ns;
+}
+
+/* How many bytes of contents the node has: those of the file, or of its fork. */
+static uint64_t stored_size(const struct node *n)
+{
+    return n->packing == 0 ? n->size : n->packing == DECMPFS_IN_FORK ? n->packed_size : 0;
+}
+
+static unsigned char *read_file(const struct node *n)
+{
+    unsigned char *data = malloc(n->size);
+    const int from = open(n->path, O_RDONLY);
+    size_t have = 0;
+
+    if (data == NULL)
+        die("out of memory");
+    if (from < 0)
+        die("%s: %s", n->path, strerror(errno));
+    while (have < n->size) {
+        const ssize_t got = read(from, data + have, n->size - have);
+
+        if (got <= 0)
+            die("%s: %s", n->path, got == 0 ? "it shrank" : strerror(errno));
+        have += (size_t)got;
+    }
+    close(from);
+    return data;
+}
+
+/*
+ * The fork begins with a table: where each chunk starts, and where the last one ends. A chunk that
+ * does not become smaller is stored as it is, after a byte no stream begins with.
+ */
+static void pack(struct node *n)
+{
+    const uint64_t chunks = round_up(n->size, LZVN_CHUNK) / LZVN_CHUNK;
+    const uint64_t table = 4 * (chunks + 1);
+    const uint64_t room = table + n->size + chunks;
+    unsigned char *data;
+    unsigned char *packed;
+    uint64_t at = table;
+
+    if (n->size == 0 || room > UINT32_MAX)
+        return;
+    data = read_file(n);
+    packed = malloc(room);
+    if (packed == NULL)
+        die("out of memory");
+    for (uint64_t i = 0; i < chunks; i++) {
+        const uint64_t offset = i * LZVN_CHUNK;
+        const size_t length =
+            (size_t)(n->size - offset < LZVN_CHUNK ? n->size - offset : LZVN_CHUNK);
+        const uint32_t start = (uint32_t)at;
+        size_t size = lzvn_encode(data + offset, length, packed + at, length);
+
+        if (size == 0) {
+            packed[at] = 0x06;
+            memcpy(packed + at + 1, data + offset, length);
+            size = length + 1;
+        }
+        memcpy(packed + 4 * i, &start, sizeof(start));
+        at += size;
+    }
+    memcpy(packed + 4 * chunks, &(uint32_t){(uint32_t)at}, 4);
+    if (chunks == 1 && at - table <= XATTR_EMBEDDED_MAX - DECMPFS_HEADER && packed[table] != 0x06) {
+        n->packing = DECMPFS_IN_XATTR;
+        n->packed_size = at - table;
+        memmove(packed, packed + table, n->packed_size);
+    }
+    else if (round_up(at, BLOCK) < round_up(n->size, BLOCK)) {
+        n->packing = DECMPFS_IN_FORK;
+        n->packed_size = at;
+    }
+    if (n->packing != 0)
+        n->packed = packed;
+    else
+        free(packed);
+    free(data);
 }
 
 static size_t add_node(const char *path, const struct stat *st)
@@ -184,7 +281,9 @@ static size_t add_node(const char *path, const struct stat *st)
     if (S_ISREG(st->st_mode)) {
         n->size = (uint64_t)st->st_size;
         n->start = content_blocks;
-        content_blocks += round_up(n->size, BLOCK) / BLOCK;
+        if (compress)
+            pack(n);
+        content_blocks += round_up(stored_size(n), BLOCK) / BLOCK;
     }
     else if (S_ISLNK(st->st_mode)) {
         ssize_t length;
@@ -391,10 +490,14 @@ static void add_inode(struct records *r, const struct node *n)
         .mod_time = n->time,
         .change_time = n->time,
         .access_time = n->time,
-        .internal_flags = INODE_NO_RSRC_FORK,
+        .internal_flags =
+            (n->packing == DECMPFS_IN_FORK ? INODE_HAS_RSRC_FORK : INODE_NO_RSRC_FORK) |
+            (n->packing != 0 ? INODE_HAS_UNCOMPRESSED_SIZE : 0),
         .nchildren = n->links,
         .write_generation_counter = 1,
+        .bsd_flags = n->packing != 0 ? COMPRESSED_FLAG : 0,
         .mode = (uint16_t)n->mode,
+        .uncompressed_size = n->packing != 0 ? n->size : 0,
     };
     const struct field fields[] = {
         {FIELD_NAME, FIELD_KEEP, (uint16_t)(strlen(n->name) + 1), n->name},
@@ -405,40 +508,74 @@ static void add_inode(struct records *r, const struct node *n)
 
     start_key(&key, n->inode, APFS_INODE);
     put(&value, &inode, sizeof(inode));
-    put_fields(&value, fields, n->size != 0 ? 2 : 1);
+    put_fields(&value, fields, n->size != 0 && n->packing == 0 ? 2 : 1);
     add_record(r, key.at, key.length, value.at, value.length);
+}
+
+static void add_attribute(struct records *r, uint64_t inode, const char *name, uint16_t flags,
+                          const void *data, size_t length)
+{
+    struct bytes key;
+    struct bytes value = {.length = 0};
+
+    start_key(&key, inode, APFS_XATTR);
+    put16(&key, (uint16_t)(strlen(name) + 1));
+    put(&key, name, strlen(name) + 1);
+    put16(&value, flags);
+    put16(&value, (uint16_t)length);
+    put(&value, data, length);
+    add_record(r, key.at, key.length, value.at, value.length);
+}
+
+static void add_compression(struct records *r, const struct node *n)
+{
+    const uint32_t kind[2] = {DECMPFS_MAGIC, n->packing};
+    struct bytes header = {.length = 0};
+
+    put(&header, kind, sizeof(kind));
+    put64(&header, n->size);
+    if (n->packing == DECMPFS_IN_XATTR) {
+        put(&header, n->packed, n->packed_size);
+    }
+    else {
+        const uint64_t stream[6] = {n->fork, n->packed_size, round_up(n->packed_size, BLOCK),
+                                    0,       n->packed_size, 0};
+
+        add_attribute(r, n->inode, FORK_XATTR, XATTR_STREAM, stream, sizeof(stream));
+    }
+    add_attribute(r, n->inode, DECMPFS_XATTR, XATTR_EMBEDDED, header.at, header.length);
 }
 
 static void add_contents(struct records *r, struct records *extents, const struct node *n,
                          uint64_t first_block)
 {
-    const uint64_t blocks = round_up(n->size, BLOCK) / BLOCK;
+    const uint64_t blocks = round_up(stored_size(n), BLOCK) / BLOCK;
+    const uint64_t stream = n->packing == 0 ? n->inode : n->fork;
     const struct apfs_file_extent_val extent = {blocks * BLOCK, first_block + n->start, 0};
     const uint32_t one = 1;
     struct bytes key;
     struct bytes value = {.length = 0};
 
-    if (n->target != NULL) {
-        start_key(&key, n->inode, APFS_XATTR);
-        put16(&key, sizeof(SYMLINK_XATTR));
-        put(&key, SYMLINK_XATTR, sizeof(SYMLINK_XATTR));
-        put16(&value, XATTR_EMBEDDED | XATTR_SYSTEM);
-        put16(&value, (uint16_t)(strlen(n->target) + 1));
-        put(&value, n->target, strlen(n->target) + 1);
-        add_record(r, key.at, key.length, value.at, value.length);
-    }
-    if (n->size == 0)
+    if (n->target != NULL)
+        add_attribute(r, n->inode, SYMLINK_XATTR, XATTR_EMBEDDED | XATTR_SYSTEM, n->target,
+                      strlen(n->target) + 1);
+    if (n->packing != 0)
+        add_compression(r, n);
+    if (blocks == 0)
         return;
-    start_key(&key, n->inode, APFS_DSTREAM_ID);
-    add_record(r, key.at, key.length, &one, sizeof(one));
-    start_key(&key, n->inode, APFS_FILE_EXTENT);
+    /* Only the stream of an inode has this record; macOS writes none for a fork's. */
+    if (n->packing == 0) {
+        start_key(&key, stream, APFS_DSTREAM_ID);
+        add_record(r, key.at, key.length, &one, sizeof(one));
+    }
+    start_key(&key, stream, APFS_FILE_EXTENT);
     put64(&key, 0);
     add_record(r, key.at, key.length, &extent, sizeof(extent));
 
     /* The volume's own record of the run: its length and kind, its owner, one reference. */
     start_key(&key, first_block + n->start, APFS_EXTENT);
     put64(&value, blocks | 1ull << APFS_JKEY_TYPE_SHIFT);
-    put64(&value, n->inode);
+    put64(&value, stream);
     put32(&value, one);
     add_record(extents, key.at, key.length, value.at, value.length);
 }
@@ -493,6 +630,8 @@ static int by_key(const void *a, const void *b)
         if (field32(x + 8) != field32(y + 8))
             return ORDER(field32(x + 8), field32(y + 8));
         return strcmp((const char *)x + 12, (const char *)y + 12);
+    case APFS_XATTR:
+        return strcmp((const char *)x + 10, (const char *)y + 10);
     case APFS_SIBLING_LINK:
         return ORDER(field64(x + 8), field64(y + 8));
     default:
@@ -794,6 +933,8 @@ static uint64_t write_volume(struct metadata *m, uint64_t first_content, const c
     add_entry(&r, ROOT_PARENT, private.name, PRIVATE_INODE, S_IFDIR, newest, 0, fold);
     add_inode(&r, &private);
     for (size_t i = 0; i < node_count; i++) {
+        if (nodes[i].packing == DECMPFS_IN_FORK)
+            nodes[i].fork = next_id++;
         add_inode(&r, &nodes[i]);
         add_contents(&r, &owned, &nodes[i], first_content);
         if (i != 0)
@@ -1161,7 +1302,18 @@ static void copy_contents(const struct layout *l)
         uint64_t done = 0;
         int from;
 
-        if (n->size == 0)
+        if (n->packing == DECMPFS_IN_FORK) {
+            const size_t whole = round_up(n->packed_size, BLOCK);
+            unsigned char *fork = calloc(1, whole);
+
+            if (fork == NULL)
+                die("out of memory");
+            memcpy(fork, n->packed, n->packed_size);
+            content_sum = content_sum * 31 + apfs_fletcher64(fork, whole);
+            write_at(fork, whole, l->content + n->start);
+            free(fork);
+        }
+        if (stored_size(n) == 0 || n->packing != 0)
             continue;
         from = open(n->path, O_RDONLY);
         if (from < 0)
@@ -1202,7 +1354,7 @@ int main(int argc, char **argv)
     uint64_t metadata_blocks;
     uint64_t map;
 
-    while ((option = getopt(argc, argv, "cn:s:")) != -1) {
+    while ((option = getopt(argc, argv, "cn:s:z")) != -1) {
         switch (option) {
         case 'c':
             fold = 0;
@@ -1215,13 +1367,16 @@ int main(int argc, char **argv)
             if (*end != 0 || mebibytes == 0 || mebibytes > UINT32_MAX)
                 die("%s: not a size in mebibytes", optarg);
             break;
+        case 'z':
+            compress = 1;
+            break;
         default:
             optind = argc;
             break;
         }
     }
     if (argc - optind != 2) {
-        fputs("usage: mkapfs [-c] [-n name] [-s mebibytes] <directory> <image>\n", stderr);
+        fputs("usage: mkapfs [-cz] [-n name] [-s mebibytes] <directory> <image>\n", stderr);
         return 2;
     }
     if (*name == 0 || strlen(name) >= sizeof(((struct apfs_apfs_superblock *)0)->apfs_volname))
