@@ -18,7 +18,8 @@ install_name          = "/usr/lib/libhello.dylib"
 current_version       = "1.0.0"
 compatibility_version = "1.0.0"
 
-deps.internal = []
+# dyld loads no library that does not itself load libSystem.
+deps.internal = ["libSystem"]
 
 # No riscv64: its Mach-O target needs the LLVM patch of ADR-03 first.
 targets = ["x86_64-graphyx", "arm64-graphyx"]

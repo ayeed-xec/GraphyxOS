@@ -76,11 +76,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for file in &files {
         let path = Path::new(file);
         if cdhash {
-            verify_file(path)?;
-            let data =
-                std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-            let sig = read_signature(&data)?;
-            println!("{}", hex(&sig.cdhash));
+            println!("{}", cdhash_of(path)?);
         } else if verify {
             let info = verify_file(path)?;
             println!("codesign ok: {file}: {info}");
@@ -90,6 +86,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Signs the file and returns the hash of its code directory, which is what a
+/// trust cache lists.
+pub fn sign_and_hash(path: &Path, identifier: &str) -> Result<String, String> {
+    sign(path, Some(identifier))?;
+    cdhash_of(path)
+}
+
+/// The hash of the code directory of a file whose pages match it.
+fn cdhash_of(path: &Path) -> Result<String, String> {
+    verify_file(path)?;
+    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    Ok(hex(&read_signature(&data)?.cdhash))
 }
 
 /// The code page of the image's CPU, as a shift (see the module comment).

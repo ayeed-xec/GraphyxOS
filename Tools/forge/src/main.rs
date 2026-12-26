@@ -517,15 +517,18 @@ fn run(
         Cmd::CheckLinks => links::check(tree, &manifests, target, names),
         Cmd::Image => {
             let name = names.first().map(String::as_str).unwrap_or("");
-            let (path, spec) = image::load(tree, name)?;
-            println!(
-                "image: {name} -> {target}: kernel {}, {} kexts, {} byte cmdline, from {}",
-                spec.kernel,
-                spec.kexts.len(),
-                spec.cmdline.len(),
-                path.display()
-            );
-            not_built("S09", "the boot collection (Tools/kernelcache)")
+            let spec = image::load(tree, name)?;
+            let components = spec.components();
+            build(tree, &manifests, &deps, target, &components, flags)?;
+            let table = flags::target(target).expect("the build checked it");
+            if table.format != flags::Format::MachO {
+                return Err(format!(
+                    "error: E-IMAGE: {target} has no Mach-O programs to put in an image"
+                ));
+            }
+            let order = select_for_target(&manifests, &deps, &components, target)?;
+            let build_dir = build_root(tree).join(target);
+            image::make(tree, &manifests, &order, table, &build_dir, name, &spec).map(|_| ())
         }
         Cmd::Codesign => codesign::run(args),
         Cmd::Symbolicate => not_built("S34", "symbolicate"),
@@ -936,19 +939,16 @@ fn run_ninja(build_dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A link failure forge can explain. Until crt1 and libSystem exist (GAP-07),
-/// a Darwin executable enters at `__start` (`flags.rs`), so a program that
-/// defines only `main` fails in ld64.lld with an undefined entry point.
+/// A link failure forge can explain: a program without `main`, or one that
+/// says it enters elsewhere and does not define that (`-e` in its ldflags).
 fn named_link_failure(output: &str) -> Option<String> {
     let lines: Vec<&str> = output.lines().collect();
     lines
         .windows(2)
-        .any(|w| w[0].ends_with("undefined symbol: __start") && w[1].contains("referenced by the entry point"))
-        .then(|| {
-            String::from(
-                "error: E-ENTRY: an executable for a Darwin target enters at __start, which it does \
-                 not define; there is no crt1 or libSystem to call main yet (GAP-07)",
-            )
+        .filter(|w| w[1].contains("referenced by the entry point"))
+        .find_map(|w| w[0].split_once("undefined symbol: "))
+        .map(|(_, symbol)| {
+            format!("error: E-ENTRY: the program enters at {symbol}, which it does not define")
         })
 }
 
@@ -1520,12 +1520,11 @@ mod tests {
 
     #[test]
     fn an_executable_without_its_entry_point_is_named() {
-        let ld =
-            "FAILED: hello/hello\nld64.lld -arch x86_64 -e __start hello/main.c.o -o hello/hello\n\
-                  ld64.lld: error: undefined symbol: __start\n>>> referenced by the entry point\n";
+        let ld = "FAILED: hello/hello\nld64.lld -arch x86_64 hello/main.c.o -o hello/hello\n\
+                  ld64.lld: error: undefined symbol: _main\n>>> referenced by the entry point\n";
         let err = named_link_failure(ld).expect("named");
         assert!(
-            err.starts_with("error: E-ENTRY") && err.contains("GAP-07"),
+            err.starts_with("error: E-ENTRY") && err.contains("_main"),
             "{err}"
         );
         let other = "ld64.lld: error: undefined symbol: _puts\n>>> referenced by main.c.o\n";

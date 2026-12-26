@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libplugin"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+source_root = "Tests/images/userland"
+sources = ["plugin.c"]
+install_name = "/usr/lib/libplugin.dylib"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem",
+]
