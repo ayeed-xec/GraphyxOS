@@ -217,29 +217,35 @@ static uint8_t srp_out[CCSRP_MAX_GROUP_BYTES];
 static const char *const rfc_srp_s = "beb25379d1a8581eb5a727673a2441ee";
 static const char *const rfc_srp_k = "7556aa045aef2cdd07abaf0f665c3e818913186f";
 static const char *const rfc_srp_x = "94b7555aabe9127cc58ccf4993db6cf84d16c124";
-static const char *const rfc_srp_v = "7e273de8696ffc4f4e337d05b4b375beb0dde1569e8fa00a9886d8129bada1f18"
-                                     "22223ca1a605b530e379ba4729fdc59f"
-                                     "105b4787e5186f5c671085a1447b52a48cf1970b4fb6f8400bbf4cebfbb168152"
-                                     "e08ab5ea53d15c1aff87b2b9da6e04e"
-                                     "058ad51cc72bfc9033b564e26480d78e955a5e29e7ab245db2be315e2099afb";
-static const char *const rfc_srp_a = "60975527035cf2ad1989806f0407210bc81edc04e2762a56afd529ddda2d4393";
-static const char *const rfc_srp_b = "e487cb59d31ac550471e81f00f6928e01dda08e974a004f49e61f5d105284d20";
-static const char *const rfc_srp_A = "61d5e490f6f1b79547b0704c436f523dd0e560f0c64115bb72557ec44352e8903"
-                                     "211c04692272d8b2d1a5358a2cf1b6e"
-                                     "0bfcf99f921530ec8e39356179eae45e42ba92aeaced825171e1e8b9af6d9c03e"
-                                     "1327f44be087ef06530e69f66615261"
-                                     "eef54073ca11cf5858f0edfdfe15efeab349ef5d76988a3672fac47b0769447b";
-static const char *const rfc_srp_B = "bd0c61512c692c0cb6d041fa01bb152d4916a1e77af46ae105393011baf38964d"
-                                     "c46a0670dd125b95a981652236f99d9"
-                                     "b681cbf87837ec996c6da04453728610d0c6ddb58b318885d7d82c7f8deb75ce7"
-                                     "bd4fbaa37089e6f9c6059f388838e7a"
-                                     "00030b331eb76840910440b1b27aaeaeeb4012b7d7665238a8e3fb004b117b58";
+static const char *const rfc_srp_v =
+    "7e273de8696ffc4f4e337d05b4b375beb0dde1569e8fa00a9886d8129bada1f18"
+    "22223ca1a605b530e379ba4729fdc59f"
+    "105b4787e5186f5c671085a1447b52a48cf1970b4fb6f8400bbf4cebfbb168152"
+    "e08ab5ea53d15c1aff87b2b9da6e04e"
+    "058ad51cc72bfc9033b564e26480d78e955a5e29e7ab245db2be315e2099afb";
+static const char *const rfc_srp_a =
+    "60975527035cf2ad1989806f0407210bc81edc04e2762a56afd529ddda2d4393";
+static const char *const rfc_srp_b =
+    "e487cb59d31ac550471e81f00f6928e01dda08e974a004f49e61f5d105284d20";
+static const char *const rfc_srp_A =
+    "61d5e490f6f1b79547b0704c436f523dd0e560f0c64115bb72557ec44352e8903"
+    "211c04692272d8b2d1a5358a2cf1b6e"
+    "0bfcf99f921530ec8e39356179eae45e42ba92aeaced825171e1e8b9af6d9c03e"
+    "1327f44be087ef06530e69f66615261"
+    "eef54073ca11cf5858f0edfdfe15efeab349ef5d76988a3672fac47b0769447b";
+static const char *const rfc_srp_B =
+    "bd0c61512c692c0cb6d041fa01bb152d4916a1e77af46ae105393011baf38964d"
+    "c46a0670dd125b95a981652236f99d9"
+    "b681cbf87837ec996c6da04453728610d0c6ddb58b318885d7d82c7f8deb75ce7"
+    "bd4fbaa37089e6f9c6059f388838e7a"
+    "00030b331eb76840910440b1b27aaeaeeb4012b7d7665238a8e3fb004b117b58";
 static const char *const rfc_srp_u = "ce38b9593487da98554ed47d70a7ae5f462ef019";
-static const char *const rfc_srp_S = "b0dc82babcf30674ae450c0287745e7990a3381f63b387aaf271a10d233861e35"
-                                     "9b48220f7c4693c9ae12b0a6f67809f"
-                                     "0876e2d013800d6c41bb59b6d5979b5c00a172b4a2a5903a0bdcaf8a709585eb2"
-                                     "afafa8f3499b200210dcc1f10eb3394"
-                                     "3cd67fc88a2f39a4be5bec4ec0a3212dc346d7e474b29ede8a469ffeca686e5a";
+static const char *const rfc_srp_S =
+    "b0dc82babcf30674ae450c0287745e7990a3381f63b387aaf271a10d233861e35"
+    "9b48220f7c4693c9ae12b0a6f67809f"
+    "0876e2d013800d6c41bb59b6d5979b5c00a172b4a2a5903a0bdcaf8a709585eb2"
+    "afafa8f3499b200210dcc1f10eb3394"
+    "3cd67fc88a2f39a4be5bec4ec0a3212dc346d7e474b29ede8a469ffeca686e5a";
 
 /* The 2048-bit RSA key and PKCS#1 v1.5 signature vector from
    Tests/host/libcc_kext_rsa_sign, made with OpenSSL. */
@@ -253,30 +259,35 @@ static const char *const rsa_modulus_hex =
     "e768508c4eac40ff2b1eee6c75b972779eaad253854f7f8b78f57e6b187a5259"
     "b8fba9204c544b2e02a5036910e3a65f4f2a46b1b7062f249d285f734861dbef";
 static const char *const rsa_exponent_hex = "010001";
-static const char *const rsa_d_hex = "340a582f63ecf183bc51665457a5bd2a785ee6c80c593c6f005afbbcb7b2937d"
-                                     "ef40b43e11f13377cf2854a658ad9027f7c089d497593acfde8e46d2f034abff"
-                                     "3ab9c4cd617a0b463ded9a46d8038a6a3953cc47c304537a9ed1632794917a63"
-                                     "726c13cdc5a08ec5ccc90307eb1026fb632491e4e5a4c982faefcd94e193ee39"
-                                     "10005071b1e1c69ab09ee705b75c73be083e9aa91871e5f21ee83d4df9ba49ca"
-                                     "288fed1467e125ec01d63be1ca9ab78ebab8651b1d50e16f9409e2d03152ea5b"
-                                     "a82bdbe004a6ed2e61c3e1c8589ea2724547a88937dbc453978ae21407421b8a"
-                                     "242d6c3b3e403e036e2804aaa45855d4cb6a731b02536ea9458515ede7cf9981";
-static const char *const rsa_p_hex = "e5e6fa0f77bd3100bedb58709ec33bd39c98d2965e49398d4a103a99525c3f5f"
-                                     "5f3ab9b4281dbb165812940a40f4eba0b664debc27a2b669c42408a35787d1c0"
-                                     "69ffdba988457ab89f6b5bda923f9230bc5a8457fb43abed8cd0475a39e10b3c"
-                                     "dd022fc502789fec2657cd71f6be01ac4779ae652e9332489b98c82b5ffef641";
-static const char *const rsa_q_hex = "d933030f4291e9d462d5eac61d2fa1006065a1c304e78c2c3877a79eae453fca"
-                                     "8c1f23c74b0a3bcd5d2c939e1b8501991c1ce091e073d3fdb5dd6e1c7cb703f8"
-                                     "3005ac196c2f06087b97a4d6b22a41b7063e797430e1ca0d0ceb7d9f6cd991e5"
-                                     "5be2bebb2a889b24666f1b8b01ae9bc42f9193cfe306feb920d7ffd550c5262f";
-static const char *const rsa_dp_hex = "30db07d2d7a83dcca1c26d25e9a725848fa7ae40c4229d775800e0e30a2c8e4f"
-                                      "0f26a4a6134c5620a670b4430590c6aded74bc1c91f3b2fe00ef83626acc7317"
-                                      "87af16980d5c6e7ae36de62429a616c40292ddc2f0a36ddada6cbc6d0115c0d4"
-                                      "9b46c6ae001b7028b7f13ab8782de29f20c54bf9368f9344f8c3dbedd3c593c1";
-static const char *const rsa_dq_hex = "6db1e8caad395a5a2cac934d097283a2d80c9c3d0d5e101a494e8d3684176f57"
-                                      "519b6c8b7ba7a87a58a369ce816194640aa1befd8dd991e862107a4b22e59fb8"
-                                      "9a305331e7c47c0c8eb710c669e71397672ce8543957df9ee5b68d9495f9f048"
-                                      "6136cc5364f0e741e4061b68022a787b05f7452aca233f44aa84ccada4845d7b";
+static const char *const rsa_d_hex =
+    "340a582f63ecf183bc51665457a5bd2a785ee6c80c593c6f005afbbcb7b2937d"
+    "ef40b43e11f13377cf2854a658ad9027f7c089d497593acfde8e46d2f034abff"
+    "3ab9c4cd617a0b463ded9a46d8038a6a3953cc47c304537a9ed1632794917a63"
+    "726c13cdc5a08ec5ccc90307eb1026fb632491e4e5a4c982faefcd94e193ee39"
+    "10005071b1e1c69ab09ee705b75c73be083e9aa91871e5f21ee83d4df9ba49ca"
+    "288fed1467e125ec01d63be1ca9ab78ebab8651b1d50e16f9409e2d03152ea5b"
+    "a82bdbe004a6ed2e61c3e1c8589ea2724547a88937dbc453978ae21407421b8a"
+    "242d6c3b3e403e036e2804aaa45855d4cb6a731b02536ea9458515ede7cf9981";
+static const char *const rsa_p_hex =
+    "e5e6fa0f77bd3100bedb58709ec33bd39c98d2965e49398d4a103a99525c3f5f"
+    "5f3ab9b4281dbb165812940a40f4eba0b664debc27a2b669c42408a35787d1c0"
+    "69ffdba988457ab89f6b5bda923f9230bc5a8457fb43abed8cd0475a39e10b3c"
+    "dd022fc502789fec2657cd71f6be01ac4779ae652e9332489b98c82b5ffef641";
+static const char *const rsa_q_hex =
+    "d933030f4291e9d462d5eac61d2fa1006065a1c304e78c2c3877a79eae453fca"
+    "8c1f23c74b0a3bcd5d2c939e1b8501991c1ce091e073d3fdb5dd6e1c7cb703f8"
+    "3005ac196c2f06087b97a4d6b22a41b7063e797430e1ca0d0ceb7d9f6cd991e5"
+    "5be2bebb2a889b24666f1b8b01ae9bc42f9193cfe306feb920d7ffd550c5262f";
+static const char *const rsa_dp_hex =
+    "30db07d2d7a83dcca1c26d25e9a725848fa7ae40c4229d775800e0e30a2c8e4f"
+    "0f26a4a6134c5620a670b4430590c6aded74bc1c91f3b2fe00ef83626acc7317"
+    "87af16980d5c6e7ae36de62429a616c40292ddc2f0a36ddada6cbc6d0115c0d4"
+    "9b46c6ae001b7028b7f13ab8782de29f20c54bf9368f9344f8c3dbedd3c593c1";
+static const char *const rsa_dq_hex =
+    "6db1e8caad395a5a2cac934d097283a2d80c9c3d0d5e101a494e8d3684176f57"
+    "519b6c8b7ba7a87a58a369ce816194640aa1befd8dd991e862107a4b22e59fb8"
+    "9a305331e7c47c0c8eb710c669e71397672ce8543957df9ee5b68d9495f9f048"
+    "6136cc5364f0e741e4061b68022a787b05f7452aca233f44aa84ccada4845d7b";
 static const char *const rsa_qinv_hex =
     "b661eae70dcee473c165a2d7ba3dbb155095ad9de3aead6e70d3c43ed31fa872"
     "90ffc20de36ab99241408d592298ed5dccd809e0c96ba81ba43b08dfca2be31f"
@@ -462,8 +473,8 @@ static void init_slow_pools(void)
     (void)ccsrp_k(di, srp_gp, srp_k);
     (void)ccsrp_verifier(srp_gp, srp_x_fixed, sizeof srp_x_fixed, srp_v);
     (void)ccsrp_client_public(srp_gp, srp_a_fixed, sizeof srp_a_fixed, srp_A);
-    (void)ccsrp_server_public(srp_gp, srp_k, sizeof srp_k, srp_v, srp_b_fixed,
-                              sizeof srp_b_fixed, srp_B);
+    (void)ccsrp_server_public(srp_gp, srp_k, sizeof srp_k, srp_v, srp_b_fixed, sizeof srp_b_fixed,
+                              srp_B);
     (void)ccsrp_u(di, srp_A, srp_B, srp_gp->n_len, srp_u);
 }
 
@@ -611,8 +622,8 @@ static void op_srp_client_secret(unsigned cls, size_t idx)
 
     fill_bytes(srp_a_in, sizeof srp_a_in, v);
     fill_bytes(srp_x_in, sizeof srp_x_in, v ^ 0x5555555555555555ull);
-    if (ccsrp_client_secret(srp_gp, srp_B, srp_k, sizeof srp_k, srp_x_in, sizeof srp_x_in,
-                            srp_a_in, sizeof srp_a_in, srp_u, sizeof srp_u, srp_out) == 0) {
+    if (ccsrp_client_secret(srp_gp, srp_B, srp_k, sizeof srp_k, srp_x_in, sizeof srp_x_in, srp_a_in,
+                            sizeof srp_a_in, srp_u, sizeof srp_u, srp_out) == 0) {
         sink ^= srp_out[0];
     }
 }
@@ -621,8 +632,8 @@ static void op_srp_server_secret(unsigned cls, size_t idx)
 {
     fill_bytes(srp_b_in, sizeof srp_b_in,
                cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
-    if (ccsrp_server_secret(srp_gp, srp_A, srp_v, srp_u, sizeof srp_u, srp_b_in,
-                            sizeof srp_b_in, srp_out) == 0) {
+    if (ccsrp_server_secret(srp_gp, srp_A, srp_v, srp_u, sizeof srp_u, srp_b_in, sizeof srp_b_in,
+                            srp_out) == 0) {
         sink ^= srp_out[0];
     }
 }
@@ -968,16 +979,14 @@ static void guard_srp(void)
     ok = ccsrp_k(di, srp_gp, k) == 0 && memcmp(k, want_k, sizeof k) == 0;
     ok = ok && ccsrp_x(di, s, sizeof s, "alice", 5, "password123", 11, x) == 0 &&
          memcmp(x, want_x, sizeof x) == 0;
-    ok = ok && ccsrp_verifier(srp_gp, x, sizeof x, v) == 0 &&
-         memcmp(v, want_v, sizeof v) == 0;
-    ok = ok && ccsrp_client_public(srp_gp, a, sizeof a, A) == 0 &&
-         memcmp(A, want_A, sizeof A) == 0;
+    ok = ok && ccsrp_verifier(srp_gp, x, sizeof x, v) == 0 && memcmp(v, want_v, sizeof v) == 0;
+    ok = ok && ccsrp_client_public(srp_gp, a, sizeof a, A) == 0 && memcmp(A, want_A, sizeof A) == 0;
     ok = ok && ccsrp_server_public(srp_gp, k, sizeof k, v, b, sizeof b, B) == 0 &&
          memcmp(B, want_B, sizeof B) == 0;
-    ok = ok && ccsrp_u(di, A, B, srp_gp->n_len, u) == 0 &&
-         memcmp(u, want_u, sizeof u) == 0;
-    ok = ok && ccsrp_client_secret(srp_gp, B, k, sizeof k, x, sizeof x, a, sizeof a, u, sizeof u,
-                                   S1) == 0 &&
+    ok = ok && ccsrp_u(di, A, B, srp_gp->n_len, u) == 0 && memcmp(u, want_u, sizeof u) == 0;
+    ok = ok &&
+         ccsrp_client_secret(srp_gp, B, k, sizeof k, x, sizeof x, a, sizeof a, u, sizeof u, S1) ==
+             0 &&
          memcmp(S1, want_S, sizeof S1) == 0;
     ok = ok && ccsrp_server_secret(srp_gp, A, v, u, sizeof u, b, sizeof b, S2) == 0 &&
          memcmp(S2, want_S, sizeof S2) == 0 && memcmp(S1, S2, sizeof S1) == 0;

@@ -118,13 +118,13 @@ static const char rsa_modulus_hex[] =
     "b8fba9204c544b2e02a5036910e3a65f4f2a46b1b7062f249d285f734861dbef";
 static const char rsa_exponent_hex[] = "010001";
 static const char rsa_d_hex[] = "340a582f63ecf183bc51665457a5bd2a785ee6c80c593c6f005afbbcb7b2937d"
-                               "ef40b43e11f13377cf2854a658ad9027f7c089d497593acfde8e46d2f034abff"
-                               "3ab9c4cd617a0b463ded9a46d8038a6a3953cc47c304537a9ed1632794917a63"
-                               "726c13cdc5a08ec5ccc90307eb1026fb632491e4e5a4c982faefcd94e193ee39"
-                               "10005071b1e1c69ab09ee705b75c73be083e9aa91871e5f21ee83d4df9ba49ca"
-                               "288fed1467e125ec01d63be1ca9ab78ebab8651b1d50e16f9409e2d03152ea5b"
-                               "a82bdbe004a6ed2e61c3e1c8589ea2724547a88937dbc453978ae21407421b8a"
-                               "242d6c3b3e403e036e2804aaa45855d4cb6a731b02536ea9458515ede7cf9981";
+                                "ef40b43e11f13377cf2854a658ad9027f7c089d497593acfde8e46d2f034abff"
+                                "3ab9c4cd617a0b463ded9a46d8038a6a3953cc47c304537a9ed1632794917a63"
+                                "726c13cdc5a08ec5ccc90307eb1026fb632491e4e5a4c982faefcd94e193ee39"
+                                "10005071b1e1c69ab09ee705b75c73be083e9aa91871e5f21ee83d4df9ba49ca"
+                                "288fed1467e125ec01d63be1ca9ab78ebab8651b1d50e16f9409e2d03152ea5b"
+                                "a82bdbe004a6ed2e61c3e1c8589ea2724547a88937dbc453978ae21407421b8a"
+                                "242d6c3b3e403e036e2804aaa45855d4cb6a731b02536ea9458515ede7cf9981";
 static const char rsa_p_hex[] = "e5e6fa0f77bd3100bedb58709ec33bd39c98d2965e49398d4a103a99525c3f5f"
                                 "5f3ab9b4281dbb165812940a40f4eba0b664debc27a2b669c42408a35787d1c0"
                                 "69ffdba988457ab89f6b5bda923f9230bc5a8457fb43abed8cd0475a39e10b3c"
@@ -345,11 +345,9 @@ static void test_srp(void)
     expect(memcmp(out, S, sizeof S) == 0, "SRP client secret with tainted a and x");
     expect(ccsrp_session_key(di, S, sizeof S, want_key) == 0, "SRP session key reference");
     __msan_poison(out, sizeof out);
-    expect(ccsrp_session_key(di, out, sizeof out, key) == 0,
-           "SRP session key with a tainted S");
+    expect(ccsrp_session_key(di, out, sizeof out, key) == 0, "SRP session key with a tainted S");
     __msan_unpoison(key, sizeof key);
-    expect(memcmp(key, want_key, sizeof want_key) == 0,
-           "SRP session key result with a tainted S");
+    expect(memcmp(key, want_key, sizeof want_key) == 0, "SRP session key result with a tainted S");
     unhex(rfc_srp_x, x, sizeof x);
     unhex(rfc_srp_a, a, sizeof a);
 

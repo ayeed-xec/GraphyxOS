@@ -334,8 +334,7 @@ static int bn64_valid_public(const uint32_t *modulus, size_t len_words)
     for (size_t i = 0; i + 1 < len_words; i++) {
         any |= modulus[i];
     }
-    if ((modulus[len_words - 1] & 1u) == 0 ||
-        (any == 0 && modulus[len_words - 1] < 3u)) {
+    if ((modulus[len_words - 1] & 1u) == 0 || (any == 0 && modulus[len_words - 1] < 3u)) {
         return -1;
     }
     return 0;
