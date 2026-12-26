@@ -436,6 +436,8 @@ struct lookup_ctx {
     int case_insensitive;
     int found;
     struct apfs_drec drec;
+    uint8_t *stored;
+    size_t stored_cap;
 };
 
 /* Parses a directory record; the name comes back without its NUL. */
@@ -456,6 +458,7 @@ static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec,
     drec->flags = apfs_le16(e->val + offsetof(struct apfs_drec_val, flags));
     drec->name_hash = nlh >> APFS_DREC_HASH_SHIFT;
     drec->name_len = nlen - 1;
+    drec->next = 0;
     *nlh_out = nlh;
     *name = e->key + 12;
     return APFS_ERR_OK;
@@ -478,6 +481,14 @@ static int fs_lookup_entry(const struct apfs_volume_entry *e, void *arg)
         return 1;
     if (!apfs_name_equal(name, drec.name_len, ctx->name, ctx->name_len, ctx->case_insensitive))
         return 0;
+    if (ctx->stored != NULL) {
+        uint32_t i;
+
+        if (drec.name_len > ctx->stored_cap)
+            return APFS_ERR_OVERFLOW;
+        for (i = 0; i < drec.name_len; i++)
+            ctx->stored[i] = name[i];
+    }
     ctx->drec = drec;
     ctx->found = 1;
     return 1;
@@ -485,6 +496,13 @@ static int fs_lookup_entry(const struct apfs_volume_entry *e, void *arg)
 
 int apfs_volume_lookup(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
                        size_t name_len, struct apfs_drec *out)
+{
+    return apfs_volume_lookup_name(vol, dir_id, name, name_len, out, NULL, 0);
+}
+
+int apfs_volume_lookup_name(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
+                            size_t name_len, struct apfs_drec *out, uint8_t *stored,
+                            size_t stored_cap)
 {
     struct lookup_ctx ctx;
     struct fs_key k;
@@ -500,6 +518,8 @@ int apfs_volume_lookup(const struct apfs_volume *vol, uint64_t dir_id, const uin
     ctx.name_len = name_len;
     ctx.case_insensitive = (vol->incompat_flags & APFS_INCOMPAT_CASE_INSENSITIVE) != 0;
     ctx.found = 0;
+    ctx.stored = stored;
+    ctx.stored_cap = stored_cap;
     rc = apfs_name_hash_utf8(name, name_len, ctx.case_insensitive, &ctx.hash);
     if (rc != APFS_ERR_OK)
         return rc;
@@ -518,6 +538,7 @@ int apfs_volume_lookup(const struct apfs_volume *vol, uint64_t dir_id, const uin
 }
 
 #define APFS_FILE_EXTENT_LEN_MASK 0x00ffffffffffffffull
+#define APFS_XF_TYPE_NAME 4u
 #define APFS_XF_TYPE_DSTREAM 8u
 #define APFS_XF_TYPE_SPARSE_BYTES 13u
 #define APFS_XF_TYPE_RDEV 14u
@@ -561,9 +582,10 @@ static int fs_readdir_entry(const struct apfs_volume_entry *e, void *arg)
     at = ((uint64_t)nlh << READDIR_DUP_BITS) | ctx->dup;
     if (at < ctx->from)
         return 0;
+    drec.next = at + 1;
     rc = ctx->cb(name, drec.name_len, &drec, ctx->arg);
     if (rc == 0)
-        ctx->next = at + 1;
+        ctx->next = drec.next;
     return rc;
 }
 
@@ -1424,51 +1446,114 @@ int apfs_volume_read(const struct apfs_volume *vol, uint64_t file_id, uint64_t o
     return APFS_ERR_OK;
 }
 
-int apfs_volume_getxattr(const struct apfs_volume *vol, uint64_t ino, const char *name,
-                         size_t name_len, void *buf, size_t cap, size_t *len)
+int apfs_volume_readxattr(const struct apfs_volume *vol, uint64_t ino, const char *name,
+                          size_t name_len, uint64_t offset, void *buf, size_t cap, size_t *len,
+                          uint64_t *size)
 {
     uint8_t *x;
+    uint8_t *dst = buf;
     uint32_t xl;
     uint16_t xf;
-    uint64_t size;
-    uint32_t i;
+    uint64_t n;
+    uint64_t i;
     int rc;
 
     if (vol == NULL || vol->host == NULL || name == NULL || name_len == 0 || name_len > 255 ||
-        len == NULL || ino == 0 || (buf == NULL && cap != 0))
+        len == NULL || size == NULL || ino == 0 || (buf == NULL && cap != 0))
         return APFS_ERR_INVAL;
     *len = 0;
+    *size = 0;
     rc = xattr_get(vol, ino, name, (uint32_t)name_len, &xf, &x, &xl);
     if (rc != APFS_ERR_OK)
         return rc;
     if (xf & APFS_XATTR_DATA_STREAM) {
-        uint64_t obj_id;
+        uint64_t obj_id = 0;
 
         if (xl < 16) {
-            vol->host->free(x, xl ? xl : 1);
-            return APFS_ERR_CORRUPT;
+            rc = APFS_ERR_CORRUPT;
         }
-        obj_id = apfs_le64(x);
-        size = apfs_le64(x + 8);
+        else {
+            obj_id = apfs_le64(x);
+            *size = apfs_le64(x + 8);
+            if (*size > vol->block_count * (uint64_t)vol->block_size)
+                rc = APFS_ERR_CORRUPT;
+        }
         vol->host->free(x, xl ? xl : 1);
-        if (size > vol->block_count * (uint64_t)vol->block_size)
-            return APFS_ERR_CORRUPT;
-        *len = (size_t)size;
-        if (buf == NULL)
-            return APFS_ERR_OK;
-        if (size > cap)
-            return APFS_ERR_OVERFLOW;
-        return read_stream(vol, obj_id, 0, size, buf);
+        if (rc != APFS_ERR_OK || offset >= *size)
+            return rc;
+        n = *size - offset < cap ? *size - offset : cap;
+        if (n != 0)
+            rc = read_stream(vol, obj_id, offset, n, dst);
+        if (rc == APFS_ERR_OK)
+            *len = (size_t)n;
+        return rc;
     }
-    *len = xl;
-    if (buf != NULL) {
-        if (xl > cap)
-            rc = APFS_ERR_OVERFLOW;
-        else
-            for (i = 0; i < xl; i++)
-                ((uint8_t *)buf)[i] = x[i];
+    *size = xl;
+    if (offset < xl) {
+        n = xl - offset < cap ? xl - offset : cap;
+        for (i = 0; i < n; i++)
+            dst[i] = x[offset + i];
+        *len = (size_t)n;
     }
     vol->host->free(x, xl ? xl : 1);
+    return APFS_ERR_OK;
+}
+
+int apfs_volume_getxattr(const struct apfs_volume *vol, uint64_t ino, const char *name,
+                         size_t name_len, void *buf, size_t cap, size_t *len)
+{
+    uint64_t size;
+    size_t got;
+    int rc;
+
+    if (len == NULL)
+        return APFS_ERR_INVAL;
+    *len = 0;
+    rc = apfs_volume_readxattr(vol, ino, name, name_len, 0, buf, cap, &got, &size);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    *len = (size_t)size;
+    return buf != NULL && size > cap ? APFS_ERR_OVERFLOW : APFS_ERR_OK;
+}
+
+int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name, size_t cap,
+                     size_t *len)
+{
+    struct fs_key k;
+    struct fs_found fd;
+    const uint8_t *data;
+    uint32_t size;
+    uint32_t i;
+    int rc;
+
+    if (vol == NULL || vol->host == NULL || name == NULL || len == NULL || ino == 0)
+        return APFS_ERR_INVAL;
+    *len = 0;
+    k.id = ino;
+    k.type = APFS_INODE;
+    k.name = NULL;
+    k.name_len = 0;
+    k.offset = 0;
+    rc = fs_find(vol, &k, &fd);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (fd.e.type != APFS_INODE || fd.e.obj_id != ino)
+        rc = APFS_ERR_NOTFOUND;
+    else
+        rc = xfield_find(fd.e.val, fd.e.val_len, (uint32_t)sizeof(struct apfs_inode_val),
+                         APFS_XF_TYPE_NAME, &data, &size);
+    if (rc == APFS_ERR_OK) {
+        if (size < 2 || data[size - 1] != 0)
+            rc = APFS_ERR_CORRUPT;
+        else if (size - 1 > cap)
+            rc = APFS_ERR_OVERFLOW;
+    }
+    if (rc == APFS_ERR_OK) {
+        for (i = 0; i < size - 1; i++)
+            name[i] = data[i];
+        *len = size - 1;
+    }
+    fs_found_free(vol, &fd);
     return rc;
 }
 

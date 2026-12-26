@@ -13,6 +13,7 @@ struct apfs_nx {
     uint64_t block_count;
     uint64_t xid;
     uint64_t omap_oid;
+    uint64_t spaceman_oid;
     uint32_t max_fs;
     uint64_t fs_oid[APFS_NX_MAX_FILE_SYSTEMS];
     uint64_t checkpoint_paddr;
@@ -25,5 +26,7 @@ struct apfs_nx {
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx);
 int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out);
+/* The free blocks of the container, which its volumes share. */
+int apfs_nx_free_blocks(const struct apfs_nx *nx, uint64_t *out);
 
 #endif

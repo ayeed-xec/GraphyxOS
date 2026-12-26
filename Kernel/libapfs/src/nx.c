@@ -58,6 +58,7 @@ static int ephemeral_nx_parse(const uint8_t *buf, uint32_t block_size, uint64_t 
         out->fs_oid[i] = apfs_le64(buf + off);
     }
     out->omap_oid = apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_omap_oid));
+    out->spaceman_oid = apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_spaceman_oid));
     if (out->omap_oid == 0)
         return APFS_ERR_CORRUPT;
     return APFS_ERR_OK;
@@ -156,6 +157,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
     }
     nx->xid = xid;
     nx->omap_oid = parsed.omap_oid;
+    nx->spaceman_oid = parsed.spaceman_oid;
     nx->max_fs = parsed.max_fs;
     for (i = 0; i < APFS_NX_MAX_FILE_SYSTEMS; i++)
         nx->fs_oid[i] = parsed.fs_oid[i];
@@ -189,16 +191,21 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     buf = host->alloc(4096);
     if (buf == NULL)
         return APFS_ERR_NOMEM;
+    host->block_size = 4096;
     rc = host->read_blocks(host->dev, 0, 1, buf);
     block_size = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size));
+    type = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_magic));
     host->free(buf, 4096);
     if (rc != 0)
         return APFS_ERR_IO;
+    if (type != APFS_NX_MAGIC_DISK)
+        return APFS_ERR_MAGIC;
     if (!pow2_block(block_size))
         return APFS_ERR_CORRUPT;
     buf = host->alloc(block_size);
     if (buf == NULL)
         return APFS_ERR_NOMEM;
+    host->block_size = block_size;
     rc = host->read_blocks(host->dev, 0, 1, buf);
     if (rc != 0) {
         host->free(buf, block_size);
@@ -254,6 +261,7 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     nx->checkpoint_count = 0;
     nx->xid = 0;
     nx->omap_oid = 0;
+    nx->spaceman_oid = 0;
     nx->max_fs = 0;
     nx->xp_desc_base = desc_base;
     nx->xp_desc_blocks = desc_blocks;
@@ -331,7 +339,8 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     return err;
 }
 
-int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out)
+static int checkpoint_find(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out,
+                           uint32_t *size_out)
 {
     uint8_t *buf;
     uint32_t step;
@@ -389,12 +398,14 @@ int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *
             if (apfs_le64(buf + off + 24) == oid) {
                 uint64_t p = apfs_le64(buf + off + 32);
                 uint32_t msize = apfs_le32(buf + off + 8);
-                if (p == 0 || p >= nx->block_count || p > UINT64_MAX / nx->block_size ||
-                    msize != nx->block_size) {
+                if (p == 0 || msize == 0 || msize % nx->block_size != 0 ||
+                    p > UINT64_MAX / nx->block_size ||
+                    !range_ok(p, msize / nx->block_size, nx->block_count)) {
                     err = APFS_ERR_BOUNDS;
                     break;
                 }
                 *paddr_out = p;
+                *size_out = msize;
                 err = APFS_ERR_OK;
                 break;
             }
@@ -406,4 +417,55 @@ int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *
     }
     nx->host->free(buf, nx->block_size);
     return err;
+}
+
+int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out)
+{
+    uint32_t size;
+    int rc;
+
+    rc = checkpoint_find(nx, oid, paddr_out, &size);
+    if (rc == APFS_ERR_OK && size != nx->block_size)
+        return APFS_ERR_BOUNDS;
+    return rc;
+}
+
+/* The space manager of the largest container is a few blocks: its lists are elsewhere. */
+#define NX_MAX_SPACEMAN_BYTES (1u << 20)
+
+int apfs_nx_free_blocks(const struct apfs_nx *nx, uint64_t *out)
+{
+    uint8_t *buf;
+    uint64_t paddr;
+    uint64_t free_blocks;
+    uint32_t type;
+    uint32_t size;
+    int rc;
+
+    if (nx == NULL || nx->host == NULL || out == NULL)
+        return APFS_ERR_INVAL;
+    rc = checkpoint_find(nx, nx->spaceman_oid, &paddr, &size);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (size > NX_MAX_SPACEMAN_BYTES)
+        return APFS_ERR_BOUNDS;
+    buf = nx->host->alloc(size);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    rc = nx->host->read_blocks(nx->host->dev, paddr, size / nx->block_size, buf);
+    rc = rc != 0 ? APFS_ERR_IO : apfs_obj_verify(buf, size);
+    if (rc == APFS_ERR_OK) {
+        type = apfs_le32(buf + 24);
+        free_blocks = apfs_le64(buf + APFS_SPACEMAN_MAIN_FREE);
+        if ((type & APFS_OBJ_TYPE_MASK) != APFS_TYPE_SPACEMAN ||
+            (type & APFS_OBJ_STORAGETYPE_MASK) != APFS_OBJ_EPHEMERAL ||
+            apfs_le64(buf + 8) != nx->spaceman_oid)
+            rc = APFS_ERR_TYPE;
+        else if (free_blocks > nx->block_count)
+            rc = APFS_ERR_CORRUPT;
+        else
+            *out = free_blocks;
+    }
+    nx->host->free(buf, size);
+    return rc;
 }

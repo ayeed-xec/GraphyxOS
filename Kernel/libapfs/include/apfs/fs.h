@@ -68,6 +68,7 @@ struct apfs_drec {
     uint16_t flags;
     uint32_t name_hash;
     uint32_t name_len;
+    uint64_t next; /* in a directory being read, the position after the entry */
 };
 
 struct apfs_file_info {
@@ -107,6 +108,14 @@ int apfs_volume_walk(const struct apfs_volume *vol,
                      int (*cb)(const struct apfs_volume_entry *e, void *arg), void *arg);
 int apfs_volume_lookup(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
                        size_t name_len, struct apfs_drec *out);
+/* The same, and the name as the directory stores it, without a NUL. */
+#define APFS_NAME_BYTES 1024u
+int apfs_volume_lookup_name(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
+                            size_t name_len, struct apfs_drec *out, uint8_t *stored,
+                            size_t stored_cap);
+/* The name an inode carries: that of its first link. */
+int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name, size_t cap,
+                     size_t *len);
 int apfs_volume_listdir(const struct apfs_volume *vol, uint64_t dir_id, apfs_dir_entry_cb cb,
                         void *arg);
 /*
@@ -126,5 +135,9 @@ int apfs_volume_read(const struct apfs_volume *vol, uint64_t file_id, uint64_t o
 void apfs_volume_close(struct apfs_volume *vol);
 int apfs_volume_getxattr(const struct apfs_volume *vol, uint64_t ino, const char *name,
                          size_t name_len, void *buf, size_t cap, size_t *len);
+/* Reads part of an attribute; size is that of the whole one. */
+int apfs_volume_readxattr(const struct apfs_volume *vol, uint64_t ino, const char *name,
+                          size_t name_len, uint64_t offset, void *buf, size_t cap, size_t *len,
+                          uint64_t *size);
 
 #endif

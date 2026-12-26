@@ -124,6 +124,9 @@ struct apfs_nx_superblock {
     struct apfs_prange nx_mkb_locker;
 } __attribute__((packed));
 
+/* spaceman_phys_t: sm_dev[SD_MAIN].sm_free_count */
+#define APFS_SPACEMAN_MAIN_FREE 72u
+
 struct apfs_checkpoint_map_phys {
     struct apfs_obj_phys cpm_o;
     uint32_t cpm_flags;

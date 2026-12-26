@@ -110,6 +110,7 @@ static void fuzz_volume(struct apfs_host *host, const struct apfs_nx *nx, const 
     uint64_t ino;
     size_t name_len;
     size_t n = 0;
+    uint64_t whole = 0;
 
     if (nx->fs_oid[0] == 0)
         return;
@@ -124,6 +125,7 @@ static void fuzz_volume(struct apfs_host *host, const struct apfs_nx *nx, const 
         memcpy(name, data, name_len);
         memset(&dr, 0, sizeof(dr));
         apfs_volume_lookup(&vol, 2, name, name_len, &dr);
+        apfs_volume_lookup_name(&vol, 2, name, name_len, &dr, buf, sizeof(buf));
     }
     ino = size >= 8 ? load_le64(data) : 2;
     memset(&info, 0, sizeof(info));
@@ -132,6 +134,10 @@ static void fuzz_volume(struct apfs_host *host, const struct apfs_nx *nx, const 
     apfs_volume_read(&vol, 2, 0, buf, sizeof(buf), &n);
     if (ino != 0 && ino != 2)
         apfs_volume_read(&vol, ino, 0, buf, sizeof(buf), &n);
+    apfs_volume_name(&vol, ino == 0 ? 2 : ino, buf, sizeof(buf), &n);
+    apfs_volume_readxattr(&vol, ino == 0 ? 2 : ino, "com.apple.fs.symlink", 20, size % 97, buf,
+                          sizeof(buf), &n, &whole);
+    apfs_nx_free_blocks(nx, &whole);
     apfs_volume_close(&vol);
 }
 

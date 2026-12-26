@@ -275,6 +275,8 @@ static void nx_reject_tests(void)
     host.read_blocks = NULL;
     CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_INVAL);
     mem_host(&host, &dev, img, 16u * 4096u, 4096);
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_MAGIC);
+    put_le32(img + offsetof(struct apfs_nx_superblock, nx_magic), APFS_NX_MAGIC_DISK);
     CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_CORRUPT);
 
     make_sb_copy(blk, 4096);

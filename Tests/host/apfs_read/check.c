@@ -564,11 +564,21 @@ static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uin
 {
     const int fold = (vol->incompat_flags & APFS_INCOMPAT_CASE_INSENSITIVE) != 0;
     struct apfs_drec d;
-    uint8_t other[1024];
+    struct apfs_file_info info;
+    uint8_t other[APFS_NAME_BYTES];
+    uint8_t stored[APFS_NAME_BYTES];
+    size_t stored_len;
     uint32_t i;
     int changed = 0;
 
     if (apfs_volume_lookup(vol, dir_id, name, name_len, &d) != APFS_ERR_OK || d.file_id != file_id)
+        return 0;
+    if (apfs_volume_stat(vol, file_id, &info) != APFS_ERR_OK ||
+        apfs_volume_name(vol, file_id, stored, sizeof(stored), &stored_len) != APFS_ERR_OK)
+        return 0;
+    /* A file with several links carries the name of one of them. */
+    if ((S_ISDIR(info.mode) || info.links == 1) &&
+        (stored_len != name_len || memcmp(stored, name, name_len) != 0))
         return 0;
     for (i = 0; i < name_len; i++) {
         other[i] = name[i];
@@ -578,8 +588,11 @@ static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uin
         }
     }
     if (changed) {
-        int rc = apfs_volume_lookup(vol, dir_id, other, name_len, &d);
+        int rc = apfs_volume_lookup_name(vol, dir_id, other, name_len, &d, stored, sizeof(stored));
 
+        if (fold && rc == APFS_ERR_OK &&
+            (d.name_len != name_len || memcmp(stored, name, name_len) != 0))
+            return 0;
         if (fold ? rc != APFS_ERR_OK || d.file_id != file_id
                  : rc != APFS_ERR_NOTFOUND && (rc != APFS_ERR_OK || d.file_id == file_id))
             return 0;
@@ -587,6 +600,34 @@ static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uin
     other[name_len] = 'x';
     return apfs_volume_lookup(vol, dir_id, other, name_len + 1, &d) != APFS_ERR_OK ||
            d.file_id != file_id;
+}
+
+/* An attribute read a few bytes at a time is the attribute read at once. */
+static int same_in_parts(const struct apfs_volume *vol, uint64_t ino, const char *name, size_t len)
+{
+    const size_t step = len / 5 + 1;
+    uint8_t *whole = malloc(len + 1);
+    uint8_t *part = malloc(step);
+    size_t at = 0;
+    size_t got = 0;
+    uint64_t size = 0;
+    int same =
+        whole != NULL && part != NULL &&
+        apfs_volume_getxattr(vol, ino, name, strlen(name), whole, len, &got) == APFS_ERR_OK &&
+        got == len;
+
+    while (same) {
+        same = apfs_volume_readxattr(vol, ino, name, strlen(name), at, part, step, &got, &size) ==
+                   APFS_ERR_OK &&
+               size == len && got == (len - at < step ? len - at : step) &&
+               memcmp(part, whole + at, got) == 0;
+        if (got == 0)
+            break;
+        at += got;
+    }
+    free(whole);
+    free(part);
+    return same;
 }
 
 /* The extents of a file that is not compressed cover it in order, and add up to its storage. */
@@ -1053,6 +1094,12 @@ int main(int argc, char **argv)
                         else {
                             struct xattr_find f = {xn, 0};
 
+                            if (!same_in_parts(&vol, act->id, xn, xlen)) {
+                                printf("apfs_read: %s: %s: xattr %s differs when read in parts\n",
+                                       image_path, act->path, xn);
+                                diffs++;
+                            }
+
                             if (apfs_volume_listxattr(&vol, act->id, xattr_find_cb, &f) !=
                                     APFS_ERR_OK ||
                                 f.found != 1) {
@@ -1086,6 +1133,19 @@ int main(int argc, char **argv)
             }
             a++;
             e++;
+        }
+    }
+
+    {
+        uint64_t free_blocks = 0;
+
+        rc = apfs_nx_free_blocks(&nx, &free_blocks);
+        if (rc != APFS_ERR_OK || free_blocks == 0 ||
+            free_blocks + vol.info.alloc_count > nx.block_count) {
+            printf("apfs_read: %s: %llu free blocks of %llu with %llu in use (%d)\n", image_path,
+                   (unsigned long long)free_blocks, (unsigned long long)nx.block_count,
+                   (unsigned long long)vol.info.alloc_count, rc);
+            diffs++;
         }
     }
 

@@ -72,7 +72,8 @@ static int node_entry(const struct apfs_btree *tree, const struct node_view *v, 
     span = val_end - v->key_base;
     if (klen == 0 || koff > span || klen > span - koff)
         return APFS_ERR_BOUNDS;
-    if (voff > val_end || vlen > val_end - voff)
+    /* A value starts this far before the end, and ends there or earlier. */
+    if (voff > val_end || vlen > voff)
         return APFS_ERR_BOUNDS;
     kpos = v->key_base + koff;
     vpos = val_end - voff;
