@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+name: probe
+on:
+  push:
+    branches: ["probe/**"]
+permissions:
+  contents: read
+jobs:
+  sizes:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          set +e
+          sw_vers
+          Boot/mkapfs/build.sh --out "$PWD/mk"
+          mkdir none
+          try() {
+            hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage "$2" >dev
+            first=$(awk 'NR==1{print $1}' dev); last=$(awk 'END{print $1}' dev)
+            echo "== $1 $(tr -s ' \t' ' ' <dev | tr '\n' ';')"
+            for d in "$first" "$last"; do
+              /sbin/fsck_apfs -n "$d" >out 2>&1; echo "fsck $d: $?"
+              grep -iE 'error|warning|OK' out | head -4
+            done
+            hdiutil detach "$first" -force >/dev/null
+          }
+          for m in 1 2 4 8 11 12 15 16 17 18 19 20 24 32; do
+            ./mk -s $m none ours$m.img; try "ours $m MiB" ours$m.img
+          done
+          for m in 1 2 4 8 11 16 20 32; do
+            mkfile -n ${m}m apple$m.img
+            d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage apple$m.img | awk 'NR==1{print $1}')
+            newfs_apfs -v Probe "$d"; echo "newfs $m: $?"
+            hdiutil detach "$d" -force >/dev/null
+            try "apple $m MiB" apple$m.img
+          done
+          true
