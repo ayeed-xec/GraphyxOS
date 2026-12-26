@@ -37,14 +37,28 @@ result() { # result <name> <status>
 	fi
 }
 
+# macOS makes a second device, of the container's volumes, as soon as it sees the
+# image, and lists the two by number, so the image's own is not always the first.
 fsck() { # fsck <image>
-	local disk status=0
+	local disk="" device status=0
 	[ "$(uname -s)" = Darwin ] || return 0
-	disk=$(hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage "$1")
-	disk=${disk%%[[:space:]]*}
-	/sbin/fsck_apfs -n "$disk" >"$1.fsck" 2>&1 || status=1
-	if grep -iE 'warning|error|invalid' "$1.fsck"; then status=1; fi
-	hdiutil detach "$disk" >/dev/null
+	hdiutil attach -nomount -readonly -imagekey diskimage-class=CRawDiskImage "$1" >"$1.devices"
+	while read -r device _; do
+		if cmp -s <(head -c 4096 "$1") <(dd if="${device/disk/rdisk}" bs=4096 count=1 2>/dev/null); then
+			disk=$device
+		fi
+	done <"$1.devices"
+	if [ -n "$disk" ]; then
+		/sbin/fsck_apfs -n "$disk" >"$1.fsck" 2>&1 || status=1
+	else
+		echo "error: no device has the image's first block" >"$1.fsck"
+	fi
+	if grep -iE 'warning|error|invalid' "$1.fsck"; then
+		status=1
+		cat "$1.devices"
+	fi
+	read -r device _ <"$1.devices"
+	hdiutil detach "${disk:-$device}" >/dev/null
 	return "$status"
 }
 
