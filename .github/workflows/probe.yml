@@ -28,24 +28,33 @@ jobs:
             hdiutil detach "$first" -force >/dev/null
           }
           mkdir out some; echo hello >some/file
-          for m in 4 8 17 18 32 64; do
-            ./mk -s $m some o$m.img
-            mkdir -p mnt$m
-            hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mnt$m" -imagekey diskimage-class=CRawDiskImage o$m.img
-            echo "mount $m: $? $(cat mnt$m/file)"
-            sleep 1
-          done
-          sudo log show --last 3m --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "apfs"' --style compact | cut -c1-260 | tail -80
-          for m in 4 5 6 8 10 12 14 16 17 18 20 24 28 31 32 33 40 48 64 65 96 128; do
+          cat >show.py <<'P'
+          import struct,sys
+          for nm in sys.argv[1:]:
+              b=open(nm,'rb').read()
+              u=lambda f,o:struct.unpack_from('<'+f,b,o)
+              dn,base=u('I',104)[0],u('Q',112)[0]
+              best=max((u('Q',(base+i)*4096+16)[0],(base+i)*4096) for i in range(dn) if b[(base+i)*4096+32:(base+i)*4096+36]==b'NXSB')
+              xid,o=best
+              q=lambda f,k:u(f,o+k)
+              desc,data=q('II',104); db=q('Q',120)[0]
+              print('LAYOUT',nm,'blocks',q('Q',40)[0],'xid',xid,'desc',desc,'data',data,'maxfs',q('I',180)[0],'eph',['%x'%x for x in q('4Q',1312)],'descidx',q('6I',128),'oids',q('3Q',152))
+              for i in range(data):
+                  k=(db+i)*4096
+                  t,sub=u('II',k+24)
+                  if u('Q',k+16)[0]==xid: print('  EPH',i,'oid',u('Q',k+8)[0],'type %x sub %x'%(t,sub))
+                  if t&0xffff==5 and u('Q',k+16)[0]==xid:
+                      print('  SM',u('4I',k+32),'main',u('QQIIQIIQ',k+48),'tier2',u('QQIIQIIQ',k+96))
+                      print('  SM flags,mult',u('II',k+144),'ipblk',u('QIIQQ',k+152),'resv',u('QQ',k+184))
+                      for f in range(3): print('  FQ',u('QQQHHIQ',k+200+40*f))
+                      print('  tail',u('6I2Q',k+320))
+          P
+          for m in 4 5 6 8 10 12 14 16 17 18 20 24 28 32 40 48 64 65 96 128 129 256; do
             mkfile -n ${m}m out/n$m.img
             d=$(hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage out/n$m.img | awk 'NR==1{print $1}')
             newfs_apfs -v Probe "$d"
             hdiutil detach "$d" -force >/dev/null
+            python3 show.py out/n$m.img
           done
-          gzip out/*.img
+          for m in 8 17 18 32; do ./mk -s $m some o$m.img; python3 show.py o$m.img; done
           true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: layouts
-          path: out
-          retention-days: 1
