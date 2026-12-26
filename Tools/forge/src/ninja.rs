@@ -98,9 +98,7 @@ pub fn emit(
     let mut aliases: BTreeSet<String> = BTreeSet::new();
     let mut buildable: BTreeSet<String> = order.iter().cloned().collect();
     for name in order {
-        for up in &manifests[name.as_str()].deps.upward {
-            buildable.insert(up.clone());
-        }
+        buildable.extend(link_closure(&manifests[name], manifests));
     }
     for (name, m) in manifests {
         if !buildable.contains(name) {
@@ -160,10 +158,11 @@ pub fn emit(
             let from = from_build(&m.dir.join(&m.stub));
             edges.push_str(&format!("build {}: stub {}\n", esc(&to)?, esc(&from)?));
         }
-        // An upward producer (S01, ADR-133) is not in `order`; its stub
-        // dylib still gets an edge, from the producer's own manifest.
-        for up in &m.deps.upward {
-            if order.iter().any(|n| n == up) || !upward_stubs.insert(up.clone()) {
+        // An upward producer (S01, ADR-133) is not in `order`, and neither is
+        // what it re-exports; their stub dylibs still get an edge, from the
+        // producer's own manifest.
+        for up in &link_closure(m, manifests) {
+            if order.contains(up) || !upward_stubs.insert(up.clone()) {
                 continue;
             }
             let u = &manifests[up.as_str()];
@@ -253,7 +252,7 @@ pub fn emit(
         artifact
             .flags
             .push(format!("-L {}", sysroot_path("reexports", "")));
-        artifact.implicit.extend(stub_closure(m, manifests));
+        artifact.implicit.extend(alias_inputs(m, manifests));
         let mut libs = Vec::new();
         for dep in &m.deps.internal {
             if let Some(stub) = stub_output(&manifests[dep]) {
@@ -1043,34 +1042,28 @@ fn stub_alias(m: &Manifest) -> Option<(String, String)> {
     Some((alias, link))
 }
 
-/// Every stub alias a component's link may have to resolve through its
-/// dependency closure (re-exporting libraries name their members).
-fn stub_closure(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<String> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut out = BTreeSet::new();
-    let mut queue: Vec<String> = m
-        .deps
-        .internal
-        .iter()
-        .chain(m.deps.upward.iter())
-        .cloned()
-        .collect();
+/// The components one link reads: what it names itself, and what those
+/// re-export, transitively. A library's other dependencies are its own
+/// affair: the linker never opens them, and a partial build has no edge that
+/// makes them.
+fn link_closure(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> BTreeSet<String> {
+    let mut closure = BTreeSet::new();
+    let mut queue: Vec<&String> = m.deps.internal.iter().chain(&m.deps.upward).collect();
     while let Some(dep) = queue.pop() {
-        if !seen.insert(dep.clone()) {
-            continue;
-        }
-        let dep_m = &manifests[&dep];
-        if let Some((alias, _)) = stub_alias(dep_m) {
-            out.insert(alias);
-        }
-        for next in &dep_m.deps.internal {
-            queue.push(next.clone());
-        }
-        for next in &dep_m.deps.upward {
-            queue.push(next.clone());
+        if closure.insert(dep.clone()) {
+            queue.extend(&manifests[dep].reexports);
         }
     }
-    out.into_iter().collect()
+    closure
+}
+
+/// The re-export aliases a component's link may have to resolve.
+fn alias_inputs(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> BTreeSet<String> {
+    link_closure(m, manifests)
+        .iter()
+        .filter_map(|dep| stub_alias(&manifests[dep]))
+        .map(|(alias, _)| alias)
+        .collect()
 }
 
 fn is_stub(m: &Manifest) -> bool {
@@ -2698,6 +2691,43 @@ mod tests {
             link_flags(&umbrella, &manifests),
             vec!["-reexport-lsystem_pthread"]
         );
+    }
+
+    /// A partial build orders neither an upward library nor what it depends on.
+    /// A link may name only the aliases this build makes: the upward library's
+    /// and those of the members it re-exports, not its private dependencies'.
+    #[test]
+    fn a_partial_build_makes_every_reexport_alias_it_links() {
+        let dylib = |name: &str| {
+            let mut m = manifest(&DYLIB.replace("libhello", name));
+            m.install_name = format!("/usr/lib/system/{name}.dylib");
+            m.stub = format!("{name}.tbd");
+            m
+        };
+        let mut umbrella = dylib("libumbrella");
+        umbrella.deps.internal = vec![String::from("libmember"), String::from("libprivate")];
+        umbrella.reexports = vec![String::from("libmember")];
+        let mut client = dylib("libclient");
+        client.deps.upward = vec![String::from("libumbrella")];
+        let manifests: BTreeMap<String, Manifest> =
+            [umbrella, dylib("libmember"), dylib("libprivate"), client]
+                .into_iter()
+                .map(|m| (m.name.clone(), m))
+                .collect();
+        let ninja = emit_for(&manifests, &[String::from("libclient")], "x86_64-graphyx");
+        for (name, wanted) in [
+            ("libumbrella", true),
+            ("libmember", true),
+            ("libprivate", false),
+        ] {
+            let alias = format!("sysroot/reexports/{name}.dylib");
+            assert_eq!(
+                ninja.contains(&format!("build {alias}: symlink")),
+                wanted,
+                "{ninja}"
+            );
+            assert_eq!(ninja.matches(&alias).count() > 0, wanted, "{ninja}");
+        }
     }
 
     /// S01 and 2.6: an upward link goes against the producer's `.tbd`, so the

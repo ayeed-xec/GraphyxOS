@@ -4559,7 +4559,9 @@ every link, and stages a symlink `sysroot/reexports/<install-name basename>`
 to each buildable component's stub or staged dylib whose manifest declares an
 `install_name`, so a re-exported member name resolves. The alias edges and
 the closure's aliases as implicit link inputs are emitted by `ninja.rs`
-(`stub_alias`, `alias_source`, `stub_closure`).
+(`stub_alias`, `alias_source`, `link_closure`). A link waits only for the
+aliases of what it names and what those re-export: a partial build makes no
+other alias.
 
 - **Context.** Apple's umbrella and member libraries (`libSystem.B.dylib`,
   libdyld, libxpc) name the libraries they re-export by install name. ld64 (and
@@ -4587,6 +4589,6 @@ the closure's aliases as implicit link inputs are emitted by `ninja.rs`
   two components with the same install-name basename would collide (none do,
   and the first alias wins). `-L` lists more directories than before, which
   slows a link only in proportion to the closure size.
-- **Rollback.** Revert the `stub_alias`, `stub_closure`, `-L reexports` lines
+- **Rollback.** Revert the `stub_alias`, `link_closure`, `-L reexports` lines
   and the closure walk in `dep_dirs` in `Tools/forge/src/ninja.rs` and this ADR;
   no manifest or staged library changes shape.
