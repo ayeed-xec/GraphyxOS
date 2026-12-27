@@ -1444,3 +1444,103 @@ The second name of each "same" pair gave EEXIST (17).
 | 255 × U+0390, 765 units when decomposed | ok |
 
 The limit counts the name as given, not its decomposed form (see also E).
+
+## M. Limits, attributes and capabilities
+
+Commands: `pathconf`, `statfs` and `getattrlist`, one attribute per call, on a new 256 MiB
+volume of each kind holding one file (5000 bytes), one directory with one file, and one
+symlink. Names are those of the public SDK headers. Repeated: once per volume kind; where
+the two kinds differ, both values are given. Confidence: high.
+
+### M.1 pathconf
+
+The same for file and directory.
+
+| Name | Value | | Name | Value |
+|---|---|---|---|---|
+| LINK_MAX | 32767 | | ALLOC_SIZE_MIN | 1 |
+| MAX_CANON, MAX_INPUT, VDISABLE | EINVAL (22) | | ASYNC_IO | 1 |
+| NAME_MAX, NAME_CHARS_MAX | 255 | | FILESIZEBITS | 56 |
+| PATH_MAX | 1024 | | PRIO_IO, SYNC_IO | 0 |
+| PIPE_BUF | 512 | | REC_INCR_XFER_SIZE | 4096 |
+| CHOWN_RESTRICTED, NO_TRUNC | 200112 | | REC_MAX_XFER_SIZE | 65536 |
+| CASE_SENSITIVE | 0 with `-i`, 1 with `-e` | | REC_MIN_XFER_SIZE, REC_XFER_ALIGN | 4096 |
+| CASE_PRESERVING | 1 | | SYMLINK_MAX | 255 |
+| EXTENDED_SECURITY_NP | 1 | | XATTR_SIZE_BITS | 56 |
+| AUTH_OPAQUE_NP | 0 | | MIN_HOLE_SIZE | 4096 |
+| 2_SYMLINKS | 1 | | | |
+
+SYMLINK_MAX says 255, but a symlink of 1023 bytes works (K.10). MIN_HOLE_SIZE says 4096,
+but writes fill holes in 16 KiB steps (K.2).
+
+### M.2 statfs
+
+| Field | Value |
+|---|---|
+| f_bsize, f_iosize | 4096, 2097152 |
+| f_blocks | 65536, the whole container |
+| f_bfree, f_bavail | equal: 65159 (`-i`), 65157 (`-e`) |
+| f_ffree | exactly 40 × f_bfree |
+| f_files | f_ffree + 6 |
+| f_type | 26 |
+| f_fssubtype | **1 with `-i`, 0 with `-e`** |
+| f_fstypename | `apfs` |
+| f_flags | 0x4809218: NOSUID, NODEV, REMOVABLE, LOCAL, DOVOLFS, JOURNALED, MULTILABEL; read-only adds 0x1 |
+| f_flags_ext | 0 |
+
+NOSUID and NODEV are there because a normal user mounted the image.
+
+### M.3 Volume capabilities
+
+| | Valid | Set |
+|---|---|---|
+| Format | 0x7ffffff | 0x9b6edf with `-i`, 0x9b6fdf with `-e` |
+| Interfaces | 0x1ffffff | 0x1af6fc7 |
+| Reserved words | 0 | 0 |
+
+- **Format, set:** PERSISTENTOBJECTIDS, SYMBOLICLINKS, HARDLINKS, JOURNAL, JOURNAL_ACTIVE, SPARSE_FILES,
+  ZERO_RUNS, CASE_PRESERVING, FAST_STATFS, 2TB_FILESIZE, HIDDEN_FILES, PATH_FROM_ID,
+  DECMPFS_COMPRESSION, 64BIT_OBJECT_IDS, DOCUMENT_ID, WRITE_GENERATION_COUNT, SHARED_SPACE;
+  CASE_SENSITIVE only with `-e`.
+- **Format, valid but not set:** NO_ROOT_TIMES, OPENDENYMODES, NO_VOLUME_SIZES, DIR_HARDLINKS,
+  NO_IMMUTABLE_FILES, NO_PERMISSIONS, VOL_GROUPS, SEALED, CLONE_MAPPING.
+- **Interfaces, set:** SEARCHFS, ATTRLIST, NFSEXPORT, ALLOCATE, VOL_RENAME, ADVLOCK, FLOCK,
+  EXTENDED_SECURITY, USERACCESS, NAMEDSTREAMS, EXTENDED_ATTR, CLONE, SNAPSHOT, RENAME_SWAP,
+  RENAME_EXCL, RENAME_SECLUDE, PUNCHHOLE, BARRIERFSYNC.
+- **Interfaces, valid but not set:** READDIRATTR, EXCHANGEDATA, COPYFILE, MANLOCK, RENAME_OPENFAIL,
+  ATTRIBUTION_TAG, and bit 0x8000, which has no public name.
+
+### M.4 Volume attributes
+
+| Attribute | Value |
+|---|---|
+| FSTYPE, FSTYPENAME, FSSUBTYPE | 26, `apfs`, 1 or 0 as in statfs |
+| SIGNATURE | 0x4244 |
+| SIZE | 268435456 |
+| SPACEFREE, SPACEAVAIL | equal, f_bfree × 4096 |
+| MINALLOCATION, ALLOCATIONCLUMP | 4096 |
+| IOBLOCKSIZE | 2097152 |
+| OBJCOUNT, FILECOUNT, DIRCOUNT | 6, 3, 2 |
+| MAXOBJCOUNT | 4294967295 |
+| MOUNTFLAGS, MOUNTEXTFLAGS | as f_flags, 0 |
+| ENCODINGSUSED | all 64 bits set |
+
+ATTR_VOL_ATTRIBUTES, which attributes the volume supports:
+
+| | common | volume | directory | file | fork |
+|---|---|---|---|---|---|
+| valid | 0xffffffff | 0x709fffff | 0x7 | 0x362f | 0x1ffc |
+| native | 0x3efffeff | 0x7086fffd | 0x7 | 0x62f | 0x1ffc |
+
+### M.5 File and directory attributes
+
+- Every common attribute from NAME to DATA_PROTECT_FLAGS was answered for a file, a directory and a
+  symlink. GEN_COUNT and DOCUMENT_ID give EINVAL without `FSOPT_ATTR_CMN_EXTENDED`. With
+  it the file gave 2 and 0.
+- OBJTAG is 25. OBJID, OBJPERMANENTID and FILEID are the inode id. OBJTYPE is 1 file, 2 directory,
+  5 symlink. The parent of a file in the root is 2.
+- Directory: LINKCOUNT 1, ENTRYCOUNT 1, MOUNTSTATUS 0, ALLOCSIZE 0, IOBLOCKSIZE 4096, DATALENGTH 96.
+- File of 5000 bytes: TOTALSIZE and DATALENGTH 5000, ALLOCSIZE and DATAALLOCSIZE 8192, IOBLOCKSIZE
+  4096, LINKCOUNT 1, DEVTYPE 0, resource fork 0.
+- Extended: PRIVATESIZE 8192, LINKID and CLONEID the inode id, CLONE_REFCNT 1, EXT_FLAGS,
+  RECURSIVE_GENCOUNT and ATTRIBUTION_TAG 0. Bits outside 0x1ffc give EINVAL.
