@@ -1616,3 +1616,4 @@ string in the superblock), `Statistics`.
 - **Seals, firmlinks:** their bytes (A-7, K.10).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
   16 KiB steps of K.2 match its page size, and the speeds of N.
+

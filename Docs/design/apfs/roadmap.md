@@ -48,16 +48,34 @@ Total: about 9.8 times phase 1.
 
 ## Open questions
 
-Only testing against real macOS can settle these. Each one is listed with the
-document where it is tracked.
+Only testing against real macOS can settle these. The answers below are
+OBSERVED-26.3 (25D125, arm64); repeat them on 26.5. The letters in brackets are
+the sections of probes.md with the evidence.
 
-- A-1 Which IOKit class and property names `diskutil` and DiskArbitration
-  require (xnu-integration.md).
-- A-2 Checkpoint fallback depth and what happens with a torn checkpoint (behaviour.md, probes.md).
-- A-3 Hash: the Unicode version of the case-fold and NFD tables (no NUL and full case folding are OBSERVED-26.3 in probes.md).
-- A-4 The inline-xattr limit: 3800 bytes observed against 3804 in the Reference; does it depend on name length (probes.md)?
-- A-5 Space-manager bitmap and free-queue lifecycle (on-disk-format.md).
-- A-6 Keybag cipher and the password-to-key derivation (security.md).
-- A-7 Seal hash coverage (security.md).
-- A-8 The decmpfs types 26.5 writes (behaviour.md, probes.md).
-- A-9 Flags added after the 2020 Reference.
+- **A-1 IOKit class and property names: partly answered** (O). The classes and
+  properties that the registry shows for a container and its volumes are recorded.
+  Which of them `diskutil` and DiskArbitration *require* is **unknown**.
+- **A-2 Checkpoint fallback: answered** (D). Mount uses the newest checkpoint whose
+  metadata, every FS-tree node included, is good. One step back was always sound; three
+  steps back mounted but lost new writes, because the pool reuses a block after three
+  transactions (B.2). `fsck_apfs -n` can exit 0 after a silent fallback.
+- **A-3 Unicode version: answered** (L). Names are limited to the characters of
+  **Unicode 16.0**; others give EILSEQ. The hash is of NFD(fold(NFD(name))).
+  `Kernel/libapfs` leaves out the first NFD, which gives wrong hashes for names with U+0345
+  next to other combining marks. That is still to be fixed.
+- **A-4 Inline attribute limit: answered** (H). It does depend on the name:
+  min(3800, 3921 − *n*) bytes for a name of *n* bytes. `com.apple.decmpfs` has a limit of 128.
+- **A-5 Space-manager lifecycle: mostly answered** (B). Bitmaps, the reuse of pool blocks
+  after three transactions, and release of the main queue by age (33 transactions) or by
+  amount (1/32 of the container) are recorded. How many blocks a full volume holds
+  back is **unknown**.
+- **A-6 Keybag cipher and key derivation: unknown** (J). Keybag blocks are encrypted in
+  full, header included. No derivation was guessed.
+- **A-7 Seal hash coverage: unknown.** No documented tool seals a test volume, and the
+  sealed system volume was not touched.
+- **A-8 decmpfs types: answered for the documented tools** (I). `ditto` writes 7 and 8
+  (LZVN), `tar` 3 and 4 (zlib). No ordinary write was compressed.
+- **A-9 Flags after the 2020 Reference: a partial list** (B.2, H, K.4). Seen here and not in
+  on-disk-format.md: inode flag 0x8000000 (after `F_ALLOCATEPERSIST`), attribute flag
+  0x10, and space-manager fields after the 2020 ones. Flags that no test here
+  produced are **unknown**.
