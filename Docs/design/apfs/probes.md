@@ -467,9 +467,8 @@ after each. Repeated: 25 consecutive transactions. Confidence: high.
   for each chunk it touched, into free pool blocks, taken in ascending order with
   wrap-around. The old ones enter the pool queue with the current xid.
 - **A pool block freed in transaction F can be reused in transaction F + 3, not
-  before.** At transaction T the pool queue held exactly xids T−2, T−1 and T (xid 3
-  and 4 held one more, because nothing older existed). The four newest
-  checkpoints fit the smallest descriptor ring.
+  before.** At transaction T the pool queue held exactly xids T−2, T−1 and T. The
+  four newest checkpoints fit the smallest descriptor ring.
 - The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
   16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes
   it to the next free slot.
@@ -602,3 +601,89 @@ Commands: format only. Repeated: once for each size. Confidence: high.
 - A space manager of 8192 bytes is a two-block ephemeral object with
   `cpm_size` = 8192, in two consecutive blocks of the data ring.
 - "-" was not recorded. `fsck_apfs -n` exited 0 at 8, 9 and 16 TiB.
+
+## C. Transactions
+
+A 256 MiB container on a raw image. The newest valid xid in the descriptor ring was
+read straight from the image file while the volume was mounted. A "crash copy" is a
+copy of the image taken at that moment and mounted read-only. It shows what had
+reached the image, not what would survive a power cut on a real drive.
+
+### C.1 What each call causes
+
+Commands: create a file, `write(2)` 5064 bytes, then one call. Repeated: 8 times
+each, 3 crash copies each. Confidence: high.
+
+| Call | Checkpoints when it returned | Data on the image | File in the crash copy |
+|---|---|---|---|
+| `write` only | 0 | 0 of 8 | absent |
+| `fsync` | 0, and none in the next 1.5 s | 7 of 8 | **absent** |
+| `fcntl(F_BARRIERFSYNC)` | 1 | 8 of 8 | complete |
+| `fcntl(F_FULLFSYNC)` | 1 | 8 of 8 | complete |
+| `sync` | 1 | 8 of 8 | complete |
+| `fsync_volume_np` with flags 0, 1, 2 | 1 | 8 of 8 | complete |
+
+- **`fsync` wrote file data but no checkpoint.** On a file that a checkpoint
+  already held, 5 times each:
+
+| Change, then `fsync` | Checkpoints | In the crash copy |
+|---|---|---|
+| overwrite 64 bytes inside the file | 0 | new content |
+| append 64 bytes | 0 | old size |
+| append 8 MiB | 0 | old size |
+| create a file, `fsync` it and its directory | not measured by itself; xid stayed at 48 for all five | absent |
+
+- One write to a file opened with `O_SYNC` caused no checkpoint, and the file was
+  absent from the crash copy (once).
+- `mkdir`, `rename`, `unlink`, `chmod`, setting an attribute and reading wrote
+  nothing within 0.5 s (once each).
+- `sync` with nothing changed wrote no checkpoint (5 of 5).
+- Whether `F_BARRIERFSYNC` and `F_FULLFSYNC` differ in the flush they send to the
+  drive is unknown: a disk image cannot show it. Their on-disk result was the same.
+
+### C.2 Checkpoints without a call
+
+- After one small create and no call, one checkpoint came after 1.2, 11.3, 21.3 and
+  21.6 s (4 runs). The rule is unknown; do not rely on a fixed delay.
+- An idle mounted volume wrote none in 30 s (once).
+- Creating 20,000 empty files without a call took 40 checkpoints; deleting them
+  took 20. Most of these freed 254 to 300 metadata blocks, so a transaction is
+  closed by size too. One transaction freed 862. The rule is unknown.
+- Writing 150 MiB to one file caused no checkpoint until `sync`.
+
+### C.3 Mount and unmount
+
+Commands: a copy before and after each step, compared block by block. Repeated: 3
+rounds. Confidence: high.
+
+| Step | New checkpoints | Blocks changed |
+|---|---|---|
+| attach without mounting, detach | 0 | 0 |
+| mount read-only, unmount | 0 | 0 |
+| mount read-write, copy after 0.5 s | 0 | 0, 0, and 1 (file data) |
+| unmount, nothing else done | 2 the first time, then 3 | 31, 46, 48 |
+| mount, create one file, unmount | 3 | 47, 49, 49 |
+
+- **Mounting does not mark the volume as in use.** Nothing on the image tells a
+  mounted volume from an unmounted one.
+- Part of what unmount wrote is the log of the system's file-event service
+  (`.fseventsd`), not the file system's own work.
+- The last unmount changed `apfs_last_mod_time` (written as the unmount time),
+  `apfs_modified_by[0]` (`apfs_kext (2632.80.1.0.1)` with the newest xid), and the
+  usual roots and counters.
+- **Block 0 is not written with each checkpoint.** During 10 live checkpoints (xid
+  20 to 29) it stayed at 19. Unmount brought it to the newest xid (7 of 7 times).
+  A reader must search the descriptor ring; block 0 only gives its place.
+
+### C.4 What one checkpoint writes
+
+Every small checkpoint wrote one checkpoint-map block and one container superblock
+to the descriptor ring, and 4 blocks to the data ring: space manager, reaper and the
+two free-queue trees. A longer free queue adds data blocks: 6 to 11 were seen. It
+also wrote one pool bitmap, one CIB and one chunk bitmap for a change inside one
+chunk, and new copies of the changed trees up to both object maps.
+
+- `nx_counters[0]` grew by 21 to 22 for a pair of small checkpoints and by 35 to 37
+  for three: it counts objects written.
+- The order of the writes inside a checkpoint is unknown. Polling the image every
+  4 ms showed only complete checkpoints.
