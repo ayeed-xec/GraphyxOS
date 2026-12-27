@@ -65,7 +65,7 @@
 -#if TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_WASI
 +#if TARGET_OS_MAC
 +// Apple's build names it to the linker (-init) instead.
-+CF_PRIVATE void __CFInitialize(void) __attribute__ ((constructor));
++void __CFInitialize(void) __attribute__ ((constructor));
 +#elif TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_WASI
  static void __CFInitialize(void) __attribute__ ((constructor));
  #endif

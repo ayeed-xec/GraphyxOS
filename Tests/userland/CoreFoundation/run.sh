@@ -127,7 +127,9 @@ export_list() {
 headers_probe() {
     local arch=$1 build=$2 sysroot=$2/sysroot dir probe=$out/probe-$1.c
     local -a flags=(--target="$arch-graphyx-macosx26.5" -nostdlibinc -fblocks -std=gnu11)
-    for dir in "$sysroot"/*; do
+    # The headers first: clang looks no further than the first folder that has
+    # a framework of the name, and CoreFoundation's own has only the library.
+    for dir in "$sysroot"/*-headers "$sysroot"/*; do
         [ -d "$dir/usr/include" ] && flags+=(-isystem "$dir/usr/include")
         [ -d "$dir/usr/local/include" ] && flags+=(-isystem "$dir/usr/local/include")
         [ -d "$dir/System/Library/Frameworks" ] && flags+=(-F "$dir/System/Library/Frameworks")
@@ -191,7 +193,9 @@ smoke_probe() {
     local -a flags=(--target="$arch-graphyx-macosx26.5" -ffreestanding -fno-builtin
         -nostdlibinc -isysroot "$sysroot" -fblocks -fconstant-cfstrings
         -fno-stack-protector -Os)
-    for dir in "$sysroot"/*; do
+    # The headers first: clang looks no further than the first folder that has
+    # a framework of the name, and CoreFoundation's own has only the library.
+    for dir in "$sysroot"/*-headers "$sysroot"/*; do
         [ -d "$dir/usr/include" ] && flags+=(-isystem "$dir/usr/include")
         [ -d "$dir/usr/local/include" ] && flags+=(-isystem "$dir/usr/local/include")
         [ -d "$dir/System/Library/Frameworks" ] && flags+=(-F "$dir/System/Library/Frameworks")
