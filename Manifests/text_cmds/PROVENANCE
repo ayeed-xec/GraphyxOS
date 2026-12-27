@@ -7,7 +7,7 @@
 * Files vendored: the complete tree at the tag, into Commands/text_cmds, without
   the pruned paths listed under `prune` in VENDORS
 * License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
-* Local patches: Manifests/text_cmds/patches
+* Local patches: none
 * Pruned (ADR-17, third-party build scripts): the licence gate reads every vendored file, and
   these are the ones it refuses, with the reason each is excluded:
   - jq/m4/ax_pthread.m4: licence text names GPL

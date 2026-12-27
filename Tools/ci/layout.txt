@@ -71,6 +71,10 @@ group Libraries
 comp  Libraries/libhello
 comp  Libraries/libedit
 comp  Libraries/ncurses
+comp  Libraries/libutil
+comp  Libraries/zlib
+comp  Libraries/bzip2
+comp  Libraries/xz
 comp  Libraries/libtermcap
 comp  Libraries/libcorecrypto
 comp  Libraries/libcorecrypto_static

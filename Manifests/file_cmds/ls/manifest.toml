@@ -19,4 +19,4 @@ cflags = ["-DCOLORLS"]
 cflags = ["-DCOLORLS"]
 
 [deps]
-internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "ncurses", "libSystem"]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "ncurses", "libutil", "libsystem_info", "libSystem"]

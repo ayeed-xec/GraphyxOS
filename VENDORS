@@ -333,7 +333,6 @@ commit     = "659a8a301e2acf0343f8b8673a154a2ca4d07084"
 tree       = "0c1db2ae86bdc9a0281c90384624244b3bac5353"
 license    = "APSL-2.0"
 provenance = "Manifests/file_cmds/PROVENANCE"
-patches    = "Manifests/file_cmds/patches"
 
 [[vendor]]
 name       = "text-cmds"
@@ -344,7 +343,6 @@ commit     = "592aaf8a50aa5810ee8183df20f0ba48bb23aa7e"
 tree       = "119584b6aa670086de3378802b4b92f36835c86c"
 license    = "APSL-2.0"
 provenance = "Manifests/text_cmds/PROVENANCE"
-patches    = "Manifests/text_cmds/patches"
 prune      = ["jq/m4/ax_pthread.m4", "jq/modules/oniguruma/config.guess", "jq/modules/oniguruma/depcomp", "jq/modules/oniguruma/missing", "jq/modules/oniguruma/config.sub", "jq/modules/oniguruma/compile", "jq/modules/oniguruma/test-driver", "jq/src/parser.h", "jq/src/parser.c"]
 
 [[vendor]]

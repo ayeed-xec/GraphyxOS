@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libbz2.1.0.dylib: Apple's bzip2 (bzip2-49), the bzip2 library behind
+# grep's compressed input.
+name    = "bzip2"
+layer   = "foundation"
+license = "bzip2-1.0.6"
+state   = "working"
+kind    = "dylib"
+
+source_root = "Libraries/bzip2"
+private_headers = true
+
+sources = [
+    "bzip2/arm64/crc32vec.s",
+    "bzip2/blocksort.c",
+    "bzip2/bzlib.c",
+    "bzip2/compress.c",
+    "bzip2/crctable.c",
+    "bzip2/decompress.c",
+    "bzip2/huffman.c",
+    "bzip2/randtable.c",
+    "bzip2/x86_64/crc32vec.s",
+]
+
+install_name          = "/usr/lib/libbz2.1.0.dylib"
+current_version       = "1.0.8"
+compatibility_version = "1.0.0"
+
+include_dirs = ["bzip2", "."]
+install_list = "Manifests/bzip2/install.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs    = ["libbz2.1.0.dylib"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libSystem-headers", "libplatform-headers", "libSystem"]

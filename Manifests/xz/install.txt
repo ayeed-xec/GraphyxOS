@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# liblzma's public headers, in the format Tools/forge/src/install.rs parses:
+# arch, flags, destination, source.
+
+* - usr/include/lzma.h src/liblzma/api/lzma.h
+* - usr/include/lzma/base.h src/liblzma/api/lzma/base.h
+* - usr/include/lzma/bcj.h src/liblzma/api/lzma/bcj.h
+* - usr/include/lzma/block.h src/liblzma/api/lzma/block.h
+* - usr/include/lzma/check.h src/liblzma/api/lzma/check.h
+* - usr/include/lzma/container.h src/liblzma/api/lzma/container.h
+* - usr/include/lzma/delta.h src/liblzma/api/lzma/delta.h
+* - usr/include/lzma/filter.h src/liblzma/api/lzma/filter.h
+* - usr/include/lzma/hardware.h src/liblzma/api/lzma/hardware.h
+* - usr/include/lzma/index.h src/liblzma/api/lzma/index.h
+* - usr/include/lzma/index_hash.h src/liblzma/api/lzma/index_hash.h
+* - usr/include/lzma/lzma12.h src/liblzma/api/lzma/lzma12.h
+* - usr/include/lzma/stream_flags.h src/liblzma/api/lzma/stream_flags.h
+* - usr/include/lzma/version.h src/liblzma/api/lzma/version.h
+* - usr/include/lzma/vli.h src/liblzma/api/lzma/vli.h

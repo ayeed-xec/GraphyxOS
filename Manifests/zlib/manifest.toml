@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libz.1.dylib: Apple's zlib (zlib-100.120.1), the deflate and gzip
+# library behind grep's compressed input.
+name    = "zlib"
+layer   = "foundation"
+license = "Zlib"
+state   = "working"
+kind    = "dylib"
+
+private_headers = true
+
+source_root = "Libraries/zlib"
+sources = [
+    "zlib/adler32.c",
+    "zlib/compress.c",
+    "zlib/crc32.c",
+    "zlib/deflate.c",
+    "zlib/gzclose.c",
+    "zlib/gzlib.c",
+    "zlib/gzread.c",
+    "zlib/gzwrite.c",
+    "zlib/infback.c",
+    "zlib/inffast.c",
+    "zlib/inflate.c",
+    "zlib/inftrees.c",
+    "zlib/trees.c",
+    "zlib/uncompr.c",
+    "zlib/zutil.c",
+]
+
+install_name          = "/usr/lib/libz.1.dylib"
+current_version       = "1.2.12"
+compatibility_version = "1.0.0"
+
+include_dirs = ["zlib", "."]
+install_list = "Manifests/zlib/install.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs    = ["libz.1.dylib"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]

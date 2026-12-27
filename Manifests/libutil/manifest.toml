@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libutil.dylib: Apple's libutil (libutil-73), the humanize_number,
+# expand_number, pidfile and getmntopts helpers behind ls, dd and friends.
+name    = "libutil"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+
+private_headers = true
+
+source_root = "Libraries/libutil"
+sources = [
+    "expand_number.c",
+    "getmntopts.c",
+    "humanize_number.c",
+    "pidfile.c",
+    "reexec_to_match_kernel.c",
+    "trimdomain.c",
+]
+
+install_name          = "/usr/lib/libutil.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+
+include_dirs = ["."]
+install_list = "Manifests/libutil/install.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs    = ["libutil.dylib"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libSystem-headers", "libplatform-headers", "dyld-headers", "libSystem"]

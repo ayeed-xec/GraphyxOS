@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libutil's public header, in the format Tools/forge/src/install.rs parses:
+# arch, flags, destination, source.
+
+* - usr/include/libutil.h libutil.h

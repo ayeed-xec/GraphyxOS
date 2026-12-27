@@ -13,4 +13,4 @@ sources = ["grep/file.c", "grep/grep.c", "grep/queue.c", "grep/util.c"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [deps]
-internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "zlib", "bzip2", "xz", "libSystem"]
