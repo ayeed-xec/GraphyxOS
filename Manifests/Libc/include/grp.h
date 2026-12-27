@@ -29,6 +29,7 @@ struct group *getgrent(void);
 void setgrent(void);
 void endgrent(void);
 int setgroupent(int);
+char *group_from_gid(gid_t, int);
 
 __END_DECLS
 

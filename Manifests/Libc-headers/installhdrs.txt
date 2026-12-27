@@ -227,5 +227,6 @@ strip //Begin-Libc //End-Libc
 * - usr/include/bootstrap_priv.h gen:bootstrap_priv.h
 * - usr/include/servers/bootstrap.h gen:servers/bootstrap.h
 * - usr/include/checkint.h gen:checkint.h
+* - usr/include/removefile.h gen:removefile.h
 * - usr/include/asl.h gen:asl.h
 * - usr/include/notify.h gen:notify.h

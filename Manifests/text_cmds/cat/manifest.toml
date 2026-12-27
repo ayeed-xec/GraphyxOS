@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /bin/cat from apple-oss-distributions/text_cmds-199.
+name    = "cat"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "working"
+kind    = "executable"
+
+source_root = "Commands/text_cmds"
+sources = ["cat/cat.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DNO_UDOM_SUPPORT"]
+
+[flags.arm64-graphyx]
+cflags = ["-DNO_UDOM_SUPPORT"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]

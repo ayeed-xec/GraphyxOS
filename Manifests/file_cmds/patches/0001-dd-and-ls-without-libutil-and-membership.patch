@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: dd falls back to raw byte counts, and ls prints UUID ACL entries
+# numerically, because Graphyx has neither libutil(3) nor membership(3).
+--- a/dd/misc.c
++++ b/dd/misc.c
+@@ -46,7 +46,6 @@
+ #include <err.h>
+ #include <errno.h>
+ #include <inttypes.h>
+-#include <libutil.h>
+ #include <signal.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -125,12 +124,9 @@
+ 	double secs;
+ 
+ 	secs = secs_elapsed();
+-	humanize_number(si, sizeof(si), (int64_t)st.bytes, "B", HN_AUTOSCALE,
+-	    HN_DECIMAL | HN_DIVISOR_1000);
+-	humanize_number(iec, sizeof(iec), (int64_t)st.bytes, "B", HN_AUTOSCALE,
+-	    HN_DECIMAL | HN_IEC_PREFIXES);
+-	humanize_number(persec, sizeof(persec), (int64_t)(st.bytes / secs), "B",
+-	    HN_AUTOSCALE, HN_DECIMAL | HN_DIVISOR_1000);
++	snprintf(si, sizeof(si), "%ju", (uintmax_t)st.bytes);
++	snprintf(iec, sizeof(iec), "%ju", (uintmax_t)st.bytes);
++	snprintf(persec, sizeof(persec), "%ju", (uintmax_t)(st.bytes / secs));
+ 	asprintf(&buf, "  %'ju bytes (%s, %s) transferred %.3fs, %s/s",
+ 	    (uintmax_t)st.bytes, si, iec, secs, persec);
+ 	outlen = fprintf(stderr, "%-*s\r", outlen, buf) - 1;
+--- a/ls/print.c
++++ b/ls/print.c
+@@ -49,8 +49,6 @@
+ #include <grp.h>
+ #include <pwd.h>
+ #include <TargetConditionals.h>
+-#include <membership.h>
+-#include <membershipPriv.h>
+ #include <uuid/uuid.h>
+ #endif
+ 
+@@ -58,7 +56,6 @@
+ #include <errno.h>
+ #include <fts.h>
+ #include <langinfo.h>
+-#include <libutil.h>
+ #include <limits.h>
+ #include <stdio.h>
+ #include <stdint.h>
+@@ -291,11 +288,11 @@
+ 		goto errout;
+ 	}
+ 	
+-	if (mbr_identifier_translate(ID_TYPE_UUID, *uu, sizeof(*uu), ID_TYPE_NAME, (void **) &recname, &type)) {
++	if (1) {
+ 		goto errout;
+ 	}
+ 	
+-	snprintf(name, MAXNAMETAG, "%s:%s", (type == MBR_REC_TYPE_USER ? "user" : "group"), recname);
++	snprintf(name, MAXNAMETAG, "%s:%s", (type == 0 ? "user" : "group"), recname);
+ 	free(recname);
+ 	
+ 	return name;
+@@ -999,8 +996,7 @@
+ 		 */
+ 		char buf[HUMANVALSTR_LEN - 1 + 1];
+ 
+-		humanize_number(buf, sizeof(buf), (int64_t)bytes, "",
+-		    HN_AUTOSCALE, HN_B | HN_NOSPACE | HN_DECIMAL);
++		snprintf(buf, sizeof(buf), "%ju", (uintmax_t)bytes);
+ 		(void)printf("%*s ", (u_int)width, buf);
+ 	} else if (f_thousands) {		/* with commas */
+ 		/* This format assignment needed to work round gcc bug. */

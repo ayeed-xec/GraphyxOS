@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /bin/ls from apple-oss-distributions/file_cmds-479.
+name    = "ls"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "working"
+kind    = "executable"
+
+source_root = "Commands/file_cmds"
+sources = ["ls/cmp.c", "ls/ls.c", "ls/print.c", "ls/util.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DCOLORLS"]
+
+[flags.arm64-graphyx]
+cflags = ["-DCOLORLS"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "ncurses", "libSystem"]

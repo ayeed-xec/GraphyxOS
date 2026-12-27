@@ -38,6 +38,7 @@ struct passwd *getpwent(void);
 void setpwent(void);
 void endpwent(void);
 int setpassent(int);
+char *user_from_uid(uid_t, int);
 
 __END_DECLS
 

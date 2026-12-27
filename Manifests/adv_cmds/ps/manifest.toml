@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /bin/ps from apple-oss-distributions/adv_cmds-237.
+name    = "ps"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "working"
+kind    = "executable"
+
+source_root = "Commands/adv_cmds"
+sources = ["ps/fmt.c", "ps/keyword.c", "ps/nlist.c", "ps/print.c", "ps/ps.c", "ps/tasks.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+private_headers = true
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]

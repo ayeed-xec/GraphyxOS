@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/bin/tr from apple-oss-distributions/text_cmds-199.
+name    = "tr"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "working"
+kind    = "executable"
+
+source_root = "Commands/text_cmds"
+sources = ["tr/tr.c", "tr/cmap.c", "tr/cset.c", "tr/str.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]

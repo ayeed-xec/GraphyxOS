@@ -65,3 +65,9 @@ argv    = ["stage", "$tree/Manifests/Libc/include/asl.h", "$out"]
 outputs = ["checkint.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Libraries/libremovefile/checkint.h", "$out"]
+
+# removefile(3) is a public macOS header from the same tree, used by rm.
+[[generate]]
+outputs = ["removefile.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libremovefile/removefile.h", "$out"]
