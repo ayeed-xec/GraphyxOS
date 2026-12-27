@@ -23,15 +23,17 @@
 # which /dev entry of `hdiutil attach` output is the container.
 
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/manifest.sh"
 
 usage() {
 	echo "usage: $0 -o <outdir> [case ...]" >&2
 	echo "cases: $every" >&2
-	echo "encrypted and snapshots are not made by this script yet" >&2
+	echo "snapshots is not made: no documented tool takes one of a test volume" >&2
 	exit 2
 }
 
-every="plain casesens normalization xattrs hardlinks clones sparse compressed roles full aged"
+every="plain casesens normalization xattrs hardlinks clones sparse compressed roles full aged encrypted"
+passphrase="graphyx test passphrase"
 
 outdir=
 cases=()
@@ -66,7 +68,7 @@ for c in "${cases[@]}"; do
 	*" $c "*) ;;
 	*)
 		echo "make-corpus: unknown or unsupported case '$c'" >&2
-		echo "encrypted and snapshots are not made by this script yet" >&2
+		echo "snapshots is not made: no documented tool takes one of a test volume" >&2
 		exit 2
 		;;
 	esac
@@ -85,27 +87,23 @@ done
 mkdir -p "$outdir" || exit 1
 
 work=$(mktemp -d "$outdir/.tmp-make-corpus.XXXXXX") || exit 1
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+	local at
+	for at in "$work"/mnt-*; do
+		[ -d "$at" ] || continue
+		hdiutil detach "$at" >/dev/null 2>&1 || :
+		rmdir "$at" 2>/dev/null || {
+			echo "make-corpus: $at is not empty; nothing in $work was removed" >&2
+			return
+		}
+	done
+	rm -rf "$work"
+}
+trap cleanup EXIT
 
 product_version=$(sw_vers -productVersion)
 build_version=$(sw_vers -buildVersion)
 arch=$(uname -m)
-
-# json_str <string>: a JSON string literal. Corpus names are ASCII or UTF-8
-# written by this script, so only backslash and quote can need escaping.
-json_str() {
-	local s=$1
-	s=${s//\\/\\\\}
-	s=${s//\"/\\\"}
-	printf '"%s"' "$s"
-}
-
-sha256_file() {
-	local h _
-	set -- $(shasum -a 256 "$1")
-	h=$1
-	printf '%s' "$h"
-}
 
 first_field() {
 	local s=$1
@@ -113,74 +111,12 @@ first_field() {
 	printf '%s' "$s"
 }
 
-# record_entry <mount> <relative-path>: one JSON entry, no trailing newline.
-record_entry() {
-	local mnt=$1 rel=$2 full=$mnt/$rel kind target mode ino size uid gid nlink
-	local flags birth mtime ctime hash xs name first
-	kind=file
-	if [ -L "$full" ]; then
-		kind=symlink
-	elif [ -d "$full" ]; then
-		kind=dir
-	fi
-	printf '{"path": %s, "type": "%s"' "$(json_str "$rel")" "$kind"
-	if [ "$kind" = symlink ]; then
-		target=$(readlink "$full")
-		printf ', "target": %s' "$(json_str "$target")"
-	else
-		mode=$(stat -f '%Lp' "$full")
-		ino=$(stat -f '%i' "$full")
-		size=$(stat -f '%z' "$full")
-		uid=$(stat -f '%u' "$full")
-		gid=$(stat -f '%g' "$full")
-		nlink=$(stat -f '%l' "$full")
-		flags=$(stat -f '%f' "$full")
-		birth=$(stat -f '%FB' "$full")
-		mtime=$(stat -f '%Fm' "$full")
-		ctime=$(stat -f '%Fc' "$full")
-		# %Lp prints the permission bits as octal; the manifest holds them in
-		# decimal so a JSON reader compares them to st_mode & 07777 directly.
-		mode=$((8#$mode))
-		printf ', "mode": %s, "inode": %s, "size": %s' "$mode" "$ino" "$size"
-		printf ', "uid": %s, "gid": %s, "nlink": %s, "flags": %s' \
-			"$uid" "$gid" "$nlink" "$flags"
-		printf ', "birth_ns": %s, "mtime_ns": %s, "ctime_ns": %s' \
-			"$birth" "$mtime" "$ctime"
-		if [ "$kind" = file ]; then
-			hash=$(sha256_file "$full")
-			printf ', "sha256": %s' "$(json_str "$hash")"
-		fi
-	fi
-	xs=$(xattr "$full" 2>/dev/null || :)
-	if [ -n "$xs" ]; then
-		printf ', "xattrs": ['
-		first=1
-		while IFS= read -r name; do
-			[ -n "$name" ] || continue
-			[ $first -eq 1 ] || printf ', '
-			first=0
-			printf '%s' "$(json_str "$name")"
-		done <<EOF
-$xs
-EOF
-		printf ']'
-	fi
-	printf '}'
-}
-
 # write_manifest <case> <image-name> <mount> <volume-name> <case-insensitive 0|1>
 write_manifest() {
-	local c=$1 image=$2 mnt=$3 volname=$4 ci=$5
-	local raw="$outdir/$image" list="$work/$c.paths" out="$outdir/$image.manifest.json"
-	local rel first
-	: >"$list"
-	# -mindepth 1 skips the mount root; sort -z keeps parents before children
-	# and is safe for any byte in a name.
-	find "$mnt" -mindepth 1 -print0 | sort -z |
-		while IFS= read -r -d '' p; do
-			rel=${p#"$mnt"/}
-			printf '%s\0' "$rel" >>"$list"
-		done
+	local c=$1 image=$2 mnt=$3 volname=$4 ci=$5 locked=''
+	local raw="$outdir/$image" out="$outdir/$image.manifest.json"
+	[ "$c" != encrypted ] ||
+		locked=", \"encrypted\": 1, \"passphrase\": $(json_str "$passphrase")"
 	{
 		printf '{\n  "schema": "apfs-corpus-manifest/1",\n'
 		printf '  "case": %s,\n' "$(json_str "$c")"
@@ -188,20 +124,14 @@ write_manifest() {
 		printf '  "image_size": %s,\n' "$(stat -f '%z' "$raw")"
 		printf '  "image_sha256": %s,\n' "$(json_str "$(sha256_file "$raw")")"
 		printf '  "volume_index": 0,\n'
-		printf '  "volume": {"name": %s, "case_insensitive": %s},\n' \
-			"$(json_str "$volname")" "$ci"
+		printf '  "volume": {"name": %s, "case_insensitive": %s%s},\n' \
+			"$(json_str "$volname")" "$ci" "$locked"
 		printf '  "made_on": {"product_version": %s, "build_version": %s, "arch": %s},\n' \
 			"$(json_str "$product_version")" "$(json_str "$build_version")" \
 			"$(json_str "$arch")"
-		printf '  "entries": [\n'
-		first=1
-		while IFS= read -r -d '' rel; do
-			[ $first -eq 1 ] || printf ',\n'
-			first=0
-			printf '    '
-			record_entry "$mnt" "$rel"
-		done <"$list"
-		printf '\n  ]\n}\n'
+		printf '  "entries": '
+		write_entries "$mnt"
+		printf '\n}\n'
 	} >"$out"
 }
 
@@ -337,6 +267,40 @@ compressed_populate() {
 	ditto --hfsCompression "$mnt/large.txt" "$mnt/compressed/large.txt"
 }
 
+encrypted_format() {
+	local image=$1 volname=$2 dev
+	dev=$(first_field "$(attach_raw "$image" -readwrite -nomount)")
+	case $dev in
+	/dev/disk[0-9]*) ;;
+	*)
+		echo "make-corpus: $image did not attach" >&2
+		return 1
+		;;
+	esac
+	/sbin/newfs_apfs -E -S "$passphrase" -v "$volname" "$dev"
+	hdiutil detach "$dev" >/dev/null
+}
+
+encrypted_volume() {
+	local vol='' node _
+	while read -r node _; do vol=$node; done <"$work/attached"
+	printf '%s' "$vol"
+}
+
+encrypted_attach() {
+	local image=$1 mode=$2
+	shift 2
+	attach_raw "$image" "$mode" -nomount >"$work/attached"
+	printf '%s' "$passphrase" |
+		diskutil apfs unlockVolume "$(encrypted_volume)" -stdinpassphrase "$@" >/dev/null
+	cat "$work/attached"
+}
+
+encrypted_populate() {
+	plain_populate "$1"
+	xattr -w org.graphyx.test.small "tiny value" "$1/readme.txt"
+}
+
 # plist_get <key path>: one value from a plist on stdin, or nothing.
 plist_get() {
 	plutil -extract "$1" raw -o - - 2>/dev/null || :
@@ -423,7 +387,7 @@ aged_populate() {
 
 # run_case <case>: image, populate, detach, fsck, read-only walk, gzip.
 run_case() {
-	local c=$1 volname="apfs-$c" size fs=APFS image mount dev out ci status
+	local c=$1 volname="apfs-$c" size fs=APFS image mount dev out ci status attach=attach_raw
 	case $c in
 	plain) size=64 ;;
 	roles) size=576 ;;
@@ -438,11 +402,15 @@ run_case() {
 		;;
 	esac
 	image=$(make_image "$c" "$volname" "$size" "$fs")
+	if [ "$c" = encrypted ]; then
+		encrypted_format "$image" "$volname"
+		attach=encrypted_attach
+	fi
 
 	mount="$work/mnt-$c"
 	mkdir -p "$mount"
 	# First mount, read-write: populate, then detach so writes reach the image.
-	out=$(attach_raw "$image" -readwrite -mountpoint "$mount")
+	out=$("$attach" "$image" -readwrite -mountpoint "$mount")
 	case $c in
 	roles) roles_populate "$mount" "$out" ;;
 	*) "${c}_populate" "$mount" ;;
@@ -452,13 +420,17 @@ run_case() {
 	hdiutil detach "$mount" >/dev/null
 
 	# Second mount, read-only: fsck on the unmounted device, then the walk.
-	dev=$(first_field "$(attach_raw "$image" -readonly -nomount)")
+	dev=$(first_field "$("$attach" "$image" -readonly -nomount)")
 	{
 		status=0
 		/sbin/fsck_apfs -n "$dev" 2>&1 || status=$?
 		printf 'fsck_apfs exit %s\n' "$status"
 	} >"$outdir/$c.fsck.txt"
-	attach_raw "$image" -readonly -mountpoint "$mount" >/dev/null
+	if [ "$c" = encrypted ]; then
+		diskutil mount readOnly -mountPoint "$mount" "$(encrypted_volume)" >/dev/null
+	else
+		attach_raw "$image" -readonly -mountpoint "$mount" >/dev/null
+	fi
 	write_manifest "$c" "$image" "$mount" "$volname" "$ci"
 	hdiutil detach "$mount" >/dev/null
 

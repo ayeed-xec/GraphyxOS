@@ -990,6 +990,15 @@ int main(int argc, char **argv)
         goto out_fail;
     }
     rc = apfs_volume_open(&host, &nx, nx.fs_oid[(size_t)volume_index], &vol);
+    if (jget(jget(root, "volume"), "encrypted") != NULL) {
+        printf("apfs_read: %s: encrypted, open gives %d, wanted %d\n", image_path, rc,
+               APFS_ERR_UNSUPPORTED);
+        if (rc != APFS_ERR_UNSUPPORTED)
+            goto out_fail;
+        free(mtext);
+        free(img);
+        return 0;
+    }
     if (rc != APFS_ERR_OK) {
         printf("apfs_read: %s: apfs_volume_open failed (%d)\n", image_path, rc);
         goto out_fail;

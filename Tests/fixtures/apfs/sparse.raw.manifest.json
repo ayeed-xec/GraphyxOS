@@ -3,16 +3,16 @@
   "case": "sparse",
   "image": "sparse.raw",
   "image_size": 33554432,
-  "image_sha256": "399872bb04df01d1d8310e77b8a40b6c058ac702050a6669272a548203d9e481",
+  "image_sha256": "b5381948e04268e5512cd112d2ab1ea9cd77589a295d258a6b90cf050fba0a09",
   "volume_index": 0,
   "volume": {"name": "apfs-sparse", "case_insensitive": 1},
   "made_on": {"product_version": "26.3", "build_version": "25D125", "arch": "arm64"},
   "entries": [
-    {"path": ".fseventsd", "type": "dir", "mode": 448, "inode": 18, "size": 160, "uid": 501, "gid": 20, "nlink": 5, "flags": 0, "birth_ns": 1797851345.743075260, "mtime_ns": 1797851345.850365760, "ctime_ns": 1797851345.850365760},
-    {"path": ".fseventsd/000000000588c517", "type": "file", "mode": 384, "inode": 20, "size": 93, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.849643850, "mtime_ns": 1797851345.850029055, "ctime_ns": 1797851345.850029055, "sha256": "6fb6bb71b0aef582a68ceba339e833bcc0461e5c8dbd54e3d55c303ad4e2c442"},
-    {"path": ".fseventsd/000000000588c518", "type": "file", "mode": 384, "inode": 21, "size": 72, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.850361593, "mtime_ns": 1797851345.850616883, "ctime_ns": 1797851345.850616883, "sha256": "4248ce87fa986ed12855254679b1b6e5c35361b25df8beefa1af15e56e4a44d1"},
-    {"path": ".fseventsd/fseventsd-uuid", "type": "file", "mode": 384, "inode": 19, "size": 36, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.743402048, "mtime_ns": 1797851345.850701000, "ctime_ns": 1797851345.850758131, "sha256": "62f9a83d37bd694af8275158eeda019572d2f9810050ec9f0e86796dcf08998f"},
-    {"path": "CaseProbeFile", "type": "file", "mode": 420, "inode": 17, "size": 0, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.712389546, "mtime_ns": 1797851345.712389546, "ctime_ns": 1797851345.712434587, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "xattrs": ["com.apple.provenance"]},
-    {"path": "sparse.bin", "type": "file", "mode": 384, "inode": 16, "size": 4194304, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1797851345.708466457, "mtime_ns": 1797851345.711614636, "ctime_ns": 1797851345.711614636, "sha256": "ce4a58428535d69da0a308f354b36913235137edbfff701c1c600c909a35ef37", "xattrs": ["com.apple.provenance"]}
+    {"path": ".fseventsd", "type": "dir", "mode": 448, "inode": 16, "size": 160, "uid": 501, "gid": 20, "nlink": 5, "flags": 0, "birth_ns": 1798414230.376952951, "mtime_ns": 1798414230.750799416, "ctime_ns": 1798414230.750799416},
+    {"path": ".fseventsd/00000000166b1e47", "type": "file", "mode": 384, "inode": 20, "size": 94, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1798414230.749969161, "mtime_ns": 1798414230.750427789, "ctime_ns": 1798414230.750427789, "sha256": "18833084b27804773b0f5babe76b67652ff6d0168f595ccbf671c088a3e90aeb"},
+    {"path": ".fseventsd/00000000166b1e48", "type": "file", "mode": 384, "inode": 21, "size": 72, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1798414230.750791749, "mtime_ns": 1798414230.750987500, "ctime_ns": 1798414230.750987500, "sha256": "00001c2438bbdbf2973ac2f2dd5d5c2bc46ee99f8c5deb10bc38114401273af2"},
+    {"path": ".fseventsd/fseventsd-uuid", "type": "file", "mode": 384, "inode": 17, "size": 36, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1798414230.377698913, "mtime_ns": 1798414230.751051000, "ctime_ns": 1798414230.751098043, "sha256": "7eb80f2d54d6315e598de290b2e0885089d55bdf1b6d25ab63537bdf01d6c9ca"},
+    {"path": "CaseProbeFile", "type": "file", "mode": 420, "inode": 19, "size": 0, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1798414230.478313331, "mtime_ns": 1798414230.478313331, "ctime_ns": 1798414230.478412123, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "xattrs": ["com.apple.provenance"]},
+    {"path": "sparse.bin", "type": "file", "mode": 384, "inode": 18, "size": 4194304, "uid": 501, "gid": 20, "nlink": 1, "flags": 0, "birth_ns": 1798414230.433696613, "mtime_ns": 1798414230.464000248, "ctime_ns": 1798414230.464000248, "sha256": "ce4a58428535d69da0a308f354b36913235137edbfff701c1c600c909a35ef37", "xattrs": ["com.apple.provenance"]}
   ]
 }

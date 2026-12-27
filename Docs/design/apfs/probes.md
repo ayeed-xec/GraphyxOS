@@ -1582,3 +1582,37 @@ numbers, medium for the order of the sync calls. A quiet Mac should repeat this.
 - "Cached" reads may partly come from memory. `clonefile` was the steadiest result.
 - `F_BARRIERFSYNC` was not faster than `F_FULLFSYNC` on an image.
 - `fsck_apfs -n` afterwards: exit 0.
+
+## O. IOKit classes and properties (for A-1)
+
+Command: `ioreg -r -w0 -l -c AppleAPFSContainerScheme`, read only for the container of
+one of our images. Repeated: once. Confidence: high for what is shown. **Which of these
+`diskutil` or DiskArbitration require is unknown**; no test removed any.
+
+From the image's whole-disk `IOMedia` downwards:
+
+| Class | Parent | Properties of its own |
+|---|---|---|
+| `AppleAPFSContainerScheme` | `IOMedia`, matched on `Whole` = Yes, score 2000 | `APFSComposited`, `Statistics` |
+| `AppleAPFSMedia` | the scheme | BSD Name `disk5`, `UUID` (container), `Content` and `Content Hint` (EF57347C-0000-11AA-AA11-00306543ECAC), `Whole` Yes, `Leaf` No, `Size`, `Writable`, `Ejectable`, `Removable`, `EncryptionBlockSize` 512, block sizes 4096, `IOStorageFeatures` with `Unmap` |
+| `AppleAPFSMediaBSDClient` | the media | match category `IOMediaBSDClient` |
+| `AppleAPFSContainer` | the media, matched on `Content Hint`, score 1000 | `UUID`, `ContainerBlockSize` 4096, `Status` "Online", `Statistics` |
+| `AppleAPFSVolume`, named after the volume, location index + 1 | the container | below |
+| `AppleAPFSVolumeBSDClient` | the volume | match category `IOMediaBSDClient` |
+
+A volume has the `IOMedia` properties (BSD Name `disk5s1`, `Whole` No, `Leaf` Yes,
+`Content` and `Content Hint` 41504653-0000-11AA-AA11-00306543ECAC, `Size` of the whole
+container) and these:
+
+`FullName`, `UUID`, `VolGroupUUID`, `RoleValue` (`apfs_role`), `CaseSensitive`, `Sealed`
+("No"), `Status` ("Online"), `IncompatibleFeatures` (the on-disk field), `FormattedBy` (the
+string in the superblock), `Statistics`.
+
+## P. What this study could not find out
+
+- **Snapshots:** no documented tool takes one of a test volume as a normal user (G). Their
+  bytes, deletion, mounting and reverting are not recorded.
+- **Encryption:** the cipher, the key derivation and the bytes of a recovery key (J).
+- **Seals, firmlinks:** their bytes (A-7, K.10).
+- **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
+  16 KiB steps of K.2 match its page size, and the speeds of N.
