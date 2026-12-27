@@ -2,13 +2,13 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * Interactive /bin/sh on the console tty, typed the way the serial console
- * delivers keys: every byte goes through TIOCSTI on fd 0, the tty init gave
- * over, which is the line discipline the kernel's serial keyboard feeds.
- * TERM=xterm reads the terminfo entries at /usr/share/terminfo and
- * LC_CTYPE=C.UTF-8 selects libedit's wide-character editing through the
- * built-in C.UTF-8 locale. sh's stdout is a pipe, so each edited line's result
- * is checked byte for byte.
+ * Interactive /bin/sh on a pseudo-terminal, as a terminal program runs it: keys
+ * are written to the master side and pass through the kernel's line discipline,
+ * and the prompt and libedit's display come back from it. libedit edits only when
+ * it displays on a terminal it is in the foreground of. TERM=xterm reads the
+ * terminfo entries at /usr/share/terminfo and LC_CTYPE=C.UTF-8 selects wide
+ * characters. sh's stdout is a pipe, so each edited line's result is checked byte
+ * for byte; sh edits by default only when stdout is a tty too, so -E asks for it.
  */
 
 #include <errno.h>
@@ -22,6 +22,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <util.h>
 
 #include "check.h"
 
@@ -34,11 +35,11 @@
 #define A_GRAVE "\xc3\xa0" /* à */
 
 static int out_fd = -1;
-static int err_fd = -1;
+static int tty_fd = -1;
 static char out_buf[1024];
 static size_t out_len;
-static char err_buf[4096];
-static size_t err_len;
+static char tty_buf[4096];
+static size_t tty_len;
 
 static void sleep_ms(int ms)
 {
@@ -49,7 +50,7 @@ static void sleep_ms(int ms)
 
 static void pump(int timeout_ms)
 {
-    struct pollfd fds[2] = {{out_fd, POLLIN, 0}, {err_fd, POLLIN, 0}};
+    struct pollfd fds[2] = {{out_fd, POLLIN, 0}, {tty_fd, POLLIN, 0}};
 
     if (poll(fds, 2, timeout_ms) <= 0)
         return;
@@ -61,12 +62,12 @@ static void pump(int timeout_ms)
 
         if (!(fds[i].revents & (POLLIN | POLLHUP)))
             continue;
-        n = read(i == 0 ? out_fd : err_fd, chunk, sizeof chunk);
+        n = read(i == 0 ? out_fd : tty_fd, chunk, sizeof chunk);
         if (n <= 0)
             continue;
-        buf = i == 0 ? out_buf : err_buf;
-        len = i == 0 ? &out_len : &err_len;
-        room = (i == 0 ? sizeof out_buf : sizeof err_buf) - 1 - *len;
+        buf = i == 0 ? out_buf : tty_buf;
+        len = i == 0 ? &out_len : &tty_len;
+        room = (i == 0 ? sizeof out_buf : sizeof tty_buf) - 1 - *len;
         if ((size_t)n > room)
             n = (ssize_t)room;
         memcpy(buf + *len, chunk, (size_t)n);
@@ -81,7 +82,7 @@ static int wait_raw(int timeout_ms)
     for (int waited = 0; waited < timeout_ms; waited += 5) {
         struct termios t;
 
-        if (tcgetattr(0, &t) == 0 && (t.c_lflag & (ICANON | ECHO)) == 0)
+        if (tcgetattr(tty_fd, &t) == 0 && (t.c_lflag & (ICANON | ECHO)) == 0)
             return 1;
         sleep_ms(5);
     }
@@ -90,14 +91,11 @@ static int wait_raw(int timeout_ms)
 
 static int type(const char *bytes)
 {
-    for (const unsigned char *p = (const unsigned char *)bytes; *p != '\0'; p++) {
-        char c = (char)*p;
+    size_t n = strlen(bytes);
 
-        if (ioctl(0, TIOCSTI, &c) != 0) {
-            printf("shell-edit: TIOCSTI: %s\n", strerror(errno));
-            return 0;
-        }
-        sleep_ms(2);
+    if (write(tty_fd, bytes, n) != (ssize_t)n) {
+        printf("shell-edit: write: %s\n", strerror(errno));
+        return 0;
     }
     return 1;
 }
@@ -139,15 +137,20 @@ static int expect_line(const char *want, int timeout_ms)
 
 static int edit(const char *keys, const char *want)
 {
-    return wait_raw(5000) && type(keys) && expect_line(want, 5000);
+    if (!wait_raw(30000)) {
+        pump(20);
+        printf("shell-edit: sh is not editing; the terminal shows: %.200s\n", tty_buf);
+        return 0;
+    }
+    return type(keys) && expect_line(want, 5000);
 }
 
-static int err_has(const char *needle, size_t n)
+static int tty_has(const char *needle, size_t n)
 {
-    if (err_len < n)
+    if (tty_len < n)
         return 0;
-    for (size_t i = 0; i + n <= err_len; i++)
-        if (memcmp(err_buf + i, needle, n) == 0)
+    for (size_t i = 0; i + n <= tty_len; i++)
+        if (memcmp(tty_buf + i, needle, n) == 0)
             return 1;
     return 0;
 }
@@ -171,54 +174,40 @@ static int wait_exit(pid_t child, int timeout_ms)
 
 int main(void)
 {
-    int out_pipe[2], err_pipe[2];
+    struct winsize size = {24, 80, 0, 0};
+    int out_pipe[2];
     pid_t child;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    /* init hands over the console with no session; make it our controlling
-     * terminal so TIOCSTI is allowed and sh has a tty to edit on. */
-    if (setsid() < 0) {
-        printf("shell-edit: setsid: %s\n", strerror(errno));
-        return 1;
-    }
-    if (ioctl(0, TIOCSCTTY, 0) != 0) {
-        printf("shell-edit: TIOCSCTTY: %s\n", strerror(errno));
-        return 1;
-    }
-    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+    if (pipe(out_pipe) != 0) {
         printf("shell-edit: pipe: %s\n", strerror(errno));
         return 1;
     }
-    child = fork();
+    child = forkpty(&tty_fd, NULL, NULL, &size);
     if (child < 0) {
-        printf("shell-edit: fork: %s\n", strerror(errno));
+        printf("shell-edit: forkpty: %s\n", strerror(errno));
         return 1;
     }
     if (child == 0) {
         dup2(out_pipe[1], 1);
-        dup2(err_pipe[1], 2);
         close(out_pipe[0]);
         close(out_pipe[1]);
-        close(err_pipe[0]);
-        close(err_pipe[1]);
         setenv("TERM", "xterm", 1);
         setenv("LC_CTYPE", "C.UTF-8", 1);
         setenv("PATH", "/usr/bin:/bin", 1);
         setenv("HOME", "/", 1);
-        execl("/bin/sh", "sh", "-i", (char *)NULL);
+        execl("/bin/sh", "sh", "-i", "-E", (char *)NULL);
         _exit(127);
     }
     close(out_pipe[1]);
-    close(err_pipe[1]);
     out_fd = out_pipe[0];
-    err_fd = err_pipe[0];
 
     /* Type "echo ac", Left over the c, insert b: the line runs as echo abc. */
     CHECK(edit("echo ac" KEY_LEFT "b\r", "abc"));
     /* Type UTF-8, Left twice over o and é, insert à: echo xàéo. */
     CHECK(edit("echo x" E_ACUTE "o" KEY_LEFT KEY_LEFT A_GRAVE "\r", "x" A_GRAVE E_ACUTE "o"));
     pump(100);
-    CHECK(err_has(E_ACUTE, sizeof E_ACUTE - 1));
+    CHECK(tty_has(E_ACUTE, sizeof E_ACUTE - 1));
     /* Up recalls the multibyte line from history and runs it again. */
     CHECK(edit(KEY_UP "\r", "x" A_GRAVE E_ACUTE "o"));
     /* Type "echo aXb", Left twice to X, Delete it: echo ab. */
