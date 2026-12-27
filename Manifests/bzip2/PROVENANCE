@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 * Upstream URL: https://github.com/apple-oss-distributions/bzip2
-* Tag: none
-* Commit: none
+* Tag: bzip2-49
+* Commit: 431bf04043f1ff03fd2eeb5cb6fb7ccfceb12520
 * Tree: Libraries/bzip2
 * License: bzip2-1.0.6
 * Local patches: none
