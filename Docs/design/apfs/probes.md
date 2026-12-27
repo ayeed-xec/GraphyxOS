@@ -364,3 +364,241 @@ useful too.
   advanced the xid by one; the 1 GiB container kept `max_fs` 2.
 - Every object read back had a valid Fletcher-64 checksum, and every stored
   directory-record hash matched our no-NUL rule.
+
+---
+
+# Study of 2026-12-28 (macOS 26.3, not yet 26.5)
+
+**Every result below is from macOS 26.3 (25D125, arm64), not from the 26.5
+target.** `newfs_apfs`, `fsck_apfs` and `apfs_kext` have no version option; the
+version they write into a volume, and that `fsck_apfs` prints back, is
+2632.80.1.0.1. Repeat everything on 26.5 before treating it as the parity target.
+
+## Method of this study
+
+- **Same clean-room rules as above.** Documented commands and system calls only,
+  and our own parser for the bytes. Nothing was disassembled, traced or dumped.
+- **Images.** Each one is a sparse raw file that the harness created itself:
+
+      truncate the file to its size, then
+      hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount <image>
+      newfs_apfs [options] -v <name> /dev/diskN
+      hdiutil detach /dev/diskN
+      hdiutil attach -imagekey diskimage-class=CRawDiskImage -owners on -mountrandom <dir> <image>
+
+  Before each `newfs_apfs`, `fsck_apfs`, `diskutil` or mount command the harness
+  looked the device up in `hdiutil info -plist` and stopped unless it belonged to
+  an image in the study folder.
+- **Before and after.** `cp -c <image> <copy>` takes a point-in-time copy, also
+  while the volume is mounted: the copy holds what the driver has written so far.
+  The copies are then compared block by block.
+- **Every transaction.** Where a table lists consecutive transactions, a thread
+  read the checkpoint ring of the live image every 4 ms and kept each new
+  checkpoint's space manager before the ring overwrote it.
+- **Block accounting.** For a copy, the parser walks everything the newest
+  checkpoint reaches and compares it with the allocation bitmap and the free
+  queues. "Accounted" below means that each allocated block had exactly one
+  explanation, and that no explained block was free.
+- **Confidence:** *high* = read directly from the bytes and the same in every
+  run; *medium* = seen in one run, or partly inferred; *low* = inferred.
+- "xid" is a transaction id; "queue" is a space-manager free queue. Block counts
+  are 4096-byte blocks.
+
+## A. Repeat of sections 1 to 13
+
+Command: the original `run-probes.sh` and parser, unchanged, into an empty folder.
+Repeated: one full run, on top of the run of 2026-12-20. Confidence: high.
+
+**No differences.** Checked one by one:
+
+| Section | Compared | Result |
+|---|---|---|
+| 1 | geometry at 64 MiB, 256 MiB, 1 GiB, 10 GiB; object ids; feature words | same |
+| 2 | next xid 3 after format, 5 after mount and unmount, 6 / 10 / 14 over write cycles; ring positions | same |
+| 3 | node flags, table of contents size, tree flags; FS tree of 5 nodes, 4 of them leaves | same |
+| 4 | feature words of case-insensitive and case-sensitive volumes | same |
+| 5 | 287 stored name hashes recomputed; the same names collide | same, 0 mismatches |
+| 6 | 3800 bytes inline and 3801 in a stream, for a 10-character name | same |
+| 7 | which sizes `ditto` compresses, types 7 and 8, fork sizes 558 / 1554 / 22988 | same |
+| 8, 9, 10 | clone, hard-link and sparse records | same |
+| 11 | role values for S D B R V T E; the S volume has feature 0x10 | same |
+| 12 | fsck exit codes and messages; fallback; empty root directory for a damaged FS root | same |
+| 13 | not repeated here: it needs root (see G) | - |
+
+## B. Space manager
+
+### B.1 Bitmaps, and what "allocated" covers
+
+Commands: format, mount, write files with `write(2)` and `sync`, unmount.
+Repeated: 20 images from 16 MiB to 2 GiB were accounted in full. Confidence: high.
+
+- In a chunk's bitmap, block *n* of the chunk is bit *n* mod 8 (least significant
+  first) of byte *n* / 8. **1 = allocated, 0 = free.**
+- The allocated blocks are exactly the union of four sets, with no block left over
+  and no overlap:
+  1. block 0, both checkpoint areas, the pool's bitmap ring and the whole internal pool;
+  2. everything the newest checkpoint reaches (object maps, volume superblocks,
+     trees, file data);
+  3. everything in the main free queue;
+  4. nothing else.
+- So **a block in the main free queue is still allocated in the bitmap.** The bit
+  is cleared when the entry leaves the queue.
+- `ci_free_count` and `sm_free_count` count zero bits. `f_bavail` of `statfs`
+  equals `sm_free_count` plus the main queue's `sfq_count`, to within 2 blocks.
+- `ci_bitmap_addr` = 0 means the chunk has never been used and is all free. Once a
+  chunk has a bitmap it kept it, also after all its blocks were freed again.
+- `ci_xid` is the last transaction that changed the chunk; an untouched chunk keeps
+  its CIB entry unchanged.
+- `apfs_fs_alloc_count` counts the volume's blocks without the volume superblock and
+  without the container's object map. On a fresh volume it is 5 (volume omap, its
+  tree, FS root, extent-reference tree, snapshot tree) while
+  `apfs_total_blocks_alloced` and `_freed` are both 0. The difference between
+  alloc count and (alloced − freed) stayed 5 in every copy.
+
+### B.2 The internal pool
+
+Commands: 25 rewrites of one 40 KiB file, `fsync` and `sync` after each, a copy
+after each. Repeated: 25 consecutive transactions. Confidence: high.
+
+- The pool holds **only** the CIBs, the CABs and the chunk bitmaps. Pool blocks in
+  use = those referenced + those in the pool's own free queue, in every copy.
+- Pool size: `sm_ip_block_count` = 3 × (chunks + CIBs + CABs) at every size tried.
+- A transaction that allocates or frees anything writes a new CIB and a new bitmap
+  for each chunk it touched, into free pool blocks, taken in ascending order with
+  wrap-around. The old ones enter the pool queue with the current xid.
+- **A pool block freed in transaction F can be reused in transaction F + 3, not
+  before.** At transaction T the pool queue held exactly xids T−2, T−1 and T (xid 3
+  and 4 held one more, because nothing older existed). The four newest
+  checkpoints fit the smallest descriptor ring.
+- The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
+  16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes
+  it to the next free slot.
+- Fields inside the space manager that the reference leaves open:
+
+| Field | Meaning observed |
+|---|---|
+| `sm_ip_bm_xid_offset` | byte offset of an array of u64, one per pool-bitmap block: the xid that wrote it |
+| `sm_ip_bitmap_offset` | byte offset of an array of u16: the ring slot that holds each pool-bitmap block now |
+| `sm_ip_bm_free_next_offset` | byte offset of an array of u16, one per ring slot: the next free slot. 0xffff marks a slot that is in use, and the end of the list |
+| `sm_ip_bm_free_head` / `_tail` | first and last free slot. A new bitmap takes the head; the slot released by this transaction is added at the tail |
+| `sm_dev[i].sm_addr_offset` | byte offset of the array of CIB addresses, or of CAB addresses when there are CABs |
+
+  The arrays start at 2520 (`sm_struct_size`) in that order, each padded to 8
+  bytes, and the address array follows. With *s* pool-bitmap blocks:
+  2520, 2520 + 8*s*, then + align8(2*s*), then + align8(32*s*). This gives the
+  observed 2568, 2608, 2648 and 2776 for *s* = 1, 2, 3 and 6.
+
+### B.3 When the main queue gives blocks back
+
+Commands: random 4 KiB rewrites with `sync` on 64 MiB, 256 MiB and 1 GiB; one-file
+deletes of 30, 31, 33, 60 MiB (1 GiB container) and 120, 132 MiB (4 GiB). Every
+transaction captured: 26, 111 and 127 in a row. Repeated: 260 transactions of the
+steady case, 25 early releases. Confidence: high for the numbers.
+
+Freed blocks enter the queue under the xid that freed them, merged into runs. Two
+rules explain every release seen:
+
+1. **By age.** Transaction T releases everything freed in T − 33 or earlier. 229
+   queue states in a row held exactly 33 xids, T−32 to T.
+2. **By amount.** If the queue holds more than 1/32 of the container's blocks when a
+   transaction starts, that transaction releases whole xids, oldest first, until at
+   most 1/64 of the container is left.
+
+| Container | 1/32 | Largest queue that did not trigger | Smallest that did |
+|---|---|---|---|
+| 64 MiB | 512 | 466 | 521 |
+| 256 MiB | 2048 | 2045 | 2051 |
+| 1 GiB | 8192 | 7735 | 8508 |
+| 4 GiB | 32768 | 30782 | 64581 |
+
+- Rule 2 was derived from the first two rows and then predicted the last two.
+- An xid was never released in part.
+- Rule 2 has no minimum age: the 33 MiB file freed in transaction 19 was released
+  in transaction 20. **After a large delete, only the newest checkpoint and the one
+  before it are sure to have all their blocks intact.** See D for what that does to
+  fallback.
+- A one-block extent is stored as a key with no value (value offset 0xffff).
+- The node limit was never reached: at most 11 of 15 nodes at 256 MiB.
+
+### B.4 Where new blocks go
+
+Commands: one file at a time on 1 GiB, a copy after each, new blocks sorted by
+owner. Repeated: 16 steps in one run; the fragmented case once. Confidence: medium.
+
+- One moving position serves data and metadata. A transaction places file data
+  first, then the extent-reference tree, the FS tree, the volume omap and its tree, the
+  volume superblock, the container omap and its tree, in one ascending run.
+- The position does not go back for blocks freed behind it. After a release that
+  opened a large range it moved to the start of that range, passing over holes
+  of 5 and 7 blocks before it.
+- A 200 MiB and a 300 MiB file each became one run across chunk borders.
+- With no hole large enough, the longest holes are used first. On a volume whose
+  free space was 11358 holes, 9448 of them one block, a 20 MiB file got 1623
+  extents of 23, 22, 21, 21, 20 … blocks. It never took a one-block hole while
+  longer ones were left.
+- `sm_datazone` was all zero in every image, up to 16 TiB.
+- Overwriting 4 KiB, or 10 bytes, inside a 300 MiB file with no clone and no
+  snapshot allocated no data block and left the extent-reference tree alone.
+  **File data is overwritten in place**; only metadata is copied.
+
+### B.5 A full volume, and deleting a large file
+
+Commands: 64 KiB `write(2)` until an error, `fsync`, then 4 KiB files until an error,
+`mkdir`, `unlink` of the large file. Repeated: once at each of 8 sizes, and three
+fill-and-delete rounds at 64 MiB. Confidence: high for errno, medium for amounts.
+
+| Container | `f_bavail` empty | left at first ENOSPC | 4 KiB files after that | `mkdir` | `unlink` |
+|---|---|---|---|---|---|
+| 16 MiB | 4004 | 274 | 7 | ok | ok |
+| 32 MiB | 8028 | 314 | 6 | ok | ok |
+| 64 MiB | 16184 | 470 | 13 | ok | ok |
+| 128 MiB | 32423 | 790 | 9 | ok | ok |
+| 256 MiB | 65161 | 2679 | 1124 | ENOSPC | ok |
+| 512 MiB | 130633 | 1321 | 0 | ENOSPC | ok |
+| 1 GiB | 261083 | 5673 | 271 | ok | ok |
+| 2 GiB | 522223 | 8221 | 0 | ENOSPC | ok |
+
+- Data writes stop with ENOSPC while blocks are still free. **Deleting always
+  worked.** The rule for how much is held back is unknown: it is not a fixed
+  share, and it changed between runs (566 and 470 at 64 MiB).
+- `f_bavail` rises in the same call as the `unlink`, before any transaction.
+- A 61 MiB file on 64 MiB entered the queue as one run of 15616 blocks and came
+  back within two transactions, by rule 2.
+- `fsck_apfs -n` exited 0 on all of them.
+
+### B.6 Ageing
+
+Commands: 400 rounds of 12 random creates or deletes, 1 byte to 4 MB, 256 MiB
+container. Repeated: one run, 657 transactions. Confidence: medium.
+
+- Free space stayed in 1 to 19 runs, the largest at least 58566 of 63836 blocks.
+  Every file was one extent.
+- FS-tree leaves were 43 to 71 % full.
+- The highest block in use never passed 6969 of 65536: the allocator keeps
+  returning to the low end.
+- After the run every block was accounted and `fsck_apfs -n` exited 0.
+
+### B.7 Geometry at more sizes
+
+Commands: format only. Repeated: once for each size. Confidence: high.
+
+| Size | desc | data | chunks | CIBs | CABs | pool | pool-bitmap blocks | node limits (pool, main) | space manager bytes |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 MiB | 8 | 52 | 1 | 1 | 0 | 6 | 1 | 1, 1 | 4096 |
+| 128 MiB | 8 | 304 | 1 | 1 | 0 | 6 | 1 | 1, 8 | 4096 |
+| 2 GiB | 24 | 1964 | 16 | 1 | 0 | 51 | 1 | 1, 231 | 4096 |
+| 16 GiB | 108 | 10256 | 128 | 2 | 0 | 390 | 1 | 1, 512 | 4096 |
+| 64 GiB | 280 | 27672 | 512 | 5 | 0 | 1551 | 1 | 3, 512 | 4096 |
+| 512 GiB | 280 | 27704 | 4096 | 33 | 0 | 12387 | 1 | 11, 512 | 4096 |
+| 2 TiB | 280 | 27836 | 16384 | 131 | 0 | 49545 | 2 | 44, 512 | 4096 |
+| 3000 GiB | 284 | 27924 | 24000 | 191 | 0 | 72573 | 3 | 64, 512 | 8192 |
+| 4 TiB | 284 | 28020 | 32768 | 261 | 0 | 99087 | 4 | 88, 512 | 8192 |
+| 7 TiB | 284 | 28280 | 57344 | 456 | 0 | 173400 | 6 | 153, 512 | 8192 |
+| 8 TiB | - | - | 65536 | 521 | 2 | 198177 | - | - | 4096 |
+| 16 TiB | - | - | 131072 | 1041 | 3 | 396348 | - | - | 4096 |
+
+- One CIB describes 126 chunks. CABs were absent at 456 CIBs and present at 521; one
+  CAB holds 507 addresses. With CABs the space manager is one block again.
+- A space manager of 8192 bytes is a two-block ephemeral object with
+  `cpm_size` = 8192, in two consecutive blocks of the data ring.
+- "-" was not recorded. `fsck_apfs -n` exited 0 at 8, 9 and 16 TiB.
