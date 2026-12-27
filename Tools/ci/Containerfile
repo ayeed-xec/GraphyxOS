@@ -88,7 +88,7 @@ RUN git init -q /qemu && cd /qemu \
  && ./configure --cc=clang-18 --target-list=aarch64-softmmu,aarch64-linux-user \
         --without-default-features --enable-tcg --enable-system --enable-linux-user \
         --enable-fdt=internal --enable-pixman --disable-docs --disable-werror \
-        --firmwarepath=/usr/share/qemu \
+        --disable-install-blobs --firmwarepath=/usr/share/qemu \
  && ninja -C build qemu-system-aarch64 qemu-aarch64
 
 FROM archive AS gates
