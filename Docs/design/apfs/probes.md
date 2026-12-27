@@ -785,3 +785,93 @@ is what a fallback shows.
   newer than its checkpoint.
 - In 12 fallbacks of one to three steps around large deletes, file data was intact
   in every file that was visible.
+
+## E. B-trees
+
+### E.1 Splits
+
+Commands: create empty files one at a time in one directory, `sync` after each, and
+compare the leaves. Repeated: 1500 files, 93 splits. Confidence: high.
+
+- **A full leaf is not cut in half.** The old leaf keeps all its records but the last,
+  and the new right-hand leaf starts with only that record. This held in 20 of
+  20 splits of directory-entry leaves, wherever the new entry was inserted (positions
+  11 to 79 of 88):
+
+| Old leaf (keys, free bytes) | After, left | After, right |
+|---|---|---|
+| 87, 30 | 87, 30 | 1, 3938 |
+| 75, 29 | 75, 29 | 1, 3938 |
+
+- When a record goes in at the end of the last leaf, as new inodes do, the old leaf
+  stays as it was (44 keys, 92 free bytes) and the new leaf holds only the new
+  records.
+- So full leaves alternate with ones that are filling up: 87, 11, 87, 52, 87, 14 …
+  A leaf with one record is normal and must be accepted.
+- When the root splits, the root keeps its object id and both halves get new ones.
+
+### E.2 Merges
+
+Commands: delete the same files in random order, one at a time. Repeated: 93 + 24
+removed leaves. Confidence: high for the direction, medium for the trigger.
+
+- **A leaf's records move into its left neighbour, and the leaf goes away, once
+  the two fit in one node.** Examples (keys, free bytes):
+  (44, 1920) + (44, 1920) → (87, 30); (23, 1956) + (23, 1886) → (44, 92).
+- Most removed leaves were about half empty: 88 of 93 had 1730 to 2164 bytes free.
+- The last leaf waited longer: one had 2876 bytes free before it was merged.
+- Records were never moved between leaves without removing one of them.
+- With one leaf left, the root became a leaf again with the same object id.
+
+### E.3 100,000 files in one directory
+
+Commands: create empty files `f000000` to `f099999`, `sync` at each count, then delete
+9 of every 10, then the rest. Repeated: once. Confidence: high for the shapes.
+
+| Files | FS tree, nodes per level from the root | keys per leaf (min, mean, max) | volume omap |
+|---|---|---|---|
+| 100 | 1, 7 | 8, 45, 75 | 1 |
+| 1,000 | 1, 62 | 4, 49, 87 | 1 |
+| 10,000 | 1, 5, 645 | 1, 47, 87 | 1, 7 |
+| 100,000 | 1, 50, 6474 | 1, 46, 87 | 1, 61 |
+| 10,000 left | 1, 14, 1050 | 2, 29, 85 | 1, 13 |
+| 0 left | 1, 11 | 4, 35, 68 | 1, **1** |
+
+- 87 % of the leaf space was in use at 100,000 files. FS-tree index nodes hold up to
+  165 children.
+- An omap leaf holds up to 111 entries and grows by the same split rule: the
+  omap of 100,000 files has 61 leaves with 107 keys on average.
+- **An omap root with a single child is allowed.** The omap did not go back to one
+  node after the deletes, though 12 entries were left.
+- Table space at the start of a node (`btn_table_space.len`) is always a multiple of 64
+  in FS-tree nodes, from 64 to 1344. In omap nodes it is 448 for leaves
+  and 576 for index nodes.
+- `btn_longest_key` and `btn_longest_val` never went down after the deletes.
+- `st_nlink` of a directory is its entry count + 2, limited to 65535. `st_size` is
+  32 × (entries + 2).
+- The container's object map never had more than one node here: it holds one entry
+  for each volume.
+- `fsck_apfs -n` exited 0 with all files and with none.
+
+### E.4 Long names
+
+Commands: create names of one repeated character. Repeated: once for each of 32
+lengths, then 500 long names in two directories. Confidence: high.
+
+- **The limit is 255 UTF-16 units, not bytes.** 256 units give ENAMETOOLONG (63).
+
+| Character | Longest name accepted | UTF-8 bytes |
+|---|---|---|
+| ASCII | 255 | 255 |
+| U+00E9, U+03B1 (2 bytes) | 255 | 510 |
+| U+4E00, U+AC01 (3 bytes) | 255 | 765 |
+| U+1F600 (4 bytes, 2 units) | 127 | 508 |
+
+- 255 × U+00E9 is accepted though its decomposed form has 510 units, so the
+  length is checked on the name as given.
+- `pathconf(_PC_NAME_MAX)` is 255.
+- A 765-byte name is a 778-byte key: 12 bytes, the name and a zero byte. The inode's
+  name field holds it in full.
+- Such names make deep trees: 500 files gave 5 levels, with index nodes of 2 to
+  52 children. **An index node with two children is normal.**
+- `fsck_apfs -n` exited 0.
