@@ -51,6 +51,8 @@ dir   Kernel/Extensions
 comp  Kernel/Extensions/ACPIPlatform
 comp  Kernel/Extensions/Image4
 comp  Kernel/Extensions/apfs
+comp  Kernel/Extensions/tmpfs
+comp  Kernel/Extensions/tmpfs-headers
 comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/IOUSBFamily
@@ -168,6 +170,7 @@ comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
 comp  Commands/kext_tools
 comp  Commands/misc_cmds
+comp  Commands/mount_tmpfs
 comp  Commands/network_cmds
 comp  Commands/shell_cmds
 comp  Commands/system_cmds

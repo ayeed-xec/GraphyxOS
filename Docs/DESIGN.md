@@ -108,6 +108,7 @@ graphyx/
 │   └── Extensions/               our IOKit drivers (storage, net, GPU, input)
 │       ├── ACPIPlatform/         ACPI platform expert, CPU and RTC drivers
 │       ├── apfs/                 APFS file system, read-only, on libapfs (ADR-186)
+│       ├── tmpfs/                file system in memory (ADR-200); tmpfs-headers
 │       ├── Image4/         Image4 and AMFI interfaces, trust cache (ADR-127)
 │       ├── Pthread/         pthread kernel external component (ADR-128)
 │       ├── VirtBoardPlatform/       VIRTBOARD (QEMU virt) platform expert, GICv3, PSCI, PL031
@@ -184,7 +185,7 @@ graphyx/
 │   └── configd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
-│       network_cmds/  shell_cmds/  system_cmds/  text_cmds/
+│       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/
 ├── Applications/                 Finder, Dock, Terminal, System Settings equivalents
 ├── Manifests/<component>/        manifest.toml, PROVENANCE, patches/ and any source of
 │                                 ours that belongs to an upstream component

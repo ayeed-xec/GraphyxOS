@@ -5,7 +5,7 @@
 # Boot xnu into dynamically linked programs: the root is the image that
 # `forge image userland` builds (Tests/images/userland), with dyld and libSystem
 # at their macOS paths. /sbin/launchd is Tests/images/userland/init.c, which runs
-# hello and the memory, thread, queue, image and process checks one by one.
+# hello and the memory, thread, queue, image, process and tmpfs checks one by one.
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -65,6 +65,8 @@ boot() {
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	grep -aE '^[a-z-]+: .*(FAILED|failed:)|^dyld' "$out/serial.txt" >&2 || true
+	# tmpfs.kext counts what a volume still holds when it goes.
+	! grep -aE '^tmpfs: .* are left over' "$out/serial.txt" >&2 || fail "$arch: tmpfs lost memory"
 	local prev=0 line want
 	for want in "$@"; do
 		line=$(grep -anE "$want" "$out/serial.txt" | head -n 1 | cut -d: -f1 || true)
@@ -95,6 +97,8 @@ for arch in "$@"; do
 		'^init: images exited with 0$' \
 		'^processes: 10 checks, 0 failed$' \
 		'^init: processes exited with 0$' \
+		'^tmpfs: [0-9]+ checks, 0 failed$' \
+		'^init: tmpfs exited with 0$' \
 		'^sh-ok$' \
 		'^init: sh exited with 0$' \
 		'^shell-edit: 8 checks, 0 failed$' \
@@ -105,7 +109,7 @@ for arch in "$@"; do
 		'^init: locale exited with 0$' \
 		'^commands: [0-9]+ checks, 0 failed$' \
 		'^init: commands exited with 0$' \
-		'^init: 0 of 12 programs failed$' \
+		'^init: 0 of 13 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

@@ -343,6 +343,19 @@ build_apfs() {
         "$boot_out/apfs/packed.img" -z
 }
 
+# The file system in memory (ADR-200), for /tmp and the like.
+build_tmpfs() {
+    tmpfs_out=$boot_out/tmpfs.kext
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --src Kernel/Extensions/tmpfs/src \
+        --include Kernel/Extensions/tmpfs/include \
+        --plist Kernel/Extensions/tmpfs/Info.plist \
+        --private-first --cflag -Wframe-larger-than=2560 \
+        --out "$tmpfs_out"
+}
+
 # The root of dynamically linked programs (ADR-187): forge builds the image and
 # signs what is in it, and every code directory hash it wrote goes into the trust
 # cache, or the kernel refuses that program or library.
@@ -504,7 +517,8 @@ FACTS
             --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
             --out "$pthread_out"
         build_apfs
-        for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out"; do
+        build_tmpfs
+        for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"; do
             Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
                 "$kext/Contents/MacOS/$(basename "$kext" .kext)"
         done
@@ -514,7 +528,7 @@ FACTS
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
-            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out"
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -636,13 +650,14 @@ FACTS
             --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
             --out "$pthread_out"
         build_apfs
+        build_tmpfs
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
             echo "error: xnu $arch wrote no pseudo kexts under $xnu_run/$arch-graphyx/xnu/obj" >&2
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
-            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out"
+            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

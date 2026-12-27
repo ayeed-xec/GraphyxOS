@@ -45,7 +45,7 @@ fn may_depend(from: &str, to: &str) -> bool {
 }
 
 /// A framework or a command compiles against SDK headers installed by the
-/// kernel (`sys/_types`, Mach) from a header-only component (ADR-182, ADR-190).
+/// kernel (`sys/_types`, Mach) from a header-only component (ADR-182, ADR-190, ADR-200).
 /// Kernel code and libraries stay fenced.
 fn header_dependency(
     from_layer: &str,
