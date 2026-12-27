@@ -40,10 +40,14 @@ static char out_buf[1024];
 static size_t out_len;
 static char tty_buf[4096];
 static size_t tty_len;
+/* Whether each of the two has ended: poll reports the end at once and for ever,
+ * so a wait that went on polling it would not wait. */
+static int ended[2];
 
 static void pump(int timeout_ms)
 {
-    struct pollfd fds[2] = {{out_fd, POLLIN, 0}, {tty_fd, POLLIN, 0}};
+    struct pollfd fds[2] = {{ended[0] ? -1 : out_fd, POLLIN, 0},
+                            {ended[1] ? -1 : tty_fd, POLLIN, 0}};
 
     if (poll(fds, 2, timeout_ms) <= 0)
         return;
@@ -56,8 +60,10 @@ static void pump(int timeout_ms)
         if (!(fds[i].revents & (POLLIN | POLLHUP)))
             continue;
         n = read(i == 0 ? out_fd : tty_fd, chunk, sizeof chunk);
-        if (n <= 0)
+        if (n <= 0) {
+            ended[i] = 1;
             continue;
+        }
         buf = i == 0 ? out_buf : tty_buf;
         len = i == 0 ? &out_len : &tty_len;
         room = (i == 0 ? sizeof out_buf : sizeof tty_buf) - 1 - *len;
@@ -162,6 +168,8 @@ static int wait_exit(pid_t child, int timeout_ms)
             return 0;
         pump(20);
     }
+    tty_buf[tty_len] = '\0';
+    printf("shell-edit: sh did not leave; the terminal shows: %s\n", tty_buf);
     kill(child, SIGKILL);
     waitpid(child, NULL, 0);
     return 0;
