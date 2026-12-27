@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 * Upstream URL: https://github.com/tukaani-project/xz
-* Tag: none
-* Commit: none
+* Tag: v5.8.1
+* Commit: a522a226545730551f7e7c2685fab27cf567746c
 * Tree: Libraries/xz
 * License: 0BSD
 * Local patches: none
