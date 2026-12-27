@@ -499,6 +499,7 @@ header	file-cmds	BSD-3-Clause	fbe09ca8d3bce1b5c57c4d4330f052686c1127a7bc5ba606e8
 header	file-cmds	BSD-3-Clause	fc29532e47217ec1c40be061a3e93082ed355fb84de66bd997e317736c926320	Commands/file_cmds/cksum/print.c
 header	file-cmds	BSD-3-Clause	ffb2cb1e095698c1592b365a1f9c88d890f5546423648bc708b8e7d99df4b4f8	Commands/file_cmds/compress/compress.c
 header	file-cmds	BSD-4-Clause	8605af6109fb6eda496098c177805d30c30c31dc005596de8ffc40b921c0ef2e	Commands/file_cmds/ipcrm/ipcrm.c
+header	icu	MIT	d8da3c602b6d122acf458d24941565afee05fcaef6f284c77147313bb5a33afa	Libraries/ICU/icu/icu4c/source/tools/toolutil/json-json.hpp
 header	libc	BSD-2-Clause	0b1e9336c4bdce9f1dad07b4219916b7bc341f88fcd82a57e43b77d64bbacc93	Libraries/Libc/tests/FreeBSD/db/dbm_perm_test.c
 header	libc	BSD-2-Clause	0ec6bb2a9e5d0cdf80ab28021d822cedec65ad90f9906f6da27f0c188a9f4ae6	Libraries/Libc/string/FreeBSD/strxfrm.c
 header	libc	BSD-2-Clause	1259ee85a446286cc129fe50667c1196ebbadae3086e0a46f3a263554c8c1230	Libraries/Libc/tests/FreeBSD/db/dbm_nextkey_test.c
@@ -3098,6 +3099,7 @@ licence-file	copyfile	APSL-2.0	4407579a41ee5062dd5451539a05b495e699c4f1c4965c8ad
 licence-file	corefoundation	Apache-2.0 WITH Swift-exception	212846e0145aa50fb3a5aef254a370311a93acf6c1e792e47e0068d64c8c3885	Frameworks/CoreFoundation/APPLE_LICENSE
 licence-file	diskdev-cmds	APSL-2.0	e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b	Commands/diskdev_cmds/APPLE_LICENSE
 licence-file	dyld	APSL-2.0	e5881019d8766c1e88a5fe1dbca4ba40c78011d41fcb18f6e9f50df60182685b	Libraries/dyld/APPLE_LICENSE
+licence-file	icu	Unicode-3.0	92841ff27a1b2d1030b00e0958af4d1f70353ff42c5dad7041f1950e909ccc5e	Libraries/ICU/icu/LICENSE
 licence-file	iofirewirefamily	APSL-1.1	359a21ed59e82096455398ea10c5bc8c3ff28e7acf7935b77751d70e3630fc95	Kernel/Extensions/IOFireWireFamily/APPLE_LICENSE
 licence-file	iokituser	APSL-2.0	212846e0145aa50fb3a5aef254a370311a93acf6c1e792e47e0068d64c8c3885	Frameworks/IOKitUser/APPLE_LICENSE
 licence-file	iousbfamily	APSL-2.0	4606b714aa024061ce03df827f1415c13381beb814ca409858c7d96d8ea7fc73	Kernel/Extensions/IOUSBFamily/USBProberV2/TableViewWithCopying.h
