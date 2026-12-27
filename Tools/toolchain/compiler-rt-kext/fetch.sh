@@ -83,7 +83,8 @@ if [ "$REFETCH" -eq 0 ] && [ -e "$dest" ]; then
     exit 1
 fi
 
-peeled=$(tag_commit "$url" "$tag")
+peeled=""
+read -r _ peeled < <(ref_commit "$url" "$tag") || true
 if [ "$peeled" != "$commit" ]; then
     echo "error: llvm-project ref $tag is ${peeled:-<missing>} upstream, the pin is $commit" >&2
     exit 1

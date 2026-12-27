@@ -12,11 +12,13 @@
 #
 # A push that changes an LLVM input fails here first: the entry for the new
 # key does not exist until stage1-llvm.yml has built it, hours later. When
-# that workflow succeeds, workflow_run starts this one again for the commit
-# it built, so the gates run without anyone re-running them. The `rerun` job
-# skips that second run when the push's own run already passed (an LLVM
-# input that left the key alone). GitHub reads a workflow_run trigger from
-# the default branch, so a branch gets it once this file has merged there.
+# that workflow succeeds on the default branch, workflow_run starts this one
+# again for the commit it built, so the gates run without anyone re-running
+# them. The `rerun` job skips that second run when the push's own run already
+# passed (an LLVM input that left the key alone). A workflow_run runs in the
+# default branch's cache scope and cannot read an entry another branch saved,
+# so for a branch it could only fail, and as a run of the default branch: there
+# the failed jobs of the branch's own runs are re-run once the entry exists.
 name: ci
 
 on:
@@ -37,7 +39,8 @@ jobs:
     name: run again after stage1-llvm
     if: >-
       github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event != 'pull_request'
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
     runs-on: ubuntu-latest
     outputs:
       needed: ${{ steps.earlier.outputs.needed }}

@@ -23,9 +23,9 @@
 #
 # The branch moves: on 2026-12 it had advanced by one commit over the first pin
 # (ef969083ae..7c795a0577: 15 lines in ld64's relocatable-file parser that
-# act only when the environment sets OSXCROSS_GCC_LIBSTDCXX), so
-# the pin follows it; fetch.sh refuses a tree whose branch head is not the
-# pinned commit, which is how the move showed.
+# act only when the environment sets OSXCROSS_GCC_LIBSTDCXX), and
+# the pin followed it. It no longer has to: fetch.sh takes the pinned commit as
+# long as the branch still holds it, and refuses a branch rewritten without it.
 #
 # Tools/toolchain/ld64.sh fetches the tree and builds ld64, cctools' libtool
 # and cctools' strip from it (ld64/build.sh, no configure or make run: both are

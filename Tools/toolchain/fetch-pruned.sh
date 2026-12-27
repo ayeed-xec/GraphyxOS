@@ -43,33 +43,49 @@ sparse_patterns() {
     done
 }
 
-# tag_commit <url> <ref>: the commit the ref names upstream, peeled if the tag
-# is annotated. A tag is looked up first; a pin may also name a branch, which
+# ref_commit <url> <ref>: "tag <commit>" or "branch <commit>", what the ref names
+# upstream, peeled if the tag is annotated. A tag is looked up first; a pin may also name a branch, which
 # the fork's default branch does when the version pair it carries is not cut as
 # a tag.
-tag_commit() {
+ref_commit() {
     local url=$1 tag=$2 sha ref plain=""
     while read -r sha ref; do
         case $ref in
             "refs/tags/$tag^{}")
-                printf '%s\n' "$sha"
+                printf 'tag %s\n' "$sha"
                 return 0
                 ;;
             "refs/tags/$tag") plain=$sha ;;
         esac
     done < <(git ls-remote "$url" "refs/tags/$tag" "refs/tags/$tag^{}")
     if [ -n "$plain" ]; then
-        printf '%s\n' "$plain"
+        printf 'tag %s\n' "$plain"
         return 0
     fi
     while read -r sha ref; do
         case $ref in
             "refs/heads/$tag")
-                printf '%s\n' "$sha"
+                printf 'branch %s\n' "$sha"
                 return 0
                 ;;
         esac
     done < <(git ls-remote "$url" "refs/heads/$tag")
+}
+
+# branch_contains <url> <head> <commit> <dir>: whether the branch at <head> still
+# has <commit> in its history. Only commit objects are fetched, into a new bare
+# repository at <dir>; a server that sends files as well is refused, because
+# they could be pruned ones.
+branch_contains() {
+    local url=$1 head=$2 commit=$3 dir=$4 types
+    git init -q --bare "$dir"
+    git -C "$dir" fetch -q --no-tags --filter=tree:0 "$url" "$head" || return 1
+    types=$(git -C "$dir" cat-file --batch-all-objects --batch-check='%(objecttype)' | LC_ALL=C sort -u)
+    if [ "$types" != commit ]; then
+        echo "error: $url sent more than the commits of $head" >&2
+        return 1
+    fi
+    git -C "$dir" merge-base --is-ancestor "$commit" "$head" 2>/dev/null
 }
 
 # check_pruned <dir> <commit> [<prune>...]: whether <dir> is the pinned tree
@@ -130,7 +146,7 @@ check_pruned() {
 }
 
 fetch_pruned() {
-    local name=$1 url=$2 tag=$3 commit=$4 dest=$5 refetch=$6 runs run fresh p peeled
+    local name=$1 url=$2 tag=$3 commit=$4 dest=$5 refetch=$6 runs run fresh p kind peeled
     shift 6
     for p in "$@"; do
         # The path becomes a sparse-checkout pattern; a glob or escape
@@ -150,17 +166,27 @@ fetch_pruned() {
         return 1
     fi
 
-    # The ref must still name the pinned commit upstream, so the pin cannot
-    # claim a release it is not.
-    peeled=$(tag_commit "$url" "$tag")
-    if [ "$peeled" != "$commit" ]; then
-        echo "error: $name ref $tag is ${peeled:-<missing>} upstream, the pin is $commit" >&2
-        return 1
-    fi
-
     runs="$root/build/vendor-runs"
     mkdir -p "$runs"
     run=$(mktemp -d "$runs/$name.XXXXXX")
+
+    # The pin cannot claim a release it is not. A tag must name the pinned commit
+    # upstream. A branch grows, so it must hold the commit: new commits on top do
+    # not matter, a rewritten branch that dropped it does.
+    kind="" peeled=""
+    read -r kind peeled < <(ref_commit "$url" "$tag") || true
+    if [ "$peeled" != "$commit" ]; then
+        if [ "$kind" != branch ]; then
+            echo "error: $name ref $tag is ${peeled:-<missing>} upstream, the pin is $commit" >&2
+            return 1
+        fi
+        if ! branch_contains "$url" "$peeled" "$commit" "$run/history"; then
+            echo "error: $name branch $tag is at $peeled upstream and does not hold the pin $commit" >&2
+            return 1
+        fi
+        echo "fetch $name: branch $tag has moved on to ${peeled:0:12} and still holds the pin"
+    fi
+
     fresh=$run/tree
     echo "fetch $name: $tag at ${commit:0:12} into ${fresh#"$root"/}, without blobs"
     git init -q "$fresh"
