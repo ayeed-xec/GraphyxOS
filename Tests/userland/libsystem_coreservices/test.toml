@@ -7,4 +7,4 @@ name    = "libsystem_coreservices"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 900
-expect  = "libsystem_coreservices: 11 passed, 0 failed"
+expect  = "libsystem_coreservices: 12 passed, 0 failed"
