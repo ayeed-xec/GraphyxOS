@@ -8,19 +8,15 @@ arm64: the same public API, binary interface and behaviour, from the
 swift-corelibs-foundation 6.4.4 base (ADR-174) built in Darwin mode (ADR-175)
 against GRAPHYX's own headers and libraries.
 
-Status: **links on x86_64 and arm64 with the gaps below unresolved** (`-U` per
-`Manifests/known-gaps.toml`). Parity counts from
-`Docs/spec/CoreFoundation-exports.md`: total 2503; built 2348; gap-icu 12;
-gap-objc4 3; gap-daemon 45; gap-other 95. Not yet run under GRAPHYX.
+Status: **runs on GRAPHYX**, on x86_64 and arm64. The framework loads
+`libicucore.A.dylib` and `libSystem.B.dylib` and nothing in it is unresolved. Parity counts
+are at the top of `Docs/spec/CoreFoundation-exports.md`.
 
 ## Source and build
 
 - `Frameworks/CoreFoundation/Sources/CoreFoundation` — pristine pin (VENDORS
   `corefoundation-adopt`, tree `2bc29bac7023abbcc895d64d1e943f39f08d426b`),
   plus `Manifests/CoreFoundation/patches/`:
-  - `0001-cfdateintervalformatter-apple-icu-attribute.patch` — keeps Apple's
-    ICU extension (`udtitvfmt_setAttribute`, `UDateIntervalFormatAttributeValue`,
-    `uDateIntervalMinimizationStyle`) behind `defined(UDTITVFMT_MINIMIZE_TYPE)`.
   - `0002-cfutilities-drop-vproc-header.patch` — drops the unused `<vproc.h>`
     include (ADR-179).
   - `0003-cfmachport-from-cf-lite.patch`, `0004-cfmessageport-from-cf-lite.patch`
@@ -29,48 +25,40 @@ gap-objc4 3; gap-daemon 45; gap-other 95. Not yet run under GRAPHYX.
   - `0005-cfxml-headers-from-cf-lite.patch` — adds the CF-Lite `CFXMLNode.h`
     and `CFXMLParser.h` public headers (ADR-180); the CFXML implementation
     is still a gap.
-- `Manifests/CoreFoundation/manifest.toml` — 87 C sources (all of the pin's 86
-  except `CFSystemDirectories.c`, which needs `<sysdir.h>` and the
-  `sysdir_*` functions, a gap in `libsystem_coreservices`, plus the two CF-Lite
-  Mach port sources; `CFDateIntervalFormatter.c`'s
-  Apple-only branch is patched off above). Flags: Darwin mode
+  - `0006-runtime-without-swift.patch` — CoreFoundation's own retain counts, 16-byte
+    `CFRuntimeBase` and constant string class, as on macOS (ADR-198).
+  - `0007-current-directory-and-unsent-mach-message.patch` — `_CFGetCurrentDirectory`
+    and `__CFMachMessageCheckForAndDestroyUnsentMessage`, which the pin calls and
+    does not define.
+  - `0008-exports-swift-kept.patch` — the keys of CFURL's resource properties,
+    `CFGetSystemUptime` and `CFLog1`, which the pin defines only for Swift.
+- `Manifests/CoreFoundation/src/CFURLResource.c` — ours: the resource properties of
+  CFURL, which the pin takes from Swift (see below).
+- `Manifests/CoreFoundation/manifest.toml` — every C source of the pin, the two CF-Lite
+  Mach port sources and `CFMachMessage.c`. Flags: Darwin mode
   (`-DCF_BUILDING_CF=1 -DDEPLOYMENT_TARGET_MACOSX=1 -DTARGET_OS_OSX=1
   -DTARGET_OS_MAC=1 -DTARGET_OS_WASI=0 -DTARGET_OS_DARWIN=1`), libc limits
   value `-DPTHREAD_DESTRUCTOR_ITERATIONS=4` (clang's `-ffreestanding`
   `limits.h` hides Libc's), `-include CoreFoundation_Prefix.h`.
 - Headers: `Manifests/CoreFoundation-headers/installhdrs.txt` stages `include/*.h`
   as Headers and `internalInclude/*.h` as PrivateHeaders.
-- ICU: headers from ICU 79.1 pins (ADR-176), staged by `Manifests/ICU` under
-  `unicode/` and `_foundation_unicode/`.
+- ICU: `libicucore.A.dylib`, Apple's ICU 78.1, and its data (ADR-197).
 
-## Verified build state
+## What runs
 
-- `forge build -t x86_64-graphyx --ninja-only CoreFoundation` followed by ninja
-  on `CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation`
-  (`.scratch/cf26/run12`, `build12.log`): every source compiles and the
-  framework links (`-U` for each declared gap). Same result for
-  `arm64-graphyx` in `.scratch/cf26/arm1` (Mach-O 64-bit arm64).
-- Not verified: running under a GRAPHYX image (`Tests/userland/CoreFoundation/run.sh`).
+`Tests/images/userland/corefoundation.c`, which `Tests/boot/smoke-userland.sh` starts on
+both architectures:
 
-## Open link gaps (Manifests/known-gaps.toml, component CoreFoundation)
+- strings, numbers, retain counts, formats, arrays, dictionaries, sets, UUIDs;
+- upper case in German, Turkish and English, normalization, order in German and Swedish,
+  Greek to Latin;
+- numbers and dates in English, German, Hindi, French and Japanese; a month added to
+  31 January; the name of a language;
+- property lists as XML and binary; URLs; files read and written as streams;
+- the properties of files and volumes, read and set, their cache and their errors;
+- the run loop with timers, a Mach port, a socket, blocks and a wake from another thread.
 
-- provider `libicucore` — 176 `*_79` symbols (ICU's `U_ICU_ENTRY_POINT_RENAME`
-  names). Needs `libicucore.A.dylib` built from ICU 79.1 sources and data,
-  lane D1; not started beyond the headers.
-- provider `swiftFoundation` — Swift Runtime class references
-  (`$s15SwiftFoundation...`), `_swift_allocObject`, `_swift_release`,
-  `_swift_retain`, `___CFInitializeSwift`, `___CFSwiftGetBaseClass` and the
-  internal `_kCFLocale*`/`_kCFDateFormatter*`/`_kCFGregorianCalendar`
-  constants; and objc4-side symbols `___CFConstantStringClassReference`.
-  ADR-175 records bridging as `needs-objc4`; no Swift runtime exists on
-  GRAPHYX yet.
-- provider `libxpc` — CFMessagePort's `_bootstrap_check_in`,
-  `_bootstrap_look_up2`, `_bootstrap_register2` and `_bootstrap_strerror`;
-  GRAPHYX libxpc does not export launchd's bootstrap API yet (ADR-180).
-- provider `CoreFoundation` — `_CFCopySearchPathForDirectoriesInDomains` and
-  `__CFGetCurrentDirectory` (excluded `CFSystemDirectories.c`), and
-  `___CFMachMessageCheckForAndDestroyUnsentMessage` (CFRunLoop.c's Mach
-  message helper; CFMachPort is now built from CF-Lite, ADR-180).
+`Tests/userland/CoreFoundation/run.sh` checks the framework file itself.
 
 ## Export list
 
@@ -86,16 +74,35 @@ total is open for the owner's Mac.
 list and fails on a lost built export, an unlisted export, or a count mismatch;
 `Tools/ci/gates.sh` runs it after the whole-tree build.
 
+## Resource properties of files
+
+`CFURLCopyResourcePropertyForKey` and its family, as `CFURL.h` documents them. One
+`getattrlist` answers every property of the file and one more every property of its
+volume; the URL keeps both until the caller clears the cache or sets a property.
+Dates, flags, Finder information, tags, the backup exclusion and names can be set.
+Errors are in the Cocoa domain, with the URL and the POSIX error behind them.
+
+These give no value yet; the call succeeds with `NULL`, as for a property a volume
+does not support:
+
+| Property | Needs |
+| --- | --- |
+| type identifier, localized type, icons, thumbnails, scriptable applications | Launch Services |
+| file security | CFFileSecurity |
+| quarantine, URL for remounting | the quarantine and NetFS services |
+| volume is internal | DiskArbitration's description of the disk |
+| ubiquitous items, apart from "not one" | file providers |
+
+A package is a directory with the Finder's package flag or one of the system's own
+extensions; types that programs declare need Launch Services.
+
 ## Rows with behaviour the base does not provide
 
 | Area | Status |
 | --- | --- |
-| CFSearchPathForDirectoriesInDomains directory enumeration | gap (`sysdir.h` / `sysdir_*` in `libsystem_coreservices`) |
-| CFDateIntervalFormatter boundary style | gap (Apple-only ICU attribute; patched off) |
-| CFMachPort, CFMessagePort name registration | built from CF-Lite (ADR-180); `CFMessagePortCreateLocal`/`CreateRemote` need launchd's `bootstrap_*` (libxpc gap) |
+| CFMachPort, CFMessagePort name registration | built from CF-Lite (ADR-180); a port with a name needs launchd to answer `bootstrap_*` |
 | CFXMLParser, CFXMLTree, CFXMLNode | headers staged from CF-Lite; implementation is a gap (ADR-180) |
 | CFNotificationCenter, CFFileDescriptor, CFURLEnumerator, CFFileSecurity, CFUserNotification, CFStringTokenizer, XPC bridge | gap (ADR-174) |
 | CFPreferences via cfprefsd | needs-daemon (ADR-175) |
 | Distributed notification centre | needs-daemon (ADR-175) |
 | ObjC / Swift bridging | needs-objc4 (ADR-175) |
-| ICU-backed API families | needs-ICU (lane D1 library and data) |

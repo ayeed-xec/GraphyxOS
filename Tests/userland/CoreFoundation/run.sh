@@ -8,14 +8,13 @@
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 #      and version 150.0.0 (current and compatibility);
-#   2. loads exactly /usr/lib/libSystem.B.dylib, whose members come with it;
-#   3. links honestly: every undefined symbol not exported by a staged sysroot
-#      dylib is one of the gaps declared in Manifests/known-gaps.toml;
+#   2. loads exactly libicucore and libSystem.B, whose members come with it;
+#   3. links completely: a staged sysroot dylib exports every undefined symbol;
 #   4. exports exactly the symbols in Docs/spec/CoreFoundation-exports.md;
 #   5. exports a core set of the public API;
 #   6. syntax-checks the staged public CoreFoundation headers;
 #   7. compiles and links the GRAPHYX smoke program Tests/userland/CoreFoundation/smoke.c
-#      against the framework (execution needs a booted GRAPHYX system).
+#      against the framework (Tests/images/userland/corefoundation.c runs on GRAPHYX).
 #
 # Each forge invocation writes into a fresh directory under
 # ${BUILD_DIR:-$root/build}/tests (AGENTS.md).
@@ -62,53 +61,26 @@ loads() {
     local headers load count
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     count=$(grep -c 'cmd LC_LOAD_DYLIB' <<<"$headers" || true)
-    if [ "$count" -ne 1 ]; then
+    if [ "$count" -ne 2 ]; then
         echo "LC_LOAD_DYLIB count: $count"
         return 1
     fi
     load=$(grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers") || return 1
-    grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load"
+    grep -q 'name /usr/lib/libicucore.A.dylib ' <<<"$load" &&
+        grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load"
 }
 
-# expected_gaps <arch>: the symbols CoreFoundation imports that no staged
-# sysroot dylib exports, as declared for that target in
-# Manifests/known-gaps.toml.
-expected_gaps() {
-    local arch=$1 comp="" tgt="" insym=0 line rest s
-    while IFS= read -r line; do
-        case $line in
-        '[['*) comp=""; tgt=""; insym=0 ;;
-        'component = '*) comp=${line#component = } ;;
-        'target = '*) tgt=${line#target = } ;;
-        'symbols = ['*) insym=1 ;;
-        esac
-        if [ "$insym" -eq 1 ]; then
-            rest=$line
-            while [[ $rest == *'"'*'"'* ]]; do
-                rest=${rest#*\"}
-                s=${rest%%\"*}
-                if [ "$comp" = '"CoreFoundation"' ] && [ "$tgt" = "\"$arch\"" ]; then
-                    printf '%s\n' "$s"
-                fi
-                rest=${rest#*\"}
-            done
-            case $line in *']'*) insym=0 ;; esac
-        fi
-    done < "$root/Manifests/known-gaps.toml" | LC_ALL=C sort -u
-}
-
-link_gaps() {
-    local dylib=$1 build=$2 sysroot=$2/sysroot arch=${2##*/}
-    local imports exports gaps
-    imports=$(llvm-nm -u "$dylib" | LC_ALL=C sort -u) || return 1
+links_completely() {
+    local dylib=$1 sysroot=$2/sysroot imports exports missing
+    imports=$(llvm-nm -uj "$dylib" | LC_ALL=C sort -u) || return 1
     exports=$(
-        llvm-nm -gUj "$dylib"
         for f in "$sysroot"/*/usr/lib/*.dylib "$sysroot"/*/usr/lib/system/*.dylib; do
             [ -f "$f" ] && llvm-nm -gUj "$f" 2>/dev/null
         done
     ) || return 1
-    gaps=$(comm -23 <(printf '%s\n' "$imports") <(printf '%s\n' "$exports" | LC_ALL=C sort -u))
-    diff -u <(expected_gaps "$arch") <(printf '%s\n' "$gaps" | LC_ALL=C sort -u)
+    missing=$(comm -23 <(printf '%s\n' "$imports") <(printf '%s\n' "$exports" | LC_ALL=C sort -u))
+    printf '%s' "$missing"
+    [ -z "$missing" ]
 }
 
 exports() {
@@ -247,8 +219,8 @@ for arch in x86_64 arm64; do
     fi
     dylib=$out/$arch-graphyx/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
     check "$arch: identity" identity "$dylib"
-    check "$arch: loads only libSystem.B" loads "$dylib"
-    check "$arch: link gaps match known-gaps.toml" link_gaps "$dylib" "$out/$arch-graphyx"
+    check "$arch: loads only libicucore and libSystem.B" loads "$dylib"
+    check "$arch: links completely" links_completely "$dylib" "$out/$arch-graphyx"
     check "$arch: exports match Docs/spec/CoreFoundation-exports.md" export_list "$arch" "$dylib"
     check "$arch: core exports" core_exports "$dylib"
     check "$arch: public headers probe" headers_probe "$arch" "$out/$arch-graphyx"

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Two internal functions that the pin declares and calls but does not define:
+# _CFGetCurrentDirectory, and the one that releases an unsent Mach message.
+--- /dev/null
++++ b/Sources/CoreFoundation/CFMachMessage.c
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++/*
++ * What is left of a Mach message that mach_msg did not send.
++ */
++
++#include "CFInternal.h"
++
++#include <mach/mach.h>
++
++#include "CFMachPort_Internal.h"
++
++void __CFMachMessageCheckForAndDestroyUnsentMessage(kern_return_t const kr, mach_msg_header_t *const msg) {
++    // The kernel adds the resource that ran out to some errors.
++    switch (kr & ~MACH_MSG_MASK) {
++    case MACH_SEND_INVALID_DEST:
++    case MACH_SEND_TIMED_OUT:
++    case MACH_SEND_INTERRUPTED:
++    case MACH_SEND_NO_BUFFER:
++        // The caller still has the message. When the kernel had already taken
++        // its rights and memory, it has returned them to this task, as a
++        // received message.
++        mach_msg_destroy(msg);
++        break;
++    default:
++        // The message was sent, or the kernel refused it as malformed and took
++        // nothing, so that what it names cannot be relied on.
++        break;
++    }
++}
+--- a/Sources/CoreFoundation/CFPlatform.c
++++ b/Sources/CoreFoundation/CFPlatform.c
+@@ -136,6 +136,10 @@
+ #include <sys/sysctl.h>
+ #endif
+ 
++Boolean _CFGetCurrentDirectory(char *path, int maxlen) {
++    return maxlen > 0 && getcwd(path, (size_t)maxlen) != NULL;
++}
++
+ const char *_CFProcessPath(void) {
+     if (__CFProcessPath) return __CFProcessPath;
+ 

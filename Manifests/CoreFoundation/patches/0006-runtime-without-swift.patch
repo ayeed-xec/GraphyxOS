@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The upstream default builds CoreFoundation as a part of Swift Foundation on
+# Linux: every object is a Swift object, retained by the Swift runtime. macOS's
+# framework is the other mode of the same source: CoreFoundation's own retain
+# counts, the 16-byte CFRuntimeBase and its constant string class (ADR-198).
+--- a/Sources/CoreFoundation/CFPlatform.c
++++ b/Sources/CoreFoundation/CFPlatform.c
+@@ -1680,6 +1680,13 @@
+ 
+ #endif
+ 
++#if !DEPLOYMENT_RUNTIME_SWIFT
++CF_PRIVATE int _CFThreadSetName(_CFThreadRef thread, const char *_Nonnull name) {
++    // A thread names only itself on macOS.
++    return pthread_equal(pthread_self(), thread) ? pthread_setname_np(name) : EINVAL;
++}
++#endif
++
+ #if DEPLOYMENT_RUNTIME_SWIFT
+ #include <fcntl.h>
+ 
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -1716,7 +1716,7 @@
+             allocator = CFGetAllocator(cf);
+             usesSystemDefaultAllocator = _CFAllocatorIsSystemDefault(allocator);
+ 
+-            if (__kCFAllocatorTypeID_CONST != __CFGenericTypeID_inline(cf)) {
++            if (_kCFRuntimeIDCFAllocator != __CFGenericTypeID_inline(cf)) {
+                 allocatorToRelease = (CFAllocatorRef _Nonnull)__CFGetAllocator(cf);
+             }
+ 	}
+--- a/Sources/CoreFoundation/include/CFAvailability.h
++++ b/Sources/CoreFoundation/include/CFAvailability.h
+@@ -8,7 +8,7 @@
+ */
+ 
+ #ifndef DEPLOYMENT_RUNTIME_SWIFT
+-#define DEPLOYMENT_RUNTIME_SWIFT 1
++#define DEPLOYMENT_RUNTIME_SWIFT 0
+ #endif
+ 
+ #if !defined(__COREFOUNDATION_CFAVAILABILITY__)
+--- a/Sources/CoreFoundation/include/CoreFoundation.h
++++ b/Sources/CoreFoundation/include/CoreFoundation.h
+@@ -72,7 +72,9 @@
+ #include "CFBundle.h"
+ #include "CFConstantKeys.h"
+ 
++#if DEPLOYMENT_RUNTIME_SWIFT
+ #include "ForSwiftFoundationOnly.h"
++#endif
+ 
+ #if TARGET_OS_OSX || TARGET_OS_IPHONE || TARGET_OS_WIN32 || TARGET_OS_LINUX || TARGET_OS_WASI || TARGET_OS_BSD
+ #  if !TARGET_OS_WASI
+--- a/Sources/CoreFoundation/internalInclude/CFInternal.h
++++ b/Sources/CoreFoundation/internalInclude/CFInternal.h
+@@ -122,8 +122,23 @@
+ #include <pthread_np.h>
+ #endif
+ 
++#if !DEPLOYMENT_RUNTIME_SWIFT
++// ForSwiftFoundationOnly.h has these for the Swift runtime.
++#include <errno.h>
++#include <sys/param.h>
++
++typedef pthread_t _CFThreadRef;
++typedef pthread_key_t _CFThreadSpecificKey;
++
++CF_PRIVATE int _CFThreadSetName(_CFThreadRef thread, const char *_Nonnull name);
++#endif
++
+ #if !DEPLOYMENT_RUNTIME_SWIFT && __has_include(<os/log.h>)
+ #include <os/log.h>
++// The subsystem whose messages the tools show as run-time issues.
++#ifndef OS_LOG_SUBSYSTEM_RUNTIME_ISSUES
++#define OS_LOG_SUBSYSTEM_RUNTIME_ISSUES "com.apple.runtime-issues"
++#endif
+ #else
+ typedef struct os_log_s *os_log_t;
+ #define os_log(...) do { } while (0)
+--- a/Sources/CoreFoundation/internalInclude/CoreFoundation_Prefix.h
++++ b/Sources/CoreFoundation/internalInclude/CoreFoundation_Prefix.h
+@@ -8,7 +8,7 @@
+ */
+ 
+ #ifndef DEPLOYMENT_RUNTIME_SWIFT
+-#define DEPLOYMENT_RUNTIME_SWIFT 1
++#define DEPLOYMENT_RUNTIME_SWIFT 0
+ #endif
+ 
+ #ifndef __COREFOUNDATION_PREFIX_H__

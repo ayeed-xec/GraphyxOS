@@ -16,7 +16,7 @@
 
 static const char *const programs[] = {
     "hello", "hello-cli", "memory",     "threads",  "queues", "images",   "processes",
-    "tmpfs", "sh",        "shell-edit", "sh-suite", "locale", "commands",
+    "tmpfs", "sh",        "shell-edit", "sh-suite", "locale", "commands", "corefoundation",
 };
 
 static int run(const char *path, const char *name, char *const argv[])

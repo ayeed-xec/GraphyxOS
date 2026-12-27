@@ -2269,8 +2269,8 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Kernel/Extensions/IOUSBFamily | kernel | IOUSBFamily-560.4.2 | 331 | IOKit.framework usb headers staged; kext not built (ADR-96) | 1 (imported 2026-12-17) |
 | Kernel/Extensions/IOFireWireFamily | kernel | IOFireWireFamily-492 | 189 | IOKit.framework firewire headers staged; kext not built (ADR-96) | 1 (imported 2026-12-17) |
 | Libraries/dyld | foundation | dyld-1378 | 485 | headers staged; built as `/usr/lib/dyld` (ARM64, X86_64 `MH_DYLINKER`) by `forge build` (ADR-133, ADR-134) | 1 |
-| Libraries/libcxx | foundation | llvmorg-21.1.6 | 1933 | headers staged as `libcxx-headers`; static `libc++.a` builds for both targets (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
-| Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | static `libc++abi.a` builds for both targets (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
+| Libraries/libcxx | foundation | llvmorg-21.1.6 | 1933 | headers staged as `libcxx-headers`; `/usr/lib/libc++.1.dylib` with LLVM's ABI list of exports for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
+| Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | `/usr/lib/libc++abi.dylib` for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/objc4 | foundation | objc4-951.7 | 417 | no | 0 (re-pinned, wave 1) |
 | Frameworks/Security | frameworks | Security-61901.120.67 | 15435 | no | 1 |
 | Services/configd | server | configd-1405.120.5 | 412 | no | 1 |
@@ -2340,8 +2340,8 @@ the date given, and each claim below the table quotes the command and its exit s
 | 2 | `libsystem_sandbox` → `libsystem_sandbox.dylib` | working (clean-room subset; no kernel policy): builds for both targets from `Libraries/libsystem_sandbox` (`Docs/spec/libsystem_sandbox.md`, ADR-149), `sandbox_init*` fail with `ENOTSUP`, queries return 0; links Libc, libsyscall and libmalloc; `forge check-links` passes on both targets with no gaps; 6 exports match `Docs/spec/libsystem_sandbox-exports.md` (160 names open); `forge test libsystem_sandbox` 11 checks |
 | 2 | `libkeymgr` → `libkeymgr.dylib` | experimental (2026-12-22): GRAPHYX's own clean-room keymgr (`Libraries/libkeymgr`, 2 C sources, `Manifests/libkeymgr/sources.md`; spec `Docs/spec/keymgr.md`; ADR-136), no Apple or GCC source used; links 5 siblings (`libsystem_kernel`, `libsystem_platform`, `libsystem_pthread`, `libsystem_malloc`, `libsystem_c`); no `-undefined dynamic_lookup`; no entry in `Manifests/known-gaps.toml`; 5/5 exports recorded in `Docs/spec/libkeymgr-exports.md`, with `_keymgr_get_and_lock_processwide_ptr_2`, `__keymgr_dwarf2_register_sections`, `__keymgr_initializer` and `__keymgr_global` listed as Gap and not stubbed; `forge test libkeymgr` 10 checks and `forge test libkeymgr_behaviour` 58 check lines (a second time under ThreadSanitizer in the host matrix). Built and tested in the gates, not on the author's Mac, which has no stage-1 toolchain. Every claim about macOS 26 waits for probe `keymgr/api` (request R8) to run on a Mac; the row stays `experimental` until its results are in `Tests/probes/results/` |
 | 2 | `libSystem.B.dylib` umbrella | experimental (partial member set): builds for both targets from the pinned `Libraries/libSystem` (`init.c`, `CompatibilityHacks.c`; one patch, `Manifests/libSystem/patches`; ADR-157, ADR-159); forge reads `requiredlibs`/`optionallibs` itself and re-exports the 28 built members (`libcache`, `libcompiler_rt`, `libcopyfile`, `libcorecrypto`, `libdispatch`, `libdyld`, `libkeymgr`, `libmacho`, `libremovefile`, `libsystem_asl`, `libsystem_blocks`, `libsystem_c`, `libsystem_collections`, `libsystem_configuration`, `libsystem_coreservices`, `libsystem_darwin`, `libsystem_dnssd`, `libsystem_info`, `libsystem_kernel`, `libsystem_m`, `libsystem_malloc`, `libsystem_notify`, `libsystem_platform`, `libsystem_pthread`, `libsystem_sandbox`, `libsystem_trace`, `libunwind`, `libxpc`), skipping unbuilt members; no `-undefined dynamic_lookup`; `forge check-links` passes on both targets (2026-12-22: x86_64 60 undefined, arm64 36 undefined, all exported by those members); installs the `libSystem.dylib`/`libc.dylib` … `libgcc_s.1.dylib` symlinks and the `System.framework` links; `forge test libSystem` (12 checks: identity, re-exports, `check-links`, layout, link probe through `-lSystem`, `System/surface.h` probe) |
-| 3 | `dyld` → `/usr/lib/dyld`, `libdyld` → `libdyld.dylib`, `libc++`/`libc++abi` static archives | working: builds for both targets from pinned `Libraries/dyld` (dyld-1378) with `Libraries/libcxx` and `Libraries/libcxxabi` (ADR-132, ADR-133, ADR-134); `dyld` is `MH_DYLINKER` and `libdyld.dylib` is `MH_DYLIB`, each passing forge's Mach-O check; the lower half (`libplatform`, `libmalloc`, `libpthread`, a curated Libc subset as `libc_dyld`, `libcompiler_rt`, `libc++`, `libc++abi`) is linked static; no `-undefined dynamic_lookup`; whole-tree `forge build -t x86_64-graphyx` and `-t arm64-graphyx` exit 0 (2026-12-22) |
-| 4 | `libobjc.A.dylib`, CoreFoundation, Foundation | CoreFoundation builds for both targets (ADR-174) and has not run on GRAPHYX; `libobjc.A.dylib` and Foundation are not built |
+| 3 | `dyld` → `/usr/lib/dyld`, `libdyld` → `libdyld.dylib`, `libc++.1.dylib`, `libc++abi.dylib` | working: builds for both targets from pinned `Libraries/dyld` (dyld-1378) with `Libraries/libcxx` and `Libraries/libcxxabi` (ADR-132, ADR-133, ADR-134); `dyld` is `MH_DYLINKER` and `libdyld.dylib` is `MH_DYLIB`, each passing forge's Mach-O check; the lower half (`libplatform`, `libmalloc`, `libpthread`, a curated Libc subset as `libc_dyld`, `libcompiler_rt`, `libc++`, `libc++abi`) is linked static; no `-undefined dynamic_lookup`; whole-tree `forge build -t x86_64-graphyx` and `-t arm64-graphyx` exit 0 (2026-12-22) |
+| 4 | `libobjc.A.dylib`, CoreFoundation, Foundation | CoreFoundation runs on GRAPHYX for both targets (ADR-198); `libobjc.A.dylib` and Foundation are not built |
 
 ### libcommonCrypto owner request: corecrypto API (2026-12-22)
 
@@ -2607,7 +2607,7 @@ next.
 
 libSystem.B and its members have no unresolved import on either target, and libSystem calls
 the start-up and fork hook of every member it has (ADR-184). `Manifests/known-gaps.toml` has
-entries for CoreFoundation alone. `forge check-links` now also holds every link stub to the
+no entry (ADR-198). `forge check-links` now also holds every link stub to the
 library it stands for, which found stubs giving arm64 the x86_64-only names; `forge stub` reads
 the targets of each list. None of this has run on GRAPHYX yet: no root file system holds
 `/usr/lib/dyld` and libSystem.
@@ -2725,7 +2725,16 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
 - The libc++ headers and static `libc++`/`libc++abi` archives that dyld and objc4 compile
   against are now in the tree (`Libraries/libcxx`, `Libraries/libcxxabi`, ADR-132); stage 1
   still builds clang and lld only.
-- CoreFoundation.framework (macOS 26.5 parity, ADR-174 to ADR-181) builds for x86_64 and arm64 from the pinned swift-corelibs-foundation 6.4.4 base with 87 sources; `Docs/spec/CoreFoundation-26.5.md` records it. Parity counts from `Docs/spec/CoreFoundation-exports.md`, checked by `Tools/ci/exports.sh` (wired into `Tools/ci/gates.sh`): total 2503; built 2348; gap-icu 12; gap-objc4 3; gap-daemon 45; gap-other 95. The public CFLocaleKeys aliases are exported through `-alias` flags (ADR-181). CFMachPort and CFMessagePort come from the CF-Lite patches (ADR-180); the CFXML public headers are staged from CF-Lite but the CFXML implementation is still a gap. Link gaps stay in `Manifests/known-gaps.toml` (ICU 79.1, Swift/objc4 bridging, sysdir, CFMessagePort's `bootstrap_*` under libxpc); the libdispatch `_dispatch_queue_attr_concurrent` alias (ADR-178) and libplatform's `_flsl` (ADR-177) are now exported (`forge test libdispatch` and `forge test libplatform`: `1 passed, 0 failed` each). Not yet run under GRAPHYX; PR #49 is superseded.
+- CoreFoundation.framework (macOS 26.5 parity, ADR-174 to ADR-181, ADR-198) runs on GRAPHYX:
+  `Tests/images/userland/corefoundation.c` is one of the programs `Tests/boot/smoke-userland.sh`
+  starts on x86_64 and arm64. It keeps its own retain counts instead of Swift's, loads
+  `libicucore.A.dylib` and `libSystem.B.dylib`, and has no unresolved symbol
+  (`Manifests/known-gaps.toml` lists none). `libicucore.A.dylib` is Apple's ICU 78.1 with its
+  data (ADR-197) and `libc++.1.dylib` is shared (ADR-196). The file and volume properties of
+  CFURL are ours (`Manifests/CoreFoundation/src/CFURLResource.c`). Parity counts are at the top
+  of `Docs/spec/CoreFoundation-exports.md`, checked by `Tools/ci/exports.sh`; what is missing is
+  in `Docs/spec/CoreFoundation-26.5.md`: CFXML's parser, CFFileSecurity, CFUserNotification,
+  CFStringTokenizer, bridging to Objective-C, and what needs `cfprefsd` or Launch Services.
 - A2 shell step 1 (2026-12-26): `libtermcap.dylib` (4.4BSD-Lite termcap) and
   `libedit.3.dylib` (apple libedit-65, ADR-190) build for x86_64 and arm64, and
   `/bin/sh` from `Commands/shell_cmds/sh` builds and links them for both targets

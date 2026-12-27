@@ -58,6 +58,7 @@ sources = [
     "CFLocale.c",
     "CFLocaleIdentifier.c",
     "CFLocaleKeys.c",
+    "CFMachMessage.c",
     "CFMachPort.c",
     "CFMessagePort.c",
     "CFNumber.c",
@@ -86,6 +87,7 @@ sources = [
     "CFStringScanner.c",
     "CFStringTransform.c",
     "CFStringUtilities.c",
+    "CFSystemDirectories.c",
     "CFTimeZone.c",
     "CFTimeZone_WindowsMapping.c",
     "CFTree.c",
@@ -111,6 +113,12 @@ compatibility_version = "150.0.0"
 install_name          = "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The properties of files and volumes, which the base answers from Swift.
+[[generate]]
+outputs = ["CFURLResource.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFURLResource.c", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = [

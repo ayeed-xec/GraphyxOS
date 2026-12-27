@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What macOS exports and the pin defines only for Swift: the keys of CFURL's
+# resource properties, without the Swift functions they stand among
+# (Manifests/CoreFoundation/src/CFURLResource.c has those), CFGetSystemUptime
+# and CFLog1.
+--- a/Sources/CoreFoundation/CFDate.c
++++ b/Sources/CoreFoundation/CFDate.c
+@@ -100,7 +100,6 @@
+ }
+ #endif
+ 
+-#if DEPLOYMENT_RUNTIME_SWIFT
+ CF_EXPORT CFTimeInterval CFGetSystemUptime(void) {
+     CFDateGetTypeID();
+ #if TARGET_OS_MAC
+@@ -119,7 +118,6 @@
+ #error Unable to calculate uptime for this platform
+ #endif
+ }
+-#endif
+ 
+ struct __CFDate {
+     CFRuntimeBase _base;
+--- a/Sources/CoreFoundation/CFURL.c
++++ b/Sources/CoreFoundation/CFURL.c
+@@ -5305,10 +5305,10 @@
+ 
+ CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef alloc, CFURLRef url, CFErrorRef *error) { return NULL; }
+ 
+-#if DEPLOYMENT_RUNTIME_SWIFT
+-
+ CONST_STRING_DECL(kCFURLKeysOfUnsetValuesKey, "NSURLKeysOfUnsetValuesKey");
+ 
++#if DEPLOYMENT_RUNTIME_SWIFT
++
+ CF_CROSS_PLATFORM_EXPORT void *_CFURLCopyResourceInfo(CFURLRef url) {
+     void *value = _getResourceInfo(url);
+     if (value) {
+@@ -5369,6 +5369,8 @@
+     __CFSwiftBridge.NSURL.setTemporaryResourceValueForKey(url, key, propertyValue);
+ }
+ 
++#endif // DEPLOYMENT_RUNTIME_SWIFT
++
+ CONST_STRING_DECL(kCFURLNameKey, "NSURLNameKey");
+ CONST_STRING_DECL(kCFURLLocalizedNameKey, "NSURLLocalizedNameKey");
+ CONST_STRING_DECL(kCFURLIsRegularFileKey, "NSURLIsRegularFileKey");
+@@ -5490,5 +5492,3 @@
+ CONST_STRING_DECL(kCFURLUbiquitousItemDownloadingStatusNotDownloaded, "NSURLUbiquitousItemDownloadingStatusNotDownloaded");
+ CONST_STRING_DECL(kCFURLUbiquitousItemDownloadingStatusDownloaded, "NSURLUbiquitousItemDownloadingStatusDownloaded");
+ CONST_STRING_DECL(kCFURLUbiquitousItemDownloadingStatusCurrent, "NSURLUbiquitousItemDownloadingStatusCurrent");
+-
+-#endif
+--- a/Sources/CoreFoundation/CFUtilities.c
++++ b/Sources/CoreFoundation/CFUtilities.c
+@@ -1123,7 +1123,6 @@
+     va_end(args);
+ }
+     
+-#if DEPLOYMENT_RUNTIME_SWIFT
+ // Temporary as Swift cannot import varag C functions
+ void CFLog1(CFLogLevel lev, CFStringRef message) {
+ #if TARGET_OS_ANDROID
+@@ -1172,7 +1171,6 @@
+     CFLog(lev, CFSTR("%@"), message);
+ #endif
+ }
+-#endif
+ 
+ 
+ 
