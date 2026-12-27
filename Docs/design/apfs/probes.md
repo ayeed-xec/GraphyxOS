@@ -1219,3 +1219,160 @@ then 40 MiB of files.
   not observed.
 - So `fs_flags` alone does not say that all data is encrypted. Bit 0x4 of the
   incompatible features with a non-zero `apfs_er_state_oid` marks a volume in between.
+
+## K. File operations, volumes and refused calls
+
+Commands: the named system calls as a normal user on our own images, `sync`, and the
+records decoded after each step. Repeated: once each, unless a line says more.
+Confidence: high for errno and records, medium for rules taken from them.
+`fsck_apfs -n` exited 0 on every image.
+
+### K.1 Hard links
+
+- Every name gets a `SIB_LINK` record, a `SIB_MAP` record and an extended field in its
+  directory entry with the sibling id. The first link made to a file also gives the
+  original name its records.
+- Deleting the first name sets the inode's name field to the next remaining name.
+- **With one name left the sibling records stay**, with link count 1.
+
+| Call | Result |
+|---|---|
+| link to a directory | EPERM (1) |
+| link to an existing name | EEXIST (17) |
+| link to another volume | EXDEV (18) |
+
+### K.2 Sparse files
+
+- A hole is a `FILE_EXT` record with address 0, and the extent list has no gaps. The inode
+  gets flag 0x200 (IS_SPARSE) and a field with the number of sparse bytes.
+  `alloced_size` counts the holes.
+- `truncate` upwards always makes a hole, even of 12 KiB in an empty file.
+- **Holes follow 16 KiB steps on this Mac.** One byte written in the middle of a hole
+  allocated the 16 KiB around it. A second byte 8 or 12 KiB after the first left no
+  hole; one 16 KiB after it left a hole of 12 KiB.
+- `SEEK_HOLE` from the last data returns the file size, and `SEEK_DATA` past the end ENXIO (6).
+
+### K.3 F_PUNCHHOLE
+
+| Request | Result |
+|---|---|
+| offset and length multiples of 4096 | ok, unit 4096 |
+| offset or length not a multiple, negative offset | EINVAL (22) |
+| range past the end of the file; length 0 | ok, no effect |
+| `fp_flags` = 1 | EPERM (1) |
+| `reserved` = 1 | EINVAL (22) |
+| descriptor open for reading only | EPERM (1) |
+
+The extent is split and the range becomes a hole. File size and `alloced_size` stay.
+
+### K.4 F_PREALLOCATE
+
+| Request | Result |
+|---|---|
+| 1 MiB, `F_PEOFPOSMODE`, with or without `F_ALLOCATECONTIG` | ok; a repeated call adds another 1 MiB each time |
+| more than the free space, with or without `F_ALLOCATEALL` | ENOSPC (28); **never a part** |
+| `F_VOLPOSMODE`; offset 100; negative length; unknown mode | EINVAL (22) |
+| length 0 | ok, 0 bytes |
+
+- Real extents are added after the end of file. Size does not change; `alloced_size` does.
+- They were still there after `close`, also without `F_ALLOCATEPERSIST`. With that flag the
+  inode has flag **0x8000000**, which is not in the 2020 reference.
+- After `ftruncate` over preallocated blocks they are ordinary data extents. No flag on
+  disk marks them as never written.
+
+### K.5 Renames
+
+| Call | Result |
+|---|---|
+| `RENAME_SWAP`, two files; file and directory; across directories | ok: the two entries change places, inode ids stay with their content, both name fields change |
+| `RENAME_SWAP` with itself | ok |
+| `RENAME_SWAP` with a missing name | ENOENT (2) |
+| `RENAME_SWAP`, directory with its own child | EINVAL (22) |
+| `RENAME_EXCL`, target exists | EEXIST (17) |
+| `RENAME_EXCL`, changing only case; same name | ok |
+| `RENAME_SWAP` with `RENAME_EXCL`; unknown flags 0x8, 0x100 | EINVAL (22) |
+| `RENAME_SECLUDE` | ok: the new name is a **new inode**, a clone; the old inode has link count 0 and moves to the private directory |
+| onto a directory that is not empty | ENOTEMPTY (66) |
+| directory onto file | ENOTDIR (20) |
+| file onto directory | EISDIR (21) |
+| directory into itself | EINVAL (22) |
+| name onto a hard link of the same file | ok, and **both names stay** |
+| `exchangedata` | ENOTSUP (45) |
+
+### K.6 Deleted but open files
+
+- A file that is unlinked while open has link count 0. Its entry moves to the private
+  directory (inode 3) as `0x<inode id in hex>-dead`.
+- A copy of the image in that state passed `fsck_apfs -n`. **Mounting the copy for writing
+  removed the entry** within a second. That is the recovery of orphans after a crash.
+
+### K.7 Directory statistics
+
+`apfs.util -M DIR` turns them on, and `-S DIR` reads them.
+
+- The directory gets flags 0x2 (MAINTAIN_DIR_STATS) and 0x4 (DIR_STATS_ORIGIN) and an extended
+  field with the id of a `DIR_STATS` record: children, size, chained key, generation.
+- **A new subdirectory gets flag 0x2 and the same record id.** One record covers the tree.
+- A file with two links in the tree counted once. The size is allocated blocks × 4096. The
+  generation rose with each change, from 9 to 14 for one delete and one move.
+- It also works on a directory with content, which is counted then. On a file: EINVAL.
+- A directory without them reports 0.
+
+### K.8 Quotas and reserves
+
+Commands: `diskutil apfs addVolume` with `-quota` and `-reserve` on 2 GiB, then each
+volume filled.
+
+- `apfs_fs_quota_block_count` and `apfs_fs_reserve_block_count` are the bytes divided by 4096,
+  rounded up. `sm_fs_reserve_block_count` is the sum of the reserves, and
+  `sm_fs_reserve_alloc_count` is how much of them is in use.
+- `statfs`: a volume with a quota shows the quota as its size. Every other volume shows the
+  container without the other volumes' reserves.
+- With the container filled by one volume, the reserved volumes still took their data:
+  76624 blocks for a reserve of 73243, 48208 blocks for one of 48829.
+- The errno is ENOSPC (28) for a full quota as well; EDQUOT was not seen.
+- A quota of 24415 blocks took 24032 blocks of data. The rest was held back.
+- A container takes one volume for each 512 MiB, rounded up (`nx_max_file_systems`).
+
+| Refused | Error |
+|---|---|
+| reserve larger than quota | -69621 |
+| reserve larger than the free space | -69605 |
+| fifth volume on 2 GiB | -69493 |
+
+### K.9 Roles and volume groups
+
+| `-role` | `apfs_role` | | `-role` | `apfs_role` |
+|---|---|---|---|---|
+| S | 0x1 | | D | 0x40 |
+| R | 0x4 | | E | 0xc0 |
+| V | 0x8 | | H | **0x140** |
+| B | 0x10 | | T | 0x180 |
+| I | 0x20 | | C | **0x1c0** |
+| X, Y | refused, -69624 | | S and D together | refused, -69599 |
+
+- Two volumes with role S in one container are allowed.
+- **A volume group:** `addVolume -role S -groupWith` on a volume that has role D worked. The other
+  orders tried (S first; no role) failed with -69624.
+- Both volumes then hold the same `apfs_volume_group_id`, the UUID of the **Data** volume, and
+  both have feature 0x10 (VOLGRP_SYSTEM_INO_SPACE). Without a group the field is zero.
+- A volume with role S numbers its new inodes from 1152921500311879696 (0x0ffffffff0000010).
+- After a *failed* `-groupWith` macOS did not let go of the image any more: `hdiutil
+  detach` gave "Resource busy" 3 times of 3, also with `-force`.
+
+### K.10 Firmlinks, special files and flags
+
+| Call | Result |
+|---|---|
+| set `com.apple.fs.firmlink` on a directory, also on a volume with role S | EPERM (1) |
+| `mknod` of a device | EPERM (1) |
+| symlink of 1023 bytes; 1024 bytes | ok; ENAMETOOLONG (63) |
+| open for writing with `UF_IMMUTABLE` or `UF_APPEND` | EPERM (1) |
+| unlink with either | EPERM (1) |
+| `SF_ARCHIVED`, `SF_IMMUTABLE`, `SF_RESTRICTED` as a normal user | EPERM (1) |
+
+- **Firmlinks could not be made** without a permission we do not have, so their bytes are
+  unknown.
+- `UF_NODUMP`, `UF_OPAQUE`, `UF_TRACKED`, `UF_DATAVAULT` and `UF_HIDDEN` can be set and are
+  stored as given.
+- Directory-entry types seen: 1 fifo, 4 directory, 8 file, 12 socket.
