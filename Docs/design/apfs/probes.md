@@ -1356,7 +1356,7 @@ volume filled.
   orders tried (S first; no role) failed with -69624.
 - Both volumes then hold the same `apfs_volume_group_id`, the UUID of the **Data** volume, and
   both have feature 0x10 (VOLGRP_SYSTEM_INO_SPACE). Without a group the field is zero.
-- A volume with role S numbers its new inodes from 1152921500311879696 (0x0ffffffff0000010).
+- A volume with role S numbers its new inodes from 1152921500311879696 (0x0fffffff00000010).
 - After a *failed* `-groupWith` macOS did not let go of the image any more: `hdiutil
   detach` gave "Resource busy" 3 times of 3, also with `-force`.
 
@@ -1376,3 +1376,71 @@ volume filled.
 - `UF_NODUMP`, `UF_OPAQUE`, `UF_TRACKED`, `UF_DATAVAULT` and `UF_HIDDEN` can be set and are
   stored as given.
 - Directory-entry types seen: 1 fifo, 4 directory, 8 file, 12 socket.
+
+## L. Names over every Unicode block
+
+Commands: one empty file named after each code point (after a hexadecimal prefix), on a
+volume of each kind (`newfs_apfs -i` and `-e`); 20,000 random runs of 2 to 6 combining
+marks; 20,000 random words of 2 to 12 characters. Every stored hash was read back and
+compared with `apfs_name_hash_utf8` from `Kernel/libapfs`, compiled as it is.
+Code points: all of planes 0 to 3, U+E0000 to U+E0FFF, and samples of the other planes,
+266,197 in all, without surrogates, NUL and `/`. Repeated: once per volume kind, 196,477
+names on each. Confidence: high. `fsck_apfs -n` exited 0 on both.
+
+### L.1 The tables are Unicode 16.0 (answers A-3)
+
+- **macOS refuses names with an unassigned character: EILSEQ (92).** Both volume kinds
+  refused the same number.
+- Of the fully tested ranges it refused 4,803 characters that Unicode 17.0 assigns, and
+  accepted none that 17.0 does not. 4,803 is the number of characters 17.0 added. Characters
+  new in 16.0 (U+0897, U+1C89, U+10D50, U+1E5D0) are accepted. So the set is that of
+  **Unicode 16.0**.
+- Noncharacters (U+FDD0, U+FFFE) and all samples of planes 15 and 16 are refused. The
+  6,400 private-use characters of plane 0 are accepted.
+- Looking up a name with an unassigned character gives ENOENT, not EILSEQ.
+
+### L.2 The hash
+
+| Compared with | Case-insensitive | Case-sensitive |
+|---|---|---|
+| our library, single characters | 0 wrong | 0 wrong |
+| our library, sequences and words | **59 wrong** | 0 wrong |
+| NFD, then fold, then NFD (Python, Unicode 17.0) | 0 wrong | 0 wrong |
+
+- **The order is NFD, fold, NFD.** Section 5 gives `NFD(fold(name))`, which is not enough.
+- All 59 wrong names hold U+0345 next to other combining marks. Folding turns U+0345 (class
+  240) into U+03B9 (class 0). Folding first fixes its place too early; macOS sorts the
+  marks first. Shortest example: U+0345 U+034B.
+- **`Kernel/libapfs/src/hash.c` folds first, so it has this error.** Such a name would not be
+  found, or would be written in the wrong place. It is not changed here.
+- `APFS_UNICODE_VERSION` is 17.0.0 there. The hashes agree for every name macOS accepts, but
+  our code also accepts names macOS refuses.
+
+### L.3 Which names are the same (case-insensitive)
+
+| Same | Different |
+|---|---|
+| ß, ẞ and ss | ı and i |
+| ﬁ (U+FB01) and fi | Ａ (U+FF21) and A |
+| K (U+212A) and k | ① and 1 |
+| Ω (U+2126) and ω | a and a + U+200D |
+| µ (U+00B5) and μ | a and a + U+FE0F |
+| İ and i + U+0307 | |
+| Ꭰ (U+13A0) and U+AB70 | |
+| Ꙋ (U+A64A) and U+1C88 | |
+| 가 and its two jamo | |
+| ᾴ (U+1FB4) and ά + ι | |
+
+The second name of each "same" pair gave EEXIST (17).
+
+### L.4 Bytes and length
+
+| Name | Result |
+|---|---|
+| invalid or truncated UTF-8, overlong form, surrogate, above U+10FFFF | EILSEQ (92) |
+| `\`, `:`, newline, U+007F | ok, stored as given |
+| 127 × (e + U+0301), 254 units | ok |
+| 128 × (e + U+0301), 256 units | ENAMETOOLONG (63) |
+| 255 × U+0390, 765 units when decomposed | ok |
+
+The limit counts the name as given, not its decomposed form (see also E).
