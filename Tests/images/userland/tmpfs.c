@@ -555,7 +555,16 @@ static void limits(void)
     }
     CHECK(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGBUS);
     CHECK(close(fd) == 0 && unlink("big") == 0);
-    CHECK(statfs(".", &after) == 0 && after.f_bfree == before.f_bfree);
+    /*
+     * xnu tells the parent of a process that crashed before it clears the memory of that
+     * process, for the crash report, and until then the map holds the file and its space.
+     */
+    for (int i = 0; i < 10000; i++) {
+        if (statfs(".", &after) != 0 || after.f_bfree == before.f_bfree)
+            break;
+        usleep(1000);
+    }
+    CHECK(after.f_bfree == before.f_bfree && after.f_ffree == before.f_ffree);
 
     for (;; made++) {
         snprintf(name, sizeof(name), "n%d", made);
