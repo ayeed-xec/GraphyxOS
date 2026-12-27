@@ -383,10 +383,11 @@ pub(crate) fn encode(
     )?;
 
     let mut runetype = vec![0u32; MAX_CP];
-    for c in 0..128usize {
-        runetype[c] = ascii_rune(c as u8).0;
-    }
-    for c in 128..MAX_CP {
+    for (c, rune) in runetype.iter_mut().enumerate() {
+        if c < 128 {
+            *rune = ascii_rune(c as u8).0;
+            continue;
+        }
         let mut f = gc[c].flags();
         if f & R != 0 {
             let zero = matches!(gc[c], Gc::Mn | Gc::Me | Gc::Cf)
@@ -401,7 +402,7 @@ pub(crate) fn encode(
                 f |= I;
             }
         }
-        runetype[c] = f;
+        *rune = f;
     }
 
     let rt = runetype_ranges(&runetype);
@@ -413,22 +414,22 @@ pub(crate) fn encode(
     let mut enc = [0u8; 32];
     enc[..5].copy_from_slice(b"UTF-8");
     out.extend_from_slice(&enc);
-    for c in 0..CACHED {
-        out.extend_from_slice(&runetype[c].to_le_bytes());
+    for rune in &runetype[..CACHED] {
+        out.extend_from_slice(&rune.to_le_bytes());
     }
-    for c in 0..CACHED {
+    for (c, &mapped) in lower[..CACHED].iter().enumerate() {
         let v = if c < 128 {
             ascii_rune(c as u8).1
         } else {
-            lower[c] as i32
+            mapped as i32
         };
         out.extend_from_slice(&v.to_le_bytes());
     }
-    for c in 0..CACHED {
+    for (c, &mapped) in upper[..CACHED].iter().enumerate() {
         let v = if c < 128 {
             ascii_rune(c as u8).2
         } else {
-            upper[c] as i32
+            mapped as i32
         };
         out.extend_from_slice(&v.to_le_bytes());
     }
