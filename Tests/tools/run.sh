@@ -835,6 +835,23 @@ test_fetch_pin() {
 	rewrite "$t/VENDORS" '"v1"' '"v2"'
 	expect_fail "fetch refuses GNU licence text the prune list misses" bash "$fetch" demo --refetch
 	if grep -q 'copyright: licence text names GPL' "$out"; then ok; else bad "fetch did not name the GPL short name: $(cat "$out")"; fi
+
+	# A pin may name a branch. New commits on top of the pinned one must not stop
+	# the fetch, which still takes the pinned commit; a branch rewritten without
+	# it must. cctools-port's branch moved twice in 2026-12, and each time every
+	# gate run stopped until the pin followed.
+	git -C "$up" branch line "$third"
+	rewrite "$t/VENDORS" "$third" "$second"
+	rewrite "$t/VENDORS" '"v2"' '"line"'
+	expect_ok "fetch takes a pin its branch has moved past" bash "$fetch" demo --refetch
+	if [ "$(git -C "$dest" rev-parse HEAD)" = "$second" ]; then ok; else bad "fetch followed the branch instead of the pin"; fi
+	git -C "$up" config uploadpack.allowFilter false
+	expect_fail "fetch refuses a branch history that brings files" bash "$fetch" demo --refetch
+	if grep -q 'sent more than the commits' "$out"; then ok; else bad "fetch did not name the unfiltered history: $(cat "$out")"; fi
+	git -C "$up" config uploadpack.allowFilter true
+	git -C "$up" branch -f line "$first"
+	expect_fail "fetch refuses a branch that no longer holds the pin" bash "$fetch" demo --refetch
+	if grep -q 'does not hold the pin' "$out"; then ok; else bad "fetch did not name the lost pin: $(cat "$out")"; fi
 }
 
 test_commit_subjects() {
