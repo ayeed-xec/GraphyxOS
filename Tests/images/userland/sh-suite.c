@@ -24,9 +24,10 @@
 
 #define SUITE_DIR "/usr/share/sh-tests"
 #define CAPTURE_MAX (256 * 1024)
-/* Only for a test that hangs. On an emulated CPU each sh takes over 0.1 s to
- * start and a few tests start dozens, so the slowest are printed at the end. */
-#define TEST_TIMEOUT_MS 60000
+/* Only for a test that hangs. On an emulated CPU a program takes 0.1 s to 0.3 s
+ * to start: builtins/cd2.0, which runs mkdir 150 times, took 41 s to 58 s on a
+ * busy host and the next slowest 15 s. The slowest are printed at the end. */
+#define TEST_TIMEOUT_MS 180000
 #define SLOWEST 5
 #define FIFO_RACE_RUNS 10
 
