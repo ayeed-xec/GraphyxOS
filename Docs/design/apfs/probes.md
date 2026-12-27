@@ -984,3 +984,78 @@ results. Confidence: high.
 Not tried: `fs_snapshot_create` as root. By its manual it still needs the
 entitlement. The script `run-probes.sh --root` of section 13 does exactly that, and the
 owner can run it.
+
+## H. Extended attributes and resource forks
+
+### H.1 The inline limit
+
+Commands: `setxattr(2)` with every value size from 3660 to 3829 for 12 name lengths, then
+3785 to 3805 for the 10 lengths from 118 to 127. Repeated: 2250 attributes, a clean cut in
+every row. Confidence: high.
+
+**With a name of *n* UTF-8 bytes, a value is stored inline up to
+min(3800, 3921 − *n*) bytes.**
+
+| Name bytes | Largest inline value |
+|---|---|
+| 1 to 121 | 3800 |
+| 122 | 3799 |
+| 123 | 3798 |
+| 124 | 3797 |
+| 125 | 3796 |
+| 126 | 3795 |
+| 127 | 3794 |
+
+- For the long names this means key (10 + *n* + 1) + value (4 + size) ≤ 3936 bytes.
+- The count is in bytes: 63 × U+00E9 (126 bytes) gave 3795.
+- The next size up is stored as a stream. The record then has a 48-byte value.
+- 3804, the constant in the 2020 reference, was never the limit.
+
+### H.2 Attributes stored as streams
+
+- Flags are 0x11 for ordinary attributes and **0x1 for `com.apple.ResourceFork`**. The
+  meaning of 0x10 is unknown.
+- **An attribute's stream has no `DSTREAM_ID` record**: 0 of 474 in nine images. **This
+  corrects section 6**, which says it has one with count 1. It has `FILE_EXT` records
+  under the stream id, and its physical extents are owned by the stream id.
+- `total_bytes_written` is 0 for ordinary attributes; a resource fork counts it like
+  file data.
+- Setting a smaller value turns a stream back into an inline value, and the stream's
+  records go away. Both directions, once each.
+- An empty value is an inline record of length 0.
+
+### H.3 Resource forks
+
+- A resource fork is **always** a stream, even with 5 bytes.
+- The inode flag is 0x4000 (HAS_RSRC_FORK) with a fork and 0x8000 (NO_RSRC_FORK)
+  without. Removing the fork brings 0x8000 back.
+- `..namedfork/rsrc` and the attribute are the same bytes. A write at an offset works
+  only for the fork; on another name it gives EINVAL.
+- Cloning a file gives the clone's fork a **new stream id at once**, with the same
+  physical blocks. The data stream is shared (F.1), the fork's is not.
+
+### H.4 Names, limits and errors
+
+Repeated: once each. Confidence: high.
+
+| Call | Result |
+|---|---|
+| name of 127 bytes | ok |
+| name of 128 bytes | ENAMETOOLONG (63) |
+| empty name; name that is not UTF-8 | EINVAL (22) |
+| name with a slash | ok |
+| `Key` and `key`; U+00E9 and `e` + U+0301 | separate attributes: **no folding and no normalisation** |
+| `XATTR_CREATE`, exists | EEXIST (17) |
+| `XATTR_REPLACE`, missing; get or remove, missing | ENOATTR (93) |
+| both flags | EINVAL (22) |
+| `com.apple.FinderInfo` not 32 bytes long | ERANGE (34) |
+| `com.apple.FinderInfo` of 32 zero bytes | returns 0, but **nothing is stored** (get gives ENOATTR) |
+| resource fork on a directory | EPERM (1) |
+| `com.apple.system.Security` | EPERM (1) |
+| value of 128 MiB | ok |
+| value of 128 MiB + 1 | ENOSPC (28), with 700 MiB free |
+
+- Setting `com.apple.FinderInfo` sets inode flag 0x100. It stayed set in the later copies.
+- A symlink's own attributes work with `XATTR_NOFOLLOW`, next to `com.apple.fs.symlink`
+  (flags 0x6).
+- 200 attributes of 3000 bytes on one file were accepted.
