@@ -1015,7 +1015,7 @@ min(3800, 3921 − *n*) bytes.**
 
 - Flags are 0x11 for ordinary attributes and **0x1 for `com.apple.ResourceFork`**. The
   meaning of 0x10 is unknown.
-- **An attribute's stream has no `DSTREAM_ID` record**: 0 of 474 in nine images. **This
+- **An attribute's stream has no `DSTREAM_ID` record**: 0 of 486 in nine images. **This
   corrects section 6**, which says it has one with count 1. It has `FILE_EXT` records
   under the stream id, and its physical extents are owned by the stream id.
 - `total_bytes_written` is 0 for ordinary attributes; a resource fork counts it like
@@ -1053,9 +1053,91 @@ Repeated: once each. Confidence: high.
 | resource fork on a directory | EPERM (1) |
 | `com.apple.system.Security` | EPERM (1) |
 | value of 128 MiB | ok |
-| value of 128 MiB + 1 | ENOSPC (28), with 700 MiB free |
+| value of 128 MiB + 1 | ENOSPC (28), on a 1 GiB volume with space left |
 
 - Setting `com.apple.FinderInfo` sets inode flag 0x100. It stayed set in the later copies.
 - A symlink's own attributes work with `XATTR_NOFOLLOW`, next to `com.apple.fs.symlink`
   (flags 0x6).
 - 200 attributes of 3000 bytes on one file were accepted.
+
+## I. Compression
+
+Only documented tools were used. Two can write compressed files: `ditto
+--hfsCompression` and `tar -x --hfsCompression`. **No ordinary write was ever compressed**:
+`cp` of the same files wrote plain extents. Repeated: 160 files for each
+tool (32 sizes from 0 to 5,000,000 bytes, 5 kinds of invented content). All read back
+equal, and `fsck_apfs -n` exited 0. Confidence: high.
+
+### I.1 Types written
+
+| Type | Written by | Where the data is | Codec |
+|---|---|---|---|
+| 3 | `tar` | in `com.apple.decmpfs`, after the 16-byte header | zlib, or raw after byte 0xff |
+| 4 | `tar` | resource fork, classic header | zlib in 64 KiB chunks, or raw after byte 0xff |
+| 7 | `ditto` | in `com.apple.decmpfs`, after the header | LZVN |
+| 8 | `ditto` | resource fork, table of offsets | LZVN in 64 KiB chunks, or raw after byte 0x06 |
+
+- No other type (LZFSE, 11 and 12, for one) was written by either tool.
+- **Types 7 and 8 are LZVN.** Section 7 left this unverified. Each chunk was put into an LZFSE
+  stream as a `bvxn` block and decoded to the exact length by Apple's public
+  `compression_decode_buffer` with `COMPRESSION_LZFSE`.
+- Type 3 or 7 is used while the value fits (up to 3802 bytes was seen), type 4 or 8
+  above that or above 65536 bytes of content.
+
+### I.2 Which files
+
+`ditto`:
+
+- Files of 16384 bytes or less were never compressed; from 16385 on they were.
+- Random data was not compressed. It leaves an empty resource fork **record** behind, and
+  the inode then has neither 0x4000 nor 0x8000. Type 7 files have the same empty
+  record.
+- A text of 16385 bytes became type 8, though it had one chunk.
+
+`tar`:
+
+- Everything from 1 byte up was compressed, except some random files.
+- A 1-byte file is type 3 with a raw payload. Raw storage is used even when the result is
+  larger than the file: 4096 random bytes became a 4419-byte fork.
+- Not compressed: random files of 3786 to 4095, 8000, 8191, 65535, 1,000,000 and
+  5,000,000 bytes. The rule was not worked out.
+
+### I.3 Bytes
+
+- `com.apple.decmpfs` has its own inline limit: **a value of up to 128 bytes is inline,
+  129 bytes and more is a stream** with flags 0x1, not 0x11.
+- Inode flags: 0x40000 (HAS_UNCOMPRESSED_SIZE) always, plus 0x4000 when the fork holds data.
+  Type 3 has 0x48000. The BSD flag is 0x20 and `uncompressed_size` is set.
+- Type 8 fork: *n* + 1 little-endian u32 offsets from the start of the fork, then *n* chunks.
+- Type 4 fork, big-endian classic header:
+
+| Offset | Content |
+|---|---|
+| 0 | u32 0x100, u32 map offset, u32 data length, u32 map length (50) |
+| 256 | u32 data length (big-endian) |
+| 260 | u32 number of chunks, **little-endian**; then for each chunk u32 offset and u32 length, little-endian, offsets counted from 260 |
+| after the table | chunks |
+| last 50 bytes | resource map |
+
+### I.4 Changing a compressed file
+
+Repeated: once each. Confidence: high.
+
+| Action | Result |
+|---|---|
+| `open` for writing, no write | **decompressed at once**; both attributes removed; extents allocated for whole 64 KiB chunks (262144 bytes for 200000) |
+| write, append | the same, then the change |
+| truncate to 1000 or to 0 | plain file of that size |
+| chmod, rename | stays compressed |
+| `clonefile` | the clone is compressed; both get flag 0x410 |
+| `chflags 0` | flag 0x40000 and the size are cleared, both attributes stay, **the file reads as empty** |
+| `chflags UF_COMPRESSED` on that file | compressed again, right size |
+| `chflags UF_COMPRESSED` on a plain file | returns 0, flag not set |
+| `cp`, `ditto --nopreserveHFSCompression` | plain copy |
+| `cp -c`, `ditto` | compressed copy |
+| `afscexpand` | plain |
+
+- `getxattr` and `listxattr` hide `com.apple.decmpfs` **and the resource fork** of a
+  compressed file (ENOATTR). `XATTR_SHOWCOMPRESSION` shows them.
+- `stat` gives the uncompressed size, and `st_blocks` those of the fork (176 for 88464
+  bytes).
