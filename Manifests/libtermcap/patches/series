@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: BSD-2-Clause
-# Copyright (c) 2026 The GRAPHYX Authors
-#
-# The patch series the pinned libtermcap tree takes, applied in order.
-
-0001-tospeed-match-termcap-header.patch

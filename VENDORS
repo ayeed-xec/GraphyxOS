@@ -600,17 +600,6 @@ license    = "BSD-3-Clause"
 provenance = "Manifests/libedit/PROVENANCE"
 
 [[vendor]]
-name       = "libtermcap"
-path       = "Libraries/libtermcap"
-upstream   = "https://github.com/freebsd/freebsd-src"
-tag        = "none"
-commit     = "3f074b00c470a4bd7c14d0a4ec59845f9c28a579"
-tree       = "83fe8d53a18da547da00a070f32fcb2163766fec"
-license    = "BSD-4-Clause"
-provenance = "Manifests/libtermcap/PROVENANCE"
-patches    = "Manifests/libtermcap/patches"
-
-[[vendor]]
 name       = "ncurses"
 path       = "Libraries/ncurses"
 upstream   = "https://github.com/apple-oss-distributions/ncurses"
