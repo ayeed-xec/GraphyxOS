@@ -504,6 +504,7 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     }
     check_rel(&m.source_root, "source_root")?;
     check_rel(&m.install_list, "install_list")?;
+    check_rel(&m.unexported_symbols, "unexported_symbols")?;
     check_rel(&m.stub, "stub")?;
     for dir in &m.include_dirs {
         if dir.is_empty() || dir.chars().any(char::is_control) {

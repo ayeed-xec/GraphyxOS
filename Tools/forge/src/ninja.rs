@@ -894,8 +894,8 @@ fn link_flags(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<Strin
     }
     if !m.unexported_symbols.is_empty() {
         flags.push(format!(
-            "-unexported_symbols_list ../../{}",
-            m.unexported_symbols
+            "-unexported_symbols_list {}",
+            from_build(Path::new(&m.unexported_symbols))
         ));
     }
     for dep in &m.reexports {
@@ -937,6 +937,10 @@ fn artifact(m: &Manifest, target: &Target) -> Option<Artifact> {
             let lib = dylib_name(m);
             let mut a = Artifact::plain(rule, format!("{}/{lib}", m.name));
             a.install_name = Some(install_name(m, &lib));
+            if !m.unexported_symbols.is_empty() {
+                a.implicit
+                    .push(from_build(Path::new(&m.unexported_symbols)));
+            }
             Some(a)
         }
         "dynamic-linker" => {
@@ -2682,6 +2686,27 @@ mod tests {
             assert!(ninja.contains(flag), "missing {flag} in {ninja}");
         }
         assert!(ninja.contains("link_flags = "), "{ninja}");
+    }
+
+    /// The list is an input of the link, reached from the build directory, so
+    /// editing it relinks the dylib.
+    #[test]
+    fn an_unexported_symbols_list_is_a_link_flag_and_a_link_input() {
+        let m = manifest(&DYLIB.replace(
+            "[exports]",
+            "unexported_symbols = \"Libraries/libhello/unexports\"\n[exports]",
+        ));
+        let ninja = build_ninja(&[m], "x86_64-graphyx");
+        let list = from_build(Path::new("Libraries/libhello/unexports"));
+        assert!(
+            ninja.contains(&format!("-unexported_symbols_list {list}")),
+            "{ninja}"
+        );
+        let link = ninja
+            .lines()
+            .find(|l| l.contains(": link_dylib "))
+            .expect("a dylib link edge");
+        assert!(link.ends_with(&format!(" | {list}")), "{link}");
     }
 
     #[test]
