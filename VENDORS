@@ -622,3 +622,46 @@ tree       = "773932b716a4ea93b1febbd7c99f158a33137996"
 license    = "MIT"
 provenance = "Manifests/ncurses/PROVENANCE"
 prune      = ["ncurses/Ada95", "ncurses/c++", "ncurses/doc", "ncurses/man", "ncurses/progs", "ncurses/test", "ncurses/config.guess", "ncurses/config.sub", "ncurses/package/debian", "ncurses/package/debian-mingw", "ncurses/package/debian-mingw64"]
+
+[[vendor]]
+name       = "libutil"
+path       = "Libraries/libutil"
+upstream   = "https://github.com/apple-oss-distributions/libutil"
+tag        = "none"
+commit     = "none"
+tree       = "none"
+license    = "APSL-2.0"
+provenance = "Manifests/libutil/PROVENANCE"
+
+[[vendor]]
+name       = "zlib"
+path       = "Libraries/zlib"
+upstream   = "https://github.com/apple-oss-distributions/zlib"
+tag        = "none"
+commit     = "none"
+tree       = "none"
+license    = "Zlib"
+provenance = "Manifests/zlib/PROVENANCE"
+prune      = ["zlib/FAQ", "zlib/contrib/ada/zlib.ads"]
+
+[[vendor]]
+name       = "bzip2"
+path       = "Libraries/bzip2"
+upstream   = "https://github.com/apple-oss-distributions/bzip2"
+tag        = "none"
+commit     = "none"
+tree       = "none"
+license    = "bzip2-1.0.6"
+provenance = "Manifests/bzip2/PROVENANCE"
+prune      = ["bzip2/bzgrep", "bzip2/manual.ps"]
+
+[[vendor]]
+name       = "xz"
+path       = "Libraries/xz"
+upstream   = "https://github.com/tukaani-project/xz"
+tag        = "none"
+commit     = "none"
+tree       = "none"
+license    = "0BSD"
+provenance = "Manifests/xz/PROVENANCE"
+prune      = [".codespellrc", ".gitattributes", ".github", ".gitignore", "AUTHORS", "CMakeLists.txt", "COPYING", "COPYING.GPLv2", "COPYING.GPLv3", "COPYING.LGPLv2.1", "ChangeLog", "INSTALL", "INSTALL.generic", "Makefile.am", "NEWS", "PACKAGERS", "README", "THANKS", "TODO", "autogen.sh", "build-aux", "cmake", "configure.ac", "debug", "doc", "dos", "doxygen", "extra", "lib", "m4", "po", "po4a", "tests", "windows", "src/Makefile.am", "src/lzmainfo", "src/scripts", "src/xz", "src/xzdec", "src/common/common_w32res.rc", "src/common/w32_application.manifest", "src/common/w32_application.manifest.comments.txt"]

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Upstream URL: https://github.com/tukaani-project/xz
+* Tag: none
+* Commit: none
+* Tree: Libraries/xz
+* License: 0BSD
+* Local patches: none
+* Kept: src/liblzma (all 164 files carry SPDX 0BSD), src/common (0BSD
+  support files for liblzma, without the two Windows manifest files) and
+  COPYING.0BSD. Every other file of the release (GPL/LGPL programs, docs,
+  build system, translations, tests) is in VENDORS.prune.
