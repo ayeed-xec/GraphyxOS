@@ -130,7 +130,8 @@ for arch in x86_64 arm64; do
     check "$arch: export list matches Docs/spec/libsystem_coreservices-exports.md" \
         export_list "$root/Docs/spec/libsystem_coreservices-exports.md" "$arch" "$dylib"
     check "$arch: core-services entry-point exports" exports "$dylib" \
-        __dirhelper __libcoreservices_fork_child __set_user_dir_suffix
+        __dirhelper __libcoreservices_fork_child __set_user_dir_suffix \
+        _sysdir_start_search_path_enumeration _sysdir_get_next_search_path_enumeration
 done
 
 host_dirhelper() {
@@ -141,5 +142,15 @@ host_dirhelper() {
         "$out/host_dirhelper"
 }
 check "host return values" host_dirhelper
+
+host_sysdir() {
+    clang -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -I "$here/host" -include "$here/host/bsd.h" \
+        -I "$root/Libraries/libsystem_coreservices/include" -o "$out/host_sysdir" \
+        "$here/host_sysdir.c" "$root/Libraries/libsystem_coreservices/src/sysdir.c" &&
+        env -u NEXT_ROOT "$out/host_sysdir" &&
+        env NEXT_ROOT=/Volumes/Root "$out/host_sysdir" /Volumes/Root
+}
+check "sysdir paths, with and without NEXT_ROOT" host_sysdir
 
 echo "libsystem_coreservices: $passed passed, $failed failed"
