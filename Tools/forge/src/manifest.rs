@@ -120,10 +120,15 @@ pub struct Manifest {
     /// each copied or run through unifdef first (`install.rs` has the format).
     #[serde(default)]
     pub install_list: String,
-    /// A linker list of private symbols a dylib hides: one symbol per line,
+    /// Linker lists of the only symbols a dylib exports, one symbol or pattern
+    /// per line, each passed as `-exported_symbols_list`; the linker takes them
+    /// together.
+    #[serde(default)]
+    pub exported_symbols: Vec<String>,
+    /// Linker lists of private symbols a dylib hides, in the same form, each
     /// passed as `-unexported_symbols_list` (Apple's unexports).
     #[serde(default)]
-    pub unexported_symbols: String,
+    pub unexported_symbols: Vec<String>,
     /// A hand-written text `.tbd` stub in the component directory that
     /// dependents link against (S03) before the dylib exists, for upward
     /// links (ADR-38, ADR-133).
@@ -504,7 +509,20 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     }
     check_rel(&m.source_root, "source_root")?;
     check_rel(&m.install_list, "install_list")?;
-    check_rel(&m.unexported_symbols, "unexported_symbols")?;
+    for (key, lists) in [
+        ("exported_symbols", &m.exported_symbols),
+        ("unexported_symbols", &m.unexported_symbols),
+    ] {
+        for list in lists {
+            if list.is_empty() {
+                return Err(format!(
+                    "E-SCHEMA: component '{}' has an empty {key} entry",
+                    m.name
+                ));
+            }
+            check_rel(list, key)?;
+        }
+    }
     check_rel(&m.stub, "stub")?;
     for dir in &m.include_dirs {
         if dir.is_empty() || dir.chars().any(char::is_control) {
