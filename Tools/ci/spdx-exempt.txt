@@ -98,3 +98,12 @@ Tests/fixtures/apfs/xattrs.raw.manifest.json
 
 # Property lists, binary ones among them, that libxpc_plist/cases.py writes.
 Tests/host/libxpc_plist/cases.bin
+
+# Unicode Character Database 17.0.0 files copied whole from
+# unicode-org/unicodetools (Tools/forge/data/unicode/PROVENANCE); the LICENSE
+# file is the Unicode License v3 text they ship under, and the data files
+# carry no header of their own (ADR-193).
+Tools/forge/data/unicode/UnicodeData.txt
+Tools/forge/data/unicode/EastAsianWidth.txt
+Tools/forge/data/unicode/emoji-data.txt
+Tools/forge/data/unicode/LICENSE

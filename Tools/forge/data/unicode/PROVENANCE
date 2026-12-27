@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Unicode Character Database 17.0.0, the input of `forge ctype` (LC_CTYPE),
+# from unicode-org/unicodetools, path unicodetools/data/ucd/17.0.0.
+# Upstream URL: https://github.com/unicode-org/unicodetools
+# License: Unicode-3.0 (LICENSE in this directory)
+# Commit: 48afe632bf194a20bcd27c3488b49dc23274b684
+#
+# The files are copied whole; sha256:
+# UnicodeData.txt    2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c
+# EastAsianWidth.txt ea7ce50f3444a050333448dffef1cadd9325af55cbb764b4a2280faf52170a33
+# emoji-data.txt     2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b
+# LICENSE            fe5c62b543e287981db198f2acfa0ca732d12591a1024536dc8fd85dacd77104

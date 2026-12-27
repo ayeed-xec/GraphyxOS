@@ -4,6 +4,7 @@ mod audit;
 mod availability;
 mod bootstrap;
 mod codesign;
+mod ctype;
 mod flags;
 mod graph;
 mod host;
@@ -65,7 +66,8 @@ usage: forge codesign [--verify | --cdhash] [--identifier <id>] <mach-o>...
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
-usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)";
+usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)
+usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)";
 
 fn help() -> ! {
     println!("forge — the GRAPHYX build tool\n\n{USAGE}");
@@ -275,6 +277,16 @@ fn main() {
     if cmd_arg == "tic" {
         match args.as_slice() {
             [out, src] => report(tic::run(out, src)),
+            _ => usage(),
+        }
+        return;
+    }
+
+    // And Libc's LC_CTYPE from the vendored Unicode data
+    // (Tools/forge/src/ctype.rs, ADR-193).
+    if cmd_arg == "ctype" {
+        match args.as_slice() {
+            [out, ud, eaw, emoji] => report(ctype::run(out, ud, eaw, emoji)),
             _ => usage(),
         }
         return;

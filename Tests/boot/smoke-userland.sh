@@ -96,7 +96,9 @@ for arch in "$@"; do
 		'^init: shell-edit exited with 0$' \
 		'^sh-suite: [0-9]+ tests, 0 failed, [0-9]+ skipped$' \
 		'^init: sh-suite exited with 0$' \
-		'^init: 0 of 10 programs failed$' \
+		'^locale: [0-9]+ checks, 0 failed$' \
+		'^init: locale exited with 0$' \
+		'^init: 0 of 11 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

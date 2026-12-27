@@ -20,6 +20,7 @@ components = ["dyld", "libplugin"]
 "/bin/sh"         = "sh"
 "/bin/shell-edit" = "test-shell-edit"
 "/bin/sh-suite"   = "test-sh-suite"
+"/bin/locale"     = "test-locale"
 
 [directories]
 "/dev"             = "755"
@@ -39,3 +40,7 @@ components = ["dyld", "libplugin"]
 "/usr/share/terminfo" = "ncurses:gen/terminfo"
 # The FreeBSD sh test suite, run in the guest by /bin/sh-suite (Tests/images/userland/sh-suite.c).
 "/usr/share/sh-tests" = "sh:gen/sh-tests"
+# The UTF-8 LC_CTYPE generated from the Unicode data (ADR-193); en_US.UTF-8
+# has the same tables.
+"/usr/share/locale/C.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"
+"/usr/share/locale/en_US.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"

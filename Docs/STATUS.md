@@ -2735,22 +2735,37 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   libedit-65 links it with `WIDECHAR` and hides its private symbols
   (`Libraries/libedit/unexports`, checked by `Tools/ci/libedit-exports.sh`); `/bin/sh`
   builds without `-Wno-` flags. `forge tic` builds `/usr/share/terminfo` (2,611
-  files) with the host `tic -x` and drops the 22 uppercase names. Libc's
-  `__setrunelocale` builds a C.UTF-8 rune locale in memory
-  (`Libraries/Libc/locale/FreeBSD/setrunelocale.c`), so `setlocale(LC_CTYPE, "")`
-  and `nl_langinfo(CODESET)` report UTF-8 with no locale files in the image.
+  files) with the host `tic -x` and drops the 22 uppercase names. (The built-in
+  in-memory C.UTF-8 locale was replaced by generated locale data; see step 2b.)
   `Tests/images/userland/shell-edit.c` drives `/bin/sh -i` over the console with
   TIOCSTI (8 checks: insert, cursor-left, UTF-8 insert and erase, history recall,
   delete, backspace, exit); `sh-suite.c` runs the 467 FreeBSD sh tests installed at
   `/usr/share/sh-tests` (staged by `forge stage`, mirrored so removed tests leave
-  the image) and skips, without failing, tests that end with `: not found`.
+  the image) and fails any test that does not pass unless it is named in its fixed
+  skip table (ADR-193).
   `forge build` of Libc, sh, test-shell-edit and test-sh-suite and `forge image
   userland` exit 0 for x86_64 and arm64; the images (`userland-11`, `userland-8`)
   carry `/bin/sh-suite`, `/bin/shell-edit`, 2,611 terminfo files and 517 test files.
   `smoke-userland.sh` expects the suite summary and `0 of 10 programs failed`.
-  ADR-192 records how one Commands tree builds many command components. Gates on
-  this tree: `forge vendors check` OK (45 trees, 53 provenance), `forge audit
-  license` OK (133 manifests), check-format OK, check-spdx OK, check-layout OK,
-  check-host-tools OK (491 files), shellcheck exit 0, `cargo test` for Tools/forge
-  261 passed, 0 failed. Not run here: the QEMU boot of the new smokes (CI's boot
-  job runs them).
+  ADR-192 records how one Commands tree builds many command components.
+- A2 shell step 2b (2026-12-27): real LC_CTYPE data replaces the built-in C.UTF-8
+  rune locale (ADR-193). `forge ctype` generates the 56,688-byte LC_CTYPE binary
+  from Unicode 17.0.0 data vendored under `Tools/forge/data/unicode` (UnicodeData,
+  EastAsianWidth, emoji-data, LICENSE, PROVENANCE) with `Tools/forge/src/ctype.rs`
+  (3 unit tests); tab, upper, lower, alpha, rune and width tables come from it.
+  `Tests/images/userland/image.toml` installs it at the macOS paths
+  `/usr/share/locale/C.UTF-8/LC_CTYPE` and `/usr/share/locale/en_US.UTF-8/LC_CTYPE`;
+  Libc's own `__setrunelocale` loads it, and patch 0009 is dropped from
+  `Manifests/Libc/patches/series`. `Tests/images/userland/locale.c` (`/bin/locale`,
+  listed in `init.c` and `smoke-userland.sh`) checks é, ñ, Hindi (width 1), Chinese
+  (width 2), combining marks and emoji. `sh-suite.c` holds a fixed table of 68
+  allowed skips, each with its reason, and fails on any other skip. `forge build`
+  of Libc, libSystem, sh, test-locale, test-sh-suite and test-shell-edit and
+  `forge image userland` exit 0 for x86_64 and arm64; the images (`userland-13`,
+  `userland-10`) carry `/bin/locale` and both LC_CTYPE files, plus 46 Mach-O files.
+  Gates on this tree: `forge vendors check` OK (45 trees, 53 provenance), `forge
+  audit license` OK (134 manifests), check-format OK (clang-format 18.1.8),
+  check-spdx OK, check-host-tools OK (491 files), check-vendored-licenses OK,
+  shellcheck exit 0, `cargo test` for Tools/forge 264 passed, 0 failed.
+  Not run here: the QEMU boot of the new smokes (CI's boot job runs them), and the
+  sh-suite skip table was checked with a host model of the guest image, not in it.

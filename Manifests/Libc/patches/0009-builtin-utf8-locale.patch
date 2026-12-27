@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: /bin/sh (via libedit) needs a UTF-8 LC_CTYPE in an image with no
+# /usr/share/locale: accept C.UTF-8, UTF-8 and en_US.UTF-8 as a rune locale
+# built in memory over the C ctype tables (ADR-191).
+--- a/locale/FreeBSD/setrunelocale.c
++++ b/locale/FreeBSD/setrunelocale.c
+@@ -49,6 +49,52 @@
+ 
+ extern struct xlocale_ctype	*_Read_RuneMagi(FILE *);
+ 
++/*
++ * C.UTF-8: UTF-8 conversions (_UTF8_init) over the C locale's ASCII ctype
++ * tables, built in memory, with no locale file to install. Console line
++ * editing (libedit) turns on wide characters when nl_langinfo(CODESET) is
++ * "UTF-8", which it is for any LC_CTYPE whose name carries ".UTF-8".
++ */
++static void
++_builtin_destruct_ctype(void *v)
++{
++	struct xlocale_ctype *data = v;
++
++	if (&_DefaultRuneLocale != data->_CurrentRuneLocale)
++		free(data->_CurrentRuneLocale);
++	free(data);
++}
++
++static struct xlocale_ctype *
++_builtin_utf8_rune_locale(const char *encoding)
++{
++	struct xlocale_ctype *xrl;
++	_RuneLocale *rl;
++
++	xrl = malloc(sizeof(*xrl));
++	if (xrl == NULL)
++		return (NULL);
++	rl = malloc(sizeof(*rl));
++	if (rl == NULL) {
++		free(xrl);
++		return (NULL);
++	}
++	*xrl = _DefaultRuneXLocale;
++	*rl = _DefaultRuneLocale;
++	(void)strlcpy(rl->__encoding, "UTF-8", sizeof(rl->__encoding));
++	xrl->_CurrentRuneLocale = rl;
++	xrl->header.header.retain_count = 1;
++	xrl->header.header.destructor = _builtin_destruct_ctype;
++	(void)strlcpy(xrl->header.locale, encoding,
++	    sizeof(xrl->header.locale));
++	if (_UTF8_init(xrl) != 0) {
++		free(rl);
++		free(xrl);
++		return (NULL);
++	}
++	return (xrl);
++}
++
+ #ifdef UNIFDEF_LEGACY_RUNE_APIS
+ /* depreciated interfaces */
+ rune_t	sgetrune(const char *, size_t, char const **);
+@@ -78,6 +124,24 @@
+ 		if (loc == &__global_locale) {
+ 			_CurrentRuneLocale = XLOCALE_CTYPE(loc)->_CurrentRuneLocale;
+ 			__mb_cur_max = XLOCALE_CTYPE(loc)->__mb_cur_max;
++			__mb_sb_limit = XLOCALE_CTYPE(loc)->__mb_sb_limit;
++		}
++		return (0);
++	}
++
++	/*
++	 * The built-in UTF-8 locales need no file under _PATH_LOCALE.
++	 */
++	if (strcmp(encoding, "C.UTF-8") == 0 ||
++	    strcmp(encoding, "UTF-8") == 0 ||
++	    strcmp(encoding, "en_US.UTF-8") == 0) {
++		if ((xrl = _builtin_utf8_rune_locale(encoding)) == NULL)
++			return (ENOMEM);
++		xlocale_release(loc->components[XLC_CTYPE]);
++		loc->components[XLC_CTYPE] = (void *)xrl;
++		if (loc == &__global_locale) {
++			_CurrentRuneLocale = XLOCALE_CTYPE(loc)->_CurrentRuneLocale;
++			__mb_cur_max = XLOCALE_CTYPE(loc)->__mb_cur_max;
+ 			__mb_sb_limit = XLOCALE_CTYPE(loc)->__mb_sb_limit;
+ 		}
+ 		return (0);

@@ -4,9 +4,10 @@
 /*
  * The FreeBSD sh test suite, shipped at /usr/share/sh-tests, run with the
  * image's /bin/sh. A test file's suffix is the exit status it must end with;
- * a .stdout or .stderr file beside it is what it must print. A test that ends
- * with another status only because the image lacks a command it runs is
- * counted as skipped, not failed.
+ * a .stdout or .stderr file beside it is what it must print. A test that does
+ * not pass is skipped only when it is named in allowed_skips, which gives the
+ * reason the minimal image cannot pass it (ADR-192); any other test that does
+ * not pass is a failure.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -24,6 +25,92 @@
 #define SUITE_DIR "/usr/share/sh-tests"
 #define CAPTURE_MAX (256 * 1024)
 #define TEST_TIMEOUT_MS 5000
+
+struct allowed_skip {
+    const char *name;
+    const char *reason;
+};
+
+static const struct allowed_skip allowed_skips[] = {
+    {"builtins/cd1.0", "mktemp is not in the image"},
+    {"builtins/cd2.0", "mktemp is not in the image"},
+    {"builtins/cd4.0", "mktemp is not in the image"},
+    {"builtins/cd5.0", "mktemp is not in the image"},
+    {"builtins/command3.0", "ls is not in the image"},
+    {"builtins/command5.0", "ls is not in the image"},
+    {"builtins/command6.0", "/bin/ls is not in the image"},
+    {"builtins/command7.0", "FreeBSD's /libexec/ld-elf.so.1 is not in the image"},
+    {"builtins/dot1.0", "mktemp is not in the image"},
+    {"builtins/dot2.0", "mktemp is not in the image"},
+    {"builtins/export1.0", "env is not in the image"},
+    {"builtins/fc1.0", "mktemp is not in the image"},
+    {"builtins/fc2.0", "mktemp is not in the image"},
+    {"builtins/hash1.0", "cat is not in the image"},
+    {"builtins/hash2.0", "cat is not in the image"},
+    {"builtins/hash3.0", "cat is not in the image"},
+    {"builtins/kill2.0", "sleep is not in the image"},
+    {"builtins/locale1.0", "the nl_NL.ISO8859-1 messages are not in the image"},
+    {"builtins/printf1.0", "tr is not in the image"},
+    {"builtins/read2.0", "mktemp is not in the image"},
+    {"builtins/return4.0", "mktemp is not in the image"},
+    {"builtins/trap1.0", "/usr/bin/true and /usr/bin/false are not in the image"},
+    {"builtins/trap4.0", "mkfifo, mktemp and rm are not in the image"},
+    {"builtins/type2.0", "FreeBSD's /libexec/ld-elf.so.1 and ls are not in the image"},
+    {"builtins/wait3.0", "mkfifo, mktemp and rm are not in the image"},
+    {"builtins/wait4.0", "mkfifo, mktemp and rm are not in the image"},
+    {"builtins/wait5.0", "mkfifo, mktemp and rm are not in the image"},
+    {"errors/bad-binary1.126", "mktemp is not in the image"},
+    {"execution/bg10.0", "cat is not in the image"},
+    {"execution/bg6.0", "cat is not in the image"},
+    {"execution/fork1.0", "ps is not in the image"},
+    {"execution/fork2.0", "/bin/sleep, ps and sleep are not in the image"},
+    {"execution/fork3.0", "ps is not in the image"},
+    {"execution/hash1.0", "mktemp is not in the image"},
+    {"execution/path1.0", "mktemp is not in the image"},
+    {"execution/redir1.0", "mkfifo, mktemp, rm and rmdir are not in the image"},
+    {"execution/redir2.0", "mkfifo and mktemp are not in the image"},
+    {"execution/set-C1.0", "mktemp is not in the image"},
+    {"execution/shellproc1.0", "mktemp is not in the image"},
+    {"expansion/arith7.0", "cat is not in the image"},
+    {"expansion/cmdsubst24.0", "cat is not in the image"},
+    {"expansion/length8.0", "the en_US.ISO8859-1 LC_CTYPE is not in the image"},
+    {"expansion/pathname1.0", "mktemp is not in the image"},
+    {"expansion/pathname2.0", "mktemp is not in the image"},
+    {"expansion/pathname4.0", "mktemp is not in the image"},
+    {"expansion/pathname6.0", "mktemp is not in the image"},
+    {"expansion/question1.0", "grep is not in the image"},
+    {"expansion/tilde1.0", "cat is not in the image"},
+    {"expansion/tilde2.0", "cat is not in the image"},
+    {"invocation/sh-c1.0", "grep is not in the image"},
+    {"parameters/ifs1.0", "env is not in the image"},
+    {"parameters/mail1.0", "mktemp is not in the image"},
+    {"parameters/mail2.0", "mktemp is not in the image"},
+    {"parameters/pwd2.0", "mktemp is not in the image"},
+    {"parser/alias6.0", "cat is not in the image"},
+    {"parser/heredoc1.0", "cat is not in the image"},
+    {"parser/heredoc10.0", "cat is not in the image"},
+    {"parser/heredoc11.0", "cat is not in the image"},
+    {"parser/heredoc12.0", "cat is not in the image"},
+    {"parser/heredoc13.0", "cat is not in the image"},
+    {"parser/heredoc2.0", "cat is not in the image"},
+    {"parser/heredoc3.0", "cat is not in the image"},
+    {"parser/heredoc4.0", "cat is not in the image"},
+    {"parser/heredoc5.0", "cat is not in the image"},
+    {"parser/heredoc8.0", "cat is not in the image"},
+    {"parser/heredoc9.0", "cat is not in the image"},
+    {"parser/line-cont11.0", "mktemp is not in the image"},
+    {"parser/line-cont6.0", "cat is not in the image"},
+};
+
+static const struct allowed_skip *find_allowed_skip(const char *rel)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(allowed_skips) / sizeof(allowed_skips[0]); i++)
+        if (strcmp(rel, allowed_skips[i].name) == 0)
+            return (&allowed_skips[i]);
+    return (NULL);
+}
 
 struct bytes {
     char *p;
@@ -327,60 +414,62 @@ int main(int argc, char **argv)
         const char *path = tests[i];
         const char *rel = relative(path);
         const char *dot = strrchr(path, '.');
+        const struct allowed_skip *skip;
         int expected = atoi(dot + 1);
         int timed_out = 0;
         int status = run_shell(path, &timed_out);
         int got;
+        char why[128];
         size_t len;
         char *fixture_path;
         int rc;
 
         if (timed_out) {
-            printf("sh-suite: FAIL %s timed out after %d ms\n", rel, TEST_TIMEOUT_MS);
-            failed++;
-            continue;
+            snprintf(why, sizeof(why), "timed out after %d ms", TEST_TIMEOUT_MS);
         }
-        if (WIFEXITED(status))
-            got = WEXITSTATUS(status);
-        else if (WIFSIGNALED(status))
-            got = 128 + WTERMSIG(status);
-        else
-            got = 125;
-        if (got != expected) {
-            if (expected != 127 && strstr(err.p != NULL ? err.p : "", ": not found") != NULL) {
-                printf("sh-suite: skip %s: exit %d, wanted %d, command not found\n", rel, got,
-                       expected);
-                skipped++;
-            }
+        else {
+            if (WIFEXITED(status))
+                got = WEXITSTATUS(status);
+            else if (WIFSIGNALED(status))
+                got = 128 + WTERMSIG(status);
+            else
+                got = 125;
+            why[0] = '\0';
+            if (got != expected)
+                snprintf(why, sizeof(why), "exit %d, wanted %d", got, expected);
             else {
-                printf("sh-suite: FAIL %s exit %d, wanted %d\n", rel, got, expected);
-                if (err.len > 0)
-                    printf("sh-suite:   stderr: %.200s\n", err.p);
-                failed++;
+                len = strlen(path) + sizeof(".stdout");
+                fixture_path = xrealloc(NULL, len);
+                snprintf(fixture_path, len, "%s.stdout", path);
+                rc = read_fixture(fixture_path, &fixture);
+                if (rc < 0 || (rc == 0 && first_difference(fixture.p, fixture.len,
+                                                           out.p != NULL ? out.p : "", out.len)))
+                    snprintf(why, sizeof(why), "wrote other stdout");
+                else {
+                    snprintf(fixture_path, len, "%s.stderr", path);
+                    rc = read_fixture(fixture_path, &fixture);
+                    if (rc < 0 ||
+                        (rc == 0 && first_difference(fixture.p, fixture.len,
+                                                     err.p != NULL ? err.p : "", err.len)))
+                        snprintf(why, sizeof(why), "wrote other stderr");
+                }
+                free(fixture_path);
             }
+        }
+        if (why[0] == '\0') {
+            passed++;
             continue;
         }
-        len = strlen(path) + sizeof(".stdout");
-        fixture_path = xrealloc(NULL, len);
-        snprintf(fixture_path, len, "%s.stdout", path);
-        rc = read_fixture(fixture_path, &fixture);
-        if (rc < 0 || (rc == 0 && first_difference(fixture.p, fixture.len,
-                                                   out.p != NULL ? out.p : "", out.len))) {
-            printf("sh-suite: FAIL %s wrote other stdout\n", rel);
-            failed++;
-            free(fixture_path);
+        skip = find_allowed_skip(rel);
+        if (skip != NULL) {
+            printf("sh-suite: skip %s: %s\n", rel, skip->reason);
+            skipped++;
             continue;
         }
-        snprintf(fixture_path, len, "%s.stderr", path);
-        rc = read_fixture(fixture_path, &fixture);
-        free(fixture_path);
-        if (rc < 0 || (rc == 0 && first_difference(fixture.p, fixture.len,
-                                                   err.p != NULL ? err.p : "", err.len))) {
-            printf("sh-suite: FAIL %s wrote other stderr\n", rel);
-            failed++;
-            continue;
-        }
-        passed++;
+        printf("sh-suite: FAIL %s %s\n", rel, why);
+        if (err.len > 0)
+            printf("sh-suite:   stderr: %.200s\n", err.p);
+        failed++;
     }
     printf("sh-suite: %d tests, %d failed, %d skipped\n", passed + failed + skipped, failed,
            skipped);

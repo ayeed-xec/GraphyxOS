@@ -7,7 +7,7 @@
 #include "../include/trustcache.h"
 #include "../include/ed25519.h"
 
-const uint8_t tc_production_public_key[32] = TC_PRODUCTION_PUBLIC_KEY;
+const uint8_t tc_production_public_key[32] = {TC_PRODUCTION_PUBLIC_KEY};
 
 static uint32_t load32_le(const uint8_t *p)
 {

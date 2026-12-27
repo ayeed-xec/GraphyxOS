@@ -36,7 +36,7 @@ static tc_validated_t validated_caches[IMAGE4_MAX_CACHES];
 static uint32_t cache_count;
 
 static const tc_key_t tc_keys[] = {
-    {.key_id = TC_KEY_ID, .public_key = TC_PRODUCTION_PUBLIC_KEY},
+    {.key_id = TC_KEY_ID, .public_key = {TC_PRODUCTION_PUBLIC_KEY}},
 #if defined(TC_HAVE_BUILD_KEY)
     {.key_id = TC_BUILD_KEY_ID, .public_key = TC_BUILD_PUBLIC_KEY},
 #endif

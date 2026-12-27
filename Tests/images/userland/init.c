@@ -14,8 +14,8 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",  "hello-cli", "memory", "threads",    "queues",
-    "images", "processes", "sh",     "shell-edit", "sh-suite",
+    "hello",     "hello-cli", "memory",     "threads",  "queues", "images",
+    "processes", "sh",        "shell-edit", "sh-suite", "locale",
 };
 
 static int run(const char *name)

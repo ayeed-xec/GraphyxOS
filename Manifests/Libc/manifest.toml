@@ -881,3 +881,10 @@ argv    = ["stage", "$tree/Manifests/Libc/include/bootstrap_priv.h", "$out"]
 outputs = ["resolv.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/Libc/include/resolv.h", "$out"]
+
+# The C.UTF-8 LC_CTYPE the image ships at /usr/share/locale/C.UTF-8/LC_CTYPE,
+# built from the vendored Unicode data through `forge ctype` (ADR-193).
+[[generate]]
+outputs = ["locale/C.UTF-8/LC_CTYPE"]
+tool    = "forge"
+argv    = ["ctype", "$out", "$tree/Tools/forge/data/unicode/UnicodeData.txt", "$tree/Tools/forge/data/unicode/EastAsianWidth.txt", "$tree/Tools/forge/data/unicode/emoji-data.txt"]

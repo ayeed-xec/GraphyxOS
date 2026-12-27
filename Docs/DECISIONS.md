@@ -4740,6 +4740,8 @@ still cannot link kernel libraries.
 
 **Accepted (2026-12-26, in the A2 shell session).** Supersedes the libtermcap choice
 of ADR-190; the rest of ADR-190 (commands take the kernel's headers) stands.
+The in-memory locale and the `: not found` skip rule below are superseded by
+ADR-193.
 
 *Terminal library.* `libedit.3.dylib` builds as Apple builds it: `WIDECHAR` from
 the pinned libedit-65 configuration, linking `libncurses.5.4.dylib` (ncurses-79
@@ -4810,3 +4812,37 @@ change. Each component copies its tree once (shell_cmds 2.9 MB, text_cmds 13 MB)
 if that disk cost matters at many commands, forge can later share one copy per
 vendored tree, keyed by the component list instead of the name. Order follows the
 boot image's needs: shell builtins first, then file and text commands.
+
+### ADR-193 — LC_CTYPE comes from generated Unicode data, and sh-suite skips only named tests
+
+**Accepted (2026-12-27, in the A2 shell session).** Supersedes the in-memory
+locale and the `: not found` skip rule of ADR-191.
+
+*Locale data.* `forge ctype` (`Tools/forge/src/ctype.rs`) writes `LC_CTYPE` in
+Libc's "RuneMagB" format (`_FileRuneLocale`, locale/FreeBSD/runefile.h) from the
+Unicode Character Database 17.0.0 files vendored in `Tools/forge/data/unicode`
+(UnicodeData.txt, EastAsianWidth.txt, emoji-data.txt; Unicode-3.0, commit in
+`PROVENANCE`). Libc's own `__setrunelocale`
+(`Libraries/Libc/locale/FreeBSD/setrunelocale.c`) loads it from
+`/usr/share/locale/<locale>/LC_CTYPE`; the image installs the generated file at
+`/usr/share/locale/C.UTF-8/LC_CTYPE` and `/usr/share/locale/en_US.UTF-8/LC_CTYPE`.
+Letters come from the Unicode general category, combining marks and format
+characters are printable with width 0, East Asian Wide and Fullwidth characters
+and Emoji_Presentation characters have width 2. `Tests/images/userland/locale.c`
+(`/bin/locale`) checks `setlocale`, `iswalpha`, `towupper`, `towlower`,
+`wcwidth`, `mbrtowc` and `iswprint` on é, ñ, Devanagari, CJK (width 2),
+combining marks and emoji, and that a locale with no file fails to load. Patch
+0009 and its built-in ASCII ctype tables are gone from
+`Manifests/Libc/patches/series`.
+
+*Test skips.* `sh-suite` no longer skips every test that ends with `: not
+found`. `allowed_skips` in `Tests/images/userland/sh-suite.c` names each test
+the minimal image cannot pass and gives the reason for each (a missing command,
+`/libexec/ld-elf.so.1`, or a locale the image does not ship). A test that does
+not pass and is not named there is a failure.
+
+*Consequences.* ASCII-only ctype tables are no longer accepted as UTF-8 locale
+data; the generated `LC_CTYPE` is 56,688 bytes and is built by the Libc manifest
+generate edge. The skip list is checked against the image's contents: adding a
+command that removes a skip needs that entry removed too, though an unused entry
+does not fail the suite.
