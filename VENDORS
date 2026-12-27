@@ -627,9 +627,9 @@ prune      = ["ncurses/Ada95", "ncurses/c++", "ncurses/doc", "ncurses/man", "ncu
 name       = "libutil"
 path       = "Libraries/libutil"
 upstream   = "https://github.com/apple-oss-distributions/libutil"
-tag        = "none"
-commit     = "none"
-tree       = "none"
+tag        = "libutil-73"
+commit     = "0f4264d617b0a94d8905521fa444e2aa215f0a4d"
+tree       = "8f5106c4f29686aec5c892b4248368c5344023a2"
 license    = "APSL-2.0"
 provenance = "Manifests/libutil/PROVENANCE"
 
