@@ -4718,3 +4718,36 @@ root, and writing.
 
 *Not yet:* a shared cache (dyld maps each library from its file), `launchd`, and an image
 of a whole system under `Images/`.
+
+### ADR-200 — `tmpfs.kext`: a file system in memory, for `/tmp` and the like
+
+**Accepted.** macOS has a `tmpfs` that Apple does not publish, only the caller of its
+mount command. `Kernel/Extensions/tmpfs` and `Commands/mount_tmpfs` are ours, written
+against xnu's VFS interface and the manual page of `mount_tmpfs(8)`
+(`Docs/spec/tmpfs.md`). Until APFS can be written, it is also where programs write.
+
+- The unified buffer cache holds the contents, so `read`, `write` and `mmap` see the same
+  pages and nothing is kept twice. A page leaves the cache for the file's own store,
+  pageable memory in chunks of 64 pages, only when the system wants it back or the vnode
+  goes.
+- Space is charged when a page is first written, so a full volume is said to the writer
+  (ENOSPC) and never to the pager, which would have nowhere to put a page.
+- Names compare as on APFS, without case by default (`-i`) and with it for `-e`: xnu's
+  own Unicode folding, a hash with a secret seed, and one table for each directory. Every
+  entry has a position that never changes, so a listing neither repeats nor misses a name
+  while others come and go.
+- Each file and each directory has its own lock. A rename between directories holds a
+  lock on the shape of the tree, and checks again under it what it was given, so it never
+  replaces a file whose removal nobody authorised.
+- Holes, `F_PUNCHHOLE`, `SEEK_HOLE`, preallocation, extended attributes, resource forks,
+  access control lists, hard links, FIFOs, sockets, and `RENAME_SWAP` and `RENAME_EXCL`
+  work. Clones and `exchangedata` answer ENOTSUP.
+- The space and the names do not know the kernel: `Tests/host/tmpfs_core` tests them
+  under the sanitizers against a model. `Tests/images/userland/tmpfs.c` tests the whole
+  on both architectures in `Tests/boot/smoke-userland.sh`.
+
+The manual names no default size, so ours is half of the memory of the machine, and one
+file for every 4096 bytes.
+
+*Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
+read-only (ADR-186): a volume is mounted over each directory that has to be written.

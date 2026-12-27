@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# tmpfs.kext: the file system in memory (ADR-200). Its core has the host suite
+# Tests/host/tmpfs_core, and Tests/images/userland/tmpfs.c tests the whole on xnu.
+# Kernel/kext.sh builds the kext in the gates' xnu step; forge does not build kexts,
+# so state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "tmpfs"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "kext"
+sources = []

@@ -1173,7 +1173,10 @@ Dynamically linked programs run on both (ADR-187): `Tests/boot/smoke-userland.sh
 boots the root that `forge image userland` builds, with dyld, libSystem and the
 libraries of `/usr/lib/system` at their macOS paths, each signed and in the trust
 cache. Its init runs hello, hello-cli and the checks of memory, threads, queues,
-loaded images and processes (fork, exec, spawn, signals). There is no launchd, shell
+loaded images and processes (fork, exec, spawn, signals), then mounts tmpfs (ADR-200)
+with `mount_tmpfs` and checks files, names, renames, links, attributes, maps, holes and
+limits on it, with vnodes taken away and with more in files than the page cache keeps
+(240 checks). The root itself is read-only. There is no launchd, shell
 or shared cache yet, and no crash reporter reads the report of a program that dies.
 One CPU only, enforced: `run-xnu-arm64.sh` refuses `--smp` other than 1 and
 the loader refuses an FDT with more than one `cpu@` node (the device tree
