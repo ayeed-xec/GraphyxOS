@@ -32,6 +32,7 @@ components = ["dyld", "libplugin"]
 "/bin/shell-edit" = "test-shell-edit"
 "/bin/sh-suite"   = "test-sh-suite"
 "/bin/locale"     = "test-locale"
+"/bin/commands"   = "test-commands"
 
 [directories]
 "/dev"             = "755"

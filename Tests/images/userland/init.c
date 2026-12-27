@@ -15,7 +15,7 @@
 
 static const char *const programs[] = {
     "hello",     "hello-cli", "memory",     "threads",  "queues", "images",
-    "processes", "sh",        "shell-edit", "sh-suite", "locale",
+    "processes", "sh",        "shell-edit", "sh-suite", "locale", "commands",
 };
 
 static int run(const char *name)
