@@ -959,3 +959,28 @@ the 8 old blocks at count 2. Truncating it to 3 blocks split the extent at block
 | source not readable | EACCES (13) |
 | symlink | clones the file it points to |
 | symlink with `CLONE_NOFOLLOW` | clones the link |
+
+## G. Snapshots
+
+**No documented tool made a snapshot of a test volume for a normal user.** So the bytes of
+a snapshot, and deleting, mounting and reverting one, are **unknown**. No permission check
+was worked around, and nothing was run as root: `sudo` on this Mac needs a password.
+
+Commands: each tool against our own mounted 1 GiB image. Repeated: twice, the same
+results. Confidence: high.
+
+| Tool | What its manual says | Result |
+|---|---|---|
+| `fs_snapshot_create(2)` | needs root **and an entitlement** | EPERM (1) |
+| `fs_snapshot_delete`, `_rename`, `_revert`, `_mount` | the same | EPERM, before the name is looked up |
+| `fs_snapshot_list` | the same | **works without root**: 0 entries |
+| `diskutil apfs` | only `listSnapshots` and `deleteSnapshot` | list exits 0; delete exits 1 (-69525, no snapshots) |
+| `mount_apfs -s` | mounts an existing snapshot | exit 66, ENOENT |
+| `apfs.util -R NAME device` | revert to a snapshot at the next mount | exit 254, ENOENT; wrote nothing |
+| `bless --mount DIR --create-snapshot` | snapshot of a *system* volume | exit 22, "No preboot volume associated with device" |
+| `tmutil localsnapshot` | all volumes in the Time Machine backup; takes no target | **not run**: it would snapshot the real disk |
+| `asr restore` | copies snapshots that the source already has; needs root | not run |
+
+Not tried: `fs_snapshot_create` as root. By its manual it still needs the
+entitlement. The script `run-probes.sh --root` of section 13 does exactly that, and the
+owner can run it.
