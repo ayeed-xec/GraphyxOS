@@ -4749,5 +4749,9 @@ against xnu's VFS interface and the manual page of `mount_tmpfs(8)`
 The manual names no default size, so ours is half of the memory of the machine, and one
 file for every 4096 bytes.
 
+`mount_tmpfs` compiles against `<sys/mount.h>` and `<tmpfs/tmpfs_mount.h>`, so the edge of
+ADR-182 to a header-only component of the kernel is open to `commands` too. A command
+still may not depend on anything of the kernel that compiles or links.
+
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
