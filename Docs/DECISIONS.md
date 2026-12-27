@@ -4960,6 +4960,23 @@ it. `Tests/images/userland/corefoundation.c` runs it on GRAPHYX.
 will turn into the class; what waits for `cfprefsd` and for the resolver is in
 `Docs/spec/CoreFoundation-26.5.md`.
 
+### ADR-199 — The arm64 tests run on a QEMU that we build
+
+**Accepted.** Ubuntu 24.04 has QEMU 8.2.2, which decodes the 9-bit offset of `LDAPUR` and
+`STLUR` as unsigned: an access at -4 goes to +508. Clang emits them for an atomic load
+from a field below a pointer (Apple M1 and later have them), so ICU read a wrong
+reference count, wrote into strings that others shared, and lost the names of the months.
+Nothing crashed. A program built for a Mac holds the same instructions.
+
+`Tools/ci/Containerfile` builds `qemu-system-aarch64` and `qemu-aarch64` 8.2.10, the last
+release of the same series, from its commit in a stage of its own: upstream corrected the
+decoder in 8.2.7 and 9.0.3. `Boot/run-xnu-arm64.sh` refuses a version with the fault and
+says why. The firmware, and QEMU for the other architectures, stay Ubuntu's.
+
+*Alternatives considered.* Compiling without `rcpc-immo` hides the fault in our own
+programs, makes them slower on real hardware, and leaves it for every other program.
+A newer series changes the machine under all the tests at once.
+
 ### ADR-200 — `tmpfs.kext`: a file system in memory, for `/tmp` and the like
 
 **Accepted.** macOS has a `tmpfs` that Apple does not publish, only the caller of its

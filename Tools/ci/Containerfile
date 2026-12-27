@@ -6,7 +6,7 @@
 # SNAPSHOT (snapshot.ubuntu.com); the build fails otherwise. Changing either
 # pin is a reviewed change to this file.
 #
-# Two targets. `gates` runs the gates and the boot smokes; it has no C compiler
+# Two targets for the jobs. `gates` runs the gates and the boot smokes; it has no C compiler
 # or linker of its own and takes clang and lld from the cached stage-1 LLVM
 # component, so it carries no GNU binutils either. `stage0` adds the stage-0
 # compiler (clang, lld and LLVM 18) and cmake, and builds that component
@@ -14,14 +14,8 @@
 # the image that can build everything from nothing.
 ARG BASE=ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 ARG SNAPSHOT=20261127T000000Z
-FROM ${BASE} AS gates
+FROM ${BASE} AS archive
 ARG SNAPSHOT
-# Rust comes from rustup at the version rust-toolchain.toml names (the gate
-# job checks that the two agree); rustup-init itself is pinned by version and
-# checksum. x86_64 hosts only, like the CI runners.
-ARG RUST=1.97.0
-ARG RUSTUP=1.29.3
-ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -68,6 +62,44 @@ RUN printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: no
     rm -f /etc/apt/apt.conf.d/99bootstrap-ca /tmp/ca-certificates.crt; \
     rm -rf /var/lib/apt/lists/*
 
+# QEMU for arm64 (ADR-199). Ubuntu's 8.2.2 reads the offset of LDAPUR and STLUR
+# as unsigned, so each such access below its base goes to a wrong address; clang
+# emits them for every atomic load of a field below a pointer, and so do programs
+# built for a Mac. Upstream corrected it in 8.2.7. This is the last release of
+# that series at its commit, which pins its subprojects by revision. Only the
+# two programs leave this stage: the compiler does not.
+FROM archive AS emulator
+ARG QEMU=8.2.10
+ARG QEMU_COMMIT=f671ce11d2a15a58ab752d7cf0b2890c9022c7ba
+RUN set -e; apt_try=0; \
+    until apt-get -o Acquire::Retries=8 update \
+       && apt-get -o Acquire::Retries=8 install -y --no-install-recommends \
+            clang-18 libc6-dev libglib2.0-dev libpixman-1-dev pkgconf make \
+            ninja-build python3 python3-venv git ca-certificates; do \
+        apt_try=$((apt_try + 1)); \
+        [ "${apt_try}" -lt 8 ] || { echo "snapshot unreachable after ${apt_try} attempts"; exit 1; }; \
+        echo "snapshot fetch failed; attempt ${apt_try} of 8, retrying in 60s"; \
+        sleep 60; \
+    done
+RUN git init -q /qemu && cd /qemu \
+ && git fetch -q --depth 1 https://gitlab.com/qemu-project/qemu.git "${QEMU_COMMIT}" \
+ && git checkout -q FETCH_HEAD \
+ && [ "$(cat VERSION)" = "${QEMU}" ] \
+ && ./configure --cc=clang-18 --target-list=aarch64-softmmu,aarch64-linux-user \
+        --without-default-features --enable-tcg --enable-system --enable-linux-user \
+        --enable-fdt=internal --enable-pixman --disable-docs --disable-werror \
+        --firmwarepath=/usr/share/qemu \
+ && ninja -C build qemu-system-aarch64 qemu-aarch64
+
+FROM archive AS gates
+ARG SNAPSHOT
+# Rust comes from rustup at the version rust-toolchain.toml names (the gate
+# job checks that the two agree); rustup-init itself is pinned by version and
+# checksum. x86_64 hosts only, like the CI runners.
+ARG RUST=1.97.0
+ARG RUSTUP=1.29.3
+ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+
 # libc6-dev and libgcc-13-dev are the C library, crt files and libgcc that the
 # stage-1 clang links the host build tools against. They, and the libstdc++ and
 # libgcc_s that the stage-1 LLVM binaries load, are the build host's system
@@ -106,6 +138,10 @@ RUN set -e; apt_try=0; \
         echo "installed packages differ from snapshot $SNAPSHOT"; exit 1; fi; \
     rm -rf /var/lib/apt/lists/*; \
     ln -sfn "$(command -v clang-format-18)" /usr/local/bin/clang-format
+
+# Before Ubuntu's in PATH, and with the libraries and firmware of its packages.
+COPY --from=emulator /qemu/build/qemu-system-aarch64 /qemu/build/qemu-aarch64 /usr/local/bin/
+RUN qemu-system-aarch64 --version && qemu-aarch64 --version
 
 # No auto-install: a checkout whose rust-toolchain.toml names another version
 # fails instead of quietly downloading it. The musl target is what forge links

@@ -23,6 +23,10 @@ mkdir -p "$WORK/bin" "$WORK/ovmf" "$WORK/aavmf" "$WORK/pair" "$WORK/riscv" "$WOR
 for tool in qemu-system-x86_64 qemu-system-aarch64 qemu-system-riscv64; do
 	cat > "$WORK/bin/$tool" <<'EOF'
 #!/bin/sh
+if [ "$1" = --version ]; then
+	echo "QEMU emulator version ${QEMU_VERSION:-8.2.10} (Debian 1:8.2.10+ds)"
+	exit 0
+fi
 printf '%s\n' "$@" >> "$QEMU_LOG"
 exit 0
 EOF
@@ -129,6 +133,19 @@ grep -q -F "file=$WORK/x2/run/AAVMF_CODE.fd" "$QEMU_LOG" ||
 	fail "run-xnu-arm64.sh did not copy the vars from AAVMF_DIR"
 [[ "$out" == *"machine ran for its"* ]] ||
 	fail "run-xnu-arm64.sh did not report the machine: $out"
+
+# run-xnu-arm64.sh: a QEMU that computes wrongly is refused, and no other.
+for version in 8.1.5 8.2.2 8.2.6 8.2.7 9.0.2 9.0.3 9.1.0 10.0.0; do
+	mkdir -p "$WORK/v$version"
+	want=0
+	case $version in 8.1.5 | 8.2.2 | 8.2.6 | 9.0.2) want=1 ;; esac
+	status=0
+	out=$(QEMU_VERSION=$version AAVMF_DIR="$WORK/pair" BOOT_BUILD_DIR="$WORK/v$version" \
+		bash "$ROOT/Boot/run-xnu-arm64.sh" --kernel "$WORK/files/kernel" \
+		--loader "$WORK/files/BOOTAA64.EFI" --out "$WORK/v$version/run" 2>&1) || status=1
+	[[ "$status" == "$want" ]] || fail "run-xnu-arm64.sh with QEMU $version: status $status: $out"
+	[[ "$want" == 0 || "$out" == *LDAPUR* ]] || fail "no reason given for QEMU $version: $out"
+done
 
 # run-xnu-arm64.sh: with AAVMF_DIR unset it looks under /usr/share/AAVMF.
 mkdir -p "$WORK/x3"
