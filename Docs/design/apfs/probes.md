@@ -1141,3 +1141,81 @@ Repeated: once each. Confidence: high.
   compressed file (ENOATTR). `XATTR_SHOWCOMPRESSION` shows them.
 - `stat` gives the uncompressed size, and `st_blocks` those of the fork (176 for 88464
   bytes).
+
+## J. Encryption
+
+Invented passwords on our own images. No attempt was made to find a cipher or a key
+derivation; both are **unknown**. Repeated: the format case, the password change and the
+added volume once each, in-place encryption twice. Confidence: high for the
+fields, which are read from plain blocks.
+
+### J.1 An encrypted volume
+
+Commands: `newfs_apfs -E -S PASSWORD`; and `diskutil apfs addVolume … -passphrase` next
+to a plain volume.
+
+| Field | Plain volume | Encrypted volume |
+|---|---|---|
+| `nx_flags` | 0 | 0x4 (CRYPTO_SW), for the whole container |
+| `nx_keylocker` | 0, 0 | address and length (1 block) of the container keybag |
+| `apfs_fs_flags` | 0x1 (UNENCRYPTED) | 0x8 (ONEKEY) |
+| volume omap: flags of the FS-root entry | 0x0 | 0x4 (ENCRYPTED) |
+| `apfs_meta_crypto` | the same bytes in both | |
+
+| Readable without the password | Not readable |
+|---|---|
+| volume superblock with the **volume name**, both object maps, extent-reference tree, snapshot tree, space manager | FS-tree nodes, file data, attributes, both keybags, the password hint |
+
+- The keybag blocks are encrypted in full, header included: neither the checksum nor the
+  type field is readable (entropy 7.95 to 7.96 bits per byte). This is not key wrap of
+  single entries.
+- An FS-tree node's checksum fails when the raw block is read, so it has to be decrypted
+  before it is checked.
+- 64 KiB of zeros was stored as 128 different 512-byte sectors.
+- `mkb` (the media-key field at 1392) stayed 0.
+
+### J.2 Password, hint and lock
+
+- `changePassphrase` wrote one checkpoint and 11 blocks: a **new container keybag block at
+  a new address**, one other new encrypted block (taken to be the volume keybag), and
+  the usual space-manager blocks. The volume superblock, the FS tree and file data did not
+  change, so **the data is not encrypted again**.
+- `setPassphraseHint` did the same with 11 blocks. The hint was not found in plain text.
+- `lockVolume` and `unlockVolume`: a wrong or an old password gives exit 1. An encrypted volume
+  on a **read-only** attachment can be unlocked and mounted.
+- **Recovery key: none of the 24 `diskutil apfs` verbs adds one** to a volume like
+  this. `listUsers` showed one user of type "Disk User", whose UUID is the volume's UUID.
+  A volume with a recovery key was not produced, so its bytes are unknown.
+
+### J.3 fsck_apfs -n
+
+| State | Exit |
+|---|---|
+| any encrypted volume in the container locked | **66**, "failed to enable crypto I/O mode for container" |
+| unlocked, not mounted | 0 |
+| mounted for writing | 65, "is mounted with write access; please re-run with -l" |
+
+A check script must unlock every volume before fsck, or it fails on a good image.
+
+### J.4 Encrypting a volume in place
+
+Commands: `diskutil apfs encryptVolume … -user disk` on a mounted volume with 200 MiB,
+then 40 MiB of files.
+
+- The switch took 3 checkpoints and 0.5 s: first a container keybag, then `fs_flags`
+  0x1 → **0x8 at once**, `apfs_incompatible_features` 0x1 → **0x5** (bit 0x4, ENC_ROLLED), and
+  `apfs_er_state_oid`, which is a **block address**. All FS-tree nodes were rewritten
+  encrypted.
+- Then the file data is converted in the background. **This Mac ran on battery, and
+  macOS showed "Encryption Progress: 12.0% (Paused)"** for the whole time, 232 s and
+  220 s. The end of the conversion was not seen.
+- While it is paused, old file data and **the contents and names of deleted files stay
+  readable on the image**. New files are written encrypted. All content read back correctly,
+  also after a remount.
+- The state object: type 0x18, checksum valid, magic `BALF`, version 2. Words of 8 bytes from offset
+  40, while paused: 0x1029, 0, 0x10, 0x100000, 0x100, 0x2801, a bitmap address, 0x13.
+  Block types 0x19, 0x1a, 0x1b and 0x1c appear with it.
+- `decryptVolume` during the conversion is refused: exit 1, error -69573. Decryption was
+  not observed.
+- So `fs_flags` alone does not say that all data is encrypted. Bit 0x4 of the
+  incompatible features with a non-zero `apfs_er_state_oid` marks a volume in between.
