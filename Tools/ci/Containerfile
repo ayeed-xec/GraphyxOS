@@ -88,7 +88,8 @@ RUN git init -q /qemu && cd /qemu \
  && ./configure --cc=clang-18 --target-list=aarch64-softmmu,aarch64-linux-user \
         --without-default-features --enable-tcg --enable-system --enable-linux-user \
         --enable-fdt=internal --enable-pixman --disable-docs --disable-werror \
-        --disable-install-blobs --firmwarepath=/usr/share/qemu \
+        --disable-install-blobs \
+        --firmwarepath=/usr/share/qemu:/usr/share/seabios:/usr/lib/ipxe/qemu \
  && ninja -C build qemu-system-aarch64 qemu-aarch64
 
 FROM archive AS gates
@@ -139,9 +140,12 @@ RUN set -e; apt_try=0; \
     rm -rf /var/lib/apt/lists/*; \
     ln -sfn "$(command -v clang-format-18)" /usr/local/bin/clang-format
 
-# Before Ubuntu's in PATH, and with the libraries and firmware of its packages.
+# Before Ubuntu's in PATH, and with the libraries and firmware of its packages:
+# the machine that is made here asks for both.
 COPY --from=emulator /qemu/build/qemu-system-aarch64 /qemu/build/qemu-aarch64 /usr/local/bin/
-RUN qemu-system-aarch64 --version && qemu-aarch64 --version
+RUN qemu-aarch64 --version \
+ && qemu-system-aarch64 -machine virt,dumpdtb=/tmp/virt.dtb -display none \
+ && test -s /tmp/virt.dtb && rm /tmp/virt.dtb
 
 # No auto-install: a checkout whose rust-toolchain.toml names another version
 # fails instead of quietly downloading it. The musl target is what forge links
