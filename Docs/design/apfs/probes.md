@@ -1544,3 +1544,41 @@ ATTR_VOL_ATTRIBUTES, which attributes the volume supports:
   4096, LINKCOUNT 1, DEVTYPE 0, resource fork 0.
 - Extended: PRIVATESIZE 8192, LINKID and CLONEID the inode id, CLONE_REFCNT 1, EXT_FLAGS,
   RECURSIVE_GENCOUNT and ATTRIBUTION_TAG 0. Bits outside 0x1ffc give EINVAL.
+
+## N. Speed
+
+Mac15,6, Apple M3 Pro, 18 GiB, macOS 26.3. A new 4 GiB raw image, attached with
+`hdiutil`, on the internal disk. One C program run 5 times on the same image; its files are
+deleted between runs. Median, then lowest and highest of the 5.
+
+**Read these as rough, not as a target.** The Mac was not idle: other programs kept the
+load average at 14 to 18 on 11 cores, and it went from battery to power during the
+first run. Every figure also includes the disk-image layer and the host volume below it. The
+spread is up to a factor of 6, and of 97 for `fsync`. Confidence: low for the absolute
+numbers, medium for the order of the sync calls. A quiet Mac should repeat this.
+
+| Test | Unit | Median | Lowest to highest |
+|---|---|---|---|
+| sequential write 1 GiB, `F_NOCACHE` | MiB/s | 124 | 46.6 to 297 |
+| sequential read 1 GiB, `F_NOCACHE` | MiB/s | 189 | 110 to 328 |
+| random read 4 KiB, `F_NOCACHE` | per second | 817 | 210 to 928 |
+| random write 4 KiB, `F_NOCACHE` | per second | 201 | 179 to 259 |
+| sequential write 1 GiB, cached | MiB/s | 367 | 246 to 1101 |
+| sequential read 1 GiB, cached | MiB/s | 521 | 346 to 895 |
+| random read 4 KiB, cached | per second | 306,000 | 148,000 to 541,000 |
+| random write 4 KiB, cached | per second | 274 | 262 to 988 |
+| `clonefile` of 1 GiB | µs | 194 | 184 to 202 |
+| write 4 KiB | µs | 2.85 | 2.59 to 9.20 |
+| write 4 KiB, `fsync` | µs | 1717 | 35.7 to 3459 |
+| write 4 KiB, `F_BARRIERFSYNC` | µs | 41,200 | 25,300 to 49,400 |
+| write 4 KiB, `F_FULLFSYNC` | µs | 36,200 | 24,600 to 50,700 |
+| create 100,000 empty files in one directory | s | 140 | 92.1 to 162 |
+| list their names | ms | 70.1 | 65.5 to 174 |
+| `lstat` each | s | 1.24 | 0.59 to 2.45 |
+| delete them | s | 116 | 96.3 to 140 |
+
+- Writes of 1 GiB, and the 20,000 random writes, include one `F_FULLFSYNC` at the end; creating
+  and deleting include a `sync`. Random tests are one request at a time.
+- "Cached" reads may partly come from memory. `clonefile` was the steadiest result.
+- `F_BARRIERFSYNC` was not faster than `F_FULLFSYNC` on an image.
+- `fsck_apfs -n` afterwards: exit 0.
