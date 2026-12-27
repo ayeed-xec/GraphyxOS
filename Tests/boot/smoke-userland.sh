@@ -32,6 +32,7 @@ fail() {
 # boot ARCH PATTERN...: the serial log has to hold each pattern, in order.
 boot() {
 	local arch=$1 collection run timeout
+	local machine=()
 	shift
 	case $arch in
 	x86_64)
@@ -43,6 +44,9 @@ boot() {
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
 		timeout=900
+		# QEMU's "max" has 52-bit virtual addresses, which XNU asserts
+		# against in vm_sanitize.c; smoke-xnu-arm64.sh still boots on it.
+		machine=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
@@ -57,6 +61,7 @@ boot() {
 		--trustcache "$from/trustcache.img" \
 		--out "$out" \
 		--timeout "$timeout" \
+		"${machine[@]}" \
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	grep -aE '^[a-z-]+: .*(FAILED|failed:)|^dyld' "$out/serial.txt" >&2 || true

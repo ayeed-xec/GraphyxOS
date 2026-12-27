@@ -27,7 +27,10 @@ OUT=""
 LOADER=""
 # -noprogress: the machine has no framebuffer, and with a 0x0 display
 # pe_init.c's progress-indicator placement asserts (*delta >= 0) on DEVELOPMENT.
-BOOT_ARGS="debug=0x14e serial=3 -v keepsyms=1 -noprogress"
+# ml-timeout-global-scale: the DEVELOPMENT kernel panics when one interrupt takes
+# longer than Apple's hardware allows (13.6 ms); emulation on a busy host exceeds
+# that, so the limits are stretched by the kernel's own factor, not turned off.
+BOOT_ARGS="debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20"
 CPU=max
 MEM=2G
 SMP=1
@@ -175,6 +178,7 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
 	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
 	-device virtio-blk-device,drive=hd0 \
+	-device virtio-rng-device \
 	${QEMU_ARGS:+$QEMU_ARGS} &
 QEMU=$!
 
