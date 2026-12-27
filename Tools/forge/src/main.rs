@@ -14,6 +14,7 @@ mod install;
 mod libc_features;
 mod license;
 mod links;
+mod locale;
 mod macho;
 mod manifest;
 mod ninja;
@@ -67,7 +68,8 @@ usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
 usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)
-usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)";
+usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)
+usage: forge locale <out dir> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: the same)";
 
 fn help() -> ! {
     println!("forge — the GRAPHYX build tool\n\n{USAGE}");
@@ -287,6 +289,15 @@ fn main() {
     if cmd_arg == "ctype" {
         match args.as_slice() {
             [out, ud, eaw, emoji] => report(ctype::run(out, ud, eaw, emoji)),
+            _ => usage(),
+        }
+        return;
+    }
+
+    // And the six categories of en_US.UTF-8 (Tools/forge/src/locale.rs, ADR-195).
+    if cmd_arg == "locale" {
+        match args.as_slice() {
+            [out, ud, eaw, emoji] => report(locale::run(out, ud, eaw, emoji)),
             _ => usage(),
         }
         return;

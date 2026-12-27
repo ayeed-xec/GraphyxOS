@@ -888,3 +888,9 @@ argv    = ["stage", "$tree/Manifests/Libc/include/resolv.h", "$out"]
 outputs = ["locale/C.UTF-8/LC_CTYPE"]
 tool    = "forge"
 argv    = ["ctype", "$out", "$tree/Tools/forge/data/unicode/UnicodeData.txt", "$tree/Tools/forge/data/unicode/EastAsianWidth.txt", "$tree/Tools/forge/data/unicode/emoji-data.txt"]
+
+# en_US.UTF-8 with all six categories, which setlocale(LC_ALL) needs (ADR-195).
+[[generate]]
+outputs = ["locale/en_US.UTF-8"]
+tool    = "forge"
+argv    = ["locale", "$out", "$tree/Tools/forge/data/unicode/UnicodeData.txt", "$tree/Tools/forge/data/unicode/EastAsianWidth.txt", "$tree/Tools/forge/data/unicode/emoji-data.txt"]

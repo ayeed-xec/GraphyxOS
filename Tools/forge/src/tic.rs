@@ -13,14 +13,12 @@
 //! where the bytes changed and dropping entries the source no longer has,
 //! so a rerun that writes the same bytes leaves every mtime alone.
 //!
-//! The image volume is case-insensitive, while ncurses's source holds 22
-//! entries whose names differ only by case (`N/NCR260VT300WPP` beside
-//! `n/ncr260vt300wpp`, `P/P4` beside `p/p4`, `E/Eterm` beside `e/eterm`,
-//! `L/LFT-PC850` beside `l/lft-pc850`). Alias symlinks are copied as files
-//! first, so `i/iterm` and `n/ncr260vt300wpp` outlive the uppercase entries they
-//! point at, and only all-lowercase names are kept: the letter directories
-//! (`x/xterm`, `x/xterm-256color`, `v/vt100`, `d/dumb`) that TERM names on
-//! macOS and in the tests look up.
+//! macOS volumes are case-insensitive, so its libncurses is built without
+//! `MIXEDCASE_FILENAMES` and names a directory by the first character's code:
+//! `78/xterm`, `4e/NCR260VT300WPP` beside `6e/ncr260vt300wpp`. The host's `tic`
+//! writes Linux's `x/xterm`, which that library never opens, so each letter
+//! directory is renamed. Alias symlinks become files first, because their
+//! targets move.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -48,7 +46,7 @@ pub fn run(out: &str, src: &str) -> Result<(), String> {
     if !status.success() {
         return Err(format!("error: tic: the host tic exited {status}"));
     }
-    prune_uppercase(&scratch)?;
+    name_by_code(&scratch)?;
     mirror(&scratch, &out)?;
     std::fs::remove_dir_all(&scratch)
         .map_err(|e| format!("error: tic: clean {}: {e}", scratch.display()))?;
@@ -56,34 +54,51 @@ pub fn run(out: &str, src: &str) -> Result<(), String> {
 }
 
 /// Replaces every alias symlink with a regular file holding its target's bytes,
-/// removes every entry whose path is not all lowercase (the 22 uppercase legacy
-/// names), then removes directories left empty. Materialising first keeps
-/// aliases such as `i/iterm -> iTerm.app` and
-/// `n/ncr260vt300wpp -> ../N/NCR260VT300WPP` after their targets are dropped.
-fn prune_uppercase(root: &Path) -> Result<(), String> {
+/// then renames each directory `c` to the two hexadecimal digits of `c`, as
+/// ncurses's `LEAF_FMT` has it. Two entries of one directory whose names differ
+/// only by case cannot both be on the volume, so they are an error.
+fn name_by_code(root: &Path) -> Result<(), String> {
     let failed = |what: &str, path: &Path, e: std::io::Error| {
         format!("error: tic: {what} {}: {e}", path.display())
     };
     let mut files = Vec::new();
-    collect(root, &mut files).map_err(|e| format!("error: tic: read {}: {e}", root.display()))?;
+    collect(root, &mut files).map_err(|e| failed("read", root, e))?;
+    let mut names = std::collections::BTreeSet::new();
     for path in &files {
+        let (dir, name) = match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) => (dir, name.to_string_lossy().to_lowercase()),
+            _ => continue,
+        };
+        if !names.insert((dir.to_path_buf(), name)) {
+            return Err(format!(
+                "error: tic: {} differs from another entry only by case",
+                path.display()
+            ));
+        }
         let meta = path
             .symlink_metadata()
             .map_err(|e| failed("stat", path, e))?;
         if meta.file_type().is_symlink() {
-            let target = std::fs::canonicalize(path).map_err(|e| failed("resolve", path, e))?;
-            let bytes = std::fs::read(&target).map_err(|e| failed("read", &target, e))?;
+            let bytes = std::fs::read(path).map_err(|e| failed("read", path, e))?;
             std::fs::remove_file(path).map_err(|e| failed("remove", path, e))?;
             std::fs::write(path, &bytes).map_err(|e| failed("write", path, e))?;
         }
     }
-    for path in files {
-        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
-        if rel != rel.to_lowercase() {
-            std::fs::remove_file(&path).map_err(|e| failed("remove", &path, e))?;
-        }
+    let dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .and_then(|entries| entries.map(|entry| entry.map(|e| e.path())).collect())
+        .map_err(|e| failed("read", root, e))?;
+    for dir in dirs {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let &[code] = name.as_bytes() else {
+            return Err(format!(
+                "error: tic: {} is not a directory of one letter",
+                dir.display()
+            ));
+        };
+        std::fs::rename(&dir, root.join(format!("{code:02x}")))
+            .map_err(|e| failed("rename", &dir, e))?;
     }
-    prune_empty_dirs(root, root).map_err(|e| format!("error: tic: prune {}: {e}", root.display()))
+    Ok(())
 }
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -94,19 +109,6 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         } else {
             files.push(path);
         }
-    }
-    Ok(())
-}
-
-fn prune_empty_dirs(root: &Path, dir: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            prune_empty_dirs(root, &path)?;
-        }
-    }
-    if dir != root && std::fs::read_dir(dir)?.next().is_none() {
-        std::fs::remove_dir(dir)?;
     }
     Ok(())
 }
@@ -148,31 +150,34 @@ fn mirror(from: &Path, to: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mirror, prune_uppercase};
+    use super::{mirror, name_by_code};
 
     #[test]
-    fn prune_drops_uppercase_names_and_their_directories() {
+    fn directories_are_named_by_character_code() {
+        let dir = std::env::temp_dir().join(format!("forge-tic-code-{}", std::process::id()));
+        for name in ["N", "n", "i"] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join("N/NCR1"), b"entry").unwrap();
+        std::os::unix::fs::symlink("../N/NCR1", dir.join("n/ncr1")).unwrap();
+        std::fs::write(dir.join("i/iTerm.app"), b"other").unwrap();
+        name_by_code(&dir).unwrap();
+        assert_eq!(std::fs::read(dir.join("4e/NCR1")).unwrap(), b"entry");
+        assert_eq!(std::fs::read(dir.join("69/iTerm.app")).unwrap(), b"other");
+        let alias = dir.join("6e/ncr1");
+        assert_eq!(std::fs::read(&alias).unwrap(), b"entry");
+        assert!(!alias.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(!dir.join("n").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn names_that_differ_only_by_case_are_refused() {
         let dir = std::env::temp_dir().join(format!("forge-tic-case-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("N")).unwrap();
         std::fs::create_dir_all(dir.join("i")).unwrap();
-        std::fs::create_dir_all(dir.join("P")).unwrap();
-        std::fs::write(dir.join("N/NCR1"), b"upper").unwrap();
-        std::fs::write(dir.join("i/iTerm.app"), b"alias target").unwrap();
-        std::os::unix::fs::symlink("iTerm.app", dir.join("i/iterm")).unwrap();
-        std::fs::write(dir.join("P/P4"), b"upper").unwrap();
-        std::fs::write(dir.join("i/other"), b"x").unwrap();
-        prune_uppercase(&dir).unwrap();
-        assert_eq!(std::fs::read(dir.join("i/iterm")).unwrap(), b"alias target");
-        assert!(!dir
-            .join("i/iterm")
-            .symlink_metadata()
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        assert!(!dir.join("i/iTerm.app").exists());
-        assert!(dir.join("i/other").exists());
-        assert!(!dir.join("N").exists(), "the uppercase directory goes");
-        assert!(!dir.join("P").exists(), "so does a lone uppercase one");
+        std::fs::write(dir.join("i/iterm"), b"a").unwrap();
+        std::fs::write(dir.join("i/iTerm"), b"b").unwrap();
+        assert!(name_by_code(&dir).unwrap_err().contains("only by case"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -30,4 +30,6 @@ They are committed under `Libraries/ncurses/ncurses/gen/`.
 ## Terminal database
 
 `/usr/share/terminfo` and `/etc/terminfo`, compiled from `ncurses/misc/terminfo.src`
-by host `tic` at image build time.
+by host `tic` at image build time. The directory of an entry is the first
+character's code in hexadecimal, `78/xterm`, because macOS's `ncurses_cfg.h` leaves
+`MIXEDCASE_FILENAMES` out (`LEAF_FMT` in `curses.priv.h`, ADR-195).
