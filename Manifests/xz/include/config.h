@@ -4,11 +4,11 @@
 #ifndef LZMA_CONFIG_H
 #define LZMA_CONFIG_H
 
-#include <stddef.h>
-#include <stdbool.h>
-#include <stdint.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #define PACKAGE_NAME "XZ Utils"
 #define PACKAGE_VERSION "5.8.1"
