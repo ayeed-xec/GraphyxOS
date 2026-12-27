@@ -409,7 +409,9 @@ version they write into a volume, and that `fsck_apfs` prints back, is
 Command: the original `run-probes.sh` and parser, unchanged, into an empty folder.
 Repeated: one full run, on top of the run of 2026-12-20. Confidence: high.
 
-**No differences.** Checked one by one:
+**No differences in the measured results, but two of the older explanations were
+wrong** and are corrected in D.2 (section 12, empty root directory) and H.2 (section 6,
+`DSTREAM_ID` record). Checked one by one:
 
 | Section | Compared | Result |
 |---|---|---|
@@ -875,3 +877,85 @@ lengths, then 500 long names in two directories. Confidence: high.
 - Such names make deep trees: 500 files gave 5 levels, with index nodes of 2 to
   52 children. **An index node with two children is normal.**
 - `fsck_apfs -n` exited 0.
+
+## F. Clones
+
+Commands: `clonefile(2)`, then `pwrite`, `truncate` and `unlink` with `sync` after each
+step, and every record decoded each time. Repeated: the whole sequence of 40 steps
+twice, on new images; both outputs were identical. Confidence: high.
+`fsck_apfs -n` exited 0 on all twelve images.
+
+### F.1 What is counted where
+
+There are two counts:
+
+1. **`DSTREAM_ID` record**: how many inodes use this data stream, that is, have it as
+   `private_id`.
+2. **`PHYS_EXT` record**: how many *streams* use these blocks. It is not the number of
+   files.
+
+| Step (file of 16 blocks) | source: stream, count | clone: stream, count | physical extents (offset, blocks, count) |
+|---|---|---|---|
+| created | 18, 1 | | (0, 16, 1) |
+| cloned | 18, **2** | **18**, 2 | (0, 16, **1**) |
+| write block 0 of the clone | 18, 1 | **20**, 1 | (0, 4, 1) (4, 12, **2**) (new, 4, 1) |
+| write blocks 7 and 8 | 18, 1 | 20, 1 | (0, 12, 1) (12, 4, 2) (new, 4, 1) (new, 8, 1) |
+| write block 15 | 18, 1 | 20, 1 | (0, 16, 1) (new, 4, 1) (new, 8, 1) (new, 4, 1) |
+| delete the source | | 20, 1 | only the clone's three extents |
+
+- **A clone shares the stream itself.** The new inode gets the source's `private_id`;
+  no extent record is added and no physical count changes.
+- **The first change to either file separates them.** That file gets a new stream id
+  (the next object id) with a copy of all its extent records, and then the physical
+  counts rise to 2 where blocks are still shared.
+- **Shared blocks are copied in units of 16 KiB,** aligned in the file: writing 4 KiB
+  replaced 4 blocks. This Mac's memory page is 16 KiB, so the unit may be the page
+  size; other machines were not tried.
+- Blocks that a file alone owns are overwritten in place, also in a former clone.
+- `PHYS_EXT` records split and join so that each run has one count. Neighbours with
+  the same owner and count were always one record.
+- **A physical extent's owner is not kept up to date.** Extents written after the
+  separation are owned by the *inode* id (19), not by the stream id (20). Extents left
+  by a deleted file keep its id. Do not use the owner to find a file.
+- Stream counters: `total_bytes_written` counts the bytes given to `write` and
+  is copied to the clone. `alloced_size` counts shared blocks in full for each file.
+
+### F.2 Inode flags
+
+| Flag | Set | Cleared |
+|---|---|---|
+| 0x10 (WAS_CLONED) | on both files when cloned | on a file when it is written |
+| 0x400 (WAS_EVER_CLONED) | on both files when cloned | never seen |
+
+- Deleting the other file clears neither.
+- A clone of an empty file, or of a symlink, is a plain new inode without a stream.
+  Two empty files get 0x10 but not 0x400.
+
+### F.3 Clone of a clone, and deletion
+
+*b* = clone of *a*, *c* = clone of *b*: one stream, count 3. Writing to *b* gave it its
+own stream (count 1; the others 2). *d* = clone of *b* shared *b*'s new stream. Then
+*b*, *a*, *c* and *d* were deleted in that order: a stream's records went away when
+its count reached 0, and the physical counts fell at that moment only. In the end the
+allocated block count was back at its start.
+
+Appending 2 blocks to a clone gave it its own stream and one new extent of 2 blocks, with
+the 8 old blocks at count 2. Truncating it to 3 blocks split the extent at block 3.
+
+### F.4 Directories and refused calls
+
+- `clonefile` of a directory makes new inodes for everything in it and clones each
+  file. **Hard links inside are not kept:** two links to one file became two separate
+  files with link count 1 sharing one stream (count 3 with the source).
+- A clone of a file with two links has link count 1.
+
+| Call | Result |
+|---|---|
+| target exists | EEXIST (17) |
+| a directory into itself | EINVAL (22) |
+| fifo | EINVAL (22) |
+| to another volume | EXDEV (18) |
+| source missing | ENOENT (2) |
+| source not readable | EACCES (13) |
+| symlink | clones the file it points to |
+| symlink with `CLONE_NOFOLLOW` | clones the link |
