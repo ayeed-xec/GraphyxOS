@@ -32,6 +32,8 @@ are at the top of `Docs/spec/CoreFoundation-exports.md`.
     does not define.
   - `0008-exports-swift-kept.patch` — the keys of CFURL's resource properties,
     `CFGetSystemUptime` and `CFLog1`, which the pin defines only for Swift.
+  - `0009-start-up.patch` — dyld runs `__CFInitialize`, which Apple's build names to the
+    linker, and the data of a thread is in the slot that libpthread reserves for it.
 - `Manifests/CoreFoundation/src/CFURLResource.c` — ours: the resource properties of
   CFURL, which the pin takes from Swift (see below).
 - `Manifests/CoreFoundation/manifest.toml` — every C source of the pin, the two CF-Lite

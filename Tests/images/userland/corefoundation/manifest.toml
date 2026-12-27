@@ -31,6 +31,7 @@ internal = [
     "libdispatch-headers",
     "libclosure-headers",
     "CarbonHeaders-headers",
+    "dyld-headers",
     "CoreFoundation-headers",
     "CoreFoundation",
     "ICU",

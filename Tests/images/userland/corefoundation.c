@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "crash.h"
 
 /* Compares and releases what was created; a null value is a failure. */
 static int is(CFTypeRef value, CFTypeRef expected)
@@ -307,6 +308,9 @@ static void properties(void)
     CFURLRef file = CFURLCreateFromFileSystemRepresentation(NULL, path, sizeof(path) - 1, false);
     CFURLRef folder =
         CFURLCreateWithFileSystemPath(NULL, CFSTR("/tmp"), kCFURLPOSIXPathStyle, true);
+    /* /tmp is a link to it. */
+    CFURLRef mount =
+        CFURLCreateWithFileSystemPath(NULL, CFSTR("/private/tmp"), kCFURLPOSIXPathStyle, true);
     CFURLRef missing =
         CFURLCreateWithFileSystemPath(NULL, CFSTR("/tmp/none"), kCFURLPOSIXPathStyle, false);
     CFURLRef web = CFURLCreateWithString(NULL, CFSTR("https://example.org/a"), NULL);
@@ -358,9 +362,11 @@ static void properties(void)
     CFURLClearResourcePropertyCache(file);
     CHECK(property(file, CFSTR("org.example.note")) == NULL);
 
-    CHECK(is(property(folder, kCFURLIsVolumeKey), kCFBooleanTrue));
+    CHECK(is(property(mount, kCFURLIsVolumeKey), kCFBooleanTrue));
+    CHECK(is(property(folder, kCFURLIsVolumeKey), kCFBooleanFalse));
+    CHECK(is(property(folder, kCFURLIsSymbolicLinkKey), kCFBooleanTrue));
     CHECK(is(property(file, kCFURLIsVolumeKey), kCFBooleanFalse));
-    CHECK(is(property(file, kCFURLVolumeURLKey), folder));
+    CHECK(is(property(file, kCFURLVolumeURLKey), mount));
     CHECK(is(property(file, kCFURLVolumeIsReadOnlyKey), kCFBooleanFalse));
     CHECK(is(property(file, kCFURLVolumeSupportsSymbolicLinksKey), kCFBooleanTrue));
     CHECK(is(property(file, kCFURLVolumeLocalizedFormatDescriptionKey), CFSTR("tmpfs")));
@@ -385,6 +391,7 @@ static void properties(void)
     CFRelease(date);
     CFRelease(web);
     CFRelease(missing);
+    CFRelease(mount);
     CFRelease(folder);
     CFRelease(file);
 }
@@ -430,6 +437,21 @@ static void *wake(void *loop)
     return NULL;
 }
 
+/* Another thread's loop ends with its last timer. */
+static void *lastTimer(void *argument)
+{
+    CFRunLoopTimerRef timer =
+        CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent(), 0.01, 0, 0, tick, NULL);
+
+    (void)argument;
+    fired = 0;
+    CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopDefaultMode);
+    CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 30, false) == kCFRunLoopRunFinished);
+    CHECK(fired == 3);
+    CFRelease(timer);
+    return NULL;
+}
+
 static void loops(void)
 {
     CFRunLoopRef loop = CFRunLoopGetCurrent();
@@ -450,9 +472,11 @@ static void loops(void)
 
     CHECK(loop == CFRunLoopGetMain());
     CFRunLoopAddTimer(loop, timer, kCFRunLoopDefaultMode);
-    CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5, false) == kCFRunLoopRunFinished);
+    /* The main thread's loop also serves the main queue, so it is never empty. */
+    CHECK(CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1, false) == kCFRunLoopRunTimedOut);
     CHECK(fired == 3);
     CHECK(!CFRunLoopTimerIsValid(timer));
+    CHECK(pthread_create(&thread, NULL, lastTimer, NULL) == 0 && pthread_join(thread, NULL) == 0);
 
     CHECK(source != NULL);
     if (source != NULL) {
