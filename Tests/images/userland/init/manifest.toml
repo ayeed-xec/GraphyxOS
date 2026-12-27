@@ -20,3 +20,9 @@ internal = [
     "libsyscall-headers",
     "libSystem",
 ]
+
+# The user and group database of the test root.
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/userland/etc", "$out"]

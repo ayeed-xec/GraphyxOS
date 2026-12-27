@@ -99,6 +99,7 @@ for arch in "$@"; do
 		'^init: processes exited with 0$' \
 		'^tmpfs: [0-9]+ checks, 0 failed$' \
 		'^init: tmpfs exited with 0$' \
+		'^init: mount_tmpfs exited with 0$' \
 		'^sh-ok$' \
 		'^init: sh exited with 0$' \
 		'^shell-edit: 8 checks, 0 failed$' \

@@ -23,6 +23,7 @@ int main(void)
     wchar_t w[16];
     mbstate_t st;
     size_t n;
+    char text[32];
 
     setvbuf(stdout, NULL, _IOLBF, 0);
 
@@ -104,6 +105,24 @@ int main(void)
     CHECK(setlocale(LC_CTYPE, "C") != NULL);
     CHECK(wcwidth(0x4E2D) == -1);
     CHECK(!iswalpha(0x00E9));
+
+    /* All six categories of en_US.UTF-8 load, or setlocale would refuse it. */
+    CHECK(setlocale(LC_ALL, "en_US.UTF-8") != NULL);
+    CHECK(strcmp(setlocale(LC_ALL, NULL), "en_US.UTF-8") == 0);
+    CHECK(strcmp(nl_langinfo(CODESET), "UTF-8") == 0);
+    CHECK(strcmp(nl_langinfo(YESEXPR), "^[yY].*") == 0);
+    CHECK(strcmp(nl_langinfo(MON_12), "December") == 0);
+    CHECK(strcmp(nl_langinfo(ABDAY_7), "Sat") == 0);
+    CHECK(strcmp(nl_langinfo(T_FMT_AMPM), "%I:%M:%S %p") == 0);
+    CHECK(strcmp(localeconv()->thousands_sep, ",") == 0);
+    CHECK(strcmp(localeconv()->int_curr_symbol, "USD ") == 0);
+    CHECK(localeconv()->frac_digits == 2 && localeconv()->int_n_sign_posn == 1);
+    snprintf(text, sizeof text, "%'d", 1234567);
+    CHECK(strcmp(text, "1,234,567") == 0);
+    CHECK(strcoll("a", "b") < 0 && strcoll("Z", "a") < 0 && strcoll("ab", "ab") == 0);
+    CHECK(strcoll("z", "\xc3\xa9") < 0 && strcoll("\xc3\xa9", "\xe4\xb8\xad") < 0);
+    CHECK(strcoll("\xe4\xb8\xad", "\xf0\x9f\x9a\x80") < 0);
+    CHECK(setlocale(LC_ALL, "C") != NULL);
 
     /* A locale with no file at /usr/share/locale fails to load. */
     CHECK(setlocale(LC_CTYPE, "xx_XX.UTF-8") == NULL);

@@ -3,7 +3,8 @@
 
 /*
  * /sbin/launchd of the test root. It gives the console to the programs of /bin, starts each with
- * fork and exec, and tells how it ended.
+ * fork and exec, and tells how it ended. The root is read-only, so the shell and what follows it
+ * get a tmpfs at /tmp.
  */
 
 #include <errno.h>
@@ -14,22 +15,16 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",     "hello-cli", "memory", "threads",    "queues",   "images",
-    "processes", "tmpfs",     "sh",     "shell-edit", "sh-suite", "locale",
-    "commands",
+    "hello", "hello-cli", "memory",     "threads",  "queues", "images",   "processes",
+    "tmpfs", "sh",        "shell-edit", "sh-suite", "locale", "commands",
 };
 
-static int run(const char *name)
+static int run(const char *path, const char *name, char *const argv[])
 {
-    char path[64];
-    char *const sh_arguments[] = {path, "-c", "echo sh-ok", NULL};
-    char *const arguments[] = {path, "one", "two", NULL};
-    char *const *argv = strcmp(name, "sh") == 0 ? sh_arguments : arguments;
     char *const environment[] = {"PATH=/usr/bin:/bin", "HOME=/", NULL};
     int status = 0;
     pid_t child;
 
-    snprintf(path, sizeof(path), "/bin/%s", name);
     fflush(stdout);
     child = fork();
     if (child == 0) {
@@ -50,14 +45,24 @@ static int run(const char *name)
 
 int main(void)
 {
+    static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
+    static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
 
     if (open("/dev/console", O_RDWR) != 0 || dup(0) != 1 || dup(0) != 2)
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
-    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++)
-        failed += run(programs[i]);
+    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+        char path[64];
+        char *const arguments[] = {path, "one", "two", NULL};
+        int shell = strcmp(programs[i], "sh") == 0;
+
+        if (shell)
+            failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
+        snprintf(path, sizeof(path), "/bin/%s", programs[i]);
+        failed += run(path, programs[i], shell ? sh_arguments : arguments);
+    }
     printf("init: %d of %zu programs failed\n", failed, sizeof(programs) / sizeof(programs[0]));
     fflush(stdout);
     return failed == 0 ? 42 : 44;

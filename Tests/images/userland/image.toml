@@ -23,6 +23,13 @@ components = ["dyld", "libplugin"]
 "/bin/sleep"      = "sleep"
 "/bin/cat"        = "cat"
 "/bin/rm"         = "rm"
+"/bin/rmdir"      = "rmdir"
+"/bin/chmod"      = "chmod"
+"/bin/mkdir"      = "mkdir"
+"/bin/ln"         = "ln"
+"/usr/bin/touch"  = "touch"
+"/usr/bin/true"   = "true"
+"/usr/bin/false"  = "false"
 "/usr/bin/mkfifo" = "mkfifo"
 "/usr/bin/mktemp" = "mktemp"
 "/usr/bin/env"    = "env"
@@ -40,6 +47,8 @@ components = ["dyld", "libplugin"]
 "/dev"             = "755"
 "/private/etc"     = "755"
 "/private/tmp"     = "1777"
+"/private/var/empty" = "755"
+"/private/var/root"  = "750"
 "/private/var/tmp" = "1777"
 
 [links]
@@ -54,7 +63,11 @@ components = ["dyld", "libplugin"]
 "/usr/share/terminfo" = "ncurses:gen/terminfo"
 # The FreeBSD sh test suite, run in the guest by /bin/sh-suite (Tests/images/userland/sh-suite.c).
 "/usr/share/sh-tests" = "sh:gen/sh-tests"
-# The UTF-8 LC_CTYPE generated from the Unicode data (ADR-193); en_US.UTF-8
-# has the same tables.
+# The user database getpwnam and ls read.
+"/private/etc/passwd"        = "test-init:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-init:gen/etc/master.passwd"
+"/private/etc/group"         = "test-init:gen/etc/group"
+# C.UTF-8 is the C locale with the LC_CTYPE generated from the Unicode data
+# (ADR-193); en_US.UTF-8 has all six categories (ADR-195).
 "/usr/share/locale/C.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"
-"/usr/share/locale/en_US.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"
+"/usr/share/locale/en_US.UTF-8"      = "Libc:gen/locale/en_US.UTF-8"

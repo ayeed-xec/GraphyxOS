@@ -2738,7 +2738,7 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   libedit-65 links it with `WIDECHAR` and hides its private symbols
   (`Libraries/libedit/unexports`, checked by `Tools/ci/libedit-exports.sh`); `/bin/sh`
   builds without `-Wno-` flags. `forge tic` builds `/usr/share/terminfo` (2,611
-  files) with the host `tic -x` and drops the 22 uppercase names. (The built-in
+  files) with the host `tic -x` and dropped the 22 uppercase names until ADR-195. (The built-in
   in-memory C.UTF-8 locale was replaced by generated locale data; see step 2b.)
   `Tests/images/userland/shell-edit.c` drives `/bin/sh -i` over the console with
   TIOCSTI (8 checks: insert, cursor-left, UTF-8 insert and erase, history recall,

@@ -41,13 +41,6 @@ static size_t out_len;
 static char tty_buf[4096];
 static size_t tty_len;
 
-static void sleep_ms(int ms)
-{
-    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
-
-    nanosleep(&ts, NULL);
-}
-
 static void pump(int timeout_ms)
 {
     struct pollfd fds[2] = {{out_fd, POLLIN, 0}, {tty_fd, POLLIN, 0}};
@@ -76,7 +69,9 @@ static void pump(int timeout_ms)
 }
 
 /* libedit puts the tty into one-character mode (no ICANON, no ECHO) while it
- * reads a line and restores it while the shell runs the command. */
+ * reads a line and restores it while the shell runs the command. It changes the
+ * mode with TCSADRAIN, which waits until the terminal has taken the prompt, so
+ * this has to read like a terminal while it waits. */
 static int wait_raw(int timeout_ms)
 {
     for (int waited = 0; waited < timeout_ms; waited += 5) {
@@ -84,7 +79,7 @@ static int wait_raw(int timeout_ms)
 
         if (tcgetattr(tty_fd, &t) == 0 && (t.c_lflag & (ICANON | ECHO)) == 0)
             return 1;
-        sleep_ms(5);
+        pump(5);
     }
     return 0;
 }

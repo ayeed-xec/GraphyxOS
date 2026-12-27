@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * ls -le with a named ACL entry, dd's human-readable summary and grep on
- * gzip, bzip2 and xz files (ADR-190, ADR-194).
+ * ls -le with a named ACL entry, dd's human-readable summary, grep on gzip,
+ * bzip2 and xz files, and which processes sh leaves out or keeps (ADR-194).
  */
 
 #include "check.h"
@@ -87,14 +87,11 @@ static int write_file(const char *path, const void *data, size_t len)
 
 static void check_acl(void)
 {
-    static const char passwd[] = "root:x:0:0:root:/root:/bin/sh\n"
-                                 "nobody:x:-2:-2:nobody:/var/empty:/usr/bin/false\n";
     const char *path = "/private/tmp/commands-acl";
     acl_t acl;
     struct result r;
     char *ls_argv[] = {"/bin/ls", "-le", (char *)path, NULL};
 
-    CHECK(write_file("/private/etc/passwd", passwd, sizeof(passwd) - 1) == 0);
     CHECK(write_file(path, "acl\n", 4) == 0);
     acl = acl_from_text("user:root:allow:read,group:wheel:allow:read");
     CHECK(acl != NULL);
@@ -181,8 +178,36 @@ static void check_grep_format(const char *path, int format)
     unlink(path);
 }
 
+/* execution/fork1.0 and fork2.0 of the sh suite, with the names macOS's ps
+ * prints for comm: argv[0], where FreeBSD's prints the name of the file. */
+static void check_forks(void)
+{
+    static const struct {
+        const char *script, *want;
+    } cases[] = {
+        {"ps -p $$ -o comm=", "ps"},
+        {"ps -p $$ -o comm=; :", "/bin/sh"},
+        {"(/bin/sleep 5)& sleep 0.5; ps -p $! -o comm=; kill $!", "/bin/sleep"},
+        {"{ trap 'echo trapped' EXIT; (/usr/bin/true); } & wait", "trapped"},
+    };
+
+    setenv("PATH", "/usr/bin:/bin", 1);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct result r;
+        char *argv[] = {"/bin/sh", "-c", (char *)cases[i].script, NULL};
+
+        run(argv, &r);
+        r.out[strcspn(r.out, " \n")] = '\0';
+        CHECK(r.status == 0);
+        CHECK(strcmp(r.out, cases[i].want) == 0);
+        if (strcmp(r.out, cases[i].want) != 0)
+            printf("commands: %s: %s\n", cases[i].script, r.out);
+    }
+}
+
 int main(void)
 {
+    check_forks();
     check_acl();
     check_dd();
     check_grep_format("/private/tmp/commands-grep.gz", 0);

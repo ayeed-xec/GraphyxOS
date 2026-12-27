@@ -6,8 +6,8 @@
  * image's /bin/sh. A test file's suffix is the exit status it must end with;
  * a .stdout or .stderr file beside it is what it must print. A test that does
  * not pass is skipped only when it is named in allowed_skips, which gives the
- * reason the minimal image cannot pass it (ADR-192); any other test that does
- * not pass is a failure.
+ * reason it cannot pass here (ADR-195). Any other test that does not pass is a
+ * failure, and so is a named one that passes or that the suite no longer has.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -24,7 +24,10 @@
 
 #define SUITE_DIR "/usr/share/sh-tests"
 #define CAPTURE_MAX (256 * 1024)
-#define TEST_TIMEOUT_MS 5000
+/* Only for a test that hangs. On an emulated CPU each sh takes over 0.1 s to
+ * start and a few tests start dozens, so the slowest are printed at the end. */
+#define TEST_TIMEOUT_MS 60000
+#define SLOWEST 5
 
 struct allowed_skip {
     const char *name;
@@ -34,10 +37,9 @@ struct allowed_skip {
 static const struct allowed_skip allowed_skips[] = {
     {"builtins/command7.0", "FreeBSD's /libexec/ld-elf.so.1 is not in the image"},
     {"builtins/locale1.0", "the nl_NL.ISO8859-1 messages are not in the image"},
-    {"builtins/trap1.0", "/usr/bin/true and /usr/bin/false are not in the image"},
     {"builtins/type2.0", "FreeBSD's /libexec/ld-elf.so.1 is not in the image"},
-    {"execution/redir1.0", "rmdir is not in the image"},
-    {"expansion/length8.0", "the en_US.ISO8859-1 LC_CTYPE is not in the image"},
+    {"execution/fork1.0", "ps -o comm= prints argv[0], /bin/sh, on macOS; commands.c checks it"},
+    {"execution/fork2.0", "ps -o comm= prints argv[0], /bin/sleep, on macOS; commands.c checks it"},
 };
 
 static const struct allowed_skip *find_allowed_skip(const char *rel)
@@ -339,6 +341,10 @@ static int first_difference(const char *want, size_t wlen, const char *got, size
 int main(int argc, char **argv)
 {
     struct bytes fixture;
+    struct {
+        const char *name;
+        long ms;
+    } slowest[SLOWEST] = {{NULL, 0}};
     int failed = 0, skipped = 0, passed = 0;
     size_t i;
 
@@ -355,13 +361,23 @@ int main(int argc, char **argv)
         const struct allowed_skip *skip;
         int expected = atoi(dot + 1);
         int timed_out = 0;
+        long begin = now_ms();
         int status = run_shell(path, &timed_out);
+        long took = now_ms() - begin;
         int got;
         char why[128];
         size_t len;
         char *fixture_path;
         int rc;
 
+        for (size_t slot = 0; slot < SLOWEST; slot++) {
+            if (took <= slowest[slot].ms)
+                continue;
+            memmove(&slowest[slot + 1], &slowest[slot], (SLOWEST - 1 - slot) * sizeof(slowest[0]));
+            slowest[slot].name = rel;
+            slowest[slot].ms = took;
+            break;
+        }
         if (timed_out) {
             snprintf(why, sizeof(why), "timed out after %d ms", TEST_TIMEOUT_MS);
         }
@@ -394,12 +410,14 @@ int main(int argc, char **argv)
                 free(fixture_path);
             }
         }
-        if (why[0] == '\0') {
+        skip = find_allowed_skip(rel);
+        if (skip != NULL && why[0] == '\0')
+            snprintf(why, sizeof(why), "passes, so it must leave allowed_skips");
+        else if (why[0] == '\0') {
             passed++;
             continue;
         }
-        skip = find_allowed_skip(rel);
-        if (skip != NULL) {
+        else if (skip != NULL) {
             printf("sh-suite: skip %s: %s\n", rel, skip->reason);
             skipped++;
             continue;
@@ -409,6 +427,12 @@ int main(int argc, char **argv)
             printf("sh-suite:   stderr: %.200s\n", err.p);
         failed++;
     }
+    if (skipped != (int)(sizeof(allowed_skips) / sizeof(allowed_skips[0]))) {
+        printf("sh-suite: FAIL allowed_skips names a test that was not skipped\n");
+        failed += failed == 0;
+    }
+    for (i = 0; i < SLOWEST && slowest[i].name != NULL; i++)
+        printf("sh-suite: %s took %ld ms\n", slowest[i].name, slowest[i].ms);
     printf("sh-suite: %d tests, %d failed, %d skipped\n", passed + failed + skipped, failed,
            skipped);
     return (failed == 0 ? 0 : 1);

@@ -4844,8 +4844,47 @@ not pass and is not named there is a failure.
 *Consequences.* ASCII-only ctype tables are no longer accepted as UTF-8 locale
 data; the generated `LC_CTYPE` is 56,688 bytes and is built by the Libc manifest
 generate edge. The skip list is checked against the image's contents: adding a
-command that removes a skip needs that entry removed too, though an unused entry
-does not fail the suite.
+command that removes a skip needs that entry removed too (ADR-195 makes an unused
+entry fail the suite).
+
+### ADR-194 — `ls`, `dd` and `grep` keep every feature, so their libraries are built
+
+**Accepted (2026-12-27).** Apple's `ls` and `dd` link `libutil` (`humanize_number`,
+`expand_number`), and `grep` links zlib, bzip2 and liblzma to search compressed files.
+Dropping those parts was tried and taken back: a macOS script that relies on them would
+fail. `libutil`, `zlib`, `bzip2` and `xz` are components of their own, with the names macOS
+gives them, and `Libraries/xz` holds only the files of `liblzma` that are public domain or
+0BSD (ADR-17). `Tests/images/userland/commands.c` runs the features on GRAPHYX.
+
+### ADR-195 — The terminal database, the locale and the accounts lie where macOS has them
+
+**Accepted (2026-12-27).** Booting the shell showed three places where data was present and
+never found.
+
+*Terminal database.* macOS volumes are case-insensitive, so its ncurses is configured
+without `MIXEDCASE_FILENAMES` and opens `/usr/share/terminfo/78/xterm`: the directory is
+the code of the first character. `forge tic` ran the host's `tic`, which writes Linux's
+`x/xterm`, so no entry was ever found, `libedit` fell back to its built-in arrow keys, and
+Delete typed `~`. `forge tic` now writes the names macOS has. `N/…` and `n/…` no longer
+collide, so the 22 entries that ADR-191 dropped are back; two names of one directory that
+differ only by case are an error.
+
+*Locale.* `setlocale(LC_ALL, …)` takes a locale only when all six categories load.
+`en_US.UTF-8` had `LC_CTYPE` alone, so the shell stayed in the C locale and `$'\u20ac'`
+printed nothing useful. `forge locale` writes all six. `C.UTF-8` needs `LC_CTYPE` only,
+because Libc gives every `C.` name the C locale's other five. `LC_COLLATE` orders by code
+point. *Not yet:* an order by language, which needs the CLDR collation data.
+
+*Accounts.* `getpwnam` reads `/etc/master.passwd` for the superuser and `/etc/passwd` for
+the rest. The test root has both and `/etc/group`, with macOS's ids for `root`, `daemon`,
+`nobody`, `wheel` and `staff`. A whole system's database comes with its own image.
+
+*The shell's test suite.* The limit of a test is 60 s and only ends one that hangs: 5 s was
+less than the tests that start dozens of shells take on an emulated CPU. The suite prints
+the slowest. A test may be skipped only by name, with the reason, and the suite now fails
+when a named test passes or is gone. `execution/fork1.0` and `fork2.0` are named because
+they want FreeBSD's `ps -o comm=`, the file's name; macOS's prints `argv[0]`.
+`commands.c` runs the same checks with macOS's answers.
 
 ### ADR-200 — `tmpfs.kext`: a file system in memory, for `/tmp` and the like
 
