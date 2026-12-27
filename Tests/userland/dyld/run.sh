@@ -124,7 +124,7 @@ link_subset() {
 
 # static_archives <build-dir>
 static_archives() {
-    local a="$1/libcxx/libc++.a" b="$1/libcxxabi/libc++abi.a"
+    local a="$1/libcxx_static/libc++.a" b="$1/libcxxabi_static/libc++abi.a"
     [ -s "$a" ] && [ -s "$b" ] &&
         [ "$(llvm-ar t "$a" | wc -l)" -gt 0 ] &&
         [ "$(llvm-ar t "$b" | wc -l)" -gt 0 ]
@@ -137,7 +137,7 @@ for arch in x86_64 arm64; do
     esac
     build=$out/$arch-graphyx
     if ! BUILD_DIR=$out "$FORGE" --root "$root" build -t "$arch-graphyx" \
-        dyld libdyld libcxx libcxxabi \
+        dyld libdyld libcxx_static libcxxabi_static \
         Libc libclosure libdispatch libmalloc libplatform libpthread \
         libsyscall >"$out/$arch.log" 2>&1; then
         tail -n 20 "$out/$arch.log" >&2

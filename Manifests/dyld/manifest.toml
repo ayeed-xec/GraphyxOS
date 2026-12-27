@@ -122,8 +122,8 @@ libs = ["dyld"]
 [deps]
 internal = [
     "libmach_o",
-    "libcxx",
-    "libcxxabi",
+    "libcxx_static",
+    "libcxxabi_static",
     "libCrashReporterClient",
     "libplatform_dyld",
     "libpthread_static",
