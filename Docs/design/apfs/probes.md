@@ -687,3 +687,101 @@ chunk, and new copies of the changed trees up to both object maps.
   for three: it counts objects written.
 - The order of the writes inside a checkpoint is unknown. Polling the image every
   4 ms showed only complete checkpoints.
+
+## D. Crash recovery
+
+Commands: a 64 MiB image with ten files, each added in its own checkpoint, copied
+while mounted. Its ring holds xids 10 to 13. For each case one byte was changed at
+offset 2000 of a block in a fresh copy ("damaged"), or the block was zeroed. Then
+`fsck_apfs -n`, a read-only mount and a read-write mount (`diskutil mount`). The files
+present show which checkpoint was mounted.
+Repeated: each case mounted twice, once read-only and once read-write; seven
+of them again on a cleanly unmounted image with the same outcome. Confidence: high.
+
+### D.1 Results
+
+"-1" means the checkpoint before the newest one was mounted.
+
+| Damage in the newest checkpoint | `fsck_apfs -n` | mounts |
+|---|---|---|
+| none | 0 | newest |
+| container superblock damaged, or zeroed | 0 | -1 |
+| container superblock with a wrong magic and a correct checksum | 0 | -1 |
+| checkpoint map damaged, or zeroed | 0 | -1 |
+| checkpoint map without its LAST flag, checksum correct | 0 | -1 |
+| checkpoint map with xid + 1, checksum correct | 0 | -1 |
+| two newest container superblocks | 0 | -2 |
+| newest superblock, and the map of the one before | 0 | -2 |
+| three newest container superblocks | **8**, "Space manager is invalid" | -3, but see D.3 |
+| all superblocks, or all maps, in the ring | 8, "Most recent checkpoint is invalid" | no volume appears |
+| space manager | 0 | -1 |
+| reaper | 0 | -1 |
+| pool free queue, or main free queue | **8** | -1 |
+| container object map, or its tree | 0 | -1 |
+| volume superblock | 0 | -1 |
+| volume object map, or its tree | **8** | -1 |
+| FS-tree root | **8** | -1 |
+| extent-reference tree | **8** | -1 |
+| snapshot tree (one block shared by every checkpoint) | 8 | mount fails |
+| CIB | **8** | -1 |
+| chunk bitmap (has no checksum) | 8, "overallocation detected" | newest |
+| pool bitmap (has no checksum; the changed bit was beyond its used part) | 0 | newest |
+| block 0 damaged, or zeroed | 8, "Container superblock is invalid" | no volume appears |
+
+- **Mount falls back in more cases than `fsck_apfs -n`.** fsck chooses a checkpoint
+  by the ring, the space manager, the reaper, the container object map and the
+  volume superblock. Damage below that is an error for fsck, while mount goes
+  back one checkpoint.
+- **Block 0 is required.** With a good ring but a bad block 0 nothing mounts.
+- `fsck_apfs -n` can exit 0 on an image that lost its newest checkpoint. Its text then
+  has `error:` or `warning:` lines, except when the superblock was zeroed: that
+  left no trace in the text. A test that wants the newest checkpoint must read
+  the text as well, and compare the contents.
+- fsck exits 0 on changed file data. APFS keeps no checksum of it, and `read`
+  returned the changed byte without an error (once).
+
+### D.2 Mount checks the whole tree
+
+Commands: one damaged leaf in images with 191, 224 and 6475 FS-tree leaves.
+Repeated: 21 leaves. Confidence: high.
+
+- **At mount every FS-tree node of a checkpoint is checked, and the newest
+  checkpoint in which all are good is used.** A damaged leaf that only the newest
+  three checkpoints contained made mount go back four, to an empty volume.
+  Nothing told the user. With 100,000 files the same happened.
+- If the damaged FS-tree leaf is in every checkpoint of the ring, the **newest**
+  one is mounted all the same. The exception was the first leaf of the tree, which
+  holds the root directory: there mount failed.
+- Reading such a volume, repeated twice:
+
+| Damaged | `readdir` | `stat` of the files it held |
+|---|---|---|
+| leaf with 14 inodes | complete | **ENOENT** for the 14 |
+| leaf with 74 directory entries | **stops early without an error** (1500 of 3002 names) | ENOENT for 75 |
+| level-1 index node | complete | ENOENT for 397, EILSEQ (92) for one open |
+
+- Creating other files and `sync` still worked on such a volume. `unlink` of a file
+  whose inode was in the damaged leaf returned ENOENT.
+
+This corrects section 12, which says the root directory "lists empty" after damage
+to the FS root. That image had an empty checkpoint in its ring, so an empty listing
+is what a fallback shows.
+
+### D.3 How deep a fallback can go
+
+- Mounting after a fallback writes nothing by itself. The next checkpoint takes
+  xid = (mounted xid + 1), so **an xid can be used twice**, and it takes the ring
+  position after the mounted one. The unusable newer checkpoint is overwritten there
+  (2 cases followed block by block).
+- **-3 was not safe.** Three transactions later the pool blocks of that
+  checkpoint had been reused (B.2). It mounted read-write and reads worked, but
+  `F_FULLFSYNC` and a new file gave ENOSPC, `fsync` and `sync` reported success, and
+  **a file written there was gone after a remount** (twice).
+- An old checkpoint can also point at newer objects. 256 MiB image, a 100 MiB file
+  deleted in xid 4, one small file made after it, then a fallback from xid 6 to 3:
+  the blocks that held checkpoint 3's trees now held those of xid 5, valid
+  and at the same addresses. Mount accepted them and showed the files of xid 5.
+  `fsck_apfs -n` exited 8. A reader of ours should refuse an object whose xid is
+  newer than its checkpoint.
+- In 12 fallbacks of one to three steps around large deletes, file data was intact
+  in every file that was visible.
