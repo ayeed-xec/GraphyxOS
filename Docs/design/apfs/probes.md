@@ -1146,7 +1146,7 @@ Repeated: once each. Confidence: high.
 
 Invented passwords on our own images. No attempt was made to find a cipher or a key
 derivation; both are **unknown**. Repeated: the format case, the password change and the
-added volume once each, in-place encryption twice. Confidence: high for the
+added volume once each, in-place encryption on battery twice, on power once. Confidence: high for the
 fields, which are read from plain blocks.
 
 ### J.1 An encrypted volume
@@ -1206,17 +1206,24 @@ then 40 MiB of files.
   0x1 → **0x8 at once**, `apfs_incompatible_features` 0x1 → **0x5** (bit 0x4, ENC_ROLLED), and
   `apfs_er_state_oid`, which is a **block address**. All FS-tree nodes were rewritten
   encrypted.
-- Then the file data is converted in the background. **This Mac ran on battery, and
-  macOS showed "Encryption Progress: 12.0% (Paused)"** for the whole time, 232 s and
-  220 s. The end of the conversion was not seen.
+- Then the file data is converted in the background. **On battery macOS showed "Encryption
+  Progress: 12.0% (Paused)"** for as long as we watched, 232 s and 220 s.
+- **On power the same image finished**: 40 MiB in 5.7 s and 41 checkpoints (once). At the end
+  `apfs_er_state_oid` is 0, `fs_flags` 0x8, incompatible features still 0x5, and no
+  searched plain text was left, old or new.
 - While it is paused, old file data and **the contents and names of deleted files stay
   readable on the image**. New files are written encrypted. All content read back correctly,
   also after a remount.
 - The state object: type 0x18, checksum valid, magic `BALF`, version 2. Words of 8 bytes from offset
   40, while paused: 0x1029, 0, 0x10, 0x100000, 0x100, 0x2801, a bitmap address, 0x13.
-  Block types 0x19, 0x1a, 0x1b and 0x1c appear with it.
-- `decryptVolume` during the conversion is refused: exit 1, error -69573. Decryption was
-  not observed.
+  Block types 0x19, 0x1a, 0x1b and 0x1c appear with it. While it runs, the word at offset 64
+  is the number of bytes done and the one at 72 the same in blocks; the one at 80 is the
+  number of blocks to do.
+- `decryptVolume` during a paused conversion is refused: exit 1, error -69573. After the end it
+  worked (once): 2.3 s, 41 checkpoints, `fs_flags` 0x8 → 0x1 and state object 0 at
+  the end. While it runs, the first word is 0x5022 instead of 0x1021. **0x4 of the
+  incompatible features and `nx_flags` 0x4 stay set**, so neither says that the volume is
+  encrypted now. All content read back, and `fsck_apfs -n` exited 0.
 - So `fs_flags` alone does not say that all data is encrypted. Bit 0x4 of the
   incompatible features with a non-zero `apfs_er_state_oid` marks a volume in between.
 
@@ -1616,4 +1623,3 @@ string in the superblock), `Statistics`.
 - **Seals, firmlinks:** their bytes (A-7, K.10).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
   16 KiB steps of K.2 match its page size, and the speeds of N.
-
