@@ -74,6 +74,7 @@ comp  Libraries/libhello
 comp  Libraries/libedit
 comp  Libraries/ncurses
 comp  Libraries/libutil
+comp  Libraries/libxo
 comp  Libraries/zlib
 comp  Libraries/bzip2
 comp  Libraries/xz

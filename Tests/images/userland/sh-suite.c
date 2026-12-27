@@ -28,6 +28,7 @@
  * start and a few tests start dozens, so the slowest are printed at the end. */
 #define TEST_TIMEOUT_MS 60000
 #define SLOWEST 5
+#define FIFO_RACE_RUNS 10
 
 struct allowed_skip {
     const char *name;
@@ -40,6 +41,7 @@ static const struct allowed_skip allowed_skips[] = {
     {"builtins/type2.0", "FreeBSD's /libexec/ld-elf.so.1 is not in the image"},
     {"execution/fork1.0", "ps -o comm= prints argv[0], /bin/sh, on macOS; commands.c checks it"},
     {"execution/fork2.0", "ps -o comm= prints argv[0], /bin/sleep, on macOS; commands.c checks it"},
+    {"expansion/pathname6.0", "FreeBSD's en_US.US-ASCII sort order is not in the image"},
 };
 
 static const struct allowed_skip *find_allowed_skip(const char *rel)
@@ -259,7 +261,8 @@ static int run_shell(const char *path, int *timed_out)
         close(ep[1]);
         setenv("SH", "/bin/sh", 1);
         setenv("LC_ALL", "C", 1);
-        setenv("TMPDIR", "/tmp", 1);
+        /* Not /tmp, a link: cd1.0 and cd2.0 compare TMPDIR with the physical path. */
+        setenv("TMPDIR", "/private/tmp", 1);
         setenv("PATH", "/usr/bin:/bin", 1);
         setenv("HOME", "/", 1);
         if (chdir("/tmp") != 0)
@@ -318,6 +321,19 @@ static int run_shell(const char *path, int *timed_out)
     return (status);
 }
 
+/*
+ * wait4.0 and wait5.0 signal a shell that has just been woken from opening a FIFO.
+ * If the signal gets there first the open fails with EINTR, on macOS too: xnu's
+ * msleep delivers a signal before the event that ended the sleep. Such a run never
+ * reached the wait it is about, so it is made again.
+ */
+static int lost_fifo_race(const char *rel)
+{
+    if (strcmp(rel, "builtins/wait4.0") != 0 && strcmp(rel, "builtins/wait5.0") != 0)
+        return (0);
+    return (err.len > 0 && strstr(err.p, "cannot open fifo1: Interrupted system call") != NULL);
+}
+
 static const char *relative(const char *path)
 {
     size_t n = strlen(SUITE_DIR);
@@ -363,13 +379,18 @@ int main(int argc, char **argv)
         int timed_out = 0;
         long begin = now_ms();
         int status = run_shell(path, &timed_out);
-        long took = now_ms() - begin;
+        long took;
         int got;
         char why[128];
         size_t len;
         char *fixture_path;
         int rc;
 
+        for (int run = 1; run < FIFO_RACE_RUNS && !timed_out && lost_fifo_race(rel); run++) {
+            printf("sh-suite: again %s: a signal interrupted its open\n", rel);
+            status = run_shell(path, &timed_out);
+        }
+        took = now_ms() - begin;
         for (size_t slot = 0; slot < SLOWEST; slot++) {
             if (took <= slowest[slot].ms)
                 continue;

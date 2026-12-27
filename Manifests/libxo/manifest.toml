@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/lib/libxo.dylib: libxo 1.6.0, the text, XML, JSON and HTML output of wc,
+# df, w and last.
+name    = "libxo"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+
+private_headers = true
+
+source_root = "Libraries/libxo"
+sources = [
+    "libxo/libxo.c",
+    "libxo/xo_encoder.c",
+    "libxo/xo_syslog.c",
+]
+
+install_name          = "/usr/lib/libxo.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+
+include_dirs = ["libxo"]
+install_list = "Manifests/libxo/install.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# configure's output, which is ours.
+[[generate]]
+outputs = ["xo_config.h"]
+tool = "forge"
+argv = ["stage", "$tree/Manifests/libxo/include/xo_config.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DXO_ENCODERDIR=\"/usr/lib/libxo/encoder\""]
+
+[flags.arm64-graphyx]
+cflags = ["-DXO_ENCODERDIR=\"/usr/lib/libxo/encoder\""]
+
+[exports]
+libs    = ["libxo.dylib"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libSystem-headers", "dyld-headers", "libsystem_info", "libutil", "libSystem"]

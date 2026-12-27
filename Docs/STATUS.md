@@ -2772,3 +2772,11 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   shellcheck exit 0, `cargo test` for Tools/forge 264 passed, 0 failed.
   Not run here: the QEMU boot of the new smokes (CI's boot job runs them), and the
   sh-suite skip table was checked with a host model of the guest image, not in it.
+- A2 shell step 3 (2026-12-27): the shell and its commands run on GRAPHYX, on x86_64 and
+  arm64, under QEMU (ADR-194, ADR-195). `Tests/boot/smoke-userland.sh` starts 13 programs
+  and every one exits 0: `sh-suite` runs FreeBSD's 467 tests of `sh`, of which 6 are
+  skipped by name and none fails; `shell-edit` types at the console (8 checks, Delete
+  among them); `locale` checks the UTF-8 locales (70); `commands` checks the options that
+  scripts use (37); `tmpfs` checks `/private/tmp` (240). The image has 20 commands, among
+  them `ls`, `cat`, `rm`, `grep`, `ps`, `dd`, `id` and `wc`. *Not yet:* job control is
+  not tested, and `libutil`'s `realhostname` waits for the resolver.

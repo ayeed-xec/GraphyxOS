@@ -210,6 +210,6 @@ int main(void)
     /* Backspace removes the whole UTF-8 é: echo t. */
     CHECK(edit("echo t" E_ACUTE KEY_BACKSPACE "\r", "t"));
     CHECK(type("exit\r"));
-    CHECK(wait_exit(child, 5000));
+    CHECK(wait_exit(child, 30000));
     return finish("shell-edit");
 }

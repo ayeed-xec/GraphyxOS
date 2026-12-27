@@ -93,7 +93,9 @@ static void check_acl(void)
     char *ls_argv[] = {"/bin/ls", "-le", (char *)path, NULL};
 
     CHECK(write_file(path, "acl\n", 4) == 0);
-    acl = acl_from_text("user:root:allow:read,group:wheel:allow:read");
+    acl = acl_from_text("!#acl 1\n"
+                        "user::root::allow:read\n"
+                        "group::wheel::deny:write\n");
     CHECK(acl != NULL);
     if (acl != NULL) {
         CHECK(acl_set_file(path, ACL_TYPE_EXTENDED, acl) == 0);
@@ -101,9 +103,8 @@ static void check_acl(void)
     }
     run(ls_argv, &r);
     CHECK(r.status == 0);
-    CHECK(strstr(r.out, "user:root") != NULL);
-    CHECK(strstr(r.out, "allow") != NULL);
-    CHECK(strstr(r.out, "read") != NULL);
+    CHECK(strstr(r.out, " 0: user:root allow read\n") != NULL);
+    CHECK(strstr(r.out, " 1: group:wheel deny write\n") != NULL);
     unlink(path);
 }
 
@@ -116,26 +117,33 @@ static void check_dd(void)
     char *dd_argv[] = {"/bin/dd",
                        "if=/private/tmp/commands-dd-in",
                        "of=/private/tmp/commands-dd-out",
-                       "bs=4096",
+                       "bs=4k",
                        "count=1",
                        NULL};
+    char *ls_argv[] = {"/bin/ls", "-lh", (char *)out, NULL};
 
     memset(data, 'd', sizeof(data));
     CHECK(write_file(in, data, sizeof(data)) == 0);
     run(dd_argv, &r);
     CHECK(r.status == 0);
-    CHECK(strstr(r.out, "4096 bytes (4.1 kB, 4.0 KiB) transferred") != NULL);
+    CHECK(strstr(r.out, "4096 bytes transferred in ") != NULL);
+    run(ls_argv, &r);
+    CHECK(r.status == 0);
+    CHECK(strstr(r.out, " 4.0K ") != NULL);
     unlink(in);
     unlink(out);
 }
 
+/* grep reads a compressed file with the option for its format, as macOS's
+ * zgrep, bzgrep and xzgrep do by their names. */
 static void check_grep_format(const char *path, int format)
 {
+    static char *const options[] = {"-Z", "-J", "-X"};
     static const char text[] = "alpha\nneedle-line\nomega\n";
     struct result r;
     int err;
-    char *grep_argv[] = {"/usr/bin/grep", "needle", (char *)path, NULL};
-    char *miss_argv[] = {"/usr/bin/grep", "absent", (char *)path, NULL};
+    char *grep_argv[] = {"/usr/bin/grep", options[format], "needle", (char *)path, NULL};
+    char *miss_argv[] = {"/usr/bin/grep", options[format], "absent", (char *)path, NULL};
 
     if (format == 0) {
         gzFile gz = gzopen(path, "wb");
@@ -172,7 +180,7 @@ static void check_grep_format(const char *path, int format)
 
     run(grep_argv, &r);
     CHECK(r.status == 0);
-    CHECK(strstr(r.out, "needle-line") != NULL);
+    CHECK(strcmp(r.out, "needle-line\n") == 0);
     run(miss_argv, &r);
     CHECK(r.status == 1);
     unlink(path);

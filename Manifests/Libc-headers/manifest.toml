@@ -81,3 +81,15 @@ argv    = ["stage", "$tree/Libraries/libremovefile/checkint.h", "$out"]
 outputs = ["removefile.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Libraries/libremovefile/removefile.h", "$out"]
+
+# copyfile(3), the same way: libc++'s <filesystem> copies files with it.
+[[generate]]
+outputs = ["copyfile.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libcopyfile/copyfile.h", "$out"]
+
+# getaddrinfo(3) and the host database, from Libinfo.
+[[generate]]
+outputs = ["netdb.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/lookup.subproj/netdb.h", "$out"]

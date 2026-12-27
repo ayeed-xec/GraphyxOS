@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: Juniper/libxo.git
+* Upstream URL: https://github.com/Juniper/libxo
+* Tag: 1.6.0
+* Commit: eb95553147d020b8e1bd04797e757cb1fc8f787f
+* Files vendored: libxo/ with the licence and the README; the autoconf files, the
+  documentation, the tests, the plug-in encoders, and the xo, xohtml, xolint and
+  xopo programs are pruned
+* License: BSD-2-Clause (Copyright)
+* Local patches: none
+* Why upstream: macOS 26.5 has /usr/lib/libxo.dylib, which wc, df, w and last
+  link, and Apple does not publish it. xo_config.h, which configure writes, is
+  ours (Manifests/libxo/include).

@@ -156,6 +156,7 @@ graphyx/
 │   ├── libedit/                  Apple's libedit-65 line editing and history, vendored
 │   ├── ncurses/                  Apple's ncurses-79, widec libncurses.5.4.dylib (Docs/spec/ncurses-26.5.md)
 │   ├── libutil/                  Apple's libutil-73, libutil.dylib (humanize_number and friends)
+│   ├── libxo/                    libxo 1.6.0, libxo.dylib (text, XML and JSON output of wc and df)
 │   ├── zlib/                     Apple's zlib-100.120.1, libz.1.dylib
 │   ├── bzip2/                    Apple's bzip2-49, libbz2.1.0.dylib
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib

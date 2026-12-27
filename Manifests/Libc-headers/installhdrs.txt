@@ -228,6 +228,8 @@ strip //Begin-Libc //End-Libc
 * - usr/include/servers/bootstrap.h gen:servers/bootstrap.h
 * - usr/include/checkint.h gen:checkint.h
 * - usr/include/removefile.h gen:removefile.h
+* - usr/include/copyfile.h gen:copyfile.h
+* - usr/include/netdb.h gen:netdb.h
 * - usr/include/membership.h gen:membership.h
 * - usr/include/membershipPriv.h gen:membershipPriv.h
 * - usr/include/asl.h gen:asl.h

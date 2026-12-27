@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/bin/id from apple-oss-distributions/shell_cmds-329, with the audit
+# session (-A) as macOS has it. id is also whoami and groups.
+name    = "id"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "working"
+kind    = "executable"
+
+source_root = "Commands/shell_cmds"
+sources = ["id/id.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-DUSE_BSM_AUDIT"]
+
+[flags.arm64-graphyx]
+cflags = ["-DUSE_BSM_AUDIT"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libpthread-headers", "libmalloc-headers", "libsyscall-headers", "libsystem_m-headers", "libSystem-headers", "libSystem"]

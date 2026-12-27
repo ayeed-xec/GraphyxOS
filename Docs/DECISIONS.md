@@ -4856,6 +4856,11 @@ fail. `libutil`, `zlib`, `bzip2` and `xz` are components of their own, with the 
 gives them, and `Libraries/xz` holds only the files of `liblzma` that are public domain or
 0BSD (ADR-17). `Tests/images/userland/commands.c` runs the features on GRAPHYX.
 
+`wc` links `libxo`, for `--libxo`. macOS has `/usr/lib/libxo.dylib` and Apple does not
+publish it, so `Libraries/libxo` is Juniper's own release (BSD-2-Clause), the library
+alone. `Manifests/libxo/include/xo_config.h` states what its configure script finds on
+macOS.
+
 ### ADR-195 — The terminal database, the locale and the accounts lie where macOS has them
 
 **Accepted (2026-12-27).** Booting the shell showed three places where data was present and

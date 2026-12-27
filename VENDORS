@@ -621,6 +621,17 @@ license    = "APSL-2.0"
 provenance = "Manifests/libutil/PROVENANCE"
 
 [[vendor]]
+name       = "libxo"
+path       = "Libraries/libxo"
+upstream   = "https://github.com/Juniper/libxo"
+tag        = "1.6.0"
+commit     = "eb95553147d020b8e1bd04797e757cb1fc8f787f"
+tree       = "d6f3b57b46a4f200b6cf163e209d9d5def97db4f"
+license    = "BSD-2-Clause"
+provenance = "Manifests/libxo/PROVENANCE"
+prune      = [".gitignore", ".travis.yml", "INSTALL.md", "Makefile.am", "bin", "build", "configure.ac", "doc", "encoder", "libxo-config.in", "packaging", "patches", "tests", "warnings.mk", "xo", "xohtml", "xolint", "xopo"]
+
+[[vendor]]
 name       = "zlib"
 path       = "Libraries/zlib"
 upstream   = "https://github.com/apple-oss-distributions/zlib"

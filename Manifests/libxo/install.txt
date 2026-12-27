@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libxo's public headers, in the format Tools/forge/src/install.rs parses:
+# arch, flags, destination, source.
+
+* - usr/include/libxo/xo.h libxo/xo.h
+* - usr/include/libxo/xo_encoder.h libxo/xo_encoder.h
