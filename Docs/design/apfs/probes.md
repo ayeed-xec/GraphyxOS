@@ -1365,7 +1365,8 @@ volume filled.
   both have feature 0x10 (VOLGRP_SYSTEM_INO_SPACE). Without a group the field is zero.
 - A volume with role S numbers its new inodes from 1152921500311879696 (0x0fffffff00000010).
 - After a *failed* `-groupWith` macOS did not let go of the image any more: `hdiutil
-  detach` gave "Resource busy" 3 times of 3, also with `-force`.
+  detach` gave "Resource busy" 3 times of 3, also with `-force`. More than an hour later all
+  three detached normally. The cause is unknown.
 
 ### K.10 Firmlinks, special files and flags
 
