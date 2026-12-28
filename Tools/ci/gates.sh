@@ -379,7 +379,7 @@ build_userland() {
     }
     userland_cdhashes=()
     while read -r hash _; do
-        userland_cdhashes+=(--cdhash "$hash")
+        userland_cdhashes+=("$hash")
     done <"$userland/cdhashes"
     cp "$userland/root.img" "$boot_out/userland.img"
 
@@ -397,9 +397,24 @@ build_userland() {
     }
     launchd_cdhashes=()
     while read -r hash _; do
-        launchd_cdhashes+=(--cdhash "$hash")
+        launchd_cdhashes+=("$hash")
     done <"$launchd_root/cdhashes"
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
+}
+
+# tcsign refuses a list that names one cdhash twice, and the userland and
+# launchd images share dyld and the system libraries, so each hash both carry
+# is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
+trustcache_args() {
+    local hash
+    local -A seen=()
+    cdhash_args=()
+    for hash in "$@"; do
+        [ -n "$hash" ] || continue
+        [ -n "${seen[$hash]:-}" ] && continue
+        seen[$hash]=1
+        cdhash_args+=(--cdhash "$hash")
+    done
 }
 
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
@@ -498,10 +513,10 @@ FACTS
         mkdir "$tc_run/key"
         sign_apfsroot
         build_userland
-        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$apfsroot_cdhash" "${userland_cdhashes[@]}" \
+        trustcache_args "$cdhash" "$apfsroot_cdhash" "${userland_cdhashes[@]}" \
             "${launchd_cdhashes[@]}"
+        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
@@ -630,10 +645,10 @@ FACTS
         mkdir "$tc_run/key"
         sign_apfsroot
         build_userland
-        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" \
+        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
+        "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
