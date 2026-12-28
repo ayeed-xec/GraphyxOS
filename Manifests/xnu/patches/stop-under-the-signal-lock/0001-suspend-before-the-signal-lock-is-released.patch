@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: A stop signal made p_stat SSTOP, dropped the signal lock to find the
+#      parent, and suspended the task only after that. A SIGCONT in between
+#      found nothing to resume and made p_stat SRUN; the suspension followed,
+#      and the process never ran again although it was not stopped. The task is
+#      suspended before the lock goes. The parent is still looked up without the
+#      lock, because that may wait for a parent that exits, which signals its
+#      children. Tests/images/userland/processes.c has the test (ADR-203).
+# fate: delete when Apple's xnu suspends under the signal lock.
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -144,7 +144,8 @@
+ extern void doexception(int exc, mach_exception_code_t code,
+     mach_exception_subcode_t sub);
+ 
+-static void stop(proc_t, proc_t);
++static void stop(proc_t);
++static void stop_wakeup(proc_t);
+ bool cansignal_nomac(proc_t, kauth_cred_t, proc_t, int);
+ bool cansignal(proc_t, kauth_cred_t, proc_t, int);
+ int killpg1(proc_t, int, int, int, int);
+@@ -2376,12 +2377,13 @@
+ 				sig_proc->p_stat = SSTOP;
+ 				OSBitAndAtomic(~((uint32_t)P_CONTINUED), &sig_proc->p_flag);
+ 				sig_proc->p_lflag &= ~P_LWAITED;
+-				proc_signalend(sig_proc, 1);
+ 				proc_unlock(sig_proc);
++				stop(sig_proc);
++				proc_signalend(sig_proc, 0);
+ 
+ 				pp = proc_parentholdref(sig_proc);
+ 				proc_signalstart(sig_proc, 0);
+-				stop(sig_proc, pp);
++				stop_wakeup(pp);
+ 				if ((pp != PROC_NULL) && ((pp->p_flag & P_NOCLDSTOP) == 0)) {
+ 					my_cred = kauth_cred_proc_ref(sig_proc);
+ 					r_uid = kauth_cred_getruid(my_cred);
+@@ -2861,12 +2863,13 @@
+ 					p->p_xstat = signum;
+ 					p->p_stat = SSTOP;
+ 					p->p_lflag &= ~P_LWAITED;
+-					proc_signalend(p, 1);
+ 					proc_unlock(p);
++					stop(p);
++					proc_signalend(p, 0);
+ 
+ 					pp = proc_parentholdref(p);
+ 					proc_signalstart(p, 0);
+-					stop(p, pp);
++					stop_wakeup(pp);
+ 					if ((pp != PROC_NULL) && ((pp->p_flag & P_NOCLDSTOP) == 0)) {
+ 						my_cred = kauth_cred_proc_ref(p);
+ 						r_uid = kauth_cred_getruid(my_cred);
+@@ -3042,20 +3045,29 @@
+ }
+ 
+ /*
+- * Put the argument process into the stopped state and notify the parent
+- * via wakeup.  Signals are handled elsewhere.  The process must not be
+- * on the run queue.
++ * Suspend the argument process, whose p_stat has just become SSTOP.  The
++ * caller still holds its signal lock: SIGCONT resumes what is suspended, so
++ * one that came between the two would be lost and the process never run again.
+  */
+ static void
+-stop(proc_t p, proc_t parent)
++stop(proc_t p)
+ {
+ 	OSBitAndAtomic(~((uint32_t)P_CONTINUED), &p->p_flag);
++	(void) task_suspend_internal(proc_task(p));
++}
++
++/*
++ * Notify the parent of a stopped process via wakeup.  Signals are handled
++ * elsewhere.
++ */
++static void
++stop_wakeup(proc_t parent)
++{
+ 	if ((parent != PROC_NULL) && (parent->p_stat != SSTOP)) {
+ 		proc_list_lock();
+ 		wakeup((caddr_t)parent);
+ 		proc_list_unlock();
+ 	}
+-	(void) task_suspend_internal(proc_task(p));
+ }
+ 
+ /*

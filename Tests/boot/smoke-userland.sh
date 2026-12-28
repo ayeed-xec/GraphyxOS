@@ -95,7 +95,7 @@ for arch in "$@"; do
 		'^init: queues exited with 0$' \
 		'^images: 12 checks, 0 failed$' \
 		'^init: images exited with 0$' \
-		'^processes: 10 checks, 0 failed$' \
+		'^processes: 12 checks, 0 failed$' \
 		'^init: processes exited with 0$' \
 		'^tmpfs: [0-9]+ checks, 0 failed$' \
 		'^init: tmpfs exited with 0$' \

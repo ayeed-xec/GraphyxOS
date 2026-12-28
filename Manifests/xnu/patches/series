@@ -34,3 +34,5 @@ mockfs-memdev-4k-pages
 mockfs-only-macho
 development-iokit-tests
 arm64-virtboard
+stop-under-the-signal-lock
+sigsuspend-waits-for-a-signal
