@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "check.h"
@@ -71,6 +72,37 @@ static int says(char *const *arguments, const char *wanted)
     return error == 0 && end_of(child) == 0 && strcmp(text, wanted) == 0;
 }
 
+/* A process that stops itself runs on each time its parent continues it, however soon
+ * after the stop that is (ADR-203). The parent asks without a pause, to be early. */
+static int continues(int times)
+{
+    time_t limit = time(NULL) + 30;
+    pid_t child = fork();
+    pid_t changed;
+    int status;
+
+    if (child == 0) {
+        while (times-- > 0)
+            kill(getpid(), SIGSTOP);
+        _exit(0);
+    }
+    while ((changed = waitpid(child, &status, WUNTRACED | WNOHANG)) >= 0) {
+        if (changed == child && !WIFSTOPPED(status))
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (changed == child) {
+            kill(child, SIGCONT);
+            limit = time(NULL) + 30;
+        }
+        else if (time(NULL) > limit) {
+            printf("processes: a continued process does not run\n");
+            kill(child, SIGKILL);
+            waitpid(child, NULL, 0);
+            return 0;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     char *const hello[] = {"/bin/hello", "x", NULL};
@@ -116,5 +148,6 @@ int main(int argc, char **argv)
     if (child == 0)
         abort();
     CHECK(end_of(child) == 128 + SIGABRT);
+    CHECK(continues(1000));
     return finish("processes");
 }

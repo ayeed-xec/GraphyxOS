@@ -5104,3 +5104,24 @@ after each program.
 
 *Alternatives considered.* zsh, the login shell of macOS, has a licence that fits and is work
 of its own. Correcting the modes in libedit would leave a shell without line editing wrong.
+
+### ADR-203 — xnu suspends a stopped process before it lets go of its signals
+
+**Accepted.** Apple's `psignal_internal()` and `issignal_locked()` mark a process as stopped,
+drop its signal lock to look up the parent, and suspend the task after that. A SIGCONT in
+between finds a stopped process that is not suspended: it resumes nothing and marks the
+process as running, and then the suspension takes effect. `ps` shows a running process that
+never runs, until somebody sends a second SIGCONT. A process that stops itself is the one at
+risk, such as a background job that reads the terminal and is brought back with `fg`. More
+processors, or a busy process list, make it likelier.
+
+`Manifests/xnu/patches/stop-under-the-signal-lock` suspends the task while the signal lock is
+held. The parent is still looked up without that lock: this may wait for a parent that exits,
+which signals its children.
+
+`Tests/images/userland/processes.c` continues a process 1000 times, each time as soon as it
+has stopped itself. Without the patch about one in a hundred was lost, on both architectures.
+
+*Alternatives considered.* A look at `p_stat` after the lock is taken again is a smaller
+change, and wrong when a second stop signal comes as well: both would suspend, and one SIGCONT
+resumes once. Repeating the SIGCONT in the shell hides the fault from one of its victims.
