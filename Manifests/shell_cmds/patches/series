@@ -8,3 +8,4 @@
 0003-sh-terminal-modes.patch
 0004-sh-hangup.patch
 0005-sh-quit-at-the-prompt.patch
+0006-sh-stopped-loops-and-scripts.patch

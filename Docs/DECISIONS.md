@@ -5019,7 +5019,7 @@ read-only (ADR-186): a volume is mounted over each directory that has to be writ
 **Accepted.** The kernel's side of job control is Apple's own (`tty.c`, `kern_proc.c`) and
 needed no change. The shell is `sh` of shell_cmds-329, FreeBSD's. It puts every pipeline in
 a process group of its own, from both sides of the `fork`, and hands the terminal over and
-back. Four things were missing or wrong, and `Manifests/shell_cmds/patches` has them:
+back. Five things were missing or wrong, and `Manifests/shell_cmds/patches` has them:
 
 - *`[1] 137` for a new background job* (`0002`), so the user knows what `%1` and `$!` are.
 - *Terminal modes* (`0003`). The shell remembers its own. A command that ends by itself may
@@ -5036,6 +5036,8 @@ back. Four things were missing or wrong, and `Manifests/shell_cmds/patches` has 
   shell: libedit gave an interrupted read as the end of the input, against its own manual
   page (`Manifests/libedit/patches/0002`). Ctrl-\ now leaves the line that is typed alone,
   and no longer makes the next `wait` return at once.
+- *Loops and scripts* (`0006`). Ctrl-Z in a loop stops the job and ends the loop, where the
+  next turn used to start at once. Ctrl-\ ends a script, not only the command it runs.
 
 `stty`, `tty`, `kill`, `killall`, `nice`, `renice` and `nohup` are built from Apple's trees.
 `nohup` leaves the session of the console first, for which libxpc has
@@ -5046,12 +5048,13 @@ asks the kernel, through `sysctl`, who has the foreground and who is stopped. It
 conditions, never for a time.
 
 *Known differences.* macOS's `/bin/sh` runs bash 3.2, whose licence keeps it out of this
-tree. Its notices are worded differently (`[1]+  Stopped` for our `[1] + Suspended: 18`), and
-a script that it runs dies of Ctrl-\, which ours survives. Two things in the kernel look like
-faults and are Apple's: the read of a program that was stopped for reading in the background
-ends with EINTR when it continues, and when the leader of a session ends, everybody's
-descriptors of its terminal are closed. The second is why `init` of the test image opens the
-console again after each program.
+tree. Its notices are worded differently (`[1]+  Stopped(SIGTSTP)` for our
+`[1] + Suspended: 18`), and `fg` leaves the terminal's modes to the job. Otherwise the same
+steps on macOS 26.3 gave what ours gives. Two things in the kernel look like faults and are
+Apple's: the read of a program that was stopped for reading in the background ends with
+EINTR when it continues, and when the leader of a session ends, everybody's descriptors of
+its terminal are closed. The second is why `init` of the test image opens the console again
+after each program.
 
 *Alternatives considered.* zsh, the login shell of macOS, has a licence that fits and is work
 of its own. Correcting the modes in libedit would leave a shell without line editing wrong.
