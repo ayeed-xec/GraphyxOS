@@ -5120,8 +5120,29 @@ held. The parent is still looked up without that lock: this may wait for a paren
 which signals its children.
 
 `Tests/images/userland/processes.c` continues a process 1000 times, each time as soon as it
-has stopped itself. Without the patch about one in a hundred was lost, on both architectures.
+has stopped itself. It fails without the patch on both architectures; on arm64 about one
+continue in a hundred was lost.
 
 *Alternatives considered.* A look at `p_stat` after the lock is taken again is a smaller
 change, and wrong when a second stop signal comes as well: both would suspend, and one SIGCONT
 resumes once. Repeating the SIGCONT in the shell hides the fault from one of its victims.
+
+### ADR-204 — sigsuspend sleeps on a channel of its own
+
+**Accepted.** Apple's `sigsuspend()` sleeps on the process. That is also where `wait4()` sleeps,
+and where a child that stops, exits or execs wakes its parent. The parent is woken before it
+gets its SIGCHLD, and with `SA_NOCLDSTOP` it gets none, so `sigsuspend()` could return without
+a signal, which POSIX does not allow. The kernel gives the old signal mask back when a handler
+is called. No handler was called, so the caller went on with the mask that was meant for the
+sleep, and the next `fork()` gave its child the mask from before the sleep.
+
+`/bin/sh` blocks every signal before it waits with `sigsuspend()`. Its next job then began with
+every signal blocked, and Ctrl-Z and Ctrl-C did nothing to it.
+
+`Manifests/xnu/patches/sigsuspend-waits-for-a-signal` sleeps on a field of the calling thread
+that nobody wakes, as `__sigwait()` does with `uu_sigwait`. A signal interrupts the sleep as
+before. `suspends()` in `Tests/images/userland/processes.c` fails without the patch every time.
+
+*Alternatives considered.* Restoring the mask when no signal came repairs the next child, but
+`sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
+kernel keeps for the next `fork()`.

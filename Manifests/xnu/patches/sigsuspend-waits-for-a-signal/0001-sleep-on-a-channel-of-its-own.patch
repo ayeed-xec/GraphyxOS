@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: sigsuspend() slept on the process, the channel on which wait4() sleeps and
+#      a child wakes its parent. It returned when a child stopped, although no
+#      signal had come, and left UT_SAS_OLDMASK set: the caller went on with the
+#      mask meant for the sleep, and the next fork() gave its child the mask from
+#      before, which blocks what the caller had blocked. A job of /bin/sh began
+#      with every signal blocked and could not be stopped. It sleeps on a field
+#      of its thread that nobody wakes. Tests/images/userland/processes.c has the
+#      test (ADR-204).
+# fate: delete when Apple's sigsuspend sleeps on a channel of its own.
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -890,7 +890,11 @@
+ 	ut->uu_oldmask = ut->uu_sigmask;
+ 	ut->uu_flag |= UT_SAS_OLDMASK;
+ 	ut->uu_sigmask = (uap->mask & ~sigcantmask);
+-	(void) tsleep0((caddr_t) p, PPAUSE | PCATCH, "pause", 0, sigcontinue);
++	/*
++	 * Only a signal may end this.  The process itself is what wait4()
++	 * sleeps on, and a child that stops, exits or execs wakes that.
++	 */
++	(void) tsleep0((caddr_t)&ut->uu_oldmask, PPAUSE | PCATCH, "pause", 0, sigcontinue);
+ 	/* always return EINTR rather than ERESTART... */
+ 	return EINTR;
+ }
