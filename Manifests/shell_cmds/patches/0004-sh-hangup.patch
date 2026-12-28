@@ -59,7 +59,7 @@
  
  #if JOBS
  static void restartjob(struct job *);
-@@ -973,6 +974,7 @@
+@@ -976,6 +977,7 @@
  				freejob(p);
  		INTON;
  		if (wasroot && iflag) {
@@ -67,7 +67,7 @@
  			setsignal(SIGINT);
  			setsignal(SIGQUIT);
  			setsignal(SIGTERM);
-@@ -1127,13 +1129,21 @@
+@@ -1130,13 +1132,21 @@
  #endif
  	int status;
  	int st;
@@ -92,7 +92,7 @@
  #if JOBS
  	if (jp->jobctl && ttyfd >= 0)
  		reclaimtty(jp);
-@@ -1154,7 +1164,7 @@
+@@ -1157,7 +1167,7 @@
  		st = WTERMSIG(status) + 128;
  	if (! JOBS || jp->state == JOBDONE)
  		freejob(jp);
@@ -101,7 +101,7 @@
  		if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGINT)
  			CLEAR_PENDING_INT;
  	}
-@@ -1222,13 +1232,14 @@
+@@ -1225,13 +1235,14 @@
  		TRACE(("wait returns %d, status=%d\n", (int)pid, status));
  		if (pid == 0 && (mode & DOWAIT_SIG) != 0) {
  			pid = -1;
@@ -119,7 +119,7 @@
  				break;
  		}
  	} while (pid == -1 && errno == EINTR);
-@@ -1319,6 +1330,36 @@
+@@ -1322,6 +1333,36 @@
  
  
  /*

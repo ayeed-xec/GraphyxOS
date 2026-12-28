@@ -7,3 +7,4 @@
 0002-sh-new-background-job.patch
 0003-sh-terminal-modes.patch
 0004-sh-hangup.patch
+0005-sh-quit-at-the-prompt.patch

@@ -5019,7 +5019,7 @@ read-only (ADR-186): a volume is mounted over each directory that has to be writ
 **Accepted.** The kernel's side of job control is Apple's own (`tty.c`, `kern_proc.c`) and
 needed no change. The shell is `sh` of shell_cmds-329, FreeBSD's. It puts every pipeline in
 a process group of its own, from both sides of the `fork`, and hands the terminal over and
-back. Three things were missing, and `Manifests/shell_cmds/patches` adds them:
+back. Four things were missing or wrong, and `Manifests/shell_cmds/patches` has them:
 
 - *`[1] 137` for a new background job* (`0002`), so the user knows what `%1` and `$!` are.
 - *Terminal modes* (`0003`). The shell remembers its own. A command that ends by itself may
@@ -5032,6 +5032,10 @@ back. Three things were missing, and `Manifests/shell_cmds/patches` adds them:
   takes the way SIGINT has: it acts at once, or when the job table is whole again. To wait
   for a job, an interactive shell blocks signals and calls `sigsuspend`, as `wait` did
   already, so a hangup cannot slip in just before it sleeps.
+- *Signals at the prompt* (`0005`). Two of them, Ctrl-\ pressed twice for one, ended the
+  shell: libedit gave an interrupted read as the end of the input, against its own manual
+  page (`Manifests/libedit/patches/0002`). Ctrl-\ now leaves the line that is typed alone,
+  and no longer makes the next `wait` return at once.
 
 `stty`, `tty`, `kill`, `killall`, `nice`, `renice` and `nohup` are built from Apple's trees.
 `nohup` leaves the session of the console first, for which libxpc has

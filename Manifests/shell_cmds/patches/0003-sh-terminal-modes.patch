@@ -39,7 +39,7 @@
  #endif
  static int ttyfd = -1;
  
-@@ -155,6 +158,25 @@
+@@ -155,6 +158,28 @@
  
  #if JOBS
  static void
@@ -57,15 +57,18 @@
 +void
 +restorettymodes(void)
 +{
++	int e = errno;
++
 +	if (ttyfd >= 0)
 +		setttymodes(&shellmodes);
++	errno = e;
 +}
 +
 +static void
  jobctl_notty(void)
  {
  	if (ttyfd >= 0) {
-@@ -225,6 +247,7 @@
+@@ -225,6 +250,7 @@
  		setsignal(SIGTTIN);
  		setpgid(0, rootpid);
  		tcsetpgrp(ttyfd, rootpid);
@@ -73,7 +76,7 @@
  	} else { /* turning job control off */
  		setpgid(0, initialpgrp);
  		if (ttyfd >= 0) {
-@@ -256,8 +279,11 @@
+@@ -256,8 +282,11 @@
  	printjobcmd(jp);
  	flushout(&output);
  	pgrp = jp->ps[0].pid;
@@ -86,7 +89,7 @@
  	restartjob(jp);
  	jp->foreground = 1;
  	INTOFF;
-@@ -782,6 +808,7 @@
+@@ -782,6 +811,7 @@
  	jp->remembered = 0;
  #if JOBS
  	jp->jobctl = jobctl;
@@ -94,7 +97,7 @@
  	jp->next = NULL;
  #endif
  	if (nprocs > 1) {
-@@ -1046,6 +1073,33 @@
+@@ -1046,6 +1076,33 @@
  }
  
  
@@ -128,7 +131,7 @@
  /*
   * Wait for job to finish.
   *
-@@ -1081,10 +1135,8 @@
+@@ -1081,10 +1138,8 @@
  		    DOWAIT_SIG_TRAP : 0), jp) == -1)
  			dotrap();
  #if JOBS
