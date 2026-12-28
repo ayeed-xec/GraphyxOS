@@ -2990,8 +2990,8 @@ and the `Tests/host/apfs_core` suite), which the gates already accept.
   later waves); writing a fake `IOMedia` class (an empty placeholder that would
   hide the real need for storage drivers); deleting the call in
   `IOFindBSDRoot` (drops behavior that must return once IOMedia exists).
-- **Fate.** The patch goes away when a GRAPHYX IOMedia class is linked into
-  the collection.
+- **Fate.** The patch went away with ADR-201: the collection has Apple's
+  IOStorageFamily, and with it the class.
 
 ### ADR-130 — Widen the mockfs memory-device base page number to 64 bits
 
@@ -5013,3 +5013,48 @@ still may not depend on anything of the kernel that compiles or links.
 
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
+
+### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
+
+**Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
+IOPCIFamily, a controller driver, IOStorageFamily and the nodes of `/dev`. Apple publishes
+both families and neither the platform's PCI host bridge nor a driver for NVMe.
+
+- `Kernel/Extensions/IOStorageFamily` and `IOPCIFamily` are Apple's, whole and pinned, so
+  the classes, the properties, the ioctls of `sys/disk.h` and the partition schemes are
+  those of macOS. `Kernel/families.sh` builds them, and `iig` writes the headers of their
+  DriverKit classes. With `IOMedia` present the kernel no longer needs the two patches that
+  stood in for it (ADR-129).
+- The loader describes the host bridge in one node of the device tree for both
+  architectures, `pci-host-ecam-generic`: from ACPI's MCFG and the UEFI root bridge
+  protocol on x86_64, from the flattened tree on arm64. Its `ranges` have the layout of the
+  Devicetree binding, for IOKit finds the addresses of the devices with them.
+  `ECAMHostBridge.kext` publishes the node to IOPCIFamily.
+- Interrupts are messages only. The local APIC takes them on x86_64, in
+  `ACPIPlatform.kext`; on arm64 the interrupt translation service of the GICv3 does, in
+  `VirtBoardPlatform.kext`. An interrupt line would need the `_PRT` methods of ACPI, which
+  GRAPHYX does not evaluate, and NVMe requires messages of every controller on PCIe.
+- `IONVMeFamily.kext` is written from the NVM Express specifications. `nvme.c` holds the
+  registers, the queues, the commands and the lists of addresses, and does not know the
+  kernel: `Tests/host/nvme` runs it under the sanitizers against a model of a controller
+  that answers out of order, hangs and disappears. `IONVMeController` owns the requests in
+  flight; `IONVMeBlockStorageDevice` is a namespace as IOStorageFamily sees it.
+- 128 requests are allocated when the driver starts, so that paging to a disk never waits
+  for memory; a few are kept for completions that ask for more. Memory that the
+  controller cannot be told of, in pieces that begin at any byte, goes through a copy.
+- A command that fails is tried four times, unless the controller says that it never will
+  succeed. One without an answer for 30 seconds has the controller started again and what
+  was in flight handed over anew. A controller that does not come back fails every request
+  instead of holding its caller. Before the power goes, requests end, and the controller
+  is told to write its cache out.
+- `Tests/boot/smoke-disk.sh` writes a disk, starts the machine again, finds the data, and
+  reads the image from outside of the machine, on both architectures.
+
+*Alternatives considered.* A driver for virtio disks is smaller and runs only in virtual
+machines; NVMe is what PCs have. A block device of our own in `bsd/dev`, without IOKit,
+would give programs `/dev/disk0` and nothing else that macOS has: no registry, no
+partitions, no power management.
+
+*Not yet:* a queue for each processor, which waits for more than one processor; starting
+from the disk instead of the image in memory; formats with metadata; and reading the
+health log.
