@@ -468,9 +468,12 @@ after each. Repeated: 25 consecutive transactions. Confidence: high.
 - A transaction that allocates or frees anything writes a new CIB and a new bitmap
   for each chunk it touched, into free pool blocks, taken in ascending order with
   wrap-around. The old ones enter the pool queue with the current xid.
-- **A pool block freed in transaction F can be reused in transaction F + 3, not
-  before.** At transaction T the pool queue held exactly xids T−2, T−1 and T. The
-  four newest checkpoints fit the smallest descriptor ring.
+- **A pool block freed in transaction F can be reused in transaction F + 2, not
+  before.** This corrects the F + 3 reading above: a 64 MiB macOS image
+  (`Tests/fixtures/apfs/plain.raw.gz`) at xid 6 has a 6-block pool with two live
+  blocks and its pool queue holding only xids 5 and 6; the pool size 3 × (chunks +
+  CIBs + CABs) is one live copy plus two queued copies. The four newest
+  checkpoints fit the smallest descriptor ring.
 - The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
   16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes
   it to the next free slot.

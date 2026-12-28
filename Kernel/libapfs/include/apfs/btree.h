@@ -24,6 +24,7 @@ struct apfs_btree {
     uint64_t root_paddr;
     uint16_t root_level;
     int root_virtual;
+    int root_ephemeral;
     int fixed;
     apfs_btree_resolve resolve;
     struct apfs_btree_cache *cache;
@@ -71,6 +72,13 @@ int apfs_btree_open(struct apfs_host *host, uint32_t block_size, uint64_t root_o
                     uint32_t subtype, struct apfs_btree *tree);
 int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t root_oid,
                        uint64_t root_paddr, uint32_t subtype, struct apfs_btree *tree);
+/* Creates an empty tree (one root node, no records) in the transaction's
+ * store. storage is APFS_OBJ_PHYSICAL, APFS_OBJ_VIRTUAL or APFS_OBJ_EPHEMERAL;
+ * a physical tree takes its object id from the allocated block, the other two
+ * keep root_oid. */
+int apfs_btree_create(struct apfs_host *host, uint32_t block_size, uint32_t storage,
+                      uint32_t subtype, uint32_t flags, uint32_t key_size, uint32_t val_size,
+                      uint64_t root_oid, const struct apfs_btree_txn *txn, struct apfs_btree *tree);
 int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const void *target,
                        uint32_t target_len, struct apfs_btree_match *m);
 int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, const void *target,

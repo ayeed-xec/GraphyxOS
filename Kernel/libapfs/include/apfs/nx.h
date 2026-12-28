@@ -26,6 +26,9 @@ struct apfs_nx {
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx);
 int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out);
+/* Finds any checkpoint object by oid, including ones larger than a block. */
+int apfs_nx_checkpoint_lookup_size(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out,
+                                   uint32_t *size_out);
 /* The free blocks of the container, which its volumes share. */
 int apfs_nx_free_blocks(const struct apfs_nx *nx, uint64_t *out);
 

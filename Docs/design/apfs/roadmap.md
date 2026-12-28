@@ -39,12 +39,15 @@ only when its section 6 checks pass in CI.
     choice where the study only saw equal-sized records (`wp/apfs-p1`).
   - [x] P1b-1 Space manager and free queues in memory (`Kernel/libapfs/src/spaceman.c`):
     geometry per probes.md B.7, chunk bitmaps (LSB first), main and internal pool
-    queues released by age (T-33; pool T-3) and by amount (over 1/32, down to
+    queues released by age (T-33; pool T-2) and by amount (over 1/32, down to
     1/64), our own metadata reserve, the pool bitmap ring, and the host model
     `Tests/host/apfs_core/spaceman_model.c` (full block accounting after every
     transaction). Not yet serialized to disk (`wp/apfs-p1`).
-  - [ ] P1b-2 Object map updates, on-disk space manager (spaceman object, CIBs and
-    CABs, pool bitmap ring, free-queue B-tree records), transactions and checkpoints.
+  - [x] P1b-2 Object map updates, on-disk space manager (spaceman object, CIBs and
+    CABs, pool bitmap ring, free-queue B-tree records), transactions and checkpoints
+    in `Kernel/libapfs/src/txn.c`, with the host test
+    `Tests/host/apfs_core/txn_checkpoint.c` against a copy of the macOS fixture
+    (`wp/apfs-p1`).
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
@@ -104,7 +107,7 @@ the sections of probes.md with the evidence.
 - **A-4 Inline attribute limit: answered** (H). It does depend on the name:
   min(3800, 3921 − *n*) bytes for a name of *n* bytes. `com.apple.decmpfs` has a limit of 128.
 - **A-5 Space-manager lifecycle: mostly answered** (B). Bitmaps, the reuse of pool blocks
-  after three transactions, and release of the main queue by age (33 transactions) or by
+  after two transactions, and release of the main queue by age (33 transactions) or by
   amount (1/32 of the container) are recorded. How many blocks a full volume holds
   back is **unknown**.
 - **A-6 Keybag cipher and key derivation: unknown** (J). Keybag blocks are encrypted in

@@ -130,9 +130,13 @@ static int node_setup(const struct apfs_btree *tree, const uint8_t *buf, uint64_
 
     want_oid = want_root ? tree->root_oid : paddr;
     if (want_root)
-        want_storage = tree->root_virtual ? APFS_OBJ_VIRTUAL : APFS_OBJ_PHYSICAL;
+        want_storage = tree->root_ephemeral ? APFS_OBJ_EPHEMERAL
+                       : tree->root_virtual ? APFS_OBJ_VIRTUAL
+                                            : APFS_OBJ_PHYSICAL;
     else
-        want_storage = children_virtual(tree) ? APFS_OBJ_VIRTUAL : APFS_OBJ_PHYSICAL;
+        want_storage = tree->root_ephemeral     ? APFS_OBJ_EPHEMERAL
+                       : children_virtual(tree) ? APFS_OBJ_VIRTUAL
+                                                : APFS_OBJ_PHYSICAL;
     if (apfs_le64(buf + 8) != want_oid)
         return APFS_ERR_TYPE;
     type = apfs_le32(buf + 24);
@@ -348,7 +352,8 @@ int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t roo
     type = apfs_le32(buf + 24);
     storage = type & APFS_OBJ_STORAGETYPE_MASK;
     if ((type & APFS_OBJ_TYPE_MASK) != APFS_TYPE_BTREE ||
-        (storage != APFS_OBJ_PHYSICAL && storage != APFS_OBJ_VIRTUAL) ||
+        (storage != APFS_OBJ_PHYSICAL && storage != APFS_OBJ_VIRTUAL &&
+         storage != APFS_OBJ_EPHEMERAL) ||
         (type & APFS_OBJ_NOHEADER) || apfs_le32(buf + 28) != subtype ||
         (storage == APFS_OBJ_PHYSICAL && root_oid != root_paddr)) {
         host->free(buf, block_size);
@@ -391,6 +396,7 @@ int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t roo
     tree->root_paddr = root_paddr;
     tree->root_level = level;
     tree->root_virtual = storage == APFS_OBJ_VIRTUAL;
+    tree->root_ephemeral = storage == APFS_OBJ_EPHEMERAL;
     tree->fixed = (flags & APFS_BTNODE_FIXED_KV_SIZE) != 0;
     tree->longest_key = apfs_le32(buf + info_off + 16);
     tree->longest_val = apfs_le32(buf + info_off + 20);
@@ -843,7 +849,9 @@ static void wr_build(const struct apfs_btree *tree, uint8_t *buf, uint16_t level
     uint32_t kpos = 0;
     uint32_t vpos = 0;
     uint32_t i;
-    uint32_t storage = tree->root_virtual ? APFS_OBJ_VIRTUAL : APFS_OBJ_PHYSICAL;
+    uint32_t storage = tree->root_ephemeral ? APFS_OBJ_EPHEMERAL
+                       : tree->root_virtual ? APFS_OBJ_VIRTUAL
+                                            : APFS_OBJ_PHYSICAL;
     uint16_t flags =
         (uint16_t)((is_root ? APFS_BTNODE_ROOT : 0u) | (level == 0 ? APFS_BTNODE_LEAF : 0u) |
                    (tree->fixed ? APFS_BTNODE_FIXED_KV_SIZE : 0u));
@@ -907,6 +915,79 @@ static void wr_build(const struct apfs_btree *tree, uint8_t *buf, uint16_t level
         put64(inf + 32, node_count);
     }
     put64(buf, apfs_fletcher64(buf, tree->node_size));
+}
+
+int apfs_btree_create(struct apfs_host *host, uint32_t block_size, uint32_t storage,
+                      uint32_t subtype, uint32_t flags, uint32_t key_size, uint32_t val_size,
+                      uint64_t root_oid, const struct apfs_btree_txn *txn, struct apfs_btree *tree)
+{
+    uint8_t *buf;
+    uint64_t oid;
+    uint64_t paddr = 0;
+    int rc;
+
+    if (tree == NULL || txn == NULL || txn->alloc_node == NULL || txn->free_node == NULL)
+        return APFS_ERR_INVAL;
+    rc = apfs_host_check(host, 0);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (!pow2_in_range(block_size, BTREE_MIN_BLOCK_SIZE, BTREE_MAX_BLOCK_SIZE))
+        return APFS_ERR_INVAL;
+    if (storage != APFS_OBJ_PHYSICAL && storage != APFS_OBJ_VIRTUAL &&
+        storage != APFS_OBJ_EPHEMERAL)
+        return APFS_ERR_INVAL;
+    if (storage != APFS_OBJ_PHYSICAL && root_oid == 0)
+        return APFS_ERR_INVAL;
+    if ((flags & ~BTREE_INFO_FLAGS_MASK) != 0 || (flags & APFS_BTREE_NOHEADER))
+        return APFS_ERR_UNSUPPORTED;
+    if ((flags & APFS_BTREE_PHYSICAL) != 0 && storage != APFS_OBJ_PHYSICAL)
+        return APFS_ERR_INVAL;
+    if ((flags & APFS_BTREE_EPHEMERAL) != 0 && storage != APFS_OBJ_EPHEMERAL)
+        return APFS_ERR_INVAL;
+    if (key_size > block_size || val_size > block_size)
+        return APFS_ERR_BOUNDS;
+    if (key_size != 0 &&
+        (key_size > BTREE_MAX_BLOCK_SIZE || val_size < 8 || val_size > BTREE_MAX_BLOCK_SIZE))
+        return APFS_ERR_BOUNDS;
+    zero_bytes(tree, sizeof(*tree));
+    tree->host = host;
+    tree->block_size = block_size;
+    tree->node_size = block_size;
+    tree->key_size = key_size;
+    tree->val_size = key_size == 0 ? 0 : val_size;
+    tree->flags = flags;
+    tree->subtype = subtype;
+    tree->root_virtual = storage == APFS_OBJ_VIRTUAL;
+    tree->root_ephemeral = storage == APFS_OBJ_EPHEMERAL;
+    tree->fixed = key_size != 0;
+    oid = storage == APFS_OBJ_PHYSICAL ? 0 : root_oid;
+    rc = txn->alloc_node(txn->ctx, &oid, &paddr);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (storage == APFS_OBJ_PHYSICAL)
+        oid = paddr;
+    if (oid == 0 || paddr == 0) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_BOUNDS;
+    }
+    buf = host->alloc(block_size);
+    if (buf == NULL) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_NOMEM;
+    }
+    wr_build(tree, buf, 0, 1, oid, txn->xid, NULL, 0, 0, 0, 1, 0, 0);
+    rc = host->write_blocks(host->dev, paddr, 1, buf);
+    host->free(buf, block_size);
+    if (rc != 0) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_IO;
+    }
+    tree->root_oid = oid;
+    tree->root_paddr = paddr;
+    tree->root_level = 0;
+    tree->key_count = 0;
+    tree->node_count = 1;
+    return APFS_ERR_OK;
 }
 
 static void wr_rd_free(const struct apfs_btree *tree, struct rd_node *r)
@@ -1014,7 +1095,7 @@ static int wr_emit(struct wr_state *s, const struct apfs_btree *tree, uint16_t l
     struct apfs_host *host = tree->host;
     const struct apfs_btree_txn *txn = s->txn;
     uint8_t *buf;
-    uint64_t oid = is_root && tree->root_virtual ? tree->root_oid : 0;
+    uint64_t oid = is_root && (tree->root_virtual || tree->root_ephemeral) ? tree->root_oid : 0;
     uint64_t paddr = 0;
     uint32_t i;
     int rc;
@@ -1029,7 +1110,7 @@ static int wr_emit(struct wr_state *s, const struct apfs_btree *tree, uint16_t l
         host->free(buf, tree->node_size);
         return rc;
     }
-    if (!tree->root_virtual)
+    if (!tree->root_virtual && !tree->root_ephemeral)
         oid = paddr;
     if (paddr == 0 || paddr > UINT64_MAX / tree->block_size) {
         txn->free_node(txn->ctx, oid, paddr);
@@ -1328,7 +1409,7 @@ static int wr_root_split(struct wr_state *s, struct apfs_btree *tree, uint16_t l
                   &root_paddr);
     if (err != APFS_ERR_OK)
         return err;
-    tree->root_oid = tree->root_virtual ? tree->root_oid : root_paddr;
+    tree->root_oid = (tree->root_virtual || tree->root_ephemeral) ? tree->root_oid : root_paddr;
     tree->root_paddr = root_paddr;
     tree->root_level = (uint16_t)(level + 1u);
     tree->key_count = kc;
@@ -1401,7 +1482,7 @@ static int wr_finish_root(struct wr_state *s, struct apfs_btree *tree)
             wr_rd_free(tree, &cur);
             if (err != APFS_ERR_OK)
                 return err;
-            tree->root_oid = tree->root_virtual ? tree->root_oid : paddr;
+            tree->root_oid = (tree->root_virtual || tree->root_ephemeral) ? tree->root_oid : paddr;
             tree->root_paddr = paddr;
             tree->root_level = cl;
             tree->key_count = kc;
@@ -1415,7 +1496,7 @@ static int wr_finish_root(struct wr_state *s, struct apfs_btree *tree)
         err = wr_emit(s, tree, level, 1, toc, f->e, f->n, kc, nc, &oid, &paddr);
         if (err != APFS_ERR_OK)
             return err;
-        tree->root_oid = tree->root_virtual ? tree->root_oid : paddr;
+        tree->root_oid = (tree->root_virtual || tree->root_ephemeral) ? tree->root_oid : paddr;
         tree->root_paddr = paddr;
         tree->root_level = level;
         tree->key_count = kc;
@@ -1465,7 +1546,7 @@ static int wr_run(struct apfs_btree *tree, const struct apfs_btree_txn *txn, apf
         return APFS_ERR_INVAL;
     if ((tree->flags & (APFS_BTREE_HASHED | APFS_BTREE_NOHEADER)) != 0)
         return APFS_ERR_UNSUPPORTED;
-    if (tree->root_virtual && tree->resolve == NULL)
+    if ((tree->root_virtual || tree->root_ephemeral) && tree->resolve == NULL)
         return APFS_ERR_INVAL;
     if (tree->node_size == 0 || tree->block_size == 0 || tree->root_level > BTREE_MAX_LEVEL ||
         tree->node_size != tree->block_size)

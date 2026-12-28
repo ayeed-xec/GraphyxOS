@@ -4,6 +4,8 @@
 #include <apfs/apfs.h>
 #include <apfs/omap.h>
 
+#include <string.h>
+
 #define OMAP_PHYS_SIZE 104u
 #define OMAP_FLAGS_MASK APFS_OMAP_MANUALLY_MANAGED
 
@@ -89,6 +91,12 @@ int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t oid,
     omap->tree_oid = tree_oid;
     omap->flags = flags;
     omap->tree_type = tree_type;
+    omap->snap_count = apfs_le32(buf + APFS_OBJ_HDR_SIZE + 4);
+    omap->snapshot_tree_type = apfs_le32(buf + APFS_OBJ_HDR_SIZE + 12);
+    omap->snapshot_tree_oid = apfs_le64(buf + APFS_OBJ_HDR_SIZE + 24);
+    omap->most_recent_snap = apfs_le64(buf + APFS_OBJ_HDR_SIZE + 32);
+    omap->pending_revert_min = apfs_le64(buf + APFS_OBJ_HDR_SIZE + 40);
+    omap->pending_revert_max = apfs_le64(buf + APFS_OBJ_HDR_SIZE + 48);
     omap->tree_open = 0;
     err = omap_open_tree(omap);
     host->free(buf, block_size);
@@ -170,5 +178,126 @@ int apfs_omap_lookup(const struct apfs_omap *omap, uint64_t oid, uint64_t xid,
     out->ov_flags = flags;
     out->ov_size = size;
     out->ov_paddr = paddr;
+    return APFS_ERR_OK;
+}
+
+int apfs_omap_set(struct apfs_omap *omap, const struct apfs_btree_txn *txn, uint64_t oid,
+                  uint64_t xid, uint32_t flags, uint32_t size, uint64_t paddr)
+{
+    uint8_t key[16];
+    uint8_t val[16];
+    int err;
+
+    if (omap == NULL || txn == NULL || oid == 0 || xid == 0 || size == 0 || paddr == 0 ||
+        xid != txn->xid || (flags & ~APFS_OMAP_VAL_VALID_MASK) != 0)
+        return APFS_ERR_INVAL;
+    err = omap_open_tree(omap);
+    if (err != APFS_ERR_OK)
+        return err;
+    if ((omap->tree.flags & APFS_BTREE_PHYSICAL) == 0)
+        return APFS_ERR_UNSUPPORTED;
+    apfs_put_le64(key, oid);
+    apfs_put_le64(key + 8, xid);
+    apfs_put_le32(val, flags);
+    apfs_put_le32(val + 4, size);
+    apfs_put_le64(val + 8, paddr);
+    err = apfs_btree_insert(&omap->tree, txn, omap_key_cmp, key, sizeof key, val, sizeof val, 0);
+    if (err != APFS_ERR_OK)
+        return err;
+    omap->tree_oid = omap->tree.root_paddr;
+    return APFS_ERR_OK;
+}
+
+int apfs_omap_write_phys(struct apfs_omap *omap, const struct apfs_btree_txn *txn, uint64_t xid,
+                         uint64_t *new_paddr)
+{
+    uint8_t *buf;
+    uint64_t oid = 0;
+    uint64_t paddr = 0;
+    uint64_t old;
+    int err;
+
+    if (omap == NULL || txn == NULL || new_paddr == NULL || xid == 0 || xid != txn->xid ||
+        omap->block_size < OMAP_PHYS_SIZE)
+        return APFS_ERR_INVAL;
+    if ((omap->flags & ~OMAP_FLAGS_MASK) != 0)
+        return APFS_ERR_UNSUPPORTED;
+    err = omap_open_tree(omap);
+    if (err != APFS_ERR_OK)
+        return err;
+    if (omap->tree.root_paddr == 0)
+        return APFS_ERR_CORRUPT;
+    err = txn->alloc_node(txn->ctx, &oid, &paddr);
+    if (err != APFS_ERR_OK)
+        return err;
+    if (oid != paddr || paddr == 0) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_INVAL;
+    }
+    buf = omap->host->alloc(omap->block_size);
+    if (buf == NULL) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_NOMEM;
+    }
+    memset(buf, 0, omap->block_size);
+    apfs_put_le64(buf + 8, paddr);
+    apfs_put_le64(buf + 16, xid);
+    apfs_put_le32(buf + 24, APFS_OBJ_PHYSICAL | APFS_TYPE_OMAP);
+    apfs_put_le32(buf + 28, 0);
+    apfs_put_le32(buf + 32, omap->flags);
+    apfs_put_le32(buf + 36, omap->snap_count);
+    apfs_put_le32(buf + 40, omap->tree_type);
+    apfs_put_le32(buf + 44, omap->snapshot_tree_type);
+    apfs_put_le64(buf + 48, omap->tree.root_paddr);
+    apfs_put_le64(buf + 56, omap->snapshot_tree_oid);
+    apfs_put_le64(buf + 64, omap->most_recent_snap);
+    apfs_put_le64(buf + 72, omap->pending_revert_min);
+    apfs_put_le64(buf + 80, omap->pending_revert_max);
+    apfs_put_le64(buf, apfs_fletcher64(buf, omap->block_size));
+    err = omap->host->write_blocks(omap->host->dev, paddr, 1, buf);
+    omap->host->free(buf, omap->block_size);
+    if (err != 0) {
+        txn->free_node(txn->ctx, oid, paddr);
+        return APFS_ERR_IO;
+    }
+    old = omap->oid;
+    omap->oid = paddr;
+    omap->tree_oid = omap->tree.root_paddr;
+    if (old != 0 && old != paddr)
+        txn->free_node(txn->ctx, old, old);
+    *new_paddr = paddr;
+    return APFS_ERR_OK;
+}
+
+int apfs_omap_create(struct apfs_host *host, uint32_t block_size, uint32_t flags,
+                     const struct apfs_btree_txn *txn, struct apfs_omap *out)
+{
+    uint64_t addr = 0;
+    int err;
+
+    if (out == NULL || txn == NULL)
+        return APFS_ERR_INVAL;
+    if ((flags & ~OMAP_FLAGS_MASK) != 0)
+        return APFS_ERR_UNSUPPORTED;
+    if (block_size < OMAP_PHYS_SIZE)
+        return APFS_ERR_INVAL;
+    memset(out, 0, sizeof(*out));
+    out->host = host;
+    out->block_size = block_size;
+    out->flags = flags;
+    out->tree_type = APFS_OBJ_PHYSICAL | APFS_TYPE_BTREE;
+    out->snapshot_tree_type = APFS_OBJ_PHYSICAL | APFS_TYPE_BTREE;
+    err = apfs_btree_create(host, block_size, APFS_OBJ_PHYSICAL, APFS_TYPE_OMAP,
+                            APFS_BTREE_SEQUENTIAL_INSERT | APFS_BTREE_PHYSICAL, 16, 16, 0, txn,
+                            &out->tree);
+    if (err != APFS_ERR_OK)
+        return err;
+    out->tree_open = 1;
+    out->tree_oid = out->tree.root_paddr;
+    err = apfs_omap_write_phys(out, txn, txn->xid, &addr);
+    if (err != APFS_ERR_OK) {
+        out->tree_open = 0;
+        return err;
+    }
     return APFS_ERR_OK;
 }

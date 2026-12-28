@@ -448,15 +448,15 @@ static void test_pool_hold(void)
     CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 2");
     CHECK(apfs_spaceman_begin(sm, 3) == APFS_ERR_OK, "begin 3");
     CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
-    CHECK(c.pool_free == 0 && c.pool_allocated == 6 && c.pool_queue_blocks == 3 &&
-              c.oldest_pool_xid == 1,
-          "pool still held at 3");
-    CHECK(apfs_spaceman_pool_alloc(sm, 1, &p) == APFS_ERR_NOSPACE, "released at F+3, not F+2");
+    CHECK(c.pool_free == 3 && c.pool_allocated == 3 && c.pool_queue_blocks == 0 &&
+              c.oldest_pool_xid == 0,
+          "pool released at F+2: free %llu", (unsigned long long)c.pool_free);
+    CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 0, "pool 24 free at 3");
     CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 3");
     CHECK(apfs_spaceman_begin(sm, 4) == APFS_ERR_OK, "begin 4");
     CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
     CHECK(c.pool_free == 3 && c.pool_queue_blocks == 0 && c.oldest_pool_xid == 0,
-          "pool released at 4: free %llu", (unsigned long long)c.pool_free);
+          "pool still free at 4: free %llu", (unsigned long long)c.pool_free);
     CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 0, "pool 24 free at 4");
     CHECK(apfs_spaceman_pool_block_allocated(sm, 27) == 1, "pool 27 live");
     CHECK(apfs_spaceman_pool_alloc(sm, 2, &p) == APFS_ERR_OK && p == 24, "pool alloc 2 at %llu",
@@ -808,7 +808,7 @@ static void model_begin(struct model *m, uint64_t xid)
     }
     while (m->mainq.n > 0 && m->mainq.groups[0].xid + 33u <= xid)
         mq_release_oldest(&m->mainq, m->cstate, 0);
-    while (m->poolq.n > 0 && m->poolq.groups[0].xid + 3u <= xid)
+    while (m->poolq.n > 0 && m->poolq.groups[0].xid + 2u <= xid)
         mq_release_oldest(&m->poolq, m->pstate, m->pool_start);
 }
 

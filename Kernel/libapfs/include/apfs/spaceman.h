@@ -23,8 +23,8 @@ struct apfs_spaceman;
  * transaction starts, whole xids are released until at most 1/64 is left. */
 #define APFS_SM_TRIGGER_DIV 32u
 #define APFS_SM_FLOOR_DIV 64u
-/* A pool block freed in transaction F is reusable from F + 3. */
-#define APFS_SM_POOL_HOLD 3u
+/* A pool block freed in transaction F is reusable from F + 2. */
+#define APFS_SM_POOL_HOLD 2u
 #define APFS_SM_LEAF_RECORDS 142u
 #define APFS_SM_QUEUE_NODES_MAX 512u
 
@@ -79,6 +79,25 @@ int apfs_spaceman_pool_free(struct apfs_spaceman *sm, uint64_t paddr, uint32_t c
 /* Ends the transaction and takes the next pool bitmap ring blocks for it:
  * bitmap[0..geom.pool_bitmap_blocks-1] receives their block addresses. */
 int apfs_spaceman_end(struct apfs_spaceman *sm, uint64_t *bitmap);
+
+/* Writes the space manager's on-disk state at the end of transaction xid:
+ * copy-on-write CIBs, CABs and changed chunk bitmaps from the internal pool,
+ * takes and fills the next pool bitmap ring block(s), and returns the
+ * spaceman_phys object (g.sm_bytes, caller frees) to be placed in the
+ * checkpoint's data area. in_txn must be set and txn_xid must equal xid. */
+int apfs_spaceman_finish(struct apfs_spaceman *sm, uint64_t xid, uint8_t **obj, uint32_t *bytes);
+/* Restores a space manager from the spaceman_phys object read from a
+ * checkpoint and the CIBs, CABs and chunk bitmaps it names. The space manager
+ * must have been created with the same options as the container. */
+int apfs_spaceman_load(struct apfs_spaceman *sm, const uint8_t *obj, uint32_t bytes);
+/* Adds one free-queue record, as read from a queue B-tree (key order), and
+ * walks the queue's records. pool selects the pool queue (1) or main queue (0). */
+int apfs_spaceman_queue_load(struct apfs_spaceman *sm, int pool, uint64_t xid, uint64_t paddr,
+                             uint64_t count);
+typedef int (*apfs_sm_run_cb)(void *arg, uint64_t xid, uint64_t paddr, uint64_t count);
+int apfs_spaceman_queue_walk(const struct apfs_spaceman *sm, int pool, apfs_sm_run_cb cb,
+                             void *arg);
+int apfs_spaceman_queue_blocks(const struct apfs_spaceman *sm, int pool, uint64_t *blocks);
 
 struct apfs_sm_counts {
     uint64_t blocks;

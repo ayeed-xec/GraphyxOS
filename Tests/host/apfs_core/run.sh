@@ -30,6 +30,14 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-o "$dir/spaceman_model" \
 	"${units[@]}" "$root/Tests/host/apfs_core/spaceman_model.c"
 "$dir/spaceman_model"
+# Container transactions and checkpoints against a copy of the macOS fixture.
+mkdir -p "$dir/txn"
+gzip -dc "$root/Tests/fixtures/apfs/plain.raw.gz" >"$dir/txn/plain.raw"
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
+	-I"$library/include" \
+	-o "$dir/txn_checkpoint" \
+	"${units[@]}" "$root/Tests/host/apfs_core/txn_checkpoint.c"
+"$dir/txn_checkpoint" "$dir/txn/plain.raw"
 
 image=""
 if command -v hdiutil >/dev/null 2>&1; then

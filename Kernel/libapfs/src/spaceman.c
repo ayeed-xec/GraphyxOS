@@ -32,6 +32,8 @@ struct sm_chunk {
     uint32_t free;
     uint8_t *bitmap;
     uint32_t bitmap_bytes;
+    uint64_t bm_paddr;
+    int dirty;
 };
 
 struct apfs_spaceman {
@@ -67,6 +69,13 @@ struct apfs_spaceman {
     uint64_t last_xid;
     uint64_t cursor;
     int in_txn;
+    uint32_t disk_cibs;
+    uint64_t *cib_paddr;
+    uint32_t disk_cabs;
+    uint64_t *cab_paddr;
+    int cib_dirty;
+    uint16_t pool_node_limit;
+    uint16_t main_node_limit;
 };
 
 static void zero_bytes(void *p, size_t n)
@@ -230,6 +239,8 @@ static int block_mark(struct apfs_spaceman *sm, uint64_t paddr, int allocated)
         c->free++;
     }
     c->xid = sm->txn_xid;
+    c->dirty = 1;
+    sm->cib_dirty = 1;
     return APFS_ERR_OK;
 }
 
@@ -443,6 +454,22 @@ int apfs_spaceman_create(struct apfs_host *host, uint32_t block_size, uint64_t b
     zero_bytes(sm, sizeof(*sm));
     sm->host = host;
     sm->g = g;
+    {
+        uint64_t records = 32;
+        uint64_t per_leaf;
+        uint64_t leaves;
+
+        if (blocks >= 4ull * 262144ull)
+            records = 8;
+        else if (blocks >= 262144ull)
+            records = 16;
+        per_leaf = 142ull * records;
+        leaves = (blocks + per_leaf - 1u) / per_leaf;
+        sm->main_node_limit = (uint16_t)(leaves > 512u ? 512u : leaves);
+        per_leaf = 142ull * 8ull;
+        leaves = (g.pool_blocks + per_leaf - 1u) / per_leaf;
+        sm->pool_node_limit = (uint16_t)(leaves > 512u ? 512u : leaves);
+    }
     sm->fixed_end = options->fixed_end;
     sm->ring_start = options->fixed_end;
     sm->pool_start = sm->ring_start + g.pool_bitmap_slots;
@@ -543,6 +570,10 @@ void apfs_spaceman_destroy(struct apfs_spaceman *sm)
         host->free(sm->ring_hold, (size_t)sm->g.pool_bitmap_blocks * sizeof(*sm->ring_hold));
     if (sm->cur_slots != NULL)
         host->free(sm->cur_slots, (size_t)sm->g.pool_bitmap_blocks * sizeof(*sm->cur_slots));
+    if (sm->cib_paddr != NULL)
+        host->free(sm->cib_paddr, (size_t)sm->disk_cibs * sizeof(*sm->cib_paddr));
+    if (sm->cab_paddr != NULL)
+        host->free(sm->cab_paddr, (size_t)sm->disk_cabs * sizeof(*sm->cab_paddr));
     host->free(sm, sizeof(*sm));
 }
 
@@ -1016,4 +1047,691 @@ int apfs_spaceman_check(const struct apfs_spaceman *sm)
     if (steps != sm->ring_slots - sm->g.pool_bitmap_blocks)
         return APFS_ERR_CORRUPT;
     return APFS_ERR_OK;
+}
+
+/* ---- on-disk space manager ---- */
+
+#define SM_ARRAYS_OFF 2520u
+#define SM_CIB_HDR 40u
+
+static void sm_st16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void sm_st32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xffu);
+    p[1] = (uint8_t)((v >> 8) & 0xffu);
+    p[2] = (uint8_t)((v >> 16) & 0xffu);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static void sm_st64(uint8_t *p, uint64_t v)
+{
+    sm_st32(p, (uint32_t)(v & 0xffffffffu));
+    sm_st32(p + 4, (uint32_t)(v >> 32));
+}
+
+static uint16_t sm_ld16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+static uint32_t sm_ld32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t sm_ld64(const uint8_t *p)
+{
+    return (uint64_t)sm_ld32(p) | ((uint64_t)sm_ld32(p + 4) << 32);
+}
+
+/* Offsets of the four trailing arrays of a spaceman_phys object. */
+static int sm_layout_offsets(const struct apfs_sm_geom *g, uint64_t *xid_off, uint64_t *bm_off,
+                             uint64_t *next_off, uint64_t *addr_off, uint64_t *total)
+{
+    uint64_t s = g->pool_bitmap_blocks;
+    uint64_t xo = SM_ARRAYS_OFF;
+    uint64_t bo = xo + 8u * s;
+    uint64_t no = bo + (((2u * s) + 7u) & ~7ull);
+    uint64_t ao = no + 32u * s;
+    uint64_t naddr = g->cabs != 0u ? g->cabs : g->cibs;
+
+    if (xo + 8u * s > g->sm_bytes || bo > g->sm_bytes || no > g->sm_bytes ||
+        ao + 8u * naddr > g->sm_bytes || ao < no + 32u * s)
+        return APFS_ERR_CORRUPT;
+    *xid_off = xo;
+    *bm_off = bo;
+    *next_off = no;
+    *addr_off = ao;
+    *total = ao + 8u * naddr;
+    return APFS_ERR_OK;
+}
+
+int apfs_spaceman_queue_load(struct apfs_spaceman *sm, int pool, uint64_t xid, uint64_t paddr,
+                             uint64_t count)
+{
+    struct sm_group **arr = pool ? &sm->poolq : &sm->mainq;
+    uint32_t *n = pool ? &sm->npool : &sm->nmain;
+    uint32_t *cap = pool ? &sm->cappool : &sm->capmain;
+    uint64_t lo = pool ? sm->pool_start : sm->content_start;
+    uint64_t hi = pool ? sm->pool_start + sm->g.pool_blocks : sm->g.blocks;
+    struct sm_group *grp;
+    uint64_t i;
+    int rc;
+
+    if (sm == NULL || xid == 0 || count == 0 || paddr < lo || paddr + count > hi ||
+        count > hi - paddr)
+        return APFS_ERR_CORRUPT;
+    if (queue_overlaps(arr[0], *n, paddr, count))
+        return APFS_ERR_CORRUPT;
+    for (i = 0; i < count; i++) {
+        if (pool) {
+            if (!pbit_get(sm, paddr + i - sm->pool_start))
+                return APFS_ERR_CORRUPT;
+        }
+        else {
+            if (block_is_free(sm, paddr + i))
+                return APFS_ERR_CORRUPT;
+        }
+    }
+    if (*n > 0 && (*arr)[*n - 1u].xid == xid) {
+        grp = &(*arr)[*n - 1u];
+    }
+    else {
+        if (*n > 0 && (*arr)[*n - 1u].xid > xid)
+            return APFS_ERR_CORRUPT;
+        rc = grow_groups(sm, arr, cap, *n + 1u);
+        if (rc != APFS_ERR_OK)
+            return rc;
+        grp = &(*arr)[*n];
+        zero_bytes(grp, sizeof(*grp));
+        grp->xid = xid;
+        (*n)++;
+    }
+    rc = group_add_run(sm, grp, paddr, count);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (pool)
+        sm->pool_qblocks += count;
+    else
+        sm->main_blocks += count;
+    return APFS_ERR_OK;
+}
+
+int apfs_spaceman_queue_walk(const struct apfs_spaceman *sm, int pool, apfs_sm_run_cb cb, void *arg)
+{
+    const struct sm_group *arr;
+    uint32_t n;
+    uint32_t i;
+    uint32_t j;
+
+    if (sm == NULL || cb == NULL)
+        return APFS_ERR_INVAL;
+    arr = pool ? sm->poolq : sm->mainq;
+    n = pool ? sm->npool : sm->nmain;
+    for (i = 0; i < n; i++) {
+        for (j = 0; j < arr[i].nruns; j++) {
+            int rc = cb(arg, arr[i].xid, arr[i].runs[j].paddr, arr[i].runs[j].count);
+            if (rc != APFS_ERR_OK)
+                return rc;
+        }
+    }
+    return APFS_ERR_OK;
+}
+
+int apfs_spaceman_queue_blocks(const struct apfs_spaceman *sm, int pool, uint64_t *blocks)
+{
+    if (sm == NULL || blocks == NULL)
+        return APFS_ERR_INVAL;
+    *blocks = pool ? sm->pool_qblocks : sm->main_blocks;
+    return APFS_ERR_OK;
+}
+
+static int sm_write_block(struct apfs_spaceman *sm, uint64_t paddr, const uint8_t *buf)
+{
+    if (sm->host->write_blocks(sm->host->dev, paddr, 1, (void *)(uintptr_t)buf) != 0)
+        return APFS_ERR_IO;
+    return APFS_ERR_OK;
+}
+
+static int sm_write_cib(struct apfs_spaceman *sm, uint32_t index, uint64_t xid, uint64_t *out)
+{
+    const uint32_t bs = sm->g.block_size;
+    const uint32_t per_cib = sm->g.chunks_per_cib;
+    uint64_t first = (uint64_t)index * per_cib;
+    uint32_t count = (uint32_t)((sm->g.chunks - first < per_cib) ? sm->g.chunks - first : per_cib);
+    uint64_t paddr = 0;
+    uint8_t *buf;
+    uint32_t j;
+    int rc;
+
+    rc = apfs_spaceman_pool_alloc(sm, 1, &paddr);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    buf = sm->host->alloc(bs);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    zero_bytes(buf, bs);
+    sm_st64(buf + 8, paddr);
+    sm_st64(buf + 16, xid);
+    sm_st32(buf + 24, APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CIB);
+    sm_st32(buf + 32, index);
+    sm_st32(buf + 36, count);
+    for (j = 0; j < count; j++) {
+        const struct sm_chunk *c = &sm->chunks[first + j];
+        uint8_t *e = buf + SM_CIB_HDR + (size_t)j * SM_CHUNK_ENTRY;
+
+        sm_st64(e, c->xid != 0 ? c->xid : xid);
+        sm_st64(e + 8, c->address);
+        sm_st32(e + 16, c->blocks);
+        sm_st32(e + 20, c->free);
+        sm_st64(e + 24, c->bm_paddr);
+    }
+    sm_st64(buf, apfs_fletcher64(buf, bs));
+    rc = sm_write_block(sm, paddr, buf);
+    sm->host->free(buf, bs);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    *out = paddr;
+    return APFS_ERR_OK;
+}
+
+int apfs_spaceman_finish(struct apfs_spaceman *sm, uint64_t xid, uint8_t **obj, uint32_t *bytes)
+{
+    const struct apfs_sm_geom *g;
+    uint32_t bs;
+    uint32_t s;
+    uint32_t ci;
+    uint32_t k;
+    uint32_t cab;
+    uint64_t off_xid = 0;
+    uint64_t off_bm = 0;
+    uint64_t off_next = 0;
+    uint64_t off_addr = 0;
+    uint64_t total = 0;
+    uint64_t *ring_blocks = NULL;
+    uint64_t *newcab = NULL;
+    uint64_t *newcib = NULL;
+    uint8_t *out = NULL;
+    uint8_t *buf = NULL;
+    int rc;
+
+    if (obj == NULL || bytes == NULL)
+        return APFS_ERR_INVAL;
+    *obj = NULL;
+    *bytes = 0;
+    if (sm == NULL || !sm->in_txn || sm->txn_xid != xid)
+        return APFS_ERR_INVAL;
+    g = &sm->g;
+    bs = g->block_size;
+    s = g->pool_bitmap_blocks;
+    rc = sm_layout_offsets(g, &off_xid, &off_bm, &off_next, &off_addr, &total);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (total > g->sm_bytes || g->sm_bytes > SM_MAX_SM_BYTES)
+        return APFS_ERR_CORRUPT;
+    buf = sm->host->alloc(bs);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    /* Copy-on-write the chunk bitmaps that changed. */
+    for (ci = 0; ci < g->chunks; ci++) {
+        struct sm_chunk *c = &sm->chunks[ci];
+        uint64_t np = 0;
+        uint64_t old;
+
+        if (c->bitmap == NULL) {
+            c->bm_paddr = 0;
+            continue;
+        }
+        if (c->bm_paddr != 0 && !c->dirty && c->xid != 0)
+            continue;
+        rc = apfs_spaceman_pool_alloc(sm, 1, &np);
+        if (rc != APFS_ERR_OK)
+            goto out;
+        zero_bytes(buf, bs);
+        copy_bytes(buf, c->bitmap, c->bitmap_bytes);
+        rc = sm_write_block(sm, np, buf);
+        if (rc != APFS_ERR_OK)
+            goto out;
+        old = c->bm_paddr;
+        if (old != 0) {
+            rc = apfs_spaceman_pool_free(sm, old, 1);
+            if (rc != APFS_ERR_OK)
+                goto out;
+        }
+        if (c->xid == 0)
+            c->xid = xid;
+        c->bm_paddr = np;
+        c->dirty = 0;
+    }
+    /* Copy-on-write the CIBs (and CABs) if any chunk record changed. */
+    if (sm->disk_cibs != g->cibs || sm->disk_cabs != g->cabs || sm->cib_dirty ||
+        sm->disk_cibs == 0) {
+        newcib = sm->host->alloc((size_t)g->cibs * sizeof(*newcib));
+        if (newcib == NULL) {
+            rc = APFS_ERR_NOMEM;
+            goto out;
+        }
+        zero_bytes(newcib, (size_t)g->cibs * sizeof(*newcib));
+        for (ci = 0; ci < g->cibs; ci++) {
+            rc = sm_write_cib(sm, ci, xid, &newcib[ci]);
+            if (rc != APFS_ERR_OK)
+                goto out;
+        }
+        if (g->cabs != 0) {
+            newcab = sm->host->alloc((size_t)g->cabs * sizeof(*newcab));
+            if (newcab == NULL) {
+                rc = APFS_ERR_NOMEM;
+                goto out;
+            }
+            zero_bytes(newcab, (size_t)g->cabs * sizeof(*newcab));
+            for (cab = 0; cab < g->cabs; cab++) {
+                uint32_t first = cab * g->cibs_per_cab;
+                uint32_t n = (uint32_t)((g->cibs - first < g->cibs_per_cab) ? g->cibs - first
+                                                                            : g->cibs_per_cab);
+                uint64_t np = 0;
+
+                rc = apfs_spaceman_pool_alloc(sm, 1, &np);
+                if (rc != APFS_ERR_OK)
+                    goto out;
+                zero_bytes(buf, bs);
+                sm_st64(buf + 8, np);
+                sm_st64(buf + 16, xid);
+                sm_st32(buf + 24, APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CAB);
+                sm_st32(buf + 32, cab);
+                sm_st32(buf + 36, n);
+                for (k = 0; k < n; k++)
+                    sm_st64(buf + SM_CIB_HDR + (size_t)k * SM_CAB_ENTRY, newcib[first + k]);
+                sm_st64(buf, apfs_fletcher64(buf, bs));
+                rc = sm_write_block(sm, np, buf);
+                if (rc != APFS_ERR_OK)
+                    goto out;
+                newcab[cab] = np;
+            }
+        }
+        /* Free the blocks the previous checkpoint named, once the new ones
+         * are on disk. */
+        for (ci = 0; ci < sm->disk_cibs && ci < g->cibs; ci++) {
+            if (sm->cib_paddr != NULL && sm->cib_paddr[ci] != 0) {
+                rc = apfs_spaceman_pool_free(sm, sm->cib_paddr[ci], 1);
+                if (rc != APFS_ERR_OK)
+                    goto out;
+            }
+        }
+        for (cab = 0; cab < sm->disk_cabs && cab < g->cabs; cab++) {
+            if (sm->cab_paddr != NULL && sm->cab_paddr[cab] != 0) {
+                rc = apfs_spaceman_pool_free(sm, sm->cab_paddr[cab], 1);
+                if (rc != APFS_ERR_OK)
+                    goto out;
+            }
+        }
+        if (sm->cib_paddr != NULL)
+            sm->host->free(sm->cib_paddr, (size_t)sm->disk_cibs * sizeof(*sm->cib_paddr));
+        if (sm->cab_paddr != NULL)
+            sm->host->free(sm->cab_paddr, (size_t)sm->disk_cabs * sizeof(*sm->cab_paddr));
+        sm->cib_paddr = newcib;
+        sm->disk_cibs = g->cibs;
+        newcib = NULL;
+        sm->cab_paddr = newcab;
+        sm->disk_cabs = g->cabs;
+        newcab = NULL;
+        sm->cib_dirty = 0;
+    }
+    /* Rotate the pool bitmap ring and write the bitmap into the new slot(s). */
+    ring_blocks = sm->host->alloc((size_t)s * sizeof(*ring_blocks));
+    if (ring_blocks == NULL) {
+        rc = APFS_ERR_NOMEM;
+        goto out;
+    }
+    rc = apfs_spaceman_end(sm, ring_blocks);
+    if (rc != APFS_ERR_OK)
+        goto out;
+    for (k = 0; k < s; k++) {
+        uint64_t src = (uint64_t)k * bs;
+        uint32_t n = 0;
+
+        zero_bytes(buf, bs);
+        if (src < sm->pool_bitmap_bytes) {
+            n = (uint32_t)(sm->pool_bitmap_bytes - src < bs ? sm->pool_bitmap_bytes - src : bs);
+            copy_bytes(buf, sm->pool_bitmap + src, n);
+        }
+        rc = sm_write_block(sm, ring_blocks[k], buf);
+        if (rc != APFS_ERR_OK)
+            goto out;
+    }
+    out = sm->host->alloc(g->sm_bytes);
+    if (out == NULL) {
+        rc = APFS_ERR_NOMEM;
+        goto out;
+    }
+    zero_bytes(out, g->sm_bytes);
+    sm_st64(out + 8, APFS_OID_SPACEMAN);
+    sm_st64(out + 16, xid);
+    sm_st32(out + 24, APFS_OBJ_EPHEMERAL | APFS_TYPE_SPACEMAN);
+    sm_st32(out + 32, bs);
+    sm_st32(out + 36, g->blocks_per_chunk);
+    sm_st32(out + 40, g->chunks_per_cib);
+    sm_st32(out + 44, g->cibs_per_cab);
+    /* sm_dev[0] */
+    sm_st64(out + 48, g->blocks);
+    sm_st64(out + 56, g->chunks);
+    sm_st32(out + 64, g->cibs);
+    sm_st32(out + 68, g->cabs);
+    sm_st64(out + 72, sm->free_blocks);
+    sm_st32(out + 80, (uint32_t)off_addr);
+    /* sm_dev[1]: no Fusion device; its address offset follows the CIBs. */
+    sm_st32(out + 96 + 32, (uint32_t)(off_addr + 8u * g->cibs));
+    sm_st32(out + 144, 1); /* SM_FLAG_VERSIONED */
+    sm_st32(out + 148, APFS_SM_POOL_BITMAP_SLOTS);
+    sm_st64(out + 152, g->pool_blocks);
+    sm_st32(out + 160, s);
+    sm_st32(out + 164, g->pool_bitmap_slots);
+    sm_st64(out + 168, sm->ring_start);
+    sm_st64(out + 176, sm->pool_start);
+    /* sm_fq: pool queue, main queue, then the unused tier-2 queue. */
+    sm_st64(out + 200, sm->pool_qblocks);
+    sm_st64(out + 208, APFS_OID_POOL_QUEUE);
+    sm_st64(out + 216, sm->npool > 0 ? sm->poolq[0].xid : 0);
+    sm_st16(out + 224, sm->pool_node_limit);
+    sm_st64(out + 240, sm->main_blocks);
+    sm_st64(out + 248, APFS_OID_MAIN_QUEUE);
+    sm_st64(out + 256, sm->nmain > 0 ? sm->mainq[0].xid : 0);
+    sm_st16(out + 264, sm->main_node_limit);
+    sm_st16(out + 320, (uint16_t)sm->ring_head);
+    sm_st16(out + 322, (uint16_t)sm->ring_tail);
+    sm_st32(out + 324, (uint32_t)off_xid);
+    sm_st32(out + 328, (uint32_t)off_bm);
+    sm_st32(out + 332, (uint32_t)off_next);
+    sm_st32(out + 336, 1);
+    sm_st32(out + 340, SM_ARRAYS_OFF);
+    for (k = 0; k < s; k++) {
+        sm_st64(out + off_xid + 8u * k, sm->ring_xid[k]);
+        sm_st16(out + off_bm + 2u * k, sm->cur_slots[k]);
+    }
+    for (k = 0; k < sm->ring_slots; k++)
+        sm_st16(out + off_next + 2u * k, sm->ring_next[k]);
+    for (k = 0; k < (g->cabs != 0u ? g->cabs : g->cibs); k++) {
+        uint64_t addr = 0;
+        if (g->cabs != 0u) {
+            if (sm->cab_paddr != NULL)
+                addr = sm->cab_paddr[k];
+        }
+        else if (sm->cib_paddr != NULL) {
+            addr = sm->cib_paddr[k];
+        }
+        sm_st64(out + off_addr + 8u * k, addr);
+    }
+    sm_st64(out, apfs_fletcher64(out, g->sm_bytes));
+    *obj = out;
+    *bytes = g->sm_bytes;
+    out = NULL;
+    rc = APFS_ERR_OK;
+out:
+    if (buf != NULL)
+        sm->host->free(buf, bs);
+    if (newcib != NULL)
+        sm->host->free(newcib, (size_t)g->cibs * sizeof(*newcib));
+    if (newcab != NULL)
+        sm->host->free(newcab, (size_t)g->cabs * sizeof(*newcab));
+    if (ring_blocks != NULL)
+        sm->host->free(ring_blocks, (size_t)s * sizeof(*ring_blocks));
+    if (out != NULL)
+        sm->host->free(out, g->sm_bytes);
+    return rc;
+}
+
+static int sm_load_cib(struct apfs_spaceman *sm, uint32_t index, uint64_t paddr)
+{
+    const uint32_t bs = sm->g.block_size;
+    const uint32_t per_cib = sm->g.chunks_per_cib;
+    uint64_t first = (uint64_t)index * per_cib;
+    uint32_t count = (uint32_t)((sm->g.chunks - first < per_cib) ? sm->g.chunks - first : per_cib);
+    uint8_t *buf;
+    uint8_t *bmbuf;
+    uint32_t j;
+    int rc;
+
+    buf = sm->host->alloc(bs);
+    bmbuf = sm->host->alloc(bs);
+    if (buf == NULL || bmbuf == NULL) {
+        if (buf != NULL)
+            sm->host->free(buf, bs);
+        if (bmbuf != NULL)
+            sm->host->free(bmbuf, bs);
+        return APFS_ERR_NOMEM;
+    }
+    if (sm->host->read_blocks(sm->host->dev, paddr, 1, buf) != 0) {
+        sm->host->free(buf, bs);
+        sm->host->free(bmbuf, bs);
+        return APFS_ERR_IO;
+    }
+    if (apfs_obj_verify(buf, bs) != APFS_ERR_OK || sm_ld64(buf + 8) != paddr ||
+        (sm_ld32(buf + 24) & (APFS_OBJ_FLAGS_MASK | APFS_OBJ_TYPE_MASK)) !=
+            (APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CIB) ||
+        sm_ld32(buf + 32) != index || sm_ld32(buf + 36) != count) {
+        sm->host->free(buf, bs);
+        sm->host->free(bmbuf, bs);
+        return APFS_ERR_CORRUPT;
+    }
+    for (j = 0; j < count; j++) {
+        const uint8_t *e = buf + SM_CIB_HDR + (size_t)j * SM_CHUNK_ENTRY;
+        struct sm_chunk *c = &sm->chunks[first + j];
+        uint64_t xid = sm_ld64(e);
+        uint64_t bm = sm_ld64(e + 24);
+        uint32_t blocks = sm_ld32(e + 16);
+        uint32_t freeb = sm_ld32(e + 20);
+
+        if (xid == 0 || sm_ld64(e + 8) != c->address || blocks != c->blocks || freeb > blocks) {
+            sm->host->free(buf, bs);
+            sm->host->free(bmbuf, bs);
+            return APFS_ERR_CORRUPT;
+        }
+        c->xid = xid;
+        c->free = freeb;
+        if (bm != 0) {
+            uint8_t *bits = chunk_bitmap_make(sm, c);
+            if (bits == NULL) {
+                sm->host->free(buf, bs);
+                sm->host->free(bmbuf, bs);
+                return APFS_ERR_NOMEM;
+            }
+            if (bm < sm->pool_start || bm >= sm->pool_start + sm->g.pool_blocks ||
+                sm->host->read_blocks(sm->host->dev, bm, 1, bmbuf) != 0) {
+                sm->host->free(buf, bs);
+                sm->host->free(bmbuf, bs);
+                return APFS_ERR_CORRUPT;
+            }
+            copy_bytes(bits, bmbuf, c->bitmap_bytes < bs ? c->bitmap_bytes : bs);
+            c->bm_paddr = bm;
+        }
+        else if (freeb != blocks) {
+            sm->host->free(buf, bs);
+            sm->host->free(bmbuf, bs);
+            return APFS_ERR_CORRUPT;
+        }
+        c->dirty = 0;
+    }
+    sm->host->free(buf, bs);
+    sm->host->free(bmbuf, bs);
+    rc = APFS_ERR_OK;
+    return rc;
+}
+
+int apfs_spaceman_load(struct apfs_spaceman *sm, const uint8_t *obj, uint32_t bytes)
+{
+    const struct apfs_sm_geom *g;
+    uint32_t bs;
+    uint32_t s;
+    uint32_t ci;
+    uint32_t cab;
+    uint32_t k;
+    uint64_t off_xid = 0;
+    uint64_t off_bm = 0;
+    uint64_t off_next = 0;
+    uint64_t off_addr = 0;
+    uint64_t total = 0;
+    uint64_t freeb = 0;
+    uint64_t pool_free = 0;
+    uint8_t *buf = NULL;
+    int rc;
+
+    if (sm == NULL || obj == NULL)
+        return APFS_ERR_INVAL;
+    g = &sm->g;
+    bs = g->block_size;
+    s = g->pool_bitmap_blocks;
+    if (bytes != g->sm_bytes || bytes > SM_MAX_SM_BYTES)
+        return APFS_ERR_INVAL;
+    if (apfs_obj_verify(obj, bytes) != APFS_ERR_OK || sm_ld64(obj + 8) != APFS_OID_SPACEMAN ||
+        (sm_ld32(obj + 24) & (APFS_OBJ_FLAGS_MASK | APFS_OBJ_TYPE_MASK)) !=
+            (APFS_OBJ_EPHEMERAL | APFS_TYPE_SPACEMAN) ||
+        sm_ld32(obj + 32) != bs || sm_ld32(obj + 36) != g->blocks_per_chunk ||
+        sm_ld32(obj + 40) != g->chunks_per_cib || sm_ld32(obj + 44) != g->cibs_per_cab ||
+        sm_ld64(obj + 48) != g->blocks || sm_ld64(obj + 56) != g->chunks ||
+        sm_ld32(obj + 64) != g->cibs || sm_ld32(obj + 68) != g->cabs)
+        return APFS_ERR_CORRUPT;
+    rc = sm_layout_offsets(g, &off_xid, &off_bm, &off_next, &off_addr, &total);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (total > g->sm_bytes || sm_ld32(obj + 324) != (uint32_t)off_xid ||
+        sm_ld32(obj + 328) != (uint32_t)off_bm || sm_ld32(obj + 332) != (uint32_t)off_next ||
+        sm_ld32(obj + 80) != (uint32_t)off_addr || sm_ld32(obj + 336) != 1 ||
+        sm_ld32(obj + 340) != SM_ARRAYS_OFF || sm_ld32(obj + 144) != 1 ||
+        sm_ld32(obj + 148) != APFS_SM_POOL_BITMAP_SLOTS || sm_ld64(obj + 152) != g->pool_blocks ||
+        sm_ld32(obj + 160) != s || sm_ld32(obj + 164) != g->pool_bitmap_slots ||
+        sm_ld64(obj + 168) != sm->ring_start || sm_ld64(obj + 176) != sm->pool_start)
+        return APFS_ERR_CORRUPT;
+    /* Ring bookkeeping and newest bitmap slot(s). */
+    for (k = 0; k < s; k++) {
+        uint16_t slot = sm_ld16(obj + off_bm + 2u * k);
+        if (slot >= sm->ring_slots)
+            return APFS_ERR_CORRUPT;
+        sm->cur_slots[k] = slot;
+        sm->ring_hold[k] = slot;
+        sm->ring_xid[k] = sm_ld64(obj + off_xid + 8u * k);
+    }
+    if (sm->ring_xid[0] == 0)
+        return APFS_ERR_CORRUPT;
+    sm->last_xid = sm->ring_xid[0];
+    for (k = 0; k < sm->ring_slots; k++) {
+        uint16_t nx = sm_ld16(obj + off_next + 2u * k);
+        if (nx != (uint16_t)SM_NONE && nx >= sm->ring_slots)
+            return APFS_ERR_CORRUPT;
+        sm->ring_next[k] = nx;
+    }
+    sm->ring_head = sm_ld16(obj + 320);
+    sm->ring_tail = sm_ld16(obj + 322);
+    if (sm->ring_head >= sm->ring_slots || sm->ring_tail >= sm->ring_slots)
+        return APFS_ERR_CORRUPT;
+    /* The pool bitmap in the newest slot(s). */
+    buf = sm->host->alloc(bs);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    zero_bytes(sm->pool_bitmap, sm->pool_bitmap_bytes);
+    for (k = 0; k < s; k++) {
+        uint64_t src = (uint64_t)k * bs;
+        uint32_t n = 0;
+
+        if (sm->host->read_blocks(sm->host->dev, sm->ring_start + sm->cur_slots[k], 1, buf) != 0) {
+            rc = APFS_ERR_IO;
+            goto out;
+        }
+        if (src < sm->pool_bitmap_bytes) {
+            n = (uint32_t)(sm->pool_bitmap_bytes - src < bs ? sm->pool_bitmap_bytes - src : bs);
+            copy_bytes(sm->pool_bitmap + src, buf, n);
+        }
+    }
+    for (k = 0; k < g->pool_blocks; k++) {
+        if (!pbit_get(sm, k))
+            pool_free++;
+    }
+    sm->pool_free = pool_free;
+    sm->pool_cursor = 0;
+    sm->pool_qblocks = 0;
+    /* CIBs, directly or through CABs. */
+    if (sm->cib_paddr == NULL) {
+        sm->cib_paddr = sm->host->alloc((size_t)g->cibs * sizeof(*sm->cib_paddr));
+        if (sm->cib_paddr == NULL) {
+            rc = APFS_ERR_NOMEM;
+            goto out;
+        }
+    }
+    if (sm->cab_paddr == NULL && g->cabs != 0u) {
+        sm->cab_paddr = sm->host->alloc((size_t)g->cabs * sizeof(*sm->cab_paddr));
+        if (sm->cab_paddr == NULL) {
+            rc = APFS_ERR_NOMEM;
+            goto out;
+        }
+    }
+    sm->disk_cibs = g->cibs;
+    sm->disk_cabs = g->cabs;
+    if (g->cabs == 0u) {
+        for (ci = 0; ci < g->cibs; ci++) {
+            sm->cib_paddr[ci] = sm_ld64(obj + off_addr + 8u * ci);
+            rc = sm_load_cib(sm, ci, sm->cib_paddr[ci]);
+            if (rc != APFS_ERR_OK)
+                goto out;
+        }
+    }
+    else {
+        for (cab = 0; cab < g->cabs; cab++) {
+            uint64_t cp = sm_ld64(obj + off_addr + 8u * cab);
+            uint32_t first = cab * g->cibs_per_cab;
+            uint32_t n =
+                (uint32_t)((g->cibs - first < g->cibs_per_cab) ? g->cibs - first : g->cibs_per_cab);
+
+            sm->cab_paddr[cab] = cp;
+            if (cp < sm->pool_start || cp >= sm->pool_start + g->pool_blocks ||
+                sm->host->read_blocks(sm->host->dev, cp, 1, buf) != 0) {
+                rc = APFS_ERR_CORRUPT;
+                goto out;
+            }
+            if (apfs_obj_verify(buf, bs) != APFS_ERR_OK || sm_ld64(buf + 8) != cp ||
+                (sm_ld32(buf + 24) & (APFS_OBJ_FLAGS_MASK | APFS_OBJ_TYPE_MASK)) !=
+                    (APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CAB) ||
+                sm_ld32(buf + 32) != cab || sm_ld32(buf + 36) != n) {
+                rc = APFS_ERR_CORRUPT;
+                goto out;
+            }
+            for (k = 0; k < n; k++) {
+                uint64_t cip = sm_ld64(buf + SM_CIB_HDR + (size_t)k * SM_CAB_ENTRY);
+                sm->cib_paddr[first + k] = cip;
+                rc = sm_load_cib(sm, first + k, cip);
+                if (rc != APFS_ERR_OK) {
+                    /* buf holds the CAB; reload it for the next CAB. */
+                    if (sm->host->read_blocks(sm->host->dev, cp, 1, buf) != 0)
+                        rc = APFS_ERR_IO;
+                    goto out;
+                }
+            }
+        }
+    }
+    for (ci = 0; ci < g->chunks; ci++)
+        freeb += sm->chunks[ci].free;
+    if (sm_ld64(obj + 72) != freeb) {
+        rc = APFS_ERR_CORRUPT;
+        goto out;
+    }
+    sm->free_blocks = freeb;
+    sm->main_blocks = 0;
+    sm->nmain = 0;
+    sm->npool = 0;
+    sm->pool_qblocks = 0;
+    sm->cib_dirty = 0;
+    sm->pool_node_limit = sm_ld16(obj + 224);
+    sm->main_node_limit = sm_ld16(obj + 264);
+    if (sm->pool_node_limit == 0 || sm->main_node_limit == 0) {
+        rc = APFS_ERR_CORRUPT;
+        goto out;
+    }
+    sm->cursor = 0;
+    rc = APFS_ERR_OK;
+out:
+    if (buf != NULL)
+        sm->host->free(buf, bs);
+    return rc;
 }

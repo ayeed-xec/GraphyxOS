@@ -5036,3 +5036,30 @@ L) and corrects section 5 of `behaviour.md`, which said NFD(fold(name)).
 - Deliberate difference from macOS: macOS has only the 16.0 tables. For a name made
   outside macOS with a character assigned only in 17.0, our lookup hashes with the
   17.0 mapping. No macOS-created name can contain one, and create refuses it.
+
+### ADR-211 — APFS transactions, checkpoints and the pool hold of two
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+B.2) and corrects the pool-hold reading from F + 3 to F + 2.
+
+- `apfs_writer_open` reads the newest valid descriptor and superblock, the checkpoint
+  map and the spacemanager object, loads the chunk bitmaps and the main and pool free
+  queues, and starts at `nx.xid + 1`.
+- Each commit allocates content blocks from the spacemanager and container omap
+  (copy-on-write physical object) from the same allocator, while ephemeral objects
+  (space manager, reaper, pool and main free-queue B-trees) are rewritten into the
+  container's fixed data ring, never overwriting a block the live checkpoint still
+  references. Unknown ephemeral objects, such as the reaper, are copied forward with
+  the new xid instead of being dropped.
+- Free-queue B-trees are rebuilt from the in-memory queues on every commit; ghost
+  records are skipped when loading.
+- The pool hold is **two transactions**: a pool block freed in transaction F is
+  reusable from F + 2, so the 6-block pool of a 64 MiB volume holds two live blocks
+  plus the groups of the two newest xids. The macOS fixture (`plain.raw.gz`, xid 6)
+  settles this: its pool queue holds only xids 5 and 6, and the pool size
+  3 × (chunks + CIBs + CABs) is one live copy plus two queued copies. Holding for
+  three transactions would leave no pool block for the next checkpoint's chunk
+  bitmap and CIB.
+- `Tests/host/apfs_core/txn_checkpoint.c` proves the writer on a copy of that fixture:
+  mappings, omap versions across transactions, free-queue aging over 36 checkpoints,
+  data-ring wrap, reaper copy-forward, abort, and reopen after close.
