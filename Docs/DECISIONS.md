@@ -5041,7 +5041,8 @@ back. Five things were missing or wrong, and `Manifests/shell_cmds/patches` has 
 
 `stty`, `tty`, `kill`, `killall`, `nice`, `renice` and `nohup` are built from Apple's trees.
 `nohup` leaves the session of the console first, for which libxpc has
-`_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`).
+`_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`). `liblaunch-headers` declares it
+in the only `<vproc.h>` of the SDK; the empty one of ADR-145 is gone.
 
 `Tests/images/userland/job-control.c` checks all of it on GRAPHYX. It types on a terminal and
 asks the kernel, through `sysctl`, who has the foreground and who is stopped. It waits for

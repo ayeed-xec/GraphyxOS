@@ -16,10 +16,9 @@ functions are `__private_extern__` (hidden), so it adds no exports. The
 `DNSConfiguration/`, `NetworkInformation/` and `ConfigAgentInformation/`
 groups are empty in this tag.
 
-Clean-room headers: `include/vproc.h` and `include/vproc_priv.h` are empty
-because the client includes them but calls no vproc function and Apple
-publishes no vproc header. `xpc/private.h` is the shared clean-room header
-from `Manifests/libsystem_info/include`.
+Headers: the client includes `<vproc.h>` and `<vproc_priv.h>` but calls no
+vproc function; they come from `liblaunch-headers`. `xpc/private.h` is the
+shared clean-room header from `Manifests/libsystem_info/include`.
 
 Flags: `-Os -fexceptions -fno-builtin -fblocks` with `-Wno-availability
 -Wno-deprecated-declarations -Wno-unused-function -Wno-format`.
