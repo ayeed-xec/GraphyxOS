@@ -159,7 +159,10 @@ plist's `ProcessType`, `POSIX_SPAWN_CLOEXEC_DEFAULT`, a resource coalition
 (`posix_spawnattr_setcoalition_np`; one shared jobs coalition in L1,
 per-service in L5) and, when launchd has one, its bootstrap port as a
 registered port (`posix_spawnattr_set_registered_ports_np`; the bootstrap
-namespace arrives in L2).
+namespace arrives in L2). Launchd ignores SIGHUP, SIGINT and SIGTERM but keeps
+SIGCHLD at `SIG_DFL`: setting SIGCHLD to `SIG_IGN` makes xnu reap every child
+itself (`P_NOCLDWAIT`) so `waitpid` never reports an exit. Every spawn
+attribute and `sigaction` result is checked, and a failed spawn cleans up.
 
 The job wire: descriptor 3 (`JOBWIRE_FD`) is the child end of a socketpair
 that xpcproxy marks close-on-exec and reads to EOF. The request is a 4-byte

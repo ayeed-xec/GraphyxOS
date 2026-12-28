@@ -87,6 +87,11 @@ struct fake_platform {
     size_t nchildren;
     pid_t next_pid;
     int spawn_error;
+    int ignored_signals[8];
+    size_t nignored_signals;
+    bool sigchld_ignored;
+    int ignore_error_sig;
+    int last_wait_ms;
     int spawn_calls;
     bool setup_fail_pending;
     int setup_error;

@@ -79,6 +79,12 @@ struct platform {
     void (*wait_events)(void *ctx, uint32_t events, int timeout_ms, uint32_t *woken);
     /* Returns the next pending signal number, or 0 when none is pending. */
     int (*next_signal)(void *ctx);
+    /*
+     * Ignores sig so the process survives it; returns 0 or an errno value.
+     * SIGCHLD is never passed: it stays SIG_DFL so xnu does not set
+     * P_NOCLDWAIT and waitpid keeps reporting child exits.
+     */
+    int (*ignore_signal)(void *ctx, int sig);
 
     /* Returns 0 on success and sets *pid; otherwise an errno value. */
     int (*spawn_job)(void *ctx, const struct spawn_request *req, pid_t *pid);

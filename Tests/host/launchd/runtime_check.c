@@ -6,6 +6,7 @@
 #include "launchd.h"
 #include "platform.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <string.h>
 
@@ -498,6 +499,42 @@ static void test_setup_failure(void)
     fake_platform_free(&f);
 }
 
+static void test_signal_disposition(void)
+{
+    struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+    struct service *e;
+
+    fake_platform_init(&f);
+    add_job(&f, dir_system, "e.plist", plist_e);
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(f.nignored_signals, 3);
+    CHECK_INT(f.ignored_signals[0], SIGHUP);
+    CHECK_INT(f.ignored_signals[1], SIGINT);
+    CHECK_INT(f.ignored_signals[2], SIGTERM);
+    CHECK(!f.sigchld_ignored);
+    CHECK_INT(runtime_load(&rt), 1);
+    e = domain_find(&rt.system, "com.test.e");
+    CHECK(e != NULL && e->state == STATE_RUNNING);
+    if (e != NULL) {
+        pid_t pid = e->pid;
+
+        fake_exit_child(&f, pid, WSTATUS_EXIT(0));
+        runtime_turn(&rt, 0);
+        CHECK(e->state == STATE_LOADED);
+    }
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+
+    /* A failed sigaction is reported and fails the init. */
+    fake_platform_init(&f);
+    f.ignore_error_sig = SIGHUP;
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), EPERM);
+    fake_platform_free(&f);
+}
+
 void run_runtime_tests(void)
 {
     test_log();
@@ -506,4 +543,5 @@ void run_runtime_tests(void)
     test_exit_timeout_and_signals();
     test_setup_failure();
     test_runtime_oom();
+    test_signal_disposition();
 }

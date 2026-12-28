@@ -307,14 +307,21 @@ static int posix_group_lookup(void *ctx, const char *name, gid_t *gid)
     return 0;
 }
 
-static void ignore_signal(int sig)
+static int posix_ignore_signal(void *ctx, int sig)
 {
     struct sigaction sa;
 
+    (void)ctx;
+    if (sig == SIGCHLD) {
+        return EINVAL;
+    }
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = SIG_IGN;
     sigemptyset(&sa.sa_mask);
-    (void)sigaction(sig, &sa, NULL);
+    if (sigaction(sig, &sa, NULL) != 0) {
+        return errno;
+    }
+    return 0;
 }
 
 static int posix_init(void)
@@ -328,7 +335,6 @@ static int posix_init(void)
         return -1;
     }
     for (i = 0; i < 4; i++) {
-        ignore_signal(sigs[i]);
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     if (kevent(state.kq, ev, 4, NULL, 0, NULL) != 0) {
@@ -732,6 +738,7 @@ static struct platform platform = {
     .group_lookup = posix_group_lookup,
     .wait_events = posix_wait_events,
     .next_signal = posix_next_signal,
+    .ignore_signal = posix_ignore_signal,
     .spawn_job = posix_spawn_job,
     .spawn_failure = posix_spawn_failure,
     .kill_pid = posix_kill_pid,

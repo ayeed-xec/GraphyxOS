@@ -4,6 +4,7 @@
 #include "fake_platform.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -300,11 +301,31 @@ static int fake_kill_group(void *ctx, pid_t pgid, int sig)
     return 0;
 }
 
+static int fake_ignore_signal(void *ctx, int sig)
+{
+    struct fake_platform *f = ctx;
+
+    if (f->ignore_error_sig == sig) {
+        return EPERM;
+    }
+    if (f->nignored_signals < sizeof(f->ignored_signals) / sizeof(f->ignored_signals[0])) {
+        f->ignored_signals[f->nignored_signals++] = sig;
+    }
+    if (sig == SIGCHLD) {
+        /* xnu sets P_NOCLDWAIT and reaps children itself. */
+        f->sigchld_ignored = true;
+    }
+    return 0;
+}
+
 static int fake_reap(void *ctx, pid_t *pid, int *status)
 {
     struct fake_platform *f = ctx;
     size_t i;
 
+    if (f->sigchld_ignored) {
+        return 0;
+    }
     for (i = 0; i < f->nchildren; i++) {
         struct fake_child *c = &f->children[i];
 
@@ -384,6 +405,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.group_lookup = fake_group_lookup;
     f->p.wait_events = fake_wait_events;
     f->p.next_signal = fake_next_signal;
+    f->p.ignore_signal = fake_ignore_signal;
     f->p.spawn_job = fake_spawn;
     f->p.spawn_failure = fake_spawn_failure;
     f->p.kill_pid = fake_kill_pid;
@@ -484,6 +506,9 @@ void fake_exit_child(struct fake_platform *f, pid_t pid, int status)
         if (f->children[i].pid == pid) {
             f->children[i].status = status;
             f->children[i].exited = true;
+            if (f->sigchld_ignored) {
+                f->children[i].reaped = true;
+            }
             return;
         }
     }

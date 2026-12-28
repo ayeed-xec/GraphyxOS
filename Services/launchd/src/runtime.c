@@ -328,6 +328,9 @@ static uint64_t next_deadline(const struct runtime *rt)
 int runtime_init(struct runtime *rt, const struct platform *platform, const char *const *load_paths,
                  size_t nload_paths)
 {
+    static const int ignored[] = {SIGHUP, SIGINT, SIGTERM};
+    size_t i;
+
     memset(rt, 0, sizeof(*rt));
     rt->platform = platform;
     rt->mem = platform_alloc(platform);
@@ -335,6 +338,15 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     domain_init_system(&rt->system);
     rt->load_paths = load_paths;
     rt->nload_paths = nload_paths;
+    if (platform->ignore_signal != NULL) {
+        for (i = 0; i < sizeof(ignored) / sizeof(ignored[0]); i++) {
+            int error = platform->ignore_signal(platform->ctx, ignored[i]);
+
+            if (error != 0) {
+                return error;
+            }
+        }
+    }
     return 0;
 }
 
