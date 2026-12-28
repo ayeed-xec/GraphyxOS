@@ -17,5 +17,7 @@
 	<true/>
 	<key>ThrottleInterval</key>
 	<integer>1</integer>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>

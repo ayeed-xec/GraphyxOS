@@ -170,11 +170,12 @@ static void apply_groups_and_user(int fd, const struct jobwire_spec *spec)
     }
 }
 
-static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_stdin)
+static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_stdin,
+                        int default_stdout, int default_stderr)
 {
     int in_fd = default_stdin;
-    int out_fd = -1;
-    int err_fd = -1;
+    int out_fd = default_stdout;
+    int err_fd = default_stderr;
 
     if (spec->stdin_path != NULL) {
         in_fd = open(spec->stdin_path, O_RDONLY | O_CLOEXEC);
@@ -184,15 +185,15 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     }
     if (spec->stdout_path != NULL) {
         out_fd = open(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-        if (out_fd < 0) {
-            report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
-        }
+    }
+    if (out_fd < 0) {
+        report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
     }
     if (spec->stderr_path != NULL) {
         err_fd = open(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-        if (err_fd < 0) {
-            report_failure(fd, JOBWIRE_STEP_STDERR, errno);
-        }
+    }
+    if (err_fd < 0) {
+        report_failure(fd, JOBWIRE_STEP_STDERR, errno);
     }
     if (in_fd >= 0) {
         if (dup2(in_fd, STDIN_FILENO) < 0) {
@@ -228,6 +229,8 @@ int main(int argc, char **argv)
     posix_spawnattr_t attr;
     int error;
     int default_stdin = -1;
+    int default_stdout = -1;
+    int default_stderr = -1;
     int r;
     pid_t pid = 0;
 
@@ -250,6 +253,18 @@ int main(int argc, char **argv)
         default_stdin = open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (default_stdin < 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDIN, errno);
+        }
+    }
+    if (spec.stdout_path == NULL) {
+        default_stdout = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (default_stdout < 0) {
+            report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDOUT, errno);
+        }
+    }
+    if (spec.stderr_path == NULL) {
+        default_stderr = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (default_stderr < 0) {
+            report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDERR, errno);
         }
     }
     if (spec.root_directory != NULL) {
@@ -275,7 +290,7 @@ int main(int argc, char **argv)
     if (spec.umask_set) {
         (void)umask((mode_t)spec.umask_value);
     }
-    apply_stdio(JOBWIRE_FD, &spec, default_stdin);
+    apply_stdio(JOBWIRE_FD, &spec, default_stdin, default_stdout, default_stderr);
     apply_groups_and_user(JOBWIRE_FD, &spec);
 
     r = posix_spawnattr_init(&attr);

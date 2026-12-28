@@ -17,6 +17,7 @@
 #   org.graphyx.orphan       AbandonProcessGroup false: its child is killed
 #   org.graphyx.orphan-abandon  AbandonProcessGroup true: its child survives
 #   org.graphyx.session     each job is a session and process group leader
+#   org.graphyx.stdio       default stdout/stderr are /dev/null
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
@@ -137,6 +138,11 @@ boot() {
 		'^job: session sid=self pgrp=self$' \
 		'^\[N\] launchd: org\.graphyx\.session: exited with status 0$'
 
+	# Without StandardOutPath/StandardErrorPath, fds 1 and 2 are /dev/null.
+	expect_in_order "$log" \
+		'^\[I\] launchd: org\.graphyx\.stdio: starting$' \
+		'^\[N\] launchd: org\.graphyx\.stdio: exited with status 0$'
+	expect_absent "$log" 'stdio-leak'
 
 	# Every L1 key, read inside the keys job and copied out by the reader.
 	expect_in_order "$log" \

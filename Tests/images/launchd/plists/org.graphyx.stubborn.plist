@@ -17,5 +17,7 @@
 	<false/>
 	<key>ExitTimeOut</key>
 	<integer>2</integer>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>

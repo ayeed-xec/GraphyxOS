@@ -13,5 +13,7 @@
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>

@@ -16,5 +16,7 @@
 	<true/>
 	<key>AbandonProcessGroup</key>
 	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>

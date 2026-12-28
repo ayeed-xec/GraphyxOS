@@ -499,6 +499,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     int sv[2] = {-1, -1};
     int r;
     int sig;
+    bool fa_ready;
 
     (void)ctx;
     memset(&spec, 0, sizeof(spec));
@@ -548,6 +549,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         return r;
     }
     r = posix_spawn_file_actions_init(&fa);
+    fa_ready = (r == 0);
     if (r == 0) {
         r = posix_spawn_file_actions_adddup2(&fa, sv[1], JOBWIRE_FD);
     }
@@ -558,7 +560,9 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_init(&attr);
     }
     if (r != 0) {
-        (void)posix_spawn_file_actions_destroy(&fa);
+        if (fa_ready) {
+            (void)posix_spawn_file_actions_destroy(&fa);
+        }
         close(sv[0]);
         close(sv[1]);
         wire_mem.free(NULL, bytes);
@@ -571,12 +575,20 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         }
     }
     sigemptyset(&mask);
-    (void)posix_spawnattr_setsigdefault(&attr, &def);
-    (void)posix_spawnattr_setsigmask(&attr, &mask);
-    (void)posix_spawnattr_setpgroup(&attr, 0);
-    (void)posix_spawnattr_setprocesstype_np(&attr, spawn_proc_type(req->process_type));
-    r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
-                                        COALITION_TASKROLE_NONE);
+    r = posix_spawnattr_setsigdefault(&attr, &def);
+    if (r == 0) {
+        r = posix_spawnattr_setsigmask(&attr, &mask);
+    }
+    if (r == 0) {
+        r = posix_spawnattr_setpgroup(&attr, 0);
+    }
+    if (r == 0) {
+        r = posix_spawnattr_setprocesstype_np(&attr, spawn_proc_type(req->process_type));
+    }
+    if (r == 0) {
+        r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
+                                            COALITION_TASKROLE_NONE);
+    }
     bp = launchd_bootstrap_port();
     if (r == 0 && bp != MACH_PORT_NULL) {
         mach_port_t ports[1];
@@ -591,8 +603,20 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
                         req->envp);
     }
-    (void)posix_spawnattr_destroy(&attr);
-    (void)posix_spawn_file_actions_destroy(&fa);
+    {
+        int dr = posix_spawnattr_destroy(&attr);
+
+        if (r == 0 && dr != 0) {
+            r = dr;
+        }
+    }
+    {
+        int dr = posix_spawn_file_actions_destroy(&fa);
+
+        if (r == 0 && dr != 0) {
+            r = dr;
+        }
+    }
     if (bp != MACH_PORT_NULL) {
         (void)mach_port_deallocate(mach_task_self(), bp);
     }

@@ -179,9 +179,9 @@ xpcproxy applies steps in this order, each failure reported at that step:
 request read/decode, RootDirectory (`chroot` then `chdir("/")`),
 WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
 each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
-root: stdin path or `/dev/null`, then stdout/stderr with `O_CREAT|O_APPEND`,
-mode 0644, duped to 0/1/2), groups (`setgid`, then `initgroups` for a named
-user or `setgroups(0, NULL)`), user (`setuid`), exec
+root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
+with `O_CREAT|O_APPEND`, mode 0644, duped to 0/1/2), groups (`setgid`, then
+`initgroups` for a named user or `setgroups(0, NULL)`), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
 needed first and dropped last; the job's own code never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads

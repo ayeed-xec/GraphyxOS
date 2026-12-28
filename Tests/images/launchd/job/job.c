@@ -275,6 +275,25 @@ int main(int argc, char **argv)
         printf("job: arg %d [%s]\n", i, argv[i]);
     }
     fflush(stdout);
+    if (strcmp(tag, "stdio") == 0) {
+        struct stat s1;
+        struct stat s2;
+
+        printf("job: stdio-leak stdout\n");
+        fflush(stdout);
+        fprintf(stderr, "job: stdio-leak stderr\n");
+        fflush(stderr);
+        if (fstat(STDOUT_FILENO, &s1) != 0 || fstat(STDERR_FILENO, &s2) != 0) {
+            return 1;
+        }
+        if (!S_ISCHR(s1.st_mode) || !S_ISCHR(s2.st_mode)) {
+            return 1;
+        }
+        if (s1.st_rdev != makedev(3, 2) || s2.st_rdev != makedev(3, 2)) {
+            return 1;
+        }
+        return 0;
+    }
     if (strcmp(tag, "session") == 0) {
         pid_t self = getpid();
         pid_t sid = getsid(0);

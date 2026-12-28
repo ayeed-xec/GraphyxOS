@@ -17,5 +17,7 @@
 	<true/>
 	<key>LaunchOnlyOnce</key>
 	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>
