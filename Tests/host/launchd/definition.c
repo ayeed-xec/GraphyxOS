@@ -10,20 +10,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool define_text(struct fake_platform *f, struct ld_log *log,
-    const char *text, struct ld_definition *def, int *error)
+static bool define_text(struct fake_platform *f, struct log *log, const char *text,
+                        struct definition *def, int *error)
 {
-    struct ld_alloc mem = ld_platform_alloc(&f->p);
-    struct ld_plist *plist = ld_plist_parse(&mem,
-        (const unsigned char *)text, strlen(text), NULL);
+    struct alloc mem = platform_alloc(&f->p);
+    struct plist *plist = plist_parse(&mem, (const unsigned char *)text, strlen(text), NULL);
     int r;
 
     if (plist == NULL) {
         *error = EINVAL;
         return false;
     }
-    r = ld_definition_from_plist(&f->p, log, plist, def);
-    ld_plist_free(&mem, plist);
+    r = definition_from_plist(&f->p, log, plist, def);
+    plist_free(&mem, plist);
     *error = r;
     return r == 0;
 }
@@ -74,16 +73,16 @@ static bool env_has(char *const *envp, size_t count, const char *entry)
 static void test_full_definition(void)
 {
     struct fake_platform f;
-    struct ld_log log;
-    struct ld_definition def;
-    struct ld_alloc mem;
+    struct log log;
+    struct definition def;
+    struct alloc mem;
     int error = 0;
 
     fake_platform_init(&f);
     fake_add_user(&f, "daemon", 1, 1);
     fake_add_group(&f, "wheel", 0);
-    mem = ld_platform_alloc(&f.p);
-    ld_log_init(&log, &f.p);
+    mem = platform_alloc(&f.p);
+    log_init(&log, &f.p);
     CHECK(define_text(&f, &log, full_plist, &def, &error));
     if (error == 0) {
         CHECK(strcmp(def.label, "com.example.job") == 0);
@@ -105,12 +104,9 @@ static void test_full_definition(void)
         CHECK(strcmp(def.stdin_path, "/dev/null") == 0);
         CHECK(strcmp(def.stdout_path, "/var/log/out") == 0);
         CHECK(strcmp(def.stderr_path, "/var/log/err") == 0);
-        CHECK(def.limits[LD_RLIMIT_NOFILE].have_soft
-            && def.limits[LD_RLIMIT_NOFILE].soft == 256);
-        CHECK(def.limits[LD_RLIMIT_NOFILE].have_hard
-            && def.limits[LD_RLIMIT_NOFILE].hard == 1024);
-        CHECK(def.limits[LD_RLIMIT_STACK].have_soft
-            && def.limits[LD_RLIMIT_STACK].soft == 8388608);
+        CHECK(def.limits[LD_RLIMIT_NOFILE].have_soft && def.limits[LD_RLIMIT_NOFILE].soft == 256);
+        CHECK(def.limits[LD_RLIMIT_NOFILE].have_hard && def.limits[LD_RLIMIT_NOFILE].hard == 1024);
+        CHECK(def.limits[LD_RLIMIT_STACK].have_soft && def.limits[LD_RLIMIT_STACK].soft == 8388608);
         CHECK(!def.limits[LD_RLIMIT_STACK].have_hard);
         CHECK(!def.limits[LD_RLIMIT_CORE].have_soft);
         CHECK(def.nice_set && def.nice_value == 5);
@@ -119,7 +115,7 @@ static void test_full_definition(void)
         CHECK(def.exit_timeout_ms == 5000);
         CHECK(def.run_at_load && !def.keep_alive && !def.disabled);
         CHECK(def.abandon_process_group && def.launch_only_once);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "unknown") == 0);
     CHECK_INT(f.live, 0);
@@ -129,56 +125,59 @@ static void test_full_definition(void)
 static void test_argv_rules(void)
 {
     struct fake_platform f;
-    struct ld_log log;
-    struct ld_definition def;
-    struct ld_alloc mem;
+    struct log log;
+    struct definition def;
+    struct alloc mem;
     int error;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
-    ld_log_init(&log, &f.p);
+    mem = platform_alloc(&f.p);
+    log_init(&log, &f.p);
 
     CHECK(define_text(&f, &log,
-        "<plist><dict><key>Label</key><string>a</string>"
-        "<key>Program</key><string>/bin/a</string></dict></plist>",
-        &def, &error));
+                      "<plist><dict><key>Label</key><string>a</string>"
+                      "<key>Program</key><string>/bin/a</string></dict></plist>",
+                      &def, &error));
     if (error == 0) {
         CHECK_INT(def.nargv, 1);
         CHECK(strcmp(def.argv[0], "/bin/a") == 0);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
 
     CHECK(define_text(&f, &log,
-        "<plist><dict><key>Label</key><string>b</string>"
-        "<key>ProgramArguments</key><array><string>/bin/b</string>"
-        "<string>-x</string></array></dict></plist>", &def, &error));
+                      "<plist><dict><key>Label</key><string>b</string>"
+                      "<key>ProgramArguments</key><array><string>/bin/b</string>"
+                      "<string>-x</string></array></dict></plist>",
+                      &def, &error));
     if (error == 0) {
         CHECK(strcmp(def.program, "/bin/b") == 0);
         CHECK_INT(def.nargv, 2);
         CHECK(strcmp(def.argv[1], "-x") == 0);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
 
     CHECK(define_text(&f, &log,
-        "<plist><dict><key>Label</key><string>c</string>"
-        "<key>Program</key><string>/bin/c</string>"
-        "<key>ProgramArguments</key><array><string>/ignored</string>"
-        "<string>one</string></array></dict></plist>", &def, &error));
+                      "<plist><dict><key>Label</key><string>c</string>"
+                      "<key>Program</key><string>/bin/c</string>"
+                      "<key>ProgramArguments</key><array><string>/ignored</string>"
+                      "<string>one</string></array></dict></plist>",
+                      &def, &error));
     if (error == 0) {
         CHECK_INT(def.nargv, 2);
         CHECK(strcmp(def.argv[0], "/bin/c") == 0);
         CHECK(strcmp(def.argv[1], "one") == 0);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
 
     CHECK(define_text(&f, &log,
-        "<plist><dict><key>Label</key><string>d</string>"
-        "<key>Program</key><string>/bin/d</string>"
-        "<key>ProgramArguments</key><array><string>/bin/d</string></array>"
-        "</dict></plist>", &def, &error));
+                      "<plist><dict><key>Label</key><string>d</string>"
+                      "<key>Program</key><string>/bin/d</string>"
+                      "<key>ProgramArguments</key><array><string>/bin/d</string></array>"
+                      "</dict></plist>",
+                      &def, &error));
     if (error == 0) {
         CHECK_INT(def.nargv, 1);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
     CHECK_INT(f.live, 0);
     fake_platform_free(&f);
@@ -187,18 +186,18 @@ static void test_argv_rules(void)
 static void test_rejections(void)
 {
     struct fake_platform f;
-    struct ld_log log;
-    struct ld_definition def;
+    struct log log;
+    struct definition def;
     int error;
 
     fake_platform_init(&f);
-    ld_log_init(&log, &f.p);
+    log_init(&log, &f.p);
 
-#define REJECT(text)                                                         \
-    do {                                                                     \
-        error = 0;                                                           \
-        CHECK(!define_text(&f, &log, text, &def, &error));                   \
-        CHECK_INT(error, EINVAL);                                            \
+#define REJECT(text)                                                                               \
+    do {                                                                                           \
+        error = 0;                                                                                 \
+        CHECK(!define_text(&f, &log, text, &def, &error));                                         \
+        CHECK_INT(error, EINVAL);                                                                  \
     } while (0)
 
     REJECT("<plist><dict></dict></plist>");
@@ -206,24 +205,24 @@ static void test_rejections(void)
     REJECT("<plist><dict><key>Label</key><string></string></dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string></dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string>"
-        "<key>Program</key><string>relative/prog</string></dict></plist>");
+           "<key>Program</key><string>relative/prog</string></dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string>"
-        "<key>ProgramArguments</key><array><string>relative</string></array>"
-        "</dict></plist>");
+           "<key>ProgramArguments</key><array><string>relative</string></array>"
+           "</dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string>"
-        "<key>ProgramArguments</key><array/></dict></plist>");
+           "<key>ProgramArguments</key><array/></dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string>"
-        "<key>ProgramArguments</key><string>/bin/x</string></dict></plist>");
+           "<key>ProgramArguments</key><string>/bin/x</string></dict></plist>");
     REJECT("<plist><dict><key>Label</key><string>x</string>"
-        "<key>ProgramArguments</key><array><string>/bin/x</string>"
-        "<integer>1</integer></array></dict></plist>");
+           "<key>ProgramArguments</key><array><string>/bin/x</string>"
+           "<integer>1</integer></array></dict></plist>");
 #undef REJECT
 
     {
         char *big = malloc(65536);
         size_t n = 0, i;
         const char *head = "<plist><dict><key>Label</key><string>many</string>"
-            "<key>ProgramArguments</key><array>";
+                           "<key>ProgramArguments</key><array>";
         const char *entry = "<string>a</string>";
 
         memcpy(big + n, head, strlen(head));
@@ -245,39 +244,41 @@ static void test_rejections(void)
 static void test_ignored_keys(void)
 {
     struct fake_platform f;
-    struct ld_log log;
-    struct ld_definition def;
-    struct ld_alloc mem;
+    struct log log;
+    struct definition def;
+    struct alloc mem;
     int error;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
-    ld_log_init(&log, &f.p);
-    CHECK(define_text(&f, &log,
-        "<plist><dict>\n"
-        "<key>Label</key><string>com.example.ignored</string>\n"
-        "<key>ProgramArguments</key><array><string>/bin/x</string></array>\n"
-        "<key>Umask</key><integer>4095</integer>\n"
-        "<key>Nice</key><integer>30</integer>\n"
-        "<key>ThrottleInterval</key><integer>-5</integer>\n"
-        "<key>ExitTimeOut</key><string>soon</string>\n"
-        "<key>ProcessType</key><string>App</string>\n"
-        "<key>UserName</key><string>ghost</string>\n"
-        "<key>GroupName</key><string>ghostgroup</string>\n"
-        "<key>InitGroups</key><true/>\n"
-        "<key>WorkingDirectory</key><string>relative/dir</string>\n"
-        "<key>StandardOutPath</key><integer>42</integer>\n"
-        "<key>RunAtLoad</key><string>yes</string>\n"
-        "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
-        "<key>MachServices</key><dict><key>com.example.svc</key><true/></dict>\n"
-        "<key>WatchPaths</key><array><string>/tmp</string></array>\n"
-        "<key>SoftResourceLimits</key><dict><key>UnknownLimit</key><integer>1</integer>"
-        "<key>Core</key><integer>-1</integer></dict>\n"
-        "<key>EnvironmentVariables</key><dict><key>SECRET_NAME</key>"
-        "<string>sup3rsecret</string><key>BOOLVAR</key><true/>"
-        "<key>BAD=NAME</key><string>v</string></dict>\n"
-        "<key>MysteryKey</key><integer>1</integer>\n"
-        "</dict></plist>\n", &def, &error));
+    mem = platform_alloc(&f.p);
+    log_init(&log, &f.p);
+    CHECK(
+        define_text(&f, &log,
+                    "<plist><dict>\n"
+                    "<key>Label</key><string>com.example.ignored</string>\n"
+                    "<key>ProgramArguments</key><array><string>/bin/x</string></array>\n"
+                    "<key>Umask</key><integer>4095</integer>\n"
+                    "<key>Nice</key><integer>30</integer>\n"
+                    "<key>ThrottleInterval</key><integer>-5</integer>\n"
+                    "<key>ExitTimeOut</key><string>soon</string>\n"
+                    "<key>ProcessType</key><string>App</string>\n"
+                    "<key>UserName</key><string>ghost</string>\n"
+                    "<key>GroupName</key><string>ghostgroup</string>\n"
+                    "<key>InitGroups</key><true/>\n"
+                    "<key>WorkingDirectory</key><string>relative/dir</string>\n"
+                    "<key>StandardOutPath</key><integer>42</integer>\n"
+                    "<key>RunAtLoad</key><string>yes</string>\n"
+                    "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
+                    "<key>MachServices</key><dict><key>com.example.svc</key><true/></dict>\n"
+                    "<key>WatchPaths</key><array><string>/tmp</string></array>\n"
+                    "<key>SoftResourceLimits</key><dict><key>UnknownLimit</key><integer>1</integer>"
+                    "<key>Core</key><integer>-1</integer></dict>\n"
+                    "<key>EnvironmentVariables</key><dict><key>SECRET_NAME</key>"
+                    "<string>sup3rsecret</string><key>BOOLVAR</key><true/>"
+                    "<key>BAD=NAME</key><string>v</string></dict>\n"
+                    "<key>MysteryKey</key><integer>1</integer>\n"
+                    "</dict></plist>\n",
+                    &def, &error));
     if (error == 0) {
         CHECK(!def.umask_set);
         CHECK(!def.nice_set);
@@ -293,7 +294,7 @@ static void test_ignored_keys(void)
         CHECK_INT(def.nenvp, 1);
         CHECK(strcmp(def.envp[0], "SECRET_NAME=sup3rsecret") == 0);
         CHECK(strstr(def.label, "sup3rsecret") == NULL);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "EnvironmentVariables: entry ignored") >= 2);
     CHECK(fake_log_count_with(&f, "KeepAlive: dictionary conditions are phase 4") == 1);
@@ -319,15 +320,15 @@ static void test_ignored_keys(void)
     /* User alone sets the group from the account entry. */
     fake_add_user(&f, "daemon", 1, 7);
     CHECK(define_text(&f, &log,
-        "<plist><dict><key>Label</key><string>u</string>"
-        "<key>Program</key><string>/bin/u</string>"
-        "<key>UserName</key><string>daemon</string></dict></plist>",
-        &def, &error));
+                      "<plist><dict><key>Label</key><string>u</string>"
+                      "<key>Program</key><string>/bin/u</string>"
+                      "<key>UserName</key><string>daemon</string></dict></plist>",
+                      &def, &error));
     if (error == 0) {
         CHECK(def.user_set && def.uid == 1);
         CHECK(def.group_set && def.gid == 7);
         CHECK(def.init_groups);
-        ld_definition_free(&mem, &def);
+        definition_free(&mem, &def);
     }
     CHECK_INT(f.live, 0);
     fake_platform_free(&f);
@@ -336,24 +337,23 @@ static void test_ignored_keys(void)
 static void test_definition_oom(void)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
-    struct ld_log log;
+    struct alloc mem;
+    struct log log;
     long fail;
     bool finished = false;
 
     fake_platform_init(&f);
     fake_add_user(&f, "daemon", 1, 1);
     fake_add_group(&f, "wheel", 0);
-    mem = ld_platform_alloc(&f.p);
-    ld_log_init(&log, &f.p);
+    mem = platform_alloc(&f.p);
+    log_init(&log, &f.p);
     for (fail = 1; fail < 4000 && !finished; fail++) {
-        struct ld_plist *plist;
-        struct ld_definition def;
+        struct plist *plist;
+        struct definition def;
         int error;
 
         f.fail_at = 0;
-        plist = ld_plist_parse(&mem, (const unsigned char *)full_plist,
-            strlen(full_plist), NULL);
+        plist = plist_parse(&mem, (const unsigned char *)full_plist, strlen(full_plist), NULL);
         if (plist == NULL) {
             CHECK(0);
             break;
@@ -361,12 +361,12 @@ static void test_definition_oom(void)
         f.fail_at = fail;
         f.alloc_calls = 0;
         f.failed_allocs = 0;
-        error = ld_definition_from_plist(&f.p, &log, plist, &def);
+        error = definition_from_plist(&f.p, &log, plist, &def);
         if (error == 0) {
-            ld_definition_free(&mem, &def);
+            definition_free(&mem, &def);
         }
         f.fail_at = 0;
-        ld_plist_free(&mem, plist);
+        plist_free(&mem, plist);
         CHECK_INT(f.live, 0);
         if (f.failed_allocs == 0) {
             finished = true;

@@ -15,14 +15,10 @@
 #include <string.h>
 
 static const char *state_names[] = {
-    [LD_STATE_LOADED] = "loaded",
-    [LD_STATE_WAITING] = "waiting",
-    [LD_STATE_SPAWNING] = "spawning",
-    [LD_STATE_RUNNING] = "running",
-    [LD_STATE_EXITING] = "exiting",
-    [LD_STATE_THROTTLED] = "throttled",
-    [LD_STATE_DISABLED] = "disabled",
-    [LD_STATE_REMOVED] = "removed",
+    [LD_STATE_LOADED] = "loaded",     [LD_STATE_WAITING] = "waiting",
+    [LD_STATE_SPAWNING] = "spawning", [LD_STATE_RUNNING] = "running",
+    [LD_STATE_EXITING] = "exiting",   [LD_STATE_THROTTLED] = "throttled",
+    [LD_STATE_DISABLED] = "disabled", [LD_STATE_REMOVED] = "removed",
 };
 
 static const char *event_names[] = {
@@ -47,7 +43,7 @@ static const char *event_names[] = {
     [LD_EV_UNKNOWN] = "unknown",
 };
 
-const char *ld_state_name(enum ld_state state)
+const char *state_name(enum state state)
 {
     if ((unsigned)state >= sizeof(state_names) / sizeof(state_names[0])) {
         return "?";
@@ -55,7 +51,7 @@ const char *ld_state_name(enum ld_state state)
     return state_names[state];
 }
 
-const char *ld_event_name(enum ld_event event)
+const char *event_name(enum event event)
 {
     if ((unsigned)event >= sizeof(event_names) / sizeof(event_names[0])) {
         return "?";
@@ -63,15 +59,14 @@ const char *ld_event_name(enum ld_event event)
     return event_names[event];
 }
 
-static struct ld_alloc plat_mem(const struct ld_platform *platform)
+static struct alloc plat_mem(const struct platform *platform)
 {
-    struct ld_alloc mem = { platform->ctx, platform->alloc, platform->realloc,
-        platform->free };
+    struct alloc mem = {platform->ctx, platform->alloc, platform->realloc, platform->free};
 
     return mem;
 }
 
-static char *dup_string(const struct ld_alloc *mem, const char *s, size_t len)
+static char *dup_string(const struct alloc *mem, const char *s, size_t len)
 {
     char *out;
 
@@ -87,7 +82,7 @@ static char *dup_string(const struct ld_alloc *mem, const char *s, size_t len)
     return out;
 }
 
-void ld_definition_free(const struct ld_alloc *mem, struct ld_definition *def)
+void definition_free(const struct alloc *mem, struct definition *def)
 {
     size_t i;
 
@@ -105,6 +100,7 @@ void ld_definition_free(const struct ld_alloc *mem, struct ld_definition *def)
     mem->free(mem->ctx, def->envp);
     mem->free(mem->ctx, def->working_directory);
     mem->free(mem->ctx, def->root_directory);
+    mem->free(mem->ctx, def->user_name);
     mem->free(mem->ctx, def->stdin_path);
     mem->free(mem->ctx, def->stdout_path);
     mem->free(mem->ctx, def->stderr_path);
@@ -121,20 +117,40 @@ struct key_phase {
 /* Keys this specification knows; a known key of a later phase is ignored
  * with a log that says so. Unknown keys are ignored with a different log. */
 static const struct key_phase known_keys[] = {
-    { "Label", 1 }, { "Program", 1 }, { "ProgramArguments", 1 },
-    { "RunAtLoad", 1 }, { "KeepAlive", 1 }, { "Disabled", 1 },
-    { "EnvironmentVariables", 1 }, { "WorkingDirectory", 1 },
-    { "RootDirectory", 1 }, { "Umask", 1 }, { "UserName", 1 },
-    { "GroupName", 1 }, { "InitGroups", 1 }, { "StandardInPath", 1 },
-    { "StandardOutPath", 1 }, { "StandardErrorPath", 1 },
-    { "SoftResourceLimits", 1 }, { "HardResourceLimits", 1 }, { "Nice", 1 },
-    { "ProcessType", 1 }, { "ThrottleInterval", 1 }, { "ExitTimeOut", 1 },
-    { "AbandonProcessGroup", 1 }, { "LaunchOnlyOnce", 1 },
-    { "MachServices", 2 }, { "BonjourServices", 2 }, { "Sockets", 2 },
-    { "inetdCompatibility", 2 },
-    { "WatchPaths", 4 }, { "QueueDirectories", 4 }, { "StartInterval", 4 },
-    { "StartCalendarInterval", 4 }, { "EnablePressuredExit", 4 },
-    { "LowPriorityIO", 5 },
+    {"Label", 1},
+    {"Program", 1},
+    {"ProgramArguments", 1},
+    {"RunAtLoad", 1},
+    {"KeepAlive", 1},
+    {"Disabled", 1},
+    {"EnvironmentVariables", 1},
+    {"WorkingDirectory", 1},
+    {"RootDirectory", 1},
+    {"Umask", 1},
+    {"UserName", 1},
+    {"GroupName", 1},
+    {"InitGroups", 1},
+    {"StandardInPath", 1},
+    {"StandardOutPath", 1},
+    {"StandardErrorPath", 1},
+    {"SoftResourceLimits", 1},
+    {"HardResourceLimits", 1},
+    {"Nice", 1},
+    {"ProcessType", 1},
+    {"ThrottleInterval", 1},
+    {"ExitTimeOut", 1},
+    {"AbandonProcessGroup", 1},
+    {"LaunchOnlyOnce", 1},
+    {"MachServices", 2},
+    {"BonjourServices", 2},
+    {"Sockets", 2},
+    {"inetdCompatibility", 2},
+    {"WatchPaths", 4},
+    {"QueueDirectories", 4},
+    {"StartInterval", 4},
+    {"StartCalendarInterval", 4},
+    {"EnablePressuredExit", 4},
+    {"LowPriorityIO", 5},
 };
 
 static bool plist_path_ok(const char *s)
@@ -142,27 +158,27 @@ static bool plist_path_ok(const char *s)
     return s != NULL && s[0] == '/';
 }
 
-static char *string_key(const struct ld_platform *platform, struct ld_log *log,
-    const struct ld_plist *dict, const char *key, bool *present, bool *oom);
+static char *string_key(const struct platform *platform, struct log *log, const struct plist *dict,
+                        const char *key, bool *present, bool *oom);
 
-static char *path_key(const struct ld_platform *platform, struct ld_log *log,
-    const struct ld_plist *dict, const char *key, bool *oom)
+static char *path_key(const struct platform *platform, struct log *log, const struct plist *dict,
+                      const char *key, bool *oom)
 {
     char *s = string_key(platform, log, dict, key, NULL, oom);
 
     if (s != NULL && !plist_path_ok(s)) {
-        ld_logf(log, LD_LOG_NOTE, "%s: not an absolute path; ignored", key);
+        log_message(log, LD_LOG_NOTE, "%s: not an absolute path; ignored", key);
         platform->free(platform->ctx, s);
         return NULL;
     }
     return s;
 }
 
-static char *string_key(const struct ld_platform *platform, struct ld_log *log,
-    const struct ld_plist *dict, const char *key, bool *present, bool *oom)
+static char *string_key(const struct platform *platform, struct log *log, const struct plist *dict,
+                        const char *key, bool *present, bool *oom)
 {
-    const struct ld_plist *v = ld_plist_dict_get(dict, key);
-    const struct ld_alloc mem = plat_mem(platform);
+    const struct plist *v = plist_dict_get(dict, key);
+    const struct alloc mem = plat_mem(platform);
     char *out;
 
     if (present != NULL) {
@@ -175,7 +191,7 @@ static char *string_key(const struct ld_platform *platform, struct ld_log *log,
         *present = true;
     }
     if (v->type != LD_PLIST_STRING) {
-        ld_logf(log, LD_LOG_NOTE, "%s: key is not a string; ignored", key);
+        log_message(log, LD_LOG_NOTE, "%s: key is not a string; ignored", key);
         if (present != NULL) {
             *present = false;
         }
@@ -186,8 +202,7 @@ static char *string_key(const struct ld_platform *platform, struct ld_log *log,
         if (v->u.string.len + 1 <= LD_MAX_STRING) {
             *oom = true;
         }
-        ld_logf(log, LD_LOG_NOTE, "%s: string too long or out of memory; ignored",
-            key);
+        log_message(log, LD_LOG_NOTE, "%s: string too long or out of memory; ignored", key);
         if (present != NULL) {
             *present = false;
         }
@@ -195,21 +210,19 @@ static char *string_key(const struct ld_platform *platform, struct ld_log *log,
     return out;
 }
 
-static bool bool_key(struct ld_log *log, const struct ld_plist *dict,
-    const char *key, bool *out)
+static bool bool_key(struct log *log, const struct plist *dict, const char *key, bool *out)
 {
-    const struct ld_plist *v = ld_plist_dict_get(dict, key);
+    const struct plist *v = plist_dict_get(dict, key);
 
     if (v == NULL) {
         return false;
     }
     if (v->type != LD_PLIST_BOOL) {
         if (v->type == LD_PLIST_DICT) {
-            ld_logf(log, LD_LOG_NOTE, "%s: dictionary conditions are phase 4; ignored",
-                key);
+            log_message(log, LD_LOG_NOTE, "%s: dictionary conditions are phase 4; ignored", key);
         }
         else {
-            ld_logf(log, LD_LOG_NOTE, "%s: key is not a boolean; ignored", key);
+            log_message(log, LD_LOG_NOTE, "%s: key is not a boolean; ignored", key);
         }
         return false;
     }
@@ -217,20 +230,20 @@ static bool bool_key(struct ld_log *log, const struct ld_plist *dict,
     return true;
 }
 
-static bool int_key(struct ld_log *log, const struct ld_plist *dict,
-    const char *key, int64_t min, int64_t max, int64_t *out)
+static bool int_key(struct log *log, const struct plist *dict, const char *key, int64_t min,
+                    int64_t max, int64_t *out)
 {
-    const struct ld_plist *v = ld_plist_dict_get(dict, key);
+    const struct plist *v = plist_dict_get(dict, key);
 
     if (v == NULL) {
         return false;
     }
     if (v->type != LD_PLIST_INTEGER) {
-        ld_logf(log, LD_LOG_NOTE, "%s: key is not an integer; ignored", key);
+        log_message(log, LD_LOG_NOTE, "%s: key is not an integer; ignored", key);
         return false;
     }
     if (v->u.integer < min || v->u.integer > max) {
-        ld_logf(log, LD_LOG_NOTE, "%s: value out of range; ignored", key);
+        log_message(log, LD_LOG_NOTE, "%s: value out of range; ignored", key);
         return false;
     }
     *out = v->u.integer;
@@ -243,11 +256,15 @@ static int limit_index(const char *key)
         const char *name;
         int index;
     } limits[] = {
-        { "Core", LD_RLIMIT_CORE }, { "CPU", LD_RLIMIT_CPU },
-        { "Data", LD_RLIMIT_DATA }, { "FileSize", LD_RLIMIT_FSIZE },
-        { "MemoryLock", LD_RLIMIT_MEMLOCK }, { "NumberOfFiles", LD_RLIMIT_NOFILE },
-        { "NumberOfProcesses", LD_RLIMIT_NPROC },
-        { "ResidentSetSize", LD_RLIMIT_RSS }, { "Stack", LD_RLIMIT_STACK },
+        {"Core", LD_RLIMIT_CORE},
+        {"CPU", LD_RLIMIT_CPU},
+        {"Data", LD_RLIMIT_DATA},
+        {"FileSize", LD_RLIMIT_FSIZE},
+        {"MemoryLock", LD_RLIMIT_MEMLOCK},
+        {"NumberOfFiles", LD_RLIMIT_NOFILE},
+        {"NumberOfProcesses", LD_RLIMIT_NPROC},
+        {"ResidentSetSize", LD_RLIMIT_RSS},
+        {"Stack", LD_RLIMIT_STACK},
     };
     size_t i;
 
@@ -259,31 +276,30 @@ static int limit_index(const char *key)
     return -1;
 }
 
-static void limits_key(struct ld_log *log, const struct ld_plist *dict,
-    const char *key, bool hard, struct ld_limit *limits)
+static void limits_key(struct log *log, const struct plist *dict, const char *key, bool hard,
+                       struct limit *limits)
 {
-    const struct ld_plist *v = ld_plist_dict_get(dict, key);
+    const struct plist *v = plist_dict_get(dict, key);
     size_t i;
 
     if (v == NULL) {
         return;
     }
     if (v->type != LD_PLIST_DICT) {
-        ld_logf(log, LD_LOG_NOTE, "%s: key is not a dictionary; ignored", key);
+        log_message(log, LD_LOG_NOTE, "%s: key is not a dictionary; ignored", key);
         return;
     }
     for (i = 0; i < v->u.dict.count; i++) {
-        const struct ld_plist *entry = v->u.dict.values[i];
+        const struct plist *entry = v->u.dict.values[i];
         int idx = limit_index(v->u.dict.keys[i]);
 
         if (idx < 0) {
-            ld_logf(log, LD_LOG_NOTE, "%s: unknown limit; ignored",
-                v->u.dict.keys[i]);
+            log_message(log, LD_LOG_NOTE, "%s: unknown limit; ignored", v->u.dict.keys[i]);
             continue;
         }
         if (entry->type != LD_PLIST_INTEGER || entry->u.integer < 0) {
-            ld_logf(log, LD_LOG_NOTE, "%s: limit is not a non-negative integer; ignored",
-                v->u.dict.keys[i]);
+            log_message(log, LD_LOG_NOTE, "%s: limit is not a non-negative integer; ignored",
+                        v->u.dict.keys[i]);
             continue;
         }
         if (hard) {
@@ -297,49 +313,48 @@ static void limits_key(struct ld_log *log, const struct ld_plist *dict,
     }
 }
 
-static void env_key(const struct ld_platform *platform, struct ld_log *log,
-    const struct ld_alloc *mem, const struct ld_plist *dict,
-    struct ld_definition *def, bool *oom)
+static void env_key(const struct platform *platform, struct log *log, const struct alloc *mem,
+                    const struct plist *dict, struct definition *def, bool *oom)
 {
-    const struct ld_plist *v = ld_plist_dict_get(dict, "EnvironmentVariables");
+    const struct plist *v = plist_dict_get(dict, "EnvironmentVariables");
     size_t i;
 
     if (v == NULL) {
         return;
     }
     if (v->type != LD_PLIST_DICT) {
-        ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: key is not a dictionary; ignored");
+        log_message(log, LD_LOG_NOTE, "EnvironmentVariables: key is not a dictionary; ignored");
         return;
     }
     def->envp = mem->alloc(mem->ctx, (v->u.dict.count + 1) * sizeof(char *));
     if (def->envp == NULL) {
         *oom = true;
-        ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
+        log_message(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
         return;
     }
     def->envp[0] = NULL;
     for (i = 0; i < v->u.dict.count; i++) {
         const char *name = v->u.dict.keys[i];
-        const struct ld_plist *val = v->u.dict.values[i];
+        const struct plist *val = v->u.dict.values[i];
         size_t nlen = strlen(name);
         char *entry;
 
         if (nlen == 0 || strchr(name, '=') != NULL || val->type != LD_PLIST_STRING) {
-            ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: entry ignored");
+            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: entry ignored");
             continue;
         }
         if (def->nenvp >= LD_MAX_ENV) {
-            ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: too many entries; rest ignored");
+            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: too many entries; rest ignored");
             break;
         }
         if (nlen + 1 + val->u.string.len + 1 > LD_MAX_STRING) {
-            ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: entry too long; ignored");
+            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: entry too long; ignored");
             continue;
         }
         entry = mem->alloc(mem->ctx, nlen + 1 + val->u.string.len + 1);
         if (entry == NULL) {
             *oom = true;
-            ld_logf(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
+            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
             continue;
         }
         memcpy(entry, name, nlen);
@@ -352,22 +367,27 @@ static void env_key(const struct ld_platform *platform, struct ld_log *log,
     (void)platform;
 }
 
-static bool process_type_parse(const char *s, enum ld_process_type *out)
+static bool process_type_parse(const char *s, enum process_type *out)
 {
-    if (strcmp(s, "Standard") == 0) *out = LD_PROC_STANDARD;
-    else if (strcmp(s, "Background") == 0) *out = LD_PROC_BACKGROUND;
-    else if (strcmp(s, "Adaptive") == 0) *out = LD_PROC_ADAPTIVE;
-    else if (strcmp(s, "Interactive") == 0) *out = LD_PROC_INTERACTIVE;
-    else return false;
+    if (strcmp(s, "Standard") == 0)
+        *out = LD_PROC_STANDARD;
+    else if (strcmp(s, "Background") == 0)
+        *out = LD_PROC_BACKGROUND;
+    else if (strcmp(s, "Adaptive") == 0)
+        *out = LD_PROC_ADAPTIVE;
+    else if (strcmp(s, "Interactive") == 0)
+        *out = LD_PROC_INTERACTIVE;
+    else
+        return false;
     return true;
 }
 
-int ld_definition_from_plist(const struct ld_platform *platform,
-    struct ld_log *log, const struct ld_plist *plist, struct ld_definition *def)
+int definition_from_plist(const struct platform *platform, struct log *log,
+                          const struct plist *plist, struct definition *def)
 {
-    const struct ld_alloc mem = plat_mem(platform);
-    const struct ld_plist *v;
-    const struct ld_plist *pargs;
+    const struct alloc mem = plat_mem(platform);
+    const struct plist *v;
+    const struct plist *pargs;
     size_t i;
     int64_t value;
     bool oom = false;
@@ -379,63 +399,60 @@ int ld_definition_from_plist(const struct ld_platform *platform,
     def->init_groups = true;
 
     if (plist == NULL || plist->type != LD_PLIST_DICT) {
-        ld_logf(log, LD_LOG_ERROR, "plist root is not a dictionary");
+        log_message(log, LD_LOG_ERROR, "plist root is not a dictionary");
         return EINVAL;
     }
-    v = ld_plist_dict_get(plist, "Label");
-    if (v == NULL || v->type != LD_PLIST_STRING || v->u.string.len == 0
-        || v->u.string.len >= LD_LABEL_MAX) {
-        ld_logf(log, LD_LOG_ERROR, "plist has no valid Label");
+    v = plist_dict_get(plist, "Label");
+    if (v == NULL || v->type != LD_PLIST_STRING || v->u.string.len == 0 ||
+        v->u.string.len >= LD_LABEL_MAX) {
+        log_message(log, LD_LOG_ERROR, "plist has no valid Label");
         return EINVAL;
     }
     memcpy(def->label, v->u.string.bytes, v->u.string.len);
     def->label[v->u.string.len] = '\0';
 
     /* Program and ProgramArguments are checked together below. */
-    v = ld_plist_dict_get(plist, "Program");
-    pargs = ld_plist_dict_get(plist, "ProgramArguments");
-    if (v != NULL && (v->type != LD_PLIST_STRING
-        || !plist_path_ok(v->u.string.bytes))) {
-        ld_logf(log, LD_LOG_ERROR, "%s: Program is not an absolute path", def->label);
-        ld_definition_free(&mem, def);
+    v = plist_dict_get(plist, "Program");
+    pargs = plist_dict_get(plist, "ProgramArguments");
+    if (v != NULL && (v->type != LD_PLIST_STRING || !plist_path_ok(v->u.string.bytes))) {
+        log_message(log, LD_LOG_ERROR, "%s: Program is not an absolute path", def->label);
+        definition_free(&mem, def);
         return EINVAL;
     }
     if (pargs != NULL) {
         if (pargs->type != LD_PLIST_ARRAY || pargs->u.array.count == 0) {
-            ld_logf(log, LD_LOG_ERROR, "%s: ProgramArguments is not a non-empty array",
-                def->label);
-            ld_definition_free(&mem, def);
+            log_message(log, LD_LOG_ERROR, "%s: ProgramArguments is not a non-empty array",
+                        def->label);
+            definition_free(&mem, def);
             return EINVAL;
         }
         if (pargs->u.array.count > LD_MAX_ARGV - 1) {
-            ld_logf(log, LD_LOG_ERROR, "%s: ProgramArguments has too many entries",
-                def->label);
-            ld_definition_free(&mem, def);
+            log_message(log, LD_LOG_ERROR, "%s: ProgramArguments has too many entries", def->label);
+            definition_free(&mem, def);
             return EINVAL;
         }
         for (i = 0; i < pargs->u.array.count; i++) {
             if (pargs->u.array.items[i]->type != LD_PLIST_STRING) {
-                ld_logf(log, LD_LOG_ERROR, "%s: ProgramArguments entry is not a string",
-                    def->label);
-                ld_definition_free(&mem, def);
+                log_message(log, LD_LOG_ERROR, "%s: ProgramArguments entry is not a string",
+                            def->label);
+                definition_free(&mem, def);
                 return EINVAL;
             }
         }
     }
     if (v == NULL && pargs == NULL) {
-        ld_logf(log, LD_LOG_ERROR, "%s: no Program or ProgramArguments", def->label);
-        ld_definition_free(&mem, def);
+        log_message(log, LD_LOG_ERROR, "%s: no Program or ProgramArguments", def->label);
+        definition_free(&mem, def);
         return EINVAL;
     }
     if (v == NULL && !plist_path_ok(pargs->u.array.items[0]->u.string.bytes)) {
-        ld_logf(log, LD_LOG_ERROR, "%s: ProgramArguments[0] is not an absolute path",
-            def->label);
-        ld_definition_free(&mem, def);
+        log_message(log, LD_LOG_ERROR, "%s: ProgramArguments[0] is not an absolute path",
+                    def->label);
+        definition_free(&mem, def);
         return EINVAL;
     }
     {
-        const char *prog = v != NULL ? v->u.string.bytes
-            : pargs->u.array.items[0]->u.string.bytes;
+        const char *prog = v != NULL ? v->u.string.bytes : pargs->u.array.items[0]->u.string.bytes;
         size_t argc = 0;
         size_t start = 0;
 
@@ -449,23 +466,24 @@ int ld_definition_from_plist(const struct ld_platform *platform,
         def->program = dup_string(&mem, prog, strlen(prog));
         def->argv = mem.alloc(mem.ctx, (argc + 1) * sizeof(char *));
         if (def->program == NULL || def->argv == NULL) {
-            ld_logf(log, LD_LOG_ERROR, "%s: out of memory", def->label);
-            ld_definition_free(&mem, def);
+            log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+            definition_free(&mem, def);
             return ENOMEM;
         }
         memset(def->argv, 0, (argc + 1) * sizeof(char *));
         def->nargv = 0;
         if (v != NULL) {
             def->argv[def->nargv] = dup_string(&mem, prog, strlen(prog));
-            if (def->argv[def->nargv] == NULL) goto oom;
+            if (def->argv[def->nargv] == NULL)
+                goto oom;
             def->nargv++;
         }
         for (i = start; i < (pargs != NULL ? pargs->u.array.count : 0); i++) {
-            const struct ld_plist *s = pargs->u.array.items[i];
+            const struct plist *s = pargs->u.array.items[i];
 
-            def->argv[def->nargv] = dup_string(&mem, s->u.string.bytes,
-                s->u.string.len);
-            if (def->argv[def->nargv] == NULL) goto oom;
+            def->argv[def->nargv] = dup_string(&mem, s->u.string.bytes, s->u.string.len);
+            if (def->argv[def->nargv] == NULL)
+                goto oom;
             def->nargv++;
         }
     }
@@ -492,7 +510,7 @@ int ld_definition_from_plist(const struct ld_platform *platform,
     }
     if (int_key(log, plist, "ThrottleInterval", -INT64_MAX, INT64_MAX, &value)) {
         if (value < 0 || (uint64_t)value > LD_MAX_SECONDS) {
-            ld_logf(log, LD_LOG_NOTE, "ThrottleInterval: value out of range; default kept");
+            log_message(log, LD_LOG_NOTE, "ThrottleInterval: value out of range; default kept");
         }
         else {
             def->throttle_ms = (uint64_t)value * 1000u;
@@ -500,7 +518,7 @@ int ld_definition_from_plist(const struct ld_platform *platform,
     }
     if (int_key(log, plist, "ExitTimeOut", -INT64_MAX, INT64_MAX, &value)) {
         if (value < 0 || (uint64_t)value > LD_MAX_SECONDS) {
-            ld_logf(log, LD_LOG_NOTE, "ExitTimeOut: value out of range; default kept");
+            log_message(log, LD_LOG_NOTE, "ExitTimeOut: value out of range; default kept");
         }
         else {
             def->exit_timeout_ms = (uint64_t)value * 1000u;
@@ -511,7 +529,7 @@ int ld_definition_from_plist(const struct ld_platform *platform,
 
         if (s != NULL) {
             if (!process_type_parse(s, &def->process_type)) {
-                ld_logf(log, LD_LOG_NOTE, "ProcessType: unknown type; ignored");
+                log_message(log, LD_LOG_NOTE, "ProcessType: unknown type; ignored");
                 def->process_type = LD_PROC_STANDARD;
             }
             mem.free(mem.ctx, s);
@@ -525,34 +543,34 @@ int ld_definition_from_plist(const struct ld_platform *platform,
         gid_t gid = 0;
 
         if (user != NULL) {
-            if (platform->user_lookup != NULL
-                && platform->user_lookup(platform->ctx, user, &uid, &gid) == 0) {
+            if (platform->user_lookup != NULL &&
+                platform->user_lookup(platform->ctx, user, &uid, &gid) == 0) {
                 def->user_set = true;
                 def->uid = uid;
                 def->group_set = true;
                 def->gid = gid;
+                def->user_name = user;
             }
             else {
-                ld_logf(log, LD_LOG_NOTE, "UserName: unknown user; ignored");
+                log_message(log, LD_LOG_NOTE, "UserName: unknown user; ignored");
+                mem.free(mem.ctx, user);
             }
-            mem.free(mem.ctx, user);
         }
         if (group != NULL) {
             gid_t g = 0;
 
-            if (platform->group_lookup != NULL
-                && platform->group_lookup(platform->ctx, group, &g) == 0) {
+            if (platform->group_lookup != NULL &&
+                platform->group_lookup(platform->ctx, group, &g) == 0) {
                 def->group_set = true;
                 def->gid = g;
             }
             else {
-                ld_logf(log, LD_LOG_NOTE, "GroupName: unknown group; ignored");
+                log_message(log, LD_LOG_NOTE, "GroupName: unknown group; ignored");
             }
             mem.free(mem.ctx, group);
         }
-        if (bool_key(log, plist, "InitGroups", &init_groups) && init_groups
-            && !def->user_set) {
-            ld_logf(log, LD_LOG_NOTE, "InitGroups: ignored without a user");
+        if (bool_key(log, plist, "InitGroups", &init_groups) && init_groups && !def->user_set) {
+            log_message(log, LD_LOG_NOTE, "InitGroups: ignored without a user");
         }
         def->init_groups = def->user_set && init_groups;
     }
@@ -562,10 +580,10 @@ int ld_definition_from_plist(const struct ld_platform *platform,
 
     /* Keys known to the specification but not handled in this phase. */
     for (i = 0; i < sizeof(known_keys) / sizeof(known_keys[0]); i++) {
-        if (known_keys[i].phase > 1 && ld_plist_dict_get(plist, known_keys[i].key) != NULL
-            && strcmp(known_keys[i].key, "KeepAlive") != 0) {
-            ld_logf(log, LD_LOG_NOTE, "%s: phase %d key; ignored in this phase",
-                known_keys[i].key, known_keys[i].phase);
+        if (known_keys[i].phase > 1 && plist_dict_get(plist, known_keys[i].key) != NULL &&
+            strcmp(known_keys[i].key, "KeepAlive") != 0) {
+            log_message(log, LD_LOG_NOTE, "%s: phase %d key; ignored in this phase",
+                        known_keys[i].key, known_keys[i].phase);
         }
     }
     /* Unknown keys are logged and ignored. */
@@ -580,44 +598,41 @@ int ld_definition_from_plist(const struct ld_platform *platform,
             }
         }
         if (!known) {
-            ld_logf(log, LD_LOG_NOTE, "%s: unknown key; ignored",
-                plist->u.dict.keys[i]);
+            log_message(log, LD_LOG_NOTE, "%s: unknown key; ignored", plist->u.dict.keys[i]);
         }
     }
     if (oom) {
-        ld_logf(log, LD_LOG_ERROR, "%s: out of memory", def->label);
-        ld_definition_free(&mem, def);
+        log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+        definition_free(&mem, def);
         return ENOMEM;
     }
     return 0;
 
 oom:
-    ld_logf(log, LD_LOG_ERROR, "%s: out of memory", def->label);
-    ld_definition_free(&mem, def);
+    log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+    definition_free(&mem, def);
     return ENOMEM;
 }
 
 /* ---- state machine helpers ---- */
 
-static void set_ignored(struct ld_service *svc, enum ld_event event,
-    struct ld_log *log)
+static void set_ignored(struct service *svc, enum event event, struct log *log)
 {
-    if (!svc->ignore_logged || svc->ignore_event != event
-        || svc->ignore_state != svc->state) {
-        ld_logf(log, LD_LOG_NOTE, "%s: %s ignored in state %s",
-            svc->def.label, ld_event_name(event), ld_state_name(svc->state));
+    if (!svc->ignore_logged || svc->ignore_event != event || svc->ignore_state != svc->state) {
+        log_message(log, LD_LOG_NOTE, "%s: %s ignored in state %s", svc->def.label,
+                    event_name(event), state_name(svc->state));
         svc->ignore_event = event;
         svc->ignore_state = svc->state;
         svc->ignore_logged = true;
     }
 }
 
-static void clear_pending(struct ld_service *svc)
+static void clear_pending(struct service *svc)
 {
     svc->pending_start = false;
 }
 
-void ld_service_init(struct ld_service *service, struct ld_definition *def)
+void service_init(struct service *service, struct definition *def)
 {
     memset(service, 0, sizeof(*service));
     service->def = *def;
@@ -626,17 +641,17 @@ void ld_service_init(struct ld_service *service, struct ld_definition *def)
     service->disabled_flag = service->def.disabled;
 }
 
-static bool disabled_now(const struct ld_service *svc)
+static bool disabled_now(const struct service *svc)
 {
     return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override;
 }
 
-static bool wanted(const struct ld_service *svc)
+static bool wanted(const struct service *svc)
 {
     return svc->pending_start || svc->def.keep_alive || svc->keep_alive_demand;
 }
 
-static uint32_t enter_waiting(struct ld_service *svc)
+static uint32_t enter_waiting(struct service *svc)
 {
     svc->state = LD_STATE_WAITING;
     svc->pending_start = false;
@@ -644,7 +659,7 @@ static uint32_t enter_waiting(struct ld_service *svc)
     return LD_ACT_SPAWN | LD_ACT_CANCEL_TIMERS;
 }
 
-static uint32_t settle_idle(struct ld_service *svc)
+static uint32_t settle_idle(struct service *svc)
 {
     svc->state = disabled_now(svc) ? LD_STATE_DISABLED : LD_STATE_LOADED;
     svc->pending_start = false;
@@ -654,8 +669,7 @@ static uint32_t settle_idle(struct ld_service *svc)
     return LD_ACT_CANCEL_TIMERS;
 }
 
-static uint32_t start_or_throttle(struct ld_service *svc, uint64_t now_ms,
-    struct ld_log *log)
+static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct log *log)
 {
     uint64_t deadline;
 
@@ -667,19 +681,19 @@ static uint32_t start_or_throttle(struct ld_service *svc, uint64_t now_ms,
     }
     deadline = svc->last_start_ms + svc->def.throttle_ms;
     if (now_ms >= deadline || svc->def.throttle_ms == 0) {
-        ld_logf(log, LD_LOG_INFO, "%s: starting", svc->def.label);
+        log_message(log, LD_LOG_INFO, "%s: starting", svc->def.label);
         return enter_waiting(svc);
     }
     svc->state = LD_STATE_THROTTLED;
     svc->throttle_deadline_ms = deadline;
     svc->ignore_logged = false;
-    ld_logf(log, LD_LOG_NOTE, "%s: throttled for %llu ms", svc->def.label,
-        (unsigned long long)(deadline - now_ms));
+    log_message(log, LD_LOG_NOTE, "%s: throttled for %llu ms", svc->def.label,
+                (unsigned long long)(deadline - now_ms));
     return LD_ACT_ARM_THROTTLE;
 }
 
-static uint32_t record_spawn(struct ld_service *svc, pid_t pid, uint64_t now_ms,
-    bool remove_after, struct ld_log *log)
+static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bool remove_after,
+                             struct log *log)
 {
     svc->pid = pid;
     svc->pgid = pid;
@@ -694,24 +708,20 @@ static uint32_t record_spawn(struct ld_service *svc, pid_t pid, uint64_t now_ms,
         svc->state = LD_STATE_EXITING;
         svc->stop_requested = true;
         svc->remove_requested = true;
-        svc->exit_deadline_ms = svc->def.exit_timeout_ms > 0
-            ? now_ms + svc->def.exit_timeout_ms : 0;
-        ld_logf(log, LD_LOG_NOTE, "%s: removing job pid %d", svc->def.label,
-            (int)pid);
-        return LD_ACT_SIGKILL | (svc->exit_deadline_ms > 0
-            ? LD_ACT_ARM_EXIT_TIMEOUT : 0);
+        svc->exit_deadline_ms =
+            svc->def.exit_timeout_ms > 0 ? now_ms + svc->def.exit_timeout_ms : 0;
+        log_message(log, LD_LOG_NOTE, "%s: removing job pid %d", svc->def.label, (int)pid);
+        return LD_ACT_SIGKILL | (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : 0);
     }
     svc->state = LD_STATE_RUNNING;
-    ld_logf(log, LD_LOG_INFO, "%s: started pid %d", svc->def.label, (int)pid);
+    log_message(log, LD_LOG_INFO, "%s: started pid %d", svc->def.label, (int)pid);
     return LD_ACT_CANCEL_TIMERS;
 }
 
-static uint32_t handle_spawn_ok(struct ld_service *svc,
-    const struct ld_event_arg *arg, struct ld_log *log)
+static uint32_t handle_spawn_ok(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     if (svc->state == LD_STATE_WAITING || svc->state == LD_STATE_SPAWNING) {
-        bool remove_after = svc->state == LD_STATE_SPAWNING
-            && svc->remove_requested;
+        bool remove_after = svc->state == LD_STATE_SPAWNING && svc->remove_requested;
 
         return record_spawn(svc, arg->pid, arg->now_ms, remove_after, log);
     }
@@ -719,15 +729,42 @@ static uint32_t handle_spawn_ok(struct ld_service *svc,
     return LD_ACT_NONE;
 }
 
-static uint32_t handle_spawn_fail(struct ld_service *svc,
-    const struct ld_event_arg *arg, struct ld_log *log)
+static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
-    if (svc->state != LD_STATE_WAITING && svc->state != LD_STATE_SPAWNING) {
+    bool async = svc->state == LD_STATE_RUNNING || svc->state == LD_STATE_EXITING;
+    bool was_exiting = svc->state == LD_STATE_EXITING;
+
+    if (!async && svc->state != LD_STATE_WAITING && svc->state != LD_STATE_SPAWNING) {
         set_ignored(svc, LD_EV_SPAWN_FAIL, log);
         return LD_ACT_NONE;
     }
-    ld_logf(log, LD_LOG_ERROR, "%s: spawn failed: %d", svc->def.label,
-        arg->error);
+    if (arg->spawn_step != NULL) {
+        log_message(log, LD_LOG_ERROR, "%s: setup failed at %s: %d", svc->def.label,
+                    arg->spawn_step, arg->error);
+    }
+    else {
+        log_message(log, LD_LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);
+    }
+    if (async) {
+        bool remove = was_exiting && svc->remove_requested;
+
+        svc->pid = 0;
+        svc->pgid = 0;
+        svc->ignore_logged = false;
+        if (svc->runs > 0) {
+            svc->runs--;
+        }
+        if (was_exiting) {
+            svc->stop_requested = false;
+            svc->remove_requested = false;
+            svc->killed_by_us = false;
+            if (remove) {
+                svc->state = LD_STATE_REMOVED;
+                return LD_ACT_FREE | LD_ACT_CANCEL_TIMERS;
+            }
+            return settle_idle(svc);
+        }
+    }
     if (disabled_now(svc)) {
         return settle_idle(svc);
     }
@@ -743,8 +780,7 @@ static uint32_t handle_spawn_fail(struct ld_service *svc,
     return settle_idle(svc);
 }
 
-static uint32_t handle_exit(struct ld_service *svc,
-    const struct ld_event_arg *arg, struct ld_log *log)
+static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool was_exiting = svc->state == LD_STATE_EXITING;
     uint32_t actions = LD_ACT_NONE;
@@ -754,18 +790,16 @@ static uint32_t handle_exit(struct ld_service *svc,
         return LD_ACT_NONE;
     }
     if (arg->signal != 0) {
-        ld_logf(log, LD_LOG_NOTE, "%s: exited on signal %d", svc->def.label,
-            arg->signal);
+        log_message(log, LD_LOG_NOTE, "%s: exited on signal %d", svc->def.label, arg->signal);
     }
     else {
-        ld_logf(log, LD_LOG_NOTE, "%s: exited with status %d", svc->def.label,
-            arg->status);
+        log_message(log, LD_LOG_NOTE, "%s: exited with status %d", svc->def.label, arg->status);
     }
     svc->last_exit_ms = arg->now_ms;
     svc->last_status = arg->status;
     svc->last_signal = arg->signal;
-    if (!svc->stop_requested && !svc->killed_by_us && !svc->remove_requested
-        && (arg->signal != 0 || arg->status != 0)) {
+    if (!svc->stop_requested && !svc->killed_by_us && !svc->remove_requested &&
+        (arg->signal != 0 || arg->status != 0)) {
         if (svc->crashes < UINT32_MAX) {
             svc->crashes++;
         }
@@ -798,8 +832,7 @@ static uint32_t handle_exit(struct ld_service *svc,
     return actions | start_or_throttle(svc, arg->now_ms, log);
 }
 
-static uint32_t handle_stop(struct ld_service *svc,
-    const struct ld_event_arg *arg, struct ld_log *log)
+static uint32_t handle_stop(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     switch (svc->state) {
     case LD_STATE_LOADED:
@@ -821,10 +854,10 @@ static uint32_t handle_stop(struct ld_service *svc,
         svc->remove_requested = false;
         clear_pending(svc);
         svc->ignore_logged = false;
-        svc->exit_deadline_ms = svc->def.exit_timeout_ms > 0
-            ? arg->now_ms + svc->def.exit_timeout_ms : 0;
-        return LD_ACT_SIGTERM | (svc->exit_deadline_ms > 0
-            ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
+        svc->exit_deadline_ms =
+            svc->def.exit_timeout_ms > 0 ? arg->now_ms + svc->def.exit_timeout_ms : 0;
+        return LD_ACT_SIGTERM |
+               (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
     case LD_STATE_EXITING:
         return LD_ACT_NONE;
     case LD_STATE_THROTTLED:
@@ -840,8 +873,7 @@ static uint32_t handle_stop(struct ld_service *svc,
     return LD_ACT_NONE;
 }
 
-static uint32_t handle_remove(struct ld_service *svc,
-    const struct ld_event_arg *arg, struct ld_log *log)
+static uint32_t handle_remove(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     (void)arg;
     switch (svc->state) {
@@ -862,10 +894,10 @@ static uint32_t handle_remove(struct ld_service *svc,
         svc->remove_requested = true;
         clear_pending(svc);
         svc->ignore_logged = false;
-        svc->exit_deadline_ms = svc->def.exit_timeout_ms > 0
-            ? arg->now_ms + svc->def.exit_timeout_ms : 0;
-        return LD_ACT_SIGTERM | (svc->exit_deadline_ms > 0
-            ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
+        svc->exit_deadline_ms =
+            svc->def.exit_timeout_ms > 0 ? arg->now_ms + svc->def.exit_timeout_ms : 0;
+        return LD_ACT_SIGTERM |
+               (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
     case LD_STATE_EXITING:
         svc->remove_requested = true;
         return LD_ACT_NONE;
@@ -876,8 +908,7 @@ static uint32_t handle_remove(struct ld_service *svc,
     return LD_ACT_NONE;
 }
 
-static uint32_t handle_demand(struct ld_service *svc, enum ld_event event,
-    struct ld_log *log)
+static uint32_t handle_demand(struct service *svc, enum event event, struct log *log)
 {
     switch (svc->state) {
     case LD_STATE_LOADED:
@@ -899,10 +930,10 @@ static uint32_t handle_demand(struct ld_service *svc, enum ld_event event,
     return LD_ACT_NONE;
 }
 
-uint32_t ld_service_event(struct ld_service *svc, enum ld_event event,
-    const struct ld_event_arg *arg, struct ld_log *log)
+uint32_t service_event(struct service *svc, enum event event, const struct event_arg *arg,
+                       struct log *log)
 {
-    static const struct ld_event_arg zero_arg;
+    static const struct event_arg zero_arg;
 
     if (arg == NULL) {
         arg = &zero_arg;
@@ -951,7 +982,11 @@ uint32_t ld_service_event(struct ld_service *svc, enum ld_event event,
         return handle_stop(svc, arg, log);
     case LD_EV_SIGTERM_TIMEOUT:
         if (svc->state == LD_STATE_EXITING) {
-            svc->killed_by_us = true;
+            if (!svc->killed_by_us) {
+                log_message(log, LD_LOG_NOTE, "%s: did not exit on SIGTERM; sending SIGKILL",
+                            svc->def.label);
+                svc->killed_by_us = true;
+            }
             svc->ignore_logged = false;
             return LD_ACT_SIGKILL;
         }
@@ -991,7 +1026,8 @@ uint32_t ld_service_event(struct ld_service *svc, enum ld_event event,
         case LD_STATE_LOADED:
             return on ? enter_waiting(svc) : LD_ACT_NONE;
         case LD_STATE_WAITING:
-            if (on) return LD_ACT_NONE;
+            if (on)
+                return LD_ACT_NONE;
             return settle_idle(svc);
         case LD_STATE_SPAWNING:
             set_ignored(svc, event, log);
@@ -1002,7 +1038,8 @@ uint32_t ld_service_event(struct ld_service *svc, enum ld_event event,
             set_ignored(svc, event, log);
             return LD_ACT_NONE;
         case LD_STATE_THROTTLED:
-            if (on) return enter_waiting(svc);
+            if (on)
+                return enter_waiting(svc);
             return settle_idle(svc);
         case LD_STATE_DISABLED:
         case LD_STATE_REMOVED:
@@ -1077,7 +1114,7 @@ uint32_t ld_service_event(struct ld_service *svc, enum ld_event event,
     return LD_ACT_NONE;
 }
 
-uint64_t ld_service_next_deadline(const struct ld_service *svc)
+uint64_t service_next_deadline(const struct service *svc)
 {
     if (svc->state == LD_STATE_THROTTLED) {
         return svc->throttle_deadline_ms;

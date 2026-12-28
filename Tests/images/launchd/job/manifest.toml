@@ -17,6 +17,7 @@ internal = [
     "xnu-headers",
     "libpthread-headers",
     "libsyscall-headers",
+    "libmalloc-headers",
     "libSystem",
 ]
 
@@ -25,3 +26,14 @@ internal = [
 outputs = ["plists"]
 tool    = "forge"
 argv    = ["stage", "$tree/Tests/images/launchd/plists", "$out"]
+
+# The user and group database and stdin file of the L1 test image.
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/launchd/etc", "$out"]
+
+[[generate]]
+outputs = ["data"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/launchd/data", "$out"]

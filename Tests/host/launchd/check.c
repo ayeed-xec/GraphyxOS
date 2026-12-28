@@ -13,71 +13,67 @@
 #include "launchd.h"
 #include "platform.h"
 
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 int checks;
 int failures;
 
-static const char seed_xml[] =
-    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-    "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-    "<plist version=\"1.0\">\n"
-    "<dict>\n"
-    "  <key>Label</key><string>com.example.seed</string>\n"
-    "  <key>ProgramArguments</key><array><string>/bin/echo</string>"
-    "<string>hi &amp; bye</string></array>\n"
-    "  <key>Count</key><integer>-42</integer>\n"
-    "  <key>Real</key><real>3.5</real>\n"
-    "  <key>On</key><true/>\n"
-    "  <key>Off</key><false/>\n"
-    "  <key>Blob</key><data>aGVsbG8=</data>\n"
-    "  <key>When</key><date>2020-01-02T03:04:05Z</date>\n"
-    "</dict>\n"
-    "</plist>\n";
+static const char seed_xml[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                               "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                               "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                               "<plist version=\"1.0\">\n"
+                               "<dict>\n"
+                               "  <key>Label</key><string>com.example.seed</string>\n"
+                               "  <key>ProgramArguments</key><array><string>/bin/echo</string>"
+                               "<string>hi &amp; bye</string></array>\n"
+                               "  <key>Count</key><integer>-42</integer>\n"
+                               "  <key>Real</key><real>3.5</real>\n"
+                               "  <key>On</key><true/>\n"
+                               "  <key>Off</key><false/>\n"
+                               "  <key>Blob</key><data>aGVsbG8=</data>\n"
+                               "  <key>When</key><date>2020-01-02T03:04:05Z</date>\n"
+                               "</dict>\n"
+                               "</plist>\n";
 
 static const unsigned char seed_bplist[] = {
-    0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd5, 0x01, 0x02, 0x03,
-    0x04, 0x05, 0x06, 0x07, 0x0a, 0x0b, 0x0c, 0x55, 0x4c, 0x61, 0x62, 0x65,
-    0x6c, 0x5f, 0x10, 0x10, 0x50, 0x72, 0x6f, 0x67, 0x72, 0x61, 0x6d, 0x41,
-    0x72, 0x67, 0x75, 0x6d, 0x65, 0x6e, 0x74, 0x73, 0x5b, 0x52, 0x65, 0x73,
-    0x75, 0x6c, 0x74, 0x4c, 0x69, 0x6d, 0x69, 0x74, 0x59, 0x52, 0x75, 0x6e,
-    0x41, 0x74, 0x4c, 0x6f, 0x61, 0x64, 0x55, 0x55, 0x6d, 0x61, 0x73, 0x6b,
-    0x5f, 0x10, 0x0f, 0x63, 0x6f, 0x6d, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70,
-    0x6c, 0x65, 0x2e, 0x62, 0x69, 0x6e, 0xa2, 0x08, 0x09, 0x59, 0x2f, 0x62,
-    0x69, 0x6e, 0x2f, 0x65, 0x63, 0x68, 0x6f, 0x52, 0x68, 0x69, 0x65, 0x00,
-    0x68, 0x00, 0xe9, 0x00, 0x6c, 0x00, 0x6c, 0x00, 0x6f, 0x09, 0x10, 0x12,
-    0x08, 0x13, 0x19, 0x2c, 0x38, 0x42, 0x48, 0x5a, 0x5d, 0x67, 0x6a, 0x75,
-    0x76, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78,
+    0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd5, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
+    0x07, 0x0a, 0x0b, 0x0c, 0x55, 0x4c, 0x61, 0x62, 0x65, 0x6c, 0x5f, 0x10, 0x10, 0x50, 0x72,
+    0x6f, 0x67, 0x72, 0x61, 0x6d, 0x41, 0x72, 0x67, 0x75, 0x6d, 0x65, 0x6e, 0x74, 0x73, 0x5b,
+    0x52, 0x65, 0x73, 0x75, 0x6c, 0x74, 0x4c, 0x69, 0x6d, 0x69, 0x74, 0x59, 0x52, 0x75, 0x6e,
+    0x41, 0x74, 0x4c, 0x6f, 0x61, 0x64, 0x55, 0x55, 0x6d, 0x61, 0x73, 0x6b, 0x5f, 0x10, 0x0f,
+    0x63, 0x6f, 0x6d, 0x2e, 0x65, 0x78, 0x61, 0x6d, 0x70, 0x6c, 0x65, 0x2e, 0x62, 0x69, 0x6e,
+    0xa2, 0x08, 0x09, 0x59, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x65, 0x63, 0x68, 0x6f, 0x52, 0x68,
+    0x69, 0x65, 0x00, 0x68, 0x00, 0xe9, 0x00, 0x6c, 0x00, 0x6c, 0x00, 0x6f, 0x09, 0x10, 0x12,
+    0x08, 0x13, 0x19, 0x2c, 0x38, 0x42, 0x48, 0x5a, 0x5d, 0x67, 0x6a, 0x75, 0x76, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78,
 };
 
-static struct ld_plist *parse_text(const struct ld_alloc *mem, const char *text,
-    const char **why)
+static struct plist *parse_text(const struct alloc *mem, const char *text, const char **why)
 {
-    return ld_plist_parse(mem, (const unsigned char *)text, strlen(text), why);
+    return plist_parse(mem, (const unsigned char *)text, strlen(text), why);
 }
 
-static bool rejected(const struct ld_alloc *mem, const char *text)
+static bool rejected(const struct alloc *mem, const char *text)
 {
     const char *why = NULL;
-    struct ld_plist *p = parse_text(mem, text, &why);
+    struct plist *p = parse_text(mem, text, &why);
 
     if (p != NULL) {
-        ld_plist_free(mem, p);
+        plist_free(mem, p);
         return false;
     }
     return why != NULL && *why != '\0';
 }
 
-static bool rejected_bytes(const struct ld_alloc *mem,
-    const unsigned char *bytes, size_t len)
+static bool rejected_bytes(const struct alloc *mem, const unsigned char *bytes, size_t len)
 {
-    struct ld_plist *p = ld_plist_parse(mem, bytes, len, NULL);
+    struct plist *p = plist_parse(mem, bytes, len, NULL);
 
     if (p != NULL) {
-        ld_plist_free(mem, p);
+        plist_free(mem, p);
         return false;
     }
     return true;
@@ -86,22 +82,22 @@ static bool rejected_bytes(const struct ld_alloc *mem,
 static void oom_sweep_xml(const char *text)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
+    struct alloc mem;
     long fail;
     bool finished = false;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
+    mem = platform_alloc(&f.p);
     for (fail = 1; fail < 4000 && !finished; fail++) {
         const char *why = NULL;
-        struct ld_plist *p;
+        struct plist *p;
 
         f.fail_at = fail;
         f.alloc_calls = 0;
         f.failed_allocs = 0;
         p = parse_text(&mem, text, &why);
         if (p != NULL) {
-            ld_plist_free(&mem, p);
+            plist_free(&mem, p);
         }
         CHECK_INT(f.live, 0);
         if (f.failed_allocs == 0) {
@@ -115,21 +111,21 @@ static void oom_sweep_xml(const char *text)
 static void oom_sweep_binary(const unsigned char *bytes, size_t len)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
+    struct alloc mem;
     long fail;
     bool finished = false;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
+    mem = platform_alloc(&f.p);
     for (fail = 1; fail < 4000 && !finished; fail++) {
-        struct ld_plist *p;
+        struct plist *p;
 
         f.fail_at = fail;
         f.alloc_calls = 0;
         f.failed_allocs = 0;
-        p = ld_plist_parse(&mem, bytes, len, NULL);
+        p = plist_parse(&mem, bytes, len, NULL);
         if (p != NULL) {
-            ld_plist_free(&mem, p);
+            plist_free(&mem, p);
         }
         CHECK_INT(f.live, 0);
         if (f.failed_allocs == 0) {
@@ -153,18 +149,33 @@ static uint32_t rng_next(void)
 static void fuzz_seed(const unsigned char *seed, size_t seed_len, bool binary)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
+    struct alloc mem;
     unsigned char buf[8192];
+    const char *seconds_env = getenv("LAUNCHD_PLIST_FUZZ_SECONDS");
+    long seconds = seconds_env != NULL ? atol(seconds_env) : 0;
+    struct timespec start, now;
     int iter;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
-    for (iter = 0; iter < 2000; iter++) {
+    mem = platform_alloc(&f.p);
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (iter = 0;; iter++) {
         size_t len = seed_len;
         int mutations = 1 + (int)(rng_next() % 8);
         int m;
-        struct ld_plist *p;
+        struct plist *p;
 
+        if (seconds > 0) {
+            if ((iter & 63) == 0) {
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                if (now.tv_sec - start.tv_sec >= seconds) {
+                    break;
+                }
+            }
+        }
+        else if (iter >= 2000) {
+            break;
+        }
         if (seed_len > sizeof(buf)) {
             break;
         }
@@ -178,9 +189,9 @@ static void fuzz_seed(const unsigned char *seed, size_t seed_len, bool binary)
         if (rng_next() % 4 == 0) {
             len = rng_next() % (len + 1);
         }
-        p = ld_plist_parse(&mem, buf, len, NULL);
+        p = plist_parse(&mem, buf, len, NULL);
         if (p != NULL) {
-            ld_plist_free(&mem, p);
+            plist_free(&mem, p);
         }
     }
     (void)binary;
@@ -191,65 +202,62 @@ static void fuzz_seed(const unsigned char *seed, size_t seed_len, bool binary)
 static void test_xml_basic(void)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
-    struct ld_plist *p;
-    const struct ld_plist *v;
+    struct alloc mem;
+    struct plist *p;
+    const struct plist *v;
     size_t out_len = 0;
     char *xml;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
+    mem = platform_alloc(&f.p);
     p = parse_text(&mem, seed_xml, NULL);
     CHECK(p != NULL);
     if (p == NULL) {
         fake_platform_free(&f);
         return;
     }
-    v = ld_plist_dict_get(p, "Label");
+    v = plist_dict_get(p, "Label");
     CHECK(v != NULL && v->type == LD_PLIST_STRING);
     CHECK(v != NULL && strcmp(v->u.string.bytes, "com.example.seed") == 0);
-    v = ld_plist_dict_get(p, "ProgramArguments");
+    v = plist_dict_get(p, "ProgramArguments");
     CHECK(v != NULL && v->type == LD_PLIST_ARRAY);
     CHECK(v != NULL && v->u.array.count == 2);
-    CHECK(v != NULL && strcmp(v->u.array.items[1]->u.string.bytes,
-        "hi & bye") == 0);
-    v = ld_plist_dict_get(p, "Count");
+    CHECK(v != NULL && strcmp(v->u.array.items[1]->u.string.bytes, "hi & bye") == 0);
+    v = plist_dict_get(p, "Count");
     CHECK(v != NULL && v->type == LD_PLIST_INTEGER && v->u.integer == -42);
-    v = ld_plist_dict_get(p, "Real");
+    v = plist_dict_get(p, "Real");
     CHECK(v != NULL && v->type == LD_PLIST_REAL && v->u.real == 3.5);
-    v = ld_plist_dict_get(p, "On");
+    v = plist_dict_get(p, "On");
     CHECK(v != NULL && v->type == LD_PLIST_BOOL && v->u.boolean);
-    v = ld_plist_dict_get(p, "Off");
+    v = plist_dict_get(p, "Off");
     CHECK(v != NULL && v->type == LD_PLIST_BOOL && !v->u.boolean);
-    v = ld_plist_dict_get(p, "Blob");
+    v = plist_dict_get(p, "Blob");
     CHECK(v != NULL && v->type == LD_PLIST_DATA && v->u.data.len == 5);
     CHECK(v != NULL && memcmp(v->u.data.bytes, "hello", 5) == 0);
-    v = ld_plist_dict_get(p, "When");
+    v = plist_dict_get(p, "When");
     CHECK(v != NULL && v->type == LD_PLIST_DATE);
-    CHECK(ld_plist_dict_get(p, "Missing") == NULL);
+    CHECK(plist_dict_get(p, "Missing") == NULL);
 
-    xml = ld_plist_write_xml(&mem, p, &out_len);
+    xml = plist_write_xml(&mem, p, &out_len);
     CHECK(xml != NULL && out_len > 0);
     if (xml != NULL) {
         const char *why = NULL;
-        struct ld_plist *q = ld_plist_parse(&mem, (const unsigned char *)xml,
-            out_len, &why);
+        struct plist *q = plist_parse(&mem, (const unsigned char *)xml, out_len, &why);
 
         CHECK(q != NULL);
         if (q != NULL) {
-            const struct ld_plist *q1 = ld_plist_dict_get(q, "Label");
-            const struct ld_plist *q2 = ld_plist_dict_get(q, "Count");
-            const struct ld_plist *q3 = ld_plist_dict_get(q, "Blob");
+            const struct plist *q1 = plist_dict_get(q, "Label");
+            const struct plist *q2 = plist_dict_get(q, "Count");
+            const struct plist *q3 = plist_dict_get(q, "Blob");
 
-            CHECK(q1 != NULL && strcmp(q1->u.string.bytes,
-                "com.example.seed") == 0);
+            CHECK(q1 != NULL && strcmp(q1->u.string.bytes, "com.example.seed") == 0);
             CHECK(q2 != NULL && q2->u.integer == -42);
             CHECK(q3 != NULL && q3->u.data.len == 5);
-            ld_plist_free(&mem, q);
+            plist_free(&mem, q);
         }
         mem.free(mem.ctx, xml);
     }
-    ld_plist_free(&mem, p);
+    plist_free(&mem, p);
     CHECK_INT(f.live, 0);
     fake_platform_free(&f);
 }
@@ -257,13 +265,13 @@ static void test_xml_basic(void)
 static void test_xml_rejections(void)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
+    struct alloc mem;
     char big[LD_MAX_STRING + 200];
     char deep[4096];
     size_t i, n = 0;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
+    mem = platform_alloc(&f.p);
     CHECK(rejected(&mem, ""));
     CHECK(rejected(&mem, "hello"));
     CHECK(rejected(&mem, "<plist><dict></dict>"));
@@ -285,11 +293,11 @@ static void test_xml_rejections(void)
     {
         static const unsigned char nul_xml[] = "<plist><string>a\0b</string></plist>";
         const char *why = NULL;
-        struct ld_plist *p = ld_plist_parse(&mem, nul_xml,
-            sizeof(nul_xml) - 1, &why);
+        struct plist *p = plist_parse(&mem, nul_xml, sizeof(nul_xml) - 1, &why);
 
         CHECK(p == NULL && why != NULL);
-        if (p != NULL) ld_plist_free(&mem, p);
+        if (p != NULL)
+            plist_free(&mem, p);
     }
     CHECK(rejected(&mem, "<plist></plist>"));
     CHECK(rejected(&mem, "<!-- c -->"));
@@ -325,34 +333,35 @@ static void test_xml_rejections(void)
 
     /* Valid boundaries. */
     {
-        const char *ok_min =
-            "<plist><integer>-9223372036854775808</integer></plist>";
-        struct ld_plist *p = parse_text(&mem, ok_min, NULL);
+        const char *ok_min = "<plist><integer>-9223372036854775808</integer></plist>";
+        struct plist *p = parse_text(&mem, ok_min, NULL);
 
-        CHECK(p != NULL && p->type == LD_PLIST_INTEGER
-            && p->u.integer == INT64_MIN);
-        if (p != NULL) ld_plist_free(&mem, p);
+        CHECK(p != NULL && p->type == LD_PLIST_INTEGER && p->u.integer == INT64_MIN);
+        if (p != NULL)
+            plist_free(&mem, p);
     }
     {
-        const char *ok_ent =
-            "<plist><string>a&amp;&lt;&gt;&quot;&apos;&#65;&#x42;\xc3\xa9"
-            "</string></plist>";
-        struct ld_plist *p = parse_text(&mem, ok_ent, NULL);
+        const char *ok_ent = "<plist><string>a&amp;&lt;&gt;&quot;&apos;&#65;&#x42;\xc3\xa9"
+                             "</string></plist>";
+        struct plist *p = parse_text(&mem, ok_ent, NULL);
 
         CHECK(p != NULL && strcmp(p->u.string.bytes, "a&<>\"'AB\xc3\xa9") == 0);
-        if (p != NULL) ld_plist_free(&mem, p);
+        if (p != NULL)
+            plist_free(&mem, p);
     }
     {
-        struct ld_plist *p = parse_text(&mem, "<plist><dict/></plist>", NULL);
+        struct plist *p = parse_text(&mem, "<plist><dict/></plist>", NULL);
 
         CHECK(p != NULL && p->type == LD_PLIST_DICT && p->u.dict.count == 0);
-        if (p != NULL) ld_plist_free(&mem, p);
+        if (p != NULL)
+            plist_free(&mem, p);
     }
     {
-        struct ld_plist *p = parse_text(&mem, "<plist><array/></plist>", NULL);
+        struct plist *p = parse_text(&mem, "<plist><array/></plist>", NULL);
 
         CHECK(p != NULL && p->type == LD_PLIST_ARRAY && p->u.array.count == 0);
-        if (p != NULL) ld_plist_free(&mem, p);
+        if (p != NULL)
+            plist_free(&mem, p);
     }
     CHECK_INT(f.live, 0);
     fake_platform_free(&f);
@@ -361,28 +370,28 @@ static void test_xml_rejections(void)
 static void test_binary(void)
 {
     struct fake_platform f;
-    struct ld_alloc mem;
-    struct ld_plist *p;
+    struct alloc mem;
+    struct plist *p;
     size_t cut;
 
     fake_platform_init(&f);
-    mem = ld_platform_alloc(&f.p);
-    p = ld_plist_parse(&mem, seed_bplist, sizeof(seed_bplist), NULL);
+    mem = platform_alloc(&f.p);
+    p = plist_parse(&mem, seed_bplist, sizeof(seed_bplist), NULL);
     CHECK(p != NULL);
     if (p != NULL) {
-        const struct ld_plist *v = ld_plist_dict_get(p, "Label");
-        const struct ld_plist *a = ld_plist_dict_get(p, "ProgramArguments");
-        const struct ld_plist *r = ld_plist_dict_get(p, "ResultLimit");
+        const struct plist *v = plist_dict_get(p, "Label");
+        const struct plist *a = plist_dict_get(p, "ProgramArguments");
+        const struct plist *r = plist_dict_get(p, "ResultLimit");
 
         CHECK(v != NULL && strcmp(v->u.string.bytes, "com.example.bin") == 0);
         CHECK(a != NULL && a->type == LD_PLIST_ARRAY && a->u.array.count == 2);
         CHECK(a != NULL && strcmp(a->u.array.items[1]->u.string.bytes, "hi") == 0);
         CHECK(r != NULL && strcmp(r->u.string.bytes, "h\xc3\xa9llo") == 0);
-        v = ld_plist_dict_get(p, "RunAtLoad");
+        v = plist_dict_get(p, "RunAtLoad");
         CHECK(v != NULL && v->type == LD_PLIST_BOOL && v->u.boolean);
-        v = ld_plist_dict_get(p, "Umask");
+        v = plist_dict_get(p, "Umask");
         CHECK(v != NULL && v->type == LD_PLIST_INTEGER && v->u.integer == 18);
-        ld_plist_free(&mem, p);
+        plist_free(&mem, p);
     }
     for (cut = 0; cut < sizeof(seed_bplist); cut++) {
         CHECK(rejected_bytes(&mem, seed_bplist, cut));
@@ -429,6 +438,7 @@ int main(void)
     run_definition_tests();
     run_state_tests();
     run_runtime_tests();
+    run_jobwire_tests();
     printf("launchd: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

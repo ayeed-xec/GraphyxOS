@@ -1,14 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
 <dict>
 	<key>Label</key>
-	<string>com.graphyx.init</string>
+	<string>org.graphyx.workmissing</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/sbin/launchd-init</string>
+		<string>/bin/launchd-job</string>
+		<string>workmissing</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>WorkingDirectory</key>
+	<string>/private/no-such-dir</string>
 </dict>
 </plist>

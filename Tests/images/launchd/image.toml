@@ -6,11 +6,12 @@
 # init (Tests/images/userland/init.c) running as an ordinary job.
 volume     = "Launchd"
 compress   = true
-components = ["launchd", "launchd-job"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
 "/bin/launchd-job" = "launchd-job"
+"/usr/libexec/xpcproxy" = "xpcproxy"
 "/sbin/launchd-init" = "test-init"
 
 [directories]
@@ -18,7 +19,7 @@ components = ["launchd", "launchd-job"]
 "/private/etc"       = "755"
 "/private/tmp"       = "1777"
 "/private/var/tmp"   = "1777"
-"/System/Library/LaunchDaemons" = "755"
+"/private/rootfs"    = "755"
 
 [links]
 "/etc" = "private/etc"
@@ -27,3 +28,6 @@ components = ["launchd", "launchd-job"]
 
 [files]
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
+"/private/etc/passwd" = "launchd-job:gen/etc/passwd"
+"/private/etc/group" = "launchd-job:gen/etc/group"
+"/private/etc/launchd-stdin.txt" = "launchd-job:gen/data/stdin.txt"

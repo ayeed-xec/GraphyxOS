@@ -14,7 +14,7 @@
 
 #include "launchd.h"
 
-enum ld_wake {
+enum wake {
     LD_WAKE_SIGNAL = 1u << 0,
     LD_WAKE_CHILD = 1u << 1,
     LD_WAKE_TIMER = 1u << 2,
@@ -22,23 +22,23 @@ enum ld_wake {
     LD_WAKE_MESSAGE = 1u << 4,
 };
 
-enum ld_dir_entry_type {
+enum dir_entry_type {
     LD_ENTRY_FILE,
     LD_ENTRY_LINK,
     LD_ENTRY_DIR,
     LD_ENTRY_OTHER,
 };
 
-struct ld_dir_entry {
+struct dir_entry {
     const char *name;
-    enum ld_dir_entry_type type;
+    enum dir_entry_type type;
     uid_t uid;
     gid_t gid;
     uint32_t mode;
     uint64_t size;
 };
 
-struct ld_platform {
+struct platform {
     void *ctx;
 
     void *(*alloc)(void *ctx, size_t size);
@@ -50,7 +50,7 @@ struct ld_platform {
 
     /* Writes one already-formed line (no trailing newline). */
     void (*console_write)(void *ctx, const char *line, size_t length);
-    void (*log_write)(void *ctx, enum ld_log_level level, const char *line, size_t length);
+    void (*log_write)(void *ctx, enum log_level level, const char *line, size_t length);
 
     /*
      * Reads a regular file into *bytes (allocated with alloc, freed by the
@@ -58,17 +58,16 @@ struct ld_platform {
      * symbolic link that leaves the directory the caller opened, EPERM when
      * the file fails the owner/mode check the caller asked for.
      */
-    int (*plist_read)(void *ctx, const char *path, size_t cap,
-        unsigned char **bytes, size_t *length);
+    int (*plist_read)(void *ctx, const char *path, size_t cap, unsigned char **bytes,
+                      size_t *length);
 
     /*
      * Calls callback for every entry in path. The callback returns 0 to keep
      * going, or non-zero to stop; that value is returned. The entry is only
      * valid during the callback.
      */
-    int (*jobs_read_dir)(void *ctx,
-        int (*callback)(void *cb_ctx, const struct ld_dir_entry *entry),
-        void *cb_ctx, const char *path);
+    int (*jobs_read_dir)(void *ctx, int (*callback)(void *cb_ctx, const struct dir_entry *entry),
+                         void *cb_ctx, const char *path);
 
     int (*user_lookup)(void *ctx, const char *name, uid_t *uid, gid_t *gid);
     int (*group_lookup)(void *ctx, const char *name, gid_t *gid);
@@ -77,13 +76,20 @@ struct ld_platform {
      * Non-blocking: returns when at least one event is ready or timeout_ms
      * elapsed; sets *events to the LD_WAKE_* bits (may be 0 on timeout).
      */
-    void (*wait_events)(void *ctx, uint32_t events, int timeout_ms,
-        uint32_t *woken);
+    void (*wait_events)(void *ctx, uint32_t events, int timeout_ms, uint32_t *woken);
     /* Returns the next pending signal number, or 0 when none is pending. */
     int (*next_signal)(void *ctx);
 
     /* Returns 0 on success and sets *pid; otherwise an errno value. */
-    int (*spawn_job)(void *ctx, const struct ld_spawn_request *req, pid_t *pid);
+    int (*spawn_job)(void *ctx, const struct spawn_request *req, pid_t *pid);
+
+    /*
+     * Called for every reaped pid before the exit is delivered. Returns 1
+     * when xpcproxy reported a setup failure before exec, with the step name
+     * and errno in *step and *error; 0 when the job itself ran (or the pid is
+     * unknown). Closes the job's setup channel either way.
+     */
+    int (*spawn_failure)(void *ctx, pid_t pid, const char **step, int *error);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */
@@ -101,9 +107,9 @@ struct ld_platform {
     const char *const *(*environ)(void *ctx);
 };
 
-static inline struct ld_alloc ld_platform_alloc(const struct ld_platform *p)
+static inline struct alloc platform_alloc(const struct platform *p)
 {
-    struct ld_alloc mem = { p->ctx, p->alloc, p->realloc, p->free };
+    struct alloc mem = {p->ctx, p->alloc, p->realloc, p->free};
 
     return mem;
 }

@@ -16,7 +16,7 @@
 
 #define LD_ENV_MAX (LD_MAX_ENV * 2)
 
-static char *env_dup(const struct ld_alloc *mem, const char *s)
+static char *env_dup(const struct alloc *mem, const char *s)
 {
     size_t len = strlen(s);
     char *out;
@@ -31,7 +31,7 @@ static char *env_dup(const struct ld_alloc *mem, const char *s)
     return out;
 }
 
-static bool overrides(const struct ld_definition *def, const char *entry)
+static bool overrides(const struct definition *def, const char *entry)
 {
     size_t n = strcspn(entry, "=");
     size_t i;
@@ -56,8 +56,7 @@ static bool has_path(char *const *envp, size_t count)
     return false;
 }
 
-void ld_spawn_request_free(const struct ld_alloc *mem,
-    struct ld_spawn_request *req)
+void spawn_request_free(const struct alloc *mem, struct spawn_request *req)
 {
     size_t i;
 
@@ -70,12 +69,11 @@ void ld_spawn_request_free(const struct ld_alloc *mem,
     memset(req, 0, sizeof(*req));
 }
 
-int ld_spawn_request_build(const struct ld_platform *platform,
-    const struct ld_definition *def, struct ld_spawn_request *req)
+int spawn_request_build(const struct platform *platform, const struct definition *def,
+                        struct spawn_request *req)
 {
-    const struct ld_alloc mem = ld_platform_alloc(platform);
-    const char *const *base = platform->environ != NULL
-        ? platform->environ(platform->ctx) : NULL;
+    const struct alloc mem = platform_alloc(platform);
+    const char *const *base = platform->environ != NULL ? platform->environ(platform->ctx) : NULL;
     size_t nbase = 0, count = 0, i;
     char **envp;
     int error = 0;
@@ -146,6 +144,7 @@ int ld_spawn_request_build(const struct ld_platform *platform,
     req->group_set = def->group_set;
     req->gid = def->gid;
     req->init_groups = def->init_groups;
+    req->user_name = def->user_name;
     req->groups = NULL;
     req->ngroups = 0;
     req->stdin_path = def->stdin_path;
@@ -158,6 +157,6 @@ int ld_spawn_request_build(const struct ld_platform *platform,
     return 0;
 
 fail:
-    ld_spawn_request_free(&mem, req);
+    spawn_request_free(&mem, req);
     return error;
 }

@@ -17,7 +17,7 @@
 #include <string.h>
 
 struct reader {
-    const struct ld_alloc *mem;
+    const struct alloc *mem;
     const unsigned char *bytes;
     size_t length;
     size_t pos;
@@ -33,7 +33,7 @@ static void fail(struct reader *r, const char *why)
     }
 }
 
-static void *mem_alloc(const struct ld_alloc *mem, size_t size)
+static void *mem_alloc(const struct alloc *mem, size_t size)
 {
     if (size == 0) {
         size = 1;
@@ -41,9 +41,9 @@ static void *mem_alloc(const struct ld_alloc *mem, size_t size)
     return mem->alloc(mem->ctx, size);
 }
 
-static struct ld_plist *plist_new(struct reader *r, enum ld_plist_type type)
+static struct plist *plist_new(struct reader *r, enum plist_type type)
 {
-    struct ld_plist *p;
+    struct plist *p;
 
     if (r->nodes >= LD_MAX_PLIST_NODES) {
         fail(r, "too many nodes");
@@ -60,7 +60,7 @@ static struct ld_plist *plist_new(struct reader *r, enum ld_plist_type type)
     return p;
 }
 
-void ld_plist_free(const struct ld_alloc *mem, struct ld_plist *p)
+void plist_free(const struct alloc *mem, struct plist *p)
 {
     size_t i;
 
@@ -71,14 +71,14 @@ void ld_plist_free(const struct ld_alloc *mem, struct ld_plist *p)
     case LD_PLIST_DICT:
         for (i = 0; i < p->u.dict.count; i++) {
             mem->free(mem->ctx, p->u.dict.keys[i]);
-            ld_plist_free(mem, p->u.dict.values[i]);
+            plist_free(mem, p->u.dict.values[i]);
         }
         mem->free(mem->ctx, p->u.dict.keys);
         mem->free(mem->ctx, p->u.dict.values);
         break;
     case LD_PLIST_ARRAY:
         for (i = 0; i < p->u.array.count; i++) {
-            ld_plist_free(mem, p->u.array.items[i]);
+            plist_free(mem, p->u.array.items[i]);
         }
         mem->free(mem->ctx, p->u.array.items);
         break;
@@ -97,8 +97,7 @@ void ld_plist_free(const struct ld_alloc *mem, struct ld_plist *p)
     mem->free(mem->ctx, p);
 }
 
-const struct ld_plist *ld_plist_dict_get(const struct ld_plist *dict,
-    const char *key)
+const struct plist *plist_dict_get(const struct plist *dict, const char *key)
 {
     size_t i;
 
@@ -158,8 +157,7 @@ static bool text_reserve(struct reader *r, struct text *t, size_t extra)
     return true;
 }
 
-static bool text_append(struct reader *r, struct text *t, const char *bytes,
-    size_t len)
+static bool text_append(struct reader *r, struct text *t, const char *bytes, size_t len)
 {
     if (!text_reserve(r, t, len)) {
         return false;
@@ -170,8 +168,7 @@ static bool text_append(struct reader *r, struct text *t, const char *bytes,
     return true;
 }
 
-static bool text_append_codepoint(struct reader *r, struct text *t,
-    uint32_t cp)
+static bool text_append_codepoint(struct reader *r, struct text *t, uint32_t cp)
 {
     char out[4];
     size_t n;
@@ -302,8 +299,7 @@ static bool xml_skip_misc(struct reader *r)
 {
     for (;;) {
         xml_skip_space(r);
-        if (r->pos + 4 <= r->length
-            && memcmp(r->bytes + r->pos, "<!--", 4) == 0) {
+        if (r->pos + 4 <= r->length && memcmp(r->bytes + r->pos, "<!--", 4) == 0) {
             r->pos += 4;
             if (!xml_skip_past(r, "-->")) {
                 fail(r, "unterminated comment");
@@ -353,8 +349,8 @@ static bool xml_tag(struct reader *r, struct tag *tag)
     while (r->pos < r->length) {
         unsigned char c = r->bytes[r->pos];
 
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ':') {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '-' || c == ':') {
             if (n + 1 >= sizeof(tag->name)) {
                 fail(r, "tag name too long");
                 return false;
@@ -372,8 +368,7 @@ static bool xml_tag(struct reader *r, struct tag *tag)
     tag->name[n] = '\0';
     /* Attributes: skip until '>' or '/>', respecting quotes. */
     for (;;) {
-        while (r->pos < r->length && r->bytes[r->pos] != '>'
-            && r->bytes[r->pos] != '/') {
+        while (r->pos < r->length && r->bytes[r->pos] != '>' && r->bytes[r->pos] != '/') {
             unsigned char c = r->bytes[r->pos++];
 
             if (c == '"' || c == '\'') {
@@ -399,8 +394,7 @@ static bool xml_tag(struct reader *r, struct tag *tag)
             return false;
         }
         if (r->bytes[r->pos] == '/') {
-            if (tag->closing || r->pos + 1 >= r->length
-                || r->bytes[r->pos + 1] != '>') {
+            if (tag->closing || r->pos + 1 >= r->length || r->bytes[r->pos + 1] != '>') {
                 fail(r, "unexpected '/'");
                 return false;
             }
@@ -430,15 +424,14 @@ static bool xml_text(struct reader *r, const char *name, struct text *t)
             struct tag close;
 
             if (r->pos + 1 < r->length && r->bytes[r->pos + 1] == '/') {
-                if (!xml_tag(r, &close) || !close.closing
-                    || strcmp(close.name, name) != 0) {
+                if (!xml_tag(r, &close) || !close.closing || strcmp(close.name, name) != 0) {
                     fail(r, "mismatched closing tag");
                     return false;
                 }
                 return true;
             }
-            if (r->pos + 1 < r->length
-                && (r->bytes[r->pos + 1] == '!' || r->bytes[r->pos + 1] == '?')) {
+            if (r->pos + 1 < r->length &&
+                (r->bytes[r->pos + 1] == '!' || r->bytes[r->pos + 1] == '?')) {
                 size_t before = r->pos;
 
                 if (!xml_skip_misc(r)) {
@@ -502,23 +495,28 @@ static bool xml_text(struct reader *r, const char *name, struct text *t)
             }
             if (xml_starts(r, "amp;")) {
                 r->pos += 4;
-                if (!text_append(r, t, "&", 1)) return false;
+                if (!text_append(r, t, "&", 1))
+                    return false;
             }
             else if (xml_starts(r, "lt;")) {
                 r->pos += 3;
-                if (!text_append(r, t, "<", 1)) return false;
+                if (!text_append(r, t, "<", 1))
+                    return false;
             }
             else if (xml_starts(r, "gt;")) {
                 r->pos += 3;
-                if (!text_append(r, t, ">", 1)) return false;
+                if (!text_append(r, t, ">", 1))
+                    return false;
             }
             else if (xml_starts(r, "quot;")) {
                 r->pos += 5;
-                if (!text_append(r, t, "\"", 1)) return false;
+                if (!text_append(r, t, "\"", 1))
+                    return false;
             }
             else if (xml_starts(r, "apos;")) {
                 r->pos += 5;
-                if (!text_append(r, t, "'", 1)) return false;
+                if (!text_append(r, t, "'", 1))
+                    return false;
             }
             else {
                 fail(r, "unknown entity");
@@ -529,16 +527,14 @@ static bool xml_text(struct reader *r, const char *name, struct text *t)
         {
             size_t start = r->pos;
 
-            while (r->pos < r->length && r->bytes[r->pos] != '<'
-                && r->bytes[r->pos] != '&') {
+            while (r->pos < r->length && r->bytes[r->pos] != '<' && r->bytes[r->pos] != '&') {
                 if (r->bytes[r->pos] == '\0') {
                     fail(r, "NUL in text");
                     return false;
                 }
                 r->pos++;
             }
-            if (!text_append(r, t, (const char *)r->bytes + start,
-                r->pos - start)) {
+            if (!text_append(r, t, (const char *)r->bytes + start, r->pos - start)) {
                 return false;
             }
         }
@@ -551,8 +547,10 @@ static bool parse_integer_digits(const char *s, size_t len, int64_t *out)
     bool neg = false;
     uint64_t limit, v = 0;
 
-    while (i < len && xml_space((unsigned char)s[i])) i++;
-    while (len > i && xml_space((unsigned char)s[len - 1])) len--;
+    while (i < len && xml_space((unsigned char)s[i]))
+        i++;
+    while (len > i && xml_space((unsigned char)s[len - 1]))
+        len--;
     if (i >= len) {
         return false;
     }
@@ -597,8 +595,10 @@ static bool parse_real_digits(const char *s, size_t len, double *out)
     bool exp_neg = false;
     int exp_value = 0;
 
-    while (i < len && xml_space((unsigned char)s[i])) i++;
-    while (len > i && xml_space((unsigned char)s[len - 1])) len--;
+    while (i < len && xml_space((unsigned char)s[i]))
+        i++;
+    while (len > i && xml_space((unsigned char)s[len - 1]))
+        len--;
     if (i >= len) {
         return false;
     }
@@ -671,16 +671,21 @@ static bool parse_real_digits(const char *s, size_t len, double *out)
 
 static int base64_value(unsigned char c)
 {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
+    if (c >= 'A' && c <= 'Z')
+        return c - 'A';
+    if (c >= 'a' && c <= 'z')
+        return c - 'a' + 26;
+    if (c >= '0' && c <= '9')
+        return c - '0' + 52;
+    if (c == '+')
+        return 62;
+    if (c == '/')
+        return 63;
     return -1;
 }
 
-static bool base64_decode(struct reader *r, const char *s, size_t len,
-    unsigned char **out, size_t *out_len)
+static bool base64_decode(struct reader *r, const char *s, size_t len, unsigned char **out,
+                          size_t *out_len)
 {
     unsigned char *bytes;
     size_t cap = len / 4 * 3 + 3, n = 0, i = 0;
@@ -758,8 +763,8 @@ static bool date_parse(const char *s, size_t len, double *out)
         len--;
     }
     /* YYYY-MM-DDTHH:MM:SSZ */
-    if (len != 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T'
-        || s[13] != ':' || s[16] != ':' || s[19] != 'Z') {
+    if (len != 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' ||
+        s[19] != 'Z') {
         return false;
     }
     for (i = 0; i < 20; i++) {
@@ -770,38 +775,40 @@ static bool date_parse(const char *s, size_t len, double *out)
             return false;
         }
     }
-    for (i = 0; i < 4; i++) year = year * 10 + (s[i] - '0');
+    for (i = 0; i < 4; i++)
+        year = year * 10 + (s[i] - '0');
     mo = (unsigned)((s[5] - '0') * 10 + (s[6] - '0'));
     d = (unsigned)((s[8] - '0') * 10 + (s[9] - '0'));
     h = (unsigned)((s[11] - '0') * 10 + (s[12] - '0'));
     mi = (unsigned)((s[14] - '0') * 10 + (s[15] - '0'));
     se = (unsigned)((s[17] - '0') * 10 + (s[18] - '0'));
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60
-        || year < 1970 || year > 9999) {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60 || year < 1970 ||
+        year > 9999) {
         return false;
     }
-    seconds = days_from_civil(year, mo, d) * 86400 + h * 3600 + mi * 60
-        + (se == 60 ? 59 : se) - 978307200;
+    seconds = days_from_civil(year, mo, d) * 86400 + h * 3600 + mi * 60 + (se == 60 ? 59 : se) -
+              978307200;
     *out = (double)seconds;
     return true;
 }
 
 /* ---- XML value parser ---- */
 
-static struct ld_plist *xml_value(struct reader *r);
+static struct plist *xml_value(struct reader *r);
 
-static struct ld_plist *xml_string_value(struct reader *r, struct tag *open)
+static struct plist *xml_string_value(struct reader *r, struct tag *open)
 {
-    struct text t = { 0 };
-    struct ld_plist *p;
+    struct text t = {0};
+    struct plist *p;
 
     if (open->empty) {
         p = plist_new(r, LD_PLIST_STRING);
-        if (p == NULL) return NULL;
+        if (p == NULL)
+            return NULL;
         p->u.string.bytes = mem_alloc(r->mem, 1);
         if (p->u.string.bytes == NULL) {
             fail(r, "out of memory");
-            ld_plist_free(r->mem, p);
+            plist_free(r->mem, p);
             return NULL;
         }
         p->u.string.bytes[0] = '\0';
@@ -820,7 +827,7 @@ static struct ld_plist *xml_string_value(struct reader *r, struct tag *open)
     p->u.string.bytes = text_take(r, &t);
     if (p->u.string.bytes == NULL) {
         p->u.string.bytes = NULL;
-        ld_plist_free(r->mem, p);
+        plist_free(r->mem, p);
         return NULL;
     }
     p->u.string.len = t.len;
@@ -859,10 +866,10 @@ static bool keys_duplicate(char **keys, size_t count, const char *key)
     return false;
 }
 
-static struct ld_plist *xml_value(struct reader *r)
+static struct plist *xml_value(struct reader *r)
 {
     struct tag open;
-    struct ld_plist *p = NULL;
+    struct plist *p = NULL;
 
     if (!xml_skip_misc(r) || r->depth >= LD_MAX_PLIST_DEPTH) {
         fail(r, r->depth >= LD_MAX_PLIST_DEPTH ? "too deep" : "bad xml");
@@ -875,16 +882,17 @@ static struct ld_plist *xml_value(struct reader *r)
     if (strcmp(open.name, "dict") == 0) {
         size_t cap = 0, count = 0;
         char **keys = NULL;
-        struct ld_plist **values = NULL;
+        struct plist **values = NULL;
         bool closed = open.empty;
 
         while (!closed) {
             struct tag key_tag;
-            struct text key_text = { 0 };
-            struct ld_plist *value;
+            struct text key_text = {0};
+            struct plist *value;
             char *key;
 
-            if (!xml_skip_misc(r) || !xml_tag(r, &key_tag)) goto dict_fail;
+            if (!xml_skip_misc(r) || !xml_tag(r, &key_tag))
+                goto dict_fail;
             if (key_tag.closing && strcmp(key_tag.name, "dict") == 0) {
                 closed = true;
                 break;
@@ -898,7 +906,8 @@ static struct ld_plist *xml_value(struct reader *r)
                 goto dict_fail;
             }
             key = text_take(r, &key_text);
-            if (key == NULL) goto dict_fail;
+            if (key == NULL)
+                goto dict_fail;
             if (count >= LD_MAX_PLIST_COUNT) {
                 fail(r, "too many dict entries");
                 r->mem->free(r->mem->ctx, key);
@@ -912,7 +921,7 @@ static struct ld_plist *xml_value(struct reader *r)
             if (count == cap) {
                 size_t ncap = cap == 0 ? 8 : cap * 2;
                 char **nk;
-                struct ld_plist **nv;
+                struct plist **nv;
 
                 nk = r->mem->realloc(r->mem->ctx, keys, ncap * sizeof(*nk));
                 if (nk == NULL) {
@@ -936,39 +945,40 @@ static struct ld_plist *xml_value(struct reader *r)
             r->depth++;
             value = xml_value(r);
             r->depth--;
-            if (value == NULL) goto dict_fail;
+            if (value == NULL)
+                goto dict_fail;
             values[count - 1] = value;
         }
         p = plist_new(r, LD_PLIST_DICT);
-        if (p == NULL) goto dict_fail;
+        if (p == NULL)
+            goto dict_fail;
         p->u.dict.keys = keys;
         p->u.dict.values = values;
         p->u.dict.count = count;
         return p;
-dict_fail:
-        {
-            size_t i;
+    dict_fail: {
+        size_t i;
 
-            for (i = 0; i < count; i++) {
-                r->mem->free(r->mem->ctx, keys[i]);
-                ld_plist_free(r->mem, values[i]);
-            }
-            r->mem->free(r->mem->ctx, keys);
-            r->mem->free(r->mem->ctx, values);
-            return NULL;
+        for (i = 0; i < count; i++) {
+            r->mem->free(r->mem->ctx, keys[i]);
+            plist_free(r->mem, values[i]);
         }
+        r->mem->free(r->mem->ctx, keys);
+        r->mem->free(r->mem->ctx, values);
+        return NULL;
+    }
     }
     if (strcmp(open.name, "array") == 0) {
         size_t cap = 0, count = 0;
-        struct ld_plist **items = NULL;
+        struct plist **items = NULL;
         bool closed = open.empty;
 
         while (!closed) {
-            struct ld_plist *item;
+            struct plist *item;
 
-            if (!xml_skip_misc(r)) goto array_fail;
-            if (r->pos + 2 <= r->length
-                && memcmp(r->bytes + r->pos, "</", 2) == 0) {
+            if (!xml_skip_misc(r))
+                goto array_fail;
+            if (r->pos + 2 <= r->length && memcmp(r->bytes + r->pos, "</", 2) == 0) {
                 struct tag close;
 
                 if (!xml_tag(r, &close) || strcmp(close.name, "array") != 0) {
@@ -985,15 +995,16 @@ dict_fail:
             r->depth++;
             item = xml_value(r);
             r->depth--;
-            if (item == NULL) goto array_fail;
+            if (item == NULL)
+                goto array_fail;
             if (count == cap) {
                 size_t ncap = cap == 0 ? 8 : cap * 2;
-                struct ld_plist **ni;
+                struct plist **ni;
 
                 ni = r->mem->realloc(r->mem->ctx, items, ncap * sizeof(*ni));
                 if (ni == NULL) {
                     fail(r, "out of memory");
-                    ld_plist_free(r->mem, item);
+                    plist_free(r->mem, item);
                     goto array_fail;
                 }
                 items = ni;
@@ -1002,20 +1013,20 @@ dict_fail:
             items[count++] = item;
         }
         p = plist_new(r, LD_PLIST_ARRAY);
-        if (p == NULL) goto array_fail;
+        if (p == NULL)
+            goto array_fail;
         p->u.array.items = items;
         p->u.array.count = count;
         return p;
-array_fail:
-        {
-            size_t i;
+    array_fail: {
+        size_t i;
 
-            for (i = 0; i < count; i++) {
-                ld_plist_free(r->mem, items[i]);
-            }
-            r->mem->free(r->mem->ctx, items);
-            return NULL;
+        for (i = 0; i < count; i++) {
+            plist_free(r->mem, items[i]);
         }
+        r->mem->free(r->mem->ctx, items);
+        return NULL;
+    }
     }
     if (strcmp(open.name, "string") == 0) {
         return xml_string_value(r, &open);
@@ -1025,7 +1036,7 @@ array_fail:
         return NULL;
     }
     if (strcmp(open.name, "true") == 0 || strcmp(open.name, "false") == 0) {
-        struct text t = { 0 };
+        struct text t = {0};
 
         if (!xml_typed_text(r, &open, &t)) {
             r->mem->free(r->mem->ctx, t.bytes);
@@ -1038,12 +1049,13 @@ array_fail:
         }
         r->mem->free(r->mem->ctx, t.bytes);
         p = plist_new(r, LD_PLIST_BOOL);
-        if (p == NULL) return NULL;
+        if (p == NULL)
+            return NULL;
         p->u.boolean = open.name[0] == 't';
         return p;
     }
     if (strcmp(open.name, "integer") == 0) {
-        struct text t = { 0 };
+        struct text t = {0};
         int64_t v;
 
         if (!xml_typed_text(r, &open, &t)) {
@@ -1061,12 +1073,13 @@ array_fail:
         }
         r->mem->free(r->mem->ctx, t.bytes);
         p = plist_new(r, LD_PLIST_INTEGER);
-        if (p == NULL) return NULL;
+        if (p == NULL)
+            return NULL;
         p->u.integer = v;
         return p;
     }
     if (strcmp(open.name, "real") == 0) {
-        struct text t = { 0 };
+        struct text t = {0};
         double v;
 
         if (!xml_typed_text(r, &open, &t)) {
@@ -1080,12 +1093,13 @@ array_fail:
         }
         r->mem->free(r->mem->ctx, t.bytes);
         p = plist_new(r, LD_PLIST_REAL);
-        if (p == NULL) return NULL;
+        if (p == NULL)
+            return NULL;
         p->u.real = v;
         return p;
     }
     if (strcmp(open.name, "date") == 0) {
-        struct text t = { 0 };
+        struct text t = {0};
         double v;
 
         if (!xml_typed_text(r, &open, &t)) {
@@ -1099,12 +1113,13 @@ array_fail:
         }
         r->mem->free(r->mem->ctx, t.bytes);
         p = plist_new(r, LD_PLIST_DATE);
-        if (p == NULL) return NULL;
+        if (p == NULL)
+            return NULL;
         p->u.date = v;
         return p;
     }
     if (strcmp(open.name, "data") == 0) {
-        struct text t = { 0 };
+        struct text t = {0};
         unsigned char *bytes = NULL;
         size_t n = 0;
 
@@ -1112,8 +1127,7 @@ array_fail:
             r->mem->free(r->mem->ctx, t.bytes);
             return NULL;
         }
-        if (!base64_decode(r, t.bytes == NULL ? "" : t.bytes, t.len, &bytes,
-            &n)) {
+        if (!base64_decode(r, t.bytes == NULL ? "" : t.bytes, t.len, &bytes, &n)) {
             r->mem->free(r->mem->ctx, t.bytes);
             return NULL;
         }
@@ -1131,13 +1145,12 @@ array_fail:
     return NULL;
 }
 
-static struct ld_plist *parse_xml(struct reader *r)
+static struct plist *parse_xml(struct reader *r)
 {
     struct tag open;
-    struct ld_plist *p;
+    struct plist *p;
 
-    if (r->length >= 3 && r->bytes[0] == 0xEF && r->bytes[1] == 0xBB
-        && r->bytes[2] == 0xBF) {
+    if (r->length >= 3 && r->bytes[0] == 0xEF && r->bytes[1] == 0xBB && r->bytes[2] == 0xBF) {
         r->pos = 3;
     }
     if (!xml_skip_misc(r) || !xml_tag(r, &open)) {
@@ -1158,15 +1171,15 @@ static struct ld_plist *parse_xml(struct reader *r)
     if (p == NULL) {
         return NULL;
     }
-    if (!xml_skip_misc(r) || !xml_tag(r, &open) || !open.closing
-        || strcmp(open.name, "plist") != 0) {
+    if (!xml_skip_misc(r) || !xml_tag(r, &open) || !open.closing ||
+        strcmp(open.name, "plist") != 0) {
         fail(r, "plist not closed");
-        ld_plist_free(r->mem, p);
+        plist_free(r->mem, p);
         return NULL;
     }
     if (!xml_skip_misc(r) || r->pos != r->length) {
         fail(r, "trailing data");
-        ld_plist_free(r->mem, p);
+        plist_free(r->mem, p);
         return NULL;
     }
     return p;
@@ -1226,7 +1239,7 @@ static bool bplist_ref_at(struct bplist *b, size_t at, size_t *out)
     return true;
 }
 
-static struct ld_plist *bplist_object(struct bplist *b, size_t index);
+static struct plist *bplist_object(struct bplist *b, size_t index);
 
 static bool bplist_integer_object(struct bplist *b, size_t at, uint64_t *count)
 {
@@ -1265,12 +1278,12 @@ static size_t bplist_count_size(struct bplist *b, size_t at, uint64_t count)
     return 1;
 }
 
-static struct ld_plist *bplist_object(struct bplist *b, size_t index)
+static struct plist *bplist_object(struct bplist *b, size_t index)
 {
     struct reader *r = b->r;
     size_t at, avail;
     unsigned char marker;
-    struct ld_plist *p = NULL;
+    struct plist *p = NULL;
 
     if (r->depth >= LD_MAX_PLIST_DEPTH) {
         fail(r, "too deep");
@@ -1290,7 +1303,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
     case 0x00:
         if (marker == 0x08 || marker == 0x09) {
             p = plist_new(r, LD_PLIST_BOOL);
-            if (p != NULL) p->u.boolean = marker == 0x09;
+            if (p != NULL)
+                p->u.boolean = marker == 0x09;
         }
         else {
             fail(r, "unsupported null object");
@@ -1304,7 +1318,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_INTEGER);
-        if (p == NULL) break;
+        if (p == NULL)
+            break;
         if (size == 8) {
             p->u.integer = (int64_t)be_uint(r->bytes + at + 1, 8);
         }
@@ -1321,7 +1336,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_REAL);
-        if (p == NULL) break;
+        if (p == NULL)
+            break;
         if (size == 4) {
             uint32_t bits = (uint32_t)be_uint(r->bytes + at + 1, 4);
             float f;
@@ -1349,7 +1365,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
 
             memcpy(&d, &bits, sizeof(d));
             p = plist_new(r, LD_PLIST_DATE);
-            if (p != NULL) p->u.date = d;
+            if (p != NULL)
+                p->u.date = d;
         }
         break;
     case 0x40:
@@ -1358,7 +1375,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
         uint64_t count;
         size_t header, i;
 
-        if (!bplist_integer_object(b, at, &count)) break;
+        if (!bplist_integer_object(b, at, &count))
+            break;
         if (count > LD_MAX_STRING) {
             fail(r, "bad string or data length");
             break;
@@ -1374,11 +1392,12 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
                 break;
             }
             p = plist_new(r, LD_PLIST_DATA);
-            if (p == NULL) break;
+            if (p == NULL)
+                break;
             p->u.data.bytes = mem_alloc(r->mem, (size_t)count);
             if (p->u.data.bytes == NULL) {
                 fail(r, "out of memory");
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
@@ -1387,11 +1406,12 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_STRING);
-        if (p == NULL) break;
+        if (p == NULL)
+            break;
         if (marker < 0x60) {
             if (count > avail - header) {
                 fail(r, "truncated ascii string");
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
@@ -1402,14 +1422,14 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
                 }
             }
             if (i != count) {
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
             p->u.string.bytes = mem_alloc(r->mem, (size_t)count + 1);
             if (p->u.string.bytes == NULL) {
                 fail(r, "out of memory");
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
@@ -1418,12 +1438,12 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             p->u.string.len = (size_t)count;
         }
         else {
-            struct text t = { 0 };
+            struct text t = {0};
             bool ok = true;
 
             if (count > (avail - header) / 2) {
                 fail(r, "truncated utf-16 string");
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
@@ -1456,13 +1476,13 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             }
             if (!ok) {
                 r->mem->free(r->mem->ctx, t.bytes);
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
             p->u.string.bytes = text_take(r, &t);
             if (p->u.string.bytes == NULL) {
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
@@ -1478,7 +1498,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_INTEGER);
-        if (p != NULL) p->u.integer = (int64_t)be_uint(r->bytes + at + 1, size);
+        if (p != NULL)
+            p->u.integer = (int64_t)be_uint(r->bytes + at + 1, size);
         break;
     }
     case 0xA0:
@@ -1486,7 +1507,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
         uint64_t count;
         size_t header, i;
 
-        if (!bplist_integer_object(b, at, &count)) break;
+        if (!bplist_integer_object(b, at, &count))
+            break;
         if (count > LD_MAX_PLIST_COUNT) {
             fail(r, "too many array entries");
             break;
@@ -1497,28 +1519,30 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_ARRAY);
-        if (p == NULL) break;
-        p->u.array.items = mem_alloc(r->mem,
-            (size_t)count * sizeof(*p->u.array.items));
+        if (p == NULL)
+            break;
+        p->u.array.items = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.array.items));
         if (p->u.array.items == NULL) {
             fail(r, "out of memory");
-            ld_plist_free(r->mem, p);
+            plist_free(r->mem, p);
             p = NULL;
             break;
         }
         for (i = 0; i < count; i++) {
             size_t ref;
-            struct ld_plist *item;
+            struct plist *item;
 
             p->u.array.items[i] = NULL;
-            if (!bplist_ref_at(b, at + header + i * b->ref_size, &ref)) break;
+            if (!bplist_ref_at(b, at + header + i * b->ref_size, &ref))
+                break;
             item = bplist_object(b, ref);
-            if (item == NULL) break;
+            if (item == NULL)
+                break;
             p->u.array.items[i] = item;
             p->u.array.count++;
         }
         if (i != count) {
-            ld_plist_free(r->mem, p);
+            plist_free(r->mem, p);
             p = NULL;
         }
         break;
@@ -1527,7 +1551,8 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
         uint64_t count;
         size_t header, i;
 
-        if (!bplist_integer_object(b, at, &count)) break;
+        if (!bplist_integer_object(b, at, &count))
+            break;
         if (count > LD_MAX_PLIST_COUNT) {
             fail(r, "too many dict entries");
             break;
@@ -1538,52 +1563,53 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
             break;
         }
         p = plist_new(r, LD_PLIST_DICT);
-        if (p == NULL) break;
+        if (p == NULL)
+            break;
         if (count > 0) {
-            p->u.dict.keys = mem_alloc(r->mem,
-                (size_t)count * sizeof(*p->u.dict.keys));
-            p->u.dict.values = mem_alloc(r->mem,
-                (size_t)count * sizeof(*p->u.dict.values));
+            p->u.dict.keys = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.dict.keys));
+            p->u.dict.values = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.dict.values));
             if (p->u.dict.keys == NULL || p->u.dict.values == NULL) {
                 fail(r, "out of memory");
-                ld_plist_free(r->mem, p);
+                plist_free(r->mem, p);
                 p = NULL;
                 break;
             }
             memset(p->u.dict.keys, 0, (size_t)count * sizeof(*p->u.dict.keys));
-            memset(p->u.dict.values, 0,
-                (size_t)count * sizeof(*p->u.dict.values));
+            memset(p->u.dict.values, 0, (size_t)count * sizeof(*p->u.dict.values));
         }
         for (i = 0; i < count; i++) {
             size_t kref, vref;
-            struct ld_plist *key, *value;
+            struct plist *key, *value;
 
-            if (!bplist_ref_at(b, at + header + i * b->ref_size, &kref)) break;
+            if (!bplist_ref_at(b, at + header + i * b->ref_size, &kref))
+                break;
             key = bplist_object(b, kref);
-            if (key == NULL) break;
+            if (key == NULL)
+                break;
             if (key->type != LD_PLIST_STRING) {
-                ld_plist_free(r->mem, key);
+                plist_free(r->mem, key);
                 fail(r, "dict key is not a string");
                 break;
             }
             if (keys_duplicate(p->u.dict.keys, i, key->u.string.bytes)) {
-                ld_plist_free(r->mem, key);
+                plist_free(r->mem, key);
                 fail(r, "duplicate dict key");
                 break;
             }
             p->u.dict.keys[i] = key->u.string.bytes;
             key->u.string.bytes = NULL;
-            ld_plist_free(r->mem, key);
+            plist_free(r->mem, key);
             p->u.dict.values[i] = NULL;
             p->u.dict.count = i + 1;
-            if (!bplist_ref_at(b, at + header + (count + i) * b->ref_size,
-                &vref)) break;
+            if (!bplist_ref_at(b, at + header + (count + i) * b->ref_size, &vref))
+                break;
             value = bplist_object(b, vref);
-            if (value == NULL) break;
+            if (value == NULL)
+                break;
             p->u.dict.values[i] = value;
         }
         if (i != count) {
-            ld_plist_free(r->mem, p);
+            plist_free(r->mem, p);
             p = NULL;
             break;
         }
@@ -1597,7 +1623,7 @@ static struct ld_plist *bplist_object(struct bplist *b, size_t index)
     return p;
 }
 
-static struct ld_plist *parse_binary(struct reader *r)
+static struct plist *parse_binary(struct reader *r)
 {
     struct bplist b;
     const unsigned char *trailer;
@@ -1614,9 +1640,8 @@ static struct ld_plist *parse_binary(struct reader *r)
     count = be_uint(trailer + 8, 8);
     top = be_uint(trailer + 16, 8);
     table = be_uint(trailer + 24, 8);
-    if ((b.offset_size != 1 && b.offset_size != 2 && b.offset_size != 4
-        && b.offset_size != 8) || (b.ref_size != 1 && b.ref_size != 2
-        && b.ref_size != 4)) {
+    if ((b.offset_size != 1 && b.offset_size != 2 && b.offset_size != 4 && b.offset_size != 8) ||
+        (b.ref_size != 1 && b.ref_size != 2 && b.ref_size != 4)) {
         fail(r, "bad trailer widths");
         return NULL;
     }
@@ -1624,8 +1649,7 @@ static struct ld_plist *parse_binary(struct reader *r)
         fail(r, "bad object count");
         return NULL;
     }
-    if (table < 8 || table > r->length - 32
-        || count > (r->length - 32 - table) / b.offset_size) {
+    if (table < 8 || table > r->length - 32 || count > (r->length - 32 - table) / b.offset_size) {
         fail(r, "bad offset table");
         return NULL;
     }
@@ -1637,8 +1661,8 @@ static struct ld_plist *parse_binary(struct reader *r)
 
 /* ---- entry points ---- */
 
-struct ld_plist *ld_plist_parse(const struct ld_alloc *mem,
-    const unsigned char *bytes, size_t length, const char **why)
+struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, size_t length,
+                          const char **why)
 {
     struct reader r;
     const char *reason = NULL;
@@ -1647,11 +1671,13 @@ struct ld_plist *ld_plist_parse(const struct ld_alloc *mem,
         *why = NULL;
     }
     if (mem == NULL || bytes == NULL || length == 0) {
-        if (why != NULL) *why = "empty input";
+        if (why != NULL)
+            *why = "empty input";
         return NULL;
     }
     if (length > LD_MAX_PLIST_BYTES) {
-        if (why != NULL) *why = "plist larger than 1 MiB";
+        if (why != NULL)
+            *why = "plist larger than 1 MiB";
         return NULL;
     }
     memset(&r, 0, sizeof(r));
@@ -1663,7 +1689,7 @@ struct ld_plist *ld_plist_parse(const struct ld_alloc *mem,
         return parse_binary(&r);
     }
     {
-        struct ld_plist *result = parse_xml(&r);
+        struct plist *result = parse_xml(&r);
 
         if (result == NULL && why != NULL) {
             *why = reason == NULL ? "bad plist" : reason;
@@ -1675,7 +1701,7 @@ struct ld_plist *ld_plist_parse(const struct ld_alloc *mem,
 /* ---- XML writer ---- */
 
 struct writer {
-    const struct ld_alloc *mem;
+    const struct alloc *mem;
     char *bytes;
     size_t len;
     size_t cap;
@@ -1728,9 +1754,12 @@ static void writer_escape(struct writer *w, const char *s, size_t len)
     for (i = 0; i < len; i++) {
         const char *rep = NULL;
 
-        if (s[i] == '&') rep = "&amp;";
-        else if (s[i] == '<') rep = "&lt;";
-        else if (s[i] == '>') rep = "&gt;";
+        if (s[i] == '&')
+            rep = "&amp;";
+        else if (s[i] == '<')
+            rep = "&lt;";
+        else if (s[i] == '>')
+            rep = "&gt;";
         if (rep != NULL) {
             writer_append(w, s + start, i - start);
             writer_string(w, rep);
@@ -1749,7 +1778,7 @@ static void writer_indent(struct writer *w, int depth)
     }
 }
 
-static void writer_value(struct writer *w, const struct ld_plist *p, int depth)
+static void writer_value(struct writer *w, const struct plist *p, int depth)
 {
     size_t i;
 
@@ -1833,8 +1862,10 @@ static void writer_value(struct writer *w, const struct ld_plist *p, int depth)
             size_t rem = n - i;
             char quad[5];
 
-            if (rem > 1) v |= (unsigned)p->u.data.bytes[i + 1] << 8;
-            if (rem > 2) v |= (unsigned)p->u.data.bytes[i + 2];
+            if (rem > 1)
+                v |= (unsigned)p->u.data.bytes[i + 1] << 8;
+            if (rem > 2)
+                v |= (unsigned)p->u.data.bytes[i + 2];
             quad[0] = alphabet[(v >> 18) & 63];
             quad[1] = alphabet[(v >> 12) & 63];
             quad[2] = rem > 1 ? alphabet[(v >> 6) & 63] : '=';
@@ -1846,8 +1877,7 @@ static void writer_value(struct writer *w, const struct ld_plist *p, int depth)
         break;
     }
     case LD_PLIST_DATE: {
-        static const int mdays[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30,
-            31, 30, 31 };
+        static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
         long long secs = (long long)p->u.date + 978307200;
         long long days = secs >= 0 ? secs / 86400 : (secs - 86399) / 86400;
         long long rem = secs - days * 86400;
@@ -1864,29 +1894,28 @@ static void writer_value(struct writer *w, const struct ld_plist *p, int depth)
         mp = (5 * doy + 2) / 153;
         d = (unsigned)(doy - (153 * mp + 2) / 5 + 1);
         mo = (unsigned)(mp < 10 ? mp + 3 : mp - 9);
-        if (mo <= 2) y++;
+        if (mo <= 2)
+            y++;
         if (y < 1970 || y > 9999) {
             w->failed = true;
             return;
         }
         (void)mdays;
-        snprintf(buf, sizeof(buf), "<date>%04lld-%02u-%02uT%02lld:%02lld:%02lldZ</date>\n",
-            y, mo, d, rem / 3600, (rem / 60) % 60, rem % 60);
+        snprintf(buf, sizeof(buf), "<date>%04lld-%02u-%02uT%02lld:%02lld:%02lldZ</date>\n", y, mo,
+                 d, rem / 3600, (rem / 60) % 60, rem % 60);
         writer_string(w, buf);
         break;
     }
     }
 }
 
-char *ld_plist_write_xml(const struct ld_alloc *mem, const struct ld_plist *p,
-    size_t *length)
+char *plist_write_xml(const struct alloc *mem, const struct plist *p, size_t *length)
 {
     struct writer w;
-    static const char header[] =
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-        "<plist version=\"1.0\">\n";
+    static const char header[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                                 "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                                 "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                                 "<plist version=\"1.0\">\n";
 
     if (length != NULL) {
         *length = 0;

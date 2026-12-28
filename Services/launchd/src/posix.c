@@ -7,20 +7,25 @@
  * Tests/host/launchd/fake_platform.c.
  *
  * Spawn attributes: posix_spawn plus file actions (spawn(3),
- * Kernel/xnu/libsyscall/wrappers/spawn/spawn.h). User, group, groups and
- * process type use the private attributes in spawn_private.h
- * (posix_spawnattr_set_{uid,gid,groups,processtype}_np). Umask, Nice,
- * RootDirectory and the resource limits have no posix_spawn attribute in
- * Kernel/xnu yet (Docs/spec/launchd.md, "Platform interface"); the core
- * parses them and this layer does not apply them.
+ * Kernel/xnu/libsyscall/wrappers/spawn/spawn.h). Every job starts as
+ * /usr/libexec/xpcproxy: launchd gives the proxy the job's process group,
+ * process type, resource coalition and registered bootstrap port through
+ * spawn_private.h attributes, so no attribute is added to xnu. The job
+ * itself arrives over the inherited JOBWIRE_FD descriptor (jobwire.h);
+ * xpcproxy applies RootDirectory, WorkingDirectory, limits, Nice, Umask,
+ * groups, user and stdio and execs in place, reporting a failed step on the
+ * same descriptor (Docs/spec/launchd.md, ADR-250).
  */
 
+#include "jobwire.h"
 #include "platform.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <mach/mach.h>
+#include <mach/task_special_ports.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -28,8 +33,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/coalition.h>
 #include <sys/event.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -61,7 +68,7 @@ struct posix_state {
     size_t nsigs;
 };
 
-static struct posix_state state = { -1, -1, { 0 }, 0 };
+static struct posix_state state = {-1, -1, {0}, 0};
 
 static void *posix_alloc(void *ctx, size_t size)
 {
@@ -134,10 +141,9 @@ static void posix_console_write(void *ctx, const char *line, size_t length)
     write_all(state.console_fd, "\n", 1);
 }
 
-static void posix_log_write(void *ctx, enum ld_log_level level,
-    const char *line, size_t length)
+static void posix_log_write(void *ctx, enum log_level level, const char *line, size_t length)
 {
-    static const char *const tags[] = { "I", "N", "E" };
+    static const char *const tags[] = {"I", "N", "E"};
     size_t tag = (unsigned)level < 3 ? (size_t)level : 2;
 
     (void)ctx;
@@ -155,8 +161,8 @@ static void posix_log_write(void *ctx, enum ld_log_level level,
     }
 }
 
-static int posix_plist_read(void *ctx, const char *path, size_t cap,
-    unsigned char **bytes, size_t *length)
+static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned char **bytes,
+                            size_t *length)
 {
     struct stat st;
     unsigned char *buf;
@@ -213,8 +219,8 @@ static int posix_plist_read(void *ctx, const char *path, size_t cap,
 }
 
 static int posix_jobs_read_dir(void *ctx,
-    int (*callback)(void *cb_ctx, const struct ld_dir_entry *entry),
-    void *cb_ctx, const char *path)
+                               int (*callback)(void *cb_ctx, const struct dir_entry *entry),
+                               void *cb_ctx, const char *path)
 {
     DIR *dir;
     struct dirent *de;
@@ -227,7 +233,7 @@ static int posix_jobs_read_dir(void *ctx,
     }
     while ((de = readdir(dir)) != NULL) {
         struct stat st;
-        struct ld_dir_entry entry;
+        struct dir_entry entry;
         char full[1024];
         int n;
 
@@ -249,11 +255,14 @@ static int posix_jobs_read_dir(void *ctx,
         entry.size = st.st_size < 0 ? 0 : (uint64_t)st.st_size;
         if (S_ISREG(st.st_mode)) {
             entry.type = LD_ENTRY_FILE;
-        } else if (S_ISLNK(st.st_mode)) {
+        }
+        else if (S_ISLNK(st.st_mode)) {
             entry.type = LD_ENTRY_LINK;
-        } else if (S_ISDIR(st.st_mode)) {
+        }
+        else if (S_ISDIR(st.st_mode)) {
             entry.type = LD_ENTRY_DIR;
-        } else {
+        }
+        else {
             entry.type = LD_ENTRY_OTHER;
         }
         result = callback(cb_ctx, &entry);
@@ -265,8 +274,7 @@ static int posix_jobs_read_dir(void *ctx,
     return result;
 }
 
-static int posix_user_lookup(void *ctx, const char *name, uid_t *uid,
-    gid_t *gid)
+static int posix_user_lookup(void *ctx, const char *name, uid_t *uid, gid_t *gid)
 {
     struct passwd pw;
     struct passwd *out = NULL;
@@ -312,7 +320,7 @@ static void ignore_signal(int sig)
 static int posix_init(void)
 {
     struct kevent ev[4];
-    static const int sigs[4] = { SIGCHLD, SIGTERM, SIGINT, SIGHUP };
+    static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
     state.kq = kqueue();
@@ -321,8 +329,7 @@ static int posix_init(void)
     }
     for (i = 0; i < 4; i++) {
         ignore_signal(sigs[i]);
-        EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE,
-            0, 0, NULL);
+        EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     if (kevent(state.kq, ev, 4, NULL, 0, NULL) != 0) {
         return -1;
@@ -330,8 +337,7 @@ static int posix_init(void)
     return 0;
 }
 
-static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms,
-    uint32_t *woken)
+static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32_t *woken)
 {
     struct kevent ev[16];
     struct timespec ts;
@@ -375,13 +381,12 @@ static int posix_next_signal(void *ctx)
         return 0;
     }
     sig = state.signals[0];
-    memmove(&state.signals[0], &state.signals[1],
-        (state.nsigs - 1) * sizeof(state.signals[0]));
+    memmove(&state.signals[0], &state.signals[1], (state.nsigs - 1) * sizeof(state.signals[0]));
     state.nsigs--;
     return sig;
 }
 
-static int spawn_proc_type(enum ld_process_type type)
+static int spawn_proc_type(enum process_type type)
 {
     switch (type) {
     case LD_PROC_BACKGROUND:
@@ -396,49 +401,158 @@ static int spawn_proc_type(enum ld_process_type type)
     }
 }
 
-static int posix_spawn_job(void *ctx, const struct ld_spawn_request *req,
-    pid_t *pid)
+#define POSIX_MAX_CHANNELS 64
+
+struct job_channel {
+    bool used;
+    pid_t pid;
+    int fd;
+};
+
+static struct job_channel channels[POSIX_MAX_CHANNELS];
+static uint64_t jobs_coalition;
+static bool jobs_coalition_ready;
+
+static const struct jobwire_alloc wire_mem = {NULL, posix_alloc, posix_realloc, posix_free};
+
+static int ensure_jobs_coalition(void)
+{
+    uint64_t cid = 0;
+    uint32_t flags = 0;
+    int r;
+
+    if (jobs_coalition_ready) {
+        return 0;
+    }
+    COALITION_CREATE_FLAGS_SET_TYPE(flags, COALITION_TYPE_RESOURCE);
+    r = coalition_create(&cid, flags);
+    if (r != 0) {
+        return errno != 0 ? errno : EIO;
+    }
+    jobs_coalition = cid;
+    jobs_coalition_ready = true;
+    return 0;
+}
+
+static mach_port_t launchd_bootstrap_port(void)
+{
+    mach_port_t bp = MACH_PORT_NULL;
+
+    if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &bp) != KERN_SUCCESS) {
+        return MACH_PORT_NULL;
+    }
+    return bp;
+}
+
+static int channel_reserve(pid_t pid, int fd)
+{
+    size_t i;
+
+    for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
+        if (!channels[i].used) {
+            channels[i].used = true;
+            channels[i].pid = pid;
+            channels[i].fd = fd;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int channel_take(pid_t pid, int *fd)
+{
+    size_t i;
+
+    for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
+        if (channels[i].used && channels[i].pid == pid) {
+            channels[i].used = false;
+            *fd = channels[i].fd;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t attr;
     sigset_t def;
     sigset_t mask;
-    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF
-        | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
+                  POSIX_SPAWN_CLOEXEC_DEFAULT;
+    static const char *const proxy_argv[] = {"/usr/libexec/xpcproxy", NULL};
+    struct jobwire_spec spec;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t i;
+    mach_port_t bp = MACH_PORT_NULL;
+    int sv[2] = {-1, -1};
     int r;
     int sig;
 
     (void)ctx;
-    r = posix_spawn_file_actions_init(&fa);
-    if (r != 0) {
-        return r;
+    memset(&spec, 0, sizeof(spec));
+    spec.program = req->program;
+    spec.argv = (const char *const *)req->argv;
+    spec.envp = (const char *const *)req->envp;
+    spec.root_directory = req->root_directory;
+    spec.working_directory = req->working_directory;
+    spec.umask_set = req->umask_set;
+    spec.umask_value = req->umask_value;
+    spec.user_set = req->user_set;
+    spec.uid = (uint32_t)req->uid;
+    spec.group_set = req->group_set;
+    spec.gid = (uint32_t)req->gid;
+    spec.init_groups = req->init_groups;
+    spec.user_name = req->user_name;
+    spec.stdin_path = req->stdin_path;
+    spec.stdout_path = req->stdout_path;
+    spec.stderr_path = req->stderr_path;
+    for (i = 0; i < JOBWIRE_LIMIT_COUNT; i++) {
+        spec.limits[i].have_soft = req->limits[i].have_soft;
+        spec.limits[i].soft = req->limits[i].soft;
+        spec.limits[i].have_hard = req->limits[i].have_hard;
+        spec.limits[i].hard = req->limits[i].hard;
     }
-    if (req->stdin_path != NULL) {
-        r = posix_spawn_file_actions_addopen(&fa, STDIN_FILENO,
-            req->stdin_path, O_RDONLY, 0);
-    } else {
-        r = posix_spawn_file_actions_addopen(&fa, STDIN_FILENO,
-            "/dev/null", O_RDONLY, 0);
-    }
-    if (r == 0 && req->stdout_path != NULL) {
-        r = posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO,
-            req->stdout_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    }
-    if (r == 0 && req->stderr_path != NULL) {
-        r = posix_spawn_file_actions_addopen(&fa, STDERR_FILENO,
-            req->stderr_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    }
-    if (r == 0 && req->working_directory != NULL) {
-        r = posix_spawn_file_actions_addchdir_np(&fa, req->working_directory);
-    }
-    if (r != 0) {
-        (void)posix_spawn_file_actions_destroy(&fa);
-        return r;
-    }
+    spec.nice_set = req->nice_set;
+    spec.nice_value = req->nice_value;
 
-    r = posix_spawnattr_init(&attr);
+    r = ensure_jobs_coalition();
+    if (r != 0) {
+        return r;
+    }
+    r = jobwire_encode(&wire_mem, &spec, &bytes, &length);
+    if (r != 0) {
+        return r;
+    }
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        r = errno;
+        wire_mem.free(NULL, bytes);
+        return r;
+    }
+    if (fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(sv[1], F_SETFD, FD_CLOEXEC) < 0) {
+        r = errno;
+        close(sv[0]);
+        close(sv[1]);
+        wire_mem.free(NULL, bytes);
+        return r;
+    }
+    r = posix_spawn_file_actions_init(&fa);
+    if (r == 0) {
+        r = posix_spawn_file_actions_adddup2(&fa, sv[1], JOBWIRE_FD);
+    }
+    if (r == 0 && sv[1] != JOBWIRE_FD) {
+        r = posix_spawn_file_actions_addclose(&fa, sv[1]);
+    }
+    if (r == 0) {
+        r = posix_spawnattr_init(&attr);
+    }
     if (r != 0) {
         (void)posix_spawn_file_actions_destroy(&fa);
+        close(sv[0]);
+        close(sv[1]);
+        wire_mem.free(NULL, bytes);
         return r;
     }
     sigemptyset(&def);
@@ -451,32 +565,94 @@ static int posix_spawn_job(void *ctx, const struct ld_spawn_request *req,
     (void)posix_spawnattr_setsigdefault(&attr, &def);
     (void)posix_spawnattr_setsigmask(&attr, &mask);
     (void)posix_spawnattr_setpgroup(&attr, 0);
-    (void)posix_spawnattr_setprocesstype_np(&attr,
-        spawn_proc_type(req->process_type));
-    if (req->user_set) {
-        (void)posix_spawnattr_set_uid_np(&attr, req->uid);
-    }
-    if (req->group_set) {
-        (void)posix_spawnattr_set_gid_np(&attr, req->gid);
-    }
-    if (req->user_set && req->init_groups && req->groups != NULL
-        && req->ngroups > 0 && req->ngroups <= NGROUPS) {
-        gid_t groups[NGROUPS];
-        size_t i;
+    (void)posix_spawnattr_setprocesstype_np(&attr, spawn_proc_type(req->process_type));
+    r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
+                                        COALITION_TASKROLE_NONE);
+    bp = launchd_bootstrap_port();
+    if (r == 0 && bp != MACH_PORT_NULL) {
+        mach_port_t ports[1];
 
-        for (i = 0; i < req->ngroups; i++) {
-            groups[i] = req->groups[i];
-        }
-        (void)posix_spawnattr_set_groups_np(&attr, (int)req->ngroups, groups,
-            req->uid);
+        ports[0] = bp;
+        r = posix_spawnattr_set_registered_ports_np(&attr, ports, 1);
     }
-    r = posix_spawnattr_setflags(&attr, flags);
     if (r == 0) {
-        r = posix_spawn(pid, req->program, &fa, &attr, req->argv, req->envp);
+        r = posix_spawnattr_setflags(&attr, flags);
+    }
+    if (r == 0) {
+        r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
+                        req->envp);
     }
     (void)posix_spawnattr_destroy(&attr);
     (void)posix_spawn_file_actions_destroy(&fa);
-    return r;
+    if (bp != MACH_PORT_NULL) {
+        (void)mach_port_deallocate(mach_task_self(), bp);
+    }
+    close(sv[1]);
+    if (r != 0) {
+        close(sv[0]);
+        wire_mem.free(NULL, bytes);
+        return r;
+    }
+    if (channel_reserve(*pid, sv[0]) != 0) {
+        (void)kill(*pid, SIGKILL);
+        close(sv[0]);
+        wire_mem.free(NULL, bytes);
+        return EMFILE;
+    }
+    r = jobwire_write_all(sv[0], bytes, length);
+    wire_mem.free(NULL, bytes);
+    if (r != 0) {
+        int pfd = -1;
+
+        (void)kill(*pid, SIGKILL);
+        if (channel_take(*pid, &pfd) == 0) {
+            close(pfd);
+        }
+        return r;
+    }
+    (void)shutdown(sv[0], SHUT_WR);
+    return 0;
+}
+
+static int posix_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
+{
+    unsigned char buf[128];
+    size_t used = 0;
+    enum jobwire_step failed_step = JOBWIRE_STEP_REQUEST;
+    int failed_error = 0;
+    int fd = -1;
+    ssize_t n;
+
+    (void)ctx;
+    if (channel_take(pid, &fd) != 0) {
+        return 0;
+    }
+    while (used < sizeof(buf) - 1) {
+        n = read(fd, buf + used, sizeof(buf) - 1 - used);
+        if (n > 0) {
+            used += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        break;
+    }
+    close(fd);
+    if (used == 0) {
+        return 0;
+    }
+    if (jobwire_parse_failure(buf, used, &failed_step, &failed_error) != 0) {
+        failed_step = JOBWIRE_STEP_REQUEST;
+        failed_error = EPROTO;
+    }
+    if (step != NULL) {
+        *step = jobwire_step_name(failed_step);
+    }
+    if (error != NULL) {
+        *error = failed_error;
+    }
+    return 1;
 }
 
 static int posix_kill_pid(void *ctx, pid_t pid, int signal)
@@ -523,8 +699,7 @@ static int posix_sysctl_initproc_spawned(void *ctx)
     int one = 1;
 
     (void)ctx;
-    if (sysctlbyname("kern.initproc_spawned", NULL, NULL, &one,
-        sizeof(one)) != 0) {
+    if (sysctlbyname("kern.initproc_spawned", NULL, NULL, &one, sizeof(one)) != 0) {
         return -1;
     }
     return 0;
@@ -542,7 +717,7 @@ static const char *const *posix_environ(void *ctx)
     return (const char *const *)environ;
 }
 
-static struct ld_platform platform = {
+static struct platform platform = {
     .ctx = NULL,
     .alloc = posix_alloc,
     .realloc = posix_realloc,
@@ -558,6 +733,7 @@ static struct ld_platform platform = {
     .wait_events = posix_wait_events,
     .next_signal = posix_next_signal,
     .spawn_job = posix_spawn_job,
+    .spawn_failure = posix_spawn_failure,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
     .reap = posix_reap,
@@ -567,7 +743,7 @@ static struct ld_platform platform = {
     .environ = posix_environ,
 };
 
-const struct ld_platform *ld_posix_platform(void)
+const struct platform *posix_platform(void)
 {
     if (state.kq < 0) {
         (void)posix_init();

@@ -4,9 +4,23 @@
 #
 # Boot xnu with /sbin/launchd as process 1: the root is the image that
 # `forge image launchd` builds (Tests/images/launchd). The launch daemons in
-# /System/Library/LaunchDaemons are started at boot: the old test init runs as
-# an ordinary job, com.graphyx.job prints its argv, environment and umask, and
-# com.graphyx.throttle exits 3 and is restarted under its ThrottleInterval.
+# /System/Library/LaunchDaemons are started at boot:
+#
+#   org.graphyx.init         the old test init runs as an ordinary job
+#   org.graphyx.job          ProgramArguments, EnvironmentVariables, umask
+#   org.graphyx.keys         every L1 key read from inside a job
+#   org.graphyx.reader       copies keys.out and keys.err to the console
+#   org.graphyx.disabled     Disabled: never started
+#   org.graphyx.throttle     exits 3 and is restarted under ThrottleInterval
+#   org.graphyx.crash        crashes in a loop under KeepAlive and ThrottleInterval
+#   org.graphyx.once         LaunchOnlyOnce with KeepAlive runs exactly once
+#   org.graphyx.orphan       AbandonProcessGroup false: its child is killed
+#   org.graphyx.orphan-abandon  AbandonProcessGroup true: its child survives
+#   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
+#   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
+#   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
+#   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
+#   org.graphyx.stopper      waits for every marker, then sends SIGTERM to pid 1
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 set -euo pipefail
@@ -26,20 +40,62 @@ fail() {
 	exit 1
 }
 
+# expect_in_order FILE REGEX...: each pattern matches a line after the match of
+# the pattern before it.
+expect_in_order() {
+	local file=$1 prev=0 line want
+	shift
+	for want in "$@"; do
+		line=$(grep -anE -- "$want" "$file" | head -n 1 | cut -d: -f1 || true)
+		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			fail "the serial log lacks (or has out of order): $want"
+		fi
+		prev=$line
+	done
+}
+
+# expect_absent FILE REGEX...: no line matches.
+expect_absent() {
+	local file=$1 want
+	shift
+	for want in "$@"; do
+		if grep -aqE -- "$want" "$file"; then
+			fail "the serial log has a line that must not appear: $want"
+		fi
+	done
+}
+
+# expect_count FILE REGEX COUNT: the pattern matches exactly COUNT lines.
+expect_count() {
+	local file=$1 want=$2 count=$3 have
+	have=$(grep -acE -- "$want" "$file" || true)
+	if [[ "$have" != "$count" ]]; then
+		fail "the serial log has $have lines matching ($want), wanted $count"
+	fi
+}
+
+# expect_at_least FILE REGEX COUNT: the pattern matches at least COUNT lines.
+expect_at_least() {
+	local file=$1 want=$2 count=$3 have
+	have=$(grep -acE -- "$want" "$file" || true)
+	if [[ "$have" -lt "$count" ]]; then
+		fail "the serial log has $have lines matching ($want), wanted at least $count"
+	fi
+}
+
 boot() {
 	local arch=$1 collection run timeout
 	local machine=()
-	shift
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
-		timeout=600
+		timeout=900
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
-		timeout=900
+		timeout=1200
 		machine=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
@@ -56,26 +112,98 @@ boot() {
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \
-		--until 'launchd: .*spawn failed'
+		--until 'initproc exited'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
-	local prev=0 line want
-	for want in "$@"; do
-		line=$(grep -anE "$want" "$out/serial.txt" | head -n 1 | cut -d: -f1 || true)
-		if [[ -z "$line" || "$line" -le "$prev" ]]; then
-			fail "$arch: the serial log lacks (or has out of order): $want"
-		fi
-		prev=$line
-	done
+	local log=$out/serial.txt
+
+	# Boot, the old init job and the simple argument job. The old init's 14
+	# userland programs are not in this image, so each exec fails and the old
+	# init exits 44; launchd starts it and reports that exit status.
+	expect_in_order "$log" \
+		'^BSD root: md0,' \
+		'^init: begin, process [0-9]+$' \
+		'^init: 14 of 14 programs failed$' \
+		'^\[N\] launchd: org\.graphyx\.init: exited with status 44$'
+	expect_in_order "$log" \
+		'^job: ok argc=3 umask=022 env=merged$' \
+		'^job: arg 2 \[two words\]$' \
+		'^job: fail argc=2 umask=022 env=\(unset\)$'
+
+	# Every L1 key, read inside the keys job and copied out by the reader.
+	expect_in_order "$log" \
+		'^reader: out-line: keys: pid=[0-9]+$' \
+		'^reader: out-line: keys: uid=1001 gid=1001 egid=1001$' \
+		'^reader: out-line: keys: groups=([0-9]+,)*1002(,[0-9]+)*$' \
+		'^reader: out-line: keys: cwd=/private/tmp$' \
+		'^reader: out-line: keys: umask=027$' \
+		'^reader: out-line: keys: nice=5$' \
+		'^reader: out-line: keys: nofile=20/40$' \
+		'^reader: out-line: keys: argv0=/bin/launchd-job argc=2$' \
+		'^reader: out-line: keys: env=merged second=two words path=/usr/bin:/bin:/usr/sbin:/sbin$' \
+		'^reader: out-line: keys: stdin=stdin-hello$' \
+		'^reader: out-line: keys: done$' \
+		'^reader: err-line: keys: err-marker$'
+
+	# A crash loop is restarted under KeepAlive and ThrottleInterval.
+	expect_in_order "$log" \
+		'^job: crash pid=[0-9]+$' \
+		'^\[N\] launchd: org\.graphyx\.crash: exited on signal 11$' \
+		'^\[N\] launchd: org\.graphyx\.crash: throttled for [0-9]+ ms$'
+	expect_at_least "$log" '^\[I\] launchd: org\.graphyx\.crash: started pid [0-9]+$' 2
+	expect_at_least "$log" '^\[I\] launchd: org\.graphyx\.throttle: started pid [0-9]+$' 2
+	expect_in_order "$log" \
+		'^job: fail argc=2 ' \
+		'^\[N\] launchd: org\.graphyx\.throttle: throttled for [0-9]+ ms$'
+
+	# LaunchOnlyOnce runs the job once even with KeepAlive.
+	expect_in_order "$log" \
+		'^\[I\] launchd: org\.graphyx\.once: starting$' \
+		'^\[I\] launchd: org\.graphyx\.once: started pid [0-9]+$' \
+		'^job: once argc=2 umask=022 env=\(unset\)$' \
+		'^\[N\] launchd: org\.graphyx\.once: exited with status 0$'
+	expect_count "$log" '^\[I\] launchd: org\.graphyx\.once: started pid [0-9]+$' 1
+	expect_count "$log" '^job: once argc=2 ' 1
+
+	# Setup failures are reported at the step that failed and the job never runs.
+	expect_in_order "$log" \
+		'^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$' \
+		'^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$' \
+		'^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+
+	# Orphans: killed with the process group, or left alone.
+	expect_in_order "$log" \
+		'^job: orphan parent tag=abandon-true child=[0-9]+$' \
+		'^orphan: survived tag=abandon-true pid=[0-9]+$'
+	expect_in_order "$log" \
+		'^job: orphan parent tag=abandon-false child=[0-9]+$'
+	expect_absent "$log" '^orphan: survived tag=abandon-false '
+	expect_at_least "$log" '^\[N\] launchd: reaped pid [0-9]+ \(no job\)$' 1
+
+	# Disabled: never started.  A SIGTERM-ignoring job: SIGKILL after ExitTimeOut.
+	expect_absent "$log" \
+		'^\[I\] launchd: org\.graphyx\.disabled: starting' \
+		'^job: disabled ' \
+		'^job: rootmissing ' \
+		'^job: workmissing ' \
+		'^job: rootexec ' \
+		'^reader: timeout'
+	expect_in_order "$log" \
+		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \
+		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
+
+	# Shutdown: the stopper signals process 1; launchd stops every job, kills
+	# the stubborn one after ExitTimeOut, and exits (the kernel panics).
+	expect_in_order "$log" \
+		'^job: stopper sending SIGTERM to process 1$' \
+		'^\[N\] launchd: signal 15: stopping jobs$' \
+		'^\[N\] launchd: org\.graphyx\.stubborn: did not exit on SIGTERM; sending SIGKILL$' \
+		'^\[N\] launchd: org\.graphyx\.stubborn: exited on signal 9$' \
+		'initproc exited'
+
 	echo "smoke-launchd: $arch: launchd ran the L1 daemons"
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64
 for arch in "$@"; do
-	boot "$arch" \
-		'^BSD root: md0,' \
-		'^init: begin, process [0-9]+$' \
-		'^init: 0 of [0-9]+ programs failed$' \
-		'^job: ok argc=3 umask=022 env=merged$' \
-		'^job: arg 2 \[two words\]$' \
-		'^job: fail argc=2 umask=022 env=\(unset\)$'
+	boot "$arch"
 done

@@ -16,9 +16,10 @@ cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
 core=("$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
-	"$src/runtime.c" "$src/spawn.c")
+	"$src/runtime.c" "$src/spawn.c" "$src/jobwire.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
-	"$here/runtime_check.c" "$here/fake_platform.c")
+	"$here/runtime_check.c" "$here/fake_platform.c"
+	"$here/jobwire_check.c")
 
 "$cc" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

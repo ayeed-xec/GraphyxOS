@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<dict>
+	<key>Label</key>
+	<string>org.graphyx.job</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/launchd-job</string>
+		<string>ok</string>
+		<string>two words</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>GRAPH_TEST</key>
+		<string>merged</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>/private/tmp</string>
+</dict>
+</plist>

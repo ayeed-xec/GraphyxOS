@@ -8,13 +8,13 @@
 # timing, and the environment a launchd job is given.
 #
 # It is read-only for the system. It creates only jobs whose label starts with
-# com.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, keeps their
+# org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, keeps their
 # files in one mktemp directory, removes every job and that directory on exit,
 # and prints no serial number, user name, host name or list of apps.
 
 set -u
 
-PREFIX="com.graphyx.probe"
+PREFIX="org.graphyx.probe"
 UID_NUM=$(id -u)
 ARCH=$(uname -m)
 OSVER=$(sw_vers -productVersion 2>/dev/null || echo unknown)
@@ -27,18 +27,29 @@ say() {
 }
 
 redact() {
-	/usr/bin/perl -pe '
-		BEGIN {
-			$h = $ENV{HOME} // "";
-			$u = $ENV{USER} // $ENV{LOGNAME} // "";
-		}
-		s/\Q$h\E/<home>/g if length $h;
-		s/\Q$u\E/<user>/g if length $u;
-	'
+	_home=${HOME:-}
+	_user=${USER:-${LOGNAME:-}}
+	_line=
+	while IFS= read -r _line || [ -n "$_line" ]; do
+		if [ -n "$_home" ]; then
+			_line=${_line//"$_home"/<home>}
+		fi
+		if [ -n "$_user" ]; then
+			_line=${_line//"$_user"/<user>}
+		fi
+		printf '%s\n' "$_line"
+	done
+}
+
+indent() {
+	_line=
+	while IFS= read -r _line || [ -n "$_line" ]; do
+		printf '  | %s\n' "$_line"
+	done
 }
 
 now() {
-	/usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f\n", time'
+	date +%s
 }
 
 track() {
@@ -89,14 +100,11 @@ if ! "$LC" print "$DOMAIN" >/dev/null 2>&1; then
 fi
 
 TMPDIR_PROBE=$(mktemp -d "${TMPDIR:-/tmp}/graphyx-launchd-probe.XXXXXX") || exit 2
-cat >"$TMPDIR_PROBE/stamp.pl" <<'EOF'
-#!/usr/bin/perl
-use Time::HiRes qw(time);
-open(my $fh, '>>', $ARGV[0]) or die "open $ARGV[0]: $!";
-printf $fh "%s %.3f\n", $ARGV[1], time;
-close($fh);
+cat >"$TMPDIR_PROBE/stamp.sh" <<'EOF'
+#!/bin/sh
+printf '%s %s\n' "$2" "$(date +%s)" >>"$1"
 EOF
-chmod 700 "$TMPDIR_PROBE/stamp.pl"
+chmod 700 "$TMPDIR_PROBE/stamp.sh"
 
 say "GRAPHYX launchd probe"
 say "os=$(printf '%s' "$OSVER" | redact) arch=$ARCH domain=$DOMAIN"
@@ -109,7 +117,7 @@ probe_lc() {
 	rc=$?
 	printf 'launchctl %s -> exit %d\n' "$desc" "$rc"
 	if [ -n "$out" ]; then
-		printf '%s\n' "$out" | redact | head -n 12 | sed 's/^/  | /'
+		printf '%s\n' "$out" | redact | head -n 12 | indent
 	fi
 }
 
@@ -117,8 +125,7 @@ probe_lc() {
 wait_file() {
 	start=$(now)
 	while [ ! -s "$1" ]; do
-		elapsed=$(/usr/bin/perl -e "printf '%.3f\n', $(now) - $start")
-		if /usr/bin/perl -e "exit !($elapsed > 20)"; then
+		if [ $(($(now) - start)) -gt 20 ]; then
 			return 1
 		fi
 		sleep 0.1
@@ -130,8 +137,7 @@ wait_file() {
 wait_gone() {
 	start=$(now)
 	while "$LC" print "$DOMAIN/$1" >/dev/null 2>&1; do
-		elapsed=$(/usr/bin/perl -e "printf '%.3f\n', $(now) - $start")
-		if /usr/bin/perl -e "exit !($elapsed > 15)"; then
+		if [ $(($(now) - start)) -gt 15 ]; then
 			return 1
 		fi
 		sleep 0.1
@@ -142,8 +148,7 @@ wait_gone() {
 wait_path_gone() {
 	start=$(now)
 	while kill -0 "$1" 2>/dev/null; do
-		elapsed=$(/usr/bin/perl -e "printf '%.3f\n', $(now) - $start")
-		if /usr/bin/perl -e "exit !($elapsed > 15)"; then
+		if [ $(($(now) - start)) -gt 15 ]; then
 			return 1
 		fi
 		sleep 0.05
@@ -248,7 +253,7 @@ thr_label="$PREFIX.throttle.$$"
 track "$thr_label"
 cat >"$TMPDIR_PROBE/thr-job.sh" <<EOF
 #!/bin/sh
-/usr/bin/perl "$TMPDIR_PROBE/stamp.pl" "$TMPDIR_PROBE/throttle.log" start
+/bin/sh "$TMPDIR_PROBE/stamp.sh" "$TMPDIR_PROBE/throttle.log" start
 exit 7
 EOF
 chmod 700 "$TMPDIR_PROBE/thr-job.sh"
@@ -268,21 +273,24 @@ cat >"$TMPDIR_PROBE/thr.plist" <<EOF
 EOF
 provide_plist "$thr_label" "$TMPDIR_PROBE/thr.plist"
 thr_start=$(now)
-while :; do
-	elapsed=$(/usr/bin/perl -e "printf '%.3f\n', $(now) - $thr_start")
-	if /usr/bin/perl -e "exit !($elapsed > 7.5)"; then
-		break
-	fi
+while [ $(($(now) - thr_start)) -le 8 ]; do
 	sleep 0.1
 done
 probe_lc "print $thr_label" print "$DOMAIN/$thr_label"
 probe_lc "bootout $thr_label" bootout "$DOMAIN/$thr_label"
 wait_gone "$thr_label" || say "bootout throttle job: still present after 15s"
 if [ -s "$TMPDIR_PROBE/throttle.log" ]; then
-	awk '/^start / { t[++n] = $2 } END {
-		printf "starts=%d\n", n
-		for (i = 2; i <= n; i++) printf "start_interval_%d=%.3f\n", i - 1, t[i] - t[i - 1]
-	}' "$TMPDIR_PROBE/throttle.log"
+	n=0
+	prev=
+	while read -r tag t; do
+		[ "$tag" = start ] || continue
+		n=$((n + 1))
+		if [ -n "$prev" ]; then
+			printf 'start_interval_%d=%ds\n' "$((n - 1))" "$((t - prev))"
+		fi
+		prev=$t
+	done <"$TMPDIR_PROBE/throttle.log"
+	printf 'starts=%d\n' "$n"
 else
 	say "throttle log: no starts recorded"
 fi
@@ -294,7 +302,7 @@ track "$ext_label"
 cat >"$TMPDIR_PROBE/ext-job.sh" <<EOF
 #!/bin/sh
 echo \$\$ >"$TMPDIR_PROBE/ext.pid"
-trap '/usr/bin/perl "$TMPDIR_PROBE/stamp.pl" "$TMPDIR_PROBE/ext.log" term' TERM
+trap '/bin/sh "$TMPDIR_PROBE/stamp.sh" "$TMPDIR_PROBE/ext.log" term' TERM
 while :; do
 	sleep 0.1
 done
@@ -321,7 +329,7 @@ if wait_file "$TMPDIR_PROBE/ext.pid"; then
 	probe_lc "kill SIGTERM $ext_label" kill SIGTERM "$DOMAIN/$ext_label"
 	if wait_path_gone "$ext_pid"; then
 		gone_at=$(now)
-		delta=$(/usr/bin/perl -e "printf '%.3f\n', $gone_at - $term_at")
+		delta=$((gone_at - term_at))
 		say "term_to_gone=${delta}s"
 	else
 		say "job still present 15s after SIGTERM"
@@ -364,7 +372,7 @@ sleep 0.5
 ctl_state=$("$LC" print "$DOMAIN/$ctl_label" 2>&1)
 ct_rc=$?
 say "print control job -> exit $ct_rc"
-printf '%s\n' "$ctl_state" | grep -E '^[[:space:]]*(state|pid|runs|last exit code|active count|path) =' | head -n 12 | sed 's/^/  | /'
+printf '%s\n' "$ctl_state" | grep -E '^[[:space:]]*(state|pid|runs|last exit code|active count|path) =' | head -n 12 | indent
 probe_lc "list $ctl_label" list "$ctl_label"
 probe_lc "blame $ctl_label" blame "$ctl_label"
 probe_lc "kickstart -p $ctl_label" kickstart -p "$DOMAIN/$ctl_label"

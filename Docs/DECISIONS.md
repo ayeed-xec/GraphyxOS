@@ -5044,3 +5044,89 @@ does not want to grow.
   libxpc capability is fixed in that component, never worked around in launchd.
 - Phases L0 to L6 each have their own branch `wp/launchd-<n>-<name>` and pull request;
   the checklist is kept in `Docs/spec/launchd.md` so a new session continues from it.
+
+#### ADR-250, L1 addendum — job setup through `/usr/libexec/xpcproxy`
+
+**Accepted (2026-12-28).** launchd adds no posix_spawn attribute to xnu for
+RootDirectory, WorkingDirectory, resource limits, Nice or Umask. Every job
+starts as `/usr/libexec/xpcproxy`, which applies those steps and replaces
+itself with the job by `posix_spawn(POSIX_SPAWN_SETEXEC)`, keeping the pid.
+
+- Context: a job's spawn needs both kernel-carried state (process group,
+  signal defaults and mask, process type, resource coalition, registered
+  ports) and root-only process setup (root directory, working directory,
+  rlimits, nice, umask, stdio, groups, user). xnu already exposes the first
+  group through `spawn_private.h`. The second group is local setup that needs
+  root before the user is dropped.
+- Options compared:
+  1. Add one posix_spawn attribute per L1 key to xnu and libsyscall (the
+     original spec wording). Single-process spawn, but five new kernel structs,
+     exec-time validation, ABI additions and a kernel change for every L1 key.
+     Rejected.
+  2. Fork and apply the setup inside launchd itself. No descriptor protocol,
+     but launchd would carry `chroot` and rlimit changes in its own process
+     and could not drop privilege atomically before exec. Rejected.
+  3. Spawn a small root helper `/usr/libexec/xpcproxy` that applies the
+     root-only steps in order, drops root last and execs in place. Chosen; it
+     is also what macOS launchd does.
+- Decision: option 3. launchd creates one resource coalition in L1 (per-service
+  coalition in L5), passes it with `posix_spawnattr_setcoalition_np`, registers
+  the bootstrap port when launchd has one (`posix_spawnattr_set_registered_ports_np`;
+  the bootstrap namespace is L2), and sets PGID, signal defaults/mask, process
+  type and `POSIX_SPAWN_CLOEXEC_DEFAULT` on `/usr/libexec/xpcproxy`. The job
+  request travels on descriptor 3 (`JOBWIRE_FD`), the child end of a socketpair
+  marked close-on-exec by xpcproxy and read to EOF before any step. The wire
+  (`GXJ1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
+- Failure contract: xpcproxy applies RootDirectory, WorkingDirectory, hard
+  then soft limits, Nice, Umask, standard streams (root opens the log files),
+  groups, then user — root first, drop last — and on a failed step writes
+  `GXFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
+  closes at exec, so launchd reads EOF (0 bytes). launchd therefore tells a
+  setup failure (non-empty record at reap) from the job's own exit (EOF); an
+  invalid record is REQUEST/EPROTO. A setup failure is delivered as
+  `LD_EV_SPAWN_FAIL` with step and errno, logged as
+  `<label>: setup failed at <step>: <errno>`, and treated as a job that never
+  ran (pid/pgid cleared, run count undone, throttle or settle; remove if a
+  remove was pending). It is not a crash and does not raise the crash count.
+- Consequences: L1 keys need no xnu or libsyscall change; xpcproxy is a small
+  root-only program with no service logic, replaced in place so pids are
+  unchanged. Costs: one extra exec per start, a fixed fd 3 contract, and
+  `InitGroups`/user lookup happens inside RootDirectory because xpcproxy reads
+  the passwd/group files after `chroot`. xpcproxy never runs job code.
+- Riskiest assumption and how it is proved: that GRAPHYX xnu's
+  `POSIX_SPAWN_SETEXEC`, coalition and registered-ports attributes behave as
+  their headers state. Proved first by building xpcproxy and launchd for
+  x86_64 and arm64 and by `Tests/boot/smoke-launchd.sh` on both.
+- Rollback: return `posix_spawn_job` to direct spawn; L1 keys needing root
+  setup then fail loudly instead of silently running unconfigured.
+- Migration: L1 ships xpcproxy in the same commit as the spawn change; L2
+  reuses the registered bootstrap port without changing the wire; L4/L5 extend
+  the request and channel table in place.
+
+
+### ADR-251 — A server may compile against the kernel's header-only components
+
+**Accepted (2026-12-28, in the launchd L1 session).** A component in the
+`server` layer may declare a `kernel`-layer dependency only when it is
+header-only in ADR-182's sense: `kind = "data"`, no sources, no exported
+libraries, and an `install_list`. `Tools/forge/src/graph.rs`'s
+`header_dependency` now also admits `server`; code, libraries and every other
+kernel edge stay fenced.
+
+- **Context.** `/sbin/launchd` and `/usr/libexec/xpcproxy` are `server`-layer
+  executables. They include Mach and BSD user headers (`<mach/mach.h>`,
+  `<sys/coalition.h>`, `<sys/event.h>`, `<spawn_private.h>`) staged by the
+  kernel-layer header-only `xnu-headers` and `libsyscall-headers`, and forge
+  only searches declared dependencies' staged headers (ADR-96). ADR-182 and
+  ADR-190 opened this edge to `frameworks` and `commands`; without it launchd
+  cannot compile or link.
+- **Decision.** Extend the same kind-checked exception to `server`, with a
+  unit test beside the existing ones in `Tools/forge/src/graph.rs`.
+- **Why.** A header-only component has no object code to link; the fence
+  still stops servers from linking or calling kernel code.
+- **Trade-off.** The layer table gains one more narrow exception; a kernel
+  component with sources or libraries still needs a full architecture
+  decision.
+- **Rollback.** Revert the `header_dependency` change and its test in
+  `Tools/forge/src/graph.rs` and remove `xnu-headers` and
+  `libsyscall-headers` from the launchd and xpcproxy manifests.

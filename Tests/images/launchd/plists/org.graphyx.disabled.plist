@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
 <dict>
 	<key>Label</key>
-	<string>com.graphyx.throttle</string>
+	<string>org.graphyx.disabled</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/bin/launchd-job</string>
-		<string>fail</string>
+		<string>disabled</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
-	<key>KeepAlive</key>
+	<key>Disabled</key>
 	<true/>
-	<key>ThrottleInterval</key>
-	<integer>2</integer>
 </dict>
 </plist>

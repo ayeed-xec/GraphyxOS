@@ -18,24 +18,24 @@
 #define LD_PATH_MAX 1024
 
 struct listing {
-    const struct ld_alloc *mem;
-    struct ld_log *log;
+    const struct alloc *mem;
+    struct log *log;
     char **names;
     size_t count;
     size_t cap;
     bool failed;
 };
 
-void ld_domain_init_system(struct ld_domain *domain)
+void domain_init_system(struct domain *domain)
 {
     memset(domain, 0, sizeof(*domain));
     domain->kind = LD_DOMAIN_SYSTEM;
     domain->owner.uid = 0;
 }
 
-struct ld_service *ld_domain_find(struct ld_domain *domain, const char *label)
+struct service *domain_find(struct domain *domain, const char *label)
 {
-    struct ld_service *s;
+    struct service *s;
 
     for (s = domain->services; s != NULL; s = s->next) {
         if (strcmp(s->def.label, label) == 0) {
@@ -45,16 +45,15 @@ struct ld_service *ld_domain_find(struct ld_domain *domain, const char *label)
     return NULL;
 }
 
-void ld_domain_remove(struct ld_domain *domain, const struct ld_alloc *mem,
-    struct ld_service *service)
+void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service)
 {
-    struct ld_service **link = &domain->services;
+    struct service **link = &domain->services;
 
     while (*link != NULL) {
         if (*link == service) {
             *link = service->next;
             domain->count--;
-            ld_definition_free(mem, &service->def);
+            definition_free(mem, &service->def);
             mem->free(mem->ctx, service);
             return;
         }
@@ -62,14 +61,14 @@ void ld_domain_remove(struct ld_domain *domain, const struct ld_alloc *mem,
     }
 }
 
-void ld_domain_free(const struct ld_alloc *mem, struct ld_domain *domain)
+void domain_free(const struct alloc *mem, struct domain *domain)
 {
-    struct ld_service *s = domain->services;
+    struct service *s = domain->services;
 
     while (s != NULL) {
-        struct ld_service *next = s->next;
+        struct service *next = s->next;
 
-        ld_definition_free(mem, &s->def);
+        definition_free(mem, &s->def);
         mem->free(mem->ctx, s);
         s = next;
     }
@@ -93,17 +92,16 @@ static int listing_add(struct listing *list, const char *name)
         return 0;
     }
     if (list->count >= LD_MAX_PLIST_FILES) {
-        ld_logf(list->log, LD_LOG_NOTE, "more than %d plist files; rest skipped",
-            LD_MAX_PLIST_FILES);
+        log_message(list->log, LD_LOG_NOTE, "more than %d plist files; rest skipped",
+                    LD_MAX_PLIST_FILES);
         return 1;
     }
     if (list->count == list->cap) {
         size_t cap = list->cap == 0 ? 16 : list->cap * 2;
-        char **names = list->mem->realloc(list->mem->ctx, list->names,
-            cap * sizeof(*names));
+        char **names = list->mem->realloc(list->mem->ctx, list->names, cap * sizeof(*names));
 
         if (names == NULL) {
-            ld_logf(list->log, LD_LOG_ERROR, "out of memory listing directory");
+            log_message(list->log, LD_LOG_ERROR, "out of memory listing directory");
             list->failed = true;
             return 1;
         }
@@ -112,7 +110,7 @@ static int listing_add(struct listing *list, const char *name)
     }
     copy = list->mem->alloc(list->mem->ctx, len + 1);
     if (copy == NULL) {
-        ld_logf(list->log, LD_LOG_ERROR, "out of memory listing directory");
+        log_message(list->log, LD_LOG_ERROR, "out of memory listing directory");
         list->failed = true;
         return 1;
     }
@@ -121,7 +119,7 @@ static int listing_add(struct listing *list, const char *name)
     return 0;
 }
 
-static int listing_callback(void *ctx, const struct ld_dir_entry *entry)
+static int listing_callback(void *ctx, const struct dir_entry *entry)
 {
     struct listing *list = ctx;
 
@@ -129,27 +127,24 @@ static int listing_callback(void *ctx, const struct ld_dir_entry *entry)
         return 0;
     }
     if (strchr(entry->name, '/') != NULL || strlen(entry->name) >= LD_LABEL_MAX) {
-        ld_logf(list->log, LD_LOG_NOTE, "plist file name rejected");
+        log_message(list->log, LD_LOG_NOTE, "plist file name rejected");
         return 0;
     }
     if (entry->type != LD_ENTRY_FILE) {
-        ld_logf(list->log, LD_LOG_NOTE, "%s: not a regular file; skipped",
-            entry->name);
+        log_message(list->log, LD_LOG_NOTE, "%s: not a regular file; skipped", entry->name);
         return 0;
     }
     if (entry->uid != 0) {
-        ld_logf(list->log, LD_LOG_NOTE, "%s: not owned by root; skipped",
-            entry->name);
+        log_message(list->log, LD_LOG_NOTE, "%s: not owned by root; skipped", entry->name);
         return 0;
     }
     if ((entry->mode & 022u) != 0) {
-        ld_logf(list->log, LD_LOG_NOTE, "%s: group or other writable; skipped",
-            entry->name);
+        log_message(list->log, LD_LOG_NOTE, "%s: group or other writable; skipped", entry->name);
         return 0;
     }
     if (entry->size == 0 || entry->size > LD_MAX_PLIST_BYTES) {
-        ld_logf(list->log, LD_LOG_NOTE, "%s: file size %llu out of range; skipped",
-            entry->name, (unsigned long long)entry->size);
+        log_message(list->log, LD_LOG_NOTE, "%s: file size %llu out of range; skipped", entry->name,
+                    (unsigned long long)entry->size);
         return 0;
     }
     return listing_add(list, entry->name);
@@ -181,68 +176,66 @@ static void listing_free(struct listing *list)
     list->mem->free(list->mem->ctx, list->names);
 }
 
-static struct ld_service *load_one(const struct ld_platform *platform,
-    struct ld_log *log, struct ld_domain *domain, const char *dir,
-    const char *name, uint64_t now_ms)
+static struct service *load_one(const struct platform *platform, struct log *log,
+                                struct domain *domain, const char *dir, const char *name,
+                                uint64_t now_ms)
 {
-    const struct ld_alloc mem = ld_platform_alloc(platform);
+    const struct alloc mem = platform_alloc(platform);
     char path[LD_PATH_MAX];
     unsigned char *bytes = NULL;
     size_t length = 0;
     const char *why = NULL;
-    struct ld_plist *plist;
-    struct ld_definition def;
-    struct ld_service *svc;
+    struct plist *plist;
+    struct definition def;
+    struct service *svc;
     size_t dlen = strlen(dir);
     size_t nlen = strlen(name);
     int error;
 
     if (dlen + 1 + nlen + 1 > sizeof(path)) {
-        ld_logf(log, LD_LOG_NOTE, "%s: path too long; skipped", name);
+        log_message(log, LD_LOG_NOTE, "%s: path too long; skipped", name);
         return NULL;
     }
     memcpy(path, dir, dlen);
     path[dlen] = '/';
     memcpy(path + dlen + 1, name, nlen + 1);
 
-    error = platform->plist_read(platform->ctx, path, LD_MAX_PLIST_BYTES,
-        &bytes, &length);
+    error = platform->plist_read(platform->ctx, path, LD_MAX_PLIST_BYTES, &bytes, &length);
     if (error != 0) {
-        ld_logf(log, LD_LOG_NOTE, "%s: cannot read (errno %d); skipped", name,
-            error);
+        log_message(log, LD_LOG_NOTE, "%s: cannot read (errno %d); skipped", name, error);
         return NULL;
     }
-    plist = ld_plist_parse(&mem, bytes, length, &why);
+    plist = plist_parse(&mem, bytes, length, &why);
     mem.free(mem.ctx, bytes);
     if (plist == NULL) {
-        ld_logf(log, LD_LOG_NOTE, "%s: bad plist: %s; skipped", name,
-            why != NULL ? why : "invalid");
+        log_message(log, LD_LOG_NOTE, "%s: bad plist: %s; skipped", name,
+                    why != NULL ? why : "invalid");
         return NULL;
     }
-    error = ld_definition_from_plist(platform, log, plist, &def);
-    ld_plist_free(&mem, plist);
+    error = definition_from_plist(platform, log, plist, &def);
+    plist_free(&mem, plist);
     if (error != 0) {
-        ld_logf(log, LD_LOG_NOTE, "%s: definition rejected; skipped", name);
+        log_message(log, LD_LOG_NOTE, "%s: definition rejected; skipped", name);
         return NULL;
     }
-    if (ld_domain_find(domain, def.label) != NULL) {
-        ld_logf(log, LD_LOG_NOTE, "%s: label already loaded; skipped", def.label);
-        ld_definition_free(&mem, &def);
+    if (domain_find(domain, def.label) != NULL) {
+        log_message(log, LD_LOG_NOTE, "%s: label already loaded; skipped", def.label);
+        definition_free(&mem, &def);
         return NULL;
     }
     svc = mem.alloc(mem.ctx, sizeof(*svc));
     if (svc == NULL) {
-        ld_logf(log, LD_LOG_ERROR, "%s: out of memory; skipped", def.label);
-        ld_definition_free(&mem, &def);
+        log_message(log, LD_LOG_ERROR, "%s: out of memory; skipped", def.label);
+        definition_free(&mem, &def);
         return NULL;
     }
-    ld_service_init(svc, &def);
+    service_init(svc, &def);
     svc->next = NULL;
     if (domain->services == NULL) {
         domain->services = svc;
     }
     else {
-        struct ld_service *tail = domain->services;
+        struct service *tail = domain->services;
 
         while (tail->next != NULL) {
             tail = tail->next;
@@ -251,17 +244,17 @@ static struct ld_service *load_one(const struct ld_platform *platform,
     }
     domain->count++;
     {
-        struct ld_event_arg arg = { .now_ms = now_ms };
+        struct event_arg arg = {.now_ms = now_ms};
 
-        (void)ld_service_event(svc, LD_EV_LOAD, &arg, log);
+        (void)service_event(svc, LD_EV_LOAD, &arg, log);
     }
     return svc;
 }
 
-int ld_domain_load_dir(const struct ld_platform *platform, struct ld_log *log,
-    struct ld_domain *domain, const char *path, uint64_t now_ms)
+int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,
+                    const char *path, uint64_t now_ms)
 {
-    const struct ld_alloc mem = ld_platform_alloc(platform);
+    const struct alloc mem = platform_alloc(platform);
     struct listing list;
     size_t i;
     int loaded = 0;

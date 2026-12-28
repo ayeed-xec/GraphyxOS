@@ -17,7 +17,7 @@ namespace, and it starts, watches, stops and reaps every service.
   pages do not answer is `pending-probe` and names a check of
   `Tests/probes/launchd-probe.sh` (results come back from the user's Mac; see
   `Tests/probes/REQUESTS.md` R10). The probe is read-only for the system: it
-  creates only labels `com.graphyx.probe.*` in the caller's own `gui/<uid>`
+  creates only labels `org.graphyx.probe.*` in the caller's own `gui/<uid>`
   domain, removes them and its temporary directory on exit, needs no sudo, and
   never prints the serial number, user name or app list.
 - No code from Apple is copied. If it ever is, it is a separate file with its
@@ -34,9 +34,10 @@ namespace, and it starts, watches, stops and reaps every service.
       plist, throttle, OOM, fuzzing, ASan/UBSan), `/sbin/launchd` as process 1
       on GRAPHYX: console, signals, reaping every orphan, `kern.initproc_spawned`,
       loading `/System/Library/LaunchDaemons` and `/Library/LaunchDaemons` with
-      owner and mode checks, `posix_spawn` and its attributes, L1 keys below,
-      the old test init runs as a job, `Tests/images/launchd` and
-      `Tests/boot/smoke-launchd.sh`.
+      owner and mode checks, spawning `/usr/libexec/xpcproxy` with the job's
+      attributes and job wire (ADR-250), L1 keys below, the old test init runs
+      as a job, `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` with
+      both architectures booted in CI.
 - [ ] L2 Mach and XPC services: the bootstrap server for every routine in the
       protocol file, `MachServices`, first-message start, `check_in` handover
       and return on exit, `ResetAtClose`, `HideUntilCheckIn`, per-process and
@@ -87,9 +88,12 @@ namespace, and it starts, watches, stops and reaps every service.
    checked against the owner of the domain it names.
 6. No service name appears in code. The launchd boot steps (create
    `/private/var/run`, mount tmpfs while the root is read-only) are data.
-7. A missing kernel, libc or libxpc feature is fixed there, not worked around
-   here (for example, spawn attributes for `Umask`, `Nice`, `RootDirectory`
-   and resource limits belong to `posix_spawn` and xnu).
+7. A missing kernel, libc or libxpc feature launchd needs in its own right is
+   fixed there. Setup launchd can do with what xnu already exposes is not a
+   reason to grow the kernel: `Umask`, `Nice`, `RootDirectory`, working
+   directory, stdio, groups, user and resource limits are applied by
+   `/usr/libexec/xpcproxy` (ADR-250), while process group, signals, process
+   type, coalition and registered ports use the attributes xnu already has.
 
 ## Architecture
 
@@ -107,7 +111,10 @@ Files in `Services/launchd/src`, one job each:
 | `service.c` | the service state machine and its transition table |
 | `plist.c` | bounded XML/binary property list parser and writer |
 | `endpoint.c` | Mach ports and `MachServices` handover (L2) |
-| `spawn.c` | building `posix_spawn` file actions and attributes from the plist |
+| `spawn.c` | building the spawn request from the definition |
+| `jobwire.h`, `jobwire.c` | the job request wire between launchd and xpcproxy, and its failure record |
+| `xpcproxy.c` | `/usr/libexec/xpcproxy`: root-first job setup, then `POSIX_SPAWN_SETEXEC` |
+| `posix.c` | the real platform: spawn xpcproxy with the job's attributes, job channels, files, kqueue |
 | `demand.c` | sockets, timers, paths, mount and activity start conditions (L4) |
 | `transaction.c` | transactions and idle exit (L5) |
 | `control.c` | the control interface behind `launchctl` (L3) |
@@ -122,7 +129,8 @@ faked in `Tests/host/launchd`):
 - `jobs_read_dir(path, callback)`: names, ownership and mode of plists.
 - `plist_read(path, size cap, bytes)`.
 - `wait_events(events, timeout_ms)`, `wake`, `timer` (kqueue in the shell).
-- `spawn_job(request, pid)`, `kill_pid`, `kill_group`, `reap` (`WNOHANG`).
+- `spawn_job(request, pid)`, `spawn_failure(pid, step, err)`, `kill_pid`,
+  `kill_group`, `reap` (`WNOHANG`).
 - `audit_token_of(message)`, `port_*` (L2), `sysctl_initproc_spawned`.
 - `console_write`, `log_write`.
 
@@ -134,6 +142,70 @@ crash count, throttle deadline, pending start reason, flags for stop, remove
 and disabled-by-override). Services are found by label within a domain, never
 by a name constant. Domains are `system`, `user/<uid>`, `gui/<uid>`,
 `pid/<pid>`; a domain's owner is a uid or a pid taken from the audit token.
+
+## Job setup: xpcproxy and the job wire
+
+launchd never adds a posix_spawn attribute to xnu for RootDirectory,
+WorkingDirectory, limits, Nice or Umask (ADR-250). Every job starts as
+`/usr/libexec/xpcproxy`; launchd gives the proxy the kernel-carried attributes
+and the job request over an inherited descriptor, and xpcproxy applies the
+root-only steps and replaces itself with the job by
+`posix_spawn(POSIX_SPAWN_SETEXEC)`, so the pid does not change.
+
+Spawn attributes launchd sets on `/usr/libexec/xpcproxy`:
+`POSIX_SPAWN_SETPGROUP` (group 0 = its own pid), `POSIX_SPAWN_SETSIGDEF`
+(every signal except SIGKILL/SIGSTOP), `POSIX_SPAWN_SETSIGMASK` (empty), the
+plist's `ProcessType`, `POSIX_SPAWN_CLOEXEC_DEFAULT`, a resource coalition
+(`posix_spawnattr_setcoalition_np`; one shared jobs coalition in L1,
+per-service in L5) and, when launchd has one, its bootstrap port as a
+registered port (`posix_spawnattr_set_registered_ports_np`; the bootstrap
+namespace arrives in L2).
+
+The job wire: descriptor 3 (`JOBWIRE_FD`) is the child end of a socketpair
+that xpcproxy marks close-on-exec and reads to EOF. The request is a 4-byte
+magic `GXJ1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
+zero tag and length. Tags in order: program, one frame per argv (at most 256),
+one per env (at most 512), root directory, working directory, umask, uid,
+gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
+per key (key, soft/hard flags, two `i64`), nice. Strings are at most 64 KiB and
+the whole request at most 1 MiB; decode rejects anything else and leaves no
+allocation.
+
+xpcproxy applies steps in this order, each failure reported at that step:
+request read/decode, RootDirectory (`chroot` then `chdir("/")`),
+WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
+each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
+root: stdin path or `/dev/null`, then stdout/stderr with `O_CREAT|O_APPEND`,
+mode 0644, duped to 0/1/2), groups (`setgid`, then `initgroups` for a named
+user or `setgroups(0, NULL)`), user (`setuid`), exec
+(`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
+needed first and dropped last; the job's own code never runs as root. User
+and group names are looked up inside RootDirectory, because xpcproxy reads
+the passwd/group files after `chroot`.
+
+Failure versus the job's own exit: a failed step writes
+`GXFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful exec
+closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the job's
+own exit, reported by its wait status. At reap launchd reads the channel to
+EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
+errno)` and never as an exit; a record that does not parse is failure at step
+`request` with `EPROTO`; a channel with no record returns the normal exit. If
+the channel is full (more than 64 unreaped jobs) the spawn fails with `EMFILE`.
+
+launchd log lines: one line per event on the console, `[<level>] launchd: `
+with level `I`, `N` or `E` (info, note, error), truncated to
+`LD_LOG_LINE_MAX` bytes and rate-limited per level (at most `LD_LOG_BURST`
+lines per second, then `[N] launchd: (log lines suppressed)` at the next
+window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
+<n> ms`, `<label>: started pid <pid>`, `<label>: setup failed at <step>:
+<errno>`, `<label>: spawn failed: <errno>`, `<label>: exited with status <n>`,
+`<label>: exited on signal <n>`, `<label>: did not exit on SIGTERM; sending
+SIGKILL` (once, when `ExitTimeOut` fires), `<label>: removing job pid <pid>`.
+Shutdown and reap lines are `signal <n>: stopping jobs` and `reaped pid <pid>
+(no job)`; a parent-less child exit is how a surviving orphan shows up. Load
+and plist lines name the file or key; no line contains environment values or
+password data. `Tests/boot/smoke-launchd.sh` asserts these exact lines and
+levels.
 
 ## Service state machine
 
@@ -160,7 +232,7 @@ here so L1 implements the same table and later phases fill only actions.
 | `load` | replace only on unload first; else ignore | ignore | ignore | ignore | ignore | ignore | ignore | ignore |
 | `start` | waiting (arm spawn) | waiting (coalesce) | waiting (set pending) | running (set pending) | exiting (set pending) | throttled (keep pending) | ignore | ignore |
 | `spawn_ok(pid)` | ignore | spawning -> running (record pid, pgid, start time, runs++) | running | ignore | ignore | ignore | ignore | ignore |
-| `spawn_fail(err)` | ignore | throttled if retry else loaded | throttled if retry else loaded | ignore | ignore | ignore | ignore | ignore |
+| `spawn_fail(err)` | ignore | throttled if retry else loaded | throttled if retry else loaded | clear pid, undo run count, throttle if retry else loaded (from `exiting`: removed if remove was pending, else throttle/settle) | same as `running` | ignore | ignore | ignore |
 | `exit(status, sig)` | ignore | ignore | ignore | cleanup: kill leftover group unless `AbandonProcessGroup`; then rule below | finalize stop/remove | ignore | ignore | ignore |
 | `stop` | loaded | loaded (cancel pending) | loaded (cancel pending) | exiting (SIGTERM, arm `ExitTimeOut`) | exiting (keep) | loaded (cancel timer) | ignore | ignore |
 | `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned) | ignore | ignore | ignore |
@@ -220,18 +292,18 @@ not.
 | `KeepAlive` | boolean or dict | L1 bool / L4 dict | L1: `true` restarts; L4 dict: `SuccessfulExit`, `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
 | `Disabled` | boolean | L1 | default false; per-domain disabled overrides in L3 |
 | `EnvironmentVariables` | dict of strings | L1 | added to the job environment; `PATH` default is launchd's, pending-probe |
-| `WorkingDirectory` | string | L1 | `chdir` in the spawned process |
-| `RootDirectory` | string | L1 | `chroot` before `chdir`; spawn attribute added to libsyscall/xnu |
-| `Umask` | integer (decimal) | L1 | `umask` in the spawned process; spawn attribute added to libsyscall/xnu |
+| `WorkingDirectory` | string | L1 | `chdir` by xpcproxy before limits |
+| `RootDirectory` | string | L1 | `chroot` then `chdir("/")` by xpcproxy before `WorkingDirectory` |
+| `Umask` | integer (decimal) | L1 | `umask` by xpcproxy after `Nice`, before stdio; range 0 to 0777 |
 | `UserName` | string | L1 | name or numeric uid, looked up at load; only when launchd is root |
 | `GroupName` | string | L1 | name or numeric gid; defaults to the user's primary group |
 | `InitGroups` | boolean | L1 | default true when `UserName` is set (10.5+); ignored without `UserName` |
 | `StandardInPath` | string | L1 | file opened read-only for fd 0; `/dev/console` opens the console |
 | `StandardOutPath` | string | L1 | file created/appended (pending-probe for append vs truncate) |
 | `StandardErrorPath` | string | L1 | same for fd 2 |
-| `SoftResourceLimits` | dict of integers | L1 | keys `Core`, `CPU`, `Data`, `FileSize`, `MemoryLock`, `NumberOfFiles`, `NumberOfProcesses`, `ResidentSetSize`, `Stack`; spawn attribute added to libsyscall/xnu |
-| `HardResourceLimits` | dict of integers | L1 | same keys, applied before soft limits |
-| `Nice` | integer | L1 | nice value; spawn attribute added to libsyscall/xnu |
+| `SoftResourceLimits` | dict of integers | L1 | keys `Core`, `CPU`, `Data`, `FileSize`, `MemoryLock`, `NumberOfFiles`, `NumberOfProcesses`, `ResidentSetSize`, `Stack`; applied by xpcproxy after hard limits |
+| `HardResourceLimits` | dict of integers | L1 | same keys, applied by xpcproxy before soft limits |
+| `Nice` | integer | L1 | nice value, set by xpcproxy after limits before umask |
 | `ProcessType` | string | L1 | `Background`, `Standard`, `Adaptive`, `Interactive`; mapped to `posix_spawnattr_setprocesstype_np` |
 | `ThrottleInterval` | integer seconds | L1 | default 10 |
 | `ExitTimeOut` | integer seconds | L1 | default 20; 0 is infinite; SIGTERM then SIGKILL |
@@ -317,9 +389,12 @@ Controls:
 - Plist parsing is bounded (size, depth, node counts, string lengths) and
   never trusts counts; unknown or malformed values are logged and ignored or
   reject the one job; no abort, no assert, no exit on bad input.
-- Spawn drops privileges at the kernel boundary (`posix_spawn` attributes:
-  uid, gid, groups, umask, nice, limits, root dir) with no window where the
-  child runs with launchd's privileges. Environment and argv are bounded.
+- A job never runs with launchd's privileges: launchd spawns only
+  `/usr/libexec/xpcproxy` as root with the job's kernel attributes, xpcproxy
+  applies the root-only setup (root dir, working dir, limits, nice, umask,
+  stdio, groups, user) and drops root last immediately before
+  `POSIX_SPAWN_SETEXEC`. The job request is bounded and validated before any
+  step, and xpcproxy runs no job code. Environment and argv are bounded.
 - A job's children are killed by process group on exit or stop unless
   `AbandonProcessGroup`; SIGKILL follows `ExitTimeOut`.
 - Logging never prints environment values, passwords or full message bodies;
@@ -357,12 +432,32 @@ each allocation.
   allocation at each allocation point, fake-clock throttle and calendar tests,
   a fuzzer over the plist parser and message decoder, built with ASan and
   UBSan.
+- Host tests also cover the job wire (`Tests/host/launchd/jobwire_check.c`):
+  round trip, truncation and corruption rejection, failure-record parsing,
+  pipe I/O and a mutation fuzzer; and the setup-failure transition with step
+  and errno.
 - Guest tests: `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` on
-  x86_64 and arm64 in CI, waiting for conditions, never fixed sleeps; plus
-  stress of 10,000 start/stop cycles with no growth in memory, ports or
-  processes.
+  x86_64 and arm64 in CI. The daemons check every L1 key: one job reports
+  from inside itself its ids, supplementary groups, working directory, umask,
+  nice, file limits, stdin, argv and merged environment, and a second job
+  copies its redirected stdout and stderr files to the console so the test
+  never reads a file directly. `RootDirectory` is proved applied before exec
+  by a job whose chroot lacks `/bin/launchd-job` (setup fails at `exec`), and
+  missing root and working directories fail at `root` and `working`. The other
+  jobs check `Disabled` (never started), `LaunchOnlyOnce` with `KeepAlive`
+  (started exactly once), `KeepAlive` and `ThrottleInterval` (a job that
+  crashes on SIGSEGV in a loop), `AbandonProcessGroup` off (the forked child
+  is killed with the group) and on (a child that writes after two seconds
+  survives), and `ExitTimeOut` (a job that ignores SIGTERM is killed with
+  SIGKILL after its timeout). The stopper job waits on marker files, never a
+  fixed sleep, gives a killed orphan three seconds to show up if the kill
+  were wrong, then sends SIGTERM to process 1; the smoke asserts the shutdown
+  lines and the kernel's `panic ... initproc exited` end.
 - The old `Tests/images/userland` test init becomes a job that launchd starts
-  and `Tests/boot/smoke-userland.sh` keeps every check.
+  and `Tests/boot/smoke-userland.sh` keeps every check. The L1 image does not
+  carry the 14 userland `/bin` programs, so each of the old init's execs fails
+  inside it; the smoke asserts `init: 14 of 14 programs failed` and launchd's
+  `org.graphyx.init: exited with status 44`.
 
 ## Open questions for the Mac probe
 

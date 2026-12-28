@@ -1,0 +1,115 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The job request wire between launchd and /usr/libexec/xpcproxy, and the
+ * failure record xpcproxy writes back on the same descriptor. The descriptor
+ * is inherited at a fixed number (JOBWIRE_FD), is close-on-exec, and is the
+ * only thing carrying the job definition: launchd never sets uid, gid,
+ * groups, root or working directory through posix_spawn attributes.
+ */
+
+#ifndef JOBWIRE_H
+#define JOBWIRE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define JOBWIRE_FD 3
+#define JOBWIRE_MAX_BYTES (1024u * 1024u)
+#define JOBWIRE_MAX_STRING 65536u
+#define JOBWIRE_MAX_ARGS 256u
+#define JOBWIRE_MAX_ENV 512u
+#define JOBWIRE_FAIL_PREFIX "GXFAIL "
+
+struct jobwire_alloc {
+    void *ctx;
+    void *(*alloc)(void *ctx, size_t size);
+    void *(*realloc)(void *ctx, void *ptr, size_t size);
+    void (*free)(void *ctx, void *ptr);
+};
+
+/* The order matches the resource-limit key order of the plist parser. */
+enum jobwire_limit_key {
+    JOBWIRE_LIMIT_CORE = 0,
+    JOBWIRE_LIMIT_CPU,
+    JOBWIRE_LIMIT_DATA,
+    JOBWIRE_LIMIT_FSIZE,
+    JOBWIRE_LIMIT_MEMLOCK,
+    JOBWIRE_LIMIT_NOFILE,
+    JOBWIRE_LIMIT_NPROC,
+    JOBWIRE_LIMIT_RSS,
+    JOBWIRE_LIMIT_STACK,
+    JOBWIRE_LIMIT_COUNT,
+};
+
+struct jobwire_limit {
+    bool have_soft;
+    int64_t soft;
+    bool have_hard;
+    int64_t hard;
+};
+
+struct jobwire_spec {
+    const char *program;
+    const char *const *argv;
+    const char *const *envp;
+    const char *root_directory;
+    const char *working_directory;
+    bool umask_set;
+    uint32_t umask_value;
+    bool user_set;
+    uint32_t uid;
+    bool group_set;
+    uint32_t gid;
+    bool init_groups;
+    const char *user_name;
+    const char *stdin_path;
+    const char *stdout_path;
+    const char *stderr_path;
+    struct jobwire_limit limits[JOBWIRE_LIMIT_COUNT];
+    bool nice_set;
+    int32_t nice_value;
+};
+
+/* The step reported in a failure record, in setup order. */
+enum jobwire_step {
+    JOBWIRE_STEP_REQUEST = 1,
+    JOBWIRE_STEP_ROOT,
+    JOBWIRE_STEP_WORKING,
+    JOBWIRE_STEP_LIMITS,
+    JOBWIRE_STEP_NICE,
+    JOBWIRE_STEP_UMASK,
+    JOBWIRE_STEP_STDIN,
+    JOBWIRE_STEP_STDOUT,
+    JOBWIRE_STEP_STDERR,
+    JOBWIRE_STEP_GROUPS,
+    JOBWIRE_STEP_USER,
+    JOBWIRE_STEP_EXEC,
+};
+
+const char *jobwire_step_name(enum jobwire_step step);
+
+/*
+ * Encode spec into a newly allocated buffer (mem->free frees it), or decode
+ * one. Both return 0 on success and an errno value on failure; decode leaves
+ * *spec zeroed on failure. jobwire_spec_free releases everything decode owns.
+ */
+int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *spec,
+                   unsigned char **bytes, size_t *length);
+int jobwire_decode(const struct jobwire_alloc *mem, const unsigned char *bytes, size_t length,
+                   struct jobwire_spec *spec);
+void jobwire_spec_free(const struct jobwire_alloc *mem, struct jobwire_spec *spec);
+
+/* Read the whole request from fd until EOF, capped at JOBWIRE_MAX_BYTES. */
+int jobwire_read_fd(int fd, const struct jobwire_alloc *mem, unsigned char **bytes, size_t *length);
+int jobwire_write_all(int fd, const unsigned char *bytes, size_t length);
+
+/* The failure record is one line: "GXFAIL <step> <errno>\n". Both return 0
+ * on success; format returns the length or -1, parse returns 0 or -1. */
+int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity);
+int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
+                          int *error);
+
+#endif

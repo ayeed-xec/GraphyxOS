@@ -82,8 +82,7 @@ static void fake_console(void *ctx, const char *line, size_t length)
     }
 }
 
-static void fake_log_write(void *ctx, enum ld_log_level level,
-    const char *line, size_t length)
+static void fake_log_write(void *ctx, enum log_level level, const char *line, size_t length)
 {
     struct fake_platform *f = ctx;
 
@@ -100,8 +99,8 @@ static void fake_log_write(void *ctx, enum ld_log_level level,
     f->nlogs++;
 }
 
-static int fake_plist_read(void *ctx, const char *path, size_t cap,
-    unsigned char **bytes, size_t *length)
+static int fake_plist_read(void *ctx, const char *path, size_t cap, unsigned char **bytes,
+                           size_t *length)
 {
     struct fake_platform *f = ctx;
     size_t i;
@@ -132,9 +131,8 @@ static int fake_plist_read(void *ctx, const char *path, size_t cap,
     return ENOENT;
 }
 
-static int fake_jobs_dir(void *ctx,
-    int (*callback)(void *cb_ctx, const struct ld_dir_entry *entry),
-    void *cb_ctx, const char *path)
+static int fake_jobs_dir(void *ctx, int (*callback)(void *cb_ctx, const struct dir_entry *entry),
+                         void *cb_ctx, const char *path)
 {
     struct fake_platform *f = ctx;
     size_t i;
@@ -142,7 +140,7 @@ static int fake_jobs_dir(void *ctx,
 
     for (i = 0; i < f->nentries; i++) {
         struct fake_entry *e = &f->entries[i];
-        struct ld_dir_entry out;
+        struct dir_entry out;
 
         if (strcmp(e->dir, path) != 0) {
             continue;
@@ -190,8 +188,7 @@ static int fake_group_lookup(void *ctx, const char *name, gid_t *gid)
     return ENOENT;
 }
 
-static void fake_wait_events(void *ctx, uint32_t events, int timeout_ms,
-    uint32_t *woken)
+static void fake_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32_t *woken)
 {
     struct fake_platform *f = ctx;
 
@@ -230,7 +227,7 @@ static void copy_str(char *dst, size_t dst_size, const char *src)
     snprintf(dst, dst_size, "%s", src);
 }
 
-static int fake_spawn(void *ctx, const struct ld_spawn_request *req, pid_t *pid)
+static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     struct fake_platform *f = ctx;
     struct fake_child *c;
@@ -252,16 +249,14 @@ static int fake_spawn(void *ctx, const struct ld_spawn_request *req, pid_t *pid)
     f->last_argc = 0;
     if (req->argv != NULL) {
         while (req->argv[f->last_argc] != NULL && f->last_argc < 4) {
-            copy_str(f->last_argv[f->last_argc], sizeof(f->last_argv[0]),
-                req->argv[f->last_argc]);
+            copy_str(f->last_argv[f->last_argc], sizeof(f->last_argv[0]), req->argv[f->last_argc]);
             f->last_argc++;
         }
     }
     f->last_envc = 0;
     if (req->envp != NULL) {
         while (req->envp[f->last_envc] != NULL && f->last_envc < FAKE_MAX_ENV) {
-            copy_str(f->last_env[f->last_envc], sizeof(f->last_env[0]),
-                req->envp[f->last_envc]);
+            copy_str(f->last_env[f->last_envc], sizeof(f->last_env[0]), req->envp[f->last_envc]);
             f->last_envc++;
         }
     }
@@ -354,6 +349,24 @@ static const char *const *fake_environ(void *ctx)
     return f->env_base[0] == NULL ? NULL : f->env_base;
 }
 
+static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
+{
+    struct fake_platform *f = ctx;
+
+    (void)pid;
+    if (!f->setup_fail_pending) {
+        return 0;
+    }
+    f->setup_fail_pending = false;
+    if (step != NULL) {
+        *step = f->setup_step != NULL ? f->setup_step : "request";
+    }
+    if (error != NULL) {
+        *error = f->setup_error;
+    }
+    return 1;
+}
+
 void fake_platform_init(struct fake_platform *f)
 {
     memset(f, 0, sizeof(*f));
@@ -372,6 +385,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.wait_events = fake_wait_events;
     f->p.next_signal = fake_next_signal;
     f->p.spawn_job = fake_spawn;
+    f->p.spawn_failure = fake_spawn_failure;
     f->p.kill_pid = fake_kill_pid;
     f->p.kill_group = fake_kill_group;
     f->p.reap = fake_reap;
@@ -384,11 +398,11 @@ void fake_platform_init(struct fake_platform *f)
 
 void fake_platform_free(struct fake_platform *f)
 {
-    f->p = (struct ld_platform){ 0 };
+    f->p = (struct platform){0};
 }
 
-void fake_add_raw_file(struct fake_platform *f, const char *path,
-    const unsigned char *data, size_t size)
+void fake_add_raw_file(struct fake_platform *f, const char *path, const unsigned char *data,
+                       size_t size)
 {
     struct fake_file *file;
 
@@ -412,8 +426,7 @@ void fake_add_file(struct fake_platform *f, const char *path, const char *text)
 }
 
 void fake_add_entry(struct fake_platform *f, const char *dir, const char *name,
-    enum ld_dir_entry_type type, uid_t uid, gid_t gid, uint32_t mode,
-    uint64_t size)
+                    enum dir_entry_type type, uid_t uid, gid_t gid, uint32_t mode, uint64_t size)
 {
     struct fake_entry *e;
 
@@ -431,8 +444,8 @@ void fake_add_entry(struct fake_platform *f, const char *dir, const char *name,
     e->size = size;
 }
 
-void fake_add_root_entry(struct fake_platform *f, const char *dir,
-    const char *name, enum ld_dir_entry_type type, uint32_t mode, uint64_t size)
+void fake_add_root_entry(struct fake_platform *f, const char *dir, const char *name,
+                         enum dir_entry_type type, uint32_t mode, uint64_t size)
 {
     fake_add_entry(f, dir, name, type, 0, 0, mode, size);
 }
@@ -444,8 +457,7 @@ void fake_add_signal(struct fake_platform *f, int sig)
     }
 }
 
-void fake_add_user(struct fake_platform *f, const char *name, uid_t uid,
-    gid_t gid)
+void fake_add_user(struct fake_platform *f, const char *name, uid_t uid, gid_t gid)
 {
     if (f->nusers < sizeof(f->users) / sizeof(f->users[0])) {
         copy_str(f->users[f->nusers].name, sizeof(f->users[0].name), name);

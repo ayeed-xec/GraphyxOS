@@ -15,26 +15,24 @@
 #include <stdio.h>
 #include <string.h>
 
-void ld_log_init(struct ld_log *log, const struct ld_platform *platform)
+void log_init(struct log *log, const struct platform *platform)
 {
     memset(log, 0, sizeof(*log));
     log->platform = platform;
 }
 
-static void emit(struct ld_log *log, enum ld_log_level level, const char *text,
-    size_t length)
+static void emit(struct log *log, enum log_level level, const char *text, size_t length)
 {
-    const struct ld_platform *p = log->platform;
+    const struct platform *p = log->platform;
 
     if (p != NULL && p->log_write != NULL) {
         p->log_write(p->ctx, level, text, length);
     }
 }
 
-void ld_logf(struct ld_log *log, enum ld_log_level level, const char *format,
-    ...)
+void log_message(struct log *log, enum log_level level, const char *format, ...)
 {
-    const struct ld_platform *p = log->platform;
+    const struct platform *p = log->platform;
     char line[LD_LOG_LINE_MAX + 1];
     uint64_t now;
     unsigned idx = (unsigned)level;

@@ -31,7 +31,7 @@ struct fake_file {
 struct fake_entry {
     char dir[128];
     char name[128];
-    enum ld_dir_entry_type type;
+    enum dir_entry_type type;
     uid_t uid;
     gid_t gid;
     uint32_t mode;
@@ -52,7 +52,7 @@ struct fake_kill {
 };
 
 struct fake_log {
-    enum ld_log_level level;
+    enum log_level level;
     char line[512];
 };
 
@@ -68,7 +68,7 @@ struct fake_group {
 };
 
 struct fake_platform {
-    struct ld_platform p;
+    struct platform p;
 
     long alloc_calls;
     long fail_at;
@@ -88,6 +88,9 @@ struct fake_platform {
     pid_t next_pid;
     int spawn_error;
     int spawn_calls;
+    bool setup_fail_pending;
+    int setup_error;
+    const char *setup_step;
     char last_program[256];
     int last_argc;
     char last_argv[4][256];
@@ -103,7 +106,7 @@ struct fake_platform {
     uid_t last_uid;
     gid_t last_gid;
     bool last_init_groups;
-    enum ld_process_type last_proc_type;
+    enum process_type last_proc_type;
 
     struct fake_kill kills[FAKE_MAX_KILLS];
     size_t nkills;
@@ -131,16 +134,14 @@ struct fake_platform {
 void fake_platform_init(struct fake_platform *f);
 void fake_platform_free(struct fake_platform *f);
 void fake_add_file(struct fake_platform *f, const char *path, const char *text);
-void fake_add_raw_file(struct fake_platform *f, const char *path,
-    const unsigned char *data, size_t size);
+void fake_add_raw_file(struct fake_platform *f, const char *path, const unsigned char *data,
+                       size_t size);
 void fake_add_entry(struct fake_platform *f, const char *dir, const char *name,
-    enum ld_dir_entry_type type, uid_t uid, gid_t gid, uint32_t mode,
-    uint64_t size);
-void fake_add_root_entry(struct fake_platform *f, const char *dir,
-    const char *name, enum ld_dir_entry_type type, uint32_t mode, uint64_t size);
+                    enum dir_entry_type type, uid_t uid, gid_t gid, uint32_t mode, uint64_t size);
+void fake_add_root_entry(struct fake_platform *f, const char *dir, const char *name,
+                         enum dir_entry_type type, uint32_t mode, uint64_t size);
 void fake_add_signal(struct fake_platform *f, int sig);
-void fake_add_user(struct fake_platform *f, const char *name, uid_t uid,
-    gid_t gid);
+void fake_add_user(struct fake_platform *f, const char *name, uid_t uid, gid_t gid);
 void fake_add_group(struct fake_platform *f, const char *name, gid_t gid);
 void fake_exit_child(struct fake_platform *f, pid_t pid, int status);
 pid_t fake_last_child(struct fake_platform *f);

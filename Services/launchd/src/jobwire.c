@@ -1,0 +1,673 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#include "jobwire.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#define JOBWIRE_MAGIC0 'G'
+#define JOBWIRE_MAGIC1 'X'
+#define JOBWIRE_MAGIC2 'J'
+#define JOBWIRE_MAGIC3 '1'
+
+enum jobwire_tag {
+    TAG_END = 0,
+    TAG_PROGRAM = 1,
+    TAG_ARG = 2,
+    TAG_ENV = 3,
+    TAG_ROOT = 4,
+    TAG_WORKING = 5,
+    TAG_UMASK = 6,
+    TAG_UID = 7,
+    TAG_GID = 8,
+    TAG_INIT_GROUPS = 9,
+    TAG_USER_NAME = 10,
+    TAG_STDIN = 11,
+    TAG_STDOUT = 12,
+    TAG_STDERR = 13,
+    TAG_LIMIT = 14,
+    TAG_NICE = 15,
+};
+
+struct buffer {
+    const struct jobwire_alloc *mem;
+    unsigned char *data;
+    size_t length;
+    size_t capacity;
+};
+
+static void put_u32(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v & 0xffu);
+    p[1] = (unsigned char)((v >> 8) & 0xffu);
+    p[2] = (unsigned char)((v >> 16) & 0xffu);
+    p[3] = (unsigned char)((v >> 24) & 0xffu);
+}
+
+static void put_u64(unsigned char *p, uint64_t v)
+{
+    unsigned i;
+
+    for (i = 0; i < 8; i++) {
+        p[i] = (unsigned char)((v >> (8u * i)) & 0xffu);
+    }
+}
+
+static uint32_t get_u32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t get_u64(const unsigned char *p)
+{
+    uint64_t v = 0;
+    unsigned i;
+
+    for (i = 0; i < 8; i++) {
+        v |= (uint64_t)p[i] << (8u * i);
+    }
+    return v;
+}
+
+static int reserve(struct buffer *b, size_t extra)
+{
+    size_t need;
+    size_t cap;
+    unsigned char *grown;
+
+    if (extra > JOBWIRE_MAX_BYTES || b->length > JOBWIRE_MAX_BYTES - extra) {
+        return E2BIG;
+    }
+    need = b->length + extra;
+    if (need <= b->capacity) {
+        return 0;
+    }
+    cap = b->capacity == 0 ? 256 : b->capacity;
+    while (cap < need) {
+        if (cap > JOBWIRE_MAX_BYTES / 2) {
+            cap = JOBWIRE_MAX_BYTES;
+            break;
+        }
+        cap *= 2;
+    }
+    grown = b->mem->realloc(b->mem->ctx, b->data, cap);
+    if (grown == NULL) {
+        return ENOMEM;
+    }
+    b->data = grown;
+    b->capacity = cap;
+    return 0;
+}
+
+static int put_frame(struct buffer *b, unsigned char tag, const unsigned char *payload,
+                     size_t length)
+{
+    int error = reserve(b, 5 + length);
+
+    if (error != 0) {
+        return error;
+    }
+    b->data[b->length++] = tag;
+    put_u32(b->data + b->length, (uint32_t)length);
+    b->length += 4;
+    if (length > 0) {
+        memcpy(b->data + b->length, payload, length);
+        b->length += length;
+    }
+    return 0;
+}
+
+static int put_string(struct buffer *b, unsigned char tag, const char *s)
+{
+    size_t length;
+
+    if (s == NULL) {
+        return 0;
+    }
+    length = strlen(s);
+    if (length > JOBWIRE_MAX_STRING) {
+        return E2BIG;
+    }
+    return put_frame(b, tag, (const unsigned char *)s, length);
+}
+
+static int put_u32_frame(struct buffer *b, unsigned char tag, uint32_t v)
+{
+    unsigned char p[4];
+
+    put_u32(p, v);
+    return put_frame(b, tag, p, sizeof(p));
+}
+
+static int put_i32_frame(struct buffer *b, unsigned char tag, int32_t v)
+{
+    unsigned char p[4];
+
+    put_u32(p, (uint32_t)v);
+    return put_frame(b, tag, p, sizeof(p));
+}
+
+static int put_limit(struct buffer *b, int key, const struct jobwire_limit *limit)
+{
+    unsigned char p[19];
+
+    memset(p, 0, sizeof(p));
+    p[0] = (unsigned char)key;
+    p[1] = (unsigned char)((limit->have_soft ? 1u : 0u) | (limit->have_hard ? 2u : 0u));
+    put_u64(p + 2, (uint64_t)limit->soft);
+    put_u64(p + 11, (uint64_t)limit->hard);
+    return put_frame(b, TAG_LIMIT, p, sizeof(p));
+}
+
+int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *spec,
+                   unsigned char **bytes, size_t *length)
+{
+    struct buffer b;
+    size_t i;
+    int error;
+
+    if (mem == NULL || spec == NULL || bytes == NULL || length == NULL || spec->program == NULL ||
+        spec->program[0] != '/' || spec->argv == NULL || spec->argv[0] == NULL ||
+        (spec->umask_set && spec->umask_value > 0777)) {
+        return EINVAL;
+    }
+    memset(&b, 0, sizeof(b));
+    b.mem = mem;
+    error = reserve(&b, 4);
+    if (error == 0) {
+        b.data[b.length++] = JOBWIRE_MAGIC0;
+        b.data[b.length++] = JOBWIRE_MAGIC1;
+        b.data[b.length++] = JOBWIRE_MAGIC2;
+        b.data[b.length++] = JOBWIRE_MAGIC3;
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_PROGRAM, spec->program);
+    }
+    for (i = 0; error == 0 && spec->argv[i] != NULL; i++) {
+        if (i >= JOBWIRE_MAX_ARGS) {
+            error = E2BIG;
+            break;
+        }
+        error = put_string(&b, TAG_ARG, spec->argv[i]);
+    }
+    if (error == 0 && spec->envp != NULL) {
+        for (i = 0; spec->envp[i] != NULL; i++) {
+            if (i >= JOBWIRE_MAX_ENV) {
+                error = E2BIG;
+                break;
+            }
+            error = put_string(&b, TAG_ENV, spec->envp[i]);
+        }
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_ROOT, spec->root_directory);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_WORKING, spec->working_directory);
+    }
+    if (error == 0 && spec->umask_set) {
+        error = put_u32_frame(&b, TAG_UMASK, spec->umask_value);
+    }
+    if (error == 0 && spec->user_set) {
+        error = put_u32_frame(&b, TAG_UID, spec->uid);
+    }
+    if (error == 0 && spec->group_set) {
+        error = put_u32_frame(&b, TAG_GID, spec->gid);
+    }
+    if (error == 0 && spec->init_groups) {
+        unsigned char one = 1;
+
+        error = put_frame(&b, TAG_INIT_GROUPS, &one, 1);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_USER_NAME, spec->user_name);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_STDIN, spec->stdin_path);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_STDOUT, spec->stdout_path);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_STDERR, spec->stderr_path);
+    }
+    for (i = 0; error == 0 && i < JOBWIRE_LIMIT_COUNT; i++) {
+        if (spec->limits[i].have_soft || spec->limits[i].have_hard) {
+            error = put_limit(&b, (int)i, &spec->limits[i]);
+        }
+    }
+    if (error == 0 && spec->nice_set) {
+        error = put_i32_frame(&b, TAG_NICE, spec->nice_value);
+    }
+    if (error == 0) {
+        error = put_frame(&b, TAG_END, NULL, 0);
+    }
+    if (error != 0) {
+        mem->free(mem->ctx, b.data);
+        return error;
+    }
+    *bytes = b.data;
+    *length = b.length;
+    return 0;
+}
+
+static int dup_bytes(const struct jobwire_alloc *mem, const unsigned char *p, size_t length,
+                     char **out)
+{
+    char *s;
+
+    if (length > JOBWIRE_MAX_STRING || memchr(p, '\0', length) != NULL) {
+        return EPROTO;
+    }
+    s = mem->alloc(mem->ctx, length + 1);
+    if (s == NULL) {
+        return ENOMEM;
+    }
+    if (length > 0) {
+        memcpy(s, p, length);
+    }
+    s[length] = '\0';
+    *out = s;
+    return 0;
+}
+
+static int set_text(const struct jobwire_alloc *mem, const unsigned char *p, size_t length,
+                    const char **field)
+{
+    char *s = NULL;
+    int error;
+
+    if (*field != NULL) {
+        return EPROTO;
+    }
+    error = dup_bytes(mem, p, length, &s);
+    if (error != 0) {
+        return error;
+    }
+    *field = s;
+    return 0;
+}
+
+static int add_string(const struct jobwire_alloc *mem, const unsigned char *p, size_t length,
+                      char **array, size_t max, size_t *n)
+{
+    char *s = NULL;
+    int error;
+
+    if (*n >= max) {
+        return E2BIG;
+    }
+    error = dup_bytes(mem, p, length, &s);
+    if (error != 0) {
+        return error;
+    }
+    array[*n] = s;
+    *n += 1;
+    return 0;
+}
+
+static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *payload,
+                        size_t length, unsigned char tag, struct jobwire_spec *spec, char **argv,
+                        size_t *nargv, char **envp, size_t *nenvp)
+{
+    switch (tag) {
+    case TAG_PROGRAM:
+        return set_text(mem, payload, length, &spec->program);
+    case TAG_ARG:
+        return add_string(mem, payload, length, argv, JOBWIRE_MAX_ARGS, nargv);
+    case TAG_ENV:
+        return add_string(mem, payload, length, envp, JOBWIRE_MAX_ENV, nenvp);
+    case TAG_ROOT:
+        return set_text(mem, payload, length, &spec->root_directory);
+    case TAG_WORKING:
+        return set_text(mem, payload, length, &spec->working_directory);
+    case TAG_USER_NAME:
+        return set_text(mem, payload, length, &spec->user_name);
+    case TAG_STDIN:
+        return set_text(mem, payload, length, &spec->stdin_path);
+    case TAG_STDOUT:
+        return set_text(mem, payload, length, &spec->stdout_path);
+    case TAG_STDERR:
+        return set_text(mem, payload, length, &spec->stderr_path);
+    case TAG_UMASK:
+        if (length != 4 || spec->umask_set) {
+            return EPROTO;
+        }
+        spec->umask_set = true;
+        spec->umask_value = get_u32(payload);
+        return 0;
+    case TAG_UID:
+        if (length != 4 || spec->user_set) {
+            return EPROTO;
+        }
+        spec->user_set = true;
+        spec->uid = get_u32(payload);
+        return 0;
+    case TAG_GID:
+        if (length != 4 || spec->group_set) {
+            return EPROTO;
+        }
+        spec->group_set = true;
+        spec->gid = get_u32(payload);
+        return 0;
+    case TAG_INIT_GROUPS:
+        if (length != 1 || payload[0] > 1 || spec->init_groups) {
+            return EPROTO;
+        }
+        spec->init_groups = payload[0] != 0;
+        return 0;
+    case TAG_NICE:
+        if (length != 4 || spec->nice_set) {
+            return EPROTO;
+        }
+        spec->nice_set = true;
+        spec->nice_value = (int32_t)get_u32(payload);
+        return 0;
+    case TAG_LIMIT: {
+        int key;
+        struct jobwire_limit *limit;
+
+        if (length != 19) {
+            return EPROTO;
+        }
+        key = payload[0];
+        if (key < 0 || key >= JOBWIRE_LIMIT_COUNT || (payload[1] & ~3u) != 0) {
+            return EPROTO;
+        }
+        limit = &spec->limits[key];
+        if (limit->have_soft || limit->have_hard) {
+            return EPROTO;
+        }
+        limit->have_soft = (payload[1] & 1u) != 0;
+        limit->have_hard = (payload[1] & 2u) != 0;
+        limit->soft = (int64_t)get_u64(payload + 2);
+        limit->hard = (int64_t)get_u64(payload + 11);
+        return 0;
+    }
+    default:
+        return EPROTO;
+    }
+}
+
+int jobwire_decode(const struct jobwire_alloc *mem, const unsigned char *bytes, size_t length,
+                   struct jobwire_spec *spec)
+{
+    char **argv = NULL;
+    char **envp = NULL;
+    size_t nargv = 0;
+    size_t nenvp = 0;
+    size_t off;
+    size_t i;
+    int error = 0;
+
+    if (mem == NULL || spec == NULL || bytes == NULL) {
+        return EINVAL;
+    }
+    memset(spec, 0, sizeof(*spec));
+    if (length < 4 || length > JOBWIRE_MAX_BYTES) {
+        return EPROTO;
+    }
+    if (bytes[0] != JOBWIRE_MAGIC0 || bytes[1] != JOBWIRE_MAGIC1 || bytes[2] != JOBWIRE_MAGIC2 ||
+        bytes[3] != JOBWIRE_MAGIC3) {
+        return EPROTO;
+    }
+    argv = mem->alloc(mem->ctx, (JOBWIRE_MAX_ARGS + 1) * sizeof(*argv));
+    envp = mem->alloc(mem->ctx, (JOBWIRE_MAX_ENV + 1) * sizeof(*envp));
+    if (argv == NULL || envp == NULL) {
+        mem->free(mem->ctx, argv);
+        mem->free(mem->ctx, envp);
+        return ENOMEM;
+    }
+    memset(argv, 0, (JOBWIRE_MAX_ARGS + 1) * sizeof(*argv));
+    memset(envp, 0, (JOBWIRE_MAX_ENV + 1) * sizeof(*envp));
+    off = 4;
+    for (;;) {
+        unsigned char tag;
+        size_t frame;
+
+        if (off + 5 > length) {
+            error = EPROTO;
+            break;
+        }
+        tag = bytes[off];
+        frame = get_u32(bytes + off + 1);
+        off += 5;
+        if (frame > length - off) {
+            error = EPROTO;
+            break;
+        }
+        if (tag == TAG_END) {
+            if (frame != 0 || off != length) {
+                error = EPROTO;
+            }
+            break;
+        }
+        error = decode_frame(mem, bytes + off, frame, tag, spec, argv, &nargv, envp, &nenvp);
+        off += frame;
+        if (error != 0) {
+            break;
+        }
+    }
+    if (error == 0 && (spec->program == NULL || spec->program[0] != '/' || nargv == 0)) {
+        error = EPROTO;
+    }
+    if (error != 0) {
+        for (i = 0; i < nargv; i++) {
+            mem->free(mem->ctx, argv[i]);
+        }
+        for (i = 0; i < nenvp; i++) {
+            mem->free(mem->ctx, envp[i]);
+        }
+        mem->free(mem->ctx, argv);
+        mem->free(mem->ctx, envp);
+        jobwire_spec_free(mem, spec);
+        return error;
+    }
+    spec->argv = (const char *const *)argv;
+    spec->envp = (const char *const *)envp;
+    return 0;
+}
+
+void jobwire_spec_free(const struct jobwire_alloc *mem, struct jobwire_spec *spec)
+{
+    size_t i;
+
+    if (mem == NULL || spec == NULL) {
+        return;
+    }
+    if (spec->argv != NULL) {
+        for (i = 0; spec->argv[i] != NULL; i++) {
+            mem->free(mem->ctx, (void *)spec->argv[i]);
+        }
+        mem->free(mem->ctx, (void *)spec->argv);
+    }
+    if (spec->envp != NULL) {
+        for (i = 0; spec->envp[i] != NULL; i++) {
+            mem->free(mem->ctx, (void *)spec->envp[i]);
+        }
+        mem->free(mem->ctx, (void *)spec->envp);
+    }
+    mem->free(mem->ctx, (void *)spec->program);
+    mem->free(mem->ctx, (void *)spec->root_directory);
+    mem->free(mem->ctx, (void *)spec->working_directory);
+    mem->free(mem->ctx, (void *)spec->user_name);
+    mem->free(mem->ctx, (void *)spec->stdin_path);
+    mem->free(mem->ctx, (void *)spec->stdout_path);
+    mem->free(mem->ctx, (void *)spec->stderr_path);
+    memset(spec, 0, sizeof(*spec));
+}
+
+int jobwire_read_fd(int fd, const struct jobwire_alloc *mem, unsigned char **bytes, size_t *length)
+{
+    unsigned char *buf = NULL;
+    size_t cap = 0;
+    size_t len = 0;
+
+    for (;;) {
+        ssize_t n;
+
+        if (len == cap) {
+            unsigned char *grown;
+            size_t next = cap == 0 ? 1024 : cap * 2;
+
+            if (next > JOBWIRE_MAX_BYTES + 1u) {
+                next = JOBWIRE_MAX_BYTES + 1u;
+            }
+            if (next <= cap) {
+                mem->free(mem->ctx, buf);
+                return E2BIG;
+            }
+            grown = mem->realloc(mem->ctx, buf, next);
+            if (grown == NULL) {
+                mem->free(mem->ctx, buf);
+                return ENOMEM;
+            }
+            buf = grown;
+            cap = next;
+        }
+        n = read(fd, buf + len, cap - len);
+        if (n < 0) {
+            int error;
+
+            if (errno == EINTR) {
+                continue;
+            }
+            error = errno;
+            mem->free(mem->ctx, buf);
+            return error;
+        }
+        if (n == 0) {
+            break;
+        }
+        len += (size_t)n;
+        if (len > JOBWIRE_MAX_BYTES) {
+            mem->free(mem->ctx, buf);
+            return E2BIG;
+        }
+    }
+    *bytes = buf;
+    *length = len;
+    return 0;
+}
+
+int jobwire_write_all(int fd, const unsigned char *bytes, size_t length)
+{
+    size_t off = 0;
+
+    while (off < length) {
+        ssize_t n = write(fd, bytes + off, length - off);
+
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return errno;
+        }
+        if (n == 0) {
+            return EIO;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+const char *jobwire_step_name(enum jobwire_step step)
+{
+    switch (step) {
+    case JOBWIRE_STEP_REQUEST:
+        return "request";
+    case JOBWIRE_STEP_ROOT:
+        return "root";
+    case JOBWIRE_STEP_WORKING:
+        return "working";
+    case JOBWIRE_STEP_LIMITS:
+        return "limits";
+    case JOBWIRE_STEP_NICE:
+        return "nice";
+    case JOBWIRE_STEP_UMASK:
+        return "umask";
+    case JOBWIRE_STEP_GROUPS:
+        return "groups";
+    case JOBWIRE_STEP_USER:
+        return "user";
+    case JOBWIRE_STEP_STDIN:
+        return "stdin";
+    case JOBWIRE_STEP_STDOUT:
+        return "stdout";
+    case JOBWIRE_STEP_STDERR:
+        return "stderr";
+    case JOBWIRE_STEP_EXEC:
+        return "exec";
+    default:
+        return "unknown";
+    }
+}
+
+int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity)
+{
+    int n;
+
+    if (buffer == NULL || capacity == 0) {
+        return -1;
+    }
+    n = snprintf(buffer, capacity, JOBWIRE_FAIL_PREFIX "%d %d\n", (int)step, error);
+    if (n < 0 || (size_t)n >= capacity) {
+        return -1;
+    }
+    return n;
+}
+
+static bool take_uint(const char **cursor, int *out)
+{
+    const char *p = *cursor;
+    long v = 0;
+    unsigned digits = 0;
+
+    while (*p >= '0' && *p <= '9') {
+        v = v * 10 + (*p - '0');
+        if (v > 1000000) {
+            return false;
+        }
+        p++;
+        digits++;
+    }
+    if (digits == 0) {
+        return false;
+    }
+    *out = (int)v;
+    *cursor = p;
+    return true;
+}
+
+int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
+                          int *error)
+{
+    char text[64];
+    const char *p;
+    int a = 0;
+    int b = 0;
+
+    if (length == 0 || length >= sizeof(text)) {
+        return -1;
+    }
+    memcpy(text, bytes, length);
+    text[length] = '\0';
+    if (strncmp(text, JOBWIRE_FAIL_PREFIX, sizeof(JOBWIRE_FAIL_PREFIX) - 1) != 0) {
+        return -1;
+    }
+    p = text + sizeof(JOBWIRE_FAIL_PREFIX) - 1;
+    if (!take_uint(&p, &a) || *p != ' ') {
+        return -1;
+    }
+    p++;
+    if (!take_uint(&p, &b) || p[0] != '\n' || p[1] != '\0' || a < JOBWIRE_STEP_REQUEST ||
+        a > JOBWIRE_STEP_EXEC) {
+        return -1;
+    }
+    *step = (enum jobwire_step)a;
+    *error = b;
+    return 0;
+}

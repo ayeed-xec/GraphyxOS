@@ -30,13 +30,13 @@
 #define LD_DEFAULT_EXIT_TIMEOUT_MS 20000u
 #define LD_MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
 
-enum ld_log_level {
+enum log_level {
     LD_LOG_INFO,
     LD_LOG_NOTE,
     LD_LOG_ERROR,
 };
 
-enum ld_state {
+enum state {
     LD_STATE_LOADED,
     LD_STATE_WAITING,
     LD_STATE_SPAWNING,
@@ -47,7 +47,7 @@ enum ld_state {
     LD_STATE_REMOVED,
 };
 
-enum ld_event {
+enum event {
     LD_EV_LOAD,
     LD_EV_START,
     LD_EV_SPAWN_OK,
@@ -70,7 +70,7 @@ enum ld_event {
     LD_EV_COUNT
 };
 
-enum ld_rlimit_key {
+enum rlimit_key {
     LD_RLIMIT_CORE,
     LD_RLIMIT_CPU,
     LD_RLIMIT_DATA,
@@ -83,14 +83,14 @@ enum ld_rlimit_key {
     LD_RLIMIT_COUNT,
 };
 
-struct ld_limit {
+struct limit {
     bool have_soft;
     int64_t soft;
     bool have_hard;
     int64_t hard;
 };
 
-enum ld_process_type {
+enum process_type {
     LD_PROC_STANDARD,
     LD_PROC_BACKGROUND,
     LD_PROC_ADAPTIVE,
@@ -98,7 +98,7 @@ enum ld_process_type {
 };
 
 /* Allocation hooks; every allocation of the core goes through these. */
-struct ld_alloc {
+struct alloc {
     void *ctx;
     void *(*alloc)(void *ctx, size_t size);
     void *(*realloc)(void *ctx, void *ptr, size_t size);
@@ -107,7 +107,7 @@ struct ld_alloc {
 
 /* ---- property lists (plist.c) ---- */
 
-enum ld_plist_type {
+enum plist_type {
     LD_PLIST_DICT,
     LD_PLIST_ARRAY,
     LD_PLIST_STRING,
@@ -118,16 +118,16 @@ enum ld_plist_type {
     LD_PLIST_DATE,
 };
 
-struct ld_plist {
-    enum ld_plist_type type;
+struct plist {
+    enum plist_type type;
     union {
         struct {
             char **keys;
-            struct ld_plist **values;
+            struct plist **values;
             size_t count;
         } dict;
         struct {
-            struct ld_plist **items;
+            struct plist **items;
             size_t count;
         } array;
         struct {
@@ -151,21 +151,19 @@ struct ld_plist {
  * LD_MAX_PLIST_COUNT and LD_MAX_STRING. Returns NULL on any failure, with
  * *why set to a static reason when why is not NULL.
  */
-struct ld_plist *ld_plist_parse(const struct ld_alloc *mem,
-    const unsigned char *bytes, size_t length, const char **why);
-void ld_plist_free(const struct ld_alloc *mem, struct ld_plist *plist);
-const struct ld_plist *ld_plist_dict_get(const struct ld_plist *dict,
-    const char *key);
+struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, size_t length,
+                          const char **why);
+void plist_free(const struct alloc *mem, struct plist *plist);
+const struct plist *plist_dict_get(const struct plist *dict, const char *key);
 /* Serialises as an XML property list; *length set; NULL on OOM or too big. */
-char *ld_plist_write_xml(const struct ld_alloc *mem, const struct ld_plist *plist,
-    size_t *length);
+char *plist_write_xml(const struct alloc *mem, const struct plist *plist, size_t *length);
 
 /* ---- definitions and spawn requests ---- */
 
-struct ld_definition {
+struct definition {
     char label[LD_LABEL_MAX];
     char *program; /* absolute path of the executable */
-    char **argv; /* argv[0..nargv-1], then NULL */
+    char **argv;   /* argv[0..nargv-1], then NULL */
     size_t nargv;
     char **envp; /* "NAME=value", then NULL */
     size_t nenvp;
@@ -178,13 +176,14 @@ struct ld_definition {
     bool group_set;
     gid_t gid;
     bool init_groups;
+    char *user_name; /* UserName from the plist, or NULL */
     char *stdin_path;
     char *stdout_path;
     char *stderr_path;
-    struct ld_limit limits[LD_RLIMIT_COUNT];
+    struct limit limits[LD_RLIMIT_COUNT];
     bool nice_set;
     int nice_value;
-    enum ld_process_type process_type;
+    enum process_type process_type;
     bool run_at_load;
     bool keep_alive;
     bool disabled;
@@ -194,7 +193,7 @@ struct ld_definition {
     uint64_t exit_timeout_ms; /* 0: no deadline */
 };
 
-struct ld_spawn_request {
+struct spawn_request {
     char **argv; /* borrowed from the definition */
     char **envp; /* owned by the request */
     const char *program;
@@ -207,24 +206,25 @@ struct ld_spawn_request {
     bool group_set;
     gid_t gid;
     bool init_groups;
+    const char *user_name;
     const gid_t *groups;
     size_t ngroups;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
-    struct ld_limit limits[LD_RLIMIT_COUNT];
+    struct limit limits[LD_RLIMIT_COUNT];
     bool nice_set;
     int nice_value;
-    enum ld_process_type process_type;
+    enum process_type process_type;
 };
 
 /* ---- services (service.c) ---- */
 
-enum ld_action {
+enum action {
     LD_ACT_NONE = 0,
-    LD_ACT_SPAWN = 1u << 0, /* spawn the job now */
-    LD_ACT_SIGTERM = 1u << 1, /* SIGTERM to the job's group */
-    LD_ACT_SIGKILL = 1u << 2, /* SIGKILL to the job and its group */
+    LD_ACT_SPAWN = 1u << 0,      /* spawn the job now */
+    LD_ACT_SIGTERM = 1u << 1,    /* SIGTERM to the job's group */
+    LD_ACT_SIGKILL = 1u << 2,    /* SIGKILL to the job and its group */
     LD_ACT_KILL_GROUP = 1u << 3, /* SIGKILL to (-pgid), job already gone */
     LD_ACT_ARM_THROTTLE = 1u << 4,
     LD_ACT_ARM_EXIT_TIMEOUT = 1u << 5,
@@ -232,10 +232,10 @@ enum ld_action {
     LD_ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
 };
 
-struct ld_service {
-    struct ld_service *next;
-    struct ld_definition def;
-    enum ld_state state;
+struct service {
+    struct service *next;
+    struct definition def;
+    enum state state;
 
     pid_t pid;
     pid_t pgid;
@@ -250,26 +250,27 @@ struct ld_service {
     unsigned runs;
     unsigned crashes;
 
-    bool pending_start; /* a start is wanted once the current run ends */
-    bool stop_requested; /* exiting because of stop */
-    bool remove_requested; /* exiting because of remove */
+    bool pending_start;        /* a start is wanted once the current run ends */
+    bool stop_requested;       /* exiting because of stop */
+    bool remove_requested;     /* exiting because of remove */
     bool disabled_by_override; /* L3; the flag exists from L1 */
-    bool disabled_flag; /* Disabled set while running/spawning */
-    bool killed_by_us; /* SIGKILL sent after ExitTimeOut */
-    bool spent; /* LaunchOnlyOnce and it has run */
-    bool keep_alive_demand; /* L4 dictionary conditions */
+    bool disabled_flag;        /* Disabled set while running/spawning */
+    bool killed_by_us;         /* SIGKILL sent after ExitTimeOut */
+    bool spent;                /* LaunchOnlyOnce and it has run */
+    bool keep_alive_demand;    /* L4 dictionary conditions */
 
-    enum ld_event ignore_event;
-    enum ld_state ignore_state;
+    enum event ignore_event;
+    enum state ignore_state;
     bool ignore_logged;
 };
 
-struct ld_event_arg {
+struct event_arg {
     uint64_t now_ms;
     pid_t pid;
     int status;
     int signal;
     int error;
+    const char *spawn_step;
     bool retry;
 };
 
@@ -278,22 +279,22 @@ struct ld_event_arg {
 #define LD_LOG_LINE_MAX 400
 #define LD_LOG_BURST 100u /* lines per level per second */
 
-struct ld_log {
-    const struct ld_platform *platform;
+struct log {
+    const struct platform *platform;
     uint64_t window_ms[3];
     unsigned count[3];
     unsigned suppressed[3];
 };
 
-void ld_log_init(struct ld_log *log, const struct ld_platform *platform);
-void ld_logf(struct ld_log *log, enum ld_log_level level, const char *format, ...)
+void log_init(struct log *log, const struct platform *platform);
+void log_message(struct log *log, enum log_level level, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 
 /* ---- services ---- */
 
-const char *ld_state_name(enum ld_state state);
-const char *ld_event_name(enum ld_event event);
-void ld_definition_free(const struct ld_alloc *mem, struct ld_definition *def);
+const char *state_name(enum state state);
+const char *event_name(enum event event);
+void definition_free(const struct alloc *mem, struct definition *def);
 
 /*
  * Turns a parsed plist into a definition. Returns 0 and fills *def on success;
@@ -301,72 +302,71 @@ void ld_definition_free(const struct ld_alloc *mem, struct ld_definition *def);
  * logged and ignored; a wrong-type or out-of-range value rejects that one key
  * with a log, except Label/Program/ProgramArguments which reject the job.
  */
-int ld_definition_from_plist(const struct ld_platform *platform,
-    struct ld_log *log, const struct ld_plist *plist, struct ld_definition *def);
+int definition_from_plist(const struct platform *platform, struct log *log,
+                          const struct plist *plist, struct definition *def);
 
-void ld_service_init(struct ld_service *service, struct ld_definition *def);
-uint32_t ld_service_event(struct ld_service *service, enum ld_event event,
-    const struct ld_event_arg *arg, struct ld_log *log);
-uint64_t ld_service_next_deadline(const struct ld_service *service);
+void service_init(struct service *service, struct definition *def);
+uint32_t service_event(struct service *service, enum event event, const struct event_arg *arg,
+                       struct log *log);
+uint64_t service_next_deadline(const struct service *service);
 
 /* ---- spawn requests (spawn.c) ---- */
 
-int ld_spawn_request_build(const struct ld_platform *platform,
-    const struct ld_definition *def, struct ld_spawn_request *req);
-void ld_spawn_request_free(const struct ld_alloc *mem, struct ld_spawn_request *req);
+int spawn_request_build(const struct platform *platform, const struct definition *def,
+                        struct spawn_request *req);
+void spawn_request_free(const struct alloc *mem, struct spawn_request *req);
 
 /* ---- domains (domain.c) ---- */
 
-enum ld_domain_kind {
+enum domain_kind {
     LD_DOMAIN_SYSTEM,
     LD_DOMAIN_USER,
     LD_DOMAIN_GUI,
     LD_DOMAIN_PID,
 };
 
-struct ld_domain {
-    enum ld_domain_kind kind;
+struct domain {
+    enum domain_kind kind;
     union {
         uid_t uid;
         pid_t pid;
     } owner;
-    struct ld_service *services;
+    struct service *services;
     size_t count;
     unsigned generation;
 };
 
-struct ld_platform_ext;
+struct platform_ext;
 
-void ld_domain_init_system(struct ld_domain *domain);
-void ld_domain_free(const struct ld_alloc *mem, struct ld_domain *domain);
-struct ld_service *ld_domain_find(struct ld_domain *domain, const char *label);
+void domain_init_system(struct domain *domain);
+void domain_free(const struct alloc *mem, struct domain *domain);
+struct service *domain_find(struct domain *domain, const char *label);
 /* Unlinks service from its domain and frees it. */
-void ld_domain_remove(struct ld_domain *domain, const struct ld_alloc *mem,
-    struct ld_service *service);
+void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
  * Loads every launchd property list in one directory into the domain. Calls
- * ld_service_event(service, LD_EV_LOAD, ...) for each one that parsed and
+ * service_event(service, LD_EV_LOAD, ...) for each one that parsed and
  * passed the owner/mode/type checks. Returns the number loaded.
  */
-int ld_domain_load_dir(const struct ld_platform *platform, struct ld_log *log,
-    struct ld_domain *domain, const char *path, uint64_t now_ms);
+int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,
+                    const char *path, uint64_t now_ms);
 
 /* ---- runtime (runtime.c) ---- */
 
-struct ld_timer {
-    struct ld_timer *next;
-    struct ld_service *service;
+struct timer {
+    struct timer *next;
+    struct service *service;
     uint64_t deadline_ms;
-    enum ld_event event;
+    enum event event;
     bool armed;
 };
 
-struct ld_runtime {
-    const struct ld_platform *platform;
-    struct ld_alloc mem;
-    struct ld_log log;
-    struct ld_domain system;
-    struct ld_timer *timers;
+struct runtime {
+    const struct platform *platform;
+    struct alloc mem;
+    struct log log;
+    struct domain system;
+    struct timer *timers;
     bool shutting_down;
     unsigned loop_turns;
 
@@ -375,19 +375,19 @@ struct ld_runtime {
     size_t nload_paths;
 };
 
-int ld_runtime_init(struct ld_runtime *rt, const struct ld_platform *platform,
-    const char *const *load_paths, size_t nload_paths);
-void ld_runtime_free(struct ld_runtime *rt);
+int runtime_init(struct runtime *rt, const struct platform *platform, const char *const *load_paths,
+                 size_t nload_paths);
+void runtime_free(struct runtime *rt);
 /* Loads the configured directories; returns the number of jobs loaded. */
-int ld_runtime_load(struct ld_runtime *rt);
+int runtime_load(struct runtime *rt);
 /* Runs one turn of the loop; timeout_ms bounds the wait. */
-void ld_runtime_turn(struct ld_runtime *rt, int timeout_ms);
+void runtime_turn(struct runtime *rt, int timeout_ms);
 /* Runs until shutting_down or turns reach max_turns (0: forever). */
-void ld_runtime_run(struct ld_runtime *rt, unsigned long max_turns);
+void runtime_run(struct runtime *rt, unsigned long max_turns);
 /* Injects an event into a service by label, for tests and the control link. */
-uint32_t ld_runtime_event(struct ld_runtime *rt, struct ld_service *service,
-    enum ld_event event, const struct ld_event_arg *arg);
+uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
+                       const struct event_arg *arg);
 /* Sets the timers the service's state asks for. */
-void ld_runtime_sync_timers(struct ld_runtime *rt, struct ld_service *service);
+void runtime_sync_timers(struct runtime *rt, struct service *service);
 
 #endif
