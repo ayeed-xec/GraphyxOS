@@ -54,12 +54,13 @@
 #define POOL_BITMAPS 16u
 #define NONE 0xffffu
 
-/* Where the space manager's variable part starts; it holds one address for each CIB. */
+/* Where the space manager's variable part starts; the four arrays follow it:
+ * one xid per bitmap block, one bitmap slot per block, one next link per
+ * ring slot, then the CIB addresses (or the CAB addresses once there are
+ * CABs). */
 #define SPACEMAN_XIDS 2520u
-#define SPACEMAN_BITMAPS 2528u
-#define SPACEMAN_NEXT 2536u
-#define SPACEMAN_CIBS 2568u
-#define MAX_CIBS ((BLOCK - SPACEMAN_CIBS - 8) / 8)
+#define SPACEMAN_CAB_HEADER 40u
+#define POOL_BITMAP_BLOCKS 64u
 
 enum {
     SPACEMAN_OID = 1024,
@@ -1015,6 +1016,8 @@ struct layout {
     uint64_t blocks;
     uint64_t chunks;
     uint32_t cibs;
+    uint32_t cabs;
+    uint32_t pool_bitmap_blocks;
     uint32_t descriptors;
     uint32_t data;
     uint32_t volumes;
@@ -1058,10 +1061,16 @@ static struct layout lay_out(uint64_t blocks)
     uint32_t records = 32, objects;
 
     l.chunks = (blocks + BLOCKS_PER_CHUNK - 1) / BLOCKS_PER_CHUNK;
-    if (l.chunks > (uint64_t)MAX_CIBS * CHUNKS_PER_CIB || l.chunks * 3 > BLOCKS_PER_CHUNK / 2)
+    if (l.chunks > UINT32_MAX)
         die("the volume is too large");
     l.cibs = (uint32_t)((l.chunks + CHUNKS_PER_CIB - 1) / CHUNKS_PER_CIB);
-    l.pool_blocks = 3 * (l.chunks + l.cibs);
+    l.cabs = l.cibs <= CIBS_PER_CAB ? 0 : (l.cibs + CIBS_PER_CAB - 1) / CIBS_PER_CAB;
+    l.pool_blocks = 3 * (l.chunks + l.cibs + l.cabs);
+    l.pool_bitmap_blocks = (uint32_t)((l.pool_blocks + BLOCKS_PER_CHUNK - 1) / BLOCKS_PER_CHUNK);
+    if (l.pool_bitmap_blocks == 0 || l.pool_bitmap_blocks > POOL_BITMAP_BLOCKS ||
+        SPACEMAN_XIDS + 40ull * l.pool_bitmap_blocks + 8ull * (l.cabs != 0 ? l.cabs : l.cibs) >
+            BLOCK)
+        die("the volume is too large");
     l.volumes = (uint32_t)((blocks + BLOCKS_PER_VOLUME - 1) / BLOCKS_PER_VOLUME);
     if (l.volumes > APFS_NX_MAX_FILE_SYSTEMS)
         l.volumes = APFS_NX_MAX_FILE_SYSTEMS;
@@ -1076,7 +1085,7 @@ static struct layout lay_out(uint64_t blocks)
     l.data = CHECKPOINTS * objects;
     l.descriptors = CHECKPOINTS * ((objects + MAP_OBJECTS - 1) / MAP_OBJECTS + 1);
     l.pool_bitmaps = 1 + (uint64_t)l.descriptors + l.data;
-    l.pool = l.pool_bitmaps + POOL_BITMAPS;
+    l.pool = l.pool_bitmaps + (uint64_t)POOL_BITMAPS * l.pool_bitmap_blocks;
     l.content = l.pool + l.pool_blocks;
     return l;
 }
@@ -1145,6 +1154,15 @@ static void set_bits(unsigned char *bits, uint64_t count)
         bits[count / 8] = (unsigned char)((1u << count % 8) - 1);
 }
 
+struct sm_cab {
+    uint32_t index;
+    uint32_t count;
+    uint64_t entries[CIBS_PER_CAB];
+};
+
+_Static_assert(sizeof(struct apfs_obj_phys) + sizeof(struct sm_cab) == BLOCK,
+               "a chunk address block");
+
 /* Every block before `used` is in use, and none after it. */
 static void write_space(const struct layout *l, uint64_t used)
 {
@@ -1153,40 +1171,52 @@ static void write_space(const struct layout *l, uint64_t used)
         unsigned char bytes[BLOCK];
     } u;
     static unsigned char bits[BLOCK];
+    static unsigned char poolbits[BLOCK * POOL_BITMAP_BLOCKS];
     struct spaceman *s = &u.s;
-    uint64_t *cib_addresses = (uint64_t *)(u.bytes + SPACEMAN_CIBS);
-    uint16_t *next = (uint16_t *)(u.bytes + SPACEMAN_NEXT);
+    const uint32_t sblocks = l->pool_bitmap_blocks;
+    const uint32_t slots = POOL_BITMAPS * sblocks;
+    const uint64_t xo = SPACEMAN_XIDS;
+    const uint64_t bo = xo + 8ull * sblocks;
+    const uint64_t no = bo + ((2ull * sblocks + 7u) & ~7ull);
+    const uint64_t ao = no + 32ull * sblocks;
+    uint64_t *addresses = (uint64_t *)(u.bytes + ao);
+    uint16_t *next = (uint16_t *)(u.bytes + no);
     const uint64_t used_chunks = (used + BLOCKS_PER_CHUNK - 1) / BLOCKS_PER_CHUNK;
+    const uint64_t pool_used = (uint64_t)l->cibs + l->cabs + used_chunks;
 
+    memset(&u, 0, sizeof(u));
     s->block_size = BLOCK;
     s->blocks_per_chunk = BLOCKS_PER_CHUNK;
     s->chunks_per_cib = CHUNKS_PER_CIB;
     s->cibs_per_cab = CIBS_PER_CAB;
-    s->devices[0] = (struct spaceman_device){l->blocks,        l->chunks,     l->cibs, 0,
-                                             l->blocks - used, SPACEMAN_CIBS, 0,       0};
-    s->devices[1].addresses = SPACEMAN_CIBS + 8 * l->cibs;
+    s->devices[0] = (struct spaceman_device){l->blocks,        l->chunks,    l->cibs, l->cabs,
+                                             l->blocks - used, (uint32_t)ao, 0,       0};
+    s->devices[1].addresses = (uint32_t)(ao + 8ull * l->cibs);
     s->flags = 1; /* SM_FLAG_VERSIONED */
     s->pool_multiplier = POOL_BITMAPS;
     s->pool_blocks = l->pool_blocks;
-    s->pool_bitmap_size = 1;
-    s->pool_bitmap_count = POOL_BITMAPS;
+    s->pool_bitmap_size = sblocks;
+    s->pool_bitmap_count = slots;
     s->pool_bitmaps = l->pool_bitmaps;
     s->pool = l->pool;
     s->queues[0].tree = POOL_QUEUE_OID;
     s->queues[0].node_limit = (uint16_t)l->pool_queue;
     s->queues[1].tree = MAIN_QUEUE_OID;
     s->queues[1].node_limit = (uint16_t)l->main_queue;
-    s->pool_xids = SPACEMAN_XIDS;
-    s->pool_current = SPACEMAN_BITMAPS;
-    s->pool_next = SPACEMAN_NEXT;
+    s->pool_xids = (uint32_t)xo;
+    s->pool_current = (uint32_t)bo;
+    s->pool_next = (uint32_t)no;
     s->version = 1;
     s->size = SPACEMAN_XIDS;
-    /* The first pool bitmap is the current one; the others are a list, first to last. */
-    *(uint64_t *)(u.bytes + SPACEMAN_XIDS) = XID;
-    s->pool_free_head = 1;
-    s->pool_free_tail = POOL_BITMAPS - 1;
-    for (uint32_t i = 0; i < POOL_BITMAPS; i++)
-        next[i] = (uint16_t)(i == 0 || i == POOL_BITMAPS - 1 ? NONE : i + 1);
+    /* The first bitmap is the current one; the others are a list, first to last. */
+    for (uint32_t k = 0; k < sblocks; k++) {
+        *(uint64_t *)(u.bytes + xo + 8ull * k) = XID;
+        *(uint16_t *)(u.bytes + bo + 2ull * k) = (uint16_t)k;
+    }
+    s->pool_free_head = (uint16_t)sblocks;
+    s->pool_free_tail = (uint16_t)(slots - 1u);
+    for (uint32_t i = 0; i < slots; i++)
+        next[i] = (uint16_t)(i < sblocks || i == slots - 1u ? NONE : i + 1u);
 
     for (uint32_t c = 0; c < l->cibs; c++) {
         union {
@@ -1208,20 +1238,43 @@ static void write_space(const struct layout *l, uint64_t used)
                                                                         : BLOCKS_PER_CHUNK);
             if (chunk < used_chunks) {
                 taken = used - info->address < info->blocks ? used - info->address : info->blocks;
-                info->bitmap = l->pool + l->cibs + chunk;
+                info->bitmap = l->pool + l->cibs + l->cabs + chunk;
                 memset(bits, 0, sizeof(bits));
                 set_bits(bits, taken);
                 write_at(bits, BLOCK, info->bitmap);
             }
             info->free = info->blocks - (uint32_t)taken;
         }
-        cib_addresses[c] = l->pool + c;
+        if (l->cabs == 0)
+            addresses[c] = l->pool + c;
         seal(&block, l->pool + c, APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CIB, 0);
         write_at(&block, BLOCK, l->pool + c);
     }
-    memset(bits, 0, sizeof(bits));
-    set_bits(bits, l->cibs + used_chunks);
-    write_at(bits, BLOCK, l->pool_bitmaps);
+    for (uint32_t cab = 0; cab < l->cabs; cab++) {
+        union {
+            struct {
+                struct apfs_obj_phys o;
+                struct sm_cab c;
+            } cab;
+            unsigned char bytes[BLOCK];
+        } block;
+        const uint32_t first = cab * CIBS_PER_CAB;
+        const uint32_t n = l->cibs - first < CIBS_PER_CAB ? l->cibs - first : CIBS_PER_CAB;
+
+        memset(&block, 0, sizeof(block));
+        block.cab.c.index = cab;
+        block.cab.c.count = n;
+        for (uint32_t k = 0; k < n; k++)
+            block.cab.c.entries[k] = l->pool + first + k;
+        addresses[cab] = l->pool + l->cibs + cab;
+        seal(&block, l->pool + l->cibs + cab, APFS_OBJ_PHYSICAL | APFS_TYPE_SPACEMAN_CAB, 0);
+        write_at(&block, BLOCK, l->pool + l->cibs + cab);
+    }
+    memset(poolbits, 0, (size_t)sblocks * BLOCK);
+    for (uint64_t i = 0; i < pool_used; i++)
+        poolbits[i / 8] |= (unsigned char)(1u << (i % 8));
+    for (uint32_t k = 0; k < sblocks; k++)
+        write_at(poolbits + (size_t)k * BLOCK, BLOCK, l->pool_bitmaps + k);
     seal(&u, SPACEMAN_OID, APFS_OBJ_EPHEMERAL | APFS_TYPE_SPACEMAN, 0);
     write_at(&u, BLOCK, 1 + (uint64_t)l->descriptors);
 }
