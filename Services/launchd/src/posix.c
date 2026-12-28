@@ -73,6 +73,8 @@ struct posix_state {
 
 static struct posix_state state = {-1, -1, {0}, 0};
 
+static void channel_event(const struct kevent *ev);
+
 static void *posix_alloc(void *ctx, size_t size)
 {
     (void)ctx;
@@ -383,6 +385,10 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
                 *woken |= WAKE_CHILD;
             }
         }
+        else if (ev[i].filter == EVFILT_READ) {
+            channel_event(&ev[i]);
+            *woken |= WAKE_SOCKET;
+        }
     }
 }
 
@@ -416,14 +422,28 @@ static int spawn_proc_type(enum process_type type)
 }
 
 #define POSIX_MAX_CHANNELS 64
+#define POSIX_CHANNEL_BUFFER 128
+#define POSIX_CHANNEL_WRITE_TIMEOUT_MS 5000
+#define POSIX_CHANNEL_WAIT_MS 5000
+#define POSIX_PENDING_FAILURES 2048
 
 struct job_channel {
     bool used;
     pid_t pid;
     int fd;
+    unsigned char buffer[POSIX_CHANNEL_BUFFER];
+    size_t length;
+};
+
+struct pending_failure {
+    pid_t pid;
+    enum jobwire_step step;
+    int error;
 };
 
 static struct job_channel channels[POSIX_MAX_CHANNELS];
+static struct pending_failure pending_failures[POSIX_PENDING_FAILURES];
+static size_t npending_failures;
 static uint64_t jobs_coalition;
 static bool jobs_coalition_ready;
 
@@ -458,33 +478,196 @@ static mach_port_t launchd_bootstrap_port(void)
     return bp;
 }
 
+static void failure_add(pid_t pid, enum jobwire_step step, int error)
+{
+    if (npending_failures >= POSIX_PENDING_FAILURES) {
+        return;
+    }
+    pending_failures[npending_failures].pid = pid;
+    pending_failures[npending_failures].step = step;
+    pending_failures[npending_failures].error = error;
+    npending_failures++;
+}
+
+static int failure_take(pid_t pid, enum jobwire_step *step, int *error)
+{
+    size_t i;
+
+    for (i = 0; i < npending_failures; i++) {
+        if (pending_failures[i].pid == pid) {
+            if (step != NULL) {
+                *step = pending_failures[i].step;
+            }
+            if (error != NULL) {
+                *error = pending_failures[i].error;
+            }
+            pending_failures[i] = pending_failures[npending_failures - 1];
+            npending_failures--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void channel_finish(size_t slot)
+{
+    struct job_channel *ch = &channels[slot];
+
+    if (ch->length > 0) {
+        enum jobwire_step step = JOBWIRE_STEP_REQUEST;
+        int error = EPROTO;
+
+        if (jobwire_parse_failure(ch->buffer, ch->length, &step, &error) != 0) {
+            step = JOBWIRE_STEP_REQUEST;
+            error = EPROTO;
+        }
+        failure_add(ch->pid, step, error);
+    }
+    close(ch->fd);
+    ch->used = false;
+    ch->fd = -1;
+    ch->pid = 0;
+    ch->length = 0;
+}
+
+static void channel_read(size_t slot)
+{
+    struct job_channel *ch = &channels[slot];
+
+    for (;;) {
+        ssize_t n;
+
+        if (ch->length >= sizeof(ch->buffer)) {
+            channel_finish(slot);
+            return;
+        }
+        n = read(ch->fd, ch->buffer + ch->length, sizeof(ch->buffer) - ch->length);
+        if (n > 0) {
+            ch->length += (size_t)n;
+            continue;
+        }
+        if (n == 0) {
+            channel_finish(slot);
+            return;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return;
+        }
+        channel_finish(slot);
+        return;
+    }
+}
+
+static void channel_event(const struct kevent *ev)
+{
+    size_t slot = (size_t)(uintptr_t)ev->udata;
+
+    if (slot >= POSIX_MAX_CHANNELS) {
+        return;
+    }
+    if (!channels[slot].used || channels[slot].fd != (int)ev->ident) {
+        return;
+    }
+    channel_read(slot);
+}
+
 static int channel_reserve(pid_t pid, int fd)
 {
     size_t i;
 
     for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
         if (!channels[i].used) {
+            struct kevent ev;
+
             channels[i].used = true;
             channels[i].pid = pid;
             channels[i].fd = fd;
+            channels[i].length = 0;
+            EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, (void *)(uintptr_t)i);
+            if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
+                channels[i].used = false;
+                channels[i].fd = -1;
+                channels[i].pid = 0;
+                return -1;
+            }
             return 0;
         }
     }
     return -1;
 }
 
-static int channel_take(pid_t pid, int *fd)
+static void channel_pump(int timeout_ms)
+{
+    struct kevent ev[16];
+    struct timespec ts;
+    struct timespec *tsp = NULL;
+    int n;
+    int i;
+
+    if (timeout_ms >= 0) {
+        ts.tv_sec = timeout_ms / 1000;
+        ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+        tsp = &ts;
+    }
+    n = kevent(state.kq, NULL, 0, ev, 16, tsp);
+    if (n <= 0) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (ev[i].filter == EVFILT_READ) {
+            channel_event(&ev[i]);
+        }
+        else if (ev[i].filter == EVFILT_SIGNAL) {
+            int sig = (int)ev[i].ident;
+
+            if (state.nsigs < SIG_QUEUE_MAX) {
+                state.signals[state.nsigs++] = sig;
+            }
+        }
+    }
+}
+
+static int channel_await_slot(pid_t pid, int fd)
+{
+    uint64_t deadline = posix_clock_monotonic(NULL) + POSIX_CHANNEL_WAIT_MS;
+
+    if (channel_reserve(pid, fd) == 0) {
+        return 0;
+    }
+    for (;;) {
+        uint64_t now = posix_clock_monotonic(NULL);
+        uint64_t left;
+        int slice;
+
+        if (now >= deadline) {
+            return -1;
+        }
+        left = deadline - now;
+        slice = left > 50 ? 50 : (int)left;
+        channel_pump(slice);
+        if (channel_reserve(pid, fd) == 0) {
+            return 0;
+        }
+    }
+}
+
+static void channel_remove(pid_t pid)
 {
     size_t i;
 
     for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
         if (channels[i].used && channels[i].pid == pid) {
+            close(channels[i].fd);
             channels[i].used = false;
-            *fd = channels[i].fd;
-            return 0;
+            channels[i].fd = -1;
+            channels[i].pid = 0;
+            channels[i].length = 0;
+            return;
         }
     }
-    return -1;
 }
 
 static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pid)
@@ -631,7 +814,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         wire_mem.free(NULL, bytes);
         return r;
     }
-    if (channel_reserve(*pid, sv[0]) != 0) {
+    if (channel_await_slot(*pid, sv[0]) != 0) {
         (void)kill(*pid, SIGKILL);
         close(sv[0]);
         wire_mem.free(NULL, bytes);
@@ -654,35 +837,24 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
 
 static int posix_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
 {
-    unsigned char buf[128];
-    size_t used = 0;
     enum jobwire_step failed_step = JOBWIRE_STEP_REQUEST;
     int failed_error = 0;
-    int fd = -1;
-    ssize_t n;
+    size_t i;
 
     (void)ctx;
-    if (channel_take(pid, &fd) != 0) {
-        return 0;
-    }
-    while (used < sizeof(buf) - 1) {
-        n = read(fd, buf + used, sizeof(buf) - 1 - used);
-        if (n > 0) {
-            used += (size_t)n;
-            continue;
+    if (!failure_take(pid, &failed_step, &failed_error)) {
+        for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
+            if (channels[i].used && channels[i].pid == pid) {
+                channel_read(i);
+                if (channels[i].used) {
+                    return 0;
+                }
+                break;
+            }
         }
-        if (n < 0 && errno == EINTR) {
-            continue;
+        if (!failure_take(pid, &failed_step, &failed_error)) {
+            return 0;
         }
-        break;
-    }
-    close(fd);
-    if (used == 0) {
-        return 0;
-    }
-    if (jobwire_parse_failure(buf, used, &failed_step, &failed_error) != 0) {
-        failed_step = JOBWIRE_STEP_REQUEST;
-        failed_error = EPROTO;
     }
     if (step != NULL) {
         *step = jobwire_step_name(failed_step);

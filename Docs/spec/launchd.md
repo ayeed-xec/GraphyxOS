@@ -188,13 +188,22 @@ and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
-`JOBFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful exec
-closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the job's
-own exit, reported by its wait status. At reap launchd reads the channel to
-EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
+`JOBFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful
+exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
+job's own exit, reported by its wait status. Launchd watches each parent end
+in kqueue and frees the channel as soon as xpcproxy closes it, so running
+jobs hold no channel and the 64-entry channel table is not a limit on jobs
+(500 running jobs are tested). At close and at reap launchd reads the channel
+to EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
 errno)` and never as an exit; a record that does not parse is failure at step
 `request` with `EPROTO`; a channel with no record returns the normal exit. If
-the channel is full (more than 64 unreaped jobs) the spawn fails with `EMFILE`.
+all 64 channels stay busy until a five-second wait expires the spawn fails
+with `EMFILE`.
+
+Process 1 never exits: a failed platform or runtime initialisation, and the
+end of shutdown, park in a pause loop instead of exiting. The event loop
+blocks in `kevent` until a signal, a channel event or the earliest timer
+deadline.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to

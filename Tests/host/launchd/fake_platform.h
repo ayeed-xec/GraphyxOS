@@ -12,17 +12,17 @@
 #include "launchd.h"
 #include "platform.h"
 
-#define FAKE_MAX_FILES 64
-#define FAKE_MAX_ENTRIES 128
-#define FAKE_MAX_LOGS 1024
-#define FAKE_MAX_KILLS 256
-#define FAKE_MAX_CHILDREN 64
+#define FAKE_MAX_FILES 512
+#define FAKE_MAX_ENTRIES 560
+#define FAKE_MAX_LOGS 1200
+#define FAKE_MAX_KILLS 560
+#define FAKE_MAX_CHILDREN 512
 #define FAKE_MAX_SIGNALS 32
 #define FAKE_MAX_ENV 16
 
 struct fake_file {
     char path[256];
-    unsigned char data[8192];
+    unsigned char data[512];
     size_t size;
     int read_error;
     bool present;
