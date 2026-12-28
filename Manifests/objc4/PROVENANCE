@@ -12,11 +12,14 @@
   accepted by ADR-39 and fingerprinted in Tools/ci/vendored-licenses.txt.
 * License: APSL-2.0 (APPLE_LICENSE; the test/applescriptobjc.m name match is a
   file name, not a licence)
+* Local patches: Manifests/objc4/patches (applied to a copy at build time, in the
+  order of its series file; each says why it is there)
 
 Libraries/objc4 is the pristine upstream tree and is never edited
 (DESIGN.md and ADR-10). `forge vendors check` holds its git tree to the `tree` id
 in VENDORS, and holds this file's upstream URL, tag, commit and licence to the
 VENDORS entry.
 
-The asm/ subtree of this component is owned by another cut and is not part of
-this vendored tree.
+asm/objc-msg-riscv64.s is not Apple's: it is the message send for riscv64, which
+upstream does not have. No library is built from it yet; Tools/ci/check-arch.sh
+assembles and links it.

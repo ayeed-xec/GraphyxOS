@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a macOS arm64 process has 47-bit addresses, and Apple ships libobjc for
+# macOS only as arm64e, which every arm64 program there runs on. The isa layout
+# for a plain arm64 target is the one of iOS and holds 36 bits of a class
+# pointer. An arm64 build for macOS therefore takes the arm64e layout, as the
+# runtime's own rule for arm64 simulators does.
+diff --git a/runtime/isa.h b/runtime/isa.h
+--- a/runtime/isa.h
++++ b/runtime/isa.h
+@@ -56,8 +56,8 @@
+ 
+ # if __arm64__
+ // ARM64 simulators have a larger address space, so use the ARM64e
+-// scheme even when simulators build for ARM64-not-e.
+-#   if   __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR
++// scheme even when simulators build for ARM64-not-e. So does macOS.
++#   if   __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR || TARGET_OS_OSX
+ #     define ISA_MASK        0x007ffffffffffff8ULL
+ #     define ISA_MAGIC_MASK  0x0000000000000001ULL
+ #     define ISA_MAGIC_VALUE 0x0000000000000001ULL
+diff --git a/runtime/objc-object.h b/runtime/objc-object.h
+--- a/runtime/objc-object.h
++++ b/runtime/objc-object.h
+@@ -180,7 +180,7 @@
+ #endif
+ 
+     // Match the conditional in isa.h.
+-#if __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR
++#if __has_feature(ptrauth_calls) || TARGET_OS_SIMULATOR || (__arm64__ && TARGET_OS_OSX)
+ #   if ISA_SIGNING_SIGN_MODE == ISA_SIGNING_SIGN_NONE
+     // No signing, just use the raw pointer.
+     uintptr_t signedCls = (uintptr_t)newCls;

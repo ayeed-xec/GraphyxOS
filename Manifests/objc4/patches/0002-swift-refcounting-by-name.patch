@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Apple links libswiftCore with ld's -delay-l, which makes the first use of
+# swift_retain and swift_release open the library and look the names up. ld64.lld
+# has no such option, so the two functions that run on that first use do the same.
+diff --git a/runtime/NSObject.mm b/runtime/NSObject.mm
+--- a/runtime/NSObject.mm
++++ b/runtime/NSObject.mm
+@@ -110,14 +110,20 @@
+ PtrauthGlobalAtomicFunction<id(*)(id)> swiftRetain{&_initializeSwiftRefcountingThenCallRetain};
+ PtrauthGlobalAtomicFunction<void(*)(id)> swiftRelease{&_initializeSwiftRefcountingThenCallRelease};
+ 
+-extern "C" id swift_retain(id);
+-extern "C" void swift_release(id);
++static void *swiftCoreSymbol(const char *name) {
++    // Only a Swift object gets here, so this finds the library loaded.
++    static const char path[] = "/usr/lib/swift/libswiftCore.dylib";
++    void *core = dlopen(path, RTLD_LAZY | RTLD_LOCAL);
++    void *symbol = core ? dlsym(core, name) : nullptr;
++    if (!symbol) _objc_fatal("couldn't find %s in %s: %s", name, path, dlerror());
++    return symbol;
++}
+ 
+ ALWAYS_INLINE
+ static void _initializeSwiftRefcounting() {
+-    swiftRetain.store(swift_retain, memory_order_relaxed);
++    swiftRetain.store((id(*)(id))swiftCoreSymbol("swift_retain"), memory_order_relaxed);
+     ASSERT(swiftRetain.load(memory_order_relaxed));
+-    swiftRelease.store(swift_release, memory_order_relaxed);
++    swiftRelease.store((void(*)(id))swiftCoreSymbol("swift_release"), memory_order_relaxed);
+     ASSERT(swiftRelease.load(memory_order_relaxed));
+ }
+ 

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What libCrashReporterClient.a, a part of the library here, must not add to its
+# exports.
+_CRGetCrashLogMessage
+_CRSetCrashLogMessage
+_CRSetCrashLogMessage2
+___crashreporter_info2__
+___crashreporter_info__

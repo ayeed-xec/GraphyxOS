@@ -87,6 +87,7 @@ comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem
 comp  Libraries/libSystem-headers
 comp  Libraries/objc4
+comp  Libraries/objc4-trampolines
 comp  Libraries/dyld
 comp  Libraries/Libc
 comp  Libraries/libc_dyld
@@ -155,6 +156,7 @@ comp  Libraries/libmalloc-headers
 comp  Libraries/libplatform-headers
 comp  Libraries/libpthread-headers
 comp  Libraries/objc4-headers
+comp  Libraries/libunwind-headers
 
 group Frameworks
 comp  Frameworks/AppKit

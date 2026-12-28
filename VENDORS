@@ -166,6 +166,7 @@ commit     = "ebfe77e64331034c867285a95d3ac205203291d5"
 tree       = "49dfd3368b9d03480e1492401ab68953b44628b0"
 license    = "APSL-2.0"
 provenance = "Manifests/objc4/PROVENANCE"
+patches    = "Manifests/objc4/patches"
 fetch      = false
 
 # The macOS 26.5 components (distribution-macOS tag macos-265, Docs/STATUS.md).

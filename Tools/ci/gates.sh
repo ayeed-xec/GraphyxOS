@@ -283,6 +283,9 @@ bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 step "libc++ and libc++abi export exactly the names of LLVM's ABI lists"
 bash Tools/ci/libcxx-exports.sh --build-dir "$ROOT/build"
 
+step "libobjc exports exactly the names of Docs/spec/libobjc-exports.md and of its link stub"
+bash Tools/ci/objc-exports.sh --build-dir "$ROOT/build"
+
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
 # the build's own copies left as linked. A flipped byte then has to make
