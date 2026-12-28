@@ -125,7 +125,8 @@ struct efi_boot_services {
     void *close_protocol;
     void *open_protocol_information;
     void *protocols_per_handle;
-    void *locate_handle_buffer;
+    efi_status (*locate_handle_buffer)(int search_type, const uint8_t *protocol, void *search_key,
+                                       efi_uintn *count, efi_handle **buffer);
     efi_status (*locate_protocol)(const uint8_t *protocol, void *registration, void **interface);
     void *install_multiple_protocol_interfaces;
     void *uninstall_multiple_protocol_interfaces;
@@ -297,6 +298,17 @@ struct efi_rng_protocol {
 static const uint8_t EFI_RNG_PROTOCOL_GUID[16] = {0xa5, 0xbc, 0x52, 0x31, 0xde, 0xea, 0x3d, 0x43,
                                                   0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44};
 
+// UEFI 2.10, 14.2. Only what the loader calls is typed.
+struct efi_pci_root_bridge_io_protocol {
+    efi_handle parent_handle;
+    void *functions[16];
+    efi_status (*configuration)(struct efi_pci_root_bridge_io_protocol *self, void **resources);
+    uint32_t segment_number;
+};
+#define EFI_LOCATE_BY_PROTOCOL 2
+// 2f707ebb-4a1a-11d4-9a38-0090273fc14d
+static const uint8_t EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_GUID[16] = {
+    0xbb, 0x7e, 0x70, 0x2f, 0x1a, 0x4a, 0xd4, 0x11, 0x9a, 0x38, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d};
 static const uint8_t EFI_LOADED_IMAGE_PROTOCOL_GUID[16] = {
     0xa1, 0x31, 0x1b, 0x5b, 0x62, 0x95, 0xd2, 0x11, 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b};
 

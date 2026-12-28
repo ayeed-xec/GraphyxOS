@@ -36,6 +36,7 @@ clang -O2 -std=gnu11 -Wall -Wextra -Wshadow -Wconversion -Werror -fuse-ld=lld \
 	-I"$ROOT/Boot/loader" -I"$ROOT/Boot/include" \
 	-o "$WORK/fdt-adt" \
 	"$ROOT/Tests/boot/fdt-adt.c" "$ROOT/Boot/loader/fdt.c" "$ROOT/Boot/loader/adt-arm64.c" \
+	"$ROOT/Boot/loader/pci.c" \
 	"$ROOT/Boot/loader/dtree.c"
 
 "$WORK/fdt-adt" "$WORK/virt.dtb" "$WORK/virt-smp2.dtb"
