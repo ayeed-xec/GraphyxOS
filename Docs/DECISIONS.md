@@ -5109,6 +5109,48 @@ after each program.
 *Alternatives considered.* zsh, the login shell of macOS, has a licence that fits and is work
 of its own. Correcting the modes in libedit would leave a shell without line editing wrong.
 
+### ADR-203 — xnu suspends a stopped process before it lets go of its signals
+
+**Accepted.** Apple's `psignal_internal()` and `issignal_locked()` mark a process as stopped,
+drop its signal lock to look up the parent, and suspend the task after that. A SIGCONT in
+between finds a stopped process that is not suspended: it resumes nothing and marks the
+process as running, and then the suspension takes effect. `ps` shows a running process that
+never runs, until somebody sends a second SIGCONT. A process that stops itself is the one at
+risk, such as a background job that reads the terminal and is brought back with `fg`. More
+processors, or a busy process list, make it likelier.
+
+`Manifests/xnu/patches/stop-under-the-signal-lock` suspends the task while the signal lock is
+held. The parent is still looked up without that lock: this may wait for a parent that exits,
+which signals its children.
+
+`Tests/images/userland/processes.c` continues a process 1000 times, each time as soon as it
+has stopped itself. It fails without the patch on both architectures; on arm64 about one
+continue in a hundred was lost.
+
+*Alternatives considered.* A look at `p_stat` after the lock is taken again is a smaller
+change, and wrong when a second stop signal comes as well: both would suspend, and one SIGCONT
+resumes once. Repeating the SIGCONT in the shell hides the fault from one of its victims.
+
+### ADR-204 — sigsuspend sleeps on a channel of its own
+
+**Accepted.** Apple's `sigsuspend()` sleeps on the process. That is also where `wait4()` sleeps,
+and where a child that stops, exits or execs wakes its parent. The parent is woken before it
+gets its SIGCHLD, and with `SA_NOCLDSTOP` it gets none, so `sigsuspend()` could return without
+a signal, which POSIX does not allow. The kernel gives the old signal mask back when a handler
+is called. No handler was called, so the caller went on with the mask that was meant for the
+sleep, and the next `fork()` gave its child the mask from before the sleep.
+
+`/bin/sh` blocks every signal before it waits with `sigsuspend()`. Its next job then began with
+every signal blocked, and Ctrl-Z and Ctrl-C did nothing to it.
+
+`Manifests/xnu/patches/sigsuspend-waits-for-a-signal` sleeps on a field of the calling thread
+that nobody wakes, as `__sigwait()` does with `uu_sigwait`. A signal interrupts the sleep as
+before. `suspends()` in `Tests/images/userland/processes.c` fails without the patch every time.
+
+*Alternatives considered.* Restoring the mask when no signal came repairs the next child, but
+`sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
+kernel keeps for the next `fork()`.
+
 ### ADR-270 — libobjc: Apple's runtime in every process, as on macOS
 
 **Accepted.** `libobjc.A.dylib` is objc4-951.7, built from the sources and with the settings of

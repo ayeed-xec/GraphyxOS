@@ -2796,3 +2796,7 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   and the names of jobs, background reads and writes, terminal modes, 40 jobs at once, and
   what a hangup does. The image has `stty`, `tty`, `kill`, `killall`, `nice`, `renice` and
   `nohup`, and `Tests/boot/smoke-userland.sh` starts 15 programs on x86_64 and arm64.
+- xnu (2026-12-28): two faults in signals that `job-control` met. A process that stopped
+  itself could stay asleep after SIGCONT (ADR-203), and `sigsuspend` could return without a
+  signal, after which the next job of the shell had every signal blocked (ADR-204).
+  `processes` checks both.
