@@ -57,55 +57,83 @@ cab_src="$dir/cab-src"
 mkdir -p "$cab_src/sub"
 printf 'hello cab\n' >"$cab_src/hello.txt"
 cab="$dir/cab-683g.raw"
-truncate -s 10G "$dir/sparse-probe"
-sparse_ok=$(stat -c %b "$dir/sparse-probe")
-rm "$dir/sparse-probe"
-# Free space in KiB: avail blocks (stat -f %a is f_frsize-based here) times
-# block size, as a portable POSIX stat call.
-free_kb=$(stat -f -c '%a %S' . | {
-	read avail bsize
-	echo $((avail * bsize / 1024))
+sparse_probe="$dir/sparse-probe"
+if command -v truncate >/dev/null 2>&1; then
+	truncate -s 10G "$sparse_probe"
+else
+	mkfile -n 10g "$sparse_probe"
+fi
+# Allocated KiB: 10485760 means the zeros were written; a hole is near zero.
+sparse_kb=$(du -k "$sparse_probe" | {
+	read kb _
+	echo "$kb"
 })
-if [ "$sparse_ok" -lt 20971520 ] || [ "$free_kb" -ge 750000000 ]; then
+rm "$sparse_probe"
+# Free space in KiB of the filesystem that holds the test directory.
+free_kb=$(df -Pk "$dir" | {
+	read _
+	read _ _ _ avail _
+	echo "$avail"
+})
+cab_done=0
+if [ "$sparse_kb" -lt 10485760 ] || [ "$free_kb" -ge 750000000 ]; then
 	"$dir/mkapfs" -s 699008 "$cab_src" "$cab"
 	"$dir/txn_checkpoint" --write "$cab"
+	cab_done=1
 else
 	echo "apfs_core: SKIP cab checkpoint: filesystem keeps no holes and only ${free_kb}KiB free"
 fi
 # Apple's own tools judge the images the writer changed, on macOS only.
 if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
-	for img in "$plain" "$roles" "$cab"; do
+	imgs="$plain $roles"
+	if [ "$cab_done" -eq 1 ]; then imgs="$imgs $cab"; fi
+	bad=0
+	for img in $imgs; do
 		tag=$(basename "$img" .raw)
 		attach=$(hdiutil attach -nomount -readonly -nobrowse \
 			-imagekey diskimage-class=CRawDiskImage "$img")
 		read -r dev _ <<<"$attach"
 		if [ -z "$dev" ]; then
 			echo "apfs_core: hdiutil could not attach $tag" >&2
-			exit 1
+			bad=1
+			continue
 		fi
 		set +e
 		/sbin/fsck_apfs -n "$dev" >"$dir/$tag.fsck" 2>&1
 		rc=$?
 		set -e
 		echo "apfs_core: fsck_apfs -n $tag exit $rc"
-		cat "$dir/$tag.fsck"
+		while IFS= read -r line; do
+			echo "apfs_core: fsck_apfs -n $tag: $line"
+		done <"$dir/$tag.fsck"
 		hdiutil detach "$dev" >/dev/null 2>&1 || true
 		if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid' "$dir/$tag.fsck"; then
 			echo "apfs_core: fsck_apfs rejected $tag" >&2
-			exit 1
+			bad=1
+			continue
 		fi
 		mnt=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
 		hdiutil attach -readonly -nobrowse -mountpoint "$mnt" \
 			-imagekey diskimage-class=CRawDiskImage "$img" >/dev/null
-		got=$(shasum -a 256 "$mnt/readme.txt" 2>/dev/null) || got=""
-		got=${got%% *}
+		if [ "$tag" = cab ]; then
+			want="hello cab"
+			got=$(cat "$mnt/hello.txt" 2>/dev/null) || got=""
+		else
+			want="9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e"
+			got=$(shasum -a 256 "$mnt/readme.txt" 2>/dev/null) || got=""
+			got=${got%% *}
+		fi
 		hdiutil detach "$mnt" >/dev/null 2>&1 || true
-		if [ "$got" != "9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e" ]; then
+		if [ "$got" != "$want" ]; then
 			echo "apfs_core: mount of $tag did not show the fixture files" >&2
-			exit 1
+			bad=1
+			continue
 		fi
 		echo "apfs_core: mount $tag ok"
 	done
+	if [ "$bad" -ne 0 ]; then
+		exit 1
+	fi
 fi
 
 image=""
