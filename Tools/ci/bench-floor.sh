@@ -9,23 +9,21 @@
 #
 # FLOORS is text, one row a line: architecture, floor, then the bench row's
 # name to the end of the line; blank lines and lines starting with # are
-# skipped. A row of the result that is below its floor is a strike (exit 2),
-# because one run on a shared host can be slow for no reason of ours; the
-# caller reruns the benchmark and passes the second result, and the gate fails
-# only for a row below its floor in both. A floored row missing from the
-# result, or one with no OpenSSL ratio, fails at once, and so does a line of
-# FLOORS that cannot be read. An arch with no floors passes and says so.
+# skipped. RESULT_DIR holds one JSON file per process. A row is judged by the
+# median of its ratios, so one odd process never decides; there is one verdict
+# and no rerun. A floored row missing from any run, or without an OpenSSL ratio
+# in any run, fails whatever the others say, and so does a line of FLOORS that
+# cannot be read. An arch with no floors passes and says so.
 #
-# Exit: 0 pass, 1 fail, 2 rerun the benchmark and pass a second result.
+# Exit: 0 pass, 1 fail.
 #
-# Usage: Tools/ci/bench-floor.sh FLOORS ARCH RESULT.json [RESULT2.json]
+# Usage: Tools/ci/bench-floor.sh FLOORS ARCH RESULT_DIR
 set -euo pipefail
 
-usage="usage: bench-floor.sh FLOORS ARCH RESULT.json [RESULT2.json]"
+usage="usage: bench-floor.sh FLOORS ARCH RESULT_DIR"
 floors=${1:?$usage}
 arch=${2:?$usage}
-result=${3:?$usage}
-result2=${4:-}
+result_dir=${3:?$usage}
 
 if ! command -v jq >/dev/null 2>&1; then
 	echo "error: jq is required for the benchmark floor." >&2
@@ -53,44 +51,33 @@ if [ "$count" -eq 0 ]; then
 	exit 0
 fi
 
-# audit RESULT: leave the rows below their floor in LOW (a JSON array) and
-# print them. A floored row without a ratio ends the script with exit 1.
-audit() {
-	local file=$1 issues missing
-	issues=$(jq -n --argjson floors "$wanted" --slurpfile result "$file" '
-		(reduce $result[0].results[] as $r ({}; .[$r.name] = $r.ratio)) as $have
-		| [ $floors | to_entries[] | .key as $k | .value as $floor
-		    | if ($have | has($k) | not) or ($have[$k] <= 0) then {name: $k, kind: "missing"}
-		      elif $have[$k] < $floor then {name: $k, kind: "low", ratio: $have[$k], floor: $floor}
-		      else empty end ]')
-	missing=$(printf '%s' "$issues" | jq -r '.[] | select(.kind == "missing") | "  \(.name)"')
-	if [ -n "$missing" ]; then
-		echo "check-bench-floor: floored primitives with no OpenSSL ratio in $file:" >&2
-		printf '%s\n' "$missing" >&2
-		exit 1
-	fi
-	LOW=$(printf '%s' "$issues" | jq -c '[.[] | select(.kind == "low")]')
-	printf '%s' "$LOW" | jq -r '.[] | "  \(.name): \(.ratio) x OpenSSL, floor \(.floor)"' >&2
-}
-
-audit "$result"
-first=$LOW
-if [ "$(printf '%s' "$first" | jq 'length')" -eq 0 ]; then
-	echo "check-bench-floor: $count primitives on $arch, none below its floor"
-	exit 0
-fi
-if [ -z "$result2" ]; then
-	echo "check-bench-floor: this is a strike, not a verdict: rerun the benchmark and" >&2
-	echo "check-bench-floor: pass the second result." >&2
-	exit 2
-fi
-
-audit "$result2"
-both=$(jq -n -r --argjson a "$first" --argjson b "$LOW" '
-	($b | map(.name)) as $names | $a[] | select(.name as $n | $names | index($n))
-	| "check-bench-floor: below its floor in both runs: \(.name)"')
-if [ -n "$both" ]; then
-	printf '%s\n' "$both" >&2
+shopt -s nullglob
+runs=("$result_dir"/*.json)
+if [ "${#runs[@]}" -lt 3 ]; then
+	echo "check-bench-floor: ${#runs[@]} runs in $result_dir; a median needs at least 3" >&2
 	exit 1
 fi
-echo "check-bench-floor: $count primitives on $arch; the rows below the floor did not repeat"
+
+issues=$(jq -n --argjson floors "$wanted" '
+	def median: sort | length as $n | (.[($n - 1) / 2 | floor] + .[$n / 2 | floor]) / 2;
+	([inputs] | map(reduce .results[] as $r ({}; .[$r.name] = $r.ratio))) as $have
+	| [ $floors | to_entries[] | .key as $k | .value as $floor
+	    | ($have | map(.[$k] // 0)) as $ratios
+	    | if $ratios | any(. <= 0) then {name: $k, kind: "missing"}
+	      elif ($ratios | median) < $floor then
+	        {name: $k, kind: "low", ratio: ($ratios | median), floor: $floor}
+	      else empty end ]' "${runs[@]}")
+
+missing=$(jq -r '.[] | select(.kind == "missing") | "  \(.name)"' <<<"$issues")
+if [ -n "$missing" ]; then
+	echo "check-bench-floor: floored primitives with no OpenSSL ratio in every run:" >&2
+	printf '%s\n' "$missing" >&2
+	exit 1
+fi
+low=$(jq -r '.[] | "  \(.name): \(.ratio) x OpenSSL, floor \(.floor)"' <<<"$issues")
+if [ -n "$low" ]; then
+	echo "check-bench-floor: below the floor, median of ${#runs[@]} runs:" >&2
+	printf '%s\n' "$low" >&2
+	exit 1
+fi
+echo "check-bench-floor: $count primitives on $arch, none below its floor (median of ${#runs[@]} runs)"
