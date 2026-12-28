@@ -6,4 +6,4 @@
 name   = "nvme"
 kind   = "script"
 run    = "bash run.sh"
-expect = "failed"
+expect = "nvme: 336887 checks, 0 failed"
