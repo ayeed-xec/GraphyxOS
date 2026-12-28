@@ -4,8 +4,11 @@
 #include "jobwire.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define JOBWIRE_MAGIC0 'J'
@@ -572,6 +575,123 @@ int jobwire_write_all(int fd, const unsigned char *bytes, size_t length)
         off += (size_t)n;
     }
     return 0;
+}
+
+static int monotonic_ms(int64_t *out)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return errno != 0 ? errno : EIO;
+    }
+    *out = (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+    return 0;
+}
+
+int jobwire_write_deadline(int fd, const unsigned char *bytes, size_t length, int timeout_ms)
+{
+    struct pollfd pfd;
+    size_t off = 0;
+    int64_t deadline = 0;
+    int saved;
+    int error;
+
+    if (length == 0) {
+        return 0;
+    }
+    saved = fcntl(fd, F_GETFL, 0);
+    if (saved < 0) {
+        return errno;
+    }
+    if (fcntl(fd, F_SETFL, saved | O_NONBLOCK) < 0) {
+        return errno;
+    }
+    if (timeout_ms >= 0) {
+        error = monotonic_ms(&deadline);
+        if (error != 0) {
+            (void)fcntl(fd, F_SETFL, saved);
+            return error;
+        }
+        deadline += timeout_ms;
+    }
+    error = 0;
+    pfd.fd = fd;
+    pfd.events = POLLOUT;
+    pfd.revents = 0;
+    while (off < length) {
+        ssize_t n = write(fd, bytes + off, length - off);
+
+        if (n > 0) {
+            off += (size_t)n;
+            continue;
+        }
+        if (n == 0) {
+            error = EIO;
+            break;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            error = errno;
+            break;
+        }
+        {
+            int64_t now;
+            int wait_ms = -1;
+            int pr;
+            int pe;
+
+            if (timeout_ms >= 0) {
+                error = monotonic_ms(&now);
+                if (error != 0) {
+                    break;
+                }
+                if (now >= deadline) {
+                    error = ETIMEDOUT;
+                    break;
+                }
+                wait_ms = deadline - now > 1000 ? 1000 : (int)(deadline - now);
+            }
+            pfd.revents = 0;
+            pr = poll(&pfd, 1, wait_ms);
+            pe = errno;
+            if (pr == 0) {
+                if (timeout_ms < 0) {
+                    continue;
+                }
+                error = monotonic_ms(&now);
+                if (error != 0) {
+                    break;
+                }
+                if (now >= deadline) {
+                    error = ETIMEDOUT;
+                    break;
+                }
+                error = 0;
+                continue;
+            }
+            if (pr < 0) {
+                if (pe == EINTR) {
+                    continue;
+                }
+                error = pe;
+                break;
+            }
+            if ((pfd.revents & POLLOUT) == 0) {
+                error = EPIPE;
+                break;
+            }
+        }
+    }
+    {
+        int restore = fcntl(fd, F_SETFL, saved);
+
+        if (error == 0 && restore < 0) {
+            error = errno;
+        }
+    }
+    return error;
 }
 
 const char *jobwire_step_name(enum jobwire_step step)

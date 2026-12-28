@@ -685,6 +685,8 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     size_t i;
     mach_port_t bp = MACH_PORT_NULL;
     int sv[2] = {-1, -1};
+    int one = 1;
+    int fl;
     int r;
     int sig;
     bool fa_ready;
@@ -730,6 +732,22 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         return r;
     }
     if (fcntl(sv[0], F_SETFD, FD_CLOEXEC) < 0 || fcntl(sv[1], F_SETFD, FD_CLOEXEC) < 0) {
+        r = errno;
+        close(sv[0]);
+        close(sv[1]);
+        wire_mem.free(NULL, bytes);
+        return r;
+    }
+    fl = fcntl(sv[0], F_GETFL, 0);
+    if (fl < 0 || fcntl(sv[0], F_SETFL, fl | O_NONBLOCK) < 0) {
+        r = errno;
+        close(sv[0]);
+        close(sv[1]);
+        wire_mem.free(NULL, bytes);
+        return r;
+    }
+    if (setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0 ||
+        setsockopt(sv[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) != 0) {
         r = errno;
         close(sv[0]);
         close(sv[1]);
@@ -820,15 +838,11 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         wire_mem.free(NULL, bytes);
         return EMFILE;
     }
-    r = jobwire_write_all(sv[0], bytes, length);
+    r = jobwire_write_deadline(sv[0], bytes, length, POSIX_CHANNEL_WRITE_TIMEOUT_MS);
     wire_mem.free(NULL, bytes);
     if (r != 0) {
-        int pfd = -1;
-
         (void)kill(*pid, SIGKILL);
-        if (channel_take(*pid, &pfd) == 0) {
-            close(pfd);
-        }
+        channel_remove(*pid);
         return r;
     }
     (void)shutdown(sv[0], SHUT_WR);

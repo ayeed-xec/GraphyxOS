@@ -106,6 +106,13 @@ void jobwire_spec_free(const struct jobwire_alloc *mem, struct jobwire_spec *spe
 int jobwire_read_fd(int fd, const struct jobwire_alloc *mem, unsigned char **bytes, size_t *length);
 int jobwire_write_all(int fd, const unsigned char *bytes, size_t length);
 
+/*
+ * Write every byte, giving up with ETIMEDOUT after timeout_ms (negative means
+ * no deadline). The descriptor is made non-blocking for the duration and its
+ * flags are restored before returning. Returns 0 or an errno value.
+ */
+int jobwire_write_deadline(int fd, const unsigned char *bytes, size_t length, int timeout_ms);
+
 /* The failure record is one line: "JOBFAIL <step> <errno>\n". Both return 0
  * on success; format returns the length or -1, parse returns 0 or -1. */
 int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity);

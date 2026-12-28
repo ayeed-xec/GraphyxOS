@@ -173,7 +173,9 @@ one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
 per key (key, soft/hard flags, two `i64`), nice. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
-allocation.
+allocation. The parent end carries `SO_NOSIGPIPE` so an early xpcproxy exit
+cannot kill process 1; launchd writes the request non-blocking with a 5-second
+deadline and fails the spawn with `ETIMEDOUT` if xpcproxy never reads it.
 
 xpcproxy applies steps in this order, each failure reported at that step:
 request read/decode, RootDirectory (`chroot` then `chdir("/")`),

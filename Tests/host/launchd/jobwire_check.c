@@ -5,9 +5,12 @@
 #include "jobwire.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 static void *test_alloc(void *ctx, size_t size)
@@ -252,11 +255,57 @@ static void test_fuzz(void)
     free(bytes);
 }
 
+static long elapsed_ms(const struct timespec *start, const struct timespec *end)
+{
+    return (long)(end->tv_sec - start->tv_sec) * 1000 +
+           (long)(end->tv_nsec - start->tv_nsec) / 1000000;
+}
+
+static void test_write_deadline(void)
+{
+    int sv[2];
+    int small = 4096;
+    int flags;
+    unsigned char chunk[4096];
+    unsigned char got[2];
+    struct timespec start;
+    struct timespec end;
+    long took;
+    int r = 0;
+    int i;
+
+    memset(chunk, 0x5a, sizeof(chunk));
+    CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+    (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small, sizeof(small));
+    CHECK_INT(jobwire_write_deadline(sv[0], (const unsigned char *)"ok", 2, 1000), 0);
+    CHECK_INT((int)read(sv[1], got, sizeof(got)), 2);
+    CHECK(memcmp(got, "ok", 2) == 0);
+    flags = fcntl(sv[0], F_GETFL, 0);
+    CHECK(flags >= 0 && (flags & O_NONBLOCK) == 0);
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
+    for (i = 0; i < 2000; i++) {
+        r = jobwire_write_deadline(sv[0], chunk, sizeof(chunk), 20);
+        if (r != 0) {
+            break;
+        }
+    }
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &end) == 0);
+    CHECK_INT(r, ETIMEDOUT);
+    took = elapsed_ms(&start, &end);
+    CHECK(took >= 10);
+    CHECK(took < 3000);
+    flags = fcntl(sv[0], F_GETFL, 0);
+    CHECK(flags >= 0 && (flags & O_NONBLOCK) == 0);
+    close(sv[0]);
+    close(sv[1]);
+}
+
 void run_jobwire_tests(void)
 {
     test_roundtrip();
     test_rejections();
     test_failure_record();
+    test_write_deadline();
     test_pipe();
     test_fuzz();
 }
