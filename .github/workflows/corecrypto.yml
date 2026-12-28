@@ -149,7 +149,7 @@ jobs:
               libcc_kext_zp libcc_kext libcc_kext_aes_diff
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-              apfs_codec mkapfs
+              apfs_codec apfs_core mkapfs
               libkeymgr_behaviour
             bench: "0"
             gates: "0"
@@ -187,6 +187,23 @@ jobs:
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh
+
+      - name: Show APFS fsck and mount results
+        if: runner.os == 'macOS' && always()
+        run: |
+          set -euo pipefail
+          log=".scratch/ci-suites/apfs_core.log"
+          if [ -f "$log" ]; then
+            show=0
+            while IFS= read -r line; do
+              case "$line" in
+                "apfs_core: fsck_apfs -n "* | "apfs_core: mount "*) show=1 ;;
+              esac
+              if [ "$show" -eq 1 ]; then
+                printf '%s\n' "$line"
+              fi
+            done <"$log"
+          fi
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
       # ASan and UBSan on every push in the Linux clang lane. The nightly

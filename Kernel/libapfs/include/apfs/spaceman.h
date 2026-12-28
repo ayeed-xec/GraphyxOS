@@ -63,9 +63,9 @@ int apfs_spaceman_create(struct apfs_host *host, uint32_t block_size, uint64_t b
                          const struct apfs_spaceman_options *options, struct apfs_spaceman **out);
 void apfs_spaceman_destroy(struct apfs_spaceman *sm);
 
-/* Starts a transaction. Entries that are due are released first, by amount
- * (whole oldest xids) and by age, and the pool queue releases blocks freed in
- * xid - 3 or earlier. */
+/* Starts a transaction. Main-queue entries that are due are released first, by
+ * amount (whole oldest xids) and by age. The pool queue is left alone until a
+ * pool allocation needs blocks. */
 int apfs_spaceman_begin(struct apfs_spaceman *sm, uint64_t xid);
 /* Allocates count contiguous content blocks. data != 0 may not dip into the
  * reserve. Blocks in the main queue are not free until they are released. */
@@ -73,7 +73,9 @@ int apfs_spaceman_alloc(struct apfs_spaceman *sm, uint64_t count, int data, uint
 /* Frees content blocks into the main queue under the open xid. Their bitmap
  * bits stay set until the xid is released. */
 int apfs_spaceman_free(struct apfs_spaceman *sm, uint64_t paddr, uint64_t count);
-/* Allocates and frees blocks of the internal pool: CIBs, CABs, chunk bitmaps. */
+/* Allocates and frees blocks of the internal pool: CIBs, CABs, chunk bitmaps.
+ * pool_alloc releases the oldest pool-queue xid only when it cannot find a free
+ * run, and never releases an xid freed in txn_xid - 1 or txn_xid. */
 int apfs_spaceman_pool_alloc(struct apfs_spaceman *sm, uint32_t count, uint64_t *paddr);
 int apfs_spaceman_pool_free(struct apfs_spaceman *sm, uint64_t paddr, uint32_t count);
 /* Ends the transaction and takes the next pool bitmap ring blocks for it:

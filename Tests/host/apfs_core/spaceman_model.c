@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 /*
  * Space manager core against its model: geometry from probes.md B.7, bitmap
- * bit order, free queue release by age and by amount, the pool hold, the
+ * bit order, free queue release by age and by amount, on-demand pool release, the
  * reserve on a full volume, the pool bitmap ring, and a random model that
  * checks the full block accounting after every transaction.
  */
@@ -448,23 +448,47 @@ static void test_pool_hold(void)
     CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 2");
     CHECK(apfs_spaceman_begin(sm, 3) == APFS_ERR_OK, "begin 3");
     CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
-    CHECK(c.pool_free == 3 && c.pool_allocated == 3 && c.pool_queue_blocks == 0 &&
-              c.oldest_pool_xid == 0,
-          "pool released at F+2: free %llu", (unsigned long long)c.pool_free);
-    CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 0, "pool 24 free at 3");
+    CHECK(c.pool_free == 0 && c.pool_allocated == 6 && c.pool_queue_blocks == 3 &&
+              c.oldest_pool_xid == 1,
+          "pool kept until needed: free %llu queue %llu", (unsigned long long)c.pool_free,
+          (unsigned long long)c.pool_queue_blocks);
+    CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 1, "pool 24 still queued at 3");
     CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 3");
     CHECK(apfs_spaceman_begin(sm, 4) == APFS_ERR_OK, "begin 4");
     CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
-    CHECK(c.pool_free == 3 && c.pool_queue_blocks == 0 && c.oldest_pool_xid == 0,
-          "pool still free at 4: free %llu", (unsigned long long)c.pool_free);
-    CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 0, "pool 24 free at 4");
+    CHECK(c.pool_free == 0 && c.pool_queue_blocks == 3 && c.oldest_pool_xid == 1,
+          "pool still queued at 4: free %llu", (unsigned long long)c.pool_free);
+    CHECK(apfs_spaceman_pool_block_allocated(sm, 24) == 1, "pool 24 queued at 4");
     CHECK(apfs_spaceman_pool_block_allocated(sm, 27) == 1, "pool 27 live");
-    CHECK(apfs_spaceman_pool_alloc(sm, 2, &p) == APFS_ERR_OK && p == 24, "pool alloc 2 at %llu",
-          (unsigned long long)p);
+    CHECK(apfs_spaceman_pool_alloc(sm, 2, &p) == APFS_ERR_OK && p == 24,
+          "needed alloc releases oldest at F+2: p %llu", (unsigned long long)p);
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
+    CHECK(c.pool_free == 1 && c.pool_queue_blocks == 0 && c.oldest_pool_xid == 0,
+          "release on need: free %llu queue %llu", (unsigned long long)c.pool_free,
+          (unsigned long long)c.pool_queue_blocks);
     CHECK(apfs_spaceman_pool_free(sm, 24, 1) == APFS_ERR_OK, "pool free 1");
     CHECK(apfs_spaceman_pool_free(sm, 24, 1) == APFS_ERR_CORRUPT, "pool double free");
+    CHECK(apfs_spaceman_pool_alloc(sm, 1, &p) == APFS_ERR_OK && p == 26,
+          "pool alloc fills last free: %llu", (unsigned long long)p);
     CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "check at 4");
     CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 4");
+    CHECK(apfs_spaceman_begin(sm, 5) == APFS_ERR_OK, "begin 5");
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
+    CHECK(c.pool_free == 0 && c.pool_queue_blocks == 1 && c.oldest_pool_xid == 4,
+          "xid 4 queued: free %llu oldest %llu", (unsigned long long)c.pool_free,
+          (unsigned long long)c.oldest_pool_xid);
+    CHECK(apfs_spaceman_pool_alloc(sm, 1, &p) == APFS_ERR_NOSPACE,
+          "pool block freed at F not released at F+1");
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK && c.pool_queue_blocks == 1 &&
+              c.oldest_pool_xid == 4,
+          "refused alloc kept xid 4 queued");
+    CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 5");
+    CHECK(apfs_spaceman_begin(sm, 6) == APFS_ERR_OK, "begin 6");
+    CHECK(apfs_spaceman_pool_alloc(sm, 1, &p) == APFS_ERR_OK && p == 24,
+          "needed alloc releases xid 4 at F+2: p %llu", (unsigned long long)p);
+    CHECK(apfs_spaceman_pool_free(sm, 24, 1) == APFS_ERR_OK, "pool free at 6");
+    CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "check at 6");
+    CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end 6");
     apfs_spaceman_destroy(sm);
     CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu bad %llu",
           (unsigned long long)g_heap_live, (unsigned long long)g_heap_bad);
@@ -808,8 +832,6 @@ static void model_begin(struct model *m, uint64_t xid)
     }
     while (m->mainq.n > 0 && m->mainq.groups[0].xid + 33u <= xid)
         mq_release_oldest(&m->mainq, m->cstate, 0);
-    while (m->poolq.n > 0 && m->poolq.groups[0].xid + 2u <= xid)
-        mq_release_oldest(&m->poolq, m->pstate, m->pool_start);
 }
 
 static uint64_t model_content_free(const struct model *m)
@@ -1136,7 +1158,11 @@ static void test_random(uint64_t ops)
             else if (pick < 88u) {
                 uint32_t count = 1u + rnd(2u);
                 uint64_t p = 0;
-                int expect = model_can_pool(&m, count);
+                int expect;
+                while (!model_can_pool(&m, count) && m.poolq.n > 0 &&
+                       m.poolq.groups[0].xid + APFS_SM_POOL_HOLD <= xid)
+                    mq_release_oldest(&m.poolq, m.pstate, m.pool_start);
+                expect = model_can_pool(&m, count);
                 rc = apfs_spaceman_pool_alloc(sm, count, &p);
                 if (expect) {
                     CHECK(rc == APFS_ERR_OK, "pool alloc %u rc %d", count, rc);
@@ -1262,24 +1288,29 @@ static void test_random(uint64_t ops)
     for (j = 0; j < ring.s; j++)
         CHECK(bmb[j] == expbm[j], "drain ring slot %u", j);
     model_verify(&m, sm, xid);
-    for (j = 0; j < 40u && (m.mainq.n > 0 || m.poolq.n > 0); j++) {
-        xid++;
-        model_begin(&m, xid);
-        CHECK(apfs_spaceman_begin(sm, xid) == APFS_ERR_OK, "drain release begin");
-        ring_step(&ring, ring_start, expbm);
-        CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "drain release end");
-        for (i = 0; i < ring.s; i++)
-            CHECK(bmb[i] == expbm[i], "drain release ring slot %llu", (unsigned long long)i);
-        model_verify(&m, sm, xid);
+    {
+        uint32_t kept_pool = m.poolq.n;
+        for (j = 0; j < 40u && m.mainq.n > 0; j++) {
+            xid++;
+            model_begin(&m, xid);
+            CHECK(apfs_spaceman_begin(sm, xid) == APFS_ERR_OK, "drain release begin");
+            ring_step(&ring, ring_start, expbm);
+            CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "drain release end");
+            for (i = 0; i < ring.s; i++)
+                CHECK(bmb[i] == expbm[i], "drain release ring slot %llu", (unsigned long long)i);
+            model_verify(&m, sm, xid);
+        }
+        CHECK(m.mainq.n == 0, "main queue drained: %u left", m.mainq.n);
+        CHECK(m.poolq.n == kept_pool && kept_pool > 0, "pool queue kept until needed: %u/%u",
+              m.poolq.n, kept_pool);
     }
-    CHECK(m.mainq.n == 0 && m.poolq.n == 0, "queues drained: main %u pool %u", m.mainq.n,
-          m.poolq.n);
     CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "final counts");
     CHECK(c.content_free == c.content_blocks && c.content_allocated == 0 &&
-              c.pool_free == c.pool_blocks && c.pool_allocated == 0,
-          "final free %llu/%llu pool %llu/%llu", (unsigned long long)c.content_free,
+              c.pool_free == c.pool_blocks - c.pool_queue_blocks &&
+              c.pool_allocated == c.pool_queue_blocks,
+          "final free %llu/%llu pool %llu/%llu queue %llu", (unsigned long long)c.content_free,
           (unsigned long long)c.content_blocks, (unsigned long long)c.pool_free,
-          (unsigned long long)c.pool_blocks);
+          (unsigned long long)c.pool_blocks, (unsigned long long)c.pool_queue_blocks);
     CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "final check");
 
     mq_clear(&m.mainq);
@@ -1287,6 +1318,224 @@ static void test_random(uint64_t ops)
     apfs_spaceman_destroy(sm);
     CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu bad %llu",
           (unsigned long long)g_heap_live, (unsigned long long)g_heap_bad);
+}
+
+struct disk_blk {
+    uint64_t paddr;
+    uint8_t data[BLOCK];
+};
+
+struct mem_disk {
+    struct disk_blk *b;
+    size_t n;
+    size_t cap;
+};
+
+static int disk_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
+{
+    struct mem_disk *d = dev;
+    uint32_t i;
+
+    for (i = 0; i < count; i++) {
+        size_t j;
+        int found = 0;
+
+        for (j = d->n; j > 0; j--) {
+            if (d->b[j - 1].paddr == paddr + i) {
+                memcpy((uint8_t *)buf + (size_t)i * BLOCK, d->b[j - 1].data, BLOCK);
+                found = 1;
+                break;
+            }
+        }
+        if (!found)
+            return 1;
+    }
+    return 0;
+}
+
+static int disk_write(void *dev, uint64_t paddr, uint32_t count, const void *buf)
+{
+    struct mem_disk *d = dev;
+    uint32_t i;
+
+    for (i = 0; i < count; i++) {
+        if (d->n == d->cap) {
+            size_t cap = d->cap == 0 ? 64 : d->cap * 2;
+            struct disk_blk *g = realloc(d->b, cap * sizeof(*g));
+
+            if (g == NULL)
+                return APFS_ERR_NOMEM;
+            d->b = g;
+            d->cap = cap;
+        }
+        d->b[d->n].paddr = paddr + i;
+        memcpy(d->b[d->n].data, (const uint8_t *)buf + (size_t)i * BLOCK, BLOCK);
+        d->n++;
+    }
+    return 0;
+}
+
+struct cab_q_ent {
+    uint64_t xid, paddr, count;
+};
+
+struct cab_q {
+    struct cab_q_ent e[1024];
+    uint32_t n;
+};
+
+static int cab_q_cb(void *arg, uint64_t xid, uint64_t paddr, uint64_t count)
+{
+    struct cab_q *q = arg;
+
+    if (q->n < 1024) {
+        q->e[q->n].xid = xid;
+        q->e[q->n].paddr = paddr;
+        q->e[q->n].count = count;
+        q->n++;
+    }
+    return APFS_ERR_OK;
+}
+
+/* An 8 TiB container (2^31 blocks, 65536 chunks, 521 CIBs, 2 CABs): finish,
+ * reopen through load and empty transactions keep the CABs and pool queue. */
+static void test_cab_container(void)
+{
+    static const uint64_t blocks = 2147483648ull;
+    struct apfs_sm_geom g;
+    struct apfs_spaceman_options opt = {8, 0};
+    struct mem_disk disk;
+    struct apfs_host host;
+    struct apfs_spaceman *sm1 = NULL;
+    struct apfs_spaceman *sm2 = NULL;
+    struct apfs_spaceman *sm3 = NULL;
+    struct apfs_spaceman *sm4 = NULL;
+    struct apfs_sm_counts c0, c1, c2, c3, c4;
+    uint8_t *obj = NULL;
+    uint32_t bytes = 0;
+    uint64_t p = 0;
+    uint64_t xid;
+    struct cab_q cq;
+    uint32_t qi;
+    int rc;
+
+    memset(&cq, 0, sizeof(cq));
+    memset(&disk, 0, sizeof(disk));
+    memset(&host, 0, sizeof(host));
+    host.dev = &disk;
+    host.block_size = BLOCK;
+    host.read_blocks = disk_read;
+    host.write_blocks = disk_write;
+    host.alloc = host_alloc;
+    host.free = host_free;
+    rc = apfs_sm_geometry(BLOCK, blocks, &g);
+    CHECK(rc == APFS_ERR_OK, "8TiB geometry rc %d", rc);
+    CHECK(g.chunks == 65536 && g.cibs == 521 && g.cabs == 2 && g.pool_blocks == 198177,
+          "8TiB geometry chunks %llu cibs %u cabs %u pool %llu", (unsigned long long)g.chunks,
+          g.cibs, g.cabs, (unsigned long long)g.pool_blocks);
+
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm1) == APFS_ERR_OK, "create 8TiB");
+    if (sm1 == NULL)
+        goto out;
+    CHECK(apfs_spaceman_begin(sm1, 1) == APFS_ERR_OK, "begin 1");
+    CHECK(apfs_spaceman_alloc(sm1, 1, 0, &p) == APFS_ERR_OK, "content alloc");
+    CHECK(apfs_spaceman_finish(sm1, 1, &obj, &bytes) == APFS_ERR_OK, "finish 1");
+    CHECK(bytes == g.sm_bytes, "sm bytes %u expected %u", bytes, g.sm_bytes);
+    CHECK(apfs_spaceman_counts(sm1, &c0) == APFS_ERR_OK, "counts 1");
+    CHECK(c0.pool_blocks == g.pool_blocks, "pool blocks");
+    CHECK(c0.pool_queue_blocks == 0 && c0.oldest_pool_xid == 0, "first queue empty");
+    /* 7 chunk bitmaps (the fixed blocks cross 7 chunks), 521 CIBs and 2 CABs. */
+    CHECK(c0.pool_free == g.pool_blocks - 530, "first pool free %llu",
+          (unsigned long long)c0.pool_free);
+
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm2) == APFS_ERR_OK,
+          "create 8TiB reopen");
+    if (sm2 != NULL) {
+        rc = apfs_spaceman_load(sm2, obj, bytes);
+        CHECK(rc == APFS_ERR_OK, "load CAB checkpoint rc %d", rc);
+        if (rc == APFS_ERR_OK) {
+            CHECK(apfs_spaceman_counts(sm2, &c1) == APFS_ERR_OK, "counts load 1");
+            CHECK(memcmp(&c0, &c1, sizeof(c0)) == 0, "load 1 matches finish 1");
+            CHECK(apfs_spaceman_check(sm2) == APFS_ERR_OK, "check loaded CAB sm");
+        }
+        apfs_spaceman_pool_block_allocated(sm2, c0.pool_start);
+    }
+    host_free(obj, bytes);
+    obj = NULL;
+
+    if (sm2 != NULL) {
+        CHECK(apfs_spaceman_begin(sm2, 2) == APFS_ERR_OK, "begin 2");
+        CHECK(apfs_spaceman_alloc(sm2, 1, 0, &p) == APFS_ERR_OK, "content alloc 2");
+        CHECK(apfs_spaceman_finish(sm2, 2, &obj, &bytes) == APFS_ERR_OK, "finish 2 CAB");
+        CHECK(apfs_spaceman_counts(sm2, &c2) == APFS_ERR_OK, "counts 2");
+        CHECK(c2.pool_queue_blocks == 524 && c2.oldest_pool_xid == 2,
+              "old CIBs and CABs queued: q %llu oldest %llu",
+              (unsigned long long)c2.pool_queue_blocks, (unsigned long long)c2.oldest_pool_xid);
+        CHECK(apfs_spaceman_check(sm2) == APFS_ERR_OK, "check 2");
+        CHECK(apfs_spaceman_queue_walk(sm2, 1, cab_q_cb, &cq) == APFS_ERR_OK, "walk q");
+        CHECK(cq.n > 0 && cq.n <= 1024, "queued records %u", cq.n);
+    }
+    if (obj != NULL) {
+        CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm3) == APFS_ERR_OK,
+              "create 8TiB reopen 2");
+        if (sm3 != NULL) {
+            rc = apfs_spaceman_load(sm3, obj, bytes);
+            CHECK(rc == APFS_ERR_OK, "load checkpoint 2 rc %d", rc);
+            if (rc == APFS_ERR_OK) {
+                for (qi = 0; qi < cq.n; qi++)
+                    CHECK(apfs_spaceman_queue_load(sm3, 1, cq.e[qi].xid, cq.e[qi].paddr,
+                                                   cq.e[qi].count) == APFS_ERR_OK,
+                          "queue load");
+                CHECK(apfs_spaceman_counts(sm3, &c3) == APFS_ERR_OK, "counts load 2");
+                CHECK(memcmp(&c2, &c3, sizeof(c2)) == 0, "load 2 matches finish 2");
+            }
+        }
+        host_free(obj, bytes);
+        obj = NULL;
+    }
+    if (sm3 != NULL) {
+        for (xid = 3; xid <= 42; xid++) {
+            CHECK(apfs_spaceman_begin(sm3, xid) == APFS_ERR_OK, "empty begin");
+            CHECK(apfs_spaceman_finish(sm3, xid, &obj, &bytes) == APFS_ERR_OK, "empty finish");
+            host_free(obj, bytes);
+            obj = NULL;
+        }
+        CHECK(apfs_spaceman_counts(sm3, &c3) == APFS_ERR_OK, "counts after aging");
+        CHECK(c3.oldest_pool_xid == 2 && c3.pool_queue_blocks == 524,
+              "pool queue not aged on CAB container: oldest %llu q %llu",
+              (unsigned long long)c3.oldest_pool_xid, (unsigned long long)c3.pool_queue_blocks);
+        CHECK(apfs_spaceman_begin(sm3, 43) == APFS_ERR_OK, "begin final");
+        CHECK(apfs_spaceman_finish(sm3, 43, &obj, &bytes) == APFS_ERR_OK, "finish final");
+        CHECK(apfs_spaceman_counts(sm3, &c3) == APFS_ERR_OK, "counts final");
+        if (obj != NULL) {
+            CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm4) == APFS_ERR_OK,
+                  "create 8TiB reopen 3");
+            if (sm4 != NULL) {
+                rc = apfs_spaceman_load(sm4, obj, bytes);
+                CHECK(rc == APFS_ERR_OK, "load final CAB checkpoint rc %d", rc);
+                if (rc == APFS_ERR_OK) {
+                    for (qi = 0; qi < cq.n; qi++)
+                        CHECK(apfs_spaceman_queue_load(sm4, 1, cq.e[qi].xid, cq.e[qi].paddr,
+                                                       cq.e[qi].count) == APFS_ERR_OK,
+                              "queue load final");
+                    CHECK(apfs_spaceman_counts(sm4, &c4) == APFS_ERR_OK, "counts final");
+                    CHECK(memcmp(&c3, &c4, sizeof(c3)) == 0, "final load matches");
+                }
+            }
+            host_free(obj, bytes);
+            obj = NULL;
+        }
+    }
+out:
+    if (sm1 != NULL)
+        apfs_spaceman_destroy(sm1);
+    if (sm2 != NULL)
+        apfs_spaceman_destroy(sm2);
+    if (sm3 != NULL)
+        apfs_spaceman_destroy(sm3);
+    if (sm4 != NULL)
+        apfs_spaceman_destroy(sm4);
+    free(disk.b);
 }
 
 int main(int argc, char **argv)
@@ -1303,6 +1552,7 @@ int main(int argc, char **argv)
     test_age_rule();
     test_amount_rule();
     test_pool_hold();
+    test_cab_container();
     test_reserve_and_full();
     test_multi_chunk();
     test_errors();

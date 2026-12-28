@@ -591,8 +591,6 @@ int apfs_spaceman_begin(struct apfs_spaceman *sm, uint64_t xid)
     }
     while (sm->nmain > 0 && sm->mainq[0].xid + APFS_SM_AGE <= xid)
         release_main_oldest(sm);
-    while (sm->npool > 0 && sm->poolq[0].xid + APFS_SM_POOL_HOLD <= xid)
-        release_pool_oldest(sm);
     sm->in_txn = 1;
     return APFS_ERR_OK;
 }
@@ -705,7 +703,7 @@ int apfs_spaceman_free(struct apfs_spaceman *sm, uint64_t paddr, uint64_t count)
 int apfs_spaceman_pool_alloc(struct apfs_spaceman *sm, uint32_t count, uint64_t *paddr)
 {
     uint64_t total;
-    uint64_t i = 0;
+    uint64_t i;
     uint64_t idx;
     uint64_t run;
     uint64_t j;
@@ -713,29 +711,36 @@ int apfs_spaceman_pool_alloc(struct apfs_spaceman *sm, uint32_t count, uint64_t 
     if (sm == NULL || paddr == NULL || !sm->in_txn || count == 0)
         return APFS_ERR_INVAL;
     total = sm->g.pool_blocks;
-    if ((uint64_t)count > sm->pool_free)
-        return APFS_ERR_NOSPACE;
-    while (i < total) {
-        idx = (sm->pool_cursor + i) % total;
-        if (!pbit_get(sm, idx)) {
-            run = 0;
-            while (idx + run < total && !pbit_get(sm, idx + run))
-                run++;
-            if (run >= count) {
-                for (j = 0; j < count; j++)
-                    pbit_set(sm, idx + j);
-                sm->pool_free -= count;
-                sm->pool_cursor = (idx + count) % total;
-                *paddr = sm->pool_start + idx;
-                return APFS_ERR_OK;
+    for (;;) {
+        if ((uint64_t)count <= sm->pool_free) {
+            i = 0;
+            while (i < total) {
+                idx = (sm->pool_cursor + i) % total;
+                if (!pbit_get(sm, idx)) {
+                    run = 0;
+                    while (idx + run < total && !pbit_get(sm, idx + run))
+                        run++;
+                    if (run >= count) {
+                        for (j = 0; j < count; j++)
+                            pbit_set(sm, idx + j);
+                        sm->pool_free -= count;
+                        sm->pool_cursor = (idx + count) % total;
+                        *paddr = sm->pool_start + idx;
+                        return APFS_ERR_OK;
+                    }
+                    i += run;
+                }
+                else {
+                    i++;
+                }
             }
-            i += run;
         }
-        else {
-            i++;
+        if (sm->npool > 0 && sm->poolq[0].xid + APFS_SM_POOL_HOLD <= sm->txn_xid) {
+            release_pool_oldest(sm);
+            continue;
         }
+        return APFS_ERR_NOSPACE;
     }
-    return APFS_ERR_NOSPACE;
 }
 
 int apfs_spaceman_pool_free(struct apfs_spaceman *sm, uint64_t paddr, uint32_t count)

@@ -468,11 +468,25 @@ after each. Repeated: 25 consecutive transactions. Confidence: high.
 - A transaction that allocates or frees anything writes a new CIB and a new bitmap
   for each chunk it touched, into free pool blocks, taken in ascending order with
   wrap-around. The old ones enter the pool queue with the current xid.
-- **A pool block freed in transaction F can be reused in transaction F + 2, not
-  before.** This corrects the F + 3 reading above: a 64 MiB macOS image
-  (`Tests/fixtures/apfs/plain.raw.gz`) at xid 6 has a 6-block pool with two live
-  blocks and its pool queue holding only xids 5 and 6; the pool size 3 × (chunks +
-  CIBs + CABs) is one live copy plus two queued copies. The four newest
+- **The pool queue releases oldest-first only when a transaction needs pool blocks,
+  and never before F + 2.** Both measurements, with their container sizes:
+  - Probe B.2 above (256 MiB: 2 chunks, 1 CIB, 9-block pool) saw the queue hold
+    xids T − 2, T − 1 and T at transaction T. B.2 did not write its image size
+    down; three queued groups of two blocks plus two live blocks and one free
+    block fit only a 9-block pool, which is the 2-chunk geometry (129–256 MiB;
+    256 MiB is the size named elsewhere in this study).
+  - Decoding every checkpoint of every `Tests/fixtures/apfs/*.raw.gz`:
+    - the 11 images with a 6-block pool (1 chunk, 1 CIB; 32–64 MiB) hold only
+      xids T − 1 and T: two live blocks and two queued groups of two, because a
+      third group does not fit;
+    - `roles.raw.gz` (576 MiB: 5 chunks, 1 CIB, 18-block pool), checkpoint 6,
+      holds xids 2 to 6 (T − 4 to T) because 6 pool blocks are still free.
+
+  Free pool blocks are used first; the queue grows while the allocator finds
+  enough free blocks and the oldest group is released only when it does not,
+  provided that group's xid F satisfies F + 2 <= the current xid. The queue
+  length therefore follows the pool size: three groups for the 9-block pool, two
+  for the 6-block pool, up to (18 − 2) / 2 = 8 for `roles.raw.gz`. The four newest
   checkpoints fit the smallest descriptor ring.
 - The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
   16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes

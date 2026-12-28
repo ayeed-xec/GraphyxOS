@@ -30,14 +30,55 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-o "$dir/spaceman_model" \
 	"${units[@]}" "$root/Tests/host/apfs_core/spaceman_model.c"
 "$dir/spaceman_model"
-# Container transactions and checkpoints against a copy of the macOS fixture.
-mkdir -p "$dir/txn"
-gzip -dc "$root/Tests/fixtures/apfs/plain.raw.gz" >"$dir/txn/plain.raw"
+# Container transactions and checkpoints against copies of the macOS fixtures.
+mkdir -p "$dir/fixtures"
+for gz in "$root"/Tests/fixtures/apfs/*.raw.gz; do
+	gzip -dc "$gz" >"$dir/fixtures/$(basename "$gz" .gz)"
+done
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-I"$library/include" \
 	-o "$dir/txn_checkpoint" \
 	"${units[@]}" "$root/Tests/host/apfs_core/txn_checkpoint.c"
-"$dir/txn_checkpoint" "$dir/txn/plain.raw"
+# The pool queue of every checkpoint in every fixture, compared with the allocator.
+"$dir/txn_checkpoint" --scan "$dir"/fixtures/*.raw
+plain="$dir/fixtures/plain.raw"
+roles="$dir/fixtures/roles.raw"
+"$dir/txn_checkpoint" "$plain" "$roles"
+# Apple's own tools judge the images the writer changed, on macOS only.
+if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
+	for img in "$plain" "$roles"; do
+		tag=$(basename "$img" .raw)
+		attach=$(hdiutil attach -nomount -readonly -nobrowse \
+			-imagekey diskimage-class=CRawDiskImage "$img")
+		read -r dev _ <<<"$attach"
+		if [ -z "$dev" ]; then
+			echo "apfs_core: hdiutil could not attach $tag" >&2
+			exit 1
+		fi
+		set +e
+		/sbin/fsck_apfs -n "$dev" >"$dir/$tag.fsck" 2>&1
+		rc=$?
+		set -e
+		echo "apfs_core: fsck_apfs -n $tag exit $rc"
+		cat "$dir/$tag.fsck"
+		hdiutil detach "$dev" >/dev/null 2>&1 || true
+		if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid' "$dir/$tag.fsck"; then
+			echo "apfs_core: fsck_apfs rejected $tag" >&2
+			exit 1
+		fi
+		mnt=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
+		hdiutil attach -readonly -nobrowse -mountpoint "$mnt" \
+			-imagekey diskimage-class=CRawDiskImage "$img" >/dev/null
+		got=$(shasum -a 256 "$mnt/readme.txt" 2>/dev/null) || got=""
+		got=${got%% *}
+		hdiutil detach "$mnt" >/dev/null 2>&1 || true
+		if [ "$got" != "9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e" ]; then
+			echo "apfs_core: mount of $tag did not show the fixture files" >&2
+			exit 1
+		fi
+		echo "apfs_core: mount $tag ok"
+	done
+fi
 
 image=""
 if command -v hdiutil >/dev/null 2>&1; then

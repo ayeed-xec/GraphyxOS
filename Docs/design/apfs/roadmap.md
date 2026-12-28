@@ -38,15 +38,18 @@ only when its section 6 checks pass in CI.
     A split moves the fewest trailing records needed when one is not enough; our
     choice where the study only saw equal-sized records (`wp/apfs-p1`).
   - [x] P1b-1 Space manager and free queues in memory (`Kernel/libapfs/src/spaceman.c`):
-    geometry per probes.md B.7, chunk bitmaps (LSB first), main and internal pool
-    queues released by age (T-33; pool T-2) and by amount (over 1/32, down to
-    1/64), our own metadata reserve, the pool bitmap ring, and the host model
+    geometry per probes.md B.7, chunk bitmaps (LSB first), main free queue released
+    by age (T-33) and by amount (over 1/32, down to 1/64), pool queue released
+    oldest-first only when needed and never before F+2 (ADR-211), our own metadata
+    reserve, the pool bitmap ring, and the host model
     `Tests/host/apfs_core/spaceman_model.c` (full block accounting after every
     transaction). Not yet serialized to disk (`wp/apfs-p1`).
   - [x] P1b-2 Object map updates, on-disk space manager (spaceman object, CIBs and
     CABs, pool bitmap ring, free-queue B-tree records), transactions and checkpoints
     in `Kernel/libapfs/src/txn.c`, with the host test
-    `Tests/host/apfs_core/txn_checkpoint.c` against a copy of the macOS fixture
+    `Tests/host/apfs_core/txn_checkpoint.c` on copies of `plain` and `roles`,
+    scanning the pool queue of every checkpoint of every fixture, cutting a commit
+    at every block, and on macOS CI handed to `fsck_apfs -n` and a mount
     (`wp/apfs-p1`).
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
@@ -98,18 +101,19 @@ the sections of probes.md with the evidence.
   Which of them `diskutil` and DiskArbitration *require* is **unknown**.
 - **A-2 Checkpoint fallback: answered** (D). Mount uses the newest checkpoint whose
   metadata, every FS-tree node included, is good. One step back was always sound; three
-  steps back mounted but lost new writes, because the pool reuses a block after three
-  transactions (B.2). `fsck_apfs -n` can exit 0 after a silent fallback.
+  steps back mounted but lost new writes, because the 9-block pool of B.2 (256 MiB)
+  reuses a block after three transactions. `fsck_apfs -n` can exit 0 after a silent
+  fallback.
 - **A-3 Unicode version: answered** (L). Names are limited to the characters of
   **Unicode 16.0**; others give EILSEQ on create and ENOENT on lookup. The hash is
   NFD(fold(NFD(name))) on case-insensitive volumes. P0 fixes `Kernel/libapfs/src/hash.c`,
   which left out the first NFD, and adds the Unicode 16.0 create check (ADR-210).
 - **A-4 Inline attribute limit: answered** (H). It does depend on the name:
   min(3800, 3921 − *n*) bytes for a name of *n* bytes. `com.apple.decmpfs` has a limit of 128.
-- **A-5 Space-manager lifecycle: mostly answered** (B). Bitmaps, the reuse of pool blocks
-  after two transactions, and release of the main queue by age (33 transactions) or by
-  amount (1/32 of the container) are recorded. How many blocks a full volume holds
-  back is **unknown**.
+- **A-5 Space-manager lifecycle: mostly answered** (B). Bitmaps, the pool queue's
+  oldest-first release only when blocks are needed and never before F+2 (ADR-211),
+  and release of the main queue by age (33 transactions) or by amount (1/32 of the
+  container) are recorded. How many blocks a full volume holds back is **unknown**.
 - **A-6 Keybag cipher and key derivation: unknown** (J). Keybag blocks are encrypted in
   full, header included. No derivation was guessed.
 - **A-7 Seal hash coverage: unknown.** No documented tool seals a test volume, and the

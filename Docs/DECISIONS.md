@@ -5037,10 +5037,11 @@ L) and corrects section 5 of `behaviour.md`, which said NFD(fold(name)).
   outside macOS with a character assigned only in 17.0, our lookup hashes with the
   17.0 mapping. No macOS-created name can contain one, and create refuses it.
 
-### ADR-211 — APFS transactions, checkpoints and the pool hold of two
+### ADR-211 — APFS transactions, checkpoints and the pool queue release rule
 
 **Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
-B.2) and corrects the pool-hold reading from F + 3 to F + 2.
+B.2) and the fixture decode of the same day. A queued pool group is released
+oldest-first only when a transaction needs a pool block, and never before F + 2.
 
 - `apfs_writer_open` reads the newest valid descriptor and superblock, the checkpoint
   map and the spacemanager object, loads the chunk bitmaps and the main and pool free
@@ -5053,13 +5054,28 @@ B.2) and corrects the pool-hold reading from F + 3 to F + 2.
   the new xid instead of being dropped.
 - Free-queue B-trees are rebuilt from the in-memory queues on every commit; ghost
   records are skipped when loading.
-- The pool hold is **two transactions**: a pool block freed in transaction F is
-  reusable from F + 2, so the 6-block pool of a 64 MiB volume holds two live blocks
-  plus the groups of the two newest xids. The macOS fixture (`plain.raw.gz`, xid 6)
-  settles this: its pool queue holds only xids 5 and 6, and the pool size
-  3 × (chunks + CIBs + CABs) is one live copy plus two queued copies. Holding for
-  three transactions would leave no pool block for the next checkpoint's chunk
-  bitmap and CIB.
-- `Tests/host/apfs_core/txn_checkpoint.c` proves the writer on a copy of that fixture:
-  mappings, omap versions across transactions, free-queue aging over 36 checkpoints,
-  data-ring wrap, reaper copy-forward, abort, and reopen after close.
+- The pool queue is released only when `apfs_spaceman_pool_alloc` needs blocks
+  that `pool_free` does not have: the oldest group is released when its xid F
+  satisfies F + 2 <= the transaction being committed. Free pool blocks are used
+  first, so the queue length follows the pool capacity, not a count of held
+  transactions.
+- Evidence decoded from every checkpoint of every `Tests/fixtures/apfs/*.raw.gz`:
+  - the 11 images with a 6-block pool (1 chunk, 1 CIB; 32–64 MiB) hold xids T − 1
+    and T: two live blocks plus two queued groups of two do not leave room for a
+    third;
+  - `roles.raw.gz` (576 MiB, 5 chunks, 18-block pool), checkpoint 6, holds xids
+    2 to 6 (T − 4 to T) because 6 pool blocks are still free;
+  - probe B.2's 256 MiB container (2 chunks, 1 CIB, 9-block pool) saw T − 2 to T:
+    two live blocks + three queued groups of two + one free block; B.2 did not
+    record its image size, and the 9-block pool fixes it to the 2-chunk geometry
+    (129–256 MiB, with 256 MiB the size named in the study).
+  The earlier fixed F + 2 reading matched the 6-block fixtures only because their
+  pool cannot hold a third group; `roles.raw.gz` and B.2 rule it out as a fixed
+  hold.
+- `Tests/host/apfs_core/txn_checkpoint.c` proves the writer on copies of `plain` and
+  `roles`: mappings, omap versions across transactions, free-queue aging,
+  data-ring wrap, reaper copy-forward, abort, reopen after close, every-block crash
+  cuts of a commit, and the pool queue of every checkpoint of every fixture against
+  the allocator. `Tests/host/apfs_core/spaceman_model.c` covers an 8 TiB container
+  with two CABs. On macOS CI the written `plain` and `roles` images are handed to
+  `fsck_apfs -n` and mounted read-only.
