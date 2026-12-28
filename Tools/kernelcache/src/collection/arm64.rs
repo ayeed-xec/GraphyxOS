@@ -236,6 +236,16 @@ impl Moved {
         let mut pointer_sites = BTreeSet::new();
         let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
         let mut relaxed = 0usize;
+        // ld64 records a pointer to an exported symbol twice, here and as an
+        // external relocation. Binding that one writes the whole pointer.
+        let base = self.mach.segments[0].vmaddr;
+        let bound: BTreeSet<u64> = self
+            .mach
+            .relocations()?
+            .iter()
+            .filter(|reloc| reloc.external)
+            .map(|reloc| base + reloc.address)
+            .collect();
         for entry in &self.splits {
             let (Some(from), Some(to)) = (
                 sections.get(entry.from_sect as usize),
@@ -277,6 +287,7 @@ impl Moved {
                 .wrapping_sub(to_old)
                 .wrapping_sub(from_new.wrapping_sub(from_old)) as i64;
             match entry.kind {
+                split::KIND_POINTER_64 if bound.contains(&from_old) => {}
                 split::KIND_POINTER_64 => {
                     let value = rd64(file, at);
                     if value != to_old {
@@ -608,7 +619,11 @@ fn kext_symbol_map(entry: &ArmKext, exported_only: bool) -> Result<HashMap<Strin
         if symbol.is_stab() || symbol.name.is_empty() {
             continue;
         }
-        if exported_only && (symbol.n_type & N_EXT == 0 || symbol.n_type & N_PEXT != 0) {
+        if exported_only
+            && (symbol.n_type & N_EXT == 0
+                || symbol.n_type & N_PEXT != 0
+                || KEXT_OWN_SYMBOLS.contains(&symbol.name.as_str()))
+        {
             continue;
         }
         match symbol.n_type & N_TYPE {
@@ -1399,6 +1414,7 @@ mod tests {
         .symbol("_kmod_info", N_SECT | N_EXT, 4, 0, 0xc000)
         .symbol("_testkext_symbol", N_SECT | N_EXT, 2, 0, 0x4010)
         .extreloc(0x8000, reloc_info(0, false, 3, true, 0))
+        .extreloc(0x8008, reloc_info(2, false, 3, true, 0))
         .locreloc(0xc000 + 180, reloc_info(0, false, 3, false, 0))
         .locreloc(0xc000 + 188, reloc_info(0, false, 3, false, 0))
         .locreloc(0xc000 + 0x108, reloc_info(0, false, 3, false, 0))
@@ -1409,6 +1425,7 @@ mod tests {
                 encode(&[
                     r(split::KIND_ARM64_ADRP, 2, 4, 0, 0),
                     r(split::KIND_POINTER_64, 4, 2, 180, 0x10),
+                    r(split::KIND_POINTER_64, 3, 2, 8, 0x10),
                 ]),
             );
         }
@@ -1568,6 +1585,11 @@ mod tests {
         assert_eq!(entry.vmaddr, seg("__TEXT"));
         let print = kernel.segment("__TEXT_EXEC").unwrap().vmaddr + 0x20;
         assert_eq!(rd64(bytes, at(bytes, seg("__DATA_CONST"))), print);
+        // a pointer to an exported symbol of its own, as in a vtable
+        assert_eq!(
+            rd64(bytes, at(bytes, seg("__DATA_CONST") + 8)),
+            seg("__TEXT_EXEC") + 0x10
+        );
         let kmod = seg("__DATA");
         assert_eq!(rd64(bytes, at(bytes, kmod + KMOD_ADDRESS)), seg("__TEXT"));
         assert_eq!(

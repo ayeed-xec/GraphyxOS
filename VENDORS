@@ -428,6 +428,29 @@ license    = "APSL-1.1"
 provenance = "Manifests/IOFireWireFamily/PROVENANCE"
 
 [[vendor]]
+name       = "iostoragefamily"
+path       = "Kernel/Extensions/IOStorageFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOStorageFamily"
+tag        = "IOStorageFamily-337.100.1"
+commit     = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"
+tree       = "f58a89979ee7bc9a3933c87aaf4d44e99151a9cf"
+license    = "APSL-2.0"
+provenance = "Manifests/IOStorageFamily/PROVENANCE"
+prune      = ["IconResources"]
+
+[[vendor]]
+name       = "iopcifamily"
+path       = "Kernel/Extensions/IOPCIFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOPCIFamily"
+tag        = "IOPCIFamily-726.100.6"
+commit     = "503b7da7c8d67bc2dedecd83dd07b72f4644ec4b"
+tree       = "ecc9b975b44894ced6cbae9849cd097e937ee3fd"
+license    = "APSL-2.0"
+provenance = "Manifests/IOPCIFamily/PROVENANCE"
+patches    = "Manifests/IOPCIFamily/patches"
+prune      = ["tools/pciutils3.1.7.patch.c", "tools/pciutils3.2.0.patch.c"]
+
+[[vendor]]
 name       = "carbonheaders"
 path       = "Libraries/CarbonHeaders"
 upstream   = "https://github.com/apple-oss-distributions/CarbonHeaders"

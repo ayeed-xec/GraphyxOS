@@ -24,6 +24,7 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     IOLock *_cpuLock;
     OSArray *_cpus;
     uint32_t _registered;
+    uint32_t _bootAPICID;
     IOWorkLoop *_workLoop;
     IOTimerEventSource *_timer;
     bool _phase2;
@@ -40,6 +41,10 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     virtual bool start(IOService *provider) override;
     virtual bool configure(IOService *provider) override;
     virtual void free(void) override;
+    virtual IOReturn callPlatformFunction(const OSSymbol *functionName, bool waitForFunction,
+                                          void *param1, void *param2, void *param3,
+                                          void *param4) override;
+    using IODTPlatformExpert::callPlatformFunction;
     virtual const char *deleteList(void) override;
     virtual const char *excludeList(void) override;
     virtual void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) override;

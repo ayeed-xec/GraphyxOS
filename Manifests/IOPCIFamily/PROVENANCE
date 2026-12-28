@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOPCIFamily.git
+* Tag: IOPCIFamily-726.100.6
+* Commit: 503b7da7c8d67bc2dedecd83dd07b72f4644ec4b
+* Upstream URL: https://github.com/apple-oss-distributions/IOPCIFamily
+* Files vendored: the complete tree at the tag without tools/pciutils3.1.7.patch.c and
+  tools/pciutils3.2.0.patch.c, which are changes to a GPL program (ADR-17), into
+  Kernel/Extensions/IOPCIFamily
+* License: APSL-2.0 (APPLE_LICENSE is the Apple Public Source License 2.0; 17 headers
+  state APSL-1.1, which ADR-22 accepts)
+* Local patches: Manifests/IOPCIFamily/patches (quilt-style, applied to a build copy
+  only)
+* Built from it: IOPCIFamily.kext and the headers it installs, by Kernel/families.sh
+  (ADR-201). The tools, samples and AppleVTD are not built.

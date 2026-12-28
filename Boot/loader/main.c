@@ -10,6 +10,7 @@
 #include "efi.h"
 #include "kernelimg.h"
 #include "memmap.h"
+#include "pci.h"
 #include "placement.h"
 #include "rng.h"
 #include "runtime.h"
@@ -692,6 +693,63 @@ static const char *table_alias(const char *guid)
     return 0;
 }
 
+/*
+ * A node for each PCI host bridge (ADR-201). MCFG says where configuration
+ * space is and each EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL which buses and windows
+ * are its own; the windows are otherwise only in AML. A bridge of another
+ * segment than MCFG's window is left out.
+ */
+static int tree_pci(struct boot_tree *tree)
+{
+    struct pci_window window = {0, 0, 0};
+    efi_handle *handles = 0;
+    efi_uintn count = 0;
+    int result = 0;
+
+    if (acpi_pci_window(gST, &window) == 0 ||
+        gBS->locate_handle_buffer(EFI_LOCATE_BY_PROTOCOL, EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_GUID, 0,
+                                  &count, &handles) != EFI_SUCCESS) {
+        serial_puts("LOADER pci-hosts none\n");
+        return 0;
+    }
+    if (count > PCI_MAX_HOSTS) {
+        serial_field("LOADER ERR pci-hosts count=", count);
+        serial_puts("\n");
+        count = PCI_MAX_HOSTS;
+    }
+    for (efi_uintn i = 0; i < count && result == 0; i++) {
+        struct efi_pci_root_bridge_io_protocol *io = 0;
+        void *resources = 0;
+        static struct pci_host host;
+        fill_bytes(&host, 0, sizeof(host));
+        if (gBS->handle_protocol(handles[i], EFI_PCI_ROOT_BRIDGE_IO_PROTOCOL_GUID, (void **)&io) !=
+                EFI_SUCCESS ||
+            io->configuration(io, &resources) != EFI_SUCCESS || resources == 0 ||
+            pci_from_resources(resources, PCI_RESOURCES_MAX, &host) != 0 ||
+            io->segment_number != 0 || host.bus_start < window.start_bus ||
+            host.bus_end > window.end_bus) {
+            serial_puts("LOADER ERR pci-host resources\n");
+            continue;
+        }
+        // MCFG's address is bus 0's, whatever bus its window starts at (PCI
+        // Firmware Specification 3.3, 4.1.2).
+        host.ecam = window.base + ((uint64_t)host.bus_start << 20);
+        host.ecam_size = (uint64_t)(host.bus_end - host.bus_start + 1) << 20;
+        result = pci_host_node(&tree->dt, tree->root, &host);
+        serial_field("LOADER pci-host ecam=", host.ecam);
+        serial_field(" size=", host.ecam_size);
+        serial_puts("\n");
+        for (uint32_t w = 0; w < host.window_count; w++) {
+            serial_field("LOADER pci-window space=", host.windows[w].space);
+            serial_field(" cpu=", host.windows[w].cpu);
+            serial_field(" size=", host.windows[w].size);
+            serial_puts("\n");
+        }
+    }
+    gBS->free_pool(handles);
+    return result;
+}
+
 static int tree_x86_64(struct boot_tree *tree, const struct firmware_info *fw)
 {
     struct device_tree *dt = &tree->dt;
@@ -744,7 +802,7 @@ static int tree_x86_64(struct boot_tree *tree, const struct firmware_info *fw)
         return -1;
     if (fw->tsc.art_hz != 0 && dt_u64(dt, tree->platform, "ARTFrequency", fw->tsc.art_hz) != 0)
         return -1;
-    return 0;
+    return tree_pci(tree);
 }
 
 static void cpu_report(void)
