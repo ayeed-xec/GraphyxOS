@@ -3,7 +3,7 @@
 ** Checking the space manager.
 ** Checking the space manager free queue trees.
 ** Checking the object map.
-** Checking volume /dev/rdisk7s1.
+** Checking volume /dev/rdisk11s1.
 ** Checking the APFS volume superblock.
    The volume apfs-aged was formatted by newfs_apfs (2632.80.1.0.1) and last modified by apfs_kext (2632.80.1.0.1).
 ** Checking the object map.
@@ -12,7 +12,7 @@
 ** Checking the fsroot tree.
 ** Checking the extent ref tree.
 ** Verifying volume object map space.
-** The volume /dev/rdisk7s1 with UUID 2E027EEF-A183-43DE-8C52-6B57CFBA8F58 appears to be OK.
+** The volume /dev/rdisk11s1 with UUID AC82BEE3-2938-4B40-917F-1F5BB536AAE1 appears to be OK.
 ** Verifying allocated space.
-** The container /dev/disk6 appears to be OK.
+** The container /dev/disk10 appears to be OK.
 fsck_apfs exit 0

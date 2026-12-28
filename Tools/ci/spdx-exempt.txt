@@ -74,6 +74,9 @@ Tests/fixtures/apfs/clones.raw.manifest.json
 Tests/fixtures/apfs/compressed.fsck.txt
 Tests/fixtures/apfs/compressed.raw.gz
 Tests/fixtures/apfs/compressed.raw.manifest.json
+Tests/fixtures/apfs/encrypted.fsck.txt
+Tests/fixtures/apfs/encrypted.raw.gz
+Tests/fixtures/apfs/encrypted.raw.manifest.json
 Tests/fixtures/apfs/full.fsck.txt
 Tests/fixtures/apfs/full.raw.gz
 Tests/fixtures/apfs/full.raw.manifest.json

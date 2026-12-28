@@ -3,7 +3,7 @@
 
 # APFS corpus fixtures
 
-Real APFS images made by macOS 26.3 (build 25D125, arm64) on 2026-12-21, one per row of the corpus table in
+Real APFS images made by macOS 26.3 (build 25D125, arm64) on 2026-12-28, one per row of the corpus table in
 `Docs/design/apfs/test-plan.md`. Each image is checked in beside its manifest:
 
 ```
@@ -19,7 +19,7 @@ access). It uses `hdiutil` and `diskutil` only and refuses to overwrite any
 existing file:
 
 ```
-Tools/apfs/make-corpus.sh -o .scratch/apfs-corpus/2026-12-21
+Tools/apfs/make-corpus.sh -o .scratch/apfs-corpus/2026-12-28
 ```
 
 This writes `.raw`, `.raw.gz`, `.raw.manifest.json` and `.fsck.txt` for each
@@ -28,7 +28,7 @@ commit them; do not copy the uncompressed `.raw`, and do not hand-edit a
 manifest. Check a case again by naming it:
 
 ```
-Tools/apfs/make-corpus.sh -o .scratch/apfs-corpus/2026-12-21-xattrs xattrs
+Tools/apfs/make-corpus.sh -o .scratch/apfs-corpus/2026-12-28-xattrs xattrs
 ```
 
 The script marks `hdiutil`/`diskutil` flags it could not confirm from a manual
@@ -45,12 +45,14 @@ SPDX header, so `Tools/ci/spdx-exempt.txt` names each one (ADR-131).
 
 ## This corpus
 
-Made on 2026-12-21 on macOS 26.3 (25D125, arm64) with
-`Tools/apfs/make-corpus.sh` at commit c9484ed9e5, except `roles`, which was
-remade the same day with the script at commit 37709a051b (576 MiB image instead
-of 1024 MiB). The parity target is 26.5; remake the corpus
-on 26.5 when a Mac with that release is available. All eleven images passed
-`fsck_apfs -n` with exit 0 (see each `.fsck.txt`).
+Made on 2026-12-28 on macOS 26.3 (25D125, arm64) with `Tools/apfs/make-corpus.sh` as of
+the commit that added these files, all twelve in one run and none edited by hand. The parity
+target is 26.5; remake the corpus on 26.5 when a Mac with that release is available. All
+passed `fsck_apfs -n` with exit 0 (see each `.fsck.txt`).
+
+`encrypted` is one volume made by `newfs_apfs -E`. Its passphrase is made up and stands in the
+manifest. The volume has to be unlocked before `fsck_apfs`, which exits 66 on a locked one.
+`apfs_read` checks that the reader refuses it.
 
 `compressed` holds files `ditto --hfsCompression` stored as LZVN in the
 resource fork (decmpfs type 8): one multi-chunk file, one exactly 64 KiB and
@@ -60,4 +62,5 @@ resource-fork types (4, 12) have no image here; their decoders are checked
 against the system zlib and libcompression by `Tests/host/apfs_codec`.
 LZBITMAP (types 13, 14) is not supported by the reader.
 
-Cases `encrypted` and `snapshots` are not produced by the script yet.
+`snapshots` is not made: no documented tool takes a snapshot of a test volume
+(`Docs/design/apfs/probes.md`, G).
