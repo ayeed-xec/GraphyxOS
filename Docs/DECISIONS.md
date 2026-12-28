@@ -5013,3 +5013,34 @@ still may not depend on anything of the kernel that compiles or links.
 
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
+
+### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
+
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
+launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
+from about 2013, has no service domains, and its job execution depends on private Apple
+parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
+does not want to grow.
+
+- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
+  pages are a reference for behaviour only, next to public documentation and what macOS
+  does when observed. No code from it is copied into a file of ours. If code is ever
+  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
+  which file and why.
+- No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
+  macOS documents poorly is recorded by the read-only probe
+  `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
+  `pending-probe` until its results are back.
+- `libxpc` stays the only client library. The `launch_*`, `vproc_*` and
+  `os_transaction_*` calls a program needs are added to `Libraries/libxpc`, not to a new
+  library. launchd is the server side of `Libraries/libxpc/src/bootstrap_protocol.defs`,
+  generated from that same file by MIG; the protocol is never forked.
+- The daemon is split into a kernel-free core (state machines, plists, throttle and
+  calendar arithmetic, domains) and a thin platform shell (spawn, clock, ports, kqueue,
+  files), so the core runs under AddressSanitizer, UBSan, a fake clock and a fuzzer in
+  host tests.
+- No service name is special in code: boot steps are data. A missing kernel, libc or
+  libxpc capability is fixed in that component, never worked around in launchd.
+- Phases L0 to L6 each have their own branch `wp/launchd-<n>-<name>` and pull request;
+  the checklist is kept in `Docs/spec/launchd.md` so a new session continues from it.

@@ -1,0 +1,487 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#include "check.h"
+#include "fake_platform.h"
+#include "launchd.h"
+#include "platform.h"
+
+#include <signal.h>
+#include <string.h>
+
+#define WSTATUS_EXIT(code) (((code) & 0xff) << 8)
+#define WSTATUS_SIGNAL(sig) ((sig) & 0x7f)
+
+static const char *const dir_system = "/System/Library/LaunchDaemons";
+static const char *const dir_local = "/Library/LaunchDaemons";
+
+static const char plist_a[] =
+    "<plist><dict>"
+    "<key>Label</key><string>com.test.a</string>"
+    "<key>ProgramArguments</key><array><string>/bin/a</string>"
+    "<string>-x</string></array>"
+    "<key>RunAtLoad</key><true/>"
+    "<key>Umask</key><integer>18</integer>"
+    "<key>StandardOutPath</key><string>/var/log/a</string>"
+    "<key>EnvironmentVariables</key><dict><key>FOO</key>"
+    "<string>bar</string></dict>"
+    "</dict></plist>";
+
+static const char plist_b[] =
+    "<plist><dict>"
+    "<key>Label</key><string>com.test.b</string>"
+    "<key>Program</key><string>/bin/b</string>"
+    "<key>KeepAlive</key><true/>"
+    "<key>ThrottleInterval</key><integer>5</integer>"
+    "</dict></plist>";
+
+static const char plist_c[] =
+    "<plist><dict>"
+    "<key>Label</key><string>com.test.c</string>"
+    "<key>Program</key><string>/bin/c</string>"
+    "<key>RunAtLoad</key><true/>"
+    "<key>Disabled</key><true/>"
+    "</dict></plist>";
+
+static const char plist_d[] =
+    "<plist><dict>"
+    "<key>Label</key><string>com.test.d</string>"
+    "<key>ProgramArguments</key><array><string>/bin/d</string></array>"
+    "<key>RunAtLoad</key><true/>"
+    "</dict></plist>";
+
+static const char plist_e[] =
+    "<plist><dict>"
+    "<key>Label</key><string>com.test.e</string>"
+    "<key>Program</key><string>/bin/e</string>"
+    "<key>RunAtLoad</key><true/>"
+    "<key>ExitTimeOut</key><integer>1</integer>"
+    "</dict></plist>";
+
+static void add_job(struct fake_platform *f, const char *dir, const char *file,
+    const char *text)
+{
+    char path[512];
+
+    fake_add_root_entry(f, dir, file, LD_ENTRY_FILE, 0644, strlen(text));
+    if (strcmp(dir, dir_system) == 0) {
+        snprintf(path, sizeof(path), "%s/%s", dir, file);
+    }
+    else {
+        snprintf(path, sizeof(path), "%s/%s", dir, file);
+    }
+    fake_add_file(f, path, text);
+}
+
+static void populate_dirs(struct fake_platform *f)
+{
+    add_job(f, dir_system, "a.plist", plist_a);
+    add_job(f, dir_system, "b.plist", plist_b);
+    add_job(f, dir_system, "c.plist", plist_c);
+    fake_add_root_entry(f, dir_system, "bad.plist", LD_ENTRY_FILE, 0644, 7);
+    fake_add_file(f, "/System/Library/LaunchDaemons/bad.plist", "<plist>");
+    fake_add_root_entry(f, dir_system, "dup.plist", LD_ENTRY_FILE, 0644,
+        strlen(plist_a));
+    fake_add_file(f, "/System/Library/LaunchDaemons/dup.plist", plist_a);
+    fake_add_root_entry(f, dir_system, "notes.txt", LD_ENTRY_FILE, 0644, 3);
+    fake_add_root_entry(f, dir_system, "link.plist", LD_ENTRY_LINK, 0644, 10);
+    fake_add_entry(f, dir_system, "owner.plist", LD_ENTRY_FILE, 1000, 0, 0644,
+        10);
+    fake_add_root_entry(f, dir_system, "writable.plist", LD_ENTRY_FILE, 0664,
+        10);
+    fake_add_root_entry(f, dir_system, "empty.plist", LD_ENTRY_FILE, 0644, 0);
+    fake_add_root_entry(f, dir_system, "big.plist", LD_ENTRY_FILE, 0644,
+        (uint64_t)LD_MAX_PLIST_BYTES + 1);
+    add_job(f, dir_local, "late.plist", plist_d);
+}
+
+static void test_log(void)
+{
+    struct fake_platform f;
+    struct ld_log log;
+    int i, last;
+    size_t len;
+    char longfmt[1200];
+
+    fake_platform_init(&f);
+    ld_log_init(&log, &f.p);
+    for (i = 0; i < 105; i++) {
+        ld_logf(&log, LD_LOG_NOTE, "line %d", i);
+    }
+    CHECK_INT(f.nlogs, LD_LOG_BURST);
+    f.now_ms = 1000;
+    ld_logf(&log, LD_LOG_NOTE, "after");
+    CHECK_INT(fake_log_count_with(&f, "log lines suppressed"), 1);
+    last = (int)f.nlogs - 1;
+    CHECK(last >= 0 && strcmp(f.logs[last].line, "launchd: after") == 0);
+
+    fake_platform_init(&f);
+    ld_log_init(&log, &f.p);
+    memset(longfmt, 'b', sizeof(longfmt) - 1);
+    longfmt[0] = 'X';
+    longfmt[sizeof(longfmt) - 1] = '\0';
+    ld_logf(&log, LD_LOG_ERROR, "%s", longfmt);
+    CHECK_INT(f.nlogs, 1);
+    len = strlen(f.logs[0].line);
+    CHECK(len <= LD_LOG_LINE_MAX);
+    CHECK(len >= 10);
+    CHECK(f.logs[0].line[len - 1] == 'b');
+    fake_platform_free(&f);
+
+    /* Level windows are independent. */
+    fake_platform_init(&f);
+    ld_log_init(&log, &f.p);
+    for (i = 0; i < (int)LD_LOG_BURST; i++) {
+        ld_logf(&log, LD_LOG_NOTE, "n");
+    }
+    for (i = 0; i < 5; i++) {
+        ld_logf(&log, LD_LOG_ERROR, "e");
+    }
+    CHECK_INT(f.nlogs, LD_LOG_BURST + 5);
+    fake_platform_free(&f);
+}
+
+static void test_spawn_request(void)
+{
+    struct fake_platform f;
+    struct ld_log log;
+    struct ld_definition def;
+    struct ld_spawn_request req;
+    struct ld_plist *plist;
+    struct ld_alloc mem;
+    const char *text =
+        "<plist><dict>"
+        "<key>Label</key><string>com.test.req</string>"
+        "<key>ProgramArguments</key><array><string>/bin/req</string>"
+        "<string>one</string></array>"
+        "<key>WorkingDirectory</key><string>/work</string>"
+        "<key>Umask</key><integer>18</integer>"
+        "<key>Nice</key><integer>3</integer>"
+        "<key>ProcessType</key><string>Background</string>"
+        "<key>StandardOutPath</key><string>/out</string>"
+        "<key>UserName</key><string>daemon</string>"
+        "<key>GroupName</key><string>wheel</string>"
+        "<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key>"
+        "<integer>64</integer></dict>"
+        "<key>EnvironmentVariables</key><dict>"
+        "<key>FOO</key><string>bar</string>"
+        "<key>PATH</key><string>/custom</string></dict>"
+        "</dict></plist>";
+    static const char *base_env[] = { "HOME=/root", "PATH=/old", "X=1", NULL };
+    static const char *base_nopath[] = { "HOME=/root", NULL };
+    size_t i;
+    bool saw_home = false, saw_x = false, saw_foo = false;
+    bool saw_custom = false, saw_old = false;
+    int path_count = 0;
+
+    fake_platform_init(&f);
+    fake_add_user(&f, "daemon", 1, 1);
+    fake_add_group(&f, "wheel", 0);
+    ld_log_init(&log, &f.p);
+    mem = ld_platform_alloc(&f.p);
+    plist = ld_plist_parse(&mem, (const unsigned char *)text, strlen(text),
+        NULL);
+    CHECK(plist != NULL);
+    memset(&def, 0, sizeof(def));
+    if (plist != NULL) {
+        CHECK_INT(ld_definition_from_plist(&f.p, &log, plist, &def), 0);
+    }
+    for (i = 0; i < sizeof(base_env) / sizeof(base_env[0]) - 1; i++) {
+        f.env_base[i] = base_env[i];
+    }
+    f.env_base[3] = NULL;
+    CHECK_INT(ld_spawn_request_build(&f.p, &def, &req), 0);
+    CHECK(strcmp(req.program, "/bin/req") == 0);
+    CHECK(req.argv[0] != NULL && strcmp(req.argv[0], "/bin/req") == 0);
+    CHECK(req.argv[1] != NULL && strcmp(req.argv[1], "one") == 0);
+    CHECK_INT(req.umask_set, 1);
+    CHECK_INT(req.umask_value, 18);
+    CHECK_INT(req.nice_set, 1);
+    CHECK_INT(req.nice_value, 3);
+    CHECK(req.process_type == LD_PROC_BACKGROUND);
+    CHECK(strcmp(req.working_directory, "/work") == 0);
+    CHECK(strcmp(req.stdout_path, "/out") == 0);
+    CHECK(req.user_set && req.uid == 1);
+    CHECK(req.group_set && req.gid == 0);
+    CHECK(req.init_groups);
+    CHECK(req.limits[LD_RLIMIT_NOFILE].have_soft
+        && req.limits[LD_RLIMIT_NOFILE].soft == 64);
+    for (i = 0; req.envp[i] != NULL; i++) {
+        if (strcmp(req.envp[i], "HOME=/root") == 0) saw_home = true;
+        if (strcmp(req.envp[i], "X=1") == 0) saw_x = true;
+        if (strcmp(req.envp[i], "FOO=bar") == 0) saw_foo = true;
+        if (strcmp(req.envp[i], "PATH=/custom") == 0) saw_custom = true;
+        if (strcmp(req.envp[i], "PATH=/old") == 0) saw_old = true;
+        if (strncmp(req.envp[i], "PATH=", 5) == 0) path_count++;
+    }
+    CHECK(saw_home && saw_x && saw_foo && saw_custom);
+    CHECK(!saw_old);
+    CHECK_INT(path_count, 1);
+    ld_spawn_request_free(&mem, &req);
+
+    /* PATH defaults when neither source sets it. */
+    for (i = 0; i < def.nenvp; i++) {
+        mem.free(mem.ctx, def.envp[i]);
+    }
+    mem.free(mem.ctx, def.envp);
+    memset(&def.envp, 0, sizeof(def.envp));
+    def.nenvp = 0;
+    f.env_base[0] = base_nopath[0];
+    f.env_base[1] = NULL;
+    CHECK_INT(ld_spawn_request_build(&f.p, &def, &req), 0);
+    CHECK(req.envp != NULL);
+    {
+        bool has_default = false;
+
+        for (i = 0; req.envp[i] != NULL; i++) {
+            if (strcmp(req.envp[i], "PATH=" LD_DEFAULT_PATH) == 0) {
+                has_default = true;
+            }
+        }
+        CHECK(has_default);
+    }
+    ld_spawn_request_free(&mem, &req);
+    ld_definition_free(&mem, &def);
+    if (plist != NULL) ld_plist_free(&mem, plist);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
+static void test_domain_load(void)
+{
+    struct fake_platform f;
+    struct ld_runtime rt;
+    static const char *const paths[] = {
+        "/System/Library/LaunchDaemons", "/Library/LaunchDaemons"
+    };
+    struct ld_service *a, *b, *c, *d;
+    int loaded;
+
+    fake_platform_init(&f);
+    populate_dirs(&f);
+    CHECK_INT(ld_runtime_init(&rt, &f.p, paths, 2), 0);
+    loaded = ld_runtime_load(&rt);
+    CHECK_INT(loaded, 4);
+    CHECK_INT(rt.system.count, 4);
+    a = ld_domain_find(&rt.system, "com.test.a");
+    b = ld_domain_find(&rt.system, "com.test.b");
+    c = ld_domain_find(&rt.system, "com.test.c");
+    d = ld_domain_find(&rt.system, "com.test.d");
+    CHECK(a != NULL && b != NULL && c != NULL && d != NULL);
+    if (a == NULL || b == NULL || c == NULL || d == NULL) {
+        ld_runtime_free(&rt);
+        fake_platform_free(&f);
+        return;
+    }
+    /* Load order follows sorted file names: a, b, c, then /Library's late. */
+    CHECK(rt.system.services == a);
+    CHECK(a->next == b);
+    CHECK(b->next == c);
+    CHECK(c->next == d);
+    CHECK(d->next == NULL);
+    CHECK(a->state == LD_STATE_RUNNING);
+    CHECK(b->state == LD_STATE_LOADED);
+    CHECK(c->state == LD_STATE_DISABLED);
+    CHECK(d->state == LD_STATE_RUNNING);
+    CHECK_INT(f.spawn_calls, 2);
+    CHECK_INT(a->pid, 100);
+    CHECK_INT(d->pid, 101);
+    CHECK_INT(c->runs, 0);
+
+    CHECK(fake_log_count_with(&f, "bad.plist: bad plist") == 1);
+    CHECK(fake_log_count_with(&f, "com.test.a: label already loaded") == 1);
+    CHECK(fake_log_count_with(&f, "link.plist: not a regular file") == 1);
+    CHECK(fake_log_count_with(&f, "owner.plist: not owned by root") == 1);
+    CHECK(fake_log_count_with(&f, "writable.plist: group or other writable") == 1);
+    CHECK(fake_log_count_with(&f, "empty.plist: file size 0") == 1);
+    CHECK(fake_log_count_with(&f, "big.plist: file size") == 1);
+    CHECK(fake_log_count_with(&f, "notes.txt") == 0);
+
+    /* KeepAlive job starts on its first demand. */
+    {
+        struct ld_event_arg arg;
+
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = f.now_ms;
+        arg.retry = true;
+        (void)ld_runtime_event(&rt, b, LD_EV_KEEPALIVE, &arg);
+        CHECK(b->state == LD_STATE_RUNNING);
+        CHECK_INT(f.spawn_calls, 3);
+        CHECK_INT(b->runs, 1);
+        CHECK(strcmp(f.last_program, "/bin/b") == 0);
+    }
+
+    /* Its crash is throttled for 5 s, then restarted by the timer. */
+    {
+        pid_t bpid = b->pid;
+        uint64_t deadline;
+
+        fake_exit_child(&f, bpid, WSTATUS_EXIT(3));
+        ld_runtime_turn(&rt, 0);
+        CHECK(b->state == LD_STATE_THROTTLED);
+        CHECK_INT(b->crashes, 1);
+        deadline = b->throttle_deadline_ms;
+        CHECK_INT(deadline, b->last_start_ms + 5000);
+        CHECK_INT(rt.timers != NULL, 1);
+        f.now_ms = deadline;
+        ld_runtime_turn(&rt, 0);
+        CHECK(b->state == LD_STATE_RUNNING);
+        CHECK_INT(f.spawn_calls, 4);
+        CHECK_INT(b->runs, 2);
+    }
+
+    /* Stop a: SIGTERM to the job, then its exit ends the stop cleanly. */
+    {
+        pid_t apid = a->pid;
+        struct ld_event_arg arg;
+
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = f.now_ms;
+        (void)ld_runtime_event(&rt, a, LD_EV_STOP, &arg);
+        CHECK(a->state == LD_STATE_EXITING);
+        CHECK(fake_kill_count(&f, SIGTERM, false) >= 1);
+        CHECK(fake_kill_count(&f, SIGTERM, true) >= 1);
+        fake_exit_child(&f, apid, WSTATUS_EXIT(0));
+        ld_runtime_turn(&rt, 0);
+        CHECK(a->state == LD_STATE_LOADED);
+        CHECK_INT(a->crashes, 0);
+        CHECK_INT(a->pid, 0);
+        CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
+    }
+
+    /* Remove a loaded job: d exits cleanly first, then is removed. */
+    {
+        fake_exit_child(&f, d->pid, WSTATUS_EXIT(0));
+        ld_runtime_turn(&rt, 0);
+        CHECK(d->state == LD_STATE_LOADED);
+        (void)ld_runtime_event(&rt, d, LD_EV_REMOVE, NULL);
+        CHECK(ld_domain_find(&rt.system, "com.test.d") == NULL);
+        CHECK_INT(rt.system.count, 3);
+    }
+
+    /* An unknown child is reaped and logged. */
+    {
+        struct ld_spawn_request req;
+        pid_t pid = 0;
+        char *argv[] = { (char *)"/bin/orphan", NULL };
+        char *envp[] = { NULL };
+
+        memset(&req, 0, sizeof(req));
+        req.argv = argv;
+        req.envp = envp;
+        req.program = "/bin/orphan";
+        CHECK_INT(f.p.spawn_job(&f.p, &req, &pid), 0);
+        fake_exit_child(&f, pid, WSTATUS_EXIT(0));
+        ld_runtime_turn(&rt, 0);
+        CHECK(fake_log_count_with(&f, "reaped pid") == 1);
+    }
+
+    ld_runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
+static void test_exit_timeout_and_signals(void)
+{
+    struct fake_platform f;
+    struct ld_runtime rt;
+    static const char *const paths[] = { "/System/Library/LaunchDaemons" };
+    struct ld_service *e;
+    struct ld_event_arg arg;
+    pid_t pid;
+
+    fake_platform_init(&f);
+    add_job(&f, dir_system, "e.plist", plist_e);
+    CHECK_INT(ld_runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(ld_runtime_load(&rt), 1);
+    e = ld_domain_find(&rt.system, "com.test.e");
+    CHECK(e != NULL && e->state == LD_STATE_RUNNING);
+    if (e == NULL) {
+        ld_runtime_free(&rt);
+        fake_platform_free(&f);
+        return;
+    }
+    pid = e->pid;
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = f.now_ms;
+    (void)ld_runtime_event(&rt, e, LD_EV_STOP, &arg);
+    CHECK(e->state == LD_STATE_EXITING);
+    CHECK_INT(e->exit_deadline_ms, f.now_ms + 1000);
+    f.now_ms = e->exit_deadline_ms;
+    ld_runtime_turn(&rt, 0);
+    CHECK(fake_kill_count(&f, SIGKILL, false) >= 1);
+    CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
+    fake_exit_child(&f, pid, WSTATUS_SIGNAL(SIGKILL));
+    ld_runtime_turn(&rt, 0);
+    CHECK(e->state == LD_STATE_LOADED);
+    CHECK_INT(e->crashes, 0);
+
+    /* SIGHUP is ignored; SIGTERM stops the jobs and runs to exit. */
+    fake_add_signal(&f, SIGHUP);
+    ld_runtime_turn(&rt, 0);
+    CHECK(fake_log_count_with(&f, "SIGHUP ignored") == 1);
+    fake_add_signal(&f, SIGTERM);
+    ld_runtime_turn(&rt, 0);
+    CHECK(rt.shutting_down);
+    ld_runtime_run(&rt, 10);
+    CHECK_INT(rt.loop_turns < 10, 1);
+    ld_runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
+static void test_runtime_oom(void)
+{
+    struct fake_platform f;
+    long fail;
+    bool finished = false;
+
+    for (fail = 1; fail < 6000 && !finished; fail++) {
+        struct ld_runtime rt;
+        static const char *const paths[] = {
+            "/System/Library/LaunchDaemons", "/Library/LaunchDaemons"
+        };
+        struct ld_service *a;
+        struct ld_event_arg arg;
+        pid_t pid1;
+
+        fake_platform_init(&f);
+        populate_dirs(&f);
+        f.fail_at = fail;
+        CHECK_INT(ld_runtime_init(&rt, &f.p, paths, 2), 0);
+        (void)ld_runtime_load(&rt);
+        a = ld_domain_find(&rt.system, "com.test.a");
+        if (a != NULL) {
+            pid1 = a->pid;
+            if (pid1 > 0) {
+                fake_exit_child(&f, pid1, WSTATUS_EXIT(0));
+            }
+            ld_runtime_turn(&rt, 0);
+            memset(&arg, 0, sizeof(arg));
+            arg.now_ms = f.now_ms;
+            (void)ld_runtime_event(&rt, a, LD_EV_START, &arg);
+            (void)ld_runtime_event(&rt, a, LD_EV_STOP, &arg);
+            if (a->pid > 0) {
+                fake_exit_child(&f, a->pid, WSTATUS_EXIT(0));
+            }
+            ld_runtime_turn(&rt, 0);
+        }
+        ld_runtime_free(&rt);
+        CHECK_INT(f.live, 0);
+        if (f.failed_allocs == 0) {
+            finished = true;
+            CHECK(a != NULL);
+        }
+        fake_platform_free(&f);
+    }
+    CHECK(finished);
+}
+
+void run_runtime_tests(void)
+{
+    test_log();
+    test_spawn_request();
+    test_domain_load();
+    test_exit_timeout_and_signals();
+    test_runtime_oom();
+}

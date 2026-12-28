@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /sbin/launchd: service manager and process 1 (Docs/spec/launchd.md).
+# Phase L1: system daemons, L1 keys, posix_spawn. Phases L2-L5 are open.
+name    = "launchd"
+layer   = "server"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "executable"
+source_root = "Services/launchd"
+sources = [
+    "src/main.c",
+    "src/posix.c",
+    "src/plist.c",
+    "src/log.c",
+    "src/service.c",
+    "src/domain.c",
+    "src/runtime.c",
+    "src/spawn.c",
+]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]
