@@ -12,8 +12,7 @@ Pinned tree: `Libraries/libdispatch` (apple-oss-distributions/libdispatch
 Survey: `forge xcode survey Libraries/libdispatch/libdispatch.xcodeproj/project.pbxproj
 libdispatch --platform macosx --arch x86_64` and `--arch arm64`. The
 `libdispatch` native target lists 32 build files; the manifest follows that
-list and excludes the members that need Objective-C or C++ runtime support
-that GRAPHYX does not have yet (ADR-125).
+list and leaves out the DTrace provider alone (ADR-125, ADR-270).
 
 Counts from the manifest and the tree:
 
@@ -21,9 +20,11 @@ Counts from the manifest and the tree:
 |---|---|---|
 | C sources from the `libdispatch` target | 24 | 24 |
 | C++ source from the target (`src/block.cpp`) | 1 | 1 |
+| Objective-C sources from the target (`src/object.m`, `src/data.m`) | 2 | 2 |
+| Objective-C++ source from the target (`src/client_callout.mm`) | 1 | 1 |
 | mig `.defs` from the target (`protocol`, `firehose`, `firehose_reply`) | 3 | 3 |
 | mig C generated from them (`protocolUser/Server`, `firehoseUser`, `firehose_replyUser/Server`) | 5 | 5 |
-| **C and C++ compilations** | **30** | **30** |
+| **compilations** | **33** | **33** |
 
 `mig_server` holds `protocol.defs` (attributes `Client,Server`: protocolUser.c
 and protocolServer.c, the handlers live in `event_kevent.c`) and
@@ -64,14 +65,8 @@ vendored tree is not patched.
 
 ## Excluded, with reason (ADR-125)
 
-Members of the `libdispatch` Xcode target (4 of 32):
+Members of the `libdispatch` Xcode target (1 of 32):
 
-- `src/object.m`: Objective-C object model (`_os_object` ObjC classes,
-  retain/release bridging). Needs objc4; `USE_OBJC=0` leaves
-  its symbols out.
-- `src/client_callout.mm`: Objective-C++ client callout (ObjC autorelease
-  pool integration). Needs objc4.
-- `src/data.m`: Objective-C `dispatch_data` / XPCObject support. Needs objc4.
 - `src/provider.d`: DTrace provider (`DISPATCH_USE_DTRACE`). Built out with
   `-DDISPATCH_USE_DTRACE=0`, as in Apple's own build; `internal.h` includes
   `provider.h` only under that macro.

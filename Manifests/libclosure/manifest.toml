@@ -19,7 +19,7 @@ kind    = "dylib"
 source_root = "Libraries/libclosure"
 
 sources = [
-    "data.c",
+    "data.m",
     "generic_helpers.c",
     "runtime.cpp",
 ]
@@ -29,6 +29,7 @@ install_name          = "/usr/lib/system/libsystem_blocks.dylib"
 current_version       = "96.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
+alias_lists           = ["Libraries/libclosure/Blocks.alias"]
 
 include_dirs = [
     ".",
@@ -45,6 +46,7 @@ libs = ["libsystem_blocks.dylib"]
 [deps]
 upward = [
     "Libc",
+    "objc4",
 ]
 internal = [
     "xnu-headers",
@@ -74,7 +76,7 @@ cflags = [
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
     "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
-    "-DHAVE_OBJC=0", "-DHAVE_UNWIND=1",
+    "-DHAVE_OBJC=1", "-DHAVE_UNWIND=1",
 ]
 
 [flags.arm64-graphyx]
@@ -84,5 +86,5 @@ cflags = [
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
     "-D__DARWIN_VERS_1050=1", "-D_FORTIFY_SOURCE=0",
-    "-DHAVE_OBJC=0", "-DHAVE_UNWIND=1",
+    "-DHAVE_OBJC=1", "-DHAVE_UNWIND=1",
 ]

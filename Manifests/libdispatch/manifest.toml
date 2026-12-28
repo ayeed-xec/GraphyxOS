@@ -3,12 +3,12 @@
 
 # libdispatch.dylib: the Grand Central Dispatch runtime from the pinned
 # Libraries/libdispatch tree (Apple libdispatch-1542.100.32), built for both
-# targets from the C sources of the libdispatch Xcode target (ADR-124).
+# targets from the sources of the libdispatch Xcode target (ADR-124).
 #
-# The Objective-C and Objective-C++ members of that target (object.m,
-# client_callout.mm, data.m) are surveyed in Manifests/libdispatch/sources.md
-# and excluded: they need the ObjC object model (objc4) that is not part of
-# this build yet. block.cpp is C++ and builds against the staged libc++ headers.
+# Its objects are Objective-C objects (ADR-270). A class and the vtable behind it
+# are one structure, laid out by Apple's order file, and the vtable's name is an
+# alias, so Apple's ld64 links the library. libobjc is linked upward, and this
+# library starts it. block.cpp is C++ and builds against the staged libc++ headers.
 #
 # src/provider.d is the DTrace provider, compiled out with
 # DISPATCH_USE_DTRACE=0 the way Apple's macOS build compiles it.
@@ -26,6 +26,8 @@ install_name          = "/usr/lib/system/libdispatch.dylib"
 current_version       = "1542.100.32"
 compatibility_version = "1.0.0"
 umbrella              = "System"
+order_files           = ["Libraries/libdispatch/xcodeconfig/libdispatch.order"]
+alias_lists           = ["Libraries/libdispatch/xcodeconfig/libdispatch.aliases"]
 
 # src/shims must not be on the search path: it holds time.h, lock.h and
 # friends that would shadow the system headers of the same name.
@@ -61,6 +63,9 @@ sources = [
     "src/allocator.c",
     "src/benchmark.c",
     "src/block.cpp",
+    "src/client_callout.mm",
+    "src/data.m",
+    "src/object.m",
     "src/protocol.defs",
     "src/firehose/firehose.defs",
     "src/firehose/firehose_reply.defs",
@@ -92,10 +97,21 @@ outputs = ["dispatch_compat.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libdispatch/include/dispatch_compat.h", "$out"]
 
+[[generate]]
+outputs = ["Foundation/NSString.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libdispatch/include/Foundation/NSString.h", "$out"]
+
+# The client callouts end the program when an exception leaves client code, and
+# name the routine that does so in their unwind entries.
+[[file_flags]]
+files  = ["src/client_callout.mm"]
+cflags = ["-funwind-tables"]
+
 [flags.x86_64-graphyx]
 cflags = [
     "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
-    "-DUSE_OBJC=0", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
+    "-DUSE_OBJC=1", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
     "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
     "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",
     "-D__DARWIN_UNIX03=1", "-D__DARWIN_64_BIT_INO_T=1",
@@ -107,16 +123,11 @@ cflags = [
     "-Wno-unused-function", "-Wno-unused-variable",
     "-DDISPATCH_USE_DTRACE=0",
 ]
-# init.c leaves _dispatch_queue_attr_concurrent to the -alias_list of Apple's
-# ld64; ld64.lld has no -alias_list, so the alias is passed with -alias (ADR-178).
-ldflags = [
-    "-alias", "__dispatch_queue_attrs", "__dispatch_queue_attr_concurrent",
-]
 
 [flags.arm64-graphyx]
 cflags = [
     "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
-    "-DUSE_OBJC=0", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
+    "-DUSE_OBJC=1", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
     "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
     "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",
     "-D__DARWIN_UNIX03=1", "-D__DARWIN_64_BIT_INO_T=1",
@@ -127,14 +138,14 @@ cflags = [
     "-Wno-unused-function", "-Wno-unused-variable",
     "-DDISPATCH_USE_DTRACE=0",
 ]
-ldflags = [
-    "-alias", "__dispatch_queue_attrs", "__dispatch_queue_attr_concurrent",
-]
 
 [exports]
 libs = ["libdispatch.dylib"]
 
 [deps]
+upward = [
+    "objc4",
+]
 internal = [
     "xnu-headers",
     "AvailabilityVersions",
@@ -149,6 +160,8 @@ internal = [
     "libSystem-headers",
     "dyld-headers",
     "libdispatch-headers",
+    "objc4-headers",
+    "libunwind-headers",
     "AppleFeatures",
     "libplatform",
     "libpthread",

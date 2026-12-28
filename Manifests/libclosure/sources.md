@@ -5,14 +5,15 @@
 
 Pinned tree: `Libraries/libclosure` (libclosure-96, commit
 `3668b0837f47be3cc1c404fb5e360f4ff178ca13`, APSL-2.0). The manifest builds
-three C/C++ sources into `libsystem_blocks.dylib` on both targets:
+three sources into `libsystem_blocks.dylib` on both targets:
 
-- `data.c` (the six block classes, as zeroed data),
+- `data.m` (the six block classes, subclasses of `NSObject`),
 - `generic_helpers.c` (the `__Block_*` object helpers),
 - `runtime.cpp` (the Blocks runtime).
 
-`HAVE_OBJC=0` until objc4 is built (ADR-184), so `data.m`, the Objective-C classes behind the
-six names, is not built, and neither are the `Blocks.alias` link aliases it needs.
+`HAVE_OBJC=1`, as in Apple's build (ADR-270). `Blocks.alias` gives the linker the
+`_NSConcrete*Block` names of the classes, and `data.c`, the zeroed data that stands for them
+without an Objective-C runtime, is not built. The library links libobjc upward.
 
 Two local patches are applied, listed in `patches/series`:
 `0001-runtime-without-libcxx.patch` replaces the C++ standard library

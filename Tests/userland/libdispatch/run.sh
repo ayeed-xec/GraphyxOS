@@ -10,7 +10,7 @@
 #      (MH_DYLIB);
 #   2. links only the declared sibling dylibs (libsystem_platform,
 #      libsystem_pthread, libsystem_malloc, libsystem_c, libsystem_kernel,
-#      libsystem_blocks, libcompiler_rt, libdyld);
+#      libsystem_blocks, libcompiler_rt, libdyld), and libobjc upward (ADR-270);
 #   3. passes forge check-links: every undefined symbol is exported by a declared
 #      dependency;
 #   4. exports exactly the symbols in Docs/spec/libdispatch-exports.md for both
@@ -70,7 +70,9 @@ links_lower() {
         libsystem_c libsystem_kernel libsystem_blocks libdyld; do
         grep -q "name /usr/lib/system/$lib.dylib " <<<"$load" || return 1
     done &&
-        grep -q 'name /usr/lib/system/libcompiler_rt.dylib ' <<<"$load"
+        grep -q 'name /usr/lib/system/libcompiler_rt.dylib ' <<<"$load" &&
+        grep -A3 'cmd LC_LOAD_UPWARD_DYLIB' <<<"$headers" |
+        grep -q 'name /usr/lib/libobjc.A.dylib '
 }
 
 exports() {
@@ -182,7 +184,7 @@ for arch in x86_64 arm64; do
     fi
     dylib=$out/$arch-graphyx/libdispatch/libdispatch.dylib
     check "$arch: identity" identity "$dylib"
-    check "$arch: links only the eight declared siblings" links_lower "$dylib"
+    check "$arch: links only the eight declared siblings and libobjc" links_lower "$dylib"
     check "$arch: link subset" env BUILD_DIR="$out" "$FORGE" --root "$root" \
         check-links -t "$arch-graphyx" libdispatch
     check "$arch: export list matches Docs/spec/libdispatch-exports.md" \
