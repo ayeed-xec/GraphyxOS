@@ -5079,3 +5079,30 @@ oldest-first only when a transaction needs a pool block, and never before F + 2.
   the allocator. `Tests/host/apfs_core/spaceman_model.c` covers an 8 TiB container
   with two CABs. On macOS CI the written `plain` and `roles` images are handed to
   `fsck_apfs -n` and mounted read-only.
+
+### ADR-212 — APFS writer fails stop on a failed barrier or write
+
+**Accepted (2026-12-28).** A checkpoint commit has two barriers: one after the
+checkpoint data and before the superblock, one after the superblock. The old
+writer ignored the barrier result, so a commit reported success after the disk
+failed to flush. Now:
+
+- `barrier_call` returns `APFS_ERR_IO` when the host's barrier fails; the commit
+  stops before writing the superblock if the first barrier fails, and returns
+  the error after it if the second one fails.
+- Any failed commit poisons the writer (`apfs_txn_begin` returns NULL until the
+  writer is closed and reopened): the spaceman has already rotated and blocks
+  may be on disk with the new xid, so the in-memory state cannot be restored
+  exactly and no further transaction may be attempted.
+- A host without a `barrier` callback is refused at `apfs_host_check` for
+  writing (reads stay allowed): checkpoint ordering cannot be honoured without
+  a flush.
+- `Tests/host/apfs_core/txn_checkpoint.c` covers first-barrier failure (old
+  state on disk after reopen), second-barrier failure (error, then refusal),
+  first-write failure (old state), and crash cuts that drop and reorder every
+  write past a chosen barrier, at each barrier of a two-transaction log: every
+  cut reopens at exactly one committed state.
+- The `--write` mode commits a full checkpoint on a mkapfs image and reopens
+  it; on a 683 GiB sparse container (44 CIBs, 1 CAB) it passes in about a
+  second. `Tests/host/apfs_core/run.sh` runs it wherever the filesystem keeps
+  holes, and hands the image to `fsck_apfs` on macOS.

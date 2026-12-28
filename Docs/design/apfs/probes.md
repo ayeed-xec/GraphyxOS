@@ -488,6 +488,12 @@ after each. Repeated: 25 consecutive transactions. Confidence: high.
   length therefore follows the pool size: three groups for the 9-block pool, two
   for the 6-block pool, up to (18 − 2) / 2 = 8 for `roles.raw.gz`. The four newest
   checkpoints fit the smallest descriptor ring.
+- Our own writer follows this rule (ADR-211) and fails stop on a failed barrier
+  or write (ADR-212): the first barrier precedes the superblock, so a failure
+  there leaves the old checkpoint on disk; a failure at the second barrier or
+  any write poisons the writer and refuses further transactions. Every crash
+  cut and every injected failure in `Tests/host/apfs_core/txn_checkpoint.c`
+  reopens at exactly one committed state.
 - The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
   16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes
   it to the next free slot.

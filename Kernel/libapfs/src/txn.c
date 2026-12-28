@@ -73,6 +73,10 @@ struct apfs_writer {
     uint32_t nprev;
     struct apfs_txn *txn;
     uint32_t checkpoints;
+    /* Set when a commit failed partway: the in-memory state no longer
+     * matches any state the disk could be in, so further transactions are
+     * refused until the writer is closed and reopened. */
+    int poisoned;
 };
 
 /* The B-tree resolve callback carries no context; one writer transaction or
@@ -105,10 +109,13 @@ static void seal_bytes(uint8_t *buf, size_t len)
     apfs_put_le64(buf, apfs_fletcher64(buf, len));
 }
 
-static void barrier_call(struct apfs_host *host)
+static int barrier_call(struct apfs_host *host)
 {
-    if (host->barrier != NULL)
-        (void)host->barrier(host->dev);
+    if (host->barrier == NULL)
+        return APFS_ERR_OK;
+    if (host->barrier(host->dev) != 0)
+        return APFS_ERR_IO;
+    return APFS_ERR_OK;
 }
 
 static int prev_resolve(const struct apfs_btree *tree, uint64_t oid, uint64_t *paddr)
@@ -761,7 +768,7 @@ struct apfs_txn *apfs_txn_begin(struct apfs_writer *w)
     struct apfs_txn *t;
     int rc;
 
-    if (w == NULL || w->sm == NULL || w->txn != NULL)
+    if (w == NULL || w->sm == NULL || w->txn != NULL || w->poisoned)
         return NULL;
     t = w->host->alloc(sizeof(*t));
     if (t == NULL)
@@ -1098,7 +1105,14 @@ static int write_checkpoint(struct apfs_txn *t, uint64_t omap_oid)
         host->free(entries.list, 0);
         return rc;
     }
-    barrier_call(host);
+    rc = barrier_call(host);
+    if (rc != APFS_ERR_OK) {
+        /* The first barrier failed: the superblock was not written, so the
+         * new checkpoint never took effect; the writer is poisoned by the
+         * commit caller. */
+        host->free(entries.list, 0);
+        return rc;
+    }
     sbbuf = host->alloc(bs);
     if (sbbuf == NULL) {
         host->free(entries.list, 0);
@@ -1125,25 +1139,30 @@ static int write_checkpoint(struct apfs_txn *t, uint64_t omap_oid)
     seal_bytes(sbbuf, bs);
     rc = write_blocks_checked(host, nx->xp_desc_base + sb_slot, 1, sbbuf);
     if (rc == APFS_ERR_OK)
-        barrier_call(host);
-    if (rc == APFS_ERR_OK) {
-        memcpy(w->sb, sbbuf, bs);
-        w->sb_index = sb_slot;
-        w->cp_desc_index = w->desc_next;
-        w->cp_desc_len = desc_len;
-        w->desc_next = (w->desc_next + desc_len) % nx->xp_desc_blocks;
-        w->nx.xid = t->xid;
-        w->nx.omap_oid = omap_oid;
-        w->data_cursor = t->cursor;
-        writer_free_prev(w);
-        w->prev = entries.list;
-        w->nprev = entries.count;
-        w->checkpoints++;
-        entries.list = NULL;
+        rc = barrier_call(host);
+    if (rc != APFS_ERR_OK) {
+        /* The second barrier failed: neither the old nor the new superblock
+         * is known to be on disk, so the new checkpoint is never adopted in
+         * memory and the writer is poisoned by the commit caller. */
+        host->free(sbbuf, bs);
+        host->free(entries.list, 0);
+        return rc;
     }
+    memcpy(w->sb, sbbuf, bs);
+    w->sb_index = sb_slot;
+    w->cp_desc_index = w->desc_next;
+    w->cp_desc_len = desc_len;
+    w->desc_next = (w->desc_next + desc_len) % nx->xp_desc_blocks;
+    w->nx.xid = t->xid;
+    w->nx.omap_oid = omap_oid;
+    w->data_cursor = t->cursor;
+    writer_free_prev(w);
+    w->prev = entries.list;
+    w->nprev = entries.count;
+    w->checkpoints++;
+    entries.list = NULL;
     host->free(sbbuf, bs);
-    host->free(entries.list, 0);
-    return rc;
+    return APFS_ERR_OK;
 }
 
 int apfs_txn_commit(struct apfs_txn *t)
@@ -1207,10 +1226,19 @@ int apfs_txn_commit(struct apfs_txn *t)
         omap_oid = t->omap_dirty ? new_omap : w->nx.omap_oid;
         rc = write_checkpoint(t, omap_oid);
     }
-    if (rc == APFS_ERR_OK)
-        w->next_xid = xid + 1u;
+    if (rc != APFS_ERR_OK) {
+        /* The commit failed partway: blocks may already be written with this
+         * xid and the space manager has rotated, so the in-memory state
+         * cannot be rewound. Poison the writer; every further transaction is
+         * refused until it is closed and reopened. */
+        w->poisoned = 1;
+        w->next_xid = xid;
+        txn_release(t);
+        return rc;
+    }
+    w->next_xid = xid + 1u;
     txn_release(t);
-    return rc;
+    return APFS_ERR_OK;
 }
 
 void apfs_txn_abort(struct apfs_txn *t)

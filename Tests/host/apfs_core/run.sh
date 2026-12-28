@@ -44,9 +44,37 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 plain="$dir/fixtures/plain.raw"
 roles="$dir/fixtures/roles.raw"
 "$dir/txn_checkpoint" "$plain" "$roles"
+# A full checkpoint commit on a container big enough to need CABs: mkapfs a
+# sparse 683 GiB image (44 CIBs, 1 CAB; mkapfs's bitmap rule caps it there,
+# the 8 TiB model test covers 2 CABs), commit, reopen, fsck on macOS.  The
+# image only stays sparse on a filesystem that keeps holes (APFS, ext4, xfs);
+# where it would be dense, run it only if the disk can hold it.
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
+	-I"$library/include" -I"$library/src" \
+	-o "$dir/mkapfs" "$root/Boot/mkapfs"/*.c \
+	"$library/src/fletcher.c" "$library/src/hash.c" "$library/src/unicode_tables.c"
+cab_src="$dir/cab-src"
+mkdir -p "$cab_src/sub"
+printf 'hello cab\n' >"$cab_src/hello.txt"
+cab="$dir/cab-683g.raw"
+truncate -s 10G "$dir/sparse-probe"
+sparse_ok=$(stat -c %b "$dir/sparse-probe")
+rm "$dir/sparse-probe"
+# Free space in KiB: avail blocks (stat -f %a is f_frsize-based here) times
+# block size, as a portable POSIX stat call.
+free_kb=$(stat -f -c '%a %S' . | {
+	read avail bsize
+	echo $((avail * bsize / 1024))
+})
+if [ "$sparse_ok" -lt 20971520 ] || [ "$free_kb" -ge 750000000 ]; then
+	"$dir/mkapfs" -s 699008 "$cab_src" "$cab"
+	"$dir/txn_checkpoint" --write "$cab"
+else
+	echo "apfs_core: SKIP cab checkpoint: filesystem keeps no holes and only ${free_kb}KiB free"
+fi
 # Apple's own tools judge the images the writer changed, on macOS only.
 if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
-	for img in "$plain" "$roles"; do
+	for img in "$plain" "$roles" "$cab"; do
 		tag=$(basename "$img" .raw)
 		attach=$(hdiutil attach -nomount -readonly -nobrowse \
 			-imagekey diskimage-class=CRawDiskImage "$img")

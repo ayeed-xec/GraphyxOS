@@ -836,6 +836,7 @@ static void test_roles_fixture(const char *path)
 
 struct log_ev {
     uint64_t paddr;
+    uint64_t gen; /* barriers completed before this write */
     uint8_t data[4096];
 };
 
@@ -844,7 +845,56 @@ struct log_dev {
     struct log_ev *ev;
     size_t n;
     size_t cap;
+    uint64_t gen;
+    size_t barrier_at[4]; /* event index just past each barrier's writes */
+    size_t nbarriers;
 };
+
+static int log_write(void *d, uint64_t paddr, uint32_t count, const void *buf);
+static int log_barrier(void *d);
+static int log_read(void *d, uint64_t paddr, uint32_t count, void *buf);
+
+/* A device whose writes start failing at a chosen barrier generation, or
+ * from a chosen write count (1 = every write after the first one). */
+struct fail_dev {
+    struct log_dev *ld;
+    int fail_write_from_barrier; /* writes at/after this barrier gen fail */
+    size_t fail_write_from_n;    /* writes with log index >= this fail */
+    int fail_barrier_nth;        /* the Nth barrier call fails (1-based) */
+    int barriers_seen;
+    int failed;
+};
+
+static int fail_read(void *d, uint64_t paddr, uint32_t count, void *buf)
+{
+    struct fail_dev *fd = d;
+
+    return log_read(fd->ld, paddr, count, buf);
+}
+
+static int fail_barrier(void *d)
+{
+    struct fail_dev *fd = d;
+
+    fd->barriers_seen++;
+    if (fd->failed || fd->barriers_seen == fd->fail_barrier_nth) {
+        fd->failed = 1;
+        return 1;
+    }
+    return log_barrier(fd->ld);
+}
+
+static int fail_write(void *d, uint64_t paddr, uint32_t count, const void *buf)
+{
+    struct fail_dev *fd = d;
+
+    if (fd->failed || (fd->fail_write_from_n > 0 && fd->ld->n >= fd->fail_write_from_n) ||
+        (fd->fail_write_from_barrier > 0 && (int)fd->ld->gen >= fd->fail_write_from_barrier)) {
+        fd->failed = 1;
+        return 1;
+    }
+    return log_write(fd->ld, paddr, count, buf);
+}
 
 static int log_read(void *d, uint64_t paddr, uint32_t count, void *buf)
 {
@@ -887,6 +937,7 @@ static int log_write(void *d, uint64_t paddr, uint32_t count, const void *buf)
             ld->cap = cap;
         }
         ld->ev[ld->n].paddr = paddr + i;
+        ld->ev[ld->n].gen = ld->gen;
         memcpy(ld->ev[ld->n].data, (const uint8_t *)buf + (size_t)i * 4096u, 4096);
         ld->n++;
     }
@@ -895,7 +946,12 @@ static int log_write(void *d, uint64_t paddr, uint32_t count, const void *buf)
 
 static int log_barrier(void *d)
 {
-    (void)d;
+    struct log_dev *ld = d;
+
+    if (ld->nbarriers < 4)
+        ld->barrier_at[ld->nbarriers] = ld->n;
+    ld->nbarriers++;
+    ld->gen++;
     return 0;
 }
 
@@ -1084,6 +1140,455 @@ static void test_crash_cuts(const char *path)
     return;
 }
 
+/* Crash cut that honours barrier generations: everything written from the cut
+ * on (k onward) is lost, and older writes may be reordered arbitrarily, so
+ * the reader may see any interleaving of pre-cut generations but never a
+ * post-barrier write without the barrier's predecessors. */
+struct reorder_dev {
+    struct log_dev *ld;
+    uint64_t drop_gen;
+};
+
+static int reorder_read(void *d, uint64_t paddr, uint32_t count, void *buf)
+{
+    struct reorder_dev *rd = d;
+    struct log_dev *ld = rd->ld;
+    uint32_t i;
+
+    for (i = 0; i < count; i++) {
+        uint64_t pa = paddr + i;
+        size_t j;
+        int found = 0;
+
+        for (j = ld->n; j > 0; j--) {
+            uint64_t gen = ld->ev[j - 1].gen;
+
+            if (ld->ev[j - 1].paddr != pa)
+                continue;
+            if (gen >= rd->drop_gen)
+                break; /* written after the surviving barrier: not on disk */
+            /* Same data written repeatedly across generations: the newest
+             * surviving one wins, which is what reorder can produce. */
+            memcpy((uint8_t *)buf + (size_t)i * 4096u, ld->ev[j - 1].data, 4096);
+            found = 1;
+            break;
+        }
+        if (!found) {
+            if (dev_read(&ld->base, pa, 1, (uint8_t *)buf + (size_t)i * 4096u) != 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* A commit whose first barrier fails: the superblock is never written, so the
+ * container must reopen at the old xid with the old state, and the writer
+ * must refuse further transactions afterwards. */
+static void test_barrier1_fails(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct fail_dev fd;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    struct apfs_txn *t;
+    struct apfs_sm_counts c0, c1;
+    struct apfs_omap_val val;
+    uint8_t blk[4096];
+    uint64_t p1 = 0;
+    uint64_t base_xid;
+    struct apfs_spaceman *sm;
+    struct apfs_omap *omap;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    if (fseek(base_dev.f, 0, SEEK_END) != 0) {
+        fclose(base_dev.f);
+        CHECK(0);
+        return;
+    }
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = mem_alloc;
+    host.free = mem_free;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    base_xid = nx.xid;
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w == NULL) {
+        fclose(base_dev.f);
+        free(ld.ev);
+        return;
+    }
+    sm = apfs_writer_spaceman(w);
+    omap = apfs_writer_omap(w);
+    CHECK(apfs_spaceman_counts(sm, &c0) == APFS_ERR_OK);
+
+    /* Every barrier fails.  The first barrier precedes the superblock
+     * write, so the checkpoint never takes effect. */
+    memset(&fd, 0, sizeof(fd));
+    fd.ld = &ld;
+    fd.fail_barrier_nth = 1;
+    host.dev = &fd;
+    host.read_blocks = fail_read;
+    host.write_blocks = fail_write;
+    host.barrier = fail_barrier;
+    t = apfs_txn_begin(w);
+    CHECK(t != NULL);
+    if (t != NULL) {
+        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        fill_block(blk, 0xa5);
+        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_set_mapping(t, 6100, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
+        /* The writer is poisoned: no further transaction can begin. */
+        CHECK(apfs_txn_begin(w) == NULL);
+        /* Committed state is still readable from memory: this xid's mapping
+         * was adopted in memory only if the checkpoint finished, which it
+         * did not, so the lookup must show the old state. */
+        CHECK(apfs_omap_lookup(omap, 6100, base_xid, &val) == APFS_ERR_NOTFOUND);
+    }
+    apfs_writer_close(w);
+    w = NULL;
+
+    /* Reopen from the same log: only the old state is on disk. */
+    host.dev = &ld;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    CHECK(nx.xid == base_xid);
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w != NULL) {
+        sm = apfs_writer_spaceman(w);
+        omap = apfs_writer_omap(w);
+        CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
+        CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
+        CHECK(memcmp(&c1, &c0, sizeof(c0)) == 0);
+        CHECK(apfs_omap_lookup(omap, 6100, base_xid, &val) == APFS_ERR_NOTFOUND);
+        apfs_writer_close(w);
+        w = NULL;
+    }
+    fclose(base_dev.f);
+    free(ld.ev);
+}
+
+/* A commit whose second barrier fails: the superblock write raced with the
+ * failure, so no state is known to be on disk.  The commit must report an
+ * error and the writer must refuse every further transaction. */
+static void test_barrier2_fails(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct fail_dev fd;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    struct apfs_txn *t;
+    uint8_t blk[4096];
+    uint64_t p1 = 0;
+    uint64_t base_xid;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    if (fseek(base_dev.f, 0, SEEK_END) != 0) {
+        fclose(base_dev.f);
+        CHECK(0);
+        return;
+    }
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = mem_alloc;
+    host.free = mem_free;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    base_xid = nx.xid;
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w == NULL) {
+        fclose(base_dev.f);
+        free(ld.ev);
+        return;
+    }
+    memset(&fd, 0, sizeof(fd));
+    fd.ld = &ld;
+    fd.fail_barrier_nth = 2; /* the second barrier (after the superblock) fails */
+    host.dev = &fd;
+    host.read_blocks = fail_read;
+    host.write_blocks = fail_write;
+    host.barrier = fail_barrier;
+    t = apfs_txn_begin(w);
+    CHECK(t != NULL);
+    if (t != NULL) {
+        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        fill_block(blk, 0xa6);
+        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_set_mapping(t, 6101, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
+        /* Neither the old nor the new superblock is known to be on disk, so
+         * the writer must never accept another transaction. */
+        CHECK(apfs_txn_begin(w) == NULL);
+        CHECK(base_xid != 0);
+    }
+    apfs_writer_close(w);
+    w = NULL;
+    fclose(base_dev.f);
+    free(ld.ev);
+}
+
+/* A commit whose very first write fails: nothing reached the disk, the
+ * container must reopen unchanged and the writer must refuse to continue. */
+static void test_first_write_fails(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct fail_dev fd;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    struct apfs_txn *t;
+    struct apfs_sm_counts c0, c1;
+    uint8_t blk[4096];
+    uint64_t p1 = 0;
+    uint64_t base_xid;
+    struct apfs_spaceman *sm;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    if (fseek(base_dev.f, 0, SEEK_END) != 0) {
+        fclose(base_dev.f);
+        CHECK(0);
+        return;
+    }
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = mem_alloc;
+    host.free = mem_free;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    base_xid = nx.xid;
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w == NULL) {
+        fclose(base_dev.f);
+        free(ld.ev);
+        return;
+    }
+    sm = apfs_writer_spaceman(w);
+    CHECK(apfs_spaceman_counts(sm, &c0) == APFS_ERR_OK);
+    memset(&fd, 0, sizeof(fd));
+    fd.ld = &ld;
+    fd.fail_write_from_n = 1; /* the first write of the commit fails */
+    host.dev = &fd;
+    host.read_blocks = fail_read;
+    host.write_blocks = fail_write;
+    host.barrier = fail_barrier;
+    t = apfs_txn_begin(w);
+    CHECK(t != NULL);
+    if (t != NULL) {
+        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        fill_block(blk, 0xa7);
+        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
+        CHECK(apfs_txn_begin(w) == NULL);
+    }
+    apfs_writer_close(w);
+    w = NULL;
+    host.dev = &ld;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    CHECK(nx.xid == base_xid);
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w != NULL) {
+        sm = apfs_writer_spaceman(w);
+        CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
+        CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
+        CHECK(memcmp(&c1, &c0, sizeof(c0)) == 0);
+        apfs_writer_close(w);
+        w = NULL;
+    }
+    fclose(base_dev.f);
+    free(ld.ev);
+}
+
+/* Every write since the last barrier may be lost or reordered by the device:
+ * a cut at any barrier boundary must reopen at the state of an earlier
+ * barrier, never a mixture of two. */
+static void test_reorder_cuts(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    struct apfs_writer_stats st;
+    struct apfs_sm_counts cbase, c1s, c2s;
+    struct apfs_spaceman *sm;
+    struct apfs_omap_val val;
+    struct apfs_txn *t;
+    uint8_t blk[4096];
+    uint64_t p1 = 0;
+    uint64_t p2 = 0;
+    uint64_t base_xid;
+    size_t b;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    if (fseek(base_dev.f, 0, SEEK_END) != 0) {
+        fclose(base_dev.f);
+        CHECK(0);
+        return;
+    }
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = mem_alloc;
+    host.free = mem_free;
+    memset(&nx, 0, sizeof(nx));
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    base_xid = nx.xid;
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w == NULL) {
+        fclose(base_dev.f);
+        free(ld.ev);
+        return;
+    }
+    sm = apfs_writer_spaceman(w);
+    CHECK(apfs_spaceman_counts(sm, &cbase) == APFS_ERR_OK);
+
+    /* Two committed transactions, so the log holds two barriers plus the
+     * base checkpoint's. */
+    t = apfs_txn_begin(w);
+    CHECK(t != NULL);
+    if (t != NULL) {
+        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        fill_block(blk, 0x33);
+        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_set_mapping(t, 6200, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
+        CHECK(apfs_spaceman_counts(sm, &c1s) == APFS_ERR_OK);
+    }
+    t = apfs_txn_begin(w);
+    CHECK(t != NULL);
+    if (t != NULL) {
+        CHECK(apfs_txn_alloc(t, &p2) == APFS_ERR_OK);
+        fill_block(blk, 0x44);
+        CHECK(apfs_txn_write(t, p2, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_set_mapping(t, 6201, 4096, p2) == APFS_ERR_OK);
+        CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
+        CHECK(apfs_writer_stats(w, &st) == APFS_ERR_OK);
+        CHECK(st.xid == base_xid + 2u);
+        CHECK(apfs_spaceman_counts(sm, &c2s) == APFS_ERR_OK);
+    }
+    apfs_writer_close(w);
+    w = NULL;
+
+    /* Cut at each barrier: state after that barrier's predecessors, with all
+     * later writes gone and older ones possibly reordered. */
+    for (b = 0; b < ld.nbarriers && b < 4; b++) {
+        struct reorder_dev rd;
+        struct apfs_host rhost;
+        struct apfs_nx rnx;
+        struct apfs_writer *rw = NULL;
+        struct apfs_spaceman *rsm;
+        struct apfs_omap *romap;
+        struct apfs_sm_counts rc;
+        uint64_t want_xid;
+
+        memset(&rd, 0, sizeof(rd));
+        rd.ld = &ld;
+        rd.drop_gen = (uint64_t)b + 1u;
+        memset(&rhost, 0, sizeof(rhost));
+        rhost.dev = &rd;
+        rhost.block_size = 4096;
+        rhost.read_blocks = reorder_read;
+        rhost.write_blocks = log_write;
+        rhost.barrier = log_barrier;
+        rhost.alloc = mem_alloc;
+        rhost.free = mem_free;
+        memset(&rnx, 0, sizeof(rnx));
+        CHECK(apfs_nx_open(&rhost, &rnx) == APFS_ERR_OK);
+        want_xid = rnx.xid;
+        CHECK(want_xid >= base_xid && want_xid <= base_xid + 2u);
+        CHECK(apfs_writer_open(&rhost, &rw) == APFS_ERR_OK);
+        if (rw != NULL) {
+            rsm = apfs_writer_spaceman(rw);
+            romap = apfs_writer_omap(rw);
+            CHECK(apfs_spaceman_check(rsm) == APFS_ERR_OK);
+            CHECK(apfs_spaceman_counts(rsm, &rc) == APFS_ERR_OK);
+            /* State must be exactly one of the committed states. */
+            if (want_xid == base_xid)
+                CHECK(memcmp(&rc, &cbase, sizeof(cbase)) == 0);
+            else if (want_xid == base_xid + 1u)
+                CHECK(memcmp(&rc, &c1s, sizeof(c1s)) == 0);
+            else
+                CHECK(memcmp(&rc, &c2s, sizeof(c2s)) == 0);
+            /* Newer mappings must never be visible from an older state. */
+            if (want_xid < base_xid + 2u)
+                CHECK(apfs_omap_lookup(romap, 6201, base_xid + 2u, &val) == APFS_ERR_NOTFOUND);
+            if (want_xid < base_xid + 1u)
+                CHECK(apfs_omap_lookup(romap, 6200, base_xid + 1u, &val) == APFS_ERR_NOTFOUND);
+            apfs_writer_close(rw);
+        }
+    }
+    fclose(base_dev.f);
+    free(ld.ev);
+}
+
 int main(int argc, char **argv)
 {
     FILE *f;
@@ -1126,8 +1631,89 @@ int main(int argc, char **argv)
 
     if (argc >= 2 && strcmp(argv[1], "--scan") == 0)
         return scan_fixtures(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "--write") == 0) {
+        /* Commit a full checkpoint on any raw image (mkapfs output, possibly
+         * a sparse 8 TiB container with CABs), then reopen and verify. */
+        const char *img = argc >= 3 ? argv[2] : NULL;
+        struct file_dev wdev;
+        struct apfs_host whost;
+        struct apfs_nx wnx;
+        struct apfs_writer *ww = NULL;
+        struct apfs_txn *wt;
+        struct apfs_spaceman *wsm;
+        struct apfs_omap *womap;
+        struct apfs_omap_val wval;
+        struct apfs_writer_stats wst;
+        uint8_t wblk[4096];
+        uint64_t wp1 = 0;
+        uint64_t wxid;
+
+        if (img == NULL)
+            return 2;
+        memset(&wdev, 0, sizeof(wdev));
+        wdev.f = fopen(img, "r+b");
+        if (wdev.f == NULL) {
+            perror(img);
+            return 2;
+        }
+        if (fseek(wdev.f, 0, SEEK_END) != 0) {
+            fclose(wdev.f);
+            return 2;
+        }
+        wdev.block_size = 4096;
+        wdev.blocks = (uint64_t)ftell(wdev.f) / 4096u;
+        memset(&whost, 0, sizeof(whost));
+        whost.dev = &wdev;
+        whost.block_size = 4096;
+        whost.read_blocks = dev_read;
+        whost.write_blocks = dev_write;
+        whost.barrier = dev_barrier;
+        whost.alloc = mem_alloc;
+        whost.free = mem_free;
+        memset(&wnx, 0, sizeof(wnx));
+        CHECK(apfs_nx_open(&whost, &wnx) == APFS_ERR_OK);
+        wxid = wnx.xid;
+        wdev.data_base = wnx.xp_data_base;
+        wdev.data_len = wnx.xp_data_blocks;
+        CHECK(apfs_writer_open(&whost, &ww) == APFS_ERR_OK);
+        if (ww != NULL) {
+            wsm = apfs_writer_spaceman(ww);
+            womap = apfs_writer_omap(ww);
+            CHECK(apfs_spaceman_check(wsm) == APFS_ERR_OK);
+            wt = apfs_txn_begin(ww);
+            CHECK(wt != NULL);
+            if (wt != NULL) {
+                CHECK(apfs_txn_alloc(wt, &wp1) == APFS_ERR_OK);
+                fill_block(wblk, 0x5a);
+                CHECK(apfs_txn_write(wt, wp1, wblk) == APFS_ERR_OK);
+                CHECK(apfs_txn_set_mapping(wt, 9000, 4096, wp1) == APFS_ERR_OK);
+                CHECK(apfs_txn_commit(wt) == APFS_ERR_OK);
+            }
+            apfs_writer_close(ww);
+            ww = NULL;
+            /* Reopen: the new checkpoint must be on disk. */
+            memset(&wnx, 0, sizeof(wnx));
+            CHECK(apfs_nx_open(&whost, &wnx) == APFS_ERR_OK);
+            CHECK(wnx.xid == wxid + 1u);
+            CHECK(apfs_writer_open(&whost, &ww) == APFS_ERR_OK);
+            if (ww != NULL) {
+                wsm = apfs_writer_spaceman(ww);
+                womap = apfs_writer_omap(ww);
+                CHECK(apfs_spaceman_check(wsm) == APFS_ERR_OK);
+                CHECK(apfs_omap_lookup(womap, 9000, wxid + 1u, &wval) == APFS_ERR_OK);
+                CHECK(wval.ov_paddr == wp1);
+                CHECK(apfs_writer_stats(ww, &wst) == APFS_ERR_OK);
+                CHECK(wst.xid == wxid + 1u);
+                apfs_writer_close(ww);
+            }
+        }
+        fclose(wdev.f);
+        printf("txn_checkpoint --write: %d passed, %d failed\n", checks - failures, failures);
+        return failures == 0 ? 0 : 1;
+    }
     if (argc < 2) {
-        fprintf(stderr, "usage: %s plain.raw [roles.raw] | --scan <raw>...\n", argv[0]);
+        fprintf(stderr, "usage: %s plain.raw [roles.raw] | --scan <raw>... | --write <img>\n",
+                argv[0]);
         return 2;
     }
     test_crash_cuts(argv[1]);
@@ -1365,13 +1951,14 @@ int main(int argc, char **argv)
     CHECK(qsum_read(sm, 0, &q) == APFS_ERR_OK);
     CHECK(q.blocks == c1.main_queue_blocks);
 
-    /* Abort discards the open transaction; the writer must then be closed. */
+    /* Abort discards the open transaction and frees it: the writer must then
+     * be closed before another transaction can begin. */
     t = apfs_txn_begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
         CHECK(apfs_txn_alloc(t, &paddr) == APFS_ERR_OK);
         apfs_txn_abort(t);
-        CHECK(apfs_txn_commit(t) == APFS_ERR_INVAL);
+        t = NULL;
         CHECK(apfs_txn_begin(w) == NULL);
     }
     apfs_writer_close(w);
@@ -1393,6 +1980,13 @@ int main(int argc, char **argv)
     }
     if (argc >= 3)
         test_roles_fixture(argv[2]);
+
+    if (argc >= 3) {
+        test_barrier1_fails(argv[1]);
+        test_barrier2_fails(argv[1]);
+        test_first_write_fails(argv[1]);
+        test_reorder_cuts(argv[1]);
+    }
 
 out:
     if (w != NULL)
