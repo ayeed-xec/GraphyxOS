@@ -55,6 +55,8 @@ comp  Kernel/Extensions/tmpfs
 comp  Kernel/Extensions/tmpfs-headers
 comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
+comp  Kernel/Extensions/ECAMHostBridge
+comp  Kernel/Extensions/IONVMeFamily
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IOStorageFamily

@@ -20,6 +20,10 @@
 	<string>Root</string>
 	<key>OSBundleLibraries</key>
 	<dict>
+		<!-- Media and partitions: every kernel that starts from a file system has
+		     their classes, which xnu looks up when it finds its root. -->
+		<key>com.apple.iokit.IOStorageFamily</key>
+		<string>2.1</string>
 		<key>com.apple.kpi.bsd</key>
 		<string>8.0.0</string>
 		<key>com.apple.kpi.iokit</key>
