@@ -10,6 +10,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/apfs_core.XXXXXX")}
 mkdir -p "$dir"
+dir=$(cd "$dir" && pwd)
 
 library="$root/Kernel/libapfs"
 units=()
@@ -94,7 +95,7 @@ if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
 			-imagekey diskimage-class=CRawDiskImage "$img")
 		read -r dev _ <<<"$attach"
 		if [ -z "$dev" ]; then
-			echo "apfs_core: hdiutil could not attach $tag" >&2
+			echo "apfs_core: hdiutil could not attach $tag: $(printf '%s' "$attach" | tr '\n' ' ')" >&2
 			bad=1
 			continue
 		fi
@@ -117,8 +118,16 @@ if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
 			continue
 		fi
 		mnt=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
-		hdiutil attach -readonly -nobrowse -mountpoint "$mnt" \
-			-imagekey diskimage-class=CRawDiskImage "$img" >/dev/null
+		set +e
+		mout=$(hdiutil attach -readonly -nobrowse -mountpoint "$mnt" \
+			-imagekey diskimage-class=CRawDiskImage "$img" 2>&1)
+		mrc=$?
+		set -e
+		if [ "$mrc" -ne 0 ]; then
+			echo "apfs_core: mount $tag hdiutil attach exit $mrc: $(printf '%s' "$mout" | tr '\n' ' ')" >&2
+			bad=1
+			continue
+		fi
 		if [ "$tag" = cab ]; then
 			want="hello cab"
 			got=$(cat "$mnt/hello.txt" 2>/dev/null) || got=""
@@ -126,6 +135,9 @@ if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
 			want="9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e"
 			got=$(shasum -a 256 "$mnt/readme.txt" 2>/dev/null) || got=""
 			got=${got%% *}
+		fi
+		if [ "$got" != "$want" ]; then
+			echo "apfs_core: diag mount $tag got [$got] want [$want] listing [$(ls -A "$mnt" 2>/dev/null | tr '\n' ' ')]"
 		fi
 		hdiutil detach "$mnt" >/dev/null 2>&1 || true
 		if [ "$got" != "$want" ]; then
