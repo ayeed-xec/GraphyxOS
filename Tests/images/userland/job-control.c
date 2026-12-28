@@ -446,6 +446,29 @@ static void check_prompt(void)
     prompt_after("trap - USR1\r");
 }
 
+/* A key that ends or stops one command of a loop or a script is for all of it. */
+static void check_compound(void)
+{
+    static const char *const loops[] = {
+        "for i in 1 2; do echo turn $((40 + i)); sleep 1006; done",
+        "while true; do echo turn $((41 + n)); n=1; sleep 1006 | sleep 1006; done",
+    };
+    pid_t job;
+
+    for (int i = 0; i < 2; i++) {
+        job = start(loops[i], "sleep", i + 1);
+        CHECK(said("turn 41"));
+        prompt_after(CTRL_Z);
+        CHECK(!shows("turn 42") && stopped(job, i + 1));
+        CHECK(answers("echo status=$?", "status=146"));
+        prompt_after("kill -KILL %%\r");
+        SOON(members(job, 0) == 0);
+    }
+    CHECK(answers("sh -c 'kill -QUIT $$; echo lived $((40 + 2))'", "Quit"));
+    CHECK(!shows("lived 42"));
+    CHECK(answers("echo status=$?", "status=131"));
+}
+
 /* A shell in a shell has job control of its own, and gives the terminal back. */
 static void check_nested(void)
 {
@@ -767,6 +790,7 @@ int main(int argc, char **argv)
     open_window();
     check_jobs();
     check_prompt();
+    check_compound();
     check_nested();
     check_background_io();
     check_modes();
