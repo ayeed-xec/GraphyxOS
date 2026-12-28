@@ -341,6 +341,11 @@ static int posix_init(void)
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     if (kevent(state.kq, ev, 4, NULL, 0, NULL) != 0) {
+        int saved = errno;
+
+        close(state.kq);
+        state.kq = -1;
+        errno = saved;
         return -1;
     }
     return 0;
@@ -741,7 +746,12 @@ static int posix_sysctl_initproc_spawned(void *ctx)
 static void posix_exit(void *ctx, int status)
 {
     (void)ctx;
-    _exit(status);
+    if (getpid() != 1) {
+        _exit(status);
+    }
+    for (;;) {
+        pause();
+    }
 }
 
 static const char *const *posix_environ(void *ctx)
@@ -779,8 +789,8 @@ static struct platform platform = {
 
 const struct platform *posix_platform(void)
 {
-    if (state.kq < 0) {
-        (void)posix_init();
+    if (state.kq < 0 && posix_init() != 0) {
+        return NULL;
     }
     return &platform;
 }

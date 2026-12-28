@@ -114,7 +114,7 @@ boot() {
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \
-		--until 'initproc exited'
+		--until 'shutdown complete; process 1 stays alive'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
@@ -207,13 +207,14 @@ boot() {
 		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
 
 	# Shutdown: the stopper signals process 1; launchd stops every job, kills
-	# the stubborn one after ExitTimeOut, and exits (the kernel panics).
+	# the stubborn one after ExitTimeOut, and stays alive as process 1.
 	expect_in_order "$log" \
 		'^job: stopper sending SIGTERM to process 1$' \
 		'^\[N\] launchd: signal 15: stopping jobs$' \
 		'^\[N\] launchd: org\.graphyx\.stubborn: did not exit on SIGTERM; sending SIGKILL$' \
 		'^\[N\] launchd: org\.graphyx\.stubborn: exited on signal 9$' \
-		'initproc exited'
+		'^\[N\] launchd: shutdown complete; process 1 stays alive$'
+	expect_absent "$log" 'initproc exited'
 
 	echo "smoke-launchd: $arch: launchd ran the L1 daemons"
 }
