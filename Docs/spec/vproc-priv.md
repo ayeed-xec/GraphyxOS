@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 The GRAPHYX Authors -->
 
-# liblaunch: vproc_priv.h
+# liblaunch: vproc.h and vproc_priv.h
 
-This spec covers the small part of launchd's private `<vproc_priv.h>` that
-dyld includes: the `vproc_gsk_t` keys and `vproc_swap_integer()`. Apple's libxpc has the
-function, and so does ours (`Libraries/libxpc/src/bootstrap.c`, ADR-184); libdyld links it
-upward.
+This spec covers the small part of launchd's `<vproc.h>` and private `<vproc_priv.h>` that
+Apple's published programs use: for dyld the `vproc_gsk_t` keys and
+`vproc_swap_integer()`, for `nohup` `_vprocmgr_detach_from_console()`. Apple's libxpc has
+the functions, and so does ours (`Libraries/libxpc/src/bootstrap.c`, ADR-184, ADR-202);
+libdyld links it upward.
 
 ## Sources
 
@@ -19,6 +20,12 @@ upward.
   port (the process's job port when `vp` is not null) and returns `NULL` on
   success, or a non-null `vproc_err_t` value on failure.
 
+- **D3** — the same file, `_vprocmgr_detach_from_console()`: it switches the caller to the
+  session named by `VPROCMGR_SESSION_BACKGROUND`, whose bootstrap port becomes the
+  caller's, and returns `NULL` on success.
+- **D4** — `Commands/shell_cmds/nohup/nohup.c`: it calls the function with flags 0 before it
+  runs the command, and gives up when the answer is not `NULL`.
+
 ## Interface
 
 - `typedef struct vproc_s *vproc_t;`
@@ -29,6 +36,13 @@ upward.
   A null `vp` addresses the bootstrap port. On success `*outval` holds the
   key's value when `outval` is not null; the call returns null. On failure
   `*outval` is left alone and the return value is non-null.
+
+- `typedef uint64_t vproc_flags_t;`
+- `vproc_err_t _vprocmgr_detach_from_console(vproc_flags_t flags);`
+  Asks launchd for the bootstrap port of the user's background session
+  (`switch_session` of `bootstrap_protocol.defs`) and takes it in place of the caller's own,
+  which programs it then runs inherit. A process without a bootstrap port is in no
+  session, so there is nothing to leave and the call succeeds.
 
 dyld's `LibSystemHelpers::isLaunchdOwned()` passes a null `vp`, null `inval`,
 `VPROC_GSK_IS_MANAGED` and an `int64_t` out value, and treats a non-zero

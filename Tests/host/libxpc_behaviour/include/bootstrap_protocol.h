@@ -19,5 +19,7 @@ kern_return_t bootstrap_send_look_up(mach_port_t bootstrap, mach_port_t *service
 kern_return_t bootstrap_send_parent(mach_port_t bootstrap, mach_port_t *parent);
 kern_return_t bootstrap_send_swap_integer(mach_port_t bootstrap, int in_key, int out_key,
                                           int64_t in_value, int64_t *out_value);
+kern_return_t bootstrap_send_switch_session(mach_port_t bootstrap, mach_port_t *session,
+                                            service_name_t name);
 
 #endif
