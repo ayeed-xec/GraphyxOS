@@ -281,6 +281,13 @@ void addDefine(Ctx *ctx, CXCursor cursor) {
 	std::string text;
 	for (unsigned n = 1; n <= line && std::getline(in, text); n++) {
 	}
+	// A macro continued over several lines is one definition: join them the way
+	// the preprocessor does, so OSObject.iig's DEFN and IMPL, which an
+	// implementation file spells its methods with, reach the header whole.
+	for (std::string next; !text.empty() && text.back() == '\\' && std::getline(in, next);) {
+		text.pop_back();
+		text = trim(text) + " " + trim(next);
+	}
 	size_t hash = text.find('#');
 	if (hash == std::string::npos) {
 		return;
@@ -294,6 +301,16 @@ void addDefine(Ctx *ctx, CXCursor cursor) {
 	}
 	std::string value;
 	std::getline(words, value);
+	// The parameters of a function-like macro may hold spaces: they belong to
+	// the name, not to the value.
+	if (name.find('(') != std::string::npos && name.find(')') == std::string::npos) {
+		size_t close = value.find(')');
+		if (close == std::string::npos) {
+			return;
+		}
+		name += value.substr(0, close + 1);
+		value = value.substr(close + 1);
+	}
 	size_t comment = value.find("//");
 	if (comment != std::string::npos) {
 		value = value.substr(0, comment);
@@ -310,7 +327,7 @@ void addDefine(Ctx *ctx, CXCursor cursor) {
 	static const char *const vocabulary[] = {
 		"TYPE", "TARGET", "REPLY", "REMOTE", "LOCAL", "LOCALHOST", "LOCALONLY",
 		"KERNEL", "NATIVE", "INVOKEREPLY", "PORTMAKESEND", "PORTCOPYSEND",
-		"QUEUENAME", "IMPL", "SERIALIZABLE", "EXTENDS",
+		"QUEUENAME", "SERIALIZABLE", "EXTENDS",
 	};
 	for (const char *word : vocabulary) {
 		if (name == word || name.rfind(std::string(word) + "(", 0) == 0) {
@@ -319,9 +336,6 @@ void addDefine(Ctx *ctx, CXCursor cursor) {
 	}
 	if (name.rfind("IIG_", 0) == 0 || name == "__IIG_ATTRIBUTES_DEFINED__") {
 		return;
-	}
-	if (!value.empty() && value.back() == '\\') {
-		return;  // a macro the next line continues
 	}
 	ctx->unit->defines.emplace_back(name, value);
 }

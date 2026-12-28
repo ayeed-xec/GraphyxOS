@@ -34,8 +34,15 @@ if ! command -v clang-format >/dev/null 2>&1; then
 	exit 1
 fi
 
-sdk=$(xcrun --show-sdk-path)
-flags=(-I "$tree/Kernel/xnu/iokit" -I "$tree/Kernel/xnu/osfmk" -I "$tree/Kernel/xnu/bsd"
+# xcrun answers on a Mac; forge answers the same query from its own sysroot,
+# where the target has to be named too. The output is the same either way.
+if [ -n "${FORGE:-}" ]; then
+	sdk=$("$FORGE" sdk -t x86_64-graphyx --show-sdk-path)
+else
+	sdk=$(xcrun --show-sdk-path)
+fi
+flags=(--target=x86_64-graphyx-macosx
+       -I "$tree/Kernel/xnu/iokit" -I "$tree/Kernel/xnu/osfmk" -I "$tree/Kernel/xnu/bsd"
        -I "$tree/Kernel/xnu/EXTERNAL_HEADERS" -isysroot "$sdk" -xc++ -std=gnu++2b
        -D__IIG=1 -DDRIVERKIT_PRIVATE=1)
 

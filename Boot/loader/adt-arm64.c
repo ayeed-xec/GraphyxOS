@@ -41,6 +41,62 @@ static int device(const struct fdt *fdt, const char *compatible, uint64_t *base,
     return node;
 }
 
+static uint64_t cells(const uint8_t *p, uint32_t count)
+{
+    uint64_t value = 0;
+    for (uint32_t i = 0; i < count; i++)
+        value = value << 32 | fdt_be32(p + i * 4);
+    return value;
+}
+
+// The PCI host bridge, by the Devicetree bindings pci-host-ecam-generic and
+// pci-msi. A machine without one is no error.
+static int pci_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
+{
+    struct pci_host *host = &out->pci;
+    int node = fdt_compatible(fdt, -1, "pci-host-ecam-generic");
+    uint32_t len = 0, parent_cells = 0, unused = 0;
+
+    if (node < 0)
+        return 0;
+    if (fdt_reg(fdt, node, 0, &host->ecam, &host->ecam_size) != 0)
+        return -1;
+    const uint8_t *p = fdt_prop(fdt, node, "linux,pci-domain", &len);
+    host->segment = p != NULL && len == 4 ? fdt_be32(p) : 0;
+    p = fdt_prop(fdt, node, "bus-range", &len);
+    host->bus_end = 255;
+    if (p != NULL) {
+        if (len != 8)
+            return -1;
+        host->bus_start = fdt_be32(p);
+        host->bus_end = fdt_be32(p + 4);
+    }
+    if (host->bus_end > 255 || host->bus_start > host->bus_end ||
+        host->ecam_size < (uint64_t)(host->bus_end - host->bus_start + 1) << 20)
+        return -1;
+
+    // {space, PCI address (2)} {CPU address (the parent's cells)} {size (2)}
+    fdt_cells(fdt, node, &parent_cells, &unused);
+    p = fdt_prop(fdt, node, "ranges", &len);
+    uint32_t stride = (5 + parent_cells) * 4;
+    if (p == NULL || parent_cells < 1 || parent_cells > 2 || len == 0 || len % stride != 0)
+        return -1;
+    for (; len != 0; p += stride, len -= stride)
+        if (pci_add_window(host, fdt_be32(p) & (PCI_SPACE_MASK | PCI_SPACE_PREFETCH),
+                           cells(p + 4, 2), cells(p + 12, parent_cells),
+                           cells(p + 12 + parent_cells * 4, 2)) != 0)
+            return -1;
+
+    p = fdt_prop(fdt, node, "msi-map", &len);
+    if (p != NULL && len == 16) {
+        host->msi_map[0] = fdt_be32(p);
+        host->msi_map[1] = ADT_PHANDLE_GIC; // its ITS is a range of the GIC's node
+        host->msi_map[2] = fdt_be32(p + 8);
+        host->msi_map[3] = fdt_be32(p + 12);
+    }
+    return 0;
+}
+
 int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
 {
     uint32_t len = 0;
@@ -56,6 +112,8 @@ int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
     if (gic < 0 || fdt_reg(fdt, gic, 0, &out->gicd, &out->gicd_size) != 0 ||
         fdt_reg(fdt, gic, 1, &out->gicr, &out->gicr_size) != 0)
         return ARM64_FDT_NO_GIC;
+    if (device(fdt, "arm,gic-v3-its", &out->its, &out->its_size) < 0)
+        out->its = out->its_size = 0;
 
     int uart = device(fdt, "arm,pl011", &out->uart, &out->uart_size);
     if (uart < 0)
@@ -108,15 +166,21 @@ int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
         low = out->uart;
     if (out->rtc < low)
         low = out->rtc;
+    if (out->its_size != 0 && out->its < low)
+        low = out->its;
     out->soc_base = low & ~(ARM64_SOC_ALIGN - 1);
     if (out->soc_base == 0 || out->ram_base <= out->soc_base)
         return ARM64_FDT_SOC_RANGE;
     out->soc_size = out->ram_base - out->soc_base;
-    const uint64_t ends[4] = {out->gicd + out->gicd_size, out->gicr + out->gicr_size,
-                              out->uart + out->uart_size, out->rtc + out->rtc_size};
-    for (uint32_t i = 0; i < 4; i++)
+    const uint64_t ends[5] = {out->gicd + out->gicd_size, out->gicr + out->gicr_size,
+                              out->uart + out->uart_size, out->rtc + out->rtc_size,
+                              out->its + out->its_size};
+    for (uint32_t i = 0; i < 5; i++)
         if (ends[i] > out->ram_base)
             return ARM64_FDT_SOC_RANGE;
+    // The PCI windows are not under /arm-io: they lie on both sides of RAM.
+    if (pci_from_fdt(fdt, out) != 0)
+        return ARM64_FDT_PCI;
     return ARM64_FDT_OK;
 }
 
@@ -193,16 +257,17 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     bad |= dt_u32(dt, io, "#size-cells", 2);
     bad |= phandle(dt, io, ADT_PHANDLE_ARM_IO);
 
-    // /arm-io/gic: four u64 relative to the SoC base (pe_fiq.c), and the
-    // properties IOKit needs to treat it as an interrupt controller.
+    // /arm-io/gic: four u64 relative to the SoC base (pe_fiq.c), two more for
+    // the ITS when there is one, and the properties IOKit needs to treat it as
+    // an interrupt controller.
     int gic = dt_node(dt, io, "gic");
     if (gic < 0)
         return -1;
-    const uint64_t gic_reg[4] = {p->gicd - p->soc_base, p->gicd_size, p->gicr - p->soc_base,
-                                 p->gicr_size};
+    const uint64_t gic_reg[6] = {p->gicd - p->soc_base, p->gicd_size,         p->gicr - p->soc_base,
+                                 p->gicr_size,          p->its - p->soc_base, p->its_size};
     bad |= dt_string(dt, gic, "compatible", "arm,gic-v3");
     bad |= dt_string(dt, gic, "device_type", "interrupt-controller");
-    bad |= dt_prop(dt, gic, "reg", gic_reg, sizeof(gic_reg));
+    bad |= dt_prop(dt, gic, "reg", gic_reg, p->its_size != 0 ? 48 : 32);
     // Not "master": that value sends pe_identify_machine.c down the AIC path.
     bad |= dt_prop(dt, gic, "interrupt-controller", "", 1);
     bad |= dt_u32(dt, gic, "#interrupt-cells", 1);
@@ -235,6 +300,9 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     bad |= dt_string(dt, psci, "compatible", "arm,psci-1.0");
     bad |= dt_string(dt, psci, "method", p->psci_method);
     bad |= phandle(dt, psci, ADT_PHANDLE_PSCI);
+
+    if (p->pci.window_count != 0)
+        bad |= pci_host_node(dt, root, &p->pci);
 
     // /defaults: the serial device (pe_serial.c panics without the node) and
     // the pmap defaults node pmap.c asserts on.

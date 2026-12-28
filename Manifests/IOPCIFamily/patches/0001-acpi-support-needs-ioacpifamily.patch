@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: on a Mac with an Intel processor this family reads the bus from ACPI through
+#      IOACPIFamily, whose source Apple does not publish. Without its header the
+#      family takes the path it has on Apple silicon, where the host bridge's
+#      node in the device tree describes the bus (ADR-201).
+--- a/IOKit/pci/IOPCIPrivate.h
++++ b/IOKit/pci/IOPCIPrivate.h
+@@ -26,7 +26,7 @@
+ 
+ #if defined(KERNEL)
+ 
+-#if defined(__i386__) || defined(__x86_64__)
++#if (defined(__i386__) || defined(__x86_64__)) && __has_include(<IOKit/acpi/IOACPIPlatformDevice.h>)
+ #define ACPI_SUPPORT            1
+ #else
+ #define ACPI_SUPPORT            0

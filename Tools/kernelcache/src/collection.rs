@@ -1081,10 +1081,17 @@ fn prepare_linkedit_blobs(kext: &mut Kext) -> Result<(), String> {
     Ok(())
 }
 
+/// What every kext defines for itself: its identity, and the names of its
+/// start and stop functions (libkern/kmod). They are no interface.
+const KEXT_OWN_SYMBOLS: [&str; 3] = ["_kmod_info", "__realmain", "__antimain"];
+
 fn kext_final_exports(kext: &Kext) -> HashMap<String, u64> {
     let mut out = HashMap::new();
     for symbol in &kext.symbols {
-        if symbol.is_stab() || symbol.name.is_empty() {
+        if symbol.is_stab()
+            || symbol.name.is_empty()
+            || KEXT_OWN_SYMBOLS.contains(&symbol.name.as_str())
+        {
             continue;
         }
         if symbol.n_type & N_EXT != 0 && symbol.n_type & N_PEXT == 0 {
@@ -2304,6 +2311,36 @@ mod tests {
         assert!(xml.contains("_PrelinkKmodInfo"));
         assert!(xml.contains("_PrelinkKCID"));
         assert_eq!(xml.matches("_PrelinkBundlePath").count(), 1);
+    }
+
+    #[test]
+    fn a_kext_may_link_against_two_others() {
+        let dir = TestDir::new("two-libraries");
+        let ids = ["org.graphyx.a", "org.graphyx.b", "org.graphyx.c"];
+        let kexts = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let mut libraries = vec![(KPI_ID, "1.0")];
+                if index == 2 {
+                    libraries.extend([(ids[0], "1.0"), (ids[1], "1.0")]);
+                }
+                let name = &id[12..];
+                let file = format!("{name}.kext");
+                // Each has a function of its own beside the names all kexts have.
+                let mut binary = kext_fixture("_tk_print");
+                let symbol = b"_testkext_symbol";
+                let at = binary
+                    .windows(symbol.len())
+                    .position(|bytes| bytes == symbol)
+                    .unwrap();
+                binary[at + symbol.len() - 1] = name.as_bytes()[0];
+                write_kext(&dir, &file, id, name, &binary, &libraries)
+            })
+            .collect();
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let out = build_collection(kernel_fixture(), Some(&pseudo), kexts).unwrap();
+        check_collection(&out.bytes).unwrap();
     }
 
     #[test]

@@ -112,6 +112,10 @@ graphyx/
 │       ├── Image4/         Image4 and AMFI interfaces, trust cache (ADR-127)
 │       ├── Pthread/         pthread kernel external component (ADR-128)
 │       ├── VirtBoardPlatform/       VIRTBOARD (QEMU virt) platform expert, GICv3, PSCI, PL031
+│       ├── IOStorageFamily/      Apple's, APSL, pinned: disks, partitions, /dev/disk (ADR-201)
+│       ├── IOPCIFamily/          Apple's, APSL, pinned: PCI bus, bridges, MSI (ADR-201)
+│       ├── ECAMHostBridge/       PCI host bridge the loader describes (ADR-201)
+│       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)

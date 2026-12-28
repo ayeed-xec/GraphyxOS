@@ -29,8 +29,6 @@ kalloc-type-empty-iterators
 kext-vtable-exports
 kext-version-five-digit-major
 kec-project-prefix
-iomedia-class-guard
-storage-class-asserts
 mockfs-memdev-base-64
 mockfs-memdev-4k-pages
 mockfs-only-macho

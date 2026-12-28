@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOStorageFamily.kext: block storage devices, media, partition schemes and the /dev/disk nodes
+# (ADR-201). Kernel/families.sh builds it in the gates' xnu step; forge does not build
+# kexts, so state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "IOStorageFamily"
+layer   = "kernel"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "kext"
+sources = []

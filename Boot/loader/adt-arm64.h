@@ -7,6 +7,7 @@
 
 #include "dtree.h"
 #include "fdt.h"
+#include "pci.h"
 
 /*
  * The VIRTBOARD board's Apple device tree (design-arm64-board.md 4.3), built from
@@ -31,6 +32,8 @@ enum arm64_fdt_error {
     ARM64_FDT_SMP = 9,
     // A device the tree describes without an interrupt.
     ARM64_FDT_NO_INTERRUPT = 10,
+    // A PCI host bridge whose node does not read.
+    ARM64_FDT_PCI = 11,
 };
 
 #define ARM64_SOC_ALIGN 0x1000000ull // the I/O window starts on 16 MiB
@@ -43,6 +46,7 @@ struct arm64_platform {
     uint64_t ram_base, ram_size;
     uint64_t soc_base, soc_size; // the /arm-io window, below RAM
     uint64_t gicd, gicd_size, gicr, gicr_size;
+    uint64_t its, its_size; // size 0: the GIC translates no message interrupts
     uint64_t uart, uart_size;
     uint64_t rtc, rtc_size;
     uint32_t mpidr;
@@ -51,6 +55,7 @@ struct arm64_platform {
     char model[64];
     uint8_t fdt_seed[ARM64_SEED_MAX];
     uint32_t fdt_seed_len;
+    struct pci_host pci; // window_count 0: no PCI
 };
 
 // GIC INTIDs from an FDT "interrupts" triple <type number flags>.
