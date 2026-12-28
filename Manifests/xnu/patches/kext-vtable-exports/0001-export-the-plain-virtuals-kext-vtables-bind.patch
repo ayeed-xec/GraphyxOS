@@ -7,16 +7,30 @@
 #      lists only the suffixed OSDispatchMethod forms, so the collection
 #      builder rejects any kext that subclasses an IOKit class as having
 #      undefined symbols, although the plain symbols are in the kernel.
-#      Private KPI is the set these private companions belong to.
+#      Private KPI is the set these private companions belong to. IOPCIFamily and
+#      IOStorageFamily need those of IOUserClient, IOMemoryDescriptor and OSObject.
 # fate: replace with the plain names in IOKit.exports once the export lists
 #       are generated from the kernel symbol table.
 --- a/config/Private.exports
 +++ b/config/Private.exports
-@@ -1462,3 +1462,45 @@
+@@ -1462,3 +1462,58 @@
  
  __Z34IOInterruptDispatchSourceInterruptP8OSObjectPvP9IOServicei
  __ZN18IOMemoryDescriptor9withVNodeEP5vnodeyyj
++__ZN12IOUserClient14ExternalMethodEyP27IOUserClientMethodArgumentsPK26IOUserClientMethodDispatchP8OSObjectPv
++__ZN12IOUserClient15AsyncCompletionEP8OSActioniPKyj
++__ZN12IOUserClient15_ExternalMethodEyPKyjP6OSDataP18IOMemoryDescriptorPyPjyPS3_S5_P8OSAction
++__ZN12IOUserClient16KernelCompletionEP8OSActioniPKyj
++__ZN12IOUserClient22CopyClientEntitlementsEPP12OSDictionary
++__ZN12IOUserClient23CopyClientMemoryForTypeEyPyPP18IOMemoryDescriptor
++__ZN12IOUserClient32CreateMemoryDescriptorFromClientEyjPK16IOAddressSegmentPP18IOMemoryDescriptor
 +__ZN16IOPlatformDeviceC1Ev
++__ZN18IOMemoryDescriptor10_CopyStateEP17_IOMDPrivateState
++__ZN18IOMemoryDescriptor13CreateMappingEyyyyyPP11IOMemoryMap
++__ZN18IOMemoryDescriptor3MapEyyyyPyS0_
++__ZN18IOMemoryDescriptor9GetLengthEPy
++__ZN8OSObject16SetDispatchQueueEPKcP15IODispatchQueue
++__ZN8OSObject17CopyDispatchQueueEPKcPP15IODispatchQueue
 +__ZN9IOService10AdjustBusyEi
 +__ZN9IOService10JoinPMTreeEv
 +__ZN9IOService10Stop_asyncEPS_
