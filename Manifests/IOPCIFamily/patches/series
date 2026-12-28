@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOPCIFamily tree takes, applied in order (ADR-201).
+
+0001-acpi-support-needs-ioacpifamily.patch
+0002-dart-functions-need-iodartfamily.patch
+0003-return-values-match-the-functions.patch
