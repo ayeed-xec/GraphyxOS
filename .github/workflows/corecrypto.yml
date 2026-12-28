@@ -195,13 +195,19 @@ jobs:
           log=".scratch/ci-suites/apfs_core.log"
           if [ -f "$log" ]; then
             cat "$log"
-            # Also carry the log as an annotation so the result can be read
-            # through the checks API, not only the log download.
-            msg=$(head -c 30000 "$log")
-            msg=${msg//'%'/%25}
+            # Also carry the counts, fsck exit statuses and mount results as an
+            # annotation so they can be read through the checks API, whose
+            # message stops at 4096 characters, not only from the log download.
+            out=""
+            while IFS= read -r line; do
+              case "$line" in
+                "btree_write: "*|"spaceman_model: "*|"txn_checkpoint"*|"apfs_core: fsck_apfs -n "*" exit "*|"apfs_core: fsck_apfs rejected "*|"apfs_core: mount "*|"apfs_core: SKIP "*|"apfs_core: PARTIAL "*|"apfs_core: hdiutil "*) out="$out$line"$'\n' ;;
+              esac
+            done <"$log"
+            msg=${out//'%'/%25}
             msg=${msg//$'\r'/%0D}
             msg=${msg//$'\n'/%0A}
-            echo "::notice title=APFS apfs_core log (macOS)::$msg"
+            echo "::notice title=APFS apfs_core summary (macOS)::$msg"
           fi
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
