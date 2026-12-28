@@ -202,7 +202,7 @@ pub fn emit(
             continue;
         };
         if artifact.rule != "lib" {
-            let apple = !m.deps.upward.is_empty();
+            let apple = !m.deps.upward.is_empty() || !m.alias_lists.is_empty();
             if apple && !artifact.rule.ends_with("_ld64") {
                 artifact.rule.push_str("_ld64");
             }
@@ -890,6 +890,8 @@ fn link_flags(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<Strin
     for (flag, lists) in [
         ("-exported_symbols_list", &m.exported_symbols),
         ("-unexported_symbols_list", &m.unexported_symbols),
+        ("-order_file", &m.order_files),
+        ("-alias_list", &m.alias_lists),
     ] {
         for list in lists {
             flags.push(format!("{flag} {}", from_build(Path::new(list))));
@@ -934,7 +936,13 @@ fn artifact(m: &Manifest, target: &Target) -> Option<Artifact> {
             let lib = dylib_name(m);
             let mut a = Artifact::plain(rule, format!("{}/{lib}", m.name));
             a.install_name = Some(install_name(m, &lib));
-            for list in m.exported_symbols.iter().chain(&m.unexported_symbols) {
+            let lists = [
+                &m.exported_symbols,
+                &m.unexported_symbols,
+                &m.order_files,
+                &m.alias_lists,
+            ];
+            for list in lists.into_iter().flatten() {
                 a.implicit.push(from_build(Path::new(list)));
             }
             Some(a)
@@ -2738,6 +2746,34 @@ mod tests {
             .find(|l| l.contains(": link_dylib "))
             .expect("a dylib link edge");
         assert!(link.ends_with(&format!(" | {list}")), "{link}");
+    }
+
+    /// Apple's own lists give the layout and the second names, and only Apple's
+    /// linker reads an alias list.
+    #[test]
+    fn order_and_alias_lists_are_link_flags_and_link_inputs() {
+        let ninja = |key: &str| {
+            build_ninja(
+                &[manifest(&DYLIB.replace(
+                    "[exports]",
+                    &format!("{key} = [\"Libraries/libhello/list\"]\n[exports]"),
+                ))],
+                "x86_64-graphyx",
+            )
+        };
+        let list = from_build(Path::new("Libraries/libhello/list"));
+        for (key, flag, rule) in [
+            ("order_files", "-order_file", ": link_dylib "),
+            ("alias_lists", "-alias_list", ": link_dylib_ld64 "),
+        ] {
+            let text = ninja(key);
+            assert!(text.contains(&format!("{flag} {list}")), "{text}");
+            let link = text
+                .lines()
+                .find(|l| l.contains(rule))
+                .expect("a dylib link edge");
+            assert!(link.ends_with(&format!(" | {list}")), "{link}");
+        }
     }
 
     /// libc++abi's exports are split over several lists; each one is passed and

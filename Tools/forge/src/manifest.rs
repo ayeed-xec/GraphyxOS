@@ -129,6 +129,15 @@ pub struct Manifest {
     /// passed as `-unexported_symbols_list` (Apple's unexports).
     #[serde(default)]
     pub unexported_symbols: Vec<String>,
+    /// Linker lists of the symbols a dylib lays out first, in their order, each
+    /// passed as `-order_file`.
+    #[serde(default)]
+    pub order_files: Vec<String>,
+    /// Linker lists of second names for a dylib's symbols, `<symbol> <alias>`
+    /// per line, each passed as `-alias_list`. ld64.lld has no such option, so
+    /// Apple's ld64 links the component.
+    #[serde(default)]
+    pub alias_lists: Vec<String>,
     /// A hand-written text `.tbd` stub in the component directory that
     /// dependents link against (S03) before the dylib exists, for upward
     /// links (ADR-38, ADR-133).
@@ -512,6 +521,8 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     for (key, lists) in [
         ("exported_symbols", &m.exported_symbols),
         ("unexported_symbols", &m.unexported_symbols),
+        ("order_files", &m.order_files),
+        ("alias_lists", &m.alias_lists),
     ] {
         for list in lists {
             if list.is_empty() {
