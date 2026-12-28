@@ -45,7 +45,7 @@ static struct plist *plist_new(struct reader *r, enum plist_type type)
 {
     struct plist *p;
 
-    if (r->nodes >= LD_MAX_PLIST_NODES) {
+    if (r->nodes >= MAX_PLIST_NODES) {
         fail(r, "too many nodes");
         return NULL;
     }
@@ -68,7 +68,7 @@ void plist_free(const struct alloc *mem, struct plist *p)
         return;
     }
     switch (p->type) {
-    case LD_PLIST_DICT:
+    case PLIST_DICT:
         for (i = 0; i < p->u.dict.count; i++) {
             mem->free(mem->ctx, p->u.dict.keys[i]);
             plist_free(mem, p->u.dict.values[i]);
@@ -76,22 +76,22 @@ void plist_free(const struct alloc *mem, struct plist *p)
         mem->free(mem->ctx, p->u.dict.keys);
         mem->free(mem->ctx, p->u.dict.values);
         break;
-    case LD_PLIST_ARRAY:
+    case PLIST_ARRAY:
         for (i = 0; i < p->u.array.count; i++) {
             plist_free(mem, p->u.array.items[i]);
         }
         mem->free(mem->ctx, p->u.array.items);
         break;
-    case LD_PLIST_STRING:
+    case PLIST_STRING:
         mem->free(mem->ctx, p->u.string.bytes);
         break;
-    case LD_PLIST_DATA:
+    case PLIST_DATA:
         mem->free(mem->ctx, p->u.data.bytes);
         break;
-    case LD_PLIST_INTEGER:
-    case LD_PLIST_REAL:
-    case LD_PLIST_BOOL:
-    case LD_PLIST_DATE:
+    case PLIST_INTEGER:
+    case PLIST_REAL:
+    case PLIST_BOOL:
+    case PLIST_DATE:
         break;
     }
     mem->free(mem->ctx, p);
@@ -101,7 +101,7 @@ const struct plist *plist_dict_get(const struct plist *dict, const char *key)
 {
     size_t i;
 
-    if (dict == NULL || dict->type != LD_PLIST_DICT) {
+    if (dict == NULL || dict->type != PLIST_DICT) {
         return NULL;
     }
     for (i = 0; i < dict->u.dict.count; i++) {
@@ -129,7 +129,7 @@ static bool text_reserve(struct reader *r, struct text *t, size_t extra)
     if (t->failed) {
         return false;
     }
-    if (extra > LD_MAX_STRING - t->len) {
+    if (extra > MAX_STRING - t->len) {
         fail(r, "string too long");
         t->failed = true;
         return false;
@@ -140,8 +140,8 @@ static bool text_reserve(struct reader *r, struct text *t, size_t extra)
     }
     cap = t->cap == 0 ? 64 : t->cap;
     while (cap < want) {
-        if (cap > LD_MAX_STRING) {
-            cap = LD_MAX_STRING + 1;
+        if (cap > MAX_STRING) {
+            cap = MAX_STRING + 1;
             break;
         }
         cap *= 2;
@@ -802,7 +802,7 @@ static struct plist *xml_string_value(struct reader *r, struct tag *open)
     struct plist *p;
 
     if (open->empty) {
-        p = plist_new(r, LD_PLIST_STRING);
+        p = plist_new(r, PLIST_STRING);
         if (p == NULL)
             return NULL;
         p->u.string.bytes = mem_alloc(r->mem, 1);
@@ -819,7 +819,7 @@ static struct plist *xml_string_value(struct reader *r, struct tag *open)
         r->mem->free(r->mem->ctx, t.bytes);
         return NULL;
     }
-    p = plist_new(r, LD_PLIST_STRING);
+    p = plist_new(r, PLIST_STRING);
     if (p == NULL) {
         r->mem->free(r->mem->ctx, t.bytes);
         return NULL;
@@ -871,8 +871,8 @@ static struct plist *xml_value(struct reader *r)
     struct tag open;
     struct plist *p = NULL;
 
-    if (!xml_skip_misc(r) || r->depth >= LD_MAX_PLIST_DEPTH) {
-        fail(r, r->depth >= LD_MAX_PLIST_DEPTH ? "too deep" : "bad xml");
+    if (!xml_skip_misc(r) || r->depth >= MAX_PLIST_DEPTH) {
+        fail(r, r->depth >= MAX_PLIST_DEPTH ? "too deep" : "bad xml");
         return NULL;
     }
     if (!xml_tag(r, &open) || open.closing) {
@@ -908,7 +908,7 @@ static struct plist *xml_value(struct reader *r)
             key = text_take(r, &key_text);
             if (key == NULL)
                 goto dict_fail;
-            if (count >= LD_MAX_PLIST_COUNT) {
+            if (count >= MAX_PLIST_COUNT) {
                 fail(r, "too many dict entries");
                 r->mem->free(r->mem->ctx, key);
                 goto dict_fail;
@@ -949,7 +949,7 @@ static struct plist *xml_value(struct reader *r)
                 goto dict_fail;
             values[count - 1] = value;
         }
-        p = plist_new(r, LD_PLIST_DICT);
+        p = plist_new(r, PLIST_DICT);
         if (p == NULL)
             goto dict_fail;
         p->u.dict.keys = keys;
@@ -988,7 +988,7 @@ static struct plist *xml_value(struct reader *r)
                 closed = true;
                 break;
             }
-            if (count >= LD_MAX_PLIST_COUNT) {
+            if (count >= MAX_PLIST_COUNT) {
                 fail(r, "too many array entries");
                 goto array_fail;
             }
@@ -1012,7 +1012,7 @@ static struct plist *xml_value(struct reader *r)
             }
             items[count++] = item;
         }
-        p = plist_new(r, LD_PLIST_ARRAY);
+        p = plist_new(r, PLIST_ARRAY);
         if (p == NULL)
             goto array_fail;
         p->u.array.items = items;
@@ -1048,7 +1048,7 @@ static struct plist *xml_value(struct reader *r)
             return NULL;
         }
         r->mem->free(r->mem->ctx, t.bytes);
-        p = plist_new(r, LD_PLIST_BOOL);
+        p = plist_new(r, PLIST_BOOL);
         if (p == NULL)
             return NULL;
         p->u.boolean = open.name[0] == 't';
@@ -1072,7 +1072,7 @@ static struct plist *xml_value(struct reader *r)
             return NULL;
         }
         r->mem->free(r->mem->ctx, t.bytes);
-        p = plist_new(r, LD_PLIST_INTEGER);
+        p = plist_new(r, PLIST_INTEGER);
         if (p == NULL)
             return NULL;
         p->u.integer = v;
@@ -1092,7 +1092,7 @@ static struct plist *xml_value(struct reader *r)
             return NULL;
         }
         r->mem->free(r->mem->ctx, t.bytes);
-        p = plist_new(r, LD_PLIST_REAL);
+        p = plist_new(r, PLIST_REAL);
         if (p == NULL)
             return NULL;
         p->u.real = v;
@@ -1112,7 +1112,7 @@ static struct plist *xml_value(struct reader *r)
             return NULL;
         }
         r->mem->free(r->mem->ctx, t.bytes);
-        p = plist_new(r, LD_PLIST_DATE);
+        p = plist_new(r, PLIST_DATE);
         if (p == NULL)
             return NULL;
         p->u.date = v;
@@ -1132,7 +1132,7 @@ static struct plist *xml_value(struct reader *r)
             return NULL;
         }
         r->mem->free(r->mem->ctx, t.bytes);
-        p = plist_new(r, LD_PLIST_DATA);
+        p = plist_new(r, PLIST_DATA);
         if (p == NULL) {
             r->mem->free(r->mem->ctx, bytes);
             return NULL;
@@ -1285,7 +1285,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
     unsigned char marker;
     struct plist *p = NULL;
 
-    if (r->depth >= LD_MAX_PLIST_DEPTH) {
+    if (r->depth >= MAX_PLIST_DEPTH) {
         fail(r, "too deep");
         return NULL;
     }
@@ -1302,7 +1302,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
     switch (marker & 0xF0) {
     case 0x00:
         if (marker == 0x08 || marker == 0x09) {
-            p = plist_new(r, LD_PLIST_BOOL);
+            p = plist_new(r, PLIST_BOOL);
             if (p != NULL)
                 p->u.boolean = marker == 0x09;
         }
@@ -1317,7 +1317,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             fail(r, "bad integer object");
             break;
         }
-        p = plist_new(r, LD_PLIST_INTEGER);
+        p = plist_new(r, PLIST_INTEGER);
         if (p == NULL)
             break;
         if (size == 8) {
@@ -1335,7 +1335,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             fail(r, "bad real object");
             break;
         }
-        p = plist_new(r, LD_PLIST_REAL);
+        p = plist_new(r, PLIST_REAL);
         if (p == NULL)
             break;
         if (size == 4) {
@@ -1364,7 +1364,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             double d;
 
             memcpy(&d, &bits, sizeof(d));
-            p = plist_new(r, LD_PLIST_DATE);
+            p = plist_new(r, PLIST_DATE);
             if (p != NULL)
                 p->u.date = d;
         }
@@ -1377,7 +1377,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
 
         if (!bplist_integer_object(b, at, &count))
             break;
-        if (count > LD_MAX_STRING) {
+        if (count > MAX_STRING) {
             fail(r, "bad string or data length");
             break;
         }
@@ -1391,7 +1391,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 fail(r, "truncated data object");
                 break;
             }
-            p = plist_new(r, LD_PLIST_DATA);
+            p = plist_new(r, PLIST_DATA);
             if (p == NULL)
                 break;
             p->u.data.bytes = mem_alloc(r->mem, (size_t)count);
@@ -1405,7 +1405,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             p->u.data.len = (size_t)count;
             break;
         }
-        p = plist_new(r, LD_PLIST_STRING);
+        p = plist_new(r, PLIST_STRING);
         if (p == NULL)
             break;
         if (marker < 0x60) {
@@ -1497,7 +1497,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             fail(r, "bad uid object");
             break;
         }
-        p = plist_new(r, LD_PLIST_INTEGER);
+        p = plist_new(r, PLIST_INTEGER);
         if (p != NULL)
             p->u.integer = (int64_t)be_uint(r->bytes + at + 1, size);
         break;
@@ -1509,7 +1509,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
 
         if (!bplist_integer_object(b, at, &count))
             break;
-        if (count > LD_MAX_PLIST_COUNT) {
+        if (count > MAX_PLIST_COUNT) {
             fail(r, "too many array entries");
             break;
         }
@@ -1518,7 +1518,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             fail(r, "truncated array");
             break;
         }
-        p = plist_new(r, LD_PLIST_ARRAY);
+        p = plist_new(r, PLIST_ARRAY);
         if (p == NULL)
             break;
         p->u.array.items = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.array.items));
@@ -1553,7 +1553,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
 
         if (!bplist_integer_object(b, at, &count))
             break;
-        if (count > LD_MAX_PLIST_COUNT) {
+        if (count > MAX_PLIST_COUNT) {
             fail(r, "too many dict entries");
             break;
         }
@@ -1562,7 +1562,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             fail(r, "truncated dict");
             break;
         }
-        p = plist_new(r, LD_PLIST_DICT);
+        p = plist_new(r, PLIST_DICT);
         if (p == NULL)
             break;
         if (count > 0) {
@@ -1586,7 +1586,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             key = bplist_object(b, kref);
             if (key == NULL)
                 break;
-            if (key->type != LD_PLIST_STRING) {
+            if (key->type != PLIST_STRING) {
                 plist_free(r->mem, key);
                 fail(r, "dict key is not a string");
                 break;
@@ -1645,7 +1645,7 @@ static struct plist *parse_binary(struct reader *r)
         fail(r, "bad trailer widths");
         return NULL;
     }
-    if (count == 0 || count > LD_MAX_PLIST_NODES || top >= count) {
+    if (count == 0 || count > MAX_PLIST_NODES || top >= count) {
         fail(r, "bad object count");
         return NULL;
     }
@@ -1675,7 +1675,7 @@ struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, s
             *why = "empty input";
         return NULL;
     }
-    if (length > LD_MAX_PLIST_BYTES) {
+    if (length > MAX_PLIST_BYTES) {
         if (why != NULL)
             *why = "plist larger than 1 MiB";
         return NULL;
@@ -1714,7 +1714,7 @@ static void writer_append(struct writer *w, const char *s, size_t n)
     if (w->failed) {
         return;
     }
-    if (n > LD_MAX_WRITE_BYTES - w->len) {
+    if (n > MAX_WRITE_BYTES - w->len) {
         w->failed = true;
         return;
     }
@@ -1723,8 +1723,8 @@ static void writer_append(struct writer *w, const char *s, size_t n)
         char *nb;
 
         while (cap < w->len + n + 1) {
-            if (cap > LD_MAX_WRITE_BYTES) {
-                cap = LD_MAX_WRITE_BYTES + 1;
+            if (cap > MAX_WRITE_BYTES) {
+                cap = MAX_WRITE_BYTES + 1;
                 break;
             }
             cap *= 2;
@@ -1785,12 +1785,12 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
     if (w->failed) {
         return;
     }
-    if (w->nodes++ >= LD_MAX_PLIST_NODES) {
+    if (w->nodes++ >= MAX_PLIST_NODES) {
         w->failed = true;
         return;
     }
     switch (p->type) {
-    case LD_PLIST_DICT:
+    case PLIST_DICT:
         if (p->u.dict.count == 0) {
             writer_string(w, "<dict/>\n");
             return;
@@ -1807,7 +1807,7 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         writer_indent(w, depth);
         writer_string(w, "</dict>\n");
         break;
-    case LD_PLIST_ARRAY:
+    case PLIST_ARRAY:
         if (p->u.array.count == 0) {
             writer_string(w, "<array/>\n");
             return;
@@ -1820,12 +1820,12 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         writer_indent(w, depth);
         writer_string(w, "</array>\n");
         break;
-    case LD_PLIST_STRING:
+    case PLIST_STRING:
         writer_string(w, "<string>");
         writer_escape(w, p->u.string.bytes, p->u.string.len);
         writer_string(w, "</string>\n");
         break;
-    case LD_PLIST_INTEGER: {
+    case PLIST_INTEGER: {
         char buf[32];
 
         snprintf(buf, sizeof(buf), "%lld", (long long)p->u.integer);
@@ -1834,7 +1834,7 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         writer_string(w, "</integer>\n");
         break;
     }
-    case LD_PLIST_REAL: {
+    case PLIST_REAL: {
         char buf[64];
         double v = p->u.real;
 
@@ -1848,10 +1848,10 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         writer_string(w, "</real>\n");
         break;
     }
-    case LD_PLIST_BOOL:
+    case PLIST_BOOL:
         writer_string(w, p->u.boolean ? "<true/>\n" : "<false/>\n");
         break;
-    case LD_PLIST_DATA: {
+    case PLIST_DATA: {
         static const char alphabet[] =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         size_t n = p->u.data.len;
@@ -1876,7 +1876,7 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         writer_string(w, "</data>\n");
         break;
     }
-    case LD_PLIST_DATE: {
+    case PLIST_DATE: {
         static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
         long long secs = (long long)p->u.date + 978307200;
         long long days = secs >= 0 ? secs / 86400 : (secs - 86399) / 86400;

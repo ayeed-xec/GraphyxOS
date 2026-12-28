@@ -217,25 +217,25 @@ static void test_xml_basic(void)
         return;
     }
     v = plist_dict_get(p, "Label");
-    CHECK(v != NULL && v->type == LD_PLIST_STRING);
+    CHECK(v != NULL && v->type == PLIST_STRING);
     CHECK(v != NULL && strcmp(v->u.string.bytes, "com.example.seed") == 0);
     v = plist_dict_get(p, "ProgramArguments");
-    CHECK(v != NULL && v->type == LD_PLIST_ARRAY);
+    CHECK(v != NULL && v->type == PLIST_ARRAY);
     CHECK(v != NULL && v->u.array.count == 2);
     CHECK(v != NULL && strcmp(v->u.array.items[1]->u.string.bytes, "hi & bye") == 0);
     v = plist_dict_get(p, "Count");
-    CHECK(v != NULL && v->type == LD_PLIST_INTEGER && v->u.integer == -42);
+    CHECK(v != NULL && v->type == PLIST_INTEGER && v->u.integer == -42);
     v = plist_dict_get(p, "Real");
-    CHECK(v != NULL && v->type == LD_PLIST_REAL && v->u.real == 3.5);
+    CHECK(v != NULL && v->type == PLIST_REAL && v->u.real == 3.5);
     v = plist_dict_get(p, "On");
-    CHECK(v != NULL && v->type == LD_PLIST_BOOL && v->u.boolean);
+    CHECK(v != NULL && v->type == PLIST_BOOL && v->u.boolean);
     v = plist_dict_get(p, "Off");
-    CHECK(v != NULL && v->type == LD_PLIST_BOOL && !v->u.boolean);
+    CHECK(v != NULL && v->type == PLIST_BOOL && !v->u.boolean);
     v = plist_dict_get(p, "Blob");
-    CHECK(v != NULL && v->type == LD_PLIST_DATA && v->u.data.len == 5);
+    CHECK(v != NULL && v->type == PLIST_DATA && v->u.data.len == 5);
     CHECK(v != NULL && memcmp(v->u.data.bytes, "hello", 5) == 0);
     v = plist_dict_get(p, "When");
-    CHECK(v != NULL && v->type == LD_PLIST_DATE);
+    CHECK(v != NULL && v->type == PLIST_DATE);
     CHECK(plist_dict_get(p, "Missing") == NULL);
 
     xml = plist_write_xml(&mem, p, &out_len);
@@ -266,7 +266,7 @@ static void test_xml_rejections(void)
 {
     struct fake_platform f;
     struct alloc mem;
-    char big[LD_MAX_STRING + 200];
+    char big[MAX_STRING + 200];
     char deep[4096];
     size_t i, n = 0;
 
@@ -306,17 +306,17 @@ static void test_xml_rejections(void)
     CHECK(rejected(&mem, "<plist><dict><key>a</key><string>b</string>"));
     CHECK(rejected(&mem, "<other><string>a</string></other>"));
 
-    /* Nesting deeper than LD_MAX_PLIST_DEPTH. */
+    /* Nesting deeper than MAX_PLIST_DEPTH. */
     n = 0;
     memcpy(deep + n, "<plist>", 7);
     n += 7;
-    for (i = 0; i < LD_MAX_PLIST_DEPTH + 2; i++) {
+    for (i = 0; i < MAX_PLIST_DEPTH + 2; i++) {
         memcpy(deep + n, "<array>", 7);
         n += 7;
     }
     memcpy(deep + n, "<string>x</string>", 18);
     n += 18;
-    for (i = 0; i < LD_MAX_PLIST_DEPTH + 2; i++) {
+    for (i = 0; i < MAX_PLIST_DEPTH + 2; i++) {
         memcpy(deep + n, "</array>", 8);
         n += 8;
     }
@@ -325,10 +325,10 @@ static void test_xml_rejections(void)
     deep[n] = '\0';
     CHECK(rejected(&mem, deep));
 
-    /* A string longer than LD_MAX_STRING. */
+    /* A string longer than MAX_STRING. */
     memcpy(big, "<plist><string>", 16);
     memset(big + 16, 'a', sizeof(big) - 16);
-    memcpy(big + 16 + LD_MAX_STRING + 20, "</string></plist>", 18);
+    memcpy(big + 16 + MAX_STRING + 20, "</string></plist>", 18);
     CHECK(rejected(&mem, big));
 
     /* Valid boundaries. */
@@ -336,7 +336,7 @@ static void test_xml_rejections(void)
         const char *ok_min = "<plist><integer>-9223372036854775808</integer></plist>";
         struct plist *p = parse_text(&mem, ok_min, NULL);
 
-        CHECK(p != NULL && p->type == LD_PLIST_INTEGER && p->u.integer == INT64_MIN);
+        CHECK(p != NULL && p->type == PLIST_INTEGER && p->u.integer == INT64_MIN);
         if (p != NULL)
             plist_free(&mem, p);
     }
@@ -352,14 +352,14 @@ static void test_xml_rejections(void)
     {
         struct plist *p = parse_text(&mem, "<plist><dict/></plist>", NULL);
 
-        CHECK(p != NULL && p->type == LD_PLIST_DICT && p->u.dict.count == 0);
+        CHECK(p != NULL && p->type == PLIST_DICT && p->u.dict.count == 0);
         if (p != NULL)
             plist_free(&mem, p);
     }
     {
         struct plist *p = parse_text(&mem, "<plist><array/></plist>", NULL);
 
-        CHECK(p != NULL && p->type == LD_PLIST_ARRAY && p->u.array.count == 0);
+        CHECK(p != NULL && p->type == PLIST_ARRAY && p->u.array.count == 0);
         if (p != NULL)
             plist_free(&mem, p);
     }
@@ -384,13 +384,13 @@ static void test_binary(void)
         const struct plist *r = plist_dict_get(p, "ResultLimit");
 
         CHECK(v != NULL && strcmp(v->u.string.bytes, "com.example.bin") == 0);
-        CHECK(a != NULL && a->type == LD_PLIST_ARRAY && a->u.array.count == 2);
+        CHECK(a != NULL && a->type == PLIST_ARRAY && a->u.array.count == 2);
         CHECK(a != NULL && strcmp(a->u.array.items[1]->u.string.bytes, "hi") == 0);
         CHECK(r != NULL && strcmp(r->u.string.bytes, "h\xc3\xa9llo") == 0);
         v = plist_dict_get(p, "RunAtLoad");
-        CHECK(v != NULL && v->type == LD_PLIST_BOOL && v->u.boolean);
+        CHECK(v != NULL && v->type == PLIST_BOOL && v->u.boolean);
         v = plist_dict_get(p, "Umask");
-        CHECK(v != NULL && v->type == LD_PLIST_INTEGER && v->u.integer == 18);
+        CHECK(v != NULL && v->type == PLIST_INTEGER && v->u.integer == 18);
         plist_free(&mem, p);
     }
     for (cut = 0; cut < sizeof(seed_bplist); cut++) {

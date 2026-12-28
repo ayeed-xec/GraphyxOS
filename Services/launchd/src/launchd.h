@@ -15,72 +15,72 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#define LD_LABEL_MAX 256
-#define LD_MAX_ARGV 256
-#define LD_MAX_ENV 256
-#define LD_MAX_STRING 65536
-#define LD_MAX_PLIST_BYTES (1024u * 1024u)
-#define LD_MAX_PLIST_DEPTH 64
-#define LD_MAX_PLIST_NODES 8192
-#define LD_MAX_PLIST_COUNT 4096
-#define LD_MAX_WRITE_BYTES (4u * 1024u * 1024u)
-#define LD_MAX_PLIST_FILES 512
-#define LD_DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
-#define LD_DEFAULT_THROTTLE_MS 10000u
-#define LD_DEFAULT_EXIT_TIMEOUT_MS 20000u
-#define LD_MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
+#define LABEL_MAX 256
+#define MAX_ARGV 256
+#define MAX_ENV 256
+#define MAX_STRING 65536
+#define MAX_PLIST_BYTES (1024u * 1024u)
+#define MAX_PLIST_DEPTH 64
+#define MAX_PLIST_NODES 8192
+#define MAX_PLIST_COUNT 4096
+#define MAX_WRITE_BYTES (4u * 1024u * 1024u)
+#define MAX_PLIST_FILES 512
+#define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
+#define DEFAULT_THROTTLE_MS 10000u
+#define DEFAULT_EXIT_TIMEOUT_MS 20000u
+#define MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
 
 enum log_level {
-    LD_LOG_INFO,
-    LD_LOG_NOTE,
-    LD_LOG_ERROR,
+    LOG_INFO,
+    LOG_NOTE,
+    LOG_ERROR,
 };
 
 enum state {
-    LD_STATE_LOADED,
-    LD_STATE_WAITING,
-    LD_STATE_SPAWNING,
-    LD_STATE_RUNNING,
-    LD_STATE_EXITING,
-    LD_STATE_THROTTLED,
-    LD_STATE_DISABLED,
-    LD_STATE_REMOVED,
+    STATE_LOADED,
+    STATE_WAITING,
+    STATE_SPAWNING,
+    STATE_RUNNING,
+    STATE_EXITING,
+    STATE_THROTTLED,
+    STATE_DISABLED,
+    STATE_REMOVED,
 };
 
 enum event {
-    LD_EV_LOAD,
-    LD_EV_START,
-    LD_EV_SPAWN_OK,
-    LD_EV_SPAWN_FAIL,
-    LD_EV_EXIT,
-    LD_EV_STOP,
-    LD_EV_SIGTERM_TIMEOUT,
-    LD_EV_THROTTLE_EXPIRED,
-    LD_EV_CHECK_IN,
-    LD_EV_MESSAGE,
-    LD_EV_SOCKET,
-    LD_EV_TIMER,
-    LD_EV_PATH,
-    LD_EV_KEEPALIVE,
-    LD_EV_ENABLE,
-    LD_EV_DISABLE,
-    LD_EV_REMOVE,
-    LD_EV_SHUTDOWN,
-    LD_EV_UNKNOWN,
-    LD_EV_COUNT
+    EV_LOAD,
+    EV_START,
+    EV_SPAWN_OK,
+    EV_SPAWN_FAIL,
+    EV_EXIT,
+    EV_STOP,
+    EV_SIGTERM_TIMEOUT,
+    EV_THROTTLE_EXPIRED,
+    EV_CHECK_IN,
+    EV_MESSAGE,
+    EV_SOCKET,
+    EV_TIMER,
+    EV_PATH,
+    EV_KEEPALIVE,
+    EV_JOB_ENABLE,
+    EV_JOB_DISABLE,
+    EV_REMOVE,
+    EV_SHUTDOWN,
+    EV_UNKNOWN,
+    EV_COUNT
 };
 
 enum rlimit_key {
-    LD_RLIMIT_CORE,
-    LD_RLIMIT_CPU,
-    LD_RLIMIT_DATA,
-    LD_RLIMIT_FSIZE,
-    LD_RLIMIT_MEMLOCK,
-    LD_RLIMIT_NOFILE,
-    LD_RLIMIT_NPROC,
-    LD_RLIMIT_RSS,
-    LD_RLIMIT_STACK,
-    LD_RLIMIT_COUNT,
+    LIMIT_CORE,
+    LIMIT_CPU,
+    LIMIT_DATA,
+    LIMIT_FSIZE,
+    LIMIT_MEMLOCK,
+    LIMIT_NOFILE,
+    LIMIT_NPROC,
+    LIMIT_RSS,
+    LIMIT_STACK,
+    LIMIT_COUNT,
 };
 
 struct limit {
@@ -91,10 +91,10 @@ struct limit {
 };
 
 enum process_type {
-    LD_PROC_STANDARD,
-    LD_PROC_BACKGROUND,
-    LD_PROC_ADAPTIVE,
-    LD_PROC_INTERACTIVE,
+    PROC_STANDARD,
+    PROC_BACKGROUND,
+    PROC_ADAPTIVE,
+    PROC_INTERACTIVE,
 };
 
 /* Allocation hooks; every allocation of the core goes through these. */
@@ -108,14 +108,14 @@ struct alloc {
 /* ---- property lists (plist.c) ---- */
 
 enum plist_type {
-    LD_PLIST_DICT,
-    LD_PLIST_ARRAY,
-    LD_PLIST_STRING,
-    LD_PLIST_INTEGER,
-    LD_PLIST_REAL,
-    LD_PLIST_BOOL,
-    LD_PLIST_DATA,
-    LD_PLIST_DATE,
+    PLIST_DICT,
+    PLIST_ARRAY,
+    PLIST_STRING,
+    PLIST_INTEGER,
+    PLIST_REAL,
+    PLIST_BOOL,
+    PLIST_DATA,
+    PLIST_DATE,
 };
 
 struct plist {
@@ -147,8 +147,8 @@ struct plist {
 
 /*
  * Parses one XML or binary (bplist00) property list. Bounded by
- * LD_MAX_PLIST_BYTES, LD_MAX_PLIST_DEPTH, LD_MAX_PLIST_NODES,
- * LD_MAX_PLIST_COUNT and LD_MAX_STRING. Returns NULL on any failure, with
+ * MAX_PLIST_BYTES, MAX_PLIST_DEPTH, MAX_PLIST_NODES,
+ * MAX_PLIST_COUNT and MAX_STRING. Returns NULL on any failure, with
  * *why set to a static reason when why is not NULL.
  */
 struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, size_t length,
@@ -161,7 +161,7 @@ char *plist_write_xml(const struct alloc *mem, const struct plist *plist, size_t
 /* ---- definitions and spawn requests ---- */
 
 struct definition {
-    char label[LD_LABEL_MAX];
+    char label[LABEL_MAX];
     char *program; /* absolute path of the executable */
     char **argv;   /* argv[0..nargv-1], then NULL */
     size_t nargv;
@@ -180,7 +180,7 @@ struct definition {
     char *stdin_path;
     char *stdout_path;
     char *stderr_path;
-    struct limit limits[LD_RLIMIT_COUNT];
+    struct limit limits[LIMIT_COUNT];
     bool nice_set;
     int nice_value;
     enum process_type process_type;
@@ -212,7 +212,7 @@ struct spawn_request {
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
-    struct limit limits[LD_RLIMIT_COUNT];
+    struct limit limits[LIMIT_COUNT];
     bool nice_set;
     int nice_value;
     enum process_type process_type;
@@ -221,15 +221,15 @@ struct spawn_request {
 /* ---- services (service.c) ---- */
 
 enum action {
-    LD_ACT_NONE = 0,
-    LD_ACT_SPAWN = 1u << 0,      /* spawn the job now */
-    LD_ACT_SIGTERM = 1u << 1,    /* SIGTERM to the job's group */
-    LD_ACT_SIGKILL = 1u << 2,    /* SIGKILL to the job and its group */
-    LD_ACT_KILL_GROUP = 1u << 3, /* SIGKILL to (-pgid), job already gone */
-    LD_ACT_ARM_THROTTLE = 1u << 4,
-    LD_ACT_ARM_EXIT_TIMEOUT = 1u << 5,
-    LD_ACT_CANCEL_TIMERS = 1u << 6,
-    LD_ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
+    ACT_NONE = 0,
+    ACT_SPAWN = 1u << 0,      /* spawn the job now */
+    ACT_SIGTERM = 1u << 1,    /* SIGTERM to the job's group */
+    ACT_SIGKILL = 1u << 2,    /* SIGKILL to the job and its group */
+    ACT_KILL_GROUP = 1u << 3, /* SIGKILL to (-pgid), job already gone */
+    ACT_ARM_THROTTLE = 1u << 4,
+    ACT_ARM_EXIT_TIMEOUT = 1u << 5,
+    ACT_CANCEL_TIMERS = 1u << 6,
+    ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
 };
 
 struct service {
@@ -239,7 +239,7 @@ struct service {
 
     pid_t pid;
     pid_t pgid;
-    pid_t dead_pgid; /* group to kill after the job exited (LD_ACT_KILL_GROUP) */
+    pid_t dead_pgid; /* group to kill after the job exited (ACT_KILL_GROUP) */
     uint64_t last_start_ms;
     uint64_t last_exit_ms;
     uint64_t run_started_ms;
@@ -276,8 +276,8 @@ struct event_arg {
 
 /* ---- logging (log.c) ---- */
 
-#define LD_LOG_LINE_MAX 400
-#define LD_LOG_BURST 100u /* lines per level per second */
+#define LOG_LINE_MAX 400
+#define LOG_BURST 100u /* lines per level per second */
 
 struct log {
     const struct platform *platform;
@@ -319,10 +319,10 @@ void spawn_request_free(const struct alloc *mem, struct spawn_request *req);
 /* ---- domains (domain.c) ---- */
 
 enum domain_kind {
-    LD_DOMAIN_SYSTEM,
-    LD_DOMAIN_USER,
-    LD_DOMAIN_GUI,
-    LD_DOMAIN_PID,
+    DOMAIN_SYSTEM,
+    DOMAIN_USER,
+    DOMAIN_GUI,
+    DOMAIN_PID,
 };
 
 struct domain {
@@ -345,7 +345,7 @@ struct service *domain_find(struct domain *domain, const char *label);
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
  * Loads every launchd property list in one directory into the domain. Calls
- * service_event(service, LD_EV_LOAD, ...) for each one that parsed and
+ * service_event(service, EV_LOAD, ...) for each one that parsed and
  * passed the owner/mode/type checks. Returns the number loaded.
  */
 int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,

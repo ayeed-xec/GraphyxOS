@@ -163,7 +163,7 @@ namespace arrives in L2).
 
 The job wire: descriptor 3 (`JOBWIRE_FD`) is the child end of a socketpair
 that xpcproxy marks close-on-exec and reads to EOF. The request is a 4-byte
-magic `GXJ1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
+magic `JOB1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
 zero tag and length. Tags in order: program, one frame per argv (at most 256),
 one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
@@ -184,7 +184,7 @@ and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
-`GXFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful exec
+`JOBFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful exec
 closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the job's
 own exit, reported by its wait status. At reap launchd reads the channel to
 EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
@@ -194,7 +194,7 @@ the channel is full (more than 64 unreaped jobs) the spawn fails with `EMFILE`.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LD_LOG_LINE_MAX` bytes and rate-limited per level (at most `LD_LOG_BURST`
+`LOG_LINE_MAX` bytes and rate-limited per level (at most `LOG_BURST`
 lines per second, then `[N] launchd: (log lines suppressed)` at the next
 window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
 <n> ms`, `<label>: started pid <pid>`, `<label>: setup failed at <step>:

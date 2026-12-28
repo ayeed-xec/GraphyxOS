@@ -30,7 +30,7 @@ static struct timer *timer_for(struct runtime *rt, struct service *svc, bool cre
     }
     t = rt->mem.alloc(rt->mem.ctx, sizeof(*t));
     if (t == NULL) {
-        log_message(&rt->log, LD_LOG_ERROR, "%s: out of memory for timer", svc->def.label);
+        log_message(&rt->log, LOG_ERROR, "%s: out of memory for timer", svc->def.label);
         return NULL;
     }
     memset(t, 0, sizeof(*t));
@@ -74,7 +74,7 @@ void runtime_sync_timers(struct runtime *rt, struct service *svc)
     if (t == NULL) {
         return;
     }
-    t->event = svc->state == LD_STATE_THROTTLED ? LD_EV_THROTTLE_EXPIRED : LD_EV_SIGTERM_TIMEOUT;
+    t->event = svc->state == STATE_THROTTLED ? EV_THROTTLE_EXPIRED : EV_SIGTERM_TIMEOUT;
     t->deadline_ms = deadline;
     t->armed = true;
 }
@@ -118,7 +118,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     error = spawn_request_build(rt->platform, &svc->def, &req);
     if (error != 0) {
         a.error = error;
-        (void)runtime_apply(rt, svc, LD_EV_SPAWN_FAIL, &a);
+        (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
     }
     error = rt->platform->spawn_job(rt->platform->ctx, &req, &pid);
@@ -128,15 +128,15 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
     if (error != 0) {
         a.error = error;
-        (void)runtime_apply(rt, svc, LD_EV_SPAWN_FAIL, &a);
+        (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
     }
-    if (svc->state == LD_STATE_WAITING) {
-        svc->state = LD_STATE_SPAWNING;
+    if (svc->state == STATE_WAITING) {
+        svc->state = STATE_SPAWNING;
     }
     a.pid = pid;
-    (void)runtime_apply(rt, svc, LD_EV_SPAWN_OK, &a);
-    if (svc->state != LD_STATE_RUNNING && svc->state != LD_STATE_EXITING) {
+    (void)runtime_apply(rt, svc, EV_SPAWN_OK, &a);
+    if (svc->state != STATE_RUNNING && svc->state != STATE_EXITING) {
         /* Stopped or removed while spawning: do not leak the new process. */
         (void)rt->platform->kill_pid(rt->platform->ctx, pid, SIGKILL);
         (void)rt->platform->kill_group(rt->platform->ctx, pid, SIGKILL);
@@ -148,22 +148,22 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
 {
     uint32_t actions = service_event(svc, event, arg, &rt->log);
 
-    if ((actions & LD_ACT_KILL_GROUP) != 0) {
+    if ((actions & ACT_KILL_GROUP) != 0) {
         if (svc->dead_pgid > 0 && rt->platform->kill_group != NULL) {
             (void)rt->platform->kill_group(rt->platform->ctx, svc->dead_pgid, SIGKILL);
         }
         svc->dead_pgid = 0;
     }
-    if ((actions & LD_ACT_SIGTERM) != 0) {
+    if ((actions & ACT_SIGTERM) != 0) {
         signal_job(rt, svc, SIGTERM);
     }
-    if ((actions & LD_ACT_SIGKILL) != 0) {
+    if ((actions & ACT_SIGKILL) != 0) {
         signal_job(rt, svc, SIGKILL);
     }
-    if ((actions & LD_ACT_SPAWN) != 0) {
+    if ((actions & ACT_SPAWN) != 0) {
         do_spawn(rt, svc, arg->now_ms);
     }
-    if ((actions & LD_ACT_FREE) != 0) {
+    if ((actions & ACT_FREE) != 0) {
         free_service_timers(rt, svc);
         domain_remove(&rt->system, &rt->mem, svc);
         return actions;
@@ -176,7 +176,7 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
 {
     unsigned guard;
 
-    for (guard = 0; guard < LD_MAX_PLIST_FILES * 2; guard++) {
+    for (guard = 0; guard < MAX_PLIST_FILES * 2; guard++) {
         struct timer *t;
         struct service *svc;
         enum event event;
@@ -214,7 +214,7 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
             return;
         }
         if (r < 0) {
-            log_message(&rt->log, LD_LOG_NOTE, "reap failed");
+            log_message(&rt->log, LOG_NOTE, "reap failed");
             return;
         }
         memset(&a, 0, sizeof(a));
@@ -226,19 +226,19 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
             if (rt->platform->spawn_failure(rt->platform->ctx, pid, &step, &setup_error) > 0) {
                 svc = find_pid(rt, pid);
                 if (svc == NULL) {
-                    log_message(&rt->log, LD_LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
+                    log_message(&rt->log, LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
                                 (int)pid, step != NULL ? step : "unknown", setup_error);
                     continue;
                 }
                 a.error = setup_error;
                 a.spawn_step = step;
-                (void)runtime_apply(rt, svc, LD_EV_SPAWN_FAIL, &a);
+                (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
                 continue;
             }
         }
         svc = find_pid(rt, pid);
         if (svc == NULL) {
-            log_message(&rt->log, LD_LOG_NOTE, "reaped pid %d (no job)", (int)pid);
+            log_message(&rt->log, LOG_NOTE, "reaped pid %d (no job)", (int)pid);
             continue;
         }
         if (WIFEXITED(status)) {
@@ -247,7 +247,7 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         else if (WIFSIGNALED(status)) {
             a.signal = WTERMSIG(status);
         }
-        (void)runtime_apply(rt, svc, LD_EV_EXIT, &a);
+        (void)runtime_apply(rt, svc, EV_EXIT, &a);
     }
 }
 
@@ -258,13 +258,13 @@ static void stop_all(struct runtime *rt, uint64_t now_ms)
     while (s != NULL) {
         struct service *next = s->next;
 
-        if (s->state == LD_STATE_RUNNING || s->state == LD_STATE_WAITING ||
-            s->state == LD_STATE_SPAWNING || s->state == LD_STATE_THROTTLED) {
+        if (s->state == STATE_RUNNING || s->state == STATE_WAITING || s->state == STATE_SPAWNING ||
+            s->state == STATE_THROTTLED) {
             struct event_arg a;
 
             memset(&a, 0, sizeof(a));
             a.now_ms = now_ms;
-            (void)runtime_apply(rt, s, LD_EV_STOP, &a);
+            (void)runtime_apply(rt, s, EV_STOP, &a);
         }
         s = next;
     }
@@ -283,7 +283,7 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
         if (sig == SIGTERM || sig == SIGINT) {
             if (!rt->shutting_down) {
                 rt->shutting_down = true;
-                log_message(&rt->log, LD_LOG_NOTE, "signal %d: stopping jobs", sig);
+                log_message(&rt->log, LOG_NOTE, "signal %d: stopping jobs", sig);
                 stop_all(rt, now_ms);
             }
         }
@@ -291,10 +291,10 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
             /* Reaped by reap_children. */
         }
         else if (sig == SIGHUP) {
-            log_message(&rt->log, LD_LOG_NOTE, "SIGHUP ignored");
+            log_message(&rt->log, LOG_NOTE, "SIGHUP ignored");
         }
         else {
-            log_message(&rt->log, LD_LOG_NOTE, "signal %d ignored", sig);
+            log_message(&rt->log, LOG_NOTE, "signal %d ignored", sig);
         }
     }
 }
@@ -304,8 +304,8 @@ static bool any_active(const struct runtime *rt)
     const struct service *s;
 
     for (s = rt->system.services; s != NULL; s = s->next) {
-        if (s->state == LD_STATE_WAITING || s->state == LD_STATE_SPAWNING ||
-            s->state == LD_STATE_RUNNING || s->state == LD_STATE_EXITING) {
+        if (s->state == STATE_WAITING || s->state == STATE_SPAWNING || s->state == STATE_RUNNING ||
+            s->state == STATE_EXITING) {
             return true;
         }
     }
@@ -364,12 +364,12 @@ int runtime_load(struct runtime *rt)
         while (s != NULL) {
             struct service *next = s->next;
 
-            if (s->state == LD_STATE_LOADED && s->def.run_at_load && s->runs == 0 && !s->spent) {
+            if (s->state == STATE_LOADED && s->def.run_at_load && s->runs == 0 && !s->spent) {
                 struct event_arg a;
 
                 memset(&a, 0, sizeof(a));
                 a.now_ms = now_ms;
-                (void)runtime_apply(rt, s, LD_EV_START, &a);
+                (void)runtime_apply(rt, s, EV_START, &a);
             }
             s = next;
         }
@@ -420,13 +420,13 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
         }
     }
     p->wait_events(
-        p->ctx, LD_WAKE_SIGNAL | LD_WAKE_CHILD | LD_WAKE_TIMER | LD_WAKE_SOCKET | LD_WAKE_MESSAGE,
+        p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
         wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
-    if ((woken & LD_WAKE_SIGNAL) != 0) {
+    if ((woken & WAKE_SIGNAL) != 0) {
         handle_signals(rt, now_ms);
     }
-    if ((woken & LD_WAKE_CHILD) != 0) {
+    if ((woken & WAKE_CHILD) != 0) {
         reap_children(rt, now_ms);
     }
     process_timers(rt, now_ms);

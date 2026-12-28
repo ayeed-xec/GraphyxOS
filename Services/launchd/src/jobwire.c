@@ -8,9 +8,9 @@
 #include <string.h>
 #include <unistd.h>
 
-#define JOBWIRE_MAGIC0 'G'
-#define JOBWIRE_MAGIC1 'X'
-#define JOBWIRE_MAGIC2 'J'
+#define JOBWIRE_MAGIC0 'J'
+#define JOBWIRE_MAGIC1 'O'
+#define JOBWIRE_MAGIC2 'B'
 #define JOBWIRE_MAGIC3 '1'
 
 enum jobwire_tag {

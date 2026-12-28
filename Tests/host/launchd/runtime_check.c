@@ -57,7 +57,7 @@ static void add_job(struct fake_platform *f, const char *dir, const char *file, 
 {
     char path[512];
 
-    fake_add_root_entry(f, dir, file, LD_ENTRY_FILE, 0644, strlen(text));
+    fake_add_root_entry(f, dir, file, ENTRY_FILE, 0644, strlen(text));
     if (strcmp(dir, dir_system) == 0) {
         snprintf(path, sizeof(path), "%s/%s", dir, file);
     }
@@ -72,17 +72,17 @@ static void populate_dirs(struct fake_platform *f)
     add_job(f, dir_system, "a.plist", plist_a);
     add_job(f, dir_system, "b.plist", plist_b);
     add_job(f, dir_system, "c.plist", plist_c);
-    fake_add_root_entry(f, dir_system, "bad.plist", LD_ENTRY_FILE, 0644, 7);
+    fake_add_root_entry(f, dir_system, "bad.plist", ENTRY_FILE, 0644, 7);
     fake_add_file(f, "/System/Library/LaunchDaemons/bad.plist", "<plist>");
-    fake_add_root_entry(f, dir_system, "dup.plist", LD_ENTRY_FILE, 0644, strlen(plist_a));
+    fake_add_root_entry(f, dir_system, "dup.plist", ENTRY_FILE, 0644, strlen(plist_a));
     fake_add_file(f, "/System/Library/LaunchDaemons/dup.plist", plist_a);
-    fake_add_root_entry(f, dir_system, "notes.txt", LD_ENTRY_FILE, 0644, 3);
-    fake_add_root_entry(f, dir_system, "link.plist", LD_ENTRY_LINK, 0644, 10);
-    fake_add_entry(f, dir_system, "owner.plist", LD_ENTRY_FILE, 1000, 0, 0644, 10);
-    fake_add_root_entry(f, dir_system, "writable.plist", LD_ENTRY_FILE, 0664, 10);
-    fake_add_root_entry(f, dir_system, "empty.plist", LD_ENTRY_FILE, 0644, 0);
-    fake_add_root_entry(f, dir_system, "big.plist", LD_ENTRY_FILE, 0644,
-                        (uint64_t)LD_MAX_PLIST_BYTES + 1);
+    fake_add_root_entry(f, dir_system, "notes.txt", ENTRY_FILE, 0644, 3);
+    fake_add_root_entry(f, dir_system, "link.plist", ENTRY_LINK, 0644, 10);
+    fake_add_entry(f, dir_system, "owner.plist", ENTRY_FILE, 1000, 0, 0644, 10);
+    fake_add_root_entry(f, dir_system, "writable.plist", ENTRY_FILE, 0664, 10);
+    fake_add_root_entry(f, dir_system, "empty.plist", ENTRY_FILE, 0644, 0);
+    fake_add_root_entry(f, dir_system, "big.plist", ENTRY_FILE, 0644,
+                        (uint64_t)MAX_PLIST_BYTES + 1);
     add_job(f, dir_local, "late.plist", plist_d);
 }
 
@@ -97,11 +97,11 @@ static void test_log(void)
     fake_platform_init(&f);
     log_init(&log, &f.p);
     for (i = 0; i < 105; i++) {
-        log_message(&log, LD_LOG_NOTE, "line %d", i);
+        log_message(&log, LOG_NOTE, "line %d", i);
     }
-    CHECK_INT(f.nlogs, LD_LOG_BURST);
+    CHECK_INT(f.nlogs, LOG_BURST);
     f.now_ms = 1000;
-    log_message(&log, LD_LOG_NOTE, "after");
+    log_message(&log, LOG_NOTE, "after");
     CHECK_INT(fake_log_count_with(&f, "log lines suppressed"), 1);
     last = (int)f.nlogs - 1;
     CHECK(last >= 0 && strcmp(f.logs[last].line, "launchd: after") == 0);
@@ -111,10 +111,10 @@ static void test_log(void)
     memset(longfmt, 'b', sizeof(longfmt) - 1);
     longfmt[0] = 'X';
     longfmt[sizeof(longfmt) - 1] = '\0';
-    log_message(&log, LD_LOG_ERROR, "%s", longfmt);
+    log_message(&log, LOG_ERROR, "%s", longfmt);
     CHECK_INT(f.nlogs, 1);
     len = strlen(f.logs[0].line);
-    CHECK(len <= LD_LOG_LINE_MAX);
+    CHECK(len <= LOG_LINE_MAX);
     CHECK(len >= 10);
     CHECK(f.logs[0].line[len - 1] == 'b');
     fake_platform_free(&f);
@@ -122,13 +122,13 @@ static void test_log(void)
     /* Level windows are independent. */
     fake_platform_init(&f);
     log_init(&log, &f.p);
-    for (i = 0; i < (int)LD_LOG_BURST; i++) {
-        log_message(&log, LD_LOG_NOTE, "n");
+    for (i = 0; i < (int)LOG_BURST; i++) {
+        log_message(&log, LOG_NOTE, "n");
     }
     for (i = 0; i < 5; i++) {
-        log_message(&log, LD_LOG_ERROR, "e");
+        log_message(&log, LOG_ERROR, "e");
     }
-    CHECK_INT(f.nlogs, LD_LOG_BURST + 5);
+    CHECK_INT(f.nlogs, LOG_BURST + 5);
     fake_platform_free(&f);
 }
 
@@ -187,13 +187,13 @@ static void test_spawn_request(void)
     CHECK_INT(req.umask_value, 18);
     CHECK_INT(req.nice_set, 1);
     CHECK_INT(req.nice_value, 3);
-    CHECK(req.process_type == LD_PROC_BACKGROUND);
+    CHECK(req.process_type == PROC_BACKGROUND);
     CHECK(strcmp(req.working_directory, "/work") == 0);
     CHECK(strcmp(req.stdout_path, "/out") == 0);
     CHECK(req.user_set && req.uid == 1);
     CHECK(req.group_set && req.gid == 0);
     CHECK(req.init_groups);
-    CHECK(req.limits[LD_RLIMIT_NOFILE].have_soft && req.limits[LD_RLIMIT_NOFILE].soft == 64);
+    CHECK(req.limits[LIMIT_NOFILE].have_soft && req.limits[LIMIT_NOFILE].soft == 64);
     for (i = 0; req.envp[i] != NULL; i++) {
         if (strcmp(req.envp[i], "HOME=/root") == 0)
             saw_home = true;
@@ -228,7 +228,7 @@ static void test_spawn_request(void)
         bool has_default = false;
 
         for (i = 0; req.envp[i] != NULL; i++) {
-            if (strcmp(req.envp[i], "PATH=" LD_DEFAULT_PATH) == 0) {
+            if (strcmp(req.envp[i], "PATH=" DEFAULT_PATH) == 0) {
                 has_default = true;
             }
         }
@@ -272,10 +272,10 @@ static void test_domain_load(void)
     CHECK(b->next == c);
     CHECK(c->next == d);
     CHECK(d->next == NULL);
-    CHECK(a->state == LD_STATE_RUNNING);
-    CHECK(b->state == LD_STATE_LOADED);
-    CHECK(c->state == LD_STATE_DISABLED);
-    CHECK(d->state == LD_STATE_RUNNING);
+    CHECK(a->state == STATE_RUNNING);
+    CHECK(b->state == STATE_LOADED);
+    CHECK(c->state == STATE_DISABLED);
+    CHECK(d->state == STATE_RUNNING);
     CHECK_INT(f.spawn_calls, 2);
     CHECK_INT(a->pid, 100);
     CHECK_INT(d->pid, 101);
@@ -297,8 +297,8 @@ static void test_domain_load(void)
         memset(&arg, 0, sizeof(arg));
         arg.now_ms = f.now_ms;
         arg.retry = true;
-        (void)runtime_event(&rt, b, LD_EV_KEEPALIVE, &arg);
-        CHECK(b->state == LD_STATE_RUNNING);
+        (void)runtime_event(&rt, b, EV_KEEPALIVE, &arg);
+        CHECK(b->state == STATE_RUNNING);
         CHECK_INT(f.spawn_calls, 3);
         CHECK_INT(b->runs, 1);
         CHECK(strcmp(f.last_program, "/bin/b") == 0);
@@ -311,14 +311,14 @@ static void test_domain_load(void)
 
         fake_exit_child(&f, bpid, WSTATUS_EXIT(3));
         runtime_turn(&rt, 0);
-        CHECK(b->state == LD_STATE_THROTTLED);
+        CHECK(b->state == STATE_THROTTLED);
         CHECK_INT(b->crashes, 1);
         deadline = b->throttle_deadline_ms;
         CHECK_INT(deadline, b->last_start_ms + 5000);
         CHECK_INT(rt.timers != NULL, 1);
         f.now_ms = deadline;
         runtime_turn(&rt, 0);
-        CHECK(b->state == LD_STATE_RUNNING);
+        CHECK(b->state == STATE_RUNNING);
         CHECK_INT(f.spawn_calls, 4);
         CHECK_INT(b->runs, 2);
     }
@@ -330,13 +330,13 @@ static void test_domain_load(void)
 
         memset(&arg, 0, sizeof(arg));
         arg.now_ms = f.now_ms;
-        (void)runtime_event(&rt, a, LD_EV_STOP, &arg);
-        CHECK(a->state == LD_STATE_EXITING);
+        (void)runtime_event(&rt, a, EV_STOP, &arg);
+        CHECK(a->state == STATE_EXITING);
         CHECK(fake_kill_count(&f, SIGTERM, false) >= 1);
         CHECK(fake_kill_count(&f, SIGTERM, true) >= 1);
         fake_exit_child(&f, apid, WSTATUS_EXIT(0));
         runtime_turn(&rt, 0);
-        CHECK(a->state == LD_STATE_LOADED);
+        CHECK(a->state == STATE_LOADED);
         CHECK_INT(a->crashes, 0);
         CHECK_INT(a->pid, 0);
         CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
@@ -346,8 +346,8 @@ static void test_domain_load(void)
     {
         fake_exit_child(&f, d->pid, WSTATUS_EXIT(0));
         runtime_turn(&rt, 0);
-        CHECK(d->state == LD_STATE_LOADED);
-        (void)runtime_event(&rt, d, LD_EV_REMOVE, NULL);
+        CHECK(d->state == STATE_LOADED);
+        (void)runtime_event(&rt, d, EV_REMOVE, NULL);
         CHECK(domain_find(&rt.system, "com.test.d") == NULL);
         CHECK_INT(rt.system.count, 3);
     }
@@ -388,7 +388,7 @@ static void test_exit_timeout_and_signals(void)
     CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
     CHECK_INT(runtime_load(&rt), 1);
     e = domain_find(&rt.system, "com.test.e");
-    CHECK(e != NULL && e->state == LD_STATE_RUNNING);
+    CHECK(e != NULL && e->state == STATE_RUNNING);
     if (e == NULL) {
         runtime_free(&rt);
         fake_platform_free(&f);
@@ -397,8 +397,8 @@ static void test_exit_timeout_and_signals(void)
     pid = e->pid;
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = f.now_ms;
-    (void)runtime_event(&rt, e, LD_EV_STOP, &arg);
-    CHECK(e->state == LD_STATE_EXITING);
+    (void)runtime_event(&rt, e, EV_STOP, &arg);
+    CHECK(e->state == STATE_EXITING);
     CHECK_INT(e->exit_deadline_ms, f.now_ms + 1000);
     f.now_ms = e->exit_deadline_ms;
     runtime_turn(&rt, 0);
@@ -407,7 +407,7 @@ static void test_exit_timeout_and_signals(void)
     CHECK(fake_log_count_with(&f, "did not exit on SIGTERM; sending SIGKILL") == 1);
     fake_exit_child(&f, pid, WSTATUS_SIGNAL(SIGKILL));
     runtime_turn(&rt, 0);
-    CHECK(e->state == LD_STATE_LOADED);
+    CHECK(e->state == STATE_LOADED);
     CHECK_INT(e->crashes, 0);
 
     /* SIGHUP is ignored; SIGTERM stops the jobs and runs to exit. */
@@ -452,8 +452,8 @@ static void test_runtime_oom(void)
             runtime_turn(&rt, 0);
             memset(&arg, 0, sizeof(arg));
             arg.now_ms = f.now_ms;
-            (void)runtime_event(&rt, a, LD_EV_START, &arg);
-            (void)runtime_event(&rt, a, LD_EV_STOP, &arg);
+            (void)runtime_event(&rt, a, EV_START, &arg);
+            (void)runtime_event(&rt, a, EV_STOP, &arg);
             if (a->pid > 0) {
                 fake_exit_child(&f, a->pid, WSTATUS_EXIT(0));
             }
@@ -482,14 +482,14 @@ static void test_setup_failure(void)
     CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
     CHECK_INT(runtime_load(&rt), 1);
     d = domain_find(&rt.system, "com.test.d");
-    CHECK(d != NULL && d->state == LD_STATE_RUNNING);
+    CHECK(d != NULL && d->state == STATE_RUNNING);
     if (d != NULL) {
         f.setup_fail_pending = true;
         f.setup_error = 2;
         f.setup_step = "working";
         fake_exit_child(&f, d->pid, WSTATUS_EXIT(127));
         runtime_turn(&rt, 0);
-        CHECK(d->state == LD_STATE_LOADED);
+        CHECK(d->state == STATE_LOADED);
         CHECK_INT(d->pid, 0);
         CHECK_INT(d->runs, 0);
         CHECK_INT(fake_log_count_with(&f, "setup failed at working: 2"), 1);

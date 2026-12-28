@@ -3,7 +3,7 @@
 
 /*
  * Bounded, rate-limited log formatter. Every line is truncated to
- * LD_LOG_LINE_MAX bytes; a level emits at most LD_LOG_BURST lines per second
+ * LOG_LINE_MAX bytes; a level emits at most LOG_BURST lines per second
  * and reports the count it suppressed when the next window opens. Callers
  * never pass environment values.
  */
@@ -33,7 +33,7 @@ static void emit(struct log *log, enum log_level level, const char *text, size_t
 void log_message(struct log *log, enum log_level level, const char *format, ...)
 {
     const struct platform *p = log->platform;
-    char line[LD_LOG_LINE_MAX + 1];
+    char line[LOG_LINE_MAX + 1];
     uint64_t now;
     unsigned idx = (unsigned)level;
     int n;
@@ -56,7 +56,7 @@ void log_message(struct log *log, enum log_level level, const char *format, ...)
         log->window_ms[idx] = now;
         log->count[idx] = 0;
     }
-    if (log->count[idx] >= LD_LOG_BURST) {
+    if (log->count[idx] >= LOG_BURST) {
         log->suppressed[idx]++;
         return;
     }

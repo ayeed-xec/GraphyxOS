@@ -52,19 +52,19 @@
 #endif
 
 /* Kernel/xnu/bsd/sys/spawn_internal.h: POSIX_SPAWN_PROC_TYPE_* values. */
-#define LD_SPAWN_PROC_TYPE_DAEMON_STANDARD 0x00000300
-#define LD_SPAWN_PROC_TYPE_DAEMON_INTERACTIVE 0x00000400
-#define LD_SPAWN_PROC_TYPE_DAEMON_BACKGROUND 0x00000500
-#define LD_SPAWN_PROC_TYPE_DAEMON_ADAPTIVE 0x00000600
+#define SPAWN_PROC_TYPE_DAEMON_STANDARD 0x00000300
+#define SPAWN_PROC_TYPE_DAEMON_INTERACTIVE 0x00000400
+#define SPAWN_PROC_TYPE_DAEMON_BACKGROUND 0x00000500
+#define SPAWN_PROC_TYPE_DAEMON_ADAPTIVE 0x00000600
 
-#define LD_SIG_QUEUE_MAX 64
+#define SIG_QUEUE_MAX 64
 
 extern char **environ;
 
 struct posix_state {
     int kq;
     int console_fd;
-    int signals[LD_SIG_QUEUE_MAX];
+    int signals[SIG_QUEUE_MAX];
     size_t nsigs;
 };
 
@@ -254,16 +254,16 @@ static int posix_jobs_read_dir(void *ctx,
         entry.mode = (uint32_t)st.st_mode;
         entry.size = st.st_size < 0 ? 0 : (uint64_t)st.st_size;
         if (S_ISREG(st.st_mode)) {
-            entry.type = LD_ENTRY_FILE;
+            entry.type = ENTRY_FILE;
         }
         else if (S_ISLNK(st.st_mode)) {
-            entry.type = LD_ENTRY_LINK;
+            entry.type = ENTRY_LINK;
         }
         else if (S_ISDIR(st.st_mode)) {
-            entry.type = LD_ENTRY_DIR;
+            entry.type = ENTRY_DIR;
         }
         else {
-            entry.type = LD_ENTRY_OTHER;
+            entry.type = ENTRY_OTHER;
         }
         result = callback(cb_ctx, &entry);
         if (result != 0) {
@@ -361,12 +361,12 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
         if (ev[i].filter == EVFILT_SIGNAL) {
             int sig = (int)ev[i].ident;
 
-            if (state.nsigs < LD_SIG_QUEUE_MAX) {
+            if (state.nsigs < SIG_QUEUE_MAX) {
                 state.signals[state.nsigs++] = sig;
             }
-            *woken |= LD_WAKE_SIGNAL;
+            *woken |= WAKE_SIGNAL;
             if (sig == SIGCHLD) {
-                *woken |= LD_WAKE_CHILD;
+                *woken |= WAKE_CHILD;
             }
         }
     }
@@ -389,15 +389,15 @@ static int posix_next_signal(void *ctx)
 static int spawn_proc_type(enum process_type type)
 {
     switch (type) {
-    case LD_PROC_BACKGROUND:
-        return LD_SPAWN_PROC_TYPE_DAEMON_BACKGROUND;
-    case LD_PROC_ADAPTIVE:
-        return LD_SPAWN_PROC_TYPE_DAEMON_ADAPTIVE;
-    case LD_PROC_INTERACTIVE:
-        return LD_SPAWN_PROC_TYPE_DAEMON_INTERACTIVE;
-    case LD_PROC_STANDARD:
+    case PROC_BACKGROUND:
+        return SPAWN_PROC_TYPE_DAEMON_BACKGROUND;
+    case PROC_ADAPTIVE:
+        return SPAWN_PROC_TYPE_DAEMON_ADAPTIVE;
+    case PROC_INTERACTIVE:
+        return SPAWN_PROC_TYPE_DAEMON_INTERACTIVE;
+    case PROC_STANDARD:
     default:
-        return LD_SPAWN_PROC_TYPE_DAEMON_STANDARD;
+        return SPAWN_PROC_TYPE_DAEMON_STANDARD;
     }
 }
 

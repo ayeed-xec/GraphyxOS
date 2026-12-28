@@ -104,13 +104,13 @@ static void test_full_definition(void)
         CHECK(strcmp(def.stdin_path, "/dev/null") == 0);
         CHECK(strcmp(def.stdout_path, "/var/log/out") == 0);
         CHECK(strcmp(def.stderr_path, "/var/log/err") == 0);
-        CHECK(def.limits[LD_RLIMIT_NOFILE].have_soft && def.limits[LD_RLIMIT_NOFILE].soft == 256);
-        CHECK(def.limits[LD_RLIMIT_NOFILE].have_hard && def.limits[LD_RLIMIT_NOFILE].hard == 1024);
-        CHECK(def.limits[LD_RLIMIT_STACK].have_soft && def.limits[LD_RLIMIT_STACK].soft == 8388608);
-        CHECK(!def.limits[LD_RLIMIT_STACK].have_hard);
-        CHECK(!def.limits[LD_RLIMIT_CORE].have_soft);
+        CHECK(def.limits[LIMIT_NOFILE].have_soft && def.limits[LIMIT_NOFILE].soft == 256);
+        CHECK(def.limits[LIMIT_NOFILE].have_hard && def.limits[LIMIT_NOFILE].hard == 1024);
+        CHECK(def.limits[LIMIT_STACK].have_soft && def.limits[LIMIT_STACK].soft == 8388608);
+        CHECK(!def.limits[LIMIT_STACK].have_hard);
+        CHECK(!def.limits[LIMIT_CORE].have_soft);
         CHECK(def.nice_set && def.nice_value == 5);
-        CHECK(def.process_type == LD_PROC_BACKGROUND);
+        CHECK(def.process_type == PROC_BACKGROUND);
         CHECK(def.throttle_ms == 2000);
         CHECK(def.exit_timeout_ms == 5000);
         CHECK(def.run_at_load && !def.keep_alive && !def.disabled);
@@ -227,7 +227,7 @@ static void test_rejections(void)
 
         memcpy(big + n, head, strlen(head));
         n += strlen(head);
-        for (i = 0; i < LD_MAX_ARGV + 2; i++) {
+        for (i = 0; i < MAX_ARGV + 2; i++) {
             memcpy(big + n, entry, strlen(entry));
             n += strlen(entry);
         }
@@ -282,15 +282,15 @@ static void test_ignored_keys(void)
     if (error == 0) {
         CHECK(!def.umask_set);
         CHECK(!def.nice_set);
-        CHECK(def.throttle_ms == LD_DEFAULT_THROTTLE_MS);
-        CHECK(def.exit_timeout_ms == LD_DEFAULT_EXIT_TIMEOUT_MS);
-        CHECK(def.process_type == LD_PROC_STANDARD);
+        CHECK(def.throttle_ms == DEFAULT_THROTTLE_MS);
+        CHECK(def.exit_timeout_ms == DEFAULT_EXIT_TIMEOUT_MS);
+        CHECK(def.process_type == PROC_STANDARD);
         CHECK(!def.user_set && !def.group_set && !def.init_groups);
         CHECK(def.working_directory == NULL);
         CHECK(def.stdout_path == NULL);
         CHECK(!def.run_at_load);
         CHECK(!def.keep_alive);
-        CHECK(!def.limits[LD_RLIMIT_CORE].have_soft);
+        CHECK(!def.limits[LIMIT_CORE].have_soft);
         CHECK_INT(def.nenvp, 1);
         CHECK(strcmp(def.envp[0], "SECRET_NAME=sup3rsecret") == 0);
         CHECK(strstr(def.label, "sup3rsecret") == NULL);

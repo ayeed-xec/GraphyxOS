@@ -73,7 +73,7 @@ static void fake_console(void *ctx, const char *line, size_t length)
     if (f->nlogs < FAKE_MAX_LOGS) {
         struct fake_log *entry = &f->logs[f->nlogs++];
 
-        entry->level = LD_LOG_INFO;
+        entry->level = LOG_INFO;
         if (length >= sizeof(entry->line)) {
             length = sizeof(entry->line) - 1;
         }

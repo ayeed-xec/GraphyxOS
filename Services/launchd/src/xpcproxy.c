@@ -14,7 +14,7 @@
  * drop last:
  *   RootDirectory, WorkingDirectory, resource limits, Nice, Umask, standard
  *   streams, groups, user, then exec.
- * A failed step writes "GXFAIL <step> <errno>\n" to the descriptor and exits
+ * A failed step writes "JOBFAIL <step> <errno>\n" to the descriptor and exits
  * without running the job. On a successful exec the descriptor is still
  * close-on-exec, so launchd sees EOF and no record: the exit status launchd
  * later reaps is the job's own.

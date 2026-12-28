@@ -5076,15 +5076,15 @@ itself with the job by `posix_spawn(POSIX_SPAWN_SETEXEC)`, keeping the pid.
   type and `POSIX_SPAWN_CLOEXEC_DEFAULT` on `/usr/libexec/xpcproxy`. The job
   request travels on descriptor 3 (`JOBWIRE_FD`), the child end of a socketpair
   marked close-on-exec by xpcproxy and read to EOF before any step. The wire
-  (`GXJ1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
+  (`JOB1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
 - Failure contract: xpcproxy applies RootDirectory, WorkingDirectory, hard
   then soft limits, Nice, Umask, standard streams (root opens the log files),
   groups, then user — root first, drop last — and on a failed step writes
-  `GXFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
+  `JOBFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
   closes at exec, so launchd reads EOF (0 bytes). launchd therefore tells a
   setup failure (non-empty record at reap) from the job's own exit (EOF); an
   invalid record is REQUEST/EPROTO. A setup failure is delivered as
-  `LD_EV_SPAWN_FAIL` with step and errno, logged as
+  `EV_SPAWN_FAIL` with step and errno, logged as
   `<label>: setup failed at <step>: <errno>`, and treated as a job that never
   ran (pid/pgid cleared, run count undone, throttle or settle; remove if a
   remove was pending). It is not a crash and does not raise the crash count.

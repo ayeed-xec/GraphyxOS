@@ -4,7 +4,7 @@
 /*
  * Plist to definition validation and the service state machine of
  * Docs/spec/launchd.md. Nothing here spawns, kills or reads a clock: the
- * state machine only changes service fields and returns the LD_ACT_* actions
+ * state machine only changes service fields and returns the ACT_* actions
  * the runtime must carry out. That keeps every transition table-testable.
  */
 
@@ -15,32 +15,31 @@
 #include <string.h>
 
 static const char *state_names[] = {
-    [LD_STATE_LOADED] = "loaded",     [LD_STATE_WAITING] = "waiting",
-    [LD_STATE_SPAWNING] = "spawning", [LD_STATE_RUNNING] = "running",
-    [LD_STATE_EXITING] = "exiting",   [LD_STATE_THROTTLED] = "throttled",
-    [LD_STATE_DISABLED] = "disabled", [LD_STATE_REMOVED] = "removed",
+    [STATE_LOADED] = "loaded",     [STATE_WAITING] = "waiting", [STATE_SPAWNING] = "spawning",
+    [STATE_RUNNING] = "running",   [STATE_EXITING] = "exiting", [STATE_THROTTLED] = "throttled",
+    [STATE_DISABLED] = "disabled", [STATE_REMOVED] = "removed",
 };
 
 static const char *event_names[] = {
-    [LD_EV_LOAD] = "load",
-    [LD_EV_START] = "start",
-    [LD_EV_SPAWN_OK] = "spawn_ok",
-    [LD_EV_SPAWN_FAIL] = "spawn_fail",
-    [LD_EV_EXIT] = "exit",
-    [LD_EV_STOP] = "stop",
-    [LD_EV_SIGTERM_TIMEOUT] = "sigterm_timeout",
-    [LD_EV_THROTTLE_EXPIRED] = "throttle_expired",
-    [LD_EV_CHECK_IN] = "check_in",
-    [LD_EV_MESSAGE] = "message",
-    [LD_EV_SOCKET] = "socket",
-    [LD_EV_TIMER] = "timer",
-    [LD_EV_PATH] = "path",
-    [LD_EV_KEEPALIVE] = "keepalive",
-    [LD_EV_ENABLE] = "enable",
-    [LD_EV_DISABLE] = "disable",
-    [LD_EV_REMOVE] = "remove",
-    [LD_EV_SHUTDOWN] = "shutdown",
-    [LD_EV_UNKNOWN] = "unknown",
+    [EV_LOAD] = "load",
+    [EV_START] = "start",
+    [EV_SPAWN_OK] = "spawn_ok",
+    [EV_SPAWN_FAIL] = "spawn_fail",
+    [EV_EXIT] = "exit",
+    [EV_STOP] = "stop",
+    [EV_SIGTERM_TIMEOUT] = "sigterm_timeout",
+    [EV_THROTTLE_EXPIRED] = "throttle_expired",
+    [EV_CHECK_IN] = "check_in",
+    [EV_MESSAGE] = "message",
+    [EV_SOCKET] = "socket",
+    [EV_TIMER] = "timer",
+    [EV_PATH] = "path",
+    [EV_KEEPALIVE] = "keepalive",
+    [EV_JOB_ENABLE] = "enable",
+    [EV_JOB_DISABLE] = "disable",
+    [EV_REMOVE] = "remove",
+    [EV_SHUTDOWN] = "shutdown",
+    [EV_UNKNOWN] = "unknown",
 };
 
 const char *state_name(enum state state)
@@ -70,7 +69,7 @@ static char *dup_string(const struct alloc *mem, const char *s, size_t len)
 {
     char *out;
 
-    if (len + 1 > LD_MAX_STRING) {
+    if (len + 1 > MAX_STRING) {
         return NULL;
     }
     out = mem->alloc(mem->ctx, len + 1);
@@ -167,7 +166,7 @@ static char *path_key(const struct platform *platform, struct log *log, const st
     char *s = string_key(platform, log, dict, key, NULL, oom);
 
     if (s != NULL && !plist_path_ok(s)) {
-        log_message(log, LD_LOG_NOTE, "%s: not an absolute path; ignored", key);
+        log_message(log, LOG_NOTE, "%s: not an absolute path; ignored", key);
         platform->free(platform->ctx, s);
         return NULL;
     }
@@ -190,8 +189,8 @@ static char *string_key(const struct platform *platform, struct log *log, const 
     if (present != NULL) {
         *present = true;
     }
-    if (v->type != LD_PLIST_STRING) {
-        log_message(log, LD_LOG_NOTE, "%s: key is not a string; ignored", key);
+    if (v->type != PLIST_STRING) {
+        log_message(log, LOG_NOTE, "%s: key is not a string; ignored", key);
         if (present != NULL) {
             *present = false;
         }
@@ -199,10 +198,10 @@ static char *string_key(const struct platform *platform, struct log *log, const 
     }
     out = dup_string(&mem, v->u.string.bytes, v->u.string.len);
     if (out == NULL) {
-        if (v->u.string.len + 1 <= LD_MAX_STRING) {
+        if (v->u.string.len + 1 <= MAX_STRING) {
             *oom = true;
         }
-        log_message(log, LD_LOG_NOTE, "%s: string too long or out of memory; ignored", key);
+        log_message(log, LOG_NOTE, "%s: string too long or out of memory; ignored", key);
         if (present != NULL) {
             *present = false;
         }
@@ -217,12 +216,12 @@ static bool bool_key(struct log *log, const struct plist *dict, const char *key,
     if (v == NULL) {
         return false;
     }
-    if (v->type != LD_PLIST_BOOL) {
-        if (v->type == LD_PLIST_DICT) {
-            log_message(log, LD_LOG_NOTE, "%s: dictionary conditions are phase 4; ignored", key);
+    if (v->type != PLIST_BOOL) {
+        if (v->type == PLIST_DICT) {
+            log_message(log, LOG_NOTE, "%s: dictionary conditions are phase 4; ignored", key);
         }
         else {
-            log_message(log, LD_LOG_NOTE, "%s: key is not a boolean; ignored", key);
+            log_message(log, LOG_NOTE, "%s: key is not a boolean; ignored", key);
         }
         return false;
     }
@@ -238,12 +237,12 @@ static bool int_key(struct log *log, const struct plist *dict, const char *key, 
     if (v == NULL) {
         return false;
     }
-    if (v->type != LD_PLIST_INTEGER) {
-        log_message(log, LD_LOG_NOTE, "%s: key is not an integer; ignored", key);
+    if (v->type != PLIST_INTEGER) {
+        log_message(log, LOG_NOTE, "%s: key is not an integer; ignored", key);
         return false;
     }
     if (v->u.integer < min || v->u.integer > max) {
-        log_message(log, LD_LOG_NOTE, "%s: value out of range; ignored", key);
+        log_message(log, LOG_NOTE, "%s: value out of range; ignored", key);
         return false;
     }
     *out = v->u.integer;
@@ -256,15 +255,15 @@ static int limit_index(const char *key)
         const char *name;
         int index;
     } limits[] = {
-        {"Core", LD_RLIMIT_CORE},
-        {"CPU", LD_RLIMIT_CPU},
-        {"Data", LD_RLIMIT_DATA},
-        {"FileSize", LD_RLIMIT_FSIZE},
-        {"MemoryLock", LD_RLIMIT_MEMLOCK},
-        {"NumberOfFiles", LD_RLIMIT_NOFILE},
-        {"NumberOfProcesses", LD_RLIMIT_NPROC},
-        {"ResidentSetSize", LD_RLIMIT_RSS},
-        {"Stack", LD_RLIMIT_STACK},
+        {"Core", LIMIT_CORE},
+        {"CPU", LIMIT_CPU},
+        {"Data", LIMIT_DATA},
+        {"FileSize", LIMIT_FSIZE},
+        {"MemoryLock", LIMIT_MEMLOCK},
+        {"NumberOfFiles", LIMIT_NOFILE},
+        {"NumberOfProcesses", LIMIT_NPROC},
+        {"ResidentSetSize", LIMIT_RSS},
+        {"Stack", LIMIT_STACK},
     };
     size_t i;
 
@@ -285,8 +284,8 @@ static void limits_key(struct log *log, const struct plist *dict, const char *ke
     if (v == NULL) {
         return;
     }
-    if (v->type != LD_PLIST_DICT) {
-        log_message(log, LD_LOG_NOTE, "%s: key is not a dictionary; ignored", key);
+    if (v->type != PLIST_DICT) {
+        log_message(log, LOG_NOTE, "%s: key is not a dictionary; ignored", key);
         return;
     }
     for (i = 0; i < v->u.dict.count; i++) {
@@ -294,11 +293,11 @@ static void limits_key(struct log *log, const struct plist *dict, const char *ke
         int idx = limit_index(v->u.dict.keys[i]);
 
         if (idx < 0) {
-            log_message(log, LD_LOG_NOTE, "%s: unknown limit; ignored", v->u.dict.keys[i]);
+            log_message(log, LOG_NOTE, "%s: unknown limit; ignored", v->u.dict.keys[i]);
             continue;
         }
-        if (entry->type != LD_PLIST_INTEGER || entry->u.integer < 0) {
-            log_message(log, LD_LOG_NOTE, "%s: limit is not a non-negative integer; ignored",
+        if (entry->type != PLIST_INTEGER || entry->u.integer < 0) {
+            log_message(log, LOG_NOTE, "%s: limit is not a non-negative integer; ignored",
                         v->u.dict.keys[i]);
             continue;
         }
@@ -322,14 +321,14 @@ static void env_key(const struct platform *platform, struct log *log, const stru
     if (v == NULL) {
         return;
     }
-    if (v->type != LD_PLIST_DICT) {
-        log_message(log, LD_LOG_NOTE, "EnvironmentVariables: key is not a dictionary; ignored");
+    if (v->type != PLIST_DICT) {
+        log_message(log, LOG_NOTE, "EnvironmentVariables: key is not a dictionary; ignored");
         return;
     }
     def->envp = mem->alloc(mem->ctx, (v->u.dict.count + 1) * sizeof(char *));
     if (def->envp == NULL) {
         *oom = true;
-        log_message(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
+        log_message(log, LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
         return;
     }
     def->envp[0] = NULL;
@@ -339,22 +338,22 @@ static void env_key(const struct platform *platform, struct log *log, const stru
         size_t nlen = strlen(name);
         char *entry;
 
-        if (nlen == 0 || strchr(name, '=') != NULL || val->type != LD_PLIST_STRING) {
-            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: entry ignored");
+        if (nlen == 0 || strchr(name, '=') != NULL || val->type != PLIST_STRING) {
+            log_message(log, LOG_NOTE, "EnvironmentVariables: entry ignored");
             continue;
         }
-        if (def->nenvp >= LD_MAX_ENV) {
-            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: too many entries; rest ignored");
+        if (def->nenvp >= MAX_ENV) {
+            log_message(log, LOG_NOTE, "EnvironmentVariables: too many entries; rest ignored");
             break;
         }
-        if (nlen + 1 + val->u.string.len + 1 > LD_MAX_STRING) {
-            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: entry too long; ignored");
+        if (nlen + 1 + val->u.string.len + 1 > MAX_STRING) {
+            log_message(log, LOG_NOTE, "EnvironmentVariables: entry too long; ignored");
             continue;
         }
         entry = mem->alloc(mem->ctx, nlen + 1 + val->u.string.len + 1);
         if (entry == NULL) {
             *oom = true;
-            log_message(log, LD_LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
+            log_message(log, LOG_NOTE, "EnvironmentVariables: out of memory; ignored");
             continue;
         }
         memcpy(entry, name, nlen);
@@ -370,13 +369,13 @@ static void env_key(const struct platform *platform, struct log *log, const stru
 static bool process_type_parse(const char *s, enum process_type *out)
 {
     if (strcmp(s, "Standard") == 0)
-        *out = LD_PROC_STANDARD;
+        *out = PROC_STANDARD;
     else if (strcmp(s, "Background") == 0)
-        *out = LD_PROC_BACKGROUND;
+        *out = PROC_BACKGROUND;
     else if (strcmp(s, "Adaptive") == 0)
-        *out = LD_PROC_ADAPTIVE;
+        *out = PROC_ADAPTIVE;
     else if (strcmp(s, "Interactive") == 0)
-        *out = LD_PROC_INTERACTIVE;
+        *out = PROC_INTERACTIVE;
     else
         return false;
     return true;
@@ -393,19 +392,19 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     bool oom = false;
 
     memset(def, 0, sizeof(*def));
-    def->throttle_ms = LD_DEFAULT_THROTTLE_MS;
-    def->exit_timeout_ms = LD_DEFAULT_EXIT_TIMEOUT_MS;
-    def->process_type = LD_PROC_STANDARD;
+    def->throttle_ms = DEFAULT_THROTTLE_MS;
+    def->exit_timeout_ms = DEFAULT_EXIT_TIMEOUT_MS;
+    def->process_type = PROC_STANDARD;
     def->init_groups = true;
 
-    if (plist == NULL || plist->type != LD_PLIST_DICT) {
-        log_message(log, LD_LOG_ERROR, "plist root is not a dictionary");
+    if (plist == NULL || plist->type != PLIST_DICT) {
+        log_message(log, LOG_ERROR, "plist root is not a dictionary");
         return EINVAL;
     }
     v = plist_dict_get(plist, "Label");
-    if (v == NULL || v->type != LD_PLIST_STRING || v->u.string.len == 0 ||
-        v->u.string.len >= LD_LABEL_MAX) {
-        log_message(log, LD_LOG_ERROR, "plist has no valid Label");
+    if (v == NULL || v->type != PLIST_STRING || v->u.string.len == 0 ||
+        v->u.string.len >= LABEL_MAX) {
+        log_message(log, LOG_ERROR, "plist has no valid Label");
         return EINVAL;
     }
     memcpy(def->label, v->u.string.bytes, v->u.string.len);
@@ -414,26 +413,26 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     /* Program and ProgramArguments are checked together below. */
     v = plist_dict_get(plist, "Program");
     pargs = plist_dict_get(plist, "ProgramArguments");
-    if (v != NULL && (v->type != LD_PLIST_STRING || !plist_path_ok(v->u.string.bytes))) {
-        log_message(log, LD_LOG_ERROR, "%s: Program is not an absolute path", def->label);
+    if (v != NULL && (v->type != PLIST_STRING || !plist_path_ok(v->u.string.bytes))) {
+        log_message(log, LOG_ERROR, "%s: Program is not an absolute path", def->label);
         definition_free(&mem, def);
         return EINVAL;
     }
     if (pargs != NULL) {
-        if (pargs->type != LD_PLIST_ARRAY || pargs->u.array.count == 0) {
-            log_message(log, LD_LOG_ERROR, "%s: ProgramArguments is not a non-empty array",
+        if (pargs->type != PLIST_ARRAY || pargs->u.array.count == 0) {
+            log_message(log, LOG_ERROR, "%s: ProgramArguments is not a non-empty array",
                         def->label);
             definition_free(&mem, def);
             return EINVAL;
         }
-        if (pargs->u.array.count > LD_MAX_ARGV - 1) {
-            log_message(log, LD_LOG_ERROR, "%s: ProgramArguments has too many entries", def->label);
+        if (pargs->u.array.count > MAX_ARGV - 1) {
+            log_message(log, LOG_ERROR, "%s: ProgramArguments has too many entries", def->label);
             definition_free(&mem, def);
             return EINVAL;
         }
         for (i = 0; i < pargs->u.array.count; i++) {
-            if (pargs->u.array.items[i]->type != LD_PLIST_STRING) {
-                log_message(log, LD_LOG_ERROR, "%s: ProgramArguments entry is not a string",
+            if (pargs->u.array.items[i]->type != PLIST_STRING) {
+                log_message(log, LOG_ERROR, "%s: ProgramArguments entry is not a string",
                             def->label);
                 definition_free(&mem, def);
                 return EINVAL;
@@ -441,13 +440,12 @@ int definition_from_plist(const struct platform *platform, struct log *log,
         }
     }
     if (v == NULL && pargs == NULL) {
-        log_message(log, LD_LOG_ERROR, "%s: no Program or ProgramArguments", def->label);
+        log_message(log, LOG_ERROR, "%s: no Program or ProgramArguments", def->label);
         definition_free(&mem, def);
         return EINVAL;
     }
     if (v == NULL && !plist_path_ok(pargs->u.array.items[0]->u.string.bytes)) {
-        log_message(log, LD_LOG_ERROR, "%s: ProgramArguments[0] is not an absolute path",
-                    def->label);
+        log_message(log, LOG_ERROR, "%s: ProgramArguments[0] is not an absolute path", def->label);
         definition_free(&mem, def);
         return EINVAL;
     }
@@ -466,7 +464,7 @@ int definition_from_plist(const struct platform *platform, struct log *log,
         def->program = dup_string(&mem, prog, strlen(prog));
         def->argv = mem.alloc(mem.ctx, (argc + 1) * sizeof(char *));
         if (def->program == NULL || def->argv == NULL) {
-            log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+            log_message(log, LOG_ERROR, "%s: out of memory", def->label);
             definition_free(&mem, def);
             return ENOMEM;
         }
@@ -509,16 +507,16 @@ int definition_from_plist(const struct platform *platform, struct log *log,
         def->nice_value = (int)value;
     }
     if (int_key(log, plist, "ThrottleInterval", -INT64_MAX, INT64_MAX, &value)) {
-        if (value < 0 || (uint64_t)value > LD_MAX_SECONDS) {
-            log_message(log, LD_LOG_NOTE, "ThrottleInterval: value out of range; default kept");
+        if (value < 0 || (uint64_t)value > MAX_SECONDS) {
+            log_message(log, LOG_NOTE, "ThrottleInterval: value out of range; default kept");
         }
         else {
             def->throttle_ms = (uint64_t)value * 1000u;
         }
     }
     if (int_key(log, plist, "ExitTimeOut", -INT64_MAX, INT64_MAX, &value)) {
-        if (value < 0 || (uint64_t)value > LD_MAX_SECONDS) {
-            log_message(log, LD_LOG_NOTE, "ExitTimeOut: value out of range; default kept");
+        if (value < 0 || (uint64_t)value > MAX_SECONDS) {
+            log_message(log, LOG_NOTE, "ExitTimeOut: value out of range; default kept");
         }
         else {
             def->exit_timeout_ms = (uint64_t)value * 1000u;
@@ -529,8 +527,8 @@ int definition_from_plist(const struct platform *platform, struct log *log,
 
         if (s != NULL) {
             if (!process_type_parse(s, &def->process_type)) {
-                log_message(log, LD_LOG_NOTE, "ProcessType: unknown type; ignored");
-                def->process_type = LD_PROC_STANDARD;
+                log_message(log, LOG_NOTE, "ProcessType: unknown type; ignored");
+                def->process_type = PROC_STANDARD;
             }
             mem.free(mem.ctx, s);
         }
@@ -552,7 +550,7 @@ int definition_from_plist(const struct platform *platform, struct log *log,
                 def->user_name = user;
             }
             else {
-                log_message(log, LD_LOG_NOTE, "UserName: unknown user; ignored");
+                log_message(log, LOG_NOTE, "UserName: unknown user; ignored");
                 mem.free(mem.ctx, user);
             }
         }
@@ -565,12 +563,12 @@ int definition_from_plist(const struct platform *platform, struct log *log,
                 def->gid = g;
             }
             else {
-                log_message(log, LD_LOG_NOTE, "GroupName: unknown group; ignored");
+                log_message(log, LOG_NOTE, "GroupName: unknown group; ignored");
             }
             mem.free(mem.ctx, group);
         }
         if (bool_key(log, plist, "InitGroups", &init_groups) && init_groups && !def->user_set) {
-            log_message(log, LD_LOG_NOTE, "InitGroups: ignored without a user");
+            log_message(log, LOG_NOTE, "InitGroups: ignored without a user");
         }
         def->init_groups = def->user_set && init_groups;
     }
@@ -582,8 +580,8 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     for (i = 0; i < sizeof(known_keys) / sizeof(known_keys[0]); i++) {
         if (known_keys[i].phase > 1 && plist_dict_get(plist, known_keys[i].key) != NULL &&
             strcmp(known_keys[i].key, "KeepAlive") != 0) {
-            log_message(log, LD_LOG_NOTE, "%s: phase %d key; ignored in this phase",
-                        known_keys[i].key, known_keys[i].phase);
+            log_message(log, LOG_NOTE, "%s: phase %d key; ignored in this phase", known_keys[i].key,
+                        known_keys[i].phase);
         }
     }
     /* Unknown keys are logged and ignored. */
@@ -598,18 +596,18 @@ int definition_from_plist(const struct platform *platform, struct log *log,
             }
         }
         if (!known) {
-            log_message(log, LD_LOG_NOTE, "%s: unknown key; ignored", plist->u.dict.keys[i]);
+            log_message(log, LOG_NOTE, "%s: unknown key; ignored", plist->u.dict.keys[i]);
         }
     }
     if (oom) {
-        log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+        log_message(log, LOG_ERROR, "%s: out of memory", def->label);
         definition_free(&mem, def);
         return ENOMEM;
     }
     return 0;
 
 oom:
-    log_message(log, LD_LOG_ERROR, "%s: out of memory", def->label);
+    log_message(log, LOG_ERROR, "%s: out of memory", def->label);
     definition_free(&mem, def);
     return ENOMEM;
 }
@@ -619,8 +617,8 @@ oom:
 static void set_ignored(struct service *svc, enum event event, struct log *log)
 {
     if (!svc->ignore_logged || svc->ignore_event != event || svc->ignore_state != svc->state) {
-        log_message(log, LD_LOG_NOTE, "%s: %s ignored in state %s", svc->def.label,
-                    event_name(event), state_name(svc->state));
+        log_message(log, LOG_NOTE, "%s: %s ignored in state %s", svc->def.label, event_name(event),
+                    state_name(svc->state));
         svc->ignore_event = event;
         svc->ignore_state = svc->state;
         svc->ignore_logged = true;
@@ -637,7 +635,7 @@ void service_init(struct service *service, struct definition *def)
     memset(service, 0, sizeof(*service));
     service->def = *def;
     memset(def, 0, sizeof(*def));
-    service->state = service->def.disabled ? LD_STATE_DISABLED : LD_STATE_LOADED;
+    service->state = service->def.disabled ? STATE_DISABLED : STATE_LOADED;
     service->disabled_flag = service->def.disabled;
 }
 
@@ -653,20 +651,20 @@ static bool wanted(const struct service *svc)
 
 static uint32_t enter_waiting(struct service *svc)
 {
-    svc->state = LD_STATE_WAITING;
+    svc->state = STATE_WAITING;
     svc->pending_start = false;
     svc->ignore_logged = false;
-    return LD_ACT_SPAWN | LD_ACT_CANCEL_TIMERS;
+    return ACT_SPAWN | ACT_CANCEL_TIMERS;
 }
 
 static uint32_t settle_idle(struct service *svc)
 {
-    svc->state = disabled_now(svc) ? LD_STATE_DISABLED : LD_STATE_LOADED;
+    svc->state = disabled_now(svc) ? STATE_DISABLED : STATE_LOADED;
     svc->pending_start = false;
     svc->killed_by_us = false;
     svc->stop_requested = false;
     svc->ignore_logged = false;
-    return LD_ACT_CANCEL_TIMERS;
+    return ACT_CANCEL_TIMERS;
 }
 
 static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct log *log)
@@ -681,15 +679,15 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     }
     deadline = svc->last_start_ms + svc->def.throttle_ms;
     if (now_ms >= deadline || svc->def.throttle_ms == 0) {
-        log_message(log, LD_LOG_INFO, "%s: starting", svc->def.label);
+        log_message(log, LOG_INFO, "%s: starting", svc->def.label);
         return enter_waiting(svc);
     }
-    svc->state = LD_STATE_THROTTLED;
+    svc->state = STATE_THROTTLED;
     svc->throttle_deadline_ms = deadline;
     svc->ignore_logged = false;
-    log_message(log, LD_LOG_NOTE, "%s: throttled for %llu ms", svc->def.label,
+    log_message(log, LOG_NOTE, "%s: throttled for %llu ms", svc->def.label,
                 (unsigned long long)(deadline - now_ms));
-    return LD_ACT_ARM_THROTTLE;
+    return ACT_ARM_THROTTLE;
 }
 
 static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bool remove_after,
@@ -705,45 +703,45 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
         svc->runs++;
     }
     if (remove_after) {
-        svc->state = LD_STATE_EXITING;
+        svc->state = STATE_EXITING;
         svc->stop_requested = true;
         svc->remove_requested = true;
         svc->exit_deadline_ms =
             svc->def.exit_timeout_ms > 0 ? now_ms + svc->def.exit_timeout_ms : 0;
-        log_message(log, LD_LOG_NOTE, "%s: removing job pid %d", svc->def.label, (int)pid);
-        return LD_ACT_SIGKILL | (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : 0);
+        log_message(log, LOG_NOTE, "%s: removing job pid %d", svc->def.label, (int)pid);
+        return ACT_SIGKILL | (svc->exit_deadline_ms > 0 ? ACT_ARM_EXIT_TIMEOUT : 0);
     }
-    svc->state = LD_STATE_RUNNING;
-    log_message(log, LD_LOG_INFO, "%s: started pid %d", svc->def.label, (int)pid);
-    return LD_ACT_CANCEL_TIMERS;
+    svc->state = STATE_RUNNING;
+    log_message(log, LOG_INFO, "%s: started pid %d", svc->def.label, (int)pid);
+    return ACT_CANCEL_TIMERS;
 }
 
 static uint32_t handle_spawn_ok(struct service *svc, const struct event_arg *arg, struct log *log)
 {
-    if (svc->state == LD_STATE_WAITING || svc->state == LD_STATE_SPAWNING) {
-        bool remove_after = svc->state == LD_STATE_SPAWNING && svc->remove_requested;
+    if (svc->state == STATE_WAITING || svc->state == STATE_SPAWNING) {
+        bool remove_after = svc->state == STATE_SPAWNING && svc->remove_requested;
 
         return record_spawn(svc, arg->pid, arg->now_ms, remove_after, log);
     }
-    set_ignored(svc, LD_EV_SPAWN_OK, log);
-    return LD_ACT_NONE;
+    set_ignored(svc, EV_SPAWN_OK, log);
+    return ACT_NONE;
 }
 
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
-    bool async = svc->state == LD_STATE_RUNNING || svc->state == LD_STATE_EXITING;
-    bool was_exiting = svc->state == LD_STATE_EXITING;
+    bool async = svc->state == STATE_RUNNING || svc->state == STATE_EXITING;
+    bool was_exiting = svc->state == STATE_EXITING;
 
-    if (!async && svc->state != LD_STATE_WAITING && svc->state != LD_STATE_SPAWNING) {
-        set_ignored(svc, LD_EV_SPAWN_FAIL, log);
-        return LD_ACT_NONE;
+    if (!async && svc->state != STATE_WAITING && svc->state != STATE_SPAWNING) {
+        set_ignored(svc, EV_SPAWN_FAIL, log);
+        return ACT_NONE;
     }
     if (arg->spawn_step != NULL) {
-        log_message(log, LD_LOG_ERROR, "%s: setup failed at %s: %d", svc->def.label,
-                    arg->spawn_step, arg->error);
+        log_message(log, LOG_ERROR, "%s: setup failed at %s: %d", svc->def.label, arg->spawn_step,
+                    arg->error);
     }
     else {
-        log_message(log, LD_LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);
+        log_message(log, LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);
     }
     if (async) {
         bool remove = was_exiting && svc->remove_requested;
@@ -759,8 +757,8 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
             svc->remove_requested = false;
             svc->killed_by_us = false;
             if (remove) {
-                svc->state = LD_STATE_REMOVED;
-                return LD_ACT_FREE | LD_ACT_CANCEL_TIMERS;
+                svc->state = STATE_REMOVED;
+                return ACT_FREE | ACT_CANCEL_TIMERS;
             }
             return settle_idle(svc);
         }
@@ -771,29 +769,29 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     if (wanted(svc) || arg->retry) {
         uint64_t deadline = arg->now_ms + svc->def.throttle_ms;
 
-        svc->state = LD_STATE_THROTTLED;
+        svc->state = STATE_THROTTLED;
         svc->throttle_deadline_ms = deadline;
         svc->last_start_ms = arg->now_ms;
         svc->ignore_logged = false;
-        return LD_ACT_ARM_THROTTLE | LD_ACT_CANCEL_TIMERS;
+        return ACT_ARM_THROTTLE | ACT_CANCEL_TIMERS;
     }
     return settle_idle(svc);
 }
 
 static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, struct log *log)
 {
-    bool was_exiting = svc->state == LD_STATE_EXITING;
-    uint32_t actions = LD_ACT_NONE;
+    bool was_exiting = svc->state == STATE_EXITING;
+    uint32_t actions = ACT_NONE;
 
-    if (svc->state != LD_STATE_RUNNING && svc->state != LD_STATE_EXITING) {
-        set_ignored(svc, LD_EV_EXIT, log);
-        return LD_ACT_NONE;
+    if (svc->state != STATE_RUNNING && svc->state != STATE_EXITING) {
+        set_ignored(svc, EV_EXIT, log);
+        return ACT_NONE;
     }
     if (arg->signal != 0) {
-        log_message(log, LD_LOG_NOTE, "%s: exited on signal %d", svc->def.label, arg->signal);
+        log_message(log, LOG_NOTE, "%s: exited on signal %d", svc->def.label, arg->signal);
     }
     else {
-        log_message(log, LD_LOG_NOTE, "%s: exited with status %d", svc->def.label, arg->status);
+        log_message(log, LOG_NOTE, "%s: exited with status %d", svc->def.label, arg->status);
     }
     svc->last_exit_ms = arg->now_ms;
     svc->last_status = arg->status;
@@ -806,7 +804,7 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     }
     if (svc->pgid > 0 && !svc->def.abandon_process_group) {
         svc->dead_pgid = svc->pgid;
-        actions |= LD_ACT_KILL_GROUP;
+        actions |= ACT_KILL_GROUP;
     }
     svc->pid = 0;
     svc->pgid = 0;
@@ -819,8 +817,8 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
         svc->remove_requested = false;
         svc->killed_by_us = false;
         if (remove) {
-            svc->state = LD_STATE_REMOVED;
-            return actions | LD_ACT_FREE | LD_ACT_CANCEL_TIMERS;
+            svc->state = STATE_REMOVED;
+            return actions | ACT_FREE | ACT_CANCEL_TIMERS;
         }
         return actions | settle_idle(svc);
     }
@@ -835,99 +833,97 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
 static uint32_t handle_stop(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     switch (svc->state) {
-    case LD_STATE_LOADED:
-        return LD_ACT_NONE;
-    case LD_STATE_WAITING:
+    case STATE_LOADED:
+        return ACT_NONE;
+    case STATE_WAITING:
         clear_pending(svc);
-        svc->state = LD_STATE_LOADED;
+        svc->state = STATE_LOADED;
         svc->ignore_logged = false;
-        return LD_ACT_CANCEL_TIMERS;
-    case LD_STATE_SPAWNING:
+        return ACT_CANCEL_TIMERS;
+    case STATE_SPAWNING:
         clear_pending(svc);
         svc->remove_requested = false;
-        svc->state = LD_STATE_LOADED;
+        svc->state = STATE_LOADED;
         svc->ignore_logged = false;
-        return LD_ACT_CANCEL_TIMERS;
-    case LD_STATE_RUNNING:
-        svc->state = LD_STATE_EXITING;
+        return ACT_CANCEL_TIMERS;
+    case STATE_RUNNING:
+        svc->state = STATE_EXITING;
         svc->stop_requested = true;
         svc->remove_requested = false;
         clear_pending(svc);
         svc->ignore_logged = false;
         svc->exit_deadline_ms =
             svc->def.exit_timeout_ms > 0 ? arg->now_ms + svc->def.exit_timeout_ms : 0;
-        return LD_ACT_SIGTERM |
-               (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
-    case LD_STATE_EXITING:
-        return LD_ACT_NONE;
-    case LD_STATE_THROTTLED:
+        return ACT_SIGTERM | (svc->exit_deadline_ms > 0 ? ACT_ARM_EXIT_TIMEOUT : ACT_CANCEL_TIMERS);
+    case STATE_EXITING:
+        return ACT_NONE;
+    case STATE_THROTTLED:
         clear_pending(svc);
-        svc->state = LD_STATE_LOADED;
+        svc->state = STATE_LOADED;
         svc->ignore_logged = false;
-        return LD_ACT_CANCEL_TIMERS;
-    case LD_STATE_DISABLED:
-    case LD_STATE_REMOVED:
-        set_ignored(svc, LD_EV_STOP, log);
-        return LD_ACT_NONE;
+        return ACT_CANCEL_TIMERS;
+    case STATE_DISABLED:
+    case STATE_REMOVED:
+        set_ignored(svc, EV_STOP, log);
+        return ACT_NONE;
     }
-    return LD_ACT_NONE;
+    return ACT_NONE;
 }
 
 static uint32_t handle_remove(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     (void)arg;
     switch (svc->state) {
-    case LD_STATE_LOADED:
-    case LD_STATE_WAITING:
-    case LD_STATE_THROTTLED:
-    case LD_STATE_DISABLED:
+    case STATE_LOADED:
+    case STATE_WAITING:
+    case STATE_THROTTLED:
+    case STATE_DISABLED:
         svc->remove_requested = true;
-        svc->state = LD_STATE_REMOVED;
+        svc->state = STATE_REMOVED;
         svc->ignore_logged = false;
-        return LD_ACT_FREE | LD_ACT_CANCEL_TIMERS;
-    case LD_STATE_SPAWNING:
+        return ACT_FREE | ACT_CANCEL_TIMERS;
+    case STATE_SPAWNING:
         svc->remove_requested = true;
-        return LD_ACT_NONE;
-    case LD_STATE_RUNNING:
-        svc->state = LD_STATE_EXITING;
+        return ACT_NONE;
+    case STATE_RUNNING:
+        svc->state = STATE_EXITING;
         svc->stop_requested = true;
         svc->remove_requested = true;
         clear_pending(svc);
         svc->ignore_logged = false;
         svc->exit_deadline_ms =
             svc->def.exit_timeout_ms > 0 ? arg->now_ms + svc->def.exit_timeout_ms : 0;
-        return LD_ACT_SIGTERM |
-               (svc->exit_deadline_ms > 0 ? LD_ACT_ARM_EXIT_TIMEOUT : LD_ACT_CANCEL_TIMERS);
-    case LD_STATE_EXITING:
+        return ACT_SIGTERM | (svc->exit_deadline_ms > 0 ? ACT_ARM_EXIT_TIMEOUT : ACT_CANCEL_TIMERS);
+    case STATE_EXITING:
         svc->remove_requested = true;
-        return LD_ACT_NONE;
-    case LD_STATE_REMOVED:
-        set_ignored(svc, LD_EV_REMOVE, log);
-        return LD_ACT_NONE;
+        return ACT_NONE;
+    case STATE_REMOVED:
+        set_ignored(svc, EV_REMOVE, log);
+        return ACT_NONE;
     }
-    return LD_ACT_NONE;
+    return ACT_NONE;
 }
 
 static uint32_t handle_demand(struct service *svc, enum event event, struct log *log)
 {
     switch (svc->state) {
-    case LD_STATE_LOADED:
+    case STATE_LOADED:
         return enter_waiting(svc);
-    case LD_STATE_WAITING:
+    case STATE_WAITING:
         svc->pending_start = true;
-        return LD_ACT_NONE;
-    case LD_STATE_SPAWNING:
-    case LD_STATE_RUNNING:
-    case LD_STATE_EXITING:
-    case LD_STATE_THROTTLED:
+        return ACT_NONE;
+    case STATE_SPAWNING:
+    case STATE_RUNNING:
+    case STATE_EXITING:
+    case STATE_THROTTLED:
         svc->pending_start = true;
-        return LD_ACT_NONE;
-    case LD_STATE_DISABLED:
-    case LD_STATE_REMOVED:
+        return ACT_NONE;
+    case STATE_DISABLED:
+    case STATE_REMOVED:
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
+        return ACT_NONE;
     }
-    return LD_ACT_NONE;
+    return ACT_NONE;
 }
 
 uint32_t service_event(struct service *svc, enum event event, const struct event_arg *arg,
@@ -939,117 +935,117 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         arg = &zero_arg;
     }
     switch (event) {
-    case LD_EV_LOAD:
+    case EV_LOAD:
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_START:
+        return ACT_NONE;
+    case EV_START:
         switch (svc->state) {
-        case LD_STATE_LOADED:
+        case STATE_LOADED:
             if (svc->spent) {
                 set_ignored(svc, event, log);
-                return LD_ACT_NONE;
+                return ACT_NONE;
             }
             return enter_waiting(svc);
-        case LD_STATE_WAITING:
-            return LD_ACT_NONE;
-        case LD_STATE_SPAWNING:
-            svc->state = LD_STATE_WAITING;
+        case STATE_WAITING:
+            return ACT_NONE;
+        case STATE_SPAWNING:
+            svc->state = STATE_WAITING;
             svc->pending_start = true;
             svc->ignore_logged = false;
-            return LD_ACT_CANCEL_TIMERS;
-        case LD_STATE_RUNNING:
+            return ACT_CANCEL_TIMERS;
+        case STATE_RUNNING:
             svc->pending_start = true;
-            return LD_ACT_NONE;
-        case LD_STATE_EXITING:
+            return ACT_NONE;
+        case STATE_EXITING:
             svc->pending_start = true;
-            return LD_ACT_NONE;
-        case LD_STATE_THROTTLED:
+            return ACT_NONE;
+        case STATE_THROTTLED:
             svc->pending_start = true;
-            return LD_ACT_NONE;
-        case LD_STATE_DISABLED:
-        case LD_STATE_REMOVED:
+            return ACT_NONE;
+        case STATE_DISABLED:
+        case STATE_REMOVED:
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
-        return LD_ACT_NONE;
-    case LD_EV_SPAWN_OK:
+        return ACT_NONE;
+    case EV_SPAWN_OK:
         return handle_spawn_ok(svc, arg, log);
-    case LD_EV_SPAWN_FAIL:
+    case EV_SPAWN_FAIL:
         return handle_spawn_fail(svc, arg, log);
-    case LD_EV_EXIT:
+    case EV_EXIT:
         return handle_exit(svc, arg, log);
-    case LD_EV_STOP:
+    case EV_STOP:
         return handle_stop(svc, arg, log);
-    case LD_EV_SIGTERM_TIMEOUT:
-        if (svc->state == LD_STATE_EXITING) {
+    case EV_SIGTERM_TIMEOUT:
+        if (svc->state == STATE_EXITING) {
             if (!svc->killed_by_us) {
-                log_message(log, LD_LOG_NOTE, "%s: did not exit on SIGTERM; sending SIGKILL",
+                log_message(log, LOG_NOTE, "%s: did not exit on SIGTERM; sending SIGKILL",
                             svc->def.label);
                 svc->killed_by_us = true;
             }
             svc->ignore_logged = false;
-            return LD_ACT_SIGKILL;
+            return ACT_SIGKILL;
         }
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_THROTTLE_EXPIRED:
-        if (svc->state == LD_STATE_THROTTLED) {
+        return ACT_NONE;
+    case EV_THROTTLE_EXPIRED:
+        if (svc->state == STATE_THROTTLED) {
             if (!disabled_now(svc) && wanted(svc)) {
                 return enter_waiting(svc);
             }
             return settle_idle(svc);
         }
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_CHECK_IN:
-        if (svc->state == LD_STATE_RUNNING) {
+        return ACT_NONE;
+    case EV_CHECK_IN:
+        if (svc->state == STATE_RUNNING) {
             svc->ignore_logged = false;
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_MESSAGE:
-        if (svc->state == LD_STATE_DISABLED || svc->state == LD_STATE_REMOVED) {
+        return ACT_NONE;
+    case EV_MESSAGE:
+        if (svc->state == STATE_DISABLED || svc->state == STATE_REMOVED) {
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
         return handle_demand(svc, event, log);
-    case LD_EV_SOCKET:
-    case LD_EV_TIMER:
-    case LD_EV_PATH:
+    case EV_SOCKET:
+    case EV_TIMER:
+    case EV_PATH:
         return handle_demand(svc, event, log);
-    case LD_EV_KEEPALIVE: {
+    case EV_KEEPALIVE: {
         bool on = arg->retry;
 
         svc->keep_alive_demand = on;
         switch (svc->state) {
-        case LD_STATE_LOADED:
-            return on ? enter_waiting(svc) : LD_ACT_NONE;
-        case LD_STATE_WAITING:
+        case STATE_LOADED:
+            return on ? enter_waiting(svc) : ACT_NONE;
+        case STATE_WAITING:
             if (on)
-                return LD_ACT_NONE;
+                return ACT_NONE;
             return settle_idle(svc);
-        case LD_STATE_SPAWNING:
+        case STATE_SPAWNING:
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
-        case LD_STATE_RUNNING:
-            return LD_ACT_NONE;
-        case LD_STATE_EXITING:
+            return ACT_NONE;
+        case STATE_RUNNING:
+            return ACT_NONE;
+        case STATE_EXITING:
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
-        case LD_STATE_THROTTLED:
+            return ACT_NONE;
+        case STATE_THROTTLED:
             if (on)
                 return enter_waiting(svc);
             return settle_idle(svc);
-        case LD_STATE_DISABLED:
-        case LD_STATE_REMOVED:
+        case STATE_DISABLED:
+        case STATE_REMOVED:
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
-        return LD_ACT_NONE;
+        return ACT_NONE;
     }
-    case LD_EV_ENABLE:
-        if (svc->state == LD_STATE_DISABLED) {
+    case EV_JOB_ENABLE:
+        if (svc->state == STATE_DISABLED) {
             svc->disabled_flag = false;
             svc->disabled_by_override = false;
             svc->def.disabled = false;
@@ -1057,69 +1053,69 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             if (svc->def.run_at_load) {
                 return enter_waiting(svc);
             }
-            svc->state = LD_STATE_LOADED;
-            return LD_ACT_NONE;
+            svc->state = STATE_LOADED;
+            return ACT_NONE;
         }
-        if (svc->state == LD_STATE_LOADED || svc->state == LD_STATE_WAITING) {
+        if (svc->state == STATE_LOADED || svc->state == STATE_WAITING) {
             svc->ignore_logged = false;
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_DISABLE:
+        return ACT_NONE;
+    case EV_JOB_DISABLE:
         switch (svc->state) {
-        case LD_STATE_LOADED:
+        case STATE_LOADED:
             svc->disabled_flag = true;
             clear_pending(svc);
-            svc->state = LD_STATE_DISABLED;
+            svc->state = STATE_DISABLED;
             svc->ignore_logged = false;
-            return LD_ACT_CANCEL_TIMERS;
-        case LD_STATE_WAITING:
+            return ACT_CANCEL_TIMERS;
+        case STATE_WAITING:
             svc->disabled_flag = true;
             clear_pending(svc);
-            svc->state = LD_STATE_DISABLED;
+            svc->state = STATE_DISABLED;
             svc->ignore_logged = false;
-            return LD_ACT_CANCEL_TIMERS;
-        case LD_STATE_SPAWNING:
-        case LD_STATE_RUNNING:
-        case LD_STATE_EXITING:
+            return ACT_CANCEL_TIMERS;
+        case STATE_SPAWNING:
+        case STATE_RUNNING:
+        case STATE_EXITING:
             svc->disabled_flag = true;
             svc->ignore_logged = false;
-            return LD_ACT_NONE;
-        case LD_STATE_THROTTLED:
+            return ACT_NONE;
+        case STATE_THROTTLED:
             svc->disabled_flag = true;
             clear_pending(svc);
-            svc->state = LD_STATE_DISABLED;
+            svc->state = STATE_DISABLED;
             svc->ignore_logged = false;
-            return LD_ACT_CANCEL_TIMERS;
-        case LD_STATE_DISABLED:
+            return ACT_CANCEL_TIMERS;
+        case STATE_DISABLED:
             svc->disabled_flag = true;
             svc->ignore_logged = false;
-            return LD_ACT_NONE;
-        case LD_STATE_REMOVED:
+            return ACT_NONE;
+        case STATE_REMOVED:
             set_ignored(svc, event, log);
-            return LD_ACT_NONE;
+            return ACT_NONE;
         }
-        return LD_ACT_NONE;
-    case LD_EV_REMOVE:
+        return ACT_NONE;
+    case EV_REMOVE:
         return handle_remove(svc, arg, log);
-    case LD_EV_SHUTDOWN:
+    case EV_SHUTDOWN:
         set_ignored(svc, event, log);
-        return LD_ACT_NONE;
-    case LD_EV_UNKNOWN:
-    case LD_EV_COUNT:
-        set_ignored(svc, LD_EV_UNKNOWN, log);
-        return LD_ACT_NONE;
+        return ACT_NONE;
+    case EV_UNKNOWN:
+    case EV_COUNT:
+        set_ignored(svc, EV_UNKNOWN, log);
+        return ACT_NONE;
     }
-    return LD_ACT_NONE;
+    return ACT_NONE;
 }
 
 uint64_t service_next_deadline(const struct service *svc)
 {
-    if (svc->state == LD_STATE_THROTTLED) {
+    if (svc->state == STATE_THROTTLED) {
         return svc->throttle_deadline_ms;
     }
-    if (svc->state == LD_STATE_EXITING && svc->exit_deadline_ms > 0) {
+    if (svc->state == STATE_EXITING && svc->exit_deadline_ms > 0) {
         return svc->exit_deadline_ms;
     }
     return 0;

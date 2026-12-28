@@ -21,7 +21,7 @@
 #define JOBWIRE_MAX_STRING 65536u
 #define JOBWIRE_MAX_ARGS 256u
 #define JOBWIRE_MAX_ENV 512u
-#define JOBWIRE_FAIL_PREFIX "GXFAIL "
+#define JOBWIRE_FAIL_PREFIX "JOBFAIL "
 
 struct jobwire_alloc {
     void *ctx;
@@ -106,7 +106,7 @@ void jobwire_spec_free(const struct jobwire_alloc *mem, struct jobwire_spec *spe
 int jobwire_read_fd(int fd, const struct jobwire_alloc *mem, unsigned char **bytes, size_t *length);
 int jobwire_write_all(int fd, const unsigned char *bytes, size_t length);
 
-/* The failure record is one line: "GXFAIL <step> <errno>\n". Both return 0
+/* The failure record is one line: "JOBFAIL <step> <errno>\n". Both return 0
  * on success; format returns the length or -1, parse returns 0 or -1. */
 int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity);
 int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,

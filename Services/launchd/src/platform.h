@@ -15,18 +15,18 @@
 #include "launchd.h"
 
 enum wake {
-    LD_WAKE_SIGNAL = 1u << 0,
-    LD_WAKE_CHILD = 1u << 1,
-    LD_WAKE_TIMER = 1u << 2,
-    LD_WAKE_SOCKET = 1u << 3,
-    LD_WAKE_MESSAGE = 1u << 4,
+    WAKE_SIGNAL = 1u << 0,
+    WAKE_CHILD = 1u << 1,
+    WAKE_TIMER = 1u << 2,
+    WAKE_SOCKET = 1u << 3,
+    WAKE_MESSAGE = 1u << 4,
 };
 
 enum dir_entry_type {
-    LD_ENTRY_FILE,
-    LD_ENTRY_LINK,
-    LD_ENTRY_DIR,
-    LD_ENTRY_OTHER,
+    ENTRY_FILE,
+    ENTRY_LINK,
+    ENTRY_DIR,
+    ENTRY_OTHER,
 };
 
 struct dir_entry {
@@ -74,7 +74,7 @@ struct platform {
 
     /*
      * Non-blocking: returns when at least one event is ready or timeout_ms
-     * elapsed; sets *events to the LD_WAKE_* bits (may be 0 on timeout).
+     * elapsed; sets *events to the WAKE_* bits (may be 0 on timeout).
      */
     void (*wait_events)(void *ctx, uint32_t events, int timeout_ms, uint32_t *woken);
     /* Returns the next pending signal number, or 0 when none is pending. */

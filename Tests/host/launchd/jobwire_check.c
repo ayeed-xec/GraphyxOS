@@ -149,7 +149,7 @@ static void test_failure_record(void)
     char rec[64];
     char expected[64];
     enum jobwire_step step = JOBWIRE_STEP_REQUEST;
-    const char *bad = "GXFAIL nosuch 1\n";
+    const char *bad = "JOBFAIL nosuch 1\n";
     int err = 0;
     int n;
 
@@ -161,11 +161,12 @@ static void test_failure_record(void)
     CHECK_INT(jobwire_parse_failure((const unsigned char *)rec, strlen(rec), &step, &err), 0);
     CHECK(step == JOBWIRE_STEP_USER);
     CHECK_INT(err, EPERM);
-    CHECK(jobwire_parse_failure((const unsigned char *)"GXFAIL user 1\nX",
-                                strlen("GXFAIL user 1\nX"), &step, &err) != 0);
+    CHECK(jobwire_parse_failure((const unsigned char *)"JOBFAIL user 1\nX",
+                                strlen("JOBFAIL user 1\nX"), &step, &err) != 0);
     CHECK(jobwire_parse_failure((const unsigned char *)"nope", 4, &step, &err) != 0);
     CHECK(jobwire_parse_failure((const unsigned char *)bad, strlen(bad), &step, &err) != 0);
-    CHECK(jobwire_parse_failure((const unsigned char *)"GXFAIL user\n", 12, &step, &err) != 0);
+    CHECK(jobwire_parse_failure((const unsigned char *)"JOBFAIL user\n", strlen("JOBFAIL user\n"),
+                                &step, &err) != 0);
     CHECK(jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, rec, 4) < 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_ROOT), "root") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_EXEC), "exec") == 0);

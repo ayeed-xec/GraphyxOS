@@ -4,7 +4,7 @@
 /*
  * Builds the spawn request for one job from its definition: the inherited
  * environment taken from the platform, with the job's EnvironmentVariables
- * replacing entries of the same name, and PATH defaulting to LD_DEFAULT_PATH
+ * replacing entries of the same name, and PATH defaulting to DEFAULT_PATH
  * when neither sets it.
  */
 
@@ -14,14 +14,14 @@
 #include <errno.h>
 #include <string.h>
 
-#define LD_ENV_MAX (LD_MAX_ENV * 2)
+#define ENV_MAX (MAX_ENV * 2)
 
 static char *env_dup(const struct alloc *mem, const char *s)
 {
     size_t len = strlen(s);
     char *out;
 
-    if (len + 1 > LD_MAX_STRING) {
+    if (len + 1 > MAX_STRING) {
         return NULL;
     }
     out = mem->alloc(mem->ctx, len + 1);
@@ -80,11 +80,11 @@ int spawn_request_build(const struct platform *platform, const struct definition
 
     memset(req, 0, sizeof(*req));
     if (base != NULL) {
-        while (base[nbase] != NULL && nbase < LD_ENV_MAX) {
+        while (base[nbase] != NULL && nbase < ENV_MAX) {
             nbase++;
         }
     }
-    envp = mem.alloc(mem.ctx, (LD_ENV_MAX + 2) * sizeof(char *));
+    envp = mem.alloc(mem.ctx, (ENV_MAX + 2) * sizeof(char *));
     if (envp == NULL) {
         return ENOMEM;
     }
@@ -94,7 +94,7 @@ int spawn_request_build(const struct platform *platform, const struct definition
         if (overrides(def, base[i])) {
             continue;
         }
-        if (count >= LD_ENV_MAX) {
+        if (count >= ENV_MAX) {
             error = E2BIG;
             goto fail;
         }
@@ -107,7 +107,7 @@ int spawn_request_build(const struct platform *platform, const struct definition
         envp[count] = NULL;
     }
     for (i = 0; i < def->nenvp; i++) {
-        if (count >= LD_ENV_MAX) {
+        if (count >= ENV_MAX) {
             error = E2BIG;
             goto fail;
         }
@@ -120,11 +120,11 @@ int spawn_request_build(const struct platform *platform, const struct definition
         envp[count] = NULL;
     }
     if (!has_path(envp, count)) {
-        if (count >= LD_ENV_MAX) {
+        if (count >= ENV_MAX) {
             error = E2BIG;
             goto fail;
         }
-        envp[count] = env_dup(&mem, "PATH=" LD_DEFAULT_PATH);
+        envp[count] = env_dup(&mem, "PATH=" DEFAULT_PATH);
         if (envp[count] == NULL) {
             error = ENOMEM;
             goto fail;
