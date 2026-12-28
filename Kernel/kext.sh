@@ -21,6 +21,11 @@ includes=()
 defines=()
 cflags=()
 private_first=0
+no_module=0
+first=()
+excludes=()
+extra=()
+warnings_on=(-Wall -Wextra -Werror)
 while [ "$#" -gt 0 ]; do
     case $1 in
         --arch) arch=${2:-}; shift 2 ;;
@@ -30,11 +35,16 @@ while [ "$#" -gt 0 ]; do
         --out) out=${2:-}; shift 2 ;;
         --xnu-src) xnu_src=${2:-}; shift 2 ;;
         --module) module=${2:-}; shift 2 ;;
+        --no-module) no_module=1; shift ;;
         --library-src) libraries+=("${2:-}"); shift 2 ;;
         --include) includes+=(-I"${2:-}"); shift 2 ;;
         --define) defines+=(-D"${2:-}"); shift 2 ;;
         --cflag) cflags+=("${2:-}"); shift 2 ;;
         --private-first) private_first=1; shift ;;
+        --include-first) first+=(-I"${2:-}"); shift 2 ;;
+        --exclude) excludes+=("${2:-}"); shift 2 ;;
+        --source) extra+=("${2:-}"); shift 2 ;;
+        --vendored) warnings_on=(); shift ;;
         *) echo "error: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -59,6 +69,25 @@ for library in "${libraries[@]+"${libraries[@]}"}"; do
     [ -d "$library" ] || { echo "error: source directory $library is missing" >&2; exit 1; }
     sources+=("$library"/*.c)
 done
+sources+=("${extra[@]+"${extra[@]}"}")
+# A vendored folder may hold a file that another one includes, not a unit.
+for exclude in "${excludes[@]+"${excludes[@]}"}"; do
+    [ -f "$src/$exclude" ] || { echo "error: --exclude $exclude is not in $src" >&2; exit 1; }
+    kept=()
+    for source in "${sources[@]}"; do
+        [ "$source" = "$src/$exclude" ] || kept+=("$source")
+    done
+    sources=("${kept[@]}")
+done
+# The kmod carries the identity the kext's own Info.plist gives it.
+plist_string() {
+    local value
+    value=$(sed -n "/^\t<key>$1<\/key>/{n;s/^\t<string>\(.*\)<\/string>\$/\1/p;}" "$plist")
+    [ -n "$value" ] || { echo "error: $plist has no $1" >&2; exit 1; }
+    printf '%s\n' "$value"
+}
+bundle_id=$(plist_string CFBundleIdentifier)
+bundle_version=$(plist_string CFBundleVersion)
 # The paths are used from here and handed to a linker that resolves relative
 # -o and member names against its own working directory: pin them now.
 kframework=$(cd "$kframework" && pwd -P)
@@ -87,6 +116,7 @@ if [ "$private_first" = 1 ]; then
 else
     fw_inc=(-I"$kframework/Headers" -I"$kframework/PrivateHeaders")
 fi
+fw_inc=("${first[@]+"${first[@]}"}" "${fw_inc[@]}")
 # arm64 kexts run from the guarded kext text range (arm_vm_init.c maps
 # __PLK_TEXT_EXEC with BTI): every indirect branch target needs a landing pad
 # (ADR-167, Tools/ci/check-bti.sh).
@@ -109,6 +139,8 @@ mkdir -p "$objdir" "$out/Contents/MacOS"
 # tree (design-kernel-collection 9). EXTERNAL_HEADERS completes the header
 # root (design-platform-kexts 2.10).
 objs=()
+pids=()
+jobs=$(getconf _NPROCESSORS_ONLN)
 for source in "${sources[@]}"; do
     [ -e "$source" ] || continue
     base=$(basename "$source")
@@ -136,19 +168,42 @@ for source in "${sources[@]}"; do
         "${xnu_inc[@]}" -I"$root/Kernel/xnu/EXTERNAL_HEADERS" -I"$src/include" \
         "${includes[@]}" "${defines[@]}" "${cflags[@]}" \
         -isystem "$root/Libraries/TargetConditionals/include" \
-        -isystem "$clang_res/include" -Wall -Wextra -Werror \
-        "${warnings[@]+"${warnings[@]}"}" -c "$source" -o "$obj"
+        -isystem "$clang_res/include" "${warnings_on[@]+"${warnings_on[@]}"}" \
+        "${warnings[@]+"${warnings[@]}"}" -c "$source" -o "$obj" &
+    pids+=("$!")
     objs+=("$obj")
+    if [ "${#pids[@]}" -ge "$jobs" ]; then
+        wait "${pids[0]}"
+        pids=("${pids[@]:1}")
+    fi
+done
+for pid in "${pids[@]+"${pids[@]}"}"; do
+    wait "$pid"
 done
 [ "${#objs[@]}" -gt 0 ] || { echo "error: no sources under $src" >&2; exit 1; }
 
 kmod_info_c=$objdir/kmod_info.c
-printf '%s\n' \
-    '#include <mach/kmod.h>' \
-    "extern kern_return_t ${module}_start(struct kmod_info *ki, void *data);" \
-    "extern kern_return_t ${module}_stop(struct kmod_info *ki, void *data);" \
-    "KMOD_EXPLICIT_DECL(org.graphyx.driver.$name, \"1.0.0\", ${module}_start, ${module}_stop);" \
-    >"$kmod_info_c"
+runtime=(cplus_start cplus_stop)
+if [ "$no_module" = 1 ]; then
+    # A kext of classes alone has no functions of its own to start and stop, so
+    # the runtime's do it, as they do for Xcode's empty MODULE_START.
+    runtime+=(c_start c_stop)
+    printf '%s\n' \
+        '#include <mach/kmod.h>' \
+        'extern kern_return_t _start(struct kmod_info *ki, void *data);' \
+        'extern kern_return_t _stop(struct kmod_info *ki, void *data);' \
+        'kmod_start_func_t *_realmain;' \
+        'kmod_stop_func_t *_antimain;' \
+        "KMOD_EXPLICIT_DECL($bundle_id, \"$bundle_version\", _start, _stop);" \
+        >"$kmod_info_c"
+else
+    printf '%s\n' \
+        '#include <mach/kmod.h>' \
+        "extern kern_return_t ${module}_start(struct kmod_info *ki, void *data);" \
+        "extern kern_return_t ${module}_stop(struct kmod_info *ki, void *data);" \
+        "KMOD_EXPLICIT_DECL($bundle_id, \"$bundle_version\", ${module}_start, ${module}_stop);" \
+        >"$kmod_info_c"
+fi
 clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
         "${arch_flags[@]+"${arch_flags[@]}"}" \
     -fno-builtin -fno-common -DKERNEL -DKERNEL_PRIVATE -DAPPLE -DNeXT -DPRIVATE \
@@ -159,7 +214,7 @@ clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
     -isystem "$clang_res/include" -Wall -Wextra -Werror \
     -c "$kmod_info_c" -o "$objdir/kmod_info.o"
 objs+=("$objdir/kmod_info.o")
-for start in cplus_start cplus_stop; do
+for start in "${runtime[@]}"; do
     obj=$objdir/$start.o
     clang --target="$arch"-apple-macos26.5 -mkernel -fapple-kext -nostdinc \
         "${arch_flags[@]+"${arch_flags[@]}"}" \
