@@ -107,6 +107,22 @@ Tests/host/libxpc_plist/cases.bin
 Tests/images/launchd/plists/org.graphyx.init.plist
 Tests/images/launchd/plists/org.graphyx.job.plist
 Tests/images/launchd/plists/org.graphyx.throttle.plist
+Tests/images/launchd/plists/org.graphyx.crash.plist
+Tests/images/launchd/plists/org.graphyx.disabled.plist
+Tests/images/launchd/plists/org.graphyx.keys.plist
+Tests/images/launchd/plists/org.graphyx.once.plist
+Tests/images/launchd/plists/org.graphyx.orphan-abandon.plist
+Tests/images/launchd/plists/org.graphyx.orphan.plist
+Tests/images/launchd/plists/org.graphyx.reader.plist
+Tests/images/launchd/plists/org.graphyx.rootexec.plist
+Tests/images/launchd/plists/org.graphyx.rootmissing.plist
+Tests/images/launchd/plists/org.graphyx.stopper.plist
+Tests/images/launchd/plists/org.graphyx.stubborn.plist
+Tests/images/launchd/plists/org.graphyx.workmissing.plist
+
+# The stdin content the keys job reads whole through redirection; a header
+# would change the bytes the job sees.
+Tests/images/launchd/data/stdin.txt
 
 # Unicode Character Database 17.0.0 files copied whole from
 # unicode-org/unicodetools (Tools/forge/data/unicode/PROVENANCE); the LICENSE
