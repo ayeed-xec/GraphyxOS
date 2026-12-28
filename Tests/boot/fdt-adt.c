@@ -324,15 +324,18 @@ int main(int argc, char **argv)
     check(n != NULL && prop_is_string(n, "method", "hvc"), "/arm-io/psci method is hvc");
     n = adt_path(tree, end, "pcie@4010000000");
     const uint64_t ecam[2] = {0x4010000000ull, 0x10000000ull};
-    const uint64_t windows[12] = {PCI_SPACE_IO,    0,
-                                  0x3eff0000ull,   0x10000ull,
-                                  PCI_SPACE_MEM32, 0x10000000ull,
-                                  0x10000000ull,   0x2eff0000ull,
-                                  PCI_SPACE_MEM64, 0x8000000000ull,
-                                  0x8000000000ull, 0x8000000000ull};
+    /* {space, PCI address, CPU address, size}, low cells first. */
+    static const uint32_t windows[21] = {
+        PCI_SPACE_IO,    0,          0,    0x3eff0000, 0,    0x10000,    0,
+        PCI_SPACE_MEM32, 0x10000000, 0,    0x10000000, 0,    0x2eff0000, 0,
+        PCI_SPACE_MEM64, 0,          0x80, 0,          0x80, 0,          0x80};
+    const uint8_t *window_cells = n == NULL ? NULL : adt_prop(n, "ranges", &len);
+    int same = window_cells != NULL && len == sizeof(windows);
+    for (uint32_t i = 0; same && i < 21; i++)
+        same = le32(window_cells + 4 * i) == windows[i];
     check(n != NULL && prop_is_string(n, "compatible", "pci-host-ecam-generic") &&
-              prop_is_u64s(n, "ecam", ecam, 2) && prop_is_u64s(n, "ranges", windows, 12) &&
-              prop_is_u32(n, "domain-id", 0),
+              prop_is_u64s(n, "ecam", ecam, 2) && same && prop_is_u32(n, "#address-cells", 3) &&
+              prop_is_u32(n, "#size-cells", 2) && prop_is_u32(n, "domain-id", 0),
           "/pcie@4010000000 has the configuration space and the three windows");
     const uint8_t *cells = n == NULL ? NULL : adt_prop(n, "bus-range", &len);
     check(cells != NULL && len == 8 && le32(cells) == 0 && le32(cells + 4) == 255,

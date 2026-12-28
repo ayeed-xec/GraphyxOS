@@ -17,8 +17,11 @@
  *   domain-id   u32, the segment
  *   bus-range   u32 {first, last}
  *   ecam        u64 {address of the first bus's configuration space, size}
- *   ranges      u64 {space, PCI address, CPU address, size} for each window;
- *               space is the first cell of the Devicetree PCI bus binding
+ *   ranges      seven cells {space, PCI address, CPU address, size} for each
+ *               window, addresses and sizes with the low cell first. space is
+ *               the first cell of the Devicetree PCI bus binding. IOKit finds the
+ *               addresses of the devices with it (IODTResolveAddressCell), so
+ *               #address-cells is 3 and #size-cells is 2
  *   msi-map     u32 {requester id, phandle, device id, count}, when the
  *               firmware gives one
  */
@@ -30,6 +33,7 @@
 #define PCI_SPACE_PREFETCH 0x40000000u
 
 #define PCI_MAX_WINDOWS 8u
+#define PCI_RANGE_CELLS 7u
 #define PCI_MAX_HOSTS 4u
 // More than any root bridge's descriptors: a bus range and eight windows are 416 bytes.
 #define PCI_RESOURCES_MAX 1024u

@@ -96,18 +96,25 @@ int pci_host_node(struct device_tree *dt, int parent, const struct pci_host *hos
         return -1;
     const uint32_t bus[2] = {host->bus_start, host->bus_end};
     const uint64_t ecam[2] = {host->ecam, host->ecam_size};
-    uint64_t ranges[PCI_MAX_WINDOWS * 4];
+    uint32_t ranges[PCI_MAX_WINDOWS * PCI_RANGE_CELLS];
     for (uint32_t i = 0; i < host->window_count; i++) {
-        ranges[i * 4] = host->windows[i].space;
-        ranges[i * 4 + 1] = host->windows[i].pci;
-        ranges[i * 4 + 2] = host->windows[i].cpu;
-        ranges[i * 4 + 3] = host->windows[i].size;
+        const struct pci_range *window = &host->windows[i];
+        const uint64_t values[3] = {window->pci, window->cpu, window->size};
+        uint32_t *cells = &ranges[i * PCI_RANGE_CELLS];
+
+        cells[0] = window->space;
+        for (uint32_t v = 0; v < 3; v++) {
+            cells[1 + 2 * v] = (uint32_t)values[v];
+            cells[2 + 2 * v] = (uint32_t)(values[v] >> 32);
+        }
     }
     int bad = dt_string(dt, node, "compatible", "pci-host-ecam-generic");
     bad |= dt_u32(dt, node, "domain-id", host->segment);
     bad |= dt_prop(dt, node, "bus-range", bus, sizeof(bus));
     bad |= dt_prop(dt, node, "ecam", ecam, sizeof(ecam));
-    bad |= dt_prop(dt, node, "ranges", ranges, host->window_count * 32u);
+    bad |= dt_u32(dt, node, "#address-cells", 3);
+    bad |= dt_u32(dt, node, "#size-cells", 2);
+    bad |= dt_prop(dt, node, "ranges", ranges, host->window_count * PCI_RANGE_CELLS * 4u);
     if (host->msi_map[3] != 0)
         bad |= dt_prop(dt, node, "msi-map", host->msi_map, sizeof(host->msi_map));
     return bad ? -1 : 0;
