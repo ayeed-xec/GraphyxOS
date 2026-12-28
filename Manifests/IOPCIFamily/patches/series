@@ -6,3 +6,4 @@
 0001-acpi-support-needs-ioacpifamily.patch
 0002-dart-functions-need-iodartfamily.patch
 0003-return-values-match-the-functions.patch
+0004-windows-above-4g-a-host-bridge-reports.patch

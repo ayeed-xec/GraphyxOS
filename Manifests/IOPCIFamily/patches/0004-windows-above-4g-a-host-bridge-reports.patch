@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the configurator turns addresses above 4 GiB off under a hypervisor and on
+#      arm64, where it had no description of the host bridge's windows. Our loader
+#      describes them (ADR-201), and firmware puts 64-bit registers there: moved
+#      below 4 GiB they may not fit, and the device is lost.
+# fate: stays while host bridges come from the loader's description.
+--- a/IOPCIConfigurator.cpp
++++ b/IOPCIConfigurator.cpp
+@@ -627,13 +627,21 @@
+         }
+     }
+ 
++    // A host bridge that reports a window above 4 GiB decodes there.
++    bool report64 = false;
++    for (int type = 0; type < kIOPCIResourceTypeCount; type++)
++        for (IOPCIRange * window = hostBridge->reserved->rangeLists[type]; window; window = window->next)
++            report64 |= (0 != (window->start >> 32));
++
+     space.bits = 0;
+     fRootVendorProduct = configRead32(bridge, kIOPCIConfigVendorID, &space);
+ #if defined(__i386__) || defined(__x86_64__)
+     if ( (0x27A08086 == fRootVendorProduct)
+       || (0x27AC8086 == fRootVendorProduct)
+       || (0x25C08086 == fRootVendorProduct)
+-      || (CPUID_FEATURE_VMM & cpuid_features()))
++      || (!report64 && (CPUID_FEATURE_VMM & cpuid_features())))
++#else
++    if (!report64)
+ #endif
+         fFlags &= ~kIOPCIConfiguratorPFM64;
+     DLOG("root id 0x%x, flags 0x%x\n", fRootVendorProduct, (int) fFlags);
