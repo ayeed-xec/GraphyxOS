@@ -5,7 +5,8 @@
  * /usr/libexec/xpcproxy: the child-side half of launchd's job setup.
  * launchd spawns xpcproxy as root with the job's descriptor inherited at
  * JOBWIRE_FD (close-on-exec) and with the coalition, ports, process type,
- * process group and signal attributes of the job already applied. xpcproxy
+ * session and process group and signal attributes of the job already
+ * applied. xpcproxy
  * reads the request, applies the attributes that xnu does not expose to
  * posix_spawn, and replaces itself with the job through
  * POSIX_SPAWN_SETEXEC so the process id never changes.

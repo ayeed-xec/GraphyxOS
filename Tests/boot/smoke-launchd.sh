@@ -16,6 +16,7 @@
 #   org.graphyx.once         LaunchOnlyOnce with KeepAlive runs exactly once
 #   org.graphyx.orphan       AbandonProcessGroup false: its child is killed
 #   org.graphyx.orphan-abandon  AbandonProcessGroup true: its child survives
+#   org.graphyx.session     each job is a session and process group leader
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
@@ -128,6 +129,14 @@ boot() {
 		'^job: ok argc=3 umask=022 env=merged$' \
 		'^job: arg 2 \[two words\]$' \
 		'^job: fail argc=2 umask=022 env=\(unset\)$'
+
+	# Each job is a session and process group leader of its own.
+	expect_in_order "$log" \
+		'^\[I\] launchd: org\.graphyx\.session: starting$' \
+		'^\[I\] launchd: org\.graphyx\.session: started pid [0-9]+$' \
+		'^job: session sid=self pgrp=self$' \
+		'^\[N\] launchd: org\.graphyx\.session: exited with status 0$'
+
 
 	# Every L1 key, read inside the keys job and copied out by the reader.
 	expect_in_order "$log" \

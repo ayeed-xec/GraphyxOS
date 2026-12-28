@@ -153,7 +153,8 @@ root-only steps and replaces itself with the job by
 `posix_spawn(POSIX_SPAWN_SETEXEC)`, so the pid does not change.
 
 Spawn attributes launchd sets on `/usr/libexec/xpcproxy`:
-`POSIX_SPAWN_SETPGROUP` (group 0 = its own pid), `POSIX_SPAWN_SETSIGDEF`
+`POSIX_SPAWN_SETSID` (its own session and process group, id equal to its pid),
+`POSIX_SPAWN_SETPGROUP` (group 0), `POSIX_SPAWN_SETSIGDEF`
 (every signal except SIGKILL/SIGSTOP), `POSIX_SPAWN_SETSIGMASK` (empty), the
 plist's `ProcessType`, `POSIX_SPAWN_CLOEXEC_DEFAULT`, a resource coalition
 (`posix_spawnattr_setcoalition_np`; one shared jobs coalition in L1,

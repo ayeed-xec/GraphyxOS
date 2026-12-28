@@ -275,6 +275,20 @@ int main(int argc, char **argv)
         printf("job: arg %d [%s]\n", i, argv[i]);
     }
     fflush(stdout);
+    if (strcmp(tag, "session") == 0) {
+        pid_t self = getpid();
+        pid_t sid = getsid(0);
+        pid_t pgrp = getpgrp();
+
+        if (sid == self && pgrp == self) {
+            printf("job: session sid=self pgrp=self\n");
+            fflush(stdout);
+            return 0;
+        }
+        printf("job: session sid=%d pgrp=%d pid=%d mismatch\n", (int)sid, (int)pgrp, (int)self);
+        fflush(stdout);
+        return 1;
+    }
     if (strcmp(tag, "fail") == 0) {
         return 3;
     }

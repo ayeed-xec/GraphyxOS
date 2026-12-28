@@ -47,6 +47,9 @@
 #ifndef POSIX_SPAWN_SETSIGMASK
 #define POSIX_SPAWN_SETSIGMASK 0x0008
 #endif
+#ifndef POSIX_SPAWN_SETSID
+#define POSIX_SPAWN_SETSID 0x0400
+#endif
 #ifndef POSIX_SPAWN_CLOEXEC_DEFAULT
 #define POSIX_SPAWN_CLOEXEC_DEFAULT 0x4000
 #endif
@@ -485,8 +488,8 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     posix_spawnattr_t attr;
     sigset_t def;
     sigset_t mask;
-    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK |
-                  POSIX_SPAWN_CLOEXEC_DEFAULT;
+    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF |
+                  POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
     static const char *const proxy_argv[] = {"/usr/libexec/xpcproxy", NULL};
     struct jobwire_spec spec;
     unsigned char *bytes = NULL;
