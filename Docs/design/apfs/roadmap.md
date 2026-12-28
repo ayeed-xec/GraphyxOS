@@ -37,8 +37,14 @@ only when its section 6 checks pass in CI.
     `Tests/host/apfs_core/btree_write.c` (full block accounting at every checkpoint).
     A split moves the fewest trailing records needed when one is not enough; our
     choice where the study only saw equal-sized records (`wp/apfs-p1`).
-  - [ ] P1b Object map updates, space manager, free queues, transactions and
-    checkpoints.
+  - [x] P1b-1 Space manager and free queues in memory (`Kernel/libapfs/src/spaceman.c`):
+    geometry per probes.md B.7, chunk bitmaps (LSB first), main and internal pool
+    queues released by age (T-33; pool T-3) and by amount (over 1/32, down to
+    1/64), our own metadata reserve, the pool bitmap ring, and the host model
+    `Tests/host/apfs_core/spaceman_model.c` (full block accounting after every
+    transaction). Not yet serialized to disk (`wp/apfs-p1`).
+  - [ ] P1b-2 Object map updates, on-disk space manager (spaceman object, CIBs and
+    CABs, pool bitmap ring, free-queue B-tree records), transactions and checkpoints.
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and

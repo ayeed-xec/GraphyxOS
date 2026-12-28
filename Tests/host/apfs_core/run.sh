@@ -24,6 +24,12 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-o "$dir/btree_write" \
 	"${units[@]}" "$root/Tests/host/apfs_core/btree_write.c"
 "$dir/btree_write"
+# Space manager core and free queues against a model, full accounting per checkpoint.
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
+	-I"$library/include" \
+	-o "$dir/spaceman_model" \
+	"${units[@]}" "$root/Tests/host/apfs_core/spaceman_model.c"
+"$dir/spaceman_model"
 
 image=""
 if command -v hdiutil >/dev/null 2>&1; then
