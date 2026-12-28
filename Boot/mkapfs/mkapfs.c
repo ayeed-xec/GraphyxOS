@@ -464,7 +464,13 @@ static void add_entry(struct records *r, uint64_t parent, const char *name, uint
     struct bytes key;
     struct bytes value = {.length = 0};
     uint32_t hash;
+    int check;
 
+    check = apfs_name_create_check((const uint8_t *)name, length - 1);
+    if (check == APFS_ERR_NAMETOOLONG)
+        die("%s: the name is too long (more than 255 UTF-16 units)", name);
+    if (check != APFS_ERR_OK)
+        die("%s: the name is not UTF-8 or has a character outside Unicode 16.0", name);
     if (apfs_name_hash_utf8((const uint8_t *)name, length - 1, fold, &hash) != APFS_ERR_OK)
         die("%s: the name is not UTF-8", name);
     start_key(&key, parent, APFS_DIR_REC);

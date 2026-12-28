@@ -5013,3 +5013,26 @@ still may not depend on anything of the kernel that compiles or links.
 
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
+
+### ADR-210 — APFS names: NFD, fold, NFD with 17.0 tables, and a 16.0 create set
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+L) and corrects section 5 of `behaviour.md`, which said NFD(fold(name)).
+
+- The comparison hash on a case-insensitive volume is over
+  `NFD(fold(NFD(name)))`; the case-sensitive hash is `NFD(name)`. Both are CRC-32C over
+  the UTF-32LE code points without a terminator, low 22 bits kept.
+- Decomposition and full case folding use the generated **Unicode 17.0** tables, and
+  agreed with macOS 26.3 on every name it accepts (probes.md L.2).
+- A new name is accepted only when it is UTF-8, every character is assigned in
+  **Unicode 16.0** and outside the private-use planes 15 and 16, and it has at most
+  255 UTF-16 units **as given**, not after decomposition. `Kernel/libapfs` generates the
+  16.0 set separately (`apfs_unicode_assigned_16`), while the 17.0 tables still read
+  names already on a disk.
+- Failure to create is `APFS_ERR_INVAL` (EILSEQ in the kext) for bad UTF-8 or a refused
+  character, and `APFS_ERR_NAMETOOLONG` (ENAMETOOLONG) for length. Looking up such a name
+  does not apply the create rules: an unassigned character simply does not match, giving
+  ENOENT.
+- Deliberate difference from macOS: macOS has only the 16.0 tables. For a name made
+  outside macOS with a character assigned only in 17.0, our lookup hashes with the
+  17.0 mapping. No macOS-created name can contain one, and create refuses it.

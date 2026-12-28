@@ -22,6 +22,31 @@ phase's oracle step must be repeated on 26.5 before the phase is called done.
 
 Total: about 9.8 times phase 1.
 
+## Phase checklist (P0 to P11)
+
+Each item is one or more pull requests on `wp/apfs-<step>` from `main`, and is checked
+only when its section 6 checks pass in CI.
+
+- [x] P0 Known faults fixed: name hash is NFD(fold(NFD(name))), a new name is refused
+  unless every character is assigned in Unicode 16.0 and the name is at most 255
+  UTF-16 units as given, and reading old names is unchanged (`wp/apfs-p0`).
+- [ ] P1 Write core in `Kernel/libapfs`: B-tree insert, delete, split and merge; object
+  map updates; space manager; free queues; transactions and checkpoints.
+- [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
+  torn writes.
+- [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
+  lost-checkpoint reporting.
+- [ ] P4 Read-write mount: files, directories, links, xattrs, sparse files, sync calls,
+  unmount and remount.
+- [ ] P5 Clones and `copyfile`.
+- [ ] P6 Snapshots (compatibility marked "Not verified" until macOS accepts ours).
+- [ ] P7 Compression read for 3, 4, 7, 8 and LZFSE, write for 7 and 8.
+- [ ] P8 Containers: several volumes, roles, volume groups, quotas, reserves, system
+  and data volumes, firmlinks.
+- [ ] P9 Software encryption with our own corecrypto, proven on the encrypted fixture.
+- [ ] P10 Seals: verify and create our own.
+- [ ] P11 Tools: `apfs.util`, `mount_apfs` and the `diskutil apfs` verbs.
+
 ## Risks
 
 1. **Space-manager semantics are underspecified** (on-disk-format.md §19). The
@@ -60,9 +85,9 @@ the sections of probes.md with the evidence.
   steps back mounted but lost new writes, because the pool reuses a block after three
   transactions (B.2). `fsck_apfs -n` can exit 0 after a silent fallback.
 - **A-3 Unicode version: answered** (L). Names are limited to the characters of
-  **Unicode 16.0**; others give EILSEQ. The hash is of NFD(fold(NFD(name))).
-  `Kernel/libapfs` leaves out the first NFD, which gives wrong hashes for names with U+0345
-  next to other combining marks. That is still to be fixed.
+  **Unicode 16.0**; others give EILSEQ on create and ENOENT on lookup. The hash is
+  NFD(fold(NFD(name))) on case-insensitive volumes. P0 fixes `Kernel/libapfs/src/hash.c`,
+  which left out the first NFD, and adds the Unicode 16.0 create check (ADR-210).
 - **A-4 Inline attribute limit: answered** (H). It does depend on the name:
   min(3800, 3921 − *n*) bytes for a name of *n* bytes. `com.apple.decmpfs` has a limit of 128.
 - **A-5 Space-manager lifecycle: mostly answered** (B). Bitmaps, the reuse of pool blocks

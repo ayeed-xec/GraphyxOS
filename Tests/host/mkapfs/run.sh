@@ -112,6 +112,8 @@ ln -s / "$t/usr/lib/deep/er/slash"
 : >"$t/empty"
 chmod 1777 "$t/dev"
 printf x >"$t/é漢😀.txt"
+printf c >"$t/$(printf '\315\205\315\213')"
+printf d >"$t/new-$(printf '\340\242\227')"
 printf '%4096s' '' >"$t/one block"
 printf '%4097s' '' >"$t/one block and a byte"
 long=$(printf '%0255d' 0)
@@ -237,11 +239,15 @@ else
 	elsewhere 2 "names that differ in composition are one"
 fi
 if [ "$(uname -s)" = Linux ]; then
-	mkdir -p "$dir/bytes"
+	mkdir -p "$dir/bytes" "$dir/outside17" "$dir/plane15"
 	: >"$dir/bytes/$(printf 'a\377')"
+	: >"$dir/outside17/$(printf '\340\242\217')"
+	: >"$dir/plane15/$(printf '\363\260\200\200')"
 	refused bytes "not UTF-8" "$dir/bytes"
+	refused outside17 "Unicode 16.0" "$dir/outside17"
+	refused plane15 "Unicode 16.0" "$dir/plane15"
 else
-	elsewhere 1 "every name is UTF-8"
+	elsewhere 3 "every name is UTF-8 and inside Unicode 16.0"
 fi
 mkfifo "$dir/pipe/fifo"
 refused fifo "not a file" "$dir/pipe"
