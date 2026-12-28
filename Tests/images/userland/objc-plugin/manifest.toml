@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libobjcplugin"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+source_root = "Tests/images/userland"
+sources = ["objc-plugin.m"]
+install_name = "/usr/lib/libobjcplugin.dylib"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "objc4-headers",
+    "objc4",
+    "libSystem",
+]
