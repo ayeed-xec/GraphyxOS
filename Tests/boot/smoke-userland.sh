@@ -38,7 +38,7 @@ boot() {
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
-		timeout=600
+		timeout=900
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -104,6 +104,8 @@ for arch in "$@"; do
 		'^init: sh exited with 0$' \
 		'^shell-edit: 8 checks, 0 failed$' \
 		'^init: shell-edit exited with 0$' \
+		'^job-control: [0-9]+ checks, 0 failed$' \
+		'^init: job-control exited with 0$' \
 		'^sh-suite: [0-9]+ tests, 0 failed, [0-9]+ skipped$' \
 		'^init: sh-suite exited with 0$' \
 		'^locale: [0-9]+ checks, 0 failed$' \
@@ -112,7 +114,7 @@ for arch in "$@"; do
 		'^init: commands exited with 0$' \
 		'^corefoundation: [0-9]+ checks, 0 failed$' \
 		'^init: corefoundation exited with 0$' \
-		'^init: 0 of 14 programs failed$' \
+		'^init: 0 of 15 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

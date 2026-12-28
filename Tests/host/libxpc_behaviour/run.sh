@@ -21,7 +21,7 @@ mkdir -p "$dir/include/servers"
 # launchd's interface comes from the headers the library itself is built with.
 cp "$root/Manifests/Libc/include/servers/bootstrap.h" "$dir/include/servers/"
 cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
-cp "$root/Manifests/liblaunch-headers/include/vproc_priv.h" "$dir/include/"
+cp "$root/Manifests/liblaunch-headers/include/"vproc*.h "$dir/include/"
 
 flags=(-std=gnu11 -O1 -g -fblocks -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE
 	-I"$here/include" -I"$dir/include" -I"$library" -I"$root/Libraries/libxpc/include")

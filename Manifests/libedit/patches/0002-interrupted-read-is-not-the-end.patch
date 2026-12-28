@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: el_gets(3) says that an error gives a count of -1 and errno. A read that signals
+# interrupted twice gave 0, the end of the input, and the shell ended (ADR-202).
+--- a/src/read.c
++++ b/src/read.c
+@@ -582,7 +582,11 @@
+ 			(void) fprintf(el->el_errfile,
+ 			    "Returning from el_gets %d\n", num);
+ #endif /* DEBUG_READ */
+-			if (num == 0) el->el_state.thiscmd = EL_EOF;
++			/* read_getcmd returns 0 for both; only one is the end */
++			if (el->el_errno != 0)
++				num = -1;
++			else
++				el->el_state.thiscmd = EL_EOF;
+ 			break;
+ 		}
+ 		if (el->el_errno == EINTR) {

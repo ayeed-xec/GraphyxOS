@@ -1376,6 +1376,17 @@ static void test_bootstrap(void)
     check(vproc_swap_integer(NULL, VPROC_GSK_IDLE_TIMEOUT, &value, NULL) == NULL &&
               vproc_swap_integer(NULL, VPROC_GSK_IDLE_TIMEOUT, NULL, &old) == NULL && old == 42,
           "launchd keeps a value");
+    port = bootstrap_port;
+    check(_vprocmgr_detach_from_console(0) != NULL && bootstrap_port == port,
+          "without a background session it stays in its own");
+    launchd_add("Background", false);
+    check(_vprocmgr_detach_from_console(0) == NULL && bootstrap_port != port &&
+              inherited_bootstrap_port == bootstrap_port,
+          "and with one its programs start there too");
+    mach_port_deallocate(mach_task_self(), bootstrap_port);
+    bootstrap_port = MACH_PORT_NULL;
+    check(_vprocmgr_detach_from_console(0) == NULL, "without a session there is none to leave");
+    bootstrap_port = port;
     launchd_stop();
 }
 

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Ctrl-Z ends the loop that ran the job, and Ctrl-\ ends a script, as /bin/sh of
+# macOS has it; the loop went on with its next turn and the script lived (ADR-202).
+--- a/sh/eval.c
++++ b/sh/eval.c
+@@ -1168,10 +1168,8 @@
+ 		INTOFF;
+ 		exitstatus = waitforjob(jp, &signaled);
+ 		INTON;
+-		if (iflag && loopnest > 0 && signaled) {
+-			evalskip = SKIPBREAK;
+-			skipcount = loopnest;
+-		}
++		if (iflag && signaled)
++			breakloops();
+ 	} else if (mode == FORK_NOJOB) {
+ 		backcmd->fd = pip[0];
+ 		close(pip[1]);
+@@ -1266,6 +1264,19 @@
+ }
+ 
+ /*
++ * Leave all loops, because the user of an interactive shell stopped or
++ * killed what they ran.
++ */
++void
++breakloops(void)
++{
++	if (loopnest > 0) {
++		evalskip = SKIPBREAK;
++		skipcount = loopnest;
++	}
++}
++
++/*
+  * The `command' command.
+  */
+ int
+--- a/sh/eval.h
++++ b/sh/eval.h
+@@ -47,6 +47,7 @@
+ };
+ 
+ void reseteval(void);
++void breakloops(void);
+ 
+ /* flags in argument to evaltree/evalstring */
+ #define EV_EXIT 01		/* exit after evaluating tree */
+--- a/sh/jobs.c
++++ b/sh/jobs.c
+@@ -58,6 +58,7 @@
+ #endif
+ #include "redir.h"
+ #include "exec.h"
++#include "eval.h"
+ #include "show.h"
+ #include "main.h"
+ #include "parser.h"
+@@ -1158,8 +1159,10 @@
+ #if JOBS
+ 	if (jp->jobctl && ttyfd >= 0)
+ 		reclaimtty(jp);
+-	if (jp->state == JOBSTOPPED)
++	if (jp->state == JOBSTOPPED) {
+ 		setcurjob(jp);
++		breakloops();
++	}
+ #endif
+ 	status = jp->ps[jp->nprocs - 1].status;
+ 	if (signaled != NULL)
+--- a/sh/trap.c
++++ b/sh/trap.c
+@@ -291,9 +291,11 @@
+ #endif
+ 			/*
+ 			 * It ends the wait builtin, which sees to that itself,
+-			 * and must not disturb the line being typed.
++			 * and must not disturb the line being typed.  It ends
++			 * a shell that is not interactive.
+ 			 */
+-			action = S_RESTART;
++			if (rootshell && iflag)
++				action = S_RESTART;
+ 			break;
+ 		case SIGTERM:
+ 			if (rootshell && iflag)

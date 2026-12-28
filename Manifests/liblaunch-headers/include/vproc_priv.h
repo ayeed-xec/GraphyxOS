@@ -2,20 +2,23 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 /*
  * Clean-room <vproc_priv.h>: the vproc_gsk_t keys and vproc_swap_integer()
- * that dyld queries through launchd. Docs/spec/vproc-priv.md records the
+ * that dyld queries through launchd, and what nohup calls. Docs/spec/vproc-priv.md records the
  * interface and its sources (Apple's open-source launchd).
  */
 #ifndef _VPROC_PRIV_H_
 #define _VPROC_PRIV_H_
 
 #include <stdint.h>
+#include <vproc.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct vproc_s *vproc_t;
-typedef void *vproc_err_t;
+typedef uint64_t vproc_flags_t;
+
+/* The name of the session that work without a user interface runs in. */
+#define VPROCMGR_SESSION_BACKGROUND "Background"
 
 typedef enum {
     VPROC_GSK_ZERO,
@@ -48,6 +51,7 @@ typedef enum {
 } vproc_gsk_t;
 
 vproc_err_t vproc_swap_integer(vproc_t vp, vproc_gsk_t key, int64_t *inval, int64_t *outval);
+vproc_err_t _vprocmgr_detach_from_console(vproc_flags_t flags);
 
 #ifdef __cplusplus
 }

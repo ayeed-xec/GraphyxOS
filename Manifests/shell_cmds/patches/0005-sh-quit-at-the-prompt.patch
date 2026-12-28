@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Ctrl-\ at the prompt interrupted the line editor, which lost the line or took
+# it for the end of the input, and made the next wait return at once (ADR-202).
+--- a/sh/jobs.c
++++ b/sh/jobs.c
+@@ -555,6 +555,14 @@
+ 	struct job *job;
+ 	int retval;
+ 
++	/*
++	 * Of the signals that came before, only one with a trap that has not
++	 * run yet ends this command.
++	 */
++	pendingsig_waitcmd = 0;
++	if (pendingsig != 0)
++		pendingsig_waitcmd = pendingsig;
++
+ 	nextopt("");
+ 	if (*argptr == NULL)
+ 		return (waitcmdloop(NULL));
+--- a/sh/trap.c
++++ b/sh/trap.c
+@@ -75,6 +75,7 @@
+ #define S_IGN 3			/* signal is ignored (SIG_IGN) */
+ #define S_HARD_IGN 4		/* signal is ignored permanently */
+ #define S_RESET 5		/* temporary - to reset a hard ignored sig */
++#define S_RESTART 6		/* signal is caught, system calls go on */
+ 
+ 
+ static char sigmode[NSIG];	/* current value of signal */
+@@ -288,7 +289,11 @@
+ 				break;
+ 			}
+ #endif
+-			action = S_CATCH;
++			/*
++			 * It ends the wait builtin, which sees to that itself,
++			 * and must not disturb the line being typed.
++			 */
++			action = S_RESTART;
+ 			break;
+ 		case SIGTERM:
+ 			if (rootshell && iflag)
+@@ -331,12 +336,13 @@
+ 		return;
+ 	switch (action) {
+ 		case S_DFL:	sigact = SIG_DFL;	break;
+-		case S_CATCH:  	sigact = onsig;		break;
++		case S_CATCH:
++		case S_RESTART:	sigact = onsig;		break;
+ 		case S_IGN:	sigact = SIG_IGN;	break;
+ 	}
+ 	*t = action;
+ 	sa.sa_handler = sigact;
+-	sa.sa_flags = 0;
++	sa.sa_flags = action == S_RESTART ? SA_RESTART : 0;
+ 	sigemptyset(&sa.sa_mask);
+ 	sigaction(signo, &sa, NULL);
+ }

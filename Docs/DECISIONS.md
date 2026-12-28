@@ -5185,3 +5185,49 @@ partitions, no power management.
 *Not yet:* a queue for each processor, which waits for more than one processor; starting
 from the disk instead of the image in memory; formats with metadata; and reading the
 health log.
+
+### ADR-202 — Job control: the shell keeps the terminal, and its jobs hear of a hangup
+
+**Accepted.** The kernel's side of job control is Apple's own (`tty.c`, `kern_proc.c`) and
+needed no change. The shell is `sh` of shell_cmds-329, FreeBSD's. It puts every pipeline in
+a process group of its own, from both sides of the `fork`, and hands the terminal over and
+back. Five things were missing or wrong, and `Manifests/shell_cmds/patches` has them:
+
+- *`[1] 137` for a new background job* (`0002`), so the user knows what `%1` and `$!` are.
+- *Terminal modes* (`0003`). The shell remembers its own. A command that ends by itself may
+  change them, so `stty` lasts. One that was stopped or killed could not tidy up, so the
+  shell puts its own modes back; `fg` gives a stopped job the modes it had. libedit knows
+  only some modes and forces others, so the shell sets its own again after each line read.
+- *Hangup* (`0004`). An interactive shell that gets SIGHUP passes it on to every job, with
+  SIGCONT for the stopped ones, and then dies of it. The kernel tells only the foreground
+  group and stopped orphans; a job running in the background would stay for good. The signal
+  takes the way SIGINT has: it acts at once, or when the job table is whole again. To wait
+  for a job, an interactive shell blocks signals and calls `sigsuspend`, as `wait` did
+  already, so a hangup cannot slip in just before it sleeps.
+- *Signals at the prompt* (`0005`). Two of them, Ctrl-\ pressed twice for one, ended the
+  shell: libedit gave an interrupted read as the end of the input, against its own manual
+  page (`Manifests/libedit/patches/0002`). Ctrl-\ now leaves the line that is typed alone,
+  and no longer makes the next `wait` return at once.
+- *Loops and scripts* (`0006`). Ctrl-Z in a loop stops the job and ends the loop, where the
+  next turn used to start at once. Ctrl-\ ends a script, not only the command it runs.
+
+`stty`, `tty`, `kill`, `killall`, `nice`, `renice` and `nohup` are built from Apple's trees.
+`nohup` leaves the session of the console first, for which libxpc has
+`_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`). `liblaunch-headers` declares it
+in the only `<vproc.h>` of the SDK; the empty one of ADR-145 is gone.
+
+`Tests/images/userland/job-control.c` checks all of it on GRAPHYX. It types on a terminal and
+asks the kernel, through `sysctl`, who has the foreground and who is stopped. It waits for
+conditions, never for a time.
+
+*Known differences.* macOS's `/bin/sh` runs bash 3.2, whose licence keeps it out of this
+tree. Its notices are worded differently (`[1]+  Stopped(SIGTSTP)` for our
+`[1] + Suspended: 18`), and `fg` leaves the terminal's modes to the job. Otherwise the same
+steps on macOS 26.3 gave what ours gives. Two things in the kernel look like faults and are
+Apple's: the read of a program that was stopped for reading in the background ends with
+EINTR when it continues, and when the leader of a session ends, everybody's descriptors of
+its terminal are closed. The second is why `init` of the test image opens the console again
+after each program.
+
+*Alternatives considered.* zsh, the login shell of macOS, has a licence that fits and is work
+of its own. Correcting the modes in libedit would leave a shell without line editing wrong.

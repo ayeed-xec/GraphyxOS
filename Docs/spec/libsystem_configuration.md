@@ -13,7 +13,7 @@ atfork callbacks that mark the connection unavailable in a forked child
 of a multithreaded parent.
 
 Build: one source (`libSystemConfiguration_client.c`) from the pinned tree,
-empty clean-room `vproc.h`/`vproc_priv.h` (included, unused), the shared
+`vproc.h`/`vproc_priv.h` of `liblaunch-headers` (included, unused), the shared
 clean-room `xpc/private.h`. No `-undefined dynamic_lookup`. It links libxpc,
 libdispatch, libsystem_trace, Libc, libsyscall, libpthread, libmalloc,
 libclosure and libcompiler_rt.

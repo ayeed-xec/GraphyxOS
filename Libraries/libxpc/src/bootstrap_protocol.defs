@@ -59,3 +59,9 @@ routine swap_integer(
 		out_key		: int;
 		in_value	: int64_t;
 	out	out_value	: int64_t);
+
+/* The bootstrap port of another of the user's sessions, by its name. */
+routine switch_session(
+		requestport	bootstrap	: mach_port_t;
+	out	session		: mach_port_move_send_t;
+		name		: service_name_t);
