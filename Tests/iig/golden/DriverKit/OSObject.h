@@ -13,6 +13,9 @@
 class OSMetaClassBase;
 class OSObject;
 
+#define DEFN(classname, name) name##_Impl(classname##_##name##_Args)
+#define IMPL(classname, name) classname ::DEFN(classname, name)
+
 typedef OSObject *OSObjectPtr;
 typedef char IODispatchQueueName[256];
 

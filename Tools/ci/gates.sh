@@ -668,6 +668,10 @@ FACTS
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh
 done <Tools/ci/xnu-compile-floor.txt
 
+step "iig: the headers it writes are the checked-in ones, byte for byte"
+bash Tools/iig/build.sh --out build/host/bin/iig >/dev/null
+FORGE="$FORGE" bash Tests/iig/golden.sh
+
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.
 "$FORGE" graph libhello | grep -x 'libhello (foundation) -> libSystem' >/dev/null
