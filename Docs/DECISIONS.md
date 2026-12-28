@@ -4635,7 +4635,7 @@ ADR-115 and ADR-125 for these libraries.
 - **Why.** A library with an unresolved import cannot load, and a hook that does nothing makes
   a forked child share its parent's random numbers, locks and ports.
 - **Trade-off.** Building one low-level member now stages the stubs of the libraries above it.
-  When objc4 is built, libclosure goes back to `HAVE_OBJC=1`, with its class aliases and an
+- **Amended by ADR-270:** libclosure is built with `HAVE_OBJC=1`, with its class aliases and an
   upward link to libobjc.
 - **Rollback.** Revert this change; the guards and allowances come back with it.
 
@@ -5104,3 +5104,45 @@ after each program.
 
 *Alternatives considered.* zsh, the login shell of macOS, has a licence that fits and is work
 of its own. Correcting the modes in libedit would leave a shell without line editing wrong.
+
+### ADR-270 — libobjc: Apple's runtime in every process, as on macOS
+
+**Accepted.** `libobjc.A.dylib` is objc4-951.7, built from the sources and with the settings of
+its Xcode project, and part of every process: libSystem starts it through libdispatch before any
+initializer. `Docs/spec/objc4.md` says what it needs and holds the plan.
+
+- *The circle.* libobjc links libSystem, and libdispatch and libsystem_blocks link libobjc.
+  As in Apple's build those two links are upward (ADR-133). They, and every program, link
+  against `Manifests/objc4/libobjc.tbd`; `Tools/ci/objc-exports.sh` keeps that stub, the
+  library and `Docs/spec/libobjc-exports.md` the same.
+- *Blocks and queues are objects.* libclosure is built with `HAVE_OBJC=1` and libdispatch with
+  `USE_OBJC=1`; the zeroed classes of ADR-184 are gone. The names a compiler puts in a block,
+  and the vtables of libdispatch, are second names of the classes. libdispatch depends on
+  the order of its classes and vtables in memory. Apple's own `Blocks.alias`,
+  `libdispatch.aliases` and `libdispatch.order` say all this to the linker, so forge manifests
+  have two new keys, `alias_lists` and `order_files`. Only Apple's ld64 reads alias lists,
+  and a library that has one is linked by it.
+- *The isa on arm64.* macOS has libobjc on arm64 as arm64e only. The layout of the plain arm64
+  source is for iOS, whose addresses are shorter, and would cut the top off a class pointer. An
+  arm64 build for macOS takes the arm64e layout, as Apple's rule for arm64 simulators does
+  (patch `0003`).
+- *No static initializers.* The runtime warns in every process about each it has. Our base flags
+  are freestanding, which kept the compiler from working out constant tables; objc4 is built
+  hosted, as ICU is. It then has none, and patch `0004` looks the empty section up in the
+  header, where ld64.lld gives the symbols of its edges no address.
+- *Mapped code.* `imp_implementationWithBlock` maps signed pages of
+  `libobjc-trampolines.dylib`, so no page is ever writable and executable.
+- *Private headers.* `ptrauth.h` and `libunwind.h` come from LLVM. What Apple's compiler adds to
+  the first is defined empty for a target without pointer authentication. The DTrace probes are
+  empty, for there is no `dtrace` to make their header.
+- *What was wrong elsewhere.* `getsegmentdata` of our libmacho took a 32-bit header, and
+  `<mach-o/getsect.h>` could not be used from C++. A program with a weak definition of its
+  own, such as the type of an exception it throws, did not start: dyld then looks for every
+  `operator new` that a program may replace, and two of them take a type descriptor.
+  libc++abi has those now, from upstream's `src/vendor/apple/shims.cpp`.
+
+*Alternatives considered.* A runtime that only Objective-C programs load would leave the queues
+and blocks a C library makes unusable as objects, and is not the ABI. Building arm64 with the
+iOS layout and keeping classes below 64 GB would work until the first library above it.
+
+*Not yet:* arm64e, the tables of the shared cache, and the start of both.
