@@ -129,8 +129,8 @@ upward = [
 ]
 internal = [
     "libmach_o",
-    "libcxx",
-    "libcxxabi",
+    "libcxx_static",
+    "libcxxabi_static",
     "libCrashReporterClient",
     "libpthread_dyld",
     "libcorecrypto_static",

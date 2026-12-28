@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CoreFoundation starts itself. dyld runs its initializer, which Apple's build names
+# to the linker, and its thread data is in the slot that libpthread reserves for it.
+--- a/Sources/CoreFoundation/CFPlatform.c
++++ b/Sources/CoreFoundation/CFPlatform.c
+@@ -12,6 +12,7 @@
+ #include "CFInternal.h"
+ #include "CFPriv.h"
+ #if TARGET_OS_MAC
++#include <pthread/tsd_private.h>
+     #include <stdlib.h>
+     #include <sys/stat.h>
+     #include <string.h>
+@@ -878,7 +879,12 @@
+ 
+ #else
+ 
++#if TARGET_OS_MAC
++// Every thread has this slot from its start: <pthread/tsd_private.h> reserves it for CoreFoundation.
++#define __CFTSDIndexKey __PTK_FRAMEWORK_COREFOUNDATION_KEY5
++#else
+ static _CFThreadSpecificKey __CFTSDIndexKey;
++#endif
+ 
+ #if TARGET_OS_WASI
+ static void *__CFThreadSpecificData;
+@@ -888,7 +894,11 @@
+ #if !TARGET_OS_WASI
+     static dispatch_once_t once;
+     dispatch_once(&once, ^{
++#if TARGET_OS_MAC
++        (void)pthread_key_init_np(__CFTSDIndexKey, __CFTSDFinalize);
++#else
+         (void)pthread_key_create(&__CFTSDIndexKey, __CFTSDFinalize);
++#endif
+     });
+ #endif
+ }
+@@ -897,7 +907,7 @@
+ 
+ static void __CFTSDSetSpecific(void *arg) {
+ #if TARGET_OS_MAC
+-    pthread_setspecific(__CFTSDIndexKey, arg);
++    _pthread_setspecific_direct(__CFTSDIndexKey, arg);
+ #elif TARGET_OS_LINUX || TARGET_OS_BSD
+     pthread_setspecific(__CFTSDIndexKey, arg);
+ #elif TARGET_OS_WIN32
+@@ -909,7 +919,7 @@
+ 
+ static void *__CFTSDGetSpecific() {
+ #if TARGET_OS_MAC
+-    return pthread_getspecific(__CFTSDIndexKey);
++    return _pthread_getspecific_direct(__CFTSDIndexKey);
+ #elif TARGET_OS_LINUX || TARGET_OS_BSD
+     return pthread_getspecific(__CFTSDIndexKey);
+ #elif TARGET_OS_WIN32
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -1160,7 +1160,10 @@
+ 
+ 
+ 
+-#if TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_WASI
++#if TARGET_OS_MAC
++// Apple's build names it to the linker (-init) instead.
++void __CFInitialize(void) __attribute__ ((constructor));
++#elif TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_WASI
+ static void __CFInitialize(void) __attribute__ ((constructor));
+ #endif
+ #if TARGET_OS_WIN32

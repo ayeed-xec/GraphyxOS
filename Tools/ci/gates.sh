@@ -279,6 +279,9 @@ Tools/ci/exports.sh --build-dir "$ROOT/build"
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
 bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 
+step "libc++ and libc++abi export exactly the names of LLVM's ABI lists"
+bash Tools/ci/libcxx-exports.sh --build-dir "$ROOT/build"
+
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
 # the build's own copies left as linked. A flipped byte then has to make
@@ -365,7 +368,9 @@ build_userland() {
         printf '%s\n' "$report" >&2
         exit 1
     }
-    tail -n 1 <<<"$report"
+    # The compiler's warnings may come first, more than bash can search in time.
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
     userland=${report##* Mach-O files, }
     userland=${userland%/root.img}
     [ -f "$userland/root.img" ] || {

@@ -584,9 +584,7 @@ symbols = []
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Manifests/known-gaps.toml");
         let text = std::fs::read_to_string(&path).expect("known-gaps.toml is tracked");
         let g = GapFile::parse(&text, KNOWN_GAPS_PATH).expect("repository gap list is valid");
-        let expected = g.expected("CoreFoundation", "x86_64-graphyx");
-        assert!(!expected.is_empty());
-        assert!(!expected.contains_key("libxpc"));
+        assert!(g.expected("CoreFoundation", "x86_64-graphyx").is_empty());
         assert!(g.expected("libmalloc", "x86_64-graphyx").is_empty());
         assert!(g.expected("libpthread", "arm64-graphyx").is_empty());
         assert!(g.expected("libpthread", "x86_64-graphyx").is_empty());

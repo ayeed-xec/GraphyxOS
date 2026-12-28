@@ -9,6 +9,7 @@ mod flags;
 mod graph;
 mod host;
 mod hostinfo;
+mod icu;
 mod image;
 mod install;
 mod libc_features;
@@ -69,7 +70,8 @@ usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
 usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)
 usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)
-usage: forge locale <out dir> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: the same)";
+usage: forge locale <out dir> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: the same)
+usage: forge icu-data <out.dat> <icu4c/source>   (internal: run by ICU's ninja edge)";
 
 fn help() -> ! {
     println!("forge — the GRAPHYX build tool\n\n{USAGE}");
@@ -298,6 +300,15 @@ fn main() {
     if cmd_arg == "locale" {
         match args.as_slice() {
             [out, ud, eaw, emoji] => report(locale::run(out, ud, eaw, emoji)),
+            _ => usage(),
+        }
+        return;
+    }
+
+    // And the data file of libicucore (Tools/forge/src/icu.rs, ADR-197).
+    if cmd_arg == "icu-data" {
+        match args.as_slice() {
+            [out, source] => report(icu::run(out, source)),
             _ => usage(),
         }
         return;

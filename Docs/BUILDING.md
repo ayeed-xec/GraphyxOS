@@ -11,7 +11,8 @@ pinned toolchain, and drives Ninja for each component.
 - Linux on x86_64; the CI image (`Tools/ci/Containerfile`) is the reference host
 - Rust, at the version `rust-toolchain.toml` names
 - clang, lld, CMake and Ninja, to build the first-stage LLVM
-- For boot tests: QEMU, OVMF, mtools and dosfstools
+- For boot tests: QEMU, OVMF, mtools and dosfstools (for arm64, QEMU 8.2.7 or later:
+  Ubuntu 24.04 has 8.2.2, which computes wrongly, see ADR-199)
 
 ## Steps
 

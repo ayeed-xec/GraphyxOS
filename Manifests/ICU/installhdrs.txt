@@ -1,9 +1,35 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# ICU 76.1 public headers, as Apple's libicucore installs them: unicode/ under
-# usr/include. Copied unchanged from the vendored tree (Manifests/ICU/PROVENANCE).
-* - usr/include/unicode icu4c/source/common/unicode/*.h
-* - usr/include/_foundation_unicode icu4c/source/common/unicode/*.h
-* - usr/include/unicode icu4c/source/i18n/unicode/*.h
-* - usr/include/_foundation_unicode icu4c/source/i18n/unicode/*.h
+# ICU's headers where Apple's makefile puts them: the public ones, which are C,
+# in usr/include/unicode, and all of them in usr/local/include for the system's
+# own use. CoreFoundation 26 calls that directory _foundation_unicode.
+* - usr/include/unicode/localpointer.h common/unicode/localpointer.h
+* - usr/include/unicode/parseerr.h common/unicode/parseerr.h
+* - usr/include/unicode/platform.h common/unicode/platform.h
+* - usr/include/unicode/ptypes.h common/unicode/ptypes.h
+* - usr/include/unicode/putil.h common/unicode/putil.h
+* - usr/include/unicode/stringoptions.h common/unicode/stringoptions.h
+* - usr/include/unicode/uchar.h common/unicode/uchar.h
+* - usr/include/unicode/uconfig.h common/unicode/uconfig.h
+* - usr/include/unicode/ucpmap.h common/unicode/ucpmap.h
+* - usr/include/unicode/uidna.h common/unicode/uidna.h
+* - usr/include/unicode/uiter.h common/unicode/uiter.h
+* - usr/include/unicode/umachine.h common/unicode/umachine.h
+* - usr/include/unicode/uregex.h i18n/unicode/uregex.h
+* - usr/include/unicode/urename.h common/unicode/urename.h
+* - usr/include/unicode/ustring.h common/unicode/ustring.h
+* - usr/include/unicode/utext.h common/unicode/utext.h
+* - usr/include/unicode/utf.h common/unicode/utf.h
+* - usr/include/unicode/utf_old.h common/unicode/utf_old.h
+* - usr/include/unicode/utf16.h common/unicode/utf16.h
+* - usr/include/unicode/utf8.h common/unicode/utf8.h
+* - usr/include/unicode/utypes.h common/unicode/utypes.h
+* - usr/include/unicode/uvernum.h common/unicode/uvernum.h
+* - usr/include/unicode/uversion.h common/unicode/uversion.h
+* - usr/local/include/unicode common/unicode/*.h
+* - usr/local/include/unicode i18n/unicode/*.h
+* - usr/local/include/unicode io/unicode/*.h
+* - usr/local/include/_foundation_unicode common/unicode/*.h
+* - usr/local/include/_foundation_unicode i18n/unicode/*.h
+* - usr/local/include/_foundation_unicode io/unicode/*.h

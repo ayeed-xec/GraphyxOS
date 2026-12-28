@@ -133,7 +133,8 @@ graphyx/
 │   │                             libsyscall_static, libcorecrypto_static,
 │   │                             libclosure_static, libmalloc_static,
 │   │                             libpthread_static, libsystem_m_static,
-│   │                             libsystem_sandbox_static and compiler-rt_static)
+│   │                             libsystem_sandbox_static, libcxx_static,
+│   │                             libcxxabi_static and compiler-rt_static)
 │   ├── AvailabilityVersions/     Availability.h and its family, Apple's, generated
 │   ├── AppleFeatures/            AppleFeatures.h, ours (Docs/spec/AppleFeatures.md)
 │   ├── architecture/             architecture/arm/asm_help.h, ours (Docs/spec/architecture-arm-asm_help.md)
@@ -174,7 +175,7 @@ graphyx/
 │   ├── libsystem_notify/         our component folder; Libnotify is in Services/Libnotify
 │   ├── libunwind/                LLVM libunwind, vendored
 │   ├── libxpc/                   clean-room XPC library, ours (Docs/spec/libxpc.md)
-│   ├── ICU/                      ICU's unicode/ headers and library, vendored (Manifests/ICU)
+│   ├── ICU/                      Apple's ICU: libicucore and its data, vendored (Manifests/ICU)
 ├── Frameworks/                   → /System/Library/Frameworks
 │   ├── AppKit/                   Objective-C (Foundation joins it when it is written)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C

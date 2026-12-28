@@ -4416,7 +4416,7 @@ where they still apply; its patches and manifest source list are not.
 
 ### ADR-176 — ICU 79.1 headers for CoreFoundation 26, library in lane D1
 
-**Accepted.** CoreFoundation 26 compiles against ICU's public `unicode/`
+**Superseded by ADR-197 (2026-12-27).** CoreFoundation 26 compiles against ICU's public `unicode/`
 headers, staged by the `ICU` component (kind `data`) into `usr/include/unicode`
 and `usr/include/_foundation_unicode` (the spelling swift-corelibs-foundation
 6.4.4 includes). VENDORS pins two pruned imports from unicode-org/icu at tag
@@ -4890,6 +4890,92 @@ the slowest. A test may be skipped only by name, with the reason, and the suite 
 when a named test passes or is gone. `execution/fork1.0` and `fork2.0` are named because
 they want FreeBSD's `ps -o comm=`, the file's name; macOS's prints `argv[0]`.
 `commands.c` runs the same checks with macOS's answers.
+
+### ADR-196 — libc++ and libc++abi are shared libraries with LLVM's exact exports
+
+**Accepted (2026-12-27).** macOS has `/usr/lib/libc++.1.dylib`, which re-exports
+`/usr/lib/libc++abi.dylib`. Every C++ program and library links them, `libicucore` first,
+and two copies in one process would break `dynamic_cast`, exceptions and `std::locale`. The
+components `libcxx` and `libcxxabi` are now these two libraries, with the settings of
+upstream's cache file for Apple. dyld and libdyld run before any library is loaded and keep
+their static copies, `libcxx_static` and `libcxxabi_static`.
+
+The exports are upstream's: libc++abi's `.exp` lists, passed with the new manifest key
+`exported_symbols`, and for libc++ LLVM's ABI lists, which name what Apple's releases
+export. `Tools/ci/libcxx-exports.sh` compares both libraries with the lists on both
+architectures and accepts no name more and none less. Two differences are upstream's own:
+the x86_64 list of 21.1.6 lacks names that its changelog adds, and has two that the same
+change replaced. Twelve names of type information that no list has are hidden by
+`Manifests/libcxx/unexports`.
+
+*Not yet:* ld64 marks some of libc++'s symbols weak or not weak by list
+(`Libraries/libcxx/lib/weak.exp`, `notweak.exp`); lld has no such option, so a program that
+replaces one of them is not told from one that does not.
+
+### ADR-197 — `libicucore` is Apple's ICU 78.1, and forge compiles its data
+
+**Accepted (2026-12-27).** Supersedes the pin of ADR-176. `Libraries/ICU` is
+apple-oss-distributions/ICU at `ICU-76142.5.1.200`, the release of macOS 26.5, whose source
+is ICU 78.1 with Apple's additions (Unicode-3.0). Upstream's 79.1 had neither the names
+without a version suffix that macOS programs link nor the functions that only Apple has,
+such as `udtitvfmt_setAttribute`, which CoreFoundation calls.
+
+*The library* is `/usr/lib/libicucore.A.dylib`: common, i18n and io together, with the
+flags, the versions and the two lists of hidden names of Apple's makefile. The headers go
+where the makefile puts them: the 23 public ones, which are C, in `usr/include/unicode`,
+the others in `usr/local/include`.
+
+*The data* is `/usr/share/icu/icudt78l.dat`, 36 MB compiled from 5000 texts. Upstream does it
+with a Python program. `forge icu-data` states the same rules in `Tools/forge/src/icu.rs` and
+hands ninja one graph of the tools and of the data, so a changed text compiles only what
+needs it. The file is, byte for byte, the one that upstream's program writes. The one choice
+in it is upstream's default: the collations `big5han` and `gb2312han` are left out.
+
+The tree is pruned to what is built, before its first commit.
+
+*Not yet:* `/var/db/timezone/icutz`, where macOS puts time zone rules newer than the
+system's.
+
+### ADR-198 — CoreFoundation keeps its own retain counts, without Swift
+
+**Accepted (2026-12-27).** The base of ADR-174 is made to be a part of Swift Foundation on
+Linux: with `DEPLOYMENT_RUNTIME_SWIFT` every object is a Swift object, its header has 24
+bytes and the Swift runtime retains it. macOS's framework is the other mode of the same
+source, and only that one has macOS's binary interface: a 16-byte `CFRuntimeBase`, retain
+counts of CoreFoundation's own, and constant strings of the class
+`__CFConstantStringClassReference`, which every compiler emits for `CFSTR`. GRAPHYX builds
+that mode (`0006-runtime-without-swift.patch`), so CoreFoundation needs no Swift runtime,
+and Swift and Objective-C can bridge to it later as they do on macOS.
+
+`0007-current-directory-and-unsent-mach-message.patch` adds the two internal functions that
+the pin calls and does not have. The search paths are those of `sysdir`, which
+`libsystem_coreservices` has from the public manual page. With Apple's ICU (ADR-197) the
+patch that switched the style of date intervals off is gone.
+
+The framework loads `libicucore.A.dylib` and `libSystem.B.dylib` (amends ADR-179 and
+ADR-184), and no symbol of it is unresolved: `Manifests/known-gaps.toml` lists nothing for
+it. `Tests/images/userland/corefoundation.c` runs it on GRAPHYX.
+
+*Not yet:* `__CFConstantStringClassReference` is an object of CoreFoundation, which objc4
+will turn into the class; what waits for `cfprefsd` and for the resolver is in
+`Docs/spec/CoreFoundation-26.5.md`.
+
+### ADR-199 — The arm64 tests run on a QEMU that we build
+
+**Accepted.** Ubuntu 24.04 has QEMU 8.2.2, which decodes the 9-bit offset of `LDAPUR` and
+`STLUR` as unsigned: an access at -4 goes to +508. Clang emits them for an atomic load
+from a field below a pointer (Apple M1 and later have them), so ICU read a wrong
+reference count, wrote into strings that others shared, and lost the names of the months.
+Nothing crashed. A program built for a Mac holds the same instructions.
+
+`Tools/ci/Containerfile` builds `qemu-system-aarch64` and `qemu-aarch64` 8.2.10, the last
+release of the same series, from its commit in a stage of its own: upstream corrected the
+decoder in 8.2.7 and 9.0.3. `Boot/run-xnu-arm64.sh` refuses a version with the fault and
+says why. The firmware, and QEMU for the other architectures, stay Ubuntu's.
+
+*Alternatives considered.* Compiling without `rcpc-immo` hides the fault in our own
+programs, makes them slower on real hardware, and leaves it for every other program.
+A newer series changes the machine under all the tests at once.
 
 ### ADR-200 — `tmpfs.kext`: a file system in memory, for `/tmp` and the like
 

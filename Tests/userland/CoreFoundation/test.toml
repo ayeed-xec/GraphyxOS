@@ -2,9 +2,10 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # CoreFoundation.framework, built by forge from swift-corelibs-foundation 6.4.4
-# (ADR-174), for x86_64 and arm64.
+# (ADR-174), for x86_64 and arm64. Each build starts from nothing and includes
+# ICU's data and libc++: 462 s on a fast CI machine, about twice that on a slow one.
 name    = "CoreFoundation"
 kind    = "script"
 run     = "bash run.sh"
-timeout = 900
+timeout = 1800
 expect  = "CoreFoundation: 14 passed, 0 failed"

@@ -1,70 +1,105 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# libc++.a: the static C++ standard library dyld and libdyld link. It is
-# built with upstream's library settings: C++23 (libcxx/CMakeLists.txt sets
-# CXX_STANDARD 23; the headers gate parts of <expected> etc. on _LIBCPP_STD_VER
-# >= 23), -Os, and dyld's no exceptions, no RTTI (configs/base.xcconfig,
-# configs/dyld.xcconfig). dyld's own sources still compile as C++20.
-#
-# Upstream's CMakeLists builds every src/*.cpp, the filesystem sources and
-# ryu for a static archive with threads, random device, localization and
-# filesystem enabled (the __config_site settings). Left out:
-# - src/experimental/*: the time zone database and C++26 hardening helpers;
-# - src/pstl/*: the parallel algorithms backend;
+# /usr/lib/libc++.1.dylib: the C++ standard library of every program
+# (ADR-196), built as upstream's CMakeLists builds the shared library with its
+# Apple cache file: C++23, exceptions and RTTI on, ABI version 1. It re-exports
+# libc++abi, as macOS's does, so -lc++ is enough to link a program. Left out:
+# - src/new.cpp: operator new and delete are libc++abi's
+#   (LIBCXX_ENABLE_NEW_DELETE_DEFINITIONS off, the "nonew" of the ABI lists);
+# - src/experimental/* and src/pstl/*: upstream's libc++experimental.a;
 # - src/support/win32/*, src/support/ibm/*: other platforms;
-# - src/filesystem/int128_builtins.cpp: upstream leaves it out when
-#   compiler-rt is linked (LIBCXX_USE_COMPILER_RT), since compiler-rt has
-#   __muloti4;
-# - src/filesystem/operations.cpp: on __APPLE__ it takes the copyfile path and
-#   includes <copyfile.h>, which no component in the tree publishes (Apple's
-#   Libcopyfile has no source here). Recorded in ADR-132; dyld and libdyld do
-#   not use <filesystem>.
-# The shared libc++.1.dylib is a separate component and needs libunwind.
+# - src/filesystem/int128_builtins.cpp: compiler-rt has __muloti4.
+# dyld and libdyld link the static build, Manifests/libcxx_static.
 name    = "libcxx"
 layer   = "foundation"
 license = "Apache-2.0 WITH LLVM-exception"
-state   = "experimental"
-kind    = "static-lib"
+state   = "working"
+kind    = "dylib"
 source_root = "Libraries/libcxx"
-# The subset of llvm-project's libc headers (libc/shared, libc/hdr, libc/include
-# and libc/src/__support) that src/charconv.cpp needs, under the names upstream
-# includes them.
+# src/libc: the subset of llvm-project's libc headers src/charconv.cpp needs.
 include_dirs = ["src", "src/libc"]
 # System project: it sees the private headers under usr/local/include.
 private_headers = true
 
 sources = [
-    "src/*.cpp",
+    "src/algorithm.cpp",
+    "src/any.cpp",
+    "src/atomic.cpp",
+    "src/barrier.cpp",
+    "src/bind.cpp",
+    "src/call_once.cpp",
+    "src/charconv.cpp",
+    "src/chrono.cpp",
+    "src/condition_variable.cpp",
+    "src/condition_variable_destructor.cpp",
+    "src/error_category.cpp",
+    "src/exception.cpp",
+    "src/expected.cpp",
+    "src/fstream.cpp",
+    "src/functional.cpp",
+    "src/future.cpp",
+    "src/hash.cpp",
+    "src/ios.cpp",
+    "src/ios.instantiations.cpp",
+    "src/iostream.cpp",
+    "src/locale.cpp",
+    "src/memory.cpp",
+    "src/memory_resource.cpp",
+    "src/mutex.cpp",
+    "src/mutex_destructor.cpp",
+    "src/new_handler.cpp",
+    "src/new_helpers.cpp",
+    "src/optional.cpp",
+    "src/ostream.cpp",
+    "src/print.cpp",
+    "src/random.cpp",
+    "src/random_shuffle.cpp",
+    "src/regex.cpp",
+    "src/shared_mutex.cpp",
+    "src/stdexcept.cpp",
+    "src/string.cpp",
+    "src/strstream.cpp",
+    "src/system_error.cpp",
+    "src/thread.cpp",
+    "src/typeinfo.cpp",
+    "src/valarray.cpp",
+    "src/variant.cpp",
+    "src/vector.cpp",
+    "src/verbose_abort.cpp",
     "src/filesystem/directory_entry.cpp",
     "src/filesystem/directory_iterator.cpp",
     "src/filesystem/filesystem_clock.cpp",
     "src/filesystem/filesystem_error.cpp",
+    "src/filesystem/operations.cpp",
     "src/filesystem/path.cpp",
     "src/ryu/d2fixed.cpp",
     "src/ryu/d2s.cpp",
     "src/ryu/f2s.cpp",
 ]
 
+install_name          = "/usr/lib/libc++.1.dylib"
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+reexports             = ["libcxxabi"]
+unexported_symbols    = ["Manifests/libcxx/unexports"]
+
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-# -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES is what upstream's CMake passes to
-# make sure the sources include what they use; _LIBCPP_BUILDING_LIBRARY tells
-# the headers they are building the library itself.
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
 ]
 
 [exports]
-libs = ["libc++.a"]
+libs = ["libc++.1.dylib"]
 
 [deps]
 internal = [
@@ -81,4 +116,6 @@ internal = [
     "dyld-headers",
     "AppleFeatures",
     "libsystem_m-headers",
+    "libcxxabi",
+    "libSystem",
 ]

@@ -44,6 +44,7 @@ components = ["dyld", "libplugin"]
 "/bin/sh-suite"   = "test-sh-suite"
 "/bin/locale"     = "test-locale"
 "/bin/commands"   = "test-commands"
+"/bin/corefoundation" = "test-corefoundation"
 
 [directories]
 "/dev"             = "755"
@@ -57,7 +58,11 @@ components = ["dyld", "libplugin"]
 "/etc" = "private/etc"
 "/tmp" = "private/tmp"
 "/var" = "private/var"
-"/usr/lib/libSystem.dylib" = "libSystem.B.dylib"
+"/usr/lib/libSystem.dylib"  = "libSystem.B.dylib"
+"/usr/lib/libc++.dylib"     = "libc++.1.dylib"
+"/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
+"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
+"/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
 
 [files]
 # The terminfo database sh's line editing reads through libncurses (ADR-190).
@@ -73,3 +78,5 @@ components = ["dyld", "libplugin"]
 # (ADR-193); en_US.UTF-8 has all six categories (ADR-195).
 "/usr/share/locale/C.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"
 "/usr/share/locale/en_US.UTF-8"      = "Libc:gen/locale/en_US.UTF-8"
+# What ICU knows of every language, script and time zone (ADR-197).
+"/usr/share/icu/icudt78l.dat" = "ICU:gen/icudt78l.dat"

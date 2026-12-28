@@ -3,8 +3,11 @@
 #
 # Patch series applied to the swift-corelibs-foundation 6.4.4 CoreFoundation
 # tree (ADR-174).
-0001-cfdateintervalformatter-apple-icu-attribute.patch
 0002-cfutilities-drop-vproc-header.patch
 0003-cfmachport-from-cf-lite.patch
 0004-cfmessageport-from-cf-lite.patch
 0005-cfxml-headers-from-cf-lite.patch
+0006-runtime-without-swift.patch
+0007-current-directory-and-unsent-mach-message.patch
+0008-exports-swift-kept.patch
+0009-start-up.patch

@@ -132,18 +132,6 @@ pub fn emit(
             .cloned()
             .unwrap_or_else(|| m.source_dir());
         let files = list_files(&tree.join(&src_dir));
-        if let Some(dep) = m
-            .deps
-            .internal
-            .iter()
-            .find(|d| manifests[d.as_str()].kind == "framework")
-        {
-            return Err(format!(
-                "error: E-NOT-BUILT S03: {name} depends on the framework {dep}; \
-                 a dependent reads a framework through the SDK's framework layout, \
-                 which is not built yet"
-            ));
-        }
         let mut headers: Vec<String> = Vec::new();
         for (to, from) in exported_headers(m, &files)? {
             edges.push_str(&format!(
@@ -282,6 +270,13 @@ pub fn emit(
             edges.push_str(&format!("build {to}: stage {}\n", artifact.path));
             if m.install_name == "/usr/lib/libSystem.B.dylib" {
                 edges.push_str(&libsystem_layout(m, &to));
+            }
+            if m.kind == "framework" {
+                let base = sysroot_path(
+                    &m.name,
+                    &format!("{}/{}.framework", framework_dir(m), m.name),
+                );
+                edges.push_str(&framework_links(m, &base));
             }
             Some(to)
         } else {
@@ -892,11 +887,13 @@ fn link_flags(m: &Manifest, manifests: &BTreeMap<String, Manifest>) -> Vec<Strin
     if !m.umbrella.is_empty() {
         flags.push(format!("-umbrella {}", m.umbrella));
     }
-    if !m.unexported_symbols.is_empty() {
-        flags.push(format!(
-            "-unexported_symbols_list {}",
-            from_build(Path::new(&m.unexported_symbols))
-        ));
+    for (flag, lists) in [
+        ("-exported_symbols_list", &m.exported_symbols),
+        ("-unexported_symbols_list", &m.unexported_symbols),
+    ] {
+        for list in lists {
+            flags.push(format!("{flag} {}", from_build(Path::new(list))));
+        }
     }
     for dep in &m.reexports {
         flags.push(link_as(&manifests[dep], "reexport"));
@@ -937,9 +934,8 @@ fn artifact(m: &Manifest, target: &Target) -> Option<Artifact> {
             let lib = dylib_name(m);
             let mut a = Artifact::plain(rule, format!("{}/{lib}", m.name));
             a.install_name = Some(install_name(m, &lib));
-            if !m.unexported_symbols.is_empty() {
-                a.implicit
-                    .push(from_build(Path::new(&m.unexported_symbols)));
+            for list in m.exported_symbols.iter().chain(&m.unexported_symbols) {
+                a.implicit.push(from_build(Path::new(list)));
             }
             Some(a)
         }
@@ -965,12 +961,35 @@ fn artifact(m: &Manifest, target: &Target) -> Option<Artifact> {
     })
 }
 
-fn framework(m: &Manifest, rule: String) -> Artifact {
-    let version = if m.framework_version.is_empty() {
+fn framework_version(m: &Manifest) -> &str {
+    if m.framework_version.is_empty() {
         "A"
     } else {
-        m.framework_version.as_str()
-    };
+        &m.framework_version
+    }
+}
+
+/// The directory of the sysroot a framework is staged in: the one its install
+/// name puts it in, `System/Library/Frameworks` when that is an `@rpath`.
+fn framework_dir(m: &Manifest) -> &str {
+    m.install_name
+        .split_once(&format!("/{}.framework/", m.name))
+        .and_then(|(dir, _)| dir.strip_prefix('/'))
+        .unwrap_or("System/Library/Frameworks")
+}
+
+/// The two links that make a framework's current version the one a program
+/// links, for the bundle at `base`.
+fn framework_links(m: &Manifest, base: &str) -> String {
+    let (name, version) = (&m.name, framework_version(m));
+    format!(
+        "build {base}/Versions/Current: symlink {base}/Versions/{version}/{name}\n  link = {version}\n\
+         build {base}/{name}: symlink {base}/Versions/Current\n  link = Versions/Current/{name}\n"
+    )
+}
+
+fn framework(m: &Manifest, rule: String) -> Artifact {
+    let version = framework_version(m);
     let base = format!("{}/{}.framework", m.name, m.name);
     let path = format!("{base}/Versions/{version}/{}", m.name);
     let mut a = Artifact::plain(rule, path);
@@ -978,11 +997,7 @@ fn framework(m: &Manifest, rule: String) -> Artifact {
         m,
         &format!("{}.framework/Versions/{version}/{}", m.name, m.name),
     ));
-    a.extras = format!(
-        "build {base}/Versions/Current: symlink {base}/Versions/{version}/{}\n  link = {version}\n\
-         build {base}/{}: symlink {base}/Versions/Current\n  link = Versions/Current/{}\n",
-        m.name, m.name, m.name
-    );
+    a.extras = framework_links(m, &base);
     a
 }
 
@@ -1156,6 +1171,11 @@ fn libsystem_layout(m: &Manifest, lib: &str) -> String {
 /// under `usr/lib` unless the manifest names an `install_path` (Apple's
 /// `/usr/lib/system/` for libSystem pieces).
 pub(crate) fn staged_lib(m: &Manifest) -> String {
+    if m.kind == "framework" {
+        let (name, version) = (&m.name, framework_version(m));
+        let binary = format!("{name}.framework/Versions/{version}/{name}");
+        return sysroot_path(name, &format!("{}/{binary}", framework_dir(m)));
+    }
     let output = lib_output(m);
     let file = output.rsplit('/').next().unwrap_or(&output);
     let dir = if m.install_path.is_empty() {
@@ -1303,7 +1323,7 @@ pub(crate) fn dep_dirs(
         if !dep_m.exports.headers.is_empty() || !dep_m.install_list.is_empty() {
             include.push(sysroot_path(dep, "usr/include"));
         }
-        if stages_lib(dep_m) {
+        if stages_lib(dep_m) && dep_m.kind != "framework" {
             lib.push(sysroot_path(dep, "usr/lib"));
         }
     }
@@ -1318,7 +1338,7 @@ pub(crate) fn dep_dirs(
             if !seen.insert(next.clone()) {
                 continue;
             }
-            if stages_lib(&manifests[next]) {
+            if stages_lib(&manifests[next]) && manifests[next].kind != "framework" {
                 lib.push(sysroot_path(next, "usr/lib"));
             }
             queue.push(next.clone());
@@ -1332,7 +1352,7 @@ fn stages_lib(m: &Manifest) -> bool {
     !is_stub(m)
         && matches!(
             m.kind.as_str(),
-            "static-lib" | "data" | "dylib" | "dynamic-linker"
+            "static-lib" | "data" | "dylib" | "framework" | "dynamic-linker"
         )
 }
 
@@ -1881,17 +1901,28 @@ mod tests {
             "{ninja}"
         );
 
+        // A framework is linked by its binary, staged where it is installed.
         let mut framework = tool.clone();
         framework.kind = String::from("framework");
+        framework.install_name =
+            String::from("/System/Library/PrivateFrameworks/dep.framework/Versions/A/dep");
         let manifests = BTreeMap::from([
             (String::from("dep"), framework),
             (String::from("app"), user()),
         ]);
-        let err = emit_err(&manifests, &["dep", "app"]);
-        assert!(
-            err.contains("E-NOT-BUILT S03") && err.contains("framework dep"),
-            "{err}"
+        let ninja = emit_for(
+            &manifests,
+            &["dep", "app"].map(String::from),
+            "x86_64-graphyx",
         );
+        let staged = "sysroot/dep/System/Library/PrivateFrameworks/dep.framework";
+        for want in [
+            format!("build {staged}/Versions/A/dep: stage dep/dep.framework/Versions/A/dep\n"),
+            format!("build {staged}/dep: symlink {staged}/Versions/Current\n"),
+            format!("app/src_main.c.o {staged}/Versions/A/dep"),
+        ] {
+            assert!(ninja.contains(&want), "missing {want:?} in:\n{ninja}");
+        }
 
         let mut stub = tool;
         stub.kind = String::from("dylib");
@@ -2694,7 +2725,7 @@ mod tests {
     fn an_unexported_symbols_list_is_a_link_flag_and_a_link_input() {
         let m = manifest(&DYLIB.replace(
             "[exports]",
-            "unexported_symbols = \"Libraries/libhello/unexports\"\n[exports]",
+            "unexported_symbols = [\"Libraries/libhello/unexports\"]\n[exports]",
         ));
         let ninja = build_ninja(&[m], "x86_64-graphyx");
         let list = from_build(Path::new("Libraries/libhello/unexports"));
@@ -2707,6 +2738,31 @@ mod tests {
             .find(|l| l.contains(": link_dylib "))
             .expect("a dylib link edge");
         assert!(link.ends_with(&format!(" | {list}")), "{link}");
+    }
+
+    /// libc++abi's exports are split over several lists; each one is passed and
+    /// each one relinks the dylib.
+    #[test]
+    fn every_exported_symbols_list_is_a_link_flag_and_a_link_input() {
+        let m = manifest(&DYLIB.replace(
+            "[exports]",
+            "exported_symbols = [\"Libraries/libhello/a.exp\", \"Libraries/libhello/b.exp\"]\n[exports]",
+        ));
+        let ninja = build_ninja(&[m], "arm64-graphyx");
+        let link = ninja
+            .lines()
+            .find(|l| l.contains(": link_dylib "))
+            .expect("a dylib link edge");
+        let mut inputs = String::from(" |");
+        for list in ["Libraries/libhello/a.exp", "Libraries/libhello/b.exp"] {
+            let list = from_build(Path::new(list));
+            assert!(
+                ninja.contains(&format!("-exported_symbols_list {list}")),
+                "{ninja}"
+            );
+            inputs.push_str(&format!(" {list}"));
+        }
+        assert!(link.ends_with(&inputs), "{link}");
     }
 
     #[test]

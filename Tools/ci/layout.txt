@@ -92,7 +92,9 @@ comp  Libraries/libclosure_static
 comp  Libraries/compiler-rt
 comp  Libraries/compiler-rt_static
 comp  Libraries/libcxx
+comp  Libraries/libcxx_static
 comp  Libraries/libcxxabi
+comp  Libraries/libcxxabi_static
 comp  Libraries/libdispatch
 comp  Libraries/libsystem_m
 comp  Libraries/libsystem_m_static

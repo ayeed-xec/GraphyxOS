@@ -542,10 +542,10 @@ path       = "Libraries/libcxx"
 upstream   = "https://github.com/llvm/llvm-project"
 tag        = "llvmorg-21.1.6"
 commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
-tree       = "619444c124b7c000fea5dd5dfedf3cf665fa0462"
+tree       = "b37cf0a5901810ffa2c44132fa2eef8686379a4b"
 license    = "Apache-2.0 WITH LLVM-exception"
 provenance = "Manifests/libcxx/PROVENANCE"
-prune      = ["CMakeLists.txt", "Maintainers.md", "TODO.TXT", "cmake", "docs", "lib", "modules", "test", "utils", "vendor"]
+prune      = ["CMakeLists.txt", "Maintainers.md", "TODO.TXT", "cmake", "docs", "lib/abi/i686-linux-android21.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/powerpc-ibm-aix.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/powerpc64-ibm-aix.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/x86_64-linux-android21.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/x86_64-unknown-freebsd.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/x86_64-unknown-linux-gnu.libcxxabi.v1.stable.exceptions.nonew.abilist", "lib/abi/x86_64-unknown-linux-gnu.libcxxabi.v1.stable.noexceptions.nonew.abilist", "modules", "test", "utils", "vendor"]
 
 [[vendor]]
 name       = "libcxxabi"
@@ -553,41 +553,24 @@ path       = "Libraries/libcxxabi"
 upstream   = "https://github.com/llvm/llvm-project"
 tag        = "llvmorg-21.1.6"
 commit     = "a832a5222e489298337fbb5876f8dcaf072c5cca"
-tree       = "1cc5b6e92d924b2a4ec6cf90778524f1ba2868c0"
+tree       = "0c4a6c293d720552b8ed89794129195e2411a286"
 license    = "Apache-2.0 WITH LLVM-exception"
 provenance = "Manifests/libcxxabi/PROVENANCE"
-prune      = ["CMakeLists.txt", "cmake", "fuzz", "lib", "test", "www"]
+prune      = ["CMakeLists.txt", "cmake", "fuzz", "test", "www"]
 
-# ICU for CoreFoundation (ADR-176, lane D1): the pin is upstream's
-# release-79.1, the version swift-corelibs-foundation 6.4.4 needs. macOS 26.5
-# itself ships the 76.1 series (76142.5.1.200). This first stage imports the
-# public unicode/ headers only; the library sources and data follow.
+# ICU 78.1 as macOS 26.5 has it (ADR-197): the sources of libicucore, the texts
+# of its data and the tools that compile them. The tests, the samples, the build
+# files and the Python programs are pruned; `forge icu-data` has their rules.
 [[vendor]]
-name       = "icu-headers"
+name       = "icu"
 path       = "Libraries/ICU"
-subdirs    = ["icu4c/source/common/unicode"]
-upstream   = "https://github.com/unicode-org/icu"
-tag        = "release-79.1"
-commit     = "ddc6b66926bfac6036144ca9902992a0d6d50af9"
-tree       = "ec75b57eed83e8136b3bca3e26bd6f47f96295b7"
+upstream   = "https://github.com/apple-oss-distributions/ICU"
+tag        = "ICU-76142.5.1.200"
+commit     = "b7321cfa96c67c5985d04e0ae7fa0f5a95e29ba7"
+tree       = "da89cb5e1c73f1cdd87a0c15572d86a95d7c9a68"
 license    = "Unicode-3.0"
 provenance = "Manifests/ICU/PROVENANCE"
-fetch      = false
-
-# ICU's i18n public headers (ucal.h, udat.h, unum.h, ucol.h, uregex.h and the
-# rest) live in icu4c/source/i18n/unicode, not in common/unicode; CoreFoundation
-# includes them as <_foundation_unicode/...>. Same tag and commit as icu-headers.
-[[vendor]]
-name       = "icu-i18n-headers"
-path       = "Libraries/ICU"
-subdirs    = ["icu4c/source/i18n/unicode"]
-upstream   = "https://github.com/unicode-org/icu"
-tag        = "release-79.1"
-commit     = "ddc6b66926bfac6036144ca9902992a0d6d50af9"
-tree       = "dc4b1b4910bb5c0691653d95822b6520ef581f73"
-license    = "Unicode-3.0"
-provenance = "Manifests/ICU/PROVENANCE-i18n"
-fetch      = false
+prune      = ["ICU.plist", "ICU_embedded.order", "apple", "icu/icu4c/source/.clang-format", "icu/icu4c/source/Doxyfile.in", "icu/icu4c/source/ICU.xcodeproj", "icu/icu4c/source/Makefile.in", "icu/icu4c/source/acinclude.m4", "icu/icu4c/source/aclocal.m4", "icu/icu4c/source/allinone", "icu/icu4c/source/common/BUILD.bazel", "icu/icu4c/source/common/Makefile.in", "icu/icu4c/source/common/Makefile.local", "icu/icu4c/source/common/common.rc", "icu/icu4c/source/common/common.vcxproj", "icu/icu4c/source/common/common.vcxproj.filters", "icu/icu4c/source/common/common_uwp.vcxproj", "icu/icu4c/source/common/icuuc40shim.rc", "icu/icu4c/source/common/libicuuc.rc", "icu/icu4c/source/common/rbbicst.pl", "icu/icu4c/source/common/rbbirpt.txt", "icu/icu4c/source/common/sources.txt", "icu/icu4c/source/config", "icu/icu4c/source/config.guess", "icu/icu4c/source/config.sub", "icu/icu4c/source/configure", "icu/icu4c/source/configure.ac", "icu/icu4c/source/core_weakexterns.unexports", "icu/icu4c/source/data/BUILDRULES.py", "icu/icu4c/source/data/Makefile.in", "icu/icu4c/source/data/brkitr/adaboost", "icu/icu4c/source/data/brkitr/lstm", "icu/icu4c/source/data/brkitr/rules/README.md", "icu/icu4c/source/data/build.xml", "icu/icu4c/source/data/cldr-icu-readme.txt", "icu/icu4c/source/data/dtd", "icu/icu4c/source/data/icu4j-readme.txt", "icu/icu4c/source/data/icupkg.inc.in", "icu/icu4c/source/data/in/base_in", "icu/icu4c/source/data/inputFiles.xcfilelist", "icu/icu4c/source/data/makedata.mak", "icu/icu4c/source/data/makedata.vcxproj", "icu/icu4c/source/data/makedata.vcxproj.filters", "icu/icu4c/source/data/makedata_uwp.vcxproj", "icu/icu4c/source/data/mappings/ucmcore.mk", "icu/icu4c/source/data/mappings/ucmebcdic.mk", "icu/icu4c/source/data/mappings/ucmfiles.mk", "icu/icu4c/source/data/mappings/ucmlocal.mk", "icu/icu4c/source/data/misc/icudata.rc", "icu/icu4c/source/data/pkgdataMakefile.in", "icu/icu4c/source/data/sprep/sprepfiles.mk", "icu/icu4c/source/data/unidata/clean.sh", "icu/icu4c/source/data/unidata/generate.sh", "icu/icu4c/source/data/unidata/norm2/BUILD.bazel", "icu/icu4c/source/data/xml", "icu/icu4c/source/extra", "icu/icu4c/source/i18n/BUILD.bazel", "icu/icu4c/source/i18n/Makefile.in", "icu/icu4c/source/i18n/Makefile.local", "icu/icu4c/source/i18n/i18n.rc", "icu/icu4c/source/i18n/i18n.vcxproj", "icu/icu4c/source/i18n/i18n.vcxproj.filters", "icu/icu4c/source/i18n/i18n_uwp.vcxproj", "icu/icu4c/source/i18n/icuin40shim.rc", "icu/icu4c/source/i18n/libicuin.rc", "icu/icu4c/source/i18n/regexcst.pl", "icu/icu4c/source/i18n/regexcst.txt", "icu/icu4c/source/i18n/sources.txt", "icu/icu4c/source/icudefs.mk.in", "icu/icu4c/source/install-sh", "icu/icu4c/source/io/Makefile.in", "icu/icu4c/source/io/io.rc", "icu/icu4c/source/io/io.vcxproj", "icu/icu4c/source/io/io.vcxproj.filters", "icu/icu4c/source/io/sources.txt", "icu/icu4c/source/layoutex", "icu/icu4c/source/mkinstalldirs", "icu/icu4c/source/python", "icu/icu4c/source/runConfigureICU", "icu/icu4c/source/samples", "icu/icu4c/source/stubdata/BUILD.bazel", "icu/icu4c/source/stubdata/Makefile.in", "icu/icu4c/source/stubdata/sources.txt", "icu/icu4c/source/stubdata/stubdata.vcxproj", "icu/icu4c/source/stubdata/stubdata.vcxproj.filters", "icu/icu4c/source/test", "icu/icu4c/source/tools/Makefile.in", "icu/icu4c/source/tools/ctestfw", "icu/icu4c/source/tools/escapesrc", "icu/icu4c/source/tools/genbrk/Makefile.in", "icu/icu4c/source/tools/genbrk/genbrk.1.in", "icu/icu4c/source/tools/genbrk/genbrk.vcxproj", "icu/icu4c/source/tools/genbrk/genbrk.vcxproj.filters", "icu/icu4c/source/tools/genbrk/sources.txt", "icu/icu4c/source/tools/genccode", "icu/icu4c/source/tools/gencfu/Makefile.in", "icu/icu4c/source/tools/gencfu/gencfu.1.in", "icu/icu4c/source/tools/gencfu/gencfu.vcxproj", "icu/icu4c/source/tools/gencfu/gencfu.vcxproj.filters", "icu/icu4c/source/tools/gencfu/sources.txt", "icu/icu4c/source/tools/gencmn", "icu/icu4c/source/tools/gencnval/Makefile.in", "icu/icu4c/source/tools/gencnval/gencnval.1.in", "icu/icu4c/source/tools/gencnval/gencnval.vcxproj", "icu/icu4c/source/tools/gencnval/gencnval.vcxproj.filters", "icu/icu4c/source/tools/gencnval/sources.txt", "icu/icu4c/source/tools/gencolusb", "icu/icu4c/source/tools/gendict/Makefile.in", "icu/icu4c/source/tools/gendict/gendict.1.in", "icu/icu4c/source/tools/gendict/gendict.vcxproj", "icu/icu4c/source/tools/gendict/gendict.vcxproj.filters", "icu/icu4c/source/tools/gendict/sources.txt", "icu/icu4c/source/tools/gennorm2", "icu/icu4c/source/tools/genrb/Makefile.in", "icu/icu4c/source/tools/genrb/derb.1.in", "icu/icu4c/source/tools/genrb/derb.vcxproj", "icu/icu4c/source/tools/genrb/derb.vcxproj.filters", "icu/icu4c/source/tools/genrb/genrb.1.in", "icu/icu4c/source/tools/genrb/genrb.vcxproj", "icu/icu4c/source/tools/genrb/genrb.vcxproj.filters", "icu/icu4c/source/tools/genrb/sources.txt", "icu/icu4c/source/tools/genren", "icu/icu4c/source/tools/gensprep/Makefile.in", "icu/icu4c/source/tools/gensprep/filterRFC3454.pl", "icu/icu4c/source/tools/gensprep/gensprep.8.in", "icu/icu4c/source/tools/gensprep/gensprep.vcxproj", "icu/icu4c/source/tools/gensprep/gensprep.vcxproj.filters", "icu/icu4c/source/tools/gensprep/sources.txt", "icu/icu4c/source/tools/gentest", "icu/icu4c/source/tools/icuexportdata", "icu/icu4c/source/tools/icuinfo", "icu/icu4c/source/tools/icupkg/Makefile.in", "icu/icu4c/source/tools/icupkg/icupkg.8.in", "icu/icu4c/source/tools/icupkg/icupkg.vcxproj", "icu/icu4c/source/tools/icupkg/sources.txt", "icu/icu4c/source/tools/icuswap", "icu/icu4c/source/tools/makeconv/Makefile.in", "icu/icu4c/source/tools/makeconv/makeconv.1.in", "icu/icu4c/source/tools/makeconv/makeconv.vcxproj", "icu/icu4c/source/tools/makeconv/makeconv.vcxproj.filters", "icu/icu4c/source/tools/makeconv/sources.txt", "icu/icu4c/source/tools/memcheck", "icu/icu4c/source/tools/pkgdata", "icu/icu4c/source/tools/toolutil/BUILD.bazel", "icu/icu4c/source/tools/toolutil/Makefile.in", "icu/icu4c/source/tools/toolutil/sources.txt", "icu/icu4c/source/tools/toolutil/toolutil.vcxproj", "icu/icu4c/source/tools/tzcode", "icu/icu4c/source/xc_cintltst", "icu/icu4c/source/xc_cintltst.xctestplan", "icu/icu4c/source/xc_cintltst_exhaustive.xctestplan", "icu/icu4c/source/xc_intltest", "icu/icu4c/source/xc_intltest.xctestplan", "icu/icu4c/source/xc_intltest_exhaustive.xctestplan", "icu/icu4c/source/xc_iotest", "icu/icu4c/source/xc_iotest.xctestplan", "icu/icu4c/source/xc_iotest_exhaustive.xctestplan", "makefile"]
 
 [[vendor]]
 name       = "libedit"

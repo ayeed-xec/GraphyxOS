@@ -2,9 +2,10 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # libsystem_coreservices -> libsystem_coreservices.dylib: the per-user
-# directory helper of libSystem. Clean-room BSD-2-Clause code written from
-# the callers in Libc, libSystem and Frameworks/Security and Apple's
-# dirhelper(8) manual page (Docs/spec/libsystem_coreservices.md, ADR-150).
+# directory helper of libSystem and sysdir(3), the standard system
+# directories. BSD-2-Clause code of our own, written from the callers in Libc,
+# libSystem, CoreFoundation and Frameworks/Security and Apple's dirhelper(8)
+# and sysdir(3) manual pages (Docs/spec/libsystem_coreservices.md, ADR-150).
 
 name    = "libsystem_coreservices"
 layer   = "foundation"
@@ -16,6 +17,7 @@ source_root = "Libraries/libsystem_coreservices"
 
 sources = [
     "src/dirhelper.c",
+    "src/sysdir.c",
 ]
 
 install_name          = "/usr/lib/system/libsystem_coreservices.dylib"
@@ -45,6 +47,7 @@ internal = [
     "libsyscall-headers",
     "libsystem_coreservices-headers",
     "Libc",
+    "libpthread",
     "libplatform-headers",
     "libsyscall",
     "libmalloc",

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Names of the type information of classes that only libc++ itself uses. LLVM's
+# ABI lists have none of them, and on x86_64 the linker would export them
+# (Tools/ci/libcxx-exports.sh).
+__ZTSNSt3__110__time_getE
+__ZTSNSt3__110__time_putE
+__ZTSNSt3__111__money_getIcEE
+__ZTSNSt3__111__money_getIwEE
+__ZTSNSt3__111__money_putIcEE
+__ZTSNSt3__111__money_putIwEE
+__ZTSNSt3__114__num_get_baseE
+__ZTSNSt3__114__num_put_baseE
+__ZTSNSt3__118__time_get_storageIcEE
+__ZTSNSt3__118__time_get_storageIwEE
+__ZTSNSt3__120__time_get_c_storageIcEE
+__ZTSNSt3__120__time_get_c_storageIwEE

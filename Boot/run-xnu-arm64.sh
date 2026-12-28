@@ -14,6 +14,9 @@
 #   -cpu max -accel tcg
 #                    a CPU with the 16K granule, BTI and PAN the board needs.
 #
+# QEMU before 8.2.7, and 9.0 before 9.0.3, reads the offset of LDAPUR and STLUR
+# as unsigned: programs run, and compute wrong results. It is refused here.
+#
 # Same options and outputs as run-xnu.sh, with --aavmf-dir in place of
 # --ovmf-dir. QEMU_ARGS adds QEMU options for debugging (-d int, -s).
 set -euo pipefail
@@ -69,6 +72,18 @@ while [[ $# -gt 0 ]]; do
 	shift 2
 done
 [[ -n "$KERNEL" && -n "$OUT" ]] || usage
+# The version of QEMU as one number: 8.2.10 is 80210.
+version=$(qemu-system-aarch64 --version | head -n 1)
+[[ $version =~ version\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || {
+	echo "run-xnu-arm64.sh: cannot read QEMU's version from: $version" >&2
+	exit 1
+}
+release=$((BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3]))
+if ((release < 80207 || (release >= 90000 && release < 90003))); then
+	echo "run-xnu-arm64.sh: ${BASH_REMATCH[0]} of QEMU runs LDAPUR and STLUR wrongly;" \
+		"use 8.2.7 or later (Tools/ci/Containerfile builds it)" >&2
+	exit 1
+fi
 # The VIRTBOARD board brings up the boot CPU only: the device tree carries one
 # cpu node, the GIC CPU interface is set up on that CPU alone and CPU_OFF is
 # not wired, so a second CPU would be left half started.
