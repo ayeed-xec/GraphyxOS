@@ -7,6 +7,8 @@
 #include <IOKit/IOInterruptController.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
+class GICv3ITS;
+
 #define GIC_MAX_CPUS 32
 
 /*
@@ -22,6 +24,8 @@ class GICv3 : public IOInterruptController {
 
     IOMemoryMap *_gicdMap;
     IOMemoryMap *_gicrMap;
+    IOMemoryMap *_itsMap;
+    GICv3ITS *_its;
     volatile uint8_t *_gicd;
     volatile uint8_t *_gicr;
     uint64_t _gicrSize;
@@ -41,6 +45,9 @@ class GICv3 : public IOInterruptController {
     static void enableCPUInterface(void);
 
   public:
+    /* The controller of message interrupts, or NULL without an ITS. */
+    GICv3ITS *messagedController(void) const { return _its; }
+
     virtual bool start(IOService *provider) override;
     virtual void free(void) override;
 

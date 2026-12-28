@@ -7,6 +7,8 @@
 #include <libkern/c++/OSIterator.h>
 #include <mach/kmod.h>
 
+#include "GICv3.h"
+#include "GICv3ITS.h"
 #include "VirtBoardPlatformExpert.h"
 
 #define super IODTPlatformExpert
@@ -102,6 +104,47 @@ void VirtBoardPlatformExpert::setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nse
         rtc->setGMTTimeOfDay((long)secs);
     if (obj)
         obj->release();
+}
+
+/*
+ * The GIC starts beside the PCI bridge that asks for it, so the first question waits
+ * for it. The GIC registers whether or not it has an ITS.
+ */
+GICv3ITS *VirtBoardPlatformExpert::copyMessagedController(void)
+{
+    OSDictionary *matching = serviceMatching("GICv3");
+    IOService *service = matching ? waitForMatchingService(matching, 10 * NSEC_PER_SEC) : NULL;
+    GICv3 *gic = OSDynamicCast(GICv3, service);
+    GICv3ITS *its = gic ? gic->messagedController() : NULL;
+
+    if (its)
+        its->retain();
+    OSSafeReleaseNULL(service);
+    OSSafeReleaseNULL(matching);
+    return its;
+}
+
+/* What IOPCIFamily asks a platform for; the ITS has both answers. */
+IOReturn VirtBoardPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
+                                                       bool waitForFunction, void *param1,
+                                                       void *param2, void *param3, void *param4)
+{
+    bool controller = functionName->isEqualTo("GetMessagedInterruptController");
+    GICv3ITS *its;
+
+    if (!controller && !functionName->isEqualTo("GetMessagedInterruptAddress"))
+        return super::callPlatformFunction(functionName, waitForFunction, param1, param2, param3,
+                                           param4);
+    its = copyMessagedController();
+    if (!its)
+        return kIOReturnUnsupported;
+    if (controller)
+        *(IOPCIMessagedInterruptController **)param2 = its;
+    else
+        its->message((uint32_t)(uintptr_t)param3, (uint32_t *)param4);
+    // The GIC, which never goes away, holds the reference the caller relies on.
+    its->release();
+    return kIOReturnSuccess;
 }
 
 int VirtBoardPlatformExpert::haltRestart(unsigned int type)
