@@ -4,3 +4,6 @@
 # The patch series the pinned shell_cmds tree takes, applied in order.
 
 0001-generated-shell-lists.patch
+0002-sh-new-background-job.patch
+0003-sh-terminal-modes.patch
+0004-sh-hangup.patch

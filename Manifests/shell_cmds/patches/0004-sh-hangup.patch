@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an interactive shell passes a SIGHUP on to its jobs before it ends, so that
+# none outlives the terminal unless it asked to (ADR-202).
+--- a/sh/error.c
++++ b/sh/error.c
+@@ -48,6 +48,7 @@
+ #include "options.h"
+ #include "output.h"
+ #include "error.h"
++#include "jobs.h"
+ #include "nodes.h" /* show.h needs nodes.h */
+ #include "show.h"
+ #include "trap.h"
+@@ -65,6 +66,7 @@
+ volatile sig_atomic_t exception;
+ volatile sig_atomic_t suppressint;
+ volatile sig_atomic_t intpending;
++volatile sig_atomic_t hangup;
+ 
+ 
+ static void exverror(int, const char *, va_list) __printf0like(2, 0) __dead2;
+@@ -97,7 +99,8 @@
+  * when interrupts are held using the INTOFF macro.  If SIGINTs are not
+  * suppressed and the shell is not a root shell, then we want to be
+  * terminated if we get here, as if we were terminated directly by a SIGINT.
+- * Arrange for this here.
++ * Arrange for this here.  A SIGHUP that nothing traps or ignores comes the
++ * same way in an interactive shell, and ends it.
+  */
+ 
+ void
+@@ -105,6 +108,8 @@
+ {
+ 	sigset_t sigs;
+ 
++	if (hangup)
++		exithangup();
+ 	intpending = 0;
+ 	sigemptyset(&sigs);
+ 	sigprocmask(SIG_SETMASK, &sigs, NULL);
+--- a/sh/error.h
++++ b/sh/error.h
+@@ -69,6 +69,7 @@
+ 
+ extern volatile sig_atomic_t suppressint;
+ extern volatile sig_atomic_t intpending;
++extern volatile sig_atomic_t hangup;	/* the interrupt is a SIGHUP */
+ 
+ #define INTOFF suppressint++
+ #define INTON { if (--suppressint == 0 && intpending) onint(); }
+--- a/sh/jobs.c
++++ b/sh/jobs.c
+@@ -128,6 +128,7 @@
+ #define DOWAIT_BLOCK	0x1 /* wait until a child exits */
+ #define DOWAIT_SIG	0x2 /* if DOWAIT_BLOCK, abort on signal */
+ #define DOWAIT_SIG_TRAP	0x4 /* if DOWAIT_SIG, abort on trapped signal only */
++#define DOWAIT_SIG_HUP	0x8 /* if DOWAIT_SIG, abort on hangup only */
+ 
+ #if JOBS
+ static void restartjob(struct job *);
+@@ -973,6 +974,7 @@
+ 				freejob(p);
+ 		INTON;
+ 		if (wasroot && iflag) {
++			setsignal(SIGHUP);
+ 			setsignal(SIGINT);
+ 			setsignal(SIGQUIT);
+ 			setsignal(SIGTERM);
+@@ -1127,13 +1129,21 @@
+ #endif
+ 	int status;
+ 	int st;
++	int mode;
+ 
++	mode = DOWAIT_BLOCK;
++	if (Tflag)
++		mode |= DOWAIT_SIG | DOWAIT_SIG_TRAP;
++	else if (iflag && rootshell)
++		mode |= DOWAIT_SIG | DOWAIT_SIG_HUP;
+ 	INTOFF;
+ 	TRACE(("waitforjob(%%%td) called\n", jp - jobtab + 1));
+-	while (jp->state == 0)
+-		if (dowait(DOWAIT_BLOCK | (Tflag ? DOWAIT_SIG |
+-		    DOWAIT_SIG_TRAP : 0), jp) == -1)
++	while (jp->state == 0) {
++		if (dowait(mode, jp) == -1 && !hangup)
+ 			dotrap();
++		if (hangup)
++			exithangup();
++	}
+ #if JOBS
+ 	if (jp->jobctl && ttyfd >= 0)
+ 		reclaimtty(jp);
+@@ -1154,7 +1164,7 @@
+ 		st = WTERMSIG(status) + 128;
+ 	if (! JOBS || jp->state == JOBDONE)
+ 		freejob(jp);
+-	if (int_pending()) {
++	if (int_pending() && !hangup) {
+ 		if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGINT)
+ 			CLEAR_PENDING_INT;
+ 	}
+@@ -1222,13 +1232,14 @@
+ 		TRACE(("wait returns %d, status=%d\n", (int)pid, status));
+ 		if (pid == 0 && (mode & DOWAIT_SIG) != 0) {
+ 			pid = -1;
+-			if (((mode & DOWAIT_SIG_TRAP) != 0 ?
+-			    pendingsig : pendingsig_waitcmd) != 0) {
++			if (hangup || ((mode & DOWAIT_SIG_HUP) == 0 &&
++			    ((mode & DOWAIT_SIG_TRAP) != 0 ?
++			    pendingsig : pendingsig_waitcmd) != 0)) {
+ 				errno = EINTR;
+ 				break;
+ 			}
+ 			sigsuspend(&omask);
+-			if (int_pending())
++			if (int_pending() && (mode & DOWAIT_SIG_HUP) == 0)
+ 				break;
+ 		}
+ 	} while (pid == -1 && errno == EINTR);
+@@ -1319,6 +1330,36 @@
+ 
+ 
+ /*
++ * End the shell because of a SIGHUP, and tell its jobs first.  The kernel
++ * tells only the job in the foreground, and only when the terminal is gone.
++ * A stopped job has to be continued to see its signal.  This can run in a
++ * signal handler, at a time when interrupts are on and the table is whole.
++ */
++void
++exithangup(void)
++{
++	sigset_t sigs;
++#if JOBS
++	struct job *jp;
++
++	for (jp = jobtab; rootshell && jp < jobtab + njobs; jp++) {
++		if (!jp->used || !jp->jobctl || jp->nprocs == 0 ||
++		    jp->state == JOBDONE)
++			continue;
++		kill(-jp->ps[0].pid, SIGHUP);
++		if (jp->state == JOBSTOPPED)
++			kill(-jp->ps[0].pid, SIGCONT);
++	}
++#endif
++	signal(SIGHUP, SIG_DFL);
++	sigemptyset(&sigs);
++	sigprocmask(SIG_SETMASK, &sigs, NULL);
++	kill(getpid(), SIGHUP);
++	_exit(128 + SIGHUP);
++}
++
++
++/*
+  * return 1 if there are stopped jobs, otherwise 0
+  */
+ int job_warning = 0;
+--- a/sh/jobs.h
++++ b/sh/jobs.h
+@@ -59,6 +59,7 @@
+ pid_t vforkexecshell(struct job *, char **, char **, const char *, int, int []);
+ void shownewjob(struct job *);
+ int waitforjob(struct job *, int *);
++void exithangup(void) __dead2;
+ int stoppedjobs(void);
+ int backgndpidset(void);
+ pid_t backgndpidval(void);
+--- a/sh/trap.c
++++ b/sh/trap.c
+@@ -272,6 +272,10 @@
+ 		action = S_IGN;
+ 	if (action == S_DFL) {
+ 		switch (signo) {
++		case SIGHUP:
++			if (rootshell && iflag)
++				action = S_CATCH;
++			break;
+ 		case SIGINT:
+ 			action = S_CATCH;
+ 			break;
+@@ -384,6 +388,15 @@
+ onsig(int signo)
+ {
+ 
++	if (signo == SIGHUP && trap[SIGHUP] == NULL) {
++		hangup = 1;
++		if (suppressint)
++			SET_PENDING_INT;
++		else
++			onint();
++		return;
++	}
++
+ 	if (signo == SIGINT && trap[SIGINT] == NULL) {
+ 		/*
+ 		 * The !in_dotrap here is safe.  The only way we can arrive
+@@ -488,6 +501,7 @@
+ void
+ setinteractive(void)
+ {
++	setsignal(SIGHUP);
+ 	setsignal(SIGINT);
+ 	setsignal(SIGQUIT);
+ 	setsignal(SIGTERM);
