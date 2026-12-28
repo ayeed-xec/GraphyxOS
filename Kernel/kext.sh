@@ -42,6 +42,16 @@ while [ "$#" -gt 0 ]; do
         --cflag) cflags+=("${2:-}"); shift 2 ;;
         --private-first) private_first=1; shift ;;
         --include-first) first+=(-I"${2:-}"); shift 2 ;;
+        # The headers of other kexts' classes (Kernel/families.sh). Not ours, so
+        # their warnings are not either; ours come from the source folder.
+        # They go first: Availability.h there is newer than xnu's.
+        --families)
+            first+=(-I"${2:-}")
+            for prefix in IOKit/pci IOKit/storage PCIDriverKit BlockStorageDeviceDriverKit; do
+                cflags+=("--system-header-prefix=$prefix/")
+            done
+            shift 2
+            ;;
         --exclude) excludes+=("${2:-}"); shift 2 ;;
         --source) extra+=("${2:-}"); shift 2 ;;
         --vendored) warnings_on=(); shift ;;
@@ -81,8 +91,16 @@ for exclude in "${excludes[@]+"${excludes[@]}"}"; do
 done
 # The kmod carries the identity the kext's own Info.plist gives it.
 plist_string() {
-    local value
-    value=$(sed -n "/^\t<key>$1<\/key>/{n;s/^\t<string>\(.*\)<\/string>\$/\1/p;}" "$plist")
+    local line key="" value=""
+    while IFS= read -r line; do
+        if [ -n "$key" ]; then
+            value=${line#$'\t<string>'}
+            value=${value%'</string>'}
+            [ "$line" = $'\t<string>'"$value</string>" ] || value=""
+            break
+        fi
+        [ "$line" != $'\t<key>'"$1</key>" ] || key=$1
+    done <"$plist"
     [ -n "$value" ] || { echo "error: $plist has no $1" >&2; exit 1; }
     printf '%s\n' "$value"
 }
