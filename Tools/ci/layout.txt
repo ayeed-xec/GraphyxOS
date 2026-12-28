@@ -216,6 +216,7 @@ dir   Tests
 part  Tests/apps
 part  Tests/boot
 dir   Tests/conformance
+part  Tests/conformance/objc4
 part  Tests/fixtures
 part  Tests/gates
 part  Tests/host

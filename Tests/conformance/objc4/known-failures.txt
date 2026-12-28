@@ -76,5 +76,6 @@ tbi                             all    fails    it is for another system than ma
 
 # Tests that a run in the emulator leaves out.
 fork                            arm64  not-run  the board has one CPU, where Apple's scheduler for arm64 lets the thread that flushes caches keep the lock
+forkSync                        all    not-run  its 1000 busy threads do not get to the ten forks in 15 minutes on one emulated CPU
 methodCacheLeaks                x86_64 not-run  after minutes of work it runs /usr/bin/leaks, which Apple does not publish
 release-race                    all    not-run  it has 100 million rounds, which take hours in the emulator

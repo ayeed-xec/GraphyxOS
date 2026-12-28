@@ -79,13 +79,17 @@ writes relative (small) method lists, class stubs for Swift and constant strings
 - `/bin/objc` of the `userland` image (`Tests/images/userland/objc*.m`): classes, messages,
   memory, ARC, exceptions, blocks, libdispatch objects, and a plugin that `dlopen` loads. It
   runs on both targets in `Tests/boot/smoke-userland.sh`.
+- `Tests/boot/smoke-objc.sh`: Apple's own suite, `Libraries/objc4/test`, on both targets (ADR-271).
+  `Tools/objctest` compiles its 202 tests against the SDK and `Tests/images/objc-suite` runs and
+  judges them on GRAPHYX. `Tests/conformance/objc4/known-failures.txt` names each test that cannot
+  pass, or that would run for hours in the emulator, with the reason.
 - `Tools/ci/objc-exports.sh`: the export list, the library and the link stub agree.
 
 ## Checklist
 
 - [x] **O1** `wp/objc-runtime`: the library builds and loads on both targets, in every process;
   libclosure with its classes and libdispatch with its object model; first tests.
-- [ ] **O2** `wp/objc-2-suite`: Apple's own suite (`Libraries/objc4/test`, `test.pl`) on
+- [x] **O2** `wp/objc-2-suite`: Apple's own suite (`Libraries/objc4/test`) on
   GRAPHYX, with a named list of the tests that cannot run and why. The run fails when another is
   skipped, or when a listed one passes.
 - [ ] **O3** `wp/objc-3-neighbours`: the libraries beside it: `OS_object` under ARC and in

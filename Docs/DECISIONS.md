@@ -199,6 +199,10 @@ runs on three architectures.
 
 APFS (S19) is written in C, not Rust: ADR-117 supersedes this paragraph.
 
+**Amended by ADR-271 (2026-12-28, owner's decision):** what runs on GRAPHYX, or makes or judges
+what runs there, is in the language Apple would use, and new tools are no longer in Rust. The two
+that are, `forge` and `kernelcache`, stay as they are.
+
 
 ### ADR-16 — Fonts
 
@@ -5146,3 +5150,40 @@ and blocks a C library makes unusable as objects, and is not the ABI. Building a
 iOS layout and keeping classes below 64 GB would work until the first library above it.
 
 *Not yet:* arm64e, the tables of the shared cache, and the start of both.
+
+### ADR-271 — Languages follow Apple, and how Apple's objc4 tests run
+
+**Accepted (2026-12-28, owner's decision on the language).** It amends ADR-15.
+
+*The rule.* New code is in the language Apple uses for the same part of macOS.
+
+- C for the kernel, the BSD layer, system libraries, daemons, command-line programs, and the tests
+  and tools that belong to them. Objective-C where the interface is one of classes, C++ where
+  Apple's is C++ (dyld, libc++abi, IOKit), Swift for the frameworks that are Swift on macOS.
+- Rust stays in the two build tools that use it, `forge` and `kernelcache`. They run on the
+  build machine only and never ship.
+- A test of the system uses the system: `posix_spawn`, `regcomp`, Mach. It does not
+  bring a runtime or library of its own that hides a fault.
+- Code that Apple publishes is built, not rewritten. Code that Apple does not publish is written to
+  the public interface and to the pattern of the parts around it.
+
+*The tests of objc4.* `Libraries/objc4/test` has 202 of them, and a driver, `test.pl`. The driver
+needs Xcode and Perl, and ADR-40 keeps Perl out of our scripts. Its work is divided:
+
+- `Tools/objctest`, a C program on the build machine, like `mkapfs` and `tcsign`, reads the
+  directives in the comments of the tests (`TEST_CONFIG`, `TEST_BUILD`, ...) by the rules of
+  `test.pl` and compiles each test in each configuration it has: with and without ARC, in C, C++,
+  Objective-C and Objective-C++. The compiler gets the SDK that `forge sdk` makes, so the
+  SDK is tested as well.
+- `Tests/images/objc-suite`, a C program and process 1 of its volume, runs them and judges what
+  they write. Their patterns are for Perl; the enhanced expressions of macOS's `regcomp`
+  have what they use, but for two bracket expressions that the program puts in POSIX's words.
+- `Tests/conformance/objc4/known-failures.txt` names each test that cannot pass yet, with the
+  reason. The run fails when another test fails or runs in no configuration, and when a listed one
+  passes, so the list can only be true. A test that would run for hours in the emulator, or whose
+  result there is luck, is on it as `not-run`: it is built and not run.
+
+*Alternatives considered.* Running `test.pl` itself: an exception to the rule on Perl, and stand-ins
+for `xcrun`, `xcodebuild` and `codesign`. A driver in Rust: one more tool in a language that nothing
+around it uses. Judging the serial log on the build machine: the log also holds the kernel's lines,
+and the volume then could not tell by its exit status how the run went.
