@@ -271,6 +271,12 @@ pub fn emit(
             if m.install_name == "/usr/lib/libSystem.B.dylib" {
                 edges.push_str(&libsystem_layout(m, &to));
             }
+            for link in &m.exports.lib_links {
+                let (dir, file) = to.rsplit_once('/').unwrap_or(("", &to));
+                edges.push_str(&format!(
+                    "build {dir}/{link}: symlink | {to}\n  link = {file}\n"
+                ));
+            }
             if m.kind == "framework" {
                 let base = sysroot_path(
                     &m.name,

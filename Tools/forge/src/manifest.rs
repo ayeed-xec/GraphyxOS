@@ -254,6 +254,10 @@ pub struct Exports {
     pub headers: Vec<String>,
     #[serde(default)]
     pub libs: Vec<String>,
+    /// Second names of the library beside it, as `libobjc.dylib` for
+    /// `libobjc.A.dylib`: symbolic links, which `-lobjc` finds.
+    #[serde(default)]
+    pub lib_links: Vec<String>,
 }
 
 // Schema-first: forge validates these tables today; forge build consumes the

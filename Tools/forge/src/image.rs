@@ -244,17 +244,29 @@ fn new_directory(build_dir: &Path, name: &str) -> Result<PathBuf, String> {
     unreachable!("the numbers do not run out")
 }
 
-/// Makes the image from what `forge build` left for `order`; returns its
-/// directory, which holds `root/`, `root.img` and `cdhashes`.
+/// What `forge build` left: the components in `order`, below `dir`.
+pub struct Built<'a> {
+    pub manifests: &'a BTreeMap<String, Manifest>,
+    pub order: &'a [String],
+    pub target: &'a Target,
+    pub dir: &'a Path,
+}
+
+/// Makes the image from what is built and, with `add`, from a directory of other
+/// files; returns its directory, which holds `root/`, `root.img` and `cdhashes`.
 pub fn make(
     tree: &Path,
-    manifests: &BTreeMap<String, Manifest>,
-    order: &[String],
-    target: &Target,
-    build_dir: &Path,
+    built: &Built,
     name: &str,
     spec: &Spec,
+    add: Option<&Path>,
 ) -> Result<PathBuf, String> {
+    let Built {
+        manifests,
+        order,
+        target,
+        dir: build_dir,
+    } = *built;
     let mut programs = BTreeMap::new();
     for (path, component) in &spec.programs {
         let m = &manifests[component];
@@ -334,12 +346,16 @@ pub fn make(
         std::os::unix::fs::symlink(to, below(&root, path))
             .map_err(|e| format!("error: link {path}: {e}"))?;
     }
+    let mut added = 0;
+    if let Some(from) = add {
+        added = add_tree(from, from, &root, &mut hashes)?;
+    }
     let list = out.join("cdhashes");
     std::fs::write(&list, hashes).map_err(|e| format!("error: write {}: {e}", list.display()))?;
     write_volume(tree, &out, &root, spec)?;
     println!(
         "image: {name}: {} Mach-O files, {}",
-        files.len(),
+        files.len() + added,
         out.join("root.img").display()
     );
     Ok(out)
@@ -379,6 +395,55 @@ fn copy_data(from: &Path, to: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Copies what is below `dir`, a part of `top`, to the same place below `root`:
+/// files that something other than forge built, such as a test suite with a build
+/// of its own. A Mach-O file is signed and listed in `hashes` like the others.
+/// Returns how many there were. Nothing that is there already is written over.
+fn add_tree(top: &Path, dir: &Path, root: &Path, hashes: &mut String) -> Result<usize, String> {
+    let mut count = 0;
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("error: E-IMAGE: read {}: {e}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("error: E-IMAGE: read {}: {e}", dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let from = entry.path();
+        let below_top = from.strip_prefix(top).expect("it is below top");
+        let path = format!("/{}", below_top.display());
+        let to = root.join(below_top);
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?;
+        if kind.is_dir() {
+            directory(root, &path)?;
+            count += add_tree(top, &from, root, hashes)?;
+            continue;
+        }
+        if !kind.is_file() || to.symlink_metadata().is_ok() {
+            return Err(format!(
+                "error: E-IMAGE: {} is not a plain file, or {path} is taken",
+                from.display()
+            ));
+        }
+        std::fs::copy(&from, &to)
+            .map_err(|e| format!("error: copy {} to {path}: {e}", from.display()))?;
+        if macho::loads(&to).is_err() {
+            set_mode(&to, 0o644)?;
+            continue;
+        }
+        set_mode(&to, 0o755)?;
+        let base = path.rsplit('/').next().unwrap_or(&path);
+        let cdhash = codesign::sign_and_hash(&to, &format!("org.graphyx.{base}"))?;
+        // Two configurations of one test may give the same file, and a trust cache
+        // has each hash once.
+        if !hashes.contains(&cdhash) {
+            hashes.push_str(&format!("{cdhash} {path}\n"));
+        }
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// Makes the directory and those above it, each with the mode 755 whatever the
@@ -428,6 +493,21 @@ fn run(command: &mut Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_added_tree_keeps_its_places_and_writes_over_nothing() {
+        let dir = std::env::temp_dir().join(format!("forge-add-{}", std::process::id()));
+        let (top, root) = (dir.join("top"), dir.join("root"));
+        std::fs::create_dir_all(top.join("a/b")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(top.join("a/b/list"), "x\n").unwrap();
+        let mut hashes = String::new();
+        assert_eq!(add_tree(&top, &top, &root, &mut hashes), Ok(0));
+        assert_eq!(std::fs::read(root.join("a/b/list")).unwrap(), b"x\n");
+        assert!(hashes.is_empty());
+        assert!(add_tree(&top, &top, &root, &mut hashes).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const USERLAND: &str = "volume = \"Test\"\ncompress = true\ncomponents = [\"dyld\"]\n\
                             [programs]\n\"/sbin/launchd\" = \"init\"\n\
