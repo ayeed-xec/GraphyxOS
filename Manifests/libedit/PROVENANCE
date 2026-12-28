@@ -5,8 +5,8 @@
 * Commit: 6e1e17138f87866e5605c809019d7d0c30801fe9
 * Tree: Libraries/libedit
 * License: BSD-3-Clause
-* Local patches: none
-* Kept: the whole tagged tree, unmodified. Its config.h enables WIDECHAR and
+* Local patches: Manifests/libedit/patches
+* Kept: the whole tagged tree. Its config.h enables WIDECHAR and
   the curses.h/term.h headers as Apple builds it, so libedit links libncurses
   (libncurses.5.4.dylib); private symbols are hidden with
   Libraries/libedit/unexports (ADR-190).

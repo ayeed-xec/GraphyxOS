@@ -581,6 +581,7 @@ commit     = "6e1e17138f87866e5605c809019d7d0c30801fe9"
 tree       = "9c451e25ca51be201803244cf309fd2c730cfd5e"
 license    = "BSD-3-Clause"
 provenance = "Manifests/libedit/PROVENANCE"
+patches    = "Manifests/libedit/patches"
 
 [[vendor]]
 name       = "ncurses"
