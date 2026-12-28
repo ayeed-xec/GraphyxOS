@@ -535,6 +535,21 @@ static void test_signal_disposition(void)
     fake_platform_free(&f);
 }
 
+static void test_runtime_run_blocks(void)
+{
+    struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+
+    fake_platform_init(&f);
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    runtime_run(&rt, 1);
+    CHECK_INT(f.last_wait_ms, -1);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_runtime_tests(void)
 {
     test_log();
@@ -544,4 +559,5 @@ void run_runtime_tests(void)
     test_setup_failure();
     test_runtime_oom();
     test_signal_disposition();
+    test_runtime_run_blocks();
 }

@@ -194,6 +194,7 @@ static void fake_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32_
     struct fake_platform *f = ctx;
 
     (void)events;
+    f->last_wait_ms = timeout_ms;
     if (f->wake_mask != 0) {
         *woken = f->wake_mask;
         f->wake_mask = 0;

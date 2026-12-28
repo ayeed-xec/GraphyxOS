@@ -12,6 +12,7 @@
 #include "platform.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -412,7 +413,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     uint64_t now_ms = p->clock_monotonic_ms(p->ctx);
     uint64_t deadline;
     uint32_t woken = 0;
-    int wait_ms = timeout_ms < 0 ? 0 : timeout_ms;
+    int wait_ms = timeout_ms;
 
     handle_signals(rt, now_ms);
     reap_children(rt, now_ms);
@@ -424,16 +425,21 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
         return;
     }
     if (deadline != 0) {
-        if (deadline <= now_ms) {
+        uint64_t delta = deadline > now_ms ? deadline - now_ms : 0;
+
+        if (delta == 0) {
             wait_ms = 0;
         }
-        else if ((uint64_t)wait_ms > deadline - now_ms) {
-            wait_ms = (int)(deadline - now_ms);
+        else {
+            int until_deadline = delta > (uint64_t)INT_MAX ? INT_MAX : (int)delta;
+
+            if (wait_ms < 0 || until_deadline < wait_ms) {
+                wait_ms = until_deadline;
+            }
         }
     }
-    p->wait_events(
-        p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
-        wait_ms, &woken);
+    p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
+                   wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
     if ((woken & WAKE_SIGNAL) != 0) {
         handle_signals(rt, now_ms);
@@ -451,6 +457,6 @@ void runtime_run(struct runtime *rt, unsigned long max_turns)
         if (rt->shutting_down && !any_active(rt)) {
             break;
         }
-        runtime_turn(rt, 1000);
+        runtime_turn(rt, -1);
     }
 }
