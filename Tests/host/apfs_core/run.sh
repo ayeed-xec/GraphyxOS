@@ -18,6 +18,12 @@ clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-I"$library/include" \
 	-o "$dir/check" \
 	"${units[@]}" "$root/Tests/host/apfs_core/check.c"
+# Copy-on-write B-tree updates against an in-memory disk with a random model.
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
+	-I"$library/include" \
+	-o "$dir/btree_write" \
+	"${units[@]}" "$root/Tests/host/apfs_core/btree_write.c"
+"$dir/btree_write"
 
 image=""
 if command -v hdiutil >/dev/null 2>&1; then

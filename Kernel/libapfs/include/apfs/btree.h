@@ -27,7 +27,25 @@ struct apfs_btree {
     int fixed;
     apfs_btree_resolve resolve;
     struct apfs_btree_cache *cache;
+    uint64_t key_count;
+    uint64_t node_count;
+    uint32_t longest_key;
+    uint32_t longest_val;
 };
+
+/* What a write operation may do to the block store of its transaction. */
+struct apfs_btree_txn {
+    uint64_t xid;
+    void *ctx;
+    /* Allocates one block for a node. On entry *oid is the object id the node keeps (the root of
+       a virtual tree), or 0 for a new one; on return *oid is the node's object id and *paddr its
+       block. A physical tree's nodes use their block address as object id. */
+    int (*alloc_node)(void *ctx, uint64_t *oid, uint64_t *paddr);
+    /* Releases a node that the tree no longer reaches. */
+    void (*free_node)(void *ctx, uint64_t oid, uint64_t paddr);
+};
+
+#define APFS_BTREE_INSERT_REPLACE 1u
 
 struct apfs_btree_entry {
     const uint8_t *key;
@@ -60,5 +78,13 @@ int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, cons
 int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *arg);
 int apfs_btree_cache_init(struct apfs_btree *tree, uint32_t slots, uint64_t max_xid);
 void apfs_btree_cache_free(struct apfs_btree *tree);
+/* Copy-on-write updates. A ghost record (value of length 0 with no bytes) is written when val is
+   NULL and the tree allows ghosts. insert with APFS_BTREE_INSERT_REPLACE overwrites the value of
+   an existing key; without it a duplicate key fails with APFS_ERR_KEYORDER. */
+int apfs_btree_insert(struct apfs_btree *tree, const struct apfs_btree_txn *txn, apfs_btree_cmp cmp,
+                      const void *key, uint32_t key_len, const void *val, uint32_t val_len,
+                      uint32_t flags);
+int apfs_btree_delete(struct apfs_btree *tree, const struct apfs_btree_txn *txn, apfs_btree_cmp cmp,
+                      const void *key, uint32_t key_len);
 
 #endif

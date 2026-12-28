@@ -32,6 +32,13 @@ only when its section 6 checks pass in CI.
   UTF-16 units as given, and reading old names is unchanged (`wp/apfs-p0`).
 - [ ] P1 Write core in `Kernel/libapfs`: B-tree insert, delete, split and merge; object
   map updates; space manager; free queues; transactions and checkpoints.
+  - [x] P1a Copy-on-write B-tree write core in `Kernel/libapfs/src/btree.c`: insert,
+    delete, split, merge, root collapse, ghosts and rollback, with the host model
+    `Tests/host/apfs_core/btree_write.c` (full block accounting at every checkpoint).
+    A split moves the fewest trailing records needed when one is not enough; our
+    choice where the study only saw equal-sized records (`wp/apfs-p1`).
+  - [ ] P1b Object map updates, space manager, free queues, transactions and
+    checkpoints.
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
