@@ -924,6 +924,7 @@ int apfs_btree_create(struct apfs_host *host, uint32_t block_size, uint32_t stor
     uint8_t *buf;
     uint64_t oid;
     uint64_t paddr = 0;
+    uint32_t toc = 0;
     int rc;
 
     if (tree == NULL || txn == NULL || txn->alloc_node == NULL || txn->free_node == NULL)
@@ -960,6 +961,8 @@ int apfs_btree_create(struct apfs_host *host, uint32_t block_size, uint32_t stor
     tree->root_virtual = storage == APFS_OBJ_VIRTUAL;
     tree->root_ephemeral = storage == APFS_OBJ_EPHEMERAL;
     tree->fixed = key_size != 0;
+    if (!wr_node_fits(tree, 0, 1, NULL, 0, &toc))
+        return APFS_ERR_BOUNDS;
     oid = storage == APFS_OBJ_PHYSICAL ? 0 : root_oid;
     rc = txn->alloc_node(txn->ctx, &oid, &paddr);
     if (rc != APFS_ERR_OK)
@@ -975,7 +978,7 @@ int apfs_btree_create(struct apfs_host *host, uint32_t block_size, uint32_t stor
         txn->free_node(txn->ctx, oid, paddr);
         return APFS_ERR_NOMEM;
     }
-    wr_build(tree, buf, 0, 1, oid, txn->xid, NULL, 0, 0, 0, 1, 0, 0);
+    wr_build(tree, buf, 0, 1, oid, txn->xid, NULL, 0, toc, 0, 1, 0, 0);
     rc = host->write_blocks(host->dev, paddr, 1, buf);
     host->free(buf, block_size);
     if (rc != 0) {

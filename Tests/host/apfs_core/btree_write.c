@@ -878,6 +878,37 @@ static void verify_tree(struct harness *h, const struct apfs_btree *tree, uint32
 
 /* ---- tests ---- */
 
+/* A new empty tree's root leaf still carries a valid table space: the full
+ * fixed-KV capacity (round8(4000 / (4 + 16 + 16)) * 4 = 448 bytes, as in the
+ * fixtures' 0xb nodes) or one 8-entry variable-KV block (64 bytes). fsck_apfs
+ * rejects a root with btn_table_space.len == 0. */
+static void test_empty_root(void)
+{
+    struct harness h;
+    uint8_t buf[BLOCK];
+    size_t i;
+
+    for (i = 0; i < sizeof(g_configs) / sizeof(g_configs[0]); i++) {
+        const struct config *c = &g_configs[i];
+        uint32_t want = c->fixed ? 448u : 64u;
+
+        CHECK(make_tree(&h, c, 900) == APFS_ERR_OK, "%s: make empty tree", c->name);
+        CHECK(read_block(&h, h.tree.root_paddr, buf) == APFS_ERR_OK, "%s: read empty root",
+              c->name);
+        CHECK(apfs_le32(buf + 36) == 0, "%s: empty root has no keys", c->name);
+        CHECK(apfs_le16(buf + 40) == 0, "%s: table space offset %u", c->name, apfs_le16(buf + 40));
+        CHECK(apfs_le16(buf + 42) == want, "%s: empty root table space %u, expected %u", c->name,
+              apfs_le16(buf + 42), want);
+        CHECK(apfs_le16(buf + 44) == 0 &&
+                  apfs_le16(buf + 44) + apfs_le16(buf + 46) == BLOCK - INFO - HDR - want,
+              "%s: free space %u+%u", c->name, apfs_le16(buf + 44), apfs_le16(buf + 46));
+        CHECK(apfs_le16(buf + 48) == 0xffff && apfs_le16(buf + 52) == 0xffff,
+              "%s: key/val free lists are empty", c->name);
+        verify_tree(&h, &h.tree, 0, 0xcbf29ce484222325ull, c->name, 1);
+        disk_free(&h.d);
+    }
+}
+
 static void test_split_shape(void)
 {
     struct harness h;
@@ -1451,6 +1482,7 @@ int main(int argc, char **argv)
     if (argc > 1 && strcmp(argv[1], "-v") == 0)
         g_verbose = 1;
 
+    test_empty_root();
     test_split_shape();
     test_split_middle();
     test_virtual_root();

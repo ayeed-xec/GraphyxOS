@@ -107,7 +107,11 @@ if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
 			echo "apfs_core: fsck_apfs -n $tag: $line"
 		done <"$dir/$tag.fsck"
 		hdiutil detach "$dev" >/dev/null 2>&1 || true
-		if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid' "$dir/$tag.fsck"; then
+		# A fixture last mounted by a newer macOS and the default overallocation
+		# policy are not rejections; any other warning, error or invalid object is.
+		grep -vE 'warning: (container has been mounted by APFS version|disabling overallocation repairs by default)' \
+			"$dir/$tag.fsck" >"$dir/$tag.keep" || true
+		if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid|orphan|could not' "$dir/$tag.keep"; then
 			echo "apfs_core: fsck_apfs rejected $tag" >&2
 			bad=1
 			continue

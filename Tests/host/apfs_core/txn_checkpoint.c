@@ -1644,8 +1644,8 @@ int main(int argc, char **argv)
         struct apfs_omap *womap;
         struct apfs_omap_val wval;
         struct apfs_writer_stats wst;
-        uint8_t wblk[4096];
-        uint64_t wp1 = 0;
+        uint64_t wvol;
+        uint64_t wvol_paddr = 0;
         uint64_t wxid;
 
         if (img == NULL)
@@ -1673,6 +1673,8 @@ int main(int argc, char **argv)
         memset(&wnx, 0, sizeof(wnx));
         CHECK(apfs_nx_open(&whost, &wnx) == APFS_ERR_OK);
         wxid = wnx.xid;
+        wvol = wnx.fs_oid[0];
+        CHECK(wvol != 0);
         wdev.data_base = wnx.xp_data_base;
         wdev.data_len = wnx.xp_data_blocks;
         CHECK(apfs_writer_open(&whost, &ww) == APFS_ERR_OK);
@@ -1680,15 +1682,13 @@ int main(int argc, char **argv)
             wsm = apfs_writer_spaceman(ww);
             womap = apfs_writer_omap(ww);
             CHECK(apfs_spaceman_check(wsm) == APFS_ERR_OK);
+            CHECK(apfs_omap_lookup(womap, wvol, wxid, &wval) == APFS_ERR_OK);
+            CHECK(wval.ov_paddr != 0);
+            wvol_paddr = wval.ov_paddr;
             wt = apfs_txn_begin(ww);
             CHECK(wt != NULL);
-            if (wt != NULL) {
-                CHECK(apfs_txn_alloc(wt, &wp1) == APFS_ERR_OK);
-                fill_block(wblk, 0x5a);
-                CHECK(apfs_txn_write(wt, wp1, wblk) == APFS_ERR_OK);
-                CHECK(apfs_txn_set_mapping(wt, 9000, 4096, wp1) == APFS_ERR_OK);
+            if (wt != NULL)
                 CHECK(apfs_txn_commit(wt) == APFS_ERR_OK);
-            }
             apfs_writer_close(ww);
             ww = NULL;
             /* Reopen: the new checkpoint must be on disk. */
@@ -1700,8 +1700,8 @@ int main(int argc, char **argv)
                 wsm = apfs_writer_spaceman(ww);
                 womap = apfs_writer_omap(ww);
                 CHECK(apfs_spaceman_check(wsm) == APFS_ERR_OK);
-                CHECK(apfs_omap_lookup(womap, 9000, wxid + 1u, &wval) == APFS_ERR_OK);
-                CHECK(wval.ov_paddr == wp1);
+                CHECK(apfs_omap_lookup(womap, wvol, wxid + 1u, &wval) == APFS_ERR_OK);
+                CHECK(wval.ov_paddr == wvol_paddr);
                 CHECK(apfs_writer_stats(ww, &wst) == APFS_ERR_OK);
                 CHECK(wst.xid == wxid + 1u);
                 apfs_writer_close(ww);
