@@ -194,15 +194,14 @@ jobs:
           set -euo pipefail
           log=".scratch/ci-suites/apfs_core.log"
           if [ -f "$log" ]; then
-            show=0
-            while IFS= read -r line; do
-              case "$line" in
-                "apfs_core: fsck_apfs -n "* | "apfs_core: mount "*) show=1 ;;
-              esac
-              if [ "$show" -eq 1 ]; then
-                printf '%s\n' "$line"
-              fi
-            done <"$log"
+            cat "$log"
+            # Also carry the log as an annotation so the result can be read
+            # through the checks API, not only the log download.
+            msg=$(head -c 30000 "$log")
+            msg=${msg//'%'/%25}
+            msg=${msg//$'\r'/%0D}
+            msg=${msg//$'\n'/%0A}
+            echo "::notice title=APFS apfs_core log (macOS)::$msg"
           fi
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
