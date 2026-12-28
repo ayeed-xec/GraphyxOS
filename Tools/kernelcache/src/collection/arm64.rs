@@ -619,7 +619,11 @@ fn kext_symbol_map(entry: &ArmKext, exported_only: bool) -> Result<HashMap<Strin
         if symbol.is_stab() || symbol.name.is_empty() {
             continue;
         }
-        if exported_only && (symbol.n_type & N_EXT == 0 || symbol.n_type & N_PEXT != 0) {
+        if exported_only
+            && (symbol.n_type & N_EXT == 0
+                || symbol.n_type & N_PEXT != 0
+                || KEXT_OWN_SYMBOLS.contains(&symbol.name.as_str()))
+        {
             continue;
         }
         match symbol.n_type & N_TYPE {
