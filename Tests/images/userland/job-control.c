@@ -312,10 +312,12 @@ static void check_keys(void)
     SOON(running(job, 2));
     CHECK(foreground() == shell);
 
-    /* At the prompt the keys are for the line that is typed. */
+    /* At the prompt the keys are for the line that is typed. A key that the shell was
+     * just given is lost with that line when Ctrl-C arrives, so one goes first. */
     type(CTRL_C);
     type(CTRL_BACKSLASH);
     type(CTRL_Z);
+    type("\r");
     type("fg %2\r");
     SOON(foreground() == job && running(job, 2));
     CHECK(running(background, 1));
@@ -411,6 +413,37 @@ static void check_jobs(void)
     CHECK(answers("exit", "You have stopped jobs."));
     prompt_after("kill -KILL %1\r");
     SOON(members(third, 0) == 0);
+}
+
+/* Whether the line editor has the terminal. Before that, a key that makes a signal
+ * throws away what was typed ahead. */
+static int editing(void)
+{
+    struct termios modes;
+
+    return tcgetattr(terminal, &modes) == 0 && (modes.c_lflag & ICANON) == 0;
+}
+
+/* Signals while a line is typed do not end the shell, nor lose the line. */
+static void check_prompt(void)
+{
+    SOON(editing());
+    type("echo kept $((40 +");
+    SOON(shows("(40 +"));
+    for (int i = 0; i < 20; i++) {
+        type(CTRL_BACKSLASH);
+        pump();
+    }
+    CHECK(answers(" 2))", "kept 42"));
+    /* What was typed before a wait command is not for it. */
+    CHECK(answers("sleep 1 & wait; echo status=$?", "status=0"));
+    prompt_after("trap 'echo caught' USR1\r");
+    for (int i = 0; i < 20; i++) {
+        kill(shell, SIGUSR1);
+        pump();
+    }
+    CHECK(answers("echo alive $((40 + 2))", "alive 42"));
+    prompt_after("trap - USR1\r");
 }
 
 /* A shell in a shell has job control of its own, and gives the terminal back. */
@@ -733,6 +766,7 @@ int main(int argc, char **argv)
     leave_window();
     open_window();
     check_jobs();
+    check_prompt();
     check_nested();
     check_background_io();
     check_modes();
