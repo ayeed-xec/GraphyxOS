@@ -11,6 +11,15 @@
 # fate: delete when Apple's sigsuspend sleeps on a channel of its own.
 --- a/bsd/kern/kern_sig.c
 +++ b/bsd/kern/kern_sig.c
+@@ -874,7 +874,7 @@
+ }
+ 
+ int
+-sigsuspend_nocancel(proc_t p, struct sigsuspend_nocancel_args *uap, __unused int32_t *retval)
++sigsuspend_nocancel(__unused proc_t p, struct sigsuspend_nocancel_args *uap, __unused int32_t *retval)
+ {
+ 	struct uthread *ut;
+ 
 @@ -890,7 +890,11 @@
  	ut->uu_oldmask = ut->uu_sigmask;
  	ut->uu_flag |= UT_SAS_OLDMASK;
