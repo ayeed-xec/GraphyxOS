@@ -116,6 +116,32 @@ static int qsum_read(const struct apfs_spaceman *sm, int pool, struct qsum *out)
     return apfs_spaceman_queue_walk(sm, pool, qsum_cb, out);
 }
 
+struct qfind {
+    uint64_t paddr;
+    uint64_t xid;
+    uint64_t count;
+    int found;
+};
+
+static int qfind_cb(void *arg, uint64_t xid, uint64_t paddr, uint64_t count)
+{
+    struct qfind *f = arg;
+
+    if (paddr == f->paddr) {
+        f->xid = xid;
+        f->count = count;
+        f->found++;
+    }
+    return APFS_ERR_OK;
+}
+
+static int qfind(const struct apfs_spaceman *sm, int pool, uint64_t paddr, struct qfind *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->paddr = paddr;
+    return apfs_spaceman_queue_walk(sm, pool, qfind_cb, out);
+}
+
 static int read_checkpoint_object(struct apfs_host *host, const struct apfs_nx *nx, uint64_t oid,
                                   uint8_t **buf_out, uint32_t *size_out, uint64_t *paddr_out)
 {
@@ -736,6 +762,16 @@ static void test_roles_fixture(const char *path)
         CHECK(lq.n == 5);
         for (i = 0; i < (int)lq.n && i < 5; i++)
             CHECK(lq.e[i].xid == (uint64_t)(i + 2));
+        /* The fixture's two ghosts (voff 0xffff) are one-block extents. */
+        CHECK(c0.main_queue_blocks == 28u);
+        {
+            struct qfind qf;
+
+            CHECK(qfind(sm, 0, 718, &qf) == APFS_ERR_OK);
+            CHECK(qf.found == 1 && qf.count == 1 && qf.xid == 4);
+            CHECK(qfind(sm, 0, 732, &qf) == APFS_ERR_OK);
+            CHECK(qf.found == 1 && qf.count == 1 && qf.xid == 5);
+        }
 
         /* Commit on roles: the allocation reuses free pool blocks, so the
          * fixture's oldest pool xid 2 stays queued. */
@@ -816,6 +852,8 @@ static void test_roles_fixture(const char *path)
         CHECK(c2.pool_free == 0);
         CHECK(c2.pool_allocated == c2.pool_blocks - c2.pool_free);
         CHECK(c2.content_free >= c0.content_free);
+        CHECK(apfs_spaceman_block_allocated(sm, 718) == 0);
+        CHECK(apfs_spaceman_block_allocated(sm, 732) == 0);
         apfs_writer_close(w);
         w = NULL;
     }
@@ -1784,6 +1822,16 @@ int main(int argc, char **argv)
     CHECK(qsum_read(sm, 0, &q) == APFS_ERR_OK);
     CHECK(q.blocks == c0.main_queue_blocks);
     CHECK(c0.main_queue_blocks > 0);
+    /* 8 records, 30 blocks: two of the records are ghosts (one-block extents). */
+    CHECK(q.records == 8u && c0.main_queue_blocks == 30u);
+    {
+        struct qfind qf;
+
+        CHECK(qfind(sm, 0, 202, &qf) == APFS_ERR_OK);
+        CHECK(qf.found == 1 && qf.count == 1 && qf.xid == 4);
+        CHECK(qfind(sm, 0, 222, &qf) == APFS_ERR_OK);
+        CHECK(qf.found == 1 && qf.count == 1 && qf.xid == 5);
+    }
     CHECK(apfs_nx_checkpoint_lookup_size(&nx, APFS_OID_SPACEMAN, &paddr, &size) == APFS_ERR_OK);
     CHECK(size % 4096 == 0);
     CHECK(apfs_nx_checkpoint_lookup(&nx, APFS_OID_POOL_QUEUE, &paddr) == APFS_ERR_OK);
@@ -1896,6 +1944,12 @@ int main(int argc, char **argv)
     CHECK(apfs_spaceman_block_allocated(sm, pf) == 1);
     CHECK(qsum_read(sm, 1, &q) == APFS_ERR_OK);
     CHECK(qsum_read(sm, 0, &q) == APFS_ERR_OK);
+    {
+        struct qfind qf;
+
+        CHECK(qfind(sm, 0, pf, &qf) == APFS_ERR_OK);
+        CHECK(qf.found == 1 && qf.xid == base_xid + 1u && qf.count >= 1u);
+    }
 
     /* Transaction 3: replace the mapping of 2001 and free its old block. */
     t = apfs_txn_begin(w);
@@ -1915,6 +1969,14 @@ int main(int argc, char **argv)
     CHECK(val.ov_paddr == q1 && val.ov_size == 4096);
     CHECK(apfs_omap_lookup(omap, 2001, base_xid + 2u, &val) == APFS_ERR_OK);
     CHECK(val.ov_paddr == p2);
+    {
+        struct qfind qf;
+
+        /* p2 sits between two live blocks, so it is freed as a one-block run,
+         * stored as a ghost and read back with count 1. */
+        CHECK(qfind(sm, 0, p2, &qf) == APFS_ERR_OK);
+        CHECK(qf.found == 1 && qf.count == 1 && qf.xid == base_xid + 3u);
+    }
     CHECK(apfs_omap_lookup(omap, 2001, base_xid + 1u, &val) == APFS_ERR_OK);
     CHECK(val.ov_paddr == p2);
     CHECK(apfs_spaceman_block_allocated(sm, p2) == 1);
@@ -1942,9 +2004,10 @@ int main(int argc, char **argv)
     CHECK(apfs_spaceman_block_allocated(sm, q3) == 1);
     CHECK(apfs_spaceman_block_allocated(sm, p3) == 1);
     CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
-    /* The fixture's 28 queued blocks and its 2 replaced container omap blocks
-     * age out; 7 blocks stay allocated (5 object blocks, omap tree and header). */
-    CHECK(c1.content_free == c0.content_free + 23u);
+    /* The fixture's 30 queued blocks (two are ghosts) and its 2 replaced
+     * container omap blocks age out; 7 blocks stay allocated (5 object blocks,
+     * omap tree and header). */
+    CHECK(c1.content_free == c0.content_free + 25u);
     CHECK(c1.content_free + c1.content_allocated == c1.content_blocks);
     CHECK(qsum_read(sm, 1, &q) == APFS_ERR_OK);
     CHECK(q.blocks == c1.pool_queue_blocks);

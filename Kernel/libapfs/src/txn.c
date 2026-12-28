@@ -352,9 +352,10 @@ static int queue_load_cb(const struct apfs_btree_entry *e, void *arg)
 
     if (e == NULL || e->key == NULL || e->key_len != 16)
         return APFS_ERR_CORRUPT;
-    /* A ghost record is a deleted queue entry. */
+    /* A ghost record is a one-block extent. */
     if (e->val == NULL && e->val_len == 0)
-        return APFS_ERR_OK;
+        return apfs_spaceman_queue_load(qa->w->sm, qa->pool, apfs_le64(e->key),
+                                        apfs_le64(e->key + 8), 1u);
     if (e->val == NULL || e->val_len != 8)
         return APFS_ERR_CORRUPT;
     return apfs_spaceman_queue_load(qa->w->sm, qa->pool, apfs_le64(e->key), apfs_le64(e->key + 8),
@@ -947,6 +948,8 @@ static int queue_insert_cb(void *arg, uint64_t xid, uint64_t paddr, uint64_t cou
 
     apfs_put_le64(key, xid);
     apfs_put_le64(key + 8, paddr);
+    if (count == 1u)
+        return apfs_btree_insert(a->tree, a->bt, queue_key_cmp, key, sizeof key, NULL, 0, 0);
     apfs_put_le64(val, count);
     return apfs_btree_insert(a->tree, a->bt, queue_key_cmp, key, sizeof key, val, sizeof val, 0);
 }
