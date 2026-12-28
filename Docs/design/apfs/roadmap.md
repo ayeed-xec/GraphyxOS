@@ -40,7 +40,8 @@ only when its section 6 checks pass in CI.
   - [x] P1b-1 Space manager and free queues in memory (`Kernel/libapfs/src/spaceman.c`):
     geometry per probes.md B.7, chunk bitmaps (LSB first), main free queue released
     by age (T-33) and by amount (over 1/32, down to 1/64), pool queue released
-    oldest-first only when needed and never before F+2 (ADR-211), our own metadata
+    oldest-first only when needed and never before F+2 (ADR-211), one-block
+    queue records stored as ghosts (ADR-213), our own metadata
     reserve, the pool bitmap ring, and the host model
     `Tests/host/apfs_core/spaceman_model.c` (full block accounting after every
     transaction). Not yet serialized to disk (`wp/apfs-p1`).
@@ -49,17 +50,17 @@ only when its section 6 checks pass in CI.
     in `Kernel/libapfs/src/txn.c`, with the host test
     `Tests/host/apfs_core/txn_checkpoint.c` on copies of `plain` and `roles`,
     scanning the pool queue of every checkpoint of every fixture, cutting a commit
-    at every block, and on macOS CI handed to `fsck_apfs -n` and a mount
-    (`wp/apfs-p1`).
+    at every block, and on macOS CI fresh `--clean` copies and the CAB image handed
+    to `fsck_apfs -n` and a mount (the unit-test images hold synthetic illegal
+    mappings; ADR-213) (`wp/apfs-p1`).
   - [x] P1b-3 Fail-stop writer (ADR-212): barrier errors propagate, any failed
     commit poisons the writer (`apfs_txn_begin` refuses), a host without a
     barrier cannot open for writing; crash cuts that drop and reorder post-barrier
     writes at every barrier of a two-transaction log; failure injection at the
     first write and at each barrier; a full checkpoint commit and reopen on a
-    683 GiB sparse container (44 CIBs, 1 CAB) via `txn_checkpoint --write`.
-    8 TiB (2 CABs) is covered by the `spaceman_model` finish/load/aging test;
-    `mkapfs` itself refuses above 683 GiB (one allocation-bitmap block,
-    `lay_out`), so a written 8 TiB image waits on multi-bitmap `mkapfs` (P3).
+    sparse 8 TiB container (65536 chunks, 521 CIBs, 2 CABs) via
+    `txn_checkpoint --write`, with `mkapfs` writing CABs and multi-block pool
+    bitmaps (ADR-213).
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
@@ -124,8 +125,8 @@ the sections of probes.md with the evidence.
   and release of the main queue by age (33 transactions) or by amount (1/32 of the
   container) are recorded. How many blocks a full volume holds back is **unknown**.
   Our writer commits checkpoints with fail-stop barriers (ADR-212): a failed
-  barrier or write poisons the writer, and a 683 GiB sparse-container checkpoint
-  (1 CAB) commits and reopens.
+  barrier or write poisons the writer, and an 8 TiB sparse-container checkpoint
+  (2 CABs) commits and reopens.
 - **A-6 Keybag cipher and key derivation: unknown** (J). Keybag blocks are encrypted in
   full, header included. No derivation was guessed.
 - **A-7 Seal hash coverage: unknown.** No documented tool seals a test volume, and the

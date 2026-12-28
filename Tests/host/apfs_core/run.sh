@@ -45,11 +45,20 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 plain="$dir/fixtures/plain.raw"
 roles="$dir/fixtures/roles.raw"
 "$dir/txn_checkpoint" "$plain" "$roles"
+# The unit tests write deliberately illegal mappings (ov_size 100 or 512, oid
+# 4000 above nx_next_oid), so fsck judges fresh copies that only commit clean
+# empty transactions: the same images age their queues and reopen.
+mkdir -p "$dir/clean"
+clean_plain="$dir/clean/plain.raw"
+clean_roles="$dir/clean/roles.raw"
+gzip -dc "$root/Tests/fixtures/apfs/plain.raw.gz" >"$clean_plain"
+gzip -dc "$root/Tests/fixtures/apfs/roles.raw.gz" >"$clean_roles"
+"$dir/txn_checkpoint" --clean "$clean_plain" "$clean_roles"
 # A full checkpoint commit on a container big enough to need CABs: mkapfs a
-# sparse 683 GiB image (44 CIBs, 1 CAB; mkapfs's bitmap rule caps it there,
-# the 8 TiB model test covers 2 CABs), commit, reopen, fsck on macOS.  The
-# image only stays sparse on a filesystem that keeps holes (APFS, ext4, xfs);
-# where it would be dense, run it only if the disk can hold it.
+# sparse 8 TiB image (65536 chunks, 521 CIBs, 2 CABs), commit, reopen, fsck
+# on macOS.  The image only stays sparse on a filesystem that keeps holes
+# (APFS, ext4, xfs); where it would be dense, run it only if the disk can
+# hold it.
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-I"$library/include" -I"$library/src" \
 	-o "$dir/mkapfs" "$root/Boot/mkapfs"/*.c \
@@ -57,7 +66,7 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 cab_src="$dir/cab-src"
 mkdir -p "$cab_src/sub"
 printf 'hello cab\n' >"$cab_src/hello.txt"
-cab="$dir/cab-683g.raw"
+cab="$dir/cab-8t.raw"
 sparse_probe="$dir/sparse-probe"
 if command -v truncate >/dev/null 2>&1; then
 	truncate -s 10G "$sparse_probe"
@@ -70,23 +79,17 @@ sparse_kb=$(du -k "$sparse_probe" | {
 	echo "$kb"
 })
 rm "$sparse_probe"
-# Free space in KiB of the filesystem that holds the test directory.
-free_kb=$(df -Pk "$dir" | {
-	read _
-	read _ _ _ avail _
-	echo "$avail"
-})
 cab_done=0
-if [ "$sparse_kb" -lt 10485760 ] || [ "$free_kb" -ge 750000000 ]; then
-	"$dir/mkapfs" -s 699008 "$cab_src" "$cab"
+if [ "$sparse_kb" -lt 10485760 ]; then
+	"$dir/mkapfs" -s 8388608 "$cab_src" "$cab"
 	"$dir/txn_checkpoint" --write "$cab"
 	cab_done=1
 else
-	echo "apfs_core: SKIP cab checkpoint: filesystem keeps no holes and only ${free_kb}KiB free"
+	echo "apfs_core: SKIP cab checkpoint: filesystem keeps no holes"
 fi
 # Apple's own tools judge the images the writer changed, on macOS only.
 if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
-	imgs="$plain $roles"
+	imgs="$clean_plain $clean_roles"
 	if [ "$cab_done" -eq 1 ]; then imgs="$imgs $cab"; fi
 	bad=0
 	for img in $imgs; do
@@ -128,14 +131,17 @@ if [ "$(uname -s)" = Darwin ] && [ -x /sbin/fsck_apfs ]; then
 			bad=1
 			continue
 		fi
-		if [ "$tag" = cab ]; then
+		case "$tag" in
+		cab*)
 			want="hello cab"
 			got=$(cat "$mnt/hello.txt" 2>/dev/null) || got=""
-		else
+			;;
+		*)
 			want="9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e"
 			got=$(shasum -a 256 "$mnt/readme.txt" 2>/dev/null) || got=""
 			got=${got%% *}
-		fi
+			;;
+		esac
 		if [ "$got" != "$want" ]; then
 			echo "apfs_core: diag mount $tag got [$got] want [$want] listing [$(ls -A "$mnt" 2>/dev/null | tr '\n' ' ')]"
 		fi

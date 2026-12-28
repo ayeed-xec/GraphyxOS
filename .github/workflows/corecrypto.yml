@@ -200,10 +200,12 @@ jobs:
             # message stops at 4096 characters, not only from the log download.
             out=""
             detail=""
+            diag=""
             while IFS= read -r line; do
               case "$line" in
                 "btree_write: "*|"spaceman_model: "*|"txn_checkpoint"*|"apfs_core: fsck_apfs -n "*" exit "*|"apfs_core: fsck_apfs rejected "*|"apfs_core: mount "*|"apfs_core: SKIP "*|"apfs_core: PARTIAL "*|"apfs_core: hdiutil "*) out="$out$line"$'\n' ;;
-                "apfs_core: fsck_apfs -n "*": "*|"apfs_core: diag "*) detail="$detail$line"$'\n' ;;
+                "apfs_core: fsck_apfs -n "*": "*) detail="$detail$line"$'\n' ;;
+                "apfs_core: diag "*) diag="$diag$line"$'\n' ;;
               esac
             done <"$log"
             msg=${out//'%'/%25}
@@ -216,6 +218,13 @@ jobs:
               det=${det//$'\r'/%0D}
               det=${det//$'\n'/%0A}
               echo "::notice title=APFS apfs_core fsck detail (macOS)::$det"
+            fi
+            if [ -n "$diag" ]; then
+              dg=${diag:0:3600}
+              dg=${dg//'%'/%25}
+              dg=${dg//$'\r'/%0D}
+              dg=${dg//$'\n'/%0A}
+              echo "::notice title=APFS apfs_core diagnostics (macOS)::$dg"
             fi
           fi
 

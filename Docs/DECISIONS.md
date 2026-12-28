@@ -5052,8 +5052,9 @@ oldest-first only when a transaction needs a pool block, and never before F + 2.
   container's fixed data ring, never overwriting a block the live checkpoint still
   references. Unknown ephemeral objects, such as the reaper, are copied forward with
   the new xid instead of being dropped.
-- Free-queue B-trees are rebuilt from the in-memory queues on every commit; ghost
-  records are skipped when loading.
+- Free-queue B-trees are rebuilt from the in-memory queues on every commit; a
+  one-block extent stored as a ghost (value offset `BTOFF_INVALID`) is loaded as a
+  one-block extent and written back as a ghost (ADR-213).
 - The pool queue is released only when `apfs_spaceman_pool_alloc` needs blocks
   that `pool_free` does not have: the oldest group is released when its xid F
   satisfies F + 2 <= the transaction being committed. Free pool blocks are used
@@ -5077,8 +5078,10 @@ oldest-first only when a transaction needs a pool block, and never before F + 2.
   data-ring wrap, reaper copy-forward, abort, reopen after close, every-block crash
   cuts of a commit, and the pool queue of every checkpoint of every fixture against
   the allocator. `Tests/host/apfs_core/spaceman_model.c` covers an 8 TiB container
-  with two CABs. On macOS CI the written `plain` and `roles` images are handed to
-  `fsck_apfs -n` and mounted read-only.
+  with two CABs. The unit-test images contain deliberately illegal mappings
+  (`ov_size` 100 or 512, oid 4000 above `nx_next_oid`), so on macOS CI fresh copies
+  that only run `--clean` (empty commits that age the queues) and the CAB image are
+  handed to `fsck_apfs -n` and mounted read-only (ADR-213).
 
 ### ADR-212 — APFS writer fails stop on a failed barrier or write
 
@@ -5103,9 +5106,40 @@ failed to flush. Now:
   write past a chosen barrier, at each barrier of a two-transaction log: every
   cut reopens at exactly one committed state.
 - The `--write` mode commits a full checkpoint on a mkapfs image and reopens
-  it; on a 683 GiB sparse container (44 CIBs, 1 CAB) it passes in about a
-  second. `Tests/host/apfs_core/run.sh` runs it wherever the filesystem keeps
-  holes, and hands the image to `fsck_apfs` on macOS.
+  it; on a sparse 8 TiB container (65536 chunks, 521 CIBs, 2 CABs) it passes in
+  under a second. `Tests/host/apfs_core/run.sh` runs it wherever the filesystem
+  keeps holes, and hands the image to `fsck_apfs` on macOS.
+
+### ADR-213 — Free-queue ghosts and CAB containers in mkapfs
+
+**Accepted (2026-12-28).** Findings from running Apple's `fsck_apfs -n` and mount
+on the images the writer produces on macOS CI:
+
+- A one-block extent in a free queue is a ghost: the record has no value, value
+  offset `0xffff`. `queue_load_cb` in `Kernel/libapfs/src/txn.c` skipped ghosts,
+  so rebuilding the queue dropped blocks 202 and 222 of `plain.raw.gz` and 718
+  and 732 of `roles.raw.gz`: the bitmap bit stayed set with no queue record,
+  which `fsck_apfs` reported as `overallocation detected on Main device`. The
+  loader reads a ghost as a one-block extent and `queue_insert_cb` writes a
+  one-block record as a ghost. `txn_checkpoint.c` now checks those fixture
+  ghosts and their round trip; the `plain` aging expectation rises from 23 to
+  25 freed blocks (30 queued blocks, two of them ghosts, minus 5 still live).
+- `fsck_apfs` rejected the unit-test images for state the tests create on
+  purpose: `apfs_txn_set_mapping(t, 2000, 100, ...)` with `ov_size` 100 or 512
+  (not multiples of the block size) and oid 4000 above `nx_next_oid`. CI
+  therefore runs `fsck_apfs` and the mount on fresh copies that only run
+  `txn_checkpoint --clean` (34 empty commits that age the queues and close and
+  reopen), plus the `--write` CAB image, not on the synthetic unit-test images.
+- `Boot/mkapfs/mkapfs.c` writes containers with CABs and *s* pool-bitmap blocks.
+  The four space manager arrays (pool xid, current slot, next link, addresses)
+  move with *s*; CIB addresses are replaced by CAB addresses when CABs exist;
+  a volume whose space manager would need more than one block is refused. The
+  earlier 683 GiB test image had 44 CIBs and no CAB; the sparse 8 TiB test
+  image has 65536 chunks, 521 CIBs and 2 CABs, and its space manager is again
+  one 4096-byte block.
+- The mount check compared the CAB image's tag against `cab`, but the image was
+  named `cab-683g`; the check now matches the 8 TiB image `cab-8t` by its
+  `cab*` prefix and reads back `hello cab`.
 
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 

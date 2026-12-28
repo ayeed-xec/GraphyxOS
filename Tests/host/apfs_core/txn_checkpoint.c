@@ -1627,6 +1627,99 @@ static void test_reorder_cuts(const char *path)
     free(ld.ev);
 }
 
+/* ---- clean images: commit and reopen a full checkpoint ---- */
+
+struct clean_rec {
+    uint64_t paddr;
+    uint64_t count;
+};
+
+struct clean_list {
+    struct clean_rec e[64];
+    size_t n;
+};
+
+static int clean_rec_cb(void *arg, uint64_t xid, uint64_t paddr, uint64_t count)
+{
+    struct clean_list *l = arg;
+
+    (void)xid;
+    if (l->n < sizeof(l->e) / sizeof(l->e[0])) {
+        l->e[l->n].paddr = paddr;
+        l->e[l->n].count = count;
+        l->n++;
+    }
+    return APFS_ERR_OK;
+}
+
+static void clean_image(const char *path)
+{
+    struct file_dev dev;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    struct apfs_spaceman *sm;
+    struct apfs_sm_counts c0, c1;
+    struct apfs_txn *t;
+    struct qsum q0, q1;
+    struct clean_list cl;
+    uint64_t base_xid;
+    int i;
+    size_t j;
+
+    memset(&cl, 0, sizeof(cl));
+    roles_open(path, &dev, &host, &nx);
+    if (dev.f == NULL)
+        return;
+    base_xid = nx.xid;
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w != NULL) {
+        sm = apfs_writer_spaceman(w);
+        CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
+        CHECK(apfs_spaceman_counts(sm, &c0) == APFS_ERR_OK);
+        CHECK(qsum_read(sm, 0, &q0) == APFS_ERR_OK);
+        CHECK(q0.blocks == c0.main_queue_blocks);
+        CHECK(apfs_spaceman_queue_walk(sm, 0, clean_rec_cb, &cl) == APFS_ERR_OK);
+        /* Empty transactions age every queued block, ghosts included. */
+        for (i = 0; i < 34; i++) {
+            t = apfs_txn_begin(w);
+            CHECK(t != NULL);
+            if (t == NULL)
+                break;
+            CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
+            CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
+        }
+        CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
+        CHECK(qsum_read(sm, 0, &q1) == APFS_ERR_OK);
+        CHECK(q1.blocks == 0u && q1.records == 0u);
+        CHECK(c1.main_queue_blocks == 0u);
+        if (q0.blocks != 0u)
+            CHECK(c1.content_free > c0.content_free);
+        for (j = 0; j < cl.n; j++) {
+            uint64_t k;
+
+            for (k = 0; k < cl.e[j].count; k++)
+                CHECK(apfs_spaceman_block_allocated(sm, cl.e[j].paddr + k) == 0);
+        }
+        apfs_writer_close(w);
+        w = NULL;
+    }
+    roles_close(&dev);
+
+    roles_open(path, &dev, &host, &nx);
+    CHECK(nx.xid == base_xid + 34u);
+    CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+    if (w != NULL) {
+        sm = apfs_writer_spaceman(w);
+        CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
+        CHECK(qsum_read(sm, 0, &q1) == APFS_ERR_OK);
+        CHECK(q1.blocks == 0u && q1.records == 0u);
+        apfs_writer_close(w);
+        w = NULL;
+    }
+    roles_close(&dev);
+}
+
 int main(int argc, char **argv)
 {
     FILE *f;
@@ -1749,8 +1842,20 @@ int main(int argc, char **argv)
         printf("txn_checkpoint --write: %d passed, %d failed\n", checks - failures, failures);
         return failures == 0 ? 0 : 1;
     }
+    if (argc >= 2 && strcmp(argv[1], "--clean") == 0) {
+        int a;
+
+        if (argc < 3)
+            return 2;
+        for (a = 2; a < argc; a++)
+            clean_image(argv[a]);
+        printf("txn_checkpoint --clean: %d passed, %d failed\n", checks - failures, failures);
+        return failures == 0 ? 0 : 1;
+    }
     if (argc < 2) {
-        fprintf(stderr, "usage: %s plain.raw [roles.raw] | --scan <raw>... | --write <img>\n",
+        fprintf(stderr,
+                "usage: %s plain.raw [roles.raw] | --scan <raw>... | --write <img> | "
+                "--clean <raw>...\n",
                 argv[0]);
         return 2;
     }
