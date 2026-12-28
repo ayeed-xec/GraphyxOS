@@ -7,9 +7,10 @@
 # over 64 KiB next to OpenSSL's in the same process and reports MiB/s,
 # cycles/byte and the ratio to OpenSSL.
 #
-# The ratio is what Tools/ci/bench-compare.sh gates on: MiB/s on a shared
-# machine moves by ±15% between runs, while our speed divided by a reference
-# measured immediately before it does not.
+# The binary stays at $BUILD_DIR/bench. To judge a speed, start it several times
+# with LIBCC_KEXT_BENCH_JSON naming a new file each time: one process is not a
+# measurement (see bench.c), and Tools/ci/bench-compare.sh and bench-floor.sh
+# read a directory of such files.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)

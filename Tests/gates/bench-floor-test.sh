@@ -3,11 +3,11 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # A gate that cannot fail proves nothing, so Tools/ci/bench-floor.sh is fed
-# fixed JSON here: rows at their floor must pass, a row below it once must ask
-# for a second run (exit 2), the same row below it twice must fail, two
-# different rows below it once each must pass, a floored row the result lost
-# must fail at once, an arch with no floors must pass and a floor that is not
-# a number must fail. The stored floors must be read for both architectures.
+# fixed JSON here: rows at their floor must pass, a row whose median is below it
+# must fail, one odd run must not decide in either direction, a floored row lost
+# from one run or without an OpenSSL ratio must fail at once, too few runs must
+# fail, an arch with no floors must pass and a floor that is not a number must
+# fail. The stored floors must be read for both architectures.
 #
 #   bash Tests/gates/bench-floor-test.sh
 set -uo pipefail
@@ -36,12 +36,18 @@ expect() { # expect <want exit> <label> <gate args...>
 	fi
 }
 
-write_bench() { # write_bench <file> <gcm ratio> <sha ratio> [<drop>]
-	local file=$1 gcm=$2 sha=$3 drop=${4:-}
-	local rows=''
-	[ "$drop" = "gcm" ] || rows="$rows{\"name\":\"aes-256-gcm encrypt\",\"ratio\":$gcm},"
-	[ "$drop" = "sha" ] || rows="$rows{\"name\":\"sha-256\",\"ratio\":$sha},"
-	printf '{"schema":2,"results":[%s]}\n' "${rows%,}" >"$file"
+# result <name> <gcm ratio>...: one run per ratio, next to a sha-256 row at its
+# floor; "lost" drops the gcm row from that run.
+result() {
+	local dir=$work/$1 run=10 ratio row
+	shift
+	mkdir "$dir"
+	for ratio in "$@"; do
+		run=$((run + 1))
+		row="{\"name\":\"aes-256-gcm encrypt\",\"ratio\":$ratio},"
+		[ "$ratio" != lost ] || row=''
+		printf '{"schema":2,"results":[%s{"name":"sha-256","ratio":0.90}]}\n' "$row" >"$dir/$run.json"
+	done
 }
 
 floors=$work/floors.txt
@@ -49,24 +55,29 @@ printf '# a comment\n\ntestarch 0.95 aes-256-gcm encrypt\ntestarch 0.90 sha-256\
 broken=$work/broken.txt
 printf 'testarch high sha-256\n' >"$broken"
 
-write_bench "$work/at.json" 0.95 0.90
-write_bench "$work/gcm-low.json" 0.94 1.00
-write_bench "$work/sha-low.json" 1.00 0.89
-write_bench "$work/lost.json" 1.00 1.00 sha
+result at 0.95 0.95 0.95
+result low 0.94 0.94 0.94
+result low-once 0.95 0.40 0.95
+result high-once 0.94 2.00 0.94
+result lost-once 0.95 lost 0.95
+result no-ratio-once 0.95 0 0.95
+result two 0.95 0.95
 
-expect 0 "rows at their floor pass" "$floors" testarch "$work/at.json"
-expect 2 "a row below its floor once asks for a second run" "$floors" testarch "$work/gcm-low.json"
-expect 1 "a row below its floor twice fails" "$floors" testarch "$work/gcm-low.json" "$work/gcm-low.json"
-expect 0 "a row that recovers in the second run passes" "$floors" testarch "$work/gcm-low.json" "$work/at.json"
-expect 0 "two different rows below once each pass" "$floors" testarch "$work/gcm-low.json" "$work/sha-low.json"
-expect 1 "a floored row missing from the result fails" "$floors" testarch "$work/lost.json"
-expect 0 "an arch with no floors passes" "$floors" otherarch "$work/gcm-low.json"
-expect 1 "a floor that is not a number fails" "$broken" testarch "$work/at.json"
+expect 0 "rows at their floor pass" "$floors" testarch "$work/at"
+expect 1 "a row below its floor fails" "$floors" testarch "$work/low"
+expect 0 "one low run does not decide" "$floors" testarch "$work/low-once"
+expect 1 "one high run does not hide a low row" "$floors" testarch "$work/high-once"
+expect 1 "a floored row one run lost fails" "$floors" testarch "$work/lost-once"
+expect 1 "a run without an OpenSSL ratio fails" "$floors" testarch "$work/no-ratio-once"
+expect 1 "two runs fail" "$floors" testarch "$work/two"
+expect 0 "an arch with no floors passes" "$floors" otherarch "$work/low"
+expect 1 "a floor that is not a number fails" "$broken" testarch "$work/at"
 
+mkdir "$work/empty"
+for run in 11 12 13; do printf '{"schema":2,"results":[]}\n' >"$work/empty/$run.json"; done
 for arch in x86_64 arm64; do
-	printf '{"schema":2,"results":[]}\n' >"$work/empty.json"
 	expect 1 "the stored $arch floors are read and miss an empty result" "$stored" "$arch" \
-		"$work/empty.json"
+		"$work/empty"
 done
 
 echo "bench-floor-test: $passed passed, $failed failed"
