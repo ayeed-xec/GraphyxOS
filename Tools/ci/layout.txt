@@ -198,6 +198,7 @@ part  Tools/kernelcache
 comp  Tools/mig
 comp  Tools/xnu-setup
 part  Tools/forge
+part  Tools/objctest
 part  Tools/tcsign
 group Tools/toolchain
 part  Tools/toolchain/buildtools

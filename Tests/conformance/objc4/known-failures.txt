@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The tests of Libraries/objc4/test that cannot pass on GRAPHYX yet (ADR-271):
+#
+#   <test> <all, x86_64 or arm64> <fails or not-run> <reason>
+#
+# The run fails when a test that is not here fails or runs in no configuration, and when
+# a test that `fails` passes. A test that is `not-run` has to build.
+
+# Foundation and CoreFoundation, which are later stages.
+02-concurrentcat                all    fails    it needs Foundation
+04-load-image-notification      all    fails    it needs Foundation
+05-load-image-notification2     all    fails    it needs Foundation
+06-ARCLayoutsWithoutWeak        all    fails    it needs Foundation
+ARCLayouts                      all    fails    it needs Foundation
+accessors                       all    fails    it needs Foundation
+applescriptobjc                 all    fails    it loads AppleScriptObjC.framework
+blocksAsImps                    all    fails    it needs Foundation
+cacheflush-constant             all    fails    it needs Foundation
+foreach                         all    fails    it needs Foundation
+initializeVersusWeak            all    fails    it needs Foundation
+literals                        all    fails    it needs Foundation
+nonpointerisa                   all    fails    it needs Foundation
+nscdtors                        all    fails    it needs Foundation
+nsexc                           all    fails    it needs Foundation
+osVersion                       all    fails    it needs Foundation
+preAttachedCategories           all    fails    it needs Foundation
+release-workaround              x86_64 fails    it needs Foundation
+rr-autorelease                  all    fails    it needs Foundation
+rr-autorelease-stacklogging     all    fails    it needs Foundation
+rr-nsautorelease                all    fails    it needs Foundation
+rr-sidetable                    x86_64 fails    it needs Foundation
+subscripting                    all    fails    it needs Foundation
+supported-inline-refcnt         all    fails    it needs Foundation
+swiftobject-no-custom-core      all    fails    it needs Foundation
+taggedNSPointers                all    fails    it needs Foundation
+unexpectedBuildOutput           all    fails    it needs Foundation
+uniquelyref                     all    fails    it needs Foundation
+unload                          all    fails    it needs Foundation
+unrealizedClassSafety           all    fails    it needs Foundation
+realizedClassGenerationCount    all    fails    it needs Foundation
+
+# What is not in the published sources of Apple, or not in our toolchain.
+duplicatedClasses               all    fails    it loads WebKit.framework, which GRAPHYX does not have
+faultLeaks                      all    fails    it runs /usr/bin/leaks, which Apple does not publish
+future                          all    fails    it needs the classic linker of Apple (-ld_classic)
+load-map-images                 all    fails    the library does not export _objc_map_images and _objc_load_image
+msgSend-performance-macos       all    fails    it needs <Cambria/Traps.h>, a part of Rosetta
+retain-release-helpers          arm64  fails    it loads the Swift runtime, a later stage
+weak-not-registered             all    fails    it expects a fatal error, and objc_loadWeakRetained of these sources only logs it
+
+# Tests that no configuration of this architecture runs.
+badAltHandler                   arm64  fails    it is for x86_64
+badPoolCompat-ios               all    fails    it is for another system than macOS
+badPoolCompat-ios-simulator     all    fails    it is for another system than macOS
+badPoolCompat-macos             arm64  fails    it is for x86_64
+badPoolCompat-tvos              all    fails    it is for another system than macOS
+badPoolCompat-tvos-simulator    all    fails    it is for another system than macOS
+badPoolCompat-watchos           all    fails    it is for another system than macOS
+badPoolCompat-watchos-simulator all    fails    it is for another system than macOS
+enumDynamicClasses              all    fails    it is in Swift, a later stage
+forkInitializeDisabled          arm64  fails    it is for x86_64
+lazyClassNameRace               all    fails    it is in Swift, a later stage
+methodCacheLeaks                arm64  fails    it is for x86_64
+msgSend-performance             all    fails    it is for another system than macOS
+preopt-caches                   all    fails    it is for another system than macOS
+ptrauth                         all    fails    it is for arm64e, a later stage
+release-workaround              arm64  fails    it is for x86_64
+retain-release-helpers          x86_64 fails    it is for arm64
+rr-autorelease-fastarc          all    fails    Apple disabled it: pending clang support for rdar://20530049
+rr-sidetable                    arm64  fails    it is for x86_64
+swift-allocateClassPair         all    fails    it is in Swift, a later stage
+swiftMetaMeta                   all    fails    it is for arm64e, a later stage
+tbi                             all    fails    it is for another system than macOS
+
+# Tests that a run in the emulator leaves out.
+fork                            arm64  not-run  the board has one CPU, where Apple's scheduler for arm64 lets the thread that flushes caches keep the lock
+methodCacheLeaks                x86_64 not-run  after minutes of work it runs /usr/bin/leaks, which Apple does not publish
+release-race                    all    not-run  it has 100 million rounds, which take hours in the emulator
