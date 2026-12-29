@@ -216,3 +216,17 @@ processes with a time limit: a check that blocks or ends in a signal prints
 - Probe: `Tests/probes/libsystem/members`
 - Asks: `image-count`, `image`, `member-loaded`, `member-version`.
 - State: open
+
+### R10 launchd/services: bootstrap services, check-in and vproc in the user domain
+- Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
+  and L3 (user/gui domains, vproc).
+- Spec: `Docs/spec/launchd.md`, "Mach services and the bootstrap server (L2a)" and
+  "vproc: `swap_integer` and `switch_session`".
+- Probe: `Tests/probes/launchd-probe.sh`
+- Asks: `parent` (whether `bootstrap_parent` on the system bootstrap returns the same
+  port), `lookup-pid` (per-pid look-up error in the system domain), `register`
+  (non-root error), `checkin-once` (ordinary user checking in a system name), and
+  `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
+  exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
+  check-in error of a child of a job that owns the name.
+- State: open

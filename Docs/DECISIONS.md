@@ -5382,3 +5382,96 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-252 — launchd's bootstrap server runs on the one event loop
+
+**Accepted.** L2a adds the server side of MIG subsystem 400 to `/sbin/launchd`.
+Every Mach port it watches — the bootstrap port, the notification port and the
+service ports it holds — is an `EVFILT_MACHPORT` source of the same kqueue as
+signals, children and timers. No second thread and no blocking receive or send
+exists in launchd. `mach_msg` is called only after kqueue reports readiness
+and with a zero timeout; a reply that cannot be sent with a zero timeout is
+dropped and every right it carried is destroyed. One turn handles at most 64
+messages or 64 KiB so a flood cannot delay reaping or timers.
+
+*Alternatives considered.* A dedicated Mach thread per server would duplicate
+the state ownership rule and need locks around services and endpoints; a
+blocking receive could stall child reaping. Both were rejected in L1's design
+and remain rejected.
+
+### ADR-253 — Service ports are kernel service ports and return through port-destroyed
+
+**Accepted.** Each accepted `MachServices` name is one kernel service port:
+`mach_port_construct` with `MPO_SERVICE_PORT | MPO_CONTEXT_AS_GUARD |
+MPO_STRICT | MPO_ENFORCE_REPLY_PORT_SEMANTICS`, the name in
+`service_port_info`, and the endpoint's guard context; a separate
+`MAKE_SEND` right is kept for launchd's own look-ups. The system bootstrap
+port uses the port domain (`XPC_DOMAIN_PORT`, 7) and is installed with
+`task_set_special_port(TASK_BOOTSTRAP_PORT)`, which jobs inherit. launchd
+holds the receive right while no process has checked in and watches the port
+with `EVFILT_MACHPORT | EV_CLEAR` without receiving, so the first queued
+message belongs to the job it starts. Before a check-in moves the receive
+right to the job (`MACH_MSG_TYPE_MOVE_RECEIVE`), launchd arms
+`MACH_NOTIFY_PORT_DESTROYED` to its notification port (constructed with
+`MPO_NOTIFICATION_PORT | MPO_IMMOVABLE_RECEIVE | MPO_CONTEXT_AS_GUARD |
+MPO_STRICT` with the endpoint guard). xnu sends the receive right back with
+its unread messages in the notification and re-guards it; launchd finds the
+endpoint from the notification port token (one notification port belongs to
+one service port), adopts the returned right under the same token and starts
+the job again under the throttle rules if messages are queued. Send rights
+never move and remain valid across the whole cycle. Notifications are
+accepted only on the notification port and only with an all-zero audit token
+(the kernel's); a forged notification changes nothing.
+
+*Why the kernel feature.* A plain receive right is destroyed with its queued
+messages when the service dies, which would lose the very message that should
+start the next instance. Service ports plus port-destroyed notification are
+the mechanism macOS 26.5 offers for this, and the strict guard denies
+replacing the port's name or rights.
+
+*Alternatives considered.* SIPHON rights or keeping a proxy thread to hold
+the receive right would either need a kernel change or wake launchd per
+message; both are unnecessary.
+
+### ADR-254 — Bootstrap identity is the audit token and an unreaped child pid
+
+**Accepted.** Every request's caller is the audit token from the message
+trailer, never a payload. `xpcproxy` execs into the job without changing the
+pid, so a job process is the unreaped child pid launchd spawned for it
+(`service.pid` until `waitpid`). Only that pid may check in the names its own
+job declared. A descendant of the job, another job, or any process that is not
+an unreaped launchd child gets `BOOTSTRAP_NOT_PRIVILEGED` on `check_in` and on
+`register`. Descendants may look up names and connect; they cannot claim or
+register a system name. When two jobs declare a name, the first keeps it and
+the second is logged and loads without that name.
+
+*Alternatives considered.* Trusting a pid in the MIG payload is forgeable;
+matching only a task port fails because the job's task port is not held by
+launchd and changes on exec. An audit-token pid matched to launchd's own
+child table is the only kernel-asserted identity available.
+
+### ADR-255 — HideUntilCheckIn, ResetAtClose, privileged lookup and the L2a domain boundary
+
+**Accepted.** `HideUntilCheckIn` removes a name from look-ups (not from its
+owner's check-in) until the job first checks it in, and it stays visible after
+that. `ResetAtClose` stops the job when the last external send right of a
+running service is released, returning the endpoint to `held` so the next
+message starts it again; the exact macOS trigger is pending-probe. A look-up
+with `BOOTSTRAP_PRIVILEGED_SERVER` sees only names of root jobs; an unflagged
+look-up sees both. `register` is a privileged (uid 0) live launchd child's
+alias to its own port, removed when the job exits; an existing name is
+`BOOTSTRAP_NAME_IN_USE`. `parent` returns a copy of the system bootstrap
+port. Per-process look-ups (nonzero target or `BOOTSTRAP_PER_PID_SERVICE`) and
+user/session domains are L3: in L2a they return `BOOTSTRAP_UNKNOWN_SERVICE`,
+and `create_server` returns `BOOTSTRAP_NOT_PRIVILEGED`, never success.
+
+### ADR-256 — vproc calls in L2a answer only what the spec defines
+
+**Accepted.** `Docs/spec/vproc-priv.md` defines the `VPROC_GSK_IS_MANAGED`
+query of `vproc_swap_integer`: launchd answers success with 1 when the
+caller's audit token pid is a live unreaped child of launchd, 0 otherwise, and
+changes no state. Every other `swap_integer` key or direction and every
+`switch_session` returns the documented error (`KERN_INVALID_ARGUMENT`, or
+`BOOTSTRAP_NOT_PRIVILEGED` for `switch_session`) rather than success without
+performing the action. A later phase that implements a key replaces that error
+with the action and its test.
