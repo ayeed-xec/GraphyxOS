@@ -5328,3 +5328,22 @@ nothing to do.
 *Alternatives considered.* Looking the group up again when it is put into the table is not enough:
 until its first member is in, `pgrp_find` does not give it out. A lock for each process would let
 unrelated processes go on, but the work under it is short, and only a new job does it.
+
+### ADR-276 — a file goes when its last map does
+
+**Accepted (2026-12-29).**
+
+*The gap.* A file on tmpfs that had lost its name sometimes kept its node after the last program
+that mapped it had ended, until the volume was unmounted. xnu does not reclaim a vnode while it
+pages, so `vnode_put_from_pager` leaves it to the async cleaner thread. It put the vnode on that
+thread's list and woke the thread before it dropped its own iocount. A thread that ran at once took
+the vnode off the list, and by the time it had the vnode's lock the vnode was on the free list like
+any other. The thread passed over it, and nothing reclaimed it until the kernel needed a vnode.
+
+*Decision.* `Manifests/xnu/patches/reclaim-after-the-last-map` drops the iocount first, still under
+the vnode's lock, and puts the vnode on the thread's list only. The thread then finds an unused
+vnode that is marked for reclaim.
+
+*Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
+refers to it. The thread could put a vnode that is in use back on its list, and would then spin
+until it is free.
