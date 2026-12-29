@@ -321,3 +321,124 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5; every x86_64
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
+
+The window system (R14 to R21). The design is `Docs/design/WINDOWSERVER.md`, and the
+answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
+eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
+that is not the target release, so no answer is settled for 26.5. The probes look only at
+windows they open themselves, take no picture and ask for no permission.
+
+### R14 windowserver/structure: what WindowServer is made of, which services it owns and what it links
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Processes and
+  components"; ADR-07, ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/structure`
+- Asks: `server-file` (path, owner, mode), `server-process` and `server-process-count`
+  (user numbers, parent), `launchd-plist`, `launchd-key` and `launchd-mach-service` (the
+  job's file, its keys and services), `related-service` (services of the Dock and
+  WindowManager jobs), `server-slice`, `image`, `link` and `link-count` (libraries linked
+  by WindowServer, SkyLight, QuartzCore, CoreGraphics, AppKit and IOSurface, and whether
+  a link is upward).
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; what
+  starts the server and what happens when it dies, which the job's file does not say and
+  which may not be tried on a Mac in use.
+
+### R15 windowserver/interface: the names SkyLight and CoreGraphics export and which of them are public
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "SkyLight's exported
+  functions"; ADR-07, ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/interface`
+- Asks: `sdk-headers`, `export` (one per exported name, with its language, whether a
+  public header has the name, and the library it is re-exported from), `export-count`,
+  `export-total`, `reexport-count`, `family` (names by prefix), `class` and `class-count`
+  (Objective-C classes).
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; whether
+  Swift and C++ names are public, which a search of the headers cannot tell. What a name
+  does is not asked: a name alone is no specification.
+
+### R16 windowserver/windows: numbers, order, levels, places, cover, minimising and full screen of our own windows
+- Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`, "The
+  scene"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/windows`
+- Asks: `create`, `info-key` and `info-name` (what the window list says of a window),
+  `ordering`, `level-key`, `level-set`, `coordinates`, `move`, `geometry`,
+  `geometry-info`, `titled`, `transparency`, `shadow`, `sharing`, `occlusion`,
+  `minimise`, `hide-app`, `full-screen`. Each action is read back at once and again after
+  the run loop has turned.
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; what is
+  really on the glass for shadows, transparency and very high levels, since no picture is
+  taken; Spaces, tabs, sheets and menus, which are not asked.
+
+### R17 windowserver/drawing: sharing of surfaces, buffer layout, pixel formats and when a transaction commits
+- Needed by: S22 graphics, S23 CoreGraphics and S24 CoreAnimation, wave 4
+  (`Docs/design/WINDOWSERVER.md`, "Surfaces"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/drawing`
+- Asks: `seed`, `in-use` and `share` (IOSurface counters, locks and lifetime across two
+  processes), `row`, `row-align` and `row-asked` (row lengths and limits), `raw-format`
+  and `format` (pixel formats IOSurface and CoreVideo take), `draw-context`,
+  `window-colour`, `transaction` (where CATransaction commits in the run loop, nesting,
+  flush, threads), `server-hold` (when a replaced surface becomes free).
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; whether
+  deeper windows change the stored pixels; whether the port or the use count kept a
+  surface in use.
+
+### R18 windowserver/displays: display sizes, modes, colour and the timing of display links
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Displays and
+  frame timing"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/displays`
+- Asks: `display-count`, `display`, `display-colour`, `mode-count`, `mode`, `screen`,
+  `screen-edr`, `display-link` (interval, lateness, asked rates, hidden and off-screen
+  windows), `cv-link`.
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; 120 Hz and
+  variable rates, several displays, mixed scales, mode changes and displays coming and
+  going, none of which this Mac could show.
+
+### R19 windowserver/failure: what happens to a window when its program dies, stops or is busy
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Failure"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/failure`
+- Asks: `death` (exit, `_exit`, signals, abort and a bad access, and the time until the
+  window is gone), `exec`, `stopped`, `busy`, `uncommitted`. The probe kills only children
+  it started. macOS writes crash reports for two of them, which stay on the Mac.
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; the
+  server's own death, which would log the user out.
+
+### R20 windowserver/speed: how long windows, commits and frames take and what a window costs in memory
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Budgets"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/speed`
+- Asks: `conditions` (power, heat and display rate during the run), `speed` (create, show,
+  move, resize and close, 100 runs each, as the call and as seen at the server), `frame`
+  (commit to presented), `memory` (the program's own footprint for each window).
+- State: observed in `results/20261229T174502Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+  (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64, on mains
+  power and at 120 Hz; the server's own memory and processor time, which need root. The
+  numbers are measurements of one Mac and never expected values.
+
+### R21 windowserver/events: the path, order, content and age of input events, and focus
+- Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`,
+  "Input"; ADR-400).
+- Spec: `Docs/spec/windowserver.md`
+- Probe: `Tests/probes/windowserver/events`
+- Asks: `permission` (which event permissions the probe has; it asks for none), `part` and
+  `step`, `event`, `notification`, `focus`, `frozen` (what a program that slept through
+  its input gets afterwards). Needs a person who clicks and types:
+  `WS_INTERACTIVE=1 Tests/probes/run.sh windowserver/events`, or `WS_INTERACTIVE=rest`
+  for steps 5 to 10. Alone it asks only what it can do to its own windows.
+- State: observed on macOS 26.6.2 (25G83), arm64 `translated=0`: alone in
+  `results/20261229T181039Z-Mac16,12-25G83-disk.txt`; with a person, steps 1 to 4 in
+  `results/20261229T180538Z-Mac16,12-25G83-disk.txt` (made by an earlier source, whose
+  later steps are not used) and steps 5 to 10 in
+  `results/20261229T181144Z-Mac16,12-25G83-disk.txt`. Open: the same on 26.5 and natively
+  on x86_64; dragging the title bar of a frozen window; a real click on an inactive
+  program's window; momentum after a flick; event taps and made-up input, which need a
+  permission.

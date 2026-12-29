@@ -1,0 +1,285 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# The window server
+
+How GRAPHYX puts windows on the screen and brings input to programs (S22, wave 4). This is
+the design; what macOS does is in [the spec](../spec/windowserver.md) (cited here as "claim
+n"), why we chose this is ADR-400, and who builds what, with a brief for each package, is in
+[WINDOWSERVER-WORK.md](WINDOWSERVER-WORK.md). It replaces the window server sections of
+`archive/07-graphics.md`.
+
+The headers under `PrivateFrameworks/SkyLight/src` are part of this design. Where this text
+and a header disagree about a function, the header is right and this text has a bug.
+
+## What exists today
+
+| Part | State |
+|---|---|
+| All headers named here | written; they compile |
+| `ws_region.c` | written; no test yet |
+| `ws_composite.c` | written; 60,000 random scenes match a slow reference; no test in the tree yet |
+| Everything else | not written |
+
+GRAPHYX has no launchd, no IOSurface, no display driver, no HID driver, no Foundation and no
+CoreAnimation yet. So the server is built from the inside out: everything that is logic is
+plain C that runs and is tested on any host, and the parts that need the machine are thin
+and come last.
+
+## Goals
+
+1. A program's windows appear, move, stack and vanish as claims 7 to 24 say.
+2. No program can block the server, crash it, or read another's pixels or input.
+3. The server can die and come back without programs losing their windows.
+4. The budgets below hold with the software compositor in a virtual machine.
+
+Not in the first version, and left out on purpose: GPU composition, colour management,
+Spaces, full-screen animation, minimise animation, menus and sheets as anything but ordinary
+windows, drag and drop, pasteboard, input methods, screen capture, accessibility, hardware
+cursors, pointer acceleration, variable refresh. The section "Later" says where each will
+attach.
+
+## Processes and components
+
+```
+ program                                   WindowServer
+ AppKit, CoreAnimation
+   | exported functions
+ SkyLight (client half)                    SkyLight (server half)
+   ws_client      commits, restart           ws_server     joins the parts below
+   ws_wire        bytes            <------>  ws_wire       bytes
+   transport      Mach messages              transport     Mach messages, death notices
+                                             ws_scene      windows, order, damage, cover
+   pixels in IOSurface  - - - port - - ->    ws_composite  layers into a display buffer
+                                             ws_shadow     shadow pictures
+                                             ws_router     input to clients, queues
+                                             ws_hid        HID reports to input
+                                             ws_pacer      when to compose
+                                             display       the framebuffer
+```
+
+- The code of both halves is in the SkyLight framework; `Services/WindowServer` is a `main`
+  that calls it (claims 1 to 3).
+- The server runs as its own user without privileges. launchd starts it, keeps it alive, and
+  holds its Mach service, which clients cannot find before it is ready. macOS hides seven of
+  its services so, but not the main one (claim 5), and its job file has no `KeepAlive`
+  (claim 2); both are our choices.
+- The Dock and window-tiling policy are programs, not parts of the server.
+- Dependencies go one way: `ws_types` <- `ws_wire`, `ws_region`, `ws_router`, `ws_pacer`;
+  `ws_region` <- `ws_scene`, `ws_composite`; `ws_composite` <- `ws_shadow`; `ws_router` <-
+  `ws_hid`; all of them <- `ws_server`. The client half uses only `ws_types` and `ws_wire`.
+  No file under `shared/`, `server/` or `client/` includes a system header beyond C11's.
+
+## Threads
+
+The server's logic runs on one thread. There is one writer and so no lock, and every order of
+events can be replayed in a test. The transport and the display have threads of their own only
+where the kernel makes them wait, and they hand work to the one thread. If composing ever
+takes more than the budget, it moves to a second thread with a copy of the layer list; the
+layer list is already a value for that reason.
+
+## The scene
+
+`ws_scene.h`. A window has an owner, bounds in whole points, a level, an opacity, flags, and
+at most one surface. "On screen" (ordered in) and "visible" (some of it is uncovered on a
+display) are two states (claims 17, 18).
+
+- **Order.** One list, front to back, holds the remembered places of the windows that are
+  ordered in. What is shown is that list sorted by level with a stable sort. A level change
+  does not touch the list, which gives claim 9 with no special case.
+- **Levels** are not limited (claim 12). The pointer is not a window and is drawn over all.
+- **Groups.** The server knows no child windows. AppKit moves a group with several changes in
+  one commit, and all of a commit is seen at once (claim 10).
+- **Commits.** All changes of one commit happen, or none does. The caller learns which was
+  at fault.
+- **Damage** is collected as rectangles. More than 64 are replaced by their bounds, because
+  drawing a little too much is cheaper than a long list.
+- **Cover.** A window is covered only by windows that say they are opaque, have opacity 1 and
+  have contents. A wrong "covered" would freeze a visible window, so when cover gets too complex
+  to follow (more than 1024 pieces) windows further back cover nothing.
+
+## Surfaces
+
+`ws_surface_info` in `ws_wire.h`, `ws_client_add_surface`, `map_surface` in `ws_server.h`.
+
+- The first version has one format: 32-bit BGRA, colour multiplied by alpha, as in
+  `ws_composite.h`.
+- The client chooses a number and sends it with a port. The port gives the access; the number
+  is only a name between this client and the server (claims 25, 26).
+- The host half checks that the memory really has `height * row_bytes` bytes, because making a
+  surface checks little (claims 32, 33). A program can change or shrink nothing afterwards
+  that would make the server read outside the mapping.
+- **Who may write when.** A lock does not keep others out (claim 28). So a program draws into
+  one surface while the server shows another, and gets the first back with SURFACE_RELEASED.
+  Two surfaces a window are enough; a third avoids waiting. A program that draws into a shown
+  surface tears its own window and harms nobody else. A release names the last COMMIT or
+  SET_CURSOR the server had applied, so that one that crosses with a new use of the surface is
+  not mistaken.
+- A window with nothing drawn has no surface and costs no pixels.
+
+## Commits and frame timing
+
+1. AppKit and CoreAnimation change windows through SkyLight. `ws_client_change` gathers.
+2. The run-loop observer of claim 34 calls `ws_client_commit`: one message.
+3. The server applies it at once and marks displays dirty. The program gets its REPLY.
+4. `ws_pacer` says when to compose: `budget_ns` before the next refresh. All commits that came
+   before that moment are in the frame.
+5. `ws_server_compose` draws only damage. A buffer that is `age` frames old also needs the
+   damage of the frames it missed; the server keeps the damage of the last 3 frames, and an
+   older or unknown buffer is drawn whole.
+6. At the refresh the program gets PRESENTED with the time, once for each commit, by the clock
+   of the main display. A commit that changed no pixel gets it at the next refresh too, so
+   that a program can always use it to pace itself. So the host reports refreshes as long as
+   `ws_server_wants_vsync` says, not only when a frame was drawn.
+
+macOS shows a commit at the second refresh after it (17 to 34 ms, the spec's times table). With
+composing late in the interval, ours can be shown at the first. A display link is made in the
+client from PRESENTED times and `ws_pacer_divisor`, and stops while a window is not visible
+(claims 56, 57).
+
+## The compositor and shadows
+
+`ws_composite.h`, `ws_shadow.h`. Layers go in front to back, and a pixel under an opaque layer
+is never touched, so cost follows the visible damaged pixels. `ws_server` makes the layer list
+for each display: the pointer's picture, then for each window front to back its surface and
+then its shadow's eight tiles. The software compositor stays as the reference when a GPU
+backend comes: both must give the same picture. In a picture cut into more than 1024 pieces it
+paints over instead of cutting out, which bounds the time: 4096 crossing windows took 3.1 s
+before that rule and 68 ms after it (one Mac, 1710x1112 at scale 2).
+
+Known cost: a window with round corners cannot say it is opaque, so its whole area is blended
+and it covers nothing. The answer, if the benchmark shows it matters, is a flag with an opaque
+rectangle inside the window. It is not in the first version. For the same reason the first
+version shows the bare background between a round corner and the shadow, which begins at the
+window's square bounds.
+
+## Input
+
+`ws_hid.h`, `ws_router.h`. Device reports become `ws_input`, the router chooses the client, and
+events wait in that client's queue until it takes them.
+
+- Input is delivered when it comes, not at the refresh (claim 42), with the device's time.
+- The first press captures the pointer for its window until all buttons are up.
+- Clicks are counted in the server (claim 40). The count of a release after a drag is 0. A
+  press held long without moving keeps its count, a choice where the evidence is open.
+- Focus is in two steps: the server knows the active client, the client says which of its
+  windows is key (claims 48 to 50). A press on another client's window makes that one active.
+  `acceptsFirstMouse:` is AppKit's business: the press is always delivered with the
+  activation before it (claim 51).
+- A client may ask to become active with ACTIVATE. The first version always agrees. Refusing
+  one that steals the focus is a policy for later, at that one place. When the active client
+  goes or steps back, the client of the front window at level 0 among the others' follows it;
+  macOS's rule is not known.
+- A program that does not read loses only the pointer's path: moves are joined, and presses and
+  keys are kept up to `queue_limit`. macOS was seen to keep presses (claim 44); for keys this
+  is our choice.
+- The server sends key codes and modifiers. Characters are made in the client, for each event
+  from the modifiers of that moment (claim 45).
+
+## Messages
+
+`ws_wire.h` is the protocol. It is private and may change with any release (ADR-07), because
+both ends are ours; HELLO agrees on a version so that a program linked statically by mistake
+fails cleanly.
+
+- Every request has one answer, so a client can wait for it. Events and notices have serial 0.
+- **Slow readers.** The server never waits for a client. When the transport is full, events stay
+  in the router's queue. Of the notices, VISIBILITY keeps only the last for each window,
+  SURFACE_RELEASED the last for each surface, and PRESENTED cannot be more than the client's
+  commits. Only answers can grow without end: a request is open until its whole answer is taken,
+  and a client with more than 1024 open ones is disconnected. A list is one request. So a
+  stopped program keeps its windows (claim 60), and a hostile one cannot fill the server's
+  memory.
+- **Order for one client:** the REPLY of a commit, then what the commit caused. When a full
+  transport has room again: answers and notices in their order, then events.
+- **A commit that is refused** leaves the client's belief wrong, so the client half sends all it
+  remembers. A correct client meets this only when memory or a limit runs out.
+
+## Failure
+
+| What happens | What the server or client does |
+|---|---|
+| A program dies or calls `exec` | its port dies; `ws_server_disconnect` removes its windows, surfaces, queue, capture and focus (claims 58, 59) |
+| It stops or hangs | nothing (claim 60) |
+| It sends nonsense | it is disconnected; nothing of the message is applied. It may connect again and, under the same epoch, take its windows' numbers back |
+| It asks for too much | WS_ERR_LIMIT: 4096 windows, 12288 surfaces, 1024 changes a commit, 1,048,576 windows made by one connection |
+| Memory runs out in the server | the request fails with WS_ERR_NO_MEMORY, whole; the scene stays as it was |
+| No free display buffer | the frame waits for the next refresh |
+| The server dies | see below |
+
+**Restart.** launchd starts a new server with another epoch. The epoch is in the top bits of
+window numbers, so a new number is never one a program still holds. Each client sees its
+connection die, connects again, takes back its numbers and surfaces (their memory lives on,
+claim 29), and sends all it remembers; `ws_client_connected` has the steps, and
+`ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
+frame hangs. The restore takes as many commits as it needs, so a program with very many
+windows may show them in steps. Order between programs is by who comes back first, except that
+levels hold. Input under way is lost. `/var/run` keeps the last epoch; after 127 it starts again
+at 1, and windows with a higher epoch are then not given back.
+
+## Security
+
+- The owner of a connection is what the kernel's audit token says, never what a message says.
+- Every index, count, size and enumeration from a client is checked once, in `ws_wire_decode`,
+  `ws_server_receive` or `ws_scene_apply`, and the headers say which.
+- A client can change only its own windows. It can name another client's window only to place
+  its own beside it.
+- LIST_WINDOWS and QUERY_WINDOW give place, level and owner of any window, as macOS does. They
+  give no title and no pixels: the protocol has no way to ask for them yet.
+- Known hole: after a restart a client may ask for any number of an earlier epoch. One that lies
+  can make another program lose windows, but gets none of its pixels or input.
+- Known hole: the server has 2^24 window numbers in an epoch. The limit for each connection slows
+  a program that wants to use them up; one that keeps connecting again still can.
+- A keystroke goes to the active client alone. There are no event taps.
+- `ws_wire.c`, `ws_scene.c`, `ws_router.c`, `ws_hid.c` and `ws_server.c` each have a fuzzer.
+
+## SkyLight's exported functions
+
+SkyLight exports the names programs import (claim 6). Start with the public functions that
+CoreGraphics re-exports, in this order: window list, displays and modes, events, cursor. A
+private `SLS` or `CGS` name is added only when a real program is seen to need it (a census
+under `Docs/spec/census`) and what it does is known from public documentation or a probe. A
+name alone is no specification.
+
+## Displays
+
+The first display is the boot framebuffer, which the loader already describes to the kernel
+(`Boot/loader/video.c`, `boot_args.Video`). It has one buffer and no refresh signal, so the
+display half draws into its own memory, copies what `end_frame` calls drawn, and makes a 60 Hz
+beat from a timer. A virtio-gpu driver is next, then real hardware. Scale is a whole number
+1 to 4. A mode drawn with more pixels than the panel has, as the current one on the Mac studied
+seems to be (claim 53), needs a scaling step after composition and is for later. Changing modes
+needs messages the protocol does not have yet.
+
+## Budgets
+
+Measured with `Tests/host` benchmarks now, and on GRAPHYX when it runs there. The goals come
+from the times seen on macOS and from P6 and P7 of `archive/11-quality.md`.
+
+| What | Goal |
+|---|---|
+| Input arrives until the client has it | 1 ms median |
+| Commit until PRESENTED at 60 Hz | 25 ms median, 34 ms worst |
+| Dropped frames in 60 s of a steady load | under 0.5 % |
+| Window gone after its program dies | 10 ms |
+| Composing 100x20 points of damage | 0.2 ms |
+| Composing a full 1710x1112 display at scale 2, 30 windows | 8 ms |
+| Applying a commit of 100 changes with 500 windows | 1 ms |
+
+The last three are our guesses, not measurements. The first benchmark run replaces them.
+
+## Later
+
+| Feature | Where it attaches | What is missing first |
+|---|---|---|
+| GPU composition | a second `ws_composite` | a GPU driver |
+| Hardware cursor | the display callbacks | a display driver with one |
+| Colour spaces, deep colour | `ws_surface_info`, `ws_layer` | probes with a picture taken |
+| Spaces, full screen between Spaces | a set number on each window in the scene | a probe |
+| Minimise and full-screen animation | server-side transforms on a layer | a scaling compositor path |
+| Menus, sheets, pop-overs | AppKit, with levels and order | a probe of their events |
+| Drag and drop | a capture that crosses clients, in the router | a probe; the pasteboard |
+| Screen capture | a request with a permission check; `WS_WINDOW_PRIVATE` holds | the permission service |
+| Input methods, key layouts | the client half | a probe; the layout files |
+| Accessibility, event taps | the router's input side | the permission service |
+| Pointer acceleration, gestures | `ws_hid` | a probe; a HID driver |

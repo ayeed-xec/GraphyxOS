@@ -1328,7 +1328,9 @@ and add `zlib1g-dev` to `Tools/ci/Containerfile` so the zlib cases run on Linux.
 GAP-44: hfs was edited in place (BUG-28) and neither hfs
 nor msdosfs records its Apple release tag.
 
-**S22–S25 graphics and AppKit** — GAP-28: nothing exists yet. The old-tree seeds
+**S22–S25 graphics and AppKit** — GAP-28: nothing runs yet. The window server is designed
+(`Docs/design/WINDOWSERVER.md`, ADR-400; behavior in `Docs/spec/windowserver.md`); of its code
+only headers, `ws_region.c` and `ws_composite.c` exist, without tests. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with

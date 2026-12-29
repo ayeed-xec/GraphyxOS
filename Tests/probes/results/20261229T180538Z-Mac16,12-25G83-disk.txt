@@ -1,0 +1,3244 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-29T18:05:38Z
+commit: 0e2ff3920a1ca3a2f0b95e26f950c4dbd6813190
+probes-modified-locally: yes
+macos.product: macOS
+macos.version: 26.6.2
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25G83
+uname: Darwin 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:11:03 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8132 arm64
+hw.model: Mac16,12
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M4
+hw.ncpu: 10
+hw.memsize: 17179869184
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+== probe windowserver/events arch=arm64 translated=0
+permission listen=0 post=0
+part interactive=1
+event stage=view method=becomeFirstResponder ms=248.6
+event stage=app type=appkit-defined ms=274.0 age-ms=24.66 window=none flags=0 subtype=1
+notification name=NSApplicationWillBecomeActiveNotification window=- ms=287.8
+notification name=NSWindowDidBecomeMainNotification window=GRAPHYX event probe ms=288.0
+notification name=NSWindowDidBecomeKeyNotification window=GRAPHYX event probe ms=288.1
+notification name=NSApplicationDidBecomeActiveNotification window=- ms=288.5
+event stage=app type=entered ms=293.4 age-ms=13.54 window=own flags=0
+event stage=window method=entered ms=293.4
+event stage=app type=entered ms=293.5 age-ms=0.12 window=own flags=0
+event stage=window method=entered ms=293.5
+event stage=view method=mouseEntered: ms=293.6
+event stage=app type=entered ms=293.7 age-ms=0.28 window=own flags=0
+event stage=window method=entered ms=293.7
+event stage=app type=appkit-defined ms=380.4 age-ms=101.45 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=380.4
+step name=click
+event stage=view method=mouseMoved: ms=7090.0
+event stage=app type=moved ms=7090.1 age-ms=0.55 window=own flags=0 at=259.37,56.25 clicks=1 button=0 pressure=0.00 delta=0.0,-1.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=7090.1
+event stage=view method=mouseMoved: ms=7098.3
+event stage=app type=moved ms=7098.4 age-ms=0.66 window=own flags=0 at=259.37,62.88 clicks=1 button=0 pressure=0.00 delta=0.0,-6.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=7098.4
+event stage=view method=mouseMoved: ms=7106.3
+event stage=app type=moved ms=7106.3 age-ms=0.54 window=own flags=0 at=259.37,71.62 clicks=1 button=0 pressure=0.00 delta=0.0,-9.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=7106.4
+event stage=view method=mouseMoved: ms=7114.3
+event stage=view method=mouseMoved: ms=7122.6
+event stage=view method=mouseMoved: ms=7131.3
+event stage=view method=mouseMoved: ms=7139.0
+event stage=view method=mouseMoved: ms=7162.6
+event stage=view method=mouseMoved: ms=7162.9
+event stage=view method=mouseMoved: ms=7171.2
+event stage=view method=mouseMoved: ms=7179.4
+event stage=view method=mouseMoved: ms=7187.6
+event stage=view method=mouseMoved: ms=7195.8
+event stage=view method=mouseMoved: ms=7203.9
+event stage=view method=mouseMoved: ms=7212.0
+event stage=view method=mouseMoved: ms=7230.5
+event stage=view method=mouseMoved: ms=7236.8
+event stage=view method=mouseMoved: ms=7244.6
+event stage=view method=mouseMoved: ms=7252.6
+event stage=view method=mouseMoved: ms=7260.8
+event stage=view method=mouseMoved: ms=7268.9
+event stage=view method=mouseMoved: ms=7277.1
+event stage=view method=mouseMoved: ms=7285.3
+event stage=view method=mouseMoved: ms=7293.5
+event stage=view method=mouseMoved: ms=7301.6
+event stage=view method=mouseMoved: ms=7309.8
+event stage=view method=mouseMoved: ms=7317.9
+event stage=view method=mouseMoved: ms=7326.1
+event stage=view method=mouseMoved: ms=7334.2
+event stage=view method=mouseMoved: ms=7342.3
+event stage=view method=mouseMoved: ms=7350.5
+event stage=view method=mouseMoved: ms=7358.6
+event stage=view method=mouseMoved: ms=7367.0
+event stage=view method=mouseMoved: ms=7375.0
+event stage=view method=mouseMoved: ms=7383.0
+event stage=view method=mouseMoved: ms=7391.2
+event stage=view method=mouseMoved: ms=7399.5
+event stage=view method=mouseMoved: ms=7407.6
+event stage=view method=mouseMoved: ms=7415.7
+event stage=view method=mouseMoved: ms=7424.0
+event stage=view method=mouseMoved: ms=7489.3
+event stage=view method=mouseMoved: ms=7499.2
+event stage=view method=mouseMoved: ms=7505.6
+event stage=view method=mouseMoved: ms=7513.6
+event stage=view method=mouseMoved: ms=7521.7
+event stage=view method=mouseMoved: ms=7532.2
+event stage=view method=mouseMoved: ms=7538.1
+event stage=view method=mouseMoved: ms=7546.2
+event stage=view method=mouseMoved: ms=7554.2
+event stage=view method=mouseMoved: ms=7562.2
+event stage=view method=mouseMoved: ms=7570.6
+event stage=view method=mouseMoved: ms=7578.7
+event stage=view method=mouseMoved: ms=7586.8
+event stage=view method=mouseMoved: ms=7594.9
+event stage=view method=mouseMoved: ms=7603.0
+event stage=view method=mouseMoved: ms=7611.2
+event stage=view method=mouseMoved: ms=7619.6
+event stage=view method=mouseMoved: ms=7627.6
+event stage=view method=mouseMoved: ms=7636.1
+event stage=view method=mouseMoved: ms=7644.0
+event stage=view method=mouseMoved: ms=7651.7
+event stage=view method=mouseMoved: ms=7659.8
+event stage=view method=mouseMoved: ms=7668.7
+event stage=view method=mouseMoved: ms=7676.6
+event stage=view method=mouseMoved: ms=7684.7
+event stage=view method=mouseMoved: ms=7692.7
+event stage=view method=mouseMoved: ms=7701.0
+event stage=view method=mouseMoved: ms=7709.1
+event stage=view method=mouseMoved: ms=7717.1
+event stage=view method=mouseMoved: ms=7725.0
+event stage=view method=mouseMoved: ms=7733.2
+event stage=view method=mouseMoved: ms=7741.4
+event stage=view method=mouseMoved: ms=7749.7
+event stage=view method=mouseMoved: ms=7757.9
+event stage=view method=mouseMoved: ms=7766.1
+event stage=view method=mouseMoved: ms=7774.2
+event stage=view method=mouseMoved: ms=7782.3
+event stage=view method=mouseMoved: ms=7790.4
+event stage=view method=mouseMoved: ms=7798.7
+event stage=view method=mouseMoved: ms=7806.8
+event stage=view method=mouseMoved: ms=7823.4
+event stage=view method=mouseMoved: ms=7831.8
+event stage=view method=mouseMoved: ms=7839.4
+event stage=view method=mouseMoved: ms=7847.6
+event stage=view method=mouseMoved: ms=7855.6
+event stage=view method=mouseMoved: ms=7864.6
+event stage=view method=mouseMoved: ms=7871.8
+event stage=view method=mouseMoved: ms=7978.3
+event stage=view method=mouseMoved: ms=7985.9
+event stage=view method=mouseMoved: ms=7994.3
+event stage=view method=mouseMoved: ms=8002.7
+event stage=view method=mouseMoved: ms=8010.7
+event stage=view method=mouseMoved: ms=8018.7
+event stage=view method=mouseMoved: ms=8026.8
+event stage=view method=mouseMoved: ms=8035.0
+event stage=view method=mouseMoved: ms=8043.1
+event stage=view method=mouseMoved: ms=8051.2
+event stage=view method=mouseMoved: ms=8059.4
+event stage=view method=mouseMoved: ms=8067.5
+event stage=view method=mouseMoved: ms=8075.5
+event stage=view method=mouseMoved: ms=8083.5
+event stage=view method=mouseMoved: ms=8091.7
+event stage=view method=mouseMoved: ms=8100.0
+event stage=view method=mouseMoved: ms=8108.2
+event stage=view method=mouseMoved: ms=8116.2
+event stage=view method=mouseMoved: ms=8124.5
+event stage=view method=mouseMoved: ms=8132.5
+event stage=view method=mouseMoved: ms=8140.7
+event stage=view method=mouseMoved: ms=8157.1
+event stage=view method=mouseMoved: ms=8165.3
+event stage=view method=mouseMoved: ms=8173.3
+event stage=view method=mouseMoved: ms=8181.5
+event stage=view method=mouseMoved: ms=8189.7
+event stage=view method=mouseMoved: ms=8198.2
+event stage=view method=mouseMoved: ms=8205.9
+event stage=view method=mouseMoved: ms=8214.0
+event stage=view method=mouseMoved: ms=8232.0
+event stage=view method=mouseMoved: ms=8295.9
+event stage=view method=mouseMoved: ms=8303.9
+event stage=view method=mouseMoved: ms=8311.7
+event stage=view method=mouseMoved: ms=8319.8
+event stage=view method=mouseMoved: ms=8328.0
+event stage=view method=mouseMoved: ms=8336.1
+event stage=view method=mouseMoved: ms=8344.4
+event stage=view method=mouseMoved: ms=8352.5
+event stage=view method=mouseMoved: ms=8360.7
+event stage=view method=mouseMoved: ms=8368.9
+event stage=view method=mouseMoved: ms=8377.0
+event stage=view method=mouseMoved: ms=8385.1
+event stage=view method=mouseMoved: ms=8393.3
+event stage=view method=mouseMoved: ms=8401.4
+event stage=view method=mouseMoved: ms=8409.4
+event stage=view method=mouseMoved: ms=8418.3
+event stage=view method=mouseMoved: ms=8426.1
+event stage=view method=mouseMoved: ms=8434.2
+event stage=view method=mouseMoved: ms=8442.1
+event stage=view method=mouseMoved: ms=8450.1
+event stage=view method=mouseMoved: ms=8458.3
+event stage=view method=mouseMoved: ms=8466.5
+event stage=view method=mouseMoved: ms=8474.7
+event stage=view method=mouseMoved: ms=8482.9
+event stage=view method=mouseMoved: ms=8491.1
+event stage=view method=mouseMoved: ms=8499.1
+event stage=view method=mouseMoved: ms=8507.3
+event stage=view method=mouseMoved: ms=8515.4
+event stage=view method=mouseMoved: ms=8523.6
+event stage=view method=mouseMoved: ms=8531.6
+event stage=view method=mouseMoved: ms=8539.8
+event stage=view method=mouseMoved: ms=8548.0
+event stage=view method=mouseMoved: ms=8556.2
+event stage=view method=mouseMoved: ms=8566.1
+event stage=view method=mouseMoved: ms=8572.4
+event stage=view method=mouseMoved: ms=8580.5
+event stage=view method=mouseMoved: ms=8588.6
+event stage=view method=mouseMoved: ms=8598.4
+event stage=view method=mouseMoved: ms=8605.1
+event stage=view method=mouseMoved: ms=8613.2
+event stage=view method=mouseMoved: ms=8621.3
+event stage=view method=mouseMoved: ms=8637.7
+event stage=view method=mouseMoved: ms=8645.7
+event stage=view method=mouseMoved: ms=8662.0
+event stage=view method=mouseMoved: ms=8686.5
+event stage=view method=mouseMoved: ms=8702.9
+event stage=view method=mouseMoved: ms=8743.8
+event stage=app type=pressure ms=8823.2 age-ms=1.00 window=own flags=0
+event stage=window method=pressure ms=8823.3
+event stage=app type=pressure ms=8824.8 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=8824.9
+event stage=app type=system-defined ms=8833.9 age-ms=0.85 window=none flags=0 subtype=7
+event stage=app type=left-down ms=8834.3 age-ms=1.02 window=own flags=0 at=189.91,237.14 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=8834.5
+event stage=view method=mouseDown: ms=8834.7
+event stage=app type=pressure ms=8841.1 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=8841.1
+event stage=app type=pressure ms=8849.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=8849.3
+event stage=app type=pressure ms=8857.4 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=8857.4
+event stage=app type=pressure ms=8865.6 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=8865.6
+event stage=app type=pressure ms=8873.8 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=8873.9
+event stage=app type=pressure ms=8881.7 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=8881.8
+event stage=app type=pressure ms=8889.9 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=8890.0
+event stage=app type=pressure ms=8898.2 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=8898.3
+event stage=app type=pressure ms=8906.5 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=8906.5
+event stage=app type=pressure ms=8914.5 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=8914.6
+event stage=app type=pressure ms=8922.6 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=8922.7
+event stage=app type=pressure ms=8932.4 age-ms=2.17 window=own flags=0
+event stage=window method=pressure ms=8932.5
+event stage=app type=pressure ms=8938.9 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=8938.9
+event stage=app type=pressure ms=8947.0 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=8947.0
+event stage=app type=pressure ms=8955.2 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=8955.2
+event stage=app type=pressure ms=8965.9 age-ms=3.02 window=own flags=0
+event stage=window method=pressure ms=8965.9
+event stage=app type=pressure ms=8971.5 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=8971.5
+event stage=app type=pressure ms=8979.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=8979.6
+event stage=app type=pressure ms=8993.7 age-ms=0.62 window=own flags=0
+event stage=window method=pressure ms=8993.8
+event stage=app type=system-defined ms=9000.4 age-ms=0.68 window=none flags=0 subtype=7
+event stage=app type=left-up ms=9000.6 age-ms=0.69 window=own flags=0 at=189.91,237.14 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=9000.7
+event stage=view method=mouseUp: ms=9000.8
+event stage=view method=mouseMoved: ms=9118.6
+event stage=view method=mouseMoved: ms=9126.5
+event stage=view method=mouseMoved: ms=9134.5
+event stage=view method=mouseMoved: ms=9142.6
+event stage=view method=mouseMoved: ms=9150.8
+event stage=view method=mouseMoved: ms=9159.0
+event stage=view method=mouseMoved: ms=9167.0
+event stage=view method=mouseMoved: ms=9175.1
+event stage=view method=mouseMoved: ms=9183.2
+event stage=view method=mouseMoved: ms=9191.6
+event stage=view method=mouseMoved: ms=9199.6
+event stage=view method=mouseMoved: ms=9207.7
+event stage=view method=mouseMoved: ms=9215.8
+event stage=view method=mouseMoved: ms=9224.1
+event stage=view method=mouseMoved: ms=9232.3
+event stage=view method=mouseMoved: ms=9240.4
+event stage=view method=mouseMoved: ms=9248.5
+event stage=view method=mouseMoved: ms=9256.7
+event stage=view method=mouseMoved: ms=9265.6
+event stage=view method=mouseMoved: ms=9273.0
+event stage=view method=mouseMoved: ms=9281.0
+event stage=view method=mouseMoved: ms=9289.3
+event stage=view method=mouseMoved: ms=9299.0
+event stage=view method=mouseMoved: ms=9305.6
+event stage=view method=mouseMoved: ms=9313.7
+event stage=view method=mouseMoved: ms=9338.3
+event stage=view method=mouseMoved: ms=9354.5
+event stage=view method=mouseMoved: ms=9395.3
+event stage=view method=mouseMoved: ms=9411.7
+event stage=view method=mouseMoved: ms=9419.7
+event stage=view method=mouseMoved: ms=9558.6
+event stage=view method=mouseMoved: ms=9566.2
+event stage=view method=mouseMoved: ms=9574.5
+event stage=view method=mouseMoved: ms=9582.5
+event stage=view method=mouseMoved: ms=9590.5
+event stage=view method=mouseMoved: ms=9598.8
+event stage=view method=mouseMoved: ms=9606.9
+event stage=view method=mouseMoved: ms=9619.5
+event stage=view method=mouseMoved: ms=9623.2
+event stage=view method=mouseMoved: ms=9631.3
+event stage=view method=mouseMoved: ms=9639.5
+event stage=view method=mouseExited: ms=9648.6
+event stage=app type=exited ms=9648.7 age-ms=0.31 window=own flags=0
+event stage=window method=exited ms=9648.7
+event stage=app type=entered ms=9648.9 age-ms=0.53 window=own flags=0
+event stage=window method=entered ms=9648.9
+event stage=app type=exited ms=9699.4 age-ms=0.24 window=own flags=0
+event stage=window method=exited ms=9699.5
+event stage=app type=exited ms=9721.0 age-ms=0.09 window=own flags=0
+event stage=window method=exited ms=9721.1
+step name=click done=1 moves=216 drags=0 scrolls=0
+event stage=app type=entered ms=9873.1 age-ms=0.09 window=own flags=0
+event stage=window method=entered ms=9873.2
+event stage=app type=entered ms=9916.3 age-ms=0.08 window=own flags=0
+event stage=window method=entered ms=9916.4
+step name=double-click
+event stage=app type=moved ms=175.2 age-ms=0.98 window=own flags=0 at=294.29,377.84 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=175.4
+event stage=app type=moved ms=199.6 age-ms=0.87 window=own flags=0 at=294.29,378.13 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=199.7
+event stage=app type=moved ms=232.1 age-ms=0.81 window=own flags=0 at=294.29,378.41 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=232.2
+event stage=app type=exited ms=883.6 age-ms=0.41 window=own flags=0
+event stage=window method=exited ms=883.7
+event stage=view method=mouseEntered: ms=883.8
+event stage=app type=entered ms=883.9 age-ms=0.70 window=own flags=0
+event stage=window method=entered ms=883.9
+event stage=view method=mouseMoved: ms=892.7
+event stage=view method=mouseMoved: ms=899.5
+event stage=view method=mouseMoved: ms=907.4
+event stage=view method=mouseMoved: ms=915.5
+event stage=view method=mouseMoved: ms=923.9
+event stage=view method=mouseMoved: ms=932.0
+event stage=view method=mouseMoved: ms=940.2
+event stage=view method=mouseMoved: ms=948.2
+event stage=view method=mouseMoved: ms=956.4
+event stage=view method=mouseMoved: ms=964.6
+event stage=view method=mouseMoved: ms=972.7
+event stage=view method=mouseMoved: ms=980.8
+event stage=view method=mouseMoved: ms=989.3
+event stage=app type=pressure ms=1076.4 age-ms=0.65 window=own flags=0
+event stage=window method=pressure ms=1076.4
+event stage=app type=pressure ms=1078.4 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=1078.5
+event stage=app type=system-defined ms=1095.0 age-ms=0.53 window=none flags=0 subtype=7
+event stage=app type=left-down ms=1095.2 age-ms=0.58 window=own flags=0 at=292.78,270.41 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=1095.2
+event stage=view method=mouseDown: ms=1095.3
+event stage=app type=pressure ms=1095.4 age-ms=0.96 window=own flags=0
+event stage=window method=pressure ms=1095.4
+event stage=app type=pressure ms=1102.9 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=1102.9
+event stage=app type=pressure ms=1110.9 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=1111.0
+event stage=app type=pressure ms=1118.9 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=1119.0
+event stage=app type=pressure ms=1127.6 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=1127.6
+event stage=app type=pressure ms=1135.7 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=1135.8
+event stage=app type=pressure ms=1156.9 age-ms=5.51 window=own flags=0
+event stage=window method=pressure ms=1157.0
+event stage=app type=pressure ms=1159.8 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=1159.8
+event stage=app type=pressure ms=1168.1 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=1168.1
+event stage=app type=pressure ms=1189.4 age-ms=5.41 window=own flags=0
+event stage=window method=pressure ms=1189.4
+event stage=app type=pressure ms=1192.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=1192.5
+event stage=app type=pressure ms=1200.4 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=1200.5
+event stage=app type=pressure ms=1208.6 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=1208.6
+event stage=app type=pressure ms=1216.8 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=1216.9
+event stage=app type=pressure ms=1233.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=1233.4
+event stage=app type=pressure ms=1241.7 age-ms=0.68 window=own flags=0
+event stage=window method=pressure ms=1241.7
+event stage=app type=pressure ms=1255.2 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=1255.3
+event stage=app type=system-defined ms=1261.7 age-ms=0.57 window=none flags=0 subtype=7
+event stage=app type=left-up ms=1261.9 age-ms=0.58 window=own flags=0 at=292.78,270.41 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=1262.0
+event stage=view method=mouseUp: ms=1262.0
+event stage=view method=mouseMoved: ms=1714.1
+event stage=view method=mouseMoved: ms=1722.1
+event stage=view method=mouseMoved: ms=1730.2
+event stage=view method=mouseMoved: ms=1738.3
+event stage=view method=mouseMoved: ms=1746.4
+event stage=view method=mouseMoved: ms=1754.4
+event stage=view method=mouseMoved: ms=1762.5
+event stage=view method=mouseMoved: ms=1770.8
+event stage=view method=mouseMoved: ms=1779.0
+event stage=view method=mouseMoved: ms=1787.1
+event stage=view method=mouseMoved: ms=1795.1
+event stage=view method=mouseMoved: ms=1803.1
+event stage=view method=mouseMoved: ms=1811.8
+event stage=view method=mouseMoved: ms=2194.7
+event stage=view method=mouseMoved: ms=2544.9
+event stage=view method=mouseMoved: ms=2553.0
+event stage=view method=mouseMoved: ms=2561.0
+event stage=view method=mouseMoved: ms=2569.1
+event stage=view method=mouseMoved: ms=2577.3
+event stage=view method=mouseMoved: ms=2585.6
+event stage=view method=mouseMoved: ms=2593.6
+event stage=view method=mouseMoved: ms=2601.7
+event stage=view method=mouseMoved: ms=2609.8
+event stage=view method=mouseMoved: ms=2618.0
+event stage=view method=mouseMoved: ms=2626.3
+event stage=view method=mouseMoved: ms=2634.3
+event stage=view method=mouseMoved: ms=2642.4
+event stage=view method=mouseMoved: ms=2650.8
+event stage=view method=mouseMoved: ms=2660.4
+event stage=view method=mouseMoved: ms=2667.6
+event stage=view method=mouseMoved: ms=2675.1
+event stage=view method=mouseMoved: ms=2683.3
+event stage=app type=pressure ms=2770.3 age-ms=0.62 window=own flags=0
+event stage=window method=pressure ms=2770.4
+event stage=app type=pressure ms=2772.7 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=2772.7
+event stage=app type=system-defined ms=2778.4 age-ms=0.64 window=none flags=0 subtype=7
+event stage=app type=left-down ms=2778.7 age-ms=0.69 window=own flags=0 at=298.51,271.01 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=2778.7
+event stage=view method=mouseDown: ms=2778.8
+event stage=app type=pressure ms=2788.9 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=2788.9
+event stage=app type=pressure ms=2797.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=2797.1
+event stage=app type=pressure ms=2805.5 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=2805.6
+event stage=app type=pressure ms=2813.5 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=2813.5
+event stage=app type=pressure ms=2821.4 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=2821.4
+event stage=app type=pressure ms=2829.3 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=2829.3
+event stage=app type=pressure ms=2837.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=2837.8
+event stage=app type=pressure ms=2845.8 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=2845.8
+event stage=app type=pressure ms=2853.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=2853.9
+event stage=app type=pressure ms=2862.4 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=2862.4
+event stage=app type=pressure ms=2870.3 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=2870.4
+event stage=app type=pressure ms=2878.5 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=2878.6
+event stage=app type=pressure ms=2886.7 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=2886.7
+event stage=app type=pressure ms=2894.9 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=2895.0
+event stage=app type=pressure ms=2902.9 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=2903.0
+event stage=app type=pressure ms=2917.1 age-ms=0.63 window=own flags=0
+event stage=window method=pressure ms=2917.1
+event stage=app type=system-defined ms=2928.3 age-ms=0.50 window=none flags=0 subtype=7
+event stage=app type=left-up ms=2928.4 age-ms=0.52 window=own flags=0 at=298.51,271.01 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=2928.5
+event stage=view method=mouseUp: ms=2928.5
+event stage=app type=pressure ms=3071.8 age-ms=0.65 window=own flags=0
+event stage=window method=pressure ms=3071.9
+event stage=app type=pressure ms=3074.0 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=3074.0
+event stage=app type=system-defined ms=3078.5 age-ms=0.64 window=none flags=0 subtype=7
+event stage=app type=left-down ms=3078.7 age-ms=0.72 window=own flags=0 at=298.51,271.01 clicks=2 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=2 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=3078.8
+event stage=view method=mouseDown: ms=3078.9
+event stage=app type=pressure ms=3090.3 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=3090.4
+event stage=app type=pressure ms=3098.3 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=3098.3
+event stage=app type=pressure ms=3106.4 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=3106.5
+event stage=app type=pressure ms=3114.5 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=3114.6
+event stage=app type=pressure ms=3122.8 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=3122.8
+event stage=app type=pressure ms=3130.9 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=3130.9
+event stage=app type=pressure ms=3139.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=3139.3
+event stage=app type=pressure ms=3147.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=3147.4
+event stage=app type=pressure ms=3161.5 age-ms=0.58 window=own flags=0
+event stage=window method=pressure ms=3161.6
+event stage=app type=system-defined ms=3178.4 age-ms=0.57 window=none flags=0 subtype=7
+event stage=app type=left-up ms=3178.6 age-ms=0.58 window=own flags=0 at=298.51,271.01 clicks=2 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=2 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=3178.6
+event stage=view method=mouseUp: ms=3178.7
+event stage=app type=pressure ms=3243.1 age-ms=0.74 window=own flags=0
+event stage=window method=pressure ms=3243.2
+event stage=app type=pressure ms=3245.1 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=3245.2
+event stage=app type=pressure ms=3253.2 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=3253.3
+event stage=app type=pressure ms=3261.8 age-ms=0.91 window=own flags=0
+event stage=window method=pressure ms=3261.9
+event stage=app type=system-defined ms=3262.0 age-ms=0.91 window=none flags=0 subtype=7
+event stage=app type=left-down ms=3262.3 age-ms=1.00 window=own flags=0 at=298.51,271.01 clicks=3 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=3 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=3262.4
+event stage=view method=mouseDown: ms=3262.5
+event stage=app type=pressure ms=3269.5 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=3269.5
+event stage=app type=pressure ms=3277.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=3277.6
+event stage=app type=pressure ms=3285.8 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=3285.8
+event stage=app type=pressure ms=3293.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=3293.9
+event stage=app type=pressure ms=3302.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=3302.1
+event stage=app type=pressure ms=3310.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=3310.3
+event stage=app type=pressure ms=3318.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=3318.3
+event stage=app type=pressure ms=3327.0 age-ms=1.07 window=own flags=0
+event stage=window method=pressure ms=3327.1
+event stage=app type=pressure ms=3340.5 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=3340.6
+event stage=app type=system-defined ms=3345.1 age-ms=0.67 window=none flags=0 subtype=7
+event stage=app type=left-up ms=3345.4 age-ms=0.68 window=own flags=0 at=298.51,271.01 clicks=3 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=3 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=3345.5
+event stage=view method=mouseUp: ms=3345.5
+event stage=app type=pressure ms=3406.1 age-ms=0.77 window=own flags=0
+event stage=window method=pressure ms=3406.2
+event stage=app type=pressure ms=3408.0 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=3408.1
+event stage=app type=system-defined ms=3411.9 age-ms=0.74 window=none flags=0 subtype=7
+event stage=app type=left-down ms=3412.2 age-ms=0.86 window=own flags=0 at=298.51,271.01 clicks=4 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=4 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=3412.3
+event stage=view method=mouseDown: ms=3412.4
+event stage=app type=pressure ms=3416.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=3416.1
+event stage=app type=pressure ms=3424.2 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=3424.3
+event stage=app type=pressure ms=3432.2 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=3432.3
+event stage=app type=pressure ms=3440.4 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=3440.4
+event stage=app type=pressure ms=3448.6 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=3448.7
+event stage=app type=pressure ms=3456.9 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=3456.9
+event stage=app type=pressure ms=3464.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=3465.0
+event stage=app type=pressure ms=3473.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=3473.0
+event stage=app type=pressure ms=3481.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=3481.2
+event stage=app type=pressure ms=3489.4 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=3489.4
+event stage=app type=pressure ms=3497.5 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=3497.5
+event stage=app type=pressure ms=3505.7 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=3505.8
+event stage=app type=pressure ms=3513.6 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=3513.6
+event stage=app type=pressure ms=3528.0 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=3528.0
+event stage=app type=system-defined ms=3545.2 age-ms=0.73 window=none flags=0 subtype=7
+event stage=app type=left-up ms=3545.4 age-ms=0.69 window=own flags=0 at=298.51,271.01 clicks=4 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=4 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=3545.5
+event stage=view method=mouseUp: ms=3545.5
+event stage=view method=mouseMoved: ms=3872.9
+event stage=view method=mouseMoved: ms=3880.6
+event stage=view method=mouseMoved: ms=3888.7
+event stage=view method=mouseMoved: ms=3896.6
+event stage=view method=mouseMoved: ms=3904.7
+event stage=view method=mouseMoved: ms=3913.0
+event stage=view method=mouseMoved: ms=3921.1
+event stage=view method=mouseMoved: ms=3929.3
+event stage=view method=mouseMoved: ms=3937.5
+event stage=view method=mouseMoved: ms=3945.6
+event stage=view method=mouseMoved: ms=3953.8
+event stage=view method=mouseMoved: ms=3961.9
+event stage=view method=mouseMoved: ms=3970.1
+event stage=view method=mouseMoved: ms=3978.2
+event stage=view method=mouseMoved: ms=3986.4
+event stage=view method=mouseMoved: ms=3994.7
+event stage=view method=mouseMoved: ms=4002.9
+event stage=view method=mouseMoved: ms=4010.6
+event stage=view method=mouseMoved: ms=4018.8
+event stage=view method=mouseMoved: ms=4027.1
+event stage=view method=mouseMoved: ms=4035.2
+event stage=view method=mouseMoved: ms=4043.2
+event stage=view method=mouseMoved: ms=4060.3
+event stage=view method=mouseMoved: ms=4076.0
+step name=double-click done=1 moves=89 drags=0 scrolls=0
+event stage=view method=mouseMoved: ms=4091.8
+event stage=view method=mouseMoved: ms=4093.2
+event stage=view method=mouseMoved: ms=4100.2
+event stage=view method=mouseMoved: ms=4114.3
+event stage=view method=mouseMoved: ms=4116.6
+event stage=view method=mouseMoved: ms=4126.9
+event stage=app type=pressure ms=4163.4 age-ms=0.68 window=own flags=0
+event stage=window method=pressure ms=4163.5
+event stage=app type=pressure ms=4165.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=4165.5
+event stage=app type=system-defined ms=4180.0 age-ms=0.90 window=none flags=0 subtype=7
+event stage=app type=left-down ms=4180.4 age-ms=1.02 window=own flags=0 at=343.38,316.64 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=4180.5
+event stage=view method=mouseDown: ms=4180.7
+event stage=app type=pressure ms=4181.7 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=4181.8
+event stage=app type=pressure ms=4189.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=4189.9
+event stage=app type=pressure ms=4197.9 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=4197.9
+event stage=app type=pressure ms=4206.1 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=4206.2
+event stage=app type=pressure ms=4214.2 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=4214.2
+event stage=app type=pressure ms=4222.4 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=4222.4
+event stage=app type=pressure ms=4230.4 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=4230.5
+event stage=app type=pressure ms=4238.5 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=4238.5
+event stage=app type=pressure ms=4246.7 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=4246.8
+event stage=app type=pressure ms=4255.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=4255.0
+event stage=app type=pressure ms=4263.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=4263.1
+event stage=app type=pressure ms=4271.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=4271.3
+event stage=app type=pressure ms=4279.4 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=4279.5
+event stage=app type=pressure ms=4287.5 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=4287.5
+event stage=app type=pressure ms=4301.7 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=4301.7
+event stage=app type=system-defined ms=4311.8 age-ms=0.67 window=none flags=0 subtype=7
+event stage=app type=left-up ms=4312.0 age-ms=0.66 window=own flags=0 at=343.38,316.64 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=4312.1
+event stage=view method=mouseUp: ms=4312.1
+step name=right-click
+event stage=view method=mouseMoved: ms=864.7
+event stage=app type=moved ms=864.9 age-ms=1.04 window=own flags=0 at=343.14,316.64 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=865.0
+event stage=app type=system-defined ms=1457.2 age-ms=1.23 window=none flags=0 subtype=7
+event stage=app type=right-down ms=1457.7 age-ms=1.37 window=own flags=0 at=343.14,316.64 clicks=1 button=1 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-down ms=1457.7
+event stage=view method=rightMouseDown: ms=1457.9
+event stage=app type=pressure ms=1458.0 age-ms=1.99 window=own flags=0
+event stage=window method=pressure ms=1458.0
+event stage=app type=pressure ms=1458.3 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=1458.4
+event stage=app type=scroll ms=1462.3 age-ms=0.35 window=own flags=0 delta=0.00,0.00 precise=1 phase=32 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=1462.4
+event stage=view method=scrollWheel: ms=1462.4
+event stage=app type=scroll ms=1462.5 age-ms=0.45 window=own flags=0 delta=0.00,0.00 precise=1 phase=16 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=1462.5
+event stage=view method=scrollWheel: ms=1462.5
+event stage=app type=pressure ms=1475.0 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=1475.1
+event stage=app type=pressure ms=1482.9 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=1483.0
+event stage=app type=pressure ms=1491.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=1491.2
+event stage=app type=pressure ms=1499.3 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=1499.4
+event stage=app type=pressure ms=1507.5 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=1507.5
+event stage=app type=pressure ms=1515.7 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=1515.7
+event stage=app type=pressure ms=1523.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=1523.8
+event stage=app type=pressure ms=1531.8 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=1531.8
+event stage=app type=pressure ms=1540.1 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=1540.2
+event stage=app type=pressure ms=1548.2 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=1548.3
+event stage=app type=pressure ms=1556.3 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=1556.4
+event stage=app type=pressure ms=1564.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=1564.5
+event stage=app type=pressure ms=1572.6 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=1572.7
+event stage=app type=pressure ms=1580.9 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=1581.0
+event stage=app type=pressure ms=1589.0 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=1589.0
+event stage=app type=pressure ms=1596.9 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=1597.0
+event stage=app type=pressure ms=1605.0 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=1605.0
+event stage=app type=pressure ms=1613.2 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=1613.2
+event stage=app type=pressure ms=1621.3 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=1621.4
+event stage=app type=pressure ms=1629.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=1629.6
+event stage=app type=pressure ms=1637.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=1637.8
+event stage=app type=pressure ms=1645.9 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=1645.9
+event stage=app type=pressure ms=1654.0 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=1654.0
+event stage=app type=pressure ms=1662.1 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=1662.2
+event stage=app type=pressure ms=1670.3 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=1670.4
+event stage=app type=system-defined ms=1684.9 age-ms=1.01 window=none flags=0 subtype=7
+event stage=app type=right-up ms=1685.1 age-ms=0.99 window=own flags=0 at=343.14,316.64 clicks=1 button=1 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-up ms=1685.2
+event stage=view method=rightMouseUp: ms=1685.3
+event stage=app type=pressure ms=1685.4 age-ms=1.49 window=own flags=0
+event stage=window method=pressure ms=1685.4
+event stage=app type=scroll ms=1812.7 age-ms=0.70 window=own flags=0 delta=0.00,0.00 precise=1 phase=32 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=1812.9
+event stage=view method=scrollWheel: ms=1813.0
+event stage=app type=system-defined ms=1896.9 age-ms=1.17 window=none flags=0 subtype=7
+event stage=app type=right-down ms=1897.3 age-ms=1.27 window=own flags=0 at=343.14,316.64 clicks=2 button=1 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=2 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-down ms=1897.4
+event stage=view method=rightMouseDown: ms=1897.5
+event stage=app type=pressure ms=1897.6 age-ms=1.85 window=own flags=0
+event stage=window method=pressure ms=1897.6
+event stage=app type=pressure ms=1898.2 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=1898.2
+event stage=app type=pressure ms=1906.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=1906.5
+event stage=app type=scroll ms=1912.4 age-ms=0.42 window=own flags=0 delta=0.00,0.00 precise=1 phase=16 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=1912.5
+event stage=view method=scrollWheel: ms=1912.6
+event stage=app type=pressure ms=1914.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=1914.6
+event stage=app type=pressure ms=1922.8 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=1922.8
+event stage=app type=pressure ms=1931.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=1931.0
+event stage=app type=pressure ms=1939.2 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=1939.2
+event stage=app type=pressure ms=1947.3 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=1947.3
+event stage=app type=pressure ms=1955.4 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=1955.5
+event stage=app type=pressure ms=1963.5 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=1963.5
+event stage=app type=pressure ms=1971.5 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=1971.6
+event stage=app type=pressure ms=1979.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=1979.9
+event stage=app type=pressure ms=1987.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=1988.0
+event stage=app type=pressure ms=1996.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=1996.2
+event stage=app type=pressure ms=2004.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2004.4
+event stage=app type=pressure ms=2012.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2012.4
+event stage=app type=pressure ms=2020.6 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2020.6
+event stage=app type=pressure ms=2028.7 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=2028.8
+event stage=app type=pressure ms=2036.9 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2036.9
+event stage=app type=pressure ms=2045.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=2045.0
+event stage=app type=system-defined ms=2059.4 age-ms=0.86 window=none flags=0 subtype=7
+event stage=app type=right-up ms=2059.6 age-ms=0.78 window=own flags=0 at=343.14,316.64 clicks=2 button=1 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=2 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-up ms=2059.7
+event stage=view method=rightMouseUp: ms=2059.7
+event stage=app type=system-defined ms=2197.5 age-ms=0.76 window=none flags=0 subtype=7
+event stage=app type=right-down ms=2197.7 age-ms=0.75 window=own flags=0 at=343.14,316.64 clicks=3 button=1 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=3 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-down ms=2197.8
+event stage=view method=rightMouseDown: ms=2197.9
+event stage=app type=pressure ms=2197.9 age-ms=1.16 window=own flags=0
+event stage=window method=pressure ms=2198.0
+event stage=app type=pressure ms=2199.4 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=2199.4
+event stage=app type=pressure ms=2207.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=2207.8
+event stage=app type=pressure ms=2215.9 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=2216.0
+event stage=app type=pressure ms=2224.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=2224.1
+event stage=app type=pressure ms=2232.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=2232.3
+event stage=app type=pressure ms=2240.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2240.5
+event stage=app type=pressure ms=2248.6 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=2248.7
+event stage=app type=pressure ms=2256.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=2256.7
+event stage=app type=pressure ms=2264.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=2264.8
+event stage=app type=pressure ms=2273.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=2273.0
+event stage=app type=pressure ms=2281.2 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=2281.2
+event stage=app type=pressure ms=2289.3 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2289.4
+event stage=app type=pressure ms=2297.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=2297.4
+event stage=app type=pressure ms=2305.7 age-ms=0.52 window=own flags=0
+event stage=window method=pressure ms=2305.7
+event stage=app type=pressure ms=2313.7 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=2313.7
+event stage=app type=pressure ms=2321.7 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=2321.8
+event stage=app type=pressure ms=2329.8 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=2329.8
+event stage=app type=pressure ms=2338.1 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=2338.1
+event stage=app type=system-defined ms=2352.3 age-ms=0.81 window=none flags=0 subtype=7
+event stage=app type=right-up ms=2352.5 age-ms=0.82 window=own flags=0 at=343.14,316.64 clicks=3 button=1 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=3 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-up ms=2352.5
+event stage=view method=rightMouseUp: ms=2352.6
+event stage=app type=pressure ms=2352.7 age-ms=1.21 window=own flags=0
+event stage=window method=pressure ms=2352.7
+event stage=app type=scroll ms=2629.2 age-ms=0.50 window=own flags=0 delta=0.00,0.00 precise=1 phase=32 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=2629.3
+event stage=view method=scrollWheel: ms=2629.4
+event stage=app type=system-defined ms=2637.4 age-ms=0.81 window=none flags=0 subtype=7
+event stage=app type=right-down ms=2637.6 age-ms=0.75 window=own flags=0 at=343.14,316.64 clicks=4 button=1 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=4 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-down ms=2637.6
+event stage=view method=rightMouseDown: ms=2637.6
+event stage=app type=pressure ms=2637.7 age-ms=1.08 window=own flags=0
+event stage=window method=pressure ms=2637.7
+event stage=app type=pressure ms=2639.2 age-ms=0.18 window=own flags=0
+event stage=window method=pressure ms=2639.2
+event stage=app type=scroll ms=2645.6 age-ms=0.26 window=own flags=0 delta=0.00,0.00 precise=1 phase=16 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=2645.6
+event stage=view method=scrollWheel: ms=2645.7
+event stage=app type=pressure ms=2647.3 age-ms=0.16 window=own flags=0
+event stage=window method=pressure ms=2647.4
+event stage=app type=pressure ms=2655.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=2655.7
+event stage=app type=pressure ms=2664.0 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=2664.0
+event stage=app type=pressure ms=2671.9 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=2671.9
+event stage=app type=pressure ms=2680.4 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=2680.4
+step name=right-click done=1 moves=1 drags=0 scrolls=6
+event stage=app type=pressure ms=2691.3 age-ms=3.32 window=own flags=0
+event stage=window method=pressure ms=2691.4
+event stage=app type=pressure ms=2706.1 age-ms=1.84 window=own flags=0
+event stage=window method=pressure ms=2706.2
+event stage=app type=pressure ms=2712.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=2712.7
+event stage=app type=pressure ms=2720.9 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=2720.9
+event stage=app type=pressure ms=2729.0 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=2729.0
+event stage=app type=pressure ms=2737.6 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=2737.6
+event stage=app type=pressure ms=2745.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=2745.3
+event stage=app type=pressure ms=2753.7 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=2753.7
+event stage=app type=pressure ms=2761.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=2761.7
+event stage=app type=pressure ms=2769.8 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2769.9
+event stage=app type=pressure ms=2778.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=2778.0
+event stage=app type=pressure ms=2786.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=2786.1
+event stage=app type=pressure ms=2794.2 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=2794.3
+event stage=app type=system-defined ms=2808.3 age-ms=0.68 window=none flags=0 subtype=7
+event stage=app type=right-up ms=2808.4 age-ms=0.67 window=own flags=0 at=343.14,316.64 clicks=4 button=1 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=4 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-up ms=2808.5
+event stage=view method=rightMouseUp: ms=2808.5
+event stage=app type=system-defined ms=2906.2 age-ms=0.76 window=none flags=0 subtype=7
+event stage=app type=right-down ms=2906.4 age-ms=0.78 window=own flags=0 at=343.14,316.64 clicks=5 button=1 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=5 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-down ms=2906.5
+event stage=view method=rightMouseDown: ms=2906.5
+event stage=app type=pressure ms=2906.6 age-ms=1.20 window=own flags=0
+event stage=window method=pressure ms=2906.7
+event stage=app type=pressure ms=2908.3 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=2908.3
+event stage=app type=pressure ms=2924.9 age-ms=0.63 window=own flags=0
+event stage=window method=pressure ms=2925.0
+event stage=app type=pressure ms=2932.8 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=2932.9
+event stage=app type=pressure ms=2940.7 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=2940.8
+event stage=app type=pressure ms=2948.8 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=2948.8
+event stage=app type=pressure ms=2957.2 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=2957.3
+event stage=app type=pressure ms=2973.3 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=2973.4
+event stage=app type=pressure ms=2989.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=2989.9
+event stage=app type=pressure ms=3006.4 age-ms=0.70 window=own flags=0
+event stage=window method=pressure ms=3006.6
+event stage=app type=pressure ms=3018.6 age-ms=4.81 window=own flags=0
+event stage=window method=pressure ms=3018.8
+event stage=app type=system-defined ms=3028.7 age-ms=0.85 window=none flags=0 subtype=7
+event stage=app type=right-up ms=3028.9 age-ms=0.84 window=own flags=0 at=343.14,316.64 clicks=5 button=1 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=5 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=right-up ms=3029.0
+event stage=view method=rightMouseUp: ms=3029.0
+step name=drag
+event stage=app type=scroll ms=5.0 age-ms=0.59 window=own flags=0 delta=0.00,0.00 precise=1 phase=32 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=5.1
+event stage=view method=scrollWheel: ms=5.2
+event stage=app type=scroll ms=38.4 age-ms=0.66 window=own flags=0 delta=0.00,0.00 precise=1 phase=16 momentum=0 inverted=1 cg-click-state=0 cg-continuous=1 cg-source-is-us=0 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=scroll ms=38.6
+event stage=view method=scrollWheel: ms=38.7
+event stage=view method=mouseMoved: ms=1177.9
+event stage=app type=moved ms=1178.0 age-ms=0.83 window=own flags=0 at=342.90,316.64 clicks=5 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=5 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=1178.1
+event stage=view method=mouseMoved: ms=1186.5
+event stage=app type=moved ms=1186.6 age-ms=0.70 window=own flags=0 at=338.11,316.64 clicks=5 button=0 pressure=0.00 delta=-5.0,0.0 number=set subtype=3 cg-click-state=5 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=1186.7
+event stage=view method=mouseMoved: ms=1194.7
+event stage=app type=moved ms=1194.8 age-ms=1.03 window=own flags=0 at=334.85,316.64 clicks=5 button=0 pressure=0.00 delta=-3.0,0.0 number=set subtype=3 cg-click-state=5 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=1194.9
+event stage=view method=mouseMoved: ms=1202.3
+event stage=view method=mouseMoved: ms=1211.3
+event stage=view method=mouseMoved: ms=1227.4
+event stage=view method=mouseMoved: ms=1234.5
+event stage=view method=mouseMoved: ms=1242.6
+event stage=view method=mouseMoved: ms=1250.7
+event stage=view method=mouseMoved: ms=1259.0
+event stage=view method=mouseMoved: ms=1266.9
+event stage=view method=mouseMoved: ms=1275.0
+event stage=view method=mouseMoved: ms=1283.2
+event stage=view method=mouseMoved: ms=1365.4
+event stage=view method=mouseMoved: ms=1389.3
+event stage=view method=mouseMoved: ms=1414.0
+event stage=view method=mouseMoved: ms=1454.1
+event stage=view method=mouseMoved: ms=4102.7
+event stage=view method=mouseMoved: ms=4110.5
+event stage=view method=mouseMoved: ms=4118.4
+event stage=view method=mouseMoved: ms=4126.3
+event stage=view method=mouseMoved: ms=4134.3
+event stage=view method=mouseMoved: ms=4142.7
+event stage=view method=mouseMoved: ms=4150.7
+event stage=view method=mouseMoved: ms=4158.9
+event stage=view method=mouseMoved: ms=4167.2
+event stage=view method=mouseMoved: ms=4175.1
+event stage=view method=mouseMoved: ms=4183.3
+event stage=view method=mouseMoved: ms=4191.6
+event stage=view method=mouseMoved: ms=4208.0
+event stage=view method=mouseMoved: ms=4257.1
+event stage=view method=mouseMoved: ms=4273.1
+event stage=view method=mouseMoved: ms=4281.2
+event stage=view method=mouseMoved: ms=4289.4
+event stage=view method=mouseMoved: ms=4297.5
+event stage=view method=mouseMoved: ms=4305.7
+event stage=view method=mouseMoved: ms=4313.7
+event stage=view method=mouseMoved: ms=4321.9
+event stage=view method=mouseMoved: ms=4330.0
+event stage=view method=mouseMoved: ms=4338.2
+event stage=view method=mouseMoved: ms=4346.4
+event stage=view method=mouseMoved: ms=4354.4
+event stage=view method=mouseMoved: ms=4362.6
+event stage=view method=mouseMoved: ms=4387.0
+event stage=view method=mouseMoved: ms=4419.9
+event stage=view method=mouseMoved: ms=4444.3
+event stage=view method=mouseMoved: ms=4476.9
+event stage=view method=mouseMoved: ms=4485.2
+event stage=view method=mouseMoved: ms=4493.4
+event stage=view method=mouseMoved: ms=4501.5
+event stage=view method=mouseMoved: ms=4509.9
+event stage=view method=mouseExited: ms=4517.8
+event stage=app type=exited ms=4517.9 age-ms=0.13 window=own flags=0
+event stage=window method=exited ms=4517.9
+event stage=app type=entered ms=4518.0 age-ms=0.25 window=own flags=0
+event stage=window method=entered ms=4518.0
+event stage=app type=pressure ms=4743.1 age-ms=0.71 window=own flags=0
+event stage=window method=pressure ms=4743.2
+event stage=app type=pressure ms=4745.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=4745.4
+event stage=app type=system-defined ms=4755.2 age-ms=0.75 window=none flags=0 subtype=7
+event stage=app type=appkit-defined ms=4755.3 age-ms=0.35 window=own flags=0 subtype=20
+event stage=app type=left-down ms=4755.4 age-ms=0.76 window=own flags=0 at=283.30,363.75 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=4755.4
+event stage=app type=pressure ms=4761.3 age-ms=0.20 window=own flags=0
+event stage=window method=pressure ms=4761.4
+event stage=app type=pressure ms=4769.5 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=4769.6
+event stage=app type=pressure ms=4777.6 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=4777.7
+event stage=app type=pressure ms=4786.1 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=4786.1
+event stage=app type=pressure ms=4794.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=4794.2
+event stage=app type=pressure ms=4802.2 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=4802.2
+event stage=app type=pressure ms=4810.4 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=4810.5
+event stage=app type=pressure ms=4819.3 age-ms=0.78 window=own flags=0
+event stage=window method=pressure ms=4819.4
+event stage=app type=pressure ms=4826.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=4826.8
+event stage=app type=pressure ms=4835.0 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=4835.0
+event stage=app type=pressure ms=4843.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=4843.1
+event stage=app type=pressure ms=4851.3 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=4851.3
+event stage=app type=pressure ms=4859.5 age-ms=0.52 window=own flags=0
+event stage=window method=pressure ms=4859.6
+event stage=app type=pressure ms=4867.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=4867.4
+event stage=app type=pressure ms=4876.0 age-ms=0.52 window=own flags=0
+event stage=window method=pressure ms=4876.0
+event stage=app type=pressure ms=4884.0 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=4884.0
+notification name=NSWindowWillMoveNotification window=GRAPHYX event probe ms=4888.4
+event stage=app type=left-dragged ms=4892.6 age-ms=4.81 window=own flags=0 at=283.54,363.75 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=4892.7
+event stage=app type=pressure ms=4893.6 age-ms=2.02 window=own flags=0
+event stage=window method=pressure ms=4893.6
+event stage=app type=pressure ms=4900.1 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=4900.1
+event stage=app type=left-dragged ms=4905.0 age-ms=0.55 window=own flags=0 at=292.54,363.75 clicks=1 button=0 pressure=1.00 delta=8.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=4905.1
+event stage=app type=pressure ms=4908.1 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=4908.1
+event stage=app type=pressure ms=4916.8 age-ms=0.61 window=own flags=0
+event stage=window method=pressure ms=4916.9
+event stage=app type=left-dragged ms=4936.9 age-ms=0.44 window=own flags=0 at=305.57,363.75 clicks=1 button=0 pressure=1.00 delta=22.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=4937.0
+event stage=app type=pressure ms=4937.2 age-ms=0.96 window=own flags=0
+event stage=window method=pressure ms=4937.3
+event stage=app type=pressure ms=4940.8 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=4940.9
+event stage=app type=pressure ms=4948.9 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=4949.0
+event stage=app type=left-dragged ms=4966.2 age-ms=0.30 window=own flags=0 at=318.74,363.75 clicks=1 button=0 pressure=1.00 delta=35.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=4966.2
+event stage=app type=pressure ms=4966.3 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=4966.3
+event stage=app type=pressure ms=4973.6 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=4973.7
+event stage=app type=pressure ms=4981.6 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=4981.6
+event stage=app type=pressure ms=4990.1 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=4990.2
+event stage=app type=pressure ms=4997.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=4998.0
+event stage=app type=pressure ms=5006.3 age-ms=0.60 window=own flags=0
+event stage=window method=pressure ms=5006.4
+event stage=app type=appkit-defined ms=5007.6 age-ms=17.96 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5007.6
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5007.9
+event stage=app type=pressure ms=5014.6 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=5014.7
+event stage=app type=pressure ms=5022.0 age-ms=0.20 window=own flags=0
+event stage=window method=pressure ms=5022.0
+event stage=app type=pressure ms=5030.8 age-ms=0.63 window=own flags=0
+event stage=window method=pressure ms=5030.9
+event stage=app type=pressure ms=5039.3 age-ms=0.66 window=own flags=0
+event stage=window method=pressure ms=5039.4
+event stage=app type=pressure ms=5046.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=5046.7
+event stage=app type=pressure ms=5055.8 age-ms=0.89 window=own flags=0
+event stage=window method=pressure ms=5055.9
+event stage=app type=pressure ms=5063.0 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5063.0
+event stage=app type=pressure ms=5071.9 age-ms=0.97 window=own flags=0
+event stage=window method=pressure ms=5072.0
+event stage=app type=pressure ms=5079.3 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=5079.4
+event stage=app type=pressure ms=5088.9 age-ms=1.25 window=own flags=0
+event stage=window method=pressure ms=5089.0
+event stage=app type=pressure ms=5095.5 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=5095.6
+event stage=app type=pressure ms=5105.7 age-ms=1.09 window=own flags=0
+event stage=window method=pressure ms=5105.8
+event stage=app type=appkit-defined ms=5109.9 age-ms=4.62 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5109.9
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5110.4
+event stage=app type=pressure ms=5111.7 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=5111.7
+event stage=app type=pressure ms=5122.6 age-ms=1.23 window=own flags=0
+event stage=window method=pressure ms=5122.7
+event stage=app type=pressure ms=5128.2 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5128.2
+event stage=app type=pressure ms=5141.8 age-ms=5.96 window=own flags=0
+event stage=window method=pressure ms=5141.9
+event stage=app type=pressure ms=5144.5 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5144.5
+event stage=app type=pressure ms=5155.8 age-ms=3.68 window=own flags=0
+event stage=window method=pressure ms=5155.9
+event stage=app type=pressure ms=5160.8 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=5160.8
+event stage=app type=pressure ms=5172.1 age-ms=3.67 window=own flags=0
+event stage=window method=pressure ms=5172.2
+event stage=app type=pressure ms=5177.1 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=5177.1
+event stage=app type=pressure ms=5189.0 age-ms=4.28 window=own flags=0
+event stage=window method=pressure ms=5189.1
+event stage=app type=pressure ms=5193.4 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=5193.5
+event stage=app type=pressure ms=5205.7 age-ms=4.74 window=own flags=0
+event stage=window method=pressure ms=5205.8
+event stage=app type=pressure ms=5209.7 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=5209.7
+event stage=app type=pressure ms=5217.5 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=5217.6
+event stage=app type=pressure ms=5225.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5225.8
+event stage=app type=appkit-defined ms=5225.9 age-ms=4.79 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5225.9
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5226.3
+event stage=app type=pressure ms=5234.0 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=5234.0
+event stage=app type=pressure ms=5242.3 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=5242.4
+event stage=app type=pressure ms=5250.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=5250.3
+event stage=app type=pressure ms=5259.3 age-ms=0.90 window=own flags=0
+event stage=window method=pressure ms=5259.4
+event stage=app type=pressure ms=5266.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=5266.8
+event stage=app type=pressure ms=5275.0 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=5275.1
+event stage=app type=pressure ms=5282.9 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5283.0
+event stage=app type=pressure ms=5291.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=5291.3
+event stage=app type=pressure ms=5299.2 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5299.2
+event stage=app type=pressure ms=5307.4 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5307.5
+event stage=app type=pressure ms=5315.6 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5315.6
+event stage=app type=pressure ms=5323.8 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=5323.9
+event stage=app type=pressure ms=5331.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5331.8
+event stage=app type=pressure ms=5340.0 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5340.1
+event stage=app type=appkit-defined ms=5343.1 age-ms=4.86 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5343.2
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5343.6
+event stage=app type=pressure ms=5348.1 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=5348.2
+event stage=app type=pressure ms=5356.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=5356.4
+event stage=app type=pressure ms=5364.5 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5364.5
+event stage=app type=pressure ms=5376.0 age-ms=1.26 window=own flags=0
+event stage=window method=pressure ms=5376.1
+event stage=app type=pressure ms=5380.8 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5380.8
+event stage=app type=pressure ms=5389.4 age-ms=0.81 window=own flags=0
+event stage=window method=pressure ms=5389.5
+event stage=app type=pressure ms=5397.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=5397.1
+event stage=app type=pressure ms=5406.3 age-ms=1.22 window=own flags=0
+event stage=window method=pressure ms=5406.4
+event stage=app type=pressure ms=5413.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5413.3
+event stage=app type=pressure ms=5422.0 age-ms=1.01 window=own flags=0
+event stage=window method=pressure ms=5422.1
+event stage=app type=pressure ms=5429.5 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=5429.5
+event stage=app type=pressure ms=5439.4 age-ms=1.10 window=own flags=0
+event stage=window method=pressure ms=5439.5
+event stage=app type=pressure ms=5445.8 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=5445.8
+event stage=app type=pressure ms=5455.4 age-ms=1.12 window=own flags=0
+event stage=window method=pressure ms=5455.5
+event stage=app type=appkit-defined ms=5459.9 age-ms=4.94 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5460.0
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5460.4
+event stage=app type=pressure ms=5462.0 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=5462.0
+event stage=app type=pressure ms=5472.9 age-ms=1.25 window=own flags=0
+event stage=window method=pressure ms=5473.0
+event stage=app type=pressure ms=5478.4 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=5478.5
+event stage=app type=pressure ms=5491.9 age-ms=5.85 window=own flags=0
+event stage=window method=pressure ms=5492.0
+event stage=app type=pressure ms=5494.7 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=5494.8
+event stage=app type=pressure ms=5502.8 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=5502.8
+event stage=app type=pressure ms=5510.8 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=5510.9
+event stage=app type=pressure ms=5519.1 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=5519.1
+event stage=app type=pressure ms=5527.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5527.2
+event stage=app type=pressure ms=5535.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5535.4
+event stage=app type=pressure ms=5543.5 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=5543.5
+event stage=app type=pressure ms=5551.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=5551.7
+event stage=app type=pressure ms=5559.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=5559.7
+event stage=app type=pressure ms=5567.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=5567.8
+event stage=app type=pressure ms=5575.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=5576.0
+event stage=app type=appkit-defined ms=5576.1 age-ms=4.96 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5576.1
+notification name=NSWindowDidMoveNotification window=GRAPHYX event probe ms=5576.5
+event stage=app type=pressure ms=5584.1 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=5584.2
+event stage=app type=pressure ms=5609.0 age-ms=0.65 window=own flags=0
+event stage=window method=pressure ms=5609.2
+event stage=app type=pressure ms=5616.8 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=5616.8
+event stage=app type=pressure ms=5625.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=5625.1
+event stage=app type=pressure ms=5633.0 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=5633.1
+event stage=app type=pressure ms=5644.7 age-ms=1.50 window=own flags=0
+event stage=window method=pressure ms=5644.8
+event stage=app type=pressure ms=5649.6 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=5649.7
+event stage=app type=pressure ms=5657.4 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=5657.5
+event stage=app type=pressure ms=5665.6 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=5665.6
+event stage=app type=pressure ms=5673.6 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=5673.7
+event stage=app type=pressure ms=5690.4 age-ms=1.37 window=own flags=0
+event stage=window method=pressure ms=5690.5
+event stage=app type=system-defined ms=5705.2 age-ms=0.81 window=none flags=0 subtype=7
+event stage=app type=left-up ms=5708.5 age-ms=0.33 window=own flags=0 at=283.35,363.24 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=5708.6
+event stage=app type=appkit-defined ms=5709.7 age-ms=38.62 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=5709.8
+event stage=app type=appkit-defined ms=5709.9 age-ms=1.71 window=own flags=0 subtype=21
+event stage=app type=pressure ms=10049.4 age-ms=0.94 window=own flags=0
+event stage=window method=pressure ms=10049.5
+event stage=app type=pressure ms=10051.2 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=10051.2
+event stage=app type=system-defined ms=10055.8 age-ms=1.35 window=none flags=0 subtype=7
+event stage=app type=appkit-defined ms=10056.0 age-ms=0.81 window=own flags=0 subtype=20
+event stage=app type=left-down ms=10056.3 age-ms=1.59 window=own flags=0 at=282.52,362.83 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=10056.3
+event stage=app type=pressure ms=10067.5 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=10067.6
+event stage=app type=pressure ms=10075.5 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=10075.6
+event stage=app type=pressure ms=10083.7 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=10083.7
+event stage=app type=pressure ms=10091.8 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=10091.8
+event stage=app type=pressure ms=10099.8 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=10099.9
+event stage=app type=pressure ms=10108.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=10108.0
+event stage=app type=pressure ms=10116.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=10116.3
+event stage=app type=pressure ms=10124.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=10124.4
+event stage=app type=pressure ms=10132.5 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=10132.5
+event stage=app type=pressure ms=10140.7 age-ms=0.52 window=own flags=0
+event stage=window method=pressure ms=10140.8
+event stage=app type=pressure ms=10148.9 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=10148.9
+event stage=app type=pressure ms=10156.9 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=10157.0
+event stage=app type=pressure ms=10165.5 age-ms=0.65 window=own flags=0
+event stage=window method=pressure ms=10165.6
+event stage=app type=pressure ms=10173.6 age-ms=0.62 window=own flags=0
+event stage=window method=pressure ms=10173.7
+event stage=app type=pressure ms=10181.5 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=10181.5
+event stage=app type=pressure ms=10189.3 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=10189.3
+event stage=app type=pressure ms=10197.7 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=10197.7
+event stage=app type=pressure ms=10206.0 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=10206.1
+event stage=app type=pressure ms=10214.0 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=10214.1
+event stage=app type=pressure ms=10221.8 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=10221.9
+event stage=app type=pressure ms=10230.2 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=10230.2
+event stage=app type=pressure ms=10238.4 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=10238.5
+event stage=app type=pressure ms=10246.3 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=10246.4
+notification name=NSWindowWillMoveNotification window=GRAPHYX event probe ms=10255.3
+event stage=app type=pressure ms=10255.6 age-ms=1.14 window=own flags=0
+event stage=window method=pressure ms=10255.7
+event stage=app type=pressure ms=10262.9 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=10263.0
+event stage=app type=pressure ms=10289.2 age-ms=1.00 window=own flags=0
+event stage=window method=pressure ms=10289.3
+event stage=app type=pressure ms=10295.4 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=10295.4
+event stage=app type=pressure ms=10314.7 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=10314.8
+event stage=app type=pressure ms=10319.8 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=10319.8
+event stage=app type=pressure ms=10327.7 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=10327.8
+event stage=app type=pressure ms=10338.5 age-ms=2.72 window=own flags=0
+event stage=window method=pressure ms=10338.6
+event stage=app type=pressure ms=10344.5 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=10344.6
+event stage=app type=pressure ms=10355.1 age-ms=3.12 window=own flags=0
+event stage=window method=pressure ms=10355.1
+event stage=app type=appkit-defined ms=10360.2 age-ms=5.53 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=10360.3
+event stage=app type=pressure ms=10360.8 age-ms=0.70 window=own flags=0
+event stage=window method=pressure ms=10360.8
+event stage=app type=pressure ms=10370.5 age-ms=2.31 window=own flags=0
+event stage=window method=pressure ms=10370.6
+event stage=app type=pressure ms=10376.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=10377.0
+event stage=app type=pressure ms=10391.7 age-ms=7.02 window=own flags=0
+event stage=window method=pressure ms=10391.8
+event stage=app type=pressure ms=10392.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=10393.0
+event stage=app type=pressure ms=10405.3 age-ms=4.31 window=own flags=0
+event stage=window method=pressure ms=10405.3
+event stage=app type=pressure ms=10409.2 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=10409.2
+event stage=app type=pressure ms=10421.3 age-ms=4.00 window=own flags=0
+event stage=window method=pressure ms=10421.4
+event stage=app type=pressure ms=10426.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=10426.0
+event stage=app type=pressure ms=10433.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=10434.0
+event stage=app type=pressure ms=10450.1 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=10450.1
+event stage=app type=pressure ms=10458.2 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=10458.3
+event stage=app type=pressure ms=10466.3 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=10466.3
+event stage=app type=appkit-defined ms=10473.9 age-ms=19.48 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=10474.0
+event stage=app type=pressure ms=10475.0 age-ms=0.68 window=own flags=0
+event stage=window method=pressure ms=10475.0
+event stage=app type=pressure ms=10482.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=10482.7
+event stage=app type=pressure ms=10490.9 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=10491.0
+event stage=app type=pressure ms=10499.0 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=10499.1
+event stage=app type=pressure ms=10507.1 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=10507.2
+event stage=app type=pressure ms=10515.2 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=10515.2
+event stage=app type=pressure ms=10523.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=10523.6
+event stage=app type=pressure ms=10531.5 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=10531.6
+event stage=app type=pressure ms=10539.7 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=10539.8
+event stage=app type=pressure ms=10547.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=10547.8
+event stage=app type=pressure ms=10556.0 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=10556.1
+event stage=app type=pressure ms=10564.1 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=10564.2
+event stage=app type=pressure ms=10572.3 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=10572.4
+event stage=app type=appkit-defined ms=10575.1 age-ms=20.15 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=10575.2
+event stage=app type=pressure ms=10580.4 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=10580.4
+event stage=app type=pressure ms=10589.6 age-ms=1.21 window=own flags=0
+event stage=window method=pressure ms=10589.7
+event stage=app type=pressure ms=10596.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=10596.8
+event stage=app type=pressure ms=10606.5 age-ms=1.19 window=own flags=0
+event stage=window method=pressure ms=10606.6
+event stage=app type=pressure ms=10613.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=10613.1
+event stage=app type=pressure ms=10622.3 age-ms=1.19 window=own flags=0
+event stage=window method=pressure ms=10622.4
+event stage=app type=pressure ms=10629.2 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=10629.3
+event stage=app type=pressure ms=10639.3 age-ms=2.37 window=own flags=0
+event stage=window method=pressure ms=10639.4
+event stage=app type=pressure ms=10645.5 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=10645.5
+event stage=app type=pressure ms=10655.4 age-ms=2.27 window=own flags=0
+event stage=window method=pressure ms=10655.5
+event stage=app type=pressure ms=10661.9 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=10662.0
+event stage=app type=pressure ms=10669.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=10670.0
+event stage=app type=appkit-defined ms=10675.8 age-ms=36.99 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=10675.8
+event stage=app type=pressure ms=10677.9 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=10678.0
+event stage=app type=pressure ms=10694.2 age-ms=8.41 window=own flags=0
+event stage=window method=pressure ms=10694.3
+event stage=app type=pressure ms=10700.4 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=10700.4
+event stage=app type=system-defined ms=10705.2 age-ms=0.59 window=none flags=0 subtype=7
+event stage=app type=left-up ms=10711.1 age-ms=0.33 window=own flags=0 at=283.08,362.48 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=10711.2
+event stage=app type=appkit-defined ms=10711.5 age-ms=0.69 window=own flags=0 subtype=21
+event stage=app type=exited ms=10980.3 age-ms=0.60 window=own flags=0
+event stage=window method=exited ms=10980.4
+event stage=view method=mouseEntered: ms=10980.6
+event stage=app type=entered ms=10980.6 age-ms=0.98 window=own flags=0
+event stage=window method=entered ms=10980.6
+event stage=view method=mouseMoved: ms=10987.6
+event stage=view method=mouseMoved: ms=10995.7
+event stage=view method=mouseMoved: ms=11004.6
+event stage=view method=mouseMoved: ms=11012.0
+event stage=view method=mouseMoved: ms=11020.0
+event stage=view method=mouseMoved: ms=11028.2
+event stage=view method=mouseMoved: ms=11036.3
+event stage=view method=mouseMoved: ms=11044.6
+event stage=view method=mouseMoved: ms=11052.7
+event stage=view method=mouseMoved: ms=11060.7
+event stage=view method=mouseMoved: ms=11068.9
+event stage=view method=mouseMoved: ms=11077.0
+event stage=view method=mouseMoved: ms=11085.3
+event stage=view method=mouseMoved: ms=11093.4
+event stage=view method=mouseMoved: ms=11101.4
+event stage=view method=mouseMoved: ms=11109.8
+event stage=view method=mouseMoved: ms=11117.8
+event stage=view method=mouseMoved: ms=11126.0
+event stage=view method=mouseMoved: ms=11134.3
+event stage=view method=mouseMoved: ms=11142.4
+event stage=view method=mouseMoved: ms=11150.6
+event stage=view method=mouseMoved: ms=11158.7
+event stage=view method=mouseMoved: ms=11166.7
+event stage=view method=mouseMoved: ms=11174.7
+event stage=view method=mouseMoved: ms=11182.8
+event stage=view method=mouseMoved: ms=11191.0
+event stage=view method=mouseMoved: ms=11199.0
+event stage=view method=mouseMoved: ms=11207.5
+event stage=view method=mouseMoved: ms=11215.6
+event stage=view method=mouseMoved: ms=11223.8
+event stage=view method=mouseMoved: ms=11232.1
+event stage=view method=mouseMoved: ms=11240.2
+event stage=view method=mouseMoved: ms=11248.1
+event stage=view method=mouseMoved: ms=11256.3
+event stage=view method=mouseMoved: ms=11264.5
+event stage=view method=mouseMoved: ms=11272.6
+event stage=view method=mouseMoved: ms=11280.8
+event stage=view method=mouseMoved: ms=11289.0
+event stage=view method=mouseMoved: ms=11297.0
+event stage=view method=mouseMoved: ms=11305.3
+event stage=view method=mouseMoved: ms=11313.3
+event stage=view method=mouseMoved: ms=11321.3
+event stage=view method=mouseMoved: ms=11329.3
+event stage=view method=mouseMoved: ms=11337.4
+event stage=view method=mouseMoved: ms=11345.6
+event stage=view method=mouseMoved: ms=11353.8
+event stage=view method=mouseMoved: ms=11362.0
+event stage=view method=mouseMoved: ms=11378.6
+event stage=app type=pressure ms=11408.8 age-ms=0.61 window=own flags=0
+event stage=window method=pressure ms=11408.9
+event stage=app type=pressure ms=11411.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=11411.1
+event stage=app type=system-defined ms=11421.8 age-ms=0.72 window=none flags=0 subtype=7
+event stage=app type=left-down ms=11422.0 age-ms=0.78 window=own flags=0 at=271.80,254.18 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=11422.1
+event stage=view method=mouseDown: ms=11422.3
+event stage=app type=pressure ms=11427.3 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=11427.4
+event stage=app type=pressure ms=11437.2 age-ms=2.26 window=own flags=0
+event stage=window method=pressure ms=11437.3
+event stage=app type=pressure ms=11443.6 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=11443.6
+event stage=app type=pressure ms=11451.7 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=11451.8
+event stage=app type=pressure ms=11459.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=11459.8
+event stage=app type=pressure ms=11467.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=11467.9
+event stage=app type=pressure ms=11476.1 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=11476.2
+event stage=app type=pressure ms=11484.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=11484.2
+event stage=app type=pressure ms=11492.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=11492.4
+event stage=app type=pressure ms=11500.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=11500.6
+event stage=app type=pressure ms=11508.7 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=11508.7
+event stage=app type=pressure ms=11516.8 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=11516.8
+event stage=app type=pressure ms=11524.9 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=11525.0
+event stage=app type=pressure ms=11533.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=11533.1
+event stage=app type=pressure ms=11541.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=11541.3
+event stage=app type=pressure ms=11555.3 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=11555.3
+event stage=app type=system-defined ms=11571.8 age-ms=0.73 window=none flags=0 subtype=7
+event stage=app type=left-up ms=11572.0 age-ms=0.72 window=own flags=0 at=271.80,254.04 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=11572.1
+event stage=view method=mouseUp: ms=11572.2
+event stage=view method=mouseMoved: ms=12152.7
+event stage=view method=mouseMoved: ms=12160.5
+event stage=view method=mouseMoved: ms=12168.6
+event stage=view method=mouseMoved: ms=12176.7
+event stage=view method=mouseMoved: ms=12184.7
+event stage=view method=mouseMoved: ms=12193.0
+event stage=view method=mouseMoved: ms=12207.8
+event stage=view method=mouseMoved: ms=12209.4
+event stage=view method=mouseMoved: ms=12217.5
+event stage=view method=mouseMoved: ms=12225.3
+event stage=view method=mouseMoved: ms=12233.4
+event stage=view method=mouseMoved: ms=12241.6
+event stage=view method=mouseMoved: ms=12249.7
+event stage=view method=mouseMoved: ms=12257.9
+event stage=view method=mouseMoved: ms=12266.4
+event stage=view method=mouseMoved: ms=12274.2
+event stage=view method=mouseMoved: ms=12282.2
+event stage=view method=mouseMoved: ms=12290.2
+event stage=view method=mouseMoved: ms=12298.4
+event stage=view method=mouseMoved: ms=12306.7
+event stage=view method=mouseMoved: ms=12314.9
+event stage=view method=mouseMoved: ms=12323.1
+event stage=view method=mouseMoved: ms=12331.3
+event stage=view method=mouseMoved: ms=12339.4
+event stage=view method=mouseMoved: ms=12347.5
+event stage=view method=mouseMoved: ms=12355.7
+event stage=view method=mouseMoved: ms=12363.8
+event stage=view method=mouseMoved: ms=12372.1
+event stage=view method=mouseMoved: ms=12404.7
+step name=drag done=1 moves=137 drags=67 scrolls=2
+event stage=view method=mouseMoved: ms=12806.8
+event stage=view method=mouseMoved: ms=12812.1
+event stage=view method=mouseMoved: ms=12819.9
+event stage=view method=mouseMoved: ms=12828.0
+event stage=view method=mouseMoved: ms=12836.2
+event stage=view method=mouseMoved: ms=12844.3
+event stage=view method=mouseMoved: ms=12852.6
+event stage=view method=mouseMoved: ms=12860.6
+event stage=view method=mouseMoved: ms=12868.8
+event stage=view method=mouseMoved: ms=12877.0
+event stage=view method=mouseMoved: ms=12888.1
+event stage=view method=mouseMoved: ms=12893.0
+event stage=view method=mouseMoved: ms=12901.4
+event stage=view method=mouseMoved: ms=12909.4
+event stage=view method=mouseMoved: ms=12917.6
+event stage=view method=mouseMoved: ms=12926.4
+event stage=view method=mouseMoved: ms=12933.9
+event stage=view method=mouseMoved: ms=12941.9
+event stage=view method=mouseMoved: ms=12950.0
+event stage=view method=mouseMoved: ms=12958.1
+event stage=view method=mouseMoved: ms=12966.2
+event stage=view method=mouseMoved: ms=12974.4
+step name=scroll
+event stage=view method=mouseMoved: ms=8.1
+event stage=app type=moved ms=8.1 age-ms=0.30 window=own flags=0 at=91.24,327.69 clicks=1 button=0 pressure=0.00 delta=-1.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=8.2
+event stage=view method=mouseMoved: ms=16.6
+event stage=app type=moved ms=16.6 age-ms=0.58 window=own flags=0 at=90.86,328.07 clicks=1 button=0 pressure=0.00 delta=-1.0,-1.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=16.7
+event stage=view method=mouseMoved: ms=24.6
+event stage=app type=moved ms=24.6 age-ms=0.45 window=own flags=0 at=90.47,328.07 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=24.7
+event stage=view method=mouseMoved: ms=32.5
+event stage=view method=mouseMoved: ms=57.0
+event stage=view method=mouseMoved: ms=155.2
+event stage=app type=pressure ms=201.4 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=201.5
+event stage=app type=pressure ms=203.4 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=203.4
+event stage=app type=system-defined ms=213.8 age-ms=0.56 window=none flags=0 subtype=7
+event stage=app type=left-down ms=214.1 age-ms=0.69 window=own flags=0 at=89.55,328.07 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=214.2
+event stage=view method=mouseDown: ms=214.4
+event stage=app type=pressure ms=219.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=219.9
+event stage=app type=pressure ms=244.8 age-ms=0.85 window=own flags=0
+event stage=window method=pressure ms=244.9
+event stage=app type=pressure ms=252.8 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=252.8
+event stage=app type=pressure ms=260.7 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=260.8
+event stage=app type=pressure ms=268.7 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=268.8
+event stage=app type=pressure ms=277.0 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=277.1
+event stage=app type=pressure ms=285.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=285.1
+event stage=app type=pressure ms=293.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=293.2
+event stage=app type=pressure ms=301.4 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=301.4
+event stage=app type=pressure ms=309.6 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=309.6
+event stage=app type=pressure ms=317.6 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=317.7
+event stage=app type=pressure ms=325.9 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=326.0
+event stage=app type=left-dragged ms=330.4 age-ms=0.43 window=own flags=0 at=90.78,328.07 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=330.5
+event stage=view method=mouseDragged: ms=330.6
+event stage=app type=pressure ms=334.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=334.0
+event stage=app type=pressure ms=342.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=342.1
+event stage=app type=left-dragged ms=347.0 age-ms=0.35 window=own flags=0 at=94.71,328.07 clicks=1 button=0 pressure=1.00 delta=4.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=347.1
+event stage=view method=mouseDragged: ms=347.1
+event stage=app type=pressure ms=350.3 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=350.3
+event stage=app type=pressure ms=358.4 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=358.4
+event stage=app type=left-dragged ms=363.6 age-ms=0.33 window=own flags=0 at=102.42,328.07 clicks=1 button=0 pressure=1.00 delta=8.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=363.7
+event stage=view method=mouseDragged: ms=363.7
+event stage=app type=pressure ms=366.5 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=366.6
+event stage=app type=pressure ms=374.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=374.7
+event stage=app type=left-dragged ms=380.3 age-ms=0.32 window=own flags=0 at=135.04,317.39 clicks=1 button=0 pressure=1.00 delta=33.0,10.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=380.4
+event stage=view method=mouseDragged: ms=380.4
+event stage=app type=pressure ms=382.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=382.9
+event stage=app type=pressure ms=391.0 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=391.1
+event stage=app type=pressure ms=399.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=399.1
+event stage=app type=pressure ms=407.3 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=407.4
+event stage=app type=pressure ms=415.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=415.5
+event stage=app type=pressure ms=423.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=423.6
+event stage=app type=pressure ms=431.4 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=431.5
+event stage=app type=pressure ms=440.1 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=440.2
+event stage=app type=pressure ms=448.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=448.1
+event stage=app type=pressure ms=456.2 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=456.2
+event stage=app type=pressure ms=464.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=464.3
+event stage=app type=pressure ms=472.5 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=472.5
+event stage=app type=pressure ms=480.6 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=480.6
+event stage=app type=pressure ms=488.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=488.7
+event stage=app type=pressure ms=497.0 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=497.1
+event stage=app type=pressure ms=505.0 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=505.1
+event stage=app type=pressure ms=512.9 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=512.9
+event stage=app type=pressure ms=521.0 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=521.0
+event stage=app type=pressure ms=529.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=529.4
+event stage=app type=pressure ms=537.3 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=537.3
+event stage=app type=pressure ms=545.5 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=545.5
+event stage=app type=pressure ms=553.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=553.7
+event stage=app type=pressure ms=562.0 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=562.0
+event stage=app type=pressure ms=570.2 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=570.2
+event stage=app type=pressure ms=578.2 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=578.3
+event stage=app type=pressure ms=586.4 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=586.5
+event stage=app type=pressure ms=594.6 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=594.6
+event stage=app type=pressure ms=602.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=602.8
+event stage=app type=pressure ms=611.1 age-ms=0.61 window=own flags=0
+event stage=window method=pressure ms=611.2
+event stage=app type=pressure ms=618.9 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=619.0
+event stage=app type=pressure ms=626.9 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=627.0
+event stage=app type=pressure ms=635.0 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=635.0
+event stage=app type=pressure ms=643.2 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=643.2
+event stage=app type=pressure ms=651.4 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=651.4
+event stage=app type=pressure ms=659.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=659.7
+event stage=app type=pressure ms=667.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=667.8
+event stage=app type=pressure ms=676.0 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=676.0
+event stage=app type=pressure ms=684.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=684.1
+event stage=app type=pressure ms=692.3 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=692.4
+event stage=app type=pressure ms=700.5 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=700.5
+event stage=app type=pressure ms=708.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=708.6
+event stage=app type=pressure ms=716.8 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=716.8
+event stage=app type=pressure ms=724.9 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=724.9
+event stage=app type=pressure ms=732.9 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=733.0
+event stage=app type=pressure ms=741.1 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=741.1
+event stage=app type=pressure ms=749.3 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=749.3
+event stage=app type=pressure ms=757.4 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=757.4
+event stage=app type=pressure ms=765.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=765.5
+event stage=app type=pressure ms=779.5 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=779.5
+event stage=app type=system-defined ms=797.4 age-ms=0.72 window=none flags=0 subtype=7
+event stage=app type=left-up ms=797.6 age-ms=0.72 window=own flags=0 at=230.46,281.57 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=797.7
+event stage=view method=mouseUp: ms=797.7
+step name=scroll done=1 moves=6 drags=12 scrolls=0
+step name=keys
+step name=keys done=0 moves=0 drags=0 scrolls=0
+step name=key-repeat
+event stage=view method=mouseMoved: ms=13566.3
+event stage=app type=moved ms=13567.4 age-ms=1.97 window=own flags=0 at=229.74,282.29 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=13567.5
+event stage=view method=mouseMoved: ms=13573.9
+event stage=app type=moved ms=13574.0 age-ms=0.65 window=own flags=0 at=222.24,287.29 clicks=0 button=0 pressure=0.00 delta=-7.0,-5.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=13574.1
+event stage=view method=mouseMoved: ms=13581.9
+event stage=app type=moved ms=13582.0 age-ms=0.55 window=own flags=0 at=217.45,290.16 clicks=0 button=0 pressure=0.00 delta=-5.0,-3.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=moved ms=13582.1
+event stage=view method=mouseMoved: ms=13590.2
+event stage=view method=mouseMoved: ms=13598.2
+event stage=view method=mouseMoved: ms=13606.3
+event stage=view method=mouseMoved: ms=13614.7
+event stage=view method=mouseMoved: ms=13622.9
+event stage=view method=mouseMoved: ms=13641.0
+event stage=view method=mouseMoved: ms=13647.2
+event stage=view method=mouseMoved: ms=13671.7
+event stage=view method=mouseMoved: ms=13679.8
+event stage=view method=mouseMoved: ms=13688.1
+event stage=view method=mouseMoved: ms=13696.1
+event stage=view method=mouseMoved: ms=13704.2
+event stage=view method=mouseMoved: ms=13712.4
+event stage=view method=mouseMoved: ms=13720.5
+event stage=view method=mouseMoved: ms=13728.6
+event stage=view method=mouseMoved: ms=13736.5
+event stage=view method=mouseMoved: ms=13753.1
+event stage=view method=mouseMoved: ms=13761.1
+event stage=view method=mouseMoved: ms=13769.3
+event stage=view method=mouseMoved: ms=13777.5
+event stage=view method=mouseMoved: ms=13785.5
+event stage=view method=mouseMoved: ms=13793.5
+event stage=view method=mouseMoved: ms=13802.0
+event stage=view method=mouseMoved: ms=13813.0
+event stage=view method=mouseMoved: ms=13818.0
+event stage=view method=mouseMoved: ms=13826.4
+event stage=view method=mouseMoved: ms=13834.6
+event stage=view method=mouseMoved: ms=13842.7
+event stage=view method=mouseMoved: ms=13908.0
+event stage=view method=mouseMoved: ms=13916.0
+event stage=view method=mouseMoved: ms=13924.1
+event stage=view method=mouseMoved: ms=13932.1
+event stage=view method=mouseMoved: ms=13940.3
+event stage=view method=mouseMoved: ms=13948.3
+event stage=view method=mouseMoved: ms=13956.5
+event stage=view method=mouseMoved: ms=13964.6
+event stage=view method=mouseMoved: ms=13973.0
+event stage=view method=mouseMoved: ms=13981.3
+event stage=view method=mouseMoved: ms=13989.4
+event stage=view method=mouseMoved: ms=13997.4
+event stage=view method=mouseMoved: ms=14062.8
+event stage=view method=mouseMoved: ms=14070.9
+event stage=view method=mouseMoved: ms=14078.5
+event stage=view method=mouseMoved: ms=14087.0
+event stage=view method=mouseMoved: ms=14095.8
+event stage=view method=mouseMoved: ms=14103.1
+event stage=view method=mouseMoved: ms=14111.3
+event stage=view method=mouseMoved: ms=14119.6
+event stage=view method=mouseMoved: ms=14127.9
+event stage=view method=mouseMoved: ms=14135.9
+event stage=view method=mouseMoved: ms=14144.1
+event stage=view method=mouseMoved: ms=14152.2
+event stage=view method=mouseMoved: ms=14160.4
+event stage=view method=mouseMoved: ms=14168.4
+event stage=view method=mouseMoved: ms=14176.6
+event stage=view method=mouseMoved: ms=14184.7
+event stage=view method=mouseMoved: ms=14192.9
+event stage=view method=mouseMoved: ms=14201.1
+event stage=view method=mouseMoved: ms=14209.2
+event stage=view method=mouseMoved: ms=14217.5
+event stage=view method=mouseMoved: ms=14225.5
+event stage=view method=mouseMoved: ms=14233.7
+event stage=view method=mouseMoved: ms=14241.9
+event stage=view method=mouseMoved: ms=14250.1
+event stage=view method=mouseMoved: ms=14258.1
+event stage=view method=mouseMoved: ms=14266.2
+event stage=view method=mouseMoved: ms=14274.1
+event stage=view method=mouseMoved: ms=14282.3
+event stage=view method=mouseMoved: ms=14290.3
+event stage=view method=mouseMoved: ms=14298.6
+event stage=view method=mouseMoved: ms=14306.7
+event stage=view method=mouseMoved: ms=14314.8
+event stage=view method=mouseMoved: ms=14323.1
+event stage=view method=mouseMoved: ms=14331.3
+event stage=view method=mouseMoved: ms=14388.1
+event stage=view method=mouseMoved: ms=14478.4
+event stage=view method=mouseMoved: ms=14486.3
+event stage=view method=mouseMoved: ms=14494.3
+event stage=view method=mouseMoved: ms=14502.5
+event stage=view method=mouseMoved: ms=14510.7
+event stage=view method=mouseMoved: ms=14518.7
+event stage=view method=mouseMoved: ms=14526.9
+event stage=view method=mouseMoved: ms=14535.1
+event stage=view method=mouseMoved: ms=14543.2
+event stage=view method=mouseMoved: ms=14551.3
+event stage=view method=mouseMoved: ms=14559.5
+event stage=view method=mouseMoved: ms=14567.5
+event stage=view method=mouseMoved: ms=14575.8
+event stage=view method=mouseMoved: ms=14583.9
+event stage=view method=mouseMoved: ms=14592.2
+event stage=view method=mouseMoved: ms=14600.2
+event stage=view method=mouseMoved: ms=14608.1
+event stage=view method=mouseMoved: ms=14624.7
+event stage=view method=mouseMoved: ms=14665.5
+event stage=view method=mouseMoved: ms=14681.6
+event stage=view method=mouseMoved: ms=14697.9
+event stage=view method=mouseMoved: ms=14722.4
+event stage=view method=mouseMoved: ms=14738.6
+event stage=view method=mouseMoved: ms=14746.9
+event stage=view method=mouseMoved: ms=14763.2
+event stage=view method=mouseMoved: ms=14771.3
+event stage=app type=pressure ms=14785.3 age-ms=0.60 window=own flags=0
+event stage=window method=pressure ms=14785.4
+event stage=app type=pressure ms=14787.4 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=14787.4
+event stage=app type=system-defined ms=14795.8 age-ms=0.73 window=none flags=0 subtype=7
+event stage=app type=left-down ms=14796.1 age-ms=0.86 window=own flags=0 at=252.13,323.62 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=14796.2
+event stage=view method=mouseDown: ms=14796.3
+event stage=app type=pressure ms=14803.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=14803.8
+event stage=app type=pressure ms=14812.2 age-ms=0.67 window=own flags=0
+event stage=window method=pressure ms=14812.3
+event stage=app type=left-dragged ms=14812.4 age-ms=0.63 window=own flags=0 at=252.13,323.46 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=14812.5
+event stage=view method=mouseDragged: ms=14812.5
+event stage=app type=pressure ms=14820.1 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=14820.1
+event stage=app type=pressure ms=14828.1 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=14828.2
+event stage=app type=pressure ms=14836.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14836.3
+event stage=app type=pressure ms=14844.3 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=14844.3
+event stage=app type=pressure ms=14852.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=14852.5
+event stage=app type=pressure ms=14860.7 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=14860.8
+event stage=app type=pressure ms=14868.9 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14868.9
+event stage=app type=pressure ms=14877.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=14877.1
+event stage=app type=pressure ms=14885.2 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=14885.3
+event stage=app type=pressure ms=14893.3 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14893.3
+event stage=app type=pressure ms=14901.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=14901.4
+event stage=app type=pressure ms=14909.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=14909.6
+event stage=app type=pressure ms=14917.7 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=14917.8
+event stage=app type=pressure ms=14925.9 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14925.9
+event stage=app type=pressure ms=14934.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14934.1
+event stage=app type=pressure ms=14942.3 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=14942.3
+event stage=app type=pressure ms=14950.4 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=14950.4
+event stage=app type=pressure ms=14958.6 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14958.6
+event stage=app type=left-dragged ms=14962.2 age-ms=0.39 window=own flags=0 at=252.32,323.30 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=14962.2
+event stage=view method=mouseDragged: ms=14962.3
+event stage=app type=pressure ms=14966.6 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=14966.7
+event stage=app type=pressure ms=14974.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=14974.8
+event stage=app type=left-dragged ms=14978.8 age-ms=0.41 window=own flags=0 at=253.25,323.30 clicks=1 button=0 pressure=1.00 delta=1.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=14978.9
+event stage=view method=mouseDragged: ms=14978.9
+event stage=app type=pressure ms=14983.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=14983.1
+event stage=app type=pressure ms=14991.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=14991.0
+event stage=app type=left-dragged ms=14995.4 age-ms=0.35 window=own flags=0 at=254.29,323.30 clicks=1 button=0 pressure=1.00 delta=1.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-dragged ms=14995.5
+event stage=view method=mouseDragged: ms=14995.5
+event stage=app type=pressure ms=14999.4 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=14999.4
+event stage=app type=pressure ms=15007.4 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=15007.5
+event stage=app type=pressure ms=15015.5 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15015.5
+event stage=app type=pressure ms=15023.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15023.7
+event stage=app type=pressure ms=15031.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15031.8
+event stage=app type=pressure ms=15040.0 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=15040.0
+event stage=app type=pressure ms=15048.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15048.0
+event stage=app type=pressure ms=15056.2 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=15056.3
+event stage=app type=pressure ms=15064.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15064.4
+event stage=app type=pressure ms=15072.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15072.5
+event stage=app type=pressure ms=15080.6 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15080.7
+event stage=app type=pressure ms=15088.9 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15088.9
+event stage=app type=pressure ms=15096.8 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=15096.8
+event stage=app type=pressure ms=15105.0 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=15105.0
+event stage=app type=pressure ms=15113.1 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=15113.1
+event stage=app type=pressure ms=15121.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=15121.3
+event stage=app type=pressure ms=15129.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=15129.5
+event stage=app type=pressure ms=15137.5 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=15137.6
+event stage=app type=pressure ms=15145.5 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=15145.6
+event stage=app type=pressure ms=15154.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15154.1
+event stage=app type=pressure ms=15162.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15162.2
+event stage=app type=pressure ms=15170.1 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=15170.1
+event stage=app type=pressure ms=15178.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15178.3
+event stage=app type=pressure ms=15186.4 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=15186.4
+event stage=app type=pressure ms=15194.6 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=15194.6
+event stage=app type=pressure ms=15202.9 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=15203.0
+event stage=app type=pressure ms=15211.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15211.0
+event stage=app type=pressure ms=15219.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=15219.1
+event stage=app type=pressure ms=15227.2 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15227.2
+event stage=app type=pressure ms=15235.4 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15235.4
+event stage=app type=pressure ms=15243.5 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15243.6
+event stage=app type=pressure ms=15251.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15251.7
+event stage=app type=pressure ms=15259.9 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=15260.0
+event stage=app type=pressure ms=15268.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=15268.0
+event stage=app type=pressure ms=15276.1 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15276.1
+event stage=app type=pressure ms=15284.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15284.3
+event stage=app type=pressure ms=15292.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15292.5
+event stage=app type=pressure ms=15300.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15300.6
+event stage=app type=pressure ms=15308.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15308.7
+event stage=app type=pressure ms=15316.8 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15316.9
+event stage=app type=pressure ms=15324.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15325.0
+event stage=app type=pressure ms=15333.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15333.2
+event stage=app type=pressure ms=15341.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15341.3
+event stage=app type=pressure ms=15349.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15349.5
+event stage=app type=pressure ms=15357.5 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15357.6
+event stage=app type=pressure ms=15365.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=15365.7
+event stage=app type=pressure ms=15373.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=15373.9
+event stage=app type=pressure ms=15382.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15382.1
+event stage=app type=pressure ms=15390.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15390.2
+event stage=app type=pressure ms=15398.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15398.3
+event stage=app type=pressure ms=15406.4 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15406.5
+event stage=app type=pressure ms=15414.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15414.6
+event stage=app type=pressure ms=15422.7 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15422.8
+event stage=app type=pressure ms=15430.9 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15430.9
+event stage=app type=pressure ms=15438.9 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=15439.0
+event stage=app type=pressure ms=15447.0 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=15447.0
+event stage=app type=pressure ms=15461.2 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=15461.3
+event stage=app type=system-defined ms=15478.9 age-ms=0.55 window=none flags=0 subtype=7
+event stage=app type=left-up ms=15479.1 age-ms=0.56 window=own flags=0 at=266.77,319.57 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=15479.2
+event stage=view method=mouseUp: ms=15479.2
+event stage=app type=pressure ms=15681.4 age-ms=0.81 window=own flags=0
+event stage=window method=pressure ms=15681.5
+event stage=app type=pressure ms=15683.4 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=15683.5
+event stage=app type=system-defined ms=15695.8 age-ms=0.74 window=none flags=0 subtype=7
+event stage=app type=left-down ms=15696.1 age-ms=0.82 window=own flags=0 at=266.77,319.57 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=15696.2
+event stage=view method=mouseDown: ms=15696.3
+event stage=app type=pressure ms=15699.7 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=15699.7
+event stage=app type=pressure ms=15707.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=15707.9
+event stage=app type=pressure ms=15715.9 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=15715.9
+event stage=app type=pressure ms=15724.0 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=15724.0
+event stage=app type=pressure ms=15732.1 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15732.2
+event stage=app type=pressure ms=15740.3 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=15740.3
+event stage=app type=pressure ms=15748.4 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=15748.5
+event stage=app type=pressure ms=15756.6 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=15756.6
+event stage=app type=pressure ms=15764.6 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15764.7
+event stage=app type=pressure ms=15772.8 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=15772.8
+event stage=app type=pressure ms=15781.0 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=15781.0
+event stage=app type=pressure ms=15789.1 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15789.2
+event stage=app type=pressure ms=15797.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15797.3
+event stage=app type=pressure ms=15805.4 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15805.4
+event stage=app type=pressure ms=15813.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15813.7
+event stage=app type=pressure ms=15821.8 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15821.8
+event stage=app type=pressure ms=15830.1 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15830.1
+event stage=app type=pressure ms=15838.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15838.2
+event stage=app type=pressure ms=15846.2 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15846.2
+event stage=app type=pressure ms=15854.4 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15854.4
+event stage=app type=pressure ms=15862.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=15862.6
+event stage=app type=pressure ms=15870.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=15870.7
+event stage=app type=pressure ms=15879.1 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=15879.2
+event stage=app type=pressure ms=15887.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15887.1
+event stage=app type=pressure ms=15894.9 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=15895.0
+event stage=app type=pressure ms=15903.0 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=15903.0
+event stage=app type=pressure ms=15911.1 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=15914.8
+event stage=app type=pressure ms=15919.4 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=15919.5
+event stage=app type=pressure ms=15927.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=15927.7
+event stage=app type=pressure ms=15935.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=15935.8
+event stage=app type=pressure ms=15944.2 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=15944.3
+event stage=app type=pressure ms=15952.1 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=15952.2
+event stage=app type=pressure ms=15960.3 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=15960.3
+event stage=app type=pressure ms=15968.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=15968.4
+event stage=app type=pressure ms=15976.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=15976.5
+event stage=app type=pressure ms=15984.8 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=15984.8
+event stage=app type=pressure ms=15992.7 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=15992.7
+event stage=app type=pressure ms=16000.9 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=16000.9
+event stage=app type=pressure ms=16009.0 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=16009.1
+event stage=app type=pressure ms=16017.2 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=16017.2
+event stage=app type=pressure ms=16025.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=16025.3
+event stage=app type=pressure ms=16033.6 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=16033.7
+event stage=app type=pressure ms=16041.8 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=16041.8
+event stage=app type=pressure ms=16049.9 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=16050.0
+event stage=app type=pressure ms=16057.8 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=16057.9
+event stage=app type=pressure ms=16066.0 age-ms=0.21 window=own flags=0
+event stage=window method=pressure ms=16066.0
+event stage=app type=pressure ms=16074.2 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=16074.2
+event stage=app type=pressure ms=16082.3 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=16082.3
+event stage=app type=pressure ms=16090.9 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=16091.0
+event stage=app type=pressure ms=16098.6 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=16098.7
+event stage=app type=pressure ms=16106.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=16106.9
+event stage=app type=pressure ms=16114.9 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=16114.9
+event stage=app type=pressure ms=16123.2 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=16123.3
+event stage=app type=pressure ms=16131.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16131.4
+event stage=app type=pressure ms=16139.4 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16139.5
+event stage=app type=pressure ms=16147.6 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=16147.6
+event stage=app type=pressure ms=16155.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16155.8
+event stage=app type=pressure ms=16163.9 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16163.9
+event stage=app type=pressure ms=16172.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16172.1
+event stage=app type=pressure ms=16180.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16180.2
+event stage=app type=pressure ms=16188.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16188.4
+event stage=app type=pressure ms=16196.5 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=16196.6
+event stage=app type=pressure ms=16204.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=16204.7
+event stage=app type=pressure ms=16212.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=16212.7
+event stage=app type=pressure ms=16220.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=16221.0
+event stage=app type=pressure ms=16229.1 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=16229.2
+event stage=app type=pressure ms=16237.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=16237.3
+event stage=app type=pressure ms=16245.4 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=16245.5
+event stage=app type=pressure ms=16253.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=16253.6
+event stage=app type=pressure ms=16261.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16261.7
+event stage=app type=pressure ms=16269.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16269.8
+event stage=app type=pressure ms=16278.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=16278.0
+event stage=app type=pressure ms=16286.0 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16286.1
+event stage=app type=pressure ms=16294.1 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=16294.2
+event stage=app type=pressure ms=16302.3 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=16302.3
+event stage=app type=pressure ms=16310.4 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16310.5
+event stage=app type=pressure ms=16318.6 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16318.6
+event stage=app type=pressure ms=16326.7 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16326.8
+event stage=app type=pressure ms=16334.9 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16334.9
+event stage=app type=pressure ms=16343.0 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=16343.1
+event stage=app type=pressure ms=16351.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=16351.2
+event stage=app type=pressure ms=16359.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=16359.4
+event stage=app type=pressure ms=16367.2 age-ms=0.21 window=own flags=0
+event stage=window method=pressure ms=16367.3
+event stage=app type=pressure ms=16375.6 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=16375.6
+event stage=app type=pressure ms=16383.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=16383.8
+event stage=app type=pressure ms=16391.8 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=16391.9
+event stage=app type=pressure ms=16400.3 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=16400.4
+event stage=app type=pressure ms=16408.2 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=16408.2
+event stage=app type=pressure ms=16416.4 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=16416.5
+event stage=app type=pressure ms=16424.4 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=16424.4
+event stage=app type=pressure ms=16438.4 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=16438.4
+event stage=app type=system-defined ms=16446.0 age-ms=0.80 window=none flags=0 subtype=7
+event stage=app type=left-up ms=16446.1 age-ms=0.83 window=own flags=0 at=246.09,199.43 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=16446.2
+event stage=view method=mouseUp: ms=16446.2
+event stage=view method=mouseMoved: ms=16446.4
+event stage=view method=mouseMoved: ms=16831.8
+event stage=view method=mouseMoved: ms=16840.1
+event stage=view method=mouseMoved: ms=16848.1
+event stage=view method=mouseMoved: ms=16856.3
+event stage=view method=mouseMoved: ms=16864.2
+event stage=view method=mouseMoved: ms=16872.2
+event stage=view method=mouseMoved: ms=16880.5
+event stage=view method=mouseMoved: ms=16888.5
+event stage=view method=mouseMoved: ms=16896.7
+event stage=view method=mouseMoved: ms=16904.8
+event stage=view method=mouseMoved: ms=16913.1
+event stage=view method=mouseMoved: ms=16921.3
+event stage=view method=mouseMoved: ms=16929.5
+event stage=view method=mouseMoved: ms=16937.7
+event stage=view method=mouseMoved: ms=16945.8
+event stage=view method=mouseMoved: ms=16953.9
+event stage=view method=mouseMoved: ms=16962.0
+event stage=view method=mouseMoved: ms=16970.0
+event stage=view method=mouseMoved: ms=16978.3
+event stage=view method=mouseMoved: ms=16986.4
+event stage=view method=mouseMoved: ms=16994.6
+event stage=view method=mouseMoved: ms=17019.1
+event stage=view method=mouseMoved: ms=17035.5
+event stage=view method=mouseMoved: ms=17051.7
+event stage=view method=mouseMoved: ms=17059.9
+event stage=view method=mouseMoved: ms=17068.2
+event stage=view method=mouseMoved: ms=17075.8
+event stage=view method=mouseMoved: ms=17084.3
+event stage=view method=mouseMoved: ms=17094.8
+event stage=view method=mouseMoved: ms=17100.5
+event stage=view method=mouseMoved: ms=17858.3
+event stage=view method=mouseMoved: ms=17866.3
+event stage=view method=mouseMoved: ms=17874.5
+event stage=view method=mouseMoved: ms=17882.7
+event stage=view method=mouseMoved: ms=17890.4
+event stage=view method=mouseMoved: ms=17898.7
+event stage=view method=mouseMoved: ms=17906.8
+event stage=view method=mouseMoved: ms=17915.0
+event stage=view method=mouseMoved: ms=17923.1
+event stage=view method=mouseMoved: ms=17931.6
+event stage=view method=mouseMoved: ms=17939.7
+event stage=view method=mouseMoved: ms=17947.7
+event stage=view method=mouseMoved: ms=17955.9
+event stage=view method=mouseMoved: ms=17964.0
+event stage=view method=mouseMoved: ms=17972.2
+event stage=view method=mouseMoved: ms=17980.2
+event stage=view method=mouseMoved: ms=17988.4
+event stage=view method=mouseMoved: ms=17996.6
+event stage=view method=mouseMoved: ms=18004.6
+event stage=view method=mouseMoved: ms=18012.5
+event stage=view method=mouseMoved: ms=18020.8
+event stage=view method=mouseMoved: ms=18028.9
+event stage=view method=mouseMoved: ms=18045.2
+event stage=view method=mouseMoved: ms=18053.5
+event stage=view method=mouseMoved: ms=18061.7
+event stage=view method=mouseMoved: ms=18069.8
+event stage=view method=mouseMoved: ms=18078.0
+event stage=view method=mouseMoved: ms=18086.0
+event stage=view method=mouseMoved: ms=18094.5
+event stage=view method=mouseMoved: ms=18102.3
+event stage=view method=mouseMoved: ms=18110.3
+event stage=view method=mouseMoved: ms=18118.8
+event stage=view method=mouseExited: ms=18126.9
+event stage=app type=exited ms=18127.0 age-ms=0.14 window=own flags=0
+event stage=window method=exited ms=18127.0
+event stage=app type=entered ms=18127.1 age-ms=0.28 window=own flags=0
+event stage=window method=entered ms=18127.1
+event stage=app type=exited ms=18306.1 age-ms=0.13 window=own flags=0
+event stage=window method=exited ms=18306.2
+event stage=view method=mouseEntered: ms=18306.3
+event stage=app type=entered ms=18306.3 age-ms=0.33 window=own flags=0
+event stage=window method=entered ms=18306.3
+event stage=view method=mouseMoved: ms=18314.1
+event stage=view method=mouseMoved: ms=18322.4
+event stage=view method=mouseMoved: ms=18330.6
+event stage=view method=mouseMoved: ms=18338.7
+event stage=view method=mouseMoved: ms=18346.8
+event stage=view method=mouseMoved: ms=18354.9
+event stage=view method=mouseMoved: ms=18363.1
+event stage=view method=mouseMoved: ms=18371.2
+event stage=view method=mouseMoved: ms=18379.4
+event stage=view method=mouseMoved: ms=18387.5
+event stage=view method=mouseMoved: ms=18395.7
+event stage=view method=mouseMoved: ms=18403.9
+event stage=view method=mouseMoved: ms=18412.0
+event stage=view method=mouseMoved: ms=18420.2
+event stage=view method=mouseMoved: ms=18428.3
+event stage=view method=mouseMoved: ms=18436.5
+event stage=view method=mouseMoved: ms=18485.4
+event stage=view method=mouseMoved: ms=18501.5
+event stage=view method=mouseMoved: ms=18518.0
+event stage=view method=mouseMoved: ms=18534.2
+event stage=view method=mouseMoved: ms=18542.3
+event stage=app type=pressure ms=18556.3 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=18556.4
+event stage=app type=pressure ms=18558.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=18558.5
+event stage=app type=system-defined ms=18562.2 age-ms=0.48 window=none flags=0 subtype=7
+event stage=app type=left-down ms=18562.4 age-ms=0.54 window=own flags=0 at=184.91,322.36 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=18562.4
+event stage=view method=mouseDown: ms=18562.5
+event stage=app type=pressure ms=18574.5 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=18574.6
+event stage=app type=pressure ms=18582.7 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=18582.8
+event stage=app type=pressure ms=18590.9 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=18591.0
+event stage=app type=pressure ms=18599.5 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=18599.6
+event stage=app type=pressure ms=18607.6 age-ms=0.52 window=own flags=0
+event stage=window method=pressure ms=18607.7
+event stage=app type=pressure ms=18625.2 age-ms=2.04 window=own flags=0
+event stage=window method=pressure ms=18625.2
+event stage=app type=pressure ms=18631.8 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=18631.8
+event stage=app type=pressure ms=18639.9 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=18639.9
+event stage=app type=pressure ms=18647.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=18648.0
+event stage=app type=pressure ms=18656.3 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=18656.3
+event stage=app type=pressure ms=18664.2 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=18664.3
+event stage=app type=pressure ms=18672.4 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=18672.4
+event stage=app type=pressure ms=18680.6 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=18680.6
+event stage=app type=pressure ms=18688.6 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=18688.6
+event stage=app type=pressure ms=18696.8 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=18696.8
+event stage=app type=pressure ms=18704.9 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=18705.0
+event stage=app type=pressure ms=18713.0 age-ms=0.23 window=own flags=0
+event stage=window method=pressure ms=18713.1
+event stage=app type=pressure ms=18721.2 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=18721.2
+event stage=app type=pressure ms=18729.6 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=18729.6
+event stage=app type=pressure ms=18737.7 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=18737.8
+event stage=app type=pressure ms=18745.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=18745.8
+event stage=app type=pressure ms=18754.0 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=18754.0
+event stage=app type=pressure ms=18762.3 age-ms=0.51 window=own flags=0
+event stage=window method=pressure ms=18762.3
+event stage=app type=pressure ms=18770.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=18770.3
+event stage=app type=pressure ms=18778.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=18778.4
+event stage=app type=pressure ms=18786.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=18786.5
+event stage=app type=pressure ms=18794.6 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=18794.7
+event stage=app type=pressure ms=18802.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=18802.8
+event stage=app type=pressure ms=18810.9 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=18810.9
+event stage=app type=pressure ms=18824.9 age-ms=0.50 window=own flags=0
+event stage=window method=pressure ms=18824.9
+event stage=app type=system-defined ms=18845.9 age-ms=0.90 window=none flags=0 subtype=7
+event stage=app type=left-up ms=18846.2 age-ms=0.92 window=own flags=0 at=221.55,322.36 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=18846.3
+event stage=view method=mouseUp: ms=18846.4
+event stage=view method=mouseMoved: ms=19626.1
+event stage=view method=mouseMoved: ms=19634.0
+event stage=view method=mouseMoved: ms=19642.0
+event stage=view method=mouseMoved: ms=19650.0
+event stage=view method=mouseMoved: ms=19658.3
+event stage=view method=mouseExited: ms=19666.5
+event stage=app type=exited ms=19666.5 age-ms=0.17 window=own flags=0
+event stage=window method=exited ms=19666.6
+event stage=app type=entered ms=19666.7 age-ms=0.40 window=own flags=0
+event stage=window method=entered ms=19666.8
+event stage=app type=exited ms=19764.2 age-ms=0.22 window=own flags=0
+event stage=window method=exited ms=19764.3
+event stage=app type=exited ms=19796.4 age-ms=0.38 window=own flags=0
+event stage=window method=exited ms=19796.5
+event stage=app type=exited ms=19796.6 age-ms=0.18 window=own flags=0
+event stage=window method=exited ms=19796.6
+event stage=app type=entered ms=19919.0 age-ms=0.63 window=own flags=0
+event stage=window method=entered ms=19919.1
+event stage=app type=entered ms=19927.2 age-ms=0.15 window=own flags=0
+event stage=window method=entered ms=19927.3
+event stage=app type=entered ms=19943.4 age-ms=0.19 window=own flags=0
+event stage=window method=entered ms=19943.4
+event stage=app type=pressure ms=20225.9 age-ms=0.61 window=own flags=0
+event stage=window method=pressure ms=20226.0
+event stage=app type=pressure ms=20228.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=20228.1
+event stage=app type=pressure ms=20244.5 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=20244.6
+event stage=app type=system-defined ms=20246.1 age-ms=1.03 window=none flags=0 subtype=7
+event stage=app type=appkit-defined ms=20246.2 age-ms=0.53 window=own flags=0 subtype=20
+event stage=app type=left-down ms=20246.4 age-ms=1.13 window=own flags=0 at=182.48,372.68 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=1 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-down ms=20246.4
+event stage=app type=pressure ms=20252.4 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=20252.5
+event stage=app type=pressure ms=20260.5 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=20260.5
+event stage=app type=pressure ms=20268.8 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=20268.8
+event stage=app type=pressure ms=20276.9 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20276.9
+event stage=app type=pressure ms=20285.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=20285.1
+event stage=app type=pressure ms=20293.2 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20293.2
+event stage=app type=pressure ms=20301.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=20301.5
+event stage=app type=pressure ms=20309.7 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=20309.8
+event stage=app type=pressure ms=20317.7 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=20317.8
+event stage=app type=pressure ms=20325.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=20325.9
+event stage=app type=pressure ms=20334.1 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=20334.1
+event stage=app type=pressure ms=20342.2 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=20342.3
+event stage=app type=pressure ms=20350.5 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=20350.5
+event stage=app type=pressure ms=20358.6 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=20358.6
+notification name=NSWindowWillMoveNotification window=GRAPHYX event probe ms=20362.4
+event stage=app type=pressure ms=20366.5 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20366.6
+event stage=app type=pressure ms=20374.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20374.7
+event stage=app type=pressure ms=20382.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=20382.7
+event stage=app type=pressure ms=20391.2 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=20391.3
+event stage=app type=pressure ms=20412.3 age-ms=1.30 window=own flags=0
+event stage=window method=pressure ms=20412.4
+event stage=app type=pressure ms=20415.6 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=20415.6
+event stage=app type=pressure ms=20423.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=20423.6
+event stage=app type=pressure ms=20441.4 age-ms=0.91 window=own flags=0
+event stage=window method=pressure ms=20441.5
+event stage=app type=pressure ms=20447.9 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=20447.9
+event stage=app type=pressure ms=20456.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=20456.4
+event stage=app type=pressure ms=20464.2 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=20464.2
+event stage=app type=pressure ms=20472.9 age-ms=0.56 window=own flags=0
+event stage=window method=pressure ms=20473.0
+event stage=app type=pressure ms=20481.0 age-ms=0.59 window=own flags=0
+event stage=window method=pressure ms=20481.1
+event stage=app type=appkit-defined ms=20483.2 age-ms=4.84 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=20483.2
+event stage=app type=pressure ms=20488.7 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=20488.8
+event stage=app type=pressure ms=20496.7 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=20496.7
+event stage=app type=pressure ms=20505.4 age-ms=0.55 window=own flags=0
+event stage=window method=pressure ms=20505.5
+event stage=app type=pressure ms=20514.6 age-ms=0.75 window=own flags=0
+event stage=window method=pressure ms=20514.6
+event stage=app type=pressure ms=20521.8 age-ms=0.61 window=own flags=0
+event stage=window method=pressure ms=20521.9
+event stage=app type=pressure ms=20530.3 age-ms=0.90 window=own flags=0
+event stage=window method=pressure ms=20530.4
+event stage=app type=pressure ms=20537.8 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=20537.9
+event stage=app type=pressure ms=20545.8 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20545.9
+event stage=app type=pressure ms=20554.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=20554.1
+event stage=app type=pressure ms=20570.2 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=20570.3
+event stage=app type=pressure ms=20579.2 age-ms=1.09 window=own flags=0
+event stage=window method=pressure ms=20579.3
+event stage=app type=pressure ms=20586.3 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20586.4
+event stage=app type=pressure ms=20596.2 age-ms=1.14 window=own flags=0
+event stage=window method=pressure ms=20596.3
+event stage=app type=appkit-defined ms=20600.6 age-ms=4.98 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=20600.7
+event stage=app type=pressure ms=20602.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=20602.7
+event stage=app type=pressure ms=20613.1 age-ms=1.30 window=own flags=0
+event stage=window method=pressure ms=20613.2
+event stage=app type=pressure ms=20619.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20619.3
+event stage=app type=pressure ms=20632.8 age-ms=1.09 window=own flags=0
+event stage=window method=pressure ms=20632.9
+event stage=app type=pressure ms=20635.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20635.4
+event stage=app type=pressure ms=20646.5 age-ms=3.43 window=own flags=0
+event stage=window method=pressure ms=20646.6
+event stage=app type=pressure ms=20651.8 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20651.9
+event stage=app type=pressure ms=20663.8 age-ms=4.32 window=own flags=0
+event stage=window method=pressure ms=20663.9
+event stage=app type=pressure ms=20668.1 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20668.1
+event stage=app type=pressure ms=20680.3 age-ms=4.53 window=own flags=0
+event stage=window method=pressure ms=20680.4
+event stage=app type=pressure ms=20684.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20684.5
+event stage=app type=pressure ms=20696.8 age-ms=4.83 window=own flags=0
+event stage=window method=pressure ms=20696.9
+event stage=app type=pressure ms=20700.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20700.7
+event stage=app type=pressure ms=20712.8 age-ms=4.53 window=own flags=0
+event stage=window method=pressure ms=20712.9
+event stage=app type=pressure ms=20716.9 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20717.0
+event stage=app type=appkit-defined ms=20717.1 age-ms=4.79 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=20717.1
+event stage=app type=pressure ms=20731.4 age-ms=6.84 window=own flags=0
+event stage=window method=pressure ms=20731.6
+event stage=app type=pressure ms=20733.1 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20733.1
+event stage=app type=pressure ms=20741.3 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=20741.4
+event stage=app type=pressure ms=20749.6 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20749.7
+event stage=app type=pressure ms=20757.5 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20757.6
+event stage=app type=pressure ms=20765.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20765.8
+event stage=app type=pressure ms=20773.7 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20773.8
+event stage=app type=pressure ms=20782.1 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=20782.2
+event stage=app type=pressure ms=20790.0 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=20790.1
+event stage=app type=pressure ms=20798.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=20798.3
+event stage=app type=pressure ms=20806.3 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20806.4
+event stage=app type=pressure ms=20814.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20814.7
+event stage=app type=pressure ms=20822.8 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=20822.9
+event stage=app type=pressure ms=20831.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=20831.1
+event stage=app type=appkit-defined ms=20834.8 age-ms=5.28 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=20834.9
+event stage=app type=pressure ms=20839.0 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20839.0
+event stage=app type=pressure ms=20848.9 age-ms=1.29 window=own flags=0
+event stage=window method=pressure ms=20849.0
+event stage=app type=pressure ms=20855.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=20855.4
+event stage=app type=pressure ms=20865.0 age-ms=1.20 window=own flags=0
+event stage=window method=pressure ms=20865.1
+event stage=app type=pressure ms=20871.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=20871.7
+event stage=app type=pressure ms=20879.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=20879.8
+event stage=app type=pressure ms=20887.9 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=20887.9
+event stage=app type=pressure ms=20896.7 age-ms=0.82 window=own flags=0
+event stage=window method=pressure ms=20896.8
+event stage=app type=pressure ms=20904.1 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=20904.2
+event stage=app type=pressure ms=20913.0 age-ms=0.93 window=own flags=0
+event stage=window method=pressure ms=20913.1
+event stage=app type=pressure ms=20920.5 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=20920.6
+event stage=app type=pressure ms=20930.2 age-ms=1.30 window=own flags=0
+event stage=window method=pressure ms=20930.3
+event stage=app type=pressure ms=20936.8 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=20936.9
+event stage=app type=pressure ms=20946.8 age-ms=1.20 window=own flags=0
+event stage=window method=pressure ms=20946.9
+event stage=app type=appkit-defined ms=20952.6 age-ms=6.39 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=20952.7
+event stage=app type=pressure ms=20953.7 age-ms=1.00 window=own flags=0
+event stage=window method=pressure ms=20953.7
+event stage=app type=pressure ms=20963.5 age-ms=1.40 window=own flags=0
+event stage=window method=pressure ms=20963.6
+event stage=app type=pressure ms=20969.4 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=20969.5
+event stage=app type=pressure ms=20983.0 age-ms=1.17 window=own flags=0
+event stage=window method=pressure ms=20983.1
+event stage=app type=pressure ms=20985.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=20985.7
+event stage=app type=pressure ms=20997.1 age-ms=1.38 window=own flags=0
+event stage=window method=pressure ms=20997.2
+event stage=app type=pressure ms=21002.1 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21002.2
+event stage=app type=pressure ms=21013.4 age-ms=3.82 window=own flags=0
+event stage=window method=pressure ms=21013.5
+event stage=app type=pressure ms=21018.2 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21018.3
+event stage=app type=pressure ms=21029.7 age-ms=3.80 window=own flags=0
+event stage=window method=pressure ms=21029.8
+event stage=app type=pressure ms=21046.2 age-ms=4.01 window=own flags=0
+event stage=window method=pressure ms=21046.4
+event stage=app type=pressure ms=21050.9 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=21050.9
+event stage=app type=pressure ms=21063.0 age-ms=4.50 window=own flags=0
+event stage=window method=pressure ms=21063.1
+event stage=app type=pressure ms=21067.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21067.2
+event stage=app type=appkit-defined ms=21067.3 age-ms=4.79 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21067.3
+event stage=app type=pressure ms=21081.3 age-ms=6.51 window=own flags=0
+event stage=window method=pressure ms=21081.4
+event stage=app type=pressure ms=21083.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=21083.5
+event stage=app type=pressure ms=21098.9 age-ms=7.66 window=own flags=0
+event stage=window method=pressure ms=21098.9
+event stage=app type=pressure ms=21099.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=21099.8
+event stage=app type=pressure ms=21107.8 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21107.9
+event stage=app type=pressure ms=21115.8 age-ms=0.25 window=own flags=0
+event stage=window method=pressure ms=21115.8
+event stage=app type=pressure ms=21124.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21124.0
+event stage=app type=pressure ms=21132.1 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21132.1
+event stage=app type=pressure ms=21140.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21140.3
+event stage=app type=pressure ms=21148.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21148.4
+event stage=app type=pressure ms=21156.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21156.6
+event stage=app type=pressure ms=21164.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21164.8
+event stage=app type=pressure ms=21172.8 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=21172.8
+event stage=app type=pressure ms=21180.9 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=21180.9
+event stage=app type=appkit-defined ms=21184.5 age-ms=103.66 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21184.5
+event stage=app type=pressure ms=21189.0 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=21189.0
+event stage=app type=pressure ms=21197.3 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=21197.4
+event stage=app type=pressure ms=21205.6 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=21205.6
+event stage=app type=pressure ms=21217.3 age-ms=1.32 window=own flags=0
+event stage=window method=pressure ms=21217.5
+event stage=app type=pressure ms=21222.2 age-ms=0.53 window=own flags=0
+event stage=window method=pressure ms=21222.3
+event stage=app type=pressure ms=21230.1 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=21230.2
+event stage=app type=pressure ms=21238.1 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=21238.2
+event stage=app type=pressure ms=21248.8 age-ms=1.21 window=own flags=0
+event stage=window method=pressure ms=21248.9
+event stage=app type=pressure ms=21254.5 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21254.5
+event stage=app type=pressure ms=21266.8 age-ms=1.44 window=own flags=0
+event stage=window method=pressure ms=21266.9
+event stage=app type=pressure ms=21270.9 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=21271.0
+event stage=app type=pressure ms=21280.3 age-ms=1.31 window=own flags=0
+event stage=window method=pressure ms=21280.4
+event stage=app type=pressure ms=21286.9 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=21287.0
+event stage=app type=pressure ms=21296.4 age-ms=1.08 window=own flags=0
+event stage=window method=pressure ms=21296.5
+event stage=app type=pressure ms=21303.2 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=21303.2
+event stage=app type=pressure ms=21312.8 age-ms=1.03 window=own flags=0
+event stage=window method=pressure ms=21312.9
+event stage=app type=pressure ms=21319.5 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=21319.6
+event stage=app type=pressure ms=21329.5 age-ms=0.99 window=own flags=0
+event stage=window method=pressure ms=21329.6
+event stage=app type=appkit-defined ms=21333.7 age-ms=4.56 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21333.7
+event stage=app type=pressure ms=21335.7 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=21335.8
+event stage=app type=pressure ms=21347.9 age-ms=1.03 window=own flags=0
+event stage=window method=pressure ms=21348.0
+event stage=app type=pressure ms=21413.1 age-ms=4.46 window=own flags=0
+event stage=window method=pressure ms=21413.3
+event stage=app type=pressure ms=21417.5 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21417.5
+event stage=app type=pressure ms=21430.0 age-ms=4.94 window=own flags=0
+event stage=window method=pressure ms=21430.1
+event stage=app type=pressure ms=21433.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21433.7
+event stage=app type=pressure ms=21446.5 age-ms=5.21 window=own flags=0
+event stage=window method=pressure ms=21446.6
+event stage=app type=pressure ms=21450.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=21450.1
+event stage=app type=appkit-defined ms=21451.3 age-ms=5.21 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21451.3
+event stage=app type=pressure ms=21457.9 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=21457.9
+event stage=app type=pressure ms=21466.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21466.4
+event stage=app type=pressure ms=21474.3 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=21474.3
+event stage=app type=pressure ms=21482.6 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=21482.7
+event stage=app type=pressure ms=21490.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21490.6
+event stage=app type=pressure ms=21498.8 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21498.9
+event stage=app type=pressure ms=21506.7 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=21506.7
+event stage=app type=pressure ms=21514.8 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=21514.8
+event stage=app type=pressure ms=21523.0 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=21523.1
+event stage=app type=pressure ms=21531.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21531.5
+event stage=app type=pressure ms=21539.4 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=21539.5
+event stage=app type=pressure ms=21548.3 age-ms=1.07 window=own flags=0
+event stage=window method=pressure ms=21548.4
+event stage=app type=pressure ms=21555.8 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=21555.8
+event stage=app type=pressure ms=21564.0 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21564.1
+event stage=app type=appkit-defined ms=21568.7 age-ms=21.20 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21568.8
+event stage=app type=pressure ms=21571.9 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21572.0
+event stage=app type=pressure ms=21580.0 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=21580.0
+event stage=app type=pressure ms=21588.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21588.3
+event stage=app type=pressure ms=21600.4 age-ms=4.31 window=own flags=0
+event stage=window method=pressure ms=21600.5
+event stage=app type=pressure ms=21604.8 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=21604.9
+event stage=app type=pressure ms=21613.2 age-ms=0.69 window=own flags=0
+event stage=window method=pressure ms=21613.3
+event stage=app type=pressure ms=21621.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=21621.0
+event stage=app type=pressure ms=21629.1 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=21629.2
+event stage=app type=pressure ms=21637.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21637.2
+event stage=app type=pressure ms=21645.2 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21645.2
+event stage=app type=pressure ms=21653.5 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=21653.5
+event stage=app type=pressure ms=21661.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=21661.6
+event stage=app type=pressure ms=21669.8 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=21669.9
+event stage=app type=pressure ms=21677.8 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21677.9
+event stage=app type=appkit-defined ms=21682.4 age-ms=104.06 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21682.5
+event stage=app type=pressure ms=21686.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21686.1
+event stage=app type=pressure ms=21694.1 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=21694.2
+event stage=app type=pressure ms=21702.3 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=21702.4
+event stage=app type=pressure ms=21717.5 age-ms=7.44 window=own flags=0
+event stage=window method=pressure ms=21717.6
+event stage=app type=pressure ms=21718.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=21718.8
+event stage=app type=pressure ms=21730.2 age-ms=3.77 window=own flags=0
+event stage=window method=pressure ms=21730.3
+event stage=app type=pressure ms=21735.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=21735.0
+event stage=app type=pressure ms=21750.6 age-ms=7.91 window=own flags=0
+event stage=window method=pressure ms=21750.7
+event stage=app type=pressure ms=21751.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21751.3
+event stage=app type=pressure ms=21763.5 age-ms=4.47 window=own flags=0
+event stage=window method=pressure ms=21763.7
+event stage=app type=pressure ms=21767.5 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21767.6
+event stage=app type=pressure ms=21779.6 age-ms=4.41 window=own flags=0
+event stage=window method=pressure ms=21779.7
+event stage=app type=pressure ms=21783.8 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=21783.9
+event stage=app type=pressure ms=21791.7 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=21791.8
+event stage=app type=appkit-defined ms=21798.3 age-ms=35.28 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21798.3
+event stage=app type=pressure ms=21800.0 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=21800.0
+event stage=app type=pressure ms=21808.2 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=21808.2
+event stage=app type=pressure ms=21816.2 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21816.3
+event stage=app type=pressure ms=21824.4 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=21824.4
+event stage=app type=pressure ms=21834.0 age-ms=1.76 window=own flags=0
+event stage=window method=pressure ms=21834.1
+event stage=app type=pressure ms=21840.7 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21840.8
+event stage=app type=pressure ms=21848.8 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=21848.9
+event stage=app type=pressure ms=21857.1 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=21857.1
+event stage=app type=pressure ms=21865.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=21865.3
+event stage=app type=pressure ms=21873.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21873.4
+event stage=app type=pressure ms=21881.4 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=21881.4
+event stage=app type=pressure ms=21889.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21889.6
+event stage=app type=pressure ms=21899.2 age-ms=1.38 window=own flags=0
+event stage=window method=pressure ms=21899.3
+event stage=app type=pressure ms=21906.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=21906.1
+event stage=app type=pressure ms=21914.0 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=21914.0
+event stage=app type=appkit-defined ms=21914.9 age-ms=16.83 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=21914.9
+event stage=app type=pressure ms=21922.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21922.2
+event stage=app type=pressure ms=21933.2 age-ms=1.44 window=own flags=0
+event stage=window method=pressure ms=21933.3
+event stage=app type=pressure ms=21938.6 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=21938.7
+event stage=app type=pressure ms=21950.5 age-ms=1.32 window=own flags=0
+event stage=window method=pressure ms=21950.5
+event stage=app type=pressure ms=21955.0 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=21955.1
+event stage=app type=pressure ms=21962.8 age-ms=0.26 window=own flags=0
+event stage=window method=pressure ms=21962.8
+event stage=app type=pressure ms=21971.1 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=21971.1
+event stage=app type=pressure ms=21980.9 age-ms=1.28 window=own flags=0
+event stage=window method=pressure ms=21981.0
+event stage=app type=pressure ms=21987.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=21987.4
+event stage=app type=pressure ms=21995.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=21995.6
+event stage=app type=pressure ms=22003.6 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22003.6
+event stage=app type=pressure ms=22011.7 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22011.8
+event stage=app type=pressure ms=22020.0 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22020.1
+event stage=app type=pressure ms=22027.9 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=22028.0
+event stage=app type=pressure ms=22036.1 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=22036.1
+event stage=app type=appkit-defined ms=22037.4 age-ms=75.76 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22037.5
+event stage=app type=pressure ms=22044.3 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=22044.4
+event stage=app type=pressure ms=22052.5 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=22052.5
+event stage=app type=pressure ms=22066.3 age-ms=6.03 window=own flags=0
+event stage=window method=pressure ms=22066.4
+event stage=app type=pressure ms=22068.9 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22068.9
+event stage=app type=pressure ms=22082.7 age-ms=6.04 window=own flags=0
+event stage=window method=pressure ms=22082.8
+event stage=app type=pressure ms=22085.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=22085.4
+event stage=app type=pressure ms=22093.3 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22093.4
+event stage=app type=pressure ms=22101.3 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22101.4
+event stage=app type=pressure ms=22118.0 age-ms=0.57 window=own flags=0
+event stage=window method=pressure ms=22118.1
+event stage=app type=pressure ms=22126.1 age-ms=0.48 window=own flags=0
+event stage=window method=pressure ms=22126.2
+event stage=app type=pressure ms=22133.9 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22134.0
+event stage=app type=pressure ms=22142.1 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22142.1
+event stage=app type=pressure ms=22150.1 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=22150.1
+event stage=app type=pressure ms=22158.3 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22158.3
+event stage=app type=pressure ms=22166.3 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=22166.4
+event stage=app type=appkit-defined ms=22169.9 age-ms=104.10 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22169.9
+event stage=app type=pressure ms=22174.5 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=22174.5
+event stage=app type=pressure ms=22182.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22182.8
+event stage=app type=pressure ms=22190.7 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22190.8
+event stage=app type=pressure ms=22199.7 age-ms=0.57 window=own flags=0
+event stage=window method=pressure ms=22199.8
+event stage=app type=pressure ms=22207.4 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=22207.4
+event stage=app type=pressure ms=22217.8 age-ms=2.76 window=own flags=0
+event stage=window method=pressure ms=22217.9
+event stage=app type=pressure ms=22223.8 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=22223.8
+event stage=app type=pressure ms=22231.7 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=22231.7
+event stage=app type=pressure ms=22239.8 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22239.9
+event stage=app type=pressure ms=22247.8 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=22247.9
+event stage=app type=pressure ms=22256.1 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22256.1
+event stage=app type=pressure ms=22266.0 age-ms=2.11 window=own flags=0
+event stage=window method=pressure ms=22266.1
+event stage=app type=pressure ms=22272.5 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=22272.6
+event stage=app type=pressure ms=22280.6 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=22280.6
+event stage=app type=pressure ms=22288.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22288.6
+event stage=app type=pressure ms=22296.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22296.8
+event stage=app type=pressure ms=22305.0 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=22305.1
+event stage=app type=pressure ms=22313.1 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22313.1
+event stage=app type=pressure ms=22321.3 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=22321.4
+event stage=app type=pressure ms=22329.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=22329.4
+event stage=app type=pressure ms=22337.5 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22337.5
+event stage=app type=pressure ms=22345.6 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22345.7
+event stage=app type=appkit-defined ms=22349.2 age-ms=104.21 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22349.3
+event stage=app type=pressure ms=22353.8 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22353.9
+event stage=app type=pressure ms=22366.7 age-ms=5.09 window=own flags=0
+event stage=window method=pressure ms=22366.8
+event stage=app type=pressure ms=22370.4 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=22370.5
+event stage=app type=pressure ms=22378.4 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=22378.4
+event stage=app type=pressure ms=22386.4 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22386.5
+event stage=app type=pressure ms=22394.5 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22394.5
+event stage=app type=pressure ms=22402.7 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22402.8
+event stage=app type=pressure ms=22410.8 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22410.8
+event stage=app type=pressure ms=22418.9 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=22418.9
+event stage=app type=pressure ms=22427.0 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22427.0
+event stage=app type=pressure ms=22435.1 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22435.1
+event stage=app type=pressure ms=22443.3 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22443.3
+event stage=app type=pressure ms=22451.5 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=22451.5
+event stage=app type=pressure ms=22459.7 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22459.7
+event stage=app type=pressure ms=22467.9 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22467.9
+event stage=app type=pressure ms=22476.2 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=22476.3
+event stage=app type=pressure ms=22484.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=22484.2
+event stage=app type=pressure ms=22492.5 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=22492.5
+event stage=app type=pressure ms=22500.3 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22500.3
+event stage=app type=pressure ms=22517.2 age-ms=0.76 window=own flags=0
+event stage=window method=pressure ms=22517.3
+event stage=app type=pressure ms=22535.5 age-ms=1.41 window=own flags=0
+event stage=window method=pressure ms=22535.6
+event stage=app type=pressure ms=22547.0 age-ms=5.99 window=own flags=0
+event stage=window method=pressure ms=22547.2
+event stage=app type=pressure ms=22549.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=22549.5
+event stage=app type=pressure ms=22557.4 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22557.4
+event stage=app type=pressure ms=22565.8 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22565.9
+event stage=app type=pressure ms=22573.7 age-ms=0.29 window=own flags=0
+event stage=window method=pressure ms=22573.7
+event stage=app type=pressure ms=22582.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=22582.2
+event stage=app type=pressure ms=22590.0 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=22590.1
+event stage=app type=pressure ms=22598.4 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=22598.5
+event stage=app type=appkit-defined ms=22601.2 age-ms=6.16 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22601.3
+event stage=app type=pressure ms=22606.5 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=22606.5
+event stage=app type=pressure ms=22614.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22614.7
+event stage=app type=pressure ms=22622.7 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=22622.8
+event stage=app type=pressure ms=22630.8 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22630.9
+event stage=app type=pressure ms=22639.0 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22639.1
+event stage=app type=pressure ms=22646.9 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=22647.0
+event stage=app type=pressure ms=22655.1 age-ms=0.27 window=own flags=0
+event stage=window method=pressure ms=22655.1
+event stage=app type=pressure ms=22663.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22663.5
+event stage=app type=pressure ms=22671.5 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22671.6
+event stage=app type=pressure ms=22679.6 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=22679.6
+event stage=app type=pressure ms=22687.8 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=22687.9
+event stage=app type=pressure ms=22696.8 age-ms=1.25 window=own flags=0
+event stage=window method=pressure ms=22696.9
+event stage=app type=pressure ms=22704.1 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=22704.2
+event stage=app type=pressure ms=22712.3 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=22712.3
+event stage=app type=appkit-defined ms=22718.1 age-ms=39.75 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22718.1
+event stage=app type=pressure ms=22720.3 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22720.3
+event stage=app type=pressure ms=22728.5 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22728.5
+event stage=app type=pressure ms=22736.7 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22736.7
+event stage=app type=pressure ms=22748.8 age-ms=1.16 window=own flags=0
+event stage=window method=pressure ms=22748.9
+event stage=app type=pressure ms=22753.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=22753.2
+event stage=app type=pressure ms=22761.3 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=22761.3
+event stage=app type=pressure ms=22769.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22769.3
+event stage=app type=pressure ms=22777.3 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=22777.3
+event stage=app type=pressure ms=22785.6 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22785.6
+event stage=app type=pressure ms=22793.6 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22793.7
+event stage=app type=pressure ms=22801.8 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22801.8
+event stage=app type=pressure ms=22813.8 age-ms=4.27 window=own flags=0
+event stage=window method=pressure ms=22813.9
+event stage=app type=pressure ms=22818.3 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=22818.3
+event stage=app type=pressure ms=22826.2 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=22826.3
+event stage=app type=pressure ms=22834.4 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22834.4
+event stage=app type=pressure ms=22842.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22842.6
+event stage=app type=pressure ms=22850.7 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22850.7
+event stage=app type=pressure ms=22868.5 age-ms=1.58 window=own flags=0
+event stage=window method=pressure ms=22868.6
+event stage=app type=pressure ms=22875.5 age-ms=0.55 window=own flags=0
+event stage=window method=pressure ms=22875.6
+event stage=app type=pressure ms=22883.2 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=22883.3
+event stage=app type=pressure ms=22891.3 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22891.4
+event stage=app type=pressure ms=22899.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=22899.6
+event stage=app type=pressure ms=22907.7 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22907.7
+event stage=app type=pressure ms=22916.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=22916.2
+event stage=app type=pressure ms=22924.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=22924.1
+event stage=app type=pressure ms=22932.0 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22932.1
+event stage=app type=pressure ms=22940.2 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=22940.3
+event stage=app type=pressure ms=22948.5 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=22948.5
+event stage=app type=appkit-defined ms=22949.8 age-ms=4.79 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=22949.8
+event stage=app type=pressure ms=22956.6 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=22956.6
+event stage=app type=pressure ms=22965.4 age-ms=0.86 window=own flags=0
+event stage=window method=pressure ms=22965.5
+event stage=app type=pressure ms=22973.0 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=22973.1
+event stage=app type=pressure ms=22981.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=22981.1
+event stage=app type=pressure ms=22989.1 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=22989.2
+event stage=app type=pressure ms=22998.9 age-ms=1.27 window=own flags=0
+event stage=window method=pressure ms=22999.0
+event stage=app type=pressure ms=23005.4 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=23005.5
+event stage=app type=pressure ms=23013.5 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=23013.6
+event stage=app type=pressure ms=23021.7 age-ms=0.31 window=own flags=0
+event stage=window method=pressure ms=23021.7
+event stage=app type=pressure ms=23030.0 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=23030.0
+event stage=app type=pressure ms=23038.1 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=23038.2
+event stage=app type=pressure ms=23046.0 age-ms=0.32 window=own flags=0
+event stage=window method=pressure ms=23046.1
+event stage=app type=pressure ms=23054.3 age-ms=0.33 window=own flags=0
+event stage=window method=pressure ms=23054.4
+event stage=app type=pressure ms=23063.2 age-ms=1.10 window=own flags=0
+event stage=window method=pressure ms=23063.3
+event stage=app type=pressure ms=23070.7 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=23070.7
+event stage=app type=pressure ms=23078.9 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=23079.0
+event stage=app type=appkit-defined ms=23083.1 age-ms=4.72 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23083.1
+event stage=app type=pressure ms=23087.0 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=23087.0
+event stage=app type=pressure ms=23099.1 age-ms=4.47 window=own flags=0
+event stage=window method=pressure ms=23099.2
+event stage=app type=pressure ms=23103.4 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=23103.4
+event stage=app type=pressure ms=23111.5 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=23111.5
+event stage=app type=pressure ms=23119.4 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=23119.4
+event stage=app type=pressure ms=23127.6 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=23127.7
+event stage=app type=pressure ms=23135.9 age-ms=0.43 window=own flags=0
+event stage=window method=pressure ms=23135.9
+event stage=app type=pressure ms=23144.0 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=23144.0
+event stage=app type=pressure ms=23152.1 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=23152.2
+event stage=app type=pressure ms=23168.6 age-ms=0.69 window=own flags=0
+event stage=window method=pressure ms=23168.7
+event stage=app type=pressure ms=23184.7 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=23184.8
+event stage=app type=pressure ms=23201.1 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=23201.2
+event stage=app type=pressure ms=23217.3 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=23217.4
+event stage=app type=pressure ms=23236.1 age-ms=1.45 window=own flags=0
+event stage=window method=pressure ms=23236.2
+event stage=app type=pressure ms=23249.8 age-ms=0.40 window=own flags=0
+event stage=window method=pressure ms=23249.9
+event stage=app type=appkit-defined ms=23250.0 age-ms=38.30 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23250.0
+event stage=app type=pressure ms=23266.5 age-ms=0.65 window=own flags=0
+event stage=window method=pressure ms=23266.6
+event stage=app type=pressure ms=23282.5 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=23282.6
+event stage=app type=pressure ms=23298.7 age-ms=0.34 window=own flags=0
+event stage=window method=pressure ms=23298.8
+event stage=app type=pressure ms=23314.9 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=23315.0
+event stage=app type=pressure ms=23339.3 age-ms=0.37 window=own flags=0
+event stage=window method=pressure ms=23339.4
+event stage=app type=pressure ms=23363.8 age-ms=0.35 window=own flags=0
+event stage=window method=pressure ms=23363.8
+event stage=app type=appkit-defined ms=23383.7 age-ms=21.99 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23383.8
+event stage=app type=pressure ms=23388.3 age-ms=0.36 window=own flags=0
+event stage=window method=pressure ms=23388.3
+event stage=app type=pressure ms=23414.8 age-ms=1.64 window=own flags=0
+event stage=window method=pressure ms=23415.0
+event stage=app type=pressure ms=23447.1 age-ms=1.55 window=own flags=0
+event stage=window method=pressure ms=23447.3
+event stage=app type=pressure ms=23480.4 age-ms=1.57 window=own flags=0
+event stage=window method=pressure ms=23480.5
+event stage=app type=appkit-defined ms=23483.9 age-ms=21.12 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23484.0
+event stage=app type=pressure ms=23518.8 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=23518.9
+event stage=app type=pressure ms=23567.6 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=23567.7
+event stage=app type=appkit-defined ms=23585.8 age-ms=24.11 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23585.9
+event stage=app type=pressure ms=23632.8 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=23633.0
+event stage=app type=pressure ms=23714.1 age-ms=0.49 window=own flags=0
+event stage=window method=pressure ms=23714.2
+event stage=app type=appkit-defined ms=23734.8 age-ms=106.33 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=23734.8
+event stage=app type=pressure ms=23738.5 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=23738.5
+event stage=app type=pressure ms=23746.8 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=23746.8
+event stage=app type=pressure ms=23754.6 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=23754.7
+event stage=app type=pressure ms=23764.7 age-ms=1.10 window=own flags=0
+event stage=window method=pressure ms=23764.8
+event stage=app type=pressure ms=23770.9 age-ms=0.30 window=own flags=0
+event stage=window method=pressure ms=23770.9
+event stage=app type=pressure ms=23779.0 age-ms=0.24 window=own flags=0
+event stage=window method=pressure ms=23779.0
+event stage=app type=pressure ms=23787.0 age-ms=0.21 window=own flags=0
+event stage=window method=pressure ms=23787.1
+event stage=app type=pressure ms=23795.2 age-ms=0.22 window=own flags=0
+event stage=window method=pressure ms=23795.2
+event stage=app type=pressure ms=23803.5 age-ms=0.28 window=own flags=0
+event stage=window method=pressure ms=23803.5
+event stage=app type=pressure ms=23811.7 age-ms=0.41 window=own flags=0
+event stage=window method=pressure ms=23811.8
+event stage=app type=pressure ms=23820.0 age-ms=0.46 window=own flags=0
+event stage=window method=pressure ms=23820.0
+event stage=app type=pressure ms=23828.0 age-ms=0.44 window=own flags=0
+event stage=window method=pressure ms=23828.1
+event stage=app type=pressure ms=23836.2 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=23836.2
+event stage=app type=pressure ms=23844.2 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=23844.3
+event stage=app type=pressure ms=23852.4 age-ms=0.39 window=own flags=0
+event stage=window method=pressure ms=23852.4
+event stage=app type=pressure ms=23860.5 age-ms=0.38 window=own flags=0
+event stage=window method=pressure ms=23860.5
+event stage=app type=pressure ms=23868.9 age-ms=0.47 window=own flags=0
+event stage=window method=pressure ms=23868.9
+event stage=app type=pressure ms=23876.9 age-ms=0.42 window=own flags=0
+event stage=window method=pressure ms=23876.9
+event stage=app type=pressure ms=23885.1 age-ms=0.45 window=own flags=0
+event stage=window method=pressure ms=23885.1
+event stage=app type=pressure ms=23899.1 age-ms=0.54 window=own flags=0
+event stage=window method=pressure ms=23899.1
+event stage=app type=system-defined ms=23912.4 age-ms=0.73 window=none flags=0 subtype=7
+event stage=app type=left-up ms=23917.2 age-ms=0.29 window=own flags=0 at=182.50,372.11 clicks=0 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=3 cg-click-state=0 cg-continuous=0 cg-source-is-us=0 cg-window-is-ours=1 cg-y-sum=1112.0
+event stage=window method=left-up ms=23917.3
+event stage=app type=appkit-defined ms=23917.7 age-ms=0.72 window=own flags=0 subtype=21
+step name=key-repeat done=0 moves=256 drags=209 scrolls=0
+step name=title-drag
+step name=title-drag done=0 moves=0 drags=0 scrolls=0
+step name=focus
+step name=focus done=0 moves=0 drags=0 scrolls=0
+step name=frozen
+frozen step=main-thread-asleep
+frozen step=main-thread-awake server-moved-it=0 position-changes=0 first-after-s=0.0 moved-by=0,0 client-knows=1
+frozen step=events-drained client-knows=1
+notification name=NSWindowWillCloseNotification window=GRAPHYX event probe ms=4007.8
+notification name=NSWindowDidResignMainNotification window=GRAPHYX event probe ms=4010.0
+notification name=NSWindowDidResignKeyNotification window=GRAPHYX event probe ms=4010.7
+== exit 0

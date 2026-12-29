@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SkyLight: the window server's logic and its client half, clean-room BSD-2-Clause
+# C written from Docs/spec/windowserver.md (ADR-400, Docs/design/WINDOWSERVER.md).
+
+name    = "SkyLight"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "dylib"
+
+source_root = "PrivateFrameworks/SkyLight"
+sources = ["src/**.c", "src/**.h"]
+
+deps.internal = ["libSystem"]
+
+# The Darwin rows land with the platform packages (Docs/design/WINDOWSERVER-WORK.md):
+# until then nothing here needs or knows the target.
+targets = ["host"]
+
+[exports]
+libs = ["SkyLight.dylib"]
