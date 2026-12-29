@@ -15,10 +15,12 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/proc.h>
 #include <sys/resource.h>
 #include <sys/sysctl.h>
@@ -775,6 +777,85 @@ static int change_modes(int raw)
     }
 }
 
+/* A shell and its child both give the child its process group, and either may be the first.
+ * There is one group then, and a key for the foreground reaches the child (ADR-275). The
+ * child sleeps first, and its shell makes the group about when the last child woke up, so
+ * that the one interrupts the other. */
+static int new_groups(void)
+{
+    const char key = CTRL_C[0];
+    uint64_t *const woke =
+        mmap(NULL, sizeof(*woke), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    uint64_t wait = 200000;
+    int missed = 0;
+
+    if (woke == MAP_FAILED)
+        return 1;
+    signal(SIGINT, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+    for (int i = 0; i < 1000 && missed < 3; i++) {
+        uint64_t begin;
+        long limit;
+        int status;
+        pid_t child = fork();
+
+        if (child == 0) {
+            usleep(200);
+            *woke = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            setpgid(0, 0);
+            tcsetpgrp(0, getpid());
+            signal(SIGINT, SIG_DFL);
+            for (;;)
+                pause();
+        }
+        if (child < 0)
+            return 1;
+        begin = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + 40000 < begin + wait + i % 50 * 1000)
+            continue;
+        setpgid(child, child);
+        tcsetpgrp(0, child);
+        /* One that came before the child was ready for it is lost, so there are more. */
+        limit = now_ms() + LIMIT_MS / 10;
+        while (waitpid(child, &status, WNOHANG) == 0) {
+            if (now_ms() > limit) {
+                missed++;
+                kill(child, SIGKILL);
+                waitpid(child, &status, 0);
+                break;
+            }
+            ioctl(0, TIOCSTI, &key);
+            usleep(200);
+        }
+        tcsetpgrp(0, getpid());
+        if (*woke > begin && *woke - begin < 5000000)
+            wait = *woke - begin;
+    }
+    return missed;
+}
+
+static void check_new_groups(void)
+{
+    int master;
+    int status = -1;
+    pid_t child;
+
+    fflush(stdout);
+    child = forkpty(&master, NULL, NULL, NULL);
+    if (child == 0)
+        _exit(new_groups());
+    CHECK(child > 0);
+    terminal = master;
+    is_console = 0;
+    shown = mark = 0;
+    while (waitpid(child, &status, WNOHANG) == 0) {
+        shown = mark = 0;
+        pump();
+    }
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(master);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "read") == 0)
@@ -784,6 +865,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     check_pseudo_terminal();
+    check_new_groups();
     open_window();
     check_keys();
     leave_window();
