@@ -28,11 +28,15 @@ targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
 # interrupt pushes its frame below RSP and would overwrite a leaf function's
 # red-zone locals (an interrupt clobbered add_round_key's saved pointer during
 # BSD init). xnu's own units get this from -mkernel; forge does not pass it.
+# -mno-implicit-float, also from -mkernel: the compiler takes no vector register of
+# its own, to clear a buffer for instance. The kernel uses this library before it
+# turns the vector unit on (cchmac_init stopped the x86_64 boot), and the registers
+# belong to the program that runs. The files with vector code ask for it themselves.
 [flags.x86_64-graphyx]
-cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone"]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone", "-mno-implicit-float"]
 
 [flags.arm64-graphyx]
-cflags = ["-DKERNEL", "-D__KERNEL__", "-mbranch-protection=bti"]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-mbranch-protection=bti", "-mno-implicit-float"]
 
 [flags.riscv64-graphyx]
 cflags = ["-DKERNEL", "-D__KERNEL__"]

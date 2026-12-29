@@ -11,5 +11,10 @@ int apfs_host_check(const struct apfs_host *host, int read_only)
         return APFS_ERR_INVAL;
     if (!read_only && host->write_blocks == NULL)
         return APFS_ERR_INVAL;
+    /* A write host without a barrier cannot honour checkpoint ordering: a
+     * commit must be able to flush its data before the superblock points at
+     * it, so refuse to open for writing. */
+    if (!read_only && host->barrier == NULL)
+        return APFS_ERR_INVAL;
     return APFS_ERR_OK;
 }
