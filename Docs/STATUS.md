@@ -2800,3 +2800,11 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   itself could stay asleep after SIGCONT (ADR-203), and `sigsuspend` could return without a
   signal, after which the next job of the shell had every signal blocked (ADR-204).
   `processes` checks both.
+- libcc_kext (2026-12-29): two faults in AES-GCM that IPsec met. Decryption accepted any tag,
+  so ESP let changed packets in; `finalize` of the decryption mode now returns an error for a
+  wrong one. `ccgcm_inc_iv` failed after a reset, so ESP with the IV in the packet sent
+  nothing; it now counts on the IV of `ccgcm_init_with_iv`. The host suites `libcc_kext_gcm`
+  (75) and `libcc_kext_table` (64) check both, and `/bin/ipsec` sends through ESP on `lo0`:
+  the IVs follow each other, and a packet with one changed bit in its tag, text or IV does
+  not arrive. `Tests/boot/smoke-userland.sh` starts 18 programs. *Not yet:* a program that
+  does the same over IPv6; `esp6_input` calls the same functions.
