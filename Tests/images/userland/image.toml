@@ -56,6 +56,11 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/corefoundation" = "test-corefoundation"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
+"/bin/en0"        = "test-en0"
+
+[entitlements]
+# The IONetworkStack user client that names an interface en0 (ADR-381).
+"/bin/en0" = "Tests/images/userland/en0/en0.plist"
 
 [directories]
 "/dev"             = "755"

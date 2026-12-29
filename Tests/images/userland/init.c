@@ -17,7 +17,7 @@
 static const char *const programs[] = {
     "hello",          "hello-cli", "memory",     "threads",     "queues",   "images", "processes",
     "tmpfs",          "sh",        "shell-edit", "job-control", "sh-suite", "locale", "commands",
-    "corefoundation", "objc",      "bridge",
+    "corefoundation", "objc",      "bridge",     "en0",
 };
 
 /* Descriptors 0 to 2. A program that had the console as the terminal of its session
