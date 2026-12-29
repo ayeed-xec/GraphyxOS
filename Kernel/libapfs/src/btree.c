@@ -1300,7 +1300,7 @@ static int wr_finish_root(struct wr_state *s, struct apfs_btree *tree, uint16_t 
 
     *level_out = level;
     *oid_out = tree->root_oid;
-    if (!s->path[0].dirty && s->key_count == tree->key_count &&
+    if (!s->path[0].dirty && s->key_count == tree->key_count && s->node_count == tree->node_count &&
         s->longest_key == tree->longest_key && s->longest_val == tree->longest_val)
         return APFS_ERR_OK;
     e = r->e;
