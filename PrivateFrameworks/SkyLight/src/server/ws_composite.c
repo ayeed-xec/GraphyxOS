@@ -128,11 +128,30 @@ static enum ws_status plan_add(struct plan *plan, struct piece piece)
     return WS_OK;
 }
 
+// Once the front-to-back cut-out saving stops, every layer is painted over the whole
+// clip in ordinary back-to-front order instead of being cut into uncovered pieces.
+static enum ws_status plan_plain(struct plan *plan, size_t start, struct ws_rect clip,
+                                 size_t damage, const struct ws_layer *layers, size_t count)
+{
+    plan->count = start;
+    enum ws_status status = plan_add(plan, (struct piece){clip, damage, NO_LAYER, false});
+    for (size_t i = 0; i < count && status == WS_OK; i++) {
+        const struct ws_layer *layer = &layers[i];
+        if (layer->image.pixels == NULL || alpha_byte(layer->alpha) == 0)
+            continue;
+        struct ws_rect rect = ws_rect_intersect(clip, layer->bounds);
+        if (!ws_rect_empty(rect))
+            status = plan_add(plan, (struct piece){rect, damage, i, true});
+    }
+    return status;
+}
+
 // Lists the visible parts of the layers inside `clip`, front to back. `uncovered` is
 // working space, kept by the caller so that its memory serves every damage rectangle.
 static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, struct ws_rect clip,
                                 size_t damage, const struct ws_layer *layers, size_t count)
 {
+    size_t start = plan->count;
     ws_region_clear(uncovered);
     enum ws_status status = ws_region_add(uncovered, clip);
     for (size_t i = 0; i < count && uncovered->count > 0 && status == WS_OK; i++) {
@@ -141,7 +160,10 @@ static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, 
         if (layer->image.pixels == NULL || alpha == 0 ||
             ws_rect_empty(ws_rect_intersect(clip, layer->bounds)))
             continue;
-        bool covers = layer->opaque && alpha == 255 && uncovered->count <= UNCOVERED_MAX;
+        bool full = layer->opaque && alpha == 255;
+        if (full && uncovered->count > UNCOVERED_MAX)
+            return plan_plain(plan, start, clip, damage, layers, count);
+        bool covers = full;
         for (size_t r = 0; r < uncovered->count && status == WS_OK; r++) {
             struct ws_rect rect = ws_rect_intersect(uncovered->rects[r], layer->bounds);
             if (!ws_rect_empty(rect))
