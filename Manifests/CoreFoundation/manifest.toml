@@ -116,9 +116,40 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 # The properties of files and volumes, which the base answers from Swift.
 [[generate]]
-outputs = ["CFURLResource.c"]
+outputs = ["CFURLResource.m"]
 tool    = "forge"
-argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFURLResource.c", "$out"]
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFURLResource.m", "$out"]
+
+# CoreFoundation's side of the Objective-C runtime (ADR-272).
+[[generate]]
+outputs = ["CFBridgedClasses.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFBridgedClasses.h", "$out"]
+
+[[generate]]
+outputs = ["CFForwarding.S"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFForwarding.S", "$out"]
+
+[[generate]]
+outputs = ["NSBlock.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSBlock.m", "$out"]
+
+[[generate]]
+outputs = ["NSException.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSException.m", "$out"]
+
+[[generate]]
+outputs = ["NSObject.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSObject.m", "$out"]
+
+# The pin's .c files send messages, as Apple's build compiles them.
+[[file_flags]]
+files  = ["*.c"]
+cflags = ["-x", "objective-c", "-include", "CoreFoundation_Prefix.h"]
 
 [flags.x86_64-graphyx]
 cflags = [
@@ -129,15 +160,19 @@ cflags = [
     "-Wno-trigraphs",
     "-Wno-deprecated-declarations",
     "-DCF_BUILDING_CF=1",
+    "-DDEPLOYMENT_RUNTIME_OBJC=1",
+    "-DINCLUDE_OBJC=1",
+    "-DOS_OBJECT_USE_OBJC=0",
     "-DDEPLOYMENT_TARGET_MACOSX=1",
     "-DTARGET_OS_OSX=1",
     "-DTARGET_OS_MAC=1",
     "-DTARGET_OS_WASI=0",
     "-DTARGET_OS_DARWIN=1",
     "-DPTHREAD_DESTRUCTOR_ITERATIONS=4",
-    "-include", "CoreFoundation_Prefix.h",
 ]
+# The compiler names the class of a constant string ___CFConstantStringClassReference (ADR-272).
 ldflags = [
+    "-alias", "_OBJC_CLASS_$___NSCFConstantString", "___CFConstantStringClassReference",
     "-alias", "_kCFCalendarIdentifierBuddhist", "_kCFBuddhistCalendar",
     "-alias", "_kCFCalendarIdentifierChinese", "_kCFChineseCalendar",
     "-alias", "_kCFCalendarIdentifierGregorian", "_kCFGregorianCalendar",
@@ -248,15 +283,19 @@ cflags = [
     "-Wno-trigraphs",
     "-Wno-deprecated-declarations",
     "-DCF_BUILDING_CF=1",
+    "-DDEPLOYMENT_RUNTIME_OBJC=1",
+    "-DINCLUDE_OBJC=1",
+    "-DOS_OBJECT_USE_OBJC=0",
     "-DDEPLOYMENT_TARGET_MACOSX=1",
     "-DTARGET_OS_OSX=1",
     "-DTARGET_OS_MAC=1",
     "-DTARGET_OS_WASI=0",
     "-DTARGET_OS_DARWIN=1",
     "-DPTHREAD_DESTRUCTOR_ITERATIONS=4",
-    "-include", "CoreFoundation_Prefix.h",
 ]
+# The compiler names the class of a constant string ___CFConstantStringClassReference (ADR-272).
 ldflags = [
+    "-alias", "_OBJC_CLASS_$___NSCFConstantString", "___CFConstantStringClassReference",
     "-alias", "_kCFCalendarIdentifierBuddhist", "_kCFBuddhistCalendar",
     "-alias", "_kCFCalendarIdentifierChinese", "_kCFChineseCalendar",
     "-alias", "_kCFCalendarIdentifierGregorian", "_kCFGregorianCalendar",
@@ -384,4 +423,5 @@ internal = [
     "objc4-headers",
     "libcxx-headers",
     "libSystem",
+    "objc4",
 ]

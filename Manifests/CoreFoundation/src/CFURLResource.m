@@ -15,6 +15,8 @@
  * Launch Services gives, is not available: the call succeeds with NULL.
  */
 
+#include "CoreFoundation_Prefix.h"
+
 #include "CFInternal.h"
 #include "CFRuntime_Internal.h"
 #include <CoreFoundation/CFURLPriv.h>

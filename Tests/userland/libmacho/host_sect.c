@@ -94,7 +94,7 @@ static int check_file(const char *path)
         return 1;
     }
 
-    seg = getsegmentdata((struct mach_header *)mh, "__TEXT", &segsize);
+    seg = getsegmentdata(mh, "__TEXT", &segsize);
     if (seg == NULL || segsize == 0 || seg != buf) {
         fprintf(stderr, "%s: getsegmentdata __TEXT mismatch\n", path);
         free(buf);

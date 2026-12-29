@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the runtime runs its own static initializers, and has none. ld64 makes an
+# empty __init_offsets then; ld64.lld leaves the section out and gives the symbols
+# for its edges the address -1, which no fixup can hold. The section is looked up
+# in the library's header instead, which says the same with either linker.
+diff --git a/runtime/objc-os.mm b/runtime/objc-os.mm
+--- a/runtime/objc-os.mm
++++ b/runtime/objc-os.mm
+@@ -699,10 +699,11 @@ public:
+ };
+ 
+ static const uint32_t *getLibobjcInitializerOffsets(size_t *outCount) {
+-    extern const uint32_t sectionStart  __asm("section$start$__TEXT$__init_offsets");
+-    extern const uint32_t sectionEnd  __asm("section$end$__TEXT$__init_offsets");
+-    *outCount = &sectionEnd - &sectionStart;
+-    return &sectionStart;
++    unsigned long size = 0;
++    uint8_t *offsets = getsectiondata(&_mh_dylib_header,
++                                      "__TEXT", "__init_offsets", &size);
++    *outCount = offsets ? size / sizeof(uint32_t) : 0;
++    return (const uint32_t *)offsets;
+ }
+ 
+ 

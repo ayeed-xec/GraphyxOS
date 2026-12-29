@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# operator new and delete with a type descriptor, from src/vendor/apple/shims.cpp.
+# macOS has them in this library; upstream's lists do not. dyld looks for the
+# first two in every program that has a weak definition of its own.
+__ZnwmSt19__type_descriptor_t
+__ZnamSt19__type_descriptor_t
+__ZnwmRKSt9nothrow_tSt19__type_descriptor_t
+__ZnamRKSt9nothrow_tSt19__type_descriptor_t
+__ZdlPvSt19__type_descriptor_t
+__ZdaPvSt19__type_descriptor_t
+__ZdlPvRKSt9nothrow_tSt19__type_descriptor_t
+__ZdaPvRKSt9nothrow_tSt19__type_descriptor_t
+__ZdlPvmSt19__type_descriptor_t
+__ZdaPvmSt19__type_descriptor_t

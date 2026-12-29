@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned objc4 tree takes, applied in order.
+
+0001-no-rosetta.patch
+0002-swift-refcounting-by-name.patch
+0003-arm64-isa-for-macos.patch
+0004-init-offsets-from-the-header.patch

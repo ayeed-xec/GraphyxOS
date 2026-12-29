@@ -95,7 +95,7 @@ for arch in "$@"; do
 		'^init: queues exited with 0$' \
 		'^images: 12 checks, 0 failed$' \
 		'^init: images exited with 0$' \
-		'^processes: 10 checks, 0 failed$' \
+		'^processes: 12 checks, 0 failed$' \
 		'^init: processes exited with 0$' \
 		'^tmpfs: [0-9]+ checks, 0 failed$' \
 		'^init: tmpfs exited with 0$' \
@@ -114,7 +114,11 @@ for arch in "$@"; do
 		'^init: commands exited with 0$' \
 		'^corefoundation: [0-9]+ checks, 0 failed$' \
 		'^init: corefoundation exited with 0$' \
-		'^init: 0 of 15 programs failed$' \
+		'^objc: [0-9]+ checks, 0 failed$' \
+		'^init: objc exited with 0$' \
+		'^bridge: [0-9]+ checks, 0 failed$' \
+		'^init: bridge exited with 0$' \
+		'^init: 0 of 17 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

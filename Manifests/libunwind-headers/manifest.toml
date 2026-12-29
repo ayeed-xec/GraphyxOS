@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers of the unwinder that the macOS SDK has in usr/include: libunwind.h,
+# unwind.h and what they include, from the tree that libunwind builds from. objc4
+# reads them before libunwind builds, so they are a component of their own
+# (ADR-90). mach-o/compact_unwind_encoding.h stays with libcxx-headers.
+name    = "libunwind-headers"
+layer   = "foundation"
+license = "Apache-2.0 WITH LLVM-exception"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libunwind"
+install_list = "Manifests/libunwind-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

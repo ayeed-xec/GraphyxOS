@@ -4,7 +4,10 @@
 # /usr/lib/libc++.1.dylib: the C++ standard library of every program
 # (ADR-196), built as upstream's CMakeLists builds the shared library with its
 # Apple cache file: C++23, exceptions and RTTI on, ABI version 1. It re-exports
-# libc++abi, as macOS's does, so -lc++ is enough to link a program. Left out:
+# libc++abi, as macOS's does, so -lc++ is enough to link a program.
+# LIBCXX_BUILDING_LIBCXXABI is upstream's word for that: the handlers of
+# terminate and new, the standard exceptions and std::type_info are libc++abi's
+# alone, so a program and the Objective-C runtime set the same handler. Left out:
 # - src/new.cpp: operator new and delete are libc++abi's
 #   (LIBCXX_ENABLE_NEW_DELETE_DEFINITIONS off, the "nonew" of the ABI lists);
 # - src/experimental/* and src/pstl/*: upstream's libc++experimental.a;
@@ -90,16 +93,19 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 cflags = [
     "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
+    "-DLIBCXX_BUILDING_LIBCXXABI",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
     "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
+    "-DLIBCXX_BUILDING_LIBCXXABI",
 ]
 
 [exports]
 libs = ["libc++.1.dylib"]
+lib_links = ["libc++.dylib"]
 
 [deps]
 internal = [

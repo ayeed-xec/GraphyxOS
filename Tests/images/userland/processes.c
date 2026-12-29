@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "check.h"
@@ -71,6 +72,88 @@ static int says(char *const *arguments, const char *wanted)
     return error == 0 && end_of(child) == 0 && strcmp(text, wanted) == 0;
 }
 
+/* A process that stops itself runs on each time its parent continues it, however soon
+ * after the stop that is (ADR-203). The parent asks without a pause, to be early. */
+static int continues(int times)
+{
+    time_t limit = time(NULL) + 30;
+    pid_t child = fork();
+    pid_t changed;
+    int status;
+
+    if (child == 0) {
+        while (times-- > 0)
+            kill(getpid(), SIGSTOP);
+        _exit(0);
+    }
+    while ((changed = waitpid(child, &status, WUNTRACED | WNOHANG)) >= 0) {
+        if (changed == child && !WIFSTOPPED(status))
+            return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        if (changed == child) {
+            kill(child, SIGCONT);
+            limit = time(NULL) + 30;
+        }
+        else if (time(NULL) > limit) {
+            printf("processes: a continued process does not run\n");
+            kill(child, SIGKILL);
+            waitpid(child, NULL, 0);
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static volatile sig_atomic_t handled;
+
+static void on_signal(int signal)
+{
+    (void)signal;
+    handled = 1;
+}
+
+/* sigsuspend() sleeps on when a child stops whose parent does not want to hear of it, and
+ * returns after the handler of a signal has run, with the mask it had (ADR-204). */
+static int suspends(void)
+{
+    struct sigaction quiet = {.sa_handler = on_signal, .sa_flags = SA_NOCLDSTOP}, old_act;
+    struct sigaction call = {.sa_handler = on_signal};
+    sigset_t blocked, old_mask, mask;
+    pid_t stops, calls;
+    int early;
+
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGCHLD);
+    sigaddset(&blocked, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &blocked, &old_mask);
+    sigaction(SIGCHLD, &quiet, &old_act);
+    sigaction(SIGUSR1, &call, NULL);
+    stops = fork();
+    if (stops == 0) {
+        usleep(100000);
+        kill(getpid(), SIGSTOP);
+        _exit(0);
+    }
+    calls = fork();
+    if (calls == 0) {
+        usleep(500000);
+        kill(getppid(), SIGUSR1);
+        for (;;)
+            pause();
+    }
+    handled = 0;
+    sigsuspend(&old_mask);
+    early = !handled;
+    sigprocmask(SIG_SETMASK, NULL, &mask);
+    kill(stops, SIGKILL);
+    kill(calls, SIGKILL);
+    waitpid(stops, NULL, 0);
+    waitpid(calls, NULL, 0);
+    sigaction(SIGCHLD, &old_act, NULL);
+    signal(SIGUSR1, SIG_DFL);
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
+    return !early && sigismember(&mask, SIGCHLD) && sigismember(&mask, SIGUSR1);
+}
+
 int main(int argc, char **argv)
 {
     char *const hello[] = {"/bin/hello", "x", NULL};
@@ -116,5 +199,7 @@ int main(int argc, char **argv)
     if (child == 0)
         abort();
     CHECK(end_of(child) == 128 + SIGABRT);
+    CHECK(continues(1000));
+    CHECK(suspends());
     return finish("processes");
 }

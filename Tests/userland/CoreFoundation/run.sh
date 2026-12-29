@@ -8,7 +8,7 @@
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 #      and version 150.0.0 (current and compatibility);
-#   2. loads exactly libicucore and libSystem.B, whose members come with it;
+#   2. loads exactly libicucore, libobjc and libSystem.B, whose members come with it;
 #   3. links completely: a staged sysroot dylib exports every undefined symbol;
 #   4. exports exactly the symbols in Docs/spec/CoreFoundation-exports.md;
 #   5. exports a core set of the public API;
@@ -61,12 +61,13 @@ loads() {
     local headers load count
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     count=$(grep -c 'cmd LC_LOAD_DYLIB' <<<"$headers" || true)
-    if [ "$count" -ne 2 ]; then
+    if [ "$count" -ne 3 ]; then
         echo "LC_LOAD_DYLIB count: $count"
         return 1
     fi
     load=$(grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers") || return 1
     grep -q 'name /usr/lib/libicucore.A.dylib ' <<<"$load" &&
+        grep -q 'name /usr/lib/libobjc.A.dylib ' <<<"$load" &&
         grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load"
 }
 
@@ -223,7 +224,7 @@ for arch in x86_64 arm64; do
     fi
     dylib=$out/$arch-graphyx/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
     check "$arch: identity" identity "$dylib"
-    check "$arch: loads only libicucore and libSystem.B" loads "$dylib"
+    check "$arch: loads only libicucore, libobjc and libSystem.B" loads "$dylib"
     check "$arch: links completely" links_completely "$dylib" "$out/$arch-graphyx"
     check "$arch: exports match Docs/spec/CoreFoundation-exports.md" export_list "$arch" "$dylib"
     check "$arch: core exports" core_exports "$dylib"

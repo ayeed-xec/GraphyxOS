@@ -86,10 +86,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -110,10 +110,10 @@ Tests/apps/cf-string/run-host.sh
 step "host-tool tests"
 Tests/tools/run.sh
 
-step "bench-compare: a slowdown must repeat to fail"
+step "bench-compare: a slowdown fails, one odd run does not"
 bash Tests/gates/bench-compare-test.sh
 
-step "bench-floor: a ratio under its stored floor twice must fail"
+step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
 step "check-bti: a global arm64 function without a landing pad must fail"
@@ -283,6 +283,9 @@ bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 step "libc++ and libc++abi export exactly the names of LLVM's ABI lists"
 bash Tools/ci/libcxx-exports.sh --build-dir "$ROOT/build"
 
+step "libobjc exports exactly the names of Docs/spec/libobjc-exports.md and of its link stub"
+bash Tools/ci/objc-exports.sh --build-dir "$ROOT/build"
+
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
 # the build's own copies left as linked. A flipped byte then has to make
@@ -420,6 +423,37 @@ build_userland() {
     cp "$userland/root.img" "$boot_out/userland.img"
 }
 
+# Apple's tests of the Objective-C runtime (ADR-271), for Tests/boot/smoke-objc.sh:
+# Tools/objctest compiles them against the SDK, forge puts them on a volume. The two
+# volumes have their system libraries in common, and a trust cache has a hash once.
+build_objc_suite() {
+    local report suite hash _
+    declare -A seen=()
+    "$FORGE" sdk -t "$arch-graphyx"
+    Tools/objctest/build.sh --out "$tc_run/objctest"
+    "$tc_run/objctest" --arch "$arch" --tests Libraries/objc4/test \
+        --sdk "$PWD/build/$arch-graphyx/sysroot" \
+        --known Tests/conformance/objc4/known-failures.txt \
+        --include Tests/conformance/objc4/include \
+        --out "$tc_run/objc-suite" --jobs "$(nproc)"
+    report=$("$FORGE" image -t "$arch-graphyx" --add "$tc_run/objc-suite/root" objc-suite 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    suite=${report##* Mach-O files, }
+    suite=${suite%/root.img}
+    for hash in "${userland_cdhashes[@]}"; do
+        seen[$hash]=1
+    done
+    while read -r hash _; do
+        [ -z "${seen[$hash]:-}" ] || continue
+        userland_cdhashes+=(--cdhash "$hash")
+    done <"$suite/cdhashes"
+    cp "$suite/root.img" "$boot_out/objc-suite.img"
+}
+
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
 # It writes the headers of the DriverKit classes the families have (ADR-201).
 iig=$(mktemp -d "$out_base/iig.XXXXXX")/iig
@@ -520,6 +554,7 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
+        build_objc_suite
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
             --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \
@@ -649,6 +684,7 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
+        build_objc_suite
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
             --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \

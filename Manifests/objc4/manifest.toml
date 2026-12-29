@@ -1,23 +1,149 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# /usr/lib/libobjc.A.dylib: the Objective-C runtime, from Apple's objc4 (ADR-05,
+# ADR-270). Sources, settings, versions and the list of hidden names are those of
+# the target "objc" of objc.xcodeproj, Release, for macOS. Its sources that
+# compile to nothing on these two architectures (i386, armv7, the simulators)
+# are left out, as is objc-probes.d, for which include/objc-probes.h stands.
+# libc++ is headers here, as in Apple's target, so its -fno-exceptions paths
+# abort without the message that only libc++.1.dylib can print. The library has no static initializer:
+# libSystem starts it through libdispatch before any initializer runs. Its tables
+# of settings are constant only when the compiler may work strlen out (-fbuiltin).
 name    = "objc4"
 layer   = "foundation"
-license = "BSD-2-Clause"
-state   = "incomplete"
-kind    = "static-lib"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+source_root = "Libraries/objc4"
 
-# Our own substrates only: the message-send assembly and the ISA header they are
-# written against. Libraries/objc4 is the pristine tree this is derived from
-# and is never built (VENDORS pins it): objc-runtime-new.mm and its
-# C++ headers need the Darwin SDK and a C++ front end, so the runtime proper is
-# adopted in slices -- the messengers first, then the cache and class tables.
-sources = ["asm/**.s", "asm/**.S", "include/**.h"]
+sources = [
+    "runtime/hashtable2.mm",
+    "runtime/maptable.mm",
+    "runtime/objc-auto.mm",
+    "runtime/objc-cache.mm",
+    "runtime/objc-class.mm",
+    "runtime/objc-errors.mm",
+    "runtime/objc-exception.mm",
+    "runtime/objc-file.mm",
+    "runtime/objc-initialize.mm",
+    "runtime/objc-layout.mm",
+    "runtime/objc-load.mm",
+    "runtime/objc-loadmethod.mm",
+    "runtime/objc-lockdebug.mm",
+    "runtime/objc-magicsel.m",
+    "runtime/objc-runtime-new.mm",
+    "runtime/objc-runtime.mm",
+    "runtime/retain-release-helpers-arm64.s",
+    "runtime/objc-sel.mm",
+    "runtime/objc-sync.mm",
+    "runtime/objc-typeencoding.mm",
+    "runtime/Object.mm",
+    "runtime/Protocol.mm",
+    "runtime/Messengers.subproj/objc-msg-x86_64.s",
+    "runtime/objc-accessors.mm",
+    "runtime/objc-references.mm",
+    "runtime/objc-os.mm",
+    "runtime/objc-block-trampolines.mm",
+    "runtime/objc-sel-table.s",
+    "runtime/objc-weak.mm",
+    "runtime/Messengers.subproj/objc-msg-arm64.s",
+    "runtime/NSObject.mm",
+    "runtime/objc-opt.mm",
+    "runtime/objc-zalloc.mm",
+]
 
-deps.internal = []
+install_name          = "/usr/lib/libobjc.A.dylib"
+current_version       = "228.0.0"
+compatibility_version = "1.0.0"
+stub                  = "libobjc.tbd"
+unexported_symbols    = ["Libraries/objc4/unexported_symbols", "Manifests/objc4/unexported_symbols"]
 
-targets = ["host"]
+include_dirs    = ["runtime"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["objc-probes.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/objc4/include/objc-probes.h", "$out"]
+
+[[generate]]
+outputs = ["ptrauth.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/objc4/include/ptrauth.h", "$out"]
+
+[[generate]]
+outputs = ["CrashReporterClient.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libCrashReporterClient/include/CrashReporterClient.h", "$out"]
+
+[[generate]]
+outputs = ["os/feature_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libmalloc/include/os/feature_private.h", "$out"]
+
+# LLVM takes C++20 to have modules, where Apple's compiler asks for -fmodules, and then
+# <objc/Protocol.h> declares no superclass and the class Protocol is a root class.
+[[file_flags]]
+files  = ["**.mm"]
+cflags = ["-std=gnu++20", "-Xclang", "-fno-cxx-modules", "-fno-rtti", "-fno-exceptions", "-fno-sized-deallocation", "-D_LIBCPP_VISIBLE=", "-D_LIBCPP_VERBOSE_ABORT(...)=__builtin_abort()"]
+
+# The two files the target builds with exceptions.
+[[file_flags]]
+files  = ["runtime/objc-auto.mm", "runtime/objc-exception.mm"]
+cflags = ["-fexceptions"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-fhosted", "-fbuiltin",
+    "-Os", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
+    "-fstrict-aliasing", "-momit-leaf-frame-pointer", "-fdollars-in-identifiers",
+    "-fblocks", "-fobjc-exceptions", "-fobjc-legacy-dispatch",
+    "-fno-objc-convert-messages-to-runtime-calls",
+    "-DNDEBUG=1", "-DOS_OBJECT_USE_OBJC=0",
+    "-Wno-availability", "-Wno-deprecated-declarations", "-Wno-deprecated-objc-isa-usage",
+    "-Wno-cast-of-sel-type",
+]
+ldflags = ["-init_offsets", "-sectalign", "__DATA", "__objc_data", "0x1000"]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-fhosted", "-fbuiltin",
+    "-Os", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
+    "-fstrict-aliasing", "-momit-leaf-frame-pointer", "-fdollars-in-identifiers",
+    "-fblocks", "-fobjc-exceptions",
+    "-fno-objc-convert-messages-to-runtime-calls",
+    "-DNDEBUG=1", "-DOS_OBJECT_USE_OBJC=0",
+    "-Wno-availability", "-Wno-deprecated-declarations", "-Wno-deprecated-objc-isa-usage",
+    "-Wno-cast-of-sel-type",
+]
+ldflags = ["-init_offsets", "-sectalign", "__DATA", "__objc_data", "0x1000"]
 
 [exports]
-headers = ["include/**.h"]
-libs    = ["libobjc4.a"]
+libs = ["libobjc.A.dylib"]
+lib_links = ["libobjc.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "AppleFeatures",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libSystem-headers",
+    "libsystem_m-headers",
+    "libcxx-headers",
+    "libunwind-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "libCrashReporterClient",
+    "libcxxabi",
+    "libSystem",
+]

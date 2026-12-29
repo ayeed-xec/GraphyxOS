@@ -305,59 +305,45 @@ jobs:
           # sources nothing else.
           git archive "$parent" Kernel/libcc_kext Tests/host \
             | tar -x -C .scratch/bench/parent-src
-          # One benchmark run: <source tree> <json name> <build dir name>.
-          run_bench() {
-            BENCH_JSON="$PWD/.scratch/bench/$2.json" \
-              BUILD_DIR="$PWD/.scratch/bench/$3" \
+          # Each side is built once, then started many times: one process is
+          # not a measurement (Tools/ci/bench-compare.sh). The two sides use
+          # names of equal length, because the environment's length moves the
+          # initial stack, which the AES block rows feel.
+          build_bench() { # <source tree> <side>
+            BENCH_JSON="$PWD/.scratch/bench/$2-build.json" \
+              BUILD_DIR="$PWD/.scratch/bench/$2-build" \
               bash "$1/Tests/host/libcc_kext_bench/run.sh"
           }
-          # The two sides use names of equal length: the benchmark binary
-          # inherits BENCH_JSON and BUILD_DIR, and a length difference moves
-          # the initial stack by a 16-byte boundary, changing the timing of a
-          # latency-bound primitive by a noticeable fraction for reasons
-          # unrelated to the code under test.
-          run_bench .scratch/bench/parent-src old1 old1-build
-          run_bench . new1 new1-build
-          # One flagged primitive is a strike, not a verdict: the comparison
-          # exits 2 and the benchmarks are rerun once in the opposite order
-          # (head first), because drift that follows the run order -- a warm
-          # cache, a throttled core -- is not a regression. 1 is a defect
-          # (a lost primitive, a row without an OpenSSL ratio) and fails here.
-          rc=0
-          bash Tools/ci/bench-compare.sh .scratch/bench/old1.json .scratch/bench/new1.json || rc=$?
-          if [ "$rc" -ne 2 ]; then
-            exit "$rc"
-          fi
-          run_bench . new2 new2-build
-          run_bench .scratch/bench/parent-src old2 old2-build
-          bash Tools/ci/bench-compare.sh .scratch/bench/old1.json .scratch/bench/new1.json \
-            .scratch/bench/old2.json .scratch/bench/new2.json
+          build_bench .scratch/bench/parent-src old
+          build_bench . new
+          mkdir .scratch/bench/old .scratch/bench/new
+          # The sides take turns and swap places every round, so load or
+          # clock drift during the step falls on both.
+          for run in $(seq 11 27); do
+            order="old new"
+            [ $((run % 2)) -eq 0 ] || order="new old"
+            for side in $order; do
+              LIBCC_KEXT_BENCH_JSON="$PWD/.scratch/bench/$side/$run.json" \
+                "$PWD/.scratch/bench/$side-build/bench" >".scratch/bench/$side-$run.log"
+            done
+          done
+          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'
         run: |
           set -euo pipefail
-          floors=Tests/host/libcc_kext_bench/floors.txt
-          arch=$(uname -m)
-          # Below a floor once is a strike, as in the step above: the head is
-          # measured a second time and only a row low in both runs fails.
-          rc=0
-          bash Tools/ci/bench-floor.sh "$floors" "$arch" .scratch/bench/new1.json || rc=$?
-          if [ "$rc" -ne 2 ]; then
-            exit "$rc"
-          fi
-          BENCH_JSON="$PWD/.scratch/bench/floor.json" \
-            BUILD_DIR="$PWD/.scratch/bench/floor-build" \
-            bash Tests/host/libcc_kext_bench/run.sh
-          bash Tools/ci/bench-floor.sh "$floors" "$arch" .scratch/bench/new1.json \
-            .scratch/bench/floor.json
+          bash Tools/ci/bench-floor.sh Tests/host/libcc_kext_bench/floors.txt \
+            "$(uname -m)" .scratch/bench/new
 
       - name: Store the benchmark result
         if: matrix.bench == '1'
         uses: actions/upload-artifact@v4
         with:
           name: libcc_kext-bench-${{ github.sha }}
-          path: .scratch/bench/new1.json
+          path: |
+            .scratch/bench/old/
+            .scratch/bench/new/
           if-no-files-found: error
 
   freestanding-gcc:

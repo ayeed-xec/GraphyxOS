@@ -87,6 +87,7 @@ comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem
 comp  Libraries/libSystem-headers
 comp  Libraries/objc4
+comp  Libraries/objc4-trampolines
 comp  Libraries/dyld
 comp  Libraries/Libc
 comp  Libraries/libc_dyld
@@ -155,6 +156,7 @@ comp  Libraries/libmalloc-headers
 comp  Libraries/libplatform-headers
 comp  Libraries/libpthread-headers
 comp  Libraries/objc4-headers
+comp  Libraries/libunwind-headers
 
 group Frameworks
 comp  Frameworks/AppKit
@@ -196,6 +198,7 @@ part  Tools/kernelcache
 comp  Tools/mig
 comp  Tools/xnu-setup
 part  Tools/forge
+part  Tools/objctest
 part  Tools/tcsign
 group Tools/toolchain
 part  Tools/toolchain/buildtools
@@ -213,6 +216,7 @@ dir   Tests
 part  Tests/apps
 part  Tests/boot
 dir   Tests/conformance
+part  Tests/conformance/objc4
 part  Tests/fixtures
 part  Tests/gates
 part  Tests/host

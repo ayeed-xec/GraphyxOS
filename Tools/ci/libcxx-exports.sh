@@ -6,7 +6,9 @@
 # (ADR-196). libc++.1.dylib re-exports libc++abi.dylib, so a name of the ABI
 # list may come from either; an export of libc++.1.dylib that the list does not
 # name is an accident that a program could come to depend on. libc++abi exports
-# exactly the names of its .exp lists.
+# exactly the names of its .exp lists, upstream's and the one of ours for the
+# typed operator new and delete, which upstream compiles and does not list.
+# No name may be in both: a second std::set_terminate would set a second handler.
 #
 # The x86_64 list of LLVM 21.1.6 is older than its source, as its README warns:
 # abi/CHANGELOG.TXT adds the names of two changes that the list never got. An
@@ -78,7 +80,7 @@ for arch in "${archs[@]}"; do
         fi
     done <"$list" | LC_ALL=C sort -u >"$work/list"
     # personality-sjlj.exp is for 32-bit ARM.
-    for exp in "$root"/Libraries/libcxxabi/lib/*.exp; do
+    for exp in "$root"/Libraries/libcxxabi/lib/*.exp "$root"/Manifests/libcxxabi/*.exp; do
         case ${exp##*/} in
         personality-sjlj.exp) continue ;;
         esac
@@ -93,9 +95,11 @@ for arch in "${archs[@]}"; do
     LC_ALL=C comm -23 "$work/cxx" "$work/list" | LC_ALL=C comm -23 - "$work/added" >"$work/extra"
     LC_ALL=C comm -23 "$work/exp" "$work/abi" >"$work/abi-lost"
     LC_ALL=C comm -13 "$work/exp" "$work/abi" >"$work/abi-extra"
+    LC_ALL=C comm -12 "$work/cxx" "$work/abi" >"$work/twice"
     before=$failed
     report "$arch: in LLVM's ABI list, not exported" "$work/lost"
     report "$arch: libc++ exports it, LLVM's ABI list does not name it" "$work/extra"
+    report "$arch: libc++ defines it again, it is libc++abi's" "$work/twice"
     report "$arch: in libc++abi's lists, not exported" "$work/abi-lost"
     report "$arch: libc++abi exports it, no list names it" "$work/abi-extra"
     if [ "$failed" = "$before" ]; then

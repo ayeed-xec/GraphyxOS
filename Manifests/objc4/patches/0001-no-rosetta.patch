@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: nothing translates x86_64 programs on GRAPHYX, and Apple does not publish
+# libRosetta or its headers. The runtime asks it only how to read another
+# thread's program counter when the kernel lacks restartable ranges.
+diff --git a/runtime/objc-config.h b/runtime/objc-config.h
+--- a/runtime/objc-config.h
++++ b/runtime/objc-config.h
+@@ -368,7 +368,7 @@
+ // other platforms. visionOS sets TARGET_OS_IOS in the internal SDK so we need
+ // to explicitly exclude that
+ #if   (TARGET_OS_OSX || TARGET_OS_IOS) && !TARGET_OS_VISION && !TARGET_OS_SIMULATOR
+-#define OBJC_USE_ROSETTA 1
++#define OBJC_USE_ROSETTA 0
+ #else
+ #define OBJC_USE_ROSETTA 0
+ #endif

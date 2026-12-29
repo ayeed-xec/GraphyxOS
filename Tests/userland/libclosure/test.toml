@@ -9,4 +9,4 @@ name    = "libclosure"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 1800
-expect  = "libclosure: 10 passed, 0 failed"
+expect  = "libclosure: 12 passed, 0 failed"
