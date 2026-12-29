@@ -26,6 +26,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 KERNEL=""
 RAMDISK=""
 DISKS=()
+NIC=0
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -46,7 +47,7 @@ usage() {
 	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
-	echo "                  [--disk IMAGE]... [--timeout SECONDS]" >&2
+	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
 	exit 2
 }
@@ -58,6 +59,7 @@ while [[ $# -gt 0 ]]; do
 	--ramdisk) RAMDISK="$2" ;;
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
+	--nic) NIC=1 ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -123,6 +125,9 @@ for disk in "${DISKS[@]+"${DISKS[@]}"}"; do
 	id=nvme$((${#disk_opt[@]} / 4))
 	disk_opt+=(-drive "if=none,id=$id,format=raw,file=$disk" -device "nvme,drive=$id,serial=$id")
 done
+# A QEMU e1000e (Intel 82574L) on the PCIe root, for the IO82574L driver.
+nic_opt=()
+[[ $NIC = 1 ]] && nic_opt=(-device e1000e)
 [[ ! -e "$OUT" ]] || {
 	echo "run-xnu-arm64.sh: $OUT exists; every run gets a new directory" >&2
 	exit 2
@@ -209,7 +214,8 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-device virtio-blk-device,drive=hd0 \
 	-device virtio-rng-device \
 	${QEMU_ARGS:+$QEMU_ARGS} \
-	"${disk_opt[@]}" &
+	"${disk_opt[@]}" \
+	"${nic_opt[@]}" &
 QEMU=$!
 
 found=0

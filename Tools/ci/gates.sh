@@ -379,8 +379,11 @@ build_disk() {
     build_families
     family_kext ECAMHostBridge
     family_kext IONVMeFamily
+    family_kext IO82574L
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
-        "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext")
+        "$families/IONetworkingFamily.kext"
+        "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
+        "$boot_out/IO82574L.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
