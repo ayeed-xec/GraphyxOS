@@ -64,7 +64,7 @@ only when its section 6 checks pass in CI.
     objects are verified, replaced mappings are removed, allocation by free counts and whole
     words, in-place node updates, and virtual trees through a volume's object map. Tests:
     `txn_writer.c`, `volume_change.c`, `fuzz_patch.c`.
-  - [ ] P1d Apple's `fsck_apfs -n` accepts really changed images of `plain`, `roles` and the
+  - [x] P1d Apple's `fsck_apfs -n` accepts really changed images of `plain`, `roles` and the
     8 TiB container on macOS CI.
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
