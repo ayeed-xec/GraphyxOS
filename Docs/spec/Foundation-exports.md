@@ -16,6 +16,7 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
 ## Both targets:
 
   `_NSLog` `_NSLogv` `_NSStringFromRange` `_NSRangeFromString`
+  `_NSGetSizeAndAlignment`
   `_NSCocoaErrorDomain` `_NSPOSIXErrorDomain` `_NSOSStatusErrorDomain` `_NSMachErrorDomain`
   `_NSUnderlyingErrorKey` `_NSLocalizedDescriptionKey` `_NSLocalizedFailureReasonErrorKey`
   `_NSLocalizedRecoverySuggestionErrorKey` `_NSLocalizedRecoveryOptionsErrorKey`
@@ -23,7 +24,7 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_NSStringEncodingErrorKey` `_NSDebugDescriptionErrorKey`
   `_NSGenericException` `_NSRangeException` `_NSInvalidArgumentException`
   `_NSInternalInconsistencyException` `_NSMallocException`
-  `_NSObjectInaccessibleException` `_NSUnderflowException` `_NSParseErrorException`
+  `_NSObjectInaccessibleException` `_NSParseErrorException`
   `_NSFileHandleOperationException`
   `_OBJC_CLASS_$_NSString` `_OBJC_METACLASS_$_NSString`
   `_OBJC_CLASS_$_NSMutableString` `_OBJC_METACLASS_$_NSMutableString`

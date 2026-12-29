@@ -36,6 +36,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (id)copyWithZone:(nullable NSZone *)zone;
 @end
 
+/* The size and alignment of the first type of an encoding, and the rest of the text. */
+FOUNDATION_EXPORT const char *NSGetSizeAndAlignment(const char *typePtr,
+                                                    NSUInteger *_Nullable sizep,
+                                                    NSUInteger *_Nullable alignp);
+
 NS_ASSUME_NONNULL_END
 
 #endif

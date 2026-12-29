@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Foundation's reader of Objective-C type encodings: random types whose layout is
+# known, and damaged text, under ASan and UBSan.
+name   = "foundation_encoding"
+kind   = "script"
+run    = "bash run.sh"
+timeout = 60
+expect = "foundation_encoding: 200000 types and 1600000 damaged ones, 0 failed"

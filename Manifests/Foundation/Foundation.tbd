@@ -14,6 +14,7 @@ exports:
   - targets:         [ x86_64-macos, arm64-macos ]
     symbols:         [
       _NSLog, _NSLogv, _NSStringFromRange, _NSRangeFromString,
+      _NSGetSizeAndAlignment,
       _NSCocoaErrorDomain, _NSPOSIXErrorDomain, _NSOSStatusErrorDomain,
       _NSMachErrorDomain,
       _NSUnderlyingErrorKey, _NSLocalizedDescriptionKey,
@@ -23,7 +24,7 @@ exports:
       _NSDebugDescriptionErrorKey,
       _NSGenericException, _NSRangeException, _NSInvalidArgumentException,
       _NSInternalInconsistencyException, _NSMallocException,
-      _NSObjectInaccessibleException, _NSUnderflowException,
+      _NSObjectInaccessibleException,
       _NSParseErrorException, _NSFileHandleOperationException,
       _OBJC_CLASS_$_NSString, _OBJC_METACLASS_$_NSString,
       _OBJC_CLASS_$_NSMutableString, _OBJC_METACLASS_$_NSMutableString,

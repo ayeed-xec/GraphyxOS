@@ -2,30 +2,119 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
-#include <stdio.h>
+#include "TypeEncoding.h"
+
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * A value is its type and its bytes. A subclass says what it holds with -objCType and either
+ * -getValue: or -getValue:size:; NSValue makes the rest of them.
+ */
+
+/* The value and the text of its type are in the same block, behind the object. */
 @interface NSConcreteValue : NSValue {
-    NSUInteger _size;
-    char *_type;
-    void *_value;
+    size_t _size;
+    const char *_type;
 }
++ (nullable NSConcreteValue *)valueOfSize:(size_t)size typeLength:(size_t)length;
+- (void)setBytes:(const void *)bytes type:(const char *)type length:(size_t)length;
 @end
+
+#pragma mark Type encodings
+
+const char *NSGetSizeAndAlignment(const char *typePtr, NSUInteger *sizep, NSUInteger *alignp)
+{
+    struct type_layout layout;
+    const char *error = NULL;
+    const char *next;
+
+    if (typePtr == NULL)
+        _NSRaise(NSInvalidArgumentException, @"*** NSGetSizeAndAlignment(): nil argument");
+    next = type_encoding_read(typePtr, &layout, &error);
+    if (next == NULL)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** NSGetSizeAndAlignment(): unsupported type encoding '%s': %s", typePtr,
+                 error);
+    if (sizep != NULL)
+        *sizep = layout.size;
+    if (alignp != NULL)
+        *alignp = layout.alignment;
+    return next;
+}
+
+/* The size of a value whose type is the whole of the text. */
+static size_t SizeOfType(const char *type)
+{
+    NSUInteger size;
+
+    if (*NSGetSizeAndAlignment(type, &size, NULL) != '\0')
+        _NSRaise(NSInvalidArgumentException, @"*** The type encoding '%s' is more than one type",
+                 type);
+    return size;
+}
+
+#pragma mark Reading any value
+
+static void CheckSize(NSValue *value, size_t expected, NSUInteger size)
+{
+    if (size != expected)
+        _NSRaise(NSInvalidArgumentException,
+                 @"Cannot get value with size %lu. The type encoded as %s is expected to be %lu "
+                 @"bytes",
+                 (unsigned long)size, [value objCType], (unsigned long)expected);
+}
+
+static BOOL Overrides(NSValue *value, SEL selector)
+{
+    return class_getMethodImplementation(object_getClass(value), selector) !=
+           class_getMethodImplementation([NSValue class], selector);
+}
+
+__attribute__((noreturn)) static void RaiseAbstract(NSValue *value, SEL selector)
+{
+    _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: method only defined for abstract class",
+             object_getClassName(value), sel_getName(selector));
+}
+
+/* The bytes of a value, in the room given if they fit. The caller frees any other. */
+enum { ROOM = 64 };
+
+static unsigned char *CopyBytes(NSValue *value, size_t size, unsigned char room[ROOM])
+{
+    unsigned char *const bytes = size <= ROOM ? room : malloc(size);
+
+    if (bytes == NULL)
+        _NSRaise(NSMallocException, @"*** Out of memory for a value of %lu bytes",
+                 (unsigned long)size);
+    [value getValue:bytes size:size];
+    return bytes;
+}
 
 @implementation NSValue
 
+#pragma mark Making values
+
 - (instancetype)initWithBytes:(const void *)value objCType:(const char *)type
 {
-    if (type == NULL || (value == NULL && type[0] != '\0')) {
-        [self release];
-        return nil;
-    }
-    if (object_getClass(self) != [NSValue class]) {
-        return self;
-    }
-    NSValue *result = [[NSConcreteValue alloc] initWithBytes:value objCType:type];
+    size_t size, length;
+    NSConcreteValue *result;
+
+    if (object_getClass(self) != [NSValue class])
+        _NSRaiseNotConcrete(self, _cmd);
     [self release];
+    if (type == NULL)
+        _NSRaise(NSInvalidArgumentException, @"*** -[NSValue %s]: nil type", sel_getName(_cmd));
+    size = SizeOfType(type);
+    if (value == NULL && size > 0)
+        _NSRaise(NSInvalidArgumentException, @"*** -[NSValue %s]: nil value", sel_getName(_cmd));
+    length = strlen(type) + 1;
+    if (size > (size_t)PTRDIFF_MAX - length - 64 ||
+        (result = [NSConcreteValue valueOfSize:size typeLength:length]) == nil)
+        _NSRaise(NSMallocException, @"*** Out of memory for a value of %lu bytes",
+                 (unsigned long)size);
+    [result setBytes:value type:type length:length];
     return result;
 }
 
@@ -39,9 +128,9 @@
     return [self valueWithBytes:value objCType:type];
 }
 
-+ (NSValue *)valueWithPoint:(NSPoint)aPoint
++ (NSValue *)valueWithPoint:(NSPoint)point
 {
-    return [self valueWithBytes:&aPoint objCType:@encode(NSPoint)];
+    return [self valueWithBytes:&point objCType:@encode(NSPoint)];
 }
 
 + (NSValue *)valueWithSize:(NSSize)size
@@ -61,8 +150,7 @@
 
 + (NSValue *)valueWithNonretainedObject:(nullable id)anObject
 {
-    const void *pointer = (const void *)anObject;
-    return [self valueWithBytes:&pointer objCType:@encode(void *)];
+    return [self valueWithPointer:(const void *)anObject];
 }
 
 + (NSValue *)valueWithPointer:(nullable const void *)pointer
@@ -70,95 +158,165 @@
     return [self valueWithBytes:&pointer objCType:@encode(void *)];
 }
 
+#pragma mark Reading
+
+- (const char *)objCType
+{
+    RaiseAbstract(self, _cmd);
+}
+
 - (void)getValue:(void *)value
 {
-    [self getValue:value size:0];
+    if (!Overrides(self, @selector(getValue:size:)))
+        RaiseAbstract(self, _cmd);
+    [self getValue:value size:SizeOfType([self objCType])];
 }
 
 - (void)getValue:(void *)value size:(NSUInteger)size
 {
-    (void)value;
-    (void)size;
-    [NSException raise:NSInvalidArgumentException
-                format:@"*** -[%s getValue:]: method only defined for abstract class",
-                       object_getClassName(self)];
-}
-
-- (const char *)objCType
-{
-    [NSException raise:NSInvalidArgumentException
-                format:@"*** -[%s objCType]: method only defined for abstract class",
-                       object_getClassName(self)];
-    return NULL;
+    if (!Overrides(self, @selector(getValue:)))
+        RaiseAbstract(self, _cmd);
+    CheckSize(self, SizeOfType([self objCType]), size);
+    [self getValue:value];
 }
 
 - (NSPoint)pointValue
 {
-    NSPoint point = NSZeroPoint;
+    NSPoint point;
+
     [self getValue:&point size:sizeof(point)];
     return point;
 }
 
 - (NSSize)sizeValue
 {
-    NSSize size = NSZeroSize;
+    NSSize size;
+
     [self getValue:&size size:sizeof(size)];
     return size;
 }
 
 - (NSRect)rectValue
 {
-    NSRect rect = NSZeroRect;
+    NSRect rect;
+
     [self getValue:&rect size:sizeof(rect)];
     return rect;
 }
 
 - (NSRange)rangeValue
 {
-    NSRange range = NSMakeRangeZero;
+    NSRange range;
+
     [self getValue:&range size:sizeof(range)];
     return range;
 }
 
 - (nullable id)nonretainedObjectValue
 {
-    const void *pointer = NULL;
-    [self getValue:&pointer size:sizeof(pointer)];
-    return (id)pointer;
+    return (id)[self pointerValue];
 }
 
 - (nullable void *)pointerValue
 {
-    const void *pointer = NULL;
+    void *pointer;
+
     [self getValue:&pointer size:sizeof(pointer)];
-    return (void *)pointer;
+    return pointer;
+}
+
+#pragma mark Comparing
+
+/* A number is equal to numbers only, and says so itself. */
+- (BOOL)isEqual:(nullable id)object
+{
+    return object == self ||
+           (object != nil && [object isKindOfClass:[NSValue class]] &&
+            ![object isKindOfClass:[NSNumber class]] && [self isEqualToValue:(NSValue *)object]);
 }
 
 - (BOOL)isEqualToValue:(NSValue *)value
 {
-    if (value == self) {
+    unsigned char room[ROOM], other_room[ROOM];
+    unsigned char *bytes, *others;
+    const char *type;
+    size_t size;
+    BOOL equal;
+
+    if (value == self)
         return YES;
-    }
-    if (value == nil) {
+    if (value == nil || strcmp(type = [self objCType], [value objCType]) != 0)
         return NO;
-    }
-    const char *type = [self objCType];
-    if (strcmp(type, [value objCType]) != 0) {
-        return NO;
-    }
-    return [self isEqual:value];
+    size = SizeOfType(type);
+    bytes = CopyBytes(self, size, room);
+    others = CopyBytes(value, size, other_room);
+    equal = memcmp(bytes, others, size) == 0;
+    if (others != other_room)
+        free(others);
+    if (bytes != room)
+        free(bytes);
+    return equal;
 }
 
+/* FNV-1a, whose constants are public. */
 - (NSUInteger)hash
 {
-    return (NSUInteger)self;
+    unsigned char room[ROOM];
+    size_t const size = SizeOfType([self objCType]);
+    unsigned char *const bytes = CopyBytes(self, size, room);
+    uint64_t hash = 14695981039346656037ULL;
+
+    for (size_t i = 0; i < size; i++)
+        hash = (hash ^ bytes[i]) * 1099511628211ULL;
+    if (bytes != room)
+        free(bytes);
+    return hash;
 }
 
 - (NSString *)description
 {
-    return [NSString stringWithFormat:@"NSValue: %p", self];
+    const char *const type = [self objCType];
+    unsigned char room[ROOM];
+    unsigned char *bytes;
+    NSMutableString *text;
+    size_t size;
+
+    if (strcmp(type, @encode(NSRange)) == 0)
+        return [NSString stringWithFormat:@"NSRange: %@", NSStringFromRange([self rangeValue])];
+    if (strcmp(type, @encode(NSPoint)) == 0) {
+        NSPoint const point = [self pointValue];
+
+        return [NSString stringWithFormat:@"NSPoint: {%g, %g}", point.x, point.y];
+    }
+    if (strcmp(type, @encode(NSSize)) == 0) {
+        NSSize const extent = [self sizeValue];
+
+        return [NSString stringWithFormat:@"NSSize: {%g, %g}", extent.width, extent.height];
+    }
+    if (strcmp(type, @encode(NSRect)) == 0) {
+        NSRect const rect = [self rectValue];
+
+        return [NSString stringWithFormat:@"NSRect: {{%g, %g}, {%g, %g}}", rect.origin.x,
+                                          rect.origin.y, rect.size.width, rect.size.height];
+    }
+    size = SizeOfType(type);
+    bytes = CopyBytes(self, size, room);
+    text = [NSMutableString stringWithFormat:@"{length = %lu, bytes = 0x", (unsigned long)size];
+    for (size_t i = 0; i < size; i++) {
+        /* The middle of a long value says little: the first 16 bytes, and the last 8. */
+        if (size > 24 && i == 16) {
+            [text appendString:@" ... "];
+            i = size - 8;
+        }
+        [text appendFormat:@"%02x", bytes[i]];
+    }
+    [text appendString:@"}"];
+    if (bytes != room)
+        free(bytes);
+    return text;
 }
 
+/* A value does not change. */
 - (id)copyWithZone:(nullable NSZone *)zone
 {
     (void)zone;
@@ -169,81 +327,31 @@
 
 @implementation NSConcreteValue
 
-- (instancetype)initWithBytes:(const void *)value objCType:(const char *)type
+/* The strictest alignment that an encoding has; calloc keeps it. */
+enum { VALUE_ALIGNMENT = 16 };
+
+static size_t ValueOffset(void)
 {
-    self = [super init];
-    if (self == nil) {
-        return nil;
-    }
-    _type = strdup(type);
-    NSUInteger size = 0;
-    const char *encoded = type;
-    while (*encoded != '\0') {
-        switch (*encoded++) {
-        case 'c':
-        case 'C':
-        case 'B':
-            size += 1;
-            break;
-        case 's':
-        case 'S':
-            size += 2;
-            break;
-        case 'i':
-        case 'I':
-        case 'f':
-            size += 4;
-            break;
-        case 'l':
-        case 'L':
-        case 'q':
-        case 'Q':
-        case 'd':
-        case '*':
-        case '@':
-        case '#':
-        case ':':
-        case '^':
-            size += 8;
-            if (*encoded == '^') {
-                encoded++;
-            }
-            break;
-        case '{': {
-            const char *components = strchr(encoded, '=');
-            if (components != NULL) {
-                encoded = components + 1;
-            }
-            break;
-        }
-        case '=':
-        case '}':
-            break;
-        default:
-            break;
-        }
-    }
-    if (size == 0 && value != NULL) {
-        size = sizeof(void *);
-    }
-    _size = size;
-    if (size > 0) {
-        _value = malloc(size);
-        if (value != NULL) {
-            memcpy(_value, value, size);
-        }
-        else {
-            memset(_value, 0, size);
-        }
-    }
-    return self;
+    return (class_getInstanceSize([NSConcreteValue class]) + VALUE_ALIGNMENT - 1) &
+           ~(size_t)(VALUE_ALIGNMENT - 1);
 }
 
-- (void)dealloc
+static unsigned char *Bytes(NSConcreteValue *value)
 {
-    free(_type);
-    free(_value);
-    [super dealloc];
+    return (unsigned char *)value + ValueOffset();
+}
+
++ (NSConcreteValue *)valueOfSize:(size_t)size typeLength:(size_t)length
+{
+    return class_createInstance(self, ValueOffset() + size + length - class_getInstanceSize(self));
+}
+
+- (void)setBytes:(const void *)bytes type:(const char *)type length:(size_t)length
+{
+    _size = SizeOfType(type);
+    if (_size > 0)
+        memcpy(Bytes(self), bytes, _size);
+    _type = memcpy(Bytes(self) + _size, type, length);
 }
 
 - (const char *)objCType
@@ -253,90 +361,19 @@
 
 - (void)getValue:(void *)value
 {
-    if (value != NULL && _value != NULL) {
-        memcpy(value, _value, _size);
-    }
+    if (_size > 0)
+        memcpy(value, Bytes(self), _size);
 }
 
 - (void)getValue:(void *)value size:(NSUInteger)size
 {
-    if (value == NULL || _value == NULL) {
-        return;
-    }
-    NSUInteger count = size < _size ? size : _size;
-    memcpy(value, _value, count);
-}
-
-- (BOOL)isEqual:(nullable id)object
-{
-    if (object == self) {
-        return YES;
-    }
-    if (object == nil || ![object isKindOfClass:[NSValue class]]) {
-        return NO;
-    }
-    NSValue *other = (NSValue *)object;
-    if (strcmp(_type, [other objCType]) != 0) {
-        return NO;
-    }
-    unsigned char buffer[64];
-    unsigned char *bytes = _size <= sizeof(buffer) ? buffer : (unsigned char *)malloc(_size);
-    [other getValue:bytes size:_size];
-    BOOL equal = memcmp(_value, bytes, _size) == 0;
-    if (bytes != buffer) {
-        free(bytes);
-    }
-    return equal;
-}
-
-- (NSUInteger)hash
-{
-    NSUInteger hash = 1469598103934665603ULL;
-    for (NSUInteger index = 0; index < _size; index++) {
-        hash ^= ((const unsigned char *)_value)[index];
-        hash *= 1099511628211ULL;
-    }
-    for (const char *cursor = _type; *cursor != '\0'; cursor++) {
-        hash ^= (unsigned char)*cursor;
-        hash *= 1099511628211ULL;
-    }
-    return hash;
-}
-
-- (NSString *)description
-{
-    if (strcmp(_type, @encode(NSRange)) == 0) {
-        NSRange range;
-        [self getValue:&range];
-        return [NSString stringWithFormat:@"NSRange: {%lu, %lu}", (unsigned long)range.location,
-                                          (unsigned long)range.length];
-    }
-    if (strcmp(_type, @encode(NSPoint)) == 0) {
-        NSPoint point;
-        [self getValue:&point];
-        return [NSString stringWithFormat:@"NSPoint: {%g, %g}", point.x, point.y];
-    }
-    if (strcmp(_type, @encode(NSSize)) == 0) {
-        NSSize size;
-        [self getValue:&size];
-        return [NSString stringWithFormat:@"NSSize: {%g, %g}", size.width, size.height];
-    }
-    if (strcmp(_type, @encode(NSRect)) == 0) {
-        NSRect rect;
-        [self getValue:&rect];
-        return [NSString stringWithFormat:@"NSRect: {{%g, %g}, {%g, %g}}", rect.origin.x,
-                                          rect.origin.y, rect.size.width, rect.size.height];
-    }
-    return [NSString stringWithFormat:@"NSValue(%s)", _type];
-}
-
-- (id)copyWithZone:(nullable NSZone *)zone
-{
-    (void)zone;
-    return [self retain];
+    CheckSize(self, _size, size);
+    [self getValue:value];
 }
 
 @end
+
+#pragma mark Ranges and text
 
 NSString *NSStringFromRange(NSRange range)
 {
@@ -344,30 +381,25 @@ NSString *NSStringFromRange(NSRange range)
         stringWithFormat:@"{%lu, %lu}", (unsigned long)range.location, (unsigned long)range.length];
 }
 
+/* Documented: the first two integers in the text, 0 for one that is not there. */
 NSRange NSRangeFromString(NSString *string)
 {
-    NSRange range = NSMakeRange(NSNotFound, 0);
-    if (string == nil) {
-        return range;
+    NSUInteger const length = [string length];
+    NSUInteger numbers[2] = {0, 0};
+    NSUInteger at = 0;
+
+    for (int i = 0; i < 2; i++) {
+        unichar unit = 0;
+
+        while (at < length && ((unit = [string characterAtIndex:at]) < '0' || unit > '9'))
+            at++;
+        for (; at < length && (unit = [string characterAtIndex:at]) >= '0' && unit <= '9'; at++) {
+            NSUInteger const digit = unit - '0';
+
+            /* A number that does not fit stays at the largest one. */
+            numbers[i] =
+                numbers[i] > (NSUIntegerMax - digit) / 10 ? NSUIntegerMax : numbers[i] * 10 + digit;
+        }
     }
-    const char *utf8 = [string UTF8String];
-    if (utf8 == NULL) {
-        return range;
-    }
-    char *end = NULL;
-    unsigned long location = strtoul(utf8, &end, 10);
-    if (end == utf8) {
-        return range;
-    }
-    while (*end == ' ' || *end == ',' || *end == '{' || *end == '\t') {
-        end++;
-    }
-    char *secondEnd = NULL;
-    unsigned long length = strtoul(end, &secondEnd, 10);
-    if (secondEnd == end) {
-        length = 0;
-    }
-    range.location = (NSUInteger)location;
-    range.length = (NSUInteger)length;
-    return range;
+    return NSMakeRange(numbers[0], numbers[1]);
 }
