@@ -330,3 +330,23 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   with a fixed format and argument, capturing the date/time zone, fractional-second
   digits, process name and pid format, spacing, and trailing newline.
 - State: open; no Mac result yet. The probe records the line on macOS 26.5.
+
+### R15 foundation/f1a: what F1a assumes about numbers, values, ranges, strings and subclasses
+- Needed by: Foundation F1a (`Docs/spec/Foundation.md`; ADR-321 to ADR-326).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/f1a`
+- Asks: `number` and `number-init` (class, `objCType`, `CFNumberType`, description,
+  hash and conversions of every `numberWith...` and `initWith...` method at the limits of
+  its type); `equal` and `hash` (25 numbers of mixed types against each other: `isEqual:`,
+  `isEqualToNumber:`, `compare:`, `CFEqual`, equal hashes); `number-nil`; `range`
+  (`NSRangeFromString` on good, empty and malformed text); `encoding`
+  (`NSGetSizeAndAlignment`), `value`, `value-description`, `value-size`, `value-nil` and
+  `value-equal` (`NSValue` with good and bad encodings and wrong sizes, with the texts of
+  the exceptions); `subclass` (an initializer of a cluster sent to a subclass without
+  it); `string-bounds`, `string-nil`, `string-empty`, `string-replace` and `string-lines`;
+  `log` (whether the number in an `NSLog` line is the thread's id). A call that may crash
+  runs in a child, and `signal=` says how it ended.
+- Run: `Tests/probes/run.sh foundation/f1a`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open; no Mac result yet. Every value marked "assumed" in
+  `Tests/images/userland/foundation*.m` waits for it.
