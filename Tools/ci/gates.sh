@@ -527,8 +527,7 @@ FACTS
             exit 1
         fi
         printf '%s\n' "$cdhash" >"$tc_run/launchd.cdhash"
-        for f in launchd launchd.cdhash trustcache.img trustcache-tampered.img \
-            launchd-trustcache.img; do
+        for f in launchd launchd.cdhash trustcache.img trustcache-tampered.img; do
             cp "$tc_run/$f" "$boot_out/$f"
         done
         platform_out=$boot_out/VirtBoardPlatform.kext
@@ -663,7 +662,7 @@ FACTS
         printf '%s\n' "$cdhash" >"$tc_run/launchd.cdhash"
         printf '%s\n' "$unknown_cdhash" >"$tc_run/launchd-unknown.cdhash"
         for f in launchd launchd.cdhash launchd-unknown launchd-unknown.cdhash machipc \
-            trustcache.img trustcache-tampered.img launchd-trustcache.img; do
+            trustcache.img trustcache-tampered.img; do
             cp "$tc_run/$f" "$boot_out/$f"
         done
         kext_out=$boot_out/ACPIPlatform.kext
