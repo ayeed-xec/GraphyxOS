@@ -5382,3 +5382,358 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-290 — A Foundation class is built where the Mac puts it
+
+**Accepted, changed 2026-12-29.** The library image recorded by
+`class_getImageName()` on macOS decides where a Foundation class is built and
+which image exports it. The target is 26.5. Until a 26.5 result exists, the arm64
+result from macOS 26.3 (25D125) decides, and F1 may start on it:
+`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt` puts the 274
+Objective-C classes in Foundation (213), CoreFoundation (31), CFNetwork (29) and
+libobjc (1), and the class table in `Docs/spec/Foundation.md` records each one. The
+same probe, `Tests/probes/foundation/classes`, runs again on 26.5, and any
+difference is corrected then, in the table and in the build. x86_64 stays
+`pending-probe`: its section ran under Rosetta, which settles no x86_64 claim.
+`NSBlock` and the `__NSCF*` classes are CoreFoundation cluster members.
+
+*Before the change* the column waited for a 26.5 run. The only Mac at hand runs
+26.3, and waiting would hold F1 for a result that a later run can correct.
+
+*Alternatives considered.* Assuming every public NS class belongs in
+Foundation, or putting a class in both libraries. A Mac binary binds each
+symbol to one image, and duplicate class definitions break both linking and
+`objc_getClass` identity.
+
+### ADR-291 — Foundation code is ours, from public documentation and allowed sources
+
+**Accepted.** Foundation code and headers are written by us under BSD-2-Clause,
+Copyright (c) 2026 The GRAPHYX Authors, from Apple's public documentation and
+the allowed open-source trees. No Apple SDK header text, disassembly, decompiled
+or leaked code is used. swift-corelibs-foundation and swift-foundation at
+`swift-6.4.4-RELEASE` and Apple's published open source are allowed only under
+their licences and only with a VENDORS pin and PROVENANCE file; changes to a
+vendored tree are patches. No GPL/LGPL code or code from ravynOS, Cocotron,
+GNUstep or Darling is used (ADR-17, ADR-161).
+
+*Alternatives considered.* Copying Apple headers or restoring the removed
+Foundation prototype from history. Its origin could not be shown, so it is not a
+seed.
+
+### ADR-292 — NSObject belongs to libobjc; Foundation adds categories
+
+**Accepted.** `NSObject` is defined by objc4 (`NSObject.mm`) and exported by
+libobjc. CoreFoundation adds its `NSObject (CoreFoundation)` category for the
+bridge. Foundation does not define `NSObject`, does not add a second root class,
+and adds only its own categories. The public Foundation headers may still
+declare or include the headers Apple places in Foundation.
+
+*Alternatives considered.* Defining a Foundation `NSObject` and aliasing the
+runtime one. Two root classes would split `isKindOfClass:`, retain counts and
+the tagged-pointer and weak-reference machinery.
+
+### ADR-293 — CoreFoundation owns the Objective-C bridge seam
+
+**Accepted.** PR 19's O3 work (ADR-272) owns `CFRuntimeBase._cfisa`,
+`CF_IS_OBJC`, `CF_OBJC_FUNCDISPATCHV`, `CFTYPE_OBJC_FUNCDISPATCH*`, CF
+retain/release/autorelease dispatch, the CF type-ID to class mapping, and
+tagged-pointer recognition. Foundation consumes that seam and does not define
+a second `CF_IS_OBJC`, copy the macros, or change `CFRuntimeBase`. Any new
+message a bridged class needs is added to CoreFoundation's
+`CFBridgedClasses.h` contract and reviewed with O3.
+
+*Alternatives considered.* Letting Foundation define its own bridging macros
+over CF storage. That would create two interpretations of one object header and
+break calls that cross framework boundaries.
+
+### ADR-294 — One object, one storage for every toll-free type
+
+**Accepted.** A toll-free object is either a CoreFoundation concrete class or a
+class whose storage is the CoreFoundation layout; there are no wrapper objects.
+A CF function called on an NS object dispatch-messages to the object, and an NS
+message sent to a CF object reaches the same object and refcount. Copy of an
+immutable bridged object is a retain; mutable copy creates independent storage.
+Application subclasses that implement only the primitive methods participate in
+the same bridging.
+
+*Alternatives considered.* Wrapping CF objects in NS objects and copying values
+across the boundary. Wrappers break pointer equality, toll-free casts,
+`CFGetTypeID` and subclass overrides, and double memory cost.
+
+### ADR-295 — Public classes are class clusters with minimal primitives
+
+**Accepted.** Each cluster has a public abstract class with the minimum
+primitive methods Apple documents, private concrete classes, and a placeholder
+returned by `+alloc` until the object is initialized. A subclass that overrides
+only the primitives works. Concrete classes are the ones the Mac probe finds;
+their names and image are recorded in the class table and the probe output.
+`+alloc` returns a placeholder, not a concrete instance whose `isa` changes in
+place.
+
+*Alternatives considered.* One concrete class per public class. It would not
+match `class_getClassName` or subclassing behavior, and it would lose the
+small-object and tagged-pointer optimizations.
+
+### ADR-296 — Tagged pointers only where measured; encoding stays private
+
+**Accepted.** Small `NSNumber`, `NSString`, `NSDate` and `NSIndexPath` values
+use tagged pointers only where the Mac probe confirms the behavior. The library
+that owns the class registers it with `_objc_registerTaggedPointerClass`; the
+owner is the measured library, not a Foundation assumption. On macOS 26.3 that is
+CoreFoundation for small integers, short ASCII strings and dates, and Foundation
+for a one-index `NSIndexPath`; a double, a bool, a very large integer, a long string
+and a non-ASCII string were not tagged
+(`Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`). Foundation never
+publishes the tag encoding, and no program may depend on it. Cluster methods
+accept tagged inputs without reading an object header, and `CF_IS_OBJC` treats a
+tagged pointer as Objective-C.
+
+*Alternatives considered.* Fixed tag numbers shared with CoreFoundation, or
+creating wrappers for tagged inputs. The encoding is private and a shared guess
+would break when Apple changes a tag.
+
+### ADR-297 — Manual retain/release in clusters and bridge glue, ARC elsewhere
+
+**Accepted.** Each Foundation source file is in one manifest group: manual
+retain/release (`-fno-objc-arc`) for class-cluster implementations, bridge-
+adjacent ownership code and known-size inline storage; ARC (`-fobjc-arc`) for
+everything else. A file in both groups or neither is a manifest error.
+CoreFoundation owns CF-backed storage, so Foundation uses the bridged ownership
+semantics and never refcounts that storage separately. Copies obey the cluster
+rule; no object is left reachable after a failed allocation.
+
+*Alternatives considered.* ARC everywhere, or manual retain/release everywhere.
+ARC cannot express the cluster primitives and CF ownership boundary cleanly;
+manual code everywhere adds mistakes on ordinary service classes.
+
+### ADR-298 — Thread rules are part of each class contract
+
+**Accepted.** Immutable objects are safe to share after publication. Mutable
+objects require the caller to serialize access unless Apple documents the class
+as thread-safe (for example `NSCache`, `NSNotificationCenter`,
+`NSOperationQueue`, `NSUserDefaults`, `NSProgress`, `NSFileHandle`). The rule is
+recorded in each class header or manifest note when the class is added.
+Foundation-owned locks use `os_unfair_lock` (`os_unfair_recursive_lock` where
+recursion is required), and no message or callback is sent under a lock. No
+global lock is placed on a common path.
+
+*Alternatives considered.* A single framework-wide lock, or undocumented
+internally synchronized mutable objects. A global lock serializes every read;
+undocumented synchronization makes callers assume safety that the API does not
+promise.
+
+### ADR-299 — Exceptions for programmer mistakes, NSError for runtime failures
+
+**Accepted.** Foundation follows Cocoa: programmer errors raise `NSException`
+with Apple's exception names and user-info keys; runtime failures return
+`NSError` with the documented domain, code, underlying error and user-info keys.
+No API returns `nil` where Cocoa returns an error object, and no runtime error is
+converted to an exception. Out-of-memory and damaged input leave no reachable
+partially built object and never corrupt memory.
+
+*Alternatives considered.* Swift-style `throws` or a single error style. That
+would not match Objective-C callers, the ABI, or Apple's exception names.
+
+### ADR-300 — Parsers and unarchivers are bounded hostile-input readers
+
+**Accepted.** Property lists, JSON, XML, keyed archives and every other parser
+bound input size, nesting depth and collection counts before allocating. No
+limit rejects input that macOS accepts, and no length from the input is trusted
+without checking it against the remaining bytes. Secure-coding keyed archives
+(`+[NSKeyedArchiver archivedDataWithRootObject:requiringSecureCoding:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClass:fromData:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClasses:fromData:error:]`, and an
+unarchiver with `requiresSecureCoding` set) require an explicit class allow
+list, enforce `NSSecureCoding`, and return a documented `NSError` for unknown
+or disallowed classes. The older unarchiving calls without an allow list that
+macOS still provides (`+[NSKeyedUnarchiver unarchiveObjectWithData:]`,
+`+[NSKeyedUnarchiver unarchiveObjectWithFile:]`,
+`+[NSKeyedUnarchiver unarchiveTopLevelObjectWithData:error:]`,
+`-[NSKeyedUnarchiver initForReadingWithData:]`, and `NSUnarchiver`) work as on
+macOS: they accept what macOS accepts, return the documented `NSError` or raise
+the same exceptions for corrupt input, and impose no allow list of their own.
+Fuzzers and sanitizer builds cover each parser and unarchiver.
+
+*Alternatives considered.* Trusting the archive's claimed counts and relying on
+`NSKeyedUnarchiver` defaults. Apple's archives are attacker-controlled input;
+unbounded counts and unrestricted classes are known memory-safety bugs. Applying
+an allow list to the legacy unarchiving calls was rejected: Mac programs use
+those calls, and a list would reject archives that macOS decodes.
+
+### ADR-301 — Availability is classified from Apple's public documentation
+
+**Accepted.** The 637 class nodes in the 27.x parity snapshot are recorded by
+class page in `Docs/spec/Foundation.md`; the table's `27.x nodes` column sums to
+637. Each page is marked `in 26.5`, `newer` or `unknown` from the macOS
+`introducedAt` value in Apple's public documentation. Newer classes
+(`ProgressManager`, `ProgressReporter`, 27.0) and classes with unknown macOS
+availability (`NSBundleResourceRequest`, `UnitEnergy.EnergyKit`) are not built
+and have no headers. A class's row is updated before it is added to a phase.
+
+*Alternatives considered.* Building everything the current index shows, or
+using the SDK's headers as the availability source. The SDK is not available in
+this workspace and its headers cannot be copied; the public index is the
+allowed source.
+
+### ADR-302 — F1 waits for F0 review and PR 19 on main
+
+**Accepted.** F0 stops for the owner's review. F1 starts only after that review
+and after PR 19 (the O3 bridge) is merged to `main`. No bridge-free subset of F1
+is started first: it would have to be written twice. Each phase uses one
+`wp/foundation-<n>-<name>` branch and one pull request, opened as a draft and
+merged only after review.
+
+*Alternatives considered.* Starting F1 on `main` without O3, then adding the
+bridge later. The cluster and storage choices depend on the bridge layout, and a
+temporary second implementation would violate the no-duplicate rule.
+
+### ADR-303 — Dependencies are used, not reimplemented
+
+**Accepted.** Foundation depends on libobjc, CoreFoundation, ICU through CF,
+libdispatch, and later launchd, cfprefsd, networking and Security. The networking
+classes are CFNetwork's (ADR-313). `NSRunLoop`
+runs on `CFRunLoop`, formatters use CF and ICU, `NSOperationQueue` uses
+libdispatch, and `NSObject` memory methods come from objc4. No Foundation class
+adds a second implementation of a facility those libraries already provide.
+
+*Alternatives considered.* A standalone Foundation with its own run loop,
+formatters and queues. That would diverge from macOS behavior and duplicate code
+the repository already builds and tests.
+
+### ADR-304 — Foundation framework layout and exports follow macOS
+
+**Accepted.** `Frameworks/Foundation` is added in F1 with the macOS framework
+layout, install name `/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation`,
+and current/compatibility versions measured by the Mac probe. Forge produces the
+`.tbd` stub and umbrella header from the manifest; both are checked against the
+built library. No brand prefix, no internal marker, and no Apple comment is
+added. The F1 commit that creates the directory also updates
+`Tools/ci/layout.txt` and `Docs/DESIGN.md` 3.2.
+
+*Alternatives considered.* A flat library without a framework bundle. Mac
+programs link by framework path and install name, so the bundle layout and
+versions are part of compatibility.
+
+### ADR-305 — Swift overlay is deferred and not faked
+
+**Accepted.** F1-F9 implement Objective-C classes and categories. Swift-only
+class pages and Swift overlay names in the table are marked `Swift after F<n>`
+and are not built until a Swift runtime and overlay exist. Objective-C headers
+stay usable without Swift; no Swift type aliases or stub Swift modules are
+invented to make a table row look implemented.
+
+*Alternatives considered.* Generating Swift overlays now or treating Swift-only
+classes as Objective-C classes. There is no Swift runtime yet, and faking it
+would bind callers to an ABI that does not exist.
+
+### ADR-306 — Extend the existing probe harness for Foundation
+
+**Accepted.** `Tests/probes/run.sh` remains the only runner. It accepts
+`main.c` and, for Foundation probes, `main.m`, compiling the latter with
+`-framework Foundation` and ARC. The Foundation probes are
+`foundation/classes`, `foundation/values`, `foundation/errors` and
+`foundation/archives`; `foundation/classes` lists missing classes as results
+instead of crashing. Results are scrubbed of user name, home path, host name and
+serial number, and record the macOS version and whether it matches 26.5.
+
+*Alternatives considered.* A second Foundation-specific shell script. It would
+duplicate the scrub, architecture, retry and result format logic, and drift from
+the other probes.
+
+### ADR-307 — The class table is the source of truth for coverage
+
+**Accepted.** A class enters a phase only after its row in
+`Docs/spec/Foundation.md` records availability, phase, library and bridge role.
+Parity (`Tools/ci/check-parity.sh`) counts declarations and may rise but never
+fall; a class that disappears is an error. The export check verifies that the
+library, stub and spec agree. No class is added to a header only because it is
+convenient to compile.
+
+*Alternatives considered.* Building classes opportunistically and recording them
+afterwards. That is how unnamed coverage and parity drift happen.
+
+### ADR-308 — Expected behavior comes from macOS or a public standard
+
+**Accepted.** Every expected hash, description, exception name/text, NSError
+domain/code, rounding result, locale output and archive comes from a Mac probe
+or a public standard, never from our own implementation's output. A probe run
+records `macos.version`; results from a version other than 26.5 are marked as
+such and may inform only the open question, not finalize parity. The library of a
+class is the one exception: ADR-290 lets a 26.3 result decide it for now. Emulator times
+are instruction counts and regressions, never compared with Mac times.
+
+*Alternatives considered.* Recording our output as the oracle once it looks
+right. That hides differences and makes tests circular.
+
+### ADR-309 — Objective-C runtime services use the public API only
+
+**Accepted.** KVO, KVC, `NSInvocation`, forwarding and class inspection use
+objc4's public runtime API (`objc_getClass`, `class_getInstanceVariable`,
+`method_getTypeEncoding`, `objc_msgSend`, etc.). Foundation never reads or
+writes objc4's private structures, caches or class layouts. If a needed
+operation has no public API, the design changes or the requirement waits; it is
+not reached through a private header.
+
+*Alternatives considered.* Reaching into objc4's internal tables for speed. That
+breaks with runtime changes and violates the repository's runtime boundary.
+
+### ADR-310 — Headers are written from public documentation
+
+**Accepted.** Every Foundation header and declaration is written by us from
+Apple's public documentation. Names, selectors, types, encodings and constant
+values must match, but no Apple SDK header text is copied. Comments describe our
+implementation, not Apple's. A value whose availability or type is uncertain is
+kept out until the probe or documentation confirms it.
+
+*Alternatives considered.* Copying Apple SDK headers or using them as a
+transcription source. The legal rule forbids it, and the SDK is not present in
+this workspace.
+
+### ADR-311 — CoreFoundation's bridged-class message contract is minimal
+
+**Accepted.** `CFBridgedClasses.h` declares only the messages CoreFoundation
+sends to a bridged Objective-C class; Foundation declares the full public
+classes and categories. A message needed by a CF function is added to that
+contract deliberately and implemented by the measured owner, not by declaring a
+full Foundation header inside CoreFoundation. This keeps CoreFoundation below
+Foundation in the stack and prevents duplicate declarations.
+
+*Alternatives considered.* Including Foundation headers in CoreFoundation or
+duplicating full interfaces in both. That creates circular dependencies and two
+sources of truth for selectors and types.
+
+### ADR-312 — A public header's framework differs from its class image
+
+**Accepted.** The public header lives in the SDK framework Apple documents,
+while the implementation lives in the image `class_getImageName()` reports. A
+class whose header is in Foundation and whose image is CoreFoundation, CFNetwork or
+libobjc is exported or re-exported exactly as Apple does it, with one implementation.
+The class table records both facts separately; a mismatch is fixed by changing
+ownership of the build, not by defining a second class.
+
+*Alternatives considered.* Putting the header in the image's framework even when
+Apple ships it in Foundation. Mac source and SDK users include
+`<Foundation/...>`; moving the header breaks source compatibility and the SDK
+layout.
+
+### ADR-313 — The networking classes are CFNetwork's, a framework of its own
+
+**Accepted (2026-12-29).** On macOS 26.3 (25D125) the URL loading, session, cookie,
+cache, credential, host and Bonjour classes, 29 of the 274 in
+`Docs/spec/Foundation.md`, are in
+`/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork`, not in
+Foundation (`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`). They are
+built there, in `Frameworks/CFNetwork`, as phase F9. `NSURLHandle` is the one F9 class
+in Foundation. `NSURL`, the streams, the ports and `NSRunLoop` are CoreFoundation's and
+keep their phases. CFNetwork uses CoreFoundation's bridge and defines none of its own
+(ADR-293). The F9 commit that creates the directory also updates `Tools/ci/layout.txt`
+and `Docs/DESIGN.md` 3.2, as ADR-304 does for Foundation.
+
+*Not measured:* CFNetwork's dylib versions and exports, its C types that are toll-free
+bridged, and how it and Foundation link to or re-export each other. F9 waits for
+those, and for networking and Security. The library is subject to the 26.5 run like
+every other (ADR-290).
+
+*Alternatives considered.* Building the classes inside Foundation, or as a part of it
+under another name. A Mac binary binds each symbol to one image, so the classes would
+be missing where programs look for them.
