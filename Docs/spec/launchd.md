@@ -312,8 +312,8 @@ not.
 | `WorkingDirectory` | string | L1 | `chdir` by xpcproxy before limits |
 | `RootDirectory` | string | L1 | `chroot` then `chdir("/")` by xpcproxy before `WorkingDirectory` |
 | `Umask` | integer (decimal) | L1 | `umask` by xpcproxy after `Nice`, before stdio; range 0 to 0777 |
-| `UserName` | string | L1 | name or numeric uid, looked up at load; only when launchd is root |
-| `GroupName` | string | L1 | name or numeric gid; defaults to the user's primary group |
+| `UserName` | string | L1 | name or numeric uid, looked up at load; only when launchd is root; an unknown user rejects the definition with a logged error |
+| `GroupName` | string | L1 | name or numeric gid; defaults to the user's primary group; an unknown group rejects the definition with a logged error |
 | `InitGroups` | boolean | L1 | default true when `UserName` is set (10.5+); ignored without `UserName` |
 | `StandardInPath` | string | L1 | file opened read-only for fd 0; `/dev/console` opens the console |
 | `StandardOutPath` | string | L1 | file created/appended (pending-probe for append vs truncate) |

@@ -262,8 +262,6 @@ static void test_ignored_keys(void)
                     "<key>ThrottleInterval</key><integer>-5</integer>\n"
                     "<key>ExitTimeOut</key><string>soon</string>\n"
                     "<key>ProcessType</key><string>App</string>\n"
-                    "<key>UserName</key><string>ghost</string>\n"
-                    "<key>GroupName</key><string>ghostgroup</string>\n"
                     "<key>InitGroups</key><true/>\n"
                     "<key>WorkingDirectory</key><string>relative/dir</string>\n"
                     "<key>StandardOutPath</key><integer>42</integer>\n"
@@ -303,7 +301,6 @@ static void test_ignored_keys(void)
     CHECK(fake_log_count_with(&f, "MysteryKey: unknown key") == 1);
     CHECK(fake_log_count_with(&f, "Umask: value out of range") == 1);
     CHECK(fake_log_count_with(&f, "ThrottleInterval: value out of range") == 1);
-    CHECK(fake_log_count_with(&f, "UserName: unknown user") == 1);
     CHECK(fake_log_count_with(&f, "InitGroups: ignored without a user") == 1);
     {
         size_t i;
@@ -330,6 +327,42 @@ static void test_ignored_keys(void)
         CHECK(def.init_groups);
         definition_free(&mem, &def);
     }
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
+static void test_unknown_accounts(void)
+{
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    int error = 0;
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    fake_add_user(&f, "daemon", 1, 7);
+    fake_add_group(&f, "wheel", 0);
+    CHECK(!define_text(&f, &log,
+                       "<plist><dict><key>Label</key><string>baduser</string>"
+                       "<key>Program</key><string>/bin/x</string>"
+                       "<key>UserName</key><string>ghost</string></dict></plist>",
+                       &def, &error));
+    CHECK_INT(error, ENOENT);
+    CHECK(fake_log_count_with(&f, "baduser: UserName ghost: unknown user") == 1);
+    CHECK(!define_text(&f, &log,
+                       "<plist><dict><key>Label</key><string>badgroup</string>"
+                       "<key>Program</key><string>/bin/x</string>"
+                       "<key>GroupName</key><string>ghostgroup</string></dict></plist>",
+                       &def, &error));
+    CHECK_INT(error, ENOENT);
+    CHECK(fake_log_count_with(&f, "badgroup: GroupName ghostgroup: unknown group") == 1);
+    CHECK(!define_text(&f, &log,
+                       "<plist><dict><key>Label</key><string>goodgroupbaduser</string>"
+                       "<key>Program</key><string>/bin/x</string>"
+                       "<key>GroupName</key><string>wheel</string>"
+                       "<key>UserName</key><string>ghost</string></dict></plist>",
+                       &def, &error));
+    CHECK_INT(error, ENOENT);
     CHECK_INT(f.live, 0);
     fake_platform_free(&f);
 }
@@ -386,5 +419,6 @@ void run_definition_tests(void)
     test_argv_rules();
     test_rejections();
     test_ignored_keys();
+    test_unknown_accounts();
     test_definition_oom();
 }

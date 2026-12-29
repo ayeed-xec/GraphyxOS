@@ -104,6 +104,8 @@ Tests/host/libxpc_plist/cases.bin
 
 # launchd L1 job plists (Tests/images/launchd/plists): the XML declaration and
 # DOCTYPE must be the first lines, so the SPDX comment sits inside <plist>.
+Tests/images/launchd/plists/org.graphyx.badgroup.plist
+Tests/images/launchd/plists/org.graphyx.baduser.plist
 Tests/images/launchd/plists/org.graphyx.init.plist
 Tests/images/launchd/plists/org.graphyx.job.plist
 Tests/images/launchd/plists/org.graphyx.throttle.plist

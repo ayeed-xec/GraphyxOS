@@ -550,8 +550,13 @@ int definition_from_plist(const struct platform *platform, struct log *log,
                 def->user_name = user;
             }
             else {
-                log_message(log, LOG_NOTE, "UserName: unknown user; ignored");
+                log_message(log, LOG_ERROR, "%s: UserName %s: unknown user", def->label, user);
                 mem.free(mem.ctx, user);
+                if (group != NULL) {
+                    mem.free(mem.ctx, group);
+                }
+                definition_free(&mem, def);
+                return ENOENT;
             }
         }
         if (group != NULL) {
@@ -563,7 +568,10 @@ int definition_from_plist(const struct platform *platform, struct log *log,
                 def->gid = g;
             }
             else {
-                log_message(log, LOG_NOTE, "GroupName: unknown group; ignored");
+                log_message(log, LOG_ERROR, "%s: GroupName %s: unknown group", def->label, group);
+                mem.free(mem.ctx, group);
+                definition_free(&mem, def);
+                return ENOENT;
             }
             mem.free(mem.ctx, group);
         }

@@ -179,6 +179,11 @@ boot() {
 	expect_count "$log" '^\[I\] launchd: org\.graphyx\.once: started pid [0-9]+$' 1
 	expect_count "$log" '^job: once argc=2 ' 1
 
+	# Unknown accounts reject the job before it can run.
+	expect_in_order "$log" \
+		'^\[E\] launchd: org\.graphyx\.baduser: UserName ghost: unknown user$' \
+		'^\[E\] launchd: org\.graphyx\.badgroup: GroupName ghostgroup: unknown group$'
+
 	# Setup failures are reported at the step that failed and the job never runs.
 	expect_in_order "$log" \
 		'^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$' \
@@ -201,6 +206,7 @@ boot() {
 		'^job: rootmissing ' \
 		'^job: workmissing ' \
 		'^job: rootexec ' \
+		'^job: refused ran' \
 		'^reader: timeout'
 	expect_in_order "$log" \
 		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \

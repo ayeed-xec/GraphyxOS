@@ -308,6 +308,11 @@ int main(int argc, char **argv)
         fflush(stdout);
         return 1;
     }
+    if (strcmp(tag, "refused") == 0) {
+        printf("job: refused ran\n");
+        fflush(stdout);
+        return 0;
+    }
     if (strcmp(tag, "fail") == 0) {
         return 3;
     }
