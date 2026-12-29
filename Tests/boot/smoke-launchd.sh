@@ -212,6 +212,34 @@ boot() {
 		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \
 		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
 
+	# L2a: Mach bootstrap services. The echo service starts on its first
+	# message, survives 100 lookups, restarts with a queued message after it
+	# exits, refuses a check-in from a job that does not own it, answers
+	# malformed and short messages without dying, and restarts after its job
+	# dies holding the receive right.
+	expect_in_order "$log" \
+		'^mach-start: sent id=4101$' \
+		'^mach-echo: got msg id=4101$' \
+		'^mach-queue: sent id=4101$' \
+		'^mach-echo: got msg id=4101$'
+	expect_count "$log" '^mach-lookup: 100 lookups ok$' 1
+	expect_in_order "$log" '^mach-wrong: check-in refused: '
+	expect_in_order "$log" \
+		'^mach-bad: bootstrap replied -303$' \
+		'^mach-bad: bootstrap replied -304$'
+	expect_in_order "$log" \
+		'^mach-die: died holding the port$' \
+		'^mach-die: restart got msg id=4101$' \
+		'^mach-die: client ok$'
+	expect_absent "$log" \
+		'^mach-echo: check-in failed' \
+		'^mach-echo: receive failed' \
+		'^mach-die: check-in failed' \
+		'^mach-die: receive failed' \
+		'^mach-wrong: check-in succeeded' \
+		'^mach: timeout waiting' \
+		'^mach-lookup: [0-9]+ lookups ok$'
+
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
 	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut

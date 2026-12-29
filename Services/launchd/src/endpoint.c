@@ -530,9 +530,6 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
 int endpoint_reply_failed(struct endpoint_domain *d, bootstrap_port_t port)
 {
     struct endpoint *ep;
-    bootstrap_port_t new_port = 0;
-    bootstrap_port_t new_notify = 0;
-    int r;
 
     if (d == NULL) {
         return ENDPOINT_KERN_INVALID_ARGUMENT;
@@ -545,25 +542,13 @@ int endpoint_reply_failed(struct endpoint_domain *d, bootstrap_port_t port)
         return 0;
     }
     /*
-     * The failed send destroyed the moved receive right. Release what is
-     * left and construct a fresh port under the same name, so the name keeps
-     * answering look-ups.
+     * The reply never reached the job: the caller has already taken the
+     * original receive right back, so keep that port and its queued messages.
      */
-    release_endpoint_ports(d, ep);
     ep->state = ENDPOINT_HELD;
-    ep->notification_armed = false;
     ep->checked_in_pid = 0;
-    ep->pending_start = true;
-    r = d->p->bootstrap_port_create(d->p->ctx, ep->name, endpoint_guard(ep), &new_port,
-                                    &new_notify);
-    if (r != 0) {
-        ep->port = 0;
-        ep->notify_port = 0;
-        ep->ready_start = false;
-        return map_platform_error(r);
-    }
-    ep->port = new_port;
-    ep->notify_port = new_notify;
+    ep->pending_start = false;
+    ep->child_live = false;
     evaluate(ep);
     return 0;
 }

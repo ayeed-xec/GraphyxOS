@@ -316,19 +316,49 @@ static void test_reply_failure_keeps_name(void)
     endpoint_add_service(e.d, 1, "a", true, "svc.replyfail", false, false);
     ep = endpoint_find(e.d, "svc.replyfail");
     old_port = ep->port;
+    CHECK_INT(fake_send_message(&e.f, old_port), old_port);
     endpoint_add_child(e.d, 1, 20, true);
     CHECK_INT(do_check_in(&e, "svc.replyfail", 20, 0, false, &rep), 0);
     CHECK_INT(fake_deliver_reply(&e.f, e.d, &rep, 20, false), 0);
     CHECK_INT(ep->state, ENDPOINT_HELD);
-    CHECK(ep->port != 0);
-    CHECK(ep->port != old_port);
-    CHECK_INT(ep->notification_armed, 0);
+    CHECK(ep->port == old_port);
+    CHECK_INT(ep->notification_armed, 1);
+    CHECK_INT(fake_port_messages(&e.f, old_port), 1);
     CHECK_INT(take_actions(&e, acts, 4), 0); /* child 20 is still alive */
     endpoint_drop_child(e.d, 20);
-    CHECK_INT(take_actions(&e, acts, 4), 1);
-    CHECK_INT(acts[0].kind, ENDPOINT_ACTION_START);
+    CHECK_INT(take_actions(&e, acts, 4), 0);
     CHECK_INT(do_look_up(&e, "svc.replyfail", 0, 0, &rep), 0);
     fake_release_send(&e.f, rep.port);
+    CHECK_INT(fake_port_messages(&e.f, old_port), 1);
+    CHECK_INT(fake_bad_releases(&e.f), 0);
+    env_free(&e);
+}
+
+static void test_right_accounting(void)
+{
+    struct env e;
+    struct endpoint *ep;
+    struct endpoint_reply rep;
+    bootstrap_port_t first;
+    bootstrap_port_t second;
+
+    env_init(&e);
+    endpoint_add_service(e.d, 1, "a", true, "svc.rights", false, false);
+    ep = endpoint_find(e.d, "svc.rights");
+    CHECK_INT(do_look_up(&e, "svc.rights", 0, 0, &rep), 0);
+    first = rep.port;
+    CHECK_INT(fake_port_ext_sends(&e.f, ep->port), 1);
+    CHECK_INT(do_look_up(&e, "svc.rights", 0, 0, &rep), 0);
+    second = rep.port;
+    CHECK_INT(fake_port_ext_sends(&e.f, ep->port), 2);
+    fake_release_send(&e.f, first);
+    CHECK_INT(fake_port_ext_sends(&e.f, ep->port), 1);
+    fake_release_send(&e.f, first);
+    CHECK_INT(fake_port_ext_sends(&e.f, ep->port), 1);
+    CHECK_INT(fake_bad_releases(&e.f), 1);
+    fake_release_send(&e.f, second);
+    CHECK_INT(fake_port_ext_sends(&e.f, ep->port), 0);
+    CHECK_INT(fake_bad_releases(&e.f), 1);
     env_free(&e);
 }
 
@@ -814,6 +844,7 @@ void run_endpoint_tests(void)
     test_duplicate_name_first_keeps();
     test_death_orders();
     test_reply_failure_keeps_name();
+    test_right_accounting();
     test_lookup_rules();
     test_register_and_parent();
     test_swap_integer_and_session();

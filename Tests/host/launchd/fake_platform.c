@@ -622,9 +622,15 @@ static void fake_port_release_send(void *ctx, bootstrap_port_t send)
     struct fake_port *root;
 
     if (p == NULL || p->kind != FAKE_PORT_SEND) {
+        if (send != 0) {
+            f->bad_releases++;
+        }
         return;
     }
     root = port_root(f, p);
+    if (root == NULL || root->ext_sends == 0) {
+        f->bad_releases++;
+    }
     port_free(p);
     drop_send(f, root);
 }
@@ -813,7 +819,6 @@ int fake_deliver_reply(struct fake_platform *f, struct endpoint_domain *d,
             return EINVAL;
         }
         if (!ok) {
-            svc->destroyed = true;
             return endpoint_reply_failed(d, rep->port);
         }
         svc->moved = true;
@@ -843,6 +848,19 @@ size_t fake_live_ports(const struct fake_platform *f)
         }
     }
     return n;
+}
+
+unsigned long fake_bad_releases(const struct fake_platform *f)
+{
+    return f->bad_releases;
+}
+
+uint32_t fake_port_messages(const struct fake_platform *f, bootstrap_port_t port)
+{
+    struct fake_port *p = port_lookup((struct fake_platform *)f, port);
+    struct fake_port *root = p != NULL ? port_root((struct fake_platform *)f, p) : NULL;
+
+    return root != NULL ? root->messages : 0;
 }
 
 size_t fake_event_count(const struct fake_platform *f)

@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <mach/notify.h>
+#include <mach/task_special_ports.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -536,6 +537,16 @@ int task_queued(int task, mach_port_t name)
 mach_port_t mach_task_self(void)
 {
     return (mach_port_t)current + 0x100000u;
+}
+
+kern_return_t task_get_special_port(mach_port_t task, int which, mach_port_t *port)
+{
+    (void)task;
+    if (which != TASK_BOOTSTRAP_PORT || port == NULL) {
+        return KERN_INVALID_ARGUMENT;
+    }
+    *port = inherited_bootstrap_port;
+    return KERN_SUCCESS;
 }
 
 kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach_port_t *name)

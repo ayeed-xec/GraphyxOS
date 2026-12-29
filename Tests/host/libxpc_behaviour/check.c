@@ -1344,6 +1344,16 @@ static void test_bootstrap(void)
     mach_port_t port = 1;
     int64_t value = 42;
     int64_t old = -1;
+    mach_port_t saved_port = bootstrap_port;
+    mach_port_t saved_inherited = inherited_bootstrap_port;
+    extern void _libxpc_initializer(void);
+
+    bootstrap_port = MACH_PORT_NULL;
+    inherited_bootstrap_port = 0x1212;
+    _libxpc_initializer();
+    check(bootstrap_port == 0x1212, "bootstrap_port comes from TASK_BOOTSTRAP_PORT");
+    bootstrap_port = saved_port;
+    inherited_bootstrap_port = saved_inherited;
 
     launchd_start();
     launchd_add("org.example.echo", false);

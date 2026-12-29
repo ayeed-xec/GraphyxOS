@@ -108,6 +108,7 @@ struct fake_platform {
     long fail_at;
     long live;
     long failed_allocs;
+    unsigned long bad_releases;
 
     uint64_t now_ms;
     uint32_t wake_mask;
@@ -210,6 +211,8 @@ void fake_forge_notification(struct fake_platform *f, bootstrap_port_t notify,
 void fake_push_event(struct fake_platform *f, enum bootstrap_event_kind kind, bootstrap_port_t port,
                      bool kernel);
 size_t fake_live_ports(const struct fake_platform *f);
+unsigned long fake_bad_releases(const struct fake_platform *f);
+uint32_t fake_port_messages(const struct fake_platform *f, bootstrap_port_t port);
 size_t fake_event_count(const struct fake_platform *f);
 uint32_t fake_port_ext_sends(const struct fake_platform *f, bootstrap_port_t port);
 bool fake_port_is_moved(const struct fake_platform *f, bootstrap_port_t port);

@@ -682,8 +682,11 @@ static int arm_notification(mach_port_name_t target, mach_msg_id_t msgid, bool s
     }
     kr = mach_port_request_notification(mach_task_self(), target, msgid, sync ? TRUE : FALSE, ns,
                                         MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+    (void)mach_port_deallocate(mach_task_self(), ns);
+    if (prev != MACH_PORT_NULL && prev != MACH_PORT_DEAD) {
+        (void)mach_port_deallocate(mach_task_self(), prev);
+    }
     if (kr != KERN_SUCCESS) {
-        (void)mach_port_deallocate(mach_task_self(), ns);
         return (int)kr;
     }
     return 0;
@@ -754,6 +757,7 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     struct endpoint_request req;
     struct endpoint_reply rep;
     struct slot *s;
+    mach_port_name_t service_name = (mach_port_name_t)service;
     uint32_t token;
     int error;
 
@@ -763,19 +767,19 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     }
     token = slot_alloc(TK_REGISTERED);
     if (token == 0) {
-        (void)mach_port_deallocate(mach_task_self(), (mach_port_name_t)service);
+        (void)mach_port_deallocate(mach_task_self(), service_name);
         return BOOTSTRAP_NO_MEMORY;
     }
     s = slot_get(token);
-    s->name = (mach_port_name_t)service;
+    s->name = service_name;
     name_copy(s->sname, name, sizeof(s->sname));
-    kern_put(s->name, token);
+    kern_put(service_name, token);
     fill_request(&req, ENDPOINT_ROUTINE_REGISTER, name, flags, true, token, 0, 0, 0, 0);
     memset(&rep, 0, sizeof(rep));
     error = endpoint_request(M.domain, &req, &rep);
     if (error != 0) {
-        kern_del(s->name);
-        (void)mach_port_deallocate(mach_task_self(), s->name);
+        kern_del(service_name);
+        (void)mach_port_deallocate(mach_task_self(), service_name);
         slot_free(token);
         return (kern_return_t)error;
     }
@@ -920,7 +924,6 @@ static bool send_reply(mach_msg_header_t *reply)
         if (mr == MACH_SEND_INTERRUPTED && tries++ < 1) {
             continue;
         }
-        mach_msg_destroy(reply);
         return false;
     }
 }
@@ -928,7 +931,7 @@ static bool send_reply(mach_msg_header_t *reply)
 static void reply_sender_error(mach_msg_header_t *in, int code)
 {
     memset(&outbox, 0, sizeof(outbox));
-    outbox.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
+    outbox.head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REPLY(in->msgh_bits), 0);
     outbox.head.msgh_remote_port = in->msgh_remote_port;
     outbox.head.msgh_local_port = MACH_PORT_NULL;
     outbox.head.msgh_id = in->msgh_id + 100;
@@ -966,31 +969,84 @@ static int expected_request_size(mach_msg_id_t id)
 static void destroy_received(mach_msg_header_t *head)
 {
     if ((head->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0) {
-        mach_msg_destroy(head);
+        mach_msg_header_t body = *head;
+
+        body.msgh_bits &= ~MACH_MSGH_BITS_REMOTE_MASK;
+        body.msgh_remote_port = MACH_PORT_NULL;
+        mach_msg_destroy(&body);
     }
+}
+
+static void retire_send_slot(uint32_t token)
+{
+    struct slot *t = slot_get(token);
+    struct slot *root;
+
+    if (t == NULL || t->kind != TK_SEND) {
+        return;
+    }
+    if (t->name != MACH_PORT_NULL) {
+        kern_del(t->name);
+        t->name = MACH_PORT_NULL;
+    }
+    root = slot_get(t->root);
+    if (root != NULL && root->ext_sends > 0) {
+        root->ext_sends--;
+    }
+    slot_free(token);
+}
+
+static void reclaim_check_in_reply(uint32_t token, mach_msg_header_t *reply)
+{
+    struct slot *s;
+    mach_msg_body_t *body;
+    mach_msg_port_descriptor_t *desc;
+
+    if ((reply->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        return;
+    }
+    body = (mach_msg_body_t *)(void *)((char *)reply + sizeof(*reply));
+    if (body->msgh_descriptor_count == 0) {
+        return;
+    }
+    desc = (mach_msg_port_descriptor_t *)(void *)(body + 1);
+    if (desc->type != MACH_MSG_PORT_DESCRIPTOR || desc->name == MACH_PORT_NULL) {
+        return;
+    }
+    s = slot_get(token);
+    if (s == NULL || s->kind != TK_SERVICE) {
+        return;
+    }
+    s->name = desc->name;
+    s->holds_receive = true;
+    kern_put(s->name, token);
+    if (M.kq >= 0 && s->watch == KW_NONE) {
+        kq_watch(s, token, KW_FIRST_MESSAGE);
+    }
+    desc->name = MACH_PORT_NULL;
 }
 
 static void drain_bootstrap(void)
 {
-    struct slot *bs = slot_get(M.bootstrap_token);
-
-    if (bs == NULL || bs->name == MACH_PORT_NULL) {
-        return;
-    }
     for (unsigned turn = 0; turn < MACH_TURN_MESSAGES; turn++) {
+        struct slot *bs = slot_get(M.bootstrap_token);
         mach_msg_header_t *in = &inbox.head;
         mach_msg_audit_trailer_t *tr;
         audit_token_t audit;
         bool kernel;
         int expect;
         int code = 0;
+        mach_msg_return_t mr;
 
-        memset(in, 0, sizeof(inbox));
-        mach_msg_return_t mr = mach_msg(
-            in,
-            MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-                MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
-            0, (mach_msg_size_t)sizeof(inbox), bs->name, 0, MACH_PORT_NULL);
+        if (bs == NULL || bs->name == MACH_PORT_NULL) {
+            return;
+        }
+        memset(in, 0, sizeof(*in));
+        mr = mach_msg(in,
+                      MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+                          MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+                          MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
+                      0, (mach_msg_size_t)sizeof(inbox), bs->name, 0, MACH_PORT_NULL);
         if (mr == MACH_RCV_TIMED_OUT) {
             break;
         }
@@ -1019,8 +1075,7 @@ static void drain_bootstrap(void)
         expect = expected_request_size(in->msgh_id);
         if (expect < 0) {
             destroy_received(in);
-            (void)bootstrap_protocol_server(in, &outbox.head);
-            send_reply(&outbox.head);
+            reply_sender_error(in, MIG_BAD_ID);
             cur.active = false;
             continue;
         }
@@ -1105,11 +1160,17 @@ static void drain_bootstrap(void)
                 endpoint_reply_sent(M.domain, cur.pending_check_in);
             }
             else {
+                reclaim_check_in_reply(cur.pending_check_in, &outbox.head);
                 endpoint_reply_failed(M.domain, cur.pending_check_in);
             }
         }
         if (cur.pending_send != 0) {
-            mach_port_release_send(NULL, cur.pending_send);
+            if (delivered) {
+                retire_send_slot(cur.pending_send);
+            }
+            else {
+                mach_port_release_send(NULL, cur.pending_send);
+            }
         }
         cur.active = false;
     }
@@ -1129,7 +1190,7 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
         if (ns->name == MACH_PORT_NULL || ns->name == MACH_PORT_DEAD) {
             return;
         }
-        memset(in, 0, sizeof(inbox));
+        memset(in, 0, sizeof(*in));
         mr = mach_msg(in,
                       MACH_RCV_MSG | MACH_RCV_TIMEOUT |
                           MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
@@ -1168,9 +1229,11 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
             }
             mach_msg_body_t *body = (mach_msg_body_t *)(void *)(inbox.bytes + sizeof(*in));
             mach_msg_port_descriptor_t *desc = (mach_msg_port_descriptor_t *)(void *)(body + 1);
+            uint32_t known = kern_get(desc->name);
+
             if (body->msgh_descriptor_count != 1 || desc->type != MACH_MSG_PORT_DESCRIPTOR ||
                 desc->disposition != MACH_MSG_TYPE_MOVE_RECEIVE || desc->name == MACH_PORT_NULL ||
-                desc->name == MACH_PORT_DEAD || kern_get(desc->name) != 0) {
+                desc->name == MACH_PORT_DEAD || (known != 0 && known != ns->root)) {
                 destroy_received(in);
                 continue;
             }
@@ -1206,6 +1269,9 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
             }
             if (root->name != MACH_PORT_NULL) {
                 kern_del(root->name);
+                if (root->name != MACH_PORT_DEAD) {
+                    (void)mach_port_deallocate(mach_task_self(), root->name);
+                }
                 root->name = MACH_PORT_NULL;
             }
             root->armed_dead_name = false;
@@ -1246,8 +1312,9 @@ void mach_shutdown(void)
     M.kq = -1;
 }
 
-void mach_set_domain(struct endpoint_domain *domain)
+void mach_set_domain(void *ctx, struct endpoint_domain *domain)
 {
+    (void)ctx;
     M.domain = domain;
 }
 
@@ -1413,8 +1480,11 @@ static void cancel_notification(mach_port_name_t target, mach_msg_id_t msgid)
 {
     mach_port_t prev = MACH_PORT_NULL;
 
-    (void)mach_port_request_notification(mach_task_self(), target, msgid, FALSE, MACH_PORT_NULL,
-                                         MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+    if (mach_port_request_notification(mach_task_self(), target, msgid, FALSE, MACH_PORT_NULL,
+                                       MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS &&
+        prev != MACH_PORT_NULL && prev != MACH_PORT_DEAD) {
+        (void)mach_port_deallocate(mach_task_self(), prev);
+    }
 }
 
 int mach_port_arm_check_in(void *ctx, bootstrap_port_t port, bool no_senders)
@@ -1480,8 +1550,9 @@ int mach_port_arm_dead_name(void *ctx, bootstrap_port_t send, bootstrap_port_t n
 int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_send)
 {
     (void)ctx;
-    struct slot *s = slot_get(port);
+    struct slot *s;
     struct slot *t;
+    mach_port_name_t base;
     mach_port_name_t send;
     kern_return_t kr;
     uint32_t tok;
@@ -1489,15 +1560,15 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     if (!M.ready || out_send == NULL) {
         return EINVAL;
     }
+    if (slots_reserve(1) != 0 || kern_ensure(1) != 0) {
+        return ENOMEM;
+    }
+    s = slot_get(port);
     if (s == NULL ||
         (s->kind != TK_SERVICE && s->kind != TK_REGISTERED && s->kind != TK_BOOTSTRAP)) {
         return KERN_FAILURE;
     }
-    if (slots_reserve(1) != 0 || kern_ensure(1) != 0) {
-        return ENOMEM;
-    }
-    mach_port_name_t base = s->kind == TK_REGISTERED ? s->name : s->send_name;
-
+    base = s->kind == TK_REGISTERED ? s->name : s->send_name;
     if (base == MACH_PORT_NULL || base == MACH_PORT_DEAD) {
         return KERN_FAILURE;
     }
@@ -1514,7 +1585,10 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     t->name = send;
     t->root = port;
     kern_put(send, tok);
-    s->ext_sends++;
+    s = slot_get(port);
+    if (s != NULL) {
+        s->ext_sends++;
+    }
     *out_send = tok;
     return 0;
 }

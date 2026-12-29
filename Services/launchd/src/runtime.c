@@ -380,6 +380,19 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     if (platform->bootstrap_attach != NULL) {
         platform->bootstrap_attach(platform->ctx, rt->endpoints);
     }
+    {
+        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
+                                     "com.apple.xpc.launchd.domain.system", false, false);
+
+        if (r != 0) {
+            int error = r == BOOTSTRAP_NO_MEMORY ? ENOMEM : r;
+
+            log_message(&rt->log, LOG_ERROR,
+                        "cannot create bootstrap port com.apple.xpc.launchd.domain.system: %d",
+                        error);
+            return error;
+        }
+    }
     return 0;
 }
 
@@ -520,15 +533,18 @@ static struct service *find_service_by_id(struct runtime *rt, uint64_t id)
     return NULL;
 }
 
-static void drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
+static bool drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
 {
     struct endpoint_action act;
 
-    for (unsigned n = 0; n < BOOTSTRAP_TURN_BUDGET && endpoint_next_action(rt->endpoints, &act);
-         n++) {
-        struct service *svc = find_service_by_id(rt, act.owner_id);
+    for (unsigned n = 0; n < BOOTSTRAP_TURN_BUDGET; n++) {
+        struct service *svc;
         struct event_arg a;
 
+        if (!endpoint_next_action(rt->endpoints, &act)) {
+            return false;
+        }
+        svc = find_service_by_id(rt, act.owner_id);
         if (svc == NULL) {
             continue;
         }
@@ -536,21 +552,22 @@ static void drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
         a.now_ms = now_ms;
         (void)runtime_apply(rt, svc, act.kind == ENDPOINT_ACTION_STOP ? EV_STOP : EV_MESSAGE, &a);
     }
+    return true;
 }
 
-static void process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
+static bool process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
 {
     const struct platform *p = rt->platform;
 
     if (p->next_bootstrap_event == NULL) {
-        return;
+        return false;
     }
     for (unsigned n = 0; n < BOOTSTRAP_TURN_BUDGET; n++) {
         struct bootstrap_event ev;
         int r = p->next_bootstrap_event(p->ctx, &ev);
 
         if (r <= 0) {
-            break;
+            return drain_endpoint_actions(rt, now_ms);
         }
         if (ev.kind == BOOTSTRAP_EVENT_MESSAGE) {
             endpoint_message_event(rt->endpoints, ev.port);
@@ -566,7 +583,8 @@ static void process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
             }
         }
     }
-    drain_endpoint_actions(rt, now_ms);
+    (void)drain_endpoint_actions(rt, now_ms);
+    return true;
 }
 
 void runtime_turn(struct runtime *rt, int timeout_ms)
@@ -576,12 +594,13 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     uint64_t deadline;
     uint32_t woken = 0;
     int wait_ms = timeout_ms;
+    bool more;
 
     handle_signals(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
-    process_bootstrap_events(rt, now_ms);
+    more = process_bootstrap_events(rt, now_ms);
 
     deadline = next_deadline(rt);
     if (rt->shutting_down && !any_active(rt)) {
@@ -605,6 +624,9 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && any_deferred(rt)) {
         wait_ms = DEFERRED_RETRY_MS;
     }
+    if (more) {
+        wait_ms = 0;
+    }
     p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
                    wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
@@ -614,8 +636,8 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     if ((woken & WAKE_CHILD) != 0) {
         reap_children(rt, now_ms);
     }
-    if ((woken & WAKE_MESSAGE) != 0) {
-        process_bootstrap_events(rt, now_ms);
+    if ((woken & WAKE_MESSAGE) != 0 || more) {
+        (void)process_bootstrap_events(rt, now_ms);
     }
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);

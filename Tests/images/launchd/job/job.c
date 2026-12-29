@@ -14,9 +14,13 @@
  *   stopper          waits for every marker, checks kill(1, SIGTERM) is EPERM,
  *                    then calls reboot(RB_HALT); the kernel signals process 1 */
 
+#include <bootstrap_priv.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <mach/mach.h>
+#include <mach/mig_errors.h>
+#include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -221,7 +225,8 @@ static void run_orphan(const char *tag)
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
-        "keys", "reader", "abandon-true", "crash-3", "fail-3",
+        "keys",         "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
+        "mach-lookups", "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
     };
     int tries, i;
     int missing = 1;
@@ -263,6 +268,294 @@ static void run_stopper(void)
     }
 }
 
+#define MACH_ECHO_SERVICE "com.graphyx.mach.echo"
+#define MACH_DIE_SERVICE "com.graphyx.mach.die"
+#define MACH_TEST_MSG 4101
+
+static void mach_wait_marker(const char *tag, int seconds)
+{
+    int tries;
+
+    for (tries = 0; tries < seconds * 10; tries++) {
+        if (marker_exists(tag)) {
+            return;
+        }
+        usleep(100000);
+    }
+    printf("mach: timeout waiting for %s\n", tag);
+    fflush(stdout);
+}
+
+static kern_return_t mach_send_raw(mach_port_t to, mach_msg_id_t id, int complex, mach_port_t reply)
+{
+    struct {
+        mach_msg_header_t head;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t desc;
+    } m;
+
+    memset(&m, 0, sizeof(m));
+    m.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+                                      reply != MACH_PORT_NULL ? MACH_MSG_TYPE_MAKE_SEND_ONCE : 0);
+    m.head.msgh_size = (mach_msg_size_t)sizeof(m.head);
+    m.head.msgh_remote_port = to;
+    m.head.msgh_local_port = reply;
+    m.head.msgh_id = id;
+    if (complex) {
+        m.head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+        m.head.msgh_size = (mach_msg_size_t)sizeof(m);
+        m.body.msgh_descriptor_count = 1;
+        m.desc.name = bootstrap_port;
+        m.desc.disposition = MACH_MSG_TYPE_COPY_SEND;
+        m.desc.type = MACH_MSG_PORT_DESCRIPTOR;
+    }
+    return mach_msg(&m.head, MACH_SEND_MSG, m.head.msgh_size, 0, MACH_PORT_NULL,
+                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static void mach_expect_reply(const char *what, mach_port_t reply)
+{
+    unsigned char buf[64];
+    mach_msg_header_t *h = (mach_msg_header_t *)(void *)buf;
+    mach_msg_return_t mr;
+    kern_return_t code = 0;
+
+    memset(buf, 0, sizeof(buf));
+    mr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)sizeof(buf), reply, 10000,
+                  MACH_PORT_NULL);
+    if (mr != MACH_MSG_SUCCESS) {
+        printf("%s: no reply from bootstrap (%d)\n", what, (int)mr);
+        fflush(stdout);
+        return;
+    }
+    if (h->msgh_size >= sizeof(mach_msg_header_t) + sizeof(kern_return_t)) {
+        memcpy(&code, buf + h->msgh_size - sizeof(kern_return_t), sizeof(code));
+    }
+    printf("%s: bootstrap replied %d\n", what, (int)code);
+    fflush(stdout);
+}
+
+static mach_msg_id_t mach_receive(mach_port_t port, int seconds)
+{
+    unsigned char buf[128];
+    mach_msg_header_t *h = (mach_msg_header_t *)(void *)buf;
+    mach_msg_return_t mr;
+
+    memset(buf, 0, sizeof(buf));
+    mr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)sizeof(buf), port,
+                  (mach_msg_timeout_t)(seconds * 1000), MACH_PORT_NULL);
+    if (mr != MACH_MSG_SUCCESS) {
+        return -1;
+    }
+    return h->msgh_id;
+}
+
+static void mach_echo_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_check_in(bootstrap_port, MACH_ECHO_SERVICE, &sp);
+    mach_msg_id_t id;
+
+    if (kr != KERN_SUCCESS) {
+        printf("mach-echo: check-in failed: %s\n", bootstrap_strerror(kr));
+        fflush(stdout);
+        _exit(1);
+    }
+    id = mach_receive(sp, 30);
+    if (id < 0) {
+        printf("mach-echo: receive failed\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    printf("mach-echo: got msg id=%d\n", (int)id);
+    fflush(stdout);
+    mark_start("mach-echo");
+    _exit(0);
+}
+
+static void mach_die_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_check_in(bootstrap_port, MACH_DIE_SERVICE, &sp);
+    mach_msg_id_t id;
+
+    if (kr != KERN_SUCCESS) {
+        printf("mach-die: check-in failed: %s\n", bootstrap_strerror(kr));
+        fflush(stdout);
+        _exit(1);
+    }
+    if (!marker_exists("mach-die-1")) {
+        mark_done("mach-die-1");
+        printf("mach-die: died holding the port\n");
+        fflush(stdout);
+        _exit(0);
+    }
+    id = mach_receive(sp, 30);
+    if (id < 0) {
+        printf("mach-die: receive failed\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    printf("mach-die: restart got msg id=%d\n", (int)id);
+    fflush(stdout);
+    mark_done("mach-die-2");
+    _exit(0);
+}
+
+static void mach_start_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_look_up(bootstrap_port, MACH_ECHO_SERVICE, &sp);
+
+    if (kr != KERN_SUCCESS) {
+        printf("mach-start: lookup failed: %s\n", bootstrap_strerror(kr));
+        fflush(stdout);
+        _exit(1);
+    }
+    kr = mach_send_raw(sp, MACH_TEST_MSG, 0, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-start: send failed: %d\n", (int)kr);
+        fflush(stdout);
+        _exit(1);
+    }
+    printf("mach-start: sent id=%d\n", MACH_TEST_MSG);
+    fflush(stdout);
+    (void)mach_port_deallocate(mach_task_self(), sp);
+    mark_done("mach-start");
+}
+
+static void mach_lookup_main(void)
+{
+    int i;
+    int ok = 0;
+
+    for (i = 0; i < 100; i++) {
+        mach_port_t sp = MACH_PORT_NULL;
+
+        if (bootstrap_look_up(bootstrap_port, MACH_ECHO_SERVICE, &sp) != KERN_SUCCESS) {
+            printf("mach-lookup: lookup %d failed\n", i);
+            break;
+        }
+        (void)mach_port_deallocate(mach_task_self(), sp);
+        ok++;
+    }
+    printf("mach-lookup: %d lookups ok\n", ok);
+    fflush(stdout);
+    if (ok != 100) {
+        _exit(1);
+    }
+    mark_done("mach-lookups");
+}
+
+static void mach_queue_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr;
+
+    mach_wait_marker("mach-echo-1", 60);
+    kr = bootstrap_look_up(bootstrap_port, MACH_ECHO_SERVICE, &sp);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-queue: lookup failed: %s\n", bootstrap_strerror(kr));
+        fflush(stdout);
+        _exit(1);
+    }
+    kr = mach_send_raw(sp, MACH_TEST_MSG, 0, MACH_PORT_NULL);
+    (void)mach_port_deallocate(mach_task_self(), sp);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-queue: send failed: %d\n", (int)kr);
+        fflush(stdout);
+        _exit(1);
+    }
+    printf("mach-queue: sent id=%d\n", MACH_TEST_MSG);
+    fflush(stdout);
+    mach_wait_marker("mach-echo-2", 60);
+    if (!marker_exists("mach-echo-2")) {
+        _exit(1);
+    }
+    printf("mach-queue: restart received queued message\n");
+    fflush(stdout);
+    mark_done("mach-queue");
+}
+
+static void mach_wrong_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_check_in(bootstrap_port, MACH_ECHO_SERVICE, &sp);
+
+    if (kr == KERN_SUCCESS) {
+        printf("mach-wrong: check-in succeeded; FAIL\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    printf("mach-wrong: check-in refused: %s\n", bootstrap_strerror(kr));
+    fflush(stdout);
+    mark_done("mach-wrong");
+}
+
+static void mach_bad_main(void)
+{
+    mach_port_t reply;
+    kern_return_t kr;
+
+    reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        printf("mach-bad: no reply port\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    kr = mach_send_raw(bootstrap_port, 999, 1, reply);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-bad: send failed: %d\n", (int)kr);
+        fflush(stdout);
+        _exit(1);
+    }
+    mach_expect_reply("mach-bad", reply);
+    (void)mach_port_destroy(mach_task_self(), reply);
+
+    reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        printf("mach-bad: no reply port\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    kr = mach_send_raw(bootstrap_port, 401, 0, reply);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-bad: short send failed: %d\n", (int)kr);
+        fflush(stdout);
+        _exit(1);
+    }
+    mach_expect_reply("mach-bad", reply);
+    (void)mach_port_destroy(mach_task_self(), reply);
+    mark_done("mach-bad");
+}
+
+static void mach_die_client_main(void)
+{
+    mach_port_t sp = MACH_PORT_NULL;
+    kern_return_t kr;
+
+    mach_wait_marker("mach-die-1", 60);
+    kr = bootstrap_look_up(bootstrap_port, MACH_DIE_SERVICE, &sp);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-die: client lookup failed: %s\n", bootstrap_strerror(kr));
+        fflush(stdout);
+        _exit(1);
+    }
+    kr = mach_send_raw(sp, MACH_TEST_MSG, 0, MACH_PORT_NULL);
+    (void)mach_port_deallocate(mach_task_self(), sp);
+    if (kr != KERN_SUCCESS) {
+        printf("mach-die: client send failed: %d\n", (int)kr);
+        fflush(stdout);
+        _exit(1);
+    }
+    mach_wait_marker("mach-die-2", 60);
+    if (!marker_exists("mach-die-2")) {
+        _exit(1);
+    }
+    printf("mach-die: client ok\n");
+    fflush(stdout);
+}
+
 int main(int argc, char **argv)
 {
     const char *tag = argc > 1 ? argv[1] : "none";
@@ -300,6 +593,38 @@ int main(int argc, char **argv)
     }
     if (strcmp(tag, "stopper") == 0) {
         run_stopper();
+        return 0;
+    }
+    if (strcmp(tag, "mach-echo") == 0) {
+        mach_echo_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-die") == 0) {
+        mach_die_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-start") == 0) {
+        mach_start_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-lookup") == 0) {
+        mach_lookup_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-queue") == 0) {
+        mach_queue_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-wrong") == 0) {
+        mach_wrong_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-bad") == 0) {
+        mach_bad_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-die-client") == 0) {
+        mach_die_client_main();
         return 0;
     }
 

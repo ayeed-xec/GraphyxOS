@@ -7,6 +7,9 @@
  */
 
 #include <errno.h>
+#include <mach/mach.h>
+#include <mach/mach_init.h>
+#include <mach/task_special_ports.h>
 #include <sys/codesign.h>
 #include <unistd.h>
 #include <xpc/private.h>
@@ -30,9 +33,14 @@ bool xpc_object_is_foreign(const struct _xpc_object_s *object)
     return object->fork_generation != fork_generation;
 }
 
-/* The library builds its state on first use and keeps no lock that spans
- * calls, so start-up and the parent's side of a fork leave it nothing to do. */
-void _libxpc_initializer(void) {}
+void _libxpc_initializer(void)
+{
+    mach_port_t port = MACH_PORT_NULL;
+
+    if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &port) == KERN_SUCCESS) {
+        bootstrap_port = port;
+    }
+}
 
 void xpc_atfork_prepare(void) {}
 
