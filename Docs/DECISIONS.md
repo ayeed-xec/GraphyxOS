@@ -5265,3 +5265,253 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
+
+**Accepted (2026-12-29).** Extends ADR-66 and ADR-67.
+
+*Context.* The CI floors in `Tests/host/libcc_kext_bench/floors.txt` only bound the
+slowest runs: AES-256-GCM 0.30, SHA-512 0.44, AES-256-ECB blockwise 0.57,
+ChaCha20-Poly1305 0.65, MD5 0.66, AES-128-ECB blockwise 0.73, SHA-256 / SHA-1 /
+AES-CBC 0.86–0.87 of OpenSSL. The target is 0.90 of OpenSSL on every row except MD5.
+
+*Measurement host.* 12th Gen Intel Core i9-12900H, TSC 2.918 GHz; features reported by
+CPUID: AES-NI, PCLMULQDQ, SSSE3, SHA-NI, AVX2, BMI2, VAES (256-bit),
+VPCLMULQDQ (256-bit); **no** AVX-512F/VL/BW and **no** SHA-512 instructions (leaf 7
+subleaf 1 EAX bit 0 is 0). Reference: OpenSSL 3.0.16 (`libcrypto-3.dll` shipped with
+Python 3.12). Method: the same kext sources built with MSVC `/arch:AVX2` (the repo's
+host suites need clang, which is not installed on this machine), 5 concurrent
+processes, median of 5, 65536-byte buffers, TSC cycles per byte and ratio to OpenSSL
+timed in the same process.
+
+| row | before | after | floor |
+| --- | --- | --- | --- |
+| AES-256-GCM (VAES256) | 1.466 | 1.490 | 0.30 |
+| AES-256-GCM (AES-NI + PCLMUL only) | 0.286 | 0.88–0.97 (noisy runs) | 0.30 |
+| ChaCha20-Poly1305 | 0.936 | 0.95–0.98 | 0.65 |
+| ChaCha20 | 0.883 | 0.89–0.93 | — |
+| SHA-512 | 0.838 | 0.84–0.86 | 0.44 |
+| SHA-256, SHA-1, AES-CBC, HMAC-SHA256 | 0.99–1.04 | 0.97–1.03 | 0.86–0.87 |
+| AES-128 / AES-256 ECB blockwise | 3.16 / 2.17 | 3.2 / 2.4 | 0.73 / 0.57 |
+| MD5 (excluded from the target) | 0.80 | 0.79 | 0.66 |
+
+*Decision.* Close the gaps in kernel code with the repository's existing shape: one
+translation unit per accelerated kernel under `src/arch/x86_64/`, target attributes on
+a `-Wall -Werror` C build, portable code unchanged as the oracle and the fallback.
+No hand-written assembly: it cannot be reviewed or tested on this machine.
+
+*Rejected:* perlasm/OpenSSL-style assembly (maintenance and licensing review cost);
+lifting OpenSSL or Apple code (forbidden by the project's rule); one monolithic
+"fast crypto" file (breaks the per-kernel feature gate of ADR-67).
+
+*Consequences.* Two rows remain under 0.90 on this host: SHA-512 (ADR-333) and
+ChaCha20 (0.89–0.93, ADR-334). Both have explained causes and follow-up work.
+
+### ADR-331 — AES-GCM: one fused pass over eight blocks with AES-NI and PCLMULQDQ
+
+**Accepted (2026-12-29).**
+
+*Context.* Without AVX-512 the only wide path was `aes_vaes.c`'s 256-bit VAES
+kernel; when VAES or VPCLMULQDQ is absent (or disabled) GCM fell to a separate
+AES counter pass and a GHASH pass, measured at 0.29 of OpenSSL on this host.
+
+*Decision.* New unit `Kernel/libcc_kext/src/arch/x86_64/gcm_ni.c`, exported as the
+internal weak symbol `ccaes_ni_gcm_blocks` beside `ccaes_vaes256_gcm_blocks`, called
+from `ni_gcm_blocks()` in `src/modes/aes_ni.c`. Contract, mirrored from the VAES
+kernel: returns -1 when the batch has fewer than 8 blocks or the 32-bit counter
+would wrap; consumes counters c+1..c+n; returns y and the last block's keystream.
+Per group of 8 blocks: the counters are loaded once and incremented in lane 3, each
+block is encrypted in registers with AESENC, XORed into the data and absorbed into
+an 8-term carry-less sum against the precomputed powers H..H^8, then reduced once
+with the GHASH reduction polynomial. Decrypt streams from the source ciphertext
+(`gsrc`), encrypt from the output, chosen once per call, not per block. Tail blocks
+and the counter-wrap fallback use the existing single-block AES + `mul128` path.
+
+*Alternatives considered.* Four-bit or eight-bit GHASH tables (rejected already in
+ADR-66, and they index memory by secret-derived data); Karatsuba aggregation of the
+8 products (fewer multiplies, more temporaries; the schoolbook form measured
+0.62 TSC cycles/byte in isolation and keeps every step branch-free); a separate
+pass where GHASH runs ahead of AES (more memory traffic, no gain).
+
+*Consequences.* GCM stays at 1.48–1.50 with VAES256 on this host and reaches
+0.88–0.97 without it (previously 0.29). `h`, `y`, powers and round keys live in
+stack arrays and are wiped with `cc_clear`.
+
+### ADR-332 — One path selected from CPUID and XCR0; every path switchable off at run time
+
+**Accepted (2026-12-29).**
+
+*Decision.* All selection stays in `src/cpu/` and the `cc_cpu_has()` seam (ADR-67).
+The feature word is computed once (atomic double-check in
+`cc_cpu_features()`), from CPUID leaves and from XCR0: an AVX2/VAES/VPCLMUL bit is
+reported only when the OS has enabled the YMM state, and the new `CC_CPU_SHA512`
+(bit 22) only when AVX-512F, AVX-512VL and the ZMM state in XCR0 are all present
+and CPUID leaf 7 subleaf 1 EAX bit 0 is set. `cc_cpu_has()` tests one bit, so
+callers test each bit separately (`cc_cpu_has` returns "any of").
+The GCM dispatcher requires VAES256 + VPCLMUL + AVX2 for the wide kernel, else
+AES + CLMUL + SSSE3 for the fused AES-NI kernel, else -1 (portable). The SHA-512
+dispatcher requires AVX2 and BMI2. Hosted builds keep the kill switches: `CC_NO_ACCEL=1`
+and `CC_CPU_DISABLE=<name>,...` with one name per facility; the x86 table gains
+`"sha512"`. The digest differential suite loops over the feature list (now including
+`bmi2`).
+
+*Trade-off.* Probing once means `CC_CPU_DISABLE` must be set before the first
+crypto call — each test process sets it in its environment. The alternative
+(probing per call) would cost a CPUID on every small message.
+
+*Consequences.* Every new path is reachable and disableable on one machine; the
+run-time off switch is hosted-only and cannot be read by a kernel build.
+
+### ADR-333 — SHA-512: AVX2 message schedule improved; the SHA-512 instructions deferred
+
+**Accepted (2026-12-29).**
+
+*Context.* SHA-512 was 0.838 of OpenSSL. OpenSSL 3.0.16 on this host uses its
+hand-written AVX2 assembly (no SHA512-ISA on this CPU) at about 3.9–4.3 TSC
+cycles/byte.
+
+*Decision.* Keep the two-block AVX2 kernel in `src/digest/sha2.c` (target
+`avx2,bmi2`, message schedule in 128-bit lanes, W+K precomputed to stack), and
+shrink its cost: ROR64(x,8) in the schedule becomes one PSHUFB with a constant mask;
+the round loop is split so the first block runs its 80 rounds while the schedule is
+still being produced, then the second block's 80 rounds run from the finished table.
+The probe and kill name for the SHA-512 instructions (`CC_CPU_SHA512`, `"sha512"`)
+are wired, but no kernel is dispatched for it yet: this host cannot execute those
+instructions, so a kernel written from the manual could not be run once. The
+dispatch deliberately has no call to a non-existent kernel.
+
+*Result.* 4.60 → 4.29–4.57 TSC cycles/byte, ratio 0.84–0.86. The remaining gap is
+attributed to the compiler, not the algorithm: MSVC has no RORX and emits 3 `mov` +
+`ror` per Σ function (about 20 moves per round; 319 `mov` against 144 `ror` in the
+unrolled loop body). The target attribute carries `bmi2`, so clang (the CI compiler)
+should emit RORX and fewer moves — **unverified here**, because no clang is
+installed. The CI floor 0.44 is far below the local ratio; CI runners with
+SHA512-ISA will be faster still on the OpenSSL side.
+
+*Deferred.* A `VSHA512RNDS2`/`VSHA512MSG1`/`VSHA512MSG2` kernel, to be written and
+tested on a host that has the instructions (Sapphire Rapids, Zen 4+, or Intel SDE),
+behind `CC_CPU_SHA512`.
+
+*Alternatives considered.* Interleaving two scalar blocks for ILP — 16 live state
+words do not fit the 16 general registers, so spills would cost more than the ILP
+gains; hand-written assembly; AVX-512 vectorised rounds (no AVX-512 on this host).
+
+### ADR-334 — ChaCha20: SSSE3 four-block kernel on named registers, AVX2 eight-block path
+
+**Accepted (2026-12-29).**
+
+*Decision.* `chacha20_blocks4` (`src/modes/chacha20.c`) is rewritten as an explicit
+SSSE3 target function: sixteen named `__m128i` state words, PSHUFB byte rotates for
+16 and 8, shift-or for 12 and 7, and the four output blocks transposed and written
+without a per-block branch. The AVX2 eight-block kernel keeps its vertical layout;
+its output loop hoists the `in != NULL` test out of the eight-block loop, so the
+copy-XOR path is straight-line. No table is indexed by key or data; the only lookup
+table holds the two fixed rotate masks.
+
+*Result.* ChaCha20-Poly1305 0.94 → 0.95–0.98, ChaCha20 0.88 → 0.89–0.93 (the 5-process
+median moves between runs; the eight-block kernel alone measures 0.97–1.00 TSC
+cycles/byte, and OpenSSL's is about 0.87). The remaining ~10% on ChaCha20 is the
+compiler's register allocation under 16-live-register pressure: MSVC's loop body has
+128 vector ALU instructions plus 16 mask loads and ~19 spills/reloads per double
+round. OpenSSL's hand-written AVX2 body has no spills. With AVX2 disabled the
+SSSE3 path drops to 0.5 of OpenSSL (OpenSSL still uses its own AVX2), which is the
+expected fallback cost; correctness is unaffected.
+
+*Rejected:* rotating lanes through a 4-register "row" layout (fewer live registers
+but 3 shuffle/undo pairs per half round and only 1–2 independent chains: latency
+bound).
+
+### ADR-335 — AES-ECB and AES-CBC: measured, nothing to change
+
+**Accepted (2026-12-29).** AES-128 / AES-256 ECB blockwise already measure 3.2×
+and 2.4× OpenSSL (per-call single-block path in `src/modes/aes_ni.c`), and
+AES-128-CBC stays at 0.99–1.00. Preloading the round keys into locals in the
+single-block path would save a few loads per call but is not on the critical path
+and would touch a hot, already-passing path for no measurable gain. Left unchanged.
+
+### ADR-336 — Vector registers in the kernel and secret hygiene
+
+**Accepted (2026-12-29).** The repository's rule is `src/cpu/probe.c`: a kernel
+build (`KERNEL` / `__KERNEL__`) compiles the probe but masks every feature out
+(`CC_CPU_ALLOWED 0u`), so no vector kernel is reachable from kernel context today;
+interrupt handlers therefore never see YMM/ZMM state changed by crypto. When the
+kernel decides to allow vector use in thread context it does so by changing that
+mask and must disable preemption for the call; the XCR0 check in the probe already
+guarantees the OS manages the YMM/ZMM state before any bit is reported. Hosted
+builds are unaffected. Secrets: no secret-dependent branch or table index in the
+new kernels — AES uses AESENC/AESDEC, GHASH uses PCLMULQDQ with fixed reduction
+constants, ChaCha20 uses fixed PSHUFB masks. Key material in stack arrays (GCM
+powers and round keys, the scalar ChaCha block buffer) is wiped with `cc_clear`.
+Register-held keystream words are not addressable from C without forcing them to
+the stack, which is what the array-based code did (and cost 40% of the speed);
+both kernels state this in a comment, and the register contents are exactly the
+bytes the call has just written to `out`.
+
+### ADR-337 — Differential testing: the portable code is the oracle
+
+**Accepted (2026-12-29).** Every fast path is compared with the portable path on
+random sizes, alignments, split updates and overlapping buffers. In-repo:
+`Tests/host/libcc_kext_aes_diff` (GCM one-shot, in-place, decrypt, unaligned
+offsets, lengths to ~8 KiB), `libcc_kext_gcm_stream` (every length 0..300 blocks,
+streaming against one-shot), `libcc_kext_chapoly_diff` (ChaCha20, Poly1305, AEAD,
+splits, in-place, misaligned), `libcc_kext_digest_diff` (SHA-512 lengths, all
+features off), each run under `CC_NO_ACCEL=1` and `CC_CPU_DISABLE=<feature>` for
+each facility, now including `bmi2`. `Tests/host/libcc_kext_units.sh` lists the
+new `gcm_ni.c` unit, and `libcc_kext_arch/test.toml` expects 106 units per arch.
+On this machine the same comparisons ran through a scratch MSVC driver: 12
+feature-off configurations (`vaes256`, `vaes`, `vpclmul`, `aes`, `clmul`, `ssse3`,
+`avx2`, combinations and `CC_NO_ACCEL=1`) produced identical digests for GCM,
+ChaCha20, Poly1305, AEAD, ECB and CBC, SHA-512 matched Python's hashlib at 313
+lengths, and the direct `ccaes_ni_gcm_blocks` contract (including the -1 returns)
+matched `ccaes_vaes256_gcm_blocks`. The clang-based host suites could not be run
+here: clang is not installed.
+
+### ADR-338 — Benchmark floors rise only from CI measurements
+
+**Accepted (2026-12-29).** `Tests/host/libcc_kext_bench/floors.txt` is unchanged by
+this work. Floors are raised only from `Tools/ci/bench-floor.sh` /
+`bench-compare.sh` runs on CI, with a margin for noise, never lowered, and never
+from this laptop: local medians moved by ±0.02–0.04 between runs (ChaCha20 0.89–0.93;
+AES-NI-only GCM 0.88–0.97), and this host's MSVC-built numbers do not represent the
+clang CI build. Expected effect on the next CI run: AES-256-GCM, ChaCha20-Poly1305,
+AES-NI-only GCM, SHA-512 and ChaCha20 ratios rise; the floors for GCM (0.30) and
+ChaCha20-Poly1305 (0.65) are the candidates to raise first, after the new median
+is measured with the noise margin.
+
+### ADR-339 — Delivery phases, the riskiest assumption, and rollback
+
+**Accepted (2026-12-29).**
+
+Phases (each independently reviewable):
+1. GCM fused AES-NI kernel and dispatcher (`gcm_ni.c`, `aes_ni.c`) — tested locally.
+2. SHA-512 schedule/loop improvements and `CC_CPU_SHA512` detection with its kill
+   name — tested locally; clang/CI measurement open.
+3. ChaCha20 SSSE3 four-block kernel and AVX2 emit loop — tested locally.
+4. SHA-512 instruction kernel on a host that has them — **next**, blocked on hardware.
+5. CI benchmark run and floor raises — **next**, needs CI.
+
+*Riskiest assumption.* That local MSVC ratios predict CI clang ratios. Evidence
+against a strict equivalence: MSVC lacks RORX (SHA-512) and allocates registers
+worse under 16-register pressure (ChaCha20); clang is expected to improve both,
+but this machine cannot prove it. Mitigation: the correctness tests are
+compiler-independent and must run on CI before any floor moves.
+
+*Rollback.* No public header, ABI or struct changed. Each kernel sits behind a
+`cc_cpu_has()` gate and a weak symbol, so disabling a feature (`CC_CPU_DISABLE`) or
+reverting one file plus one dispatch arm restores the previous behaviour; the
+portable path was never modified and remains the oracle.
+
+```mermaid
+flowchart LR
+  caller --> gcm[ccgcm / ccaes GCM]
+  caller --> chacha[ccchacha20 / ccchacha20poly1305]
+  caller --> digest[ccdigest SHA-512]
+  gcm --> cpu{cc_cpu_has}
+  chacha --> cpu
+  digest --> cpu
+  cpu -- VAES256+VPCLMUL+AVX2 --> vaes[aes_vaes.c]
+  cpu -- AES+CLMUL+SSSE3 --> ni[gcm_ni.c]
+  cpu -- AVX2+BMI2 --> sha2[sha2.c AVX2 rounds]
+  cpu -- SSSE3/AVX2 --> ch[chacha20.c]
+  cpu -- none / KERNEL build --> port[portable oracle]
+```

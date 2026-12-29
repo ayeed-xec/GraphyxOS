@@ -75,6 +75,11 @@
 
 #define CC_CPU_AVX512IFMA (1u << 21)
 
+/* x86_64: the SHA-512 instructions (VSHA512RNDS2, VSHA512MSG1/2: CPUID leaf 7
+ * subleaf 1 EAX bit 0), usable only with AVX-512F, AVX-512VL and the OS
+ * saving the opmask and zmm state, since the forms are EVEX-encoded. */
+#define CC_CPU_SHA512 (1u << 22)
+
 struct cc_cpu {
     uint32_t have;
 };

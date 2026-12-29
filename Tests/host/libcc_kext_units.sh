@@ -35,6 +35,7 @@ cc_accel_units()
 	x86_64)
 		printf '%s\n' \
 			"$library/src/arch/x86_64/aes_vaes.c" \
+			"$library/src/arch/x86_64/gcm_ni.c" \
 			"$library/src/arch/x86_64/sha1_shani.c"
 		;;
 	riscv64)

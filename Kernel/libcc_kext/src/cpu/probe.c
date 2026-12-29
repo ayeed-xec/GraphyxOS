@@ -73,6 +73,7 @@ static const struct cc_cpu_kill cc_cpu_kills[] = {
     {"bmi2", CC_CPU_BMI2},
     {"vaes256", CC_CPU_VAES256},
     {"avx512ifma", CC_CPU_AVX512IFMA},
+    {"sha512", CC_CPU_SHA512},
 #elif defined(__riscv) && __riscv_xlen == 64
     {"v", CC_CPU_V}, {"zkn", CC_CPU_ZKN}, {"zknh", CC_CPU_ZKNH}, {"zvbc", CC_CPU_ZVBC},
 #endif
