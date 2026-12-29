@@ -212,9 +212,9 @@ all 64 channels are busy when a job is spawned, that spawn fails with `EMFILE`
 rather than waiting.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
-end of shutdown, park in a pause loop instead of exiting. The event loop
-blocks in `kevent` until a signal, a channel event or the earliest timer
-deadline.
+end of shutdown, enter a loop that reaps every child with `waitpid` and
+pauses once none are left. The event loop blocks in `kevent` until a signal,
+a channel event or the earliest timer deadline.
 
 launchd opens the console with `O_NOCTTY` and writes its log there. A job
 that opens `/dev/console` without `O_NOCTTY` can take and revoke the console

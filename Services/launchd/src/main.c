@@ -5,12 +5,15 @@
  * /sbin/launchd: process 1. Loads the system launch daemons, tells the kernel
  * it reached main (sysctl kern.initproc_spawned, Kernel/xnu/bsd/kern/
  * kern_exit.c), then runs the serial event loop until asked to shut down.
- * Process 1 never exits: after shutdown, and on any startup failure, it parks.
+ * Process 1 never exits: after shutdown, and on any startup failure, it keeps
+ * reaping its children and parks once none are left.
  */
 
 #include "launchd.h"
 #include "platform.h"
 
+#include <errno.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 const struct platform *posix_platform(void);
@@ -23,7 +26,12 @@ static const char *const system_load_paths[] = {
 static void __attribute__((noreturn)) park_forever(void)
 {
     for (;;) {
-        pause();
+        int status;
+        pid_t pid = waitpid(-1, &status, 0);
+
+        if (pid < 0 && errno == ECHILD) {
+            pause();
+        }
     }
 }
 
