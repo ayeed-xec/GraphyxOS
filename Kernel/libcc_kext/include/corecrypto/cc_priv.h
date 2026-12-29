@@ -10,6 +10,29 @@
 #ifndef _CORECRYPTO_CC_PRIV_H_
 #define _CORECRYPTO_CC_PRIV_H_
 
+#include <stdint.h>
+
+/*
+ * Return codes the published CommonCrypto bridge switches on. The numeric
+ * values are ours (the callers only compare equality), with OK and
+ * VALID_SIGNATURE both zero so the existing -1 failure convention of the
+ * kernel entry points stays intact.
+ */
+#define CCERR_OK 0
+#define CCERR_VALID_SIGNATURE 0
+#define CCERR_PARAMETER -1
+#define CCERR_INVALID_SIGNATURE -2
+#define CCERR_INTEGRITY -3
+#define CCERR_CALL_SEQUENCE -4
+
+/* Big-endian load of four bytes, as used by CommonBigNum.c:290. */
+#define CC_LOAD32_BE(_v_, _p_)                                                       \
+    do {                                                                             \
+        const uint8_t *_b_ = (const uint8_t *)(_p_);                                 \
+        (_v_) = ((uint32_t)_b_[0] << 24) | ((uint32_t)_b_[1] << 16) |                \
+                ((uint32_t)_b_[2] << 8) | (uint32_t)_b_[3];                          \
+    } while (0)
+
 /* Keeps the generator still until the matching parent or child call. */
 void cc_atfork_prepare(void);
 void cc_atfork_parent(void);

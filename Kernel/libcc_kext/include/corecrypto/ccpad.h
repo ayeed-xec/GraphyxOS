@@ -32,6 +32,7 @@
 
 #include <corecrypto/ccaes.h>
 #include <corecrypto/ccpad_compat.h> /* cccbc_ctx, cccbc_iv, the name XNU calls */
+#include <corecrypto/ccxts.h>
 
 #define CCPAD_CTS3_MIN_SIZE CCAES_BLOCK_SIZE
 
@@ -66,5 +67,29 @@ int cckpad_cts3_decrypt(const struct ccmode_cbc *mode, void *ctx, size_t nbytes,
 ccpad_cts3_encrypt_fn_t ccpad_cts3_encrypt_fn(void);
 /* See ccpad_cts3_encrypt_fn. */
 ccpad_cts3_decrypt_fn_t ccpad_cts3_decrypt_fn(void);
+
+/*
+ * PKCS #7 padding (RFC 5652 section 6.3): the caller has already padded the
+ * final block; these encrypt/decrypt that block and report the unpadded length
+ * (0 when the padding is malformed). `ctx` is the CBC/ECB key schedule and
+ * `iv` the current 16-byte CBC IV.
+ */
+void ccpad_pkcs7_encrypt(const struct ccmode_cbc *mode, void *ctx, const void *iv, size_t nbytes,
+                         const void *in, void *out);
+size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *mode, void *ctx, const void *iv, size_t nbytes,
+                           const void *in, void *out);
+void ccpad_pkcs7_ecb_encrypt(const struct ccmode_ecb *mode, void *ctx, size_t nbytes,
+                             const void *in, void *out);
+size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t nbytes,
+                               const void *in, void *out);
+
+/*
+ * XTS with ciphertext stealing over the last partial block (IEEE 1619-2007
+ * section 5); `tweak` is the 16-byte tweak value prepared in the context.
+ */
+void ccpad_xts_encrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
+                       const void *in, void *out);
+void ccpad_xts_decrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
+                       const void *in, void *out);
 
 #endif /* _CORECRYPTO_CCPAD_H_ */

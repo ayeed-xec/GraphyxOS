@@ -14,6 +14,7 @@ struct ccrc4_ctx {
     uint8_t i;
     uint8_t j;
 };
+typedef struct ccrc4_ctx ccrc4_ctx;
 
 struct ccrc4_info {
     size_t size; /* sizeof(struct ccrc4_ctx) */
@@ -24,5 +25,17 @@ struct ccrc4_info {
 };
 
 const struct ccrc4_info *ccrc4(void);
+
+/*
+ * The descriptor CommonCrypto's corecryptoSymmetricBridge.c calls: its
+ * `init`/`crypt` omit the info pointer because the choice of RC4 is fixed.
+ */
+struct ccrc4_eay_info {
+    size_t size;
+    int (*init)(ccrc4_ctx *ctx, size_t key_len, const void *key);
+    void (*crypt)(ccrc4_ctx *ctx, size_t nbytes, const void *in, void *out);
+};
+
+extern const struct ccrc4_eay_info ccrc4_eay;
 
 #endif /* _CORECRYPTO_CCRC4_H_ */

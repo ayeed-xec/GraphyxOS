@@ -5810,3 +5810,65 @@ every other (ADR-290).
 *Alternatives considered.* Building the classes inside Foundation, or as a part of it
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
+
+### ADR-340 — libcommonCrypto on corecrypto: compatibility layer and phased groups
+
+**Accepted (2026-12-29).** It supersedes ADR-146's "blocked" verdict for the
+parts that can be built and records the parts that cannot.
+
+*Context.* `Libraries/libcommonCrypto/lib` includes 45 `<corecrypto/*.h>`
+headers. `Manifests/libcorecrypto` provides 87 headers, but the published
+CommonCrypto callers use private names (`ccwrap_priv.h`, `ccrsa_priv.h`,
+`ccz.h`, `ccec_priv.h`, `ccdh_gp.h`, `ccckg2.h`, `ccmode_factory.h`,
+`ccchacha20poly1305_priv.h`, `cc_absolute_time.h`) and several entry points
+missing from our corecrypto. A fresh scan also found signature collisions
+with our kernel API (`cccmac_init`, `cccmac_update`, `cccmac_final` and the
+CBC/CTR/XTS mode structs), which the 2026-12-22 list did not mention. None of
+the Apple corecrypto tree is used; public standards are the oracle (ADR-66).
+
+*Decision.*
+
+1. Add each compatibility header and function to `Kernel/libcc_kext` in
+   groups, under the existing corecrypto build. Algorithm text and constants
+   come from FIPS 180-4/197/186-4, NIST SP 800-38A/B/C/D, SP 800-56A,
+   SP 800-108, RFC 2104/3394/5649/5869/8018/8439/9380 and IEEE 1619.
+   `ccnistkdf_ctr_hmac_fixed` uses `HMAC(K, be32(i) || fixed)` with no
+   trailing `[L]`: Apple's 50 published `CommonNISTKDF.c` answers all match
+   that form and none match with the length appended, so the published
+   answers override the optional SP 800-108 length field.
+2. Where CommonCrypto's Apple-shaped API collides with our kernel API, add a
+   separate name or an adapter; do not break existing kernel entry points.
+   Building the dylib will need a reviewed patch to
+   `corecryptoSymmetricBridge.c` (and `CommonCMAC.c`) so the bridge uses our
+   mode/context layout.
+3. Do not invent results that no public document defines: `ccckg2` and the
+   EC key-diversification functions stay unimplemented and are listed with
+   what they block.
+4. Do not touch `src/arch`, SHA-512 or GCM; another session owns them. The
+   `ccgcm_set_iv_legacy` wrapper belongs to that session (it is one call to
+   the existing `ccgcm_set_iv`).
+5. Deliver in phases: Group A (this PR) adds private headers and the small
+   wrappers (SP 800-108 fixed input, PBKDF2 alias, CMAC one-shot alias,
+   key wrap `_withiv`, PKCS#7/XTS padding helpers, RC4-EAY, ChaCha20-Poly1305
+   private aliases, `cc_priv` error/load definitions) with host tests.
+   Group B adds the mode layout adapter and CFB/CFB8/OFB/CCM factory matrix.
+   Group C adds `ccz`, DH, EC, RSA and hash-to-curve, then the x86_64/arm64
+   dylib and the userland boot test.
+
+*Alternatives considered.* (a) Patching every CommonCrypto call site to our
+kernel API immediately: wide, hides missing semantics, and is not needed for
+the wrappers that are one-to-one. (b) Implementing Apple's mode struct layout
+inside the existing structs: would change the kernel API and touch GCM/AES,
+which another session owns. (c) Refusing the requested ECDSA/ECDH/RSA wrap
+because the whole library cannot link yet: rejected; the wrappers are useful
+and independently testable.
+
+*Consequences.* Group A can be verified with official vectors without the
+whole dylib. The dylib and `smoke-userland.sh` remain blocked until Group B
+and C land; `ccckg2` and key diversification remain blocked permanently until
+a public specification exists.
+
+*Riskiest assumption to prove first.* That the existing AES-ECB mode and
+expanded-key context provide the exact key-wrap behavior CommonCrypto
+expects. Group A tests RFC 3394/5649 vectors against that path before any
+larger adapter work.

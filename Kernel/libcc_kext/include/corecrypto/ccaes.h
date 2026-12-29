@@ -18,6 +18,9 @@
 
 #define CCAES_MAX_ROUND_KEYS 60
 #define CCAES_BLOCK_SIZE 16
+#define CCAES_KEY_SIZE_128 16
+#define CCAES_KEY_SIZE_192 24
+#define CCAES_KEY_SIZE_256 32
 
 struct ccaes_key {
     uint32_t rk[CCAES_MAX_ROUND_KEYS];

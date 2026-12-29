@@ -42,6 +42,10 @@ void cccmac_final(struct cccmac_ctx *ctx, void *tag);
 /* init, update, final in one call; returns -1 on a bad key length. */
 int cccmac_one_shot(size_t key_len, const void *key, size_t len, const void *data, void *tag);
 
+/* The name CommonCMAC.c calls; `cbc` is the AES-CBC encrypt mode it has in hand. */
+int cccmac_one_shot_generate(const struct ccmode_cbc *cbc, size_t key_len, const void *key,
+                             size_t len, const void *data, size_t tag_len, void *tag);
+
 #define cccmac_ctx_size() ((size_t)sizeof(struct cccmac_ctx))
 #define cccmac_ctx_decl(name) unsigned char name[sizeof(struct cccmac_ctx)] CC_ALIGNED(8)
 
