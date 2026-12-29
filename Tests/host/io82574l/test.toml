@@ -3,4 +3,4 @@
 name = "io82574l"
 kind = "script"
 run = "bash run.sh"
-expect = "io82574l: 782 checks, 0 failed"
+expect = "io82574l: 832 checks, 0 failed"
