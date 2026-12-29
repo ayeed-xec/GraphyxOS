@@ -50,7 +50,6 @@ static inline uint32_t cc_cpu_x86_features(void)
     uint32_t ecx1;
     uint32_t ebx7 = 0;
     uint32_t ecx7 = 0;
-    uint32_t eax7s1 = 0;
     uint64_t xcr0 = 0;
     bool ymm_ok;
     bool zmm_ok;
@@ -63,10 +62,6 @@ static inline uint32_t cc_cpu_x86_features(void)
         cc_cpu_x86_cpuid(7, 0, r);
         ebx7 = r[1];
         ecx7 = r[2];
-        if (r[0] >= 1) { /* leaf 7 subleaf 1 (SHA-512 ISA) is enumerated */
-            cc_cpu_x86_cpuid(7, 1, r);
-            eax7s1 = r[0];
-        }
     }
     /* OSXSAVE: the OS has enabled XGETBV and reports the state it saves. */
     if ((ecx1 & (1u << 27)) != 0) {
@@ -109,11 +104,6 @@ static inline uint32_t cc_cpu_x86_features(void)
     }
     if (zmm_ok && (ebx7 & (1u << 16)) != 0 && (ebx7 & (1u << 21)) != 0) {
         have |= CC_CPU_AVX512IFMA;
-    }
-    /* SHA-512 ISA (leaf 7 subleaf 1 EAX bit 0) is EVEX on xmm/ymm, so it also
-     * needs AVX-512F, AVX-512VL (leaf 7 subleaf 0 EBX bit 31) and zmm state. */
-    if (zmm_ok && (ebx7 & (1u << 16)) != 0 && (ebx7 & (1u << 31)) != 0 && (eax7s1 & 1u) != 0) {
-        have |= CC_CPU_SHA512;
     }
     return have;
 }

@@ -102,8 +102,7 @@ static const unsigned char chacha_rot[64] __attribute__((aligned(32))) = {
     4,  5,  10, 11, 8, 9, 14, 15, 12, 13, 3, 0, 1,  2,  7,  4,  5,  6,  11, 8, 9, 10,
     15, 12, 13, 14, 3, 0, 1,  2,  7,  4,  5, 6, 11, 8,  9,  10, 15, 12, 13, 14};
 
-#define CHACHA_ROTL32(v, n)                                                                        \
-    (_mm_or_si128(_mm_slli_epi32((v), (n)), _mm_srli_epi32((v), 32 - (n))))
+#define CHACHA_ROTL32(v, n) (_mm_or_si128(_mm_slli_epi32((v), (n)), _mm_srli_epi32((v), 32 - (n))))
 
 #define CHACHA_QR4(a, b, c, d)                                                                     \
     do {                                                                                           \
@@ -132,13 +131,17 @@ static const unsigned char chacha_rot[64] __attribute__((aligned(32))) = {
                                                                                                    \
         if (in != NULL) {                                                                          \
             u0_ = _mm_xor_si128(                                                                   \
-                u0_, _mm_loadu_si128((const __m128i *)(const void *)(in + 0 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+                u0_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 0 * CCCHACHA20_BLOCK_SIZE + (off)))); \
             u1_ = _mm_xor_si128(                                                                   \
-                u1_, _mm_loadu_si128((const __m128i *)(const void *)(in + 1 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+                u1_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 1 * CCCHACHA20_BLOCK_SIZE + (off)))); \
             u2_ = _mm_xor_si128(                                                                   \
-                u2_, _mm_loadu_si128((const __m128i *)(const void *)(in + 2 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+                u2_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 2 * CCCHACHA20_BLOCK_SIZE + (off)))); \
             u3_ = _mm_xor_si128(                                                                   \
-                u3_, _mm_loadu_si128((const __m128i *)(const void *)(in + 3 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+                u3_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 3 * CCCHACHA20_BLOCK_SIZE + (off)))); \
         }                                                                                          \
         _mm_storeu_si128((__m128i *)(void *)(out + 0 * CCCHACHA20_BLOCK_SIZE + (off)), u0_);       \
         _mm_storeu_si128((__m128i *)(void *)(out + 1 * CCCHACHA20_BLOCK_SIZE + (off)), u1_);       \
@@ -162,8 +165,8 @@ CCCHACHA_SSSE3 static void chacha20_blocks4(const uint32_t state[CCCHACHA20_STAT
     __m128i x9 = _mm_set1_epi32((int)state[9]);
     __m128i x10 = _mm_set1_epi32((int)state[10]);
     __m128i x11 = _mm_set1_epi32((int)state[11]);
-    __m128i x12 = _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2),
-                                (int)(state[12] + 1), (int)state[12]);
+    __m128i x12 = _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2), (int)(state[12] + 1),
+                                (int)state[12]);
     __m128i x13 = _mm_set1_epi32((int)state[13]);
     __m128i x14 = _mm_set1_epi32((int)state[14]);
     __m128i x15 = _mm_set1_epi32((int)state[15]);
@@ -295,8 +298,8 @@ chacha20_blocks8(const uint32_t state[CCCHACHA20_STATE_WORDS], const unsigned ch
          * data, not two (keystream written, then read back to XOR it). */
         if (in != NULL) {
             for (unsigned b = 0; b < 8; b++) {
-                __m256i a = _mm256_xor_si256(
-                    lo[b], _mm256_loadu_si256((const __m256i *)(const void *)in));
+                __m256i a =
+                    _mm256_xor_si256(lo[b], _mm256_loadu_si256((const __m256i *)(const void *)in));
                 __m256i c = _mm256_xor_si256(
                     hi[b], _mm256_loadu_si256((const __m256i *)(const void *)(in + 32)));
 

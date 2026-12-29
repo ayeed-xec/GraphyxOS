@@ -232,8 +232,8 @@ static int ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint6
     if (nblocks < 8) {
         return -1;
     }
-    if (ccaes_vaes256_gcm_blocks != 0 && cc_cpu_has(CC_CPU_VAES256) &&
-        cc_cpu_has(CC_CPU_VPCLMUL) && cc_cpu_has(CC_CPU_AVX2)) {
+    if (ccaes_vaes256_gcm_blocks != 0 && cc_cpu_has(CC_CPU_VAES256) && cc_cpu_has(CC_CPU_VPCLMUL) &&
+        cc_cpu_has(CC_CPU_AVX2)) {
         return ccaes_vaes256_gcm_blocks(key, h, y, counter, nblocks, in, out, decrypt, keystream);
     }
     if (ccaes_ni_gcm_blocks != 0 && cc_cpu_has(CC_CPU_AES) && cc_cpu_has(CC_CPU_CLMUL) &&

@@ -143,39 +143,38 @@ static void set_counter(unsigned char *counter, uint32_t c)
     counter[15] = (unsigned char)c;
 }
 
-/* One data block through the keystream and into the fold input: on decrypt
- * the ciphertext is the input (`gsrc` is `src`), on encrypt the output just
- * stored (`gsrc` is `dst`). The input is read before the store, so `in ==
- * out` is safe, and `gsrc` is chosen once per call so no block branches. */
-#define CC_GCM_NI_STREAM(k)                                                                     \
-    do {                                                                                        \
-        const __m128i d = _mm_loadu_si128((const __m128i *)(const void *)(src + 16 * (i + (k)))); \
-        const __m128i x = _mm_xor_si128(d, ks[k]);                                              \
-                                                                                                \
-        _mm_storeu_si128((__m128i *)(void *)(dst + 16 * (i + (k))), x);                         \
-        b = swap128(_mm_loadu_si128((const __m128i *)(const void *)(gsrc + 16 * (i + (k)))));   \
+/* One data block through the keystream and into the fold input. The value
+ * hashed is the ciphertext: the input block on decrypt (`d`), the output
+ * block on encrypt (`x`). Both are already in registers, so nothing is read
+ * back from memory and `in == out` is safe: on decrypt the store has replaced
+ * the ciphertext with plaintext before the block is hashed. */
+#define CC_GCM_NI_STREAM(k)                                                                        \
+    do {                                                                                           \
+        const __m128i d = _mm_loadu_si128((const __m128i *)(const void *)(src + 16 * (i + (k))));  \
+        const __m128i x = _mm_xor_si128(d, ks[k]);                                                 \
+                                                                                                   \
+        _mm_storeu_si128((__m128i *)(void *)(dst + 16 * (i + (k))), x);                            \
+        b = swap128(decrypt ? d : x);                                                              \
     } while (0)
 
 /* One block's three carry-less products into the unreduced sums. */
-#define CC_GCM_NI_ABSORB(k)                                                                     \
-    do {                                                                                        \
-        CC_GCM_NI_STREAM(k);                                                                    \
-        lo = _mm_xor_si128(lo, _mm_clmulepi64_si128(b, hp[k], 0x00));                           \
-        hi = _mm_xor_si128(hi, _mm_clmulepi64_si128(b, hp[k], 0x11));                           \
-        mid = _mm_xor_si128(mid,                                                                \
-                            _mm_clmulepi64_si128(                                               \
-                                _mm_xor_si128(b, _mm_srli_si128(b, 8)), hk[k], 0x00));          \
+#define CC_GCM_NI_ABSORB(k)                                                                        \
+    do {                                                                                           \
+        CC_GCM_NI_STREAM(k);                                                                       \
+        lo = _mm_xor_si128(lo, _mm_clmulepi64_si128(b, hp[k], 0x00));                              \
+        hi = _mm_xor_si128(hi, _mm_clmulepi64_si128(b, hp[k], 0x11));                              \
+        mid = _mm_xor_si128(                                                                       \
+            mid, _mm_clmulepi64_si128(_mm_xor_si128(b, _mm_srli_si128(b, 8)), hk[k], 0x00));       \
     } while (0)
 
 CC_GCM_NI int ccaes_ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
-                                   unsigned char *counter, size_t nblocks, const void *in,
-                                   void *out, int decrypt, unsigned char *keystream)
+                                  unsigned char *counter, size_t nblocks, const void *in, void *out,
+                                  int decrypt, unsigned char *keystream)
 {
     const __m128i swap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
     const __m128i one = _mm_setr_epi32(0, 0, 0, 1);
     const unsigned char *src = in;
     unsigned char *dst = out;
-    const unsigned char *gsrc = decrypt ? src : (const unsigned char *)out;
     const unsigned rounds = key->rounds;
     const uint32_t c = counter_low(counter);
     __m128i rk[CC_GCM_NI_ROUND_KEYS];
