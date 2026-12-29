@@ -115,7 +115,7 @@ static uint64_t posix_clock_realtime(void *ctx)
     return posix_clock(CLOCK_REALTIME);
 }
 
-static void write_all(int fd, const char *buf, size_t len)
+static int write_all(int fd, const char *buf, size_t len)
 {
     while (len > 0) {
         ssize_t n = write(fd, buf, len);
@@ -124,46 +124,46 @@ static void write_all(int fd, const char *buf, size_t len)
             if (errno == EINTR) {
                 continue;
             }
-            return;
+            return -1;
+        }
+        if (n == 0) {
+            errno = EIO;
+            return -1;
         }
         buf += n;
         len -= (size_t)n;
     }
+    return 0;
 }
 
 static void posix_console_write(void *ctx, const char *line, size_t length)
 {
     (void)ctx;
-    if (state.console_fd < 0) {
-        state.console_fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    if (state.console_fd >= 0) {
+        (void)write_all(state.console_fd, line, length);
+        (void)write_all(state.console_fd, "\n", 1);
     }
-    if (state.console_fd < 0) {
-        write_all(STDERR_FILENO, line, length);
-        write_all(STDERR_FILENO, "\n", 1);
-        return;
-    }
-    write_all(state.console_fd, line, length);
-    write_all(state.console_fd, "\n", 1);
 }
 
 static void posix_log_write(void *ctx, enum log_level level, const char *line, size_t length)
 {
     static const char *const tags[] = {"I", "N", "E"};
+    char buf[LOG_LINE_MAX + 8];
     size_t tag = (unsigned)level < 3 ? (size_t)level : 2;
+    size_t pos = 0;
 
     (void)ctx;
-    write_all(STDERR_FILENO, "[", 1);
-    write_all(STDERR_FILENO, tags[tag], 1);
-    write_all(STDERR_FILENO, "] ", 2);
-    write_all(STDERR_FILENO, line, length);
-    write_all(STDERR_FILENO, "\n", 1);
-    if (state.console_fd >= 0) {
-        write_all(state.console_fd, "[", 1);
-        write_all(state.console_fd, tags[tag], 1);
-        write_all(state.console_fd, "] ", 2);
-        write_all(state.console_fd, line, length);
-        write_all(state.console_fd, "\n", 1);
+    if (length > LOG_LINE_MAX) {
+        length = LOG_LINE_MAX;
     }
+    buf[pos++] = '[';
+    buf[pos++] = tags[tag][0];
+    buf[pos++] = ']';
+    buf[pos++] = ' ';
+    memcpy(buf + pos, line, length);
+    pos += length;
+    buf[pos++] = '\n';
+    (void)write_all(STDERR_FILENO, buf, pos);
 }
 
 static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned char **bytes,
@@ -329,12 +329,67 @@ static int posix_ignore_signal(void *ctx, int sig)
     return 0;
 }
 
+static int std_fd_install(int fd, int target)
+{
+    if (fd == target) {
+        if (fcntl(target, F_SETFD, 0) < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    if (dup2(fd, target) < 0) {
+        return -1;
+    }
+    (void)close(fd);
+    return 0;
+}
+
+static int posix_stdio_init(void)
+{
+    int fd;
+
+    fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    if (std_fd_install(fd, STDIN_FILENO) != 0) {
+        int saved = errno;
+
+        if (fd > STDERR_FILENO) {
+            (void)close(fd);
+        }
+        errno = saved;
+        return -1;
+    }
+    fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    if (std_fd_install(fd, STDOUT_FILENO) != 0) {
+        int saved = errno;
+
+        if (fd > STDERR_FILENO) {
+            (void)close(fd);
+        }
+        errno = saved;
+        return -1;
+    }
+    if (dup2(STDOUT_FILENO, STDERR_FILENO) < 0) {
+        return -1;
+    }
+    state.console_fd = STDERR_FILENO;
+    return 0;
+}
+
 static int posix_init(void)
 {
     struct kevent ev[4];
     static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
+    if (posix_stdio_init() != 0) {
+        return -1;
+    }
     state.kq = kqueue();
     if (state.kq < 0) {
         return -1;
