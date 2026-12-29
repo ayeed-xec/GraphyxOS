@@ -37,3 +37,5 @@ arm64-virtboard
 arm64-network-vlan
 stop-under-the-signal-lock
 sigsuspend-waits-for-a-signal
+one-process-group-for-a-number
+reclaim-after-the-last-map

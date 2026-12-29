@@ -5456,6 +5456,88 @@ named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
 
+### ADR-273 — Components are built with `-Os` unless they say otherwise
+
+**Accepted (2026-12-29).**
+
+*The fault.* `forge` named no optimization level, so a component had one only if its manifest did.
+Forty-two did, all with `-Os`. The others were built with clang's default, `-O0`: libplatform,
+which has the memory and string functions and the locks of every program, libsystem_m,
+libcorecrypto, libcc_kext, ncurses, zlib, xz, the shell and most commands. The benchmark of the
+Objective-C runtime (`Tests/boot/bench-objc.sh`) showed it: `malloc` and `free` of 48 bytes took
+2117 instructions on arm64, and 976 with libplatform alone built with `-Os`.
+
+*Decision.* `-Os` is among the flags with which every compile for a Darwin target starts
+(`Tools/forge/src/flags.rs`). It is what Xcode's release configuration has. A manifest's flags come
+after it, so a component that needs another level names it and says why.
+
+*Alternatives considered.* `-Os` in each manifest leaves the next one to be forgotten. `-O2` for
+all is not what Apple's user space has, and makes larger code for libraries that every process
+maps.
+
+### ADR-274 — libplatform's memory functions are xnu's
+
+**Accepted (2026-12-29).**
+
+*The gap.* `memset`, `bzero`, `memcpy` and `memmove` of macOS are assembly for each processor. The
+published libplatform (375.120.2) has only the portable ones: `memset` calls `memmove` for each
+four bytes, which copies them one at a time. `malloc` clears what it gives out and takes back, so
+`malloc` and `free` cost more with every byte.
+
+*Decision.* xnu has these four functions for both processors under the same licence, and its tree
+is pinned. libplatform and its copy for dyld compile xnu's `osfmk/<arch>/bzero.s` and `bcopy.s` in
+place of `src/string/generic/bzero.c` and `memmove.c`. The files are not changed:
+`Manifests/libplatform/src/memory.s` includes them and gives them libplatform's names and the
+few macros they take from the kernel's own headers.
+
+- arm64 clears with `dc zva`, which xnu allows to programs (`SCTLR_DZE_ENABLED`), in blocks of 64
+  bytes, as on every processor that macOS runs on.
+- x86_64 copies overlapping memory with the direction flag set. A signal handler starts without it:
+  `sendsig` gives it `get_eflags_exportmask()`.
+
+*Alternatives considered.* Our own assembly would be one more thing to prove correct. The C
+functions with wider stores would still be a loop for every size.
+
+*Not yet:* `memset_pattern4`, `8` and `16`, `strlen`, `strcmp`, `memcmp` and the others are still
+the portable ones; xnu has some of these for arm64.
+
+### ADR-275 — a process group is made once
+
+**Accepted (2026-12-29).**
+
+*The gap.* In one of five boots the job control test saw a job that Ctrl-\ and Ctrl-C did not end.
+A shell and its new child both call `setpgid` for the child, since either may run first. xnu's
+`enterpgrp` looks the group up, makes it when there is none and enters it in the table, with no lock
+over the three, so there could be two groups with one number. The child is in one of them. The
+terminal may have the other, which is empty, and the signals of its keys go nowhere.
+
+*Decision.* `Manifests/xnu/patches/one-process-group-for-a-number` holds a mutex over `enterpgrp`,
+which `setpgid` and `setsid` alone call. The caller that comes second finds the group and has
+nothing to do.
+
+*Alternatives considered.* Looking the group up again when it is put into the table is not enough:
+until its first member is in, `pgrp_find` does not give it out. A lock for each process would let
+unrelated processes go on, but the work under it is short, and only a new job does it.
+
+### ADR-276 — a file goes when its last map does
+
+**Accepted (2026-12-29).**
+
+*The gap.* A file on tmpfs that had lost its name sometimes kept its node after the last program
+that mapped it had ended, until the volume was unmounted. xnu does not reclaim a vnode while it
+pages, so `vnode_put_from_pager` leaves it to the async cleaner thread. It put the vnode on that
+thread's list and woke the thread before it dropped its own iocount. A thread that ran at once took
+the vnode off the list, and by the time it had the vnode's lock the vnode was on the free list like
+any other. The thread passed over it, and nothing reclaimed it until the kernel needed a vnode.
+
+*Decision.* `Manifests/xnu/patches/reclaim-after-the-last-map` drops the iocount first, still under
+the vnode's lock, and puts the vnode on the thread's list only. The thread then finds an unused
+vnode that is marked for reclaim.
+
+*Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
+refers to it. The thread could put a vnode that is in use back on its list, and would then spin
+until it is free.
+
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
 **Accepted, changed 2026-12-29.** The library image recorded by
