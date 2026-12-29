@@ -48,12 +48,14 @@ struct memdisk {
     uint32_t nfree;
     uint32_t pending[NBLOCKS];
     uint32_t npending;
+    uint8_t mine[NBLOCKS]; /* allocated since the last checkpoint */
+    uint32_t taken;        /* allocations so far */
+    int fail_write;
     uint32_t live;
     uint32_t usable;
     uint64_t map_oid[MAP_SIZE];
     uint32_t map_paddr[MAP_SIZE];
-    uint32_t map_prev[MAP_SIZE]; /* mapping replaced by the last allocation, 0 if none */
-    uint8_t map_used[MAP_SIZE];  /* 0 empty, 1 live, 2 deleted */
+    uint8_t map_used[MAP_SIZE]; /* 0 empty, 1 live, 2 deleted */
     uint32_t map_count;
     uint32_t reads;
     uint32_t writes;
@@ -78,14 +80,12 @@ static void map_put(struct memdisk *d, uint64_t oid, uint64_t paddr)
     for (n = 0; n < MAP_SIZE; n++) {
         if (!d->map_used[i] || d->map_used[i] == 2 || d->map_oid[i] == oid) {
             if (d->map_used[i] == 1 && d->map_oid[i] == oid) {
-                d->map_prev[i] = d->map_paddr[i];
                 d->map_paddr[i] = (uint32_t)paddr;
                 return;
             }
             d->map_used[i] = 1;
             d->map_oid[i] = oid;
             d->map_paddr[i] = (uint32_t)paddr;
-            d->map_prev[i] = 0;
             d->map_count++;
             return;
         }
@@ -130,27 +130,6 @@ static int map_del(struct memdisk *d, uint64_t oid, uint64_t paddr)
     return 0;
 }
 
-/* Undoes a root mapping replaced by an uncommitted allocation: the map keeps
- * the previous mapping of the object id, as an object map keeps the old xid. */
-static int map_restore(struct memdisk *d, uint64_t oid, uint64_t paddr)
-{
-    uint32_t i = map_slot(oid);
-    uint32_t n;
-    for (n = 0; n < MAP_SIZE; n++) {
-        if (!d->map_used[i])
-            return 0;
-        if (d->map_used[i] == 1 && d->map_oid[i] == oid) {
-            if (d->map_paddr[i] != paddr || d->map_prev[i] == 0)
-                return 0;
-            d->map_paddr[i] = d->map_prev[i];
-            d->map_prev[i] = 0;
-            return 1;
-        }
-        i = (i + 1u) % MAP_SIZE;
-    }
-    return 0;
-}
-
 static void disk_init(struct memdisk *d, uint32_t usable)
 {
     uint32_t i;
@@ -178,6 +157,8 @@ static int mem_take(struct memdisk *d, uint32_t *b)
         return APFS_ERR_NOSPACE;
     *b = d->free_stack[--d->nfree];
     d->state[*b] = 1;
+    d->mine[*b] = 1;
+    d->taken++;
     d->live++;
     return APFS_ERR_OK;
 }
@@ -196,6 +177,7 @@ static void disk_checkpoint(struct memdisk *d)
         d->free_stack[d->nfree++] = b;
     }
     d->npending = 0;
+    memset(d->mine, 0, sizeof(d->mine));
 }
 
 static int host_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
@@ -218,6 +200,8 @@ static int host_write(void *dev, uint64_t paddr, uint32_t count, const void *buf
                 d->state[paddr]);
         abort();
     }
+    if (d->fail_write)
+        return -1;
     memcpy(d->data + (size_t)paddr * BLOCK, buf, (size_t)count * BLOCK);
     d->writes++;
     return 0;
@@ -281,11 +265,8 @@ static int txn_alloc(void *ctx, uint64_t *oid, uint64_t *paddr)
         return rc;
     *paddr = b;
     if (t->virt) {
-        uint64_t o = *oid;
-        if (o == 0)
-            o = t->next_oid++;
-        *oid = o;
-        map_put(t->d, o, b);
+        if (*oid == 0)
+            *oid = t->next_oid++;
     }
     else {
         *oid = b;
@@ -301,20 +282,7 @@ static void txn_free(void *ctx, uint64_t oid, uint64_t paddr)
                 paddr < NBLOCKS ? t->d->state[paddr] : 99u);
         abort();
     }
-    if (t->virt) {
-        uint64_t cur = 0;
-        if (!map_get(t->d, oid, &cur)) {
-            fprintf(stderr, "free of unknown virtual node %llu at %llu\n", (unsigned long long)oid,
-                    (unsigned long long)paddr);
-            abort();
-        }
-        /* The root keeps its object id when it moves to a new block: an
-         * uncommitted root allocation restores the previous mapping. */
-        if (cur == paddr && !map_restore(t->d, oid, paddr) && !map_del(t->d, oid, paddr)) {
-            fprintf(stderr, "virtual map delete failed for %llu\n", (unsigned long long)oid);
-            abort();
-        }
-    }
+    (void)oid;
     if (t->d->npending >= NBLOCKS) {
         fprintf(stderr, "too many pending blocks: a checkpoint is missing\n");
         abort();
@@ -322,6 +290,25 @@ static void txn_free(void *ctx, uint64_t oid, uint64_t paddr)
     t->d->state[paddr] = 2;
     t->d->live--;
     t->d->pending[t->d->npending++] = (uint32_t)paddr;
+}
+
+static int txn_map(void *ctx, uint64_t oid, uint64_t old_paddr, uint64_t new_paddr)
+{
+    struct txnctx *t = ctx;
+    uint64_t cur = 0;
+
+    if (map_get(t->d, oid, &cur) != (old_paddr != 0) || cur != old_paddr) {
+        fprintf(stderr, "node %llu moves from %llu but is at %llu\n", (unsigned long long)oid,
+                (unsigned long long)old_paddr, (unsigned long long)cur);
+        abort();
+    }
+    if (new_paddr != 0)
+        map_put(t->d, oid, new_paddr);
+    else
+        map_del(t->d, oid, old_paddr);
+    if (old_paddr != 0)
+        txn_free(ctx, oid, old_paddr);
+    return APFS_ERR_OK;
 }
 
 static int tree_resolve(const struct apfs_btree *tree, uint64_t oid, uint64_t *paddr)
@@ -398,6 +385,8 @@ static const struct config g_configs[] = {
     {"physical-fixed", 1, 0, 16, 16, 16, 0x10 /* APFS_BTREE_PHYSICAL */, 0, 1024},
     {"physical-variable", 0, 0, 8, 0, 200, 0x10, 0, 1024},
     {"virtual-variable", 0, 1, 8, 0, 120, 0, 0, 1024},
+    /* As the free queues: 144 records with a value fit a node, but far more ghosts. */
+    {"ghost-fixed", 1, 0, 16, 8, 8, 0x10 | 0x04, 1, 1024},
     {"ghost-variable", 0, 0, 8, 0, 64, 0x10 | 0x04 /* ELLOW_GHOSTS */, 1, 512},
 };
 
@@ -426,6 +415,7 @@ static int make_tree(struct harness *h, const struct config *c, uint32_t usable)
 
     disk_init(&h->d, usable);
     h->host = make_host(&h->d);
+    memset(&h->txn, 0, sizeof(h->txn));
     h->c = c;
     rc = mem_take(&h->d, &b);
     if (rc != APFS_ERR_OK)
@@ -487,6 +477,7 @@ static int make_tree(struct harness *h, const struct config *c, uint32_t usable)
     h->txn.ctx = &h->tx;
     h->txn.alloc_node = txn_alloc;
     h->txn.free_node = txn_free;
+    h->txn.map_node = txn_map;
     return APFS_ERR_OK;
 }
 
@@ -880,7 +871,8 @@ static void verify_tree(struct harness *h, const struct apfs_btree *tree, uint32
 
 /* A new empty tree's root leaf still carries a valid table space: the full
  * fixed-KV capacity (round8(4000 / (4 + 16 + 16)) * 4 = 448 bytes, as in the
- * fixtures' 0xb nodes) or one 8-entry variable-KV block (64 bytes). fsck_apfs
+ * fixtures' 0xb nodes) and 576 bytes for the free queues' 24-byte records, or one 8-entry
+ * variable-KV block (64 bytes). fsck_apfs
  * rejects a root with btn_table_space.len == 0. */
 static void test_empty_root(void)
 {
@@ -890,7 +882,7 @@ static void test_empty_root(void)
 
     for (i = 0; i < sizeof(g_configs) / sizeof(g_configs[0]); i++) {
         const struct config *c = &g_configs[i];
-        uint32_t want = c->fixed ? 448u : 64u;
+        uint32_t want = !c->fixed ? 64u : c->vsize == 8u ? 576u : 448u;
 
         CHECK(make_tree(&h, c, 900) == APFS_ERR_OK, "%s: make empty tree", c->name);
         CHECK(read_block(&h, h.tree.root_paddr, buf) == APFS_ERR_OK, "%s: read empty root",
@@ -1074,7 +1066,7 @@ static void test_virtual_root(void)
 static void test_ghosts(void)
 {
     struct harness h;
-    const struct config *c = &g_configs[3];
+    const struct config *c = &g_configs[4];
     uint8_t val[40];
     uint8_t out[VMAX];
     uint32_t vlen = 0;
@@ -1471,6 +1463,284 @@ static void test_model(const struct config *c, uint64_t ops)
     free(m);
 }
 
+/* ---- long keys and large values ---- */
+
+#define WIDE_KEYS 300u
+#define WIDE_KEY_MAX 832u
+#define WIDE_VAL_MAX 2900u
+
+struct wide {
+    uint8_t key[WIDE_KEYS][WIDE_KEY_MAX];
+    uint32_t klen[WIDE_KEYS];
+    uint32_t vlen[WIDE_KEYS]; /* 0: not in the tree */
+    uint8_t fill[WIDE_KEYS];
+    uint32_t next;
+    uint32_t seen;
+    int bad;
+};
+
+static int wide_cmp(const uint8_t *a, uint32_t alen, const void *b, uint32_t blen)
+{
+    const int c = memcmp(a, b, alen < blen ? alen : blen);
+
+    return c != 0 ? c : (alen > blen) - (alen < blen);
+}
+
+static int wide_walk(const struct apfs_btree_entry *e, void *arg)
+{
+    struct wide *w = arg;
+
+    while (w->next < WIDE_KEYS && w->vlen[w->next] == 0)
+        w->next++;
+    if (w->next == WIDE_KEYS || e->key_len != w->klen[w->next] ||
+        memcmp(e->key, w->key[w->next], e->key_len) != 0 || e->val_len != w->vlen[w->next] ||
+        e->val[0] != w->fill[w->next] || e->val[e->val_len - 1u] != w->fill[w->next])
+        w->bad = 1;
+    w->next++;
+    w->seen++;
+    return w->bad ? APFS_ERR_CORRUPT : APFS_ERR_OK;
+}
+
+static int owns_state1(void *ctx, uint64_t paddr)
+{
+    const struct txnctx *t = ctx;
+
+    return t->d->mine[paddr];
+}
+
+static long g_heap_fail = -1;
+
+static void *failing_alloc(size_t n)
+{
+    if (g_heap_fail >= 0 && g_heap_fail-- == 0)
+        return NULL;
+    return malloc(n);
+}
+
+/* Records as large as a file system's, with keys from 9 to 832 bytes: three-way splits, separators
+   that grow when a record is deleted, nodes with few children. in_place: a node allocated since
+   the last checkpoint is written over. fail: allocations fail now and then. */
+static void test_wide(int virt, int in_place, int fail, uint64_t ops)
+{
+    struct harness h;
+    struct config c = g_configs[virt ? 2 : 1];
+    struct wide *w = calloc(1, sizeof(*w));
+    uint8_t *val = malloc(WIDE_VAL_MAX);
+    uint64_t op;
+    uint32_t count = 0;
+    uint32_t failed = 0;
+    uint32_t i;
+    uint32_t j;
+
+    if (w == NULL || val == NULL)
+        exit(2);
+    rng_state = 0x9d5cull + (uint64_t)virt + 2u * (uint64_t)in_place;
+    for (i = 0; i < WIDE_KEYS; i++) {
+        w->klen[i] = rnd64() % 3u == 0 ? 9u + (uint32_t)(rnd64() % 823u) : 9u;
+        for (j = 0; j < w->klen[i]; j++)
+            w->key[i][j] = (uint8_t)(i * 7u + j);
+        w->key[i][0] = (uint8_t)(i >> 8);
+        w->key[i][1] = (uint8_t)i;
+    }
+    CHECK(make_tree(&h, &c, 1000) == APFS_ERR_OK, "make wide tree");
+    if (in_place)
+        h.txn.owns_node = owns_state1;
+    if (fail)
+        h.host.alloc = failing_alloc;
+    for (op = 0; op < ops; op++) {
+        const uint32_t k = (uint32_t)(rnd64() % WIDE_KEYS);
+        const int shrink = (op / 600u) % 2u;
+        const int del = w->vlen[k] != 0 && rnd64() % 4u < (shrink ? 3u : 1u);
+        const uint32_t len = rnd64() % 4u == 0 ? 1u + (uint32_t)(rnd64() % WIDE_VAL_MAX)
+                                               : 1u + (uint32_t)(rnd64() % 60u);
+        int rc;
+
+        if (shrink && !del)
+            continue;
+        memset(val, (int)(op & 0xffu), len);
+        if (fail && rnd64() % 2u == 0)
+            g_heap_fail = (long)(rnd64() % 24u);
+        if (del)
+            rc = apfs_btree_delete(&h.tree, &h.txn, wide_cmp, w->key[k], w->klen[k]);
+        else
+            rc = apfs_btree_insert(&h.tree, &h.txn, wide_cmp, w->key[k], w->klen[k], val, len,
+                                   APFS_BTREE_INSERT_REPLACE);
+        if (fail && rc == APFS_ERR_NOMEM) {
+            failed++;
+        }
+        else {
+            CHECK(rc == APFS_ERR_OK, "wide op %llu del %d key %u len %u rc %d",
+                  (unsigned long long)op, del, w->klen[k], len, rc);
+            if (rc != APFS_ERR_OK)
+                break;
+            count += del ? 0u : w->vlen[k] == 0;
+            count -= del ? 1u : 0u;
+            w->vlen[k] = del ? 0 : len;
+            w->fill[k] = (uint8_t)op;
+        }
+        g_heap_fail = -1;
+        w->next = 0;
+        w->seen = 0;
+        rc = apfs_btree_walk(&h.tree, wide_walk, w);
+        CHECK(rc == APFS_ERR_OK && w->seen == count && h.tree.key_count == count,
+              "wide op %llu: walk rc %d saw %u of %u, tree says %llu", (unsigned long long)op, rc,
+              w->seen, count, (unsigned long long)h.tree.key_count);
+        CHECK(h.d.live == h.tree.node_count, "wide op %llu: %u blocks, %llu nodes",
+              (unsigned long long)op, h.d.live, (unsigned long long)h.tree.node_count);
+        if (rc != APFS_ERR_OK || h.d.live != h.tree.node_count)
+            break;
+        if (op % 16u == 15u)
+            disk_checkpoint(&h.d);
+    }
+    CHECK(!fail || failed > 50u, "only %u failures", failed);
+    disk_free(&h.d);
+    free(val);
+    free(w);
+}
+
+/* A node allocated in the same transaction is written over, its parents stay. */
+static void test_in_place(void)
+{
+    int virt;
+
+    for (virt = 0; virt < 2; virt++) {
+        struct harness h;
+        uint8_t val[200];
+        uint32_t i;
+        uint32_t taken;
+
+        CHECK(make_tree(&h, &g_configs[virt ? 2 : 1], 1000) == APFS_ERR_OK, "make tree");
+        h.txn.owns_node = owns_state1;
+        disk_checkpoint(&h.d);
+        memset(val, 7, sizeof(val));
+        taken = h.d.taken;
+        for (i = 0; i < 2000; i++)
+            CHECK(apfs_btree_insert(&h.tree, &h.txn, cmp_key, (uint8_t *)&(uint64_t){i}, 8, val,
+                                    100, 0) == APFS_ERR_OK,
+                  "insert %u", i);
+        CHECK(h.d.npending <= 1u && h.d.taken - taken <= h.tree.node_count + 1u,
+              "%u blocks taken for %llu nodes, %u freed", h.d.taken - taken,
+              (unsigned long long)h.tree.node_count, h.d.npending);
+        disk_checkpoint(&h.d);
+        taken = h.d.taken;
+        i = h.d.writes;
+        memset(val, 8, sizeof(val));
+        CHECK(apfs_btree_insert(&h.tree, &h.txn, cmp_key, (uint8_t *)&(uint64_t){55}, 8, val, 100,
+                                APFS_BTREE_INSERT_REPLACE) == APFS_ERR_OK,
+              "replace");
+        /* A virtual leaf keeps its object id: nothing above it changes. */
+        CHECK(h.d.taken - taken == (virt ? 1u : h.tree.root_level + 1u) &&
+                  h.d.writes - i == h.d.taken - taken,
+              "a replaced value copies %u nodes", h.d.taken - taken);
+        disk_free(&h.d);
+    }
+}
+
+struct seq {
+    uint64_t at;
+};
+
+static int seq_next(void *arg, uint8_t *key, uint8_t *val, int *ghost)
+{
+    struct seq *q = arg;
+
+    memset(key, 0, 16);
+    put64(key, q->at);
+    put64(val, q->at * 3u);
+    *ghost = q->at % 3u != 0;
+    q->at++;
+    return APFS_ERR_OK;
+}
+
+static int seq_check(const struct apfs_btree_entry *e, void *arg)
+{
+    struct seq *q = arg;
+    const int ok =
+        e->key_len == 16 && apfs_le64(e->key) == q->at &&
+        (q->at % 3u != 0 ? e->val == NULL : e->val_len == 8 && apfs_le64(e->val) == q->at * 3u);
+
+    q->at++;
+    return ok ? APFS_ERR_OK : APFS_ERR_CORRUPT;
+}
+
+/* Whole trees of every interesting size, which then take ordinary updates. */
+static void test_build(void)
+{
+    static const uint32_t sizes[] = {0,   1,     142,   143,   144,   145,   288,
+                                     289, 20447, 20448, 20449, 30000, 100000};
+    uint32_t i;
+
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        struct harness h;
+        struct apfs_btree t;
+        struct seq q = {0};
+        uint8_t key[16] = {0};
+        uint8_t val[8] = {0};
+        int rc;
+
+        CHECK(make_tree(&h, &g_configs[3], 1000) == APFS_ERR_OK, "make tree");
+        rc = apfs_btree_build(&h.host, BLOCK, APFS_OBJ_PHYSICAL, SUBTYPE, 0x14, 16, 8, 0, &h.txn,
+                              sizes[i], seq_next, &q, &t);
+        CHECK(rc == APFS_ERR_OK && q.at == sizes[i], "build %u rc %d", sizes[i], rc);
+        if (rc == APFS_ERR_OK) {
+            struct apfs_btree again;
+
+            CHECK(h.d.live == t.node_count + 1u, "%u: %u blocks, %llu nodes", sizes[i],
+                  h.d.live - 1u, (unsigned long long)t.node_count);
+            CHECK(sizes[i] < 143u || t.node_count >= (sizes[i] + 143u) / 144u + 1u, "nodes");
+            CHECK(t.node_count <= (sizes[i] + 143u) / 144u + 7u, "%u: packed in %llu nodes",
+                  sizes[i], (unsigned long long)t.node_count);
+            q.at = 0;
+            CHECK(apfs_btree_open(&h.host, BLOCK, t.root_oid, SUBTYPE, &again) == APFS_ERR_OK &&
+                      again.key_count == sizes[i] && again.node_count == t.node_count,
+                  "open built tree");
+            CHECK(apfs_btree_walk(&again, seq_check, &q) == APFS_ERR_OK && q.at == sizes[i],
+                  "walk built tree %u stopped at %llu", sizes[i], (unsigned long long)q.at);
+            put64(key, sizes[i] / 2u);
+            put64(key + 8, 1);
+            CHECK(apfs_btree_insert(&again, &h.txn, cmp_key, key, 16, val, 8, 0) == APFS_ERR_OK &&
+                      h.d.live == again.node_count + 1u,
+                  "insert in built tree");
+        }
+        disk_free(&h.d);
+    }
+}
+
+/* What an update must refuse: a node newer than the checkpoint, a tree with flags it would lose,
+   an I/O error after the first node was replaced. */
+static void test_refusals(void)
+{
+    struct harness h;
+    uint8_t val[100] = {1};
+    uint8_t key[8] = {0};
+    uint8_t *root;
+    uint32_t i;
+
+    CHECK(make_tree(&h, &g_configs[1], 1000) == APFS_ERR_OK, "make tree");
+    for (i = 0; i < 200; i++)
+        CHECK(do_insert(&h, i, val, 100, 0, 0) == APFS_ERR_OK, "insert %u", i);
+    h.tree.max_xid = 1;
+    CHECK(lookup(&h, 5, val, &i) == APFS_ERR_CORRUPT, "a node of a later transaction");
+    h.tree.max_xid = h.xid;
+    CHECK(lookup(&h, 5, val, &i) == APFS_ERR_OK, "a node of this one");
+    root = h.d.data + (size_t)h.tree.root_paddr * BLOCK;
+    put32(root + 24, apfs_le32(root + 24) | APFS_OBJ_ENCRYPTED);
+    put64(root, apfs_fletcher64(root, BLOCK));
+    CHECK(do_insert(&h, 900, val, 100, 0, 0) == APFS_ERR_UNSUPPORTED, "an encrypted node");
+    put32(root + 24, apfs_le32(root + 24) & ~APFS_OBJ_ENCRYPTED);
+    put64(root, apfs_fletcher64(root, BLOCK));
+    disk_checkpoint(&h.d);
+    h.txn.owns_node = owns_state1;
+    CHECK(do_insert(&h, 900, val, 100, 0, 0) == APFS_ERR_OK, "insert");
+    h.d.fail_write = 1;
+    put64(key, 901);
+    CHECK(apfs_btree_insert(&h.tree, &h.txn, cmp_key, key, 8, val, 100, 0) == APFS_ERR_IO,
+          "write error in place");
+    CHECK(apfs_btree_insert(&h.tree, &h.txn, cmp_key, key, 8, val, 100, 0) == APFS_ERR_IO,
+          "the tree takes no more updates");
+    disk_free(&h.d);
+}
+
 int main(int argc, char **argv)
 {
     uint64_t ops = 200000;
@@ -1490,6 +1760,11 @@ int main(int argc, char **argv)
     test_errors_and_rollback();
     for (i = 0; i < sizeof(g_configs) / sizeof(g_configs[0]); i++)
         test_model(&g_configs[i], ops);
+    test_in_place();
+    test_build();
+    test_refusals();
+    for (i = 0; i < 6; i++)
+        test_wide(i & 1u, i >= 2u, i >= 4u, ops / 20u);
 
     printf("btree_write: %d passed, %d failed (ops per model %llu)\n", g_pass, g_fail,
            (unsigned long long)ops);
