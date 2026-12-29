@@ -5650,12 +5650,12 @@ Ethernet controller driver, and the arm64 `VLAN` selector (`Docs/spec/network.md
   does not need them and changing them is outside this step.
 - Write `IO82574L.kext` from Intel's published 82574L datasheet only (no Linux or BSD driver
   source), split as IONVMeFamily is:
-  - `e82574.{h,c}` is the hardware core. It knows registers, descriptors, DMA rings, MSI-X,
+  - `e82574.{h,c}` is the hardware core. It knows registers, descriptors, DMA rings, interrupt causes,
     checksum/VLAN offload, multicast/promiscuous filters, interrupt moderation, reset, watchdog
     and removal; it talks to the card only through host callbacks, so host tests can put a
     model behind it.
   - `IO82574LController` is an `IOEthernetController` around the core: PCI match
-    `0x8086:0x10D3`, BAR0, MSI-X source, DMA allocation, `IONetworkInterface`, medium and link
+    `0x8086:0x10D3`, BAR0, the message interrupt IOPCIFamily made, DMA allocation, `IONetworkInterface`, medium and link
     state, `outputPacket`, receive delivery, multicast/promiscuous/offload hooks, watchdog and
     teardown.
 - Treat the card as untrusted: every length, index and status bit is validated; a bad
@@ -5663,17 +5663,19 @@ Ethernet controller driver, and the arm64 `VLAN` selector (`Docs/spec/network.md
   a removed card fails every entry point instead of blocking.
 - Verify on the host against a model of the card (wrong lengths, reordered completions, hang,
   reset, removed card) under ASan/UBSan with clang and gcc-14 `-Werror`, plus a receive fuzzer;
-  then boot both architectures and show `en0` with the EEPROM MAC and link state.
+  then boot both architectures and show the card's MAC address and link state. Naming the
+  interface `en0` takes a program with an entitlement, which nothing can have yet: part 2.
 
 *Components and flows.* `IO82574LController` <-> `e82574` core <-> PCI BAR0/descriptors <->
 82574L; received frames go `IONetworkInterface::inputPacket` into the xnu `dlil` stack (IPv4/IPv6,
 BPF, Skywalk); transmitted frames come from `dlil` through `outputPacket` to the core's TX ring.
 Failure boundaries: a bad ring entry affects one frame; a hung TX ring affects the interface
-until the watchdog resets it; a vanished device ends the interface; a missing MSI-X capability
-fails `start()` with a logged reason.
+until the watchdog resets it; a vanished device ends the interface; a card without message
+interrupts fails `start()` with a logged reason. The MSI-X capability and table stay
+IOPCIFamily's alone, as for the NVMe controller (ADR-201).
 
-*Consequences.* Both architectures get `en0` through Apple's family without changing the BSD
-stack. Vendoring adds APSL-1.1 code under `Kernel/Extensions`, fingerprinted by the licence
+*Consequences.* Both architectures get their Ethernet interface through Apple's family without
+changing the BSD stack. Vendoring adds APSL-1.1 code under `Kernel/Extensions`, fingerprinted by the licence
 gate. The host suite pins descriptor bounds and state transitions, but timing against real
 silicon is not proven; QEMU `e1000e` boot is the remaining proof. Part 2 (ping, TCP, UDP,
 100 MB transfer and speed) builds on the same rings and offloads.
@@ -5688,5 +5690,5 @@ import a much larger state machine than part 1 needs.
 descriptor layout, ring ownership and MSI-X cause handling; the host model suite is the first
 proof, and booting QEMU `e1000e` is the second.
 
-*Not yet (part 2).* Ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
+*Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
 checksum offload validation against real packets.

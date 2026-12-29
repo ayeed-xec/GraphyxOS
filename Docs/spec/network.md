@@ -7,8 +7,9 @@ This spec covers what GRAPHYX has of the network stack after ADR-380: the option
 xnu-12377.121.6 that build sockets, IPv4/IPv6, BPF and Skywalk; the pinned
 IONetworkingFamily that turns an Ethernet controller into `en0`; and the clean-room driver for
 the Intel 82574L (QEMU's `e1000e`), split into a kernel-independent hardware core and an
-`IOEthernetController` kext. Part 1 ends at a booted `en0` with its MAC address and link state;
-packet traffic is part 2.
+`IOEthernetController` kext. Part 1 ends at a booted machine on which the driver has read the
+card's MAC address and reports its link, with the packet paths in place. Part 2 names the
+interface `en0`, which takes a program with an entitlement, and tests traffic from userland.
 
 ## Sources
 
@@ -41,7 +42,7 @@ packet traffic is part 2.
 |---|---|---|
 | arm64 `NETWORKING` did not list `vlan` (x86_64 did) | xnu configuration | `Manifests/xnu/patches/arm64-network-vlan/0001-select-vlan-on-arm64.patch`, series entry `arm64-network-vlan` |
 | IONetworkingFamily not vendored | family tree | `Kernel/Extensions/IONetworkingFamily` at `IONetworkingFamily-188` |
-| No Ethernet controller driver or `en0` | our kext | `Kernel/Extensions/IO82574L` (`e82574.c` core + `IO82574LController`) |
+| No Ethernet controller driver | our kext | `Kernel/Extensions/IO82574L` (`e82574.c` core + `IO82574LController`) |
 | PF absent on x86_64 (present on arm64) | not needed for part 1 | left unchanged; noted as open |
 
 `sendfile`, `bond`, `gif`, `stf`, `MULTIPATH`, `remote_vif` and `ifnet_input_chk` remain
@@ -76,12 +77,14 @@ The driver is split as IONVMeFamily is (ADR-201):
 ### Hardware core — `Kernel/Extensions/IO82574L/src/e82574.{h,c}`
 
 Pure C with no kernel headers. It sees the card through callbacks (`read32`, `write32`,
-`config_read32`, `config_write32`, `dma_address`, `now_ms`, `sleep_ms`) so the host suite can
-substitute a model, and the kext supplies IOPCIDevice and IOBufferMemoryDescriptor.
+`now_ms`, `delay_ms`, `dma_wmb`, `dma_rmb`) so the host suite can substitute a model. The kext
+gives it the memory and the physical addresses.
 
 - Reset: write `CTRL.RST`, wait for the bit to clear, wait for EEPROM auto-read; read MAC from
   EEPROM words 0-2 with signature `0x5A` check, fallback to `RAL/RAH`.
-- Link: `STATUS.LU`, `STATUS.SPEED`, `STATUS.FD`; `CTRL` speed/duplex forced bits cleared for
+- What the host sets outlives a reset, also the one after a hang: the MAC address, the receive
+  filters, the moderation, and where the interrupts go.
+- Link: watched from the driver's start to its stop, also while the rings do not run. `STATUS.LU`, `STATUS.SPEED`, `STATUS.FD`; `CTRL` speed/duplex forced bits cleared for
   auto-negotiation; link-change interrupts via `ICR.LSC`.
 - Rings: 82574 legacy RX and TX descriptors (16 bytes each); `RDBAL/H/LEN/H/T`, `TDBAL/H/LEN/H/T`;
   ring lengths are multiples of 128 bytes and powers of two; `RDH/RDT`, `TDH/TDT`; wrap at
@@ -93,10 +96,15 @@ substitute a model, and the kext supplies IOPCIDevice and IOBufferMemoryDescript
   RX/TX VLAN tag (`CTRL.VME`, `RCTL.VFE`, `VFTA`, TX `VLE` + special field), multicast table
   `MTA` (128 dwords) indexed by the 12-bit slice of the destination address selected by
   `RCTL.MO` (no CRC), `RAL/RAH` exact filters, promiscuous (`RCTL.UPE/MPE`), broadcast accept
-  (`RCTL.BAM`), CRC strip (`RCTL.SECRC`). Driver wiring of checksum/VLAN offload is part 2.
-- MSI-X: parse capability id 0x11 through config space, enable, program vector entries in the
-  table (BIR, offset, address/data), mask/unmask, `IVAR` allocation, `ICR` cause with
-  write-one-to-clear, `IMS`/`IMC`, moderation in `ITR` (`0x00C4`) and `RDTR` (`0x2820`).
+  (`RCTL.BAM`), CRC strip (`RCTL.SECRC`). The context descriptor names the last byte of what it
+  sums, and the first data descriptor asks for the sums (`POPTS`). A received frame with a
+  wrong checksum in it is delivered, as the stack judges it; only a damaged frame is dropped.
+  Driver wiring of checksum/VLAN offload is part 2.
+- Interrupts: one message for all causes (`IVAR`), moderated by `ITR` (`0x00C4`) and `RDTR`
+  (`0x2820`). IOPCIFamily owns the MSI-X capability and table (ADR-201); the core never touches
+  them. With MSI-X a read of `ICR` clears nothing, and a cause that stays set does not
+  interrupt again. The core writes the causes back before the rings are looked at, so that work
+  which arrives meanwhile is either seen or interrupts again.
 - The card is untrusted: every descriptor length, index, status and error bit is validated.
   A malformed descriptor or packet drops that one packet and counts it; it never writes out of
   bounds, wraps an index, or stalls the ring. DMA addresses are checked for alignment and
@@ -109,34 +117,43 @@ substitute a model, and the kext supplies IOPCIDevice and IOBufferMemoryDescript
 
 `IOEthernetController` subclass matched on `0x8086:0x10D3`. It owns:
 
-- `IOPCIDevice` setup: BAR0 map, bus master, MSI-X allocation and interrupt source; falls back to
-  one MSI or legacy IRQ only if no message source exists (the 82574L has MSI-X).
-- DMA memory: page-aligned RX descriptor ring, TX descriptor ring, RX buffers (2048 bytes,
-  separate cluster or page-backed), MSI-X table mapping.
+- `IOPCIDevice` setup: BAR0 map, bus master, and the message interrupt that IOPCIFamily made.
+  Without one the driver does not start.
+- DMA memory: a page-aligned descriptor ring for each direction and 256 receive buffers of 2048
+  bytes. The bus master is on only while they exist, and a reset ends its use of them.
+- One work loop: the interrupt, the watchdog, the output queue and the family's commands all run
+  on it, so nothing else locks. The queue stalls while the ring is full and goes on when packets
+  are reclaimed.
 - `IONetworkInterface` / `IONetworkMedium`; `en0` is named by `IONetworkingFamily` when a
   program asks through the `IONetworkStack` user client, with the MAC from the core's EEPROM
-  read and link state from the STATUS/link-change path. `IONetworkStats` is part 2.
+  read and link state from the STATUS/link-change path. `IONetworkStats` counts packets and errors.
 - Data path hooks: `outputPacket` -> core TX; interrupt handler -> core `e82574_interrupt` ->
   RX completion -> `IONetworkInterface::inputPacket`; `setMulticastMode`/`setMulticastList`
   and `setPromiscuousMode` -> core MTA/UPE/MPE; `enable`/`disable` -> core start/stop;
   `getHardwareAddress`/`setHardwareAddress` -> RAL/RAH. Packet buffer constraints and
   checksum/VLAN capabilities advertised through `IOEthernetController` getters are part 2.
-- Watchdog and teardown: a timer calls the core watchdog; a hang resets and reinitializes the
+- Watchdog and teardown: a timer calls the core watchdog once a second, which never receives, so
+  that a lost interrupt shows; a hang resets and reinitializes the
   rings; `free`/`stop` masks interrupts, stops rings and frees DMA. A card that disappears is
   detected through failed config/MMIO accesses and unpublished cleanly.
 
 ### Boot and test surface
 
 - Host suite `Tests/host/io82574l`: card model (MMIO register file, DMA rings, packet FIFO,
-  MSI-X table, evolution of link/reset/removal) and deterministic fault injection (wrong
+  causes that interrupt once until they are cleared, evolution of link/reset/removal) and deterministic fault injection (wrong
   lengths, reordered completions, hung completion, reset, removed card); built with
   clang and gcc-14 under `-Werror`, ASan/UBSan, and a receive fuzzer.
 - Boot smoke `Tests/boot/smoke-network.sh` (part 1 criterion): both architectures boot with the
-  kext loaded, `en0` exists with the MAC from the EEPROM contents and the link state QEMU
-  reports.
+  kext loaded, and the driver reports the MAC address and the 1000 Mbps full-duplex link of
+  QEMU's card.
 
 ## Open points
 
+- `en0`: `IONetworkStack` names an interface only for a program with the entitlement
+  `com.apple.networking.ionetworkstack.user-client`, and Image4.kext grants none yet (part 2).
+- Received packets are missing from the interface's own counters (`ifnet_stat`): with a Skywalk
+  netif attached, `dlil_input.c` leaves the count to it, and nothing receives through it yet.
+  The family passes xnu the right counts (part 2).
 - PF on x86_64 and the x86_64-only networking options on arm64 remain disabled.
 - Real-hardware link/EEPROM timings cannot be verified without QEMU or hardware; the host
   model proves the state machine and bounds, not electrical timing.
