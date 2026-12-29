@@ -88,7 +88,7 @@ while [[ $# -gt 0 ]]; do
 	--ramdisk) RAMDISK="$2" ;;
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
-	--nic) NIC=1 ;;
+	--nic) NIC=1; shift; continue ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -137,7 +137,7 @@ for disk in "${DISKS[@]+"${DISKS[@]}"}"; do
 done
 # A QEMU e1000e (Intel 82574L) on the PCIe root, for the IO82574L driver.
 nic_opt=()
-[[ $NIC = 1 ]] && nic_opt=(-device e1000e)
+[[ $NIC = 1 ]] && nic_opt=(-nic none -device e1000e,mac=52:54:00:12:34:56)
 [[ ! -e "$OUT" ]] || {
 	echo "run-xnu.sh: $OUT exists; every run gets a new directory" >&2
 	exit 2

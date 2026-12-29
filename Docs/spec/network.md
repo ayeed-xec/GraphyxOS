@@ -88,11 +88,12 @@ substitute a model, and the kext supplies IOPCIDevice and IOBufferMemoryDescript
   descriptor count.
 - DMA ordering: descriptor writes complete before the tail register write; status reads after
   descriptor reads (compiler and CPU barriers through host callbacks).
-- Offloads: RX checksum status (`IXSM`, `IPCS`, `TCPCS`, `UDPCS`, `VP`), TX checksum context
-  descriptor (`DEXT`, `DTYP`, `CSS`/`CSO`, `TUCSS`/`TUCSO`, `IPCSE`/`TUCSE`), RX/TX VLAN tag
-  (`CTRL.VME`, `RCTL.VFE`, `VFTA`, TX `VLE` + special field), multicast hash table `MTA`
-  (128 dwords) and `RAL/RAH` exact filters, promiscuous (`RCTL.UPE/MPE`), broadcast accept
-  (`RCTL.BAM`), CRC strip (`RCTL.SECRC`).
+- Offloads in the core: RX checksum status (`IXSM`, `IPCS`, `TCPCS`, `UDPCS`, `VP`), TX
+  checksum context descriptor (`DEXT`, `DTYP`, `CSS`/`CSO`, `TUCSS`/`TUCSO`, `IPCSE`/`TUCSE`),
+  RX/TX VLAN tag (`CTRL.VME`, `RCTL.VFE`, `VFTA`, TX `VLE` + special field), multicast table
+  `MTA` (128 dwords) indexed by the 12-bit slice of the destination address selected by
+  `RCTL.MO` (no CRC), `RAL/RAH` exact filters, promiscuous (`RCTL.UPE/MPE`), broadcast accept
+  (`RCTL.BAM`), CRC strip (`RCTL.SECRC`). Driver wiring of checksum/VLAN offload is part 2.
 - MSI-X: parse capability id 0x11 through config space, enable, program vector entries in the
   table (BIR, offset, address/data), mask/unmask, `IVAR` allocation, `ICR` cause with
   write-one-to-clear, `IMS`/`IMC`, moderation in `ITR` (`0x00C4`) and `RDTR` (`0x2820`).
@@ -112,14 +113,14 @@ substitute a model, and the kext supplies IOPCIDevice and IOBufferMemoryDescript
   one MSI or legacy IRQ only if no message source exists (the 82574L has MSI-X).
 - DMA memory: page-aligned RX descriptor ring, TX descriptor ring, RX buffers (2048 bytes,
   separate cluster or page-backed), MSI-X table mapping.
-- `IONetworkInterface` / `IONetworkMedium` / `IONetworkStats`; `en0` is published by
-  `IONetworkingFamily` when `attachInterface` succeeds, with the MAC from the core's EEPROM
-  read and link state from the STATUS/link-change path.
+- `IONetworkInterface` / `IONetworkMedium`; `en0` is named by `IONetworkingFamily` when a
+  program asks through the `IONetworkStack` user client, with the MAC from the core's EEPROM
+  read and link state from the STATUS/link-change path. `IONetworkStats` is part 2.
 - Data path hooks: `outputPacket` -> core TX; interrupt handler -> core `e82574_interrupt` ->
   RX completion -> `IONetworkInterface::inputPacket`; `setMulticastMode`/`setMulticastList`
   and `setPromiscuousMode` -> core MTA/UPE/MPE; `enable`/`disable` -> core start/stop;
-  `getHardwareAddress`/`setHardwareAddress` -> RAL/RAH; `getPacketBufferConstraints` and
-  checksum/VLAN capabilities advertised through `IOEthernetController` getters.
+  `getHardwareAddress`/`setHardwareAddress` -> RAL/RAH. Packet buffer constraints and
+  checksum/VLAN capabilities advertised through `IOEthernetController` getters are part 2.
 - Watchdog and teardown: a timer calls the core watchdog; a hang resets and reinitializes the
   rings; `free`/`stop` masks interrupts, stops rings and frees DMA. A card that disappears is
   detected through failed config/MMIO accesses and unpublished cleanly.

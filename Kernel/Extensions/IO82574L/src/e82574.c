@@ -268,6 +268,7 @@ static uint32_t rctl_value(const struct e82574 *c)
         v |= E82574_RCTL_MPE;
     if (c->vlan_enabled)
         v |= E82574_RCTL_VFE;
+    v |= ((uint32_t)(c->mc_offset & 3u)) << E82574_RCTL_MO_SHIFT;
     return v;
 }
 
@@ -658,22 +659,16 @@ int e82574_set_all_multicast(struct e82574 *c, bool allmulti)
     return E82574_OK;
 }
 
-static uint32_t mc_hash(const uint8_t mac[6])
+static uint32_t mc_hash(const uint8_t mac[6], uint8_t mo)
 {
-    uint32_t crc = 0xFFFFFFFFu;
-    size_t i;
-    uint32_t b;
+    /* 82574 datasheet 7.2.5.2 / Table 7-? RCTL.MO: a 12-bit slice of the
+       internally stored destination address (bytes in reverse order), with
+       the first bit of the first byte on the wire at bit 0. */
+    uint64_t addr = ((uint64_t)mac[5] << 40) | ((uint64_t)mac[4] << 32) | ((uint64_t)mac[3] << 24) |
+                    ((uint64_t)mac[2] << 16) | ((uint64_t)mac[1] << 8) | (uint64_t)mac[0];
+    static const uint8_t shifts[4] = {36, 35, 34, 32};
 
-    for (i = 0; i < 6; i++) {
-        crc ^= (uint32_t)mac[i];
-        for (b = 0; b < 8; b++) {
-            if ((crc & 1u) != 0)
-                crc = (crc >> 1) ^ 0xEDB88320u;
-            else
-                crc >>= 1;
-        }
-    }
-    return (crc >> 26) & 0x3Fu;
+    return (uint32_t)((addr >> shifts[mo & 3u]) & 0xFFFu);
 }
 
 int e82574_set_multicast(struct e82574 *c, const uint8_t (*macs)[6], size_t count)
@@ -689,7 +684,7 @@ int e82574_set_multicast(struct e82574 *c, const uint8_t (*macs)[6], size_t coun
         return E82574_ERR_NODEV;
     memset(c->mta, 0, sizeof(c->mta));
     for (i = 0; i < count; i++) {
-        uint32_t h = mc_hash(macs[i]);
+        uint32_t h = mc_hash(macs[i], c->mc_offset);
         if (macs[i][0] == 0 && macs[i][1] == 0 && macs[i][2] == 0 && macs[i][3] == 0 &&
             macs[i][4] == 0 && macs[i][5] == 0)
             continue;
@@ -703,6 +698,18 @@ int e82574_set_multicast(struct e82574 *c, const uint8_t (*macs)[6], size_t coun
             return err;
     }
     return E82574_OK;
+}
+
+int e82574_set_multicast_offset(struct e82574 *c, uint8_t mo)
+{
+    if (c == NULL || mo > 3)
+        return E82574_ERR_INVAL;
+    if (c->gone)
+        return E82574_ERR_NODEV;
+    c->mc_offset = mo;
+    if (!c->started)
+        return E82574_OK;
+    return reg_wr(c, E82574_REG_RCTL, rctl_value(c));
 }
 
 int e82574_set_vlan(struct e82574 *c, bool enable, const uint16_t *vids, size_t nvids)
@@ -849,7 +856,7 @@ uint32_t e82574_msix_table_bir(const struct e82574 *c)
     return c != NULL ? c->msi_table_bir : 0;
 }
 
-int e82574_set_moderation(struct e82574 *c, uint16_t itr_us, uint16_t rx_us)
+int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_1024ns)
 {
     int err;
 
@@ -857,12 +864,12 @@ int e82574_set_moderation(struct e82574 *c, uint16_t itr_us, uint16_t rx_us)
         return E82574_ERR_INVAL;
     if (c->gone)
         return E82574_ERR_NODEV;
-    c->itr = itr_us;
-    c->rdtr = rx_us;
-    err = reg_wr(c, E82574_REG_ITR, (uint32_t)itr_us);
+    c->itr = itr_256ns;
+    c->rdtr = rdtr_1024ns;
+    err = reg_wr(c, E82574_REG_ITR, (uint32_t)itr_256ns);
     if (err != E82574_OK)
         return err;
-    return reg_wr(c, E82574_REG_RDTR, (uint32_t)rx_us);
+    return reg_wr(c, E82574_REG_RDTR, (uint32_t)rdtr_1024ns);
 }
 
 int e82574_irq_enable(struct e82574 *c, bool enable)
@@ -997,7 +1004,8 @@ uint32_t e82574_interrupt(struct e82574 *c)
         return E82574_EV_GONE;
     if (err != E82574_OK || icr == 0)
         return 0;
-    (void)reg_wr(c, E82574_REG_ICR, icr);
+    /* Reading ICR clears it; writing the old value back could clear an
+       interrupt that arrived after the read. */
     if ((icr & (E82574_ICR_TXDW | E82574_ICR_TXQE)) != 0)
         ev |= E82574_EV_TX;
     if ((icr & E82574_ICR_RXT0) != 0)
@@ -1247,13 +1255,13 @@ int e82574_rx_pop(struct e82574 *c, struct e82574_rx *rx)
         uint32_t special;
         bool bad;
 
-        dma_rmb(c);
         idx = c->rx_clean & mask;
         d = rx_desc_ptr(c, idx);
         status = d[12];
-        errors = d[13];
         if ((status & E82574_RXD_STAT_DD) == 0)
             return E82574_ERR_AGAIN;
+        dma_rmb(c);
+        errors = d[13];
         len = get_le16(d + 8);
         special = get_le16(d + 14);
         bad = errors != 0 || (status & E82574_RXD_STAT_EOP) == 0 || len < E82574_FRAME_MIN ||

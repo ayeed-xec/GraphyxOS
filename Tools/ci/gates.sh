@@ -362,10 +362,12 @@ build_families() {
 }
 # family_kext NAME: one of our kexts that stands on a family, into $boot_out.
 family_kext() {
+    local extra=()
+    [ "$1" = IO82574L ] && extra=(--cflag -D__PRIVATE_SPI__)
     FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
         --kernel-framework "$kframework" \
         --xnu-src "$xnu_src" \
-        --families "$families/include" --private-first \
+        --families "$families/include" --private-first "${extra[@]}" \
         --src "Kernel/Extensions/$1/src" \
         --plist "Kernel/Extensions/$1/Info.plist" \
         --out "$boot_out/$1.kext"

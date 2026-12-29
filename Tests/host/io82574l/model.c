@@ -191,8 +191,11 @@ static uint32_t model_read32(void *ctx, uint32_t off)
     }
     if (off == M_REG_CTRL)
         return m->regs[off / 4u] & ~0x04000000u;
-    if (off == M_REG_ICR)
-        return m->pending_icr;
+    if (off == M_REG_ICR) {
+        uint32_t v = m->pending_icr;
+        m->pending_icr = 0; /* reading ICR clears it (82574 datasheet, ICR) */
+        return v;
+    }
     if (off == M_REG_IMS)
         return m->ims;
     if (off == M_REG_EERD)

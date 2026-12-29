@@ -85,8 +85,12 @@ uint64_t IO82574LController::timestamp() const
 uint32_t IO82574LController::nowMs(void *ctx)
 {
     IO82574LController *self = (IO82574LController *)ctx;
+    uint64_t now = 0;
+    uint64_t ns = 0;
 
-    return (uint32_t)(self->timestamp() / 1000000ULL);
+    clock_get_uptime(&now);
+    absolutetime_to_nanoseconds(now, &ns);
+    return (uint32_t)(ns / 1000000ULL);
 }
 
 void IO82574LController::delayMs(void *ctx, uint32_t ms)
@@ -139,6 +143,8 @@ bool IO82574LController::init(OSDictionary *properties)
     memset(_txMb, 0, sizeof(_txMb));
     _txHead = 0;
     _txTail = 0;
+    _outQueue = NULL;
+    memset(_txDescsUsed, 0, sizeof(_txDescsUsed));
     return true;
 }
 
@@ -178,6 +184,18 @@ IOService *IO82574LController::probe(IOService *provider, SInt32 *score)
 IOWorkLoop *IO82574LController::getWorkLoop() const
 {
     return _workLoop;
+}
+
+bool IO82574LController::createWorkLoop()
+{
+    _workLoop = IOWorkLoop::workLoop();
+    return _workLoop != NULL;
+}
+
+IOOutputQueue *IO82574LController::createOutputQueue()
+{
+    _outQueue = IOGatedOutputQueue::withTarget(this, getWorkLoop(), kTxDescs / 2);
+    return _outQueue;
 }
 
 bool IO82574LController::allocateDma()
@@ -250,6 +268,7 @@ IOReturn IO82574LController::enableHardware()
     _started = true;
     (void)e82574_irq_enable(&_core, true);
     (void)e82574_set_moderation(&_core, 128, 16);
+    (void)e82574_read_mac(&_core, _addr.bytes);
     if (_interrupt != NULL)
         _interrupt->enable();
     if (_timer != NULL)
@@ -268,25 +287,42 @@ void IO82574LController::disableHardware()
         (void)e82574_stop(&_core);
         _started = false;
     }
+    releaseTxPackets();
+}
+
+void IO82574LController::releaseTxPackets()
+{
+    while (_txHead != _txTail) {
+        if (_txMb[_txHead] != NULL)
+            freePacket(_txMb[_txHead]);
+        _txMb[_txHead] = NULL;
+        _txDescsUsed[_txHead] = 0;
+        _txHead = (_txHead + 1) & (UInt32)(kTxDescs - 1);
+    }
 }
 
 void IO82574LController::reclaimTx()
 {
     uint32_t n = 0;
-    uint32_t i;
+    uint32_t done = 0;
 
     if (e82574_tx_clean(&_core, &n) != E82574_OK)
         return;
-    for (i = 0; i < n; i++) {
+    while (done < n && _txHead != _txTail) {
+        UInt32 used = _txDescsUsed[_txHead];
         mbuf_t m = _txMb[_txHead];
 
         _txMb[_txHead] = NULL;
+        _txDescsUsed[_txHead] = 0;
         _txHead = (_txHead + 1) & (UInt32)(kTxDescs - 1);
+        done += used != 0 ? used : 1;
         if (m != NULL) {
             freePacket(m);
             _beats++;
         }
     }
+    if (n > 0 && _outQueue != NULL)
+        (void)_outQueue->service();
 }
 
 void IO82574LController::receivePackets()
@@ -306,7 +342,7 @@ void IO82574LController::receivePackets()
         }
         if (err != E82574_OK)
             return;
-        {
+        if (_interface != NULL) {
             mbuf_t m = allocatePacket(rx.len);
 
             if (m != NULL) {
@@ -395,8 +431,10 @@ void IO82574LController::timerFired()
         reportGone();
         return;
     }
-    if ((ev & E82574_EV_HANG) != 0)
+    if ((ev & E82574_EV_HANG) != 0) {
         IOLog("IO82574LController: transmit hang, ring recovered\n");
+        releaseTxPackets();
+    }
     reclaimTx();
     receivePackets();
     updateLink(false);
@@ -445,13 +483,14 @@ bool IO82574LController::start(IOService *provider)
         return false;
     }
     _cursor = IOMbufNaturalMemoryCursor::withSpecification(0x10000, kMaxTxSegs);
-    _workLoop = IOWorkLoop::workLoop();
+    _workLoop = getWorkLoop();
     _timer = IOTimerEventSource::timerEventSource(
         this,
         OSMemberFunctionCast(IOTimerEventSource::Action, this, &IO82574LController::timerFired));
     if (_cursor == NULL || _workLoop == NULL || _timer == NULL ||
         _workLoop->addEventSource(_timer) != kIOReturnSuccess) {
         IOLog("IO82574LController: work loop setup failed\n");
+        stop(provider);
         return false;
     }
     if (_pci->configureInterrupts(kIOInterruptTypePCIMessagedX, 1, 1) == kIOReturnSuccess) {
@@ -473,6 +512,7 @@ bool IO82574LController::start(IOService *provider)
         _pci, source);
     if (_interrupt == NULL || _workLoop->addEventSource(_interrupt) != kIOReturnSuccess) {
         IOLog("IO82574LController: cannot register interrupt %d\n", source);
+        stop(provider);
         return false;
     }
     mediums = OSDictionary::withCapacity(3);
@@ -489,17 +529,12 @@ bool IO82574LController::start(IOService *provider)
         publishMediumDictionary(mediums);
         mediums->release();
     }
-    if (enableHardware() != kIOReturnSuccess) {
-        IOLog("IO82574LController: hardware did not start\n");
-        return false;
-    }
     (void)e82574_read_mac(&_core, _addr.bytes);
-    _interface = createInterface();
-    if (_interface == NULL || !attachInterface(&_interface, true)) {
+    if (!attachInterface(&_interface, true)) {
         IOLog("IO82574LController: cannot attach the interface\n");
+        stop(provider);
         return false;
     }
-    updateLink(true);
     (void)page;
     registerService();
     return true;
@@ -531,12 +566,7 @@ void IO82574LController::stop(IOService *provider)
         _workLoop->release();
         _workLoop = NULL;
     }
-    while (_txHead != _txTail) {
-        if (_txMb[_txHead] != NULL)
-            freePacket(_txMb[_txHead]);
-        _txMb[_txHead] = NULL;
-        _txHead = (_txHead + 1) & (UInt32)(kTxDescs - 1);
-    }
+    releaseTxPackets();
     releaseDma();
     if (_bar != NULL) {
         _bar->release();
@@ -584,7 +614,7 @@ IOReturn IO82574LController::getHardwareAddress(void *addr, UInt32 *inOutAddrByt
         return kIOReturnBadArgument;
     if (*inOutAddrBytes < 6) {
         *inOutAddrBytes = 6;
-        return kIOReturnBufferTooSmall;
+        return kIOReturnNoSpace;
     }
     e82574_read_mac(&_core, (uint8_t *)addr);
     *inOutAddrBytes = 6;
@@ -603,7 +633,10 @@ IOReturn IO82574LController::setHardwareAddress(const void *addr, UInt32 addrByt
 
 IOReturn IO82574LController::getHardwareAddress(IOEthernetAddress *addrP)
 {
-    return super::getHardwareAddress(addrP);
+    if (addrP == NULL)
+        return kIOReturnBadArgument;
+    *addrP = _addr;
+    return kIOReturnSuccess;
 }
 
 IOReturn IO82574LController::getMaxPacketSize(UInt32 *maxSize) const
@@ -715,12 +748,16 @@ UInt32 IO82574LController::outputPacket(mbuf_t m, void *param)
     if (err == E82574_ERR_NOSPC) {
         reclaimTx();
         err = e82574_tx_submit(&_core, &pkt, &first);
+        if (err == E82574_ERR_NOSPC)
+            return kIOReturnOutputStall;
     }
     if (err != E82574_OK) {
         freePacket(m);
         return kIOReturnOutputDropped;
     }
     _txMb[_txTail] = m;
+    _txDescsUsed[_txTail] =
+        n + ((pkt.flags & (E82574_TX_F_IPV4_CSUM | E82574_TX_F_L4_CSUM)) != 0 ? 1u : 0u);
     _txTail = (_txTail + 1) & (UInt32)(kTxDescs - 1);
     reclaimTx();
     return kIOReturnOutputSuccess;

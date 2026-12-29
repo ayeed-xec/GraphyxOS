@@ -7,12 +7,13 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOLib.h>
-#include <IOKit/IOMemoryMap.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/network/IOEthernetController.h>
 #include <IOKit/network/IOEthernetInterface.h>
+#include <IOKit/network/IOGatedOutputQueue.h>
 #include <IOKit/network/IOMbufMemoryCursor.h>
+#include <IOKit/network/IOOutputQueue.h>
 #include <IOKit/pci/IOPCIDevice.h>
 
 extern "C" {
@@ -28,6 +29,8 @@ class IO82574LController : public IOEthernetController {
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
     virtual IOWorkLoop *getWorkLoop() const APPLE_KEXT_OVERRIDE;
+    virtual bool createWorkLoop() APPLE_KEXT_OVERRIDE;
+    virtual IOOutputQueue *createOutputQueue() APPLE_KEXT_OVERRIDE;
 
     virtual IOReturn getHardwareAddress(void *addr, UInt32 *inOutAddrBytes) APPLE_KEXT_OVERRIDE;
     virtual IOReturn setHardwareAddress(const void *addr, UInt32 addrBytes) APPLE_KEXT_OVERRIDE;
@@ -78,8 +81,10 @@ class IO82574LController : public IOEthernetController {
     UInt64 _beats;
     IOEthernetAddress _addr;
     mbuf_t _txMb[kTxDescs];
+    UInt32 _txDescsUsed[kTxDescs];
     UInt32 _txHead;
     UInt32 _txTail;
+    IOOutputQueue *_outQueue;
 
     IOReturn enableHardware();
     void disableHardware();
@@ -92,6 +97,7 @@ class IO82574LController : public IOEthernetController {
     bool allocateDma();
     void releaseDma();
     void reclaimTx();
+    void releaseTxPackets();
 
     static uint32_t hwRead32(void *ctx, uint32_t offset);
     static void hwWrite32(void *ctx, uint32_t offset, uint32_t value);

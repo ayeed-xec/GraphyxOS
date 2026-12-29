@@ -87,7 +87,7 @@ interface BlockStorageDeviceDriverKit "$storage/BlockStorageDeviceDriverKit/IOUs
 # IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
 clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
 # IONetworkingFamily's Info.plist keeps Xcode's bundle identifier placeholder.
-sed 's|\$(PRODUCT_BUNDLE_IDENTIFIER)|com.apple.iokit.IONetworkingFamily|g' \
+sed "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|com.apple.iokit.IONetworkingFamily|g" \
     "$networking/Info.plist" > "$out/src/IONetworkingFamily.plist"
 
 common=(--arch "$arch" --kernel-framework "$kframework" --xnu-src "$xnu_src" --private-first --vendored --no-module
@@ -101,5 +101,6 @@ FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$storage" --include-first
     --include-first "$include/BlockStorageDeviceDriverKit" \
     --source "$out/src/IOUserBlockStorageDevice.iig.cpp" \
     --plist "$out/src/IOStorageFamily.plist" --out "$out/IOStorageFamily.kext"
-FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$networking" --include-first "$networking" \
+FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --cflag -D__PRIVATE_SPI__ \
+    --src "$networking" --include-first "$networking" \
     --plist "$out/src/IONetworkingFamily.plist" --out "$out/IONetworkingFamily.kext"

@@ -826,18 +826,17 @@ static void test_rx_bad_descriptors(void)
     teardown();
 }
 
-static uint32_t test_crc_hash(const uint8_t mac[6])
+/* 82574 datasheet, RCTL.MO: a 12-bit slice of the internally stored
+   destination address (bytes reversed), shifts 36, 35, 34 and 32. */
+static uint32_t test_ds_hash(const uint8_t mac[6], unsigned int mo)
 {
-    uint32_t crc = 0xFFFFFFFFu;
+    static const unsigned int shifts[4] = {36, 35, 34, 32};
+    uint64_t addr = 0;
     unsigned int i;
-    unsigned int b;
 
-    for (i = 0; i < 6; i++) {
-        crc ^= mac[i];
-        for (b = 0; b < 8; b++)
-            crc = (crc & 1u) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-    }
-    return (crc >> 26) & 0x3Fu;
+    for (i = 0; i < 6; i++)
+        addr |= (uint64_t)mac[i] << (8 * i);
+    return (uint32_t)((addr >> shifts[mo & 3u]) & 0xFFFu);
 }
 
 static void test_filters(void)
@@ -852,6 +851,12 @@ static void test_filters(void)
     uint32_t h;
     unsigned int i;
     unsigned int j;
+    const uint8_t example[6] = {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
+
+    CHECK(test_ds_hash(example, 0) == 0xBC9u);
+    CHECK(test_ds_hash(example, 1) == 0x793u);
+    CHECK(test_ds_hash(example, 2) == 0xF26u);
+    CHECK(test_ds_hash(example, 3) == 0xC9Au);
 
     setup();
     CHECK(start_default() == E82574_OK);
@@ -861,12 +866,21 @@ static void test_filters(void)
         uint32_t want = 0;
 
         for (j = 0; j < 3; j++) {
-            h = test_crc_hash(macs[j]);
+            h = test_ds_hash(macs[j], 0);
             if ((h >> 5) == i)
                 want |= 1u << (h & 31u);
         }
         CHECK(model_reg(fx.m, 0x05200u + i * 4u) == want);
     }
+    /* RCTL.MO selects the slice; index 0xBC9 lands in MTA word 0x5E. */
+    CHECK(e82574_set_multicast_offset(&fx.c, 1) == E82574_OK);
+    CHECK((model_reg(fx.m, 0x00100u) & E82574_RCTL_MO_MASK) == (1u << E82574_RCTL_MO_SHIFT));
+    CHECK(e82574_set_multicast(&fx.c, &example, 1) == E82574_OK);
+    CHECK(model_reg(fx.m, 0x05200u + (0x793u >> 5) * 4u) == (1u << (0x793u & 31u)));
+    CHECK(e82574_set_multicast_offset(&fx.c, 4) == E82574_ERR_INVAL);
+    CHECK(e82574_set_multicast_offset(&fx.c, 0) == E82574_OK);
+    CHECK(e82574_set_multicast(&fx.c, macs, 3) == E82574_OK);
+    CHECK((model_reg(fx.m, 0x00100u) & E82574_RCTL_MO_MASK) == 0);
     CHECK(e82574_set_multicast(&fx.c, NULL, 0) == E82574_OK);
     for (i = 0; i < 128; i++)
         CHECK(model_reg(fx.m, 0x05200u + i * 4u) == 0);

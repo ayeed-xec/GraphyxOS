@@ -109,6 +109,8 @@ enum {
 #define E82574_RCTL_BSIZE_2048 0x00000000u
 #define E82574_RCTL_VFE 0x00040000u
 #define E82574_RCTL_SECRC 0x04000000u
+#define E82574_RCTL_MO_MASK 0x00003000u /* RCTL.MO[1:0], bits 13:12 */
+#define E82574_RCTL_MO_SHIFT 12
 
 /* TCTL */
 #define E82574_TCTL_EN 0x00000002u
@@ -269,6 +271,7 @@ struct e82574 {
     uint8_t mac[6];
     uint32_t mta[128];
     uint32_t vfta[128];
+    uint8_t mc_offset; /* RCTL.MO: 12-bit slice of the destination address */
     uint32_t rx_clean; /* next descriptor to inspect */
     uint32_t rx_held;  /* descriptor of the frame not yet released */
     uint32_t tx_clean;
@@ -311,6 +314,7 @@ int e82574_link_read(struct e82574 *c, struct e82574_link *out);
 int e82574_set_promiscuous(struct e82574 *c, bool promisc);
 int e82574_set_all_multicast(struct e82574 *c, bool allmulti);
 int e82574_set_multicast(struct e82574 *c, const uint8_t (*macs)[6], size_t count);
+int e82574_set_multicast_offset(struct e82574 *c, uint8_t mo);
 int e82574_set_vlan(struct e82574 *c, bool enable, const uint16_t *vids, size_t nvids);
 int e82574_enable_msix(struct e82574 *c, uint64_t addr, uint32_t data);
 int e82574_disable_msix(struct e82574 *c);
@@ -318,7 +322,7 @@ bool e82574_msix_enabled(const struct e82574 *c);
 uint16_t e82574_msix_vectors(const struct e82574 *c);
 uint32_t e82574_msix_table_offset(const struct e82574 *c);
 uint32_t e82574_msix_table_bir(const struct e82574 *c);
-int e82574_set_moderation(struct e82574 *c, uint16_t itr_us, uint16_t rx_us);
+int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_1024ns);
 int e82574_irq_enable(struct e82574 *c, bool enable);
 uint32_t e82574_interrupt(struct e82574 *c);
 int e82574_tx_submit(struct e82574 *c, const struct e82574_tx_pkt *pkt, uint32_t *first_desc);
