@@ -98,6 +98,19 @@ expect_fail "double signing is refused" "$FORGE" codesign "$dir/small"
 expect_contains "the refusal names the existing signature" "already carries"
 expect_fail "a missing file is refused" "$FORGE" codesign "$dir/absent"
 
+expect_ok "fixture with entitlements" "$mkmacho" "$dir/ent" 0x1000
+printf '<plist><dict><key>k</key><true/></dict></plist>' >"$dir/ent.plist"
+expect_ok "sign with entitlements" "$FORGE" codesign --identifier org.graphyx.ent --entitlements "$dir/ent.plist" "$dir/ent"
+expect_contains "sign reports the entitlements" "with entitlements"
+expect_ok "verify entitled" "$FORGE" codesign --verify "$dir/ent"
+expect_contains "verify reports the entitlements" "with entitlements"
+expect_fail "--verify with --entitlements is refused" "$FORGE" codesign --verify --entitlements "$dir/ent.plist" "$dir/ent"
+expect_fail "missing entitlements file is refused" "$FORGE" codesign --entitlements "$dir/absent.plist" "$dir/small"
+ent_size=$(wc -c <"$dir/ent")
+expect_ok "tamper entitlements" "$mkmacho" tamper "$dir/ent" "$((ent_size - 3))"
+expect_fail "verify refuses altered entitlements" "$FORGE" codesign --verify "$dir/ent"
+expect_contains "verify says the entitlements are altered" "entitlements"
+
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"
 [ "$failed" -eq 0 ]

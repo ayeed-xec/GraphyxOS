@@ -23,7 +23,9 @@ const LC_SEGMENT_64: u32 = 0x19;
 const LC_CODE_SIGNATURE: u32 = 0x1d;
 const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
 const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
+const CSMAGIC_EMBEDDED_ENTITLEMENTS: u32 = 0xfade_7171;
 const CSSLOT_CODEDIRECTORY: u32 = 0;
+const CSSLOT_ENTITLEMENTS: u32 = 5;
 const CS_ADHOC: u32 = 0x2;
 const CD_VERSION: u32 = 0x20100;
 /// `CodeDirectory` v=0x20100 is 48 bytes: the 44 of v=0x20001 and
@@ -42,6 +44,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut verify = false;
     let mut cdhash = false;
     let mut identifier: Option<String> = None;
+    let mut entitlements: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -52,6 +55,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 Some(id) => identifier = Some(id.clone()),
                 None => return Err(String::from("error: E-USAGE: --identifier needs a value")),
             },
+            "--entitlements" => match rest.next() {
+                Some(path) => entitlements = Some(path.clone()),
+                None => return Err(String::from("error: E-USAGE: --entitlements needs a file")),
+            },
             other if other.starts_with('-') => {
                 return Err(format!("error: E-USAGE: unknown switch {other}"));
             }
@@ -60,14 +67,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(String::from(
-            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] <mach-o>...",
+            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] <mach-o>...",
         ));
     }
-    if (verify || cdhash) && identifier.is_some() {
+    if (verify || cdhash) && (identifier.is_some() || entitlements.is_some()) {
         return Err(String::from(
-            "error: E-USAGE: --identifier signs; --verify and --cdhash do not read it",
+            "error: E-USAGE: --identifier and --entitlements sign; --verify and --cdhash do not read them",
         ));
     }
+    let ent_bytes = match &entitlements {
+        Some(file) => Some(std::fs::read(file).map_err(|e| fail(&format!("{file}: {e}")))?),
+        None => None,
+    };
     if verify && cdhash {
         return Err(String::from(
             "error: E-USAGE: --cdhash verifies too; give one of --verify and --cdhash",
@@ -81,7 +92,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let info = verify_file(path)?;
             println!("codesign ok: {file}: {info}");
         } else {
-            let info = sign(path, identifier.as_deref())?;
+            let info = sign(path, identifier.as_deref(), ent_bytes.as_deref())?;
             println!("codesign: {file}: {info}");
         }
     }
@@ -91,7 +102,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// Signs the file and returns the hash of its code directory, which is what a
 /// trust cache lists.
 pub fn sign_and_hash(path: &Path, identifier: &str) -> Result<String, String> {
-    sign(path, Some(identifier))?;
+    sign(path, Some(identifier), None)?;
     cdhash_of(path)
 }
 
@@ -226,7 +237,11 @@ fn pages(code_limit: usize, shift: u8) -> usize {
     code_limit.div_ceil(1usize << shift)
 }
 
-fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
+fn sign(
+    path: &Path,
+    identifier: Option<&str>,
+    entitlements: Option<&[u8]>,
+) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
     let l = layout(&data)?;
     if l.codesig.is_some() {
@@ -249,6 +264,14 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| fail("the path has no file name for the identifier"))?,
     };
+    // The entitlements blob is a CS_GenericBlob header followed by the XML.
+    let ent_blob = entitlements.map(|xml| {
+        let mut blob = Vec::with_capacity(8 + xml.len());
+        blob.extend_from_slice(&CSMAGIC_EMBEDDED_ENTITLEMENTS.to_be_bytes());
+        blob.extend_from_slice(&((8 + xml.len()) as u32).to_be_bytes());
+        blob.extend_from_slice(xml);
+        blob
+    });
     let shift = page_shift(&data);
     let mut out = data;
     // The hashes cover the finished file up to the blob, so the header's new
@@ -256,7 +279,7 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
     // blob's own length is known in advance, which is what lets that work.
     let code_limit = round_up(out.len(), 16);
     out.resize(code_limit, 0);
-    let blob_len = superblob_len(&ident, code_limit, shift);
+    let blob_len = superblob_len(&ident, code_limit, shift, ent_blob.as_deref());
     let data_off = code_limit;
 
     let lc = 32 + l.sizeofcmds as usize;
@@ -280,7 +303,7 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
         );
     }
 
-    let blob = superblob(&ident, &out[..code_limit], shift);
+    let blob = superblob(&ident, &out[..code_limit], shift, ent_blob.as_deref());
     if blob.len() != blob_len {
         return Err(fail("internal: the superblob length moved between passes"));
     }
@@ -288,36 +311,65 @@ fn sign(path: &Path, identifier: Option<&str>) -> Result<String, String> {
 
     std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
     Ok(format!(
-        "ad-hoc signature, {} code page(s) of {} bytes, {blob_len} byte signature",
+        "ad-hoc signature, {} code page(s) of {} bytes, {blob_len} byte signature{}",
         pages(code_limit, shift),
-        1usize << shift
+        1usize << shift,
+        if ent_blob.is_some() {
+            " with entitlements"
+        } else {
+            ""
+        }
     ))
 }
 
-fn superblob_len(ident: &str, code_limit: usize, shift: u8) -> usize {
-    20 + CD_HEADER
-        + ident.len()
-        + 1
-        + N_SPECIAL_SLOTS * HASH_SIZE
-        + pages(code_limit, shift) * HASH_SIZE
+fn special_slots(entitlements: Option<&[u8]>) -> usize {
+    if entitlements.is_some() {
+        CSSLOT_ENTITLEMENTS as usize
+    } else {
+        N_SPECIAL_SLOTS
+    }
 }
 
-fn superblob(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
-    let cd = code_directory(ident, code, shift);
-    let mut out = Vec::with_capacity(20 + cd.len());
+fn superblob_len(ident: &str, code_limit: usize, shift: u8, entitlements: Option<&[u8]>) -> usize {
+    let count = if entitlements.is_some() { 2 } else { 1 };
+    let ent_len = entitlements.map_or(0, |b| b.len());
+    12 + count * 8
+        + CD_HEADER
+        + ident.len()
+        + 1
+        + special_slots(entitlements) * HASH_SIZE
+        + pages(code_limit, shift) * HASH_SIZE
+        + ent_len
+}
+
+fn superblob(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8]>) -> Vec<u8> {
+    let cd = code_directory(ident, code, shift, entitlements);
+    let count: u32 = if entitlements.is_some() { 2 } else { 1 };
+    let ent_len = entitlements.map_or(0, |b| b.len());
+    let cd_off = 12 + count as usize * 8;
+    let total = cd_off + cd.len() + ent_len;
+    let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&CSMAGIC_EMBEDDED_SIGNATURE.to_be_bytes());
-    out.extend_from_slice(&((20 + cd.len()) as u32).to_be_bytes());
-    out.extend_from_slice(&1u32.to_be_bytes());
+    out.extend_from_slice(&(total as u32).to_be_bytes());
+    out.extend_from_slice(&count.to_be_bytes());
     out.extend_from_slice(&CSSLOT_CODEDIRECTORY.to_be_bytes());
-    out.extend_from_slice(&20u32.to_be_bytes());
-    out.extend_from_slice(&cd);
+    out.extend_from_slice(&(cd_off as u32).to_be_bytes());
+    if let Some(ent) = entitlements {
+        out.extend_from_slice(&CSSLOT_ENTITLEMENTS.to_be_bytes());
+        out.extend_from_slice(&((cd_off + cd.len()) as u32).to_be_bytes());
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(ent);
+    } else {
+        out.extend_from_slice(&cd);
+    }
     out
 }
 
-fn code_directory(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
+fn code_directory(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8]>) -> Vec<u8> {
     let slots = pages(code.len(), shift);
+    let n_special = special_slots(entitlements);
     let ident_offset = CD_HEADER;
-    let hash_offset = ident_offset + ident.len() + 1 + N_SPECIAL_SLOTS * HASH_SIZE;
+    let hash_offset = ident_offset + ident.len() + 1 + n_special * HASH_SIZE;
     let length = hash_offset + slots * HASH_SIZE;
     let mut out = vec![0u8; length];
     out[0..4].copy_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
@@ -326,7 +378,7 @@ fn code_directory(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
     out[12..16].copy_from_slice(&CS_ADHOC.to_be_bytes());
     out[16..20].copy_from_slice(&(hash_offset as u32).to_be_bytes());
     out[20..24].copy_from_slice(&(ident_offset as u32).to_be_bytes());
-    out[24..28].copy_from_slice(&(N_SPECIAL_SLOTS as u32).to_be_bytes());
+    out[24..28].copy_from_slice(&(n_special as u32).to_be_bytes());
     out[28..32].copy_from_slice(&(slots as u32).to_be_bytes());
     out[32..36].copy_from_slice(&(code.len() as u32).to_be_bytes());
     out[36] = HASH_SIZE as u8;
@@ -335,7 +387,12 @@ fn code_directory(ident: &str, code: &[u8], shift: u8) -> Vec<u8> {
     out[39] = shift;
     // spare2 and the special slots stay zero: an ad-hoc signature has no info
     // plist, requirements or resource directory to hash.
+    // The entitlements blob, when present, is hashed in special slot -5.
     out[ident_offset..ident_offset + ident.len()].copy_from_slice(ident.as_bytes());
+    if let Some(ent) = entitlements {
+        let at = hash_offset - CSSLOT_ENTITLEMENTS as usize * HASH_SIZE;
+        out[at..at + HASH_SIZE].copy_from_slice(&sha256(ent));
+    }
     for (index, page) in code.chunks(1usize << shift).enumerate() {
         let at = hash_offset + index * HASH_SIZE;
         out[at..at + HASH_SIZE].copy_from_slice(&sha256(page));
@@ -351,6 +408,8 @@ struct Signature {
     ident: String,
     flags: u32,
     hashes: Vec<[u8; HASH_SIZE]>,
+    entitlements_hash: Option<[u8; HASH_SIZE]>,
+    entitlements: Option<Vec<u8>>,
 }
 
 fn be32(data: &[u8], at: usize) -> u32 {
@@ -376,11 +435,18 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
         return Err(fail("the SuperBlob index runs past the blob"));
     }
     let mut cd_at = None;
+    let mut ent_at = None;
     for index in 0..count {
         let kind = be32(blob, 12 + index * 8);
         let offset = be32(blob, 16 + index * 8) as usize;
         if kind == CSSLOT_CODEDIRECTORY && offset + CD_HEADER <= blob.len() {
             cd_at = Some(offset);
+        }
+        if kind == CSSLOT_ENTITLEMENTS {
+            if offset + 8 > blob.len() {
+                return Err(fail("the entitlements blob lies outside the signature"));
+            }
+            ent_at = Some(offset);
         }
     }
     let cd = cd_at.ok_or_else(|| fail("the SuperBlob holds no CodeDirectory"))?;
@@ -433,6 +499,27 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
         hash.copy_from_slice(&cd[at..at + HASH_SIZE]);
         hashes.push(hash);
     }
+    let entitlements = match ent_at {
+        Some(at) => {
+            if be32(blob, at) != CSMAGIC_EMBEDDED_ENTITLEMENTS {
+                return Err(fail("the entitlements blob magic is wrong"));
+            }
+            let len = be32(blob, at + 4) as usize;
+            if len < 8 || at + len > blob.len() {
+                return Err(fail("the entitlements blob length runs past the signature"));
+            }
+            Some(blob[at..at + len].to_vec())
+        }
+        None => None,
+    };
+    let entitlements_hash = if n_special >= CSSLOT_ENTITLEMENTS as usize {
+        let at = hash_offset - CSSLOT_ENTITLEMENTS as usize * HASH_SIZE;
+        let mut hash = [0u8; HASH_SIZE];
+        hash.copy_from_slice(&cd[at..at + HASH_SIZE]);
+        Some(hash)
+    } else {
+        None
+    };
     Ok(Signature {
         code_limit,
         page_shift: shift,
@@ -441,6 +528,8 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
         ident,
         flags: be32(cd, 12),
         hashes,
+        entitlements_hash,
+        entitlements,
     })
 }
 
@@ -473,11 +562,36 @@ fn verify_file(path: &Path) -> Result<String, String> {
             )));
         }
     }
+    match (&sig.entitlements, &sig.entitlements_hash) {
+        (Some(ent), Some(hash)) => {
+            if *hash != sha256(ent) {
+                return Err(fail("the entitlements do not match their hash in slot -5"));
+            }
+        }
+        (Some(_), None) => {
+            return Err(fail(
+                "the signature carries entitlements but no slot -5 hash",
+            ));
+        }
+        (None, Some(hash)) => {
+            if *hash != [0u8; HASH_SIZE] {
+                return Err(fail(
+                    "slot -5 is not empty but the signature carries no entitlements",
+                ));
+            }
+        }
+        (None, None) => {}
+    }
     Ok(format!(
-        "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}",
+        "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}{}",
         sig.ident,
         sig.n_code_slots,
-        hex(&sig.cdhash)
+        hex(&sig.cdhash),
+        if sig.entitlements.is_some() {
+            ", with entitlements"
+        } else {
+            ""
+        }
     ))
 }
 

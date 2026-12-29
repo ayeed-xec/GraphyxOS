@@ -21,6 +21,10 @@
 #include "../include/trustcache.h"
 #include "Image4Internal.h"
 
+/* Entitlements.cpp: reads the process's signed XML entitlements blob. */
+extern kern_return_t grap_entitlement_copy(proc_t proc, const char *name, void **value);
+extern kern_return_t grap_entitlement_boolean(proc_t proc, const char *name);
+
 #if defined(TC_HAVE_BUILD_KEY)
 /* Written by Tools/tcsign into the build directory; never in the tree. */
 #include "tc_build_key.h"
@@ -423,9 +427,7 @@ static kern_return_t ent_query_boolean(const void *os_entitlements, const char *
 
 static kern_return_t ent_query_boolean_with_proc(const proc_t proc, const char *entitlement_name)
 {
-    (void)proc;
-    (void)entitlement_name;
-    return KERN_DENIED;
+    return grap_entitlement_boolean(proc, entitlement_name);
 }
 
 static kern_return_t ent_query_string(const void *os_entitlements, const char *entitlement_name,
@@ -460,12 +462,7 @@ static kern_return_t ent_copy_as_object(const void *os_entitlements, const char 
 static kern_return_t ent_copy_as_object_with_proc(const proc_t proc, const char *entitlement_name,
                                                   void **entitlement_object)
 {
-    (void)proc;
-    (void)entitlement_name;
-    if (entitlement_object != NULL) {
-        *entitlement_object = NULL;
-    }
-    return KERN_DENIED;
+    return grap_entitlement_copy(proc, entitlement_name, entitlement_object);
 }
 
 static void ent_invalidate(void *os_entitlements)
