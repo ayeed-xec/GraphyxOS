@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Run on macOS as your normal user (never root, never sudo). It answers the
-# open questions of Docs/spec/launchd.md (R10 in Tests/probes/REQUESTS.md):
+# open questions of Docs/spec/launchd.md (R14 in Tests/probes/REQUESTS.md):
 # launchctl exit statuses and text, event order, throttle and ExitTimeOut
 # timing, and the environment a launchd job is given.
 #

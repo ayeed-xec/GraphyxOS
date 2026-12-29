@@ -9,10 +9,12 @@ results come back as files and are merged into the specs under `Docs/spec/`.
 
 ## How a request is written
 
-A probe is `Tests/probes/<group>/<probe>/main.c`: a small C program, built with the
-macOS SDK's clang, that asks specific questions about one API and prints one line per
-question, `<check> key=value ...`. It records what macOS does and does not judge it.
-Shared helpers are in `probe.h`.
+A probe is `Tests/probes/<group>/<probe>/main.c` or `main.m`: a small C or Objective-C
+program, built with the macOS SDK's clang, that asks specific questions about one API
+and prints one line per question, `<check> key=value ...`. A `main.m` probe is built
+with ARC and linked against the macOS SDK's Foundation framework (`-framework
+Foundation`), for questions that need an NS class or protocol from Apple's SDK. It
+records what macOS does and does not judge it. Shared helpers are in `probe.h`.
 
 A spec claim that waits for a probe is marked `pending-probe` and names the check line
 that settles it, as `<group>/<probe>:<check>`, or `<check>` alone where the spec names
@@ -43,9 +45,11 @@ On a Mac running macOS on Apple hardware, as your normal user (not root, not `su
    `xcode-select --install`
 2. Get the tree (the probes need nothing else built):
    `git clone --depth 1 --branch main https://github.com/ayeed-xec/GraphyxOS.git`
-   then `cd graphyx`.
+   then `cd GraphyxOS`.
 3. Run every probe on the Mac's own disk: `Tests/probes/run.sh`
-   It prints `results: <path>`. That file is the result of the run.
+   It prints `results: <path>`. That file is the result of the run. To run only
+   some probes, name them: `Tests/probes/run.sh foundation/classes foundation/values
+   foundation/errors foundation/archives`.
 4. Run the path probe again on an HFS+ volume, the file system the T1 image uses. These
    commands use fresh temporary paths, so they can be repeated:
 
@@ -66,7 +70,8 @@ ordinary user is refused. On Apple silicon it also runs every probe as x86_64 un
 Rosetta when Rosetta is installed; it does not install Rosetta. Everything it writes
 goes into a new directory, `.scratch/probes/<UTC time>/`, in the checkout. The results
 file is named `<UTC time>-<hw.model>-<macOS build>-<disk|workdir>.txt` and records
-the commit, macOS product, version and build, `uname` without the host
+the commit, macOS product, version and build, the target version `26.5` and whether the
+running version matches it (`macos.target-match: yes|no`), `uname` without the host
 name, hardware model, processor, memory, page size, SDK version and build, and clang
 version, whether the hardware is arm64, and whether `run.sh` itself ran under Rosetta.
 Each probe run is labelled `translated=1` when it is an x86_64 run on arm64 hardware.
@@ -217,7 +222,107 @@ processes with a time limit: a check that blocks or ends in a signal prints
 - Asks: `image-count`, `image`, `member-loaded`, `member-version`.
 - State: open
 
-### R10 launchd/services: bootstrap services, check-in and vproc in the user domain
+The next requests are for Foundation F0 (`Docs/spec/Foundation.md`). They are
+Objective-C probes (`main.m`) built against the macOS SDK's Foundation, because they
+observe the classes, values, errors and archives that Apple's Foundation produces. A
+check named `class` prints `found=yes image=<library>` and a class the SDK does not
+have prints `class-missing name=<name> found=no`; a missing class is a result and
+must not end the section. A results file from a macOS version other than 26.5 is
+recorded as such and marked in the spec where it settles a 26.5 claim.
+
+### R10 foundation/classes: which library owns each Foundation class and how clusters and tagged pointers look
+- Needed by: Foundation F0/F1 (`Docs/spec/Foundation.md`, class and library table;
+  ADR-290, ADR-292, ADR-294, ADR-296).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/classes`
+- Asks: `class-count`, `protocol-count`, `protocol-error`, `image-class`,
+  `image-protocol`, `class` (one per Objective-C class name in the 27.x index) and
+  `class-missing` for any name the SDK does not define, `root`, `cluster` for each of
+  `nsstring-empty`, `nsstring-format`, `nsmutablestring`, `nsarray-empty`,
+  `nsarray-one`, `nsmutarray`, `nsdict-empty`, `nsdict-one`, `nsmutdict`,
+  `nsset-one`, `nsmutset`, `nsdata`, `nsnumber-int`, `nsindexpath`, and `tagged` for
+  each of `number-int`, `number-yes`, `number-double`, `string`, `string-empty`
+  (literals, which the compiler makes constant objects), `date`, and the objects made
+  at run time `runtime-number-int`, `runtime-number-longlong-small`,
+  `runtime-number-longlong-large`, `runtime-number-double`, `runtime-number-bool`,
+  `runtime-string-short`, `runtime-string-long`, `runtime-string-non-ascii`,
+  `runtime-date` and `runtime-indexpath`. `image-class` lists the classes in the Foundation, CoreFoundation and
+  libobjc images. `image-protocol` lists the protocols whose name string is in one of
+  those images or starts with `NS`; `name-image` is the image holding that string,
+  which can differ from the image that defines the protocol. `root` names the NSObject and
+  NSProxy superclasses and images. `tagged` says whether the pointer is tagged;
+  `framework-version` gives the install name and the current and compatibility
+  versions of Foundation and CoreFoundation.
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`, and again with the run-time samples in
+  `results/20261229T085920Z-Mac15,6-25D125-disk.txt`. Settled for now (ADR-290): the
+  library of all 274 classes, the roots, the clusters and which samples are tagged.
+  Open: the same on 26.5; every x86_64 claim, because those sections ran under
+  Rosetta (`translated=1`); the library that defines each protocol, which `name-image`
+  does not prove; where tagging stops.
+
+### R11 foundation/values: hashes, descriptions, equality, rounding, locale output and formatting of fixed values
+- Needed by: Foundation F1 and F3 (`Docs/spec/Foundation.md`; ADR-290, ADR-296,
+  ADR-308).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/values`
+- Asks: `hash` for each fixed value in the probe; `desc` (description and class);
+  `equal` (number type encodings, comparisons, `copy` identity for immutable
+  collections, decimal vs number, string compare options); `round` (`NSDecimalRound`
+  in `plain`, `down`, `up`, `bankers` modes at 2 and -1 places, decimal number
+  handler add and divide results, NaN and divide by zero); `locale` (fixed locale
+  identifiers only, never the user's current locale); `format` (`NSNumberFormatter`
+  decimal, currency, percent, scientific and spell-out styles and parsing in fixed
+  locales, `NSByteCountFormatter`); `date` (fixed dates, `NSDateFormatter`, ISO 8601,
+  calendar components). No line contains the clock, host name, user name or home path.
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5, and every
+  x86_64 claim (Rosetta only). The hash of `NSNull` and of the `NSValue` range, and
+  the pointers in the `NSIndexPath` descriptions, are never expected values.
+
+### R12 foundation/errors: exception names and reasons and NSError domains and codes for fixed failures
+- Needed by: Foundation F1, F4 and F5 (`Docs/spec/Foundation.md`; ADR-299,
+  ADR-300, ADR-308).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/errors`
+- Asks: `exception` (class, raised exception name, reason and user-info count for
+  adding nil, out-of-range array access and replacement, nil dictionary key,
+  `rangeOfString:nil`, out-of-range string delete; explicitly raised
+  `NSInvalidArgumentException`, `NSGenericException`,
+  `NSInternalInconsistencyException`, `NSMallocException`; a copied exception),
+  `nserror` (domain, code, user-info keys and classes, description,
+  localized description, failure reason, recovery suggestion, equality and copy),
+  `file-missing` (contents, write, data and remove of a relative missing path),
+  `json` (truncated input, fragments with and without
+  `NSJSONReadingFragmentsAllowed`, valid parse and write), `plist` (garbage,
+  truncated XML, XML and binary write; the first eight bytes of the binary plist),
+  `unarchive` (garbage, empty data, `initForReadingFromData:` with empty data and a
+  catch of any raised exception).
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5, and every
+  x86_64 claim (Rosetta only). The pointers printed for `NSUnderlyingError` are never
+  expected values.
+
+### R13 foundation/archives: NSSecureCoding archives of fixed objects and the bytes a Mac reads and writes
+- Needed by: Foundation F5 (`Docs/spec/Foundation.md`; ADR-300, ADR-308).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/archives`
+- Asks: `conforms` (whether the listed classes conform to `NSSecureCoding` and
+  `NSCoding`, and the probe's own minimal `ProbeBox` class); `archive` (keyed archives
+  under secure and non-secure coding, base64 bytes and length for a small array, a
+  mixed dictionary and `ProbeBox`, and whether the two dictionary archives are equal);
+  `unarchive` (decode with the allow list, class names, number `objCType`, date
+  interval, descriptions and equality); `custom-archive` (an application-style
+  `NSSecureCoding` class round-trips); `allow-list` (rejecting a class not in the
+  allow list, and an archive with an unknown class name); `malformed` (truncated,
+  header-only, empty, text, and an empty allow list). Errors print domain, code and
+  localized description.
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5; every x86_64
+  claim (Rosetta only); and which classes decode without being in the allow list,
+  since an empty list still decoded an `NSString`.
+
+### R14 launchd/services: bootstrap services, check-in and vproc in the user domain
 - Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
   and L3 (user/gui domains, vproc).
 - Spec: `Docs/spec/launchd.md`, "Mach services and the bootstrap server (L2a)" and
