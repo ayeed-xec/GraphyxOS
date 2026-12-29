@@ -285,13 +285,12 @@ static int aead_open(uint8_t *pt, size_t pt_len, const uint8_t *key, const uint8
     if (pt_len == 0) {
         pt = NULL;
     }
+    /* The call writes to the tag, and the ciphertext is not ours to change. */
+    memcpy(tag, ct + pt_len, sizeof(tag));
     rc = ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, CCHPKE_NK, nonce, CCHPKE_NN, aad, aad_len,
                         ct, pt_len, pt, tag, sizeof(tag));
     if (rc != 0) {
-        return -1;
-    }
-    if (cc_cmp_safe(sizeof(tag), tag, ct + pt_len) != 0) {
-        if (pt_len != 0) {
+        if (pt != NULL) {
             cc_clear(pt_len, pt);
         }
         return -1;

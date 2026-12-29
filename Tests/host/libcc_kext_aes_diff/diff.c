@@ -178,6 +178,7 @@ static int gcm(size_t key_len, size_t len)
     bad |= ccgcm_one_shot(ccaes_gcm_encrypt_mode(), key, key_len, iv, 12, aad, aad_len, in, len,
                           out, tag, sizeof(tag)) != 0;
     memcpy(back + 9, out, len);
+    memcpy(tag2, tag, sizeof(tag2));
     bad |= ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, key_len, iv, 12, aad, aad_len, back + 9,
                           len, back + 9, tag2, sizeof(tag2)) != 0;
     bad |= memcmp(back + 9, in, len) != 0;

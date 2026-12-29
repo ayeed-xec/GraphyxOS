@@ -471,10 +471,11 @@ static void gcm_suite(void)
         ok("gcm dec iv", ccgcm_set_iv(dm, dctx, iv_len, iv) == 0);
         ok("gcm dec aad", ccgcm_aad(dm, dctx, aad_len, aad) == 0);
         ok("gcm dec crypt", ccgcm_update(dm, dctx, nbytes, out, back) == 0);
+        memcpy(tag2, tag, 16);
         ok("gcm dec final", ccgcm_finalize(dm, dctx, 16, tag2) == 0);
         ok("gcm round trip", memcmp(in, back, nbytes) == 0 && cc_cmp_safe(16, tag, tag2) == 0);
 
-        /* Tamper: the computed tag must stop matching. */
+        /* Tamper: the received tag must stop matching. */
         if (nbytes > 0) {
             out[rnd(nbytes)] ^= (unsigned char)(1u << rnd(8));
         }
@@ -485,8 +486,10 @@ static void gcm_suite(void)
         ok("gcm dec iv (tamper)", ccgcm_set_iv(dm, dctx, iv_len, iv) == 0);
         ok("gcm dec aad (tamper)", ccgcm_aad(dm, dctx, aad_len, aad) == 0);
         ok("gcm dec crypt (tamper)", ccgcm_update(dm, dctx, nbytes, out, back) == 0);
-        ok("gcm dec final (tamper)", ccgcm_finalize(dm, dctx, 16, tag2) == 0);
-        ok("gcm tamper rejected", cc_cmp_safe(16, tag, tag2) != 0);
+        memcpy(tag2, tag, 16);
+        ok("gcm tamper rejected",
+           ccgcm_finalize(dm, dctx, 16, tag2) == CCMODE_INTEGRITY_FAILURE);
+        ok("gcm tamper: computed tag written", cc_cmp_safe(16, tag, tag2) != 0);
     }
 }
 
@@ -640,6 +643,7 @@ static void alignment_suite(void)
                                         ccgcm_aad(em, ectx, 7, in) == 0 &&
                                         ccgcm_update(em, ectx, nbytes, in, out) == 0 &&
                                         ccgcm_finalize(em, ectx, 16, tag) == 0);
+            memcpy(tag2, tag, 16);
             ok("unaligned gcm dec", ccgcm_init(dm, dctx, klen, key) == 0 &&
                                         ccgcm_set_iv(dm, dctx, 12, iv) == 0 &&
                                         ccgcm_aad(dm, dctx, 7, in) == 0 &&

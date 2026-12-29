@@ -10,7 +10,8 @@
  * inc32(J0) while GHASH absorbs the ciphertext (the output on encryption, the
  * input on decryption); aad absorbs AAD into the same GHASH state before any
  * ciphertext. finalize pads the last AAD and ciphertext blocks, hashes the
- * two bit lengths, and XORs E(K, J0) to produce the tag.
+ * two bit lengths, and XORs E(K, J0) to produce the tag; on decryption it then
+ * compares that with the received one.
  *
  * The context is caller-owned and fixed size, so no allocation and no VLA.
  */
@@ -492,14 +493,13 @@ static int gcm_reset(const struct ccmode_gcm *mode, void *vctx)
     return 0;
 }
 
-static int gcm_finalize(const struct ccmode_gcm *mode, void *vctx, size_t tag_size, void *tag)
+/* The full tag of the message, for both directions; the message ends here. */
+static int gcm_compute_tag(const struct ccmode_gcm *mode, struct ccgcm_ctx *ctx, size_t tag_size,
+                           const void *tag, unsigned char full[CCGCM_TAG_SIZE])
 {
-    struct ccgcm_ctx *ctx = (struct ccgcm_ctx *)vctx;
     unsigned char lenblock[CCGHASH_BLOCK_SIZE] = {0};
-    unsigned char full[CCGHASH_BLOCK_SIZE];
     unsigned char mask[CCGHASH_BLOCK_SIZE];
 
-    (void)mode;
     if (!(ctx->flags & CCGCM_IV_SET)) {
         return -1;
     }
@@ -522,25 +522,53 @@ static int gcm_finalize(const struct ccmode_gcm *mode, void *vctx, size_t tag_si
         full[i] ^= mask[i];
     }
 
-    if (tag_size != 0) {
-        memcpy(tag, full, tag_size);
-    }
-
-    gcm_reset(mode, vctx);
-    cc_clear(sizeof(full), full);
+    gcm_reset(mode, ctx);
     cc_clear(sizeof(mask), mask);
     cc_clear(sizeof(lenblock), lenblock);
     return 0;
 }
 
+static int gcm_finalize_encrypt(const struct ccmode_gcm *mode, void *ctx, size_t tag_size,
+                                void *tag)
+{
+    unsigned char full[CCGCM_TAG_SIZE];
+
+    if (gcm_compute_tag(mode, ctx, tag_size, tag, full) != 0) {
+        return -1;
+    }
+    if (tag_size != 0) {
+        memcpy(tag, full, tag_size);
+    }
+    cc_clear(sizeof(full), full);
+    return 0;
+}
+
+/* `tag` holds the received tag, and the computed one afterwards, which
+ * CommonCrypto's CCCryptorGCMFinal hands to its caller. */
+static int gcm_finalize_decrypt(const struct ccmode_gcm *mode, void *ctx, size_t tag_size,
+                                void *tag)
+{
+    unsigned char full[CCGCM_TAG_SIZE];
+    int rc;
+
+    /* An empty tag proves nothing, so it cannot be accepted. */
+    if (tag_size == 0 || gcm_compute_tag(mode, ctx, tag_size, tag, full) != 0) {
+        return -1;
+    }
+    rc = cc_cmp_safe(tag_size, full, tag) == 0 ? 0 : CCMODE_INTEGRITY_FAILURE;
+    memcpy(tag, full, tag_size);
+    cc_clear(sizeof(full), full);
+    return rc;
+}
+
 static const struct ccmode_gcm gcm_encrypt_mode = {
     sizeof(struct ccgcm_ctx), CCAES_BLOCK_SIZE, 32, 0, gcm_setkey, gcm_reset, gcm_set_iv, gcm_aad,
-    gcm_crypt_encrypt,        gcm_finalize,
+    gcm_crypt_encrypt,        gcm_finalize_encrypt,
 };
 
 static const struct ccmode_gcm gcm_decrypt_mode = {
     sizeof(struct ccgcm_ctx), CCAES_BLOCK_SIZE, 32, 0, gcm_setkey, gcm_reset, gcm_set_iv, gcm_aad,
-    gcm_crypt_decrypt,        gcm_finalize,
+    gcm_crypt_decrypt,        gcm_finalize_decrypt,
 };
 
 const struct ccmode_gcm *ccaes_gcm_encrypt_mode(void)

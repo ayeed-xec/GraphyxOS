@@ -11,8 +11,10 @@
  * that streaming calls carry across. Encryption and decryption differ only in
  * which bytes GHASH sees, so each mode has its own `crypt` entry point.
  *
- * `finalize` writes the computed tag in both directions; a decrypting caller
- * compares it with the received tag using `cc_cmp_safe`.
+ * `finalize` writes the computed tag on encryption. On decryption `tag` holds
+ * the received tag: it is compared in constant time, CCMODE_INTEGRITY_FAILURE
+ * says that it is wrong, and the computed tag replaces it either way. The
+ * plaintext is written before that, so a caller must discard it on an error.
  */
 
 #ifndef _CORECRYPTO_CCGCM_H_
@@ -28,6 +30,10 @@
 /* A GCM tag and its working block are one AES block; IOHibernatePrivate.h
  * sizes the tag it stores with this name. */
 #define CCGCM_BLOCK_NBYTES CCAES_BLOCK_SIZE
+
+/* What the decryption mode's finalize returns for a wrong tag. -1 is every
+ * other error; CommonCrypto's CCCryptorGCMFinal tells the two apart. */
+#define CCMODE_INTEGRITY_FAILURE (-3)
 
 /* Internal state flags; callers never name them. */
 #define CCGCM_KEY_SET 0x1u
@@ -87,8 +93,8 @@ int ccgcm_one_shot_impl(const struct ccmode_gcm *mode, const void *key, size_t k
 
 /*
  * setkey, set_iv, aad, crypt and finalize against a context on the stack.
- * With the decrypt mode `in` is ciphertext and `out` is plaintext; the tag is
- * still written to `tag`, so the caller decides whether it matches.
+ * With the decrypt mode `in` is ciphertext, `out` is plaintext and `tag` is the
+ * received tag, as for finalize above.
  */
 #define ccgcm_one_shot(mode, key, key_len, iv, iv_len, aad, aad_len, in, nbytes, out, tag,         \
                        tag_len)                                                                    \

@@ -6,8 +6,8 @@
  * over Z (the 32-byte ECDH output) concatenated with the ephemeral public
  * key (so the key never depends on a replayable Z alone), and the DEM is
  * AES-128-GCM with a zero nonce and the MAC key fed as associated data —
- * the tags are never compared implicitly; ccgcm_finalize computes into the
- * composite and the decryptor constant-time-compares.
+ * ccgcm_finalize writes the tag into the composite, and the decryption mode's
+ * compares it in constant time.
  */
 
 #include <corecrypto/ccaes.h>
@@ -136,6 +136,8 @@ int ccecies_decrypt_gcm(const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
     if (ccp256_ecdh(z, ephem, priv) != 0 || derive_keys(z, ephem, salt, salt_nbytes, kE, kM) != 0) {
         goto out;
     }
+    /* finalize writes to the tag, and the ciphertext is not ours to change. */
+    memcpy(check, tag, sizeof check);
     {
         const struct ccmode_gcm *m = ccaes_gcm_decrypt_mode();
         ccgcm_ctx_decl(m, ctx);
@@ -147,9 +149,6 @@ int ccecies_decrypt_gcm(const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
             ccgcm_finalize(m, ctx, sizeof check, check) != 0) {
             goto out;
         }
-    }
-    if (cc_cmp_safe(CCECIES_TAG_NBYTES, check, tag) != 0) {
-        goto out;
     }
     rc = 0;
 

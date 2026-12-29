@@ -181,8 +181,9 @@ int main(void)
                             ok &= same_bytes(tag2, tag, CCGCM_TAG_SIZE);
                         }
 
-                        /* Decrypt returns the computed tag; comparing it is
-                         * the caller's job, as in the vector suite. */
+                        /* Decryption compares the received tag and leaves the
+                         * computed one in its place. */
+                        memcpy(tag2, tag, sizeof(tag2));
                         ok &= ccgcm_one_shot(dec, key, key_len, iv, 12, aad_p, aad_len, ct,
                                              text_len, back, tag2, CCGCM_TAG_SIZE) == 0;
                         ok &= same_bytes(back, pt, text_len);
@@ -196,16 +197,12 @@ int main(void)
 
                         if ((blocks * 4 + ti + aad_len) % 97 == 0) {
                             unsigned char bad[CCGCM_TAG_SIZE];
-                            unsigned char computed[CCGCM_TAG_SIZE];
-                            int completed;
-
                             memcpy(bad, tag, sizeof(bad));
                             bad[0] ^= 0x80;
-                            completed =
-                                ccgcm_one_shot(dec, key, key_len, iv, 12, aad_p, aad_len, ct,
-                                               text_len, back, computed, CCGCM_TAG_SIZE) == 0;
-                            ok &= completed;
-                            ok &= cc_cmp_safe(CCGCM_TAG_SIZE, computed, bad) != 0;
+                            ok &= ccgcm_one_shot(dec, key, key_len, iv, 12, aad_p, aad_len, ct,
+                                                 text_len, back, bad,
+                                                 CCGCM_TAG_SIZE) == CCMODE_INTEGRITY_FAILURE;
+                            ok &= same_bytes(bad, tag, CCGCM_TAG_SIZE);
                         }
 
 #if defined(__APPLE__)

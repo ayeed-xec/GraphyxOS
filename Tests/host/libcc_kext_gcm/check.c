@@ -13,6 +13,7 @@
 #include <corecrypto/cc.h>
 #include <corecrypto/ccgcm.h>
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -71,6 +72,7 @@ static size_t unhex(const char *text, unsigned char *out)
 }
 
 #define MAXBYTES 128
+#define NO_FLIP SIZE_MAX
 
 /*
  * Encrypt and decrypt one vector with ccgcm_one_shot. `pt` and `ct` are hex,
@@ -123,6 +125,7 @@ static const char tc3_ct[] = "42831ec2217774244b7221b784d0d49c"
                              "21d514b25466931c7d8f6a5aac84aa05"
                              "1ba30b396a0aac973d58e091473f5985";
 static const char tc3_tag[] = "4d5c2af327cd64a62cf35abd2ba6fab4";
+static const char tc4_tag[] = "5bc94fbc3221a5db94fae95ae7121a47";
 
 /* The same data driven through streaming calls in awkward pieces. */
 static void test_streaming(void)
@@ -144,7 +147,6 @@ static void test_streaming(void)
                          "e3aa212f2c02a4e035c17e2329aca12e"
                          "21d514b25466931c7d8f6a5aac84aa05"
                          "1ba30b396a0aac973d58e091";
-    const char *tc4_tag = "5bc94fbc3221a5db94fae95ae7121a47";
 
     ccgcm_ctx_decl(enc, ctx);
 
@@ -189,12 +191,11 @@ static void test_truncated_tag(void)
     expect("truncated: 96-bit tag", "4d5c2af327cd64a62cf35abd", tag, 12);
 }
 
-/* Iterate the decryption tag against a received tag with cc_cmp_safe. */
-static void test_tag_rejection(void)
+/* Decrypts test case 4 with one bit changed in the text or in the received tag. */
+static int decrypt_tc4(size_t text_flip, size_t tag_flip, size_t tag_len, unsigned char *plain,
+                       unsigned char *tag)
 {
-    const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
     unsigned char key[MAXBYTES], iv[MAXBYTES], aad[MAXBYTES], ct[MAXBYTES];
-    unsigned char want_tag[MAXBYTES], got_tag[CCGCM_TAG_SIZE], plain[MAXBYTES];
     size_t key_len = unhex("feffe9928665731c6d6a8f9467308308", key);
     size_t iv_len = unhex("cafebabefacedbaddecaf888", iv);
     size_t aad_len = unhex("feedfacedeadbeeffeedfacedeadbeefabaddad2", aad);
@@ -203,27 +204,57 @@ static void test_tag_rejection(void)
                           "21d514b25466931c7d8f6a5aac84aa05"
                           "1ba30b396a0aac973d58e091",
                           ct);
-    int ok;
 
-    unhex("5bc94fbc3221a5db94fae95ae7121a47", want_tag);
+    unhex(tc4_tag, tag);
+    if (text_flip != NO_FLIP) {
+        ct[text_flip / 8] ^= (unsigned char)(1u << text_flip % 8);
+    }
+    if (tag_flip != NO_FLIP) {
+        tag[tag_flip / 8] ^= (unsigned char)(1u << tag_flip % 8);
+    }
+    return ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, key_len, iv, iv_len, aad, aad_len, ct,
+                          ct_len, plain, tag, tag_len);
+}
 
-    ok = ccgcm_one_shot(dec, key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, plain, got_tag,
-                        CCGCM_TAG_SIZE);
-    expect_true("reject: decrypt succeeded", ok == 0);
+/* The decryption mode compares the received tag itself: ESP looks at nothing but
+ * the return value. */
+static void test_tag_rejection(void)
+{
+    unsigned char tag[CCGCM_TAG_SIZE], plain[MAXBYTES];
+    int refused = 1;
+
     expect_true("reject: genuine tag accepted",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) == 0);
+                decrypt_tc4(NO_FLIP, NO_FLIP, CCGCM_TAG_SIZE, plain, tag) == 0);
+    for (size_t bit = 0; bit < 8 * CCGCM_TAG_SIZE; bit++) {
+        refused &= decrypt_tc4(NO_FLIP, bit, CCGCM_TAG_SIZE, plain, tag) ==
+                   CCMODE_INTEGRITY_FAILURE;
+    }
+    expect_true("reject: each flipped tag bit refused", refused);
+    expect("reject: the computed tag is written", tc4_tag, tag, CCGCM_TAG_SIZE);
+    refused = 1;
+    for (size_t bit = 0; bit < 8 * 60; bit++) {
+        refused &= decrypt_tc4(bit, NO_FLIP, CCGCM_TAG_SIZE, plain, tag) ==
+                   CCMODE_INTEGRITY_FAILURE;
+    }
+    expect_true("reject: each flipped ciphertext bit refused", refused);
+}
 
-    want_tag[0] ^= 0x01;
-    expect_true("reject: flipped tag bit refused",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) != 0);
-    want_tag[0] ^= 0x01;
+/* A shorter tag is compared over its own length: all of it, and nothing after it. */
+static void test_truncated_tag_rejection(void)
+{
+    unsigned char tag[CCGCM_TAG_SIZE], plain[MAXBYTES];
 
-    ct[0] ^= 0x01;
-    ok = ccgcm_one_shot(dec, key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, plain, got_tag,
-                        CCGCM_TAG_SIZE);
-    expect_true("reject: flipped ciphertext decrypt completes", ok == 0);
-    expect_true("reject: flipped ciphertext bit refused",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) != 0);
+    expect_true("truncated: genuine 96-bit tag accepted",
+                decrypt_tc4(NO_FLIP, NO_FLIP, 12, plain, tag) == 0);
+    expect_true("truncated: a change after the tag is not seen",
+                decrypt_tc4(NO_FLIP, 8 * 12, 12, plain, tag) == 0);
+    tag[12] ^= 1;
+    expect("truncated: nothing is written after the tag", tc4_tag, tag, CCGCM_TAG_SIZE);
+    expect_true("truncated: flipped last bit refused",
+                decrypt_tc4(NO_FLIP, 8 * 12 - 1, 12, plain, tag) == CCMODE_INTEGRITY_FAILURE);
+    expect_true("truncated: flipped ciphertext bit refused",
+                decrypt_tc4(0, NO_FLIP, 12, plain, tag) == CCMODE_INTEGRITY_FAILURE);
+    expect_true("truncated: an empty tag refused", decrypt_tc4(0, NO_FLIP, 0, plain, tag) == -1);
 }
 
 /* Decryption through streaming calls: the partial keystream block left by one
@@ -249,6 +280,7 @@ static void test_streaming_decrypt(void)
 
     ccgcm_ctx_decl(dec, ctx);
     unhex(tc3_pt, pt);
+    unhex(tc4_tag, tag);
 
     ok &= ccgcm_init(dec, ctx, key_len, key) == 0;
     ok &= ccgcm_set_iv(dec, ctx, iv_len, iv) == 0;
@@ -265,7 +297,7 @@ static void test_streaming_decrypt(void)
            "1c3c0c95956809532fcf0e2449a6b525"
            "b16aedf5aa0de657ba637b39",
            out, 60);
-    expect("decrypt stream: tag", "5bc94fbc3221a5db94fae95ae7121a47", tag, CCGCM_TAG_SIZE);
+    expect("decrypt stream: tag", tc4_tag, tag, CCGCM_TAG_SIZE);
     expect_true("decrypt stream: length", got == ct_len);
 }
 
@@ -355,6 +387,7 @@ static void test_long_message(void)
     expect("long: tag over the whole message", "a9f34cb15480c0d271e9321f70f675fe", tag,
            CCGCM_TAG_SIZE);
 
+    memcpy(tag2, tag, sizeof(tag2));
     expect_true("long: one-shot decrypt",
                 ccgcm_one_shot(dec, key, 16, iv, 12, aad, 16, out, sizeof(out), back, tag2,
                                CCGCM_TAG_SIZE) == 0);
@@ -436,12 +469,13 @@ int main(void)
     test_streaming_chunk_edges();
     test_truncated_tag();
     test_tag_rejection();
+    test_truncated_tag_rejection();
     test_long_message();
     test_reset_without_key();
     test_text_limit();
 
-    if (passed + failed != 70) {
-        fprintf(stderr, "  expected 70 checks, ran %d\n", passed + failed);
+    if (passed + failed != 75) {
+        fprintf(stderr, "  expected 75 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);
