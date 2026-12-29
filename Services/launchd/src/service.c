@@ -636,6 +636,7 @@ static void set_ignored(struct service *svc, enum event event, struct log *log)
 static void clear_pending(struct service *svc)
 {
     svc->pending_start = false;
+    svc->spawn_deferred = false;
 }
 
 void service_init(struct service *service, struct definition *def)
@@ -657,10 +658,12 @@ static bool wanted(const struct service *svc)
     return svc->pending_start || svc->def.keep_alive || svc->keep_alive_demand;
 }
 
-static uint32_t enter_waiting(struct service *svc)
+static uint32_t enter_waiting(struct service *svc, struct log *log)
 {
+    log_message(log, LOG_INFO, "%s: starting", svc->def.label);
     svc->state = STATE_WAITING;
     svc->pending_start = false;
+    svc->spawn_deferred = false;
     svc->ignore_logged = false;
     return ACT_SPAWN | ACT_CANCEL_TIMERS;
 }
@@ -669,6 +672,7 @@ static uint32_t settle_idle(struct service *svc)
 {
     svc->state = disabled_now(svc) ? STATE_DISABLED : STATE_LOADED;
     svc->pending_start = false;
+    svc->spawn_deferred = false;
     svc->killed_by_us = false;
     svc->stop_requested = false;
     svc->ignore_logged = false;
@@ -687,8 +691,7 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     }
     deadline = svc->last_start_ms + svc->def.throttle_ms;
     if (now_ms >= deadline || svc->def.throttle_ms == 0) {
-        log_message(log, LOG_INFO, "%s: starting", svc->def.label);
-        return enter_waiting(svc);
+        return enter_waiting(svc, log);
     }
     svc->state = STATE_THROTTLED;
     svc->throttle_deadline_ms = deadline;
@@ -916,7 +919,7 @@ static uint32_t handle_demand(struct service *svc, enum event event, struct log 
 {
     switch (svc->state) {
     case STATE_LOADED:
-        return enter_waiting(svc);
+        return enter_waiting(svc, log);
     case STATE_WAITING:
         svc->pending_start = true;
         return ACT_NONE;
@@ -953,7 +956,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                 set_ignored(svc, event, log);
                 return ACT_NONE;
             }
-            return enter_waiting(svc);
+            return enter_waiting(svc, log);
         case STATE_WAITING:
             return ACT_NONE;
         case STATE_SPAWNING:
@@ -999,7 +1002,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
     case EV_THROTTLE_EXPIRED:
         if (svc->state == STATE_THROTTLED) {
             if (!disabled_now(svc) && wanted(svc)) {
-                return enter_waiting(svc);
+                return enter_waiting(svc, log);
             }
             return settle_idle(svc);
         }
@@ -1028,7 +1031,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         svc->keep_alive_demand = on;
         switch (svc->state) {
         case STATE_LOADED:
-            return on ? enter_waiting(svc) : ACT_NONE;
+            return on ? enter_waiting(svc, log) : ACT_NONE;
         case STATE_WAITING:
             if (on)
                 return ACT_NONE;
@@ -1043,7 +1046,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             return ACT_NONE;
         case STATE_THROTTLED:
             if (on)
-                return enter_waiting(svc);
+                return enter_waiting(svc, log);
             return settle_idle(svc);
         case STATE_DISABLED:
         case STATE_REMOVED:
@@ -1059,7 +1062,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             svc->def.disabled = false;
             svc->ignore_logged = false;
             if (svc->def.run_at_load) {
-                return enter_waiting(svc);
+                return enter_waiting(svc, log);
             }
             svc->state = STATE_LOADED;
             return ACT_NONE;

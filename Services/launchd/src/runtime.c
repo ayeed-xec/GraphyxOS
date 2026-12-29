@@ -127,6 +127,10 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     if (error == 0 && pid <= 0) {
         error = EINVAL;
     }
+    if ((error == EMFILE || error == ENFILE || error == EAGAIN) && svc->state == STATE_WAITING) {
+        svc->spawn_deferred = true;
+        return;
+    }
     if (error != 0) {
         a.error = error;
         (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
@@ -407,6 +411,21 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
     return runtime_apply(rt, svc, event, &a);
 }
 
+static void retry_deferred(struct runtime *rt, uint64_t now_ms)
+{
+    struct service *svc = rt->system.services;
+
+    while (svc != NULL) {
+        struct service *next = svc->next;
+
+        if (svc->state == STATE_WAITING && svc->spawn_deferred) {
+            svc->spawn_deferred = false;
+            do_spawn(rt, svc, now_ms);
+        }
+        svc = next;
+    }
+}
+
 void runtime_turn(struct runtime *rt, int timeout_ms)
 {
     const struct platform *p = rt->platform;
@@ -418,6 +437,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     handle_signals(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
+    retry_deferred(rt, now_ms);
 
     deadline = next_deadline(rt);
     if (rt->shutting_down && !any_active(rt)) {
@@ -448,6 +468,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
         reap_children(rt, now_ms);
     }
     process_timers(rt, now_ms);
+    retry_deferred(rt, now_ms);
     rt->loop_turns++;
 }
 

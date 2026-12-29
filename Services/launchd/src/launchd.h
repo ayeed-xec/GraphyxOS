@@ -253,6 +253,7 @@ struct service {
     unsigned crashes;
 
     bool pending_start;        /* a start is wanted once the current run ends */
+    bool spawn_deferred;       /* waiting for a spawn channel to become free */
     bool stop_requested;       /* exiting because of stop */
     bool remove_requested;     /* exiting because of remove */
     bool disabled_by_override; /* L3; the flag exists from L1 */

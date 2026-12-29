@@ -609,6 +609,50 @@ static void test_many_jobs(void)
     fake_platform_free(&f);
 }
 
+static void test_many_run_at_load(void)
+{
+    static struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+    char text[256];
+    char file[64];
+    char label[64];
+    int i;
+    int turn;
+    int running = 0;
+
+    fake_platform_init(&f);
+    f.channel_limit = 64;
+    f.release_channels_on_wait = true;
+    for (i = 0; i < 200; i++) {
+        snprintf(text, sizeof(text),
+                 "<plist><dict><key>Label</key><string>com.test.atload.%d</string>"
+                 "<key>Program</key><string>/bin/many</string>"
+                 "<key>RunAtLoad</key><true/></dict></plist>",
+                 i);
+        snprintf(file, sizeof(file), "atload%d.plist", i);
+        add_job(&f, dir_system, file, text);
+    }
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(runtime_load(&rt), 200);
+    for (turn = 0; turn < 8; turn++) {
+        runtime_turn(&rt, 0);
+    }
+    for (i = 0; i < 200; i++) {
+        struct service *s;
+
+        snprintf(label, sizeof(label), "com.test.atload.%d", i);
+        s = domain_find(&rt.system, label);
+        if (s != NULL && s->state == STATE_RUNNING && s->pid != 0) {
+            running++;
+        }
+    }
+    CHECK_INT(running, 200);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_runtime_tests(void)
 {
     test_log();
@@ -621,4 +665,5 @@ void run_runtime_tests(void)
     test_runtime_run_blocks();
     test_spawn_session_only();
     test_many_jobs();
+    test_many_run_at_load();
 }

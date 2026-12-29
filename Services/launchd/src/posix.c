@@ -162,8 +162,12 @@ static int posix_console_open(void)
 
 static void console_write_bytes(const char *buf, size_t length)
 {
-    int fd = state.console_fd >= 0 ? state.console_fd : STDERR_FILENO;
+    int fd;
 
+    if (state.console_fd < 0 && posix_console_open() != 0) {
+        return;
+    }
+    fd = state.console_fd;
     if (write_all(fd, buf, length) == 0) {
         return;
     }
@@ -381,22 +385,28 @@ static int std_fd_install(int fd, int target)
 
 static int posix_stdio_init(void)
 {
-    int fd;
+    static const int targets[3] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
+    static const int flags[3] = {O_RDONLY, O_WRONLY, O_WRONLY};
+    int i;
 
-    fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return -1;
-    }
-    if (std_fd_install(fd, STDIN_FILENO) != 0) {
-        int saved = errno;
+    for (i = 0; i < 3; i++) {
+        int fd = open("/dev/null", flags[i] | O_CLOEXEC);
 
-        if (fd > STDERR_FILENO) {
-            (void)close(fd);
+        if (fd < 0) {
+            return -1;
         }
-        errno = saved;
-        return -1;
+        if (std_fd_install(fd, targets[i]) != 0) {
+            int saved = errno;
+
+            if (fd > STDERR_FILENO) {
+                (void)close(fd);
+            }
+            errno = saved;
+            return -1;
+        }
     }
-    return posix_console_open();
+    (void)posix_console_open();
+    return 0;
 }
 
 static int posix_init(void)
@@ -494,7 +504,7 @@ static int spawn_proc_type(enum process_type type)
     }
 }
 
-#define POSIX_MAX_CHANNELS 64
+#define POSIX_INITIAL_CHANNELS 64
 #define POSIX_CHANNEL_BUFFER 128
 #define POSIX_PENDING_FAILURES 2048
 
@@ -516,7 +526,9 @@ struct pending_failure {
     int error;
 };
 
-static struct job_channel channels[POSIX_MAX_CHANNELS];
+static struct job_channel *channels;
+static size_t nchannels;
+static size_t channels_cap;
 static struct pending_failure pending_failures[POSIX_PENDING_FAILURES];
 static size_t npending_failures;
 static uint64_t jobs_coalition;
@@ -708,7 +720,7 @@ static void channel_event(const struct kevent *ev)
 {
     size_t slot = (size_t)(uintptr_t)ev->udata;
 
-    if (slot >= POSIX_MAX_CHANNELS) {
+    if (slot >= nchannels) {
         return;
     }
     if (!channels[slot].used || channels[slot].fd != (int)ev->ident) {
@@ -722,47 +734,81 @@ static void channel_event(const struct kevent *ev)
     }
 }
 
+static int channel_grow(void)
+{
+    size_t cap = channels_cap == 0 ? POSIX_INITIAL_CHANNELS : channels_cap * 2;
+    struct job_channel *grown;
+    size_t i;
+
+    if (cap < channels_cap || cap > SIZE_MAX / sizeof(*grown)) {
+        return ENOMEM;
+    }
+    grown = posix_realloc(NULL, channels, cap * sizeof(*grown));
+    if (grown == NULL) {
+        return ENOMEM;
+    }
+    for (i = channels_cap; i < cap; i++) {
+        memset(&grown[i], 0, sizeof(grown[i]));
+        grown[i].fd = -1;
+    }
+    channels = grown;
+    channels_cap = cap;
+    return 0;
+}
+
+static int channel_slot_take(size_t i, pid_t pid, int fd, unsigned char *out, size_t out_length)
+{
+    struct kevent ev;
+
+    channels[i].used = true;
+    channels[i].watching_write = false;
+    channels[i].pid = pid;
+    channels[i].fd = fd;
+    channels[i].length = 0;
+    channels[i].out = out;
+    channels[i].out_length = out_length;
+    channels[i].out_offset = 0;
+    if (i + 1 > nchannels) {
+        nchannels = i + 1;
+    }
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, (void *)(uintptr_t)i);
+    if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
+        int saved = errno != 0 ? errno : EIO;
+
+        channels[i].used = false;
+        channels[i].fd = -1;
+        channels[i].pid = 0;
+        channels[i].out = NULL;
+        channels[i].out_length = 0;
+        channels[i].out_offset = 0;
+        errno = saved;
+        return -1;
+    }
+    return (int)i;
+}
+
 static int channel_reserve(pid_t pid, int fd, unsigned char *out, size_t out_length)
 {
     size_t i;
 
-    for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
+    for (i = 0; i < channels_cap; i++) {
         if (!channels[i].used) {
-            struct kevent ev;
-
-            channels[i].used = true;
-            channels[i].watching_write = false;
-            channels[i].pid = pid;
-            channels[i].fd = fd;
-            channels[i].length = 0;
-            channels[i].out = out;
-            channels[i].out_length = out_length;
-            channels[i].out_offset = 0;
-            EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, (void *)(uintptr_t)i);
-            if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
-                channels[i].used = false;
-                channels[i].fd = -1;
-                channels[i].pid = 0;
-                channels[i].out = NULL;
-                channels[i].out_length = 0;
-                channels[i].out_offset = 0;
-                return -1;
-            }
-            return (int)i;
+            return channel_slot_take(i, pid, fd, out, out_length);
         }
     }
-    return -1;
-}
+    {
+        size_t fresh;
+        int error = channel_grow();
 
-static void channel_remove(pid_t pid)
-{
-    size_t i;
-
-    for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
-        if (channels[i].used && channels[i].pid == pid) {
-            channel_release(&channels[i]);
-            return;
+        if (error != 0) {
+            errno = error;
+            return -1;
         }
+        fresh = channels_cap / 2;
+        if (channels_cap == POSIX_INITIAL_CHANNELS) {
+            fresh = 0;
+        }
+        return channel_slot_take(fresh, pid, fd, out, out_length);
     }
 }
 
@@ -785,6 +831,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     int r;
     int sig;
     bool fa_ready;
+    size_t slot = (size_t)-1;
 
     (void)ctx;
     memset(&spec, 0, sizeof(spec));
@@ -917,40 +964,40 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_setflags(&attr, flags);
     }
     if (r == 0) {
+        r = channel_reserve(0, sv[0], bytes, length);
+        if (r >= 0) {
+            slot = (size_t)r;
+            bytes = NULL;
+            r = 0;
+        }
+        else {
+            r = errno != 0 ? errno : ENOMEM;
+        }
+    }
+    if (r == 0) {
         r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
                         req->envp);
     }
-    {
-        int dr = posix_spawnattr_destroy(&attr);
-
-        if (r == 0 && dr != 0) {
-            r = dr;
-        }
-    }
-    {
-        int dr = posix_spawn_file_actions_destroy(&fa);
-
-        if (r == 0 && dr != 0) {
-            r = dr;
-        }
-    }
+    (void)posix_spawnattr_destroy(&attr);
+    (void)posix_spawn_file_actions_destroy(&fa);
     if (bp != MACH_PORT_NULL) {
         (void)mach_port_deallocate(mach_task_self(), bp);
     }
     close(sv[1]);
     if (r != 0) {
-        close(sv[0]);
-        wire_mem.free(NULL, bytes);
+        if (slot != (size_t)-1) {
+            channel_release(&channels[slot]);
+        }
+        else {
+            close(sv[0]);
+        }
+        if (bytes != NULL) {
+            wire_mem.free(NULL, bytes);
+        }
         return r;
     }
-    r = channel_reserve(*pid, sv[0], bytes, length);
-    if (r < 0) {
-        (void)kill(*pid, SIGKILL);
-        (void)close(sv[0]);
-        wire_mem.free(NULL, bytes);
-        return EMFILE;
-    }
-    channel_write((size_t)r);
+    channels[slot].pid = *pid;
+    channel_write(slot);
     return 0;
 }
 
@@ -962,7 +1009,7 @@ static int posix_spawn_failure(void *ctx, pid_t pid, const char **step, int *err
 
     (void)ctx;
     if (!failure_take(pid, &failed_step, &failed_error)) {
-        for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
+        for (i = 0; i < nchannels; i++) {
             if (channels[i].used && channels[i].pid == pid) {
                 channel_read(i);
                 if (channels[i].used) {

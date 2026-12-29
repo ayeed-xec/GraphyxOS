@@ -195,6 +195,11 @@ static void fake_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32_
 
     (void)events;
     f->last_wait_ms = timeout_ms;
+    if (f->release_channels_on_wait && f->channels_open > 0) {
+        f->channels_open = 0;
+        *woken = WAKE_SOCKET;
+        return;
+    }
     if (f->wake_mask != 0) {
         *woken = f->wake_mask;
         f->wake_mask = 0;
@@ -238,6 +243,9 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     if (f->spawn_error != 0) {
         return f->spawn_error;
     }
+    if (f->channel_limit > 0 && f->channels_open >= f->channel_limit) {
+        return EMFILE;
+    }
     if (req->new_session && req->new_pgroup) {
         return EPERM;
     }
@@ -250,6 +258,7 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     c->exited = false;
     c->reaped = false;
     *pid = c->pid;
+    f->channels_open++;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
     f->last_new_session = req->new_session;
     f->last_new_pgroup = req->new_pgroup;
