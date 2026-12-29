@@ -72,16 +72,43 @@ static inline void probe_ret(const char *check, long ret, int err)
         probe_ret((check), ret_, errno);                                                           \
     } while (0)
 
-// probe_note prints any other observation as "<check> <text>".
+// probe_note prints any other observation as "<check> <text>". Newlines and carriage
+// returns inside the text are escaped so a description stays on one line.
 __attribute__((format(printf, 2, 3))) static inline void probe_note(const char *check,
                                                                     const char *fmt, ...)
 {
     va_list ap;
-    printf("%s ", check);
+    va_list copy;
     va_start(ap, fmt);
-    vprintf(fmt, ap);
+    va_copy(copy, ap);
+    int length = vsnprintf(NULL, 0, fmt, copy);
+    va_end(copy);
+    if (length < 0) {
+        va_end(ap);
+        printf("%s format-error\n", check);
+        fflush(stdout);
+        return;
+    }
+    char *text = malloc((size_t)length + 1);
+    if (!text) {
+        va_end(ap);
+        printf("%s format-error reason=malloc\n", check);
+        fflush(stdout);
+        return;
+    }
+    vsnprintf(text, (size_t)length + 1, fmt, ap);
     va_end(ap);
+    printf("%s ", check);
+    for (const char *p = text; *p; p++) {
+        if (*p == '\n')
+            fputs("\\n", stdout);
+        else if (*p == '\r')
+            fputs("\\r", stdout);
+        else
+            putchar(*p);
+    }
     putchar('\n');
+    free(text);
     fflush(stdout);
 }
 

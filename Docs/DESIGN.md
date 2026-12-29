@@ -73,7 +73,7 @@ Recorded so it is not rebuilt:
 | Firmware and boot | UEFI loader on x86-64, SBI on riscv64; builds the kernel image |
 | Kernel | Apple xnu, vendored and pinned, plus our patches and kexts |
 | `/usr/lib` | dyld, Libsystem family, libdispatch, objc4, libcorecrypto, libxpc |
-| Frameworks | CoreFoundation (C), Foundation and AppKit (Objective-C), CoreGraphics (C), newer frameworks (Swift) |
+| Frameworks | CoreFoundation (C), Foundation, CFNetwork and AppKit (Objective-C), CoreGraphics (C), newer frameworks (Swift) |
 | PrivateFrameworks | SkyLight and the private surfaces apps link against |
 | Services | launchd, WindowServer, cfprefsd, notifyd, configd, securityd |
 | Applications | Finder, Dock, Terminal and System Settings equivalents |
@@ -184,7 +184,7 @@ graphyx/
 │   ├── libxpc/                   clean-room XPC library, ours (Docs/spec/libxpc.md)
 │   ├── ICU/                      Apple's ICU: libicucore and its data, vendored (Manifests/ICU)
 ├── Frameworks/                   → /System/Library/Frameworks
-│   ├── AppKit/                   Objective-C (Foundation joins it when it is written)
+│   ├── AppKit/                   Objective-C (Foundation and CFNetwork join it when written)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers and IOKitUser-headers
@@ -243,7 +243,7 @@ Rules that keep it clean:
 ## 4. Languages, ABI and provenance
 
 - C for the kernel, Mach and BSD layers, CoreFoundation, CoreGraphics, libc.
-- Objective-C (objc4 ABI) for Foundation, AppKit and the private frameworks.
+- Objective-C (objc4 ABI) for Foundation, CFNetwork, AppKit and the private frameworks.
 - Swift for SwiftUI and the newer frameworks, against the swift.org runtime.
 - C for daemons, commands, and the tools and tests that belong to the system; Rust only in the
   build tools that already use it (ADR-271).
