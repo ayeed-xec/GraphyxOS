@@ -1369,6 +1369,22 @@ static void write_checkpoint(const struct layout *l, const struct metadata *m, u
     write_at(&b, BLOCK, 0);
 }
 
+/* Reads the next bytes of a file, no more than one block. */
+static void read_block(int from, const char *path, unsigned char block[BLOCK], size_t length)
+{
+    size_t have = 0;
+
+    while (have < length && have < BLOCK) {
+        const size_t left = length - have;
+        const size_t space = BLOCK - have;
+        const ssize_t got = read(from, block + have, left < space ? left : space);
+
+        if (got <= 0)
+            die("%s: %s", path, got == 0 ? "it shrank" : strerror(errno));
+        have += (size_t)got;
+    }
+}
+
 static void copy_contents(const struct layout *l)
 {
     const size_t room = 256 * BLOCK;
@@ -1400,15 +1416,9 @@ static void copy_contents(const struct layout *l)
         while (done < n->size) {
             const size_t want = n->size - done < room ? (size_t)(n->size - done) : room;
             const size_t whole = round_up(want, BLOCK);
-            size_t have = 0;
 
-            while (have < want) {
-                const ssize_t got = read(from, buffer + have, want - have);
-
-                if (got <= 0)
-                    die("%s: %s", n->path, got == 0 ? "it shrank" : strerror(errno));
-                have += (size_t)got;
-            }
+            for (size_t at = 0; at < want; at += BLOCK)
+                read_block(from, n->path, buffer + at, want - at < BLOCK ? want - at : BLOCK);
             memset(buffer + want, 0, whole - want);
             content_sum = content_sum * 31 + apfs_fletcher64(buffer, whole);
             write_at(buffer, whole, l->content + n->start + done / BLOCK);
