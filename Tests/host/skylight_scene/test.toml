@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "skylight_scene"
+kind = "script"
+run = "bash Tests/host/skylight_scene/run.sh"
+expect = "skylight_scene: 588718 checks, 0 failed"
