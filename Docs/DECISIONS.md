@@ -5297,8 +5297,8 @@ four bytes, which copies them one at a time. `malloc` clears what it gives out a
 *Decision.* xnu has these four functions for both processors under the same licence, and its tree
 is pinned. libplatform and its copy for dyld compile xnu's `osfmk/<arch>/bzero.s` and `bcopy.s` in
 place of `src/string/generic/bzero.c` and `memmove.c`. The files are not changed:
-`Manifests/libplatform/src/memory.s` includes them and gives them libplatform's names, and two
-small headers have the few macros they take from the kernel.
+`Manifests/libplatform/src/memory.s` includes them and gives them libplatform's names and the
+few macros they take from the kernel's own headers.
 
 - arm64 clears with `dc zva`, which xnu allows to programs (`SCTLR_DZE_ENABLED`), in blocks of 64
   bytes, as on every processor that macOS runs on.

@@ -17,7 +17,36 @@
 	.private_extern _secure_memset
 	.private_extern _bcopy
 
+/* The macros that the files take from the kernel's own headers. */
 #if defined(__arm64__)
+.macro ARM64_PROLOG
+.endmacro
+
+.macro ARM64_STACK_PROLOG
+#if __has_feature(ptrauth_returns)
+	pacibsp
+#endif
+.endmacro
+
+/* The operand names the function, for the reader. */
+.macro ARM64_STACK_EPILOG function
+#if __has_feature(ptrauth_returns)
+	retab
+#else
+	ret
+#endif
+.endmacro
+
+.macro PUSH_FRAME
+	stp	x29, x30, [sp, #-16]!
+	mov	x29, sp
+.endmacro
+
+.macro POP_FRAME
+	mov	sp, x29
+	ldp	x29, x30, [sp], #16
+.endmacro
+
 	.private_extern _ovbcopy
 #include "xnu/arm64/bzero.h"
 #include "xnu/arm64/bcopy.h"
