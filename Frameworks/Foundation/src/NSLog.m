@@ -75,7 +75,7 @@ void NSLogv(NSString *format, va_list args)
 
     if (format == nil)
         return;
-    message = _NSCreateStringWithFormat(format, args);
+    message = _NSCreateStringWithFormat(format, NULL, args);
     if (message == NULL)
         return;
     WriteLine(message);

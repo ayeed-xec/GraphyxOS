@@ -18,8 +18,10 @@
    tagged pointer. The caller releases it. */
 extern CFStringRef _NSCreateCFString(NSString *string);
 
-/* The text of a format. An object in it gives its -description. The caller releases it. */
-extern CFStringRef _NSCreateStringWithFormat(NSString *format, va_list arguments);
+/* The text of a format, with the numbers of `locale` if there is one. An object in it gives its
+   -description. The caller releases the text. */
+extern CFStringRef _NSCreateStringWithFormat(NSString *format, CFLocaleRef locale,
+                                             va_list arguments);
 
 /* Raises an exception in Foundation's own name. */
 extern void _NSRaise(NSString *name, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3)

@@ -93,6 +93,31 @@
 
 @end
 
+/* One whose methods fail, as those of a program may: the call after `calls_left` more raises. */
+@interface FailingText : ProbeText
+@end
+
+static int calls_left = -1;
+
+static void fail_in_time(void)
+{
+    if (calls_left >= 0 && calls_left-- == 0)
+        [NSException raise:@"ProbeFailure" format:@"the string cannot be read"];
+}
+
+@implementation FailingText
+- (NSUInteger)length
+{
+    fail_in_time();
+    return [super length];
+}
+- (void)getCharacters:(unichar *)buffer range:(NSRange)range
+{
+    fail_in_time();
+    [super getCharacters:buffer range:range];
+}
+@end
+
 /* A subclass that implements nothing: it has no place for a text. */
 @interface BareString : NSString
 @end
@@ -406,6 +431,7 @@ static const struct replacement {
     {CFSTR("abc"), CFSTR("abc"), CFSTR(""), 0, ALL, 1, CFSTR("")},
     {CFSTR("abc"), CFSTR("abcd"), CFSTR("x"), 0, ALL, 0, CFSTR("abc")},
     {CFSTR(""), CFSTR("a"), CFSTR("x"), 0, ALL, 0, CFSTR("")},
+    {CFSTR("abc"), CFSTR(""), CFSTR("x"), 0, ALL, 0, CFSTR("abc")},
 };
 
 static void replacing(void)
@@ -433,9 +459,9 @@ static void replacing(void)
                                       options:row->options
                                         range:range] == row->count);
         CHECK([own isEqualToString:result]);
-        CHECK([[own stringByReplacingOccurrencesOfString:result
-                                              withString:text] isEqualToString:text] ||
-              [result length] == 0);
+        /* Documented: an empty string is not found. */
+        CHECK([[own stringByReplacingOccurrencesOfString:result withString:text]
+            isEqualToString:[result length] > 0 ? text : result]);
         CHECK([[text stringByReplacingOccurrencesOfString:target
                                                withString:with
                                                   options:row->options
@@ -465,6 +491,73 @@ static void replacing(void)
 }
 
 #pragma mark Lines
+
+/* Leaves something on the stack that is no pointer, where the next call has its variables. */
+__attribute__((noinline)) static void dirty_stack(void)
+{
+    char volatile bytes[4096];
+
+    for (size_t i = 0; i < sizeof(bytes); i++)
+        bytes[i] = 0x41;
+}
+
+enum { USES = 7 };
+
+/* Methods that read both strings. */
+static NSUInteger use_both(int use, NSString *one, NSString *two)
+{
+    switch (use) {
+    case 0:
+        return (NSUInteger)[one compare:two];
+    case 1:
+        return [one isEqualToString:two];
+    case 2:
+        return [one rangeOfString:two].location;
+    case 3:
+        return [[one stringByReplacingOccurrencesOfString:two withString:two] length];
+    case 4:
+        return [[one stringByAppendingString:two] length];
+    case 5:
+        return [[one stringByPaddingToLength:300 withString:two startingAtIndex:0] length];
+    default:
+        return [one hash] + [two hash] + strlen([one UTF8String]) + strlen([two UTF8String]);
+    }
+}
+
+/* A method that ends early, or in which one of the strings raises, frees only what it made. */
+static void ending_early(void)
+{
+    /* Longer than what a view has room for on the stack. */
+    NSString *const text = (NSString *)CFSTR(LONG_TEXT());
+
+    CHECK(survives(^{
+      NSMutableString *const own = [NSMutableString stringWithString:text];
+      dirty_stack();
+      [own replaceOccurrencesOfString:@"" withString:@"x" options:0 range:NSMakeRange(0, 3)];
+      dirty_stack();
+      (void)[text stringByReplacingOccurrencesOfString:@"" withString:@"x"];
+    }));
+    for (int use = 0; use < USES; use++) {
+        for (int failing = 0; failing < 2; failing++) {
+            int end = CHILD_RAISED;
+
+            /* One call later each time, until the method gets through. */
+            for (int calls = 0; end == CHILD_RAISED && calls < 32; calls++) {
+                end = child(@"ProbeFailure", ^{
+                  NSString *const bad = [[[FailingText alloc] initWithText:text] autorelease];
+
+                  calls_left = calls;
+                  dirty_stack();
+                  (void)use_both(use, failing == 0 ? bad : text, failing == 0 ? text : bad);
+                });
+                CHECK(end == CHILD_RAISED || (end == CHILD_DONE && calls > 0));
+            }
+            CHECK(end == CHILD_DONE);
+            if (end != CHILD_DONE)
+                printf("strings: use %d, string %d ends with %d\n", use, failing, end);
+        }
+    }
+}
 
 /* Documented for lines: they end after U+000A, U+000D, U+000D U+000A, U+0085, U+2028 or U+2029.
    For paragraphs neither U+0085 nor U+2028 is one of them. */
@@ -656,6 +749,30 @@ static void making(void)
     CHECK([[[[NSString alloc] initWithBytes:"a\0b" length:3
                                    encoding:NSUTF8StringEncoding] autorelease] length] == 3);
 
+    /* Documented: a byte order mark says how UTF-16 is stored. Assumed: that it is no character of
+       the string, and that text without one has the order of the machine. */
+    CHECK([[[[NSString alloc] initWithBytes:"\xff\xfe\x2d\x4e"
+                                     length:4
+                                   encoding:NSUnicodeStringEncoding] autorelease]
+        isEqualToString:@"中"]);
+    CHECK([[[[NSString alloc] initWithBytes:"\xfe\xff\x4e\x2d"
+                                     length:4
+                                   encoding:NSUnicodeStringEncoding] autorelease]
+        isEqualToString:@"中"]);
+    CHECK([[[[NSString alloc] initWithBytes:"\x2d\x4e" length:2
+                                   encoding:NSUnicodeStringEncoding] autorelease]
+        isEqualToString:@"中"]);
+
+    /* Documented: the current locale formats the numbers, as it does in CFString. */
+    CFLocaleRef const locale = CFLocaleCopyCurrent();
+    CFStringRef const localized =
+        CFStringCreateWithFormat(NULL, (CFDictionaryRef)locale, CFSTR("%d %.2f"), 1234567, 1234.5);
+    CHECK([[NSString localizedStringWithFormat:@"%d %.2f", 1234567, 1234.5]
+        isEqualToString:(NSString *)localized]);
+    CHECK([[NSMutableString localizedStringWithFormat:@"%@", @"é"] isEqualToString:@"é"]);
+    CFRelease(localized);
+    CFRelease(locale);
+
     /* The capacity is a hint, not a limit. */
     NSMutableString *grown = [NSMutableString stringWithCapacity:2];
     [grown appendString:@"more than two"];
@@ -745,6 +862,8 @@ static void searching(void)
               .location == 0);
     CHECK([text rangeOfString:@"resume" options:NSAnchoredSearch].location == NSNotFound);
     CHECK([text containsString:@"RESUME"] && ![text containsString:@"none"]);
+    /* Assumed. CFStringHasPrefix says no in the published source. */
+    CHECK([text hasPrefix:@""] && [text hasSuffix:@""]);
     CHECK([@"file10" compare:@"file9" options:NSNumericSearch] == NSOrderedDescending);
     CHECK([@"file10" compare:@"file9"] == NSOrderedAscending);
     CHECK([@"ABC" caseInsensitiveCompare:@"abc"] == NSOrderedSame);
@@ -777,6 +896,7 @@ struct tally string_checks(void)
         }
     }
     replacing();
+    ending_early();
     line_ranges();
     bounds();
     making();

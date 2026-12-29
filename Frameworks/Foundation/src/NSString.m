@@ -37,7 +37,10 @@ static void CloseView(StringView *view)
     free(view->allocated);
 }
 
-#define STRING_VIEW(name) __attribute__((cleanup(CloseView))) StringView name
+/* A view that is not open yet has nothing to free: a method can return or raise before it is. */
+#define STRING_VIEW(name)                                                                          \
+    __attribute__((cleanup(CloseView))) StringView name;                                           \
+    name.allocated = NULL
 
 __attribute__((noreturn)) static void RaiseOutOfMemory(NSUInteger size)
 {
@@ -167,7 +170,7 @@ static void CheckRange(NSString *receiver, SEL selector, NSRange range, NSUInteg
         _NSRaiseRange(receiver, selector, range, length);
 }
 
-static void CheckArgument(NSString *receiver, SEL selector, id argument)
+static void CheckArgument(id receiver, SEL selector, id argument)
 {
     if (argument == nil)
         _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: nil argument",
@@ -210,11 +213,12 @@ static CFStringRef CopyDescription(void *object, const void *locale)
     return (CFStringRef)[[(id)object description] retain];
 }
 
-CFStringRef _NSCreateStringWithFormat(NSString *format, va_list arguments)
+CFStringRef _NSCreateStringWithFormat(NSString *format, CFLocaleRef locale, va_list arguments)
 {
     STRING_VIEW(view);
 
-    return _CFStringCreateWithFormatAndArgumentsAux(kCFAllocatorDefault, CopyDescription, NULL,
+    return _CFStringCreateWithFormatAndArgumentsAux(kCFAllocatorDefault, CopyDescription,
+                                                    (CFDictionaryRef)locale,
                                                     OpenView(&view, format), arguments);
 }
 
@@ -313,9 +317,16 @@ static NSString *FinishInit(id self, CFStringRef result)
         [self release];
         return nil;
     }
+
+    /* UTF-16 of no given byte order says it with a mark, which is not of the text. Without one it
+       has the order of the machine. */
+    const UInt8 *const first = bytes;
+    BOOL const marked =
+        encoding == NSUnicodeStringEncoding && len >= 2 &&
+        ((first[0] == 0xFF && first[1] == 0xFE) || (first[0] == 0xFE && first[1] == 0xFF));
     return FinishInit(
-        self, CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)len,
-                                      CFStringConvertNSStringEncodingToEncoding(encoding), false));
+        self, CFStringCreateWithBytes(kCFAllocatorDefault, first, (CFIndex)len,
+                                      CFStringConvertNSStringEncodingToEncoding(encoding), marked));
 }
 
 - (nullable instancetype)initWithBytesNoCopy:(void *)bytes
@@ -347,7 +358,7 @@ static NSString *FinishInit(id self, CFStringRef result)
 - (instancetype)initWithFormat:(NSString *)format arguments:(va_list)argList
 {
     CheckArgument(self, _cmd, format);
-    return FinishInit(self, _NSCreateStringWithFormat(format, argList));
+    return FinishInit(self, _NSCreateStringWithFormat(format, NULL, argList));
 }
 
 + (instancetype)string
@@ -386,11 +397,15 @@ static NSString *FinishInit(id self, CFStringRef result)
 
 + (instancetype)localizedStringWithFormat:(NSString *)format, ...
 {
+    CheckArgument(self, _cmd, format);
+
+    CFLocaleRef const locale = CFLocaleCopyCurrent();
     va_list arguments;
     va_start(arguments, format);
-    NSString *result = [[[self alloc] initWithFormat:format arguments:arguments] autorelease];
+    CFStringRef const text = _NSCreateStringWithFormat(format, locale, arguments);
     va_end(arguments);
-    return result;
+    CFRelease(locale);
+    return [FinishInit([self alloc], text) autorelease];
 }
 
 #pragma mark Characters

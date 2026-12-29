@@ -181,6 +181,28 @@ static void *use_handler(void *unused)
     return NULL;
 }
 
+/* Assumed: the texts, and that the place is in the log and not in the reason. */
+static void failed_assertion(const char *place, void (^fail)(NSAssertionHandler *handler))
+{
+    static char text[1000];
+    NSString *__block name = nil, *__block reason = nil;
+
+    written(text, sizeof(text), ^{
+      @try {
+          fail([NSAssertionHandler currentHandler]);
+      }
+      @catch (NSException *exception) {
+          name = [exception name];
+          reason = [exception reason];
+      }
+    });
+    CHECK([name isEqualToString:NSInternalInconsistencyException]);
+    CHECK([reason isEqualToString:@"5 is wrong"]);
+    CHECK(strstr(text, place) != NULL);
+    if (strstr(text, place) == NULL)
+        printf("assertion: %s", text);
+}
+
 static void assertions(void)
 {
     pthread_t thread;
@@ -189,12 +211,28 @@ static void assertions(void)
     CHECK(pthread_create(&thread, NULL, use_handler, NULL) == 0);
     pthread_join(thread, NULL);
     CHECK(released == 1);
-    CHECK(raises(NSInternalInconsistencyException, ^{
-      [[NSAssertionHandler currentHandler] handleFailureInFunction:@"f"
-                                                              file:@"file.m"
-                                                        lineNumber:1
-                                                       description:@"%d", 5];
-    }));
+    failed_assertion("] *** Assertion failure in f, file.m:12\n", ^(NSAssertionHandler *handler) {
+      [handler handleFailureInFunction:@"f"
+                                  file:@"file.m"
+                            lineNumber:12
+                           description:@"%d is wrong", 5];
+    });
+    failed_assertion("] *** Assertion failure in -[ProbeHandler dealloc], file.m:12\n",
+                     ^(NSAssertionHandler *handler) {
+                       [handler handleFailureInMethod:@selector(dealloc)
+                                               object:[[[ProbeHandler alloc] init] autorelease]
+                                                 file:@"file.m"
+                                           lineNumber:12
+                                          description:@"%d is wrong", 5];
+                     });
+    failed_assertion("] *** Assertion failure in +[ProbeHandler alloc], file.m:12\n",
+                     ^(NSAssertionHandler *handler) {
+                       [handler handleFailureInMethod:@selector(alloc)
+                                               object:[ProbeHandler class]
+                                                 file:@"file.m"
+                                           lineNumber:12
+                                          description:@"%d is wrong", 5];
+                     });
 }
 
 struct tally error_checks(void)

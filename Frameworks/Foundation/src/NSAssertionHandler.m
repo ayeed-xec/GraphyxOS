@@ -31,6 +31,7 @@ static void MakeHandlerKey(void)
     return handler;
 }
 
+/* The place goes to the log, and what the program says of it is the reason. */
 - (void)handleFailureInMethod:(SEL)selector
                        object:(id)object
                          file:(NSString *)fileName
@@ -38,13 +39,12 @@ static void MakeHandlerKey(void)
                   description:(NSString *)format, ...
 {
     va_list arguments;
+
+    NSLog(@"*** Assertion failure in %c[%s %s], %@:%ld", object_isClass(object) ? '+' : '-',
+          object_getClassName(object), sel_getName(selector), fileName, (long)line);
     va_start(arguments, format);
-    NSString *description = [[NSString alloc] initWithFormat:format arguments:arguments];
+    [NSException raise:NSInternalInconsistencyException format:format arguments:arguments];
     va_end(arguments);
-    [NSException raise:NSInternalInconsistencyException
-                format:@"*** -[%s %s]: %s:%ld: %@", object_getClassName(object),
-                       sel_getName(selector), [fileName UTF8String], (long)line, description];
-    [description release];
 }
 
 - (void)handleFailureInFunction:(NSString *)functionName
@@ -53,13 +53,11 @@ static void MakeHandlerKey(void)
                     description:(NSString *)format, ...
 {
     va_list arguments;
+
+    NSLog(@"*** Assertion failure in %@, %@:%ld", functionName, fileName, (long)line);
     va_start(arguments, format);
-    NSString *description = [[NSString alloc] initWithFormat:format arguments:arguments];
+    [NSException raise:NSInternalInconsistencyException format:format arguments:arguments];
     va_end(arguments);
-    [NSException raise:NSInternalInconsistencyException
-                format:@"*** %s: %s:%ld: %@", [functionName UTF8String], [fileName UTF8String],
-                       (long)line, description];
-    [description release];
 }
 
 @end
