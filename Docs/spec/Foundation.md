@@ -737,7 +737,7 @@ instruction counts and regressions, never as Mac-equivalent times.
 
 ## F1a root design
 
-The settled choices for F1a are recorded as ADR-314 to ADR-320. The concrete points:
+The settled choices for F1a are recorded as ADR-314 to ADR-326; ADR-327 is a proposal. The concrete points:
 
 ### Superclasses and the CoreFoundation bridge
 

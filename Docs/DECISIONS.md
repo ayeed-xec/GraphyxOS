@@ -5961,17 +5961,15 @@ No Foundation code may assume a pointer is untagged without checking
 **Accepted (2026-12-29).** `NSString`'s instance methods are implemented on top of
 `-length` and `-characterAtIndex:` (UTF-16 code units). A subclass that implements
 only those two methods inherits every other operation, including the private methods
-CoreFoundation messages through its bridge (`CFBridgedClasses.h`:
-`getCharacters:range:`, `_createSubstringWithRange:`, `_fastCStringContents:`,
-`_encodingCantBeStoredInEightBitCFString`). CoreFoundation's own `__NSCFString`
+CoreFoundation messages through its bridge; ADR-321 has the whole list. CoreFoundation's own `__NSCFString`
 overrides the primitives with its C storage. `NSMutableString` adds the mutation
 primitives with the same rule; a primitives-only mutable subclass works everywhere.
 `NSNumber` subclasses implement `-objCType` and `-getValue:`; all conversions,
 descriptions and comparisons are derived from them. `NSValue` subclasses implement
 `-getValue:` and `-objCType`. Encodings other than UTF-16 storage go through
 CoreFoundation's conversion (`CFStringCreateWithBytes`, `CFStringGetBytes`) — there is
-no second encoding table in Foundation — and `initWithFormat:` calls
-`CFStringCreateWithFormatAndArguments`.
+no second encoding table in Foundation — and `initWithFormat:` calls the formatter of
+CoreFoundation, with `-description` for `%@`.
 
 ### ADR-319 — NSLog writes one line per call to stderr, and to the system log when logd exists
 
@@ -6000,8 +5998,8 @@ gets `name`, `reason`, `userInfo`, `+raise:format:`, `+raise:format:arguments:`,
 `-raise`, `-initWithName:reason:userInfo:`, `+exceptionWithName:reason:userInfo:`,
 `+name`/`+reason`/`+userInfo` accessors; `NSRangeException`,
 `NSInvalidArgumentException`, `NSInternalInconsistencyException`,
-`NSMallocException`, `NSObjectInaccessibleException`, `NSGenericException` and
-`NSUnderflowException` are string constants, not classes. `NSError` is a Foundation
+`NSMallocException`, `NSObjectInaccessibleException` and `NSGenericException` are
+string constants, not classes. `NSError` is a Foundation
 cluster: `NSError` and its concrete `__NSError`-style subclass (private) store domain,
 code and userInfo; `NSCocoaErrorDomain`, `NSPOSIXErrorDomain`, `NSOSStatusErrorDomain`,
 `NSMachErrorDomain`, `NSUnderlyingErrorKey`, `NSLocalizedDescriptionKey`,
@@ -6011,3 +6009,190 @@ expected exception names and reasons (e.g. `NSRangeException`, `*** -[__NSArray0
 objectAtIndex:]: index 0 beyond bounds for empty array`) are produced by the class
 that detects the error, not by Foundation's exception class. `NSError` hashes and
 descriptions compare by domain, code and userInfo as measured in `foundation/values`.
+
+### ADR-321 — What CoreFoundation sends to a string or a number that is not its own
+
+**Accepted (2026-12-29).** A CF function that gets a tagged pointer or an object of a
+program's subclass sends it a message (`CF_OBJC_FUNCDISPATCHV`). Every selector in
+`CFString.c`, `CFStringEncodings.c` and `CFNumber.c` is on every class that can
+receive it. For strings these are:
+
+| To | Selectors |
+|---|---|
+| `NSString` | `length`, `characterAtIndex:`, `getCharacters:range:`, `copy`, `mutableCopy`, `getLineStart:end:contentsEnd:forRange:`, `getParagraphStart:end:contentsEnd:forRange:`, `_createSubstringWithRange:`, `_encodingCantBeStoredInEightBitCFString`, `_fastCStringContents:`, `_fastCharacterContents`, `_getCString:maxLength:encoding:`, `_smallestEncodingInCFStringEncoding`, `_fastestEncodingInCFStringEncoding`, `_cfTypeID` |
+| `NSMutableString` | `insertString:atIndex:`, `deleteCharactersInRange:`, `replaceCharactersInRange:withString:`, `setString:`, `appendString:`, `appendCharacters:length:`, `_cfAppendCString:length:`, `replaceOccurrencesOfString:withString:options:range:`, `_cfPad:length:padIndex:`, `_cfTrim:`, `_cfTrimWS`, `_cfLowercase:`, `_cfUppercase:`, `_cfCapitalize:`, `_cfNormalize:` |
+| `NSNumber` | `boolValue`, `_cfNumberType`, `_getValue:forType:`, `compare:`, `_reverseCompare:`, `_cfTypeID` |
+
+`Tests/images/userland/foundation-bridge.m` and `foundation-numbers.m` call each of the
+CF functions with a tagged object and with a subclass, and compare the answer with that
+for a CF object of the same value.
+
+The published CoreFoundation has faults that only such objects meet, or that only
+Foundation brings to light. `0012-foundation-strings-and-numbers.patch` corrects them and
+says what each one was. Two of its changes are for a call that has different meanings
+on the two sides: a case-insensitive search is literal in CoreFoundation unless
+`kCFCompareNonliteral` is given, and not literal in Foundation unless `NSLiteralSearch`
+is; `CFStringFindAndReplace` now says which of them it wants.
+
+Foundation uses a few functions of CoreFoundation that are not public: whether a
+CFString is mutable, the making and reading of tagged objects, and the arithmetic of
+numbers. `ForFoundationOnly.h` declares them, as it does those of the published source.
+
+*Alternatives considered.* To leave the private selectors out until a program needs
+them: each is an abort in a public CF function.
+
+### ADR-322 — A number keeps its value and its type, and is compared by value
+
+**Accepted (2026-12-29).** An `NSNumber` holds an integer or a real, and the type that it
+was made with.
+
+- *Storage.* An unsigned number has the next longer signed type, as CFNumber has no
+  unsigned ones: `unsigned char` is a `short`, `unsigned short` an `int`, `unsigned int` a
+  `long long`. An `unsigned long long` is a `long long` if it fits, and CFNumber's 128-bit
+  integer with the `objCType` `Q` if not. A tagged number has its type above its 40 bits
+  of value. *Assumed:* the types of unsigned numbers. The 26.3 result has only literals,
+  which are constant objects there.
+- *Comparing.* Two integers are compared as 128-bit integers, two reals as reals, and an
+  integer with a real without rounding either, so 2^53 + 1 is not equal to 2^53 as a
+  double. Infinities, NaN and the two zeros are in the order of the published
+  `CFNumberCompare`. `isEqual:`, `compare:`, `CFEqual` and `CFNumberCompare` agree for
+  tagged, heap, boolean and subclass numbers, in both directions.
+- *Hash.* It is that of the nearest double, so equal numbers have equal hashes. This gives
+  the measured hashes of 42, -1, 2.5 and `YES`.
+- *Conversions.* `boolValue` is whether the value is not zero. A real outside an integer
+  type goes to the nearest limit, and NaN to 0, on both processors; C leaves both open and
+  the two processors differ.
+- *Text.* `%0.7g` for a float and `%0.16g` for a double, which Apple documents for
+  `-descriptionWithLocale:`.
+
+*Alternatives considered.* The hash of an integer's own bits: 5 and 5.0 would be equal
+with different hashes. A class for unsigned numbers: a CFNumber function would not know it.
+
+### ADR-323 — An initializer of a class cluster raises for a subclass without it
+
+**Accepted (2026-12-29).** `NSString`, `NSNumber` and `NSValue` have no place for a value,
+and Apple documents that a subclass has storage of its own. Their initializers make one of
+the concrete classes when they are sent to `+[NSString alloc]` and the like. Sent to an
+object of a subclass:
+
+- An initializer of `NSString` with text calls `initWithCharactersNoCopy:length:freeWhenDone:`
+  with the characters. A subclass that has this one method has all the others.
+- `-init` gives the object back.
+- Any other raises `NSInvalidArgumentException`. Before, the text was dropped and the
+  caller got an empty object.
+
+A nil argument, a range outside the string and memory that runs out raise as well. No
+method gives an empty string in place of a result that it could not make.
+
+*Assumed:* that macOS raises here, and the wording. `Tests/probes/foundation/f1a` asks.
+
+### ADR-324 — String methods work on the string they are sent to, not on a copy
+
+**Accepted (2026-12-29).** Every method of `NSString` made an immutable CFString of the
+receiver first. Now a method opens a view on the stack: a CFString is used as it is, a
+tagged string gives its at most 7 characters, and only an object of a subclass has its
+characters read, once. A view lives no longer than the method and is not kept with the
+object, so there is nothing to invalidate when the string changes and nothing for two
+threads to share.
+
+`replaceOccurrencesOfString:withString:options:range:` finds the matches in the text as it
+was, and then writes the result once. The time grows with the length of the text and not
+with the number of matches times the length.
+
+### ADR-325 — The size of a value comes from its encoding, or the value is refused
+
+**Accepted (2026-12-29).** `Frameworks/Foundation/src/TypeEncoding.c` reads the encodings that
+clang writes, with alignment and padding, arrays, unions, nested structs, blocks and
+qualifiers. `NSGetSizeAndAlignment` and `NSValue` use it. It reads the text once, stops at
+128 levels and checks every sum and product.
+
+A wrong size reads behind the caller's variable or loses a part of it, so an encoding that
+does not tell the size raises `NSInvalidArgumentException`:
+
+- *A struct with a bit-field, by value.* `{s=b3}` is all that clang writes for both
+  `char x : 3` and `int x : 3`, and those structs have 1 and 4 bytes. Behind a pointer the
+  same encoding is read and accepted.
+- *A type that was not complete*, `{name}`, by value.
+- Text that is not an encoding, or more than one type.
+
+A packed struct has the encoding of an ordinary one. Nothing can detect that.
+
+`-getValue:size:` raises if the size is not that of the type. The reader is plain C:
+`Tests/host/foundation_encoding` runs it under ASan and UBSan with random types and damaged
+text.
+
+*Alternatives considered.* To guess `int` for a bit-field: it is the usual type, and
+silently wrong for the others.
+
+### ADR-326 — NSError takes its texts from CFError, and NSLog needs no memory for a long line
+
+**Accepted (2026-12-29).** `CFError.c` says that NSError calls its functions for the
+descriptions; now it does. A key of a program's own is no longer left out of
+`-description`, and POSIX and Mach codes have their texts. `userInfo` is documented never to be
+nil: without one it is an empty CFDictionary, which becomes an NSDictionary when F1b has the
+class.
+
+`NSLog` writes from a buffer on the stack while it has the lock of the file, prints a lone
+surrogate as a question mark and the rest of the line after it, and has the thread's number
+(`pthread_threadid_np`) where it had a pointer. The other parts of the line stay open
+(ADR-319).
+
+The handler of `NSAssertionHandler` belongs to its thread and is released when the thread
+ends.
+
+`errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
+not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
+
+### ADR-327 — Foundation loaded after the program has started
+
+**Proposed (2026-12-29), not built.** The owner reviews this first.
+
+*The problem.* ADR-314 puts `NSMutableString`, `NSString` and `NSNumber` above
+CoreFoundation's classes in `__CFInitializeObjC`, and only if Foundation is in the process by
+then. A program that links CoreFoundation and gets Foundation later, with `dlopen` or
+through a plug-in, keeps strings that are not `NSString` objects: `-hasPrefix:` on one of
+them is an unknown selector.
+
+*What stays.* `NSString`, `NSMutableString`, `NSNumber` and `NSValue` are Foundation's, as
+the Mac results say. CoreFoundation does not name them.
+
+*Proposal.*
+
+1. The part of `__CFInitializeObjC` that sets the superclasses becomes a function of its
+   own, declared in `ForFoundationOnly.h`. It takes the classes from its caller and may be
+   called again: a class that has its superclass is skipped.
+2. `__CFInitializeObjC` calls it as now, for a program that has Foundation from the start.
+3. Foundation has one initializer, which calls it with its own classes. dyld runs the
+   initializers of CoreFoundation first, as Foundation depends on it, and those of Foundation
+   before `dlopen` returns.
+
+*Why threads that use CF strings meanwhile are safe.*
+
+- `class_setSuperclass` holds libobjc's runtime lock for the change of the class and its
+  metaclass, realizes the new superclass before, and flushes the method caches after
+  (`setSuperclass` in `objc-runtime-new.mm`). A method lookup that misses the cache needs the
+  same lock, so it sees the class before the change or after it. A cached miss from before
+  is among what is flushed.
+- `isKindOfClass:` reads the superclass without a lock. It is one aligned word, and the new
+  superclass is complete and ends at `NSObject` too. The answer is that of before or of after.
+- No object changes. The public classes add no instance variables to `NSObject`, so the
+  size and layout of an instance stay the same; the initializer checks this with
+  `class_getInstanceSize` and leaves the classes alone if it is not so.
+- The concrete classes have methods of their own for everything they answer without
+  Foundation, retain and release among them. A superclass adds selectors and replaces none
+  that a CF object used before.
+- A thread can know Foundation's classes only from the one that loaded it, after `dlopen`
+  returned and so after the change.
+- Two threads that load Foundation at once: dyld runs an initializer once and has the other
+  wait.
+
+*What has to be shown before it is accepted.* The word is written with an ordinary store in
+objc4, so the argument about `isKindOfClass:` rests on the processors and not on the
+language. `class_setSuperclass` is also deprecated. A test has to load Foundation while
+other threads send messages to strings, numbers and booleans, on arm64 with more than one
+processor, and the time of `dlopen` has to be measured.
+
+*Not proposed.* The classes in CoreFoundation: rejected, see above. New classes for objects made
+after the load: two kinds of string in a process, and the old ones would still not be
+`NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
+Foundation.
