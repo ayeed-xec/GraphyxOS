@@ -1534,7 +1534,7 @@ static void test_wide(int virt, int in_place, int fail, uint64_t ops)
 
     if (w == NULL || val == NULL)
         exit(2);
-    rng_state = 0x9d5cull + (uint64_t)virt + 2u * (uint64_t)in_place;
+    rng_state = 0x9d5cu + (virt ? 1u : 0u) + (in_place ? 2u : 0u);
     for (i = 0; i < WIDE_KEYS; i++) {
         w->klen[i] = rnd64() % 3u == 0 ? 9u + (uint32_t)(rnd64() % 823u) : 9u;
         for (j = 0; j < w->klen[i]; j++)
