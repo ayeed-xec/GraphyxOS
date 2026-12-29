@@ -5620,3 +5620,174 @@ every other (ADR-290).
 *Alternatives considered.* Building the classes inside Foundation, or as a part of it
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
+
+### ADR-314 — Bridged CoreFoundation classes inherit Foundation's public class
+
+**Accepted (2026-12-29).** CoreFoundation keeps the definitions of the concrete
+`__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
+`NSValue` and the other public cluster roots. On a process that loads Foundation,
+`__NSCFString` inherits `NSString`, `__NSCFConstantString` inherits `__NSCFString`,
+`__NSCFNumber` inherits `NSNumber` and `__NSCFBoolean` inherits `NSNumber`, so
+`[cfString isKindOfClass:[NSString class]]` and `[cfNumber isKindOfClass:[NSNumber class]]`
+are true as on macOS. There is one copy of every class; no living object changes
+class, and no objc4 structure is written by hand.
+
+The link runs both ways, as Apple's stack does through ld64's upward libraries:
+Foundation declares `deps.internal = ["CoreFoundation", "objc4", ...]`, and
+CoreFoundation declares `deps.upward = ["Foundation"]`. Foundation publishes
+`Manifests/Foundation/Foundation.tbd`, the link-only stub the upward edge needs
+(ADR-133). In `Manifests/CoreFoundation/src/CFBridgedClasses.h` the declarations of
+the Foundation superclasses used by CoreFoundation carry `__attribute__((weak_import))`.
+ld64 emits weak bindings for `_OBJC_CLASS_$_NSString` and `_OBJC_CLASS_$_NSNumber`,
+so a process that links Foundation binds them to Foundation's classes, and a process
+that loads CoreFoundation alone binds them to zero. In the CoreFoundation-only process
+the bridged classes are root classes: CoreFoundation's C API never sends them messages
+(`CF_IS_OBJC` is false for its own `isa`), and each bridged class implements its own
+CoreFoundation lifetime, equality, hash and description methods directly instead of
+inheriting `NSObject`'s Objective-C reference counting. A process that later loads
+Foundation by `dlopen` still has a valid root class for objects created earlier; only
+Objective-C messaging to a CoreFoundation-only object before Foundation loads is
+unsupported, as on macOS.
+
+The exact superclass of `__NSCFBoolean` (directly `NSNumber` or through
+`__NSCFNumber`) is not in the 26.3 results. F1a uses `NSNumber`; the
+`foundation/classes` probe now records `class_getSuperclass()` for each bridged class
+and F1b corrects the chain if 26.5 differs. `NSString` and `NSNumber` themselves keep
+`NSObject` (libobjc) as superclass.
+
+*Alternatives considered.* Link order alone (Foundation loaded before CoreFoundation):
+wrong for a CoreFoundation-only process, and CoreFoundation creates strings while
+initializing before any Foundation `+load`. A second `NSString` or `NSNumber` inside
+CoreFoundation: ADR-272 rejects it, two classes of the same name break `isKindOfClass:`
+and `isa` equality. Registering the `__NSCF*` classes in Foundation: CoreFoundation
+must create CF strings before Foundation exists. Changing the superclass or the class
+of existing objects at run time: changes living objects, races with other threads and
+needs private objc4 structures. A hard upward link without weak imports: dyld would
+fail to launch a CoreFoundation-only program with a missing symbol.
+
+### ADR-315 — Constant objects follow clang's constant-object ABI
+
+**Accepted (2026-12-29).** Constant objects emitted by the compiler into a program are
+part of the binary interface, not values Foundation may lay out differently.
+
+- A constant string (`@"..."`) is a 32-byte constant with fields `isa` (0), `flags`
+  (8, 32 bit), `bytes` pointer (16) and length in UTF-8 bytes (24, 32 bit), from
+  clang's `-fconstant-cfstrings` layout (`clang/lib/CodeGen/CGObjC.cpp`,
+  `CodeGen::ConstantStringLayout::getByteSize` in llvm-project `llvmorg-21.1.6`, the
+  version `Tools/toolchain/llvm/manifest.toml` pins; the same constants are asserted in
+  `Manifests/CoreFoundation/src/CFString.c`). Its class is `__NSCFConstantString` in
+  CoreFoundation. `NSConstantString` in Foundation implements the old
+  `{ isa; const char *str; unsigned int length; }` layout emitted with
+  `-fno-constant-cfstrings`; both classes present the same `NSString` contract.
+- A constant integer number (`@42`), float and double (`@2.5`) are
+  `NSConstantIntegerNumber`, `NSConstantFloatNumber` and `NSConstantDoubleNumber` in
+  Foundation (measured in `foundation/values`,
+  `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`). Their object
+  layout comes from clang's public source, `clang/lib/CodeGen/CGObjCMac.cpp`,
+  `CGObjCCommonMac::GenerateConstantObject` (llvm-project commit
+  `154d2267b897`, first released after `llvmorg-21.1.6`): an `isa` pointer followed by
+  a constant value payload; the clang source is the authority and the layout is pinned
+  with `_Static_assert` next to the class implementations.
+- A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
+  CoreFoundation; their layouts and classes are built in F1b with the collection
+  clusters, from the same clang file.
+
+*Open point:* the pinned `llvmorg-21.1.6` clang in this tree has no constant number,
+array or dictionary emission (only constant strings); those objects are emitted by
+Apple's compiler on macOS. The layouts above therefore need one check against a real
+macOS 26.5 binary: the `foundation/values` probe now prints the class and the first
+four words of `@42`, `@2.5`, a constant array and a constant dictionary. `@42` in a
+GRAPHYX-compiled program is a call to `+[NSNumber numberWithInt:]` until the toolchain
+is updated; both paths produce the same value and class family.
+
+*Alternatives considered.* Standard Objective-C objects with normal ivars and a
+runtime call for each literal: cannot represent objects the compiler emits as static
+read-only data, and Apple's binaries carry the class name and layout. A private
+representation inside Foundation: mismatches the class name and memory a Mac binary
+reads directly.
+
+### ADR-316 — F1a class ownership and files
+
+**Accepted (2026-12-29).** The 13 CoreFoundation-owned F1 classes stay under
+`Manifests/CoreFoundation` and are not written again in Foundation; the 20
+Foundation-owned F1 classes are built in `Frameworks/Foundation/src` (source root
+`Frameworks/Foundation`). For F1a:
+
+| Library | Classes | Source |
+|---|---|---|
+| libobjc | `NSObject` | `Libraries/objc4/runtime/NSObject.mm` |
+| CoreFoundation | `NSException`, `NSNull`, `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber`, `__NSCFBoolean` | `Manifests/CoreFoundation/src/NSObject.m`, `NSException.m`, `CFBridgedClasses.h` |
+| Foundation | `NSString`, `NSMutableString`, `NSConstantString`, `NSNumber`, `NSConstant*Number`, `NSValue`, `NSError`, `NSAutoreleasePool`, `NSAssertionHandler` | `Frameworks/Foundation/src/` |
+
+`NSException` and `NSNull` are extended in place; their implementations in
+`Manifests/CoreFoundation/src/NSObject.m` and `NSException.m` are the only ones.
+`NSObject` stays in libobjc; CoreFoundation adds its category and Foundation adds its
+own categories and protocols (`NSCopying`, `NSMutableCopying`), never a second
+`NSObject`. Foundation's `NSValue` is the superclass of `NSNumber`; its concrete
+subclass for non-number values is `NSConcreteValue`.
+
+### ADR-317 — Tagged pointers: CoreFoundation registers the classes, with safe limits
+
+**Accepted (2026-12-29).** The objc4 runtime keeps one table of tagged-pointer classes
+(ADR-270). CoreFoundation registers its number, string and date classes there;
+Foundation registers `NSIndexPath` in F1b and no others. The 26.3 results (`20261229T085920Z`, `tagged sample=...` lines) show
+runtime small integers (`__NSCFNumber`), short ASCII strings (`NSTaggedPointerString`)
+and dates (`__NSTaggedDate`) tagged; constant numbers, booleans, doubles, large
+integers, long strings and non-ASCII strings are not tagged. F1a limits are
+conservative and chosen below the smallest range macOS 26.3 was measured *not* to
+tag: tagged strings are ASCII, at most 7 bytes (one UTF-8 byte each), tagged numbers
+are small signed integers in 40 bits; everything else is a normal object (dates are
+not built in F1a). The exact macOS limits remain an open point and are probed by
+`foundation/values`; the limits may only grow when the probe shows macOS tags more.
+No Foundation code may assume a pointer is untagged without checking
+`_objc_isTaggedPointer`.
+
+### ADR-318 — NSString is a cluster whose only required primitives are length and characterAtIndex:
+
+**Accepted (2026-12-29).** `NSString`'s instance methods are implemented on top of
+`-length` and `-characterAtIndex:` (UTF-16 code units). A subclass that implements
+only those two methods inherits every other operation, including the private methods
+CoreFoundation messages through its bridge (`CFBridgedClasses.h`:
+`getCharacters:range:`, `_createSubstringWithRange:`, `_fastCStringContents:`,
+`_encodingCantBeStoredInEightBitCFString`). CoreFoundation's own `__NSCFString`
+overrides the primitives with its C storage. `NSMutableString` adds the mutation
+primitives with the same rule; a primitives-only mutable subclass works everywhere.
+`NSNumber` subclasses implement `-objCType` and `-getValue:`; all conversions,
+descriptions and comparisons are derived from them. `NSValue` subclasses implement
+`-getValue:` and `-objCType`. Encodings other than UTF-16 storage go through
+CoreFoundation's conversion (`CFStringCreateWithBytes`, `CFStringGetBytes`) — there is
+no second encoding table in Foundation — and `initWithFormat:` calls
+`CFStringCreateWithFormatAndArguments`.
+
+### ADR-319 — NSLog writes Apple's line to stderr, and to the system log when logd exists
+
+**Accepted (2026-12-29).** `NSLog` writes one line per call to standard error in
+Apple's format: the date and time in UTC as `YYYY-MM-DD HH:MM:SS.mmm`, the process
+name in square brackets with the process id, then the formatted string, ending in a
+newline. When the system log daemon is reachable it also sends the formatted message
+through `os_log`/the system log facility; the sending is best-effort and never fails
+the call when no daemon is running. The Foundation function name, signature and
+format behaviour match macOS: `%@` uses `-description`, `%p` prints pointers, and
+positional arguments (`%1$@`) work because formatting is delegated to CoreFoundation
+(ADR-318). `NSLogv` takes a `va_list`. `NSAutoreleasePool` pushes and pops through
+libobjc's pool entry points, so ARC and manual retain/release share one pool stack.
+
+### ADR-320 — F1a errors and exceptions extend the CoreFoundation classes
+
+**Accepted (2026-12-29).** `NSException` and `NSNull` keep their CoreFoundation
+implementations and add Foundation's public methods in the same files. `NSException`
+gets `name`, `reason`, `userInfo`, `+raise:format:`, `+raise:format:arguments:`,
+`-raise`, `-initWithName:reason:userInfo:`, `+exceptionWithName:reason:userInfo:`,
+`+name`/`+reason`/`+userInfo` accessors; `NSRangeException`,
+`NSInvalidArgumentException`, `NSInternalInconsistencyException`,
+`NSMallocException`, `NSObjectInaccessibleException`, `NSGenericException` and
+`NSUnderflowException` are string constants, not classes. `NSError` is a Foundation
+cluster: `NSError` and its concrete `__NSError`-style subclass (private) store domain,
+code and userInfo; `NSCocoaErrorDomain`, `NSPOSIXErrorDomain`, `NSOSStatusErrorDomain`,
+`NSMachErrorDomain`, `NSUnderlyingErrorKey`, `NSLocalizedDescriptionKey`,
+`NSLocalizedFailureReasonErrorKey`, `NSFilePathErrorKey` and the other public
+`NSErrorUserInfoKey` values are exported with Apple's string values. The probe's
+expected exception names and reasons (e.g. `NSRangeException`, `*** -[__NSArray0
+objectAtIndex:]: index 0 beyond bounds for empty array`) are produced by the class
+that detects the error, not by Foundation's exception class. `NSError` hashes and
+descriptions compare by domain, code and userInfo as measured in `foundation/values`.

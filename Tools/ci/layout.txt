@@ -163,6 +163,8 @@ comp  Frameworks/AppKit
 comp  Frameworks/CoreFoundation
 comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
+comp  Frameworks/Foundation
+comp  Frameworks/Foundation-headers
 comp  Frameworks/CoreText
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
