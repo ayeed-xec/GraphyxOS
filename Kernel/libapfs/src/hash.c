@@ -119,15 +119,17 @@ static int utf8_decode(const uint8_t *name, size_t len, size_t *pos, uint32_t *o
 }
 
 /*
- * Reads a name as the volume compares it: case-folded when the volume ignores case, then in
- * canonical decomposition with its combining marks in canonical order. The hash and the
- * comparison both read names through this, so equal names always have equal hashes.
+ * Reads a name as the volume compares it: NFD(fold(NFD(name))) when the volume ignores case,
+ * and NFD(name) otherwise (probes.md L.2). The hash and the comparison both read names
+ * through this, so equal names always have equal hashes.
  */
-struct name_reader {
-    const uint8_t *name;
-    size_t len;
-    size_t pos;
-    int fold;
+struct nfd_reader;
+
+typedef int (*nfd_source)(void *ctx, uint32_t *out);
+
+struct nfd_reader {
+    nfd_source source;
+    void *ctx;
     uint32_t held_count; /* decomposed, not yet ordered */
     uint32_t held_next;
     uint32_t held[APFS_PENDING_MAX];
@@ -137,19 +139,29 @@ struct name_reader {
     uint8_t run_ccc[APFS_PENDING_MAX];
 };
 
-static void name_reader_init(struct name_reader *r, const uint8_t *name, size_t len, int fold)
+struct name_reader {
+    const uint8_t *name;
+    size_t len;
+    size_t pos;
+    int fold;
+    struct nfd_reader first;  /* NFD of the name as stored */
+    struct nfd_reader second; /* NFD of the folded first stream */
+    const uint32_t *fold_cp;
+    uint32_t fold_count;
+    uint32_t fold_next;
+};
+
+static void nfd_init(struct nfd_reader *r, nfd_source source, void *ctx)
 {
-    r->name = name;
-    r->len = len;
-    r->pos = 0;
-    r->fold = fold;
+    r->source = source;
+    r->ctx = ctx;
     r->held_count = 0;
     r->held_next = 0;
     r->run_count = 0;
     r->run_next = 0;
 }
 
-static int hold(struct name_reader *r, uint32_t cp)
+static int hold(struct nfd_reader *r, uint32_t cp)
 {
     if (r->held_count >= APFS_PENDING_MAX)
         return APFS_ERR_BOUNDS;
@@ -157,7 +169,7 @@ static int hold(struct name_reader *r, uint32_t cp)
     return APFS_ERR_OK;
 }
 
-static int hold_nfd(struct name_reader *r, uint32_t cp)
+static int hold_nfd(struct nfd_reader *r, uint32_t cp)
 {
     struct apfs_unicode_seq seq;
     int err = APFS_ERR_OK;
@@ -179,25 +191,8 @@ static int hold_nfd(struct name_reader *r, uint32_t cp)
     return err;
 }
 
-static int hold_next(struct name_reader *r)
-{
-    struct apfs_unicode_seq seq;
-    uint32_t cp;
-    int err = APFS_ERR_OK;
-
-    r->held_count = 0;
-    r->held_next = 0;
-    if (utf8_decode(r->name, r->len, &r->pos, &cp) != 0)
-        return APFS_ERR_INVAL;
-    if (!r->fold || apfs_unicode_fold(cp, &seq) == 0)
-        return hold_nfd(r, cp);
-    for (uint32_t i = 0; i < seq.len && err == APFS_ERR_OK; i++)
-        err = hold_nfd(r, seq.cp[i]);
-    return err;
-}
-
-/* The next code point: 1 with one, 0 at the end, or an error. */
-static int name_reader_next(struct name_reader *r, uint32_t *out)
+/* The next code point of a canonically decomposed stream: 1, 0 at the end, or an error. */
+static int nfd_next(struct nfd_reader *r, uint32_t *out)
 {
     if (r->run_next < r->run_count) {
         *out = r->run[r->run_next++];
@@ -209,22 +204,25 @@ static int name_reader_next(struct name_reader *r, uint32_t *out)
         uint32_t cp;
         uint32_t at;
         uint8_t ccc;
+        int rc;
 
         if (r->held_next == r->held_count) {
-            if (r->pos == r->len)
-                break;
-            if (r->name[r->pos] < 0x80u && r->name[r->pos] != 0) {
-                uint8_t c = r->name[r->pos];
-
-                if (r->run_count != 0)
-                    break;
-                r->pos++;
-                *out = r->fold && c >= 'A' && c <= 'Z' ? c + 32u : c;
+            rc = r->source(r->ctx, &cp);
+            if (rc <= 0) {
+                if (r->run_count == 0)
+                    return rc;
+                *out = r->run[r->run_next++];
                 return 1;
             }
-            int err = hold_next(r);
-            if (err != APFS_ERR_OK)
-                return err;
+            if (cp < 0x80u && r->run_count == 0) {
+                *out = cp;
+                return 1;
+            }
+            r->held_count = 0;
+            r->held_next = 0;
+            rc = hold_nfd(r, cp);
+            if (rc != APFS_ERR_OK)
+                return rc;
         }
         cp = r->held[r->held_next];
         ccc = apfs_unicode_ccc(cp);
@@ -250,6 +248,66 @@ static int name_reader_next(struct name_reader *r, uint32_t *out)
         return 0;
     *out = r->run[r->run_next++];
     return 1;
+}
+
+static int utf8_source_next(void *ctx, uint32_t *out)
+{
+    struct name_reader *r = ctx;
+
+    if (r->pos == r->len)
+        return 0;
+    if (utf8_decode(r->name, r->len, &r->pos, out) != 0)
+        return APFS_ERR_INVAL;
+    return 1;
+}
+
+static int fold_source_next(void *ctx, uint32_t *out)
+{
+    struct name_reader *r = ctx;
+    struct apfs_unicode_seq seq;
+    uint32_t cp;
+    int rc;
+
+    if (r->fold_next < r->fold_count) {
+        *out = r->fold_cp[r->fold_next++];
+        return 1;
+    }
+    rc = nfd_next(&r->first, &cp);
+    if (rc <= 0)
+        return rc;
+    if (r->fold && cp < 0x80u) {
+        *out = cp >= 'A' && cp <= 'Z' ? cp + 32u : cp;
+        return 1;
+    }
+    if (r->fold && apfs_unicode_fold(cp, &seq) != 0) {
+        if (seq.len == 0)
+            return APFS_ERR_BOUNDS;
+        r->fold_cp = seq.cp;
+        r->fold_count = seq.len;
+        r->fold_next = 1;
+        *out = seq.cp[0];
+        return 1;
+    }
+    *out = cp;
+    return 1;
+}
+
+static void name_reader_init(struct name_reader *r, const uint8_t *name, size_t len, int fold)
+{
+    r->name = name;
+    r->len = len;
+    r->pos = 0;
+    r->fold = fold;
+    r->fold_cp = NULL;
+    r->fold_count = 0;
+    r->fold_next = 0;
+    nfd_init(&r->first, utf8_source_next, r);
+    nfd_init(&r->second, fold_source_next, r);
+}
+
+static int name_reader_next(struct name_reader *r, uint32_t *out)
+{
+    return nfd_next(&r->second, out);
 }
 
 int apfs_name_hash_utf8(const uint8_t *name, size_t len, int case_insensitive, uint32_t *hash_out)
@@ -291,4 +349,25 @@ int apfs_name_equal(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_l
         if (na == 0)
             return 1;
     }
+}
+
+int apfs_name_create_check(const uint8_t *name, size_t len)
+{
+    size_t pos = 0;
+    size_t units = 0;
+
+    if (name == NULL || len == 0)
+        return APFS_ERR_INVAL;
+    while (pos < len) {
+        uint32_t cp;
+
+        if (utf8_decode(name, len, &pos, &cp) != 0)
+            return APFS_ERR_INVAL;
+        units += cp >= 0x10000u ? 2u : 1u;
+        if (units > 255u)
+            return APFS_ERR_NAMETOOLONG;
+        if (!apfs_unicode_assigned_16(cp))
+            return APFS_ERR_INVAL;
+    }
+    return APFS_ERR_OK;
 }
