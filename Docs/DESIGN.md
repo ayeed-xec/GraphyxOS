@@ -116,6 +116,7 @@ graphyx/
 │       ├── IOPCIFamily/          Apple's, APSL, pinned: PCI bus, bridges, MSI (ADR-201)
 │       ├── ECAMHostBridge/       PCI host bridge the loader describes (ADR-201)
 │       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
+│       ├── IONetworkingFamily/   Apple's, APSL, pinned: IONetworkController, IOEthernetController (ADR-380)
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)

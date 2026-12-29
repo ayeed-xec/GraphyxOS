@@ -59,6 +59,7 @@ comp  Kernel/Extensions/ECAMHostBridge
 comp  Kernel/Extensions/IONVMeFamily
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
+comp  Kernel/Extensions/IONetworkingFamily
 comp  Kernel/Extensions/IOStorageFamily
 comp  Kernel/Extensions/IOPCIFamily
 comp  Kernel/Extensions/IOFireWireFamily
