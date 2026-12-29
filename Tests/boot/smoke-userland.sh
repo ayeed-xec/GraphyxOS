@@ -39,7 +39,8 @@ boot() {
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
-		timeout=900
+		# CI takes 600 s, most of it in the shell's tests.
+		timeout=1800
 		machine=(--smp "${USERLAND_CPUS:-1}")
 		;;
 	arm64)

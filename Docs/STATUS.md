@@ -2812,3 +2812,9 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   itself could stay asleep after SIGCONT (ADR-203), and `sigsuspend` could return without a
   signal, after which the next job of the shell had every signal blocked (ADR-204).
   `processes` checks both.
+- x86_64 on more than one processor (2026-12-29, ADR-360 to ADR-379): xnu starts the
+  processors that the MADT lists. `Tests/boot/smoke-xnu-smp.sh` ran `/bin/stress` on 1,
+  2, 4 and 8 processors under QEMU, twice more on 4, and then the 17 programs of
+  `smoke-userland.sh` on 4: no check failed, and 4 processors did 3.7 to 4 times the work
+  of one. *Not yet:* a processor that never answers (ADR-365), a restart and the disk on
+  more than one processor, and arm64 (ADR-379).
