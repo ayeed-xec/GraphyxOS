@@ -22,6 +22,9 @@ struct apfs_nx {
     uint32_t xp_desc_blocks;
     uint64_t xp_data_base;
     uint32_t xp_data_blocks;
+    uint64_t sb_paddr;  /* the checkpoint's superblock */
+    uint32_t fallbacks; /* newer checkpoints that were damaged and passed over */
+    int unread;         /* one of them only because of a read error */
 };
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx);

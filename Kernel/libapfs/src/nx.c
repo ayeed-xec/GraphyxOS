@@ -7,6 +7,9 @@
 #define NX_MAX_DESC_BLOCKS 65536u
 /* The space manager of the largest container is a few blocks: its lists are elsewhere. */
 #define NX_MAX_SPACEMAN_BYTES (1u << 20)
+/* How many damaged checkpoints are passed over. A descriptor ring that Apple's tools make holds
+   4 to 142 of them, and one step back is the only one that is always sound (probes D.3). */
+#define NX_MAX_FALLBACKS 256u
 
 static int pow2_block(uint32_t v)
 {
@@ -44,7 +47,10 @@ static int read_object(const struct apfs_host *host, uint32_t block_size, uint64
     return apfs_obj_verify(buf, (size_t)blocks * block_size);
 }
 
-static int ephemeral_nx_parse(const uint8_t *buf, uint32_t block_size, uint64_t xid,
+/* Block 0 only says where the rings are, and it is written at unmount. The checkpoint's own
+   superblock has to agree about them; it alone says how large the container is and what a reader
+   has to know. */
+static int ephemeral_nx_parse(const uint8_t *buf, const struct apfs_nx *nx, uint64_t xid,
                               struct apfs_nx *out)
 {
     uint32_t type;
@@ -62,8 +68,22 @@ static int ephemeral_nx_parse(const uint8_t *buf, uint32_t block_size, uint64_t 
         return APFS_ERR_TYPE;
     if (apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_magic)) != APFS_NX_MAGIC_DISK)
         return APFS_ERR_MAGIC;
-    if (apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size)) != block_size)
+    if (apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size)) != nx->block_size ||
+        apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_xp_desc_blocks)) !=
+            nx->xp_desc_blocks ||
+        apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_xp_desc_base)) != nx->xp_desc_base ||
+        apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_xp_data_blocks)) !=
+            nx->xp_data_blocks ||
+        apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_xp_data_base)) != nx->xp_data_base)
         return APFS_ERR_CORRUPT;
+    if (apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_incompatible_features)) !=
+        APFS_NX_INCOMPAT_VERSION2)
+        return APFS_ERR_UNSUPPORTED;
+    out->block_count = apfs_le64(buf + offsetof(struct apfs_nx_superblock, nx_block_count));
+    if (out->block_count > UINT64_MAX / nx->block_size ||
+        !range_ok(nx->xp_desc_base, nx->xp_desc_blocks, out->block_count) ||
+        !range_ok(nx->xp_data_base, nx->xp_data_blocks, out->block_count))
+        return APFS_ERR_BOUNDS;
     max_fs = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_max_file_systems));
     if (max_fs > APFS_NX_MAX_FILE_SYSTEMS)
         return APFS_ERR_CORRUPT;
@@ -94,7 +114,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
     int err;
     uint32_t block_size = nx->block_size;
 
-    err = ephemeral_nx_parse(sb_buf, block_size, xid, &parsed);
+    err = ephemeral_nx_parse(sb_buf, nx, xid, &parsed);
     if (err != APFS_ERR_OK)
         return err;
     desc_index = apfs_le32(sb_buf + offsetof(struct apfs_nx_superblock, nx_xp_desc_index));
@@ -103,7 +123,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
         return APFS_ERR_CORRUPT;
     if (((uint64_t)desc_index + desc_len - 1) % nx->xp_desc_blocks != sb_paddr - nx->xp_desc_base)
         return APFS_ERR_CORRUPT;
-    if (parsed.omap_oid >= nx->block_count)
+    if (parsed.omap_oid >= parsed.block_count)
         return APFS_ERR_BOUNDS;
     map_blocks = desc_len - 1;
     for (k = 0; k < map_blocks; k++) {
@@ -112,7 +132,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
         uint32_t flags;
         uint32_t count;
 
-        err = read_checked(nx->host, block_size, nx->block_count, mpaddr, mapbuf);
+        err = read_checked(nx->host, block_size, parsed.block_count, mpaddr, mapbuf);
         if (err != APFS_ERR_OK)
             return err;
         mtype = apfs_le32(mapbuf + 24);
@@ -160,13 +180,14 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
                 return APFS_ERR_TYPE;
             obj_blocks = emsize / block_size;
             if (obj_blocks == 1) {
-                rc = read_checked(nx->host, block_size, nx->block_count, empaddr, objbuf);
+                rc = read_checked(nx->host, block_size, parsed.block_count, empaddr, objbuf);
             }
             else {
                 obuf = nx->host->alloc(emsize);
                 if (obuf == NULL)
                     return APFS_ERR_NOMEM;
-                rc = read_object(nx->host, block_size, nx->block_count, empaddr, obj_blocks, obuf);
+                rc = read_object(nx->host, block_size, parsed.block_count, empaddr, obj_blocks,
+                                 obuf);
             }
             if (rc == APFS_ERR_OK) {
                 if (apfs_le32(obuf + 24) != emtype || apfs_le32(obuf + 28) != emsub ||
@@ -192,6 +213,8 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
         total += count;
     }
     nx->xid = xid;
+    nx->sb_paddr = sb_paddr;
+    nx->block_count = parsed.block_count;
     nx->omap_oid = parsed.omap_oid;
     nx->spaceman_oid = parsed.spaceman_oid;
     nx->max_fs = parsed.max_fs;
@@ -214,8 +237,8 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     uint64_t data_base;
     uint32_t data_blocks;
     uint32_t type;
-    uint64_t limit_xid;
-    uint32_t passes;
+    uint64_t *ring;
+    uint32_t i;
     int err;
     int rc;
 
@@ -299,74 +322,70 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     nx->omap_oid = 0;
     nx->spaceman_oid = 0;
     nx->max_fs = 0;
+    nx->unread = 0;
+    nx->sb_paddr = 0;
     nx->xp_desc_base = desc_base;
     nx->xp_desc_blocks = desc_blocks;
     nx->xp_data_base = data_base;
     nx->xp_data_blocks = data_blocks;
-    {
-        uint32_t i;
-        for (i = 0; i < APFS_NX_MAX_FILE_SYSTEMS; i++)
-            nx->fs_oid[i] = 0;
-    }
+    for (i = 0; i < APFS_NX_MAX_FILE_SYSTEMS; i++)
+        nx->fs_oid[i] = 0;
     objbuf = host->alloc(block_size);
     if (objbuf == NULL) {
         host->free(buf, block_size);
         return APFS_ERR_NOMEM;
     }
     mapbuf = host->alloc(block_size);
-    if (mapbuf == NULL) {
+    ring = host->alloc((size_t)desc_blocks * sizeof(*ring));
+    if (mapbuf == NULL || ring == NULL) {
+        if (mapbuf != NULL)
+            host->free(mapbuf, block_size);
+        if (ring != NULL)
+            host->free(ring, (size_t)desc_blocks * sizeof(*ring));
         host->free(objbuf, block_size);
         host->free(buf, block_size);
         return APFS_ERR_NOMEM;
     }
-    limit_xid = UINT64_MAX;
-    err = APFS_ERR_CORRUPT;
-    for (passes = 0; passes <= desc_blocks; passes++) {
-        uint32_t i;
-        int found = 0;
-        uint64_t best_xid = 0;
-        uint64_t best_paddr = 0;
-
-        for (i = 0; i < desc_blocks; i++) {
-            uint64_t paddr = desc_base + i;
-            uint32_t stype;
-            uint64_t xid;
-
-            if (read_checked(host, block_size, block_count, paddr, objbuf) != APFS_ERR_OK)
-                continue;
-            stype = apfs_le32(objbuf + 24);
-            if ((stype & APFS_OBJ_TYPE_MASK) != APFS_TYPE_NX_SUPERBLOCK ||
-                (stype & APFS_OBJ_STORAGETYPE_MASK) != APFS_OBJ_EPHEMERAL ||
-                (stype & APFS_OBJ_NOHEADER) || apfs_le32(objbuf + 28) != 0 ||
-                apfs_le64(objbuf + 8) != APFS_OID_NX_SUPERBLOCK)
-                continue;
-            if (apfs_le32(objbuf + offsetof(struct apfs_nx_superblock, nx_magic)) !=
-                APFS_NX_MAGIC_DISK)
-                continue;
-            if (apfs_le32(objbuf + offsetof(struct apfs_nx_superblock, nx_block_size)) !=
-                block_size)
-                continue;
-            xid = apfs_le64(objbuf + 16);
-            if (xid == 0 || xid >= limit_xid)
-                continue;
-            if (!found || xid > best_xid) {
-                found = 1;
-                best_xid = xid;
-                best_paddr = paddr;
-            }
-        }
-        if (!found)
-            break;
-        rc = read_checked(host, block_size, block_count, best_paddr, buf);
-        if (rc == APFS_ERR_OK)
-            rc = checkpoint_validate(nx, best_paddr, best_xid, buf, mapbuf, objbuf);
-        if (rc == APFS_ERR_OK) {
-            err = APFS_ERR_OK;
-            break;
-        }
-        err = rc;
-        limit_xid = best_xid;
+    /* One pass notes the xid of every superblock in the ring, then the newest is tried first. */
+    for (i = 0; i < desc_blocks; i++) {
+        ring[i] = 0;
+        err = read_checked(host, block_size, block_count, desc_base + i, objbuf);
+        if (err == APFS_ERR_IO)
+            nx->unread = 1;
+        if (err != APFS_ERR_OK)
+            continue;
+        type = apfs_le32(objbuf + 24);
+        if ((type & APFS_OBJ_TYPE_MASK) != APFS_TYPE_NX_SUPERBLOCK ||
+            (type & APFS_OBJ_STORAGETYPE_MASK) != APFS_OBJ_EPHEMERAL ||
+            (type & APFS_OBJ_NOHEADER) || apfs_le32(objbuf + 28) != 0 ||
+            apfs_le64(objbuf + 8) != APFS_OID_NX_SUPERBLOCK ||
+            apfs_le32(objbuf + offsetof(struct apfs_nx_superblock, nx_magic)) !=
+                APFS_NX_MAGIC_DISK ||
+            apfs_le32(objbuf + offsetof(struct apfs_nx_superblock, nx_block_size)) != block_size)
+            continue;
+        ring[i] = apfs_le64(objbuf + 16);
     }
+    err = APFS_ERR_CORRUPT;
+    for (nx->fallbacks = 0; nx->fallbacks <= NX_MAX_FALLBACKS; nx->fallbacks++) {
+        uint32_t best = 0;
+
+        for (i = 1; i < desc_blocks; i++) {
+            if (ring[i] > ring[best])
+                best = i;
+        }
+        if (ring[best] == 0)
+            break;
+        err = read_checked(host, block_size, block_count, desc_base + best, buf);
+        if (err == APFS_ERR_OK)
+            err = checkpoint_validate(nx, desc_base + best, ring[best], buf, mapbuf, objbuf);
+        /* An older checkpoint must not stand in for a sound one that this code cannot read. */
+        if (err == APFS_ERR_OK || err == APFS_ERR_UNSUPPORTED || err == APFS_ERR_NOMEM)
+            break;
+        if (err == APFS_ERR_IO)
+            nx->unread = 1;
+        ring[best] = 0;
+    }
+    host->free(ring, (size_t)desc_blocks * sizeof(*ring));
     host->free(mapbuf, block_size);
     host->free(objbuf, block_size);
     host->free(buf, block_size);

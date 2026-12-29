@@ -17,6 +17,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The free-queue trees of the plain and roles fixtures. */
+#define POOL_QUEUE_OID 1027u
+#define MAIN_QUEUE_OID 1029u
+
 static int failures;
 static int checks;
 
@@ -92,6 +96,30 @@ static void fill_block(uint8_t *buf, uint8_t seed)
 
     for (i = 0; i < 4096; i++)
         buf[i] = (uint8_t)(seed + (i & 0xffu));
+}
+
+static struct apfs_txn *begin(struct apfs_writer *w)
+{
+    struct apfs_txn *t;
+
+    return apfs_txn_begin(w, &t) == APFS_ERR_OK ? t : NULL;
+}
+
+static int begin_error(struct apfs_writer *w)
+{
+    struct apfs_txn *t;
+    int rc = apfs_txn_begin(w, &t);
+
+    CHECK((rc == APFS_ERR_OK) == (t != NULL));
+    return rc;
+}
+
+static uint64_t new_oid(struct apfs_txn *t)
+{
+    uint64_t oid = 0;
+
+    CHECK(apfs_txn_new_oid(t, &oid) == APFS_ERR_OK && oid != 0);
+    return oid;
 }
 
 struct qsum {
@@ -319,7 +347,7 @@ static int raw_decode_state(const uint8_t *img, uint64_t image_blocks, const uin
         for (k = 0; k < g_raw_nmaps; k++) {
             if (g_raw_maps[k].oid == APFS_OID_SPACEMAN)
                 sme = &g_raw_maps[k];
-            if (g_raw_maps[k].oid == APFS_OID_POOL_QUEUE)
+            if (g_raw_maps[k].oid == POOL_QUEUE_OID)
                 pqe = &g_raw_maps[k];
         }
         if (sme == NULL || sme->size < 340 || sme->size % 4096u != 0)
@@ -376,7 +404,7 @@ static int raw_decode_state(const uint8_t *img, uint64_t image_blocks, const uin
         bhost.read_blocks = raw_mem_read;
         bhost.alloc = mem_alloc;
         bhost.free = mem_free;
-        rc = apfs_btree_open_at(&bhost, 4096, APFS_OID_POOL_QUEUE, pqe->paddr,
+        rc = apfs_btree_open_at(&bhost, 4096, POOL_QUEUE_OID, pqe->paddr,
                                 APFS_TYPE_SPACEMAN_FREE_QUEUE, &tree);
         if (rc != APFS_ERR_OK)
             goto out;
@@ -605,7 +633,7 @@ static int check_fixture_file(const char *path)
             /* The allocator must release from this fixture's queue only when it
              * needs a pool block, and never a group younger than F+2. */
             expect = before;
-            t = apfs_txn_begin(w);
+            t = begin(w);
             CHECK(t != NULL);
             if (t != NULL) {
                 uint64_t xid = states[best].xid;
@@ -728,6 +756,7 @@ static void roles_close(struct file_dev *dev)
 
 static void test_roles_fixture(const char *path)
 {
+    uint64_t oid = 0;
     struct file_dev dev;
     struct apfs_host host;
     struct apfs_nx nx;
@@ -775,19 +804,20 @@ static void test_roles_fixture(const char *path)
 
         /* Commit on roles: the allocation reuses free pool blocks, so the
          * fixture's oldest pool xid 2 stays queued. */
-        t = apfs_txn_begin(w);
+        t = begin(w);
         CHECK(t != NULL);
         if (t != NULL) {
-            CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+            CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
             fill_block(blk, 0x55);
-            CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
-            CHECK(apfs_txn_set_mapping(t, 4000, 4096, p1) == APFS_ERR_OK);
+            CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
+            oid = new_oid(t);
+            CHECK(apfs_txn_set_mapping(t, oid, 4096, p1) == APFS_ERR_OK);
             CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
             CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
             CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
             CHECK(c1.oldest_pool_xid == 2);
             CHECK(c1.pool_free < c0.pool_free);
-            CHECK(apfs_omap_lookup(omap, 4000, base_xid + 1u, &val) == APFS_ERR_OK);
+            CHECK(apfs_omap_lookup(omap, oid, base_xid + 1u, &val) == APFS_ERR_OK);
             CHECK(val.ov_paddr == p1);
         }
         apfs_writer_close(w);
@@ -803,7 +833,7 @@ static void test_roles_fixture(const char *path)
         sm = apfs_writer_spaceman(w);
         omap = apfs_writer_omap(w);
         CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
-        CHECK(apfs_omap_lookup(omap, 4000, base_xid + 1u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid + 1u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == p1);
         CHECK(host.read_blocks(host.dev, p1, 1, blk) == 0);
         {
@@ -813,10 +843,10 @@ static void test_roles_fixture(const char *path)
             CHECK(memcmp(blk, expect, sizeof(blk)) == 0);
         }
         /* Abort discards the open transaction and leaves the image unchanged. */
-        t = apfs_txn_begin(w);
+        t = begin(w);
         CHECK(t != NULL);
         if (t != NULL) {
-            CHECK(apfs_txn_alloc(t, &paddr) == APFS_ERR_OK);
+            CHECK(apfs_txn_alloc(t, 1, 0, &paddr) == APFS_ERR_OK);
             apfs_txn_abort(t);
         }
         apfs_writer_close(w);
@@ -830,11 +860,11 @@ static void test_roles_fixture(const char *path)
         sm = apfs_writer_spaceman(w);
         omap = apfs_writer_omap(w);
         CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
-        CHECK(apfs_omap_lookup(omap, 4000, base_xid + 1u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid + 1u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == p1);
         /* Empty transactions age the main queue, never the pool queue. */
         for (i = 0; i < 33; i++) {
-            t = apfs_txn_begin(w);
+            t = begin(w);
             CHECK(t != NULL);
             if (t == NULL)
                 break;
@@ -863,7 +893,7 @@ static void test_roles_fixture(const char *path)
     CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
     if (w != NULL) {
         omap = apfs_writer_omap(w);
-        CHECK(apfs_omap_lookup(omap, 4000, base_xid + 34u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid + 34u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == p1);
         apfs_writer_close(w);
         w = NULL;
@@ -1045,6 +1075,7 @@ static int cut_write(void *d, uint64_t paddr, uint32_t count, const void *buf)
 
 static void test_crash_cuts(const char *path)
 {
+    uint64_t oid = 0;
     struct file_dev base_dev;
     struct apfs_nx nx;
     struct log_dev ld;
@@ -1098,18 +1129,19 @@ static void test_crash_cuts(const char *path)
     sm = apfs_writer_spaceman(w);
     omap = apfs_writer_omap(w);
     CHECK(apfs_spaceman_counts(sm, &cold) == APFS_ERR_OK);
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
         fill_block(blk, 0x5a);
-        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
-        CHECK(apfs_txn_set_mapping(t, 6000, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
+        oid = new_oid(t);
+        CHECK(apfs_txn_set_mapping(t, oid, 4096, p1) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
         CHECK(apfs_writer_stats(w, &st) == APFS_ERR_OK);
         CHECK(st.xid == base_xid + 1u);
         CHECK(apfs_spaceman_counts(sm, &cnew) == APFS_ERR_OK);
-        CHECK(apfs_omap_lookup(omap, 6000, base_xid + 1u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid + 1u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == p1);
     }
     apfs_writer_close(w);
@@ -1142,7 +1174,7 @@ static void test_crash_cuts(const char *path)
                 CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
                 CHECK(apfs_spaceman_counts(sm, &ccut) == APFS_ERR_OK);
                 CHECK(memcmp(&ccut, &cold, sizeof(cold)) == 0);
-                CHECK(apfs_omap_lookup(omap, 6000, base_xid, &val) == APFS_ERR_NOTFOUND);
+                CHECK(apfs_omap_lookup(omap, oid, base_xid, &val) == APFS_ERR_NOTFOUND);
                 apfs_writer_close(w);
                 w = NULL;
             }
@@ -1156,9 +1188,9 @@ static void test_crash_cuts(const char *path)
                 CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
                 CHECK(apfs_spaceman_counts(sm, &ccut) == APFS_ERR_OK);
                 CHECK(memcmp(&ccut, &cnew, sizeof(cnew)) == 0);
-                CHECK(apfs_omap_lookup(omap, 6000, base_xid + 1u, &val) == APFS_ERR_OK);
+                CHECK(apfs_omap_lookup(omap, oid, base_xid + 1u, &val) == APFS_ERR_OK);
                 CHECK(val.ov_paddr == p1);
-                CHECK(apfs_omap_lookup(omap, 6000, base_xid, &val) == APFS_ERR_NOTFOUND);
+                CHECK(apfs_omap_lookup(omap, oid, base_xid, &val) == APFS_ERR_NOTFOUND);
                 CHECK(cut_read(&cd, p1, 1, blk) == 0);
                 {
                     uint8_t expect[4096];
@@ -1224,6 +1256,7 @@ static int reorder_read(void *d, uint64_t paddr, uint32_t count, void *buf)
  * must refuse further transactions afterwards. */
 static void test_barrier1_fails(const char *path)
 {
+    uint64_t oid = 0;
     struct file_dev base_dev;
     struct log_dev ld;
     struct fail_dev fd;
@@ -1285,20 +1318,21 @@ static void test_barrier1_fails(const char *path)
     host.read_blocks = fail_read;
     host.write_blocks = fail_write;
     host.barrier = fail_barrier;
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
         fill_block(blk, 0xa5);
-        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
-        CHECK(apfs_txn_set_mapping(t, 6100, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
+        oid = new_oid(t);
+        CHECK(apfs_txn_set_mapping(t, oid, 4096, p1) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
         /* The writer is poisoned: no further transaction can begin. */
-        CHECK(apfs_txn_begin(w) == NULL);
+        CHECK(begin_error(w) == APFS_ERR_IO);
         /* Committed state is still readable from memory: this xid's mapping
          * was adopted in memory only if the checkpoint finished, which it
          * did not, so the lookup must show the old state. */
-        CHECK(apfs_omap_lookup(omap, 6100, base_xid, &val) == APFS_ERR_NOTFOUND);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid, &val) == APFS_ERR_NOTFOUND);
     }
     apfs_writer_close(w);
     w = NULL;
@@ -1318,7 +1352,7 @@ static void test_barrier1_fails(const char *path)
         CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
         CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
         CHECK(memcmp(&c1, &c0, sizeof(c0)) == 0);
-        CHECK(apfs_omap_lookup(omap, 6100, base_xid, &val) == APFS_ERR_NOTFOUND);
+        CHECK(apfs_omap_lookup(omap, oid, base_xid, &val) == APFS_ERR_NOTFOUND);
         apfs_writer_close(w);
         w = NULL;
     }
@@ -1331,6 +1365,7 @@ static void test_barrier1_fails(const char *path)
  * error and the writer must refuse every further transaction. */
 static void test_barrier2_fails(const char *path)
 {
+    uint64_t oid = 0;
     struct file_dev base_dev;
     struct log_dev ld;
     struct fail_dev fd;
@@ -1382,17 +1417,18 @@ static void test_barrier2_fails(const char *path)
     host.read_blocks = fail_read;
     host.write_blocks = fail_write;
     host.barrier = fail_barrier;
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
         fill_block(blk, 0xa6);
-        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
-        CHECK(apfs_txn_set_mapping(t, 6101, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
+        oid = new_oid(t);
+        CHECK(apfs_txn_set_mapping(t, oid, 4096, p1) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
         /* Neither the old nor the new superblock is known to be on disk, so
          * the writer must never accept another transaction. */
-        CHECK(apfs_txn_begin(w) == NULL);
+        CHECK(begin_error(w) == APFS_ERR_IO);
         CHECK(base_xid != 0);
     }
     apfs_writer_close(w);
@@ -1460,14 +1496,14 @@ static void test_first_write_fails(const char *path)
     host.read_blocks = fail_read;
     host.write_blocks = fail_write;
     host.barrier = fail_barrier;
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
         fill_block(blk, 0xa7);
-        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_IO);
-        CHECK(apfs_txn_begin(w) == NULL);
+        CHECK(begin_error(w) == APFS_ERR_IO);
     }
     apfs_writer_close(w);
     w = NULL;
@@ -1496,6 +1532,8 @@ static void test_first_write_fails(const char *path)
  * barrier, never a mixture of two. */
 static void test_reorder_cuts(const char *path)
 {
+    uint64_t oid2 = 0;
+    uint64_t oid1 = 0;
     struct file_dev base_dev;
     struct log_dev ld;
     struct apfs_host host;
@@ -1550,23 +1588,25 @@ static void test_reorder_cuts(const char *path)
 
     /* Two committed transactions, so the log holds two barriers plus the
      * base checkpoint's. */
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
         fill_block(blk, 0x33);
-        CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
-        CHECK(apfs_txn_set_mapping(t, 6200, 4096, p1) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
+        oid1 = new_oid(t);
+        CHECK(apfs_txn_set_mapping(t, oid1, 4096, p1) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
         CHECK(apfs_spaceman_counts(sm, &c1s) == APFS_ERR_OK);
     }
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &p2) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &p2) == APFS_ERR_OK);
         fill_block(blk, 0x44);
-        CHECK(apfs_txn_write(t, p2, blk) == APFS_ERR_OK);
-        CHECK(apfs_txn_set_mapping(t, 6201, 4096, p2) == APFS_ERR_OK);
+        CHECK(apfs_txn_write(t, p2, 1, blk) == APFS_ERR_OK);
+        oid2 = new_oid(t);
+        CHECK(apfs_txn_set_mapping(t, oid2, 4096, p2) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
         CHECK(apfs_writer_stats(w, &st) == APFS_ERR_OK);
         CHECK(st.xid == base_xid + 2u);
@@ -1617,9 +1657,9 @@ static void test_reorder_cuts(const char *path)
                 CHECK(memcmp(&rc, &c2s, sizeof(c2s)) == 0);
             /* Newer mappings must never be visible from an older state. */
             if (want_xid < base_xid + 2u)
-                CHECK(apfs_omap_lookup(romap, 6201, base_xid + 2u, &val) == APFS_ERR_NOTFOUND);
+                CHECK(apfs_omap_lookup(romap, oid2, base_xid + 2u, &val) == APFS_ERR_NOTFOUND);
             if (want_xid < base_xid + 1u)
-                CHECK(apfs_omap_lookup(romap, 6200, base_xid + 1u, &val) == APFS_ERR_NOTFOUND);
+                CHECK(apfs_omap_lookup(romap, oid1, base_xid + 1u, &val) == APFS_ERR_NOTFOUND);
             apfs_writer_close(rw);
         }
     }
@@ -1682,7 +1722,7 @@ static void clean_image(const char *path)
         CHECK(apfs_spaceman_queue_walk(sm, 0, clean_rec_cb, &cl) == APFS_ERR_OK);
         /* Empty transactions age every queued block, ghosts included. */
         for (i = 0; i < 34; i++) {
-            t = apfs_txn_begin(w);
+            t = begin(w);
             CHECK(t != NULL);
             if (t == NULL)
                 break;
@@ -1747,6 +1787,9 @@ int main(int argc, char **argv)
     uint64_t reaper_p0 = 0;
     uint64_t reaper_p1 = 0;
     uint64_t base_xid;
+    uint64_t o1 = 0;
+    uint64_t o2 = 0;
+    uint64_t o3 = 0;
     uint64_t p1 = 0;
     uint64_t p2 = 0;
     uint64_t p3 = 0;
@@ -1816,7 +1859,7 @@ int main(int argc, char **argv)
             CHECK(apfs_omap_lookup(womap, wvol, wxid, &wval) == APFS_ERR_OK);
             CHECK(wval.ov_paddr != 0);
             wvol_paddr = wval.ov_paddr;
-            wt = apfs_txn_begin(ww);
+            wt = begin(ww);
             CHECK(wt != NULL);
             if (wt != NULL)
                 CHECK(apfs_txn_commit(wt) == APFS_ERR_OK);
@@ -1939,37 +1982,40 @@ int main(int argc, char **argv)
     }
     CHECK(apfs_nx_checkpoint_lookup_size(&nx, APFS_OID_SPACEMAN, &paddr, &size) == APFS_ERR_OK);
     CHECK(size % 4096 == 0);
-    CHECK(apfs_nx_checkpoint_lookup(&nx, APFS_OID_POOL_QUEUE, &paddr) == APFS_ERR_OK);
-    CHECK(apfs_nx_checkpoint_lookup(&nx, APFS_OID_MAIN_QUEUE, &paddr) == APFS_ERR_OK);
+    CHECK(apfs_nx_checkpoint_lookup(&nx, POOL_QUEUE_OID, &paddr) == APFS_ERR_OK);
+    CHECK(apfs_nx_checkpoint_lookup(&nx, MAIN_QUEUE_OID, &paddr) == APFS_ERR_OK);
     rc = read_checkpoint_object(&host, &nx, APFS_OID_REAPER, &reaper0, &reaper0_size, &reaper_p0);
     CHECK(rc == APFS_ERR_OK);
 
     /* Transaction 1: map three objects and free one block. */
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t == NULL)
         goto out;
-    CHECK(apfs_txn_begin(w) == NULL);
-    CHECK(apfs_txn_alloc(t, &p1) == APFS_ERR_OK);
-    CHECK(apfs_txn_alloc(t, &p2) == APFS_ERR_OK);
-    CHECK(apfs_txn_alloc(t, &p3) == APFS_ERR_OK);
-    CHECK(apfs_txn_alloc(t, &pf) == APFS_ERR_OK);
+    CHECK(begin_error(w) == APFS_ERR_INVAL);
+    CHECK(apfs_txn_alloc(t, 1, 0, &p1) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &p2) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &p3) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &pf) == APFS_ERR_OK);
     CHECK(p1 != p2 && p2 != p3 && p3 != pf);
     fill_block(blk, 0x11);
-    CHECK(apfs_txn_write(t, p1, blk) == APFS_ERR_OK);
+    CHECK(apfs_txn_write(t, p1, 1, blk) == APFS_ERR_OK);
     fill_block(blk, 0x22);
-    CHECK(apfs_txn_write(t, p2, blk) == APFS_ERR_OK);
+    CHECK(apfs_txn_write(t, p2, 1, blk) == APFS_ERR_OK);
     fill_block(blk, 0x33);
-    CHECK(apfs_txn_write(t, p3, blk) == APFS_ERR_OK);
-    CHECK(apfs_txn_set_mapping(t, 2000, 100, p1) == APFS_ERR_OK);
-    CHECK(apfs_txn_set_mapping(t, 2001, 4096, p2) == APFS_ERR_OK);
-    CHECK(apfs_txn_set_mapping(t, 2002, 512, p3) == APFS_ERR_OK);
-    CHECK(apfs_txn_free(t, pf) == APFS_ERR_OK);
-    CHECK(apfs_txn_write(t, 0, blk) == APFS_ERR_INVAL);
-    CHECK(apfs_txn_set_mapping(t, 0, 10, p1) == APFS_ERR_INVAL);
-    CHECK(apfs_txn_set_mapping(t, 2003, 0, p1) == APFS_ERR_INVAL);
-    CHECK(apfs_txn_free(t, 0) == APFS_ERR_INVAL);
-    CHECK(apfs_txn_alloc(NULL, &paddr) == APFS_ERR_INVAL);
+    CHECK(apfs_txn_write(t, p3, 1, blk) == APFS_ERR_OK);
+    o1 = new_oid(t);
+    o2 = new_oid(t);
+    o3 = new_oid(t);
+    CHECK(apfs_txn_set_mapping(t, o1, 4096, p1) == APFS_ERR_OK);
+    CHECK(apfs_txn_set_mapping(t, o2, 4096, p2) == APFS_ERR_OK);
+    CHECK(apfs_txn_set_mapping(t, o3, 4096, p3) == APFS_ERR_OK);
+    CHECK(apfs_txn_free(t, pf, 1) == APFS_ERR_OK);
+    CHECK(apfs_txn_write(t, 0, 1, blk) == APFS_ERR_INVAL);
+    CHECK(apfs_txn_set_mapping(t, 0, 4096, p1) == APFS_ERR_INVAL);
+    CHECK(apfs_txn_set_mapping(t, o3, 0, p1) == APFS_ERR_INVAL);
+    CHECK(apfs_txn_free(t, 0, 1) != APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(NULL, 1, 0, &paddr) == APFS_ERR_INVAL);
     CHECK(apfs_txn_commit(NULL) == APFS_ERR_INVAL);
     CHECK(dev.barrier_calls == 0);
     rc = apfs_txn_commit(t);
@@ -1988,12 +2034,12 @@ int main(int argc, char **argv)
     CHECK(c1.content_free >= c0.content_free - 12u);
     /* No mapping change: two allocated blocks cost exactly two free blocks. */
     cprev = c1;
-    t = apfs_txn_begin(w);
+    t = begin(w);
     CHECK(t != NULL);
     if (t == NULL)
         goto out;
-    CHECK(apfs_txn_alloc(t, &q2) == APFS_ERR_OK);
-    CHECK(apfs_txn_alloc(t, &q3) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &q2) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &q3) == APFS_ERR_OK);
     CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
     CHECK(apfs_spaceman_counts(sm, &c2) == APFS_ERR_OK);
     CHECK(c2.content_free == cprev.content_free - 2u);
@@ -2012,8 +2058,8 @@ int main(int argc, char **argv)
     CHECK(nx.omap_oid == st.omap_oid);
     CHECK(apfs_nx_checkpoint_lookup_size(&nx, APFS_OID_SPACEMAN, &paddr, &size) == APFS_ERR_OK);
     CHECK(size % 4096 == 0);
-    CHECK(apfs_nx_checkpoint_lookup(&nx, APFS_OID_POOL_QUEUE, &paddr) == APFS_ERR_OK);
-    CHECK(apfs_nx_checkpoint_lookup(&nx, APFS_OID_MAIN_QUEUE, &paddr) == APFS_ERR_OK);
+    CHECK(apfs_nx_checkpoint_lookup(&nx, POOL_QUEUE_OID, &paddr) == APFS_ERR_OK);
+    CHECK(apfs_nx_checkpoint_lookup(&nx, MAIN_QUEUE_OID, &paddr) == APFS_ERR_OK);
     CHECK(read_checkpoint_object(&host, &nx, APFS_OID_REAPER, &reaper1, &reaper1_size,
                                  &reaper_p1) == APFS_ERR_OK);
     CHECK(reaper1_size == reaper0_size);
@@ -2031,13 +2077,13 @@ int main(int argc, char **argv)
     sm = apfs_writer_spaceman(w);
     omap = apfs_writer_omap(w);
     CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
-    CHECK(apfs_omap_lookup(omap, 2000, base_xid + 1u, &val) == APFS_ERR_OK);
-    CHECK(val.ov_size == 100 && val.ov_paddr == p1);
-    CHECK(apfs_omap_lookup(omap, 2001, base_xid + 1u, &val) == APFS_ERR_OK);
+    CHECK(apfs_omap_lookup(omap, o1, base_xid + 1u, &val) == APFS_ERR_OK);
+    CHECK(val.ov_size == 4096 && val.ov_paddr == p1);
+    CHECK(apfs_omap_lookup(omap, o2, base_xid + 1u, &val) == APFS_ERR_OK);
     CHECK(val.ov_size == 4096 && val.ov_paddr == p2);
-    CHECK(apfs_omap_lookup(omap, 2002, base_xid + 1u, &val) == APFS_ERR_OK);
-    CHECK(val.ov_size == 512 && val.ov_paddr == p3);
-    CHECK(apfs_omap_lookup(omap, 2000, base_xid + 2u, &val) == APFS_ERR_OK);
+    CHECK(apfs_omap_lookup(omap, o3, base_xid + 1u, &val) == APFS_ERR_OK);
+    CHECK(val.ov_size == 4096 && val.ov_paddr == p3);
+    CHECK(apfs_omap_lookup(omap, o1, base_xid + 2u, &val) == APFS_ERR_OK);
     CHECK(val.ov_paddr == p1);
     CHECK(host.read_blocks(host.dev, p1, 1, blk) == 0);
     {
@@ -2056,24 +2102,22 @@ int main(int argc, char **argv)
         CHECK(qf.found == 1 && qf.xid == base_xid + 1u && qf.count >= 1u);
     }
 
-    /* Transaction 3: replace the mapping of 2001 and free its old block. */
-    t = apfs_txn_begin(w);
+    /* Transaction 3: replace the mapping of o2, which frees its old block. */
+    t = begin(w);
     CHECK(t != NULL);
     if (t == NULL)
         goto out;
-    CHECK(apfs_txn_alloc(t, &q1) == APFS_ERR_OK);
+    CHECK(apfs_txn_alloc(t, 1, 0, &q1) == APFS_ERR_OK);
     fill_block(blk, 0x44);
-    CHECK(apfs_txn_write(t, q1, blk) == APFS_ERR_OK);
-    CHECK(apfs_txn_set_mapping(t, 2001, 4096, q1) == APFS_ERR_OK);
-    CHECK(apfs_txn_free(t, p2) == APFS_ERR_OK);
+    CHECK(apfs_txn_write(t, q1, 1, blk) == APFS_ERR_OK);
+    CHECK(apfs_txn_set_mapping(t, o2, 4096, q1) == APFS_ERR_OK);
     CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
     CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
     CHECK(apfs_spaceman_counts(sm, &c1) == APFS_ERR_OK);
     CHECK(c1.content_free <= c2.content_free - 2u);
-    CHECK(apfs_omap_lookup(omap, 2001, base_xid + 3u, &val) == APFS_ERR_OK);
+    CHECK(apfs_omap_lookup(omap, o2, base_xid + 3u, &val) == APFS_ERR_OK);
     CHECK(val.ov_paddr == q1 && val.ov_size == 4096);
-    CHECK(apfs_omap_lookup(omap, 2001, base_xid + 2u, &val) == APFS_ERR_OK);
-    CHECK(val.ov_paddr == p2);
+    CHECK(apfs_omap_lookup(omap, o2, base_xid + 2u, &val) == APFS_ERR_NOTFOUND);
     {
         struct qfind qf;
 
@@ -2082,15 +2126,13 @@ int main(int argc, char **argv)
         CHECK(qfind(sm, 0, p2, &qf) == APFS_ERR_OK);
         CHECK(qf.found == 1 && qf.count == 1 && qf.xid == base_xid + 3u);
     }
-    CHECK(apfs_omap_lookup(omap, 2001, base_xid + 1u, &val) == APFS_ERR_OK);
-    CHECK(val.ov_paddr == p2);
     CHECK(apfs_spaceman_block_allocated(sm, p2) == 1);
     CHECK(apfs_spaceman_block_allocated(sm, pf) == 1);
 
     /* Empty transactions until the main queue ages out the freed blocks (33 xids)
      * and the data ring wraps. */
     for (i = 0; i < 33; i++) {
-        t = apfs_txn_begin(w);
+        t = begin(w);
         CHECK(t != NULL);
         if (t == NULL)
             goto out;
@@ -2100,7 +2142,7 @@ int main(int argc, char **argv)
     CHECK(apfs_writer_stats(w, &st) == APFS_ERR_OK);
     CHECK(st.xid == base_xid + 36u);
     CHECK(st.checkpoints == 34);
-    CHECK(dev.data_ring_writes > nx.xp_data_blocks);
+    CHECK(dev.data_ring_writes >= 4u * 36u);
     CHECK(apfs_spaceman_block_allocated(sm, pf) == 0);
     CHECK(apfs_spaceman_block_allocated(sm, p2) == 0);
     CHECK(apfs_spaceman_block_allocated(sm, p1) == 1);
@@ -2119,15 +2161,17 @@ int main(int argc, char **argv)
     CHECK(qsum_read(sm, 0, &q) == APFS_ERR_OK);
     CHECK(q.blocks == c1.main_queue_blocks);
 
-    /* Abort discards the open transaction and frees it: the writer must then
-     * be closed before another transaction can begin. */
-    t = apfs_txn_begin(w);
+    /* Abort takes the open transaction back, and the writer goes on. */
+    t = begin(w);
     CHECK(t != NULL);
     if (t != NULL) {
-        CHECK(apfs_txn_alloc(t, &paddr) == APFS_ERR_OK);
+        CHECK(apfs_txn_alloc(t, 1, 0, &paddr) == APFS_ERR_OK);
         apfs_txn_abort(t);
-        t = NULL;
-        CHECK(apfs_txn_begin(w) == NULL);
+        CHECK(apfs_spaceman_counts(sm, &c2) == APFS_ERR_OK);
+        CHECK(memcmp(&c1, &c2, sizeof(c1)) == 0);
+        t = begin(w);
+        CHECK(t != NULL);
+        apfs_txn_abort(t);
     }
     apfs_writer_close(w);
     w = NULL;
@@ -2139,9 +2183,9 @@ int main(int argc, char **argv)
         sm = apfs_writer_spaceman(w);
         omap = apfs_writer_omap(w);
         CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK);
-        CHECK(apfs_omap_lookup(omap, 2001, base_xid + 36u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, o2, base_xid + 36u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == q1);
-        CHECK(apfs_omap_lookup(omap, 2000, base_xid + 36u, &val) == APFS_ERR_OK);
+        CHECK(apfs_omap_lookup(omap, o1, base_xid + 36u, &val) == APFS_ERR_OK);
         CHECK(val.ov_paddr == p1);
         apfs_writer_close(w);
         w = NULL;

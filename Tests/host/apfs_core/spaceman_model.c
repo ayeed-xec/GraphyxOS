@@ -13,10 +13,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define BLOCK 4096u
 #define HEAP_MAGIC 0x68656170u
 
+static uint64_t g_next_oid = 1027;
 static int g_pass;
 static int g_fail;
 static uint64_t g_heap_live;
@@ -41,9 +43,16 @@ struct heap_hdr {
     uint32_t pad;
 };
 
+/* The number of allocations left before one fails; negative: none fails. */
+static long g_heap_fail = -1;
+
 static void *host_alloc(size_t n)
 {
-    struct heap_hdr *h = malloc(sizeof(*h) + (n == 0 ? 1 : n));
+    struct heap_hdr *h;
+
+    if (g_heap_fail >= 0 && g_heap_fail-- == 0)
+        return NULL;
+    h = malloc(sizeof(*h) + (n == 0 ? 1 : n));
     if (h == NULL)
         return NULL;
     h->size = n;
@@ -69,6 +78,13 @@ static void host_free(void *p, size_t n)
     h->magic = 0;
     g_heap_live--;
     free(h);
+}
+
+static void host_free_if(uint8_t **p, uint32_t n)
+{
+    if (*p != NULL)
+        host_free(*p, n);
+    *p = NULL;
 }
 
 static int host_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
@@ -824,6 +840,26 @@ static void mq_clear(struct mqueue *q)
     memset(q, 0, sizeof(*q));
 }
 
+static void mq_copy(struct mqueue *to, const struct mqueue *from)
+{
+    uint32_t i;
+    uint32_t r;
+
+    memset(to, 0, sizeof(*to));
+    for (i = 0; i < from->n; i++) {
+        for (r = 0; r < from->groups[i].nruns; r++)
+            mq_push(to, from->groups[i].xid, from->groups[i].runs[r].paddr,
+                    from->groups[i].runs[r].count);
+    }
+}
+
+static void model_copy(struct model *to, const struct model *from)
+{
+    *to = *from;
+    mq_copy(&to->mainq, &from->mainq);
+    mq_copy(&to->poolq, &from->poolq);
+}
+
 static void model_begin(struct model *m, uint64_t xid)
 {
     if (m->mainq.blocks * 32u > m->blocks) {
@@ -1055,6 +1091,7 @@ static void test_random(uint64_t ops)
     uint64_t ring_start;
     uint64_t xid = 0;
     uint64_t done = 0;
+    uint64_t aborts = 0;
     uint64_t i;
     uint32_t j;
     int rc;
@@ -1079,9 +1116,14 @@ static void test_random(uint64_t ops)
     }
     g_rng = 0x51ed270b2f41ull;
     while (done < ops) {
+        struct model before;
+        struct apfs_sm_counts was;
         uint32_t acts;
         uint32_t a;
+        const int give_up = rnd(4u) == 0;
         xid++;
+        model_copy(&before, &m);
+        CHECK(apfs_spaceman_counts(sm, &was) == APFS_ERR_OK, "counts before");
         model_begin(&m, xid);
         rc = apfs_spaceman_begin(sm, xid);
         CHECK(rc == APFS_ERR_OK, "begin %llu rc %d", (unsigned long long)xid, rc);
@@ -1236,6 +1278,22 @@ static void test_random(uint64_t ops)
                 }
             }
         }
+        done += (uint64_t)acts + 2u;
+        if (give_up) {
+            /* An abort leaves what was there before begin, and the xid can be used again. */
+            apfs_spaceman_abort(sm);
+            mq_clear(&m.mainq);
+            mq_clear(&m.poolq);
+            m = before;
+            CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK && memcmp(&c, &was, sizeof(c)) == 0,
+                  "abort of xid %llu restores the counts", (unsigned long long)xid);
+            model_verify(&m, sm, xid);
+            xid--;
+            aborts++;
+            continue;
+        }
+        mq_clear(&before.mainq);
+        mq_clear(&before.poolq);
         ring_step(&ring, ring_start, expbm);
         rc = apfs_spaceman_end(sm, bmb);
         CHECK(rc == APFS_ERR_OK, "end xid %llu rc %d", (unsigned long long)xid, rc);
@@ -1249,8 +1307,8 @@ static void test_random(uint64_t ops)
         CHECK(c.pool_bitmap_xid == xid, "bitmap xid %llu at xid %llu",
               (unsigned long long)c.pool_bitmap_xid, (unsigned long long)xid);
         model_verify(&m, sm, xid);
-        done += (uint64_t)acts + 2u;
     }
+    CHECK(ops < 1000 || aborts > 100, "only %llu aborts", (unsigned long long)aborts);
 
     /* Drain: free everything live in one transaction, then let the queues release. */
     xid++;
@@ -1439,7 +1497,7 @@ static void test_cab_container(void)
         goto out;
     CHECK(apfs_spaceman_begin(sm1, 1) == APFS_ERR_OK, "begin 1");
     CHECK(apfs_spaceman_alloc(sm1, 1, 0, &p) == APFS_ERR_OK, "content alloc");
-    CHECK(apfs_spaceman_finish(sm1, 1, &obj, &bytes) == APFS_ERR_OK, "finish 1");
+    CHECK(apfs_spaceman_finish(sm1, 1, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish 1");
     CHECK(bytes == g.sm_bytes, "sm bytes %u expected %u", bytes, g.sm_bytes);
     CHECK(apfs_spaceman_counts(sm1, &c0) == APFS_ERR_OK, "counts 1");
     CHECK(c0.pool_blocks == g.pool_blocks, "pool blocks");
@@ -1466,10 +1524,12 @@ static void test_cab_container(void)
     if (sm2 != NULL) {
         CHECK(apfs_spaceman_begin(sm2, 2) == APFS_ERR_OK, "begin 2");
         CHECK(apfs_spaceman_alloc(sm2, 1, 0, &p) == APFS_ERR_OK, "content alloc 2");
-        CHECK(apfs_spaceman_finish(sm2, 2, &obj, &bytes) == APFS_ERR_OK, "finish 2 CAB");
+        CHECK(apfs_spaceman_finish(sm2, 2, &g_next_oid, &obj, &bytes) == APFS_ERR_OK,
+              "finish 2 CAB");
         CHECK(apfs_spaceman_counts(sm2, &c2) == APFS_ERR_OK, "counts 2");
-        CHECK(c2.pool_queue_blocks == 524 && c2.oldest_pool_xid == 2,
-              "old CIBs and CABs queued: q %llu oldest %llu",
+        /* One chunk changed: its bitmap, its CIB and the CAB above it, as on macOS (B.2). */
+        CHECK(c2.pool_queue_blocks == 3 && c2.oldest_pool_xid == 2,
+              "old bitmap, CIB and CAB queued: q %llu oldest %llu",
               (unsigned long long)c2.pool_queue_blocks, (unsigned long long)c2.oldest_pool_xid);
         CHECK(apfs_spaceman_check(sm2) == APFS_ERR_OK, "check 2");
         CHECK(apfs_spaceman_queue_walk(sm2, 1, cab_q_cb, &cq) == APFS_ERR_OK, "walk q");
@@ -1496,16 +1556,18 @@ static void test_cab_container(void)
     if (sm3 != NULL) {
         for (xid = 3; xid <= 42; xid++) {
             CHECK(apfs_spaceman_begin(sm3, xid) == APFS_ERR_OK, "empty begin");
-            CHECK(apfs_spaceman_finish(sm3, xid, &obj, &bytes) == APFS_ERR_OK, "empty finish");
+            CHECK(apfs_spaceman_finish(sm3, xid, &g_next_oid, &obj, &bytes) == APFS_ERR_OK,
+                  "empty finish");
             host_free(obj, bytes);
             obj = NULL;
         }
         CHECK(apfs_spaceman_counts(sm3, &c3) == APFS_ERR_OK, "counts after aging");
-        CHECK(c3.oldest_pool_xid == 2 && c3.pool_queue_blocks == 524,
+        CHECK(c3.oldest_pool_xid == 2 && c3.pool_queue_blocks == 3,
               "pool queue not aged on CAB container: oldest %llu q %llu",
               (unsigned long long)c3.oldest_pool_xid, (unsigned long long)c3.pool_queue_blocks);
         CHECK(apfs_spaceman_begin(sm3, 43) == APFS_ERR_OK, "begin final");
-        CHECK(apfs_spaceman_finish(sm3, 43, &obj, &bytes) == APFS_ERR_OK, "finish final");
+        CHECK(apfs_spaceman_finish(sm3, 43, &g_next_oid, &obj, &bytes) == APFS_ERR_OK,
+              "finish final");
         CHECK(apfs_spaceman_counts(sm3, &c3) == APFS_ERR_OK, "counts final");
         if (obj != NULL) {
             CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm4) == APFS_ERR_OK,
@@ -1538,6 +1600,623 @@ out:
     free(disk.b);
 }
 
+/* A sparse disk of 4 KiB blocks. Most bitmaps of a large container are all ones, so a block of
+   one repeated byte takes no memory of its own. */
+#define DISK_SLOTS (1u << 18)
+
+struct big_block {
+    uint64_t paddr;
+    uint8_t *data; /* NULL: every byte is fill */
+    uint8_t fill;
+    uint8_t used;
+};
+
+struct big_disk {
+    struct big_block *slot;
+    uint64_t reads;
+    uint64_t writes;
+    long fail; /* I/O calls left before one fails; negative: none */
+};
+
+static struct big_block *big_slot(struct big_disk *d, uint64_t paddr)
+{
+    uint64_t i = (paddr * 0x9e3779b97f4a7c15ull) >> 46;
+
+    while (d->slot[i].used && d->slot[i].paddr != paddr)
+        i = (i + 1u) % DISK_SLOTS;
+    return &d->slot[i];
+}
+
+static int big_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
+{
+    struct big_disk *d = dev;
+    uint32_t i;
+
+    if (d->fail >= 0 && d->fail-- == 0)
+        return 1;
+    d->reads++;
+    for (i = 0; i < count; i++) {
+        const struct big_block *b = big_slot(d, paddr + i);
+        uint8_t *to = (uint8_t *)buf + (size_t)i * BLOCK;
+
+        if (b->used && b->data != NULL)
+            memcpy(to, b->data, BLOCK);
+        else
+            memset(to, b->used ? b->fill : 0, BLOCK);
+    }
+    return 0;
+}
+
+static int big_write(void *dev, uint64_t paddr, uint32_t count, const void *buf)
+{
+    struct big_disk *d = dev;
+    uint32_t i;
+
+    if (d->fail >= 0 && d->fail-- == 0)
+        return 1;
+    d->writes++;
+    for (i = 0; i < count; i++) {
+        struct big_block *b = big_slot(d, paddr + i);
+        const uint8_t *from = (const uint8_t *)buf + (size_t)i * BLOCK;
+
+        b->used = 1;
+        b->paddr = paddr + i;
+        b->fill = from[0];
+        if (memcmp(from, from + 1, BLOCK - 1u) == 0) {
+            free(b->data);
+            b->data = NULL;
+            continue;
+        }
+        if (b->data == NULL)
+            b->data = xrealloc(NULL, BLOCK);
+        memcpy(b->data, from, BLOCK);
+    }
+    return 0;
+}
+
+static void big_open(struct big_disk *d, struct apfs_host *host)
+{
+    memset(d, 0, sizeof(*d));
+    d->slot = calloc(DISK_SLOTS, sizeof(*d->slot));
+    if (d->slot == NULL)
+        exit(2);
+    d->fail = -1;
+    memset(host, 0, sizeof(*host));
+    host->dev = d;
+    host->block_size = BLOCK;
+    host->read_blocks = big_read;
+    host->write_blocks = big_write;
+    host->alloc = host_alloc;
+    host->free = host_free;
+}
+
+static void big_close(struct big_disk *d)
+{
+    size_t i;
+
+    for (i = 0; i < DISK_SLOTS; i++)
+        free(d->slot[i].data);
+    free(d->slot);
+}
+
+static double seconds(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+}
+
+struct reload {
+    struct apfs_spaceman *to;
+    int pool;
+    int rc;
+};
+
+static int reload_cb(void *arg, uint64_t xid, uint64_t paddr, uint64_t count)
+{
+    struct reload *r = arg;
+
+    r->rc = apfs_spaceman_queue_load(r->to, r->pool, xid, paddr, count);
+    return r->rc;
+}
+
+/* Opens what finish wrote, with the queues of the space manager that wrote it. */
+static int reload(struct apfs_host *host, uint64_t blocks, const struct apfs_spaceman_options *opt,
+                  const struct apfs_spaceman *from, const uint8_t *obj, uint32_t bytes,
+                  struct apfs_spaceman **out)
+{
+    struct reload r = {NULL, 1, 0};
+    int rc = apfs_spaceman_create(host, BLOCK, blocks, opt, &r.to);
+
+    if (rc == APFS_ERR_OK)
+        rc = apfs_spaceman_load(r.to, obj, bytes);
+    if (rc == APFS_ERR_OK)
+        rc = apfs_spaceman_queue_walk(from, 1, reload_cb, &r);
+    r.pool = 0;
+    if (rc == APFS_ERR_OK)
+        rc = apfs_spaceman_queue_walk(from, 0, reload_cb, &r);
+    if (rc == APFS_ERR_OK)
+        rc = apfs_spaceman_load_done(r.to);
+    if (rc != APFS_ERR_OK) {
+        apfs_spaceman_destroy(r.to);
+        r.to = NULL;
+    }
+    *out = r.to;
+    return rc;
+}
+
+/* An 8 TiB container with one free block in every 64th chunk: the search has to pass full
+   chunks without reading their bitmaps, and must not hold all of them in memory. */
+static void test_nearly_full(void)
+{
+    const uint64_t blocks = 2147483648ull;
+    const struct apfs_spaceman_options opt = {8, 0};
+    const uint64_t part = blocks / 32u;
+    struct apfs_spaceman *sm = NULL;
+    struct apfs_spaceman *again = NULL;
+    struct apfs_sm_counts c;
+    struct big_disk disk;
+    struct apfs_host host;
+    uint8_t *obj = NULL;
+    uint32_t bytes = 0;
+    uint64_t xid = 1;
+    uint64_t p = 0;
+    uint64_t at;
+    uint64_t reads;
+    uint64_t live;
+    uint32_t got = 0;
+    double start;
+    int rc;
+
+    big_open(&disk, &host);
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm) == APFS_ERR_OK, "create 8 TiB");
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK, "counts");
+    for (at = c.content_start; at < blocks; at += part, xid++) {
+        const uint64_t n = blocks - at < part ? blocks - at : part;
+
+        host_free_if(&obj, bytes);
+        CHECK(apfs_spaceman_begin(sm, xid) == APFS_ERR_OK, "begin fill");
+        CHECK(apfs_spaceman_alloc(sm, n, 0, &p) == APFS_ERR_OK && p == at,
+              "one run across %llu chunks", (unsigned long long)(n / 32768u));
+        CHECK(apfs_spaceman_finish(sm, xid, &g_next_oid, &obj, &bytes) == APFS_ERR_OK,
+              "finish fill");
+    }
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK && c.content_free == 0, "full");
+    host_free_if(&obj, bytes);
+    CHECK(apfs_spaceman_begin(sm, xid) == APFS_ERR_OK, "begin free");
+    for (at = 64u * 32768u + 77u; at < blocks; at += 64u * 32768u)
+        CHECK(apfs_spaceman_free(sm, at, 1) == APFS_ERR_OK, "free one of a chunk");
+    CHECK(apfs_spaceman_finish(sm, xid, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish free");
+    xid += APFS_SM_AGE;
+    host_free_if(&obj, bytes);
+    CHECK(apfs_spaceman_begin(sm, xid) == APFS_ERR_OK, "begin release");
+    CHECK(apfs_spaceman_finish(sm, xid, &g_next_oid, &obj, &bytes) == APFS_ERR_OK,
+          "finish release");
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK && c.content_free == 1023, "%llu holes",
+          (unsigned long long)c.content_free);
+
+    live = g_heap_live;
+    disk.reads = 0;
+    start = seconds();
+    rc = reload(&host, blocks, &opt, sm, obj, bytes, &again);
+    CHECK(rc == APFS_ERR_OK, "reopen rc %d", rc);
+    printf("spaceman_model: open 8 TiB nearly full: %.3f ms, %llu reads\n",
+           (seconds() - start) * 1e3, (unsigned long long)disk.reads);
+    CHECK(disk.reads < 600, "open read %llu blocks: CIBs, CABs and the pool bitmap",
+          (unsigned long long)disk.reads);
+    if (again != NULL) {
+        xid++;
+        CHECK(apfs_spaceman_begin(again, xid) == APFS_ERR_OK, "begin alloc");
+        disk.reads = 0;
+        start = seconds();
+        while ((rc = apfs_spaceman_alloc(again, 1, 0, &p)) == APFS_ERR_OK) {
+            got++;
+            CHECK(p % (64u * 32768u) == 77u, "hole at %llu", (unsigned long long)p);
+        }
+        printf("spaceman_model: %u single blocks from 1023 holes: %.3f ms, %llu reads\n", got,
+               (seconds() - start) * 1e3, (unsigned long long)disk.reads);
+        CHECK(rc == APFS_ERR_NOSPACE && got == 1023, "took %u rc %d", got, rc);
+        CHECK(disk.reads == 1023, "one bitmap read for each chunk with a hole: %llu",
+              (unsigned long long)disk.reads);
+        apfs_spaceman_abort(again);
+        CHECK(apfs_spaceman_counts(again, &c) == APFS_ERR_OK && c.content_free == 1023,
+              "abort gives the holes back");
+        CHECK(apfs_spaceman_begin(again, xid) == APFS_ERR_OK, "the same xid again");
+        reads = disk.reads;
+        CHECK(apfs_spaceman_alloc(again, 2, 0, &p) == APFS_ERR_NOSPACE, "no hole of two");
+        CHECK(apfs_spaceman_alloc(again, 2, 0, &p) == APFS_ERR_NOSPACE, "no hole of two again");
+        CHECK(disk.reads - reads < 3100, "a search that fails twice read %llu",
+              (unsigned long long)(disk.reads - reads));
+        apfs_spaceman_abort(again);
+        CHECK(apfs_spaceman_check(again) == APFS_ERR_OK, "check, with every bitmap read");
+        CHECK(g_heap_live - live < 1024u, "%llu allocations stay after reading every bitmap",
+              (unsigned long long)(g_heap_live - live));
+        apfs_spaceman_destroy(again);
+    }
+    host_free_if(&obj, bytes);
+    apfs_spaceman_destroy(sm);
+    big_close(&disk);
+    CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu", (unsigned long long)g_heap_live);
+}
+
+/* A run may start in one chunk and end in another, and the bits of the wrong chunk stay. */
+static void test_runs_across_chunks(void)
+{
+    const struct apfs_spaceman_options opt = {8, 0};
+    struct apfs_spaceman *sm = NULL;
+    uint64_t bmb[4];
+    uint64_t p = 0;
+    uint64_t start;
+
+    CHECK(apfs_spaceman_create(&g_host, BLOCK, 5u * 32768u, &opt, &sm) == APFS_ERR_OK, "create");
+    CHECK(apfs_spaceman_begin(sm, 1) == APFS_ERR_OK, "begin");
+    CHECK(apfs_spaceman_alloc(sm, 5u * 32768u - 42u, 0, &start) == APFS_ERR_OK && start == 42u,
+          "all of it at %llu", (unsigned long long)start);
+    /* Holes: 10 at the end of chunk 0 and 20 at the start of chunk 1; chunk 3 with the ends of
+       its neighbours. */
+    CHECK(apfs_spaceman_free(sm, 32758u, 30u) == APFS_ERR_OK, "free 30 across a border");
+    CHECK(apfs_spaceman_free(sm, 3u * 32768u - 5u, 32768u + 9u) == APFS_ERR_OK, "free a chunk");
+    CHECK(apfs_spaceman_end(sm, bmb) == APFS_ERR_OK, "end");
+    CHECK(apfs_spaceman_begin(sm, 40) == APFS_ERR_OK, "begin 40");
+    CHECK(apfs_spaceman_alloc(sm, 32768u + 10u, 0, &p) == APFS_ERR_NOSPACE, "one too many");
+    CHECK(apfs_spaceman_alloc(sm, 32768u + 9u, 0, &p) == APFS_ERR_OK && p == 3u * 32768u - 5u,
+          "over three chunks: %llu", (unsigned long long)p);
+    CHECK(apfs_spaceman_owned(sm, p, 32768u + 9u) == 1, "owned");
+    CHECK(apfs_spaceman_owned(sm, p - 1u, 2) == 0, "the block before is older");
+    CHECK(apfs_spaceman_alloc(sm, 31u, 0, &p) == APFS_ERR_NOSPACE, "no 31");
+    CHECK(apfs_spaceman_alloc(sm, 30u, 0, &p) == APFS_ERR_OK && p == 32758u, "over two: %llu",
+          (unsigned long long)p);
+    CHECK(apfs_spaceman_free(sm, p, 1) == APFS_ERR_OK && apfs_spaceman_owned(sm, p, 1) == 0,
+          "a freed block is not owned");
+    CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "check");
+    apfs_spaceman_abort(sm);
+    CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "check after abort");
+    CHECK(apfs_spaceman_owned(sm, 32758u, 1) == 0, "nothing is owned between transactions");
+    apfs_spaceman_destroy(sm);
+    CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu", (unsigned long long)g_heap_live);
+}
+
+/* A transaction that frees more scattered blocks than the queue tree may hold: the commit gives
+   the oldest xids back instead of writing a tree over its node limit. */
+static void test_queue_limit(void)
+{
+    const uint64_t blocks = 262144; /* 1 GiB: 8 chunks, 116 nodes */
+    const struct apfs_spaceman_options opt = {8, 0};
+    struct apfs_spaceman *sm = NULL;
+    struct apfs_spaceman *again = NULL;
+    struct apfs_sm_geom g;
+    struct apfs_sm_counts c;
+    struct big_disk disk;
+    struct apfs_host host;
+    uint8_t *obj = NULL;
+    uint32_t bytes = 0;
+    uint64_t records = 0;
+    uint64_t p = 0;
+    uint64_t i;
+    double start;
+
+    CHECK(apfs_sm_geometry(BLOCK, blocks, &g) == APFS_ERR_OK, "geometry");
+    CHECK(apfs_sm_queue_tree_nodes(BLOCK, 0) == 1 && apfs_sm_queue_tree_nodes(BLOCK, 142) == 1 &&
+              apfs_sm_queue_tree_nodes(BLOCK, 143) == 3 &&
+              apfs_sm_queue_tree_nodes(BLOCK, 145) == 3 &&
+              apfs_sm_queue_tree_nodes(BLOCK, 142u * 144u) == 143 &&
+              apfs_sm_queue_tree_nodes(BLOCK, 142u * 144u + 1u) == 146,
+          "nodes of a packed queue tree");
+    big_open(&disk, &host);
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm) == APFS_ERR_OK, "create");
+    CHECK(apfs_spaceman_begin(sm, 1) == APFS_ERR_OK, "begin 1");
+    CHECK(apfs_spaceman_alloc(sm, 200000, 0, &p) == APFS_ERR_OK, "alloc");
+    CHECK(apfs_spaceman_free(sm, p + 199990u, 2) == APFS_ERR_OK, "free 2");
+    CHECK(apfs_spaceman_finish(sm, 1, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish 1");
+    host_free_if(&obj, bytes);
+    CHECK(apfs_spaceman_begin(sm, 2) == APFS_ERR_OK, "begin 2");
+    /* In an order that is neither up nor down. */
+    start = seconds();
+    for (i = 0; i < 90000u; i++) {
+        const uint64_t k = i * 48611u % 90000u;
+
+        if (apfs_spaceman_free(sm, p + 2u * k, 1) != APFS_ERR_OK)
+            break;
+    }
+    CHECK(i == 90000u, "free %llu", (unsigned long long)i);
+    printf("spaceman_model: 90000 scattered frees: %.3f ms\n", (seconds() - start) * 1e3);
+    CHECK(apfs_spaceman_queue_records(sm, 0, &records) == APFS_ERR_OK && records == 90001u,
+          "%llu records", (unsigned long long)records);
+    CHECK(apfs_spaceman_check(sm) == APFS_ERR_OK, "check");
+    CHECK(apfs_spaceman_finish(sm, 2, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish 2");
+    CHECK(apfs_spaceman_queue_records(sm, 0, &records) == APFS_ERR_OK &&
+              apfs_sm_queue_tree_nodes(BLOCK, records) <= g.main_node_limit,
+          "%llu records left", (unsigned long long)records);
+    CHECK(apfs_spaceman_counts(sm, &c) == APFS_ERR_OK && c.content_allocated == 200000u - 90002u,
+          "allocated %llu", (unsigned long long)c.content_allocated);
+    CHECK(reload(&host, blocks, &opt, sm, obj, bytes, &again) == APFS_ERR_OK, "reopen");
+    if (again != NULL) {
+        CHECK(apfs_spaceman_check(again) == APFS_ERR_OK, "check reopened");
+        apfs_spaceman_destroy(again);
+    }
+    host_free_if(&obj, bytes);
+    apfs_spaceman_destroy(sm);
+    big_close(&disk);
+    CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu", (unsigned long long)g_heap_live);
+}
+
+/* Frees, allocations and a commit with every allocation and every I/O call failing in turn. An
+   error before finish is taken back by abort; an error in finish ends the space manager. */
+static void test_failures(void)
+{
+    const uint64_t blocks = 4u * 32768u;
+    const struct apfs_spaceman_options opt = {8, 0};
+    struct apfs_spaceman *sm = NULL;
+    struct apfs_sm_counts was;
+    struct apfs_sm_counts c;
+    struct big_disk disk;
+    struct apfs_host host;
+    uint8_t *obj = NULL;
+    uint32_t bytes = 0;
+    uint64_t base = 0;
+    uint64_t p = 0;
+    long n;
+    int kind;
+    int failed_early = 0;
+    int failed_late = 0;
+
+    big_open(&disk, &host);
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm) == APFS_ERR_OK, "create");
+    CHECK(apfs_spaceman_begin(sm, 1) == APFS_ERR_OK, "begin 1");
+    CHECK(apfs_spaceman_alloc(sm, 100000, 0, &base) == APFS_ERR_OK, "alloc");
+    CHECK(apfs_spaceman_free(sm, base + 1000u, 40000) == APFS_ERR_OK, "free");
+    CHECK(apfs_spaceman_finish(sm, 1, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish 1");
+    for (kind = 0; kind < 2; kind++) {
+        for (n = 0; n < 2000; n++) {
+            struct apfs_spaceman *t = NULL;
+            uint8_t *obj2 = NULL;
+            uint32_t bytes2 = 0;
+            int rc;
+
+            CHECK(reload(&host, blocks, &opt, sm, obj, bytes, &t) == APFS_ERR_OK, "reopen");
+            if (t == NULL)
+                break;
+            CHECK(apfs_spaceman_counts(t, &was) == APFS_ERR_OK, "counts");
+            if (kind == 0)
+                g_heap_fail = n;
+            else
+                disk.fail = n;
+            rc = apfs_spaceman_begin(t, 2); /* releases the 40000 by amount */
+            if (rc == APFS_ERR_OK) {
+                rc = apfs_spaceman_alloc(t, 35000, 0, &p);
+                if (rc == APFS_ERR_OK)
+                    rc = apfs_spaceman_free(t, base, 7);
+                if (rc == APFS_ERR_OK)
+                    rc = apfs_spaceman_free(t, p + 5u, 7);
+                if (rc != APFS_ERR_OK)
+                    apfs_spaceman_abort(t);
+            }
+            if (rc != APFS_ERR_OK) {
+                failed_early++;
+                g_heap_fail = -1;
+                disk.fail = -1;
+                CHECK(rc == (kind == 0 ? APFS_ERR_NOMEM : APFS_ERR_IO), "rc %d", rc);
+                CHECK(apfs_spaceman_counts(t, &c) == APFS_ERR_OK &&
+                          memcmp(&c, &was, sizeof(c)) == 0,
+                      "counts after failure %ld of kind %d", n, kind);
+                CHECK(apfs_spaceman_check(t) == APFS_ERR_OK, "check after failure %ld", n);
+                CHECK(apfs_spaceman_begin(t, 2) == APFS_ERR_OK, "begin after failure %ld", n);
+                CHECK(apfs_spaceman_alloc(t, 35000, 0, &p) == APFS_ERR_OK, "alloc after it");
+                apfs_spaceman_destroy(t);
+                continue;
+            }
+            rc = apfs_spaceman_finish(t, 2, &g_next_oid, &obj2, &bytes2);
+            g_heap_fail = -1;
+            disk.fail = -1;
+            if (rc != APFS_ERR_OK) {
+                failed_late++;
+                CHECK(obj2 == NULL, "no object after an error");
+                CHECK(apfs_spaceman_begin(t, 3) == APFS_ERR_INVAL, "ended by an error of finish");
+            }
+            host_free_if(&obj2, bytes2);
+            apfs_spaceman_destroy(t);
+            if (rc == APFS_ERR_OK)
+                break;
+        }
+    }
+    CHECK(failed_early >= 8 && failed_late >= 6, "failures early %d late %d", failed_early,
+          failed_late);
+    host_free_if(&obj, bytes);
+    apfs_spaceman_destroy(sm);
+    big_close(&disk);
+    CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu bad %llu",
+          (unsigned long long)g_heap_live, (unsigned long long)g_heap_bad);
+}
+
+static void put(uint8_t *p, uint64_t v, int bytes)
+{
+    int i;
+
+    for (i = 0; i < bytes; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static uint64_t get(const uint8_t *p, int bytes)
+{
+    uint64_t v = 0;
+    int i;
+
+    for (i = bytes; i-- > 0;)
+        v = v << 8 | p[i];
+    return v;
+}
+
+static void reseal(uint8_t *p, uint32_t bytes)
+{
+    put(p, apfs_fletcher64(p, bytes), 8);
+}
+
+/* A container of 8 TiB, so with CABs: what is wrong in it has to be found, whether or not the
+   checksums are right, and nothing read from it may reach outside its bounds. */
+static void test_hostile(uint64_t rounds)
+{
+    const uint64_t blocks = 2147483648ull;
+    const struct apfs_spaceman_options opt = {8, 0};
+    struct apfs_spaceman *sm = NULL;
+    struct apfs_spaceman *t = NULL;
+    struct big_disk disk;
+    struct apfs_host host;
+    uint8_t *obj = NULL;
+    uint8_t *bad;
+    uint32_t bytes = 0;
+    uint64_t p = 0;
+    uint64_t where[4];
+    uint8_t block[BLOCK];
+    uint8_t was[BLOCK];
+    uint64_t opened = 0;
+    uint32_t addr;
+    uint32_t next;
+    uint32_t slot;
+    uint64_t i;
+    int k;
+
+    big_open(&disk, &host);
+    CHECK(apfs_spaceman_create(&host, BLOCK, blocks, &opt, &sm) == APFS_ERR_OK, "create");
+    CHECK(apfs_spaceman_begin(sm, 1) == APFS_ERR_OK, "begin");
+    CHECK(apfs_spaceman_alloc(sm, 100, 0, &p) == APFS_ERR_OK, "alloc");
+    CHECK(apfs_spaceman_finish(sm, 1, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish");
+    CHECK(apfs_spaceman_begin(sm, 2) == APFS_ERR_OK, "begin 2");
+    CHECK(apfs_spaceman_free(sm, p, 50) == APFS_ERR_OK, "free");
+    host_free_if(&obj, bytes);
+    CHECK(apfs_spaceman_finish(sm, 2, &g_next_oid, &obj, &bytes) == APFS_ERR_OK, "finish 2");
+    addr = (uint32_t)get(obj + 80, 4);
+    slot = (uint32_t)get(obj + 328, 4);
+    next = (uint32_t)get(obj + 332, 4);
+    /* fsck_apfs reads the address list of the second device right after that of the first. */
+    CHECK(get(obj + 96 + 32, 4) == addr + 8u * 2u, "the second list is at %llu, after 2 CABs",
+          (unsigned long long)get(obj + 96 + 32, 4));
+    CHECK(reload(&host, blocks, &opt, sm, obj, bytes, &t) == APFS_ERR_OK, "reopen");
+    apfs_spaceman_destroy(t);
+
+    bad = xrealloc(NULL, bytes);
+    for (k = 0; k < 9; k++) {
+        static const char *const what[9] = {"a ring list that starts at a current slot",
+                                            "a ring list with a loop",
+                                            "a ring tail elsewhere",
+                                            "one slot twice in the newest bitmap",
+                                            "a CAB outside the pool",
+                                            "one CAB twice",
+                                            "a wrong free count",
+                                            "a queue count that is not the queue's",
+                                            "a node limit of 0"};
+        const uint32_t head = (uint32_t)get(obj + 320, 2);
+
+        memcpy(bad, obj, bytes);
+        if (k == 0)
+            put(bad + 320, get(obj + slot, 2), 2);
+        else if (k == 1)
+            put(bad + next + 2u * head, head, 2);
+        else if (k == 2)
+            put(bad + 322, head, 2);
+        else if (k == 3)
+            put(bad + slot, get(obj + slot + 2, 2), 2);
+        else if (k == 4)
+            put(bad + addr, 5, 8);
+        else if (k == 5)
+            put(bad + addr, get(obj + addr + 8, 8), 8);
+        else if (k == 6)
+            put(bad + 72, get(obj + 72, 8) + 1u, 8);
+        else if (k == 7)
+            put(bad + 240, 51, 8);
+        else
+            put(bad + 264, 0, 2);
+        reseal(bad, bytes);
+        CHECK(reload(&host, blocks, &opt, sm, bad, bytes, &t) == APFS_ERR_CORRUPT, "%s", what[k]);
+        apfs_spaceman_destroy(t);
+        t = NULL;
+    }
+    memcpy(bad, obj, bytes);
+    put(bad + 96, 1000, 8);
+    reseal(bad, bytes);
+    CHECK(reload(&host, blocks, &opt, sm, bad, bytes, &t) == APFS_ERR_UNSUPPORTED,
+          "a second device");
+
+    /* The first CAB, its first CIB, the first chunk's bitmap and a block of the pool bitmap. */
+    where[0] = get(obj + addr, 8);
+    big_read(&disk, where[0], 1, block);
+    where[1] = get(block + 40, 8);
+    big_read(&disk, where[1], 1, block);
+    where[2] = get(block + 40 + 24, 8);
+    where[3] = 8u + get(obj + slot, 2);
+    /* A chunk's bitmap that says something else than its CIB, and one that frees fixed blocks. */
+    for (k = 0; k < 2; k++) {
+        big_read(&disk, where[2], 1, was);
+        memcpy(block, was, BLOCK);
+        block[k == 0 ? 0 : 4000] ^= 1u;
+        if (k == 1)
+            block[1] ^= 1u << 3; /* bit 11 set again: the count is right, block 32000 is free */
+        big_write(&disk, where[2], 1, block);
+        CHECK(reload(&host, blocks, &opt, sm, obj, bytes, &t) == APFS_ERR_OK, "opens");
+        if (t != NULL) {
+            CHECK(apfs_spaceman_check(t) == APFS_ERR_CORRUPT, "the bitmap is found out %d", k);
+            apfs_spaceman_destroy(t);
+        }
+        big_write(&disk, where[2], 1, was);
+    }
+
+    g_rng = 0xabcdef12345ull;
+    for (i = 0; i < rounds; i++) {
+        const uint32_t which = rnd(5u);
+        uint32_t changes = 1u + rnd(3u);
+
+        memcpy(bad, obj, bytes);
+        if (which < 4u) {
+            big_read(&disk, where[which], 1, was);
+            memcpy(block, was, BLOCK);
+        }
+        while (changes-- > 0) {
+            uint8_t *to = which < 4u ? block : bad;
+            const uint32_t at = rnd(4u) == 0 ? rnd(BLOCK) : rnd(400u);
+
+            if (rnd(2u) == 0)
+                to[at] = (uint8_t)rnd(256u);
+            else
+                put(to + (at & ~7u), rnd(2u) == 0 ? UINT64_MAX : (uint64_t)rnd(1u << 20) << rnd(40),
+                    8);
+        }
+        if (which < 2u)
+            reseal(block, BLOCK);
+        if (which < 4u)
+            big_write(&disk, where[which], 1, block);
+        else
+            reseal(bad, bytes);
+        if (reload(&host, blocks, &opt, sm, bad, bytes, &t) == APFS_ERR_OK) {
+            uint8_t *obj2 = NULL;
+            uint32_t bytes2 = 0;
+
+            opened++;
+            if (apfs_spaceman_begin(t, 40) == APFS_ERR_OK) {
+                uint64_t q = 0;
+
+                if (apfs_spaceman_alloc(t, 1u + rnd(70000u), 0, &q) == APFS_ERR_OK)
+                    (void)apfs_spaceman_free(t, q, 1);
+                if (rnd(2u) == 0)
+                    apfs_spaceman_abort(t);
+                else
+                    (void)apfs_spaceman_finish(t, 40, &g_next_oid, &obj2, &bytes2);
+            }
+            host_free_if(&obj2, bytes2);
+            apfs_spaceman_destroy(t);
+        }
+        t = NULL;
+        if (which < 4u)
+            big_write(&disk, where[which], 1, was);
+    }
+    printf("spaceman_model: %llu damaged containers, %llu opened\n", (unsigned long long)rounds,
+           (unsigned long long)opened);
+    free(bad);
+    host_free_if(&obj, bytes);
+    apfs_spaceman_destroy(sm);
+    big_close(&disk);
+    CHECK(g_heap_bad == 0 && g_heap_live == 0, "heap live %llu", (unsigned long long)g_heap_live);
+}
+
 int main(int argc, char **argv)
 {
     uint64_t ops = 200000;
@@ -1555,6 +2234,11 @@ int main(int argc, char **argv)
     test_cab_container();
     test_reserve_and_full();
     test_multi_chunk();
+    test_runs_across_chunks();
+    test_queue_limit();
+    test_nearly_full();
+    test_failures();
+    test_hostile(ops / 200u);
     test_errors();
     test_random(ops);
     printf("spaceman_model: %d passed, %d failed (ops %llu)\n", g_pass, g_fail,
