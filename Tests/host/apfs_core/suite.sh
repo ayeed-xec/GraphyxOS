@@ -50,10 +50,11 @@ together() {
 	return "$bad"
 }
 
-# judge <image> [cut]: Apple's fsck_apfs has nothing to say against it. After a power cut it may
-# mention the superblock that did not arrive, as long as it finds the container OK.
+# judge <image> [torn]: Apple's fsck_apfs has nothing to say against it. When a power cut tore a
+# superblock or a map of the checkpoint that did not come about, it may name that object and pass
+# over its checkpoint, but nothing else.
 judge() {
-	local img=$1 after=${2:-} tag dev rc keep
+	local img=$1 torn=${2:-} tag dev rc keep known
 	tag=$(basename "$img" .raw)
 	if ! hdiutil attach -nomount -readonly -nobrowse \
 		-imagekey diskimage-class=CRawDiskImage "$img" >"$dir/$tag.devices" 2>&1; then
@@ -68,18 +69,14 @@ judge() {
 	while IFS= read -r line; do
 		echo "$suite: fsck_apfs -n $tag: $line"
 	done <"$dir/$tag.fsck"
-	if [ "$after" = cut ]; then
-		if [ "$rc" -eq 0 ] && grep -q 'The container .* appears to be OK' "$dir/$tag.fsck"; then
-			return 0
-		fi
-		echo "$suite: fsck_apfs rejected $tag"
-		return 1
-	fi
 	# A fixture last mounted by a newer macOS and the default overallocation
 	# policy are not rejections; any other warning, error or invalid object is.
-	keep=$(grep -vE 'warning: (container has been mounted by APFS version|disabling overallocation repairs by default)' \
-		"$dir/$tag.fsck" || true)
-	if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid|orphan|could not' <<<"$keep"; then
+	known='warning: (container has been mounted by APFS version|disabling overallocation repairs by default)'
+	if [ "$torn" = torn ]; then
+		known="$known|error: object \\(oid 0x[0-9a-f]+\\): o_[a-z]+ |warning: checkpoint [0-9]+ fsck_obj_phys failed"
+	fi
+	keep=$(grep -vE "$known" "$dir/$tag.fsck" || true)
+	if [ "$rc" -ne 0 ] || ! grep -q 'The container .* appears to be OK' "$dir/$tag.fsck" || grep -qiE 'warning|error|invalid|orphan|could not' <<<"$keep"; then
 		echo "$suite: fsck_apfs rejected $tag"
 		return 1
 	fi

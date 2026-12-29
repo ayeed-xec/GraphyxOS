@@ -82,7 +82,7 @@ jobs:
   crash:
     name: apfs-crash
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180 # about 90 on four cores
     steps:
       - uses: actions/checkout@v4
 

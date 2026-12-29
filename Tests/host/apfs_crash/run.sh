@@ -58,10 +58,13 @@ has_attributes() { "$dir/crash" compare "$1/$2" "$3"; }
 bad=0
 for img in "$dir"/images/*.raw; do
 	file=hello.txt
-	after="cut"
+	torn=""
 	case $(basename "$img" .raw) in plain-*) file=readme.txt ;; esac
-	case $(basename "$img" .raw) in *-again-*) after="" ;; esac
-	judge "$img" "$after" || bad=1
+	case $(basename "$img" .raw) in
+	*-again-*) ;; # the writer has to leave nothing behind
+	*-torn) torn=torn ;;
+	esac
+	judge "$img" "$torn" || bad=1
 	mounted "$img" has_attributes "$file" "${img%.raw}.expected" || bad=1
 done
 if [ "$bad" -ne 0 ]; then
