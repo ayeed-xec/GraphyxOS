@@ -9,8 +9,8 @@
 #ifndef _CORECRYPTO_CCCHACHA20POLY1305_PRIV_H_
 #define _CORECRYPTO_CCCHACHA20POLY1305_PRIV_H_
 
-#include <stddef.h>
 #include <corecrypto/ccchacha20poly1305.h>
+#include <stddef.h>
 
 #define CCCHACHA20_NONCE_NBYTES CCCHACHA20POLY1305_NONCE_SIZE
 #define CCPOLY1305_TAG_NBYTES CCPOLY1305_TAG_SIZE
@@ -30,7 +30,6 @@ int ccchacha20poly1305_encrypt_oneshot(const struct ccchacha20poly1305_info *inf
                                        size_t nbytes, const void *in, void *out, void *tag);
 int ccchacha20poly1305_decrypt_oneshot(const struct ccchacha20poly1305_info *info, const void *key,
                                        const void *iv, size_t aad_len, const void *aad,
-                                       size_t nbytes, const void *in, void *out,
-                                       const void *tag);
+                                       size_t nbytes, const void *in, void *out, const void *tag);
 
 #endif /* _CORECRYPTO_CCCHACHA20POLY1305_PRIV_H_ */

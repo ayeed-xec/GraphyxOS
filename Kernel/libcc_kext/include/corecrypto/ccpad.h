@@ -69,10 +69,13 @@ ccpad_cts3_encrypt_fn_t ccpad_cts3_encrypt_fn(void);
 ccpad_cts3_decrypt_fn_t ccpad_cts3_decrypt_fn(void);
 
 /*
- * PKCS #7 padding (RFC 5652 section 6.3): the caller has already padded the
- * final block; these encrypt/decrypt that block and report the unpadded length
- * (0 when the padding is malformed). `ctx` is the CBC/ECB key schedule and
- * `iv` the current 16-byte CBC IV.
+ * PKCS #7 padding (RFC 5652 section 6.3). The encrypt entry points take the
+ * unpadded message, 0 to block_size - 1 bytes for the ccpkcs7_*_pad callers,
+ * and write it padded out to the next multiple of the block size (always at
+ * least one full block); the decrypt entry points take whole ciphertext blocks
+ * and return the unpadded length of the whole input (0 when the padding is
+ * malformed). `ctx` is the CBC/ECB key schedule and `iv` the current CBC IV of
+ * the mode's block size.
  */
 void ccpad_pkcs7_encrypt(const struct ccmode_cbc *mode, void *ctx, const void *iv, size_t nbytes,
                          const void *in, void *out);

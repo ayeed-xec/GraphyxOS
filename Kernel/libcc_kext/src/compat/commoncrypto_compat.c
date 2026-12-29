@@ -152,9 +152,11 @@ int ccchacha20poly1305_decrypt_oneshot(const struct ccchacha20poly1305_info *inf
             cc_clear(nbytes, out);
         }
         rc = CCERR_INTEGRITY;
-    } else if (rc == 0) {
+    }
+    else if (rc == 0) {
         rc = CCERR_OK;
-    } else {
+    }
+    else {
         rc = CCERR_PARAMETER;
     }
     cc_clear(sizeof(expected), expected);
@@ -222,8 +224,8 @@ fail:
 }
 
 int ccwrap_auth_decrypt_withiv(const struct ccmode_ecb *mode, const void *ctx,
-                               size_t wrapped_key_len, const void *wrapped_key,
-                               size_t *raw_key_len, void *raw_key, const uint8_t *iv)
+                               size_t wrapped_key_len, const void *wrapped_key, size_t *raw_key_len,
+                               void *raw_key, const uint8_t *iv)
 {
     const unsigned char *w = (const unsigned char *)wrapped_key;
     unsigned char a[8];
@@ -288,11 +290,11 @@ fail:
 }
 
 /*
- * RFC 5652 section 6.3 (PKCS #7 padding). The caller supplies the final,
- * already-padded block; on decrypt the return value is the unpadded length
- * and zero means the padding was malformed. The pad scan reads every byte.
+ * RFC 5652 section 6.3 (PKCS #7 padding). On decrypt the caller passes the
+ * whole ciphertext; the pad scan reads every byte of the final block and
+ * returns the pad value, 0 when the padding is malformed.
  */
-static size_t pkcs7_unpad(const unsigned char *p, size_t block_size)
+static size_t pkcs7_pad_len(const unsigned char *p, size_t block_size)
 {
     size_t pad = p[block_size - 1];
     uint8_t valid = (uint8_t)((pad != 0) & (pad <= block_size));
@@ -306,7 +308,7 @@ static size_t pkcs7_unpad(const unsigned char *p, size_t block_size)
     if (bad != 0) {
         return 0;
     }
-    return block_size - pad;
+    return pad;
 }
 
 /*
@@ -316,26 +318,51 @@ static size_t pkcs7_unpad(const unsigned char *p, size_t block_size)
  */
 #define CCPAD_CBC_IV_MAX 16
 
+/*
+ * RFC 5652 section 6.3: a message of n bytes pads to the next multiple of the
+ * block size with `pad` bytes of value `pad`, where pad is 1..block_size, so a
+ * multiple of the block size pads with one full block. The caller (the
+ * ccpkcs7_*_pad callbacks in corecryptoSymmetricBridge.c) passes the unpadded
+ * remainder, 0 to block_size - 1 bytes, and expects one full block out; this
+ * encrypts the complete blocks, then builds and encrypts the padded final
+ * block. The copy of the final block is wiped.
+ */
 void ccpad_pkcs7_encrypt(const struct ccmode_cbc *mode, void *ctx, const void *iv, size_t nbytes,
                          const void *in, void *out)
 {
     unsigned char chain[CCPAD_CBC_IV_MAX];
+    unsigned char last[CCPAD_CBC_IV_MAX];
+    size_t bs;
+    size_t full;
+    size_t rem;
+    unsigned char pad;
 
     if (mode == NULL || mode->crypt == NULL || mode->block_size == 0 ||
         mode->block_size > sizeof(chain) || ctx == NULL || iv == NULL || in == NULL ||
-        out == NULL || nbytes == 0 || (nbytes % mode->block_size) != 0) {
+        out == NULL) {
         return;
     }
-    memcpy(chain, iv, mode->block_size);
-    (void)mode->crypt(mode, ctx, chain, nbytes / mode->block_size, in, out);
+    bs = mode->block_size;
+    full = (nbytes / bs) * bs;
+    rem = nbytes - full;
+    pad = (unsigned char)(bs - rem);
+
+    memcpy(chain, iv, bs);
+    if (full != 0) {
+        (void)mode->crypt(mode, ctx, chain, full / bs, in, out);
+    }
+    memcpy(last, (const unsigned char *)in + full, rem);
+    memset(last + rem, pad, bs - rem);
+    (void)mode->crypt(mode, ctx, chain, 1, last, (unsigned char *)out + full);
     cc_clear(sizeof(chain), chain);
+    cc_clear(sizeof(last), last);
 }
 
 size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *mode, void *ctx, const void *iv, size_t nbytes,
                            const void *in, void *out)
 {
     unsigned char chain[CCPAD_CBC_IV_MAX];
-    size_t len;
+    size_t pad;
 
     if (mode == NULL || mode->crypt == NULL || mode->block_size == 0 ||
         mode->block_size > sizeof(chain) || ctx == NULL || iv == NULL || in == NULL ||
@@ -349,27 +376,48 @@ size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *mode, void *ctx, const void 
     }
     cc_clear(sizeof(chain), chain);
     /* Validate only the final block, as PKCS #7 specifies. */
-    len = pkcs7_unpad((const unsigned char *)out + nbytes - mode->block_size, mode->block_size);
-    if (len == 0) {
+    pad = pkcs7_pad_len((const unsigned char *)out + nbytes - mode->block_size, mode->block_size);
+    if (pad == 0) {
         cc_clear(nbytes, out);
+        return 0;
     }
-    return len;
+    return nbytes - pad;
 }
 
+/*
+ * ECB form of ccpad_pkcs7_encrypt: same padding, no IV.
+ */
 void ccpad_pkcs7_ecb_encrypt(const struct ccmode_ecb *mode, void *ctx, size_t nbytes,
                              const void *in, void *out)
 {
-    if (mode == NULL || mode->ecb == NULL || mode->block_size == 0 || ctx == NULL || in == NULL ||
-        out == NULL || nbytes == 0 || (nbytes % mode->block_size) != 0) {
+    unsigned char last[CCPAD_CBC_IV_MAX];
+    size_t bs;
+    size_t full;
+    size_t rem;
+    unsigned char pad;
+
+    if (mode == NULL || mode->ecb == NULL || mode->block_size == 0 ||
+        mode->block_size > sizeof(last) || ctx == NULL || in == NULL || out == NULL) {
         return;
     }
-    (void)mode->ecb(ctx, nbytes / mode->block_size, in, out);
+    bs = mode->block_size;
+    full = (nbytes / bs) * bs;
+    rem = nbytes - full;
+    pad = (unsigned char)(bs - rem);
+
+    if (full != 0) {
+        (void)mode->ecb(ctx, full / bs, in, out);
+    }
+    memcpy(last, (const unsigned char *)in + full, rem);
+    memset(last + rem, pad, bs - rem);
+    (void)mode->ecb(ctx, 1, last, (unsigned char *)out + full);
+    cc_clear(sizeof(last), last);
 }
 
 size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t nbytes,
                                const void *in, void *out)
 {
-    size_t len;
+    size_t pad;
 
     if (mode == NULL || mode->ecb == NULL || mode->block_size == 0 || ctx == NULL || in == NULL ||
         out == NULL || nbytes < mode->block_size || (nbytes % mode->block_size) != 0) {
@@ -378,11 +426,12 @@ size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t 
     if (mode->ecb(ctx, nbytes / mode->block_size, in, out) != 0) {
         return 0;
     }
-    len = pkcs7_unpad((const unsigned char *)out + nbytes - mode->block_size, mode->block_size);
-    if (len == 0) {
+    pad = pkcs7_pad_len((const unsigned char *)out + nbytes - mode->block_size, mode->block_size);
+    if (pad == 0) {
         cc_clear(nbytes, out);
+        return 0;
     }
-    return len;
+    return nbytes - pad;
 }
 
 /* IEEE 1619-2007 section 5; the existing XTS context already does CTS. */

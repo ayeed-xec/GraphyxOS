@@ -26,11 +26,11 @@
 #define CCERR_CALL_SEQUENCE -4
 
 /* Big-endian load of four bytes, as used by CommonBigNum.c:290. */
-#define CC_LOAD32_BE(_v_, _p_)                                                       \
-    do {                                                                             \
-        const uint8_t *_b_ = (const uint8_t *)(_p_);                                 \
-        (_v_) = ((uint32_t)_b_[0] << 24) | ((uint32_t)_b_[1] << 16) |                \
-                ((uint32_t)_b_[2] << 8) | (uint32_t)_b_[3];                          \
+#define CC_LOAD32_BE(_v_, _p_)                                                                     \
+    do {                                                                                           \
+        const uint8_t *_b_ = (const uint8_t *)(_p_);                                               \
+        (_v_) = ((uint32_t)_b_[0] << 24) | ((uint32_t)_b_[1] << 16) | ((uint32_t)_b_[2] << 8) |    \
+                (uint32_t)_b_[3];                                                                  \
     } while (0)
 
 /* Keeps the generator still until the matching parent or child call. */

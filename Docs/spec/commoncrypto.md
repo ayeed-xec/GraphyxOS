@@ -3,10 +3,12 @@
 
 # libcommonCrypto corecrypto compatibility
 
-Status: 2026-12-29. Scope: `Libraries/libcommonCrypto/lib` against our own
+Status: 2026-12-30. Scope: `Libraries/libcommonCrypto/lib` against our own
 corecrypto (`Kernel/libcc_kext`). No Apple corecrypto source or header was
 consulted; names and signatures below come only from the published
-CommonCrypto callers in this tree and from public standards.
+CommonCrypto callers in this tree and from public standards. The design
+record is ADR-340 in [Docs/DECISIONS.md](../DECISIONS.md); its summary and
+trade-offs are in [Design](#design) below.
 
 The 2026-12-22 owner request in `Docs/STATUS.md` is still the starting list,
 but a fresh scan of the callers found three things it does not say:
@@ -65,9 +67,17 @@ but a fresh scan of the callers found three things it does not say:
 - `ccpad_pkcs7_encrypt()`, `ccpad_pkcs7_decrypt()`,
   `ccpad_pkcs7_ecb_encrypt()`, `ccpad_pkcs7_ecb_decrypt()` —
   `corecryptoSymmetricBridge.c:469,475` and its ECB padding callbacks.
-  The kernel's CBC callback writes the updated chaining value back through
-  its `iv` argument; the padding helpers hand it a local copy so the
-  caller's `const void *iv` is unchanged (RFC 5652 §6.3 padding).
+  RFC 5652 §6.3: the encrypt entry points ADD the padding. The
+  `ccpkcs7_encrypt_pad` callback passes the unpadded remainder, 0 to
+  `block_size - 1` bytes, and expects one full block out, so the functions
+  encrypt every complete block and then a padded final block (`pad` bytes of
+  value `pad`, 1..`block_size`; a whole-block multiple adds a full pad block).
+  The final-block copy is wiped after use. The decrypt entry points take whole
+  ciphertext blocks and return `nbytes - pad`, the plaintext length of the
+  whole input (0 when the padding is malformed, with the output wiped). The
+  kernel's CBC callback writes the updated chaining value back through its
+  `iv` argument; the padding helpers hand it a local copy so the caller's
+  `const void *iv` is unchanged.
 - `ccrc4_eay` — `corecryptoSymmetricBridge.c:37,40`; adapter over existing
   `ccrc4()` with the caller's three-argument `init`. `ccrc4_ctx` is declared
   as an incomplete struct in `ccrc4.h` so the bridge header compiles.
@@ -101,17 +111,112 @@ but a fresh scan of the callers found three things it does not say:
 3. **`cc_absolute_time` on non-Android platforms** — no target-value is
    defined; Darwin callers use `mach_absolute_time` directly.
 
-## Phased delivery
+## Design
+
+### Context and constraints
+
+`Libraries/libcommonCrypto/lib` is the published CommonCrypto surface. Its
+callers include `<corecrypto/*.h>` headers that are not part of the published
+SDK, and they call both missing headers and missing entry points. The build
+must link against our own corecrypto (`Kernel/libcc_kext`) for x86_64 and
+arm64 macOS.
+
+Constraints that shape the design:
+
+- No Apple corecrypto source or header may be read or used. Names and
+  signatures come only from our callers; results are defined by FIPS, NIST
+  SP 800, RFC and SEC documents, and by Apple's published CCRegression
+  answers where those exist.
+- Results that no public document defines are not implemented.
+- Secret data: no secret-dependent branch, index or division; wipe after use.
+- `src/arch`, SHA-512 and GCM belong to another session and are not edited.
+- Existing kernel entry points must keep their signatures.
+
+### Options considered
+
+| Option | Pros | Cons | Verdict |
+|---|---|---|---|
+| A. Compatibility layer inside `Kernel/libcc_kext` (new headers, wrapper C file), kernel API untouched | Small, reversible, testable per function, no kernel ABI change | Bridge/mode-layout mismatch must be adapted later | **Chosen** |
+| B. Change the kernel API to Apple's shapes (`ccc_*`, mode structs) | CommonCrypto calls compile unchanged | Breaks kernel callers and collides with GCM/AES work owned elsewhere | Rejected |
+| C. Rewrite CommonCrypto callers against our kernel API | No compatibility layer | Wide, hides missing semantics, rewrites published code | Rejected |
+| D. Wait until every header and function exists, then build the dylib | One big change | Nothing testable until the end; blocked functions hold up the rest | Rejected |
+
+### Chosen design (container view)
+
+```mermaid
+flowchart LR
+  subgraph Userland
+    CC["libcommonCrypto<br/>(CommonCryptor, CommonKeyDerivation, CommonCMAC, ...)"]
+    DYL["libcommonCrypto.dylib<br/>(Group C: install name, reexported by libSystem)"]
+  end
+  subgraph libcc_kext
+    Compat["src/compat/commoncrypto_compat.c<br/>Group A wrappers + private headers"]
+    Modes["src/modes: AES, ECB/CBC/CTR, XTS,<br/>ChaCha20-Poly1305 (Group B: CFB/OFB/CCM)"]
+    MAC["src/mac: HMAC, CMAC"]
+    KDF["src/kdf: PBKDF2, NIST KDF"]
+    Cipher["src/cipher: RC4"]
+    Num["Group C: ccz/DH/EC/RSA/h2c adapters"]
+  end
+  CC --> DYL
+  DYL --> Compat
+  DYL --> Modes
+  DYL --> MAC
+  DYL --> KDF
+  DYL --> Cipher
+  DYL --> Num
+  Compat --> Modes
+  Compat --> MAC
+  Compat --> KDF
+  Compat --> Cipher
+```
+
+Group A adds `commoncrypto_compat.c` and private headers (`ccwrap_priv.h`,
+`ccchacha20poly1305_priv.h`) plus declarations added to existing headers
+(`cc_priv.h`, `ccaes.h`, `ccpad.h`, `ccpbkdf2.h`, `ccnistkdf.h`, `cccmac.h`,
+`ccrc4.h`). Each wrapper is a thin, self-contained function over an existing
+corecrypto primitive, so a failure is local to one entry point.
+
+Data flow for the corrected KDF (`ccnistkdf_ctr_hmac_fixed`):
+`fixed` buffer -> for each block i: HMAC(key, be32(i) || fixed) -> truncate to
+the requested length -> wipe HMAC state. No `[L]` trailer, matching all 50
+published answers.
+
+### Failure modes
+
+- Wrong or short buffers: the wrapper rejects them before touching the
+  primitive (size helpers `ccwrap_wrapped_size` / `ccwrap_unwrapped_size`).
+- Key wrap on unaligned lengths: only RFC 3394-aligned lengths are defined;
+  others return an error rather than a guess.
+- Padding helpers receive `const void *iv`; the CBC callback's chaining-value
+  write-back goes to a local copy so the caller's IV is unchanged. PKCS #7
+  encryption adds the pad block itself and wipes its copy of the final block;
+  decryption returns the whole-input plaintext length and wipes the output
+  when the padding is malformed.
+- Mode-layout mismatch with `corecryptoSymmetricBridge.c`: deferred to Group B
+  as an adapter, not a kernel struct change.
+- Undefined results (`ccckg2`, EC key diversification, `cc_absolute_time` on
+  Darwin): left unimplemented and documented with what they block.
+
+### Phased delivery and rollback
 
 - Group A (this PR): `cc_priv.h` error/load additions, ChaCha20-Poly1305
   private aliases, PBKDF2 and SP 800-108 fixed-input wrappers, CMAC one-shot
   alias, key-wrap private API, PKCS#7 and XTS padding helpers, RC4-EAY
-  descriptor. All with host tests and official/RFC vectors.
+  descriptor, all with host tests and official/RFC vectors. Rollback: revert
+  the single commit; no existing kernel interface changed.
 - Group B: CBC/CTR/XTS mode-layout adapter and CFB/CFB8/OFB mode engine for
   every block cipher, plus the `ccmode_factory.h` matrix and CCM streaming.
+  Rollback: the adapter sits beside the existing mode structs and can be
+  removed without touching them.
 - Group C: `ccz` allocating big-number class over `ccn`, then DH, EC, RSA
   and hash-to-curve adapters; then build the dylib with install name
   `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem, and
   boot `smoke-userland.sh` on both targets.
-- Blocked until a public specification exists: `ccckg2`,
+- Blocked permanently until a public specification exists: `ccckg2`,
   `CCECCryptorTwinDiversify*`.
+
+### Riskiest assumption to prove first
+
+That the existing AES-ECB mode and expanded-key context give the exact key
+wrap CommonCrypto expects. Group A tests RFC 3394 and RFC 5649 vectors against
+that path before any adapter work is started.
