@@ -1,0 +1,736 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# Foundation 26.5
+
+The parity target is macOS 26.5's `Foundation.framework` on x86_64 and arm64: the
+same public API, binary interface, class ownership, bridging, errors and behavior.
+F0 is design only. It adds no framework code; F1 waits for the owner's review of
+this document and for PR 19 (the O3 bridge) on `main` (ADR-302).
+
+## What Apple ships
+
+Foundation is not one self-contained library of NS classes. The library image
+that owns a class decides where it is built, and each binary binds a symbol to
+one image. The Mac probe `foundation/classes` measures that image with
+`class_getImageName()`. On macOS 26.3 (25D125), arm64, the 274 Objective-C
+classes below are in four libraries: Foundation 213, CoreFoundation 31,
+CFNetwork 29 and libobjc 1 (O1, `class`; O9 repeats it). That result decides the
+library for now; the probe runs again on 26.5 and any difference is corrected
+then (ADR-290).
+
+The boundaries are:
+
+- `NSObject` is a class in `libobjc` (objc4, `NSObject.mm`). CoreFoundation adds
+  a category (`NSObject (CoreFoundation)`) for the bridge; Foundation adds only
+  its own categories. Foundation does not define `NSObject` (ADR-292).
+- CoreFoundation already supplies `NSException`, `NSNull`, `NSBlock`, and the
+  `__NSCF*` concrete classes in PR 19's O3 work. `__NSCFType`,
+  `__NSCFString`, `__NSCFConstantString`, `__NSCFBoolean` and `__NSCFNumber`
+  are not in Apple's public class index, so they are not rows in the table below;
+  they are recorded in the bridge section.
+- CoreFoundation owns the Objective-C bridge seam: `CF_IS_OBJC`,
+  `CF_OBJC_FUNCDISPATCHV`, the CF type-ID to class mapping, CF retain/release
+  interoperability, tagged-pointer recognition, and CF-function dispatch to NS
+  objects (ADR-272, ADR-293).
+- CFNetwork owns the URL loading, cookie, cache, credential, host and Bonjour
+  classes. It is a framework of its own, not a part of Foundation (ADR-313).
+- Foundation declares the complete public Objective-C interfaces; CoreFoundation
+  sends only the messages named in its `CFBridgedClasses.h` contract (ADR-311).
+  A class is implemented once, in the image the Mac probe reports. A public
+  header may live in the Foundation framework even when the class image is
+  CoreFoundation, CFNetwork or libobjc (ADR-312).
+
+## Sources
+
+The probe files name the macOS version they ran on: 26.3 (25D125), not the 26.5
+target (`macos.target-match: no`). Rows marked Rosetta ran with `translated=1`;
+they are recorded and settle no x86_64 claim (`Tests/probes/REQUESTS.md`).
+
+| Id | Source |
+|---|---|
+| O1 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=arm64 translated=0` |
+| O2 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=x86_64 translated=1` |
+| O3 | probe `Tests/probes/foundation/values`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/values arch=arm64 translated=0` |
+| O4 | probe `Tests/probes/foundation/values`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/values arch=x86_64 translated=1` |
+| O5 | probe `Tests/probes/foundation/errors`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/errors arch=arm64 translated=0` |
+| O6 | probe `Tests/probes/foundation/errors`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/errors arch=x86_64 translated=1` |
+| O7 | probe `Tests/probes/foundation/archives`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/archives arch=arm64 translated=0` |
+| O8 | probe `Tests/probes/foundation/archives`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/archives arch=x86_64 translated=1` |
+| O9 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=arm64 translated=0` |
+| O10 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=x86_64 translated=1` |
+
+## Class table and availability
+
+The parity snapshot `Docs/spec/parity/foundation.md` is a 27.x documentation
+index snapshot dated 2026-12-10 and records 637 class nodes. Apple's public
+documentation index fetched on 2026-12-29 has the same 637 class nodes. The
+nodes are not 637 distinct classes: they collapse to 285 class pages, carrying
+274 Objective-C class names and 11 Swift-only class pages; 100 pages have a
+Swift name different from the Objective-C name. The `27.x nodes` column counts
+every index occurrence, so its sum is 637 and every index node is accounted for.
+
+Availability comes from each class page's `metadata.platforms` macOS
+`introducedAt` value in Apple's public documentation:
+
+- **in 26.5** — available in macOS 26.5 (281 pages). These are eligible for
+  their phase below.
+- **newer** — introduced in macOS 27.0 (2 pages: `ProgressManager`,
+  `ProgressReporter`). Not built.
+- **unknown** — no macOS availability is published (2 pages:
+  `NSBundleResourceRequest`, `UnitEnergy.EnergyKit`). Not built.
+
+The `Library` column is the arm64 result on macOS 26.3 (25D125) (O1). Two things
+stay `pending-probe`: the same column on 26.5, and every x86_64 value, because the
+x86_64 sections ran under Rosetta (O2, O10). Those sections name the same library
+for all 274 classes. `NSBundleResourceRequest` exists on 26.3, in Foundation, but
+its documentation gives no macOS availability, so it stays not built (ADR-301).
+The Swift-only rows stay `pending-probe`: the probe asks for Objective-C names only.
+`NSBlock` and the `__NSCF*` classes are private-to-the-framework images and
+appear in the bridge section rather than this public class table.
+
+Phase assignment follows the order in the Foundation plan: F1 root and
+collections, F2 runtime services, F3 text and locale, F4 files and serialization,
+F5 archives, F6 concurrency and processes, F7 predicates/scripting/remaining
+local classes, F8 daemon-dependent services, F9 networking and Security. A
+class is built in the library its row names, whichever phase it is in: phases F1
+to F4, F6 and F8 have 31 classes in CoreFoundation, two of them already there
+(`NSException`, `NSNull`), and F9 builds
+`CFNetwork.framework`, which holds every F9 class except `NSURLHandle`.
+Swift-only pages are `Swift after F<n>` and are not Objective-C classes; they
+are not built in F1-F9 (ADR-305). `objc4` is already on `main` from PR 16.
+
+### Class and library table
+
+| Class | Swift name | 27.x nodes | Availability | Phase | Library | Notes |
+|---|---|---:|---|---|---|---|
+| `JSONDecoder` | `JSONDecoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
+| `JSONEncoder` | `JSONEncoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
+| `NotificationCenter.Notifications` | `NotificationCenter.Notifications` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C class |
+| `NSAffineTransform` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSAppleEventDescriptor` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSAppleEventManager` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSAppleScript` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSArchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSArray` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSAssertionHandler` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSAttributedString` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSAttributedStringMarkdownParsingOptions` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSAttributedStringMarkdownSourcePosition` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSAutoreleasePool` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSBackgroundActivityScheduler` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSBlockOperation` | `BlockOperation` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSBundle` | `Bundle` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSBundleResourceRequest` | — | 2 | unknown | not built | Foundation | no macOS availability in Apple docs; not built |
+| `NSByteCountFormatter` | `ByteCountFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSCache` | — | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSCachedURLResponse` | `CachedURLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSCalendar` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSCalendarDate` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSCharacterSet` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSClassDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCloneCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCloseCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCoder` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSComparisonPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCompoundPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCondition` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSConditionLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSConnection` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSConstantString` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSCountCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCountedSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSCreateCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSData` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSDataDetector` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDate` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSDateComponents` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSDateComponentsFormatter` | `DateComponentsFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDateFormatter` | `DateFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDateInterval` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDateIntervalFormatter` | `DateIntervalFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDecimalNumber` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSDecimalNumberHandler` | — | 7 | in 26.5 | F1 | Foundation | — |
+| `NSDeleteCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDictionary` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSDictionary.Iterator` | `NSDictionary.Iterator` | 2 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C class |
+| `NSDimension` | `Dimension` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDirectoryEnumerator` | `FileManager.DirectoryEnumerator` | 4 | in 26.5 | F4 | Foundation | — |
+| `NSDistantObject` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDistantObjectRequest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDistributedLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSDistributedNotificationCenter` | `DistributedNotificationCenter` | 2 | in 26.5 | F8 | Foundation | — |
+| `NSEnergyFormatter` | `EnergyFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSEnumerator` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSError` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSException` | — | 2 | in 26.5 | F1 | CoreFoundation | already in CoreFoundation (PR 19) |
+| `NSExistsCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSExpression` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSExtensionContext` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSExtensionItem` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileAccessIntent` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileCoordinator` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileHandle` | `FileHandle` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSFileManager` | `FileManager` | 4 | in 26.5 | F4 | Foundation | — |
+| `NSFileProviderService` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSFileSecurity` | — | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSFileVersion` | — | 6 | in 26.5 | F4 | Foundation | — |
+| `NSFileWrapper` | `FileWrapper` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSFormatter` | `Formatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSGarbageCollector` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSGetCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSHashTable` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSHost` | `Host` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPCookie` | `HTTPCookie` | 4 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPCookieStorage` | `HTTPCookieStorage` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPURLResponse` | `HTTPURLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSIndexPath` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSIndexSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSIndexSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSInflectionRule` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSInflectionRuleExplicit` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSInputStream` | `InputStream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSInvocation` | — | 1 | in 26.5 | F2 | CoreFoundation | — |
+| `NSInvocationOperation` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSISO8601DateFormatter` | `ISO8601DateFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSItemProvider` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSJSONSerialization` | `JSONSerialization` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSKeyedArchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSKeyedUnarchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSKeyValueObservation` | `NSKeyValueObservation` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C class |
+| `NSKeyValueSharedObservers` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSKeyValueSharedObserversSnapshot` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSLengthFormatter` | `LengthFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSLinguisticTagger` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSListFormatter` | `ListFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSLocale` | — | 6 | in 26.5 | F3 | CoreFoundation | — |
+| `NSLocalizedNumberFormatRule` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSLogicalTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMachBootstrapServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMachPort` | — | 3 | in 26.5 | F6 | CoreFoundation | — |
+| `NSMapTable` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMassFormatter` | `MassFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMeasurement` | — | 3 | in 26.5 | F3 | Foundation | — |
+| `NSMeasurementFormatter` | `MeasurementFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMessagePort` | `MessagePort` | 3 | in 26.5 | F6 | Foundation | — |
+| `NSMessagePortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMetadataItem` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQuery` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQueryAttributeValueTuple` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQueryResultGroup` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMethodSignature` | — | 1 | in 26.5 | F2 | CoreFoundation | — |
+| `NSMiddleSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMorphology` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMorphologyCustomPronoun` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMorphologyPronoun` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSMoveCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMutableArray` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableAttributedString` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMutableCharacterSet` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMutableData` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableDictionary` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableIndexSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSMutableOrderedSet` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableSet` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableString` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSMutableURLRequest` | — | 3 | in 26.5 | F9 | CFNetwork | — |
+| `NSNameSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSNetService` | `NetService` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSNetServiceBrowser` | `NetServiceBrowser` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSNotification` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNotificationCenter` | `NotificationCenter` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNotificationQueue` | `NotificationQueue` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNull` | — | 2 | in 26.5 | F1 | CoreFoundation | already in CoreFoundation (PR 19) |
+| `NSNumber` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSNumberFormatter` | `NumberFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSObject` | — | 2 | in 26.5 | objc4 | libobjc | class in libobjc; CoreFoundation adds a category |
+| `NSOperation` | `Operation` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSOperationQueue` | `OperationQueue` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSOrderedCollectionChange` | — | 5 | in 26.5 | F1 | Foundation | — |
+| `NSOrderedCollectionDifference` | — | 5 | in 26.5 | F1 | Foundation | — |
+| `NSOrderedSet` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSOrthography` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSOutputStream` | `OutputStream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSPersonNameComponents` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSPersonNameComponentsFormatter` | `PersonNameComponentsFormatter` | 1 | in 26.5 | F3 | Foundation | — |
+| `NSPipe` | `Pipe` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPointerArray` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPointerFunctions` | — | 6 | in 26.5 | F6 | Foundation | — |
+| `NSPort` | `Port` | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSPortCoder` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPortMessage` | `PortMessage` | 3 | in 26.5 | F6 | Foundation | — |
+| `NSPortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPositionalSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPresentationIntent` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSProcessInfo` | `ProcessInfo` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSProgress` | `Progress` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPropertyListSerialization` | `PropertyListSerialization` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSPropertySpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSProtocolChecker` | — | 3 | in 26.5 | F2 | Foundation | — |
+| `NSProxy` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSPurgeableData` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSQuitCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRandomSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRangeSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRecursiveLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSRegularExpression` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSRelativeDateTimeFormatter` | `RelativeDateTimeFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSRelativeSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRunLoop` | `RunLoop` | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSScanner` | `Scanner` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSScriptClassDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCoercionHandler` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCommandDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptExecutionContext` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptObjectSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptSuiteRegistry` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptWhoseTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSecureUnarchiveFromDataTransformer` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSSet` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSSetCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSimpleCString` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSSocketPort` | `SocketPort` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSSocketPortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSSortDescriptor` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSSpecifierTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSpellServer` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSStream` | `Stream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSString` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSTask` | `Process` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSTermOfAddress` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSTextCheckingResult` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSThread` | `Thread` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSTimer` | `Timer` | 4 | in 26.5 | F6 | CoreFoundation | — |
+| `NSTimeZone` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSUbiquitousKeyValueStore` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSUnarchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSUndoManager` | `UndoManager` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSUniqueIDSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUnit` | `Unit` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitAcceleration` | `UnitAcceleration` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitAngle` | `UnitAngle` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitArea` | `UnitArea` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConcentrationMass` | `UnitConcentrationMass` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConverter` | `UnitConverter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConverterLinear` | `UnitConverterLinear` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitDispersion` | `UnitDispersion` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitDuration` | `UnitDuration` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricCharge` | `UnitElectricCharge` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricCurrent` | `UnitElectricCurrent` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricPotentialDifference` | `UnitElectricPotentialDifference` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricResistance` | `UnitElectricResistance` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitEnergy` | `UnitEnergy` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitFrequency` | `UnitFrequency` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitFuelEfficiency` | `UnitFuelEfficiency` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitIlluminance` | `UnitIlluminance` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitInformationStorage` | `UnitInformationStorage` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitLength` | `UnitLength` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitMass` | `UnitMass` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitPower` | `UnitPower` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitPressure` | `UnitPressure` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitSpeed` | `UnitSpeed` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitTemperature` | `UnitTemperature` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitVolume` | `UnitVolume` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSURL` | — | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSURLAuthenticationChallenge` | `URLAuthenticationChallenge` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCache` | `URLCache` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLComponents` | — | 2 | in 26.5 | F4 | Foundation | — |
+| `NSURLConnection` | — | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCredential` | `URLCredential` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCredentialStorage` | `URLCredentialStorage` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLDownload` | — | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLHandle` | — | 2 | in 26.5 | F9 | Foundation | — |
+| `NSURLProtectionSpace` | `URLProtectionSpace` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLProtocol` | `URLProtocol` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLQueryItem` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSURLRequest` | — | 3 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLResponse` | `URLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSession` | `URLSession` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionConfiguration` | `URLSessionConfiguration` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionDataTask` | `URLSessionDataTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionDownloadTask` | `URLSessionDownloadTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionStreamTask` | `URLSessionStreamTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTask` | `URLSessionTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTaskMetrics` | `URLSessionTaskMetrics` | 6 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTaskTransactionMetrics` | `URLSessionTaskTransactionMetrics` | 6 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionUploadTask` | `URLSessionUploadTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionWebSocketMessage` | — | 1 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionWebSocketTask` | `URLSessionWebSocketTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSUserActivity` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSUserAppleScriptTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserAutomatorTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserDefaults` | `UserDefaults` | 2 | in 26.5 | F8 | CoreFoundation | — |
+| `NSUserNotification` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserNotificationAction` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserNotificationCenter` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserScriptTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserUnixTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUUID` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSValue` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSValueTransformer` | `ValueTransformer` | 2 | in 26.5 | F7 | Foundation | — |
+| `NSWhoseSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSXMLDocument` | `XMLDocument` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLDTD` | `XMLDTD` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLDTDNode` | `XMLDTDNode` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLElement` | `XMLElement` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLNode` | `XMLNode` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLParser` | `XMLParser` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXPCCoder` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCConnection` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCInterface` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCListener` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCListenerEndpoint` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `ProgressManager` | `ProgressManager` | 1 | newer | not built | — | Swift overlay; not an Objective-C class; introduced in 27.0; not built |
+| `ProgressReporter` | `ProgressReporter` | 1 | newer | not built | — | Swift overlay; not an Objective-C class; introduced in 27.0; not built |
+| `PropertyListDecoder` | `PropertyListDecoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
+| `PropertyListEncoder` | `PropertyListEncoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
+| `Timer.TimerPublisher` | `Timer.TimerPublisher` | 2 | in 26.5 | Swift after F6 | pending-probe | Swift overlay; not an Objective-C class |
+| `UnitEnergy.EnergyKit` | `UnitEnergy.EnergyKit` | 1 | unknown | not built | — | Swift overlay; not an Objective-C class; no macOS availability in Apple docs; not built |
+
+## Protocol table and availability
+
+The same 27.x documentation index snapshot has 142 protocol nodes. They collapse
+to 79 protocol pages: 45 Objective-C protocols and 34 Swift-only protocol pages.
+The `27.x nodes` column counts every index occurrence, so its sum is 142 and
+every protocol node is accounted for. Availability uses the same macOS
+`introducedAt` rule: 78 pages are in 26.5 and 1 page (`ProgressManager.Property`,
+introduced in 27.0) is newer. `NSObjectProtocol` lists macOS without an
+`introducedAt` value and is treated as available in 26.5; its Objective-C
+protocol name is `NSObject` (`@protocol NSObject`). Every Objective-C protocol's
+definition library is `pending-probe`. The `foundation/classes` probe prints a
+`name-image` for a protocol, the image that holds its name string, and that is
+not proof of the library that defines it: on 26.3 the name `NSKeyedArchiverDelegate`
+is in AppKit and `NSURLConnectionDataDelegate` in PassKitCore (O1,
+`image-protocol`). No row is filled from it.
+
+| Protocol | Swift name | 27.x nodes | Availability | Phase | Library | Notes |
+|---|---|---:|---|---|---|---|
+| `AttributedStringAttributeMutation` | `AttributedStringAttributeMutation` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributedStringKey` | `AttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributedStringProtocol` | `AttributedStringProtocol` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributeScope` | `AttributeScope` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ContiguousBytes` | `ContiguousBytes` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `CustomLocalizedStringResourceConvertible` | `CustomLocalizedStringResourceConvertible` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `CustomNSError` | `CustomNSError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DataProtocol` | `DataProtocol` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodableAttributedStringKey` | `DecodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodableWithConfiguration` | `DecodableWithConfiguration` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodingConfigurationProviding` | `DecodingConfigurationProviding` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DiscreteFormatStyle` | `DiscreteFormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodableAttributedStringKey` | `EncodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodableWithConfiguration` | `EncodableWithConfiguration` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodingConfigurationProviding` | `EncodingConfigurationProviding` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `Error` | `Error` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `FormatStyle` | `FormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `LocalizedError` | `LocalizedError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `MarkdownDecodableAttributedStringKey` | `MarkdownDecodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `MutableDataProtocol` | `MutableDataProtocol` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.AsyncMessage` | `NotificationCenter.AsyncMessage` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.MainActorMessage` | `NotificationCenter.MainActorMessage` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.MessageIdentifier` | `NotificationCenter.MessageIdentifier` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NSCacheDelegate` | — | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSCoding` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSConnectionDelegate` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSCopying` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSDecimalNumberBehaviors` | — | 3 | in 26.5 | F1 | pending-probe | — |
+| `NSDiscardableContent` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSExtensionRequestHandling` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSFastEnumeration` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSFileManagerDelegate` | `FileManagerDelegate` | 4 | in 26.5 | F4 | pending-probe | — |
+| `NSFilePresenter` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSItemProviderReading` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSItemProviderWriting` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSKeyedArchiverDelegate` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSKeyedUnarchiverDelegate` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSKeyValueObservingCustomization` | `NSKeyValueObservingCustomization` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NSLocking` | — | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSMachPortDelegate` | — | 3 | in 26.5 | F6 | pending-probe | — |
+| `NSMetadataQueryDelegate` | — | 4 | in 26.5 | F4 | pending-probe | — |
+| `NSMutableCopying` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSNetServiceBrowserDelegate` | `NetServiceBrowserDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSNetServiceDelegate` | `NetServiceDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSObject` | `NSObjectProtocol` | 2 | in 26.5 | F1 | pending-probe | Objective-C Runtime module; declared `@protocol NSObject`; macOS listed without introducedAt |
+| `NSPortDelegate` | `PortDelegate` | 3 | in 26.5 | F6 | pending-probe | — |
+| `NSPredicateValidating` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSProgressReporting` | `ProgressReporting` | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSSecureCoding` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSSpellServerDelegate` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSStreamDelegate` | `StreamDelegate` | 2 | in 26.5 | F4 | pending-probe | — |
+| `NSURLAuthenticationChallengeSender` | `URLAuthenticationChallengeSender` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDataDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDownloadDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLDownloadDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLHandleClient` | — | 1 | in 26.5 | F9 | pending-probe | — |
+| `NSURLProtocolClient` | `URLProtocolClient` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDataDelegate` | `URLSessionDataDelegate` | 4 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDelegate` | `URLSessionDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDownloadDelegate` | `URLSessionDownloadDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionStreamDelegate` | `URLSessionStreamDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionTaskDelegate` | `URLSessionTaskDelegate` | 6 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionWebSocketDelegate` | `URLSessionWebSocketDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSUserActivityDelegate` | — | 8 | in 26.5 | F8 | pending-probe | — |
+| `NSUserNotificationCenterDelegate` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSXMLParserDelegate` | `XMLParserDelegate` | 2 | in 26.5 | F4 | pending-probe | — |
+| `NSXPCListenerDelegate` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSXPCProxyCreating` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `ObjectiveCConvertibleAttributedStringKey` | `ObjectiveCConvertibleAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ParseableFormatStyle` | `ParseableFormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ParseStrategy` | `ParseStrategy` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `PredicateCodableKeyPathProviding` | `PredicateCodableKeyPathProviding` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `PredicateExpression` | `PredicateExpression` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ProgressManager.Property` | `ProgressManager.Property` | 1 | newer | not built | — | Swift overlay; not an Objective-C protocol; introduced in 27.0; not built |
+| `RecoverableError` | `RecoverableError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ReferenceConvertible` | `ReferenceConvertible` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `SortComparator` | `SortComparator` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `StandardPredicateExpression` | `StandardPredicateExpression` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+
+## Observed on macOS 26.3
+
+Every line here is from arm64 on 26.3 (25D125). It informs the phases and does not
+finalize 26.5 parity (ADR-308). Apart from the unstable values listed at the end
+and the total of loaded classes, the x86_64 Rosetta sections print the same results
+(O2, O4, O6, O8, O10); the x86_64 claims stay `pending-probe`.
+
+Foundation's dylib has current version 4302.0.0 and compatibility version 300.0.0;
+CoreFoundation's has 4302.0.0 and 150.0.0 (O1, `framework-version`; ADR-304).
+
+Concrete classes (O1, `cluster`):
+
+| Object | Concrete class | Library |
+|---|---|---|
+| empty string literal | `__NSCFConstantString` | CoreFoundation |
+| one-character string from `stringWithFormat:` | `NSTaggedPointerString` | CoreFoundation |
+| mutable string | `__NSCFString` | CoreFoundation |
+| empty array literal | `__NSArray0` | CoreFoundation |
+| one-element constant array literal | `NSConstantArray` | CoreFoundation |
+| mutable array | `__NSArrayM` | CoreFoundation |
+| empty dictionary literal | `__NSDictionary0` | CoreFoundation |
+| one-entry constant dictionary literal | `NSConstantDictionary` | CoreFoundation |
+| mutable dictionary | `__NSDictionaryM` | CoreFoundation |
+| one-element set | `__NSSingleObjectSetI` | CoreFoundation |
+| mutable set | `__NSSetM` | CoreFoundation |
+| empty data | `_NSZeroData` | Foundation |
+| number from `numberWithInt:` | `__NSCFNumber` | CoreFoundation |
+| one-index path | `NSIndexPath` | Foundation |
+
+Tagged pointers (O9, `tagged`). Number and string literals are constant objects
+and print `tagged=0`, with the classes `NSConstantIntegerNumber` and
+`NSConstantDoubleNumber` (Foundation), `__NSCFBoolean` and `__NSCFConstantString`
+(CoreFoundation). These samples are made at run time:
+
+| Sample | Tagged | Class | Library |
+|---|---|---|---|
+| `numberWithInt:` 1 | yes | `__NSCFNumber` | CoreFoundation |
+| `numberWithLongLong:` 1 | yes | `__NSCFNumber` | CoreFoundation |
+| `numberWithLongLong:` `INT64_MAX` | no | `__NSCFNumber` | CoreFoundation |
+| `numberWithDouble:` 2.5 | no | `__NSCFNumber` | CoreFoundation |
+| `numberWithBool:` `YES` | no | `__NSCFBoolean` | CoreFoundation |
+| `stringWithFormat:`, 3 ASCII characters | yes | `NSTaggedPointerString` | CoreFoundation |
+| `stringWithFormat:`, 33 ASCII characters | no | `__NSCFString` | CoreFoundation |
+| `stringWithFormat:`, 4 characters, one not ASCII | no | `__NSCFString` | CoreFoundation |
+| `dateWithTimeInterval:sinceDate:`, 1 s after the reference date | yes | `__NSTaggedDate` | CoreFoundation |
+| `indexPathWithIndex:` 1 | yes | `NSIndexPath` | Foundation |
+
+So CoreFoundation owns the tagged number, string and date classes and Foundation
+owns the tagged index path. Where tagging stops, in magnitude, length or number of
+indexes, is not measured.
+
+Values (O3), errors (O5) and archives (O7) hold the expected outputs for F1, F3, F4
+and F5. The lines that a design could easily get wrong are:
+
+- `NSDecimalRound` rounds `down` and `up` toward negative and positive infinity, not
+  toward and away from zero: -1.235 at 2 places gives -1.24 and -1.23 (`round`).
+- `en_US_POSIX` formats 1234567.891 without grouping and does not parse `1,234.5`
+  (`format`).
+- Dividing an `NSDecimalNumber` by zero raises
+  `NSDecimalNumberDivideByZeroException` (`round divide-zero`).
+- `objectForKey:` with a nil key on an empty dictionary does not raise; adding nil
+  to an array raises `NSInvalidArgumentException` (`exception`).
+- A missing file gives `NSCocoaErrorDomain` 260 when read and 4 when removed, each
+  with an underlying error (`file-missing`). Bad JSON and property lists give 3840
+  and bad archives 4864 (`json`, `plist`, `unarchive`).
+- Unarchiving a class outside the allow list, or one the runtime does not have, gives
+  nil and 4864 (`allow-list`). With an *empty* allow list, an archived `NSString` still
+  decodes, without an error (`malformed case=empty-allow-list`).
+
+Never expected values, because they are addresses or change between sections or runs:
+
+- the pointers printed in `NSIndexPath` and `NSUnderlyingError` descriptions;
+- `[[NSNull null] hash]` and the hash of an `NSValue` holding a range;
+- the `low-bit` and `high-bit` of a tagged pointer. Only `tagged` is a result, and the
+  encoding stays private (ADR-296).
+
+## Bridge boundary with O3
+
+PR 19 (branch `wp/objc-3-neighbours`) is the O3 work described by ADR-272. It is
+the only implementation of the CoreFoundation bridge; Foundation does not add a
+second one. The seam it establishes, which F1 consumes without changing, is:
+
+- `CFRuntimeBase` carries `_cfisa`, the class pointer a CF object presents to
+  the Objective-C runtime. `__CFInitializeObjC()` installs the CF classes and
+  the ZeroingWeak bridge before the first CF object exists.
+- `CF_IS_OBJC(typeID, obj)` is true for a tagged pointer, or when an object's
+  `_cfisa` is neither the CF isa for `typeID`, nor the constant-string class,
+  nor zero. An uninitialized static instance therefore stays a CF object.
+- `CFTYPE_IS_OBJC` and `CFTYPE_OBJC_FUNCDISPATCH0/1` dispatch messages through
+  the Objective-C runtime. `CF_OBJC_CALLV` and `CF_OBJC_FUNCDISPATCHV` do the
+  same for the per-type CF functions: a CF function called with an NS object
+  sends the corresponding message instead of reading CF storage.
+- `CFRetain`, `CFRelease`, `CFAutorelease` and retain-count queries route
+  through `-retain`, `-release`, `-autorelease` and the runtime when the object
+  is an Objective-C instance. `CF_IS_OBJC`, `CF_OBJC_FUNCDISPATCHV` and the
+  runtime check use only public objc4 APIs; nothing writes objc4's private
+  structures.
+- CoreFoundation owns the concrete CF-backed classes, including the `__NSCF*`
+  cluster members (`__NSCFType`, `__NSCFString`, `__NSCFConstantString`,
+  `__NSCFBoolean`, `__NSCFNumber`), `NSNull`, `NSException` and `NSBlock`. It
+  also owns the `NSObject (CoreFoundation)` and `NSObject (CFBridging)`
+  categories and the `CFBridgedClasses.h` minimal message contracts. Foundation
+  does not declare duplicate `__NSCF*` classes or redefine those categories.
+- CoreFoundation declares only the messages it sends to bridged classes;
+  Foundation owns the complete public headers. A class is implemented in the
+  library its row names: Foundation, CoreFoundation or CFNetwork. A public
+  header can still live in Foundation's SDK headers in each case (ADR-312).
+- CFNetwork is a neighbour of this seam, not a second owner of it. Its 29 classes
+  use CoreFoundation's bridge as it is and define no `CF_IS_OBJC` or bridge macro of
+  their own; a message CoreFoundation must send to one of them is added to
+  `CFBridgedClasses.h` like any other (ADR-293, ADR-313). Which of them are
+  toll-free bridged to a CFNetwork C type, and how Foundation and CFNetwork link to
+  or re-export each other, are not measured.
+- One object has one storage. `CFArray` functions on an `NSArray`, an
+  `NSArray` message on a `CFArray`, and subclasses that implement only the
+  primitive methods all reach the same concrete object. There are no wrapper
+  objects for a bridged type.
+- Tagged pointers: `CF_IS_OBJC` treats a tagged pointer as Objective-C.
+  Foundation's clusters must accept tagged instances and must not assume an
+  object header. The class that registers each tagged class
+  (`_objc_registerTaggedPointerClass`) is the library the Mac probe says owns
+  that class: CoreFoundation for numbers, strings and dates, Foundation for
+  `NSIndexPath` (O9). Foundation never parses or publishes the tag encoding.
+
+Foundation's side of the seam is therefore limited to: public class/category
+interfaces, class clusters whose concrete classes are in the measured image,
+tagged-pointer registration where the measured owner is Foundation, and the
+public NS primitives that CF's `CFBridgedClasses.h` contract expects. If a
+future class needs a new bridge message, it is added to the CoreFoundation
+contract and reviewed with O3, not added as a private Foundation shortcut.
+
+## Dependencies
+
+| Phase | Classes | Depends on |
+|---|---|---|
+| F1 | Root, collections, strings, numbers, data, exceptions, errors, pools, assertions | libobjc (NSObject), CoreFoundation + O3, ICU through CF |
+| F2 | Runtime services, KVC/KVO, notifications, undo, invocation | F1, objc4 public runtime API, CFRunLoop where waiting |
+| F3 | Text, locale, dates, calendars, formatters, sort descriptors | F1, CoreFoundation, ICU |
+| F4 | URLs, files, bundles, streams, property lists, JSON, XML | F1, CoreFoundation, libSystem file APIs |
+| F5 | Archives and secure coding | F1, F4 (property-list/XML support), objc4 runtime |
+| F6 | Threads, locks, run loops, timers, operations, processes, caches, tables | F1, libdispatch, CoreFoundation run loop, pthreads, posix_spawn |
+| F7 | Predicates, expressions, orthography, scripting, local services | F1-F6 |
+| F8 | User defaults, XPC, distributed notifications, file coordination, extensions | launchd and cfprefsd; absent until they exist |
+| F9 | `CFNetwork.framework`: URL loading and session, cookies, caches, credentials, hosts, network services; Foundation: `NSURLHandle` | F1, F2, F4, F6, networking and Security; absent until they exist |
+
+No phase re-implements what CoreFoundation, ICU, libdispatch or objc4 already
+does: `NSRunLoop` is on `CFRunLoop`, formatters on CF and ICU, `NSOperationQueue`
+on libdispatch, and `NSObject` memory methods on objc4. F1 starts only after the
+owner reviews F0 and PR 19 is on `main`; there is no bridge-free partial F1
+(ADR-302).
+
+## Memory rules
+
+Every Foundation manifest file declares either manual retain/release or ARC,
+never both. Files in the class-cluster implementations, any bridge-adjacent
+categories that manage ownership directly, and any object with known-size inline
+storage use manual retain/release. Categories, parsers, formatters, file and
+process services, and other ordinary Objective-C code use ARC. The manifest
+groups sources by setting `-fno-objc-arc` or `-fobjc-arc`; a file placed in both
+groups fails the manifest check.
+
+CoreFoundation owns the storage of CF-backed objects. Foundation never retains
+or releases that storage separately; it uses the bridged ownership semantics
+(`retain`/`release`/`autorelease` and `CFRetain`/`CFRelease`) so the object has
+one refcount. Immutable copy of an immutable cluster object is a retain; mutable
+copy creates an independent object. Copying never shares mutable storage.
+`NSAutoreleasePool` uses the runtime/CF pool primitives; Foundation does not
+implement a second autorelease pool. Out-of-memory paths return
+`NSMallocException` where Cocoa raises, or an `NSError` where the API reports
+one, and never leave a partially initialized object reachable.
+
+## Thread rules
+
+Objects that are immutable after publication are safe to share across threads
+without a lock. Mutable objects are not internally synchronized unless the
+class is explicitly documented as thread-safe (for example `NSCache`,
+`NSNotificationCenter`, `NSOperationQueue`, `NSUserDefaults`, `NSProgress` and
+`NSFileHandle`); every other mutable class requires the caller to serialize
+access. Each class header or manifest comment records its rule when the class
+is added. Foundation-owned locks are `os_unfair_lock`
+(`os_unfair_recursive_lock` where recursion is required); no message or callback
+is sent while a lock is held. A global lock is never placed on a common path.
+
+## Errors and security
+
+Programmer mistakes raise exceptions with Apple's names (`NSInvalidArgumentException`,
+`NSRangeException`, `NSGenericException`, `NSInternalInconsistencyException`,
+`NSMallocException`, and the class-specific names where Apple documents one).
+Runtime failures return `NSError` with the Cocoa domain, documented code, and
+relevant underlying error and user-info keys. Foundation does not substitute an
+exception for an `NSError` API or return `nil` without an error where Cocoa
+does not.
+
+Archives, property lists, JSON, XML and plists are hostile input. Every parser
+bounds depth, input size and collection counts without rejecting input that
+macOS accepts. Secure-coding keyed archives enforce `NSSecureCoding` and an
+explicit class allow list, and reject unknown or disallowed classes with a
+documented error; the legacy unarchiving calls without an allow list behave as
+they do on macOS (ADR-300). Decoders never allocate from an untrusted length
+without checking the remaining input. Fuzzers cover every parser and unarchiver,
+and ASan/UBSan runs are part of the phase gates.
+
+## Test plan
+
+The Mac probes ran on macOS 26.3 (O1 to O10). They run again on macOS 26.5 with:
+
+```sh
+Tests/probes/run.sh foundation/classes foundation/values foundation/errors foundation/archives
+```
+
+`run.sh` records `macos.version` and `macos.target-match`; a run on 26.3 is kept
+as a result but marked as not from 26.5. Every result is scrubbed of the user
+name, home directory, host name and serial number. A class that a probe expects
+but cannot find is printed as `class-missing`, never dereferenced or treated as
+a crash.
+
+For each class: normal use, limits, wrong input, subclassing with primitives
+only, bridging in both directions, and many threads. Host tests run with the
+sanitizers where the code allows it. On GRAPHYX the same tests run from the
+userland image in `Tests/boot/smoke-userland.sh` on x86_64 and arm64. The objc4
+tests that wait for Foundation run after F1. `Tools/ci/objc-exports.sh` checks
+that library, stub and spec agree; `Tools/ci/check-parity.sh` checks that the
+Foundation parity ratchet rises and never falls. Benchmarks begin in F1 using
+the same source on GRAPHYX and on a Mac; emulator results are reported only as
+instruction counts and regressions, never as Mac-equivalent times.
+
+## Open points
+
+- The probes run again on macOS 26.5, and any library, class or value that differs
+  from 26.3 is corrected then (ADR-290, ADR-308).
+- Every x86_64 claim waits for a `translated=0` run on an Intel Mac. The Rosetta
+  sections agree with arm64 and settle nothing.
+- The library that defines each protocol is not measured; `name-image` is not proof.
+- For CFNetwork, the dylib versions, the exports, the CF bridge types and the linking
+  with Foundation are not measured.
+- An empty allow list still decodes an `NSString` on 26.3. F5 must find out which
+  classes macOS accepts without a listing before it enforces ADR-300.
+- The limits of tagging are not measured.
+- `NSBlock` and the `__NSCF*` classes are not in the 27.x public class index;
+  their ownership follows PR 19 and the probe's image results.
+- F8 and F9 remain blocked on launchd, cfprefsd, networking and Security, and
+  are listed with their reasons rather than stubbed.
+- Swift-only pages and Swift overlay names are documented in the table but
+  deferred; no Swift runtime or overlay is faked in F1-F9 (ADR-305).
+- PR 19's O3 work is on `main` and the 26.3 results are merged, so F1 may start on
+  them after the owner's review of F0 (ADR-290, ADR-302). It does not wait for 26.5.

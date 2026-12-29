@@ -215,6 +215,16 @@ static int hash_ok(const char *s, int case_insensitive, uint32_t want)
     return 1;
 }
 
+static int hash_same(const char *a, const char *b, int case_insensitive)
+{
+    uint32_t ha = 0;
+    uint32_t hb = 0;
+    int ra = apfs_name_hash_utf8((const uint8_t *)a, strlen(a), case_insensitive, &ha);
+    int rb = apfs_name_hash_utf8((const uint8_t *)b, strlen(b), case_insensitive, &hb);
+
+    return ra == 0 && rb == 0 && ha == hb;
+}
+
 static void hash_tests(void)
 {
     uint32_t h1 = 0;
@@ -233,9 +243,134 @@ static void hash_tests(void)
     r1 = apfs_name_hash_utf8((const uint8_t *)"\xc3\x89", 2, 1, &h1);
     r2 = apfs_name_hash_utf8((const uint8_t *)"\xc3\xa9", 2, 1, &h2);
     CHECK(r1 == 0 && r2 == 0 && h1 == h2);
+
+    /* probes.md L.2: the hash is NFD(fold(NFD(name))), not NFD(fold(name)). */
+    CHECK(hash_ok("\xcd\x85\xcd\x8b", 1, 0x231508u));
+    CHECK(hash_ok("\xcd\x85\xcd\x8b", 0, 0x027473u));
+    CHECK(hash_ok("a\xcd\x85\xcd\x8b", 1, 0x2e1685u));
+    CHECK(hash_ok("\xcd\x85\xcd\x8b\xcc\x81", 1, 0x0182a6u));
+    CHECK(hash_ok("\xc3\x9f", 1, 0x201e6bu));
+    CHECK(hash_ok("\xef\xac\x81", 1, 0x3019cfu));
+
+    /* probes.md L.3: names that are the same, and names that are not. */
+    CHECK(hash_same("\xc3\x9f", "\xe1\xba\x9e", 1));
+    CHECK(hash_same("\xc3\x9f", "ss", 1));
+    CHECK(hash_same("\xef\xac\x81", "fi", 1));
+    CHECK(hash_same("\xe2\x84\xaa", "k", 1));
+    CHECK(hash_same("\xe2\x84\xa6", "\xcf\x89", 1));
+    CHECK(hash_same("\xc2\xb5", "\xce\xbc", 1));
+    CHECK(hash_same("\xc4\xb0", "i\xcc\x87", 1));
+    CHECK(hash_same("\xe1\x8e\xa0", "\xea\xad\xb0", 1));
+    CHECK(hash_same("\xea\x99\x8a", "\xe1\xb2\x88", 1));
+    CHECK(hash_same("\xea\xb0\x80", "\xe1\x84\x80\xe1\x85\xa1", 1));
+    CHECK(hash_same("\xe1\xbe\xb4", "\xce\xac\xce\xb9", 1));
+    CHECK(!hash_same("\xc4\xb1", "i", 1));
+    CHECK(!hash_same("\xef\xbc\xa1", "A", 1));
+    CHECK(!hash_same("\xe2\x91\xa0", "1", 1));
+    CHECK(!hash_same("a", "a\xe2\x80\x8d", 1));
+    CHECK(!hash_same("a", "a\xef\xb8\x8f", 1));
+
     CHECK(apfs_crc32c("123456789", 9) == 0xe3069283u);
     CHECK(apfs_name_hash_utf8(NULL, 0, 0, &h1) == APFS_ERR_INVAL);
     CHECK(apfs_name_hash_utf8((const uint8_t *)"a", 1, 0, NULL) == APFS_ERR_INVAL);
+}
+
+static void name_create_tests(void)
+{
+    char buf[600];
+    size_t pos;
+    uint32_t h = 0;
+
+    CHECK(apfs_name_create_check(NULL, 0) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"", 0) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\0", 1) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\\", 1) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)":", 1) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\n", 1) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\x7f", 1) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xee\x80\x80", 3) == APFS_ERR_OK);
+
+    /* probes.md L.1: assigned in Unicode 16.0 is accepted, 17.0 additions are refused. */
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe0\xa2\x97", 3) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe1\xb2\x89", 3) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x90\xb5\x90", 4) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x9e\x97\x90", 4) == APFS_ERR_OK);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe0\xa2\x8f", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe0\xb1\x9c", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe0\xb3\x9c", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xe1\xab\x8f", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x90\xa5\x80", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x91\xad\xa0", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x96\xba\xa0", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf0\x9e\x9b\x80", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xef\xb7\x90", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xef\xbf\xbe", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf3\xb0\x80\x80", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf4\x8f\xbf\xbd", 4) == APFS_ERR_INVAL);
+
+    /* L.4: bad UTF-8 is EILSEQ, which is APFS_ERR_INVAL in the core. */
+    CHECK(apfs_name_create_check((const uint8_t *)"\xc3", 1) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xc0\xaf", 2) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xed\xa0\x80", 3) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\xf4\x90\x80\x80", 4) == APFS_ERR_INVAL);
+    CHECK(apfs_name_create_check((const uint8_t *)"\x80", 1) == APFS_ERR_INVAL);
+
+    /* Looking up a name does not apply the create rules: it still hashes and is not found. */
+    CHECK(apfs_name_hash_utf8((const uint8_t *)"\xe0\xa2\x8f", 3, 1, &h) == APFS_ERR_OK);
+
+    memset(buf, 'x', 255);
+    buf[255] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, 255) == APFS_ERR_OK);
+    buf[255] = 'x';
+    buf[256] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, 256) == APFS_ERR_NAMETOOLONG);
+
+    pos = 0;
+    for (int i = 0; i < 127; i++) {
+        buf[pos++] = 'e';
+        buf[pos++] = (char)0xcc;
+        buf[pos++] = (char)0x81;
+    }
+    buf[pos] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, pos) == APFS_ERR_OK);
+
+    pos = 0;
+    for (int i = 0; i < 128; i++) {
+        buf[pos++] = 'e';
+        buf[pos++] = (char)0xcc;
+        buf[pos++] = (char)0x81;
+    }
+    buf[pos] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, pos) == APFS_ERR_NAMETOOLONG);
+
+    pos = 0;
+    for (int i = 0; i < 255; i++) {
+        buf[pos++] = (char)0xce;
+        buf[pos++] = (char)0x90;
+    }
+    buf[pos] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, pos) == APFS_ERR_OK);
+
+    pos = 0;
+    for (int i = 0; i < 127; i++) {
+        buf[pos++] = (char)0xf0;
+        buf[pos++] = (char)0x9f;
+        buf[pos++] = (char)0x98;
+        buf[pos++] = (char)0x80;
+    }
+    buf[pos++] = 'a';
+    buf[pos] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, pos) == APFS_ERR_OK);
+
+    pos = 0;
+    for (int i = 0; i < 128; i++) {
+        buf[pos++] = (char)0xf0;
+        buf[pos++] = (char)0x9f;
+        buf[pos++] = (char)0x98;
+        buf[pos++] = (char)0x80;
+    }
+    buf[pos] = '\0';
+    CHECK(apfs_name_create_check((const uint8_t *)buf, pos) == APFS_ERR_NAMETOOLONG);
 }
 
 static void lzvn_tests(void)
@@ -504,6 +639,8 @@ static void image_tests(const char *path)
           APFS_ERR_NOTFOUND);
     CHECK(apfs_volume_lookup(&vol, ROOT_DIR_INO, (const uint8_t *)"nested.txt", 10, &dr) ==
           APFS_ERR_NOTFOUND);
+    CHECK(apfs_volume_lookup(&vol, ROOT_DIR_INO, (const uint8_t *)"\xe0\xa2\x8f", 3, &dr) ==
+          APFS_ERR_NOTFOUND);
 
     CHECK(apfs_volume_listdir(&vol, ROOT_DIR_INO, list_cb, &rootl) == APFS_ERR_OK);
     idx = listed_find(&rootl, "hello.txt");
@@ -570,6 +707,7 @@ int main(int argc, char **argv)
 {
     fletcher_tests();
     hash_tests();
+    name_create_tests();
     lzvn_tests();
     nx_reject_tests();
     if (argc > 1)

@@ -5018,6 +5018,196 @@ still may not depend on anything of the kernel that compiles or links.
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
 
+### ADR-210 — APFS names: NFD, fold, NFD with 17.0 tables, and a 16.0 create set
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+L) and corrects section 5 of `behaviour.md`, which said NFD(fold(name)).
+
+- The comparison hash on a case-insensitive volume is over
+  `NFD(fold(NFD(name)))`; the case-sensitive hash is `NFD(name)`. Both are CRC-32C over
+  the UTF-32LE code points without a terminator, low 22 bits kept.
+- Decomposition and full case folding use the generated **Unicode 17.0** tables, and
+  agreed with macOS 26.3 on every name it accepts (probes.md L.2).
+- A new name is accepted only when it is UTF-8, every character is assigned in
+  **Unicode 16.0** and outside the private-use planes 15 and 16, and it has at most
+  255 UTF-16 units **as given**, not after decomposition. `Kernel/libapfs` generates the
+  16.0 set separately (`apfs_unicode_assigned_16`), while the 17.0 tables still read
+  names already on a disk.
+- Failure to create is `APFS_ERR_INVAL` (EILSEQ in the kext) for bad UTF-8 or a refused
+  character, and `APFS_ERR_NAMETOOLONG` (ENAMETOOLONG) for length. Looking up such a name
+  does not apply the create rules: an unassigned character simply does not match, giving
+  ENOENT.
+- Deliberate difference from macOS: macOS has only the 16.0 tables. For a name made
+  outside macOS with a character assigned only in 17.0, our lookup hashes with the
+  17.0 mapping. No macOS-created name can contain one, and create refuses it.
+
+### ADR-211 — APFS transactions, checkpoints and the pool queue release rule
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+B.2) and the fixture decode of the same day. A queued pool group is released
+oldest-first only when a transaction needs a pool block, and never before F + 2.
+
+- `apfs_writer_open` reads the newest valid descriptor and superblock, the checkpoint
+  map and the spacemanager object, loads the chunk bitmaps and the main and pool free
+  queues, and starts at `nx.xid + 1`.
+- Each commit allocates content blocks from the spacemanager and container omap
+  (copy-on-write physical object) from the same allocator, while ephemeral objects
+  (space manager, reaper, pool and main free-queue B-trees) are rewritten into the
+  container's fixed data ring, never overwriting a block the live checkpoint still
+  references. Unknown ephemeral objects, such as the reaper, are copied forward with
+  the new xid instead of being dropped.
+- Free-queue B-trees are rebuilt from the in-memory queues on every commit; a
+  one-block extent stored as a ghost (value offset `BTOFF_INVALID`) is loaded as a
+  one-block extent and written back as a ghost (ADR-213).
+- The pool queue is released only when `apfs_spaceman_pool_alloc` needs blocks
+  that `pool_free` does not have: the oldest group is released when its xid F
+  satisfies F + 2 <= the transaction being committed. Free pool blocks are used
+  first, so the queue length follows the pool capacity, not a count of held
+  transactions.
+- Evidence decoded from every checkpoint of every `Tests/fixtures/apfs/*.raw.gz`:
+  - the 11 images with a 6-block pool (1 chunk, 1 CIB; 32–64 MiB) hold xids T − 1
+    and T: two live blocks plus two queued groups of two do not leave room for a
+    third;
+  - `roles.raw.gz` (576 MiB, 5 chunks, 18-block pool), checkpoint 6, holds xids
+    2 to 6 (T − 4 to T) because 6 pool blocks are still free;
+  - probe B.2's 256 MiB container (2 chunks, 1 CIB, 9-block pool) saw T − 2 to T:
+    two live blocks + three queued groups of two + one free block; B.2 did not
+    record its image size, and the 9-block pool fixes it to the 2-chunk geometry
+    (129–256 MiB, with 256 MiB the size named in the study).
+  The earlier fixed F + 2 reading matched the 6-block fixtures only because their
+  pool cannot hold a third group; `roles.raw.gz` and B.2 rule it out as a fixed
+  hold.
+- `Tests/host/apfs_core/txn_checkpoint.c` proves the writer on copies of `plain` and
+  `roles`: mappings, omap versions across transactions, free-queue aging,
+  data-ring wrap, reaper copy-forward, abort, reopen after close, every-block crash
+  cuts of a commit, and the pool queue of every checkpoint of every fixture against
+  the allocator. `Tests/host/apfs_core/spaceman_model.c` covers an 8 TiB container
+  with two CABs. The unit-test images contain deliberately illegal mappings
+  (`ov_size` 100 or 512, oid 4000 above `nx_next_oid`), so on macOS CI fresh copies
+  that only run `--clean` (empty commits that age the queues) and the CAB image are
+  handed to `fsck_apfs -n` and mounted read-only (ADR-213).
+
+### ADR-212 — APFS writer fails stop on a failed barrier or write
+
+**Accepted (2026-12-28).** A checkpoint commit has two barriers: one after the
+checkpoint data and before the superblock, one after the superblock. The old
+writer ignored the barrier result, so a commit reported success after the disk
+failed to flush. Now:
+
+- `barrier_call` returns `APFS_ERR_IO` when the host's barrier fails; the commit
+  stops before writing the superblock if the first barrier fails, and returns
+  the error after it if the second one fails.
+- Any failed commit poisons the writer (`apfs_txn_begin` returns NULL until the
+  writer is closed and reopened): the spaceman has already rotated and blocks
+  may be on disk with the new xid, so the in-memory state cannot be restored
+  exactly and no further transaction may be attempted.
+- A host without a `barrier` callback is refused at `apfs_host_check` for
+  writing (reads stay allowed): checkpoint ordering cannot be honoured without
+  a flush.
+- `Tests/host/apfs_core/txn_checkpoint.c` covers first-barrier failure (old
+  state on disk after reopen), second-barrier failure (error, then refusal),
+  first-write failure (old state), and crash cuts that drop and reorder every
+  write past a chosen barrier, at each barrier of a two-transaction log: every
+  cut reopens at exactly one committed state.
+- The `--write` mode commits a full checkpoint on a mkapfs image and reopens
+  it; on a sparse 8 TiB container (65536 chunks, 521 CIBs, 2 CABs) it passes in
+  under a second. `Tests/host/apfs_core/run.sh` runs it wherever the filesystem
+  keeps holes, and hands the image to `fsck_apfs` on macOS.
+
+### ADR-213 — Free-queue ghosts and CAB containers in mkapfs
+
+**Accepted (2026-12-28).** Findings from running Apple's `fsck_apfs -n` and mount
+on the images the writer produces on macOS CI:
+
+- A one-block extent in a free queue is a ghost: the record has no value, value
+  offset `0xffff`. `queue_load_cb` in `Kernel/libapfs/src/txn.c` skipped ghosts,
+  so rebuilding the queue dropped blocks 202 and 222 of `plain.raw.gz` and 718
+  and 732 of `roles.raw.gz`: the bitmap bit stayed set with no queue record,
+  which `fsck_apfs` reported as `overallocation detected on Main device`. The
+  loader reads a ghost as a one-block extent and `queue_insert_cb` writes a
+  one-block record as a ghost. `txn_checkpoint.c` now checks those fixture
+  ghosts and their round trip; the `plain` aging expectation rises from 23 to
+  25 freed blocks (30 queued blocks, two of them ghosts, minus 5 still live).
+- `fsck_apfs` rejected the unit-test images for state the tests create on
+  purpose: `apfs_txn_set_mapping(t, 2000, 100, ...)` with `ov_size` 100 or 512
+  (not multiples of the block size) and oid 4000 above `nx_next_oid`. CI
+  therefore runs `fsck_apfs` and the mount on fresh copies that only run
+  `txn_checkpoint --clean` (34 empty commits that age the queues and close and
+  reopen), plus the `--write` CAB image, not on the synthetic unit-test images.
+- `Boot/mkapfs/mkapfs.c` writes containers with CABs and *s* pool-bitmap blocks.
+  The four space manager arrays (pool xid, current slot, next link, addresses)
+  move with *s*; CIB addresses are replaced by CAB addresses when CABs exist;
+  a volume whose space manager would need more than one block is refused. The
+  earlier 683 GiB test image had 44 CIBs and no CAB; the sparse 8 TiB test
+  image has 65536 chunks, 521 CIBs and 2 CABs, and its space manager is again
+  one 4096-byte block.
+- The mount check compared the CAB image's tag against `cab`, but the image was
+  named `cab-683g`; the check now matches the 8 TiB image `cab-8t` by its
+  `cab*` prefix and reads back `hello cab`.
+
+### ADR-214 — APFS writer: what it owns, what it refuses, and what it gives back
+
+**Accepted (2026-12-29).** It follows the review of the write core and changes parts of ADR-211,
+ADR-212 and ADR-213. The fixtures and `Docs/design/apfs/probes.md` decide; where they are silent
+the writer refuses, or takes the choice that is named here as ours.
+
+*State.*
+
+- All state belongs to one `struct apfs_writer`. A tree finds its nodes through a context pointer
+  (`resolve_ctx`), so two mounted containers do not see each other.
+- `apfs_txn_abort` puts everything back without I/O or allocation, and the writer goes on with the
+  same transaction id. A failed *commit* still stops the writer (ADR-212).
+- What fails inside a tree update, where no error can be returned, is remembered: the commit fails.
+
+*What a transaction may touch.*
+
+- `apfs_txn_write` takes only blocks that this transaction allocated. A mapping has whole blocks,
+  all of them the transaction's, and an object id from `apfs_txn_new_oid`.
+- An object that is carried into the next checkpoint is verified first. Damage since the container
+  was opened fails the commit instead of getting a new checksum.
+- Without a snapshot the old mapping of an object goes and its blocks are freed, as in the
+  fixtures, whose object maps hold one mapping for each object. With a snapshot at or after it,
+  the old mapping stays. How macOS hides a deleted object that a snapshot keeps is **open**: that
+  delete is refused.
+- A tree node that this transaction already wrote is written over in place. A virtual node keeps
+  its object id when it moves, so its parent does not change.
+
+*Layout.*
+
+- The free-queue trees have no fixed object ids: `encrypted` has its main queue at 1028, the others
+  at 1029, and in checkpoint 1 of `roles` both ids are 0. A queue gets its tree, and the next free
+  id, with its first record, and keeps it.
+- The data ring is used in order from `nx_xp_data_next`; a commit that would reach the newest
+  checkpoint fails.
+- Only the chunk bitmaps, CIBs and CABs that changed are written (probes B.2). A chunk bitmap is
+  read when it is first needed, and at most 256 unchanged ones stay in memory.
+- A queue longer than its node limit allows gives its oldest groups back early. No probe reached
+  the limit, so this is **our choice**; it keeps the rule that no block of the last checkpoint is
+  used again before the next one is on the disk.
+- With CABs, the address list of the space manager has one entry for each CAB. The empty list of
+  the second device starts after those, not after one for each CIB (`fsck_apfs`: "spaceman struct
+  range 6984+0 lies outside the struct").
+
+*Opening.*
+
+- Block 0 is rewritten at unmount only, so the container's size and features come from the
+  superblock of the checkpoint. It has to agree with block 0 about the rings.
+- The reader passes over at most 256 damaged checkpoints; the limit is ours, against images made
+  to be slow. A checkpoint with a feature that we do not know ends the search: an older one must not
+  stand in for it. An object newer than its checkpoint is refused (probes D.3).
+- The writer refuses more than one step back, which is not always sound (D.3), and any step that a
+  read error caused. It also refuses unknown read-only-compatible features, a second device, a
+  shrink in progress and a reaper with work left.
+- `nx_counters` are carried over unchanged. macOS counts the objects it writes there (C.4); they
+  are statistics, and nothing was seen to read them.
+
+*Proof.* `txn_writer.c` tests each of these, cuts the power at random points with any part of the
+unfinished writes lost or torn, and lets every read, write, barrier and allocation fail in turn.
+`fuzz_patch.c` fuzzes values behind good checksums. `volume_change.c` changes a volume for real:
+600 extended attributes come and most of them go, on `plain`, `roles`, a new container and one of
+8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
+when their control mounts. This replaces the images with empty commits only of ADR-213.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
@@ -5265,6 +5455,361 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-290 — A Foundation class is built where the Mac puts it
+
+**Accepted, changed 2026-12-29.** The library image recorded by
+`class_getImageName()` on macOS decides where a Foundation class is built and
+which image exports it. The target is 26.5. Until a 26.5 result exists, the arm64
+result from macOS 26.3 (25D125) decides, and F1 may start on it:
+`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt` puts the 274
+Objective-C classes in Foundation (213), CoreFoundation (31), CFNetwork (29) and
+libobjc (1), and the class table in `Docs/spec/Foundation.md` records each one. The
+same probe, `Tests/probes/foundation/classes`, runs again on 26.5, and any
+difference is corrected then, in the table and in the build. x86_64 stays
+`pending-probe`: its section ran under Rosetta, which settles no x86_64 claim.
+`NSBlock` and the `__NSCF*` classes are CoreFoundation cluster members.
+
+*Before the change* the column waited for a 26.5 run. The only Mac at hand runs
+26.3, and waiting would hold F1 for a result that a later run can correct.
+
+*Alternatives considered.* Assuming every public NS class belongs in
+Foundation, or putting a class in both libraries. A Mac binary binds each
+symbol to one image, and duplicate class definitions break both linking and
+`objc_getClass` identity.
+
+### ADR-291 — Foundation code is ours, from public documentation and allowed sources
+
+**Accepted.** Foundation code and headers are written by us under BSD-2-Clause,
+Copyright (c) 2026 The GRAPHYX Authors, from Apple's public documentation and
+the allowed open-source trees. No Apple SDK header text, disassembly, decompiled
+or leaked code is used. swift-corelibs-foundation and swift-foundation at
+`swift-6.4.4-RELEASE` and Apple's published open source are allowed only under
+their licences and only with a VENDORS pin and PROVENANCE file; changes to a
+vendored tree are patches. No GPL/LGPL code or code from ravynOS, Cocotron,
+GNUstep or Darling is used (ADR-17, ADR-161).
+
+*Alternatives considered.* Copying Apple headers or restoring the removed
+Foundation prototype from history. Its origin could not be shown, so it is not a
+seed.
+
+### ADR-292 — NSObject belongs to libobjc; Foundation adds categories
+
+**Accepted.** `NSObject` is defined by objc4 (`NSObject.mm`) and exported by
+libobjc. CoreFoundation adds its `NSObject (CoreFoundation)` category for the
+bridge. Foundation does not define `NSObject`, does not add a second root class,
+and adds only its own categories. The public Foundation headers may still
+declare or include the headers Apple places in Foundation.
+
+*Alternatives considered.* Defining a Foundation `NSObject` and aliasing the
+runtime one. Two root classes would split `isKindOfClass:`, retain counts and
+the tagged-pointer and weak-reference machinery.
+
+### ADR-293 — CoreFoundation owns the Objective-C bridge seam
+
+**Accepted.** PR 19's O3 work (ADR-272) owns `CFRuntimeBase._cfisa`,
+`CF_IS_OBJC`, `CF_OBJC_FUNCDISPATCHV`, `CFTYPE_OBJC_FUNCDISPATCH*`, CF
+retain/release/autorelease dispatch, the CF type-ID to class mapping, and
+tagged-pointer recognition. Foundation consumes that seam and does not define
+a second `CF_IS_OBJC`, copy the macros, or change `CFRuntimeBase`. Any new
+message a bridged class needs is added to CoreFoundation's
+`CFBridgedClasses.h` contract and reviewed with O3.
+
+*Alternatives considered.* Letting Foundation define its own bridging macros
+over CF storage. That would create two interpretations of one object header and
+break calls that cross framework boundaries.
+
+### ADR-294 — One object, one storage for every toll-free type
+
+**Accepted.** A toll-free object is either a CoreFoundation concrete class or a
+class whose storage is the CoreFoundation layout; there are no wrapper objects.
+A CF function called on an NS object dispatch-messages to the object, and an NS
+message sent to a CF object reaches the same object and refcount. Copy of an
+immutable bridged object is a retain; mutable copy creates independent storage.
+Application subclasses that implement only the primitive methods participate in
+the same bridging.
+
+*Alternatives considered.* Wrapping CF objects in NS objects and copying values
+across the boundary. Wrappers break pointer equality, toll-free casts,
+`CFGetTypeID` and subclass overrides, and double memory cost.
+
+### ADR-295 — Public classes are class clusters with minimal primitives
+
+**Accepted.** Each cluster has a public abstract class with the minimum
+primitive methods Apple documents, private concrete classes, and a placeholder
+returned by `+alloc` until the object is initialized. A subclass that overrides
+only the primitives works. Concrete classes are the ones the Mac probe finds;
+their names and image are recorded in the class table and the probe output.
+`+alloc` returns a placeholder, not a concrete instance whose `isa` changes in
+place.
+
+*Alternatives considered.* One concrete class per public class. It would not
+match `class_getClassName` or subclassing behavior, and it would lose the
+small-object and tagged-pointer optimizations.
+
+### ADR-296 — Tagged pointers only where measured; encoding stays private
+
+**Accepted.** Small `NSNumber`, `NSString`, `NSDate` and `NSIndexPath` values
+use tagged pointers only where the Mac probe confirms the behavior. The library
+that owns the class registers it with `_objc_registerTaggedPointerClass`; the
+owner is the measured library, not a Foundation assumption. On macOS 26.3 that is
+CoreFoundation for small integers, short ASCII strings and dates, and Foundation
+for a one-index `NSIndexPath`; a double, a bool, a very large integer, a long string
+and a non-ASCII string were not tagged
+(`Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`). Foundation never
+publishes the tag encoding, and no program may depend on it. Cluster methods
+accept tagged inputs without reading an object header, and `CF_IS_OBJC` treats a
+tagged pointer as Objective-C.
+
+*Alternatives considered.* Fixed tag numbers shared with CoreFoundation, or
+creating wrappers for tagged inputs. The encoding is private and a shared guess
+would break when Apple changes a tag.
+
+### ADR-297 — Manual retain/release in clusters and bridge glue, ARC elsewhere
+
+**Accepted.** Each Foundation source file is in one manifest group: manual
+retain/release (`-fno-objc-arc`) for class-cluster implementations, bridge-
+adjacent ownership code and known-size inline storage; ARC (`-fobjc-arc`) for
+everything else. A file in both groups or neither is a manifest error.
+CoreFoundation owns CF-backed storage, so Foundation uses the bridged ownership
+semantics and never refcounts that storage separately. Copies obey the cluster
+rule; no object is left reachable after a failed allocation.
+
+*Alternatives considered.* ARC everywhere, or manual retain/release everywhere.
+ARC cannot express the cluster primitives and CF ownership boundary cleanly;
+manual code everywhere adds mistakes on ordinary service classes.
+
+### ADR-298 — Thread rules are part of each class contract
+
+**Accepted.** Immutable objects are safe to share after publication. Mutable
+objects require the caller to serialize access unless Apple documents the class
+as thread-safe (for example `NSCache`, `NSNotificationCenter`,
+`NSOperationQueue`, `NSUserDefaults`, `NSProgress`, `NSFileHandle`). The rule is
+recorded in each class header or manifest note when the class is added.
+Foundation-owned locks use `os_unfair_lock` (`os_unfair_recursive_lock` where
+recursion is required), and no message or callback is sent under a lock. No
+global lock is placed on a common path.
+
+*Alternatives considered.* A single framework-wide lock, or undocumented
+internally synchronized mutable objects. A global lock serializes every read;
+undocumented synchronization makes callers assume safety that the API does not
+promise.
+
+### ADR-299 — Exceptions for programmer mistakes, NSError for runtime failures
+
+**Accepted.** Foundation follows Cocoa: programmer errors raise `NSException`
+with Apple's exception names and user-info keys; runtime failures return
+`NSError` with the documented domain, code, underlying error and user-info keys.
+No API returns `nil` where Cocoa returns an error object, and no runtime error is
+converted to an exception. Out-of-memory and damaged input leave no reachable
+partially built object and never corrupt memory.
+
+*Alternatives considered.* Swift-style `throws` or a single error style. That
+would not match Objective-C callers, the ABI, or Apple's exception names.
+
+### ADR-300 — Parsers and unarchivers are bounded hostile-input readers
+
+**Accepted.** Property lists, JSON, XML, keyed archives and every other parser
+bound input size, nesting depth and collection counts before allocating. No
+limit rejects input that macOS accepts, and no length from the input is trusted
+without checking it against the remaining bytes. Secure-coding keyed archives
+(`+[NSKeyedArchiver archivedDataWithRootObject:requiringSecureCoding:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClass:fromData:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClasses:fromData:error:]`, and an
+unarchiver with `requiresSecureCoding` set) require an explicit class allow
+list, enforce `NSSecureCoding`, and return a documented `NSError` for unknown
+or disallowed classes. The older unarchiving calls without an allow list that
+macOS still provides (`+[NSKeyedUnarchiver unarchiveObjectWithData:]`,
+`+[NSKeyedUnarchiver unarchiveObjectWithFile:]`,
+`+[NSKeyedUnarchiver unarchiveTopLevelObjectWithData:error:]`,
+`-[NSKeyedUnarchiver initForReadingWithData:]`, and `NSUnarchiver`) work as on
+macOS: they accept what macOS accepts, return the documented `NSError` or raise
+the same exceptions for corrupt input, and impose no allow list of their own.
+Fuzzers and sanitizer builds cover each parser and unarchiver.
+
+*Alternatives considered.* Trusting the archive's claimed counts and relying on
+`NSKeyedUnarchiver` defaults. Apple's archives are attacker-controlled input;
+unbounded counts and unrestricted classes are known memory-safety bugs. Applying
+an allow list to the legacy unarchiving calls was rejected: Mac programs use
+those calls, and a list would reject archives that macOS decodes.
+
+### ADR-301 — Availability is classified from Apple's public documentation
+
+**Accepted.** The 637 class nodes in the 27.x parity snapshot are recorded by
+class page in `Docs/spec/Foundation.md`; the table's `27.x nodes` column sums to
+637. Each page is marked `in 26.5`, `newer` or `unknown` from the macOS
+`introducedAt` value in Apple's public documentation. Newer classes
+(`ProgressManager`, `ProgressReporter`, 27.0) and classes with unknown macOS
+availability (`NSBundleResourceRequest`, `UnitEnergy.EnergyKit`) are not built
+and have no headers. A class's row is updated before it is added to a phase.
+
+*Alternatives considered.* Building everything the current index shows, or
+using the SDK's headers as the availability source. The SDK is not available in
+this workspace and its headers cannot be copied; the public index is the
+allowed source.
+
+### ADR-302 — F1 waits for F0 review and PR 19 on main
+
+**Accepted.** F0 stops for the owner's review. F1 starts only after that review
+and after PR 19 (the O3 bridge) is merged to `main`. No bridge-free subset of F1
+is started first: it would have to be written twice. Each phase uses one
+`wp/foundation-<n>-<name>` branch and one pull request, opened as a draft and
+merged only after review.
+
+*Alternatives considered.* Starting F1 on `main` without O3, then adding the
+bridge later. The cluster and storage choices depend on the bridge layout, and a
+temporary second implementation would violate the no-duplicate rule.
+
+### ADR-303 — Dependencies are used, not reimplemented
+
+**Accepted.** Foundation depends on libobjc, CoreFoundation, ICU through CF,
+libdispatch, and later launchd, cfprefsd, networking and Security. The networking
+classes are CFNetwork's (ADR-313). `NSRunLoop`
+runs on `CFRunLoop`, formatters use CF and ICU, `NSOperationQueue` uses
+libdispatch, and `NSObject` memory methods come from objc4. No Foundation class
+adds a second implementation of a facility those libraries already provide.
+
+*Alternatives considered.* A standalone Foundation with its own run loop,
+formatters and queues. That would diverge from macOS behavior and duplicate code
+the repository already builds and tests.
+
+### ADR-304 — Foundation framework layout and exports follow macOS
+
+**Accepted.** `Frameworks/Foundation` is added in F1 with the macOS framework
+layout, install name `/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation`,
+and current/compatibility versions measured by the Mac probe. Forge produces the
+`.tbd` stub and umbrella header from the manifest; both are checked against the
+built library. No brand prefix, no internal marker, and no Apple comment is
+added. The F1 commit that creates the directory also updates
+`Tools/ci/layout.txt` and `Docs/DESIGN.md` 3.2.
+
+*Alternatives considered.* A flat library without a framework bundle. Mac
+programs link by framework path and install name, so the bundle layout and
+versions are part of compatibility.
+
+### ADR-305 — Swift overlay is deferred and not faked
+
+**Accepted.** F1-F9 implement Objective-C classes and categories. Swift-only
+class pages and Swift overlay names in the table are marked `Swift after F<n>`
+and are not built until a Swift runtime and overlay exist. Objective-C headers
+stay usable without Swift; no Swift type aliases or stub Swift modules are
+invented to make a table row look implemented.
+
+*Alternatives considered.* Generating Swift overlays now or treating Swift-only
+classes as Objective-C classes. There is no Swift runtime yet, and faking it
+would bind callers to an ABI that does not exist.
+
+### ADR-306 — Extend the existing probe harness for Foundation
+
+**Accepted.** `Tests/probes/run.sh` remains the only runner. It accepts
+`main.c` and, for Foundation probes, `main.m`, compiling the latter with
+`-framework Foundation` and ARC. The Foundation probes are
+`foundation/classes`, `foundation/values`, `foundation/errors` and
+`foundation/archives`; `foundation/classes` lists missing classes as results
+instead of crashing. Results are scrubbed of user name, home path, host name and
+serial number, and record the macOS version and whether it matches 26.5.
+
+*Alternatives considered.* A second Foundation-specific shell script. It would
+duplicate the scrub, architecture, retry and result format logic, and drift from
+the other probes.
+
+### ADR-307 — The class table is the source of truth for coverage
+
+**Accepted.** A class enters a phase only after its row in
+`Docs/spec/Foundation.md` records availability, phase, library and bridge role.
+Parity (`Tools/ci/check-parity.sh`) counts declarations and may rise but never
+fall; a class that disappears is an error. The export check verifies that the
+library, stub and spec agree. No class is added to a header only because it is
+convenient to compile.
+
+*Alternatives considered.* Building classes opportunistically and recording them
+afterwards. That is how unnamed coverage and parity drift happen.
+
+### ADR-308 — Expected behavior comes from macOS or a public standard
+
+**Accepted.** Every expected hash, description, exception name/text, NSError
+domain/code, rounding result, locale output and archive comes from a Mac probe
+or a public standard, never from our own implementation's output. A probe run
+records `macos.version`; results from a version other than 26.5 are marked as
+such and may inform only the open question, not finalize parity. The library of a
+class is the one exception: ADR-290 lets a 26.3 result decide it for now. Emulator times
+are instruction counts and regressions, never compared with Mac times.
+
+*Alternatives considered.* Recording our output as the oracle once it looks
+right. That hides differences and makes tests circular.
+
+### ADR-309 — Objective-C runtime services use the public API only
+
+**Accepted.** KVO, KVC, `NSInvocation`, forwarding and class inspection use
+objc4's public runtime API (`objc_getClass`, `class_getInstanceVariable`,
+`method_getTypeEncoding`, `objc_msgSend`, etc.). Foundation never reads or
+writes objc4's private structures, caches or class layouts. If a needed
+operation has no public API, the design changes or the requirement waits; it is
+not reached through a private header.
+
+*Alternatives considered.* Reaching into objc4's internal tables for speed. That
+breaks with runtime changes and violates the repository's runtime boundary.
+
+### ADR-310 — Headers are written from public documentation
+
+**Accepted.** Every Foundation header and declaration is written by us from
+Apple's public documentation. Names, selectors, types, encodings and constant
+values must match, but no Apple SDK header text is copied. Comments describe our
+implementation, not Apple's. A value whose availability or type is uncertain is
+kept out until the probe or documentation confirms it.
+
+*Alternatives considered.* Copying Apple SDK headers or using them as a
+transcription source. The legal rule forbids it, and the SDK is not present in
+this workspace.
+
+### ADR-311 — CoreFoundation's bridged-class message contract is minimal
+
+**Accepted.** `CFBridgedClasses.h` declares only the messages CoreFoundation
+sends to a bridged Objective-C class; Foundation declares the full public
+classes and categories. A message needed by a CF function is added to that
+contract deliberately and implemented by the measured owner, not by declaring a
+full Foundation header inside CoreFoundation. This keeps CoreFoundation below
+Foundation in the stack and prevents duplicate declarations.
+
+*Alternatives considered.* Including Foundation headers in CoreFoundation or
+duplicating full interfaces in both. That creates circular dependencies and two
+sources of truth for selectors and types.
+
+### ADR-312 — A public header's framework differs from its class image
+
+**Accepted.** The public header lives in the SDK framework Apple documents,
+while the implementation lives in the image `class_getImageName()` reports. A
+class whose header is in Foundation and whose image is CoreFoundation, CFNetwork or
+libobjc is exported or re-exported exactly as Apple does it, with one implementation.
+The class table records both facts separately; a mismatch is fixed by changing
+ownership of the build, not by defining a second class.
+
+*Alternatives considered.* Putting the header in the image's framework even when
+Apple ships it in Foundation. Mac source and SDK users include
+`<Foundation/...>`; moving the header breaks source compatibility and the SDK
+layout.
+
+### ADR-313 — The networking classes are CFNetwork's, a framework of its own
+
+**Accepted (2026-12-29).** On macOS 26.3 (25D125) the URL loading, session, cookie,
+cache, credential, host and Bonjour classes, 29 of the 274 in
+`Docs/spec/Foundation.md`, are in
+`/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork`, not in
+Foundation (`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`). They are
+built there, in `Frameworks/CFNetwork`, as phase F9. `NSURLHandle` is the one F9 class
+in Foundation. `NSURL`, the streams, the ports and `NSRunLoop` are CoreFoundation's and
+keep their phases. CFNetwork uses CoreFoundation's bridge and defines none of its own
+(ADR-293). The F9 commit that creates the directory also updates `Tools/ci/layout.txt`
+and `Docs/DESIGN.md` 3.2, as ADR-304 does for Foundation.
+
+*Not measured:* CFNetwork's dylib versions and exports, its C types that are toll-free
+bridged, and how it and Foundation link to or re-export each other. F9 waits for
+those, and for networking and Security. The library is subject to the 26.5 run like
+every other (ADR-290).
+
+*Alternatives considered.* Building the classes inside Foundation, or as a part of it
+under another name. A Mac binary binds each symbol to one image, so the classes would
+be missing where programs look for them.
 
 ### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
 

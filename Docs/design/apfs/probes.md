@@ -468,9 +468,32 @@ after each. Repeated: 25 consecutive transactions. Confidence: high.
 - A transaction that allocates or frees anything writes a new CIB and a new bitmap
   for each chunk it touched, into free pool blocks, taken in ascending order with
   wrap-around. The old ones enter the pool queue with the current xid.
-- **A pool block freed in transaction F can be reused in transaction F + 3, not
-  before.** At transaction T the pool queue held exactly xids T−2, T−1 and T. The
-  four newest checkpoints fit the smallest descriptor ring.
+- **The pool queue releases oldest-first only when a transaction needs pool blocks,
+  and never before F + 2.** Both measurements, with their container sizes:
+  - Probe B.2 above (256 MiB: 2 chunks, 1 CIB, 9-block pool) saw the queue hold
+    xids T − 2, T − 1 and T at transaction T. B.2 did not write its image size
+    down; three queued groups of two blocks plus two live blocks and one free
+    block fit only a 9-block pool, which is the 2-chunk geometry (129–256 MiB;
+    256 MiB is the size named elsewhere in this study).
+  - Decoding every checkpoint of every `Tests/fixtures/apfs/*.raw.gz`:
+    - the 11 images with a 6-block pool (1 chunk, 1 CIB; 32–64 MiB) hold only
+      xids T − 1 and T: two live blocks and two queued groups of two, because a
+      third group does not fit;
+    - `roles.raw.gz` (576 MiB: 5 chunks, 1 CIB, 18-block pool), checkpoint 6,
+      holds xids 2 to 6 (T − 4 to T) because 6 pool blocks are still free.
+
+  Free pool blocks are used first; the queue grows while the allocator finds
+  enough free blocks and the oldest group is released only when it does not,
+  provided that group's xid F satisfies F + 2 <= the current xid. The queue
+  length therefore follows the pool size: three groups for the 9-block pool, two
+  for the 6-block pool, up to (18 − 2) / 2 = 8 for `roles.raw.gz`. The four newest
+  checkpoints fit the smallest descriptor ring.
+- Our own writer follows this rule (ADR-211) and fails stop on a failed barrier
+  or write (ADR-212): the first barrier precedes the superblock, so a failure
+  there leaves the old checkpoint on disk; a failure at the second barrier or
+  any write poisons the writer and refuses further transactions. Every crash
+  cut and every injected failure in `Tests/host/apfs_core/txn_checkpoint.c`
+  reopens at exactly one committed state.
 - The pool's own bitmap is not in the pool. It has a ring of `sm_ip_bm_block_count` =
   16 × `sm_ip_bm_size_in_blocks` blocks at `sm_ip_bm_base`. Each transaction writes
   it to the next free slot.
