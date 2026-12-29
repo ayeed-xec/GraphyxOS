@@ -1329,8 +1329,10 @@ GAP-44: hfs was edited in place (BUG-28) and neither hfs
 nor msdosfs records its Apple release tag.
 
 **S22–S25 graphics and AppKit** — GAP-28: nothing runs yet. The window server is designed
-(`Docs/design/WINDOWSERVER.md`, ADR-400; behavior in `Docs/spec/windowserver.md`); of its code
-only headers, `ws_region.c` and `ws_composite.c` exist, without tests. The old-tree seeds
+(`Docs/design/WINDOWSERVER.md`, ADR-400; behavior in `Docs/spec/windowserver.md`); step 1 of
+`Docs/design/WINDOWSERVER-WORK.md` (WS-1 to WS-8: regions, wire format, scene, compositor,
+router, pacer, shadows, HID) is built on branch `wp/windowserver-step1`, each with a passing
+host suite under `Tests/host/skylight_*`; the joined server (steps 2 and 3) is not started. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
