@@ -176,8 +176,7 @@ static void listing_free(struct listing *list)
 }
 
 static struct service *load_one(const struct platform *platform, struct log *log,
-                                struct domain *domain, const char *dir, const char *name,
-                                uint64_t now_ms)
+                                struct domain *domain, const char *dir, const char *name)
 {
     const struct alloc mem = platform_alloc(platform);
     char path[DOMAIN_PATH_MAX];
@@ -242,16 +241,11 @@ static struct service *load_one(const struct platform *platform, struct log *log
         tail->next = svc;
     }
     domain->count++;
-    {
-        struct event_arg arg = {.now_ms = now_ms};
-
-        (void)service_event(svc, EV_LOAD, &arg, log);
-    }
     return svc;
 }
 
 int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,
-                    const char *path, uint64_t now_ms)
+                    const char *path)
 {
     const struct alloc mem = platform_alloc(platform);
     struct listing list;
@@ -268,7 +262,7 @@ int domain_load_dir(const struct platform *platform, struct log *log, struct dom
     }
     listing_sort(&list);
     for (i = 0; i < list.count; i++) {
-        if (load_one(platform, log, domain, path, list.names[i], now_ms) != NULL) {
+        if (load_one(platform, log, domain, path, list.names[i]) != NULL) {
             loaded++;
         }
     }

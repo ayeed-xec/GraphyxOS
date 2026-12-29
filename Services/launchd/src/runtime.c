@@ -369,7 +369,7 @@ int runtime_load(struct runtime *rt)
     uint64_t now_ms = rt->platform->clock_monotonic_ms(rt->platform->ctx);
 
     for (i = 0; i < rt->nload_paths; i++) {
-        total += domain_load_dir(rt->platform, &rt->log, &rt->system, rt->load_paths[i], now_ms);
+        total += domain_load_dir(rt->platform, &rt->log, &rt->system, rt->load_paths[i]);
     }
     {
         struct service *s = rt->system.services;

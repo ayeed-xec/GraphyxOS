@@ -346,12 +346,12 @@ struct service *domain_find(struct domain *domain, const char *label);
 /* Unlinks service from its domain and frees it. */
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
- * Loads every launchd property list in one directory into the domain. Calls
- * service_event(service, EV_LOAD, ...) for each one that parsed and
- * passed the owner/mode/type checks. Returns the number loaded.
+ * Loads every launchd property list in one directory into the domain. Each
+ * plist that parsed and passed the owner/mode/type checks becomes a service
+ * in the loaded state. Returns the number loaded.
  */
 int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,
-                    const char *path, uint64_t now_ms);
+                    const char *path);
 
 /* ---- runtime (runtime.c) ---- */
 

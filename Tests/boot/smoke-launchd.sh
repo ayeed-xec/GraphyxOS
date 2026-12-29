@@ -207,7 +207,8 @@ boot() {
 		'^job: workmissing ' \
 		'^job: rootexec ' \
 		'^job: refused ran' \
-		'^reader: timeout'
+		'^reader: timeout' \
+		'load ignored in state'
 	expect_in_order "$log" \
 		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \
 		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
