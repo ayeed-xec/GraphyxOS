@@ -242,6 +242,7 @@ Rules that keep it clean:
 
 - C for the kernel, Mach and BSD layers, CoreFoundation, CoreGraphics, libc.
 - Objective-C (objc4 ABI) for Foundation, CFNetwork, AppKit and the private frameworks.
+- C, C++ and Objective-C for the window server and SkyLight (ADR-277).
 - Swift for SwiftUI and the newer frameworks, against the swift.org runtime.
 - C for daemons, commands, and the tools and tests that belong to the system; Rust only in the
   build tools that already use it (ADR-271).

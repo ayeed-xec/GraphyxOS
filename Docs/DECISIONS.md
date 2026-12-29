@@ -199,6 +199,9 @@ runs on three architectures.
 
 APFS (S19) is written in C, not Rust: ADR-117 supersedes this paragraph.
 
+**Amended by ADR-277 (2026-12-29, owner's decision):** the window server is in C, C++ and
+Objective-C.
+
 **Amended by ADR-271 (2026-12-28, owner's decision):** what runs on GRAPHYX, or makes or judges
 what runs there, is in the language Apple would use, and new tools are no longer in Rust. The two
 that are, `forge` and `kernelcache`, stay as they are.
@@ -5537,6 +5540,29 @@ vnode that is marked for reclaim.
 *Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
+
+### ADR-277 — The window server is in C, C++ and Objective-C
+
+**Accepted (2026-12-29, owner's decision).** It replaces what ADR-15 says about the window server,
+which was to be in Rust, and applies ADR-271 to it.
+
+*Decision.* The languages follow the parts:
+
+- C for the functions that programs call in SkyLight, and for the messages to the server.
+- C++ for the part that puts the windows and layers together into the image on the screen.
+- Objective-C for AppKit, and where else the interface is one of classes.
+
+As on macOS, `WindowServer` is a small program that launchd starts, and its code is in SkyLight.
+Programs draw into shared surfaces (IOSurface) and talk to the server by Mach messages.
+
+*How we learn what macOS does.* Apple does not publish this code. We use the public documentation
+and headers, and programs of ours that record on a Mac what the system does (`Tests/probes`).
+We do not disassemble or decompile Apple's programs (DESIGN.md 3). The messages between our
+SkyLight and our server are our own design.
+
+*Alternatives considered.* Rust prevents many faults in the use of memory. It would add a second
+runtime to the centre of the system, and programs would still need functions in C. In C and C++ we
+have to find those faults ourselves, with the sanitizers, fuzzing of the messages, and tests.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
