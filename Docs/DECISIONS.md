@@ -5468,7 +5468,7 @@ and LAPIC/timer setup. The platform reaches it only through
 `IOCPU::startCPU` is called only through `PE_cpu_start_from_kext`
 (`iokit/Kernel/IOCPU.cpp:106`), which x86_64 does not use; `ACPICPU::startCPU`
 therefore stays `KERN_NOT_SUPPORTED` on x86_64. The platform's duties are the
-MADT CPU set, the nubs, `initCPUInterruptController` (clamped to 64), the
+MADT CPU set, the nubs, `initCPUInterruptController`, the
 order of `startPhase2`, and logging a refused start instead of panicking.
 x86_64 only; arm64 is ADR-379.
 
@@ -5476,145 +5476,131 @@ x86_64 only; arm64 is ADR-379.
 xnu's trampoline and INIT-SIPI logic and races `intel_startCPU`; a kext-side
 liveness probe (ADR-365) is the fallback, not the first choice.
 
-### ADR-361 — The MADT is the one CPU list, read identically by xnu and the kext
+### ADR-361 — xnu and the platform driver read the same processors from the MADT
 
-**Accepted (2026-12-29).** xnu sizes per-CPU storage and clamps `max_cpus`
-from `acpi_count_enabled_logical_processors` (`osfmk/i386/acpi.c:711`,
-`i386_init.c:960`, `ml_early_cpu_max_number`), while the kext publishes and
-registers CPUs from its own parse (`acpi_tables.c`). A mismatch overflows
-`cpu_data_startup_init` or panics in `cpu_topology_sort`. Both readers apply
-the same rules (ADR-362 to ADR-364); the xnu change is a patchseries entry
-(`x86-smp-madt-parity`) so the vendored xnu stays pristine.
+**Accepted (2026-12-29).** xnu sizes its per-CPU storage from
+`acpi_count_enabled_logical_processors()` before any driver runs, and ACPIPlatform
+registers processors from its own reading of the table (`acpi_tables.c`). More
+registered than counted would overrun that storage, so both apply the rules of
+ADR-362 to ADR-364. The xnu side is the patch series `x86-smp-madt-parity`; the
+vendored xnu stays as it is.
 
-*Alternatives considered.* Passing the count from the kext to xnu through a
-KPI: xnu counts before any kext starts. One shared parser in xnu: the kext
-cannot call osfmk internals that early.
+*Alternatives considered.* Passing the count from the driver to xnu: xnu counts
+before any driver starts. One shared parser: the driver cannot be called that early.
 
-### ADR-362 — MADT entry rules: type 0 and type 9, enabled flag, duplicates
+### ADR-362 — An APIC id is a processor: MADT types 0 and 9
 
-**Accepted (2026-12-29).** Walk the table rejecting entries whose length is
-below 2, runs past the table, or is shorter than the type needs. Type 0
-(Local APIC, 8 bytes) and type 9 (x2APIC, 16 bytes, 32-bit APIC id) both
-count; an entry counts only when flags bit 0 is set. Disabled entries are
-counted in the log and skipped. A duplicate APIC id (or a type 0 and a type 9
-entry for the same id) is one processor, x2APIC wins; the platform logs the
-duplicate. Both readers implement these rules, and the host test
-`Tests/host/acpi-tables` covers each.
+**Accepted (2026-12-29).** Type 0 (local APIC, 8 bytes, 8-bit id) and type 9 (local
+x2APIC, 16 bytes, 32-bit id) entries both count when bit 0 of their flags is set. The
+APIC id names the processor: an id that is repeated, in either type, is one. The
+broadcast ids, 255 in type 0 and 0xffffffff in type 9, name none (ACPI 6.5, 5.2.12.2
+and 5.2.12.12). The driver logs how many entries were disabled, repeated or over the
+limit, and `Tests/host/acpi-tables` covers each rule.
 
-*Alternatives considered.* Trusting the firmware: QEMU and real firmware emit
-disabled entries and placeholder type 0 entries for x2APIC ids.
+*Alternatives considered.* Matching a type 9 entry to a type 0 entry by ACPI UID.
+Firmware repeats the UID, zero most often, and the match then merges processors that
+are different: a table with five lost two, the boot processor among them.
 
-### ADR-363 — At most MAX_CPUS (64) processors are counted and registered
+### ADR-363 — At most 64 processors, and the boot processor is always one
 
-**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and `cpumask_t` is 64 bits
-(`osfmk/i386/mp.h:160`), while `ACPI_MAX_CPUS` was 256. Both the kext and the
-xnu counter cap the set at 64 after filtering, log every dropped entry, and
-`initCPUInterruptController` is given the capped count. A larger MADT must
-boot on 64 CPUs, never overrun `scdatas[]`.
+**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and so is the width of its
+`cpumask_t`. Both readers start their list with the processor that is running, from
+CPUID leaf 0xb, or leaf 1 where there is none, and add the table's others up to 64.
+So the boot processor counts when the table lists it last, above the limit, as
+disabled or not at all, and xnu and the driver agree in each case.
 
-*Alternatives considered.* Raising xnu's `MAX_CPUS`: touches `cpumask_t` and
-the commpage tables; not needed for the 8-CPU target.
+*Alternatives considered.* Raising `MAX_CPUS`, which changes `cpumask_t` and the
+commpage for machines we do not have. Adding the boot processor afterwards, which
+xnu's own count then did not include.
 
-### ADR-364 — A bad or missing MADT boots the boot CPU only
+### ADR-364 — A bad or missing MADT boots the boot processor only
 
-**Accepted (2026-12-29).** If the RSDP is missing, the MADT is malformed, or
-the BSP's APIC id is not in the table, the platform logs the reason, publishes
-only the boot CPU (or adds the BSP to the set), sets the interrupt controller
-count to 1, and boot continues. It never panics on firmware tables. xnu's
-counter returns at least 1 under the same conditions.
+**Accepted (2026-12-29).** When a table cannot be mapped, has a wrong checksum or a
+malformed entry, or there is no MADT, the driver logs the reason and registers the
+boot processor. xnu's counter gives 1 for a missing or malformed MADT. Without the
+MADT there are no I/O APICs either, so only devices that send messages interrupt.
+Without an RSDP there is no platform, as before.
 
-*Alternatives considered.* Panicking on a bad MADT: turns a firmware defect
-into an unbootable machine.
+*Alternatives considered.* A panic: a defect in the firmware would then be a machine
+that does not start.
 
-### ADR-365 — A CPU that never answers: time out, log, boot without it
+### ADR-365 — A processor that never answers
 
-**Accepted as design (2026-12-29); NOT implemented in the x86_64 PR.**
-Dropping a silent CPU in xnu needs a failed-start processor state across
-the scheduler (dense CPU ids, `check_all_cpus_are_done_starting`,
-`pcs_managed_cores` count) or a pre-registration probe in the platform, so
-it moves to its own PR; until then xnu's stock timeout stands and the
-platform only logs a refused start. The design below stays the target.
+**Proposed (2026-12-29), not built.** `intel_startCPU()` waits ten seconds for a
+processor it has started, and then halts the machine. Our target is to log it and go
+on without it. That needs a state for a processor that failed to start in the
+scheduler, which has dense processor ids, checks in
+`check_all_cpus_are_done_starting()` that each registered one is online, and asserts
+on `pcs_managed_cores`; or a test of each processor by the platform driver before it
+registers it. Either is a pull request of its own, with a boot argument that keeps
+one processor silent to test it. Until then xnu's behaviour stands.
 
-`intel_startCPU` waits 10 s (`mp.c:468`,
-`mp_wait_for_cpu_up`) and then halts the machine with "rebooting..."
-(`mp.c:476`). The patchseries `x86-smp-cpu-timeout` makes it return
-`KERN_FAILURE` instead; `cpu_start` (`i386/cpu.c:139`) returns the failure
-rather than panicking; `processor_dostartup` leaves that processor
-`PROCESSOR_OFF_LINE` (not in `p_available_cpu`, not in
-`pcs_effective.pcs_online_cores`), does not broadcast `CPU_ACTIVE`, and
-`check_all_cpus_are_done_starting` skips a processor whose start failed.
-`machine_info.logical_cpu` and `physical_cpu` are reduced by the failed count
-before `sched_cpu_init_completed`, so `hw.ncpu`/`hw.activecpu` exclude it.
-The platform logs `CPU apic N failed to start (K): continuing without it`
-and still calls `startPhase2` for every registered CPU because the call for
-the last registered CPU is what runs `ml_cpu_init_completed`
-(`machine_routines.c:660`). A test boot arg (`smp_fail_apic=N`, patchseries
-same as above) makes the start of APIC N skip its SIPI so the timeout path is
-exercised under QEMU; it is inert when absent.
+*Alternatives considered.* Returning a failure from `intel_startCPU()` alone: the
+scheduler then panics a moment later, for the same processor.
 
-*Alternatives considered.* A kext pre-flight INIT-SIPI probe over a low-page
-ack (needs a reserved page below 1 MiB and LAPIC programming in both xAPIC and
-x2APIC modes); retrying forever. Both are larger than the xnu patch.
+### ADR-366 — A processor that xnu refuses to start is logged
 
-### ADR-366 — `cpus=` and refused starts are logged, not panicked
+**Accepted (2026-12-29).** `ml_processor_register()` returns `KERN_FAILURE` for a
+processor above the limit of the `cpus=` boot argument. `startPhase2()` logs it and
+goes on to the next, where it used to panic. It is called for each registered
+processor, because xnu completes its set-up in the call for the last.
 
-**Accepted (2026-12-29).** `cpu_topology_start_cpu` returns `KERN_FAILURE`
-for a logical CPU at or above `max_cpus` (from `cpus=` or the firmware
-count). `ACPIPlatformExpert::startPhase2` currently panics on any non-success
-(`ACPIPlatformExpert.cpp:371-372`); it now logs `CPU apic N not started
-(limit K)` and continues. The list is still built BSP first then ascending
-APIC id and every registered CPU's `startPhase2` is called in order.
+### ADR-367 — Processors start in xnu's order, before its data is read-only
 
-### ADR-367 — CPU interrupt controller: capped source count, one handler per CPU
+**Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
+either stops a machine with more than one processor.
 
-**Accepted (2026-12-29).** `initCPUInterruptController(min(ncpus, 64))` goes
-through `ml_set_max_cpus`; the CPU interrupt controller keeps one vector
-handler shared by all CPUs and enables it on each CPU from `ACPICPU::initCPU`
-(already called from `PE_cpu_machine_init` on the CPU itself). The platform
-publishes no per-CPU interrupt state; IPIs and the timer are xnu's.
+- The boot processor is started first: xnu's idle threads and the wait for the
+  others assume that it is booted. The driver starts it, then the others by APIC id,
+  the order in which `cpu_topology_sort()` numbers them.
+- `processor_init()` writes `processor_count` and `processor_array`, which are
+  read-only after `machine_lockdown()`. On x86 the driver registers processors from
+  IOKit matching, which runs beside the thread that locks down; xnu waits there for
+  the number of processors, which `initCPUInterruptController()` announces, and not
+  for their registration. The patch series `x86-lockdown-after-processors` makes
+  `machine_lockdown()` wait until the last one is registered and started. If a
+  processor's driver does not start, the platform driver says every ten seconds how
+  many are missing.
 
-### ADR-368 — IPIs and TLB shootdown are xnu's; proven by stress and counters
+*Alternatives considered.* Announcing the number later, in the driver alone. It was
+tried: xnu refuses to start a processor before it has the number, and when the
+number comes just before the first start, the waiting thread still locks down first.
+Leaving the data writable, which gives up a protection.
 
-**Accepted (2026-12-29).** `lapic_send_ipi` (`lapic_native.c:1034`),
-`mp_rendezvous` (`mp.c:941`) and pmap's TLB flush IPI are used unchanged.
-No platform code is added. Correctness is proven on `-accel tcg,thread=multi`
-by the mmap/munmap stress workers (one address space, many threads) and by
-the per-CPU IPI counts in the SMP smoke log.
+### ADR-368 — Interprocessor interrupts and TLB shootdown are xnu's
 
-### ADR-369 — Per-CPU timers and a time base that never goes backwards
+**Accepted (2026-12-29).** `lapic_send_ipi()`, `mp_rendezvous()` and the pmap's TLB
+flush are used as they are. `/bin/stress` maps, checks and unmaps memory from 12
+threads of one address space, and sends signals from thread to thread, on up to 8
+processors.
 
-**Accepted (2026-12-29).** Every AP configures its own LAPIC timer in
-`do_init_slave` (`lapic_configure`, `i386_init.c:1058`); no platform change.
-The TSC time base keeps the ADR-82 loader-provided frequency; under a VMM
-`tsc_sync_margin` is zero (`mp.c`), so QEMU TCG does not reject a skewed
-sample. The SMP smoke samples `mach_absolute_time()` on every CPU (via
-threads pinned with `thread_policy`/round-robin) and fails on any decrease,
-and cross-checks the host clock delta against wall time.
+### ADR-369 — Timers and the clock on every processor
 
-*Alternatives considered.* A per-CPU timebase offset in the platform: xnu's
-scheduler and timer code assumes one monotonic base.
+**Accepted (2026-12-29).** Each processor sets up its own local APIC timer in
+`do_init_slave()`. The time base is the loader's (ADR-82). `/bin/stress` keeps the
+latest `mach_absolute_time()` that any thread has read, and fails when another
+thread then reads an earlier one.
 
-### ADR-370 — Disk and tmpfs interrupts and I/O on every CPU
+### ADR-370 — Device interrupts go to the boot processor
 
-**Accepted (2026-12-29).** PCI INTx/GSI stay routed to the boot CPU's LAPIC
-by the existing IOAPIC setup, and MSI is not enabled, so device interrupt
-handlers run on CPU 0 only; the driver side (`IONVMeFamily`,
-`IOStorageFamily`) must still be safe for submission from any CPU. The
-stress program reads and writes disk and tmpfs concurrently from all CPUs;
-the controller's command gate covers submission and completion
-(ADR-376).
+**Accepted (2026-12-29).** Messages from PCI devices are addressed to the boot
+processor's local APIC (`ACPIPlatformExpert::callPlatformFunction`), so their handlers
+run there. Requests come from any processor; ADR-374 to ADR-376 are the review of the
+file systems and the disk driver for that.
 
-### ADR-371 — Panic stops all CPUs; halt and restart on a multi-CPU machine
+*Not tested:* the disk under load on more than one processor. `/bin/stress` reads the
+root, a RAM disk, and writes tmpfs.
 
-**Accepted (2026-12-29).** Panic uses xnu's `mp_kdp_enter`/NMI path
-(`mp.c:114`), unchanged; the SMP smoke forces a panic on a thread running on
-CPU 1 and checks the NMI/panic log for every CPU. `ACPICPU::haltCPU` and
-`quiesceCPU` stop panicking: `haltCPU` clears interrupts and halts in a
-`cli; hlt` loop, `quiesceCPU` parks the same way. Restart uses the existing
-FADT reset register path (`ACPIPlatformExpert.cpp:424`, port `0xCF9`), which
-resets the whole machine including APs. Halt (`kPEHaltCPU`) still returns -1
-because there is no AML `_S5` (GAP-47); xnu halts the boot CPU and APs park
-in `hlt` instead of panicking.
+### ADR-371 — Stopping a machine with more than one processor
+
+**Accepted (2026-12-29).** A panic stops the other processors through xnu's
+`mp_kdp_enter()`, unchanged. `ACPICPU::haltCPU` and `quiesceCPU` stop the processor
+they run on with interrupts off, where they used to panic. A restart uses the FADT
+reset register, which resets every processor. Halt still returns an error, because
+turning the machine off needs AML (GAP-47).
+
+*Tested:* each smoke ends in the panic of a finished process 1, on whichever
+processor it ran. *Not tested:* a restart on more than one processor.
 
 ### ADR-372 — Image4: the trust cache table is published atomically under a lock
 
@@ -5625,8 +5611,10 @@ slot, and a reader could see the count before the slot was filled. Fix: a
 `lck_mtx` serialises writers (duplicate check, capacity check, fill, publish);
 the count is stored with release and read with acquire (`tc_published_count`)
 by `tc_find`, `tc_query` and the UUID lookup. Slots are immutable once
-published, so readers need no lock. A host test for the concurrent writer
-(pending: Image4Support.c needs the kernel headers) is the remaining part.
+published, so readers need no lock.
+
+*Not tested:* two loads at once. `Image4Support.c` needs the kernel's headers, so
+the host suite does not build it.
 
 ### ADR-373 — Pthread: audited, no single-CPU assumption found
 
@@ -5668,19 +5656,24 @@ bus/device/function, with no shared software state, and `IOPCIFamily`
 serialises config cycles per bridge. The map is `kIOMapInhibitCache`. No
 change found.
 
-### ADR-378 — Tests: TCG multi-thread, stress program, hw.ncpu matrix, 20 repeats, speed-up
+### ADR-378 — Tests on 1, 2, 4 and 8 processors
 
-**Accepted (2026-12-29).** `Boot/run-xnu.sh` (and arm64's runner in its PR)
-always pass `-accel tcg,thread=multi`; one emulator thread hides races. New
-`Tests/boot/smoke-xnu-smp.sh` boots `-smp 1,2,4,8` and checks `hw.ncpu` and
-`hw.activecpu` equal N, one `ACPICPU ... up` line per CPU, panic on CPU 1,
-restart and the per-CPU IPI/TLB counts. The new `stress` program in the
-userland image runs threads, fork/exec, mmap/munmap in many threads, signals,
-pipes, locks, disk and tmpfs together, prints a result or fails; the smoke
-runs it 20 times on 4 CPUs and fails on the first failure (no retries). The
-stress program also runs a fixed CPU-bound loop at 1 and N workers and the
-smoke prints `speedup 1->N: X.XX` from the 1-CPU and 4-CPU runs. Existing
-boot smokes run at `-smp 1` and `-smp 4`.
+**Accepted (2026-12-29).** `Boot/run-xnu.sh` runs QEMU with `-accel tcg,thread=multi`:
+one emulator thread for all processors hides races. `Tests/boot/smoke-xnu.sh` boots T0
+on 1 and 4. `Tests/boot/smoke-xnu-smp.sh` boots `/bin/stress` on 1, 2, 4 and 8, then
+on 4 again 20 times, 3 in CI, and then all the programs of `smoke-userland.sh` on 4.
+It fails on a panic, a processor that did not start, or a wrong `hw.ncpu` or
+`hw.activecpu`, and it does not try again.
+
+`/bin/stress` runs locks, memory, pipes, signals, fork and exec, files and the clock
+in 12 threads. The data under its locks is not atomic, so a lock that does not
+exclude shows. It then gives one thread, and as many as there are processors, the same
+work, and prints how much more was done in the time, the best of three. On 4
+processors that has to be 1.25 times or more when the host has as many: it is 2.5 to
+3.6 on an idle host and was 1.46 on one that was compiling.
+
+*Alternatives considered.* Counting signals sent and handled: signals that are pending
+merge, so the two differ on a correct system.
 
 ### ADR-379 — arm64 SMP is designed here, implemented in the next PR
 

@@ -1090,7 +1090,7 @@ firmware IDT left loaded across the hand-off (BUG-03). The arm64 smoke uses
   `Tools/kernelcache` from the x86_64 kernel, the pseudo kexts and
   `ACPIPlatform.kext` boots under QEMU: the loader maps the collection, xnu loads
   the kexts, and `ACPIPlatform` logs `RSDP 0x... rev 2, MADT cpus=1 ioapics=1,
-  FADT boot_arch=0x... century=...` and `1 CPUs (MADT type 0 enabled)`.
+  FADT boot_arch=0x... century=...` and `1 processors`.
   `Tests/boot/smoke-acpiplatform.sh` checks this in the boot CI job, and
   `Tools/ci/gates.sh` builds the kext and packs `boot.kc`. Two xnu patchseries were
   added: `kext-vtable-exports` (platform kext symbols in `Private.exports`) and
@@ -1122,8 +1122,8 @@ firmware IDT left loaded across the hand-off (BUG-03). The arm64 smoke uses
   verified; arm64 publishes no `TrustCache` yet (it must lie below `segLOWEST`,
   after the device tree, `osfmk/arm64/arm_vm_init.c:1313-1347`).
 - GAP-47 `IOACPIFamily` has no AML interpreter, prints `STUB` from unimplemented paths,
-  and `startCPU` is a stub, so there is no SMP (BUG-14). Plan: uACPI (MIT) under our
-  own platform expert, per S06.
+  and `startCPU` is a stub (BUG-14). Plan: uACPI (MIT) under our own platform expert,
+  per S06. More than one x86_64 processor does not need it: ADR-360 to ADR-379.
 - GAP-53 No PCIe ECAM support; configuration space is reached only through port I/O.
 
 **S07 arm64 platform** — GAP-19 (Wave 2 lane A, partly closed): the VIRTBOARD board exists
