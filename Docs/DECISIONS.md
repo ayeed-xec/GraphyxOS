@@ -5236,9 +5236,18 @@ in any order, in sectors of 512 bytes; a sector that was being written can hold 
   blocks and its place in the ring again. If that commit's superblock was torn too, and brought
   just the sectors that the first one had missed, the first was whole again, with a good checksum,
   over blocks that now held something else. So the first transaction after an open clears every
-  superblock in the ring that is newer than the checkpoint, with a barrier of its own, before a
+  superblock in the ring that is newer than the checkpoint, and waits for a barrier, before a
   block is used again. A cut while it does so is harmless: what the torn one needs is still there.
   This is our choice; what macOS does here is **unknown**.
+- That barrier comes even when there was nothing to clear. If the barrier behind a superblock
+  fails and the container is opened again (ADR-212), the disk may read the superblock back and
+  still lose it. The checkpoint before it is then the one that counts, so none of its blocks may be
+  used again before a barrier has worked. (Found in review, with the next one.)
+- A superblock with a wrong checksum is passed over without being counted, because a power cut can
+  tear one. With two or three of them damaged the writer went on from a checkpoint whose blocks
+  were in use again, though it promises to go back no more than one. It now refuses when any
+  superblock or map in the ring is newer than the next transaction: that one was begun, so the
+  one before it had been committed. All fixtures number their checkpoints without gaps.
 - The root of a tree kept an old node count when a longer value in place of another split a leaf
   below a middle node: `wr_finish_root` did not look at the count when it decided whether the root
   had to be written.

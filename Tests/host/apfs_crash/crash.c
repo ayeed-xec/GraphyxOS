@@ -72,7 +72,9 @@ struct disk {
     size_t n;
     size_t cap;
     uint64_t epoch;
-    int fail; /* the write or barrier that fails, counted from 1; 0: none */
+    uint64_t early;   /* blocks written before the first barrier */
+    int fail;         /* the write or barrier that fails, counted from 1; 0: none */
+    int fail_barrier; /* the same, but only barriers count */
 };
 
 static int disk_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
@@ -93,6 +95,8 @@ static int disk_write(void *dev, uint64_t paddr, uint32_t count, const void *buf
     if (paddr > d->blocks || count > d->blocks - paddr || (d->fail > 0 && --d->fail == 0))
         return 1;
     memcpy(d->image + paddr * BLOCK, buf, (size_t)count * BLOCK);
+    if (d->epoch == 0)
+        d->early += count;
     for (i = 0; i < count && d->log != NULL; i++) {
         if (d->n == d->cap) {
             d->cap *= 2;
@@ -112,7 +116,7 @@ static int disk_barrier(void *dev)
 {
     struct disk *d = dev;
 
-    if (d->fail > 0 && --d->fail == 0)
+    if ((d->fail > 0 && --d->fail == 0) || (d->fail_barrier > 0 && --d->fail_barrier == 0))
         return 1;
     d->epoch++;
     return 0;
@@ -128,6 +132,7 @@ static void log_start(struct disk *d)
     }
     d->n = 0;
     d->epoch = 0;
+    d->early = 0;
 }
 
 static void *heap_alloc(size_t n)
@@ -300,8 +305,9 @@ static int change_volume(struct apfs_host *host, struct apfs_writer *w, struct a
 
 /* One commit, with the odd transaction before it that is taken back; what that one wrote is on its
    way to the disk all the same. A full container is not a failure: then something goes. */
+/* The commit reports result: a barrier can be set to fail in it. */
 static void commit_changes(struct apfs_host *host, struct apfs_writer *w, const struct target *at,
-                           struct model *m, uint32_t *full)
+                           struct model *m, uint32_t *full, int result)
 {
     uint32_t tries;
 
@@ -331,7 +337,7 @@ static void commit_changes(struct apfs_host *host, struct apfs_writer *w, const 
         }
         if (rc == APFS_ERR_OK && rnd(6) != 0) {
             rc = apfs_txn_commit(t);
-            CHECK(rc == APFS_ERR_OK);
+            CHECK(rc == result);
             *m = next;
             return;
         }
@@ -442,6 +448,18 @@ static uint64_t judge(struct disk *d, const struct target *at, const struct hist
 
 /* ---- cuts ---- */
 
+/* The checkpoint that is safe when the power goes in an epoch of a workload, and whether the
+   next one can be there: its superblock is written in the even epochs after the first. */
+static uint64_t safe_at(const struct history *h, uint64_t epoch)
+{
+    return h->first + (epoch == 0 ? 0 : (epoch - 1u) / 2u);
+}
+
+static int next_at(uint64_t epoch)
+{
+    return epoch != 0 && epoch % 2u == 0;
+}
+
 enum loss { LOST = 0, JUNK = 1 }; /* what the sectors that did not make it hold */
 
 /* Writes the sectors of the mask, and perhaps junk in one of the others. */
@@ -478,7 +496,7 @@ struct epoch {
 static void cut_here(struct epoch *e, const struct target *at, const struct history *h,
                      enum loss loss, const char *kind, uint32_t which)
 {
-    const uint64_t safe = h->first + e->number / 2u;
+    const uint64_t safe = safe_at(h, e->number);
     uint32_t i;
 
     snprintf(g_place, sizeof(g_place), "cut after barrier %llu, %s %u",
@@ -487,7 +505,7 @@ static void cut_here(struct epoch *e, const struct target *at, const struct hist
         if (e->mask[i] != 0 || loss == JUNK)
             apply(e->cut, &e->w[i], e->mask[i], e->mask[i] == 0 ? LOST : loss);
     }
-    if (judge(e->cut, at, h, safe, (e->number & 1u) != 0, e->cuts % 16 == 0) == safe + 1u)
+    if (judge(e->cut, at, h, safe, next_at(e->number), e->cuts % 16 == 0) == safe + 1u)
         e->advanced++;
     e->cuts++;
     for (i = 0; i < e->n; i++)
@@ -602,12 +620,12 @@ static void find_target(const struct disk *base, const char *name, struct target
     }
 }
 
-/* A commit has two barriers. One more comes first when the writer finds a superblock that is newer
-   than the checkpoint, and clears it: returns the number of those. */
+/* The first transaction after an open has a barrier before it, and may clear superblocks that are
+   newer than the checkpoint first: returns how many. Then each commit has two barriers. */
 static uint64_t run_workload(struct disk *d, const struct target *at, struct history *h,
                              struct model *m, uint32_t transactions, uint32_t *full)
 {
-    uint64_t clear = 0;
+    const uint64_t start = d->epoch;
     struct apfs_host host = host_on(d);
     struct apfs_writer *w = NULL;
     uint32_t i;
@@ -615,14 +633,12 @@ static uint64_t run_workload(struct disk *d, const struct target *at, struct his
     snprintf(g_place, sizeof(g_place), "workload");
     CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
     for (i = 0; i < transactions && w != NULL && failures == 0; i++) {
-        commit_changes(&host, w, at, m, full);
-        if (i == 0)
-            clear = d->epoch - 2u;
-        CHECK(clear <= 1 && d->epoch == clear + 2u * (i + 1u));
+        commit_changes(&host, w, at, m, full, APFS_ERR_OK);
+        CHECK(d->epoch == start + 1u + 2u * (i + 1u));
         record(h, d, m);
     }
     apfs_writer_close(w);
-    return clear;
+    return d->early;
 }
 
 static void test_cuts(const struct disk *base, const struct target *at, uint32_t transactions)
@@ -644,15 +660,15 @@ static void test_cuts(const struct disk *base, const struct target *at, uint32_t
     e.mask = malloc(d.n);
     if (e.mask == NULL)
         exit(2);
-    for (e.number = 0; e.number < d.epoch && failures < 20; e.number++) {
+    for (e.number = 1; e.number < d.epoch && failures < 20; e.number++) {
         uint32_t i;
 
         e.w = d.log + from;
         for (e.n = 0; from + e.n < d.n && e.w[e.n].epoch == e.number;)
             e.n++;
-        CHECK(e.n > 0 && ((e.number & 1u) == 0 || e.n == 1));
+        CHECK(e.n > 0 && (!next_at(e.number) || e.n == 1));
         cut_everywhere(&e, at, &g_history, 40);
-        if ((e.number & 1u) == 0)
+        if (!next_at(e.number))
             ignore_barrier(&e, e.w + e.n, &g_history, &control);
         for (i = 0; i < e.n; i++) {
             apply(&before, &e.w[i], WHOLE, LOST);
@@ -705,7 +721,7 @@ static void test_twice(const struct disk *base, const struct target *at)
     record(&torn, &first, &m);
     log_start(&first);
     run_workload(&first, at, &torn, &m, 1, &full);
-    for (k = 0; k < first.n && first.log[k].epoch == 0; k++)
+    for (k = 0; k < first.n && first.log[k].epoch < 2; k++)
         apply(&start, &first.log[k], WHOLE, LOST);
     CHECK(k + 1u == first.n);
     for (s = 1; s < SECTORS && failures == 0; s++) {
@@ -760,6 +776,158 @@ static void test_twice(const struct disk *base, const struct target *at)
     disk_free(&start);
 }
 
+/* The barrier behind a superblock fails, and the container is opened again (ADR-212). The disk
+   still reads the superblock back, but has not kept it: until the next barrier it may be lost, so
+   what the checkpoint before it needs must not be written over. */
+static void test_reopen(const struct disk *base, const struct target *at, uint32_t rounds)
+{
+    struct disk d = disk_copy(base);
+    struct disk before = disk_copy(base);
+    struct model m;
+    uint32_t full = 0;
+    uint32_t lost = 0;
+    uint32_t i;
+
+    memset(&m, 0, sizeof(m));
+    for (i = 0; i < rounds && failures < 20; i++) {
+        struct apfs_host host = host_on(&d);
+        struct apfs_writer *w = NULL;
+        uint32_t c;
+        size_t k;
+
+        g_history.n = 0;
+        record(&g_history, &d, &m);
+        log_start(&d);
+        d.fail_barrier = 3;
+        CHECK(apfs_writer_open(&host, &w) == APFS_ERR_OK);
+        commit_changes(&host, w, at, &m, &full, APFS_ERR_IO);
+        apfs_writer_close(w);
+        CHECK(d.fail_barrier == 0 && d.epoch == 2);
+        record(&g_history, &d, &m);
+        run_workload(&d, at, &g_history, &m, 2, &full);
+        for (k = 0; k < d.n && d.log[k].epoch < 2; k++)
+            apply(&before, &d.log[k], WHOLE, LOST);
+        /* The superblock has the epoch for itself: nothing is written until a barrier worked. */
+        CHECK(k + 1u < d.n && d.log[k].epoch == 2 && d.log[k + 1u].epoch == 3);
+        for (c = 0; c < 4 && failures < 20; c++) {
+            struct disk cut = disk_copy(&before);
+            size_t n;
+
+            /* The first of them is the superblock. */
+            for (n = k; n < d.n && d.log[n].epoch == 2; n++) {
+                if (n == k ? c == 3 : c == 0 || rnd(2) == 0)
+                    apply(&cut, &d.log[n], WHOLE, LOST);
+            }
+            snprintf(g_place, sizeof(g_place), "reopen %u, cut %u", i, c);
+            lost += judge(&cut, at, &g_history, g_history.first, 1, 1) == g_history.first;
+            disk_free(&cut);
+        }
+        memcpy(before.image, d.image, (size_t)d.blocks * BLOCK);
+    }
+    CHECK(lost >= rounds);
+    printf("crash reopen: %u barriers failed behind a superblock, %u of them lost: "
+           "%ld checks passed, %d failed\n",
+           i, lost, checks - failures, failures);
+    disk_free(&d);
+    disk_free(&before);
+}
+
+static uint64_t superblock_of(const struct disk *d, uint64_t xid)
+{
+    const uint64_t desc =
+        apfs_le64(d->image + offsetof(struct apfs_nx_superblock, nx_xp_desc_base));
+    const uint32_t n = apfs_le32(d->image + offsetof(struct apfs_nx_superblock, nx_xp_desc_blocks));
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const uint8_t *b = d->image + (desc + i) * BLOCK;
+
+        if ((apfs_le32(b + 24) & APFS_OBJ_TYPE_MASK) == APFS_TYPE_NX_SUPERBLOCK &&
+            apfs_le64(b + 16) == xid)
+            return desc + i;
+    }
+    fprintf(stderr, "crash: no superblock %llu\n", (unsigned long long)xid);
+    exit(2);
+}
+
+/* Damage, not a cut: the newest superblocks, or the maps that they need, have a wrong byte. One
+   step back is sound; the blocks of what lies further back may be in use again, so the writer
+   refuses, and leaves the disk as it is. */
+static void test_damaged(const struct disk *base, const struct target *at)
+{
+    /* In the checksum, the type, the magic number, and the last sector. */
+    static const uint32_t bytes[] = {0, 24, 32, 4000};
+    struct disk d = disk_copy(base);
+    struct model m;
+    uint32_t full = 0;
+    uint32_t kind;
+    uint32_t steps;
+    uint32_t tried = 0;
+    uint64_t newest;
+
+    memset(&m, 0, sizeof(m));
+    g_history.n = 0;
+    record(&g_history, &d, &m);
+    log_start(&d);
+    /* Until the ring holds nothing but these. */
+    run_workload(&d, at, &g_history, &m, 6, &full);
+    newest = g_history.first + 6u;
+    for (steps = 1; steps <= 3; steps++) {
+        for (kind = 0; kind <= sizeof(bytes) / sizeof(bytes[0]) && failures < 20; kind++) {
+            struct disk part = disk_copy(&d);
+            struct apfs_host host = host_on(&part);
+            struct apfs_writer *w = NULL;
+            uint32_t i;
+            int rc;
+
+            for (i = 0; i < steps; i++) {
+                const uint64_t sb = superblock_of(&part, newest - i);
+                const uint64_t map = superblock_of(&d, newest - i) - 1u; /* always one map */
+
+                if (kind < sizeof(bytes) / sizeof(bytes[0]))
+                    part.image[sb * BLOCK + bytes[kind]] ^= 0x40;
+                else
+                    part.image[map * BLOCK + 2000] ^= 0x40;
+            }
+            snprintf(g_place, sizeof(g_place), "%u damaged, kind %u", steps, kind);
+            log_start(&part);
+            rc = apfs_writer_open(&host, &w);
+            CHECK(rc == (steps == 1 ? APFS_ERR_OK : APFS_ERR_UNSUPPORTED));
+            CHECK(part.n == 0);
+            if (rc != (steps == 1 ? APFS_ERR_OK : APFS_ERR_UNSUPPORTED))
+                fprintf(stderr, "%s: open returned %d\n", g_place, rc);
+            if (steps == 1 && w != NULL) {
+                const uint64_t at_first = newest - 1u - g_history.first;
+                struct history *h = calloc(1, sizeof(*h));
+                struct disk cut = disk_copy(&part);
+                size_t k;
+
+                if (h == NULL)
+                    exit(2);
+                h->first = newest - 1u;
+                h->n = 1;
+                h->digest[0] = g_history.digest[at_first];
+                h->model[0] = g_history.model[at_first];
+                m = h->model[0];
+                run_workload(&part, at, h, &m, 1, &full);
+                /* The next commit is cut off before its superblock: the damaged one must not be
+                   found in its stead. */
+                for (k = 0; k < part.n && part.log[k].epoch < 2; k++)
+                    apply(&cut, &part.log[k], WHOLE, LOST);
+                judge(&cut, at, h, h->first, 0, 1);
+                disk_free(&cut);
+                free(h);
+            }
+            apfs_writer_close(w);
+            disk_free(&part);
+            tried++;
+        }
+    }
+    printf("crash damaged: %u disks: %ld checks passed, %d failed\n", tried, checks - failures,
+           failures);
+    disk_free(&d);
+}
+
 /* Each cut starts from what the one before left, junk and all. */
 static void test_storm(const struct disk *base, const struct target *at, uint32_t cuts)
 {
@@ -788,16 +956,14 @@ static void test_storm(const struct disk *base, const struct target *at, uint32_
         record(&g_history, &d, &m);
         log_start(&d);
         clear = run_workload(&d, at, &g_history, &m, transactions, &full);
-        epoch = rnd(2u * transactions + (uint32_t)clear);
+        CHECK(clear <= 1);
         cleared += (uint32_t)clear;
-        if (epoch < clear) {
+        epoch = rnd(2u * transactions + 1u);
+        safe = safe_at(&g_history, epoch);
+        next = next_at(epoch);
+        if (epoch == 0 && clear != 0) {
             put_torn(&g_history, torn_digest, &torn);
-            safe = g_history.first;
             next = 1;
-        }
-        else {
-            safe = g_history.first + (epoch - clear) / 2u;
-            next = ((epoch - clear) & 1u) != 0;
         }
         for (k = 0; k < d.n && d.log[k].epoch <= epoch; k++) {
             uint32_t mask = WHOLE;
@@ -823,7 +989,7 @@ static void test_storm(const struct disk *base, const struct target *at, uint32_
         m = g_history.model[xid - g_history.first];
         memcpy(d.image, before.image, (size_t)d.blocks * BLOCK);
     }
-    CHECK(lost > 0 && cleared > 0);
+    CHECK(lost > 0); /* that a torn superblock is cleared is up to test_twice, not to chance */
     printf("crash storm: %u cuts, one after the other, %u transactions lost, %u times full, "
            "%u torn superblocks cleared: "
            "%ld checks passed, %d failed\n",
@@ -865,7 +1031,7 @@ static void make_images(const struct disk *base, const struct target *at, const 
     log_start(&d);
     CHECK(run_workload(&d, at, &g_history, &m, TRANSACTIONS, &full) == 0);
     for (c = 0; c < sizeof(names) / sizeof(names[0]) && failures == 0; c++) {
-        const uint64_t epoch = 2u * TRANSACTIONS - (c < 4 ? 2u : 1u);
+        const uint64_t epoch = 2u * TRANSACTIONS - (c < 4 ? 1u : 0u);
         struct disk cut = disk_copy(base);
         struct model after;
         char name[64];
@@ -889,7 +1055,7 @@ static void make_images(const struct disk *base, const struct target *at, const 
                 apply(&cut, &d.log[k], mask, c == 2 || c == 4 ? JUNK : LOST);
         }
         snprintf(g_place, sizeof(g_place), "image %s", names[c]);
-        xid = judge(&cut, at, &g_history, g_history.first + epoch / 2u, (epoch & 1u) != 0, 1);
+        xid = judge(&cut, at, &g_history, safe_at(&g_history, epoch), next_at(epoch), 1);
         if (xid == 0)
             break;
         CHECK((xid - g_history.first == TRANSACTIONS) == (c == 5));
@@ -978,7 +1144,9 @@ int main(int argc, char **argv)
         test_cuts(&base, &at, (uint32_t)n);
     }
     else if (strcmp(argv[1], "storm") == 0) {
+        test_damaged(&base, &at);
         test_twice(&base, &at);
+        test_reopen(&base, &at, 60);
         test_storm(&base, &at, argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 10) : 300u);
     }
     else if (strcmp(argv[1], "images") == 0 && argc > 4) {

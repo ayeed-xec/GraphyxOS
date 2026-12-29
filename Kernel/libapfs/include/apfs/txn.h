@@ -22,8 +22,8 @@
  * too short fails with APFS_ERR_NOSPACE.
  *
  * The first transaction after an open clears the superblocks in the ring that are newer than the
- * checkpoint, such as one that a power cut tore, and waits for a barrier (ADR-215). If that fails,
- * the writer stops as after a failed commit.
+ * checkpoint, such as one that a power cut tore, and always issues a barrier before a block is
+ * used again (ADR-215). If that fails, the writer stops as after a failed commit.
  *
  * An error in a transaction leaves the last checkpoint intact. What failed is remembered, and the
  * commit reports it (apfs_txn_error tells beforehand). Abort takes the transaction back and the
@@ -32,7 +32,8 @@
  *
  * Open refuses, with APFS_ERR_UNSUPPORTED, a container with something in it that a commit would
  * not carry on correctly: unknown read-only-compatible features, a second device, a shrink in
- * progress, a reaper with work left, or a checkpoint reached by passing over more than one other.
+ * progress, a reaper with work left, or a checkpoint reached by passing over more than one other,
+ * whether what was wrong with those was their superblock or what it needs.
  */
 
 struct apfs_writer;
