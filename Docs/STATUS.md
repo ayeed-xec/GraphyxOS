@@ -2732,7 +2732,7 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   `libicucore.A.dylib` and `libSystem.B.dylib`, and has no unresolved symbol
   (`Manifests/known-gaps.toml` lists none). `libicucore.A.dylib` is Apple's ICU 78.1 with its
   data (ADR-197) and `libc++.1.dylib` is shared (ADR-196). The file and volume properties of
-  CFURL are ours (`Manifests/CoreFoundation/src/CFURLResource.c`). Parity counts are at the top
+  CFURL are ours (`Manifests/CoreFoundation/src/CFURLResource.m`). Parity counts are at the top
   of `Docs/spec/CoreFoundation-exports.md`, checked by `Tools/ci/exports.sh`; what is missing is
   in `Docs/spec/CoreFoundation-26.5.md`: CFXML's parser, CFFileSecurity, CFUserNotification,
   CFStringTokenizer, bridging to Objective-C, and what needs `cfprefsd` or Launch Services.

@@ -13,13 +13,15 @@ on a Mac.
 
 The names that only the build for Swift exports are not in the list: the
 `___k...` structures behind constant strings, the bridges to Swift classes, and
-the wrappers for threads, files and process spawning (ADR-198).
+the wrappers for threads, files and process spawning (ADR-198). Nor are the directories of Linux
+(`_CFXDG...`, `_kCFBundleFHSDirectory...`), which the build for macOS does not have. The classes
+and `_CFAutoreleasePool...` are named by the pin's Objective-C side (ADR-272).
 
 Tools/ci/exports.sh compares each architecture framework exports with this
 list. A built name missing from the framework, or an export not written
 here, fails the gate.
 
-Total: 2052; built 1905; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
+Total: 2054; built 1907; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
 
 ## built
 
@@ -339,7 +341,10 @@ Both targets:
 `_CFWriteStreamGetInfoPointer`, `_CFWriteStreamGetStatus`, `_CFWriteStreamGetTypeID`,
 `_CFWriteStreamOpen`, `_CFWriteStreamScheduleWithRunLoop`, `_CFWriteStreamSetClient`,
 `_CFWriteStreamSetDispatchQueue`, `_CFWriteStreamSetProperty`, `_CFWriteStreamSignalEvent`,
-`_CFWriteStreamUnscheduleFromRunLoop`, `_CFWriteStreamWrite`, `__CFAccentuatedStringCreate`,
+`_CFWriteStreamUnscheduleFromRunLoop`, `_CFWriteStreamWrite`, `_OBJC_CLASS_$_NSBlock`,
+`_OBJC_CLASS_$_NSException`, `_OBJC_CLASS_$_NSNull`, `_OBJC_CLASS_$___NSCFConstantString`,
+`_OBJC_EHTYPE_$_NSException`, `_OBJC_METACLASS_$_NSBlock`, `_OBJC_METACLASS_$_NSException`,
+`_OBJC_METACLASS_$_NSNull`, `_OBJC_METACLASS_$___NSCFConstantString`, `__CFAccentuatedStringCreate`,
 `__CFAffixedStringCreate`, `__CFApplicationPreferencesAddDomain`,
 `__CFApplicationPreferencesAddSuitePreferences`, `__CFApplicationPreferencesContainsDomain`,
 `__CFApplicationPreferencesContainsDomainNoLock`, `__CFApplicationPreferencesCopyRepresentation`,
@@ -353,22 +358,23 @@ Both targets:
 `__CFAttributedStringCheckAndReplace`, `__CFAttributedStringCheckAndReplaceAttributed`,
 `__CFAttributedStringCheckAndSetAttribute`, `__CFAttributedStringCheckAndSetAttributes`,
 `__CFAttributedStringCreateWithRuns`, `__CFAttributedStringGetLength`,
-`__CFAttributedStringGetNumberOfRuns`, `__CFAttributedStringGetRuns`, `__CFBagFastEnumeration`,
-`__CFBagGetUniqueCount`, `__CFBagIsMutable`, `__CFBagSetCapacity`, `__CFBigNumAdd`,
-`__CFBigNumCompare`, `__CFBigNumCopyDescription`, `__CFBigNumFromCString`, `__CFBigNumGetInt128`,
-`__CFBigNumGetInt16`, `__CFBigNumGetInt32`, `__CFBigNumGetInt64`, `__CFBigNumGetInt8`,
-`__CFBigNumGetUInt128`, `__CFBigNumGetUInt16`, `__CFBigNumGetUInt32`, `__CFBigNumGetUInt64`,
-`__CFBigNumGetUInt8`, `__CFBigNumInitWithBytes`, `__CFBigNumInitWithCFNumber`,
-`__CFBigNumInitWithInt128`, `__CFBigNumInitWithInt16`, `__CFBigNumInitWithInt32`,
-`__CFBigNumInitWithInt64`, `__CFBigNumInitWithInt8`, `__CFBigNumInitWithUInt128`,
-`__CFBigNumInitWithUInt16`, `__CFBigNumInitWithUInt32`, `__CFBigNumInitWithUInt64`,
-`__CFBigNumInitWithUInt8`, `__CFBigNumNeg`, `__CFBigNumSub`, `__CFBigNumToCString`,
-`__CFBundleAddResourceURL`, `__CFBundleCopyAllBundles`, `__CFBundleCopyAppStoreReceiptURL`,
-`__CFBundleCopyBundleURLForExecutableURL`, `__CFBundleCopyExecutablePath`,
-`__CFBundleCopyExecutableURLInDirectory`, `__CFBundleCopyFileTypeForFileData`,
-`__CFBundleCopyFileTypeForFileURL`, `__CFBundleCopyFindResources`,
-`__CFBundleCopyFrameworkURLForExecutablePath`, `__CFBundleCopyInfoDictionaryForExecutableFileData`,
-`__CFBundleCopyInfoPlistURL`, `__CFBundleCopyLoadedImagePathForAddress`,
+`__CFAttributedStringGetNumberOfRuns`, `__CFAttributedStringGetRuns`, `__CFAutoreleasePoolPop`,
+`__CFAutoreleasePoolPush`, `__CFBagFastEnumeration`, `__CFBagGetUniqueCount`, `__CFBagIsMutable`,
+`__CFBagSetCapacity`, `__CFBigNumAdd`, `__CFBigNumCompare`, `__CFBigNumCopyDescription`,
+`__CFBigNumFromCString`, `__CFBigNumGetInt128`, `__CFBigNumGetInt16`, `__CFBigNumGetInt32`,
+`__CFBigNumGetInt64`, `__CFBigNumGetInt8`, `__CFBigNumGetUInt128`, `__CFBigNumGetUInt16`,
+`__CFBigNumGetUInt32`, `__CFBigNumGetUInt64`, `__CFBigNumGetUInt8`, `__CFBigNumInitWithBytes`,
+`__CFBigNumInitWithCFNumber`, `__CFBigNumInitWithInt128`, `__CFBigNumInitWithInt16`,
+`__CFBigNumInitWithInt32`, `__CFBigNumInitWithInt64`, `__CFBigNumInitWithInt8`,
+`__CFBigNumInitWithUInt128`, `__CFBigNumInitWithUInt16`, `__CFBigNumInitWithUInt32`,
+`__CFBigNumInitWithUInt64`, `__CFBigNumInitWithUInt8`, `__CFBigNumNeg`, `__CFBigNumSub`,
+`__CFBigNumToCString`, `__CFBundleAddResourceURL`, `__CFBundleCopyAllBundles`,
+`__CFBundleCopyAppStoreReceiptURL`, `__CFBundleCopyBundleURLForExecutableURL`,
+`__CFBundleCopyExecutablePath`, `__CFBundleCopyExecutableURLInDirectory`,
+`__CFBundleCopyFileTypeForFileData`, `__CFBundleCopyFileTypeForFileURL`,
+`__CFBundleCopyFindResources`, `__CFBundleCopyFrameworkURLForExecutablePath`,
+`__CFBundleCopyInfoDictionaryForExecutableFileData`, `__CFBundleCopyInfoPlistURL`,
+`__CFBundleCopyLoadedImagePathForAddress`,
 `__CFBundleCopyLocalizedStringForLocalizationAndTableURL`,
 `__CFBundleCopyLocalizedStringForLocalizationTableURLAndMarkdownOption`,
 `__CFBundleCopyMainBundleExecutableURL`, `__CFBundleCopyOtherExecutableURLInDirectory`,
@@ -513,10 +519,7 @@ Both targets:
 `__CFURLInitAbsoluteURLWithBytes`, `__CFURLInitWithFileSystemPathRelativeToBase`,
 `__CFURLInitWithURLString`, `__CFURLIsFileReferenceURL`, `__CFURLIsFileURL`,
 `__CFWriteStreamCreateFromFileDescriptor`, `__CFWriteStreamDeallocate`, `__CFWriteStreamGetClient`,
-`__CFWriteStreamInitialize`, `__CFWriteStreamSignalEventDelayed`, `__CFXDGCreateCacheDirectoryPath`,
-`__CFXDGCreateConfigDirectoriesPaths`, `__CFXDGCreateConfigHomePath`,
-`__CFXDGCreateDataDirectoriesPaths`, `__CFXDGCreateDataHomePath`,
-`__CFXDGCreateRuntimeDirectoryPath`, `___CFArgStuff`,
+`__CFWriteStreamInitialize`, `__CFWriteStreamSignalEventDelayed`, `___CFArgStuff`,
 `___CFAttributedStringCreateMutableWithSubstring`, `___CFBinaryPlistCreateObject`,
 `___CFBinaryPlistGetOffsetForValueFromArray2`, `___CFBinaryPlistGetOffsetForValueFromDictionary3`,
 `___CFBinaryPlistGetTopLevelInfo`, `___CFBinaryPlistWrite`, `___CFBinaryPlistWriteToStream`,
@@ -543,7 +546,6 @@ Both targets:
 `___kCFSocketRegistryRequestRunLoopMode`, `___kCFVolatileDomainCallBacks`,
 `__kCFBundleAllowMixedLocalizationsKey`, `__kCFBundleCFMLoadAsBundleKey`,
 `__kCFBundleDisplayNameKey`, `__kCFBundleDocumentTypesKey`, `__kCFBundleExecutablePathKey`,
-`__kCFBundleFHSDirectory_bin`, `__kCFBundleFHSDirectory_lib`, `__kCFBundleFHSDirectory_sbin`,
 `__kCFBundleGetInfoHTMLKey`, `__kCFBundleGetInfoStringKey`, `__kCFBundleIconFileKey`,
 `__kCFBundleInfoPlistURLKey`, `__kCFBundleNumericVersionKey`, `__kCFBundleOldDocumentTypesKey`,
 `__kCFBundleOldExecutableKey`, `__kCFBundleOldIconFileKey`,
@@ -788,7 +790,7 @@ private to the framework (`CF_PRIVATE`), and nothing public declares them.
 
 `__CFStringCreateTaggedPointerString`
 
-Needs the Objective-C runtime (objc4): tagged-pointer strings are its objects.
+A tagged-pointer string is an NSString, so it waits for Foundation.
 
 ## gap-daemon
 

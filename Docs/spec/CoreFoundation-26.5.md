@@ -34,7 +34,11 @@ are at the top of `Docs/spec/CoreFoundation-exports.md`.
     `CFGetSystemUptime` and `CFLog1`, which the pin defines only for Swift.
   - `0009-start-up.patch` — dyld runs `__CFInitialize`, which Apple's build names to the
     linker, and the data of a thread is in the slot that libpthread reserves for it.
-- `Manifests/CoreFoundation/src/CFURLResource.c` — ours: the resource properties of
+  - `0010-objective-c-runtime.patch` — the macros that hand an object of a bridged class to
+    that class, and a class for every object (ADR-272).
+- `Manifests/CoreFoundation/src/{NSObject,NSBlock,NSException}.m`, `CFForwarding.S` and
+  `CFBridgedClasses.h` — ours: CoreFoundation's side of the Objective-C runtime.
+- `Manifests/CoreFoundation/src/CFURLResource.m` — ours: the resource properties of
   CFURL, which the pin takes from Swift (see below).
 - `Manifests/CoreFoundation/manifest.toml` — every C source of the pin, the two CF-Lite
   Mach port sources and `CFMachMessage.c`. Flags: Darwin mode
@@ -107,4 +111,5 @@ extensions; types that programs declare need Launch Services.
 | CFNotificationCenter, CFFileDescriptor, CFURLEnumerator, CFFileSecurity, CFUserNotification, CFStringTokenizer, XPC bridge | gap (ADR-174) |
 | CFPreferences via cfprefsd | needs-daemon (ADR-175) |
 | Distributed notification centre | needs-daemon (ADR-175) |
-| ObjC / Swift bridging | needs-objc4 (ADR-175) |
+| ObjC bridging | built (ADR-272); the public classes, such as NSString, wait for Foundation |
+| Swift bridging | needs Swift Foundation |
