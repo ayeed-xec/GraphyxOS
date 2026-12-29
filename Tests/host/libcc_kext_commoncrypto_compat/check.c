@@ -831,6 +831,318 @@ static void test_xts_and_rc4(void)
     result(memcmp(rout, rwant, sizeof(rwant)) == 0, "ccrc4_eay RFC 6229 vector");
 }
 
+static int fail_ecb_cb(const void *ctx, size_t nblocks, const void *in, void *out)
+{
+    (void)ctx;
+    (void)nblocks;
+    (void)in;
+    (void)out;
+    return -1;
+}
+
+static int fail_cbc_cb(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
+                       size_t nblocks, const void *in, void *out)
+{
+    (void)mode;
+    (void)ctx;
+    (void)iv;
+    (void)nblocks;
+    (void)in;
+    (void)out;
+    return -1;
+}
+
+static void noop_xts_cb(const void *ctx, const void *tweak, size_t nblocks, const void *in,
+                        void *out)
+{
+    (void)ctx;
+    (void)tweak;
+    (void)nblocks;
+    (void)in;
+    (void)out;
+}
+
+static int fail_setkey_cb(const struct ccmode_chacha20poly1305 *mode, void *ctx, size_t key_len,
+                          const void *key)
+{
+    (void)mode;
+    (void)ctx;
+    (void)key_len;
+    (void)key;
+    return -1;
+}
+
+static void test_error_paths(void)
+{
+    struct ccmode_ecb ecb_fail;
+    struct ccmode_ecb ecb_null;
+    struct ccmode_ecb ecb_zero_block;
+    struct ccmode_ecb ecb_big_block;
+    struct ccmode_cbc cbc_fail;
+    struct ccmode_cbc cbc_null_crypt;
+    struct ccmode_cbc cbc_zero_block;
+    struct ccmode_cbc cbc_big_block;
+    struct ccmode_xts xts_null;
+    struct ccmode_xts xts_noop;
+    struct ccmode_chacha20poly1305 chacha_fail;
+    struct ccchacha20poly1305_info chacha_info;
+    struct ccchacha20poly1305_info chacha_fail_info;
+    const struct ccchacha20poly1305_info *default_info = ccchacha20poly1305_info();
+    uint8_t key[32] = {0};
+    uint8_t iv[16] = {0};
+    uint8_t raw[16] = {0};
+    uint8_t wrapped[32];
+    uint8_t out[64];
+    uint8_t tag[16];
+    uint8_t ctx[64] = {0};
+    uint8_t tweak[16] = {0};
+    size_t len;
+    size_t wlen;
+    size_t olen;
+    ccrc4_ctx rctx;
+
+    memset(&ecb_fail, 0, sizeof(ecb_fail));
+    ecb_fail.block_size = 16;
+    ecb_fail.ecb = fail_ecb_cb;
+    memset(&ecb_null, 0, sizeof(ecb_null));
+    ecb_null.block_size = 16;
+    memset(&ecb_zero_block, 0, sizeof(ecb_zero_block));
+    ecb_zero_block.ecb = fail_ecb_cb;
+    memset(&ecb_big_block, 0, sizeof(ecb_big_block));
+    ecb_big_block.block_size = 32;
+    ecb_big_block.ecb = fail_ecb_cb;
+    memset(&cbc_fail, 0, sizeof(cbc_fail));
+    cbc_fail.block_size = 16;
+    cbc_fail.crypt = fail_cbc_cb;
+    memset(&cbc_null_crypt, 0, sizeof(cbc_null_crypt));
+    cbc_null_crypt.block_size = 16;
+    memset(&cbc_zero_block, 0, sizeof(cbc_zero_block));
+    cbc_zero_block.crypt = fail_cbc_cb;
+    memset(&cbc_big_block, 0, sizeof(cbc_big_block));
+    cbc_big_block.block_size = 32;
+    cbc_big_block.crypt = fail_cbc_cb;
+    memset(&xts_null, 0, sizeof(xts_null));
+    xts_null.block_size = 16;
+    memset(&xts_noop, 0, sizeof(xts_noop));
+    xts_noop.block_size = 16;
+    xts_noop.xts = noop_xts_cb;
+    memset(&chacha_fail, 0, sizeof(chacha_fail));
+    chacha_fail.setkey = fail_setkey_cb;
+    memset(&chacha_info, 0, sizeof(chacha_info));
+    chacha_info.encrypt = ccchacha20poly1305_encrypt_mode();
+    chacha_info.decrypt = ccchacha20poly1305_decrypt_mode();
+    chacha_info.key_size = CCCHACHA20POLY1305_KEY_SIZE;
+    chacha_info.nonce_size = CCCHACHA20POLY1305_NONCE_SIZE;
+    chacha_info.tag_size = CCCHACHA20POLY1305_TAG_SIZE;
+    memset(&chacha_fail_info, 0, sizeof(chacha_fail_info));
+    chacha_fail_info.encrypt = &chacha_fail;
+    chacha_fail_info.decrypt = &chacha_fail;
+
+    result(ccnistkdf_ctr_hmac_fixed(NULL, 4, raw, 0, NULL, 32, out) == -1 &&
+               ccnistkdf_ctr_hmac_fixed(ccsha256_di(), 4, NULL, 0, NULL, 32, out) == -1 &&
+               ccnistkdf_ctr_hmac_fixed(ccsha256_di(), 4, raw, 4, NULL, 32, out) == -1 &&
+               ccnistkdf_ctr_hmac_fixed(ccsha256_di(), 0, NULL, 0, NULL, 0, out) == 0 &&
+               ccnistkdf_ctr_hmac_fixed(ccsha256_di(), 0, NULL, 0, NULL, 40, out) == 0,
+           "NIST KDF rejects bad pointers and accepts an empty key");
+    if (sizeof(size_t) > 4) {
+        size_t huge = (size_t)((uint64_t)0xffffffffu * (uint64_t)32 + 1);
+        result(ccnistkdf_ctr_hmac_fixed(ccsha256_di(), 4, raw, 0, NULL, huge, out) == -1,
+               "NIST KDF rejects a key length past 2^32 - 1 blocks");
+    }
+
+    result(
+        cccmac_one_shot_generate(NULL, 16, key, 0, NULL, 16, tag) != 0 &&
+            cccmac_one_shot_generate(ccaes_cbc_encrypt_mode(), 16, NULL, 0, NULL, 16, tag) != 0 &&
+            cccmac_one_shot_generate(ccaes_cbc_encrypt_mode(), 16, key, 0, NULL, 16, NULL) != 0 &&
+            cccmac_one_shot_generate(ccaes_cbc_encrypt_mode(), 16, key, 0, NULL, 32, tag) != 0,
+        "AES-CMAC rejects NULL arguments and wrong tag sizes");
+
+    memset(tag, 0, sizeof(tag));
+    memset(out, 0, sizeof(out));
+    result(ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 0, NULL, 1, raw, out, tag) ==
+                   CCERR_OK &&
+               ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 0, NULL, 1, out, raw,
+                                                  tag) == CCERR_OK,
+           "ChaCha20-Poly1305 default info round trip");
+    result(ccchacha20poly1305_encrypt_oneshot(NULL, key, iv, 0, NULL, 1, raw, out, tag) == CCERR_OK,
+           "ChaCha20-Poly1305 treats NULL info as the default");
+    memset(tag, 0, sizeof(tag));
+    result(ccchacha20poly1305_encrypt_oneshot(&chacha_info, key, iv, 0, NULL, 1, raw, out, tag) ==
+                   CCERR_OK &&
+               ccchacha20poly1305_decrypt_oneshot(&chacha_info, key, iv, 0, NULL, 1, out, raw,
+                                                  tag) == CCERR_OK,
+           "ChaCha20-Poly1305 uses info->encrypt and info->decrypt when present");
+    result(ccchacha20poly1305_encrypt_oneshot(&chacha_fail_info, key, iv, 0, NULL, 1, raw, out,
+                                              tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_decrypt_oneshot(&chacha_fail_info, key, iv, 0, NULL, 1, raw, out,
+                                                  tag) == CCERR_PARAMETER,
+           "ChaCha20-Poly1305 reports a failing mode as a parameter error");
+    result(ccchacha20poly1305_encrypt_oneshot(default_info, key, NULL, 0, NULL, 0, NULL, out,
+                                              tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 0, NULL, 0, NULL, out,
+                                                  NULL) == CCERR_PARAMETER &&
+               ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 1, NULL, 0, NULL, out,
+                                                  tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 0, NULL, 1, NULL, out,
+                                                  tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 0, NULL, 1, raw, NULL,
+                                                  tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_encrypt_oneshot(default_info, key, iv, 0, NULL, 0, NULL, NULL,
+                                                  tag) == CCERR_OK,
+           "ChaCha20-Poly1305 encrypt rejects NULL iv, aad, in, out and tag");
+    result(ccchacha20poly1305_decrypt_oneshot(default_info, key, NULL, 0, NULL, 0, NULL, out,
+                                              tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 0, NULL, 0, NULL, out,
+                                                  NULL) == CCERR_PARAMETER &&
+               ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 1, NULL, 0, NULL, out,
+                                                  tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 0, NULL, 1, NULL, out,
+                                                  tag) == CCERR_PARAMETER &&
+               ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 0, NULL, 1, raw, NULL,
+                                                  tag) == CCERR_PARAMETER,
+           "ChaCha20-Poly1305 decrypt rejects NULL iv, aad, in, out and tag");
+    memset(tag, 0x5a, sizeof(tag));
+    result(ccchacha20poly1305_decrypt_oneshot(default_info, key, iv, 0, NULL, 0, NULL, NULL, tag) ==
+               CCERR_INTEGRITY,
+           "ChaCha20-Poly1305 bad tag with no ciphertext is rejected");
+
+    memset(wrapped, 0, sizeof(wrapped));
+    wlen = sizeof(wrapped);
+    result(ccwrap_auth_encrypt_withiv(NULL, ctx, 16, raw, &wlen, wrapped, iv) == CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_null, ctx, 16, raw, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, NULL, 16, raw, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, NULL, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, raw, NULL, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, raw, &wlen, NULL, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, raw, &wlen, wrapped, NULL) ==
+                   CCERR_PARAMETER,
+           "key wrap rejects NULL arguments");
+    result(ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 8, raw, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 20, raw, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER,
+           "key wrap rejects short and unaligned raw keys");
+    wlen = 16;
+    result(ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, raw, &wlen, wrapped, iv) ==
+               CCERR_PARAMETER,
+           "key wrap rejects an undersized output length");
+    wlen = sizeof(wrapped);
+    result(ccwrap_auth_encrypt_withiv(&ecb_fail, ctx, 16, raw, &wlen, wrapped, iv) ==
+                   CCERR_PARAMETER &&
+               wlen == 0 && all_zero(wrapped, sizeof(wrapped)),
+           "key wrap wipes the output when the ECB callback fails");
+
+    olen = sizeof(out);
+    result(ccwrap_auth_decrypt_withiv(NULL, ctx, 24, wrapped, &olen, out, iv) == CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_null, ctx, 24, wrapped, &olen, out, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, NULL, 24, wrapped, &olen, out, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, NULL, &olen, out, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, wrapped, NULL, out, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, wrapped, &olen, NULL, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, wrapped, &olen, out, NULL) ==
+                   CCERR_PARAMETER,
+           "key unwrap rejects NULL arguments");
+    result(ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 16, wrapped, &olen, out, iv) ==
+                   CCERR_PARAMETER &&
+               ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 25, wrapped, &olen, out, iv) ==
+                   CCERR_PARAMETER,
+           "key unwrap rejects short and unaligned inputs");
+    olen = 8;
+    result(ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, wrapped, &olen, out, iv) ==
+               CCERR_PARAMETER,
+           "key unwrap rejects an undersized output length");
+    olen = sizeof(out);
+    result(ccwrap_auth_decrypt_withiv(&ecb_fail, ctx, 24, wrapped, &olen, out, iv) ==
+                   CCERR_PARAMETER &&
+               olen == 0,
+           "key unwrap reports a failing ECB callback");
+
+    memset(out, 0x5a, sizeof(out));
+    ccpad_pkcs7_encrypt(NULL, ctx, iv, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_null_crypt, ctx, iv, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_zero_block, ctx, iv, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_big_block, ctx, iv, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_fail, NULL, iv, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_fail, ctx, NULL, 16, raw, out);
+    ccpad_pkcs7_encrypt(&cbc_fail, ctx, iv, 16, NULL, out);
+    ccpad_pkcs7_encrypt(&cbc_fail, ctx, iv, 16, raw, NULL);
+    ccpad_pkcs7_encrypt(&cbc_fail, ctx, iv, 32, raw, out);
+    result(out[0] == 0x5a, "PKCS7 CBC encrypt ignores bad modes and arguments");
+    len = ccpad_pkcs7_decrypt(NULL, ctx, iv, 16, raw, out);
+    result(len == 0 && ccpad_pkcs7_decrypt(&cbc_null_crypt, ctx, iv, 16, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_zero_block, ctx, iv, 16, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_big_block, ctx, iv, 16, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, NULL, iv, 16, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, NULL, 16, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 16, NULL, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 16, raw, NULL) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 8, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 20, raw, out) == 0 &&
+               ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 16, raw, out) == 0,
+           "PKCS7 CBC decrypt rejects bad modes, arguments, lengths and callback failures");
+
+    memset(out, 0x5a, sizeof(out));
+    ccpad_pkcs7_ecb_encrypt(NULL, ctx, 16, raw, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_null, ctx, 16, raw, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_zero_block, ctx, 16, raw, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_big_block, ctx, 16, raw, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_fail, NULL, 16, raw, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_fail, ctx, 16, NULL, out);
+    ccpad_pkcs7_ecb_encrypt(&ecb_fail, ctx, 16, raw, NULL);
+    ccpad_pkcs7_ecb_encrypt(&ecb_fail, ctx, 32, raw, out);
+    result(out[0] == 0x5a, "PKCS7 ECB encrypt ignores bad modes and arguments");
+    len = ccpad_pkcs7_ecb_decrypt(NULL, ctx, 16, raw, out);
+    result(len == 0 && ccpad_pkcs7_ecb_decrypt(&ecb_null, ctx, 16, raw, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_zero_block, ctx, 16, raw, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, NULL, 16, raw, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 16, NULL, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 16, raw, NULL) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 8, raw, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 20, raw, out) == 0 &&
+               ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 16, raw, out) == 0,
+           "PKCS7 ECB decrypt rejects bad modes, arguments, lengths and callback failures");
+
+    memset(out, 0x5a, sizeof(out));
+    ccpad_xts_encrypt(NULL, ctx, tweak, 16, raw, out);
+    ccpad_xts_encrypt(&xts_null, ctx, tweak, 16, raw, out);
+    ccpad_xts_encrypt(&xts_noop, NULL, tweak, 16, raw, out);
+    ccpad_xts_encrypt(&xts_noop, ctx, NULL, 16, raw, out);
+    ccpad_xts_encrypt(&xts_noop, ctx, tweak, 16, NULL, out);
+    ccpad_xts_encrypt(&xts_noop, ctx, tweak, 16, raw, NULL);
+    ccpad_xts_encrypt(&xts_noop, ctx, tweak, 8, raw, out);
+    result(out[0] == 0x5a, "PKCS7 XTS encrypt ignores bad modes and arguments");
+    ccpad_xts_encrypt(&xts_noop, ctx, tweak, 16, raw, out);
+    ccpad_xts_decrypt(NULL, ctx, tweak, 16, raw, out);
+    ccpad_xts_decrypt(&xts_null, ctx, tweak, 16, raw, out);
+    ccpad_xts_decrypt(&xts_noop, NULL, tweak, 16, raw, out);
+    ccpad_xts_decrypt(&xts_noop, ctx, NULL, 16, raw, out);
+    ccpad_xts_decrypt(&xts_noop, ctx, tweak, 16, NULL, out);
+    ccpad_xts_decrypt(&xts_noop, ctx, tweak, 16, raw, NULL);
+    ccpad_xts_decrypt(&xts_noop, ctx, tweak, 8, raw, out);
+    ccpad_xts_decrypt(&xts_noop, ctx, tweak, 16, raw, out);
+    result(1, "PKCS7 XTS decrypt ignores bad modes and arguments");
+
+    memset(&rctx, 0, sizeof(rctx));
+    result(ccrc4_eay.init(NULL, 16, key) == -1 && ccrc4_eay.init(&rctx, 16, NULL) == -1,
+           "ccrc4_eay init rejects NULL ctx and key");
+    memset(out, 0x5a, sizeof(out));
+    ccrc4_eay.crypt(NULL, 16, raw, out);
+    ccrc4_eay.crypt(&rctx, 16, NULL, out);
+    ccrc4_eay.crypt(&rctx, 16, raw, NULL);
+    ccrc4_eay.crypt(&rctx, 0, NULL, NULL);
+    result(out[0] == 0x5a, "ccrc4_eay crypt ignores NULL arguments");
+}
+
 int main(void)
 {
     test_pbkdf2();
@@ -843,6 +1155,7 @@ int main(void)
     test_padding_lengths();
     test_padding_openssl();
     test_xts_and_rc4();
+    test_error_paths();
 
     printf("libcc_kext_commoncrypto_compat: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;

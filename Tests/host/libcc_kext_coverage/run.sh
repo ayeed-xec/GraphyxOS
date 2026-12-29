@@ -126,6 +126,7 @@ suites=(
 	libcc_kext_rc2 libcc_kext_rc4 libcc_kext_rsa_pub libcc_kext_glue
 	libcc_kext_aes_diff libcc_kext_chapoly_diff libcc_kext_digest_diff
 	libcc_kext_ec_diff libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
+	libcc_kext_commoncrypto_compat
 )
 # The timing (`libcc_kext_ct`) and throughput (`libcc_kext_bench`) suites are
 # deliberately absent: they run hundreds of thousands of timed calls and would

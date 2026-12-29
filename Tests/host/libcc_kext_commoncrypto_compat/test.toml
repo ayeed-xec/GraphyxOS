@@ -4,4 +4,4 @@
 # CommonCrypto compatibility wrappers in Kernel/libcc_kext: RFC 6070, SP
 # 800-108 fixed input, RFC 4493, RFC 8439, RFC 3394, RFC 5652, IEEE 1619 and
 # RFC 6229, plus argument checks and output wiping.
-expect = "libcc_kext_commoncrypto_compat: 95 passed, 0 failed"
+expect = "libcc_kext_commoncrypto_compat: 121 passed, 0 failed"
