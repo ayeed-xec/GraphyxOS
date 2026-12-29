@@ -558,9 +558,11 @@ static void limits(void)
     /*
      * xnu tells the parent of a process that crashed before it clears the memory of that
      * process, for the crash report, and until then the map holds the file and its space.
+     * The space goes before the file does.
      */
     for (int i = 0; i < 10000; i++) {
-        if (statfs(".", &after) != 0 || after.f_bfree == before.f_bfree)
+        if (statfs(".", &after) != 0 ||
+            (after.f_bfree == before.f_bfree && after.f_ffree == before.f_ffree))
             break;
         usleep(1000);
     }
