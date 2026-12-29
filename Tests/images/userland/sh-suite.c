@@ -29,7 +29,7 @@
  * busy host and the next slowest 15 s. The slowest are printed at the end. */
 #define TEST_TIMEOUT_MS 180000
 #define SLOWEST 5
-#define FIFO_RACE_RUNS 10
+#define FIFO_RACE_RUNS 40
 
 struct allowed_skip {
     const char *name;

@@ -149,8 +149,15 @@ impl Target {
                     Format::MachO => " -fblocks",
                     _ => "",
                 };
+                // What Xcode's release configuration has, and so what Apple
+                // ships (ADR-273). A manifest that names a level has the last
+                // word.
+                let optimize = match self.format {
+                    Format::MachO => " -Os",
+                    _ => "",
+                };
                 format!(
-                    "--target={triple} -ffreestanding -fno-builtin {stdinc} -isysroot {sysroot}{blocks}"
+                    "--target={triple} -ffreestanding -fno-builtin{optimize} {stdinc} -isysroot {sysroot}{blocks}"
                 )
             }
             None => String::new(),
@@ -259,6 +266,17 @@ mod tests {
         assert!(elf.contains(" -nostdinc "), "{elf}");
         assert!(!elf.contains("-nostdlibinc"), "{elf}");
         assert!(!elf.contains("-fblocks"), "{elf}");
+    }
+
+    /// The level comes with the target, before the manifest's own flags, so a
+    /// component that names none is optimized and one that does decides.
+    #[test]
+    fn darwin_targets_are_optimized_unless_a_manifest_says_otherwise() {
+        for name in ["x86_64-graphyx", "arm64-graphyx"] {
+            let flags = target(name).unwrap().compile_flags(SYSROOT);
+            assert!(flags.contains(" -Os "), "{name}: {flags}");
+        }
+        assert_eq!(target("host").unwrap().compile_flags(SYSROOT), "");
     }
 
     #[test]
