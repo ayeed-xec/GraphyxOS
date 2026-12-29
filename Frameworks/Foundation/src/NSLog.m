@@ -9,6 +9,8 @@
 #include <time.h>
 #include <unistd.h>
 
+extern const char **_CFGetProgname(void);
+
 static void NSLogWrite(NSString *message)
 {
     CFStringRef cfMessage = _NSCreateCFString(message);
@@ -39,7 +41,7 @@ static void NSLogWrite(NSString *message)
              local.tm_sec, (int)now.tv_usec, sign, absoluteOffset / 3600,
              (absoluteOffset % 3600) / 60);
 
-    const char *name = getprogname();
+    const char *name = *_CFGetProgname();
     if (name == NULL) {
         name = "unknown";
     }

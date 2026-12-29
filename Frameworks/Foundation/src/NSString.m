@@ -2,6 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -510,6 +513,7 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
                        locale:(nullable id)locale
 {
     NSUInteger length = [self length];
+    (void)locale;
     CheckRange(self, _cmd, rangeOfReceiverToCompare, length);
     if (string == nil) {
         _NSRaise(NSInvalidArgumentException,
@@ -614,6 +618,7 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
                   locale:(nullable id)locale
 {
     NSUInteger length = [self length];
+    (void)locale;
     CheckRange(self, _cmd, rangeOfReceiverToSearch, length);
     if (searchString == nil) {
         _NSRaise(NSInvalidArgumentException,
@@ -630,11 +635,11 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
     CFStringRef first = _NSCreateCFString(self);
     CFStringRef second = _NSCreateCFString(searchString);
     CFRange found = CFRangeMake(0, 0);
-    Boolean ok = CFStringFindWithOptionsAndLocale(
-        first, second,
-        CFRangeMake((CFIndex)rangeOfReceiverToSearch.location,
-                    (CFIndex)rangeOfReceiverToSearch.length),
-        CFFlagsFromCompareOptions(mask), (void)locale, NULL, &found);
+    Boolean ok =
+        CFStringFindWithOptionsAndLocale(first, second,
+                                         CFRangeMake((CFIndex)rangeOfReceiverToSearch.location,
+                                                     (CFIndex)rangeOfReceiverToSearch.length),
+                                         CFFlagsFromCompareOptions(mask), NULL, &found);
     CFRelease(first);
     CFRelease(second);
     if (!ok) {

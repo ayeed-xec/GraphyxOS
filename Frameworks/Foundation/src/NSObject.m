@@ -3,6 +3,14 @@
 
 #include "FoundationPrivate.h"
 
+#pragma clang diagnostic ignored "-Wincomplete-implementation"
+#pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
+
+@protocol _NSFoundationCopying <NSObject>
+- (id)copyWithZone:(nullable NSZone *)zone;
+- (id)mutableCopyWithZone:(nullable NSZone *)zone;
+@end
+
 @implementation NSObject (NSObject)
 
 - (NSString *)debugDescription
@@ -12,12 +20,12 @@
 
 - (id)copy
 {
-    return [self copyWithZone:NULL];
+    return [(id<_NSFoundationCopying>)self copyWithZone:NULL];
 }
 
 - (id)mutableCopy
 {
-    return [self mutableCopyWithZone:NULL];
+    return [(id<_NSFoundationCopying>)self mutableCopyWithZone:NULL];
 }
 
 @end

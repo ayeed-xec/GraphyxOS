@@ -2,6 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 #include <string.h>
 
 NSErrorDomain const NSCocoaErrorDomain = @"NSCocoaErrorDomain";

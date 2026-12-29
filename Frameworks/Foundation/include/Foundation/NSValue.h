@@ -11,7 +11,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSValue : NSObject <NSCopying, NSMutableCopying>
+@interface NSValue : NSObject <NSCopying>
 - (instancetype)initWithBytes:(const void *)value objCType:(const char *)type;
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type;
 + (NSValue *)value:(const void *)value withObjCType:(const char *)type;
