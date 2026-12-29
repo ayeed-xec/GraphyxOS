@@ -514,6 +514,41 @@ static void crowds(void)
 
 /* ---- A small volume, with an end ---- */
 
+/* How many of a thousand files are still there a while after they lost their name and then
+ * their last user, which is a map (ADR-276). */
+static int left_by_a_map(const struct statfs *before)
+{
+    struct statfs after;
+    int left = 0;
+
+    for (int i = 0; i < 1000; i++) {
+        int const fd = open("mapped", O_CREAT | O_RDWR, 0644);
+        char *map;
+
+        if (fd < 0 || ftruncate(fd, getpagesize()) != 0)
+            return -1;
+        map = mmap(NULL, (size_t)getpagesize(), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (map == MAP_FAILED)
+            return -1;
+        map[0] = 1;
+        close(fd);
+        unlink("mapped");
+        munmap(map, (size_t)getpagesize());
+        for (int ms = 0; ms < 2000; ms++) {
+            if (statfs(".", &after) != 0)
+                return -1;
+            if (after.f_ffree + (uint64_t)left == before->f_ffree)
+                break;
+            usleep(1000);
+        }
+        if (after.f_ffree + (uint64_t)left != before->f_ffree)
+            left++;
+        if (left == 3)
+            break;
+    }
+    return left;
+}
+
 static void limits(void)
 {
     struct statfs before;
@@ -533,6 +568,8 @@ static void limits(void)
     CHECK(make("Name", "1") && make("NAME", "2") && holds("Name", "1") && holds("NAME", "2"));
     CHECK(pathconf(".", _PC_CASE_SENSITIVE) == 1);
     CHECK(unlink("Name") == 0 && unlink("NAME") == 0);
+
+    CHECK(left_by_a_map(&before) == 0);
 
     fd = open("big", O_CREAT | O_RDWR, 0644);
     while ((n = write(fd, page, sizeof(page))) > 0)
@@ -558,7 +595,7 @@ static void limits(void)
     /*
      * xnu tells the parent of a process that crashed before it clears the memory of that
      * process, for the crash report, and until then the map holds the file and its space.
-     * The space goes before the file does.
+     * The node goes after the blocks, and is too small to show in their number.
      */
     for (int i = 0; i < 10000; i++) {
         if (statfs(".", &after) != 0 ||
