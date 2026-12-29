@@ -87,8 +87,13 @@ interface BlockStorageDeviceDriverKit "$storage/BlockStorageDeviceDriverKit/IOUs
 # IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
 clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
 # IONetworkingFamily's Info.plist keeps Xcode's bundle identifier placeholder.
-sed "s|\$(PRODUCT_BUNDLE_IDENTIFIER)|com.apple.iokit.IONetworkingFamily|g" \
-    "$networking/Info.plist" > "$out/src/IONetworkingFamily.plist"
+dollar='$'
+placeholder="${dollar}(PRODUCT_BUNDLE_IDENTIFIER)"
+: > "$out/src/IONetworkingFamily.plist"
+while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "${line//"$placeholder"/com.apple.iokit.IONetworkingFamily}" \
+        >> "$out/src/IONetworkingFamily.plist"
+done < "$networking/Info.plist"
 
 common=(--arch "$arch" --kernel-framework "$kframework" --xnu-src "$xnu_src" --private-first --vendored --no-module
     --include-first "$include" --cflag -Wno-inconsistent-missing-override --cflag -Wno-availability)
