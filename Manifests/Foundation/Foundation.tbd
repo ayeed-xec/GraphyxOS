@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What a program links against: the F1a exports of Foundation.framework.
+# Docs/spec/Foundation-exports.md is the matching list; Tools/ci/foundation-exports.sh
+# checks that this stub and the spec agree (and the built library when one exists).
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos ]
+install-name:    '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+current-version: 4302.0.0
+compatibility-version: 300.0.0
+exports:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    symbols:         [
+      _NSLog, _NSLogv, _NSStringFromRange, _NSRangeFromString,
+      _NSCocoaErrorDomain, _NSPOSIXErrorDomain, _NSOSStatusErrorDomain,
+      _NSMachErrorDomain,
+      _NSUnderlyingErrorKey, _NSLocalizedDescriptionKey,
+      _NSLocalizedFailureReasonErrorKey, _NSLocalizedRecoverySuggestionErrorKey,
+      _NSLocalizedRecoveryOptionsErrorKey, _NSRecoveryAttempterErrorKey,
+      _NSHelpAnchorErrorKey, _NSFilePathErrorKey, _NSStringEncodingErrorKey,
+      _NSDebugDescriptionErrorKey,
+      _NSGenericException, _NSRangeException, _NSInvalidArgumentException,
+      _NSInternalInconsistencyException, _NSMallocException,
+      _NSObjectInaccessibleException, _NSUnderflowException,
+      _NSParseErrorException, _NSFileHandleOperationException,
+      _OBJC_CLASS_$_NSString, _OBJC_METACLASS_$_NSString,
+      _OBJC_CLASS_$_NSMutableString, _OBJC_METACLASS_$_NSMutableString,
+      _OBJC_CLASS_$_NSNumber, _OBJC_METACLASS_$_NSNumber,
+      _OBJC_CLASS_$_NSConstantIntegerNumber, _OBJC_METACLASS_$_NSConstantIntegerNumber,
+      _OBJC_CLASS_$_NSConstantFloatNumber, _OBJC_METACLASS_$_NSConstantFloatNumber,
+      _OBJC_CLASS_$_NSConstantDoubleNumber, _OBJC_METACLASS_$_NSConstantDoubleNumber,
+      _OBJC_CLASS_$_NSValue, _OBJC_METACLASS_$_NSValue,
+      _OBJC_CLASS_$_NSConcreteValue, _OBJC_METACLASS_$_NSConcreteValue,
+      _OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError,
+      _OBJC_CLASS_$_NSAutoreleasePool, _OBJC_METACLASS_$_NSAutoreleasePool,
+      _OBJC_CLASS_$_NSAssertionHandler, _OBJC_METACLASS_$_NSAssertionHandler,
+    ]
+...

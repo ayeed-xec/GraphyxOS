@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Foundation.framework: the root classes (F1a). Sources are in Frameworks/Foundation/src,
+# public headers in Frameworks/Foundation/include/Foundation and staged by the
+# Foundation-headers component. CoreFoundation links this framework upward for the
+# bridged __NSCF* superclasses (ADR-314).
+name    = "Foundation"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "C"
+source_root           = "Frameworks/Foundation"
+sources               = ["src/**.m"]
+include_dirs          = ["include", "src"]
+current_version       = "4302.0.0"
+compatibility_version = "300.0.0"
+install_name          = "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+stub                  = "Foundation.tbd"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-Wno-deprecated-declarations",
+    "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
+    "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",
+]
+ldflags = []
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-Wno-deprecated-declarations",
+    "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
+    "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",
+]
+ldflags = []
+
+[deps]
+upward = []
+internal = [
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "Foundation-headers",
+    "objc4",
+    "objc4-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]
