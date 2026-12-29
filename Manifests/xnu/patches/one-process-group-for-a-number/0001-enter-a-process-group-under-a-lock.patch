@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: enterpgrp() looks a process group up, makes it when there is none, and puts
+#      it into the table, without a lock over the three. A shell and its new child
+#      both call setpgid(2) for the child, as POSIX advises, and then made two groups
+#      with one number. The terminal could be given the one that the child left
+#      again, and Ctrl-C, Ctrl-\ and Ctrl-Z reached nobody. One process at a time
+#      now moves between groups. Tests/images/userland/job-control.c has the test
+#      (ADR-275).
+# fate: delete when Apple's xnu makes a process group once.
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -222,6 +222,8 @@
+ #endif
+ 
+ static LCK_MTX_DECLARE_ATTR(proc_klist_mlock, &proc_mlock_grp, &proc_lck_attr);
++/* held while a process moves to another process group, see enterpgrp() */
++static LCK_MTX_DECLARE_ATTR(proc_pgrp_enter_mlock, &proc_mlock_grp, &proc_lck_attr);
+ 
+ ZONE_DEFINE(pgrp_zone, "pgrp",
+     sizeof(struct pgrp), ZC_ZFREE_CLEARMEM);
+@@ -2985,6 +2987,12 @@
+ 	struct pgrp *mypgrp;
+ 	struct session *procsp;
+ 
++	/*
++	 * A shell and its child both make the child's group. Without the lock
++	 * each may find none, and then there are two with the same number.
++	 */
++	lck_mtx_lock(&proc_pgrp_enter_mlock);
++
+ 	pgrp = pgrp_find(pgid);
+ 	mypgrp = proc_pgrp(p, &procsp);
+ 
+@@ -3013,6 +3021,7 @@
+ 			if (np != PROC_NULL) {
+ 				proc_rele(np);
+ 			}
++			lck_mtx_unlock(&proc_pgrp_enter_mlock);
+ 			pgrp_rele(mypgrp);
+ 			return ESRCH;
+ 		}
+@@ -3042,6 +3051,7 @@
+ 		}
+ 		proc_list_unlock();
+ 	} else if (pgrp == mypgrp) {
++		lck_mtx_unlock(&proc_pgrp_enter_mlock);
+ 		pgrp_rele(pgrp);
+ 		pgrp_rele(mypgrp);
+ 		return 0;
+@@ -3057,6 +3067,7 @@
+ 
+ 	pgrp_rele(mypgrp);
+ 	pgrp_replace(p, pgrp);
++	lck_mtx_unlock(&proc_pgrp_enter_mlock);
+ 
+ 	return 0;
+ }

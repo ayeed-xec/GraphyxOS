@@ -36,3 +36,4 @@ development-iokit-tests
 arm64-virtboard
 stop-under-the-signal-lock
 sigsuspend-waits-for-a-signal
+one-process-group-for-a-number

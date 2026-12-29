@@ -775,6 +775,71 @@ static int change_modes(int raw)
     }
 }
 
+/* A shell and its child both give the child its process group, and either may be the first.
+ * There is one group then, and a key for the foreground reaches the child (ADR-275). */
+static int new_groups(void)
+{
+    const char key = CTRL_C[0];
+    int missed = 0;
+
+    signal(SIGINT, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+    for (int i = 0; i < 1000; i++) {
+        long limit;
+        int status;
+        pid_t child = fork();
+
+        if (child == 0) {
+            setpgid(0, 0);
+            signal(SIGINT, SIG_DFL);
+            for (;;)
+                pause();
+        }
+        if (child < 0)
+            return 1;
+        setpgid(child, child);
+        tcsetpgrp(0, child);
+        /* One that came before the child was ready for it is lost, so there are more. */
+        limit = now_ms() + LIMIT_MS / 10;
+        while (waitpid(child, &status, WNOHANG) == 0) {
+            if (now_ms() > limit) {
+                missed++;
+                kill(child, SIGKILL);
+                waitpid(child, &status, 0);
+                break;
+            }
+            ioctl(0, TIOCSTI, &key);
+            usleep(200);
+        }
+        tcsetpgrp(0, getpid());
+        if (missed == 3)
+            break;
+    }
+    return missed;
+}
+
+static void check_new_groups(void)
+{
+    int master;
+    int status = -1;
+    pid_t child;
+
+    fflush(stdout);
+    child = forkpty(&master, NULL, NULL, NULL);
+    if (child == 0)
+        _exit(new_groups());
+    CHECK(child > 0);
+    terminal = master;
+    is_console = 0;
+    shown = mark = 0;
+    while (waitpid(child, &status, WNOHANG) == 0) {
+        shown = mark = 0;
+        pump();
+    }
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(master);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "read") == 0)
@@ -784,6 +849,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     check_pseudo_terminal();
+    check_new_groups();
     open_window();
     check_keys();
     leave_window();

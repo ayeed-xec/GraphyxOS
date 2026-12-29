@@ -5310,3 +5310,21 @@ functions with wider stores would still be a loop for every size.
 
 *Not yet:* `memset_pattern4`, `8` and `16`, `strlen`, `strcmp`, `memcmp` and the others are still
 the portable ones; xnu has some of these for arm64.
+
+### ADR-275 — a process group is made once
+
+**Accepted (2026-12-29).**
+
+*The gap.* In one of five boots the job control test saw a job that Ctrl-\ and Ctrl-C did not end.
+A shell and its new child both call `setpgid` for the child, since either may run first. xnu's
+`enterpgrp` looks the group up, makes it when there is none and enters it in the table, with no lock
+over the three, so there could be two groups with one number. The child is in one of them. The
+terminal may have the other, which is empty, and the signals of its keys go nowhere.
+
+*Decision.* `Manifests/xnu/patches/one-process-group-for-a-number` holds a mutex over `enterpgrp`,
+which `setpgid` and `setsid` alone call. The caller that comes second finds the group and has
+nothing to do.
+
+*Alternatives considered.* Looking the group up again when it is put into the table is not enough:
+until its first member is in, `pgrp_find` does not give it out. A lock for each process would let
+unrelated processes go on, but the work under it is short, and only a new job does it.
