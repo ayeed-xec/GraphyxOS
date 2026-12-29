@@ -3,11 +3,12 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # A gate that cannot fail proves nothing, so Tools/ci/bench-compare.sh is fed
-# fixed JSON here: a row slow in the first comparison alone must pass, the same
-# row slow in both must fail, two different rows slow once each must pass, a
-# row the new file lost must fail at once, and a single flagged comparison must
-# ask for the second (exit 2). The fixtures are written per run under build/,
-# which is kept so a failed run can be read afterwards.
+# fixed JSON here: a row slower in every run must fail, identical code on a host
+# that slows most runs must pass, one odd run must not decide in either
+# direction, OpenSSL's own speed must not matter, and a lost row, a lost OpenSSL
+# ratio, too few runs or a broken file must fail at once. The fixtures are
+# written per run under build/, which is kept so a failed run can be read
+# afterwards.
 #
 #   bash Tests/gates/bench-compare-test.sh
 set -uo pipefail
@@ -21,73 +22,83 @@ gate=$root/Tools/ci/bench-compare.sh
 passed=0
 failed=0
 
-ok() {
-	passed=$((passed + 1))
-	echo "ok: $1"
+# side <name> <ecb MiB/s>...: one run per speed, next to a sha-256 row that
+# never changes. A speed may carry its ratio as <speed>/<ratio>; "lost" drops
+# the row from that run.
+side() {
+	local dir=$work/$1 run=10 speed ratio row
+	shift
+	mkdir "$dir"
+	for speed in "$@"; do
+		run=$((run + 1))
+		ratio=1.5
+		case $speed in
+		*/*) ratio=${speed#*/} speed=${speed%/*} ;;
+		esac
+		row="{\"name\":\"aes-256-ecb blockwise\",\"ratio\":$ratio,\"mib_per_second\":$speed},"
+		[ "$speed" != lost ] || row=''
+		printf '{"schema":2,"results":[%s{"name":"sha-256","ratio":1.0,"mib_per_second":800}]}\n' \
+			"$row" >"$dir/$run.json"
+	done
 }
 
-bad() {
-	failed=$((failed + 1))
-	echo "FAIL: $1" >&2
-}
-
-# row <name> <ratio>: one bench row, enough of it for the gate to judge.
-# MiB/s is carried because the gate prints it with the ratio.
-write_bench() { # write_bench <file> <gcm ratio> <ecb ratio> <sha ratio> [<drop>]
-	local file=$1 gcm=$2 ecb=$3 sha=$4 drop=${5:-}
-	local rows=''
-	[ "$drop" = "gcm" ] || rows="$rows{\"name\":\"aes-256-gcm encrypt\",\"ratio\":$gcm,\"mib_per_second\":9000},"
-	[ "$drop" = "ecb" ] || rows="$rows{\"name\":\"aes-256-ecb blockwise\",\"ratio\":$ecb,\"mib_per_second\":1000},"
-	[ "$drop" = "sha" ] || rows="$rows{\"name\":\"sha-256\",\"ratio\":$sha,\"mib_per_second\":800},"
-	printf '{"schema":2,"results":[%s]}\n' "${rows%,}" >"$file"
-}
-
-parent=$work/parent.json
-clean=$work/head-clean.json
-slow_once=$work/head-slow-once.json
-slow_same=$work/head-slow-same.json
-slow_other=$work/head-slow-other.json
-missing=$work/head-missing.json
-
-write_bench "$parent" 1.0 1.0 1.0
-write_bench "$clean" 1.0 1.0 1.0
-# 0.90 against 1.0 is 10% slower, over the 5% limit.
-write_bench "$slow_once" 0.90 1.0 1.0
-write_bench "$slow_same" 0.90 1.0 1.0
-write_bench "$slow_other" 1.0 0.90 1.0
-write_bench "$missing" 1.0 1.0 1.0 sha
-
-out=''
-
-# case <name> <wanted exit> <args...>: run the gate and compare its status.
-case_() {
-	local name=$1 want=$2
-	shift 2
-	local rc=0
-	out=$("$gate" "$@" 2>&1) || rc=$?
-	if [ "$rc" -eq "$want" ]; then
-		ok "$name"
+expect() { # expect <wanted exit> <wanted text> <label> <old> <new>
+	local want=$1 text=$2 label=$3 rc=0 out
+	out=$(bash "$gate" "$work/$4" "$work/$5" 2>&1) || rc=$?
+	if [ "$rc" -eq "$want" ] && [[ $out == *"$text"* ]]; then
+		passed=$((passed + 1))
+		echo "ok: $label"
 	else
-		bad "$name (exit $rc, wanted $want)"
+		failed=$((failed + 1))
+		echo "FAIL: $label (exit $rc, wanted $want and \"$text\")" >&2
 		printf '%s\n' "$out" >&2
 	fi
 }
 
-case_ "a clean comparison passes" 0 "$parent" "$clean"
-case_ "one flagged comparison asks for the second" 2 "$parent" "$slow_once"
-case_ "a slowdown in the first comparison alone passes" 0 "$parent" "$slow_once" "$parent" "$clean"
-case_ "the same row slow in both comparisons fails" 1 "$parent" "$slow_once" "$parent" "$slow_same"
-# Both sets of numbers are printed whatever the verdict.
-if printf '%s' "$out" | grep -q 'first comparison' &&
-	printf '%s' "$out" | grep -q 'second comparison' &&
-	printf '%s' "$out" | grep -q 'is over 5% slower in both comparisons'; then
-	ok "both comparisons' numbers and the repeated row are printed"
-else
-	bad "both comparisons' numbers and the repeated row are printed"
-	printf '%s\n' "$out" >&2
-fi
-case_ "different rows slow once each pass" 0 "$parent" "$slow_once" "$parent" "$slow_other"
-case_ "a row the new file lost fails at once" 1 "$parent" "$missing"
+side parent 1000 1000 1000 1000 1000
+side same 1000 1000 1000 1000 1000
+side limit 950 950 950 950 950
+side slower 940 940 940 940 940
+side busy 500 1000 480 1000 510
+side slow-outlier 1000 1000 400 1000 1000
+side fast-outlier 1000 1000 1300 1000 1000
+side slower-fast-outlier 940 940 1300 940 940
+side openssl-moves 1000/1.1 1000/1.1 1000/1.1 1000/1.1 1000/1.1
+side lost-once 1000 1000 lost 1000 1000
+side lost-all lost lost lost lost lost
+side no-ratio-once 1000 1000 1000/0 1000 1000
+side four 1000 1000 1000 1000
+side broken 1000 1000 1000 1000 1000
+printf '{"schema":2,"results":[' >"$work/broken/13.json"
+mkdir "$work/empty"
 
-echo "bench-compare: $passed passed, $failed failed"
-[ "$failed" -eq 0 ] || exit 1
+slow="more than 5% slower:"
+none="none more than 5% slower"
+expect 0 "$none" "identical runs pass" parent same
+expect 0 "$none" "a row exactly at the limit passes" parent limit
+expect 1 "$slow" "a row 6% slower in every run fails" parent slower
+expect 0 "$none" "identical code passes when the host slows most new runs" parent busy
+expect 0 "$none" "one slow new run does not decide" parent slow-outlier
+expect 0 "$none" "one fast parent run does not decide" fast-outlier same
+expect 1 "$slow" "one fast new run does not hide a slowdown" parent slower-fast-outlier
+expect 0 "$none" "a change on OpenSSL's side alone passes" parent openssl-moves
+expect 1 "missing from a run" "a row one new run lost fails" parent lost-once
+expect 1 "missing from a run" "a row every new run lost fails" parent lost-all
+expect 0 "new, not compared" "a row the parent does not have passes" lost-all same
+expect 1 "no OpenSSL ratio" "a new run without an OpenSSL ratio fails" parent no-ratio-once
+expect 1 "no OpenSSL ratio" "a parent run without an OpenSSL ratio fails" no-ratio-once same
+expect 1 "at least 5" "an unequal number of runs fails" parent four
+expect 1 "at least 5" "four runs a side fail" four four
+expect 1 "at least 5" "no runs at all fail" empty empty
+rc=0
+bash "$gate" "$work/parent" "$work/broken" >"$work/broken.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+	passed=$((passed + 1))
+	echo "ok: a file that is not JSON fails"
+else
+	failed=$((failed + 1))
+	echo "FAIL: a file that is not JSON passed" >&2
+fi
+
+echo "bench-compare-test: $passed passed, $failed failed"
+[ "$failed" -eq 0 ]
