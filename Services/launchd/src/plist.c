@@ -1877,13 +1877,25 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         break;
     }
     case PLIST_DATE: {
-        static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-        long long secs = (long long)p->u.date + 978307200;
-        long long days = secs >= 0 ? secs / 86400 : (secs - 86399) / 86400;
-        long long rem = secs - days * 86400;
-        long long z, era, doe, yoe, y, doy, mp;
-        unsigned mo, d;
-        char buf[48];
+        /* Seconds from 2001-01-01 to 1970-01-01 and to 10000-01-01: the years written.
+         * A binary list holds any double, NaN too, so test it before the conversion. */
+        static const double first = -978307200.0;
+        static const double end = 252423993600.0;
+        long long secs, days, z, era, doe, yoe, y, doy, mp;
+        unsigned mo, d, rem;
+        char buf[96];
+
+        if (!(p->u.date >= first && p->u.date < end)) {
+            w->failed = true;
+            return;
+        }
+        secs = (long long)p->u.date;
+        if ((double)secs > p->u.date) {
+            secs--;
+        }
+        secs += 978307200;
+        days = secs / 86400;
+        rem = (unsigned)(secs % 86400);
 
         z = days + 719468;
         era = (z >= 0 ? z : z - 146096) / 146097;
@@ -1896,13 +1908,8 @@ static void writer_value(struct writer *w, const struct plist *p, int depth)
         mo = (unsigned)(mp < 10 ? mp + 3 : mp - 9);
         if (mo <= 2)
             y++;
-        if (y < 1970 || y > 9999) {
-            w->failed = true;
-            return;
-        }
-        (void)mdays;
-        snprintf(buf, sizeof(buf), "<date>%04lld-%02u-%02uT%02lld:%02lld:%02lldZ</date>\n", y, mo,
-                 d, rem / 3600, (rem / 60) % 60, rem % 60);
+        snprintf(buf, sizeof(buf), "<date>%04lld-%02u-%02uT%02u:%02u:%02uZ</date>\n", y, mo, d,
+                 rem / 3600, (rem / 60) % 60, rem % 60);
         writer_string(w, buf);
         break;
     }

@@ -13,6 +13,7 @@
 #include "launchd.h"
 #include "platform.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -416,6 +417,53 @@ static void test_binary(void)
     fake_platform_free(&f);
 }
 
+/* A binary list can hold any double as a date. */
+static void test_date_writing(void)
+{
+    static const struct {
+        double date;
+        const char *text;
+    } cases[] = {
+        {0.0, "<date>2001-01-01T00:00:00Z</date>"},
+        {-0.5, "<date>2000-12-31T23:59:59Z</date>"},
+        {-978307200.0, "<date>1970-01-01T00:00:00Z</date>"},
+        {252423993599.0, "<date>9999-12-31T23:59:59Z</date>"},
+        {-978307201.0, NULL},
+        {252423993600.0, NULL},
+        {1e300, NULL},
+        {-1e300, NULL},
+        {(double)NAN, NULL},
+        {(double)INFINITY, NULL},
+    };
+    struct fake_platform f;
+    struct alloc mem;
+    size_t i;
+
+    fake_platform_init(&f);
+    mem = platform_alloc(&f.p);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct plist p;
+        size_t length = 0;
+        char *xml;
+
+        memset(&p, 0, sizeof(p));
+        p.type = PLIST_DATE;
+        p.u.date = cases[i].date;
+        xml = plist_write_xml(&mem, &p, &length);
+        if (cases[i].text == NULL) {
+            CHECK(xml == NULL);
+        }
+        else {
+            CHECK(xml != NULL && strstr(xml, cases[i].text) != NULL);
+        }
+        if (xml != NULL) {
+            mem.free(mem.ctx, xml);
+        }
+    }
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 static void test_oom_and_fuzz(void)
 {
     oom_sweep_xml(seed_xml);
@@ -429,6 +477,7 @@ void run_plist_tests(void)
     test_xml_basic();
     test_xml_rejections();
     test_binary();
+    test_date_writing();
     test_oom_and_fuzz();
 }
 
