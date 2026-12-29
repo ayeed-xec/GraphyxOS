@@ -5265,3 +5265,22 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-273 — Components are built with `-Os` unless they say otherwise
+
+**Accepted (2026-12-29).**
+
+*The fault.* `forge` named no optimization level, so a component had one only if its manifest did.
+Forty-two did, all with `-Os`. The others were built with clang's default, `-O0`: libplatform,
+which has the memory and string functions and the locks of every program, libsystem_m,
+libcorecrypto, libcc_kext, ncurses, zlib, xz, the shell and most commands. The benchmark of the
+Objective-C runtime (`Tests/boot/bench-objc.sh`) showed it: `malloc` and `free` of 48 bytes took
+2117 instructions on arm64, and 976 with libplatform alone built with `-Os`.
+
+*Decision.* `-Os` is among the flags with which every compile for a Darwin target starts
+(`Tools/forge/src/flags.rs`). It is what Xcode's release configuration has. A manifest's flags come
+after it, so a component that needs another level names it and says why.
+
+*Alternatives considered.* `-Os` in each manifest leaves the next one to be forgotten. `-O2` for
+all is not what Apple's user space has, and makes larger code for libraries that every process
+maps.
