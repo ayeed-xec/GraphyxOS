@@ -175,18 +175,21 @@ incompatible-features list around p.69). The hash, from Ref p.79,
 5. Keep the low 22 bits. They are stored above a 10-bit length that counts the
    terminating NUL.
 
-On case-insensitive volumes, names are case-folded before hashing.
-UNVERIFIED-memory: I recall this as "case-fold then NFD". The page I read gives the
-NFD steps but not the case-fold step. **Re-read Ref p.79 and the
-`APFS_INCOMPAT_CASE_INSENSITIVE` text before implementing.**
+Observed on macOS 26.3 (probes.md L):
 
+- On case-insensitive volumes the order is **NFD, then full case fold, then NFD**
+  again. Folding before the first NFD gives wrong hashes for names with U+0345 next to
+  other combining marks.
+- The tables are those of **Unicode 16.0**. A new name with a character unassigned in
+  16.0, a noncharacter, or a character in the private-use planes 15 and 16 gives EILSEQ;
+  looking one up gives ENOENT. Names are limited to 255 UTF-16 units of the name as
+  given, not of its decomposed form.
 - The name is stored as the user supplied it. Normalization is used only for
   hashing and comparison. UNVERIFIED-memory: this is the reason APFS is
   "normalization-preserving".
-- `SPEC-SILENT:` the exact Unicode version and case-folding table Apple uses on
-  26.5. Names that use code points assigned in newer Unicode versions may hash
-  differently. This is a parity risk.
-- `SPEC-SILENT:` how unassigned code points and invalid UTF-8 are handled.
+- Our implementation keeps Unicode 17.0 tables for decomposition and folding and a
+  Unicode 16.0 assignment table for creation (ADR-210). Hashes agreed with macOS 26.3
+  on every name it accepts.
 
 How to confirm: on case-insensitive and case-sensitive images made by macOS, create
 files with NFC/NFD pairs (for example "é" as U+00E9 and as U+0065 U+0301), mixed
