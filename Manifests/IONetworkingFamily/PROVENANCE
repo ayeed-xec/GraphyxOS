@@ -6,8 +6,8 @@
 * Upstream URL: https://github.com/apple-oss-distributions/IONetworkingFamily
 * Files vendored: the complete tree at the tag, into
   Kernel/Extensions/IONetworkingFamily
-* License: APSL-1.1 (the 32 source and header files' Apple licence header) and
-  APSL-2.0 (APPLE_LICENSE at the tree root)
+* License: APSL-1.1 AND APSL-2.0 (the first is the header of the 32 source and header
+  files, the second is APPLE_LICENSE at the tree root)
 * Local patches: none
 * Built from it: IONetworkingFamily.kext and the headers it installs under
   IOKit/network, by Kernel/families.sh (ADR-380). Its Info.plist has the
