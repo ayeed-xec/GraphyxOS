@@ -88,6 +88,31 @@ writes relative (small) method lists, class stubs for Swift and constant strings
   pass, or that would run for hours in the emulator, with the reason.
 - `Tools/ci/objc-exports.sh`: the export list, the library and the link stub agree.
 
+## Performance
+
+`Tests/boot/bench-objc.sh` boots `Tests/images/objc-speed` in QEMU with `-icount shift=0`, where the
+clock counts instructions, and prints the instructions of each operation. They say nothing about
+caches or a real processor's pipeline, but two builds compare exactly. "Before" is the system as O3
+left it, "after" has `-Os` everywhere (ADR-273) and xnu's memory functions (ADR-274).
+
+| Instructions | arm64 before | after | x86_64 before | after |
+|---|---|---|---|---|
+| message, cached | 34 | 29 | 25 | 22 |
+| message after its class's cache was flushed, with the flush | 4050 | 2198 | 5421 | 2599 |
+| retain and release | 42 | 42 | 68 | 67 |
+| retain and autorelease, in a pool | 157 | 156 | 215 | 214 |
+| weak load and release | 116 | 116 | 140 | 139 |
+| alloc, init and release | 560 | 560 | 475 | 475 |
+| block copy and release | 2815 | 964 | 2133 | 928 |
+| CFRetain and CFRelease | 133 | 131 | 129 | 127 |
+| CFArrayCreateMutable and CFRelease | 4526 | 1188 | 3827 | 1184 |
+| malloc and free, 128 bytes | 4841 | 447 | 2221 (with `-Os`) | 430 |
+| start of a C program, millions | 55.0 | 41.5 | 55.4 | 45.3 |
+| start of an Objective-C program, millions | 55.6 | 42.0 | 55.6 | 45.7 |
+
+The start of a program is `posix_spawn` to its end, with the kernel's and dyld's part. The start of
+an Objective-C program takes 1 % more than that of a C program.
+
 ## Checklist
 
 - [x] **O1** `wp/objc-runtime`: the library builds and loads on both targets, in every process;
