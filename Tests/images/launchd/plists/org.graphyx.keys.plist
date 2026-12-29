@@ -15,6 +15,12 @@
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>LaunchOnlyOnce</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>GRAPH_TEST</key>

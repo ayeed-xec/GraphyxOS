@@ -30,12 +30,20 @@
 static void mark_done(const char *tag)
 {
     char path[256];
-    int fd;
+    int tries;
 
     snprintf(path, sizeof(path), "%s/done-%s", MARKER_DIR, tag);
-    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) {
-        close(fd);
+    for (tries = 0; tries < 1000; tries++) {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+        if (fd >= 0) {
+            close(fd);
+            return;
+        }
+        if (errno != EROFS && errno != ENOENT) {
+            return;
+        }
+        usleep(10000);
     }
 }
 

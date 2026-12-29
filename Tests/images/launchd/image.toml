@@ -13,6 +13,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job"]
 "/bin/launchd-job" = "launchd-job"
 "/usr/libexec/xpcproxy" = "xpcproxy"
 "/sbin/launchd-init" = "test-init"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
 
 [directories]
 "/dev"               = "755"
@@ -29,5 +30,6 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job"]
 [files]
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
 "/private/etc/passwd" = "launchd-job:gen/etc/passwd"
+"/private/etc/master.passwd" = "launchd-job:gen/etc/master.passwd"
 "/private/etc/group" = "launchd-job:gen/etc/group"
 "/private/etc/launchd-stdin.txt" = "launchd-job:gen/data/stdin.txt"

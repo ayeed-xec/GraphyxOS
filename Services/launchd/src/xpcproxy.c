@@ -170,6 +170,21 @@ static void apply_groups_and_user(int fd, const struct jobwire_spec *spec)
     }
 }
 
+static void lift_stdio(int fd, int *source, enum jobwire_step step)
+{
+    int moved;
+
+    if (*source < 0 || *source > STDERR_FILENO) {
+        return;
+    }
+    moved = fcntl(*source, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    if (moved < 0) {
+        report_failure(fd, step, errno);
+    }
+    (void)close(*source);
+    *source = moved;
+}
+
 static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_stdin,
                         int default_stdout, int default_stderr)
 {
@@ -197,30 +212,24 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     if (err_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDERR, errno);
     }
-    if (in_fd >= 0) {
-        if (dup2(in_fd, STDIN_FILENO) < 0) {
-            report_failure(fd, JOBWIRE_STEP_STDIN, errno);
-        }
-        if (in_fd > STDERR_FILENO) {
-            (void)close(in_fd);
-        }
+    /* dup2(fd, fd) succeeds without clearing FD_CLOEXEC, and two opens can
+     * land on the same low number as a target; move every source above 2
+     * first so each dup2 replaces a different descriptor. */
+    lift_stdio(fd, &in_fd, JOBWIRE_STEP_STDIN);
+    lift_stdio(fd, &out_fd, JOBWIRE_STEP_STDOUT);
+    lift_stdio(fd, &err_fd, JOBWIRE_STEP_STDERR);
+    if (dup2(in_fd, STDIN_FILENO) < 0) {
+        report_failure(fd, JOBWIRE_STEP_STDIN, errno);
     }
-    if (out_fd >= 0) {
-        if (dup2(out_fd, STDOUT_FILENO) < 0) {
-            report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
-        }
-        if (out_fd > STDERR_FILENO) {
-            (void)close(out_fd);
-        }
+    if (dup2(out_fd, STDOUT_FILENO) < 0) {
+        report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
     }
-    if (err_fd >= 0) {
-        if (dup2(err_fd, STDERR_FILENO) < 0) {
-            report_failure(fd, JOBWIRE_STEP_STDERR, errno);
-        }
-        if (err_fd > STDERR_FILENO) {
-            (void)close(err_fd);
-        }
+    if (dup2(err_fd, STDERR_FILENO) < 0) {
+        report_failure(fd, JOBWIRE_STEP_STDERR, errno);
     }
+    (void)close(in_fd);
+    (void)close(out_fd);
+    (void)close(err_fd);
 }
 
 int main(int argc, char **argv)
