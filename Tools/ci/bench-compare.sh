@@ -2,40 +2,35 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Compare libcc_kext bench JSON files and fail when a primitive got more than
-# BENCH_SLOWDOWN_MAX percent slower (default 5) than OpenSSL, measured in each
-# file's own process. Raw MiB/s is not compared: on a shared host it moves by
-# ±15% between runs, while the ratio does not, so the same two files from one
-# CI job stay meaningful.
+# Compare two sets of libcc_kext bench runs and fail when a primitive got more
+# than BENCH_SLOWDOWN_MAX percent slower (default 5). OLD_DIR and NEW_DIR each
+# hold one JSON file per process, the same number on both sides, taken in turn
+# on one machine by the caller.
 #
-# One comparison is not enough to call a regression: the same runner measures
-# the same code up and down between runs. f6a35717fa changed only
-# .github/workflows/corecrypto.yml, yet AES-256-GCM came out 8.7% slower in run
-# 49511795471 and passed in run 49511803389. So a slowdown is a strike, not a
-# verdict: the first comparison flags it (exit 2) and the caller reruns the
-# benchmarks once in the opposite order for a second comparison. The gate fails
-# only when the same primitive is slow in both, and both sets of numbers are
-# printed either way. A primitive missing from the new file, or a row without
-# an OpenSSL ratio, is a defect and still fails on the first comparison.
+# One process is not a measurement. Other load on a shared host slows it for
+# 100 ms and more at a time, the stack position it was given at exec moves the
+# AES block rows by up to a quarter, and some hosts raise the clock for a run or
+# two. So a side is judged by the upper quartile of its runs: above the runs the
+# host slowed, which can be half of them and defeat a median, and below the rare
+# boosted ones, which defeat a maximum.
 #
-# A schema 1 file (written before the reference existed) has no ratio, so the
-# first commit that records one cannot be judged against its parent; the gate
-# says so once and starts judging at the next commit.
+# The speed compared is our own MiB/s, not the ratio to OpenSSL. Both sides run
+# on the same machine within the same minute, so the ratio adds nothing but
+# OpenSSL's own variation. It is still required: a row without one was
+# not built and run as the floors (Tools/ci/bench-floor.sh) need it.
 #
-# Exit: 0 pass, 1 fail, 2 the first comparison flagged a slowdown and the
-# caller should rerun the benchmarks and pass a second comparison.
+# There is one verdict and no rerun. A primitive missing from any new run, or
+# a row without an OpenSSL ratio in any run, is a defect and fails whatever the
+# speeds are.
 #
-# Usage: Tools/ci/bench-compare.sh OLD.json NEW.json [OLD2.json NEW2.json]
+# Exit: 0 pass, 1 fail.
+#
+# Usage: Tools/ci/bench-compare.sh OLD_DIR NEW_DIR
 set -euo pipefail
 
-old=${1:?usage: bench-compare.sh OLD.json NEW.json [OLD2.json NEW2.json]}
-new=${2:?usage: bench-compare.sh OLD.json NEW.json [OLD2.json NEW2.json]}
-old2=${3:-}
-new2=${4:-}
-if [ -n "$old2" ] && [ -z "$new2" ]; then
-	echo "usage: bench-compare.sh OLD.json NEW.json [OLD2.json NEW2.json]" >&2
-	exit 1
-fi
+usage="usage: bench-compare.sh OLD_DIR NEW_DIR"
+old_dir=${1:?$usage}
+new_dir=${2:?$usage}
 limit=${BENCH_SLOWDOWN_MAX:-5}
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -43,103 +38,63 @@ if ! command -v jq >/dev/null 2>&1; then
 	exit 1
 fi
 
-# audit OLD NEW TAG: judge one comparison, print its slow rows and leave the
-# slow set in SLOW (a JSON array). Anything that is not a slowdown ends the
-# script here with exit 1.
-audit() {
-	local old_file=$1 new_file=$2 tag=$3
-	local new_schema old_schema issues missing noref slow_lines slow_count
-
-	new_schema=$(jq -r '.schema // 1' "$new_file")
-	if [ "$new_schema" -lt 2 ]; then
-		echo "error: $new_file is schema $new_schema; the ratio gate needs schema 2." >&2
-		exit 1
-	fi
-	ROWS=$(jq '.results | length' "$new_file")
-	old_schema=$(jq -r '.schema // 1' "$old_file")
-	if [ "$old_schema" -lt 2 ]; then
-		echo "check-bench-slowdown: $old_file is schema $old_schema and records no OpenSSL ratio," >&2
-		echo "check-bench-slowdown: so this commit is not judged; $ROWS primitives carry one" >&2
-		echo "check-bench-slowdown: from here on." >&2
-		SLOW='[]'
-		return 0
-	fi
-
-	# Both files are read once and reduced to name -> ratio, so a missing
-	# primitive, a row without a reference and a slow row are found in the
-	# same pass.
-	issues=$(jq -n --slurpfile old "$old_file" --slurpfile new "$new_file" --argjson limit "$limit" '
-		def by_name($doc): reduce $doc.results[] as $r ({}; .[$r.name] = $r);
-		def issues($o; $n; $limit):
-		  [ $o | keys[] | . as $k
-		    | if ($n | has($k) | not) then {name: $k, kind: "missing"}
-		      elif ($o[$k].ratio <= 0 or $n[$k].ratio <= 0) then {name: $k, kind: "noref"}
-		      elif (($n[$k].ratio / $o[$k].ratio * 100) < (100 - $limit)) then
-		        {name: $k, kind: "slow", before: $o[$k].ratio, after: $n[$k].ratio,
-		         mib_before: $o[$k].mib_per_second, mib_after: $n[$k].mib_per_second}
-		      else empty end ];
-		issues(by_name($old[0]); by_name($new[0]); $limit)')
-
-	missing=$(printf '%s' "$issues" | jq -r '.[] | select(.kind == "missing") | .name')
-	if [ -n "$missing" ]; then
-		echo "check-bench-slowdown: primitives in $old_file are missing from $new_file:" >&2
-		for name in $missing; do echo "  $name" >&2; done
-		exit 1
-	fi
-
-	noref=$(printf '%s' "$issues" | jq -r '.[] | select(.kind == "noref") | .name')
-	if [ -n "$noref" ]; then
-		echo "check-bench-slowdown: these primitives have no OpenSSL ratio in both files:" >&2
-		for name in $noref; do echo "  $name" >&2; done
-		echo "check-bench-slowdown: the bench must be built and run with OpenSSL (libssl-dev)." >&2
-		exit 1
-	fi
-
-	SLOW=$(printf '%s' "$issues" | jq -c '[.[] | select(.kind == "slow")]')
-	slow_count=$(printf '%s' "$SLOW" | jq 'length')
-	if [ "$slow_count" -gt 0 ]; then
-		echo "check-bench-slowdown: $tag comparison, $slow_count of $ROWS primitives over $limit%:" >&2
-		slow_lines=$(printf '%s' "$SLOW" | jq -r --argjson limit "$limit" \
-			'.[] | "  \(.name) \(.before) -> \(.after) x OpenSSL (\(.mib_before) -> \(.mib_after) MiB/s)"')
-		printf '%s\n' "$slow_lines" >&2
-	fi
-}
-
-audit "$old" "$new" first
-first_slow=$SLOW
-first_count=$(printf '%s' "$first_slow" | jq 'length')
-
-if [ "$first_count" -eq 0 ]; then
-	echo "check-bench-slowdown: $ROWS primitives, none more than $limit% slower than OpenSSL"
-	exit 0
-fi
-
-if [ -z "$old2" ]; then
-	echo "check-bench-slowdown: this is a strike, not a verdict: rerun both benchmarks in" >&2
-	echo "check-bench-slowdown: the opposite order and pass the second comparison." >&2
-	exit 2
-fi
-
-audit "$old2" "$new2" second
-second_slow=$SLOW
-
-same=$(jq -n --argjson a "$first_slow" --argjson b "$second_slow" --argjson limit "$limit" '
-	($b | map(.name)) as $names
-	| [ $a[] | select(.name as $n | $names | index($n)) ]
-	| .[] | "check-bench-slowdown: \(.name) is over \($limit)% slower in both comparisons"')
-
-if [ -n "$same" ]; then
-	printf '%s\n' "$same" >&2
-	count=$(printf '%s\n' "$same" | grep -c .)
-	echo "check-bench-slowdown: $count of $ROWS primitives regressed in both comparisons" >&2
+shopt -s nullglob
+old=("$old_dir"/*.json)
+new=("$new_dir"/*.json)
+if [ "${#old[@]}" -ne "${#new[@]}" ] || [ "${#old[@]}" -lt 5 ]; then
+	echo "check-bench-slowdown: ${#old[@]} old and ${#new[@]} new runs; the upper quartile needs" >&2
+	echo "check-bench-slowdown: the same number on both sides, at least 5." >&2
 	exit 1
 fi
 
-if [ "$(printf '%s' "$second_slow" | jq 'length')" -eq 0 ]; then
-	echo "check-bench-slowdown: $ROWS primitives, none more than $limit% slower than OpenSSL;" >&2
-	echo "check-bench-slowdown: the first comparison's flags did not repeat" >&2
-	exit 0
-fi
+# Every file becomes name -> row, then each primitive of either side one verdict.
+verdicts=$(jq -n --argjson limit "$limit" --argjson runs "${#old[@]}" '
+	def by_name($docs): $docs | map(reduce .results[] as $r ({}; .[$r.name] = $r));
+	def upper_quartile($runs; $k):
+	  $runs | map(.[$k].mib_per_second) | sort | .[(length - 1) * 3 / 4 | floor];
+	by_name([inputs]) as $all
+	| $all[:$runs] as $o
+	| $all[$runs:] as $n
+	| [ ($o + $n | map(keys_unsorted) | add | unique)[] as $k
+	    | ($o | map(select(has($k)))) as $have
+	    | if $n | all(has($k)) | not then {name: $k, kind: "missing"}
+	      elif $have + $n | any((.[$k].ratio // 0) <= 0) then {name: $k, kind: "noref"}
+	      elif $have | length == 0 then {name: $k, kind: "added"}
+	      elif ($have | length) < ($o | length) then {name: $k, kind: "missing"}
+	      else [upper_quartile($o; $k), upper_quartile($n; $k)] as [$before, $after]
+	        | {name: $k, before: $before, after: $after, change: (($after / $before - 1) * 100),
+	           kind: (if $after < $before * (100 - $limit) / 100 then "slow" else "ok" end)}
+	      end ]' "${old[@]}" "${new[@]}")
 
-echo "check-bench-slowdown: $first_count of $ROWS primitives were flagged once and not in" >&2
-echo "check-bench-slowdown: the same set twice; no primitive is over $limit% slower in both" >&2
+# names KIND: the primitives with that verdict, one a line.
+names() {
+	jq -r --arg kind "$1" '.[] | select(.kind == $kind) | "  \(.name)"' <<<"$verdicts"
+}
+
+rc=0
+missing=$(names missing)
+if [ -n "$missing" ]; then
+	echo "check-bench-slowdown: primitives missing from a run in $old_dir or $new_dir:" >&2
+	printf '%s\n' "$missing" >&2
+	rc=1
+fi
+noref=$(names noref)
+if [ -n "$noref" ]; then
+	echo "check-bench-slowdown: these primitives have no OpenSSL ratio in every run:" >&2
+	printf '%s\n' "$noref" >&2
+	echo "check-bench-slowdown: the bench must be built and run with OpenSSL (libssl-dev)." >&2
+	rc=1
+fi
+[ "$rc" -eq 0 ] || exit "$rc"
+
+echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB/s:"
+jq -r '.[] | if .kind == "added" then "  \(.name): new, not compared"
+	else "  \(.name): \(.before) -> \(.after) (\(.change * 10 | round / 10)%)" end' <<<"$verdicts"
+
+slow=$(names slow)
+if [ -n "$slow" ]; then
+	echo "check-bench-slowdown: more than $limit% slower:" >&2
+	printf '%s\n' "$slow" >&2
+	exit 1
+fi
+echo "check-bench-slowdown: none more than $limit% slower"

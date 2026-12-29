@@ -5,7 +5,7 @@
  * A local performance baseline for Kernel/libcc_kext, through the public
  * entry points the kernel calls. Every primitive is first checked against one
  * published known-answer vector, then timed over 64 KiB with one warm-up and
- * three timed repetitions; the table reports the best repetition.
+ * BENCH_REPS timed samples; the table reports the best sample.
  *
  * The AES block rows are a separate 1 MiB measurement: AES-128/256 ECB call
  * ccaes_encrypt_block one block at a time, and AES-128-CBC goes through the
@@ -16,10 +16,12 @@
  * cycles/byte comes from the TSC, whose rate is calibrated against
  * CLOCK_MONOTONIC once per run; it is 0 where the host has no TSC.
  *
- * Each row is also timed against OpenSSL in the same process, and the ratio
- * of the two is what Tools/ci/bench-compare.sh gates on: the quality bar's 2x
- * target is judged against Apple's arm64 numbers, which this host cannot
- * supply, but a ratio does not move when the machine does.
+ * Each row is also timed against OpenSSL in the same process. The ratio of the
+ * two is what Tools/ci/bench-floor.sh holds to a stored floor, because it can
+ * be compared across machines; Tools/ci/bench-compare.sh compares our own speed
+ * between two commits on one machine. One process cannot settle either: the
+ * stack position it was given at exec changes the speed of the AES block rows
+ * by up to a quarter, so both gates read several processes.
  */
 
 #include <corecrypto/cc.h>
@@ -80,7 +82,12 @@ static uint64_t read_cycles(void)
 
 #define BENCH_BYTES ((size_t)64 * 1024)
 #define BENCH_AES_BYTES ((size_t)1024 * 1024)
-#define BENCH_REPS 3
+/* Every sample covers the same number of bytes, whatever the row's buffer. A
+ * shared host loses speed for 100 ms and more at a time, so a row needs many
+ * short samples for its best one to miss that; 4 MiB is 0.3 to 8 ms, far above
+ * the timer's resolution. */
+#define BENCH_SAMPLE_BYTES ((size_t)4 * 1024 * 1024)
+#define BENCH_REPS 16
 
 typedef void (*bench_body)(void);
 
@@ -307,9 +314,8 @@ static void check_hmac_sha256(void)
 
 /*
  * The OpenSSL reference. Each row is timed here and in libcc_kext in the same
- * process, so the ratio of the two cancels the machine's current speed and
- * carries across runs on a shared host, where raw MiB/s drifts by ±15%. The
- * gate (Tools/ci/bench-compare.sh) compares that ratio between two commits.
+ * process, so the ratio of the two carries across machines, which raw MiB/s
+ * does not. Tools/ci/bench-floor.sh compares that ratio with a stored floor.
  */
 #if defined(BENCH_OPENSSL)
 static unsigned char ref_out[BENCH_AES_BYTES];
@@ -646,18 +652,16 @@ static int ok(double value, double maximum)
     return value > 0.0 && value == value && value < maximum;
 }
 
-/* One warm-up, then BENCH_REPS timed runs; the fastest run is reported. Each
- * run executes the body BENCH_ITERS times so one timer sample spans long
- * enough work to be stable on a shared machine: a single 64 KiB op is a few
- * microseconds, well inside scheduler noise. */
+/* One warm-up, then BENCH_REPS timed samples of BENCH_SAMPLE_BYTES each; the
+ * fastest sample is reported. */
 struct bench_best {
     double seconds;
     uint64_t cycles;
 };
 
-static void timed_run(bench_body body, struct bench_best *best)
+static void timed_run(bench_body body, size_t bytes, struct bench_best *best)
 {
-    const int iters = 64;
+    const int iters = (int)(BENCH_SAMPLE_BYTES / bytes);
     uint64_t cycle0 = read_cycles();
     double start = monotonic_seconds();
 
@@ -693,9 +697,9 @@ static void measure(bench_body body, bench_body ref, size_t bytes, struct bench_
         ref();
     }
     for (int rep = 0; rep < BENCH_REPS; rep++) {
-        timed_run(body, &ours);
+        timed_run(body, bytes, &ours);
         if (ref != NULL) {
-            timed_run(ref, &theirs);
+            timed_run(ref, bytes, &theirs);
         }
     }
     *result = best_result(&ours, bytes);
@@ -845,7 +849,7 @@ int main(void)
     double cycles_per_second = calibrate_cycles_per_second();
     double gigahertz = cycles_per_second / 1e9;
 
-    printf("libcc_kext bench: 64 KiB per operation (AES block rows: 1 MiB), best of %d runs "
+    printf("libcc_kext bench: 64 KiB per operation (AES block rows: 1 MiB), best of %d samples "
            "after one warm-up\n",
            BENCH_REPS);
     printf("TSC: %.3f GHz (calibrated against CLOCK_MONOTONIC)\n", gigahertz);
@@ -856,7 +860,7 @@ int main(void)
 #endif
     printf("\n");
 #else
-    printf("libcc_kext bench: 64 KiB per operation (AES block rows: 1 MiB), best of %d runs "
+    printf("libcc_kext bench: 64 KiB per operation (AES block rows: 1 MiB), best of %d samples "
            "after one warm-up\n",
            BENCH_REPS);
     printf("TSC: unavailable on this architecture; cycles/byte not reported\n\n");

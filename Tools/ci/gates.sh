@@ -110,10 +110,10 @@ Tests/apps/cf-string/run-host.sh
 step "host-tool tests"
 Tests/tools/run.sh
 
-step "bench-compare: a slowdown must repeat to fail"
+step "bench-compare: a slowdown fails, one odd run does not"
 bash Tests/gates/bench-compare-test.sh
 
-step "bench-floor: a ratio under its stored floor twice must fail"
+step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
 step "check-bti: a global arm64 function without a landing pad must fail"
