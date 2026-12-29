@@ -10,9 +10,13 @@
 #include "CoreFoundation_Prefix.h"
 
 #include "CFInternal.h"
+#include "CFNumber_Private.h"
 #include "CFRuntime_Internal.h"
 
 #include <objc/objc-internal.h>
+
+/* Every class here is that of a CoreFoundation type, which the compiler cannot know. */
+#pragma clang diagnostic ignored "-Wbridge-cast"
 
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *pool);
@@ -208,7 +212,6 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
 
 #pragma mark Strings
 
-static const unsigned CF_stringTaggedCharacters = 49;
 static const unsigned CF_stringTaggedLengthShift = 49;
 
 /* ASCII of at most 7 bytes, or NULL: seven 7-bit characters and a 3-bit length. */
@@ -232,11 +235,33 @@ CF_INLINE CFIndex _CFTaggedStringLength(CFStringRef str)
 
 CF_INLINE UniChar _CFTaggedStringCharacter(CFStringRef str, CFIndex index)
 {
-    (void)CF_stringTaggedCharacters;
     return (UniChar)((_objc_getTaggedPointerValue(str) >> (7 * index)) & 0x7f);
 }
 
-extern Boolean _CFStringIsMutable(CFStringRef str);
+CF_EXPORT CFIndex _CFTaggedStringGetBytes(CFStringRef str, uint8_t *buffer)
+{
+    if (!_objc_isTaggedPointer(str) || _objc_getTaggedPointerTag(str) != OBJC_TAG_NSString)
+        return 0;
+    CFIndex const length = _CFTaggedStringLength(str);
+    if (buffer != NULL) {
+        for (CFIndex i = 0; i < length; i++)
+            buffer[i] = (uint8_t)_CFTaggedStringCharacter(str, i);
+        buffer[length] = 0;
+    }
+    return length;
+}
+
+/* CoreFoundation's functions check their arguments in a debug build only. */
+static void checkRange(id self, SEL selector, NSRange range, NSUInteger length)
+{
+    if (range.location > length || range.length > length - range.location)
+        [NSException
+             raise:(NSString *)CFSTR("NSRangeException")
+            format:(NSString *)CFSTR("*** -[%s %s]: Range {%lu, %lu} out of bounds; "
+                                     "string length %lu"),
+                   object_getClassName(self), sel_getName(selector), (unsigned long)range.location,
+                   (unsigned long)range.length, (unsigned long)length];
+}
 
 __attribute__((visibility("hidden")))
 @interface __NSCFString : NSObject
@@ -264,6 +289,7 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
+    checkRange(self, _cmd, range, [self length]);
     CFStringGetCharacters((CFStringRef)self,
                           CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
                           (UniChar *)buffer);
@@ -290,26 +316,27 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (void)replaceCharactersInRange:(NSRange)range withString:(id)string
 {
-    if (!_CFStringIsMutable((CFStringRef)self))
+    /* The new text can be any string: CFString asks it for its characters. */
+    int const error = __CFStringCheckAndReplace(
+        (CFMutableStringRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
+        (CFStringRef)string);
+
+    switch (error) {
+    case _CFStringErrNone:
+        return;
+    case _CFStringErrNotMutable:
         [NSException raise:(NSString *)CFSTR("NSInvalidArgumentException")
-                    format:(NSString *)CFSTR("Attempt to mutate immutable object with "
-                                             "replaceCharactersInRange:withString:")];
-    CFStringRef replacement = (CFStringRef)string;
-    CFStringRef owned = NULL;
-    if (CF_IS_OBJC(_kCFRuntimeIDCFString, (const void *)replacement)) {
-        UniChar *units = (UniChar *)malloc(sizeof(UniChar) * ([(NSString *)string length] + 1));
-        if (units == NULL)
-            return;
-        [(NSString *)string getCharacters:units range:NSMakeRange(0, [(NSString *)string length])];
-        owned = CFStringCreateWithCharacters(kCFAllocatorDefault, units,
-                                             (CFIndex)[(NSString *)string length]);
-        free(units);
-        replacement = owned;
+                    format:(NSString *)CFSTR("Attempt to mutate immutable object with %s"),
+                           sel_getName(_cmd)];
+        return;
+    case _CFStringErrNilArg:
+        [NSException raise:(NSString *)CFSTR("NSInvalidArgumentException")
+                    format:(NSString *)CFSTR("*** -[%s %s]: nil argument"),
+                           object_getClassName(self), sel_getName(_cmd)];
+        return;
+    default:
+        checkRange(self, _cmd, range, [self length]);
     }
-    CFStringReplace((CFMutableStringRef)self,
-                    CFRangeMake((CFIndex)range.location, (CFIndex)range.length), replacement);
-    if (owned != NULL)
-        CFRelease(owned);
 }
 
 - (NSString *)description
@@ -328,8 +355,7 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
         return YES;
     if (other == nil)
         return NO;
-    if (_objc_isTaggedPointer((__bridge const void *)other) ||
-        CF_IS_OBJC(_kCFRuntimeIDCFString, (const void *)other))
+    if (CF_IS_OBJC(_kCFRuntimeIDCFString, (const void *)other))
         return [(NSString *)other isEqual:self];
     return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
 }
@@ -448,12 +474,9 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
-    NSUInteger const length = [self length];
-    for (NSUInteger i = 0; i < range.length; i++) {
-        NSUInteger const index = range.location + i;
-        buffer[i] =
-            index < length ? _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)index) : 0;
-    }
+    checkRange(self, _cmd, range, [self length]);
+    for (NSUInteger i = 0; i < range.length; i++)
+        buffer[i] = _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)(range.location + i));
 }
 
 - (BOOL)_cfIsMutable
@@ -486,219 +509,476 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (NSUInteger)hash
 {
-    NSUInteger const length = [self length];
-    UniChar units[8];
-    [self getCharacters:units range:NSMakeRange(0, length)];
-    CFStringRef copy = CFStringCreateWithCharacters(kCFAllocatorDefault, units, (CFIndex)length);
-    NSUInteger const hash = copy != NULL ? (NSUInteger)_CFNonObjCHash((CFTypeRef)copy) : 0;
-    if (copy != NULL)
-        CFRelease(copy);
-    return hash;
+    uint8_t bytes[8];
+    CFIndex const length = _CFTaggedStringGetBytes((CFStringRef)self, bytes);
+
+    return (NSUInteger)CFStringHashISOLatin1CString(bytes, length);
 }
 
 - (BOOL)isEqual:(id)other
 {
     if (other == self)
         return YES;
-    if (other == nil)
+    /* Two tagged strings of one text are one pointer. */
+    if (other == nil || _objc_isTaggedPointer((const void *)other) ||
+        CFGetTypeID((CFTypeRef)other) != _kCFRuntimeIDCFString)
         return NO;
+
     NSUInteger const length = [self length];
-    Class const stringClass = objc_lookUpClass("NSString");
-    if (stringClass != Nil && [other isKindOfClass:stringClass]) {
-        NSString *string = (NSString *)other;
-        if ([string length] != length)
+    UniChar units[7];
+    if ((NSUInteger)CFStringGetLength((CFStringRef)other) != length)
+        return NO;
+    CFStringGetCharacters((CFStringRef)other, CFRangeMake(0, (CFIndex)length), units);
+    for (NSUInteger i = 0; i < length; i++)
+        if (units[i] != _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)i))
             return NO;
-        for (NSUInteger i = 0; i < length; i++)
-            if ([string characterAtIndex:i] !=
-                _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)i))
-                return NO;
-        return YES;
-    }
-    return NO;
+    return YES;
 }
 @end
 
 #pragma mark Numbers
 
 /*
- * Tagged numbers hold a signed 40-bit integer, below the smallest value 26.3 was
- * measured not to tag (ADR-317). The exact macOS limit is an open point.
+ * A tagged number holds a signed 40-bit integer, below the smallest value 26.3 was measured
+ * not to tag (ADR-317), and above it the CFNumberType that it was made with. The exact limit
+ * of macOS is an open point.
  */
-static const uint64_t CF_numberTaggedMask = ((uint64_t)1 << 40) - 1;
+static const unsigned CF_numberTaggedBits = 40;
+static const uint64_t CF_numberTaggedMask = ((uint64_t)1 << CF_numberTaggedBits) - 1;
 
-CF_EXPORT id _CFTaggedNumberCreate(int64_t value)
+CF_EXPORT CFNumberRef _CFTaggedNumberCreate(CFNumberType type, int64_t value)
 {
-    if (value < -((int64_t)1 << 39) || value > (((int64_t)1 << 39) - 1))
-        return nil;
-    return (id)_objc_makeTaggedPointer(OBJC_TAG_NSNumber, (uintptr_t)value & CF_numberTaggedMask);
+    int64_t const limit = (int64_t)1 << (CF_numberTaggedBits - 1);
+
+    if (type < kCFNumberSInt8Type || type > kCFNumberSInt64Type || value < -limit || value >= limit)
+        return NULL;
+    return (CFNumberRef)_objc_makeTaggedPointer(OBJC_TAG_NSNumber,
+                                                ((uintptr_t)type << CF_numberTaggedBits) |
+                                                    ((uintptr_t)value & CF_numberTaggedMask));
 }
 
-CF_INLINE int64_t _CFTaggedNumberValue(id number)
+/* The type that holds every value of the C type: CFNumber has no unsigned ones. */
+static CFNumberType typeForEncoding(char encoding)
 {
-    uint64_t const raw = _objc_getTaggedPointerValue((const void *)number) & CF_numberTaggedMask;
-    return raw & (((uint64_t)1 << 39)) ? (int64_t)(raw | ~CF_numberTaggedMask) : (int64_t)raw;
+    switch (encoding) {
+    case 'c':
+    case 'B':
+        return kCFNumberSInt8Type;
+    case 'C':
+    case 's':
+        return kCFNumberSInt16Type;
+    case 'S':
+    case 'i':
+    case 'l':
+        return kCFNumberSInt32Type;
+    case 'I':
+    case 'L':
+    case 'q':
+        return kCFNumberSInt64Type;
+    case 'Q':
+        return kCFNumberSInt128Type;
+    case 'f':
+        return kCFNumberFloat32Type;
+    case 'd':
+        return kCFNumberFloat64Type;
+    default:
+        return 0;
+    }
+}
+
+/* A subclass says what it holds with the two methods of NSValue. */
+static void getContentsOfSubclass(NSNumber *number, _CFNumberContents *contents)
+{
+    const char *const encoding = [number objCType];
+    char const code = encoding != NULL && encoding[0] != 0 && encoding[1] == 0 ? encoding[0] : 0;
+    union {
+        char c;
+        unsigned char C;
+        short s;
+        unsigned short S;
+        int i;
+        unsigned int I;
+        long long q;
+        unsigned long long Q;
+        float f;
+        double d;
+        long double all;
+    } value;
+
+    contents->type = typeForEncoding(code);
+    if (contents->type == 0)
+        [NSException raise:(NSString *)CFSTR("NSInvalidArgumentException")
+                    format:(NSString *)CFSTR("*** -[%s objCType]: '%s' is not the type of a "
+                                             "number"),
+                           object_getClassName(number), encoding != NULL ? encoding : "(null)"];
+    memset(&value, 0, sizeof(value));
+    [number getValue:&value];
+    switch (code) {
+    case 'c':
+        contents->integer = value.c;
+        break;
+    case 'B':
+    case 'C':
+        contents->integer = value.C;
+        break;
+    case 's':
+        contents->integer = value.s;
+        break;
+    case 'S':
+        contents->integer = value.S;
+        break;
+    case 'i':
+    case 'l':
+        contents->integer = value.i;
+        break;
+    case 'I':
+    case 'L':
+        contents->integer = value.I;
+        break;
+    case 'q':
+        contents->integer = value.q;
+        break;
+    case 'Q':
+        contents->integer = value.Q;
+        if (value.Q <= INT64_MAX)
+            contents->type = kCFNumberSInt64Type;
+        break;
+    case 'f':
+        contents->real = value.f;
+        break;
+    case 'd':
+        contents->real = value.d;
+        break;
+    }
+}
+
+CF_EXPORT Boolean _CFNumberContentsAreReal(const _CFNumberContents *contents)
+{
+    return contents->type == kCFNumberFloat32Type || contents->type == kCFNumberFloat64Type;
+}
+
+/* CFNumber has the high half of a 128-bit integer first, and C has it last. */
+static __int128 getWideInteger(CFNumberRef number)
+{
+    CFSInt128Struct halves = {0, 0};
+
+    CFNumberGetValue(number, kCFNumberSInt128Type, &halves);
+    return (__int128)(((unsigned __int128)(uint64_t)halves.high << 64) | halves.low);
+}
+
+CF_EXPORT CFNumberRef _CFNumberCreateWithContents(const _CFNumberContents *contents)
+{
+    CFSInt128Struct const halves = {(int64_t)(contents->integer >> 64),
+                                    (uint64_t)contents->integer};
+    float const single = (float)contents->real;
+    void const *source = &contents->integer; /* whose low bytes are the shorter types */
+
+    if (contents->type == kCFNumberSInt128Type)
+        source = &halves;
+    else if (contents->type == kCFNumberFloat32Type)
+        source = &single;
+    else if (contents->type == kCFNumberFloat64Type)
+        source = &contents->real;
+    return CFNumberCreate(kCFAllocatorDefault, contents->type, source);
+}
+
+CF_EXPORT void _CFNumberGetContents(CFTypeRef number, _CFNumberContents *contents)
+{
+    contents->real = 0;
+    contents->integer = 0;
+    if (_objc_isTaggedPointer(number) && _objc_getTaggedPointerTag(number) == OBJC_TAG_NSNumber) {
+        uint64_t const payload = _objc_getTaggedPointerValue(number);
+        unsigned const unused = 64 - CF_numberTaggedBits;
+
+        contents->type = (CFNumberType)(payload >> CF_numberTaggedBits);
+        contents->integer = (int64_t)(payload << unused) >> unused;
+    }
+    else if (number == (CFTypeRef)kCFBooleanTrue || number == (CFTypeRef)kCFBooleanFalse) {
+        contents->type = kCFNumberSInt8Type;
+        contents->integer = number == (CFTypeRef)kCFBooleanTrue;
+    }
+    else if (CF_IS_OBJC(_kCFRuntimeIDCFNumber, number)) {
+        getContentsOfSubclass((NSNumber *)number, contents);
+    }
+    else {
+        contents->type = _CFNumberGetType2((CFNumberRef)number);
+        if (_CFNumberContentsAreReal(contents))
+            CFNumberGetValue((CFNumberRef)number, kCFNumberFloat64Type, &contents->real);
+        else
+            contents->integer = getWideInteger((CFNumberRef)number);
+    }
+}
+
+/* The order of CFNumberCompare, for the numbers that it sends a message to. */
+static CFComparisonResult compareReals(double first, double second)
+{
+    Boolean const negative = signbit(first) != 0, other = signbit(second) != 0;
+
+    if (isnan(first) || isnan(second)) {
+        if (isnan(first) && isnan(second))
+            return kCFCompareEqualTo;
+        if (isnan(first))
+            return other ? kCFCompareGreaterThan : kCFCompareLessThan;
+        return negative ? kCFCompareLessThan : kCFCompareGreaterThan;
+    }
+    if (negative != other)
+        return negative ? kCFCompareLessThan : kCFCompareGreaterThan;
+    if (first == second)
+        return kCFCompareEqualTo;
+    return first < second ? kCFCompareLessThan : kCFCompareGreaterThan;
+}
+
+static CFComparisonResult compareRealToInteger(double real, __int128 integer)
+{
+    if (isnan(real))
+        return integer < 0 ? kCFCompareGreaterThan : kCFCompareLessThan;
+    if (real < -0x1p127)
+        return kCFCompareLessThan;
+    if (real >= 0x1p127)
+        return kCFCompareGreaterThan;
+
+    __int128 const whole = (__int128)real;
+    if (whole != integer)
+        return whole < integer ? kCFCompareLessThan : kCFCompareGreaterThan;
+    /* `integer` is a double's whole part, so it is a double itself. */
+    return compareReals(real, (double)integer);
+}
+
+CF_EXPORT CFComparisonResult _CFNumberContentsCompare(const _CFNumberContents *first,
+                                                      const _CFNumberContents *second)
+{
+    Boolean const real = _CFNumberContentsAreReal(first), other = _CFNumberContentsAreReal(second);
+
+    if (real && other)
+        return compareReals(first->real, second->real);
+    if (real)
+        return compareRealToInteger(first->real, second->integer);
+    if (other)
+        return -compareRealToInteger(second->real, first->integer);
+    if (first->integer == second->integer)
+        return kCFCompareEqualTo;
+    return first->integer < second->integer ? kCFCompareLessThan : kCFCompareGreaterThan;
+}
+
+/* The hash of CFNumber: that of the double nearest to the value. */
+CF_EXPORT CFHashCode _CFNumberContentsHash(const _CFNumberContents *contents)
+{
+    return _CFHashDouble(_CFNumberContentsAreReal(contents) ? contents->real
+                                                            : (double)contents->integer);
+}
+
+CF_EXPORT Boolean _CFNumberContentsGetValue(const _CFNumberContents *contents, CFNumberType type,
+                                            void *value)
+{
+    CFNumberRef number;
+    Boolean exact;
+
+    if (type == contents->type || (type == kCFNumberSInt64Type && contents->type < type)) {
+        int64_t const integer = (int64_t)contents->integer;
+
+        switch (type) {
+        case kCFNumberSInt8Type:
+        case kCFNumberSInt16Type:
+        case kCFNumberSInt32Type:
+        case kCFNumberSInt64Type:
+            if (value != NULL)
+                memcpy(value, &integer, (size_t)1 << (type - kCFNumberSInt8Type));
+            return true;
+        default:
+            break;
+        }
+    }
+    /* CFNumber says what each of the other conversions gives. */
+    number = _CFNumberCreateWithContents(contents);
+    if (number == NULL)
+        return false;
+    exact = CFNumberGetValue(number, type, value);
+    CFRelease(number);
+    return exact;
+}
+
+CF_EXPORT CFStringRef _CFNumberContentsCopyText(const _CFNumberContents *contents,
+                                                CFDictionaryRef locale)
+{
+    __int128 const integer = contents->integer;
+    unsigned __int128 rest = integer < 0 ? -(unsigned __int128)integer : (unsigned __int128)integer;
+    char digits[41]; /* 39 of them, the sign and the end */
+    char *first = digits + sizeof(digits) - 1;
+
+    /* The formats that NSNumber documents for its description. */
+    if (contents->type == kCFNumberFloat32Type)
+        return CFStringCreateWithFormat(kCFAllocatorDefault, locale, CFSTR("%0.7g"),
+                                        contents->real);
+    if (contents->type == kCFNumberFloat64Type)
+        return CFStringCreateWithFormat(kCFAllocatorDefault, locale, CFSTR("%0.16g"),
+                                        contents->real);
+    if (integer >= INT64_MIN && integer <= INT64_MAX)
+        return CFStringCreateWithFormat(kCFAllocatorDefault, locale, CFSTR("%lld"),
+                                        (long long)integer);
+    if (integer > 0 && integer <= UINT64_MAX)
+        return CFStringCreateWithFormat(kCFAllocatorDefault, locale, CFSTR("%llu"),
+                                        (unsigned long long)integer);
+    /* Only CFNumber's own 128-bit type gets here, and no format has it. */
+    for (*first = '\0'; rest != 0; rest /= 10)
+        *--first = (char)('0' + (int)(rest % 10));
+    if (integer < 0)
+        *--first = '-';
+    return CFStringCreateWithCString(kCFAllocatorDefault, first, kCFStringEncodingASCII);
+}
+
+static Boolean equalNumbers(CFTypeRef number, CFTypeRef other)
+{
+    _CFNumberContents mine, theirs;
+    CFTypeID type;
+
+    if (other == number)
+        return true;
+    if (other == NULL)
+        return false;
+    type = CFGetTypeID(other);
+    if (type != _kCFRuntimeIDCFNumber && type != _kCFRuntimeIDCFBoolean)
+        return false;
+    _CFNumberGetContents(number, &mine);
+    _CFNumberGetContents(other, &theirs);
+    return _CFNumberContentsCompare(&mine, &theirs) == kCFCompareEqualTo;
 }
 
 __attribute__((visibility("hidden")))
 @interface __NSCFNumber : NSObject
 @end
 
-static const char *CFObjCTypeForCFNumberType(CFNumberType type)
-{
-    switch (type) {
-    case kCFNumberSInt8Type:
-        return "c";
-    case kCFNumberSInt16Type:
-        return "s";
-    case kCFNumberSInt32Type:
-        return "i";
-    case kCFNumberSInt64Type:
-        return "q";
-    case kCFNumberFloat32Type:
-        return "f";
-    case kCFNumberFloat64Type:
-        return "d";
-    case kCFNumberCharType:
-        return "c";
-    case kCFNumberShortType:
-        return "s";
-    case kCFNumberIntType:
-        return "i";
-    case kCFNumberLongType:
-        return "q";
-    case kCFNumberLongLongType:
-        return "q";
-    case kCFNumberFloatType:
-        return "f";
-    case kCFNumberDoubleType:
-        return "d";
-    case kCFNumberCFIndexType:
-        return "q";
-    case kCFNumberNSIntegerType:
-        return "q";
-    case kCFNumberCGFloatType:
-        return "d";
-    default:
-        return "q";
-    }
-}
-
+/*
+ * CFNumber.c sends these messages to a number that is not a CFNumber: a tagged one, a boolean
+ * or an object of a subclass. NSNumber answers them the same way for the subclass.
+ */
 @implementation __NSCFNumber
 
 CF_NSCF_LIFECYCLE(CFNumberGetTypeID())
 
 - (const char *)objCType
 {
-    if (_objc_isTaggedPointer(self))
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    switch (contents.type) {
+    case kCFNumberSInt8Type:
+        return "c";
+    case kCFNumberSInt16Type:
+        return "s";
+    case kCFNumberSInt32Type:
+        return "i";
+    case kCFNumberFloat32Type:
+        return "f";
+    case kCFNumberFloat64Type:
+        return "d";
+    case kCFNumberSInt128Type:
+        return "Q";
+    default:
         return "q";
-    return CFObjCTypeForCFNumberType(CFNumberGetType((CFNumberRef)self));
+    }
 }
 
 - (void)getValue:(void *)value
 {
-    if (_objc_isTaggedPointer(self)) {
-        if (value != NULL)
-            *(int64_t *)value = _CFTaggedNumberValue(self);
+    _CFNumberContents contents;
+
+    if (value == NULL)
         return;
+    _CFNumberGetContents(self, &contents);
+    switch (contents.type) {
+    case kCFNumberFloat32Type:
+        *(float *)value = (float)contents.real;
+        break;
+    case kCFNumberFloat64Type:
+        *(double *)value = contents.real;
+        break;
+    case kCFNumberSInt128Type:
+        *(unsigned long long *)value = (unsigned long long)contents.integer;
+        break;
+    default:
+        _CFNumberContentsGetValue(&contents, contents.type, value);
+        break;
     }
-    CFNumberType const type = CFNumberGetType((CFNumberRef)self);
-    if (value != NULL)
-        CFNumberGetValue((CFNumberRef)self, type, value);
 }
 
 - (BOOL)boolValue
 {
-    if (_objc_isTaggedPointer(self))
-        return _CFTaggedNumberValue(self) != 0;
-    char value = 0;
-    if (!CFNumberGetValue((CFNumberRef)self, kCFNumberCharType, &value))
-        return NO;
-    return value != 0;
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    return _CFNumberContentsAreReal(&contents) ? contents.real != 0 : contents.integer != 0;
 }
 
 - (NSString *)description
 {
-    NSString *result = nil;
-    if (_objc_isTaggedPointer(self)) {
-        char buffer[32];
-        snprintf(buffer, sizeof(buffer), "%lld", (long long)_CFTaggedNumberValue(self));
-        return (NSString *)CFAutorelease(
-            CFStringCreateWithCString(kCFAllocatorDefault, buffer, kCFStringEncodingUTF8));
-    }
-    return (NSString *)CFAutorelease(CFCopyDescription((CFTypeRef)self));
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    return (NSString *)CFAutorelease(_CFNumberContentsCopyText(&contents, NULL));
 }
 
 - (NSUInteger)hash
 {
-    if (_objc_isTaggedPointer(self)) {
-        int64_t const value = _CFTaggedNumberValue(self);
-        CFNumberRef copy = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
-        if (copy == NULL)
-            return 0;
-        NSUInteger const hash = (NSUInteger)_CFNonObjCHash((CFTypeRef)copy);
-        CFRelease(copy);
-        return hash;
-    }
-    return (NSUInteger)_CFNonObjCHash((CFTypeRef)self);
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    return (NSUInteger)_CFNumberContentsHash(&contents);
 }
 
 - (BOOL)isEqual:(id)other
 {
-    if (other == self)
-        return YES;
-    if (other == nil)
-        return NO;
-    if (_objc_isTaggedPointer(self)) {
-        Class const numberClass = objc_lookUpClass("NSNumber");
-        if (numberClass != Nil && [other isKindOfClass:numberClass]) {
-            double mine, theirs;
-            [self getValue:&mine];
-            [other getValue:&theirs];
-            return mine == theirs;
-        }
-        return NO;
-    }
-    return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
+    return equalNumbers(self, other);
 }
+
+- (CFNumberType)_cfNumberType
+{
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    return contents.type;
+}
+
+- (Boolean)_getValue:(void *)value forType:(CFNumberType)type
+{
+    _CFNumberContents contents;
+
+    _CFNumberGetContents(self, &contents);
+    return _CFNumberContentsGetValue(&contents, type, value);
+}
+
+- (CFComparisonResult)compare:(NSNumber *)other
+{
+    _CFNumberContents mine, theirs;
+
+    if (other == nil)
+        [NSException raise:(NSString *)CFSTR("NSInvalidArgumentException")
+                    format:(NSString *)CFSTR("*** -[%s %s]: nil argument"),
+                           object_getClassName(self), sel_getName(_cmd)];
+    _CFNumberGetContents(self, &mine);
+    _CFNumberGetContents(other, &theirs);
+    return _CFNumberContentsCompare(&mine, &theirs);
+}
+
+- (CFComparisonResult)_reverseCompare:(NSNumber *)other
+{
+    _CFNumberContents mine, theirs;
+
+    _CFNumberGetContents(self, &mine);
+    _CFNumberGetContents(other, &theirs);
+    return _CFNumberContentsCompare(&theirs, &mine);
+}
+
 @end
 
 __attribute__((visibility("hidden")))
 @interface __NSCFBoolean : __NSCFNumber
 @end
 
+/* A number of type char, 1 or 0, that keeps its own type for CoreFoundation. */
 @implementation __NSCFBoolean
 
 CF_NSCF_LIFECYCLE(CFBooleanGetTypeID())
 
-- (const char *)objCType
-{
-    return "c";
-}
-
-- (void)getValue:(void *)value
-{
-    if (value != NULL)
-        *(char *)value = CFBooleanGetValue((CFBooleanRef)self) ? 1 : 0;
-}
-
-- (BOOL)boolValue
-{
-    return CFBooleanGetValue((CFBooleanRef)self) ? YES : NO;
-}
-
-- (NSUInteger)hash
-{
-    return (NSUInteger)_CFNonObjCHash((CFTypeRef)self);
-}
-
-- (BOOL)isEqual:(id)other
-{
-    if (other == self)
-        return YES;
-    if (other == nil)
-        return NO;
-    return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
-}
 @end
 
 @implementation NSNull

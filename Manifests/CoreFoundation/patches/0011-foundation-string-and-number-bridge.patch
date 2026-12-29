@@ -46,7 +46,7 @@ diff --git a/Sources/CoreFoundation/CFString.c b/Sources/CoreFoundation/CFString
  CFStringRef CFStringCreateWithSubstring(CFAllocatorRef alloc, CFStringRef str, CFRange range) {
      CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (CFSwiftRef)str, NSString._createSubstringWithRange, range);
 -//      CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef , (NSString *)str, _createSubstringWithRange:NSMakeRange(range.location, range.length));
-+    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, substringWithRange:NSMakeRange(range.location, range.length));
++    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, _createSubstringWithRange:NSMakeRange(range.location, range.length));
  
      __CFAssertIsString(str);
      __CFAssertRangeIsInStringBounds(str, range.location, range.length);

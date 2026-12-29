@@ -20,7 +20,6 @@ FOUNDATION_EXPORT NSExceptionName const NSInvalidArgumentException;
 FOUNDATION_EXPORT NSExceptionName const NSInternalInconsistencyException;
 FOUNDATION_EXPORT NSExceptionName const NSMallocException;
 FOUNDATION_EXPORT NSExceptionName const NSObjectInaccessibleException;
-FOUNDATION_EXPORT NSExceptionName const NSUnderflowException;
 FOUNDATION_EXPORT NSExceptionName const NSParseErrorException;
 FOUNDATION_EXPORT NSExceptionName const NSFileHandleOperationException;
 

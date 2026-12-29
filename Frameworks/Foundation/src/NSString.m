@@ -9,164 +9,261 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define NS_INVALID_RANGE ((NSRange){NSNotFound, 0})
+#pragma mark Strings for CoreFoundation
 
+/*
+ * CoreFoundation does the work of these classes. A function of CFString sends a message to a
+ * string that is not its own, and the methods here are what answers, so they must not hand such
+ * a string back to it. They hand it a view: the string itself if it is a CFString, and otherwise
+ * a CFString on the stack over its characters. That takes no memory for a tagged string or a
+ * short one, and nothing keeps it: no view leaves the method that made it, and none goes to a
+ * method of another object, which could retain it.
+ */
+typedef struct {
+    /* What the compiler makes of a string constant. */
+    struct {
+        const void *isa;
+        uint64_t info;
+        const void *characters;
+        long length;
+    } constant;
+    CFStringRef string;
+    unichar *allocated;
+    unichar inline_characters[64];
+} StringView;
+
+static void CloseView(StringView *view)
+{
+    free(view->allocated);
+}
+
+#define STRING_VIEW(name) __attribute__((cleanup(CloseView))) StringView name
+
+__attribute__((noreturn)) static void RaiseOutOfMemory(NSUInteger size)
+{
+    _NSRaise(NSMallocException, @"*** Out of memory for a string of %lu bytes",
+             (unsigned long)size);
+}
+
+static unichar *AllocateCharacters(NSUInteger length)
+{
+    size_t size;
+    unichar *characters = NULL;
+
+    if (!__builtin_mul_overflow(length, sizeof(unichar), &size))
+        characters = (unichar *)malloc(size);
+    if (characters == NULL)
+        RaiseOutOfMemory(length > SIZE_MAX / sizeof(unichar) ? SIZE_MAX : size);
+    return characters;
+}
+
+/* YES for an object that CFString.c made: its functions do not send it a message. */
+static inline BOOL IsCFString(NSString *string)
+{
+    return !_CFIsObjC(CFStringGetTypeID(), (void *)string);
+}
+
+static CFStringRef OpenView(StringView *view, NSString *string)
+{
+    view->allocated = NULL;
+    if (IsCFString(string)) {
+        view->string = (CFStringRef)string;
+        return view->string;
+    }
+    CFIndex const tagged =
+        _CFTaggedStringGetBytes((CFStringRef)string, (uint8_t *)view->inline_characters);
+    if (tagged > 0) {
+        /* ASCII with a zero at its end, as CFSTR has it. */
+        memcpy(&view->constant, (const void *)CFSTR("ascii"), sizeof(view->constant));
+        view->constant.length = tagged;
+        view->constant.characters = view->inline_characters;
+    }
+    else {
+        NSUInteger const length = [string length];
+        unichar *characters = view->inline_characters;
+
+        if (length > sizeof(view->inline_characters) / sizeof(unichar)) {
+            characters = AllocateCharacters(length);
+            view->allocated = characters;
+        }
+        [string getCharacters:characters range:NSMakeRange(0, length)];
+        memcpy(&view->constant, (const void *)CFSTR("\u4E2D"), sizeof(view->constant));
+        view->constant.length = (long)length;
+        view->constant.characters = characters;
+    }
+    view->string = (CFStringRef)(const void *)&view->constant;
+    return view->string;
+}
+
+/* A string that does not change any more, tagged if this one is. The caller releases it. */
 CFStringRef _NSCreateCFString(NSString *string)
 {
-    NSUInteger length = [string length];
-    unichar stackBuffer[64];
-    unichar *characters = stackBuffer;
-    if (length > 64) {
-        characters = (unichar *)malloc(length * sizeof(unichar));
-        if (characters == NULL) {
-            return CFStringCreateWithCharacters(kCFAllocatorDefault, NULL, 0);
-        }
+    CFStringRef result;
+
+    if (IsCFString(string)) {
+        result = CFStringCreateCopy(kCFAllocatorDefault, (CFStringRef)string);
     }
-    [string getCharacters:characters range:NSMakeRange(0, length)];
-    CFStringRef result =
-        CFStringCreateWithCharacters(kCFAllocatorDefault, characters, (CFIndex)length);
-    if (characters != stackBuffer) {
-        free(characters);
+    else if (_CFTaggedStringGetBytes((CFStringRef)string, NULL) > 0) {
+        result = (CFStringRef)string;
     }
+    else {
+        STRING_VIEW(view);
+        OpenView(&view, string);
+        result = CFStringCreateWithCharacters(
+            kCFAllocatorDefault, (const UniChar *)view.constant.characters, view.constant.length);
+    }
+    if (result == NULL)
+        RaiseOutOfMemory([string length] * sizeof(unichar));
     return result;
 }
 
-NSString *_NSStringCreateWithCharacters(const unichar *characters, NSUInteger length, BOOL mutable)
+static CFMutableStringRef CreateMutableCopy(NSString *string)
 {
-    if (!mutable && length >= 1 && length <= 7) {
+    STRING_VIEW(view);
+    CFMutableStringRef const result =
+        CFStringCreateMutableCopy(kCFAllocatorDefault, 0, OpenView(&view, string));
+
+    if (result == NULL)
+        RaiseOutOfMemory([string length] * sizeof(unichar));
+    return result;
+}
+
+/* The same text, tagged if it can be. It takes the place of `string`, which it releases. */
+static NSString *Compact(CFStringRef string)
+{
+    CFIndex const length = string != NULL ? CFStringGetLength(string) : 0;
+
+    if (length >= 1 && length <= 7 && IsCFString((NSString *)string)) {
         uint8_t bytes[7];
-        BOOL ascii = YES;
-        for (NSUInteger index = 0; index < length; index++) {
-            if (characters[index] >= 0x80) {
-                ascii = NO;
-                break;
-            }
-            bytes[index] = (uint8_t)characters[index];
-        }
-        if (ascii) {
-            CFStringRef tagged = _CFTaggedStringCreate(bytes, (CFIndex)length);
-            if (tagged != NULL) {
-                return (NSString *)tagged;
-            }
+        CFStringRef tagged = NULL;
+
+        if (CFStringGetBytes(string, CFRangeMake(0, length), kCFStringEncodingASCII, 0, false,
+                             bytes, sizeof(bytes), NULL) == length)
+            tagged = _CFTaggedStringCreate(bytes, length);
+        if (tagged != NULL) {
+            CFRelease(string);
+            return (NSString *)tagged;
         }
     }
-    if (mutable) {
-        CFMutableStringRef string = CFStringCreateMutable(kCFAllocatorDefault, 0);
-        if (characters != NULL && length > 0) {
-            CFStringAppendCharacters(string, characters, (CFIndex)length);
-        }
-        return (NSString *)string;
-    }
-    CFStringRef string =
-        CFStringCreateWithCharacters(kCFAllocatorDefault, characters, (CFIndex)length);
     return (NSString *)string;
 }
 
-static BOOL IsStringPlaceholder(id self, BOOL *isMutable)
+/* The string that a method returns: it does not change any more. It releases `string`. */
+static NSString *Finish(CFMutableStringRef string)
 {
-    Class const cls = object_getClass(self);
-    if (cls == [NSString class]) {
-        *isMutable = NO;
-        return YES;
-    }
-    if (cls == [NSMutableString class]) {
-        *isMutable = YES;
-        return YES;
-    }
-    return NO;
+    CFStringRef const result = CFStringCreateCopy(kCFAllocatorDefault, string);
+
+    CFRelease(string);
+    if (result == NULL)
+        RaiseOutOfMemory(0);
+    return [Compact(result) autorelease];
 }
 
-static NSString *FinishStringInit(id self, CFStringRef result, BOOL resultIsMutable)
+#pragma mark Arguments
+
+static void CheckRange(NSString *receiver, SEL selector, NSRange range, NSUInteger length)
 {
-    BOOL isMutable = NO;
-    if (!IsStringPlaceholder(self, &isMutable)) {
-        if (result != NULL) {
-            [(id)result release];
-        }
-        return (NSString *)self;
-    }
+    if (range.location > length || range.length > length - range.location)
+        _NSRaiseRange(receiver, selector, range, length);
+}
+
+static void CheckArgument(NSString *receiver, SEL selector, id argument)
+{
+    if (argument == nil)
+        _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: nil argument",
+                 object_getClassName(receiver), sel_getName(selector));
+}
+
+__attribute__((noreturn)) static void RaiseAbstract(id receiver, SEL selector)
+{
+    _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: method only defined for abstract class",
+             object_getClassName(receiver), sel_getName(selector));
+}
+
+static CFRange RangeForCF(NSRange range)
+{
+    return CFRangeMake((CFIndex)range.location, (CFIndex)range.length);
+}
+
+/* The length of a buffer: CoreFoundation counts with a sign. */
+static CFIndex LengthForCF(NSUInteger length)
+{
+    return length > NSIntegerMax ? NSIntegerMax : (CFIndex)length;
+}
+
+/* The options have the values of CFStringCompareFlags, but for the one that means the reverse. */
+static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions options)
+{
+    CFStringCompareFlags const same = kCFCompareCaseInsensitive | kCFCompareBackwards |
+                                      kCFCompareAnchored | kCFCompareNumerically |
+                                      kCFCompareDiacriticInsensitive | kCFCompareWidthInsensitive |
+                                      kCFCompareForcedOrdering;
+    CFStringCompareFlags const flags = (CFStringCompareFlags)options & same;
+
+    return (options & NSLiteralSearch) ? flags : flags | kCFCompareNonliteral;
+}
+
+/* What CFString asks for each %@: the object's own description, not CoreFoundation's. */
+static CFStringRef CopyDescription(void *object, const void *locale)
+{
+    (void)locale;
+    return (CFStringRef)[[(id)object description] retain];
+}
+
+CFStringRef _NSCreateStringWithFormat(NSString *format, va_list arguments)
+{
+    STRING_VIEW(view);
+
+    return _CFStringCreateWithFormatAndArgumentsAux(kCFAllocatorDefault, CopyDescription, NULL,
+                                                    OpenView(&view, format), arguments);
+}
+
+#pragma mark Making strings
+
+/* +alloc of the two public classes gives an object that the initializer replaces. */
+static BOOL IsPlaceholder(id object)
+{
+    Class const cls = object_getClass(object);
+
+    return cls == [NSString class] || cls == [NSMutableString class];
+}
+
+/*
+ * Ends an initializer of `self` whose text is in `result`, which it releases. A subclass has
+ * storage of its own, and gets the characters through the initializer it has to implement.
+ */
+static NSString *FinishInit(id self, CFStringRef result)
+{
     if (result == NULL) {
         [self release];
         return nil;
     }
-    if (isMutable && !resultIsMutable) {
-        CFMutableStringRef copy = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, result);
-        [(id)result release];
-        result = copy;
-        if (result == NULL) {
-            [self release];
-            return nil;
-        }
+    if (object_getClass(self) == [NSString class]) {
+        [self release];
+        return Compact(result);
     }
-    [self release];
-    return (NSString *)result;
-}
+    if (object_getClass(self) == [NSMutableString class]) {
+        CFMutableStringRef const copy = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, result);
 
-static CFMutableStringRef MutableCopyOfString(NSString *string)
-{
-    CFStringRef copy = _NSCreateCFString(string);
-    CFMutableStringRef result = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, copy);
-    CFRelease(copy);
-    return result;
-}
+        CFRelease(result);
+        [self release];
+        return (NSString *)copy;
+    }
+    NSUInteger const length = (NSUInteger)CFStringGetLength(result);
+    unichar *const characters = AllocateCharacters(length + 1);
 
-static void CheckRange(NSString *receiver, SEL selector, NSRange range, NSUInteger length)
-{
-    if (range.location == NSNotFound || range.location > length ||
-        range.length > length - range.location) {
-        _NSRaiseRange(receiver, selector, range, length);
-    }
-}
-
-static CFStringEncoding CFEncodingFromNSStringEncoding(NSStringEncoding encoding)
-{
-    return CFStringConvertNSStringEncodingToEncoding(encoding);
-}
-
-static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions options)
-{
-    CFStringCompareFlags flags = 0;
-    if (options & NSCaseInsensitiveSearch) {
-        flags |= kCFCompareCaseInsensitive;
-    }
-    if (!(options & NSLiteralSearch)) {
-        flags |= kCFCompareNonliteral;
-    }
-    if (options & NSBackwardsSearch) {
-        flags |= kCFCompareBackwards;
-    }
-    if (options & NSAnchoredSearch) {
-        flags |= kCFCompareAnchored;
-    }
-    if (options & NSNumericSearch) {
-        flags |= kCFCompareNumerically;
-    }
-    if (options & NSDiacriticInsensitiveSearch) {
-        flags |= kCFCompareDiacriticInsensitive;
-    }
-    if (options & NSWidthInsensitiveSearch) {
-        flags |= kCFCompareWidthInsensitive;
-    }
-    if (options & NSForcedOrderingSearch) {
-        flags |= kCFCompareForcedOrdering;
-    }
-    if (options & kCFCompareLocalized) {
-        flags |= kCFCompareLocalized;
-    }
-    return flags;
+    CFStringGetCharacters(result, CFRangeMake(0, (CFIndex)length), characters);
+    CFRelease(result);
+    return [self initWithCharactersNoCopy:characters length:length freeWhenDone:YES];
 }
 
 @implementation NSString
 
 - (instancetype)init
 {
-    BOOL isMutable = NO;
-    if (!IsStringPlaceholder(self, &isMutable)) {
+    if (!IsPlaceholder(self))
         return self;
-    }
-    CFStringRef result = isMutable ? CFStringCreateMutable(kCFAllocatorDefault, 0)
-                                   : CFStringCreateWithCharacters(kCFAllocatorDefault, NULL, 0);
-    return FinishStringInit(self, result, isMutable);
+    return FinishInit(self, CFStringCreateWithCharacters(kCFAllocatorDefault, NULL, 0));
 }
 
 - (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length
@@ -175,28 +272,24 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
         [self release];
         return nil;
     }
-    BOOL isMutable = object_getClass(self) == [NSMutableString class];
-    CFStringRef result = (CFStringRef)_NSStringCreateWithCharacters(characters, length, isMutable);
-    return FinishStringInit(self, result, isMutable);
+    return FinishInit(
+        self, CFStringCreateWithCharacters(kCFAllocatorDefault, characters, (CFIndex)length));
 }
 
 - (instancetype)initWithCharactersNoCopy:(unichar *)characters
                                   length:(NSUInteger)length
                             freeWhenDone:(BOOL)freeBuffer
 {
+    if (!IsPlaceholder(self))
+        _NSRaiseNotConcrete(self, _cmd);
     NSString *string = [self initWithCharacters:characters length:length];
-    if (freeBuffer) {
+    if (freeBuffer)
         free(characters);
-    }
     return string;
 }
 
 - (nullable instancetype)initWithUTF8String:(const char *)nullTerminatedCString
 {
-    if (nullTerminatedCString == NULL) {
-        [self release];
-        return nil;
-    }
     return [self initWithCString:nullTerminatedCString encoding:NSUTF8StringEncoding];
 }
 
@@ -207,9 +300,9 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
         [self release];
         return nil;
     }
-    CFStringRef result = CFStringCreateWithCString(kCFAllocatorDefault, nullTerminatedCString,
-                                                   CFEncodingFromNSStringEncoding(encoding));
-    return FinishStringInit(self, result, NO);
+    return [self initWithBytes:nullTerminatedCString
+                        length:strlen(nullTerminatedCString)
+                      encoding:encoding];
 }
 
 - (nullable instancetype)initWithBytes:(const void *)bytes
@@ -220,10 +313,9 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
         [self release];
         return nil;
     }
-    CFStringRef result =
-        CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)len,
-                                CFEncodingFromNSStringEncoding(encoding), false);
-    return FinishStringInit(self, result, NO);
+    return FinishInit(
+        self, CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)len,
+                                      CFStringConvertNSStringEncodingToEncoding(encoding), false));
 }
 
 - (nullable instancetype)initWithBytesNoCopy:(void *)bytes
@@ -232,34 +324,15 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
                                 freeWhenDone:(BOOL)freeBuffer
 {
     NSString *string = [self initWithBytes:bytes length:len encoding:encoding];
-    if (freeBuffer) {
+    if (freeBuffer && string != nil)
         free(bytes);
-    }
     return string;
 }
 
 - (instancetype)initWithString:(NSString *)aString
 {
-    if (aString == nil) {
-        [self release];
-        return nil;
-    }
-    NSUInteger length = [aString length];
-    unichar stackBuffer[64];
-    unichar *characters = stackBuffer;
-    if (length > 64) {
-        characters = (unichar *)malloc(length * sizeof(unichar));
-        if (characters == NULL) {
-            [self release];
-            return nil;
-        }
-    }
-    [aString getCharacters:characters range:NSMakeRange(0, length)];
-    NSString *result = [self initWithCharacters:characters length:length];
-    if (characters != stackBuffer) {
-        free(characters);
-    }
-    return result;
+    CheckArgument(self, _cmd, aString);
+    return FinishInit(self, (CFStringRef)_NSCreateCFString(aString));
 }
 
 - (instancetype)initWithFormat:(NSString *)format, ...
@@ -273,15 +346,8 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
 
 - (instancetype)initWithFormat:(NSString *)format arguments:(va_list)argList
 {
-    if (format == nil) {
-        [self release];
-        return nil;
-    }
-    CFStringRef cfFormat = _NSCreateCFString(format);
-    CFStringRef result =
-        CFStringCreateWithFormatAndArguments(kCFAllocatorDefault, NULL, cfFormat, argList);
-    CFRelease(cfFormat);
-    return FinishStringInit(self, result, NO);
+    CheckArgument(self, _cmd, format);
+    return FinishInit(self, _NSCreateStringWithFormat(format, argList));
 }
 
 + (instancetype)string
@@ -327,29 +393,27 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
     return result;
 }
 
+#pragma mark Characters
+
 - (NSUInteger)length
 {
-    [NSException raise:NSInvalidArgumentException
-                format:@"*** -[%s length]: method only defined for abstract class",
-                       object_getClassName(self)];
-    return 0;
+    RaiseAbstract(self, _cmd);
 }
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
-    [NSException raise:NSInvalidArgumentException
-                format:@"*** -[%s characterAtIndex:]: method only defined for abstract class",
-                       object_getClassName(self)];
-    return 0;
+    (void)index;
+    RaiseAbstract(self, _cmd);
 }
 
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
-    for (NSUInteger index = 0; index < range.length; index++) {
-        buffer[index] = [self characterAtIndex:range.location + index];
-    }
+    CheckRange(self, _cmd, range, [self length]);
+
+    unichar (*const character)(id, SEL, NSUInteger) =
+        (unichar(*)(id, SEL, NSUInteger))[self methodForSelector:@selector(characterAtIndex:)];
+    for (NSUInteger index = 0; index < range.length; index++)
+        buffer[index] = character(self, @selector(characterAtIndex:), range.location + index);
 }
 
 - (void)getCharacters:(unichar *)buffer
@@ -357,15 +421,7 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
     [self getCharacters:buffer range:NSMakeRange(0, [self length])];
 }
 
-/*
- * CoreFoundation asks an NSString subclass this when it has to choose between its 8-bit and
- * Unicode paths. A subclass has no known byte storage, so it takes the Unicode path, which
- * reads the characters through -getCharacters:range:.
- */
-- (BOOL)_encodingCantBeStoredInEightBitCFString
-{
-    return YES;
-}
+#pragma mark Bytes
 
 - (const char *)UTF8String
 {
@@ -374,20 +430,32 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
 
 - (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding
 {
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFStringEncoding cfEncoding = CFEncodingFromNSStringEncoding(encoding);
-    CFIndex maximum =
-        CFStringGetMaximumSizeForEncoding(CFStringGetLength(cfString), cfEncoding) + 1;
-    CFMutableDataRef data = CFDataCreateMutable(kCFAllocatorDefault, maximum);
-    CFDataSetLength(data, maximum);
-    char *buffer = (char *)CFDataGetMutableBytePtr(data);
-    Boolean converted = CFStringGetCString(cfString, buffer, maximum, cfEncoding);
-    CFRelease(cfString);
-    if (!converted) {
-        CFRelease(data);
-        return NULL;
+    STRING_VIEW(view);
+    CFStringRef const string = OpenView(&view, self);
+    CFStringEncoding const cfEncoding = CFStringConvertNSStringEncodingToEncoding(encoding);
+    CFRange const all = CFRangeMake(0, CFStringGetLength(string));
+    CFIndex used = 0;
+
+    /* A string that cannot change has its bytes as long as it lives. */
+    if (string == (CFStringRef)self && !_CFStringIsMutable(string)) {
+        const char *const bytes = CFStringGetCStringPtr(string, cfEncoding);
+
+        if (bytes != NULL) {
+            [[self retain] autorelease];
+            return bytes;
+        }
     }
-    CFDataSetLength(data, (CFIndex)strlen(buffer) + 1);
+    if (CFStringGetBytes(string, all, cfEncoding, 0, false, NULL, 0, &used) != all.length)
+        return NULL;
+    /* As many zero bytes as the widest character has. */
+    CFMutableDataRef const data = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (data == NULL)
+        RaiseOutOfMemory((NSUInteger)used);
+    CFDataSetLength(data, used + (CFIndex)sizeof(UTF32Char));
+    if (CFDataGetLength(data) != used + (CFIndex)sizeof(UTF32Char))
+        RaiseOutOfMemory((NSUInteger)used);
+    char *const buffer = (char *)CFDataGetMutableBytePtr(data);
+    CFStringGetBytes(string, all, cfEncoding, 0, false, (UInt8 *)buffer, used, NULL);
     CFAutorelease(data);
     return buffer;
 }
@@ -396,61 +464,51 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
          maxLength:(NSUInteger)maxBufferCount
           encoding:(NSStringEncoding)encoding
 {
-    CFStringRef cfString = _NSCreateCFString(self);
-    Boolean converted = CFStringGetCString(cfString, buffer, (CFIndex)maxBufferCount,
-                                           CFEncodingFromNSStringEncoding(encoding));
-    CFRelease(cfString);
-    return converted ? YES : NO;
+    STRING_VIEW(view);
+
+    return CFStringGetCString(OpenView(&view, self), buffer, LengthForCF(maxBufferCount),
+                              CFStringConvertNSStringEncodingToEncoding(encoding));
 }
 
 - (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)enc
 {
-    CFStringRef cfString = _NSCreateCFString(self);
+    STRING_VIEW(view);
+    CFStringRef const string = OpenView(&view, self);
+    CFRange const all = CFRangeMake(0, CFStringGetLength(string));
     CFIndex used = 0;
-    Boolean converted =
-        CFStringGetBytes(cfString, CFRangeMake(0, CFStringGetLength(cfString)),
-                         CFEncodingFromNSStringEncoding(enc), 0, false, NULL, 0, &used);
-    CFRelease(cfString);
-    return converted ? (NSUInteger)used : 0;
+
+    if (CFStringGetBytes(string, all, CFStringConvertNSStringEncodingToEncoding(enc), 0, false,
+                         NULL, 0, &used) != all.length)
+        return 0;
+    return (NSUInteger)used;
 }
 
 - (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)enc
 {
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFIndex maximum = CFStringGetMaximumSizeForEncoding(CFStringGetLength(cfString),
-                                                        CFEncodingFromNSStringEncoding(enc));
-    CFRelease(cfString);
+    CFIndex const maximum = CFStringGetMaximumSizeForEncoding(
+        (CFIndex)[self length], CFStringConvertNSStringEncodingToEncoding(enc));
+
     return maximum < 0 ? 0 : (NSUInteger)maximum;
 }
 
 - (BOOL)canBeConvertedToEncoding:(NSStringEncoding)encoding
 {
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFStringEncoding cfEncoding = CFEncodingFromNSStringEncoding(encoding);
-    CFIndex used = 0;
-    Boolean converted = CFStringGetBytes(cfString, CFRangeMake(0, CFStringGetLength(cfString)),
-                                         cfEncoding, 0, false, NULL, 0, &used);
-    if (!converted) {
-        CFDataRef external =
-            CFStringCreateExternalRepresentation(kCFAllocatorDefault, cfString, cfEncoding, 0);
-        converted = external != NULL;
-        if (external != NULL) {
-            CFRelease(external);
-        }
-    }
-    CFRelease(cfString);
-    return converted ? YES : NO;
+    STRING_VIEW(view);
+    CFStringRef const string = OpenView(&view, self);
+    CFRange const all = CFRangeMake(0, CFStringGetLength(string));
+
+    return CFStringGetBytes(string, all, CFStringConvertNSStringEncodingToEncoding(encoding), 0,
+                            false, NULL, 0, NULL) == all.length;
 }
 
 - (NSStringEncoding)fastestEncoding
 {
-    return NSUnicodeStringEncoding;
+    return CFStringConvertEncodingToNSStringEncoding([self _fastestEncodingInCFStringEncoding]);
 }
 
 - (NSStringEncoding)smallestEncoding
 {
-    return [self canBeConvertedToEncoding:NSASCIIStringEncoding] ? NSASCIIStringEncoding
-                                                                 : NSUnicodeStringEncoding;
+    return CFStringConvertEncodingToNSStringEncoding([self _smallestEncodingInCFStringEncoding]);
 }
 
 - (BOOL)getBytes:(nullable void *)buffer
@@ -461,90 +519,73 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
              range:(NSRange)range
     remainingRange:(nullable NSRangePointer)leftover
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFStringEncoding cfEncoding = CFEncodingFromNSStringEncoding(encoding);
-    UInt8 lossByte = (options & NSStringEncodingConversionAllowLossy) ? '?' : 0;
-    Boolean external = (options & NSStringEncodingConversionExternalRepresentation) ? true : false;
-    CFIndex low = 0;
-    CFIndex high = (CFIndex)range.length;
-    while (low < high) {
-        CFIndex middle = low + (high - low + 1) / 2;
-        CFIndex needed = 0;
-        Boolean fits = CFStringGetBytes(cfString, CFRangeMake((CFIndex)range.location, middle),
-                                        cfEncoding, lossByte, external, NULL, 0, &needed);
-        if (fits && (buffer == NULL || needed <= (CFIndex)maxBufferCount)) {
-            low = middle;
-        }
-        else {
-            high = middle - 1;
-        }
-    }
+    CheckRange(self, _cmd, range, [self length]);
+
+    STRING_VIEW(view);
+    CFStringRef const string = OpenView(&view, self);
+    BOOL const external = (options & NSStringEncodingConversionExternalRepresentation) != 0;
+    UInt8 loss = 0;
     CFIndex used = 0;
-    Boolean converted = true;
-    if (low > 0 || buffer != NULL) {
-        converted =
-            CFStringGetBytes(cfString, CFRangeMake((CFIndex)range.location, low), cfEncoding,
-                             lossByte, external, (UInt8 *)buffer, (CFIndex)maxBufferCount, &used);
-    }
-    if (!converted) {
-        CFRelease(cfString);
-        return NO;
-    }
-    if (usedBufferCount != NULL) {
+
+    /* 0xFF asks for the nearest ASCII character, an e for an é. */
+    if (options & NSStringEncodingConversionAllowLossy)
+        loss = encoding == NSASCIIStringEncoding ? 0xFF : '?';
+    CFIndex const converted = CFStringGetBytes(
+        string, RangeForCF(range), CFStringConvertNSStringEncodingToEncoding(encoding), loss,
+        external, (UInt8 *)buffer, LengthForCF(maxBufferCount), &used);
+    if (usedBufferCount != NULL)
         *usedBufferCount = (NSUInteger)used;
-    }
-    if (leftover != NULL) {
-        leftover->location = range.location + (NSUInteger)low;
-        leftover->length = range.length - (NSUInteger)low;
-    }
-    CFRelease(cfString);
-    return YES;
+    if (leftover != NULL)
+        *leftover = NSMakeRange(range.location + (NSUInteger)converted,
+                                range.length - (NSUInteger)converted);
+    return converted > 0;
 }
+
+#pragma mark Comparing
 
 - (NSUInteger)hash
 {
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFHashCode hash = _CFNonObjCHash(cfString);
-    CFRelease(cfString);
-    return (NSUInteger)hash;
+    STRING_VIEW(view);
+
+    return _CFNonObjCHash(OpenView(&view, self));
 }
 
 - (BOOL)isEqual:(nullable id)object
 {
-    if (object == self) {
+    if (object == self)
         return YES;
-    }
-    if (object == nil || ![object isKindOfClass:[NSString class]]) {
+    if (object == nil || ![object isKindOfClass:[NSString class]])
         return NO;
-    }
     return [self isEqualToString:(NSString *)object];
 }
 
 - (BOOL)isEqualToString:(NSString *)aString
 {
-    if (aString == self) {
+    if (aString == self)
         return YES;
-    }
-    if (aString == nil) {
+    if (aString == nil || [self length] != [aString length])
         return NO;
-    }
-    NSUInteger length = [self length];
-    if (length != [aString length]) {
-        return NO;
-    }
-    CFStringRef first = _NSCreateCFString(self);
-    CFStringRef second = _NSCreateCFString(aString);
-    Boolean equal = _CFNonObjCEqual(first, second);
-    CFRelease(first);
-    CFRelease(second);
-    return equal ? YES : NO;
+
+    STRING_VIEW(own);
+    STRING_VIEW(other);
+    return _CFNonObjCEqual(OpenView(&own, self), OpenView(&other, aString));
+}
+
+static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string,
+                                  CFStringCompareFlags flags, NSRange range)
+{
+    CheckRange(self, selector, range, [self length]);
+    CheckArgument(self, selector, string);
+
+    STRING_VIEW(own);
+    STRING_VIEW(other);
+    return (NSComparisonResult)CFStringCompareWithOptions(
+        OpenView(&own, self), OpenView(&other, string), RangeForCF(range), flags);
 }
 
 - (NSComparisonResult)compare:(NSString *)string
 {
-    return [self compare:string options:0 range:NSMakeRange(0, [self length])];
+    return [self compare:string options:0];
 }
 
 - (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask
@@ -556,38 +597,7 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
                       options:(NSStringCompareOptions)mask
                         range:(NSRange)rangeOfReceiverToCompare
 {
-    return [self compare:string options:mask range:rangeOfReceiverToCompare locale:nil];
-}
-
-- (NSComparisonResult)compare:(NSString *)string
-                      options:(NSStringCompareOptions)mask
-                        range:(NSRange)rangeOfReceiverToCompare
-                       locale:(nullable id)locale
-{
-    NSUInteger length = [self length];
-    (void)locale;
-    CheckRange(self, _cmd, rangeOfReceiverToCompare, length);
-    if (string == nil) {
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s compare:options:range:locale:]: nil argument",
-                 object_getClassName(self));
-    }
-    CFStringRef first = _NSCreateCFString(self);
-    CFStringRef second = _NSCreateCFString(string);
-    CFComparisonResult result =
-        CFStringCompareWithOptionsAndLocale(first, second,
-                                            CFRangeMake((CFIndex)rangeOfReceiverToCompare.location,
-                                                        (CFIndex)rangeOfReceiverToCompare.length),
-                                            CFFlagsFromCompareOptions(mask), NULL);
-    CFRelease(first);
-    CFRelease(second);
-    if (result == kCFCompareLessThan) {
-        return NSOrderedAscending;
-    }
-    if (result == kCFCompareGreaterThan) {
-        return NSOrderedDescending;
-    }
-    return NSOrderedSame;
+    return Compare(self, _cmd, string, CFFlagsFromCompareOptions(mask), rangeOfReceiverToCompare);
 }
 
 - (NSComparisonResult)caseInsensitiveCompare:(NSString *)string
@@ -597,50 +607,38 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
 
 - (NSComparisonResult)localizedCompare:(NSString *)string
 {
-    return [self compare:string options:kCFCompareLocalized];
+    return Compare(self, _cmd, string, kCFCompareNonliteral | kCFCompareLocalized,
+                   NSMakeRange(0, [self length]));
 }
 
 - (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string
 {
-    return [self compare:string
-                 options:NSCaseInsensitiveSearch | kCFCompareLocalized
-                   range:NSMakeRange(0, [self length])];
+    return Compare(self, _cmd, string,
+                   kCFCompareNonliteral | kCFCompareLocalized | kCFCompareCaseInsensitive,
+                   NSMakeRange(0, [self length]));
 }
 
 - (BOOL)hasPrefix:(NSString *)str
 {
-    if (str == nil) {
-        return NO;
-    }
-    NSUInteger length = [str length];
-    if (length == 0) {
-        return YES;
-    }
-    if (length > [self length]) {
-        return NO;
-    }
-    return [self compare:str
-                 options:NSLiteralSearch | NSAnchoredSearch
-                   range:NSMakeRange(0, length)] == NSOrderedSame;
+    CheckArgument(self, _cmd, str);
+    NSUInteger const length = [str length];
+
+    return length <= [self length] && [self compare:str
+                                            options:NSLiteralSearch
+                                              range:NSMakeRange(0, length)] == NSOrderedSame;
 }
 
 - (BOOL)hasSuffix:(NSString *)str
 {
-    if (str == nil) {
-        return NO;
-    }
-    NSUInteger length = [str length];
-    NSUInteger ownLength = [self length];
-    if (length == 0) {
-        return YES;
-    }
-    if (length > ownLength) {
-        return NO;
-    }
-    return [self compare:str
-                 options:NSLiteralSearch | NSAnchoredSearch | NSBackwardsSearch
-                   range:NSMakeRange(ownLength - length, length)] == NSOrderedSame;
+    CheckArgument(self, _cmd, str);
+    NSUInteger const length = [str length], own = [self length];
+
+    return length <= own && [self compare:str
+                                  options:NSLiteralSearch
+                                    range:NSMakeRange(own - length, length)] == NSOrderedSame;
 }
+
+#pragma mark Searching
 
 - (BOOL)containsString:(NSString *)str
 {
@@ -649,7 +647,7 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
 
 - (NSRange)rangeOfString:(NSString *)searchString
 {
-    return [self rangeOfString:searchString options:0 range:NSMakeRange(0, [self length])];
+    return [self rangeOfString:searchString options:0];
 }
 
 - (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask
@@ -661,114 +659,56 @@ static CFStringCompareFlags CFFlagsFromCompareOptions(NSStringCompareOptions opt
                  options:(NSStringCompareOptions)mask
                    range:(NSRange)rangeOfReceiverToSearch
 {
-    return [self rangeOfString:searchString options:mask range:rangeOfReceiverToSearch locale:nil];
-}
-
-- (NSRange)rangeOfString:(NSString *)searchString
-                 options:(NSStringCompareOptions)mask
-                   range:(NSRange)rangeOfReceiverToSearch
-                  locale:(nullable id)locale
-{
-    NSUInteger length = [self length];
-    (void)locale;
-    CheckRange(self, _cmd, rangeOfReceiverToSearch, length);
-    if (searchString == nil) {
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s rangeOfString:options:range:locale:]: nil argument",
-                 object_getClassName(self));
-    }
-    NSUInteger searchLength = [searchString length];
-    if (searchLength == 0) {
-        NSUInteger location = (mask & NSBackwardsSearch) ? rangeOfReceiverToSearch.location +
-                                                               rangeOfReceiverToSearch.length
-                                                         : rangeOfReceiverToSearch.location;
-        return NSMakeRange(location, 0);
-    }
-    CFStringRef first = _NSCreateCFString(self);
-    CFStringRef second = _NSCreateCFString(searchString);
-    CFRange found = CFRangeMake(0, 0);
-    Boolean ok =
-        CFStringFindWithOptionsAndLocale(first, second,
-                                         CFRangeMake((CFIndex)rangeOfReceiverToSearch.location,
-                                                     (CFIndex)rangeOfReceiverToSearch.length),
-                                         CFFlagsFromCompareOptions(mask), NULL, &found);
-    CFRelease(first);
-    CFRelease(second);
-    if (!ok) {
+    CheckArgument(self, _cmd, searchString);
+    CheckRange(self, _cmd, rangeOfReceiverToSearch, [self length]);
+    if (rangeOfReceiverToSearch.length == 0 || [searchString length] == 0)
         return NSMakeRange(NSNotFound, 0);
-    }
+
+    STRING_VIEW(own);
+    STRING_VIEW(other);
+    CFRange found;
+    if (!CFStringFindWithOptions(OpenView(&own, self), OpenView(&other, searchString),
+                                 RangeForCF(rangeOfReceiverToSearch),
+                                 CFFlagsFromCompareOptions(mask), &found))
+        return NSMakeRange(NSNotFound, 0);
     return NSMakeRange((NSUInteger)found.location, (NSUInteger)found.length);
 }
 
 - (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index
 {
-    NSUInteger length = [self length];
-    if (index >= length) {
+    NSUInteger const length = [self length];
+    if (index >= length)
         _NSRaiseRange(self, _cmd, NSMakeRange(index, 1), length);
-    }
-    CFStringRef cfString = _NSCreateCFString(self);
-    CFRange range = CFStringGetRangeOfComposedCharactersAtIndex(cfString, (CFIndex)index);
-    CFRelease(cfString);
+
+    STRING_VIEW(view);
+    CFRange const range =
+        CFStringGetRangeOfComposedCharactersAtIndex(OpenView(&view, self), (CFIndex)index);
     return NSMakeRange((NSUInteger)range.location, (NSUInteger)range.length);
 }
 
 - (NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
-    if (range.length == 0) {
+    CheckRange(self, _cmd, range, [self length]);
+    if (range.length == 0)
         return range;
-    }
-    NSRange first = [self rangeOfComposedCharacterSequenceAtIndex:range.location];
-    NSRange last = [self rangeOfComposedCharacterSequenceAtIndex:range.location + range.length - 1];
-    return NSMakeRange(first.location, last.location + last.length - first.location);
+
+    NSRange const first = [self rangeOfComposedCharacterSequenceAtIndex:range.location];
+    NSRange const last = [self rangeOfComposedCharacterSequenceAtIndex:NSMaxRange(range) - 1];
+    return NSUnionRange(first, last);
 }
 
-static BOOL IsLineBreak(unichar character)
-{
-    return character == '\n' || character == '\r' || character == 0x2028 || character == 0x2029;
-}
+#pragma mark Lines
 
 - (void)getLineStart:(nullable NSUInteger *)startPtr
                  end:(nullable NSUInteger *)lineEndPtr
          contentsEnd:(nullable NSUInteger *)contentsEndPtr
             forRange:(NSRange)range
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
-    NSUInteger start = range.location;
-    while (start > 0) {
-        unichar previous = [self characterAtIndex:start - 1];
-        if (IsLineBreak(previous)) {
-            break;
-        }
-        start--;
-    }
-    NSUInteger contentsEnd = start;
-    while (contentsEnd < length) {
-        unichar current = [self characterAtIndex:contentsEnd];
-        if (IsLineBreak(current)) {
-            break;
-        }
-        contentsEnd++;
-    }
-    NSUInteger end = contentsEnd;
-    if (end < length) {
-        unichar current = [self characterAtIndex:end];
-        end++;
-        if (current == '\r' && end < length && [self characterAtIndex:end] == '\n') {
-            end++;
-        }
-    }
-    if (startPtr != NULL) {
-        *startPtr = start;
-    }
-    if (lineEndPtr != NULL) {
-        *lineEndPtr = end;
-    }
-    if (contentsEndPtr != NULL) {
-        *contentsEndPtr = contentsEnd;
-    }
+    CheckRange(self, _cmd, range, [self length]);
+
+    STRING_VIEW(view);
+    CFStringGetLineBounds(OpenView(&view, self), RangeForCF(range), (CFIndex *)startPtr,
+                          (CFIndex *)lineEndPtr, (CFIndex *)contentsEndPtr);
 }
 
 - (void)getParagraphStart:(nullable NSUInteger *)startPtr
@@ -776,110 +716,95 @@ static BOOL IsLineBreak(unichar character)
               contentsEnd:(nullable NSUInteger *)contentsEndPtr
                  forRange:(NSRange)range
 {
-    [self getLineStart:startPtr end:endPtr contentsEnd:contentsEndPtr forRange:range];
+    CheckRange(self, _cmd, range, [self length]);
+
+    STRING_VIEW(view);
+    CFStringGetParagraphBounds(OpenView(&view, self), RangeForCF(range), (CFIndex *)startPtr,
+                               (CFIndex *)endPtr, (CFIndex *)contentsEndPtr);
 }
 
 - (NSRange)lineRangeForRange:(NSRange)range
 {
     NSUInteger start = 0;
     NSUInteger end = 0;
+
+    CheckRange(self, _cmd, range, [self length]);
     [self getLineStart:&start end:&end contentsEnd:NULL forRange:range];
     return NSMakeRange(start, end - start);
 }
 
+#pragma mark Other strings from this one
+
 - (NSString *)substringFromIndex:(NSUInteger)from
 {
-    NSUInteger length = [self length];
-    if (from > length) {
+    NSUInteger const length = [self length];
+    if (from > length)
         _NSRaiseRange(self, _cmd, NSMakeRange(from, 0), length);
-    }
     return [self substringWithRange:NSMakeRange(from, length - from)];
 }
 
 - (NSString *)substringToIndex:(NSUInteger)to
 {
-    NSUInteger length = [self length];
-    if (to > length) {
+    NSUInteger const length = [self length];
+    if (to > length)
         _NSRaiseRange(self, _cmd, NSMakeRange(0, to), length);
-    }
     return [self substringWithRange:NSMakeRange(0, to)];
 }
 
 - (NSString *)substringWithRange:(NSRange)range
 {
-    NSUInteger length = [self length];
+    NSUInteger const length = [self length];
     CheckRange(self, _cmd, range, length);
-    unichar stackBuffer[64];
-    unichar *characters = stackBuffer;
-    if (range.length > 64) {
-        characters = (unichar *)malloc(range.length * sizeof(unichar));
-        if (characters == NULL) {
-            _NSRaise(NSMallocException, @"*** -[%s substringWithRange:]: out of memory",
-                     object_getClassName(self));
-        }
-    }
-    [self getCharacters:characters range:range];
-    NSString *result = [_NSStringCreateWithCharacters(characters, range.length, NO) autorelease];
-    if (characters != stackBuffer) {
-        free(characters);
-    }
-    return result;
+    if (range.length == length)
+        return [[self copy] autorelease];
+
+    STRING_VIEW(view);
+    CFStringRef const part =
+        CFStringCreateWithSubstring(kCFAllocatorDefault, OpenView(&view, self), RangeForCF(range));
+    if (part == NULL)
+        RaiseOutOfMemory(range.length * sizeof(unichar));
+    return [Compact(part) autorelease];
 }
 
 - (NSString *)stringByAppendingString:(NSString *)aString
 {
-    if (aString == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s stringByAppendingString:]: nil argument",
-                 object_getClassName(self));
-    }
-    CFMutableStringRef result = MutableCopyOfString(self);
-    CFStringRef suffix = _NSCreateCFString(aString);
+    CheckArgument(self, _cmd, aString);
+
+    STRING_VIEW(view);
+    CFStringRef const suffix = OpenView(&view, aString);
+    CFMutableStringRef const result = CreateMutableCopy(self);
     CFStringAppend(result, suffix);
-    CFRelease(suffix);
-    return (NSString *)CFAutorelease(result);
+    return Finish(result);
 }
 
 - (NSString *)stringByAppendingFormat:(NSString *)format, ...
 {
-    if (format == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s stringByAppendingFormat:]: nil argument",
-                 object_getClassName(self));
-    }
+    CheckArgument(self, _cmd, format);
+
     va_list arguments;
     va_start(arguments, format);
-    CFStringRef cfFormat = _NSCreateCFString(format);
-    CFStringRef appended =
-        CFStringCreateWithFormatAndArguments(kCFAllocatorDefault, NULL, cfFormat, arguments);
-    CFRelease(cfFormat);
+    NSString *suffix = [[NSString alloc] initWithFormat:format arguments:arguments];
     va_end(arguments);
-    CFMutableStringRef result = MutableCopyOfString(self);
-    CFStringAppend(result, appended);
-    CFRelease(appended);
-    return (NSString *)CFAutorelease(result);
+    NSString *result = [self stringByAppendingString:suffix];
+    [suffix release];
+    return result;
 }
 
 - (NSString *)stringByPaddingToLength:(NSUInteger)newLength
                            withString:(NSString *)padString
                       startingAtIndex:(NSUInteger)padIndex
 {
-    NSUInteger length = [self length];
-    if (newLength <= length) {
+    if (newLength <= [self length])
         return [self substringToIndex:newLength];
-    }
-    NSUInteger padLength = [padString length];
-    if (padLength == 0) {
-        return self;
-    }
-    CFMutableStringRef result = MutableCopyOfString(self);
-    NSUInteger needed = newLength - length;
-    NSUInteger index = padIndex;
-    while (needed > 0) {
-        unichar character = [padString characterAtIndex:index % padLength];
-        CFStringAppendCharacters(result, &character, 1);
-        index++;
-        needed--;
-    }
-    return (NSString *)CFAutorelease(result);
+
+    NSUInteger const padLength = [padString length];
+    if (padLength == 0)
+        return [[self copy] autorelease];
+    STRING_VIEW(view);
+    CFStringRef const pad = OpenView(&view, padString);
+    CFMutableStringRef const result = CreateMutableCopy(self);
+    CFStringPad(result, pad, (CFIndex)newLength, (CFIndex)(padIndex % padLength));
+    return Finish(result);
 }
 
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target
@@ -891,44 +816,44 @@ static BOOL IsLineBreak(unichar character)
                                                 range:NSMakeRange(0, [self length])];
 }
 
+/* The matches are those of the text as it is; CFString then builds the result once. */
+static NSUInteger Replace(CFMutableStringRef string, NSString *target, NSString *replacement,
+                          NSStringCompareOptions options, NSRange range)
+{
+    STRING_VIEW(find);
+    STRING_VIEW(with);
+
+    if ([target length] == 0)
+        return 0;
+    return (NSUInteger)CFStringFindAndReplace(string, OpenView(&find, target),
+                                              OpenView(&with, replacement), RangeForCF(range),
+                                              CFFlagsFromCompareOptions(options));
+}
+
 - (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target
                                         withString:(NSString *)replacement
                                            options:(NSStringCompareOptions)options
                                              range:(NSRange)searchRange
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, searchRange, length);
-    if (target == nil || replacement == nil) {
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s stringByReplacingOccurrencesOfString:]: nil argument",
-                 object_getClassName(self));
-    }
-    NSUInteger targetLength = [target length];
-    if (targetLength == 0) {
-        return [[self copy] autorelease];
-    }
-    NSMutableString *result = [[[NSMutableString alloc] initWithString:self] autorelease];
-    [result replaceOccurrencesOfString:target
-                            withString:replacement
-                               options:options
-                                 range:searchRange];
-    return result;
+    CheckArgument(self, _cmd, target);
+    CheckArgument(self, _cmd, replacement);
+    CheckRange(self, _cmd, searchRange, [self length]);
+
+    CFMutableStringRef const result = CreateMutableCopy(self);
+    Replace(result, target, replacement, options, searchRange);
+    return Finish(result);
 }
 
 - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
-    if (replacement == nil) {
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s stringByReplacingCharactersInRange:withString:]: nil argument",
-                 object_getClassName(self));
-    }
-    CFMutableStringRef result = MutableCopyOfString(self);
-    CFStringRef insert = _NSCreateCFString(replacement);
-    CFStringReplace(result, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), insert);
-    CFRelease(insert);
-    return (NSString *)CFAutorelease(result);
+    CheckArgument(self, _cmd, replacement);
+    CheckRange(self, _cmd, range, [self length]);
+
+    STRING_VIEW(view);
+    CFStringRef const insert = OpenView(&view, replacement);
+    CFMutableStringRef const result = CreateMutableCopy(self);
+    CFStringReplace(result, RangeForCF(range), insert);
+    return Finish(result);
 }
 
 - (NSString *)description
@@ -945,8 +870,64 @@ static BOOL IsLineBreak(unichar character)
 - (id)mutableCopyWithZone:(nullable NSZone *)zone
 {
     (void)zone;
-    CFMutableStringRef result = MutableCopyOfString(self);
-    return (id)result;
+    return (id)CreateMutableCopy(self);
+}
+
+#pragma mark What CFString.c asks
+
+/*
+ * The functions of CFString send these to a string that is not a CFString (ADR-318). They answer
+ * for a subclass that implements only -length and -characterAtIndex:, and for a tagged string.
+ */
+
+- (CFTypeID)_cfTypeID
+{
+    return CFStringGetTypeID();
+}
+
+/* Such a string has no characters in memory to point at. CoreFoundation asks for them next. */
+- (const char *)_fastCStringContents:(BOOL)nullTerminated
+{
+    (void)nullTerminated;
+    return NULL;
+}
+
+- (const unichar *)_fastCharacterContents
+{
+    return NULL;
+}
+
+/* NO lets CoreFoundation read the string as bytes, which it only does if all of them fit. */
+- (BOOL)_encodingCantBeStoredInEightBitCFString
+{
+    return _CFTaggedStringGetBytes((CFStringRef)self, NULL) == 0;
+}
+
+- (CFStringRef)_createSubstringWithRange:(NSRange)range
+{
+    return (CFStringRef)[[self substringWithRange:range] retain];
+}
+
+- (CFStringEncoding)_fastestEncodingInCFStringEncoding
+{
+    STRING_VIEW(view);
+
+    return CFStringGetFastestEncoding(OpenView(&view, self));
+}
+
+- (CFStringEncoding)_smallestEncodingInCFStringEncoding
+{
+    STRING_VIEW(view);
+
+    return CFStringGetSmallestEncoding(OpenView(&view, self));
+}
+
+/* `length` does not count the zero at the end. */
+- (BOOL)_getCString:(char *)buffer maxLength:(NSUInteger)length encoding:(CFStringEncoding)encoding
+{
+    STRING_VIEW(view);
+
+    return CFStringGetCString(OpenView(&view, self), buffer, (CFIndex)length + 1, encoding);
 }
 
 @end
@@ -958,40 +939,19 @@ static BOOL IsLineBreak(unichar character)
     return [self initWithCapacity:0];
 }
 
+/* The capacity is a hint; CFString grows the string by half each time. */
 - (instancetype)initWithCapacity:(NSUInteger)capacity
 {
-    if (object_getClass(self) != [NSMutableString class]) {
+    (void)capacity;
+    if (!IsPlaceholder(self))
         return self;
-    }
     [self release];
-    CFMutableStringRef string = CFStringCreateMutable(kCFAllocatorDefault, (CFIndex)capacity);
-    return (id)string;
-}
-
-- (instancetype)initWithString:(NSString *)aString
-{
-    if (aString == nil) {
-        [self release];
-        return nil;
-    }
-    if (object_getClass(self) != [NSMutableString class]) {
-        return self;
-    }
-    [self release];
-    return (id)MutableCopyOfString(aString);
-}
-
-- (instancetype)initWithFormat:(NSString *)format arguments:(va_list)argList
-{
-    NSString *immutable = [[NSString alloc] initWithFormat:format arguments:argList];
-    NSMutableString *result = [self initWithString:immutable];
-    [immutable release];
-    return result;
+    return (id)CFStringCreateMutable(kCFAllocatorDefault, 0);
 }
 
 + (NSMutableString *)string
 {
-    return [[[self alloc] initWithCapacity:0] autorelease];
+    return [self stringWithCapacity:0];
 }
 
 + (NSMutableString *)stringWithCapacity:(NSUInteger)capacity
@@ -999,21 +959,23 @@ static BOOL IsLineBreak(unichar character)
     return [[[self alloc] initWithCapacity:capacity] autorelease];
 }
 
+- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)aString
+{
+    (void)range;
+    (void)aString;
+    RaiseAbstract(self, _cmd);
+}
+
 - (void)appendString:(NSString *)aString
 {
-    if (aString == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s appendString:]: nil argument",
-                 object_getClassName(self));
-    }
+    CheckArgument(self, _cmd, aString);
     [self replaceCharactersInRange:NSMakeRange([self length], 0) withString:aString];
 }
 
 - (void)appendFormat:(NSString *)format, ...
 {
-    if (format == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s appendFormat:]: nil argument",
-                 object_getClassName(self));
-    }
+    CheckArgument(self, _cmd, format);
+
     va_list arguments;
     va_start(arguments, format);
     NSString *appended = [[NSString alloc] initWithFormat:format arguments:arguments];
@@ -1024,40 +986,23 @@ static BOOL IsLineBreak(unichar character)
 
 - (void)setString:(NSString *)aString
 {
-    if (aString == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s setString:]: nil argument",
-                 object_getClassName(self));
-    }
+    CheckArgument(self, _cmd, aString);
     [self replaceCharactersInRange:NSMakeRange(0, [self length]) withString:aString];
-}
-
-- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)aString
-{
-    (void)range;
-    (void)aString;
-    [NSException raise:NSInvalidArgumentException
-                format:@"*** -[%s replaceCharactersInRange:withString:]: method only defined for "
-                       @"abstract class",
-                       object_getClassName(self)];
 }
 
 - (void)insertString:(NSString *)aString atIndex:(NSUInteger)loc
 {
-    if (aString == nil) {
-        _NSRaise(NSInvalidArgumentException, @"*** -[%s insertString:atIndex:]: nil argument",
-                 object_getClassName(self));
-    }
-    NSUInteger length = [self length];
-    if (loc > length) {
+    NSUInteger const length = [self length];
+
+    CheckArgument(self, _cmd, aString);
+    if (loc > length)
         _NSRaiseRange(self, _cmd, NSMakeRange(loc, 0), length);
-    }
     [self replaceCharactersInRange:NSMakeRange(loc, 0) withString:aString];
 }
 
 - (void)deleteCharactersInRange:(NSRange)range
 {
-    NSUInteger length = [self length];
-    CheckRange(self, _cmd, range, length);
+    CheckRange(self, _cmd, range, [self length]);
     [self replaceCharactersInRange:range withString:@""];
 }
 
@@ -1066,45 +1011,117 @@ static BOOL IsLineBreak(unichar character)
                                  options:(NSStringCompareOptions)options
                                    range:(NSRange)searchRange
 {
-    NSUInteger length = [self length];
+    NSUInteger const length = [self length];
+
+    CheckArgument(self, _cmd, target);
+    CheckArgument(self, _cmd, replacement);
     CheckRange(self, _cmd, searchRange, length);
-    if (target == nil || replacement == nil) {
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s replaceOccurrencesOfString:withString:options:range:]: nil argument",
-                 object_getClassName(self));
+    if (IsCFString(self) && _CFStringIsMutable((CFStringRef)self))
+        return Replace((CFMutableStringRef)self, target, replacement, options, searchRange);
+
+    /* One change of a subclass, however many matches there are. */
+    CFMutableStringRef const copy = CreateMutableCopy(self);
+    NSUInteger const count = Replace(copy, target, replacement, options, searchRange);
+    if (count > 0) {
+        NSUInteger const after = (NSUInteger)CFStringGetLength(copy);
+        CFStringRef const part = CFStringCreateWithSubstring(
+            kCFAllocatorDefault, copy,
+            CFRangeMake((CFIndex)searchRange.location,
+                        (CFIndex)(after - (length - searchRange.length))));
+
+        [self replaceCharactersInRange:searchRange withString:(NSString *)part];
+        CFRelease(part);
     }
-    NSUInteger targetLength = [target length];
-    NSUInteger replacementLength = [replacement length];
-    if (targetLength == 0) {
-        return 0;
-    }
-    NSUInteger count = 0;
-    NSUInteger location = searchRange.location;
-    NSUInteger remaining = searchRange.length;
-    while (remaining >= targetLength) {
-        NSRange found = [self rangeOfString:target
-                                    options:options
-                                      range:NSMakeRange(location, remaining)];
-        if (found.location == NSNotFound) {
-            break;
-        }
-        [self replaceCharactersInRange:found withString:replacement];
-        count++;
-        NSUInteger after = found.location + replacementLength;
-        NSUInteger consumed = (found.location - searchRange.location) + targetLength;
-        if (consumed >= remaining) {
-            remaining = 0;
-        }
-        else {
-            remaining = searchRange.length + (replacementLength - targetLength) * count -
-                        (after - searchRange.location);
-        }
-        location = after;
-        if (remaining > [self length] - location) {
-            remaining = [self length] - location;
-        }
-    }
+    CFRelease(copy);
     return count;
+}
+
+- (id)copyWithZone:(nullable NSZone *)zone
+{
+    (void)zone;
+    return Compact(_NSCreateCFString(self));
+}
+
+#pragma mark What CFString.c asks
+
+- (void)appendCharacters:(const unichar *)characters length:(NSUInteger)length
+{
+    NSString *string = [[NSString alloc] initWithCharacters:characters length:length];
+
+    if (string == nil)
+        RaiseOutOfMemory(length * sizeof(unichar));
+    [self appendString:string];
+    [string release];
+}
+
+- (void)_cfAppendCString:(const unsigned char *)bytes length:(NSInteger)length
+{
+    CFStringRef const string =
+        CFStringCreateWithBytes(kCFAllocatorDefault, bytes, length, kCFStringEncodingASCII, false);
+
+    if (string == NULL)
+        RaiseOutOfMemory((NSUInteger)length);
+    [self appendString:(NSString *)string];
+    CFRelease(string);
+}
+
+/* Does to this string what a function of CFString does to one of its own. */
+static void Change(NSMutableString *self, void (^change)(CFMutableStringRef string))
+{
+    CFMutableStringRef const string = CreateMutableCopy(self);
+
+    change(string);
+    [self setString:(NSString *)string];
+    CFRelease(string);
+}
+
+- (void)_cfCapitalize:(const void *)locale
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringCapitalize(string, (CFLocaleRef)locale);
+    });
+}
+
+- (void)_cfLowercase:(const void *)locale
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringLowercase(string, (CFLocaleRef)locale);
+    });
+}
+
+- (void)_cfUppercase:(const void *)locale
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringUppercase(string, (CFLocaleRef)locale);
+    });
+}
+
+- (void)_cfNormalize:(CFStringNormalizationForm)form
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringNormalize(string, form);
+    });
+}
+
+- (void)_cfPad:(CFStringRef)pad length:(uint32_t)length padIndex:(uint32_t)index
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringPad(string, pad, length, index);
+    });
+}
+
+- (void)_cfTrim:(CFStringRef)trimmed
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringTrim(string, trimmed);
+    });
+}
+
+- (void)_cfTrimWS
+{
+    Change(self, ^(CFMutableStringRef string) {
+      CFStringTrimWhitespace(string);
+    });
 }
 
 @end

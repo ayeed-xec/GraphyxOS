@@ -17,8 +17,6 @@ typedef struct _NSRange {
 
 typedef NSRange *NSRangePointer;
 
-static const NSRange NSMakeRangeZero = {0, 0};
-
 static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) NS_AVAILABLE_MAC(10.0)
 {
     NSRange r;
@@ -54,7 +52,7 @@ static inline NSRange NSUnionRange(NSRange range1, NSRange range2) NS_AVAILABLE_
 
 static inline NSRange NSIntersectionRange(NSRange range1, NSRange range2) NS_AVAILABLE_MAC(10.0)
 {
-    NSRange range = NSMakeRangeZero;
+    NSRange range = {0, 0};
     NSUInteger start = range1.location > range2.location ? range1.location : range2.location;
     NSUInteger max1 = NSMaxRange(range1);
     NSUInteger max2 = NSMaxRange(range2);
