@@ -79,16 +79,23 @@ writes relative (small) method lists, class stubs for Swift and constant strings
 - `/bin/objc` of the `userland` image (`Tests/images/userland/objc*.m`): classes, messages,
   memory, ARC, exceptions, blocks, libdispatch objects, and a plugin that `dlopen` loads. It
   runs on both targets in `Tests/boot/smoke-userland.sh`.
+- `/bin/bridge` of the same image (`bridge.m`, `bridge-arc.m`): CF objects in messages, objects in
+  CF functions and collections, blocks and queues as objects, weak references, forwarding,
+  exceptions and run loop pools (ADR-272).
+- `Tests/boot/smoke-objc.sh`: Apple's own suite, `Libraries/objc4/test`, on both targets (ADR-271).
+  `Tools/objctest` compiles its 202 tests against the SDK and `Tests/images/objc-suite` runs and
+  judges them on GRAPHYX. `Tests/conformance/objc4/known-failures.txt` names each test that cannot
+  pass, or that would run for hours in the emulator, with the reason.
 - `Tools/ci/objc-exports.sh`: the export list, the library and the link stub agree.
 
 ## Checklist
 
 - [x] **O1** `wp/objc-runtime`: the library builds and loads on both targets, in every process;
   libclosure with its classes and libdispatch with its object model; first tests.
-- [ ] **O2** `wp/objc-2-suite`: Apple's own suite (`Libraries/objc4/test`, `test.pl`) on
+- [x] **O2** `wp/objc-2-suite`: Apple's own suite (`Libraries/objc4/test`) on
   GRAPHYX, with a named list of the tests that cannot run and why. The run fails when another is
   skipped, or when a listed one passes.
-- [ ] **O3** `wp/objc-3-neighbours`: the libraries beside it: `OS_object` under ARC and in
+- [x] **O3** `wp/objc-3-neighbours`: the libraries beside it: `OS_object` under ARC and in
   collections, blocks as objects, CoreFoundation's bridge (`CF_IS_OBJC`,
   `__CFConstantStringClassReference`), and tests of each.
 - [ ] **O4** `wp/objc-4-speed`: cycles of a cached and an uncached message, retain and release,
@@ -96,7 +103,12 @@ writes relative (small) method lists, class stubs for Swift and constant strings
 
 ## Open points
 
-- Behaviour of bridged objects that needs Foundation's classes (`__NSCFString` and the like) waits
-  for Foundation. CoreFoundation alone has no class to answer with.
+- The public classes (`NSString`, `NSNumber`, `NSArray`, ...) wait for Foundation. Until then the
+  class of a CF object is `__NSCFType` or one below it, and answers what every object does, not
+  `-length` or `-count`. Which library of macOS has which class, and the classes between, are to be
+  read on a Mac.
+- `-forwardInvocation:` needs `NSInvocation` and `NSMethodSignature`, which come with Foundation.
+  A message is forwarded to `-forwardingTargetForSelector:`, or raises the exception.
+- An exception has no `callStackReturnAddresses`.
 - The shared cache's precomputed tables (`objc_opt`) are absent, as there is no shared cache. The
   runtime then builds its tables at launch.

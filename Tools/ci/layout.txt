@@ -198,6 +198,7 @@ part  Tools/kernelcache
 comp  Tools/mig
 comp  Tools/xnu-setup
 part  Tools/forge
+part  Tools/objctest
 part  Tools/tcsign
 group Tools/toolchain
 part  Tools/toolchain/buildtools
@@ -215,6 +216,7 @@ dir   Tests
 part  Tests/apps
 part  Tests/boot
 dir   Tests/conformance
+part  Tests/conformance/objc4
 part  Tests/fixtures
 part  Tests/gates
 part  Tests/host

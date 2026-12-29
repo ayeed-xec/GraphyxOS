@@ -203,6 +203,7 @@ graphyx/
 │   ├── ci/                       the gates
 │   ├── forge/                       the build orchestrator
 │   ├── kernelcache/              the boot collection builder (ADR-84)
+│   ├── objctest/                   compiles Apple's tests of objc4 (ADR-271)
 │   ├── tcsign/                     the build-time trust cache signer (ADR-165)
 │   ├── mig/  iig/                generators (mig's build is in Manifests/mig)
 │   ├── xnu-setup/                the host tools xnu's build runs: setsegname,
@@ -242,6 +243,8 @@ Rules that keep it clean:
 - C for the kernel, Mach and BSD layers, CoreFoundation, CoreGraphics, libc.
 - Objective-C (objc4 ABI) for Foundation, AppKit and the private frameworks.
 - Swift for SwiftUI and the newer frameworks, against the swift.org runtime.
+- C for daemons, commands, and the tools and tests that belong to the system; Rust only in the
+  build tools that already use it (ADR-271).
 - Every adopted tree has a `PROVENANCE`: upstream URL, tag, commit, license,
   and the list of local changes. `forge vendors check` holds the tree to its pin.
 - New code written for GRAPHYX is BSD-2-Clause.

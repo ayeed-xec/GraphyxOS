@@ -199,6 +199,10 @@ runs on three architectures.
 
 APFS (S19) is written in C, not Rust: ADR-117 supersedes this paragraph.
 
+**Amended by ADR-271 (2026-12-28, owner's decision):** what runs on GRAPHYX, or makes or judges
+what runs there, is in the language Apple would use, and new tools are no longer in Rust. The two
+that are, `forge` and `kernelcache`, stay as they are.
+
 
 ### ADR-16 — Fonts
 
@@ -5188,6 +5192,79 @@ and blocks a C library makes unusable as objects, and is not the ABI. Building a
 iOS layout and keeping classes below 64 GB would work until the first library above it.
 
 *Not yet:* arm64e, the tables of the shared cache, and the start of both.
+
+### ADR-271 — Languages follow Apple, and how Apple's objc4 tests run
+
+**Accepted (2026-12-28, owner's decision on the language).** It amends ADR-15.
+
+*The rule.* New code is in the language Apple uses for the same part of macOS.
+
+- C for the kernel, the BSD layer, system libraries, daemons, command-line programs, and the tests
+  and tools that belong to them. Objective-C where the interface is one of classes, C++ where
+  Apple's is C++ (dyld, libc++abi, IOKit), Swift for the frameworks that are Swift on macOS.
+- Rust stays in the two build tools that use it, `forge` and `kernelcache`. They run on the
+  build machine only and never ship.
+- A test of the system uses the system: `posix_spawn`, `regcomp`, Mach. It does not
+  bring a runtime or library of its own that hides a fault.
+- Code that Apple publishes is built, not rewritten. Code that Apple does not publish is written to
+  the public interface and to the pattern of the parts around it.
+
+*The tests of objc4.* `Libraries/objc4/test` has 202 of them, and a driver, `test.pl`. The driver
+needs Xcode and Perl, and ADR-40 keeps Perl out of our scripts. Its work is divided:
+
+- `Tools/objctest`, a C program on the build machine, like `mkapfs` and `tcsign`, reads the
+  directives in the comments of the tests (`TEST_CONFIG`, `TEST_BUILD`, ...) by the rules of
+  `test.pl` and compiles each test in each configuration it has: with and without ARC, in C, C++,
+  Objective-C and Objective-C++. The compiler gets the SDK that `forge sdk` makes, so the
+  SDK is tested as well.
+- `Tests/images/objc-suite`, a C program and process 1 of its volume, runs them and judges what
+  they write. Their patterns are for Perl; the enhanced expressions of macOS's `regcomp`
+  have what they use, but for two bracket expressions that the program puts in POSIX's words.
+- `Tests/conformance/objc4/known-failures.txt` names each test that cannot pass yet, with the
+  reason. The run fails when another test fails or runs in no configuration, and when a listed one
+  passes, so the list can only be true. A test that would run for hours in the emulator, or whose
+  result there is luck, is on it as `not-run`: it is built and not run.
+
+*Alternatives considered.* Running `test.pl` itself: an exception to the rule on Perl, and stand-ins
+for `xcrun`, `xcodebuild` and `codesign`. A driver in Rust: one more tool in a language that nothing
+around it uses. Judging the serial log on the build machine: the log also holds the kernel's lines,
+and the volume then could not tell by its exit status how the run went.
+
+### ADR-272 — CoreFoundation is built for the Objective-C runtime
+
+**Accepted (2026-12-29).** It completes ADR-175 and ADR-198 for Objective-C.
+
+*What macOS has.* Every CF object is an Objective-C object, and a CF function takes an object of a
+bridged class. The pin (ADR-174) keeps the structure: 171 functions first ask whether the
+object is of another class and, if so, send it a message. Its build for macOS is
+`DEPLOYMENT_RUNTIME_OBJC`; what the publication left out are the macros behind those calls, and the
+classes.
+
+*Decision.*
+
+- CoreFoundation is compiled as Objective-C with `DEPLOYMENT_RUNTIME_OBJC=1`. That also drops what
+  only Linux has: the XDG directories and FHS bundles, with nine exports.
+- The macros are in patch `0010`. An object belongs to CoreFoundation when its class is the one its
+  type is registered with, or that of a constant string. The test is a load and a compare.
+- `__CFInitialize` gives every type a class before it makes an object. The pin names
+  `__NSCFType`, `__NSCFNumber`, `__NSCFBoolean` and `NSNull`. `___CFConstantStringClassReference` is
+  another name of the class `__NSCFConstantString`, as the pin's `DarwinSymbolAliases` does for
+  Swift, so the constant strings of every program are objects.
+- What the sources of Apple below leave to CoreFoundation is done here: `NSBlock` above the
+  classes of libclosure (its `data.m`), the end of a block's weak references (`_Block_use_RR2`,
+  a no-op in libdispatch's `object.m` for a process with libSystem alone), and the methods that
+  libobjc's `NSObject.mm` marks "Replaced by CF": descriptions, unknown selectors.
+- An unknown selector goes to `-forwardingTargetForSelector:` with the registers of the call
+  (`CFForwarding.S`), or raises an `NSException`.
+- A CF object that ends goes through `objc_destructInstance`, which clears weak references and
+  associated objects.
+- The run loop has a pool around each callout, as the pin's `_perCalloutARP` says.
+
+*Alternatives considered.* Registering a type's class only when Foundation loads leaves a process
+with CoreFoundation alone without objects, and changes the class of living ones. Stub classes
+named `NSString` and so on would tell programs that methods exist which do not.
+
+*Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 

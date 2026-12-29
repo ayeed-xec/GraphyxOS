@@ -8,7 +8,10 @@
 #ifndef OBJC_COMPILER_PTRAUTH_H
 #define OBJC_COMPILER_PTRAUTH_H
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wgnu-include-next"
 #include_next <ptrauth.h>
+#pragma clang diagnostic pop
 
 #if !__has_feature(ptrauth_calls)
 #define __ptrauth_objc_method_list_imp

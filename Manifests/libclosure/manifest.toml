@@ -5,9 +5,8 @@
 # tree (libclosure-96). Builds for both targets.
 # runtime.cpp is patched to replace its use of libc++'s std::pair, std::make_pair
 # and std::tie with a local two-field struct; libc++ is not vendored (ADR-104).
-# HAVE_OBJC=0 until objc4 is built (ADR-184): the six block classes are then
-# the zeroed data of data.c, which Foundation would link into real classes, and
-# data.m stays out. Libc loads libmalloc, which loads this, so Libc is linked
+# The block classes are data.m's (ADR-270), and CoreFoundation puts NSBlock above
+# them (ADR-272). Libc loads libmalloc, which loads this, so Libc is linked
 # upward.
 
 name    = "libclosure"

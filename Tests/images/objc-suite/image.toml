@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-objc.sh: Apple's tests of the Objective-C runtime
+# (ADR-271). Tools/objctest compiles them, and `forge image --add` puts them at /objc4.
+volume     = "ObjC"
+compress   = true
+# The tests load these; nothing that forge builds for this volume does.
+components = ["dyld", "objc4", "objc4-trampolines", "libcxx"]
+
+[programs]
+"/sbin/launchd"     = "test-objc-suite"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+
+[directories]
+"/dev"               = "755"
+"/private/etc"       = "755"
+"/private/tmp"       = "1777"
+"/private/var/empty" = "755"
+"/private/var/root"  = "750"
+"/private/var/tmp"   = "1777"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+"/usr/lib/libSystem.dylib" = "libSystem.B.dylib"
+"/usr/lib/libc++.dylib"    = "libc++.1.dylib"
+"/usr/lib/libobjc.dylib"   = "libobjc.A.dylib"
