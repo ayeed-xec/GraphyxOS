@@ -69,7 +69,8 @@ enum {
 /* CTRL */
 #define E82574_CTRL_FD 0x00000001u
 #define E82574_CTRL_SLU 0x00000040u
-#define E82574_CTRL_SPEED_MASK 0x00000300u
+#define E82574_CTRL_FRCSPD 0x00000800u /* speed is forced, not negotiated */
+#define E82574_CTRL_FRCDPX 0x00001000u /* duplex is forced, not negotiated */
 #define E82574_CTRL_RST 0x04000000u
 #define E82574_CTRL_VME 0x40000000u
 
@@ -137,8 +138,15 @@ enum {
 #define E82574_RXD_ERR_CE 0x01u
 #define E82574_RXD_ERR_SE 0x02u
 #define E82574_RXD_ERR_SEQ 0x04u
-#define E82574_RXD_ERR_CXE 0x08u
-#define E82574_RXD_ERR_ACK 0x10u
+#define E82574_RXD_ERR_CXE 0x10u
+#define E82574_RXD_ERR_TCPE 0x20u
+#define E82574_RXD_ERR_IPE 0x40u
+#define E82574_RXD_ERR_RXE 0x80u
+/* The frame itself is damaged. A wrong checksum in it (TCPE, IPE) is not that: the
+   stack checks it, and a capture has to see it. */
+#define E82574_RXD_ERR_FRAME                                                                       \
+    (E82574_RXD_ERR_CE | E82574_RXD_ERR_SE | E82574_RXD_ERR_SEQ | E82574_RXD_ERR_CXE |             \
+     E82574_RXD_ERR_RXE)
 
 /* Transmit descriptor command bits and descriptor types. */
 #define E82574_TXD_CMD_EOP 0x01u
@@ -150,6 +158,10 @@ enum {
 #define E82574_TXD_CMD_VLE 0x40u
 #define E82574_TXD_CMD_IDE 0x80u
 #define E82574_TXD_STAT_DD 0x01u
+#define E82574_TXD_POPTS_IXSM 0x00000100u /* insert the IPv4 checksum */
+#define E82574_TXD_POPTS_TXSM 0x00000200u /* insert the TCP or UDP checksum */
+#define E82574_TXD_TUCMD_TCP 0x01000000u
+#define E82574_TXD_TUCMD_IPV4 0x02000000u
 #define E82574_TXD_DTYP_D 0x00100000u
 #define E82574_TXD_DTYP_C 0x00000000u
 
@@ -178,19 +190,12 @@ enum {
 
 /*
  * Host interface. Every callback not marked optional is required. Offsets are
- * byte offsets in BAR0; msix_* addresses the MSI-X table by (entry, dword 0..3)
- * of the table the PCI capability points at, so the core never assumes which
- * BAR the table is in.
+ * byte offsets in BAR0.
  */
 struct e82574_host {
     void *ctx;
     uint32_t (*read32)(void *ctx, uint32_t offset);
     void (*write32)(void *ctx, uint32_t offset, uint32_t value);
-    uint32_t (*cfg_read32)(void *ctx, uint32_t offset);                             /* optional */
-    void (*cfg_write32)(void *ctx, uint32_t offset, uint32_t value);                /* optional */
-    uint32_t (*msix_read32)(void *ctx, uint32_t entry, uint32_t word);              /* optional */
-    void (*msix_write32)(void *ctx, uint32_t entry, uint32_t word, uint32_t value); /* optional */
-    uint64_t (*dma_address)(void *ctx, const void *ptr, size_t len);
     uint32_t (*now_ms)(void *ctx);
     void (*delay_ms)(void *ctx, uint32_t ms); /* optional */
     void (*dma_wmb)(void *ctx);               /* optional */
@@ -238,10 +243,10 @@ struct e82574_tx_pkt {
     /* Checksum context, used when E82574_TX_F_IPV4_CSUM / L4_CSUM is set. */
     uint8_t ip_css;
     uint8_t ip_cso;
-    uint16_t ip_cse;
+    uint16_t ip_cse; /* the first byte after the header */
     uint8_t l4_css;
     uint8_t l4_cso;
-    uint16_t l4_cse; /* 0 means the end of the frame */
+    uint16_t l4_cse; /* the first byte after the data, 0 for the end of the frame */
 };
 
 struct e82574_rx {
@@ -286,14 +291,8 @@ struct e82574 {
     uint32_t tx_timeout_ms;
     uint32_t tx_since_ms;
     uint32_t last_link; /* bit0 up, bit1 full, bits 8.. speed */
-    uint32_t msi_cap;   /* config offset of the MSI-X capability, 0 if none */
-    uint32_t msi_table_bir;
-    uint32_t msi_table_offset;
-    uint16_t msi_vectors;
     uint16_t itr;
     uint16_t rdtr;
-    uint64_t msi_addr;
-    uint32_t msi_data;
     bool started;
     bool gone;
     bool failed;
@@ -302,14 +301,17 @@ struct e82574 {
     bool promisc;
     bool allmulti;
     bool vlan_enabled;
-    bool msix_enabled;
-    bool irq_mask;
+    bool msix;        /* causes go to message vector 0 (IVAR) */
+    bool irq_enabled; /* causes may interrupt */
     struct e82574_stats stats;
 };
 
 int e82574_init(struct e82574 *c, const struct e82574_host *host);
 void e82574_fini(struct e82574 *c);
 int e82574_reset(struct e82574 *c);
+/* Bring the link up without the rings: a link change is reported, and nothing is
+   received or sent. e82574_start and e82574_stop come on top of it. */
+int e82574_link_start(struct e82574 *c);
 int e82574_start(struct e82574 *c, const struct e82574_config *cfg);
 int e82574_stop(struct e82574 *c);
 int e82574_recover(struct e82574 *c);
@@ -322,12 +324,9 @@ int e82574_set_all_multicast(struct e82574 *c, bool allmulti);
 int e82574_set_multicast(struct e82574 *c, const uint8_t (*macs)[6], size_t count);
 int e82574_set_multicast_offset(struct e82574 *c, uint8_t mo);
 int e82574_set_vlan(struct e82574 *c, bool enable, const uint16_t *vids, size_t nvids);
-int e82574_enable_msix(struct e82574 *c, uint64_t addr, uint32_t data);
-int e82574_disable_msix(struct e82574 *c);
-bool e82574_msix_enabled(const struct e82574 *c);
-uint16_t e82574_msix_vectors(const struct e82574 *c);
-uint32_t e82574_msix_table_offset(const struct e82574 *c);
-uint32_t e82574_msix_table_bir(const struct e82574 *c);
+/* Whether the host gave the card an MSI-X vector. The capability and the vector table
+   are the host's PCI code's; the core routes every cause to vector 0. */
+int e82574_set_msix(struct e82574 *c, bool msix);
 int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_1024ns);
 int e82574_irq_enable(struct e82574 *c, bool enable);
 uint32_t e82574_interrupt(struct e82574 *c);

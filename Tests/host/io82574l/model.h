@@ -30,6 +30,7 @@ struct model_tx_pkt {
     uint16_t vlan;
     bool vlan_valid;
     bool csum_ctx;
+    uint32_t options; /* POPTS of the first data descriptor */
     uint32_t ip_info;
     uint32_t tcp_info;
     uint32_t context_count;
@@ -58,8 +59,6 @@ struct model_held_tx {
 struct e82574_model {
     uint32_t regs[0x20000 / 4];
     uint16_t eeprom[MODEL_EEPROM_WORDS];
-    uint32_t msix[32][4];
-    uint32_t cfg_cap[16];
     uint32_t pending_icr;
     uint32_t ims;
     uint32_t eerd;
@@ -67,14 +66,12 @@ struct e82574_model {
     uint32_t rx_hw;
     uint32_t tx_hw;
     bool removed;
-    bool msix_enabled;
     bool tx_hang;
     bool tx_hold_next;
     bool link_up;
     bool link_full;
     uint8_t link_speed_code;
     uint32_t irq_count;
-    uint32_t irq_vector;
     uint32_t tx_bad;
     uint32_t rx_bad;
     struct model_tx_pkt tx[MODEL_MAX_PKTS];
@@ -84,6 +81,7 @@ struct e82574_model {
     uint16_t tx_cur_vlan;
     bool tx_cur_vlan_valid;
     bool tx_cur_ctx;
+    uint32_t tx_cur_options;
     uint32_t tx_cur_ip;
     uint32_t tx_cur_tcp;
     uint32_t tx_cur_ctx_count;

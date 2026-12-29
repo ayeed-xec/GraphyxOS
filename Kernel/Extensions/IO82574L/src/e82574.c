@@ -12,8 +12,8 @@
 #define E82574_TCTL_COLD 64u
 #define E82574_RING_DESC_SIZE 16u
 #define E82574_MAX_DESC_BYTES (E82574_RING_DESCS_MAX * 16u)
-#define E82574_PCI_CAP_PTR 0x34u
-#define E82574_PCI_CAP_MSIX 0x11u
+/* RxQ0, RxQ1, TxQ0, TxQ1 and other causes: vector 0, with the valid bit of each. */
+#define E82574_IVAR_VECTOR0 0x00088888u
 
 static uint16_t get_le16(const uint8_t *p)
 {
@@ -228,37 +228,55 @@ static int read_eeprom_mac(struct e82574 *c, uint8_t mac[6])
     return E82574_OK;
 }
 
-static void msix_set_word(struct e82574 *c, uint32_t entry, uint32_t word, uint32_t value)
+/* The causes that may interrupt: the link's alone until the rings run. */
+static uint32_t irq_causes(const struct e82574 *c)
 {
-    if (c->host.msix_write32 != NULL)
-        c->host.msix_write32(c->host.ctx, entry, word, value);
+    uint32_t causes = c->started ? E82574_IRQ_MASK : E82574_ICR_LSC;
+
+    if (c->msix)
+        causes |= c->started ? E82574_ICR_MSIX_MASK : E82574_ICR_MSIX_OTHER;
+    return causes;
 }
 
-static int msix_apply(struct e82574 *c)
+static int irq_apply(struct e82574 *c)
 {
-    uint32_t w0;
-    uint32_t msg;
+    int err = reg_wr(c, E82574_REG_IMC, 0xFFFFFFFFu);
 
-    if (c->msi_cap == 0 || c->host.cfg_read32 == NULL || c->host.cfg_write32 == NULL)
-        return E82574_ERR_NOSYS;
-    w0 = c->host.cfg_read32(c->host.ctx, c->msi_cap);
-    if (w0 == E82574_GONE_VALUE) {
-        c->gone = true;
-        c->started = false;
-        return E82574_ERR_NODEV;
+    if (err != E82574_OK || !c->irq_enabled)
+        return err;
+    return reg_wr(c, E82574_REG_IMS, irq_causes(c));
+}
+
+/* What a reset clears and the host set once: the routing and the moderation. */
+static int irq_restore(struct e82574 *c)
+{
+    int err;
+
+    if (c->msix) {
+        err = reg_wr(c, E82574_REG_IVAR, E82574_IVAR_VECTOR0);
+        if (err != E82574_OK)
+            return err;
     }
-    msg = (w0 >> 16) & 0xFFFFu;
-    msg = (msg & 0x07FFu) | 0x8000u;
-    c->host.cfg_write32(c->host.ctx, c->msi_cap, (w0 & 0xFFFFu) | (msg << 16));
-    msix_set_word(c, 0, 0, (uint32_t)(c->msi_addr & 0xFFFFFFFFu));
-    msix_set_word(c, 0, 1, (uint32_t)(c->msi_addr >> 32));
-    msix_set_word(c, 0, 2, c->msi_data);
-    msix_set_word(c, 0, 3, 0);
-    /* IVAR: INT_Alloc[0..4] = RxQ0, RxQ1, TxQ0, TxQ1, Other; each nibble is a
-       3-bit vector number and a valid bit at bit 3. Only table entry 0 is
-       programmed, so every cause is routed to vector 0 (0x00088888). */
-    (void)reg_wr(c, E82574_REG_IVAR, 0x00088888u);
-    return E82574_OK;
+    err = reg_wr(c, E82574_REG_ITR, c->itr);
+    if (err != E82574_OK)
+        return err;
+    return reg_wr(c, E82574_REG_RDTR, c->rdtr);
+}
+
+/* The PHY negotiates; the MAC follows it. */
+static int link_up(struct e82574 *c)
+{
+    uint32_t ctrl;
+    int err;
+
+    err = reg_rd(c, E82574_REG_CTRL, &ctrl);
+    if (err != E82574_OK)
+        return err;
+    ctrl &= ~(E82574_CTRL_FRCSPD | E82574_CTRL_FRCDPX | E82574_CTRL_VME);
+    ctrl |= E82574_CTRL_SLU;
+    if (c->vlan_enabled)
+        ctrl |= E82574_CTRL_VME;
+    return reg_wr(c, E82574_REG_CTRL, ctrl);
 }
 
 static uint32_t rctl_value(const struct e82574 *c)
@@ -380,12 +398,7 @@ static int hw_reset(struct e82574 *c)
     c->started = false;
     c->failed = false;
 
-    if (c->msix_enabled) {
-        err = msix_apply(c);
-        if (err != E82574_OK)
-            return err;
-    }
-    return E82574_OK;
+    return irq_restore(c);
 }
 
 static uint8_t *rx_desc_ptr(struct e82574 *c, uint32_t idx)
@@ -426,15 +439,12 @@ static int write_filters(struct e82574 *c)
     return E82574_OK;
 }
 
-static uint32_t irq_mask_value(const struct e82574 *c);
-
 static int program_rings(struct e82574 *c)
 {
     uint32_t i;
     uint16_t rdt;
     uint32_t rlen = (uint32_t)c->cfg.rx_descs * E82574_RING_DESC_SIZE;
     uint32_t tlen = (uint32_t)c->cfg.tx_descs * E82574_RING_DESC_SIZE;
-    uint32_t ctrl;
     uint32_t tctl;
     int err;
 
@@ -483,8 +493,7 @@ static int program_rings(struct e82574 *c)
     err = reg_wr(c, E82574_REG_TIPG, E82574_TIPG_DEFAULT);
     if (err != E82574_OK)
         return err;
-    ctrl = E82574_CTRL_SLU | (c->vlan_enabled ? E82574_CTRL_VME : 0u);
-    err = reg_wr(c, E82574_REG_CTRL, ctrl);
+    err = link_up(c);
     if (err != E82574_OK)
         return err;
     err = reg_wr(c, E82574_REG_RCTL, rctl_value(c));
@@ -501,19 +510,9 @@ static int program_rings(struct e82574 *c)
 
     dma_wmb(c);
     c->started = true;
-    if (c->irq_mask) {
-        err = reg_wr(c, E82574_REG_IMS, irq_mask_value(c));
-        if (err != E82574_OK)
-            return err;
-        err = reg_wr(c, E82574_REG_IMC, 0);
-        if (err != E82574_OK)
-            return err;
-    }
-    else {
-        err = reg_wr(c, E82574_REG_IMC, 0xFFFFFFFFu);
-        if (err != E82574_OK)
-            return err;
-    }
+    err = irq_apply(c);
+    if (err != E82574_OK)
+        return err;
     return refresh_link(c);
 }
 
@@ -599,6 +598,7 @@ int e82574_set_mac(struct e82574 *c, const uint8_t mac[6])
     if (err != E82574_OK)
         return err;
     memcpy(c->mac, mac, 6);
+    memcpy(c->cfg.mac, mac, 6); /* a reset keeps it */
     return E82574_OK;
 }
 
@@ -758,107 +758,14 @@ int e82574_set_vlan(struct e82574 *c, bool enable, const uint16_t *vids, size_t 
     return reg_wr(c, E82574_REG_RCTL, rctl_value(c));
 }
 
-int e82574_enable_msix(struct e82574 *c, uint64_t addr, uint32_t data)
+int e82574_set_msix(struct e82574 *c, bool msix)
 {
-    uint32_t ptr;
-    uint32_t i;
-    uint32_t w0 = 0;
-    uint32_t w1;
-    uint32_t msg;
-    uint32_t nvec;
-    uint32_t bir;
-    uint32_t offset;
-    int err;
-
     if (c == NULL)
         return E82574_ERR_INVAL;
     if (c->gone)
         return E82574_ERR_NODEV;
-    if (c->host.cfg_read32 == NULL || c->host.cfg_write32 == NULL || c->host.msix_read32 == NULL ||
-        c->host.msix_write32 == NULL)
-        return E82574_ERR_NOSYS;
-    ptr = c->host.cfg_read32(c->host.ctx, E82574_PCI_CAP_PTR);
-    if (ptr == E82574_GONE_VALUE) {
-        c->gone = true;
-        return E82574_ERR_NODEV;
-    }
-    ptr &= 0xFCu;
-    for (i = 0; i < 48 && ptr >= 0x40u; i++) {
-        w0 = c->host.cfg_read32(c->host.ctx, ptr);
-        if (w0 == E82574_GONE_VALUE) {
-            c->gone = true;
-            return E82574_ERR_NODEV;
-        }
-        if ((w0 & 0xFFu) == E82574_PCI_CAP_MSIX)
-            break;
-        ptr = (w0 >> 8) & 0xFCu;
-    }
-    if (i == 48 || ptr < 0x40u || (w0 & 0xFFu) != E82574_PCI_CAP_MSIX)
-        return E82574_ERR_NOSYS;
-    msg = (w0 >> 16) & 0xFFFFu;
-    nvec = (msg & 0x07FFu) + 1u;
-    if (nvec == 0 || nvec > 32)
-        return E82574_ERR_INVAL;
-    w1 = c->host.cfg_read32(c->host.ctx, ptr + 4u);
-    bir = w1 & 0x7u;
-    offset = w1 & ~0x7u;
-    c->msi_cap = ptr;
-    c->msi_vectors = (uint16_t)nvec;
-    c->msi_table_bir = bir;
-    c->msi_table_offset = offset;
-    c->msi_addr = addr;
-    c->msi_data = data;
-    err = msix_apply(c);
-    if (err != E82574_OK)
-        return err;
-    c->msix_enabled = true;
-    return E82574_OK;
-}
-
-int e82574_disable_msix(struct e82574 *c)
-{
-    uint32_t w0;
-    uint32_t msg;
-
-    if (c == NULL)
-        return E82574_ERR_INVAL;
-    if (c->gone)
-        return E82574_ERR_NODEV;
-    if (!c->msix_enabled || c->msi_cap == 0)
-        return E82574_OK;
-    msix_set_word(c, 0, 3, 1);
-    if (c->host.cfg_read32 != NULL && c->host.cfg_write32 != NULL) {
-        w0 = c->host.cfg_read32(c->host.ctx, c->msi_cap);
-        if (w0 == E82574_GONE_VALUE) {
-            c->gone = true;
-            return E82574_ERR_NODEV;
-        }
-        msg = (w0 >> 16) & 0xFFFFu;
-        msg &= ~0x8000u;
-        c->host.cfg_write32(c->host.ctx, c->msi_cap, (w0 & 0xFFFFu) | ((msg & 0xFFFFu) << 16));
-    }
-    c->msix_enabled = false;
-    return E82574_OK;
-}
-
-bool e82574_msix_enabled(const struct e82574 *c)
-{
-    return c != NULL && c->msix_enabled;
-}
-
-uint16_t e82574_msix_vectors(const struct e82574 *c)
-{
-    return c != NULL ? c->msi_vectors : 0;
-}
-
-uint32_t e82574_msix_table_offset(const struct e82574 *c)
-{
-    return c != NULL ? c->msi_table_offset : 0;
-}
-
-uint32_t e82574_msix_table_bir(const struct e82574 *c)
-{
-    return c != NULL ? c->msi_table_bir : 0;
+    c->msix = msix;
+    return reg_wr(c, E82574_REG_IVAR, msix ? E82574_IVAR_VECTOR0 : 0);
 }
 
 int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_1024ns)
@@ -877,14 +784,17 @@ int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_10
     return reg_wr(c, E82574_REG_RDTR, (uint32_t)rdtr_1024ns);
 }
 
-static uint32_t irq_mask_value(const struct e82574 *c)
+int e82574_irq_enable(struct e82574 *c, bool enable)
 {
-    if (c->msix_enabled)
-        return E82574_IRQ_MASK | E82574_ICR_MSIX_MASK;
-    return E82574_IRQ_MASK;
+    if (c == NULL)
+        return E82574_ERR_INVAL;
+    if (c->gone)
+        return E82574_ERR_NODEV;
+    c->irq_enabled = enable;
+    return irq_apply(c);
 }
 
-int e82574_irq_enable(struct e82574 *c, bool enable)
+int e82574_link_start(struct e82574 *c)
 {
     int err;
 
@@ -892,19 +802,13 @@ int e82574_irq_enable(struct e82574 *c, bool enable)
         return E82574_ERR_INVAL;
     if (c->gone)
         return E82574_ERR_NODEV;
-    c->irq_mask = enable;
-    if (c->started) {
-        if (enable) {
-            err = reg_wr(c, E82574_REG_IMS, irq_mask_value(c));
-            if (err != E82574_OK)
-                return err;
-            return reg_wr(c, E82574_REG_IMC, 0);
-        }
-        err = reg_wr(c, E82574_REG_IMC, 0xFFFFFFFFu);
-        if (err != E82574_OK)
-            return err;
-    }
-    return E82574_OK;
+    err = link_up(c);
+    if (err != E82574_OK)
+        return err;
+    err = irq_apply(c);
+    if (err != E82574_OK)
+        return err;
+    return refresh_link(c);
 }
 
 int e82574_start(struct e82574 *c, const struct e82574_config *cfg)
@@ -918,8 +822,6 @@ int e82574_start(struct e82574 *c, const struct e82574_config *cfg)
     if (!cfg_valid(cfg))
         return E82574_ERR_INVAL;
     c->cfg = *cfg;
-    c->promisc = false;
-    c->allmulti = false;
     err = hw_reset(c);
     if (err != E82574_OK)
         return err;
@@ -950,7 +852,7 @@ int e82574_stop(struct e82574 *c)
     c->rx_busy = false;
     c->rx_held = 0;
     c->started = false;
-    return E82574_OK;
+    return irq_apply(c);
 }
 
 int e82574_recover(struct e82574 *c)
@@ -1016,14 +918,16 @@ uint32_t e82574_interrupt(struct e82574 *c)
         return E82574_EV_GONE;
     if (err != E82574_OK || icr == 0)
         return 0;
-    /* Reading ICR clears it; writing the old value back could clear an
-       interrupt that arrived after the read. */
+    /* With MSI-X a read leaves ICR as it is, and a cause that stays set does not
+       interrupt again. The causes are cleared before the work they stand for is
+       looked at, so one that arrives from here on is either seen now or
+       interrupts again. */
+    if (reg_wr(c, E82574_REG_ICR, icr) != E82574_OK)
+        return E82574_EV_GONE;
     if ((icr & (E82574_ICR_TXDW | E82574_ICR_TXQE | E82574_ICR_TXQ0 | E82574_ICR_TXQ1)) != 0)
         ev |= E82574_EV_TX;
     if ((icr & (E82574_ICR_RXT0 | E82574_ICR_RXQ0 | E82574_ICR_RXQ1)) != 0)
         ev |= E82574_EV_RX;
-    if ((icr & E82574_ICR_MSIX_OTHER) != 0 && (icr & ~E82574_ICR_MSIX_MASK) == 0)
-        ev |= E82574_EV_ERROR;
     if ((icr & E82574_ICR_RXO) != 0) {
         c->stats.rx_overflows++;
         ev |= E82574_EV_ERROR;
@@ -1132,13 +1036,18 @@ int e82574_tx_submit(struct e82574 *c, const struct e82574_tx_pkt *pkt, uint32_t
         uint8_t *d = tx_desc_ptr(c, tail);
         uint32_t ip_info = 0;
         uint32_t tcp_info = 0;
-        uint32_t cmd_len = ((uint32_t)E82574_TXD_CMD_DEXT << 24) | (E82574_TXD_DTYP_C << 20);
+        uint32_t cmd_len = ((uint32_t)E82574_TXD_CMD_DEXT << 24) | E82574_TXD_DTYP_C;
 
         if ((pkt->flags & E82574_TX_F_IPV4_CSUM) != 0)
             ip_info = (uint32_t)pkt->ip_css | ((uint32_t)pkt->ip_cso << 8) |
-                      ((uint32_t)pkt->ip_cse << 16);
+                      ((uint32_t)(pkt->ip_cse - 1u) << 16);
+        if ((pkt->flags & E82574_TX_F_IPV4_CSUM) != 0)
+            cmd_len |= E82574_TXD_TUCMD_IPV4;
+        if ((pkt->flags & E82574_TX_F_L4_TCP) != 0)
+            cmd_len |= E82574_TXD_TUCMD_TCP;
         if ((pkt->flags & E82574_TX_F_L4_CSUM) != 0) {
-            l4_cse = pkt->l4_cse == 0 ? total : (uint32_t)pkt->l4_cse;
+            /* The card counts to the last byte itself; 0 is the end of the frame. */
+            l4_cse = pkt->l4_cse == 0 ? 0u : (uint32_t)pkt->l4_cse - 1u;
             tcp_info = (uint32_t)pkt->l4_css | ((uint32_t)pkt->l4_cso << 8) | (l4_cse << 16);
         }
         put_le32(d + 0, ip_info);
@@ -1156,11 +1065,16 @@ int e82574_tx_submit(struct e82574 *c, const struct e82574_tx_pkt *pkt, uint32_t
         uint32_t upper = 0;
         bool last = i + 1u == pkt->nsegs;
 
+        /* The card takes the options from the first data descriptor. */
+        if (i == 0 && (pkt->flags & E82574_TX_F_IPV4_CSUM) != 0)
+            upper |= E82574_TXD_POPTS_IXSM;
+        if (i == 0 && (pkt->flags & E82574_TX_F_L4_CSUM) != 0)
+            upper |= E82574_TXD_POPTS_TXSM;
         if (last) {
             cmd |= E82574_TXD_CMD_EOP | E82574_TXD_CMD_IFCS | E82574_TXD_CMD_RS;
             if ((pkt->flags & E82574_TX_F_VLAN) != 0) {
                 cmd |= E82574_TXD_CMD_VLE;
-                upper = (uint32_t)pkt->vlan << 16;
+                upper |= (uint32_t)pkt->vlan << 16;
             }
         }
         lower = (s->len & 0xFFFFu) | (cmd << 24);
@@ -1189,7 +1103,6 @@ int e82574_tx_clean(struct e82574 *c, uint32_t *descs_reclaimed)
     uint32_t total = 0;
     uint32_t mask;
     uint32_t idx;
-    int err;
 
     if (c == NULL || descs_reclaimed == NULL)
         return E82574_ERR_INVAL;
@@ -1239,9 +1152,10 @@ int e82574_tx_clean(struct e82574 *c, uint32_t *descs_reclaimed)
     }
     if (c->tx_in_use == 0)
         c->tx_pending = false;
+    else if (total != 0)
+        c->tx_since_ms = host_now(c); /* it moves: no hang */
     *descs_reclaimed = total;
-    err = E82574_OK;
-    return err;
+    return E82574_OK;
 }
 
 int e82574_rx_pop(struct e82574 *c, struct e82574_rx *rx)
@@ -1278,10 +1192,11 @@ int e82574_rx_pop(struct e82574 *c, struct e82574_rx *rx)
         errors = d[13];
         len = get_le16(d + 8);
         special = get_le16(d + 14);
-        bad = errors != 0 || (status & E82574_RXD_STAT_EOP) == 0 || len < E82574_FRAME_MIN ||
-              len > E82574_FRAME_MAX || len > c->cfg.rx_buf_size || len > c->cfg.rx_bufs[idx].len;
+        bad = (errors & E82574_RXD_ERR_FRAME) != 0 || (status & E82574_RXD_STAT_EOP) == 0 ||
+              len < E82574_FRAME_MIN || len > E82574_FRAME_MAX || len > c->cfg.rx_buf_size ||
+              len > c->cfg.rx_bufs[idx].len;
         if (bad) {
-            if (errors != 0)
+            if ((errors & E82574_RXD_ERR_FRAME) != 0)
                 c->stats.rx_errors++;
             else
                 c->stats.rx_length_errors++;

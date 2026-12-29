@@ -238,7 +238,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     unsigned int steps = 0;
 
     fz_setup();
-    FZ_REQUIRE(e82574_enable_msix(&f.c, 0xFEE01000ULL, 0x40u) == E82574_OK);
+    FZ_REQUIRE(e82574_set_msix(&f.c, true) == E82574_OK);
     FZ_REQUIRE(e82574_irq_enable(&f.c, true) == E82574_OK);
     FZ_REQUIRE(e82574_start(&f.c, &f.cfg) == E82574_OK);
     prev = *e82574_stats(&f.c);

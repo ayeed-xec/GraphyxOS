@@ -13,6 +13,7 @@
 #define M_REG_ICS 0x000C8u
 #define M_REG_IMS 0x000D0u
 #define M_REG_IMC 0x000D8u
+#define M_REG_IVAR 0x000E4u
 #define M_REG_RCTL 0x00100u
 #define M_REG_RDBAL 0x02800u
 #define M_REG_RDBAH 0x02804u
@@ -86,14 +87,39 @@ int model_map(struct e82574_model *m, uint64_t paddr, void *vaddr, size_t len)
     return -1;
 }
 
-static void model_raise_irq(struct e82574_model *m)
+/* A message goes out when a cause that the mask lets through is newly set, never
+ * for one that is still set, and only over a vector that IVAR gives it (82574
+ * datasheet, interrupts with MSI-X). */
+static void model_set_cause(struct e82574_model *m, uint32_t cause)
 {
-    if ((m->pending_icr & m->ims) == 0)
+    static const uint32_t queues[4] = {0x00100000u, 0x00200000u, 0x00400000u, 0x00800000u};
+    uint32_t ivar = m->regs[M_REG_IVAR / 4u];
+    uint32_t before = m->pending_icr & m->ims;
+    uint32_t fresh;
+    unsigned int i;
+
+    if ((cause & 0x00000044u) != 0)
+        cause |= 0x01000000u; /* link and overrun are "other" causes */
+    m->pending_icr |= cause;
+    fresh = m->pending_icr & m->ims & ~before;
+    if (fresh == 0)
         return;
-    if (m->msix_enabled && (m->msix[0][3] & 1u) == 0) {
-        m->irq_count++;
-        m->irq_vector = 0;
+    if (ivar == 0) {
+        m->irq_count++; /* a legacy interrupt or one message */
+        return;
     }
+    for (i = 0; i < 4; i++) {
+        if ((fresh & queues[i]) != 0 && ((ivar >> (4u * i)) & 8u) != 0)
+            m->irq_count++;
+    }
+    if ((fresh & 0x01000000u) != 0 && ((ivar >> 16) & 8u) != 0)
+        m->irq_count++;
+}
+
+/* What a queue reports: its own cause with MSI-X, the shared one without. */
+static uint32_t model_queue_cause(const struct e82574_model *m, uint32_t shared, uint32_t queue)
+{
+    return m->regs[M_REG_IVAR / 4u] != 0 ? queue : shared;
 }
 
 static void model_do_reset(struct e82574_model *m)
@@ -106,7 +132,6 @@ static void model_do_reset(struct e82574_model *m)
      * does not erase them. */
     m->regs[0x05400u / 4u] = ral;
     m->regs[0x05404u / 4u] = rah;
-    memset(m->msix, 0, sizeof(m->msix));
     m->pending_icr = 0;
     m->ims = 0;
     m->eerd = 0;
@@ -122,57 +147,6 @@ static void model_do_reset(struct e82574_model *m)
     m->tx_cur_ctx_count = 0;
     m->tx_cur_ip = 0;
     m->tx_cur_tcp = 0;
-    m->msix_enabled = false;
-}
-
-static uint32_t model_cfg_read(void *ctx, uint32_t offset)
-{
-    struct e82574_model *m = (struct e82574_model *)ctx;
-    uint32_t msg;
-
-    offset &= ~3u;
-    if (offset == 0x34u)
-        return 0x40u;
-    if (offset == 0x40u) {
-        msg = 4u | (m->msix_enabled ? 0x8000u : 0u);
-        return 0x11u | (msg << 16);
-    }
-    if (offset == 0x44u)
-        return 0x5000u;
-    if (offset < sizeof(m->cfg_cap))
-        return m->cfg_cap[offset / 4u];
-    return 0;
-}
-
-static void model_cfg_write(void *ctx, uint32_t offset, uint32_t value)
-{
-    struct e82574_model *m = (struct e82574_model *)ctx;
-    uint32_t msg;
-
-    offset &= ~3u;
-    if (offset == 0x40u) {
-        msg = (value >> 16) & 0xFFFFu;
-        m->msix_enabled = (msg & 0x8000u) != 0;
-    }
-    if (offset < sizeof(m->cfg_cap))
-        m->cfg_cap[offset / 4u] = value;
-}
-
-static uint32_t model_msix_read(void *ctx, uint32_t entry, uint32_t word)
-{
-    struct e82574_model *m = (struct e82574_model *)ctx;
-
-    if (entry >= 32 || word >= 4)
-        return 0xFFFFFFFFu;
-    return m->msix[entry][word];
-}
-
-static void model_msix_write(void *ctx, uint32_t entry, uint32_t word, uint32_t value)
-{
-    struct e82574_model *m = (struct e82574_model *)ctx;
-
-    if (entry < 32 && word < 4)
-        m->msix[entry][word] = value;
 }
 
 static uint32_t model_read32(void *ctx, uint32_t off)
@@ -193,7 +167,9 @@ static uint32_t model_read32(void *ctx, uint32_t off)
         return m->regs[off / 4u] & ~0x04000000u;
     if (off == M_REG_ICR) {
         uint32_t v = m->pending_icr;
-        m->pending_icr = 0; /* reading ICR clears it (82574 datasheet, ICR) */
+        /* With MSI-X only a write clears it (82574 datasheet, ICR). */
+        if (m->regs[M_REG_IVAR / 4u] == 0)
+            m->pending_icr = 0;
         return v;
     }
     if (off == M_REG_IMS)
@@ -234,8 +210,7 @@ static void model_write32(void *ctx, uint32_t off, uint32_t val)
         return;
     }
     if (off == M_REG_ICS) {
-        m->pending_icr |= val;
-        model_raise_irq(m);
+        model_set_cause(m, val);
         return;
     }
     if (off == M_REG_IMS) {
@@ -251,27 +226,6 @@ static void model_write32(void *ctx, uint32_t off, uint32_t val)
         model_tx_kick(m);
     else if (off == M_REG_RDT)
         model_rx_pump(m);
-}
-
-static uint64_t model_dma_address(void *ctx, const void *ptr, size_t len)
-{
-    struct e82574_model *m = (struct e82574_model *)ctx;
-    size_t i;
-
-    for (i = 0; i < MODEL_MAX_MAP; i++) {
-        const struct model_map *e = &m->maps[i];
-        const uint8_t *p = (const uint8_t *)ptr;
-
-        if (!e->used)
-            continue;
-        if (p >= (const uint8_t *)e->vaddr && p < (const uint8_t *)e->vaddr + e->len) {
-            size_t off = (size_t)(p - (const uint8_t *)e->vaddr);
-            if (len > e->len - off)
-                return 0;
-            return e->paddr + (uint64_t)off;
-        }
-    }
-    return 0;
 }
 
 static uint32_t model_now_ms(void *ctx)
@@ -298,11 +252,6 @@ void model_host(struct e82574_model *m, struct e82574_host *h)
     h->ctx = m;
     h->read32 = model_read32;
     h->write32 = model_write32;
-    h->cfg_read32 = model_cfg_read;
-    h->cfg_write32 = model_cfg_write;
-    h->msix_read32 = model_msix_read;
-    h->msix_write32 = model_msix_write;
-    h->dma_address = model_dma_address;
     h->now_ms = model_now_ms;
     h->delay_ms = model_delay_ms;
 }
@@ -359,8 +308,7 @@ void model_set_link(struct e82574_model *m, bool up, bool full, uint8_t speed_co
     m->link_full = full;
     m->link_speed_code = speed_code;
     if (changed) {
-        m->pending_icr |= 0x00000004u;
-        model_raise_irq(m);
+        model_set_cause(m, 0x00000004u);
     }
 }
 
@@ -382,8 +330,7 @@ int model_complete_held_tx(struct e82574_model *m, uint32_t index)
         return -1;
     upper = m_get32(m->held_tx[index].desc + 12);
     m_put32(m->held_tx[index].desc + 12, upper | 1u);
-    m->pending_icr |= 0x00000001u;
-    model_raise_irq(m);
+    model_set_cause(m, model_queue_cause(m, 0x00000001u, 0x00400000u));
     return 0;
 }
 
@@ -454,6 +401,8 @@ static void model_tx_kick(struct e82574_model *m)
                 m->tx_bad++;
             }
         }
+        if (m->tx_cur_len == len)
+            m->tx_cur_options = (upper >> 8) & 3u;
         if ((cmd & 0x40u) != 0) {
             m->tx_cur_vlan = (uint16_t)((upper >> 16) & 0xFFFFu);
             m->tx_cur_vlan_valid = true;
@@ -467,6 +416,7 @@ static void model_tx_kick(struct e82574_model *m)
                 pkt->vlan = m->tx_cur_vlan;
                 pkt->vlan_valid = m->tx_cur_vlan_valid;
                 pkt->csum_ctx = m->tx_cur_ctx;
+                pkt->options = m->tx_cur_options;
                 pkt->ip_info = m->tx_cur_ip;
                 pkt->tcp_info = m->tx_cur_tcp;
                 pkt->context_count = m->tx_cur_ctx_count;
@@ -492,8 +442,7 @@ static void model_tx_kick(struct e82574_model *m)
             }
             else {
                 m_put32(d + 12, upper | 1u);
-                m->pending_icr |= 0x00000001u;
-                model_raise_irq(m);
+                model_set_cause(m, model_queue_cause(m, 0x00000001u, 0x00400000u));
             }
         }
         m->tx_hw = (m->tx_hw + 1u) & mask;
@@ -518,15 +467,13 @@ int model_rx_present(struct e82574_model *m, uint32_t slot)
     if (i == UINT32_MAX)
         return -1;
     m->held_rx[i].desc[12] |= 0x01u;
-    m->pending_icr |= 0x00000080u;
-    model_raise_irq(m);
+    model_set_cause(m, model_queue_cause(m, 0x00000080u, 0x00100000u));
     return 0;
 }
 
 void model_raise_interrupt(struct e82574_model *m, uint32_t icr)
 {
-    m->pending_icr |= icr;
-    model_raise_irq(m);
+    model_set_cause(m, icr);
 }
 
 void model_rx_pump(struct e82574_model *m)
@@ -595,8 +542,7 @@ void model_rx_pump(struct e82574_model *m)
             }
         }
         else {
-            m->pending_icr |= 0x00000080u;
-            model_raise_irq(m);
+            model_set_cause(m, model_queue_cause(m, 0x00000080u, 0x00100000u));
         }
         m->rx_hw = (m->rx_hw + 1u) & mask;
         m->regs[M_REG_RDH / 4u] = m->rx_hw;

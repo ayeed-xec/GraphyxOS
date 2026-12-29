@@ -206,6 +206,12 @@ static void test_set_mac(void)
     check_mac(good);
     CHECK(model_reg(fx.m, 0x05400u) == 0x33221102u);
     CHECK(model_reg(fx.m, 0x05404u) == (0x80000000u | 0x5544u));
+    /* The address a program set outlives a hang, and so do the filters. */
+    CHECK(e82574_set_promiscuous(&fx.c, true) == E82574_OK);
+    CHECK(e82574_recover(&fx.c) == E82574_OK);
+    check_mac(good);
+    CHECK(model_reg(fx.m, 0x05400u) == 0x33221102u);
+    CHECK((model_reg(fx.m, 0x00100u) & E82574_RCTL_UPE) != 0);
     teardown();
 }
 
@@ -276,37 +282,61 @@ static void test_config_reject(void)
 static void test_msix_and_moderation(void)
 {
     setup();
-    CHECK(!e82574_msix_enabled(&fx.c));
-    CHECK(e82574_msix_vectors(&fx.c) == 0);
-    CHECK(e82574_enable_msix(&fx.c, 0xFEE01000ULL, 0x42u) == E82574_OK);
-    CHECK(e82574_msix_enabled(&fx.c));
-    CHECK(e82574_msix_vectors(&fx.c) == 5);
-    CHECK(e82574_msix_table_bir(&fx.c) == 0);
-    CHECK(e82574_msix_table_offset(&fx.c) == 0x5000u);
-    CHECK(fx.m->msix_enabled);
-    CHECK(fx.m->msix[0][0] == 0xFEE01000u);
-    CHECK(fx.m->msix[0][1] == 0);
-    CHECK(fx.m->msix[0][2] == 0x42u);
-    CHECK((fx.m->msix[0][3] & 1u) == 0);
-    CHECK(start_default() == E82574_OK);
-    CHECK(model_reg(fx.m, 0x000E4u) == 0x00088888u);
-    CHECK(e82574_disable_msix(&fx.c) == E82574_OK);
-    CHECK(!e82574_msix_enabled(&fx.c));
-    CHECK(!fx.m->msix_enabled);
-    CHECK((fx.m->msix[0][3] & 1u) != 0);
-    /* A reset with MSI-X enabled keeps the table programmed. */
-    CHECK(e82574_enable_msix(&fx.c, 0xFEE02000ULL, 0x43u) == E82574_OK);
-    CHECK(e82574_reset(&fx.c) == E82574_OK);
-    CHECK(fx.m->msix[0][0] == 0xFEE02000u);
-    CHECK(fx.m->msix[0][1] == 0);
-    CHECK(fx.m->msix[0][2] == 0x43u);
+    CHECK(e82574_set_msix(&fx.c, true) == E82574_OK);
     CHECK(e82574_set_moderation(&fx.c, 128, 16) == E82574_OK);
+    CHECK(model_reg(fx.m, 0x000C4u) == 128);
+    CHECK(model_reg(fx.m, 0x02820u) == 16);
+    CHECK(start_default() == E82574_OK);
+    /* A reset clears these registers; the core sets them again. */
+    CHECK(model_reg(fx.m, 0x000E4u) == 0x00088888u);
+    CHECK(model_reg(fx.m, 0x000C4u) == 128);
+    CHECK(model_reg(fx.m, 0x02820u) == 16);
+    CHECK(e82574_recover(&fx.c) == E82574_OK);
+    CHECK(model_reg(fx.m, 0x000E4u) == 0x00088888u);
     CHECK(model_reg(fx.m, 0x000C4u) == 128);
     CHECK(model_reg(fx.m, 0x02820u) == 16);
     CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
     CHECK(model_reg(fx.m, 0x000D0u) == 0x01F000DFu);
     CHECK(e82574_irq_enable(&fx.c, false) == E82574_OK);
     CHECK(model_reg(fx.m, 0x000D0u) == 0);
+    CHECK(e82574_set_msix(&fx.c, false) == E82574_OK);
+    CHECK(model_reg(fx.m, 0x000E4u) == 0);
+    CHECK(e82574_set_msix(NULL, true) == E82574_ERR_INVAL);
+    teardown();
+}
+
+/* From the driver's start to its stop the link is watched, also while no program
+   has the interface up and the rings do not run. */
+static void test_link_without_rings(void)
+{
+    struct e82574_link link;
+    uint32_t first;
+
+    setup();
+    CHECK(e82574_reset(&fx.c) == E82574_OK);
+    check_mac(model_mac);
+    CHECK(e82574_set_msix(&fx.c, true) == E82574_OK);
+    CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
+    CHECK(e82574_link_start(&fx.c) == E82574_OK);
+    CHECK((model_reg(fx.m, 0x00000u) & E82574_CTRL_SLU) != 0);
+    CHECK(model_reg(fx.m, 0x000D0u) == (E82574_ICR_LSC | E82574_ICR_MSIX_OTHER));
+    CHECK((model_reg(fx.m, 0x00100u) & E82574_RCTL_EN) == 0);
+    CHECK(send_one(0, 60, 0, 0, &first) == E82574_ERR_INVAL);
+    model_set_link(fx.m, false, true, 2);
+    CHECK(model_irq_count(fx.m) == 1);
+    CHECK((e82574_interrupt(&fx.c) & E82574_EV_LINK) != 0);
+    CHECK(e82574_link_read(&fx.c, &link) == E82574_OK && !link.up);
+    /* The second change interrupts too: the first cause was cleared. */
+    model_set_link(fx.m, true, true, 2);
+    CHECK(model_irq_count(fx.m) == 2);
+    CHECK((e82574_interrupt(&fx.c) & E82574_EV_LINK) != 0);
+    CHECK(start_default() == E82574_OK);
+    CHECK(model_reg(fx.m, 0x000D0u) == 0x01F000DFu);
+    CHECK(e82574_stop(&fx.c) == E82574_OK);
+    CHECK(model_reg(fx.m, 0x000D0u) == (E82574_ICR_LSC | E82574_ICR_MSIX_OTHER));
+    model_set_link(fx.m, false, true, 2);
+    CHECK(model_irq_count(fx.m) == 3);
+    CHECK(e82574_link_start(NULL) == E82574_ERR_INVAL);
     teardown();
 }
 
@@ -505,8 +535,10 @@ static void test_tx_offloads_vlan(void)
     CHECK(tp->len == 60);
     CHECK(tp->vlan_valid && tp->vlan == 100);
     CHECK(tp->csum_ctx && tp->context_count == 1);
-    CHECK(tp->ip_info == ((uint32_t)0 | ((uint32_t)14 << 8) | ((uint32_t)34 << 16)));
-    CHECK(tp->tcp_info == (((uint32_t)14) | ((uint32_t)40 << 8) | ((uint32_t)60 << 16)));
+    CHECK(tp->ip_info == ((uint32_t)0 | ((uint32_t)14 << 8) | ((uint32_t)33 << 16)));
+    CHECK(tp->tcp_info == (((uint32_t)14) | ((uint32_t)40 << 8)));
+    /* The first data descriptor asks for both checksums. */
+    CHECK(tp->options == 3u);
     /* Descriptor 0 is the context descriptor, 1 and 2 the data ones. */
     lower = (uint32_t)fx.tx_ring[0 * 16 + 8] | ((uint32_t)fx.tx_ring[0 * 16 + 9] << 8) |
             ((uint32_t)fx.tx_ring[0 * 16 + 10] << 16) | ((uint32_t)fx.tx_ring[0 * 16 + 11] << 24);
@@ -610,6 +642,31 @@ static void test_tx_hang_and_recover(void)
     teardown();
 }
 
+/* Frames that complete slowly are not a hang. */
+static void test_slow_is_not_a_hang(void)
+{
+    uint32_t first;
+    uint32_t reclaimed;
+    unsigned int i;
+
+    setup();
+    CHECK(start_default() == E82574_OK);
+    for (i = 0; i < 3; i++) {
+        model_hold_next_tx(fx.m, true);
+        CHECK(send_one(i, 60, 0, 0, &first) == E82574_OK);
+    }
+    for (i = 0; i < 2; i++) {
+        model_advance_ms(fx.m, 900);
+        CHECK(model_complete_held_tx(fx.m, i) == 0);
+        CHECK(e82574_tx_clean(&fx.c, &reclaimed) == E82574_OK);
+        CHECK(reclaimed == 1);
+        CHECK(e82574_watchdog(&fx.c) == 0);
+    }
+    model_advance_ms(fx.m, 1000);
+    CHECK(e82574_watchdog(&fx.c) == E82574_EV_HANG);
+    teardown();
+}
+
 static void test_reset_and_stop(void)
 {
     struct e82574_rx rx;
@@ -675,7 +732,7 @@ static void test_removed_card(void)
     CHECK(e82574_set_mac(&fx.c, model_mac) == E82574_ERR_NODEV);
     CHECK(e82574_reset(&fx.c) == E82574_ERR_NODEV);
     CHECK(e82574_stop(&fx.c) == E82574_ERR_NODEV);
-    CHECK(e82574_enable_msix(&fx.c, 0xFEE01000ULL, 1) == E82574_ERR_NODEV);
+    CHECK(e82574_set_msix(&fx.c, true) == E82574_ERR_NODEV);
     CHECK(e82574_set_promiscuous(&fx.c, true) == E82574_ERR_NODEV);
     (void)frame;
     teardown();
@@ -801,9 +858,10 @@ static void test_rx_bad_descriptors(void)
     model_rx_pump(fx.m);
     CHECK(e82574_rx_pop(&fx.c, &rx) == E82574_ERR_AGAIN);
     CHECK(st->rx_dropped == 5 && st->rx_length_errors == 5);
-    /* Error bits in the status byte drop the frame. */
+    /* A damaged frame is dropped: CE, SE, SEQ, CXE, RXE. */
     for (i = 0; i < 5; i++) {
-        uint8_t err = (uint8_t)(1u << i);
+        static const uint8_t damage[5] = {0x01, 0x02, 0x04, 0x10, 0x80};
+        uint8_t err = damage[i];
 
         CHECK(model_rx_inject_raw(fx.m, data, 64, 64, 0x02, err, 0, false) == 0);
         model_rx_pump(fx.m);
@@ -823,6 +881,13 @@ static void test_rx_bad_descriptors(void)
     CHECK(st->rx_length_errors == 5);
     CHECK(st->rx_errors == 5);
     CHECK(e82574_rx_pop(&fx.c, &rx) == E82574_ERR_AGAIN);
+    /* A frame with a wrong checksum in it (TCPE, IPE) is the stack's to judge. */
+    CHECK(model_rx_inject_raw(fx.m, good, 64, 64, 0x02, 0x60, 0, false) == 0);
+    model_rx_pump(fx.m);
+    CHECK(e82574_rx_pop(&fx.c, &rx) == E82574_OK);
+    CHECK(rx.errors == 0x60);
+    CHECK(e82574_rx_release(&fx.c, &rx) == E82574_OK);
+    CHECK(st->rx_errors == 5 && st->rx_dropped == 10);
     teardown();
 }
 
@@ -918,7 +983,7 @@ static void test_interrupts(void)
     uint8_t frame[64];
 
     setup();
-    CHECK(e82574_enable_msix(&fx.c, 0xFEE01000ULL, 0x40u) == E82574_OK);
+    CHECK(e82574_set_msix(&fx.c, true) == E82574_OK);
     CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
     CHECK(start_default() == E82574_OK);
     CHECK(model_reg(fx.m, 0x000D0u) == 0x01F000DFu);
@@ -948,7 +1013,8 @@ static void test_interrupts(void)
     CHECK(e82574_irq_enable(&fx.c, false) == E82574_OK);
     CHECK(model_reg(fx.m, 0x000D0u) == 0);
     CHECK(send_one(0, 60, 0, 0, &first) == E82574_OK);
-    CHECK(model_irq_count(fx.m) == 5);
+    /* One each for sent, received, overrun and link; RXSEQ has no vector with MSI-X. */
+    CHECK(model_irq_count(fx.m) == 4);
     /* In MSI-X mode the per-queue causes route to vector 0 through IVAR. */
     CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
     model_raise_interrupt(fx.m, E82574_ICR_RXQ0);
@@ -966,11 +1032,13 @@ int main(void)
     test_set_mac();
     test_config_reject();
     test_msix_and_moderation();
+    test_link_without_rings();
     test_tx_basic();
     test_tx_invalid_and_full();
     test_tx_offloads_vlan();
     test_tx_reordered_completions();
     test_tx_hang_and_recover();
+    test_slow_is_not_a_hang();
     test_reset_and_stop();
     test_removed_card();
     test_rx_normal_and_release();
