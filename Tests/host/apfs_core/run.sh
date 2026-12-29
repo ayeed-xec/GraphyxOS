@@ -180,19 +180,37 @@ judge() {
 }
 
 # mounted <image> <function> <argument>...: runs the function with the mount point of the first
-# volume first. Returns 2 when macOS does not mount the image.
+# volume first. Every volume gets a directory of its own: with one -mountpoint for a container of
+# several volumes any of them can be the one that shows. Returns 2 when macOS mounts none.
 mounted() {
-	local img=$1 check=$2 tag mnt rc=0
+	local img=$1 check=$2 tag at line dev mnt="" disk="" rc=0
 	shift 2
 	tag=$(basename "$img" .raw)
-	mnt=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
-	if ! hdiutil attach -readonly -nobrowse -mountpoint "$mnt" \
+	at=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
+	if ! hdiutil attach -readonly -nobrowse -mountrandom "$at" \
 		-imagekey diskimage-class=CRawDiskImage "$img" >"$dir/$tag.mount" 2>&1; then
 		echo "apfs_core: mount $tag: $(tr '\n' ' ' <"$dir/$tag.mount")"
 		return 2
 	fi
-	"$check" "$mnt" "$@" || rc=1
-	hdiutil detach "$mnt" >/dev/null 2>&1 || true
+	# A line has a device, its type and, after the last tab, where it is mounted.
+	while IFS= read -r line; do
+		read -r dev _ <<<"$line"
+		[ -n "$disk" ] || disk=$dev
+		case "$dev:${line##*$'\t'}" in
+		/dev/disk*s1:/*) [ -n "$mnt" ] || mnt=${line##*$'\t'} ;;
+		esac
+	done <"$dir/$tag.mount"
+	if [ -z "$mnt" ]; then
+		echo "apfs_core: mount $tag: the first volume is not mounted"
+		rc=1
+	else
+		"$check" "$mnt" "$@" || rc=1
+	fi
+	if [ "$rc" -ne 0 ]; then
+		tr '\t' ' ' <"$dir/$tag.mount"
+		if [ -n "$mnt" ]; then ls -la "$mnt"; fi
+	fi
+	hdiutil detach "$disk" >/dev/null 2>&1 || true
 	echo "apfs_core: mount $tag: attached, contents exit $rc"
 	return "$rc"
 }
@@ -205,9 +223,15 @@ has_files() {
 	*) want="9d200b2d74126958ddf9cd6b7d955a8bfb324b3228bdaebfb8d24baa10bd261e" ;;
 	esac
 	sum=$(shasum -a 256 "$file")
-	[ "${sum%% *}" = "${want%% *}" ] || return 1
+	if [ "${sum%% *}" != "${want%% *}" ]; then
+		echo "apfs_core: $file has other contents"
+		return 1
+	fi
 	got=$(xattr "$file" | grep -c '^org\.example\.' || true)
-	[ "$got" -eq "$3" ] || return 1
+	if [ "$got" -ne "$3" ]; then
+		echo "apfs_core: $file has $got attributes, not $3"
+		return 1
+	fi
 	# The value of attribute 10 has 371 bytes, the first of them 70.
 	[ "$3" -eq 0 ] || [ "$(xattr -px org.example.010.abcdefghi "$file" | tr -d ' \n' |
 		tr '[:upper:]' '[:lower:]' | cut -c 1-6)" = 464748 ]
