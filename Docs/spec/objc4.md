@@ -123,7 +123,7 @@ an Objective-C program takes 1 % more than that of a C program.
 - [x] **O3** `wp/objc-3-neighbours`: the libraries beside it: `OS_object` under ARC and in
   collections, blocks as objects, CoreFoundation's bridge (`CF_IS_OBJC`,
   `__CFConstantStringClassReference`), and tests of each.
-- [ ] **O4** `wp/objc-4-speed`: cycles of a cached and an uncached message, retain and release,
+- [x] **O4** `wp/objc-4-speed`: cycles of a cached and an uncached message, retain and release,
   autorelease, a weak load, and the start of a C and an Objective-C program.
 
 ## Open points
