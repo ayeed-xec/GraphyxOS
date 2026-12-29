@@ -65,7 +65,8 @@ struct apfs_writer {
     struct cp_list objs; /* the ephemeral objects of the newest checkpoint */
     struct apfs_txn *txn;
     uint32_t checkpoints;
-    int error; /* of the commit that failed: no more transactions */
+    int retired; /* no superblock on disk is newer than the newest checkpoint */
+    int error;   /* of the commit that failed: no more transactions */
 };
 
 static int host_read(const struct apfs_host *host, uint64_t paddr, uint32_t count, void *buf)
@@ -683,6 +684,49 @@ static void queue_free(void *ctx, uint64_t oid, uint64_t paddr)
 
 /* ---- transactions ---- */
 
+/* Clears the superblocks of the ring that are newer than the newest checkpoint. A power cut tore
+   them, or what they need is damaged. The next commit uses their transaction id, their blocks and
+   their place in the ring again; if it was torn as well, what arrived of its superblock could
+   make the old one whole, over blocks that are no longer its own. So they go, with a barrier,
+   before any block is used again. Until then all that a torn one needs is still on disk. */
+static int retire_newer(struct apfs_writer *w)
+{
+    uint8_t *buf;
+    uint32_t i;
+    int cleared = 0;
+    int rc = APFS_ERR_OK;
+
+    if (w->retired)
+        return APFS_ERR_OK;
+    buf = w->host->alloc(w->bs);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    for (i = 0; i < w->nx.xp_desc_blocks; i++) {
+        const uint64_t paddr = w->nx.xp_desc_base + i;
+
+        rc = host_read(w->host, paddr, 1, buf);
+        if (rc != APFS_ERR_OK)
+            break;
+        /* The checksum is in the first sector: without its header a superblock never gets whole. */
+        if ((apfs_le32(buf + 24) & APFS_OBJ_TYPE_MASK) != APFS_TYPE_NX_SUPERBLOCK ||
+            apfs_le64(buf + 16) <= w->nx.xid)
+            continue;
+        apfs_zero(buf, w->bs);
+        cleared = 1;
+        rc = host_write(w->host, paddr, 1, buf);
+        if (rc != APFS_ERR_OK)
+            break;
+    }
+    if (rc == APFS_ERR_OK && cleared)
+        rc = host_barrier(w->host);
+    /* After a failed write or barrier nobody knows what the disk holds (ADR-212). */
+    if (rc != APFS_ERR_OK && cleared)
+        w->error = rc;
+    w->retired = rc == APFS_ERR_OK;
+    w->host->free(buf, w->bs);
+    return rc;
+}
+
 int apfs_txn_begin(struct apfs_writer *w, struct apfs_txn **out)
 {
     struct apfs_txn *t;
@@ -695,6 +739,9 @@ int apfs_txn_begin(struct apfs_writer *w, struct apfs_txn **out)
         return APFS_ERR_INVAL;
     if (w->error != APFS_ERR_OK)
         return w->error;
+    rc = retire_newer(w);
+    if (rc != APFS_ERR_OK)
+        return rc;
     t = w->host->alloc(sizeof(*t));
     if (t == NULL)
         return APFS_ERR_NOMEM;

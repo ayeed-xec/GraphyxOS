@@ -5208,6 +5208,46 @@ unfinished writes lost or torn, and lets every read, write, barrier and allocati
 8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
 when their control mounts. This replaces the images with empty commits only of ADR-213.
 
+### ADR-215 — APFS power cuts: what the tests take for granted and what they demand
+
+**Accepted (2026-12-29).** `Tests/host/apfs_crash` cuts the power at every barrier of the writer
+(test plan, section 3).
+
+*The disk.* What was written before the last barrier is there. Of what came after it any part is,
+in any order, in sectors of 512 bytes; a sector that was being written can hold anything.
+
+*The demand.*
+
+- Every such disk holds one whole checkpoint: the last one whose commit returned or, once its
+  superblock was on the way, the next. There is no third state, and **no fallback**: a superblock
+  with a good checksum has everything below it, because the barrier comes first. A fallback after
+  a power cut would be a fault of the writer.
+- `inspect.c` decides that, with a parser of its own. Every block that the space manager calls
+  allocated is referred to exactly once, by a tree, an extent or a free queue, and all others are
+  free. It says the same of the fixtures that macOS made. The library's reader and writer then
+  have to open the same checkpoint and go on; the next cut starts from what the last one left.
+- A disk that ignores barriers is the control: there the inspection has to find the damage.
+- On macOS, `fsck_apfs -n` and a mount judge a sample of the cut disks, and of the same disks
+  after four more transactions.
+
+*What it found.*
+
+- A superblock that was torn could come back. After the cut the writer used its transaction id, its
+  blocks and its place in the ring again. If that commit's superblock was torn too, and brought
+  just the sectors that the first one had missed, the first was whole again, with a good checksum,
+  over blocks that now held something else. So the first transaction after an open clears every
+  superblock in the ring that is newer than the checkpoint, with a barrier of its own, before a
+  block is used again. A cut while it does so is harmless: what the torn one needs is still there.
+  This is our choice; what macOS does here is **unknown**.
+- The root of a tree kept an old node count when a longer value in place of another split a leaf
+  below a middle node: `wr_finish_root` did not look at the count when it decided whether the root
+  had to be written.
+
+*Open.* When a disk does not keep to barriers, the library opens most of the broken checkpoints,
+because it verifies the checkpoint's own objects and not the trees. macOS reads every node of the
+file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
+the mount (P4).
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through

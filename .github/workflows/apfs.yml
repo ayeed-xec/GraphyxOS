@@ -6,7 +6,8 @@
 # three hours across eight runners, so one nightly schedule gives 24
 # runner-hours. Crashers are kept as artifacts, never hidden. The short
 # 60-second run on every push lives in the linux-x86_64-clang lane of
-# corecrypto.yml, beside the host suite run.
+# corecrypto.yml, beside the host suite run. A second job repeats the power
+# cuts of Tests/host/apfs_crash with new workloads.
 name: apfs-nightly
 
 on:
@@ -75,3 +76,24 @@ jobs:
             .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/oom-*
             .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/slow-unit-*
           if-no-files-found: ignore
+
+  # Power cuts with other workloads every night: the seeds of a run follow those of the run
+  # before. The log names the seed of a failure.
+  crash:
+    name: apfs-crash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cut the power (ASan and UBSan in the storm)
+        env:
+          CRASH_ROUNDS: "100"
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          rc=0
+          CRASH_SEED=$((RUN_NUMBER * 100)) BUILD_DIR="$PWD/.scratch/apfs-crash" \
+            bash Tests/host/apfs_crash/run.sh || rc=$?
+          # 77: all but Apple's own tools, which are on macOS.
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 77 ]

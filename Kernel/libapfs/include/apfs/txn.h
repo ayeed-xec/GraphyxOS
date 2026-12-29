@@ -21,6 +21,10 @@
  * and the checkpoint map; a barrier; the superblock; a barrier. A commit that finds the data ring
  * too short fails with APFS_ERR_NOSPACE.
  *
+ * The first transaction after an open clears the superblocks in the ring that are newer than the
+ * checkpoint, such as one that a power cut tore, and waits for a barrier (ADR-215). If that fails,
+ * the writer stops as after a failed commit.
+ *
  * An error in a transaction leaves the last checkpoint intact. What failed is remembered, and the
  * commit reports it (apfs_txn_error tells beforehand). Abort takes the transaction back and the
  * writer goes on. A failed commit stops the writer for good (ADR-212): it has to be closed, and
