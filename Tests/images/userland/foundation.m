@@ -3,51 +3,12 @@
 
 /*
  * Foundation.framework F1a as a program uses it: strings, numbers, values, errors, exceptions,
- * null, autorelease pools, assertions and the CoreFoundation bridge in both directions.
- * The answers are those measured on macOS 26.5 (Tests/probes/results, 2026-12-29).
+ * null, autorelease pools, assertions and the CoreFoundation bridge in both directions. The
+ * files foundation-*.m beside this one go through each class method by method; foundation.h
+ * says where the expected values come from.
  */
 
-#include <CoreFoundation/CoreFoundation.h>
-#include <Foundation/Foundation.h>
-#include <objc/runtime.h>
-#include <string.h>
-
-#include "check.h"
-
-/* Implements only the two primitives of the NSString cluster. */
-@interface ProbeString : NSString {
-    const unichar *_characters;
-    NSUInteger _length;
-}
-- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
-@end
-
-@implementation ProbeString
-
-- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length
-{
-    if ((self = [super init]) == nil) {
-        return nil;
-    }
-    _characters = characters;
-    _length = length;
-    return self;
-}
-
-- (NSUInteger)length
-{
-    return _length;
-}
-
-- (unichar)characterAtIndex:(NSUInteger)index
-{
-    if (index >= _length) {
-        [NSException raise:NSRangeException format:@"index out of bounds"];
-    }
-    return _characters[index];
-}
-
-@end
+#include "foundation.h"
 
 /* Subclass of the mutable cluster placeholder: a super init call must keep self. */
 @interface ProbeMutableString : NSMutableString
@@ -62,7 +23,8 @@
 
 @end
 
-/* A subclass that reaches NSNumber's init through super; it keeps its own storage. */
+/* A subclass with storage of its own. It starts with -init: NSNumber's other initializers are
+   those of the cluster, which has no place for the value of a subclass. */
 @interface ProbeNumber : NSNumber {
     int _probeValue;
 }
@@ -72,7 +34,7 @@
 
 - (instancetype)initWithInt:(int)value
 {
-    if ((self = [super initWithInt:value]) == nil) {
+    if ((self = [super init]) == nil) {
         return nil;
     }
     _probeValue = value;
@@ -91,7 +53,7 @@
 
 @end
 
-/* A subclass that reaches NSValue's init through super; it keeps its own storage. */
+/* The same for NSValue. */
 @interface ProbeValue : NSValue {
     unsigned char _probeBytes[sizeof(NSRange)];
     char _probeType[16];
@@ -102,7 +64,7 @@
 
 - (instancetype)initWithBytes:(const void *)value objCType:(const char *)objCType
 {
-    if ((self = [super initWithBytes:value objCType:objCType]) == nil) {
+    if ((self = [super init]) == nil) {
         return nil;
     }
     if (strcmp(objCType, @encode(NSRange)) != 0) {
@@ -128,17 +90,6 @@
 
 @end
 
-static BOOL raises(NSString *name, void (^body)(void))
-{
-    @try {
-        body();
-    }
-    @catch (NSException *exception) {
-        return [[exception name] isEqualToString:name];
-    }
-    return NO;
-}
-
 int main(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -151,6 +102,7 @@ int main(void)
     CHECK([text rangeOfString:@"42"].location == 6);
     CHECK([text hasPrefix:@"value"]);
     CHECK([text hasSuffix:@"2.5"]);
+    /* Measured. */
     CHECK([@"hello" hash] == 17891280220473ULL);
     CHECK([@"" hash] == 0);
 
@@ -190,7 +142,12 @@ int main(void)
     CHECK([fortyTwo isKindOfClass:[NSNumber class]]);
     CHECK([fortyTwo isKindOfClass:[NSValue class]]);
     CHECK([@"abc" isKindOfClass:[NSString class]]);
+    /* Measured. */
     CHECK([fortyTwo hash] == 111486301962ULL);
+    CHECK([[NSNumber numberWithInt:-1] hash] == 2654435761ULL);
+    CHECK([[NSNumber numberWithDouble:2.5] hash] == 9223372044818083091ULL);
+    CHECK([[NSNumber numberWithBool:YES] hash] == 2654435761ULL);
+    CHECK([[NSNumber numberWithLongLong:1234567890123LL] hash] == 12007455878219252571ULL);
     CHECK([[fortyTwo stringValue] isEqualToString:@"42"]);
     NSNumber *big = @9223372036854775807LL;
     CHECK(strcmp([big objCType], "q") == 0);
@@ -200,6 +157,7 @@ int main(void)
 
     NSRange range = NSMakeRange(2, 3);
     NSValue *value = [NSValue valueWithRange:range];
+    /* Measured. */
     CHECK([[value description] isEqualToString:@"NSRange: {2, 3}"]);
     CHECK([value rangeValue].location == 2 && [value rangeValue].length == 3);
     CHECK(NSStringFromRange(range) != nil);
@@ -372,6 +330,7 @@ int main(void)
 
     /* Bridge with Foundation linked: CF classes take Foundation's cluster classes as
        superclass, as on macOS (probe `cluster kind=nsmutablestring class=__NSCFString`). */
+    /* Measured: a mutable string is an __NSCFString. Assumed: the superclass of __NSCFBoolean. */
     CHECK(objc_getClass("__NSCFString") != Nil);
     CHECK([NSMutableString class] != Nil);
     CHECK(class_getSuperclass([NSMutableString class]) == [NSString class]);
@@ -444,8 +403,16 @@ int main(void)
         CHECK([formatted isKindOfClass:[NSString class]]);
     }
 
+    struct tally (*const parts[])(void) = {string_checks, string_bridge_checks, number_checks,
+                                           value_checks, error_checks};
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        struct tally const part = parts[i]();
+
+        checks += part.checks;
+        failures += part.failures;
+    }
+
     [pool drain];
 
-    printf("foundation: %d checks, %d failed\n", checks, failures);
-    return failures != 0;
+    return finish("foundation");
 }
