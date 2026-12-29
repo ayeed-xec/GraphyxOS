@@ -731,8 +731,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     posix_spawnattr_t attr;
     sigset_t def;
     sigset_t mask;
-    short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF |
-                  POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
+    short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
     static const char *const proxy_argv[] = {"/usr/libexec/xpcproxy", NULL};
     struct jobwire_spec spec;
     unsigned char *bytes = NULL;
@@ -829,6 +828,22 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         wire_mem.free(NULL, bytes);
         return r;
     }
+    if (req->new_session && req->new_pgroup) {
+        if (fa_ready) {
+            (void)posix_spawn_file_actions_destroy(&fa);
+        }
+        (void)posix_spawnattr_destroy(&attr);
+        close(sv[0]);
+        close(sv[1]);
+        wire_mem.free(NULL, bytes);
+        return EPERM;
+    }
+    if (req->new_session) {
+        flags |= POSIX_SPAWN_SETSID;
+    }
+    if (req->new_pgroup) {
+        flags |= POSIX_SPAWN_SETPGROUP;
+    }
     sigemptyset(&def);
     for (sig = 1; sig < NSIG; sig++) {
         if (sig != SIGKILL && sig != SIGSTOP) {
@@ -840,7 +855,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     if (r == 0) {
         r = posix_spawnattr_setsigmask(&attr, &mask);
     }
-    if (r == 0) {
+    if (r == 0 && req->new_pgroup) {
         r = posix_spawnattr_setpgroup(&attr, 0);
     }
     if (r == 0) {

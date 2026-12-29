@@ -133,6 +133,8 @@ int spawn_request_build(const struct platform *platform, const struct definition
         envp[count] = NULL;
     }
 
+    req->new_session = true;
+    req->new_pgroup = false;
     req->argv = def->argv;
     req->program = def->program;
     req->working_directory = def->working_directory;

@@ -189,6 +189,8 @@ static void test_spawn_request(void)
     CHECK_INT(req.nice_set, 1);
     CHECK_INT(req.nice_value, 3);
     CHECK(req.process_type == PROC_BACKGROUND);
+    CHECK(req.new_session);
+    CHECK(!req.new_pgroup);
     CHECK(strcmp(req.working_directory, "/work") == 0);
     CHECK(strcmp(req.stdout_path, "/out") == 0);
     CHECK(req.user_set && req.uid == 1);
@@ -550,6 +552,24 @@ static void test_runtime_run_blocks(void)
     fake_platform_free(&f);
 }
 
+static void test_spawn_session_only(void)
+{
+    struct fake_platform f;
+    struct spawn_request req;
+    pid_t pid = 0;
+
+    fake_platform_init(&f);
+    memset(&req, 0, sizeof(req));
+    req.program = "/bin/req";
+    req.new_session = true;
+    CHECK_INT(f.p.spawn_job(f.p.ctx, &req, &pid), 0);
+    CHECK(f.last_new_session);
+    CHECK(!f.last_new_pgroup);
+    req.new_pgroup = true;
+    CHECK_INT(f.p.spawn_job(f.p.ctx, &req, &pid), EPERM);
+    fake_platform_free(&f);
+}
+
 static void test_many_jobs(void)
 {
     static struct fake_platform f;
@@ -599,5 +619,6 @@ void run_runtime_tests(void)
     test_runtime_oom();
     test_signal_disposition();
     test_runtime_run_blocks();
+    test_spawn_session_only();
     test_many_jobs();
 }

@@ -216,6 +216,8 @@ struct spawn_request {
     bool nice_set;
     int nice_value;
     enum process_type process_type;
+    bool new_session; /* POSIX_SPAWN_SETSID: own session and process group */
+    bool new_pgroup;  /* POSIX_SPAWN_SETPGROUP: never together with new_session */
 };
 
 /* ---- services (service.c) ---- */

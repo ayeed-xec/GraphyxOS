@@ -238,6 +238,9 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     if (f->spawn_error != 0) {
         return f->spawn_error;
     }
+    if (req->new_session && req->new_pgroup) {
+        return EPERM;
+    }
     if (f->nchildren >= FAKE_MAX_CHILDREN) {
         return EAGAIN;
     }
@@ -248,6 +251,8 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     c->reaped = false;
     *pid = c->pid;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
+    f->last_new_session = req->new_session;
+    f->last_new_pgroup = req->new_pgroup;
     f->last_argc = 0;
     if (req->argv != NULL) {
         while (req->argv[f->last_argc] != NULL && f->last_argc < 4) {

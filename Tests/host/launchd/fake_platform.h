@@ -111,6 +111,8 @@ struct fake_platform {
     uid_t last_uid;
     gid_t last_gid;
     bool last_init_groups;
+    bool last_new_session;
+    bool last_new_pgroup;
     enum process_type last_proc_type;
 
     struct fake_kill kills[FAKE_MAX_KILLS];
