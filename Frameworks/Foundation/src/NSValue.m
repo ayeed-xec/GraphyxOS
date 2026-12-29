@@ -17,11 +17,16 @@
 
 - (instancetype)initWithBytes:(const void *)value objCType:(const char *)type
 {
-    [self release];
     if (type == NULL || (value == NULL && type[0] != '\0')) {
+        [self release];
         return nil;
     }
-    return [[NSConcreteValue alloc] initWithBytes:value objCType:type];
+    if (object_getClass(self) != [NSValue class]) {
+        return self;
+    }
+    NSValue *result = [[NSConcreteValue alloc] initWithBytes:value objCType:type];
+    [self release];
+    return result;
 }
 
 + (NSValue *)valueWithBytes:(const void *)value objCType:(const char *)type

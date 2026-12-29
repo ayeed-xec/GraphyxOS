@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-From: The GRAPHYX Authors <graphyx@ml.ai>
 Subject: [PATCH] CoreFoundation: string bridge dispatch and exported helpers for Foundation
 
 Foundation's NSString cluster needs CFString's Objective-C dispatch points for
@@ -11,7 +10,7 @@ hash and equality helpers for its base class. Export them for Foundation (ADR-31
 diff --git a/Sources/CoreFoundation/CFRuntime.c b/Sources/CoreFoundation/CFRuntime.c
 --- a/Sources/CoreFoundation/CFRuntime.c
 +++ b/Sources/CoreFoundation/CFRuntime.c
-@@ -922,7 +922,7 @@ CFTypeRef CFMakeUncollectable(CFTypeRef cf) {
+@@ -950,7 +950,7 @@ CFTypeRef CFMakeUncollectable(CFTypeRef cf) {
      return cf;
  }
  
@@ -20,7 +19,7 @@ diff --git a/Sources/CoreFoundation/CFRuntime.c b/Sources/CoreFoundation/CFRunti
      //cf1 is guaranteed to be non-NULL and non-ObjC, cf2 is unknown
      if (cf1 == cf2) return true;
      if (NULL == cf2) { CRSetCrashLogMessage("*** CFEqual() called with NULL second argument ***"); HALT; }
-@@ -954,7 +954,7 @@ Boolean CFEqual(CFTypeRef cf1, CFTypeRef cf2) {
+@@ -982,7 +982,7 @@ Boolean CFEqual(CFTypeRef cf1, CFTypeRef cf2) {
      return false;
  }
  

@@ -743,38 +743,41 @@ The settled choices for F1a are recorded as ADR-314 to ADR-320. The concrete poi
 
 CoreFoundation defines `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber` and
 `__NSCFBoolean`; Foundation defines `NSString`, `NSMutableString`, `NSNumber`. The
-bridged CoreFoundation classes inherit the public Foundation classes
-(`__NSCFString : NSString`, `__NSCFConstantString : __NSCFString`,
-`__NSCFNumber : NSNumber`, `__NSCFBoolean : NSNumber`). CoreFoundation declares them
-with `deps.upward = ["Foundation"]` and `__attribute__((weak_import))` superclass
-declarations; Foundation links CoreFoundation normally and publishes
-`Manifests/Foundation/Foundation.tbd`. A CoreFoundation-only process binds the weak
-class references to zero and the bridged classes are root classes whose lifecycle
-methods CoreFoundation implements directly; it never messages them. No class has a
-second copy and no living object changes class. The exact `__NSCFBoolean` superclass
-is an open point until the `foundation/classes` probe reports `class_getSuperclass()`.
+bridged CoreFoundation classes are compiled with `NSObject` (libobjc) as superclass;
+when Foundation is linked, `__CFInitializeObjC` finds `NSMutableString`, `NSString` and
+`NSNumber` with `objc_lookUpClass()` and attaches them with `class_setSuperclass()`
+before any object exists (`__NSCFString : NSMutableString`, `__NSCFConstantString :
+__NSCFString`, `NSTaggedPointerString : NSString`, `__NSCFNumber : NSNumber`,
+`__NSCFBoolean : __NSCFNumber`), so the hierarchy is macOS's. CoreFoundation references no Foundation class symbol and has no upward
+dependency on Foundation; with CoreFoundation alone the bridged classes stay
+`NSObject` subclasses and their lifecycle methods CoreFoundation implements directly.
+Foundation must be linked at launch; `dlopen` after startup does not change the
+superclass. No class has a second copy and no living object changes class. The exact
+`__NSCFBoolean` superclass is an open point until the `foundation/classes` probe
+reports `class_getSuperclass()`.
 
 ### Constant objects
 
 Constant strings use clang's 32-byte CFString constant layout
 (`isa`, `flags`, `bytes`, `length`), class `__NSCFConstantString` in CoreFoundation;
-`NSConstantString` in Foundation keeps the older 24-byte layout. Constant numbers use
-`NSConstantIntegerNumber`, `NSConstantFloatNumber` and `NSConstantDoubleNumber` in
-Foundation, and constant arrays and dictionaries use `NSConstantArray` and
-`NSConstantDictionary` in CoreFoundation (F1b for the collection class
-implementations). The layout source is `clang/lib/CodeGen/CGObjCMac.cpp`,
-`CGObjCCommonMac::GenerateConstantObject` (llvm-project commit `154d2267b897`); the
-pinned `llvmorg-21.1.6` clang does not emit number/array/dictionary constants, so that
-part is an open point and the probes now record the class and first words of each
-constant object on macOS.
+`NSConstantString` in Foundation keeps the older 24-byte layout. Constant numbers
+(`NSConstantIntegerNumber`, `NSConstantFloatNumber`, `NSConstantDoubleNumber`) are
+not built in F1a: the pinned `llvmorg-21.1.6` clang does not emit them and their
+layout has not been measured on a Mac; they stay out of headers, sources and exports
+until the `foundation/values` probe records the layout. Constant arrays and
+dictionaries use `NSConstantArray` and `NSConstantDictionary` in CoreFoundation (F1b
+for the collection class implementations). The layout source is
+`clang/lib/CodeGen/CGObjCMac.cpp`, `CGObjCCommonMac::GenerateConstantObject`
+(llvm-project commit `154d2267b897`); number/array/dictionary constants remain an
+open point, with the probes recording the class and first words on macOS.
 
 ### Owners
 
 CoreFoundation owns `NSException`, `NSNull` and the four `__NSCF*` classes in F1a;
 they are changed only in `Manifests/CoreFoundation/src`. Foundation owns `NSString`,
-`NSMutableString`, `NSConstantString`, `NSNumber`, the constant number classes,
-`NSValue`, `NSConcreteValue`, `NSError`, `NSAutoreleasePool` and
-`NSAssertionHandler` in `Frameworks/Foundation/src`. libobjc owns `NSObject`.
+`NSMutableString`, `NSConstantString`, `NSNumber`, `NSValue`, `NSConcreteValue`,
+`NSError`, `NSAutoreleasePool` and `NSAssertionHandler` in `Frameworks/Foundation/src`.
+libobjc owns `NSObject`.
 
 ### Tagged pointers
 
@@ -788,7 +791,8 @@ open point.
 
 ### NSLog
 
-`NSLog` writes to standard error in Apple's `YYYY-MM-DD HH:MM:SS.mmm name[pid]`
-format with a trailing newline, and sends the message to the system log when logd is
-available; with no logd it still succeeds. Formatting is delegated to CoreFoundation
-(ADR-318, ADR-319).
+`NSLog` writes one line per call to standard error and sends the message to the
+system log when logd is available; with no logd it still succeeds. Formatting is
+delegated to CoreFoundation (ADR-318, ADR-319). The exact stderr line format, time
+zone and fractional-second digits are open (ADR-319): the `foundation/nslog` probe
+records the line on macOS 26.5 before this spec fixes it.

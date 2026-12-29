@@ -63,25 +63,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)descriptionWithLocale:(nullable id)locale;
 @end
 
-@interface NSConstantIntegerNumber : NSNumber {
-  @package
-    const char *_encoding;
-    long long _value;
-}
-@end
-
-@interface NSConstantFloatNumber : NSNumber {
-  @package
-    float _value;
-}
-@end
-
-@interface NSConstantDoubleNumber : NSNumber {
-  @package
-    double _value;
-}
-@end
-
 NS_ASSUME_NONNULL_END
 
 #endif

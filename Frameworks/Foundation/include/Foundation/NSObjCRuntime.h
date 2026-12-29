@@ -92,6 +92,10 @@
 #define NS_RETURNS_NOT_RETAINED __attribute__((ns_returns_not_retained))
 #endif
 
+#ifndef NS_RETURNS_INNER_POINTER
+#define NS_RETURNS_INNER_POINTER __attribute__((objc_returns_inner_pointer))
+#endif
+
 #ifndef NS_FORMAT_FUNCTION
 #define NS_FORMAT_FUNCTION(_f, _a) __attribute__((format(__NSString__, _f, _a)))
 #endif

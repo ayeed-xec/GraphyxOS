@@ -56,6 +56,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/corefoundation" = "test-corefoundation"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
+"/bin/foundation-cf" = "test-foundation-cf"
 "/bin/foundation" = "test-foundation"
 
 [directories]
@@ -76,6 +77,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
+"/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
 
 [files]
 # The terminfo database sh's line editing reads through libncurses (ADR-190).

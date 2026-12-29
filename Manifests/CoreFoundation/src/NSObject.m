@@ -160,9 +160,10 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
 @end
 
 /*
- * Bridged classes inherit Foundation's public class (ADR-314): __NSCFString is an
- * NSString and __NSCFNumber an NSNumber when Foundation is loaded. With Foundation
- * absent the weak superclass is nil and these are root classes; each therefore
+ * Bridged classes take Foundation's public class as superclass at startup (ADR-314):
+ * __NSCFString becomes an NSString and __NSCFNumber an NSNumber when Foundation is
+ * linked. They are compiled with NSObject (libobjc) as superclass so they exist and
+ * work in a CoreFoundation-only process, where Foundation's classes are absent; each
  * implements its own reference counting, equality, hashing and description.
  */
 #define CF_NSCF_LIFECYCLE(classTypeID)                                                             \
@@ -238,7 +239,7 @@ CF_INLINE UniChar _CFTaggedStringCharacter(CFStringRef str, CFIndex index)
 extern Boolean _CFStringIsMutable(CFStringRef str);
 
 __attribute__((visibility("hidden")))
-@interface __NSCFString : NSString
+@interface __NSCFString : NSObject
 @end
 
 @implementation __NSCFString
@@ -252,6 +253,12 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
+    NSUInteger const length = [self length];
+    if (index >= length)
+        [NSException raise:(NSString *)CFSTR("NSRangeException")
+                    format:(NSString *)CFSTR("*** -[%s characterAtIndex:]: Index %lu out of "
+                                             "bounds; string length %lu"),
+                           object_getClassName(self), (unsigned long)index, (unsigned long)length];
     return CFStringGetCharacterAtIndex((CFStringRef)self, (CFIndex)index);
 }
 
@@ -375,7 +382,7 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 }
 @end
 
-@interface NSTaggedPointerString : NSString
+@interface NSTaggedPointerString : NSObject
 @end
 
 @implementation NSTaggedPointerString
@@ -430,6 +437,12 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 
 - (unichar)characterAtIndex:(NSUInteger)index
 {
+    NSUInteger const length = [self length];
+    if (index >= length)
+        [NSException raise:(NSString *)CFSTR("NSRangeException")
+                    format:(NSString *)CFSTR("*** -[%s characterAtIndex:]: Index %lu out of "
+                                             "bounds; string length %lu"),
+                           object_getClassName(self), (unsigned long)index, (unsigned long)length];
     return _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)index);
 }
 
@@ -490,7 +503,8 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
     if (other == nil)
         return NO;
     NSUInteger const length = [self length];
-    if ([other isKindOfClass:[NSString class]]) {
+    Class const stringClass = objc_lookUpClass("NSString");
+    if (stringClass != Nil && [other isKindOfClass:stringClass]) {
         NSString *string = (NSString *)other;
         if ([string length] != length)
             return NO;
@@ -526,7 +540,7 @@ CF_INLINE int64_t _CFTaggedNumberValue(id number)
 }
 
 __attribute__((visibility("hidden")))
-@interface __NSCFNumber : NSNumber
+@interface __NSCFNumber : NSObject
 @end
 
 static const char *CFObjCTypeForCFNumberType(CFNumberType type)
@@ -635,7 +649,8 @@ CF_NSCF_LIFECYCLE(CFNumberGetTypeID())
     if (other == nil)
         return NO;
     if (_objc_isTaggedPointer(self)) {
-        if ([other isKindOfClass:[NSNumber class]]) {
+        Class const numberClass = objc_lookUpClass("NSNumber");
+        if (numberClass != Nil && [other isKindOfClass:numberClass]) {
             double mine, theirs;
             [self getValue:&mine];
             [other getValue:&theirs];
@@ -785,8 +800,33 @@ void _CFAutoreleasePoolPop(uintptr_t pool)
 CF_PRIVATE void __CFInitializeBlocks(void);
 CF_PRIVATE void __CFInitializeExceptions(void);
 
+static void _CFAttachFoundationSuperclass(const char *className, Class superclass)
+{
+    Class const cls = objc_lookUpClass(className);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (cls != Nil)
+        class_setSuperclass(cls, superclass);
+#pragma clang diagnostic pop
+}
+
 CF_PRIVATE void __CFInitializeObjC(void)
 {
+    Class const stringClass = objc_lookUpClass("NSString");
+    Class const mutableStringClass = objc_lookUpClass("NSMutableString");
+    Class const numberClass = objc_lookUpClass("NSNumber");
+    /* On macOS an NSMutableString object is an __NSCFString (probe result
+       `cluster kind=nsmutablestring class=__NSCFString`), and the mutable methods
+       (appendString:, setString:) live on NSMutableString and call the
+       replaceCharactersInRange:withString: that __NSCFString implements. */
+    Class const cfStringSuperclass = mutableStringClass != Nil ? mutableStringClass : stringClass;
+    if (cfStringSuperclass != Nil)
+        _CFAttachFoundationSuperclass("__NSCFString", cfStringSuperclass);
+    if (stringClass != Nil)
+        _CFAttachFoundationSuperclass("NSTaggedPointerString", stringClass);
+    if (numberClass != Nil)
+        _CFAttachFoundationSuperclass("__NSCFNumber", numberClass);
+
     uintptr_t const base = (uintptr_t)[__NSCFType class];
 
     for (CFTypeID type = 1; type < __CFRuntimeClassTableSize; type++)

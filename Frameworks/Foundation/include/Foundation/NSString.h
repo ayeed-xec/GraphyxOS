@@ -79,9 +79,6 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
 - (instancetype)initWithFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1, 2);
 - (instancetype)initWithFormat:(NSString *)format
                      arguments:(va_list)argList NS_FORMAT_FUNCTION(1, 0);
-- (instancetype)initWithFormat:(NSString *)format
-                        locale:(nullable id)locale
-                     arguments:(va_list)argList NS_FORMAT_FUNCTION(1, 0);
 
 + (instancetype)string;
 + (nullable instancetype)stringWithCharacters:(const unichar *)characters length:(NSUInteger)length;

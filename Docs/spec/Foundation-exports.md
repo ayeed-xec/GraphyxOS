@@ -28,9 +28,6 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_OBJC_CLASS_$_NSString` `_OBJC_METACLASS_$_NSString`
   `_OBJC_CLASS_$_NSMutableString` `_OBJC_METACLASS_$_NSMutableString`
   `_OBJC_CLASS_$_NSNumber` `_OBJC_METACLASS_$_NSNumber`
-  `_OBJC_CLASS_$_NSConstantIntegerNumber` `_OBJC_METACLASS_$_NSConstantIntegerNumber`
-  `_OBJC_CLASS_$_NSConstantFloatNumber` `_OBJC_METACLASS_$_NSConstantFloatNumber`
-  `_OBJC_CLASS_$_NSConstantDoubleNumber` `_OBJC_METACLASS_$_NSConstantDoubleNumber`
   `_OBJC_CLASS_$_NSValue` `_OBJC_METACLASS_$_NSValue`
   `_OBJC_CLASS_$_NSConcreteValue` `_OBJC_METACLASS_$_NSConcreteValue`
   `_OBJC_CLASS_$_NSError` `_OBJC_METACLASS_$_NSError`

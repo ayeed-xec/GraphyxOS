@@ -321,3 +321,12 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5; every x86_64
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
+
+### R14 foundation/nslog: the exact stderr line NSLog writes
+- Needed by: Foundation F1 (`Docs/spec/Foundation.md`; ADR-319).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/nslog`
+- Asks: the exact bytes between `nslog-begin` and `nslog-end`: one `NSLog` call
+  with a fixed format and argument, capturing the date/time zone, fractional-second
+  digits, process name and pid format, spacing, and trailing newline.
+- State: open; no Mac result yet. The probe records the line on macOS 26.5.

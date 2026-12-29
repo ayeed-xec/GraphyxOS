@@ -49,6 +49,85 @@
 
 @end
 
+/* Subclass of the mutable cluster placeholder: a super init call must keep self. */
+@interface ProbeMutableString : NSMutableString
+@end
+
+@implementation ProbeMutableString
+
+- (instancetype)initWithCapacity:(NSUInteger)capacity
+{
+    return [super initWithCapacity:capacity];
+}
+
+@end
+
+/* A subclass that reaches NSNumber's init through super; it keeps its own storage. */
+@interface ProbeNumber : NSNumber {
+    int _probeValue;
+}
+@end
+
+@implementation ProbeNumber
+
+- (instancetype)initWithInt:(int)value
+{
+    if ((self = [super initWithInt:value]) == nil) {
+        return nil;
+    }
+    _probeValue = value;
+    return self;
+}
+
+- (const char *)objCType
+{
+    return "i";
+}
+
+- (void)getValue:(void *)value
+{
+    *(int *)value = _probeValue;
+}
+
+@end
+
+/* A subclass that reaches NSValue's init through super; it keeps its own storage. */
+@interface ProbeValue : NSValue {
+    unsigned char _probeBytes[sizeof(NSRange)];
+    char _probeType[16];
+}
+@end
+
+@implementation ProbeValue
+
+- (instancetype)initWithBytes:(const void *)value objCType:(const char *)objCType
+{
+    if ((self = [super initWithBytes:value objCType:objCType]) == nil) {
+        return nil;
+    }
+    if (strcmp(objCType, @encode(NSRange)) != 0) {
+        [self release];
+        return nil;
+    }
+    memcpy(_probeBytes, value, sizeof(NSRange));
+    strncpy(_probeType, objCType, sizeof(_probeType) - 1);
+    _probeType[sizeof(_probeType) - 1] = '\0';
+    return self;
+}
+
+- (const char *)objCType
+{
+    return _probeType;
+}
+
+- (void)getValue:(void *)value size:(NSUInteger)size
+{
+    (void)size;
+    memcpy(value, _probeBytes, sizeof(NSRange));
+}
+
+@end
+
 static BOOL raises(NSString *name, void (^body)(void))
 {
     @try {
@@ -105,7 +184,6 @@ int main(void)
                                                                CFSTR("[%@]"), (CFStringRef)probe);
     CHECK([fromProbe isEqualToString:@"[hello]"]);
     [fromProbe release];
-    [probe release];
 
     NSNumber *fortyTwo = [NSNumber numberWithInt:42];
     CHECK([fortyTwo intValue] == 42);
@@ -140,6 +218,197 @@ int main(void)
     CHECK(raises(NSRangeException, ^{
       (void)[@"abc" characterAtIndex:3];
     }));
+
+    /* Subclasses keep their objects: alloc/init, init and factories return the subclass. */
+    CHECK(object_getClass(probe) == [ProbeString class]);
+    ProbeString *probeInit = [[ProbeString alloc] init];
+    CHECK(object_getClass(probeInit) == [ProbeString class]);
+    [probeInit release];
+    ProbeString *probeString = [ProbeString string];
+    CHECK(object_getClass(probeString) == [ProbeString class]);
+    ProbeString *probeWithChars = [ProbeString stringWithCharacters:hello length:5];
+    CHECK(object_getClass(probeWithChars) == [ProbeString class]);
+    CHECK([probeWithChars isEqualToString:@"hello"]);
+    [probe release];
+
+    ProbeMutableString *probeMutable = [[ProbeMutableString alloc] initWithCapacity:4];
+    CHECK(object_getClass(probeMutable) == [ProbeMutableString class]);
+    [probeMutable release];
+    ProbeMutableString *probeMutableString = [ProbeMutableString string];
+    CHECK(object_getClass(probeMutableString) == [ProbeMutableString class]);
+
+    ProbeNumber *probeNumber = [[ProbeNumber alloc] initWithInt:9];
+    CHECK(object_getClass(probeNumber) == [ProbeNumber class]);
+    CHECK([probeNumber intValue] == 9);
+    [probeNumber release];
+    ProbeNumber *probeNumberFactory = (ProbeNumber *)[ProbeNumber numberWithInt:11];
+    CHECK(object_getClass(probeNumberFactory) == [ProbeNumber class]);
+    CHECK([probeNumberFactory intValue] == 11);
+    ProbeNumber *probeNumberInit = [[ProbeNumber alloc] init];
+    CHECK(object_getClass(probeNumberInit) == [ProbeNumber class]);
+    [probeNumberInit release];
+
+    NSRange probeRange = NSMakeRange(4, 5);
+    ProbeValue *probeValue = [[ProbeValue alloc] initWithBytes:&probeRange
+                                                      objCType:@encode(NSRange)];
+    CHECK(object_getClass(probeValue) == [ProbeValue class]);
+    CHECK([probeValue rangeValue].location == 4 && [probeValue rangeValue].length == 5);
+    [probeValue release];
+    ProbeValue *probeValueFactory = (ProbeValue *)[ProbeValue valueWithRange:probeRange];
+    CHECK(object_getClass(probeValueFactory) == [ProbeValue class]);
+    CHECK([probeValueFactory rangeValue].location == 4);
+    ProbeValue *probeValueInit = [[ProbeValue alloc] init];
+    CHECK(object_getClass(probeValueInit) == [ProbeValue class]);
+    [probeValueInit release];
+
+    /* Init ownership: the caller owns the result. Long and non-ASCII strings are not
+       tagged pointers, so an extra autorelease shows up when the pool drains. */
+    unichar longText[] = {'h',    0x00E9, 'l', 'l', 'o', ' ',    'w',
+                          0x00F6, 'r',    'l', 'd', ' ', 0x4E2D, 0x6587};
+    NSUInteger longLength = sizeof(longText) / sizeof(longText[0]);
+    const char *utf8Text = "héllo wörld 中文";
+    NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedChars = [[NSString alloc] initWithCharacters:longText length:longLength];
+    CHECK([ownedChars isEqualToString:@"héllo wörld 中文"]);
+    CHECK(object_getClass(ownedChars) != [NSString class]);
+    [ownedChars release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedCString = [[NSString alloc] initWithCString:utf8Text
+                                                      encoding:NSUTF8StringEncoding];
+    CHECK([ownedCString isEqualToString:@"héllo wörld 中文"]);
+    [ownedCString release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedBytes = [[NSString alloc] initWithBytes:utf8Text
+                                                    length:strlen(utf8Text)
+                                                  encoding:NSUTF8StringEncoding];
+    CHECK([ownedBytes isEqualToString:@"héllo wörld 中文"]);
+    [ownedBytes release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedFormat = [[NSString alloc] initWithFormat:@"%@-%d", @"héllo wörld", 42];
+    CHECK([ownedFormat isEqualToString:@"héllo wörld-42"]);
+    [ownedFormat release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedString = [[NSString alloc] initWithString:@"héllo wörld"];
+    CHECK([ownedString isEqualToString:@"héllo wörld"]);
+    [ownedString release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSString *ownedEmpty = [[NSString alloc] init];
+    CHECK([ownedEmpty length] == 0);
+    CHECK(object_getClass(ownedEmpty) != [NSString class]);
+    [ownedEmpty release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSMutableString *ownedMutable = [[NSMutableString alloc] initWithString:@"héllo wörld"];
+    [ownedMutable appendString:@" 中文"];
+    CHECK([ownedMutable isEqualToString:@"héllo wörld 中文"]);
+    CHECK(object_getClass(ownedMutable) != [NSMutableString class]);
+    [ownedMutable release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSMutableString *ownedCapacity = [[NSMutableString alloc] initWithCapacity:16];
+    [ownedCapacity appendString:@"héllo wörld 中文"];
+    CHECK([ownedCapacity isEqualToString:@"héllo wörld 中文"]);
+    [ownedCapacity release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSMutableString *ownedMutableEmpty = [[NSMutableString alloc] init];
+    [ownedMutableEmpty appendString:@"héllo wörld 中文"];
+    CHECK([ownedMutableEmpty isEqualToString:@"héllo wörld 中文"]);
+    [ownedMutableEmpty release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSMutableString *ownedMutableFormat =
+        [[NSMutableString alloc] initWithFormat:@"%@-%d", @"héllo", 7];
+    CHECK([ownedMutableFormat isEqualToString:@"héllo-7"]);
+    [ownedMutableFormat release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSNumber *ownedNumber = [[NSNumber alloc] initWithLongLong:1234567890123456789LL];
+    CHECK([ownedNumber longLongValue] == 1234567890123456789LL);
+    CHECK(object_getClass(ownedNumber) != [NSNumber class]);
+    [ownedNumber release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSNumber *ownedTagged = [[NSNumber alloc] initWithInt:7];
+    CHECK([ownedTagged intValue] == 7);
+    [ownedTagged release];
+    [inner drain];
+
+    inner = [[NSAutoreleasePool alloc] init];
+    NSValue *ownedValue = [[NSValue alloc] initWithBytes:&probeRange objCType:@encode(NSRange)];
+    CHECK([ownedValue rangeValue].location == 4);
+    CHECK(object_getClass(ownedValue) != [NSValue class]);
+    [ownedValue release];
+    [inner drain];
+
+    /* Literal search: kCFCompareNonliteral is set only when NSLiteralSearch is absent. */
+    unichar precomposed[] = {0x00E9};
+    NSString *composedString = [NSString stringWithCharacters:precomposed length:1];
+    NSString *decomposedString = [NSString stringWithCharacters:composed length:2];
+    CHECK([composedString length] == 1);
+    CHECK([decomposedString length] == 2);
+    CHECK([composedString rangeOfString:decomposedString options:NSLiteralSearch].location ==
+          NSNotFound);
+    CHECK([composedString rangeOfString:decomposedString options:0].location == 0);
+    CHECK([decomposedString rangeOfString:composedString options:NSLiteralSearch].location ==
+          NSNotFound);
+    CHECK([decomposedString rangeOfString:composedString options:0].location == 0);
+
+    /* Bridge with Foundation linked: CF classes take Foundation's cluster classes as
+       superclass, as on macOS (probe `cluster kind=nsmutablestring class=__NSCFString`). */
+    CHECK(objc_getClass("__NSCFString") != Nil);
+    CHECK([NSMutableString class] != Nil);
+    CHECK(class_getSuperclass([NSMutableString class]) == [NSString class]);
+    CHECK(class_getSuperclass(objc_getClass("__NSCFString")) == [NSMutableString class]);
+    CHECK(class_getSuperclass(objc_getClass("__NSCFConstantString")) ==
+          objc_getClass("__NSCFString"));
+    CHECK(class_getSuperclass(objc_getClass("NSTaggedPointerString")) == [NSString class]);
+    CHECK(class_getSuperclass(objc_getClass("__NSCFNumber")) == [NSNumber class]);
+    CHECK(class_getSuperclass(objc_getClass("__NSCFBoolean")) == objc_getClass("__NSCFNumber"));
+    CFStringRef cfBridged =
+        CFStringCreateWithCString(kCFAllocatorDefault, "bridged string", kCFStringEncodingUTF8);
+    CHECK(cfBridged != NULL);
+    CHECK([(id)cfBridged isKindOfClass:[NSString class]]);
+    CHECK([(id)cfBridged isKindOfClass:[NSMutableString class]]);
+    if (cfBridged != NULL) {
+        CFRelease(cfBridged);
+    }
+    CFMutableStringRef cfMutable = CFStringCreateMutable(kCFAllocatorDefault, 0);
+    CHECK(cfMutable != NULL);
+    CHECK(object_getClass((id)cfMutable) == objc_getClass("__NSCFString"));
+    CHECK([(id)cfMutable isKindOfClass:[NSMutableString class]]);
+    CHECK([(id)cfMutable isKindOfClass:[NSString class]]);
+    if (cfMutable != NULL) {
+        [(NSMutableString *)cfMutable appendString:@"abcd"];
+        CHECK([(NSMutableString *)cfMutable isEqualToString:@"abcd"]);
+        CFRelease(cfMutable);
+    }
+    int numberValue = 7;
+    CFNumberRef cfNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &numberValue);
+    CHECK(cfNumber != NULL);
+    CHECK([(id)cfNumber isKindOfClass:[NSNumber class]]);
+    CHECK([(id)cfNumber isKindOfClass:[NSValue class]]);
+    if (cfNumber != NULL) {
+        CFRelease(cfNumber);
+    }
+    CHECK([(id)kCFBooleanTrue isKindOfClass:[NSNumber class]]);
+    CHECK([@"literal" isKindOfClass:[NSString class]]);
 
     /* Deterministic fuzz of UTF-8 decoding and integer format conversion. */
     uint32_t seed = 0x12345678u;

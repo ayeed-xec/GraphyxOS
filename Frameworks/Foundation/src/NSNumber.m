@@ -122,129 +122,133 @@ static BOOL NumberIsFloating(NSNumber *number)
     return type[0] == 'f' || type[0] == 'd';
 }
 
+static NSNumber *FinishNumberInit(id self, NSNumber *created)
+{
+    if (object_getClass(self) != [NSNumber class]) {
+        [(id)created release];
+        return (NSNumber *)self;
+    }
+    [self release];
+    return created;
+}
+
 @implementation NSNumber
 
 - (instancetype)initWithBool:(BOOL)value
 {
-    [self release];
-    return (NSNumber *)CFRetain(value ? kCFBooleanTrue : kCFBooleanFalse);
+    return FinishNumberInit(self, (NSNumber *)CFRetain(value ? kCFBooleanTrue : kCFBooleanFalse));
 }
 
 - (instancetype)initWithChar:(char)value
 {
-    [self release];
     long long extended = value;
     if (TaggedRange(extended)) {
         NSNumber *tagged = (NSNumber *)_CFTaggedNumberCreate((int64_t)extended);
         if (tagged != nil) {
-            return [tagged retain];
+            return FinishNumberInit(self, tagged);
         }
     }
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberCharType, &value);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberCharType, &value));
 }
 
 - (instancetype)initWithUnsignedChar:(unsigned char)value
 {
-    [self release];
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt16Type, &value);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt16Type, &value));
 }
 
 - (instancetype)initWithShort:(short)value
 {
-    [self release];
-    return NumberFromSInt64((long long)value, kCFNumberShortType);
+    return FinishNumberInit(self, NumberFromSInt64((long long)value, kCFNumberShortType));
 }
 
 - (instancetype)initWithUnsignedShort:(unsigned short)value
 {
-    [self release];
     unsigned long long extended = value;
     if (TaggedRange((long long)extended)) {
         NSNumber *tagged = (NSNumber *)_CFTaggedNumberCreate((int64_t)extended);
         if (tagged != nil) {
-            return [tagged retain];
+            return FinishNumberInit(self, tagged);
         }
     }
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value));
 }
 
 - (instancetype)initWithInt:(int)value
 {
-    [self release];
-    return NumberFromSInt64((long long)value, kCFNumberIntType);
+    return FinishNumberInit(self, NumberFromSInt64((long long)value, kCFNumberIntType));
 }
 
 - (instancetype)initWithUnsignedInt:(unsigned int)value
 {
-    [self release];
     unsigned long long extended = value;
     if (TaggedRange((long long)extended)) {
         NSNumber *tagged = (NSNumber *)_CFTaggedNumberCreate((int64_t)extended);
         if (tagged != nil) {
-            return [tagged retain];
+            return FinishNumberInit(self, tagged);
         }
     }
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &extended);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &extended));
 }
 
 - (instancetype)initWithLong:(long)value
 {
-    [self release];
-    return NumberFromSInt64((long long)value, kCFNumberLongType);
+    return FinishNumberInit(self, NumberFromSInt64((long long)value, kCFNumberLongType));
 }
 
 - (instancetype)initWithUnsignedLong:(unsigned long)value
 {
-    [self release];
     unsigned long long extended = value;
     if (TaggedRange((long long)extended)) {
         NSNumber *tagged = (NSNumber *)_CFTaggedNumberCreate((int64_t)extended);
         if (tagged != nil) {
-            return [tagged retain];
+            return FinishNumberInit(self, tagged);
         }
     }
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &value);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &value));
 }
 
 - (instancetype)initWithLongLong:(long long)value
 {
-    [self release];
-    return NumberFromSInt64(value, kCFNumberLongLongType);
+    return FinishNumberInit(self, NumberFromSInt64(value, kCFNumberLongLongType));
 }
 
 - (instancetype)initWithUnsignedLongLong:(unsigned long long)value
 {
-    [self release];
     if (value <= (unsigned long long)LLONG_MAX && TaggedRange((long long)value)) {
         NSNumber *tagged = (NSNumber *)_CFTaggedNumberCreate((int64_t)value);
         if (tagged != nil) {
-            return [tagged retain];
+            return FinishNumberInit(self, tagged);
         }
     }
-    return (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &value);
+    return FinishNumberInit(
+        self, (NSNumber *)CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &value));
 }
 
 - (instancetype)initWithFloat:(float)value
 {
-    [self release];
-    return NumberFromDouble((double)value, kCFNumberFloatType);
+    return FinishNumberInit(self, NumberFromDouble((double)value, kCFNumberFloatType));
 }
 
 - (instancetype)initWithDouble:(double)value
 {
-    [self release];
-    return NumberFromDouble(value, kCFNumberDoubleType);
+    return FinishNumberInit(self, NumberFromDouble(value, kCFNumberDoubleType));
 }
 
 - (instancetype)initWithInteger:(NSInteger)value
 {
-    [self release];
-    return NumberFromSInt64((long long)value, kCFNumberLongLongType);
+    return FinishNumberInit(self, NumberFromSInt64((long long)value, kCFNumberLongLongType));
 }
 
 - (instancetype)initWithUnsignedInteger:(NSUInteger)value
 {
-    [self release];
+    if (object_getClass(self) != [NSNumber class]) {
+        return (NSNumber *)self;
+    }
     return [self initWithUnsignedLongLong:(unsigned long long)value];
 }
 
@@ -516,103 +520,6 @@ static BOOL NumberIsFloating(NSNumber *number)
 {
     (void)locale;
     return [self description];
-}
-
-- (id)copyWithZone:(nullable NSZone *)zone
-{
-    (void)zone;
-    return [self retain];
-}
-
-@end
-
-@implementation NSConstantIntegerNumber
-
-- (const char *)objCType
-{
-    return _encoding;
-}
-
-- (void)getValue:(void *)value
-{
-    switch (_encoding[0]) {
-    case 'c':
-        *(char *)value = (char)_value;
-        break;
-    case 'C':
-        *(unsigned char *)value = (unsigned char)_value;
-        break;
-    case 's':
-        *(short *)value = (short)_value;
-        break;
-    case 'S':
-        *(unsigned short *)value = (unsigned short)_value;
-        break;
-    case 'i':
-        *(int *)value = (int)_value;
-        break;
-    case 'I':
-        *(unsigned int *)value = (unsigned int)_value;
-        break;
-    case 'l':
-        *(long *)value = (long)_value;
-        break;
-    case 'L':
-        *(unsigned long *)value = (unsigned long)_value;
-        break;
-    case 'q':
-        *(long long *)value = _value;
-        break;
-    case 'Q':
-        *(unsigned long long *)value = (unsigned long long)_value;
-        break;
-    case 'B':
-        *(bool *)value = _value != 0;
-        break;
-    default:
-        *(long long *)value = _value;
-        break;
-    }
-}
-
-- (id)copyWithZone:(nullable NSZone *)zone
-{
-    (void)zone;
-    return [self retain];
-}
-
-@end
-
-@implementation NSConstantFloatNumber
-
-- (const char *)objCType
-{
-    return "f";
-}
-
-- (void)getValue:(void *)value
-{
-    *(float *)value = _value;
-}
-
-- (id)copyWithZone:(nullable NSZone *)zone
-{
-    (void)zone;
-    return [self retain];
-}
-
-@end
-
-@implementation NSConstantDoubleNumber
-
-- (const char *)objCType
-{
-    return "d";
-}
-
-- (void)getValue:(void *)value
-{
-    *(double *)value = _value;
 }
 
 - (id)copyWithZone:(nullable NSZone *)zone

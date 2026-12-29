@@ -118,9 +118,11 @@ for arch in "$@"; do
 		'^init: objc exited with 0$' \
 		'^bridge: [0-9]+ checks, 0 failed$' \
 		'^init: bridge exited with 0$' \
+		'^foundation-cf: [0-9]+ checks, 0 failed$' \
+		'^init: foundation-cf exited with 0$' \
 		'^foundation: [0-9]+ checks, 0 failed$' \
 		'^init: foundation exited with 0$' \
-		'^init: 0 of 18 programs failed$' \
+		'^init: 0 of 19 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

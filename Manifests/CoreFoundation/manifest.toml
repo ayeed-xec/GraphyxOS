@@ -398,11 +398,9 @@ ldflags = [
 ]
 
 [deps]
-# Bridge classes inherit Foundation's public NSString/NSNumber (ADR-314): the
-# superclass classes are weak imports so a CoreFoundation-only process still works.
-upward = [
-    "Foundation",
-]
+# Bridge classes take Foundation's NSString/NSNumber as superclass at startup when
+# Foundation is linked (ADR-314); CoreFoundation has no link dependency on it.
+upward = []
 internal = [
     "CoreFoundation-headers",
     "ICU",
