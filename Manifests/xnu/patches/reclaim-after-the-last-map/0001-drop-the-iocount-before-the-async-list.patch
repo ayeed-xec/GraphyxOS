@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: When a map is the last user of a file that has no name any more, the vnode is
+#      reclaimed by the async cleaner thread. vnode_put_from_pager() put it on that
+#      thread's list, woke the thread and only then dropped its iocount. A thread
+#      that ran at once took the vnode off the list, waited for the vnode's lock,
+#      found it on the free list by then and passed over it. The file system kept
+#      the file until the vnode was needed for another one. The iocount is dropped
+#      first, still under the vnode's lock. Tests/images/userland/tmpfs.c has the
+#      test (ADR-276).
+# fate: delete when Apple's xnu drops the iocount first.
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -6471,9 +6471,12 @@
+ 			/*
+ 			 * We can't initiate reclaim when called from the pager
+ 			 * because it will deadlock with itself so we hand it
+-			 * off to the async cleaner thread.
++			 * off to the async cleaner thread. That passes over a
++			 * vnode with an iocount, so ours goes first.
+ 			 */
++			vnode_dropiocount(vp);
+ 			vnode_async_list_add(vp);
++			return 0;
+ 		} else {
+ 			vnode_reclaim_internal(vp, 1, 1, 0);
+ 		}

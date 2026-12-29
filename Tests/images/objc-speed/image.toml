@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/bench-objc.sh: what the Objective-C runtime costs.
+volume     = "ObjCSpeed"
+compress   = true
+# A load command names it.
+components = ["dyld"]
+
+[programs]
+"/sbin/launchd"   = "test-objc-speed"
+"/bin/objc-start" = "test-objc-start"
+"/usr/bin/true"   = "true"
+
+[directories]
+"/dev"               = "755"
+"/private/etc"       = "755"
+"/private/tmp"       = "1777"
+"/private/var/empty" = "755"
+"/private/var/root"  = "750"
+"/private/var/tmp"   = "1777"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+"/usr/lib/libSystem.dylib" = "libSystem.B.dylib"

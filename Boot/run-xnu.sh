@@ -53,6 +53,8 @@
 # exit status: 0 the machine ran (and, with --until, TEXT appeared);
 #              1 TEXT did not appear before the timeout, or QEMU failed;
 #              2 usage.
+#
+# QEMU_ARGS adds QEMU options, as for run-xnu-arm64.sh.
 set -euo pipefail
 set -C
 
@@ -220,6 +222,7 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
 	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
 	-drive "format=raw,file=$OUT/esp.img,if=ide" \
+	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" &
 QEMU=$!
 
