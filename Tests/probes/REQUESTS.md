@@ -45,7 +45,7 @@ On a Mac running macOS on Apple hardware, as your normal user (not root, not `su
    `xcode-select --install`
 2. Get the tree (the probes need nothing else built):
    `git clone --depth 1 --branch main https://github.com/ayeed-xec/GraphyxOS.git`
-   then `cd graphyx`.
+   then `cd GraphyxOS`.
 3. Run every probe on the Mac's own disk: `Tests/probes/run.sh`
    It prints `results: <path>`. That file is the result of the run. To run only
    some probes, name them: `Tests/probes/run.sh foundation/classes foundation/values
@@ -244,7 +244,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   each of `number-int`, `number-yes`, `number-double`, `string`, `string-empty`,
   `date`. `image-class` and `image-protocol` list the classes and protocols in the
   Foundation, CoreFoundation and libobjc images; `root` names the NSObject and
-  NSProxy superclasses and images.
+  NSProxy superclasses and images. `tagged` says whether the pointer is tagged;
+  `framework-version` gives the install name and the current and compatibility
+  versions of Foundation and CoreFoundation.
 - State: open
 
 ### R11 foundation/values: hashes, descriptions, equality, rounding, locale output and formatting of fixed values

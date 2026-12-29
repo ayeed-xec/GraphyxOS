@@ -461,14 +461,16 @@ int main(int argc, char **argv)
                 probe_note("class-missing", "name=%s found=no", name);
         }
 
-        Class root = objc_lookUpClass("NSObject");
-        if (root) {
+        static const char *const roots[] = {"NSObject", "NSProxy"};
+        for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+            Class root = objc_lookUpClass(roots[i]);
+            if (!root) {
+                probe_note("class-missing", "name=%s found=no", roots[i]);
+                continue;
+            }
             Class super = class_getSuperclass(root);
             probe_note("root", "class=%s superclass=%s image=%s", class_getName(root),
                        super ? class_getName(super) : "nil", class_image(root));
-        }
-        else {
-            probe_note("class-missing", "name=NSObject found=no");
         }
 
         record_cluster("nsstring-empty", @"");

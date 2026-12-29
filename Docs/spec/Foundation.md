@@ -614,4 +614,5 @@ instruction counts and regressions, never as Mac-equivalent times.
   are listed with their reasons rather than stubbed.
 - Swift-only pages and Swift overlay names are documented in the table but
   deferred; no Swift runtime or overlay is faked in F1-F9 (ADR-305).
-- PR 19's O3 branch is not on `main` yet; F1 waits for it (ADR-302).
+- PR 19's O3 work is on `main`. F1 now waits for the probe results and the
+  owner's review (ADR-302).
