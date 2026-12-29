@@ -113,6 +113,10 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     err = apfs_omap_open(host, nx->block_size, nx->omap_oid, &comap);
     if (err != APFS_ERR_OK)
         return err;
+    /* After a fallback, blocks of this checkpoint can hold valid objects of a later one. */
+    if (comap.xid > nx->xid)
+        return APFS_ERR_CORRUPT;
+    comap.tree.max_xid = nx->xid;
     err = apfs_omap_lookup(&comap, fs_oid, nx->xid, &val);
     if (err != APFS_ERR_OK)
         return err;
@@ -139,6 +143,10 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
         apfs_le64(buf + 8) != fs_oid) {
         host->free(buf, nx->block_size);
         return APFS_ERR_TYPE;
+    }
+    if (apfs_le64(buf + 16) > nx->xid) {
+        host->free(buf, nx->block_size);
+        return APFS_ERR_CORRUPT;
     }
     if (apfs_le32(buf + offsetof(struct apfs_apfs_superblock, apfs_magic)) != APFS_FS_MAGIC_DISK) {
         host->free(buf, nx->block_size);
@@ -187,6 +195,9 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     err = apfs_omap_open(host, nx->block_size, omap_oid, &vol->omap);
     if (err != APFS_ERR_OK)
         return err;
+    if (vol->omap.xid > nx->xid)
+        return APFS_ERR_CORRUPT;
+    vol->omap.tree.max_xid = nx->xid;
     if ((tree_type & APFS_OBJ_STORAGETYPE_MASK) == APFS_OBJ_VIRTUAL) {
         err = apfs_omap_lookup(&vol->omap, root_tree_oid, nx->xid, &val);
         if (err != APFS_ERR_OK)
@@ -222,6 +233,7 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     vol->omap_oid = omap_oid;
     vol->root_tree_oid = root_tree_oid;
     vol->tree.resolve = fs_resolve;
+    vol->tree.max_xid = nx->xid;
     apfs_btree_cache_init(&vol->omap.tree, APFS_NODE_CACHE_SLOTS, vol->xid);
     apfs_btree_cache_init(&vol->tree, APFS_NODE_CACHE_SLOTS, vol->xid);
     vol->chunks = host->alloc(sizeof(struct apfs_chunk_cache));

@@ -30,5 +30,6 @@
 #define APFS_ERR_OVERFLOW (-11)
 #define APFS_ERR_NOSPACE (-12)
 #define APFS_ERR_KEYORDER (-13)
+#define APFS_ERR_NAMETOOLONG (-14)
 
 #endif

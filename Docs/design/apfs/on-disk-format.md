@@ -1088,16 +1088,18 @@ pinned down with test vectors from real macOS images:
 
 - **AMBIGUOUS:** whether the NUL terminator itself is hashed. Step 3 calls the
   string null-terminated, and step 4 hashes "the UTF-32 string", which can be
-  read with or without the terminator. OBSERVED-26.3 (probes.md): the stored
-  hash matches only *without* the NUL, over UTF-32LE; case-insensitive volumes
-  apply full Unicode case folding before NFD. Re-check on 26.5.
-- **SPEC-SILENT:** the byte order of the UTF-32 code units. Little-endian is
-  presumed.
-- **SPEC-SILENT:** the CRC's initial value.
-- **SPEC-SILENT:** which Unicode version's NFD tables are used.
+  read with or without the terminator. OBSERVED-26.3 (probes.md L): the stored
+  hash matches only *without* the NUL, over UTF-32LE.
+- **SPEC-SILENT:** the byte order of the UTF-32 code units. Observed: UTF-32LE.
+- **SPEC-SILENT:** the CRC's initial value. Observed: `0xffffffff` and a final
+  complement, i.e. standard CRC-32C, low 22 bits kept.
+- **SPEC-SILENT:** which Unicode version's NFD tables are used. Observed: Unicode 16.0
+  (probes.md L.1). Creation refuses characters unassigned in 16.0, noncharacters and
+  private-use planes 15 and 16.
 - **SPEC-SILENT:** for case-insensitive volumes, the case folding applied
-  before hashing. The AFSR never mentions case folding, even though
-  `CASE_INSENSITIVE` volumes clearly need it.
+  before hashing. Observed order: NFD(name), full case fold, NFD again (probes.md
+  L.2). Our decomposition and folding tables are 17.0 and agree with macOS 26.3 for
+  every name it accepts (ADR-210).
 
 **SPEC-SILENT (key form):** which volumes use the hashed key form. The AFSR
 ties hashing only to normalization insensitivity (p. 69). UNVERIFIED-memory:

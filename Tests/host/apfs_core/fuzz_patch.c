@@ -1,0 +1,254 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+/*
+ * Fuzzing behind the checksums. The input is a list of patches to a sound image, which APFS_IMAGE
+ * names; every patched object gets a good checksum again, so that the values themselves reach the
+ * code. The reader walks the first volume, then a writer opens the container, changes it, commits
+ * and opens it again. Whatever the patches say, nothing may crash, hang or leak, and a container
+ * that takes a commit has to open afterwards.
+ *
+ * A patch is 8 bytes: object (2), offset (2), length less one (1, up to 4 values), 3 bytes used
+ * as the value, repeated.
+ */
+
+#include <apfs/apfs.h>
+#include <apfs/txn.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BLOCK 4096u
+#define PATCHES 32u
+#define LEAVES 4096
+
+int LLVMFuzzerInitialize(int *argc, char ***argv);
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+static uint8_t *g_base;
+static uint64_t g_blocks;
+static uint32_t *g_objects; /* the blocks of the image that hold an object */
+static uint32_t g_nobjects;
+/* What this run changed: for each block 0 or the place of its copy, plus one. */
+static uint32_t *g_place;
+static uint8_t (*g_copy)[BLOCK];
+static uint32_t *g_changed;
+static uint32_t g_ncopies;
+static uint32_t g_copies_cap;
+static long g_live;
+
+static uint8_t *change(uint64_t block)
+{
+    if (g_place[block] == 0) {
+        if (g_ncopies == g_copies_cap) {
+            g_copies_cap = g_copies_cap == 0 ? 256u : g_copies_cap * 2u;
+            g_copy = realloc(g_copy, (size_t)g_copies_cap * BLOCK);
+            g_changed = realloc(g_changed, (size_t)g_copies_cap * sizeof(*g_changed));
+            if (g_copy == NULL || g_changed == NULL)
+                abort();
+        }
+        memcpy(g_copy[g_ncopies], g_base + block * BLOCK, BLOCK);
+        g_changed[g_ncopies++] = (uint32_t)block;
+        g_place[block] = g_ncopies;
+    }
+    return g_copy[g_place[block] - 1u];
+}
+
+static int patched_read(void *dev, uint64_t paddr, uint32_t count, void *buf)
+{
+    uint32_t i;
+
+    (void)dev;
+    if (paddr > g_blocks || count > g_blocks - paddr)
+        return 1;
+    for (i = 0; i < count; i++) {
+        const uint32_t at = g_place[paddr + i];
+
+        memcpy((uint8_t *)buf + (size_t)i * BLOCK,
+               at != 0 ? g_copy[at - 1u] : g_base + (paddr + i) * BLOCK, BLOCK);
+    }
+    return 0;
+}
+
+static int patched_write(void *dev, uint64_t paddr, uint32_t count, const void *buf)
+{
+    uint32_t i;
+
+    (void)dev;
+    if (paddr > g_blocks || count > g_blocks - paddr)
+        return 1;
+    for (i = 0; i < count; i++)
+        memcpy(change(paddr + i), (const uint8_t *)buf + (size_t)i * BLOCK, BLOCK);
+    return 0;
+}
+
+static int patched_barrier(void *dev)
+{
+    (void)dev;
+    return 0;
+}
+
+static void *heap_alloc(size_t n)
+{
+    void *p = malloc(n);
+
+    g_live += p != NULL;
+    return p;
+}
+
+static void heap_free(void *p, size_t n)
+{
+    (void)n;
+    g_live -= p != NULL;
+    free(p);
+}
+
+static int count_cb(const struct apfs_volume_entry *e, void *arg)
+{
+    int *left = arg;
+
+    (void)e;
+    return --*left <= 0;
+}
+
+static void read_volume(struct apfs_host *host)
+{
+    struct apfs_volume vol;
+    struct apfs_nx nx;
+    int left = LEAVES;
+
+    memset(&vol, 0, sizeof(vol));
+    memset(&nx, 0, sizeof(nx));
+    if (apfs_nx_open(host, &nx) != APFS_ERR_OK || nx.fs_oid[0] == 0)
+        return;
+    if (apfs_volume_open(host, &nx, nx.fs_oid[0], &vol) != APFS_ERR_OK)
+        return;
+    (void)apfs_volume_walk(&vol, count_cb, &left);
+    apfs_volume_close(&vol);
+}
+
+static int write_container(struct apfs_host *host)
+{
+    static uint8_t object[2 * BLOCK];
+    struct apfs_writer *w = NULL;
+    struct apfs_txn *t = NULL;
+    uint64_t oid = 0;
+    uint64_t paddr = 0;
+    int rc = apfs_writer_open(host, &w);
+    int k;
+
+    for (k = 0; k < 3 && rc == APFS_ERR_OK; k++) {
+        rc = apfs_txn_begin(w, &t);
+        if (rc != APFS_ERR_OK)
+            break;
+        rc = apfs_txn_alloc(t, 3, 1, &paddr);
+        if (rc == APFS_ERR_OK)
+            rc = apfs_txn_free(t, paddr + 1u, 1);
+        if (rc == APFS_ERR_OK && k == 0)
+            rc = apfs_txn_new_oid(t, &oid);
+        if (rc == APFS_ERR_OK)
+            rc = apfs_txn_set_object(t, oid, sizeof(object), object, NULL);
+        if (rc == APFS_ERR_OK && k != 1)
+            rc = apfs_txn_commit(t);
+        else
+            apfs_txn_abort(t);
+    }
+    apfs_writer_close(w);
+    return rc;
+}
+
+int LLVMFuzzerInitialize(int *argc, char ***argv)
+{
+    const char *path = getenv("APFS_IMAGE");
+    FILE *f = path != NULL ? fopen(path, "rb") : NULL;
+    long size;
+    uint64_t i;
+
+    (void)argc;
+    (void)argv;
+    if (f == NULL || fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) <= 0) {
+        fprintf(stderr, "fuzz_patch: APFS_IMAGE has to name an image\n");
+        exit(2);
+    }
+    rewind(f);
+    g_blocks = (uint64_t)size / BLOCK;
+    g_base = malloc((size_t)g_blocks * BLOCK);
+    g_objects = malloc((size_t)g_blocks * sizeof(*g_objects));
+    g_place = calloc((size_t)g_blocks, sizeof(*g_place));
+    if (g_base == NULL || g_objects == NULL || g_place == NULL ||
+        fread(g_base, BLOCK, (size_t)g_blocks, f) != g_blocks)
+        exit(2);
+    fclose(f);
+    for (i = 0; i < g_blocks; i++) {
+        if (apfs_le64(g_base + i * BLOCK) != 0 &&
+            apfs_obj_verify(g_base + i * BLOCK, BLOCK) == APFS_ERR_OK)
+            g_objects[g_nobjects++] = (uint32_t)i;
+    }
+    if (g_nobjects == 0)
+        exit(2);
+    return 0;
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    struct apfs_host host;
+    uint32_t i;
+
+    memset(&host, 0, sizeof(host));
+    host.dev = &host;
+    host.block_size = BLOCK;
+    host.read_blocks = patched_read;
+    host.write_blocks = patched_write;
+    host.barrier = patched_barrier;
+    host.alloc = heap_alloc;
+    host.free = heap_free;
+    for (i = 0; i < PATCHES && size >= 8u; i++, data += 8, size -= 8) {
+        const uint32_t which = apfs_le16(data) % g_nobjects;
+        const uint32_t at = 8u + apfs_le16(data + 2) % (BLOCK - 8u);
+        const uint32_t n = data[4] % 12u + 1u;
+        uint8_t *b = change(g_objects[which]);
+        uint32_t k;
+
+        for (k = 0; k < n && at + k < BLOCK; k++)
+            b[at + k] = data[5u + k % 3u];
+        apfs_put_le64(b, apfs_fletcher64(b, BLOCK));
+    }
+    read_volume(&host);
+    if (write_container(&host) == APFS_ERR_OK) {
+        struct apfs_writer *w = NULL;
+
+        if (apfs_writer_open(&host, &w) != APFS_ERR_OK)
+            abort();
+        apfs_writer_close(w);
+    }
+    if (g_live != 0)
+        abort();
+    for (i = 0; i < g_ncopies; i++)
+        g_place[g_changed[i]] = 0;
+    g_ncopies = 0;
+    return 0;
+}
+
+#ifdef APFS_FUZZ_STANDALONE
+/* Without libFuzzer: random patches. */
+int main(int argc, char **argv)
+{
+    uint64_t seed = 88172645463325252u;
+    uint32_t i;
+
+    LLVMFuzzerInitialize(&argc, &argv);
+    for (i = 0; i < 2000; i++) {
+        uint8_t patch[32];
+        size_t k;
+
+        for (k = 0; k < sizeof(patch); k++) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            patch[k] = (uint8_t)(seed >> 32);
+        }
+        LLVMFuzzerTestOneInput(patch, (i % 4u + 1u) * 8u);
+    }
+    return 0;
+}
+#endif
