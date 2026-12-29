@@ -7,31 +7,28 @@
 #define ASM_H
 
 .macro ARM64_PROLOG
-.endmacro
+    .endmacro
 
-.macro ARM64_STACK_PROLOG
+    .macro ARM64_STACK_PROLOG
 #if __has_feature(ptrauth_returns)
-	pacibsp
+        pacibsp
 #endif
-.endmacro
+    .endmacro
 
-/* The operand names the function, for the reader. */
-.macro ARM64_STACK_EPILOG function
+    /* The operand names the function, for the reader. */
+    .macro ARM64_STACK_EPILOG function
 #if __has_feature(ptrauth_returns)
-	retab
+        retab
 #else
-	ret
+        ret
 #endif
-.endmacro
+    .endmacro
 
-.macro PUSH_FRAME
-	stp	x29, x30, [sp, #-16]!
-	mov	x29, sp
-.endmacro
+    .macro PUSH_FRAME stp x29,
+    x30, [ sp, # - 16 ] !mov x29,
+    sp.endmacro
 
-.macro POP_FRAME
-	mov	sp, x29
-	ldp	x29, x30, [sp], #16
-.endmacro
+        .macro POP_FRAME mov sp,
+    x29 ldp x29, x30, [sp], #16 .endmacro
 
 #endif

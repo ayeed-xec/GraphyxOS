@@ -7,8 +7,15 @@
 #define I386_ASM_H
 
 #define EXT(x) _##x
-#define Entry(x) .globl _##x; .p2align 4, 0x90; _##x:
+#define Entry(x)                                                                                   \
+    .globl _##x;                                                                                   \
+    .p2align 4, 0x90;                                                                              \
+    _##x:
 #define ENTRY(x) Entry(x)
-#define ENTRY2(x, y) .globl _##x; .globl _##y; .p2align 4, 0x90; _##x: _##y:
+#define ENTRY2(x, y)                                                                               \
+    .globl _##x;                                                                                   \
+    .globl _##y;                                                                                   \
+    .p2align 4, 0x90;                                                                              \
+    _##x : _##y:
 
 #endif
