@@ -11,3 +11,4 @@
 0007-current-directory-and-unsent-mach-message.patch
 0008-exports-swift-kept.patch
 0009-start-up.patch
+0010-objective-c-runtime.patch

@@ -312,7 +312,11 @@ uint8_t *getsectiondata(const struct mach_header *mhp, const char *segname, cons
     }
 }
 
+#ifdef __LP64__
+uint8_t *getsegmentdata(const struct mach_header_64 *mhp, const char *segname, unsigned long *size)
+#else
 uint8_t *getsegmentdata(const struct mach_header *mhp, const char *segname, unsigned long *size)
+#endif
 {
     uintptr_t slide;
 
@@ -330,11 +334,12 @@ uint8_t *getsegmentdata(const struct mach_header *mhp, const char *segname, unsi
         return (uint8_t *)((uintptr_t)sg->vmaddr + slide);
     }
     else {
-        const struct segment_command *sg = find_seg32(mhp, segname);
-        const struct segment_command *text = find_seg32(mhp, "__TEXT");
+        const struct mach_header *mh = (const struct mach_header *)mhp;
+        const struct segment_command *sg = find_seg32(mh, segname);
+        const struct segment_command *text = find_seg32(mh, "__TEXT");
         if (sg == NULL)
             return NULL;
-        slide = (text != NULL) ? (uintptr_t)mhp - (uintptr_t)text->vmaddr : 0;
+        slide = (text != NULL) ? (uintptr_t)mh - (uintptr_t)text->vmaddr : 0;
         if (size != NULL)
             *size = (unsigned long)sg->vmsize;
         return (uint8_t *)((uintptr_t)sg->vmaddr + slide);

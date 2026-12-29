@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: isDescendant() returns bool and gave NULL, and restartPowerAssertionTimer()
+#      returns void and gave true. Clang 21 refuses both.
+--- a/IOPCIBridge.cpp
++++ b/IOPCIBridge.cpp
+@@ -535,7 +535,7 @@
+ 
+ 	if (entry == NULL)
+ 	{
+-		return NULL;
++		return false;
+ 	}
+ 
+ 	entry = entry->getParentEntry(gIOServicePlane);
+@@ -577,8 +577,6 @@
+ 
+ 		return kIOReturnSuccess;
+ 	});
+-
+-    return true;
+ }
+ 
+ void IOPCIHostBridgeData::disablePowerAssertion(void)

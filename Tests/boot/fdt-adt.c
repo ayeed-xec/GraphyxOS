@@ -299,10 +299,11 @@ int main(int argc, char **argv)
               prop_is_u64s(n, "ranges", ranges, 3),
           "/arm-io ranges' second word is the SoC base (pe_identify_machine.c)");
     n = adt_path(tree, end, "arm-io/gic");
-    const uint64_t gic_reg[4] = {0, 0x10000ull, 0xa0000ull, 0xf60000ull};
-    check(n != NULL && prop_is_u64s(n, "reg", gic_reg, 4) &&
-              prop_is_string(n, "compatible", "arm,gic-v3"),
-          "/arm-io/gic reg is four u64 relative to the SoC base (pe_fiq.c)");
+    const uint64_t gic_reg[6] = {0, 0x10000ull, 0xa0000ull, 0xf60000ull, 0x80000ull, 0x20000ull};
+    check(
+        n != NULL && prop_is_u64s(n, "reg", gic_reg, 6) &&
+            prop_is_string(n, "compatible", "arm,gic-v3"),
+        "/arm-io/gic reg is the distributor, redistributors and ITS from the SoC base (pe_fiq.c)");
     check(n != NULL && adt_prop(n, "interrupt-controller", &len) != NULL &&
               !prop_is_string(n, "interrupt-controller", "master") &&
               prop_is_u32(n, "#interrupt-cells", 1) &&
@@ -321,6 +322,28 @@ int main(int argc, char **argv)
           "/arm-io/rtc is the PL031");
     n = adt_path(tree, end, "arm-io/psci");
     check(n != NULL && prop_is_string(n, "method", "hvc"), "/arm-io/psci method is hvc");
+    n = adt_path(tree, end, "pcie@4010000000");
+    const uint64_t ecam[2] = {0x4010000000ull, 0x10000000ull};
+    /* {space, PCI address, CPU address, size}, low cells first. */
+    static const uint32_t windows[21] = {
+        PCI_SPACE_IO,    0,          0,    0x3eff0000, 0,    0x10000,    0,
+        PCI_SPACE_MEM32, 0x10000000, 0,    0x10000000, 0,    0x2eff0000, 0,
+        PCI_SPACE_MEM64, 0,          0x80, 0,          0x80, 0,          0x80};
+    const uint8_t *window_cells = n == NULL ? NULL : adt_prop(n, "ranges", &len);
+    int same = window_cells != NULL && len == sizeof(windows);
+    for (uint32_t i = 0; same && i < 21; i++)
+        same = le32(window_cells + 4 * i) == windows[i];
+    check(n != NULL && prop_is_string(n, "compatible", "pci-host-ecam-generic") &&
+              prop_is_u64s(n, "ecam", ecam, 2) && same && prop_is_u32(n, "#address-cells", 3) &&
+              prop_is_u32(n, "#size-cells", 2) && prop_is_u32(n, "domain-id", 0),
+          "/pcie@4010000000 has the configuration space and the three windows");
+    const uint8_t *cells = n == NULL ? NULL : adt_prop(n, "bus-range", &len);
+    check(cells != NULL && len == 8 && le32(cells) == 0 && le32(cells + 4) == 255,
+          "/pcie@4010000000 has buses 0 to 255");
+    cells = n == NULL ? NULL : adt_prop(n, "msi-map", &len);
+    check(cells != NULL && len == 16 && le32(cells) == 0 && le32(cells + 4) == ADT_PHANDLE_GIC &&
+              le32(cells + 8) == 0 && le32(cells + 12) == 0x10000,
+          "/pcie@4010000000 names the GIC for message interrupts");
     n = adt_path(tree, end, "defaults");
     check(n != NULL && prop_is_u32(n, "serial-device", ADT_PHANDLE_UART),
           "/defaults serial-device names uart0 (pe_serial.c)");
@@ -359,6 +382,8 @@ int main(int argc, char **argv)
           "no PMU node: refused as NO_PMU");
     check(refused_with(dtb, size, "memory@", "memorx@", ARM64_FDT_NO_MEMORY),
           "no /memory node: refused as NO_MEMORY");
+    check(refused_with(dtb, size, "bus-range", "bus-rangx", ARM64_FDT_OK),
+          "a PCI host without bus-range has all 256 buses");
     check(rtc_without_interrupt_refused(dtb, size),
           "a pl031 node without interrupts: refused as NO_INTERRUPT, not read as SGI 0");
 

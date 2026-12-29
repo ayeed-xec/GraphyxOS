@@ -38,6 +38,7 @@ int task_queued(int task, mach_port_t name);
 /* launchd.c. A service exists from launchd_add(), before anybody serves it. */
 void launchd_start(void);
 void launchd_add(const char *name, bool privileged);
+extern mach_port_t inherited_bootstrap_port;
 /* What the end of a service's process does with the port it had checked in. */
 void launchd_reclaim(const char *name, mach_port_t port);
 void launchd_stop(void);

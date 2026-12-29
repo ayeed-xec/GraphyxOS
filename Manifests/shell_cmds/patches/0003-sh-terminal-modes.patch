@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: job control keeps the terminal's modes: a job that was stopped or killed
+# leaves none of its own behind, fg gives them back, and stty lasts (ADR-202).
+--- a/sh/input.c
++++ b/sh/input.c
+@@ -61,6 +61,7 @@
+ #include "parser.h"
+ #include "myhistedit.h"
+ #include "trap.h"
++#include "jobs.h"
+ 
+ #define EOF_NLEFT -99		/* value of parsenleft when EOF pushed back */
+ 
+@@ -162,6 +163,7 @@
+ 		if (rl_cp == NULL) {
+ 			el_resize(el);
+ 			rl_cp = el_gets(el, &el_len);
++			restorettymodes();
+ 		}
+ 		if (rl_cp == NULL)
+ 			nr = el_len == 0 ? 0 : -1;
+--- a/sh/jobs.c
++++ b/sh/jobs.c
+@@ -106,6 +106,8 @@
+ 	char remembered;	/* true if $! referenced */
+ #if JOBS
+ 	char jobctl;		/* job running under job control */
++	char ttysaved;		/* true if ttymodes is set */
++	struct termios ttymodes; /* terminal modes the job was stopped with */
+ 	struct job *next;	/* job used after this one */
+ #endif
+ };
+@@ -118,6 +120,7 @@
+ #if JOBS
+ static struct job *jobmru;	/* most recently used job list */
+ static pid_t initialpgrp;	/* pgrp of shell on invocation */
++static struct termios shellmodes; /* terminal modes of the shell */
+ #endif
+ static int ttyfd = -1;
+ 
+@@ -155,6 +158,28 @@
+ 
+ #if JOBS
+ static void
++setttymodes(const struct termios *modes)
++{
++	while (tcsetattr(ttyfd, TCSADRAIN, modes) == -1 && errno == EINTR)
++		;
++}
++
++/*
++ * Give the terminal the modes that commands expect: those it had when job
++ * control was turned on, and what a command that ended by itself changed.
++ * The line editor has modes of its own and does not know all of these.
++ */
++void
++restorettymodes(void)
++{
++	int e = errno;
++
++	if (ttyfd >= 0)
++		setttymodes(&shellmodes);
++	errno = e;
++}
++
++static void
+ jobctl_notty(void)
+ {
+ 	if (ttyfd >= 0) {
+@@ -225,6 +250,7 @@
+ 		setsignal(SIGTTIN);
+ 		setpgid(0, rootpid);
+ 		tcsetpgrp(ttyfd, rootpid);
++		tcgetattr(ttyfd, &shellmodes);
+ 	} else { /* turning job control off */
+ 		setpgid(0, initialpgrp);
+ 		if (ttyfd >= 0) {
+@@ -256,8 +282,11 @@
+ 	printjobcmd(jp);
+ 	flushout(&output);
+ 	pgrp = jp->ps[0].pid;
+-	if (ttyfd >= 0)
++	if (ttyfd >= 0) {
++		if (jp->state == JOBSTOPPED && jp->ttysaved)
++			setttymodes(&jp->ttymodes);
+ 		tcsetpgrp(ttyfd, pgrp);
++	}
+ 	restartjob(jp);
+ 	jp->foreground = 1;
+ 	INTOFF;
+@@ -782,6 +811,7 @@
+ 	jp->remembered = 0;
+ #if JOBS
+ 	jp->jobctl = jobctl;
++	jp->ttysaved = 0;
+ 	jp->next = NULL;
+ #endif
+ 	if (nprocs > 1) {
+@@ -1046,6 +1076,33 @@
+ }
+ 
+ 
++#if JOBS
++/*
++ * Take the terminal back from a job that ended or stopped.  A job that was
++ * stopped or killed had no chance to undo what it did to the modes.
++ */
++static void
++reclaimtty(struct job *jp)
++{
++	struct procstat *ps;
++	int killed;
++
++	if (tcsetpgrp(ttyfd, rootpid) < 0)
++		error("tcsetpgrp failed, errno=%d\n", errno);
++	killed = 0;
++	for (ps = jp->ps; ps < jp->ps + jp->nprocs; ps++)
++		if (WIFSIGNALED(ps->status))
++			killed = 1;
++	if (jp->state == JOBSTOPPED)
++		jp->ttysaved = tcgetattr(ttyfd, &jp->ttymodes) == 0;
++	if (jp->state == JOBSTOPPED || killed)
++		restorettymodes();
++	else
++		tcgetattr(ttyfd, &shellmodes);
++}
++#endif
++
++
+ /*
+  * Wait for job to finish.
+  *
+@@ -1081,10 +1138,8 @@
+ 		    DOWAIT_SIG_TRAP : 0), jp) == -1)
+ 			dotrap();
+ #if JOBS
+-	if (jp->jobctl) {
+-		if (ttyfd >= 0 && tcsetpgrp(ttyfd, rootpid) < 0)
+-			error("tcsetpgrp failed, errno=%d\n", errno);
+-	}
++	if (jp->jobctl && ttyfd >= 0)
++		reclaimtty(jp);
+ 	if (jp->state == JOBSTOPPED)
+ 		setcurjob(jp);
+ #endif
+--- a/sh/jobs.h
++++ b/sh/jobs.h
+@@ -52,6 +52,7 @@
+ extern int job_warning;		/* user was warned about stopped jobs */
+ 
+ void setjobctl(int);
++void restorettymodes(void);
+ void showjobs(int, int);
+ struct job *makejob(union node *, int);
+ pid_t forkshell(struct job *, union node *, int);
+@@ -65,4 +66,5 @@
+ 
+ #if ! JOBS
+ #define setjobctl(on)	/* do nothing */
++#define restorettymodes()	/* do nothing */
+ #endif

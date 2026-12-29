@@ -8,11 +8,14 @@
 #   1. has Apple's identity: LC_ID_DYLIB /usr/lib/system/libsystem_blocks.dylib,
 #      current version 96.0.0, compatibility version 1.0.0, and LC_SUB_FRAMEWORK
 #      naming its umbrella, System;
-#   2. links libsystem_platform, libsystem_malloc and libcompiler_rt;
+#   2. links libsystem_platform, libsystem_malloc and libcompiler_rt, and libobjc
+#      upward (ADR-270);
 #   3. passes forge check-links: every undefined symbol is exported by a declared
 #      dependency;
-#   4. exports the Blocks runtime, the byref helpers, and the six block class
-#      names the compiler emits as a block's isa (data.c, ADR-184).
+#   4. exports the Blocks runtime, the byref helpers, and the six block classes
+#      of data.m;
+#   5. gives each class the name the compiler emits as a block's isa, at the
+#      same address (Blocks.alias).
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
 # directory under tests/ in BUILD_DIR and deletes nothing (AGENTS.md).
@@ -53,7 +56,29 @@ links_deps() {
     headers=$(llvm-objdump --macho --private-headers "$1")
     for lib in libsystem_platform libsystem_malloc libcompiler_rt; do
         grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers" |
-            grep -q "name /usr/lib/system/$lib.dylib "
+            grep -q "name /usr/lib/system/$lib.dylib " || return 1
+    done
+    grep -A3 'cmd LC_LOAD_UPWARD_DYLIB' <<<"$headers" |
+        grep -q 'name /usr/lib/libobjc.A.dylib '
+}
+
+# address <dylib> <symbol>
+address() {
+    local value name
+    while read -r value _ name; do
+        if [ "$name" = "$2" ]; then echo "$value"; fi
+    done < <(llvm-nm -g "$1")
+}
+
+isa_names() {
+    local kind class isa
+    for kind in Stack Malloc Auto Finalizing Global; do
+        class=$(address "$1" "_OBJC_CLASS_\$___NS${kind}Block__")
+        isa=$(address "$1" "__NSConcrete${kind}Block")
+        if [ -z "$class" ] || [ "$class" != "$isa" ]; then
+            echo "__NSConcrete${kind}Block is at '$isa', its class at '$class'"
+            return 1
+        fi
     done
 }
 
@@ -120,12 +145,13 @@ for arch in x86_64 arm64; do
     if ! BUILD_DIR=$out "$FORGE" --root "$root" build -t "$arch-graphyx" libclosure >"$out/$arch.log" 2>&1; then
         tail -n 20 "$out/$arch.log" >&2
         echo "libclosure: forge build -t $arch-graphyx failed" >&2
-        failed=$((failed + 5))
+        failed=$((failed + 6))
         continue
     fi
     dylib=$out/$arch-graphyx/libclosure/libsystem_blocks.dylib
     check "$arch: identity" identity "$dylib"
-    check "$arch: links libsystem_platform, libsystem_malloc and libcompiler_rt" links_deps "$dylib"
+    check "$arch: links libsystem_platform, libsystem_malloc, libcompiler_rt and libobjc" links_deps "$dylib"
+    check "$arch: a block's isa is its class" isa_names "$dylib"
     check "$arch: link subset" env BUILD_DIR="$out" "$FORGE" --root "$root" \
         check-links -t "$arch-graphyx" libclosure
     check "$arch: export list matches Docs/spec/libsystem_blocks-exports.md" \

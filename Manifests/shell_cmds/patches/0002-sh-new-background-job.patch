@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the user of an interactive shell learns the number and the process of a
+# new background job, as POSIX asks (ADR-202).
+--- a/sh/eval.c
++++ b/sh/eval.c
+@@ -441,8 +441,10 @@
+ 		INTOFF;
+ 		exitstatus = waitforjob(jp, (int *)NULL);
+ 		INTON;
+-	} else
++	} else {
++		shownewjob(jp);
+ 		exitstatus = 0;
++	}
+ }
+ 
+ 
+@@ -621,8 +623,10 @@
+ 		exitstatus = waitforjob(jp, (int *)NULL);
+ 		TRACE(("evalpipe:  job done exit status %d\n", exitstatus));
+ 		INTON;
+-	} else
++	} else {
++		shownewjob(jp);
+ 		exitstatus = 0;
++	}
+ }
+ 
+ 
+--- a/sh/jobs.c
++++ b/sh/jobs.c
+@@ -1034,6 +1034,19 @@
+ 
+ 
+ /*
++ * Tell the user of an interactive shell the number of a new background job
++ * and its process, which is what $! gives.
++ */
++
++void
++shownewjob(struct job *jp)
++{
++	if (iflag && rootshell)
++		out2fmt_flush("[%td] %d\n", jp - jobtab + 1, (int)backgndpid);
++}
++
++
++/*
+  * Wait for job to finish.
+  *
+  * Under job control we have the problem that while a child process is
+--- a/sh/jobs.h
++++ b/sh/jobs.h
+@@ -56,6 +56,7 @@
+ struct job *makejob(union node *, int);
+ pid_t forkshell(struct job *, union node *, int);
+ pid_t vforkexecshell(struct job *, char **, char **, const char *, int, int []);
++void shownewjob(struct job *);
+ int waitforjob(struct job *, int *);
+ int stoppedjobs(void);
+ int backgndpidset(void);

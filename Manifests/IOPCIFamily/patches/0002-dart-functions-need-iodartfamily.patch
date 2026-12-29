@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the names of the IOMMU driver's functions are in IODARTFamily, whose
+#      source Apple does not publish. The two places that call them do so only for
+#      an IODARTMapper, the class of that driver, so without it there is
+#      nothing to call. IOPCIBridge.cpp guards Thunderbolt's header the same way.
+--- a/IOPCIBridge.cpp
++++ b/IOPCIBridge.cpp
+@@ -31,7 +31,10 @@
+ #include <IOKit/acpi/IOACPIPlatformDevice.h>
+ #include "AppleVTD.h"
+ #elif TARGET_CPU_ARM64 || TARGET_CPU_ARM
++#if __has_include(<IOKit/dart/IODARTKeys.h>)
+ #include <IOKit/dart/IODARTKeys.h>
++#define DART_SUPPORT 1
++#endif
+ #include <IOKit/IOMapper.h>
+ #endif
+ 
+@@ -3102,7 +3105,7 @@
+ void IOPCIBridge::waitForDartToQuiesce(IOPCIDevice *nub)
+ {
+ // This function will be removed once rdar://115125719 is resolved
+-#if TARGET_CPU_ARM64 || TARGET_CPU_ARM
++#if DART_SUPPORT
+     IOMapper* dartMapper = IOMapper::copyMapperForDevice(nub);
+     if(   (dartMapper != NULL)
+        && (dartMapper->metaCast("IODARTMapper") != NULL))
+@@ -4428,7 +4431,7 @@
+ 
+ #if ACPI_SUPPORT
+ 	AppleVTD::adjustDevice(nub);
+-#elif TARGET_CPU_ARM64 || TARGET_CPU_ARM
++#elif DART_SUPPORT
+     IOMapper* dartMapper = IOMapper::copyMapperForDevice(nub);
+     if(   (dartMapper != NULL)
+        && (dartMapper->metaCast("IODARTMapper") != NULL))

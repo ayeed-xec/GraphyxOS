@@ -20,6 +20,8 @@ class VirtBoardPlatformExpert : public IODTPlatformExpert {
 
     enum virtboard_conduit _psci;
 
+    class GICv3ITS *copyMessagedController(void);
+
   public:
     virtual bool start(IOService *provider) override;
     virtual bool configure(IOService *provider) override;
@@ -28,6 +30,10 @@ class VirtBoardPlatformExpert : public IODTPlatformExpert {
     virtual void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) override;
     virtual void setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs) override;
     virtual int haltRestart(unsigned int type) override;
+    virtual IOReturn callPlatformFunction(const OSSymbol *functionName, bool waitForFunction,
+                                          void *param1, void *param2, void *param3,
+                                          void *param4) override;
+    using IODTPlatformExpert::callPlatformFunction;
 };
 
 #endif /* VIRTBOARD_PLATFORM_EXPERT_H */

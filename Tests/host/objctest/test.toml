@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Tools/objctest reads the directives of Apple's objc4 tests by the rules of test.pl (ADR-271).
+name = "objctest"
+kind = "script"
+run = "bash run.sh"
+expect = "objctest: 18 passed, 0 failed"

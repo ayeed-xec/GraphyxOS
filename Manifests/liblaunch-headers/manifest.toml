@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# <vproc_priv.h>, ours from Docs/spec/vproc-priv.md: dyld and libdyld compile
-# against it. libxpc has the function (Libraries/libxpc/src/bootstrap.c).
+# <vproc.h> and <vproc_priv.h>, ours from Docs/spec/vproc-priv.md: dyld, libdyld and
+# nohup compile against them. libxpc has the functions (Libraries/libxpc/src/bootstrap.c).
 name    = "liblaunch-headers"
 layer   = "foundation"
 license = "BSD-2-Clause"
@@ -19,3 +19,8 @@ install_list = "Manifests/liblaunch-headers/install.txt"
 outputs = ["vproc_priv.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc_priv.h", "$out"]
+
+[[generate]]
+outputs = ["vproc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc.h", "$out"]

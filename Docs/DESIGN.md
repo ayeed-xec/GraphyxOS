@@ -112,6 +112,10 @@ graphyx/
 │       ├── Image4/         Image4 and AMFI interfaces, trust cache (ADR-127)
 │       ├── Pthread/         pthread kernel external component (ADR-128)
 │       ├── VirtBoardPlatform/       VIRTBOARD (QEMU virt) platform expert, GICv3, PSCI, PL031
+│       ├── IOStorageFamily/      Apple's, APSL, pinned: disks, partitions, /dev/disk (ADR-201)
+│       ├── IOPCIFamily/          Apple's, APSL, pinned: PCI bus, bridges, MSI (ADR-201)
+│       ├── ECAMHostBridge/       PCI host bridge the loader describes (ADR-201)
+│       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
@@ -151,7 +155,8 @@ graphyx/
 │   │                             libplatform-headers, libpthread-headers, objc4-headers,
 │   │                             libSystem-headers, libsystem_trace-headers,
 │   │                             libsystem_coreservices-headers, libmacho-headers,
-│   │                             libxpc-headers)
+│   │                             libxpc-headers, libunwind-headers)
+│   │                             (objc4-trampolines is a second library from objc4's tree)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
 │   ├── libedit/                  Apple's libedit-65 line editing and history, vendored
@@ -198,6 +203,7 @@ graphyx/
 │   ├── ci/                       the gates
 │   ├── forge/                       the build orchestrator
 │   ├── kernelcache/              the boot collection builder (ADR-84)
+│   ├── objctest/                   compiles Apple's tests of objc4 (ADR-271)
 │   ├── tcsign/                     the build-time trust cache signer (ADR-165)
 │   ├── mig/  iig/                generators (mig's build is in Manifests/mig)
 │   ├── xnu-setup/                the host tools xnu's build runs: setsegname,
@@ -237,6 +243,8 @@ Rules that keep it clean:
 - C for the kernel, Mach and BSD layers, CoreFoundation, CoreGraphics, libc.
 - Objective-C (objc4 ABI) for Foundation, AppKit and the private frameworks.
 - Swift for SwiftUI and the newer frameworks, against the swift.org runtime.
+- C for daemons, commands, and the tools and tests that belong to the system; Rust only in the
+  build tools that already use it (ADR-271).
 - Every adopted tree has a `PROVENANCE`: upstream URL, tag, commit, license,
   and the list of local changes. `forge vendors check` holds the tree to its pin.
 - New code written for GRAPHYX is BSD-2-Clause.

@@ -7,13 +7,13 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**142** exports on `x86_64-graphyx` and **142** on `arm64-graphyx` (measured
-with `llvm-nm -gUj`); both targets export the same 142 symbols. The library
+**143** exports on `x86_64-graphyx` and **143** on `arm64-graphyx` (measured
+with `llvm-nm -gUj`); both targets export the same 143 symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 142 here are among
+records **798** symbols for each of its targets, and all 143 here are among
 them. Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
@@ -30,7 +30,8 @@ hidden visibility and are not exported.
 
 ## Exports
 
-Both targets: `__libxpc_initializer`, `__xpc_error_connection_interrupted`,
+Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
+  `__xpc_error_connection_interrupted`,
   `__xpc_error_connection_invalid`, `__xpc_error_key_description`,
   `__xpc_error_termination_imminent`, `__xpc_runtime_is_app_sandboxed`,
   `__xpc_type_array`, `__xpc_type_bool`, `__xpc_type_connection`,
@@ -90,9 +91,9 @@ Both targets: `__libxpc_initializer`, `__xpc_error_connection_interrupted`,
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 656 of them, in these families (the survey counts
+dylib does not export 655 of them, in these families (the survey counts
 below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
-since):
+since, as is `__vprocmgr_detach_from_console`):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:
@@ -111,8 +112,9 @@ since):
 - launchd and bootstrap protocol helpers carried in Apple's libxpc (136
   `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
   `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
-  entries): launchd's own ABI, not the XPC API. The bootstrap calls
-  and `vproc_swap_integer` are provided (`Docs/spec/libxpc.md`, Bootstrap).
+  entries): launchd's own ABI, not the XPC API. The bootstrap calls,
+  `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
+  (`Docs/spec/libxpc.md`, Bootstrap).
 - 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions: the activity
   scheduler, which talks to launchd.
 - 84 extensions of the implemented object and connection types that need

@@ -5,8 +5,9 @@
 # which dyld starts. init.c runs each of them and tells how it ended.
 volume     = "Userland"
 compress   = true
-# images.c opens libplugin while it runs, so no load command names it.
-components = ["dyld", "libplugin"]
+# images.c and objc.m open a plugin while they run, and libobjc its trampolines, so no
+# load command names these.
+components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"  = "test-init"
@@ -39,12 +40,22 @@ components = ["dyld", "libplugin"]
 "/bin/dd"         = "dd"
 "/bin/ls"         = "ls"
 "/bin/ps"         = "ps"
+"/bin/kill"       = "kill"
+"/bin/stty"       = "stty"
+"/usr/bin/tty"    = "tty"
+"/usr/bin/nohup"  = "nohup"
+"/usr/bin/nice"   = "nice"
+"/usr/bin/renice" = "renice"
+"/usr/bin/killall" = "killall"
 "/usr/bin/grep"   = "grep"
 "/bin/shell-edit" = "test-shell-edit"
+"/bin/job-control" = "test-job-control"
 "/bin/sh-suite"   = "test-sh-suite"
 "/bin/locale"     = "test-locale"
 "/bin/commands"   = "test-commands"
 "/bin/corefoundation" = "test-corefoundation"
+"/bin/objc"       = "test-objc"
+"/bin/bridge"     = "test-bridge"
 
 [directories]
 "/dev"             = "755"
@@ -60,6 +71,7 @@ components = ["dyld", "libplugin"]
 "/var" = "private/var"
 "/usr/lib/libSystem.dylib"  = "libSystem.B.dylib"
 "/usr/lib/libc++.dylib"     = "libc++.1.dylib"
+"/usr/lib/libobjc.dylib"    = "libobjc.A.dylib"
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"

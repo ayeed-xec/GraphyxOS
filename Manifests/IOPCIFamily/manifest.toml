@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOPCIFamily.kext: the PCI bus, its devices, their resources and their message interrupts
+# (ADR-201). Kernel/families.sh builds it in the gates' xnu step; forge does not build
+# kexts, so state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "IOPCIFamily"
+layer   = "kernel"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "kext"
+sources = []

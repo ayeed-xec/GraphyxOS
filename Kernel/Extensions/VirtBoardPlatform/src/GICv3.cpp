@@ -7,6 +7,7 @@
 #include <libkern/c++/OSData.h>
 
 #include "GICv3.h"
+#include "GICv3ITS.h"
 #include "virtboard.h"
 
 /* Register offsets: Arm GICv3 and GICv4 architecture specification (IHI 0069). */
@@ -186,6 +187,17 @@ bool GICv3::start(IOService *provider)
           typer, _numVectors, (unsigned long long)(_gicrSize / 1024),
           (unsigned long long)_bootAffinity);
 
+    // Message interrupts, when the loader found an ITS. Without one the devices on
+    // PCI have none, and everything else goes on.
+    _itsMap = provider->mapDeviceMemoryWithIndex(2, kIOMapInhibitCache);
+    if (_itsMap) {
+        volatile uint8_t *rd = redistributorFor(_bootAffinity);
+
+        _its = GICv3ITS::withRegisters(
+            (volatile uint8_t *)_itsMap->getVirtualAddress(), _itsMap->getPhysicalAddress(), rd,
+            _gicrMap->getPhysicalAddress() + (uint64_t)(rd - _gicr), typer);
+    }
+
     // Become the child of PassthruInterruptController: cpu_boot_thread waits
     // for this registration before ml_set_max_cpus (AppleARMSMP.cpp).
     platform->setCPUInterruptProperties(provider);
@@ -212,6 +224,8 @@ void GICv3::free(void)
     }
     OSSafeReleaseNULL(_gicdMap);
     OSSafeReleaseNULL(_gicrMap);
+    OSSafeReleaseNULL(_its);
+    OSSafeReleaseNULL(_itsMap);
     OSSafeReleaseNULL(_name);
     super::free();
 }
@@ -246,9 +260,13 @@ IOReturn GICv3::handleInterrupt(void *refCon, IOService *nub, int source)
         uint64_t iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
         uint32_t intid = (uint32_t)(iar & 0xffffff);
 
-        if (intid >= GIC_SPURIOUS)
+        if (intid >= GICv3ITS::kLPIBase) {
+            if (_its)
+                _its->handleInterrupt(NULL, NULL, (int)intid);
+        }
+        else if (intid >= GIC_SPURIOUS)
             break;
-        if (intid < _numVectors) {
+        else if (intid < _numVectors) {
             IOInterruptVector *vector = &vectors[intid];
 
             vector->interruptActive = 1;

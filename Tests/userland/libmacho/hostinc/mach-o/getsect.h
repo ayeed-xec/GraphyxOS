@@ -25,11 +25,12 @@ uint8_t *getsectdatafromheader_64(const struct mach_header_64 *mhp, const char *
 #ifdef __LP64__
 uint8_t *getsectiondata(const struct mach_header_64 *mhp, const char *segname, const char *sectname,
                         unsigned long *size);
+uint8_t *getsegmentdata(const struct mach_header_64 *mhp, const char *segname, unsigned long *size);
 #else
 uint8_t *getsectiondata(const struct mach_header *mhp, const char *segname, const char *sectname,
                         unsigned long *size);
-#endif
 uint8_t *getsegmentdata(const struct mach_header *mhp, const char *segname, unsigned long *size);
+#endif
 unsigned long get_end(void);
 unsigned long get_etext(void);
 unsigned long get_edata(void);

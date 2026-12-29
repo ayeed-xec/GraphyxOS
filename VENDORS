@@ -166,6 +166,7 @@ commit     = "ebfe77e64331034c867285a95d3ac205203291d5"
 tree       = "49dfd3368b9d03480e1492401ab68953b44628b0"
 license    = "APSL-2.0"
 provenance = "Manifests/objc4/PROVENANCE"
+patches    = "Manifests/objc4/patches"
 fetch      = false
 
 # The macOS 26.5 components (distribution-macOS tag macos-265, Docs/STATUS.md).
@@ -428,6 +429,29 @@ license    = "APSL-1.1"
 provenance = "Manifests/IOFireWireFamily/PROVENANCE"
 
 [[vendor]]
+name       = "iostoragefamily"
+path       = "Kernel/Extensions/IOStorageFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOStorageFamily"
+tag        = "IOStorageFamily-337.100.1"
+commit     = "7edb88fbae296fb7c8ce2f64e115e116e566d51c"
+tree       = "f58a89979ee7bc9a3933c87aaf4d44e99151a9cf"
+license    = "APSL-2.0"
+provenance = "Manifests/IOStorageFamily/PROVENANCE"
+prune      = ["IconResources"]
+
+[[vendor]]
+name       = "iopcifamily"
+path       = "Kernel/Extensions/IOPCIFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOPCIFamily"
+tag        = "IOPCIFamily-726.100.6"
+commit     = "503b7da7c8d67bc2dedecd83dd07b72f4644ec4b"
+tree       = "ecc9b975b44894ced6cbae9849cd097e937ee3fd"
+license    = "APSL-2.0"
+provenance = "Manifests/IOPCIFamily/PROVENANCE"
+patches    = "Manifests/IOPCIFamily/patches"
+prune      = ["tools/pciutils3.1.7.patch.c", "tools/pciutils3.2.0.patch.c"]
+
+[[vendor]]
 name       = "carbonheaders"
 path       = "Libraries/CarbonHeaders"
 upstream   = "https://github.com/apple-oss-distributions/CarbonHeaders"
@@ -581,6 +605,7 @@ commit     = "6e1e17138f87866e5605c809019d7d0c30801fe9"
 tree       = "9c451e25ca51be201803244cf309fd2c730cfd5e"
 license    = "BSD-3-Clause"
 provenance = "Manifests/libedit/PROVENANCE"
+patches    = "Manifests/libedit/patches"
 
 [[vendor]]
 name       = "ncurses"

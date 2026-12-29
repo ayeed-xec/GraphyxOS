@@ -11,7 +11,8 @@ current-version: 1
 compatibility-version: 1
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
-    symbols:         [__libxpc_initializer, __xpc_error_connection_interrupted,
+    symbols:         [__libxpc_initializer, __vprocmgr_detach_from_console,
+                       __xpc_error_connection_interrupted,
                        __xpc_error_connection_invalid, __xpc_error_key_description,
                        __xpc_error_termination_imminent, __xpc_runtime_is_app_sandboxed,
                        __xpc_type_array, __xpc_type_bool, __xpc_type_connection, __xpc_type_data,

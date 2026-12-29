@@ -25,12 +25,20 @@ bool ACPICPUInterruptController::init(void)
     return true;
 }
 
+void ACPICPUInterruptController::free(void)
+{
+    OSSafeReleaseNULL(_messaged);
+    super::free();
+}
+
+void ACPICPUInterruptController::setMessagedController(IOPCIMessagedInterruptController *controller)
+{
+    _messaged = controller;
+}
+
 IOReturn ACPICPUInterruptController::handleInterrupt(void *refCon, IOService *nub, int source)
 {
     int cpu, vector;
-
-    (void)refCon;
-    (void)nub;
 
     if (source < 0x100) {
         cpu = (int)cpu_number();
@@ -39,6 +47,12 @@ IOReturn ACPICPUInterruptController::handleInterrupt(void *refCon, IOService *nu
     else {
         cpu = (source >> 8) & 0xff;
         vector = source & 0xff;
+    }
+
+    if (_messaged && vector >= kMessagedBase && vector < kMessagedBase + kMessagedCount) {
+        _messaged->handleInterrupt(refCon, nub, vector);
+        lapic_end_of_interrupt();
+        return kIOReturnSuccess;
     }
 
     if (vector >= 0 && vector < numSources && vector < LAPIC_DEFAULT_INTERRUPT_BASE) {

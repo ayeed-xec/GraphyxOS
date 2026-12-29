@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/lib/libobjc-trampolines.dylib: the code pages that
+# imp_implementationWithBlock maps, from the target "objc-trampolines" of
+# Libraries/objc4/objc.xcodeproj. libobjc opens the library on first use and
+# remaps its whole __TEXT segment beside a page of data for each group of
+# blocks, so the pages stay signed and no page is ever writable and executable.
+name    = "objc4-trampolines"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "dylib"
+source_root = "Libraries/objc4"
+sources = [
+    "runtime/objc-blocktramps-arm64.s",
+    "runtime/objc-blocktramps-x86_64.s",
+]
+
+install_name          = "/usr/lib/libobjc-trampolines.dylib"
+current_version       = "228.0.0"
+compatibility_version = "1.0.0"
+
+include_dirs    = ["runtime"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["libobjc-trampolines.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libSystem",
+]

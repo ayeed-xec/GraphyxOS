@@ -28,6 +28,8 @@ struct service {
 };
 
 mach_port_t bootstrap_port = 0x707;
+/* What a program run by this one would get. */
+mach_port_t inherited_bootstrap_port = 0x707;
 
 static struct service services[MAX_SERVICES];
 static int service_count;
@@ -157,6 +159,20 @@ kern_return_t bootstrap_send_swap_integer(mach_port_t bootstrap, int in_key, int
     if (in_key != 0) {
         values[in_key] = in_value;
     }
+    return KERN_SUCCESS;
+}
+
+/* A session is the service of its name. */
+kern_return_t bootstrap_send_switch_session(mach_port_t bootstrap, mach_port_t *session,
+                                            service_name_t name)
+{
+    return bootstrap_send_look_up(bootstrap, session, name, 0, 0);
+}
+
+kern_return_t task_set_bootstrap_port(mach_port_t task, mach_port_t port)
+{
+    (void)task;
+    inherited_bootstrap_port = port;
     return KERN_SUCCESS;
 }
 

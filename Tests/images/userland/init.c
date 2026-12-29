@@ -15,9 +15,19 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello", "hello-cli", "memory",     "threads",  "queues", "images",   "processes",
-    "tmpfs", "sh",        "shell-edit", "sh-suite", "locale", "commands", "corefoundation",
+    "hello",          "hello-cli", "memory",     "threads",     "queues",   "images", "processes",
+    "tmpfs",          "sh",        "shell-edit", "job-control", "sh-suite", "locale", "commands",
+    "corefoundation", "objc",      "bridge",
 };
+
+/* Descriptors 0 to 2. A program that had the console as the terminal of its session
+ * takes it away from everyone else when it ends, so each program gets it anew. */
+static int open_console(void)
+{
+    for (int fd = 0; fd <= 2; fd++)
+        close(fd);
+    return open("/dev/console", O_RDWR | O_NOCTTY) == 0 && dup(0) == 1 && dup(0) == 2;
+}
 
 static int run(const char *path, const char *name, char *const argv[])
 {
@@ -32,7 +42,7 @@ static int run(const char *path, const char *name, char *const argv[])
         fprintf(stderr, "init: %s: %s\n", path, strerror(errno));
         _exit(127);
     }
-    if (child < 0 || waitpid(child, &status, 0) != child) {
+    if (child < 0 || waitpid(child, &status, 0) != child || !open_console()) {
         printf("init: %s: %s\n", name, strerror(errno));
         return 1;
     }
@@ -65,7 +75,7 @@ int main(void)
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
 
-    if (console_init() != 0)
+    if (!open_console())
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());

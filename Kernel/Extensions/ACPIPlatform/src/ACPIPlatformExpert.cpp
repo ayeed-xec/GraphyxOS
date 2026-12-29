@@ -263,11 +263,19 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
-    uint32_t bsp = bspAPICID();
+    uint32_t bsp = _bootAPICID = bspAPICID();
     bool found = false;
 
-    if (_cpuIC)
+    if (_cpuIC) {
+        IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
+
         _cpuIC->registerCPUInterruptController();
+        if (messaged && messaged->init(ACPICPUInterruptController::kMessagedCount,
+                                       ACPICPUInterruptController::kMessagedBase))
+            _cpuIC->setMessagedController(messaged);
+        else
+            IOLog("ACPIPlatform: no message interrupts\n");
+    }
     if (!super::configure(provider))
         return false;
 
@@ -285,6 +293,36 @@ bool ACPIPlatformExpert::configure(IOService *provider)
     }
     publishRTCNub();
     return true;
+}
+
+/*
+ * What IOPCIFamily asks a platform for: who takes the interrupts devices send as
+ * messages, and what to write where to raise a vector. On x86 that is a write to
+ * the local APIC of a processor (Intel SDM volume 3, 11.11): fixed delivery, edge,
+ * to the processor the kernel started on.
+ */
+IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
+                                                  bool waitForFunction, void *param1, void *param2,
+                                                  void *param3, void *param4)
+{
+    if (functionName->isEqualTo("GetMessagedInterruptController")) {
+        IOPCIMessagedInterruptController *messaged = _cpuIC ? _cpuIC->messagedController() : NULL;
+
+        if (!messaged || !param2)
+            return kIOReturnUnsupported;
+        *(IOPCIMessagedInterruptController **)param2 = messaged;
+        return kIOReturnSuccess;
+    }
+    if (functionName->isEqualTo("GetMessagedInterruptAddress")) {
+        uint32_t *message = (uint32_t *)param4;
+
+        message[0] = 0xfee00000u | (_bootAPICID & 0xff) << 12;
+        message[1] = 0;
+        message[2] = (uint32_t)(uintptr_t)param3;
+        return kIOReturnSuccess;
+    }
+    return super::callPlatformFunction(functionName, waitForFunction, param1, param2, param3,
+                                       param4);
 }
 
 void ACPIPlatformExpert::cpuRegistered(ACPICPU *cpu)

@@ -278,6 +278,7 @@ from `xpc_connection_set_finalizer_f` runs when the object is freed.
 | `look_up` | 403 | `bootstrap_look_up`, `bootstrap_look_up2` |
 | `parent` | 404 | `bootstrap_parent` |
 | `swap_integer` | 405 | `vproc_swap_integer` (`Docs/spec/vproc-priv.md`) |
+| `switch_session` | 406 | `_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`) |
 
 A name must be 1 to 127 bytes, else `BOOTSTRAP_BAD_COUNT`. `bootstrap_strerror` gives the text of
 a `BOOTSTRAP_*` code and `mach_error_string`'s for any other. With no server on the bootstrap
@@ -343,7 +344,7 @@ the behaviour the library relies on, and the model copies, with raw Mach traps.
 Known limits: decoding a dictionary takes time quadratic in its number of keys; the events
 waiting on a suspended peer, and the peers one process may open, are not limited.
 
-Of the 142 exports, 17 are the Mach service, pipe, property list, bootstrap, vproc, start-up
+Of the 143 exports, 18 are the Mach service, pipe, property list, bootstrap, vproc, start-up
 and fork entries above: `xpc_connection_create_mach_service` is documented on D2, the bootstrap
 and vproc calls come from O1, and the rest are named by their callers in Apple's published
 sources (Libsystem's `init.c`, libinfo, syslog, copyfile). Of the other 125 (123 plus `_xpc_type_fd` and `_xpc_type_shmem` for

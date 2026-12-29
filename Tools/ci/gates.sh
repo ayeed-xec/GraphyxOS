@@ -86,10 +86,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tools/tcsign/*.sh Tests/host/tcsign/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -110,10 +110,10 @@ Tests/apps/cf-string/run-host.sh
 step "host-tool tests"
 Tests/tools/run.sh
 
-step "bench-compare: a slowdown must repeat to fail"
+step "bench-compare: a slowdown fails, one odd run does not"
 bash Tests/gates/bench-compare-test.sh
 
-step "bench-floor: a ratio under its stored floor twice must fail"
+step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
 step "check-bti: a global arm64 function without a landing pad must fail"
@@ -131,6 +131,7 @@ Tests/boot/cmdline.sh
 
 step "boot loader: only a well-formed ACPI MCFG names the PCI window"
 Tests/boot/acpi-mcfg.sh
+Tests/boot/pci-host.sh
 
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
@@ -282,6 +283,9 @@ bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 step "libc++ and libc++abi export exactly the names of LLVM's ABI lists"
 bash Tools/ci/libcxx-exports.sh --build-dir "$ROOT/build"
 
+step "libobjc exports exactly the names of Docs/spec/libobjc-exports.md and of its link stub"
+bash Tools/ci/objc-exports.sh --build-dir "$ROOT/build"
+
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
 # the build's own copies left as linked. A flipped byte then has to make
@@ -344,6 +348,41 @@ build_apfs() {
         "$boot_out/apfs/plain.img"
     bash Tests/boot/apfsroot/build.sh image "$tc_run/apfsroot" "$tc_run/mkapfs" \
         "$boot_out/apfs/packed.img" -z
+}
+
+# The disk (ADR-201): Apple's PCI and storage families, and on them our host bridge
+# and NVMe controller. Kexts that name a family's classes build with its headers.
+build_families() {
+    families=$(mktemp -d "$out_base/families.XXXXXX")/$arch
+    FORGE="$FORGE" bash Kernel/families.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --iig "$iig" \
+        --out "$families"
+}
+# family_kext NAME: one of our kexts that stands on a family, into $boot_out.
+family_kext() {
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --families "$families/include" --private-first \
+        --src "Kernel/Extensions/$1/src" \
+        --plist "Kernel/Extensions/$1/Info.plist" \
+        --out "$boot_out/$1.kext"
+}
+sign_disk() {
+    bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
+    "$FORGE" codesign --identifier org.graphyx.disk "$tc_run/disk"
+    disk_cdhash=$("$FORGE" codesign --cdhash "$tc_run/disk")
+}
+build_disk() {
+    build_families
+    family_kext ECAMHostBridge
+    family_kext IONVMeFamily
+    disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
+        "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext")
+    # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
+    bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
 
 # The file system in memory (ADR-200), for /tmp and the like.
@@ -417,7 +456,41 @@ trustcache_args() {
     done
 }
 
+# Apple's tests of the Objective-C runtime (ADR-271), for Tests/boot/smoke-objc.sh:
+# Tools/objctest compiles them against the SDK, forge puts them on a volume. The two
+# volumes have their system libraries in common, and a trust cache has a hash once.
+build_objc_suite() {
+    local report suite hash _
+    declare -A seen=()
+    "$FORGE" sdk -t "$arch-graphyx"
+    Tools/objctest/build.sh --out "$tc_run/objctest"
+    "$tc_run/objctest" --arch "$arch" --tests Libraries/objc4/test \
+        --sdk "$PWD/build/$arch-graphyx/sysroot" \
+        --known Tests/conformance/objc4/known-failures.txt \
+        --include Tests/conformance/objc4/include \
+        --out "$tc_run/objc-suite" --jobs "$(nproc)"
+    report=$("$FORGE" image -t "$arch-graphyx" --add "$tc_run/objc-suite/root" objc-suite 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    suite=${report##* Mach-O files, }
+    suite=${suite%/root.img}
+    for hash in "${userland_cdhashes[@]}"; do
+        seen[$hash]=1
+    done
+    while read -r hash _; do
+        [ -z "${seen[$hash]:-}" ] || continue
+        userland_cdhashes+=("$hash")
+    done <"$suite/cdhashes"
+    cp "$suite/root.img" "$boot_out/objc-suite.img"
+}
+
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
+# It writes the headers of the DriverKit classes the families have (ADR-201).
+iig=$(mktemp -d "$out_base/iig.XXXXXX")/iig
+bash Tools/iig/build.sh --out "$iig" >/dev/null
 while read -r arch floor; do
     case $arch in "" | "#"*) continue ;; esac
     xnu_run=$(mktemp -d "$out_base/xnu.XXXXXX")
@@ -512,9 +585,11 @@ FACTS
         cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd")
         mkdir "$tc_run/key"
         sign_apfsroot
+        sign_disk
         build_userland
-        trustcache_args "$cdhash" "$apfsroot_cdhash" "${userland_cdhashes[@]}" \
-            "${launchd_cdhashes[@]}"
+        build_objc_suite
+        trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -536,12 +611,6 @@ FACTS
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
-            --src Kernel/Extensions/VirtBoardPlatform/src \
-            --plist Kernel/Extensions/VirtBoardPlatform/Info.plist \
-            --out "$platform_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
@@ -558,7 +627,10 @@ FACTS
             --out "$pthread_out"
         build_apfs
         build_tmpfs
-        for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"; do
+        build_disk
+        family_kext VirtBoardPlatform
+        for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
+            "${disk_kexts[@]}"; do
             Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
                 "$kext/Contents/MacOS/$(basename "$kext" .kext)"
         done
@@ -568,7 +640,8 @@ FACTS
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
-            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
+            "${disk_kexts[@]}"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -643,8 +716,10 @@ FACTS
         unknown_cdhash=$("$FORGE" codesign --cdhash "$tc_run/launchd-unknown")
         mkdir "$tc_run/key"
         sign_apfsroot
+        sign_disk
         build_userland
-        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" \
+        build_objc_suite
+        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
@@ -671,12 +746,6 @@ FACTS
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
-            --src Kernel/Extensions/ACPIPlatform/src \
-            --plist Kernel/Extensions/ACPIPlatform/Info.plist \
-            --out "$kext_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
@@ -693,17 +762,23 @@ FACTS
             --out "$pthread_out"
         build_apfs
         build_tmpfs
+        build_disk
+        family_kext ACPIPlatform
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
             echo "error: xnu $arch wrote no pseudo kexts under $xnu_run/$arch-graphyx/xnu/obj" >&2
             exit 1
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
-            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out"
+            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh
 done <Tools/ci/xnu-compile-floor.txt
+
+step "iig: the headers it writes are the checked-in ones, byte for byte"
+bash Tools/iig/build.sh --out build/host/bin/iig >/dev/null
+FORGE="$FORGE" bash Tests/iig/golden.sh
 
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.

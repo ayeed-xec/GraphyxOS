@@ -10,7 +10,7 @@
 # that writes ELF for a Darwin triple, cannot pass.
 #
 # The gate then links. All of an architecture's objects -- every framework
-# source and the objc4 message-send substrate -- are relocatable-linked against
+# source, and for riscv64 the message-send substrate -- are linked against
 # a stub that stands in for S13 and for the symbols the compiler itself emits,
 # and the undefined symbols left over must be framework cross-references
 # (CF/CG/CT/NS) only. A source that reaches for anything else -- printf, a
@@ -300,21 +300,16 @@ else
         "writes riscv64 Mach-O and LLVM is not asked to."
 fi
 
-# objc4 message-send substrates (lane B, cut B-A): assembled, not compiled, and
-# read back the same way -- Mach-O cputype for arm64/x86_64, ELF e_machine for
-# riscv64. The riscv64 file is ours alone (upstream objc4 has no riscv64
-# messenger) and needs the preprocessor for <objc/isa.h>, so it is assembled
-# with -x assembler-with-cpp and the LP64D ISA (-march=rv64gc); arm64/x86_64 use
-# the ISA their triples name. Each object must also define and export the entry
-# symbol the C runtime calls, read from the symbol table, because an assembler
-# that silently dropped .globl would otherwise pass on the header alone.
-# The probe the link test uses: it names objc_msgSend (so the link fails if the
-# substrate does not define it) and supplies the slow-path symbols the substrate
-# branches to, which the C runtime provides in a real program. Reference by
-# address, not a call, because this is a symbol test, not a behaviour test
-# (Tests/apps/objc-msgsend is the behaviour test).
-# llvm-nm reads the objects: the symbol proof below and the link stage both use
-# it, and nm, readelf and objdump are binutils (GPL, ADR-17), which this tree
+# The riscv64 message-send substrate, Manifests/objc4/asm/objc-msg-riscv64.s. It is
+# ours alone: Apple's objc4 has no riscv64 messenger, and its arm64 and x86_64 ones
+# are built with libobjc.A.dylib (ADR-270). It is assembled with the preprocessor
+# for <objc/isa.h> and the LP64D ISA (-march=rv64gc), its ELF header is read back,
+# and it must define the entry symbol, because an assembler that silently dropped
+# .globl would otherwise pass on the header alone.
+# The probe names objc_msgSend, so the link fails if the substrate does not define
+# it, and supplies the slow-path symbols the substrate branches to, which the C
+# runtime provides in a real program.
+# llvm-nm reads the objects for the link stage, and nm, readelf and objdump are binutils (GPL, ADR-17), which this tree
 # does not run.
 llvm_nm=
 for candidate in "$(command -v llvm-nm 2>/dev/null)" \
@@ -327,7 +322,7 @@ for candidate in "$(command -v llvm-nm 2>/dev/null)" \
     fi
 done
 if [ -z "$llvm_nm" ]; then
-    echo "error: the symbol proof needs llvm-nm and found none on PATH, beside \$CC or" \
+    echo "error: the link stage needs llvm-nm and found none on PATH, beside \$CC or" \
         "\$RCC, under ~/.cache/graphyx or in a Homebrew LLVM. A gate that cannot run" \
         "must fail, not pass." >&2
     exit 1
@@ -342,81 +337,39 @@ asm_probe="$objdir/asm-probe.c"
     echo 'void *asm_probe_function(void) { return (void *)objc_msgSend; }'
 } >"$asm_probe"
 
-asm_sources=("$root"/Manifests/objc4/asm/*.s)
-asm_ok=0
-for src in "${asm_sources[@]}"; do
+if [ "$riscv_ok" -ne 0 ]; then
+    src="$root/Manifests/objc4/asm/objc-msg-riscv64.s"
     label="objc4/asm/$(basename "$src")"
-    base=$(basename "$src" .s)
-    case $base in
-    objc-msg-arm64)   triple=${macho_triples[0]}; arch=arm64;   want=${macho_cputypes[0]}; sym=objc_msgSend; container=macho ;;
-    objc-msg-x86_64)  triple=${macho_triples[1]}; arch=x86_64;  want=${macho_cputypes[1]}; sym=objc_msgSend; container=macho ;;
-    objc-msg-riscv64) triple=riscv64-graphyx-elf; arch=riscv64; want=;           sym=objc_msgSend; container=elf ;;
-    esac
-    asm_cc=$cc
-    [ "$container" = elf ] && asm_cc=$rcc
-    extra=()
-    link_extra=()
-    if [ "$container" = elf ]; then
-        extra+=(-march=rv64gc)
-        # The relocatable link needs LLVM's ELF linker: the host ld64 cannot read
-        # an ELF object. clang finds ld.lld beside itself, as stage 1 installs it.
-        link_extra+=(-fuse-ld=lld)
-    fi
-    obj="$objdir/asm-$base.o"
+    obj="$objdir/asm-objc-msg-riscv64.o"
+    probe_obj="$objdir/asm-probe-riscv64.o"
     out=
-    if ! out=$("$asm_cc" -x assembler-with-cpp -I"$root/Manifests/objc4/include" \
-        "${extra[@]+"${extra[@]}"}" -target "$triple" -c -o "$obj" "$src" 2>&1); then
+    if ! out=$("$rcc" -x assembler-with-cpp -I"$root/Manifests/objc4/include" \
+        -march=rv64gc -target riscv64-graphyx-elf -c -o "$obj" "$src" 2>&1); then
         printf '%s\n' "$out" >&2
-        echo "error: $label: assembly failed for $triple" >&2
+        echo "error: $label: assembly failed for riscv64-graphyx-elf" >&2
         exit 1
     fi
-    if [ "$container" = macho ]; then
-        check_macho "$obj" "$arch" "$want" "$label" || exit 1
-    else
-        check_riscv "$obj" "$label" || exit 1
+    check_riscv "$obj" "$label" || exit 1
+    if ! out=$("$rcc" -march=rv64gc -target riscv64-graphyx-elf \
+        -ffreestanding -c -o "$probe_obj" "$asm_probe" 2>&1); then
+        printf '%s\n' "$out" >&2
+        echo "error: $label: could not compile the link probe" >&2
+        exit 1
     fi
-    # The symbol proof asks the object, not the source: llvm-nm for Mach-O,
-    # because ld64.lld does not implement -r and would ask for a main instead;
-    # a relocatable link for ELF, which ld.lld does implement. Either way $sym
-    # must be global and defined, and a failure names the reason.
-    probe_obj="$objdir/asm-probe-$arch.o"
-    if [ "$container" = macho ]; then
-        if ! out=$("$llvm_nm" -g --defined-only "$obj" 2>&1) ||
-            ! printf '%s\n' "$out" | grep -qE "(^|[[:space:]])T _$sym\$"; then
-            printf '%s\n' "$out" >&2
-            echo "error: $label: the object does not define _$sym as global text" >&2
-            exit 1
-        fi
-    else
-        if ! out=$("$asm_cc" "${extra[@]+"${extra[@]}"}" -target "$triple" \
-            -ffreestanding -c -o "$probe_obj" "$asm_probe" 2>&1); then
-            printf '%s\n' "$out" >&2
-            echo "error: $label: could not compile the link probe for $triple" >&2
-            exit 1
-        fi
-        if ! out=$("$asm_cc" "${extra[@]+"${extra[@]}"}" "${link_extra[@]+"${link_extra[@]}"}" \
-            -target "$triple" -r -nostdlib \
-            -o "$objdir/asm-linked-$arch.o" "$obj" "$probe_obj" 2>&1); then
-            printf '%s\n' "$out" >&2
-            echo "error: $label: the link probe cannot resolve $sym from the object" >&2
-            exit 1
-        fi
+    # The relocatable link needs LLVM's ELF linker: the host ld64 cannot read an
+    # ELF object. clang finds ld.lld beside itself, as stage 1 installs it.
+    if ! out=$("$rcc" -march=rv64gc -fuse-ld=lld -target riscv64-graphyx-elf -r -nostdlib \
+        -o "$objdir/asm-linked-riscv64.o" "$obj" "$probe_obj" 2>&1); then
+        printf '%s\n' "$out" >&2
+        echo "error: $label: the link probe cannot resolve objc_msgSend from the object" >&2
+        exit 1
     fi
-    if [ "$container" = macho ]; then
-        echo "asm ok: $arch $label ($sym defined, global text in the symbol table)"
-    else
-        echo "asm ok: $arch $label ($sym defined, link probe resolved)"
-    fi
-    asm_ok=$((asm_ok + 1))
-done
-if [ "${#asm_sources[@]}" -ne 3 ]; then
-    echo "error: expected 3 Manifests/objc4/asm/*.s substrates, found ${#asm_sources[@]}." >&2
-    exit 1
+    echo "asm ok: riscv64 $label (objc_msgSend defined, link probe resolved)"
 fi
 
 # Link stage. Compiling proves a source reads the seam; linking proves it asks
 # the seam for nothing else. Every object an architecture produced -- each
-# framework source and the objc4 substrate -- is resolved against a stub that
+# framework source, and riscv64's messenger -- is resolved against a stub that
 # stands in for S13, and whatever is still undefined afterwards must be a
 # framework cross-reference, because the frameworks ship together and may call
 # each other. ELF is relocatable-linked; Mach-O is read as objects, because
@@ -494,19 +447,16 @@ for arch in arm64 x86_64 riscv64; do
     for o in "$objdir/$objprefix"-*.o; do
         objs+=("$o")
     done
-    asm_obj="$objdir/asm-objc-msg-$arch.o"
-    if [ ! -f "$asm_obj" ]; then
-        echo "error: $arch: the objc4 substrate object $asm_obj is missing" >&2
-        exit 1
-    fi
-    objs+=("$asm_obj")
     # The glob above must have found a framework object of every framework:
-    # with the substrate added, anything less than one per framework source is
-    # a hole in the link, not a pass.
-    if [ "${#objs[@]}" -lt "$((${#sources[@]} + 1))" ]; then
+    # anything less than one per framework source is a hole in the link, not a
+    # pass.
+    if [ "${#objs[@]}" -lt "${#sources[@]}" ]; then
         echo "error: $arch: ${#objs[@]} objects for ${#sources[@]} framework sources;" \
             "the compile loop left a hole" >&2
         exit 1
+    fi
+    if [ "$arch" = riscv64 ]; then
+        objs+=("$objdir/asm-objc-msg-riscv64.o")
     fi
     stub_obj="$objdir/seam-stub-$arch.o"
     if ! out=$("$lcc" "${cflags[@]}" "${lcompile[@]+"${lcompile[@]}"}" \
@@ -517,7 +467,7 @@ for arch in arm64 x86_64 riscv64; do
         exit 1
     fi
     linked="$objdir/linked-$arch.o"
-    if [ "$container" = macho ]; then
+    if [ "$arch" != riscv64 ]; then
         # ld64.lld has no -r, so the definitions and the demands are read from
         # the objects themselves: their union is what the relocatable link would
         # have made, and a demand a definition answers is not undefined.

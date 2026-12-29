@@ -6,7 +6,8 @@
 # exceptions on and its Apple cache file's settings
 # (libcxx/cmake/caches/Apple.cmake): no assertions, the forgiving dynamic_cast,
 # and Apple's own unwinder. Upstream leaves cxa_thread_atexit.cpp out on Apple
-# platforms, where libdyld has _tlv_atexit. The exports are upstream's lists.
+# platforms, where libdyld has _tlv_atexit. The exports are upstream's lists, and the
+# typed operator new and delete that Apple's library has beside them (ADR-270).
 # dyld and libdyld link the static build, Manifests/libcxxabi_static.
 name    = "libcxxabi"
 layer   = "foundation"
@@ -33,6 +34,7 @@ sources = [
     "src/stdlib_new_delete.cpp",
     "src/stdlib_stdexcept.cpp",
     "src/stdlib_typeinfo.cpp",
+    "src/vendor/apple/shims.cpp",
 ]
 
 install_name          = "/usr/lib/libc++abi.dylib"
@@ -49,6 +51,7 @@ exported_symbols = [
     "Libraries/libcxxabi/lib/std-exceptions.exp",
     "Libraries/libcxxabi/lib/std-misc.exp",
     "Libraries/libcxxabi/lib/symbols-not-reexported.exp",
+    "Manifests/libcxxabi/typed-new-delete.exp",
 ]
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]

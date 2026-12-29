@@ -143,3 +143,27 @@ XPC_EXPORT vproc_err_t vproc_swap_integer(vproc_t vp, vproc_gsk_t key, int64_t *
     }
     return NULL;
 }
+
+/* Leaves the session of the console for the one of background work, so that a
+ * logout does not end the caller. Without a bootstrap port it is in neither. */
+XPC_EXPORT vproc_err_t _vprocmgr_detach_from_console(vproc_flags_t flags)
+{
+    vproc_err_t failure = (vproc_err_t)(uintptr_t)_vprocmgr_detach_from_console;
+    service_name_t name = VPROCMGR_SESSION_BACKGROUND;
+    mach_port_t session = MACH_PORT_NULL;
+
+    (void)flags;
+    if (bootstrap_port == MACH_PORT_NULL) {
+        return NULL;
+    }
+    if (bootstrap_send_switch_session(bootstrap_port, &session, name) != KERN_SUCCESS) {
+        return failure;
+    }
+    if (task_set_bootstrap_port(mach_task_self(), session) != KERN_SUCCESS) {
+        mach_port_deallocate(mach_task_self(), session);
+        return failure;
+    }
+    mach_port_deallocate(mach_task_self(), bootstrap_port);
+    bootstrap_port = session;
+    return NULL;
+}

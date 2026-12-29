@@ -43,6 +43,7 @@
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
 #                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
 #                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
+#                   [--disk IMAGE]...
 #
 # Everything is written into NEWDIR, which must not exist: the boot image,
 # the firmware's variable store and serial.log. Without --loader the loader
@@ -58,6 +59,7 @@ set -C
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 KERNEL=""
 RAMDISK=""
+DISKS=()
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -73,7 +75,8 @@ usage() {
 	echo "usage: run-xnu.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTX64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
-	echo "                  [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]" >&2
+	echo "                  [--disk IMAGE]... [--timeout SECONDS]" >&2
+	echo "                  [--until TEXT] [--ovmf-dir DIR]" >&2
 	exit 2
 }
 
@@ -83,6 +86,7 @@ while [[ $# -gt 0 ]]; do
 	--kernel) KERNEL="$2" ;;
 	--ramdisk) RAMDISK="$2" ;;
 	--trustcache) TRUSTCACHE="$2" ;;
+	--disk) DISKS+=("$2") ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -118,6 +122,17 @@ if [[ -n "$TRUSTCACHE" && ! -f "$TRUSTCACHE" ]]; then
 	echo "run-xnu.sh: no trust cache at $TRUSTCACHE" >&2
 	exit 2
 fi
+# Each --disk is an NVMe controller with the raw image as its namespace. The
+# machine writes to the image itself, so that another run finds what it wrote.
+disk_opt=()
+for disk in "${DISKS[@]+"${DISKS[@]}"}"; do
+	[[ -f "$disk" ]] || {
+		echo "run-xnu.sh: no disk image at $disk" >&2
+		exit 2
+	}
+	id=nvme$((${#disk_opt[@]} / 4))
+	disk_opt+=(-drive "if=none,id=$id,format=raw,file=$disk" -device "nvme,drive=$id,serial=$id")
+done
 [[ ! -e "$OUT" ]] || {
 	echo "run-xnu.sh: $OUT exists; every run gets a new directory" >&2
 	exit 2
@@ -204,7 +219,8 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
 	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
-	-drive "format=raw,file=$OUT/esp.img,if=ide" &
+	-drive "format=raw,file=$OUT/esp.img,if=ide" \
+	"${disk_opt[@]}" &
 QEMU=$!
 
 found=0

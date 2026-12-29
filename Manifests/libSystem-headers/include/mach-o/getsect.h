@@ -10,6 +10,9 @@
 #define GETSECT_H
 
 #include <mach-o/loader.h>
+#include <sys/cdefs.h>
+
+__BEGIN_DECLS
 
 const struct section *getsectbynamefromheader(const struct mach_header *mhp, const char *segname,
                                               const char *sectname);
@@ -30,13 +33,16 @@ uint8_t *getsectdatafromheader_64(const struct mach_header_64 *mhp, const char *
 #ifndef __LP64__
 uint8_t *getsectiondata(const struct mach_header *mhp, const char *segname, const char *sectname,
                         unsigned long *size);
+uint8_t *getsegmentdata(const struct mach_header *mhp, const char *segname, unsigned long *size);
 #else
 uint8_t *getsectiondata(const struct mach_header_64 *mhp, const char *segname, const char *sectname,
                         unsigned long *size);
+uint8_t *getsegmentdata(const struct mach_header_64 *mhp, const char *segname, unsigned long *size);
 #endif
-uint8_t *getsegmentdata(const struct mach_header *mhp, const char *segname, unsigned long *size);
 unsigned long get_end(void);
 unsigned long get_etext(void);
 unsigned long get_edata(void);
+
+__END_DECLS
 
 #endif

@@ -156,6 +156,7 @@ kern_return_t mach_port_insert_right(mach_port_t task, mach_port_t name, mach_po
                                      mach_msg_type_name_t type);
 kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_t name, mach_port_right_t right,
                                  int delta);
+kern_return_t task_set_bootstrap_port(mach_port_t task, mach_port_t port);
 kern_return_t mach_port_deallocate(mach_port_t task, mach_port_t name);
 kern_return_t mach_port_destroy(mach_port_t task, mach_port_t name);
 kern_return_t mach_port_set_attributes(mach_port_t task, mach_port_t name, int flavor,

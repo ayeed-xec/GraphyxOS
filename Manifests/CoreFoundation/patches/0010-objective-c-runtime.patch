@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The Objective-C runtime under CoreFoundation, as on macOS (ADR-272). The pin has every
+# call that hands an object of a bridged class to that class, but not the macros behind
+# them, which are here. The classes are in Manifests/CoreFoundation/src.
+--- a/Sources/CoreFoundation/CFArray.c
++++ b/Sources/CoreFoundation/CFArray.c
+@@ -965,7 +965,7 @@
+     Boolean immutable = false;
+     if (CF_IS_OBJC(_kCFRuntimeIDCFArray, array)) {
+         BOOL result;
+-        result = CF_OBJC_CALLV((NSMutableArray *)array, isKindOfClass:[NSMutableArray class]);
++        result = CF_OBJC_CALLV((NSMutableArray *)array, isKindOfClass:objc_lookUpClass("NSMutableArray"));
+         immutable = !result;
+     } else if (CF_IS_SWIFT(_kCFRuntimeIDCFArray, array)) {
+ #if DEPLOYMENT_RUNTIME_SWIFT
+--- a/Sources/CoreFoundation/CFAttributedString.c
++++ b/Sources/CoreFoundation/CFAttributedString.c
+@@ -16,13 +16,6 @@
+ #include "CFInternal.h"
+ #include "CFRuntime_Internal.h"
+ 
+-#if (TARGET_OS_MAC || TARGET_OS_WIN32) && DEPLOYMENT_RUNTIME_OBJC
+-#include <Foundation/NSAttributedString.h>
+-@interface NSAttributedString (NSPrivate)
+-- (NSAttributedString *)_createAttributedSubstringWithRange:(NSRange)range NS_RETURNS_RETAINED;
+-@end
+-#endif
+-
+ struct __CFAttributedString {
+     CFRuntimeBase base;
+     CFStringRef string;
+--- a/Sources/CoreFoundation/CFMachPort.c
++++ b/Sources/CoreFoundation/CFMachPort.c
+@@ -41,8 +41,6 @@
+ CF_EXPORT CFIndex CFGetRetainCount(CFTypeRef cf);
+ 
+ #if INCLUDE_OBJC
+-#include <Foundation/NSPort.h>
+-typedef NSPort NSMachPort;
+ #endif
+ 
+ #define AVOID_WEAK_COLLECTIONS 1
+--- a/Sources/CoreFoundation/CFRunLoop.c
++++ b/Sources/CoreFoundation/CFRunLoop.c
+@@ -230,8 +230,14 @@
+ #endif // !defined(__unused)
+ #endif
+ 
++#if DEPLOYMENT_RUNTIME_OBJC
++// What a callout autoreleases lives until the callout is over. The two are one block.
++#define CFRUNLOOP_ARP_BEGIN(rl) { uintptr_t const calloutPool = __CFRunLoopPerCalloutARPBegin(rl);
++#define CFRUNLOOP_ARP_END(...) __CFRunLoopPerCalloutARPEnd(calloutPool); }
++#else
+ #define CFRUNLOOP_ARP_BEGIN(...)
+ #define CFRUNLOOP_ARP_END(...)
++#endif
+ 
+ // In order to reuse most of the code across Mach and Windows v1 RunLoopSources, we define a
+ // simple abstraction layer spanning Mach ports and Windows HANDLES
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -219,10 +219,6 @@
+     [_kCFRuntimeIDCFTimeZone] = &__CFTimeZoneClass,
+     [_kCFRuntimeIDCFKeyedArchiverUID] = &__CFKeyedArchiverUIDClass,
+     
+-#if TARGET_OS_OSX && DEPLOYMENT_RUNTIME_OBJC
+-    [_kCFRuntimeIDCFXMLParser] = &__CFXMLParserClass,
+-    [_kCFRuntimeIDCFXMLNode] = &__CFXMLNodeClass,
+-#endif // TARGET_OS_OSX
+     
+     [_kCFRuntimeIDCFBundle] = &__CFBundleClass,
+     [_kCFRuntimeIDCFPFactory] = &__CFPFactoryClass,
+@@ -272,6 +268,9 @@
+ #if DEPLOYMENT_RUNTIME_SWIFT
+ // The constant string class reference is set at link time to _NSCFConstantString
+ void *__CFConstantStringClassReferencePtr = &_CF_CONSTANT_STRING_SWIFT_CLASS;
++#elif DEPLOYMENT_RUNTIME_OBJC
++// The linker names the class __NSCFConstantString so (-alias, in the manifest).
++void *__CFConstantStringClassReferencePtr = &__CFConstantStringClassReference;
+ #else
+ #ifndef __CONSTANT_CFSTRINGS__
+ // Compiler uses this symbol name; must match compiler built-in decl, so we use 'int'
+@@ -590,7 +589,7 @@
+         memory->_cfinfoa = (uint32_t)(typeIDMasked | usesDefaultAllocatorMasked);
+     }
+ #endif
+-    memory->_cfisa = 0;
++    memory->_cfisa = __CFISAForTypeID(typeID);
+     if (NULL != cfClass->init) {
+        (cfClass->init)(memory);
+     }
+@@ -623,6 +622,8 @@
+     if (_CFTypeGetClass(cf) != __CFISAForTypeID(newTypeID)) {
+         ((CFSwiftRef)cf)->isa = (uintptr_t)__CFISAForTypeID(newTypeID);
+     }
++#elif DEPLOYMENT_RUNTIME_OBJC
++    ((CFRuntimeBase *)cf)->_cfisa = __CFISAForTypeID(newTypeID);
+ #endif
+ }
+ 
+@@ -723,9 +724,25 @@
+ #endif
+ 
+ 
++#if DEPLOYMENT_RUNTIME_OBJC
++CF_INLINE Boolean CFTYPE_IS_OBJC(const void *obj) {
++    // The type is in the object, and a tagged pointer has no object.
++    return _objc_isTaggedPointer(obj) || CF_IS_OBJC(__CFGenericTypeID_inline(obj), obj);
++}
++
++#define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) \
++    do { \
++        if (__builtin_expect(CFTYPE_IS_OBJC(obj), 0)) return (rettype)[(id)obj sel]; \
++    } while (0)
++#define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) \
++    do { \
++        if (__builtin_expect(CFTYPE_IS_OBJC(obj), 0)) return (rettype)[(id)obj sel(id)a1]; \
++    } while (0)
++#else
+ #define CFTYPE_IS_OBJC(obj) (false)
+ #define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) do {} while (0)
+ #define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) do {} while (0)
++#endif
+ 
+ 
+ CFTypeID CFGetTypeID(CFTypeRef cf) {
+@@ -785,13 +802,18 @@
+ 
+ CFTypeRef CFRetain(CFTypeRef cf) {
+     if (NULL == cf) { CRSetCrashLogMessage("*** CFRetain() called with NULL ***"); HALT; }
++    CFTYPE_OBJC_FUNCDISPATCH0(CFTypeRef, cf, retain);
+     __CFGenericAssertIsCF(cf);
+     return _CFRetain(cf, false);
+ }
+ 
+ CFTypeRef CFAutorelease(CFTypeRef __attribute__((cf_consumed)) cf) {
+     if (NULL == cf) { CRSetCrashLogMessage("*** CFAutorelease() called with NULL ***"); HALT; }
++#if DEPLOYMENT_RUNTIME_OBJC
++    return (CFTypeRef)[(id)cf autorelease];
++#else
+     return cf;
++#endif
+ }
+ 
+ static void _CFRelease(CFTypeRef CF_RELEASES_ARGUMENT cf);
+@@ -803,6 +825,12 @@
+ 
+ void CFRelease(CFTypeRef cf) {
+     if (NULL == cf) { CRSetCrashLogMessage("*** CFRelease() called with NULL ***"); HALT; }
++#if DEPLOYMENT_RUNTIME_OBJC
++    if (__builtin_expect(CFTYPE_IS_OBJC(cf), 0)) {
++        [(id)cf release];
++        return;
++    }
++#endif
+     __CFGenericAssertIsCF(cf);
+     _CFRelease(cf);
+ }
+@@ -979,7 +1007,7 @@
+ // definition: produces a normally non-NULL debugging description of the object
+ CFStringRef CFCopyDescription(CFTypeRef cf) {
+     if (NULL == cf) return NULL;
+-    // CFTYPE_OBJC_FUNCDISPATCH0(CFStringRef, cf, _copyDescription);  // XXX returns 0 refcounted item under GC
++    CFTYPE_OBJC_FUNCDISPATCH0(CFStringRef, cf, _copyDescription);
+     __CFGenericAssertIsCF(cf);
+     if (NULL != __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->copyDebugDesc) {
+ 	CFStringRef result = __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->copyDebugDesc(cf);
+@@ -991,6 +1019,7 @@
+ // Definition: if type produces a formatting description, return that string, otherwise NULL
+ CF_PRIVATE CFStringRef __CFCopyFormattingDescription(CFTypeRef cf, CFDictionaryRef formatOptions) {
+     if (NULL == cf) return NULL;
++    if (CFTYPE_IS_OBJC(cf)) return NULL;
+     __CFGenericAssertIsCF(cf);
+     if (NULL != __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->copyFormattingDesc) {
+ 	return __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->copyFormattingDesc(cf, formatOptions);
+@@ -1002,6 +1031,7 @@
+ 
+ CFAllocatorRef CFGetAllocator(CFTypeRef cf) {
+     if (NULL == cf) return kCFAllocatorSystemDefault;
++    if (CFTYPE_IS_OBJC(cf)) return __CFGetDefaultAllocator();
+     if (_kCFRuntimeIDCFAllocator == __CFGenericTypeID_inline(cf)) {
+ 	return __CFAllocatorGetAllocator(cf);
+     }
+@@ -1015,7 +1045,7 @@
+ extern CFTypeID CFPlugInInstanceGetTypeID(void);
+ extern CFTypeID CFStringTokenizerGetTypeID(void);
+ extern CFTypeID CFStorageGetTypeID(void);
+-#if TARGET_OS_LINUX || TARGET_OS_BSD || (TARGET_OS_OSX && !DEPLOYMENT_RUNTIME_OBJC)
++#if TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_OSX
+ CF_PRIVATE void __CFTSDInitialize(void);
+ #endif
+ #if TARGET_OS_WIN32
+@@ -1205,7 +1235,7 @@
+ #if TARGET_OS_WIN32
+         // Must not call any CF functions
+         __CFTSDWindowsInitialize();
+-#elif TARGET_OS_LINUX || TARGET_OS_BSD || (TARGET_OS_MAC && !DEPLOYMENT_RUNTIME_OBJC)
++#elif TARGET_OS_LINUX || TARGET_OS_BSD || TARGET_OS_MAC
+         __CFTSDInitialize();
+ #endif
+         __CFProphylacticAutofsAccess = true;
+@@ -1233,6 +1263,8 @@
+         for (CFIndex idx = 1; idx < __CFRuntimeClassTableSize; idx++) {
+             __CFRuntimeObjCClassTable[idx] = NSCFType;
+         }
++#elif DEPLOYMENT_RUNTIME_OBJC
++        __CFInitializeObjC();
+ #endif
+         
+ 
+@@ -1715,6 +1747,11 @@
+         CFAllocatorRef allocatorToRelease = NULL;
+ 	Boolean usesSystemDefaultAllocator = true;
+ 
++#if DEPLOYMENT_RUNTIME_OBJC
++        // What the runtime keeps beside the object: weak references and associated objects.
++        if (((CFRuntimeBase *)cf)->_cfisa) objc_destructInstance((id)cf);
++#endif
++
+ 	if (!__CFRuntimeGetFlag(cf, 7)) {
+             allocator = CFGetAllocator(cf);
+             usesSystemDefaultAllocator = _CFAllocatorIsSystemDefault(allocator);
+--- a/Sources/CoreFoundation/CFString.c
++++ b/Sources/CoreFoundation/CFString.c
+@@ -6526,11 +6526,9 @@
+ }
+ #endif
+     
+-#if !DEPLOYMENT_RUNTIME_OBJC
+ // Open-source Core Foundation cannot rely on Foundation headers being present, so we redefine this here.
+ // This must match the code that is vended by FoundationErrors.h and swift-corelibs-foundation.
+ static const CFIndex NSFormattingError = 2048;
+-#endif // !DEPLOYMENT_RUNTIME_OBJC
+     
+ CF_INLINE CFErrorRef __CFCreateOverflowError(void) {
+     CFAllocatorRef tmpAlloc = __CFGetDefaultAllocator();
+--- a/Sources/CoreFoundation/CFURLAccess.c
++++ b/Sources/CoreFoundation/CFURLAccess.c
+@@ -57,8 +57,6 @@
+ 
+ #endif
+ 
+-typedef struct __NSString__ *NSString;
+-
+ /*
+     Pre-10.6 property keys
+ */
+--- a/Sources/CoreFoundation/include/ForFoundationOnly.h
++++ b/Sources/CoreFoundation/include/ForFoundationOnly.h
+@@ -783,6 +783,11 @@
+ #define DECLARE_STATIC_CLASS_REF(CLASSNAME) extern void STATIC_CLASS_NAME_CONCAT(STATIC_CLASS_PREFIX, STATIC_CLASS_NAME(CLASSNAME))
+ #define STATIC_CLASS_REF(CLASSNAME) &(STATIC_CLASS_NAME_CONCAT(STATIC_CLASS_PREFIX, STATIC_CLASS_NAME(CLASSNAME)))
+ 
++#elif DEPLOYMENT_RUNTIME_OBJC
++
++#define DECLARE_STATIC_CLASS_REF(CLASSNAME) extern void OBJC_CLASS_$_##CLASSNAME
++#define STATIC_CLASS_REF(CLASSNAME) &OBJC_CLASS_$_##CLASSNAME
++
+ #else // if !DEPLOYMENT_RUNTIME_SWIFT
+ 
+ // We don't need static class refs if CF is used standalone, as there's no Swift or ObjC runtime to interoperate with.
+--- a/Sources/CoreFoundation/internalInclude/CFInternal.h
++++ b/Sources/CoreFoundation/internalInclude/CFInternal.h
+@@ -967,10 +967,37 @@
+     }
+ }
+ 
++#if DEPLOYMENT_RUNTIME_OBJC
++#include "CFBridgedClasses.h"
++#include <objc/objc-internal.h>
++
++CF_EXPORT int __CFConstantStringClassReference[];
++
++// Whether a function of the type `typeID` got an object that is not the type's own: a tagged
++// pointer, or an instance of any class but the one the type is bridged to. A static instance
++// that no one initialized has no class.
++CF_INLINE Boolean CF_IS_OBJC(CFTypeID typeID, const void *obj) {
++    if (_objc_isTaggedPointer(obj)) return true;
++    uintptr_t const isa = ((const CFRuntimeBase *)obj)->_cfisa;
++    return isa != __CFISAForTypeID(typeID) && isa != (uintptr_t)&__CFConstantStringClassReference && isa != 0;
++}
++
++#define CF_OBJC_CALLV(obj, ...) [obj __VA_ARGS__]
++#define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) \
++    do { \
++        if (__builtin_expect(CF_IS_OBJC(typeID, (const void *)(obj)), 0)) return (rettype)[obj __VA_ARGS__]; \
++    } while (0)
++// For a function that returns an object the caller owns, from a method that does not.
++#define CF_OBJC_RETAINED_FUNCDISPATCHV(typeID, rettype, obj, ...) \
++    do { \
++        if (__builtin_expect(CF_IS_OBJC(typeID, (const void *)(obj)), 0)) return (rettype)[[obj __VA_ARGS__] retain]; \
++    } while (0)
++#else
+ #define CF_OBJC_FUNCDISPATCHV(typeID, obj, ...) do { } while (0)
+ #define CF_OBJC_RETAINED_FUNCDISPATCHV(typeID, obj, ...) do { } while (0)
+ #define CF_OBJC_CALLV(obj, ...) (0)
+ #define CF_IS_OBJC(typeID, obj) (0)
++#endif
+ #define _CFTypeGetClass(obj) ((uintptr_t)((CFRuntimeBase *)obj)->_cfisa)
+ 
+ /* See comments in CFBase.c
