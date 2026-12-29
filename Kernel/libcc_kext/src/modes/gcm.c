@@ -563,13 +563,29 @@ static int gcm_finalize_decrypt(const struct ccmode_gcm *mode, void *ctx, size_t
 }
 
 static const struct ccmode_gcm gcm_encrypt_mode = {
-    sizeof(struct ccgcm_ctx), CCAES_BLOCK_SIZE, 32, 0, gcm_setkey, gcm_reset, gcm_set_iv, gcm_aad,
-    gcm_crypt_encrypt,        gcm_finalize_encrypt,
+    sizeof(struct ccgcm_ctx),
+    CCAES_BLOCK_SIZE,
+    32,
+    0,
+    gcm_setkey,
+    gcm_reset,
+    gcm_set_iv,
+    gcm_aad,
+    gcm_crypt_encrypt,
+    gcm_finalize_encrypt,
 };
 
 static const struct ccmode_gcm gcm_decrypt_mode = {
-    sizeof(struct ccgcm_ctx), CCAES_BLOCK_SIZE, 32, 0, gcm_setkey, gcm_reset, gcm_set_iv, gcm_aad,
-    gcm_crypt_decrypt,        gcm_finalize_decrypt,
+    sizeof(struct ccgcm_ctx),
+    CCAES_BLOCK_SIZE,
+    32,
+    0,
+    gcm_setkey,
+    gcm_reset,
+    gcm_set_iv,
+    gcm_aad,
+    gcm_crypt_decrypt,
+    gcm_finalize_decrypt,
 };
 
 const struct ccmode_gcm *ccaes_gcm_encrypt_mode(void)
