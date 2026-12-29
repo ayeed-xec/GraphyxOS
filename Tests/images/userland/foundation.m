@@ -141,6 +141,40 @@ int main(void)
       (void)[@"abc" characterAtIndex:3];
     }));
 
+    /* Deterministic fuzz of UTF-8 decoding and integer format conversion. */
+    uint32_t seed = 0x12345678u;
+    static const char *const tokens[] = {"abc ", "%%", "%d", "%5d", "%-3d", "%+d", "-", " "};
+    for (int iteration = 0; iteration < 512; iteration++) {
+        unsigned char bytes[32];
+        seed = seed * 1664525u + 1013904223u;
+        NSUInteger length = (NSUInteger)((seed >> 8) % (sizeof(bytes) + 1));
+        for (NSUInteger index = 0; index < length; index++) {
+            seed = seed * 1664525u + 1013904223u;
+            bytes[index] = (unsigned char)(seed >> 24);
+        }
+        NSString *decoded = [[[NSString alloc] initWithBytes:bytes
+                                                      length:length
+                                                    encoding:NSUTF8StringEncoding] autorelease];
+        if (decoded != nil) {
+            CHECK([decoded length] <= length);
+        }
+        NSMutableString *format = [NSMutableString string];
+        int conversions = 0;
+        for (int part = 0; part < 4; part++) {
+            seed = seed * 1664525u + 1013904223u;
+            const char *token = tokens[(seed >> 16) % 8];
+            if (token[1] != '%' && token[0] == '%') {
+                if (conversions == 4) {
+                    continue;
+                }
+                conversions++;
+            }
+            [format appendString:[NSString stringWithUTF8String:token]];
+        }
+        NSString *formatted = [NSString stringWithFormat:format, 7, 0, -3, 42];
+        CHECK([formatted isKindOfClass:[NSString class]]);
+    }
+
     [pool drain];
 
     printf("foundation: %d checks, %d failed\n", checks, failures);
