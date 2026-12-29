@@ -58,6 +58,21 @@ static int marker_exists(const char *tag)
     return stat(path, &st) == 0;
 }
 
+/* Counts the starts of a job that launchd restarts, up to three: <tag>-1 to <tag>-3. */
+static void mark_start(const char *tag)
+{
+    char name[64];
+    int start;
+
+    for (start = 1; start <= 3; start++) {
+        snprintf(name, sizeof(name), "%s-%d", tag, start);
+        if (!marker_exists(name)) {
+            mark_done(name);
+            return;
+        }
+    }
+}
+
 static int group_cmp(const void *a, const void *b)
 {
     gid_t x = *(const gid_t *)a;
@@ -206,9 +221,7 @@ static void run_orphan(const char *tag)
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
-        "keys",
-        "reader",
-        "abandon-true",
+        "keys", "reader", "abandon-true", "crash-3", "fail-3",
     };
     int tries, i;
     int missing = 1;
@@ -272,6 +285,7 @@ int main(int argc, char **argv)
     if (strcmp(tag, "crash") == 0) {
         printf("job: crash pid=%d\n", (int)getpid());
         fflush(stdout);
+        mark_start(tag);
         raise(SIGSEGV);
         return 0;
     }
@@ -336,6 +350,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (strcmp(tag, "fail") == 0) {
+        mark_start(tag);
         return 3;
     }
     return 0;

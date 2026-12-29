@@ -118,13 +118,13 @@ boot() {
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
-	# Boot, the old init job and the simple argument job. The old init's 14
-	# userland programs are not in this image, so each exec fails and the old
-	# init exits 44; launchd starts it and reports that exit status.
+	# Boot, the old init job and the simple argument job. The old init's userland
+	# programs are not in this image, however many it lists, so each exec fails
+	# and the old init exits 44; launchd starts it and reports that exit status.
 	expect_in_order "$log" \
 		'^BSD root: md0,' \
 		'^init: begin, process [0-9]+$' \
-		'^init: 14 of 14 programs failed$' \
+		'^init: ([0-9]+) of \1 programs failed$' \
 		'^\[N\] launchd: org\.graphyx\.init: exited with status 44$'
 	expect_in_order "$log" \
 		'^job: ok argc=3 umask=022 env=merged$' \
@@ -215,11 +215,12 @@ boot() {
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
 	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut
-	# and launchd's own shutdown complete line stay host tests until L3.
+	# and launchd's own shutdown complete line stay host tests until L3. The
+	# kernel's "Killing all processes " has no newline, so launchd's line follows it.
 	expect_in_order "$log" \
 		'^job: stopper kill\(1, SIGTERM\) failed with EPERM$' \
 		'^job: stopper calling reboot\(RB_HALT\)$' \
-		'^\[N\] launchd: signal 15: stopping jobs$'
+		'\[N\] launchd: signal 15: stopping jobs$'
 	expect_absent "$log" \
 		'job: stopper kill\(1, SIGTERM\) did not fail with EPERM' \
 		'job: stopper reboot failed' \

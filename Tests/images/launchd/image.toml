@@ -6,7 +6,9 @@
 # init (Tests/images/userland/init.c) running as an ordinary job.
 volume     = "Launchd"
 compress   = true
-components = ["dyld", "launchd", "xpcproxy", "launchd-job"]
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
+# program here names either.
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"    = "launchd"

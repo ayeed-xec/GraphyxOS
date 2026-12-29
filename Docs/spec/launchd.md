@@ -208,7 +208,8 @@ at 64 slots and grows as needed (200 RunAtLoad jobs are tested), and a slot is
 reserved before spawning so a process is never started without one and then
 killed. When the platform still returns `EMFILE`, `ENFILE` or `EAGAIN` from
 `spawn_job` (fds exhausted), launchd leaves the job waiting without blocking
-and retries it on each event-loop wake until a slot is free. At close and at
+and retries it on each event-loop wake, and at least once a second because
+the slot may come back without one, until it starts. At close and at
 reap launchd reads the channel to EOF: a non-empty record is a setup failure,
 delivered as `spawn_fail(step, errno)` and never as an exit; a record that
 does not parse is failure at step `request` with `EPROTO`; a channel with no
@@ -483,7 +484,9 @@ each allocation.
   missing root and working directories fail at `root` and `working`. The other
   jobs check `Disabled` (never started), `LaunchOnlyOnce` with `KeepAlive`
   (started exactly once), `KeepAlive` and `ThrottleInterval` (a job that
-  crashes on SIGSEGV in a loop), `AbandonProcessGroup` off (the forked child
+  crashes on SIGSEGV in a loop, and one that fails, each until its third
+  start; the interval of 5 s is longer than a start takes in the emulator),
+  `AbandonProcessGroup` off (the forked child
   is killed with the group) and on (a child that writes after two seconds
   survives), and `ExitTimeOut` (a job that ignores SIGTERM is killed with
   SIGKILL after its timeout). The stopper job waits on marker files, never a
@@ -496,8 +499,8 @@ each allocation.
   tests until `launchctl` can stop a job (L3).
 - The old `Tests/images/userland` test init becomes a job that launchd starts
   and `Tests/boot/smoke-userland.sh` keeps every check. The L1 image does not
-  carry the 14 userland `/bin` programs, so each of the old init's execs fails
-  inside it; the smoke asserts `init: 14 of 14 programs failed` and launchd's
+  carry the userland `/bin` programs, so each of the old init's execs fails
+  inside it; the smoke asserts `init: N of N programs failed` and launchd's
   `org.graphyx.init: exited with status 44`.
 
 ## Open questions for the Mac probe
