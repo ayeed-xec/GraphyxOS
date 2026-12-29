@@ -67,40 +67,46 @@ OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 	exit 1
 }
 
-OUT=$BUILD/boot-xnu
-bash "$BOOT/run-xnu.sh" \
-	--kernel "$COLLECTION" \
-	--ramdisk "$RAMDISK" \
-	--trustcache "$TRUSTCACHE" \
-	--out "$OUT" \
-	--ovmf-dir "$OVMF_DIR" \
-	--timeout 300 \
-	--until 'exit status 42'
+# One processor as before, and four: xnu registers every MADT CPU, starts the
+# application processors and runs T0 on the machine it finds (ADR-360).
+for cpus in 1 4; do
+	OUT=$BUILD/boot-xnu-$cpus
+	bash "$BOOT/run-xnu.sh" \
+		--kernel "$COLLECTION" \
+		--ramdisk "$RAMDISK" \
+		--trustcache "$TRUSTCACHE" \
+		--smp "$cpus" \
+		--out "$OUT" \
+		--ovmf-dir "$OVMF_DIR" \
+		--timeout 300 \
+		--until 'exit status 42'
 
-LOG=$OUT/serial.log
-tr -d '\000' <"$LOG" >"$OUT/serial.txt"
-prev=0
-for want in 'LOADER trust cache range paddr=0x[0-9a-f]+ length=0x[0-9a-f]+ modules=1' \
-	'Darwin Kernel Version 12377\.121\.6' \
-	'Image4: Image4 and AMFI trust cache interfaces registered' \
-	'ACPIPlatform: RSDP 0x[0-9a-f]+ rev [0-9]+, MADT cpus=1' \
-	'attempting to load 1 external trust cache modules' \
-	"Image4: static trust cache loaded: $ENTRIES entries, key id 2, uuid [0-9a-f]{32}" \
-	'loaded external trust cache module: 0' \
-	'BSD root: md0' \
-	"Image4: cdhash $CDHASH is in the static trust cache: platform binary" \
-	'exit status 42'; do
-	line=$(grep -anE "$want" "$OUT/serial.txt" | head -n 1 | cut -d: -f1 || true)
-	if [ -z "$line" ] || [ "$line" -le "$prev" ]; then
-		echo "smoke-xnu: the serial log lacks (or has out of order): $want" >&2
+	LOG=$OUT/serial.log
+	tr -d '\000' <"$LOG" >"$OUT/serial.txt"
+	prev=0
+	for want in 'LOADER trust cache range paddr=0x[0-9a-f]+ length=0x[0-9a-f]+ modules=1' \
+		'Darwin Kernel Version 12377\.121\.6' \
+		'Image4: Image4 and AMFI trust cache interfaces registered' \
+		"ACPIPlatform: RSDP 0x[0-9a-f]+ rev [0-9]+, MADT cpus=$cpus" \
+		"ACPIPlatform: $cpus CPUs \\(MADT type 0 enabled\\)" \
+		'attempting to load 1 external trust cache modules' \
+		"Image4: static trust cache loaded: $ENTRIES entries, key id 2, uuid [0-9a-f]{32}" \
+		'loaded external trust cache module: 0' \
+		'BSD root: md0' \
+		"Image4: cdhash $CDHASH is in the static trust cache: platform binary" \
+		'exit status 42'; do
+		line=$(grep -anE "$want" "$OUT/serial.txt" | head -n 1 | cut -d: -f1 || true)
+		if [ -z "$line" ] || [ "$line" -le "$prev" ]; then
+			echo "smoke-xnu: $cpus cpus: the serial log lacks (or has out of order): $want" >&2
+			tail -n 30 "$OUT/serial.txt" >&2
+			exit 1
+		fi
+		prev=$line
+	done
+
+	if grep -aqE 'unable to find chosen/memory-map|IODeviceTreeAlloc|ml_static_mfree' "$OUT/serial.txt"; then
+		echo "smoke-xnu: $cpus cpus: xnu did not find /chosen/memory-map, or faulted freeing the device tree" >&2
 		exit 1
 	fi
-	prev=$line
+	echo "smoke-xnu: $cpus cpus: xnu loaded the static trust cache, ran T0 ($CDHASH) as /sbin/launchd and it exited 42"
 done
-
-if grep -aqE 'unable to find chosen/memory-map|IODeviceTreeAlloc|ml_static_mfree' "$OUT/serial.txt"; then
-	echo "smoke-xnu: xnu did not find /chosen/memory-map, or faulted freeing the device tree" >&2
-	exit 1
-fi
-
-echo "smoke-xnu: xnu loaded the static trust cache, ran T0 ($CDHASH) as /sbin/launchd and it exited 42"

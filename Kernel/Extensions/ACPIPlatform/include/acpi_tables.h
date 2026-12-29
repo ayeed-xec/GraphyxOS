@@ -13,7 +13,8 @@
 
 #include <stdint.h>
 
-#define ACPI_MAX_CPUS 256
+/* Equal to xnu's MAX_CPUS: more would overrun its per-CPU arrays. */
+#define ACPI_MAX_CPUS 64
 #define ACPI_MAX_IOAPICS 16
 
 /* Negative results; ACPI_OK is 0. Each failure leaves the output untouched. */
@@ -75,6 +76,9 @@ struct acpi_platform {
     struct acpi_gas reset_reg;
     uint8_t reset_value;
     uint32_t ncpus;
+    uint32_t cpus_disabled;  /* MADT type 0/9 entries with the enable bit clear */
+    uint32_t cpus_duplicate; /* enabled entries for an APIC id/UID already held */
+    uint32_t cpus_dropped;   /* enabled entries above ACPI_MAX_CPUS */
     struct acpi_cpu cpus[ACPI_MAX_CPUS];
     uint32_t nioapics;
     struct acpi_ioapic ioapics[ACPI_MAX_IOAPICS];

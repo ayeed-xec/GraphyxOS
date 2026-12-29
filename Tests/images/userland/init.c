@@ -11,14 +11,40 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static const char *const programs[] = {
     "hello",          "hello-cli", "memory",     "threads",     "queues",   "images", "processes",
     "tmpfs",          "sh",        "shell-edit", "job-control", "sh-suite", "locale", "commands",
-    "corefoundation", "objc",      "bridge",
+    "corefoundation", "objc",      "bridge",     "stress",
 };
+
+#define PROGRAM_COUNT (sizeof(programs) / sizeof(programs[0]))
+
+/* The stress program runs only when boot-args ask for it (smoke-xnu-smp.sh passes
+ * "stress"), so a normal userland boot does not spend time on it. */
+static int stress_requested(void)
+{
+    char args[1024];
+    size_t size = sizeof(args);
+
+    if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || size == 0)
+        return 0;
+    args[size < sizeof(args) ? size : sizeof(args) - 1] = '\0';
+    for (const char *p = args; *p != '\0';) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        const char *start = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t')
+            p++;
+        size_t length = (size_t)(p - start);
+        if (length == strlen("stress") && memcmp(start, "stress", length) == 0)
+            return 1;
+    }
+    return 0;
+}
 
 /* Descriptors 0 to 2. A program that had the console as the terminal of its session
  * takes it away from everyone else when it ends, so each program gets it anew. */
@@ -58,12 +84,13 @@ int main(void)
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
+    size_t count = stress_requested() ? PROGRAM_COUNT : PROGRAM_COUNT - 1;
 
     if (!open_console())
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
-    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+    for (size_t i = 0; i < count; i++) {
         char path[64];
         char *const arguments[] = {path, "one", "two", NULL};
         int shell = strcmp(programs[i], "sh") == 0;
@@ -73,7 +100,7 @@ int main(void)
         snprintf(path, sizeof(path), "/bin/%s", programs[i]);
         failed += run(path, programs[i], shell ? sh_arguments : arguments);
     }
-    printf("init: %d of %zu programs failed\n", failed, sizeof(programs) / sizeof(programs[0]));
+    printf("init: %d of %zu programs failed\n", failed, count);
     fflush(stdout);
     return failed == 0 ? 42 : 44;
 }

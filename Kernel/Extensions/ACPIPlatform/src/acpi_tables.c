@@ -64,6 +64,47 @@ static int acpi_map_table(acpi_map_fn map, uint64_t phys, struct acpi_map *out)
     return ACPI_OK;
 }
 
+/*
+ * Record one enabled processor. A type 9 (x2APIC) entry is authoritative over
+ * a type 0 entry for the same APIC id or UID; entries that name a processor
+ * already held are duplicates, and entries above ACPI_MAX_CPUS are counted
+ * and dropped so a large MADT boots on the first 64 processors.
+ */
+static void madt_add_cpu(struct acpi_platform *out, uint32_t apic_id, uint32_t uid, uint8_t x2apic)
+{
+    for (uint32_t i = 0; i < out->ncpus; i++) {
+        struct acpi_cpu *cpu = &out->cpus[i];
+        if (cpu->apic_id != apic_id)
+            continue;
+        if (x2apic && !cpu->x2apic) {
+            cpu->uid = uid;
+            cpu->x2apic = 1;
+        }
+        else {
+            out->cpus_duplicate++;
+        }
+        return;
+    }
+    if (x2apic) {
+        for (uint32_t i = 0; i < out->ncpus; i++) {
+            struct acpi_cpu *cpu = &out->cpus[i];
+            if (!cpu->x2apic && cpu->uid == uid) {
+                cpu->apic_id = apic_id;
+                cpu->x2apic = 1;
+                return;
+            }
+        }
+    }
+    if (out->ncpus >= ACPI_MAX_CPUS) {
+        out->cpus_dropped++;
+        return;
+    }
+    struct acpi_cpu *cpu = &out->cpus[out->ncpus++];
+    cpu->apic_id = apic_id;
+    cpu->uid = uid;
+    cpu->x2apic = x2apic;
+}
+
 static int acpi_parse_madt(const struct acpi_map *table, struct acpi_platform *out)
 {
     const uint8_t *base = table->base;
@@ -87,15 +128,14 @@ static int acpi_parse_madt(const struct acpi_map *table, struct acpi_platform *o
         case 0: { /* processor local APIC */
             if (len < 8)
                 return ACPI_ERR_ENTRY;
-            const uint32_t flags = acpi_read32(entry + 4);
-            if (flags & 1) {
-                if (out->ncpus >= ACPI_MAX_CPUS)
-                    return ACPI_ERR_TOO_MANY;
-                struct acpi_cpu *cpu = &out->cpus[out->ncpus++];
-                cpu->apic_id = entry[2];
-                cpu->uid = entry[3];
-                cpu->x2apic = 0;
+            if (!(acpi_read32(entry + 4) & 1)) {
+                out->cpus_disabled++;
+                break;
             }
+            /* A local APIC id of 255 marks a placeholder for a type 9 entry. */
+            if (entry[3] == 0xff)
+                break;
+            madt_add_cpu(out, entry[3], entry[2], 0);
             break;
         }
         case 1: { /* IO APIC */
@@ -112,15 +152,11 @@ static int acpi_parse_madt(const struct acpi_map *table, struct acpi_platform *o
         case 9: { /* processor local x2APIC */
             if (len < 16)
                 return ACPI_ERR_ENTRY;
-            const uint32_t flags = acpi_read32(entry + 8);
-            if (flags & 1) {
-                if (out->ncpus >= ACPI_MAX_CPUS)
-                    return ACPI_ERR_TOO_MANY;
-                struct acpi_cpu *cpu = &out->cpus[out->ncpus++];
-                cpu->apic_id = acpi_read32(entry + 4);
-                cpu->uid = acpi_read32(entry + 12);
-                cpu->x2apic = 1;
+            if (!(acpi_read32(entry + 8) & 1)) {
+                out->cpus_disabled++;
+                break;
             }
+            madt_add_cpu(out, acpi_read32(entry + 4), acpi_read32(entry + 12), 1);
             break;
         }
         default:

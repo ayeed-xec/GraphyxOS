@@ -5265,3 +5265,241 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
+
+**Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
+bring-up: `intel_startCPU` (`osfmk/i386/mp.c:428`), the real-mode trampoline
+`slave_pstart`/`pstart` (`osfmk/x86_64/start.s:264`, `:141`), per-CPU data
+(`osfmk/i386/mp_desc.c:543`), the AP path `do_init_slave` (`i386_init.c:1119`)
+and LAPIC/timer setup. The platform reaches it only through
+`ml_processor_register` (`machine_routines.c:595`), called twice per CPU:
+`start=false` to register, `start=true` from `startPhase2` to boot.
+`IOCPU::startCPU` is called only through `PE_cpu_start_from_kext`
+(`iokit/Kernel/IOCPU.cpp:106`), which x86_64 does not use; `ACPICPU::startCPU`
+therefore stays `KERN_NOT_SUPPORTED` on x86_64. The platform's duties are the
+MADT CPU set, the nubs, `initCPUInterruptController` (clamped to 64), the
+order of `startPhase2`, and logging a refused start instead of panicking.
+x86_64 only; arm64 is ADR-379.
+
+*Alternatives considered.* Starting APs from `ACPICPU::startCPU` duplicates
+xnu's trampoline and INIT-SIPI logic and races `intel_startCPU`; a kext-side
+liveness probe (ADR-365) is the fallback, not the first choice.
+
+### ADR-361 — The MADT is the one CPU list, read identically by xnu and the kext
+
+**Accepted (2026-12-29).** xnu sizes per-CPU storage and clamps `max_cpus`
+from `acpi_count_enabled_logical_processors` (`osfmk/i386/acpi.c:711`,
+`i386_init.c:960`, `ml_early_cpu_max_number`), while the kext publishes and
+registers CPUs from its own parse (`acpi_tables.c`). A mismatch overflows
+`cpu_data_startup_init` or panics in `cpu_topology_sort`. Both readers apply
+the same rules (ADR-362 to ADR-364); the xnu change is a patchseries entry
+(`x86-smp-madt-parity`) so the vendored xnu stays pristine.
+
+*Alternatives considered.* Passing the count from the kext to xnu through a
+KPI: xnu counts before any kext starts. One shared parser in xnu: the kext
+cannot call osfmk internals that early.
+
+### ADR-362 — MADT entry rules: type 0 and type 9, enabled flag, duplicates
+
+**Accepted (2026-12-29).** Walk the table rejecting entries whose length is
+below 2, runs past the table, or is shorter than the type needs. Type 0
+(Local APIC, 8 bytes) and type 9 (x2APIC, 16 bytes, 32-bit APIC id) both
+count; an entry counts only when flags bit 0 is set. Disabled entries are
+counted in the log and skipped. A duplicate APIC id (or a type 0 and a type 9
+entry for the same id) is one processor, x2APIC wins; the platform logs the
+duplicate. Both readers implement these rules, and the host test
+`Tests/host/acpi-tables` covers each.
+
+*Alternatives considered.* Trusting the firmware: QEMU and real firmware emit
+disabled entries and placeholder type 0 entries for x2APIC ids.
+
+### ADR-363 — At most MAX_CPUS (64) processors are counted and registered
+
+**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and `cpumask_t` is 64 bits
+(`osfmk/i386/mp.h:160`), while `ACPI_MAX_CPUS` was 256. Both the kext and the
+xnu counter cap the set at 64 after filtering, log every dropped entry, and
+`initCPUInterruptController` is given the capped count. A larger MADT must
+boot on 64 CPUs, never overrun `scdatas[]`.
+
+*Alternatives considered.* Raising xnu's `MAX_CPUS`: touches `cpumask_t` and
+the commpage tables; not needed for the 8-CPU target.
+
+### ADR-364 — A bad or missing MADT boots the boot CPU only
+
+**Accepted (2026-12-29).** If the RSDP is missing, the MADT is malformed, or
+the BSP's APIC id is not in the table, the platform logs the reason, publishes
+only the boot CPU (or adds the BSP to the set), sets the interrupt controller
+count to 1, and boot continues. It never panics on firmware tables. xnu's
+counter returns at least 1 under the same conditions.
+
+*Alternatives considered.* Panicking on a bad MADT: turns a firmware defect
+into an unbootable machine.
+
+### ADR-365 — A CPU that never answers: time out, log, boot without it
+
+**Accepted as design (2026-12-29); NOT implemented in the x86_64 PR.**
+Dropping a silent CPU in xnu needs a failed-start processor state across
+the scheduler (dense CPU ids, `check_all_cpus_are_done_starting`,
+`pcs_managed_cores` count) or a pre-registration probe in the platform, so
+it moves to its own PR; until then xnu's stock timeout stands and the
+platform only logs a refused start. The design below stays the target.
+
+`intel_startCPU` waits 10 s (`mp.c:468`,
+`mp_wait_for_cpu_up`) and then halts the machine with "rebooting..."
+(`mp.c:476`). The patchseries `x86-smp-cpu-timeout` makes it return
+`KERN_FAILURE` instead; `cpu_start` (`i386/cpu.c:139`) returns the failure
+rather than panicking; `processor_dostartup` leaves that processor
+`PROCESSOR_OFF_LINE` (not in `p_available_cpu`, not in
+`pcs_effective.pcs_online_cores`), does not broadcast `CPU_ACTIVE`, and
+`check_all_cpus_are_done_starting` skips a processor whose start failed.
+`machine_info.logical_cpu` and `physical_cpu` are reduced by the failed count
+before `sched_cpu_init_completed`, so `hw.ncpu`/`hw.activecpu` exclude it.
+The platform logs `CPU apic N failed to start (K): continuing without it`
+and still calls `startPhase2` for every registered CPU because the call for
+the last registered CPU is what runs `ml_cpu_init_completed`
+(`machine_routines.c:660`). A test boot arg (`smp_fail_apic=N`, patchseries
+same as above) makes the start of APIC N skip its SIPI so the timeout path is
+exercised under QEMU; it is inert when absent.
+
+*Alternatives considered.* A kext pre-flight INIT-SIPI probe over a low-page
+ack (needs a reserved page below 1 MiB and LAPIC programming in both xAPIC and
+x2APIC modes); retrying forever. Both are larger than the xnu patch.
+
+### ADR-366 — `cpus=` and refused starts are logged, not panicked
+
+**Accepted (2026-12-29).** `cpu_topology_start_cpu` returns `KERN_FAILURE`
+for a logical CPU at or above `max_cpus` (from `cpus=` or the firmware
+count). `ACPIPlatformExpert::startPhase2` currently panics on any non-success
+(`ACPIPlatformExpert.cpp:371-372`); it now logs `CPU apic N not started
+(limit K)` and continues. The list is still built BSP first then ascending
+APIC id and every registered CPU's `startPhase2` is called in order.
+
+### ADR-367 — CPU interrupt controller: capped source count, one handler per CPU
+
+**Accepted (2026-12-29).** `initCPUInterruptController(min(ncpus, 64))` goes
+through `ml_set_max_cpus`; the CPU interrupt controller keeps one vector
+handler shared by all CPUs and enables it on each CPU from `ACPICPU::initCPU`
+(already called from `PE_cpu_machine_init` on the CPU itself). The platform
+publishes no per-CPU interrupt state; IPIs and the timer are xnu's.
+
+### ADR-368 — IPIs and TLB shootdown are xnu's; proven by stress and counters
+
+**Accepted (2026-12-29).** `lapic_send_ipi` (`lapic_native.c:1034`),
+`mp_rendezvous` (`mp.c:941`) and pmap's TLB flush IPI are used unchanged.
+No platform code is added. Correctness is proven on `-accel tcg,thread=multi`
+by the mmap/munmap stress workers (one address space, many threads) and by
+the per-CPU IPI counts in the SMP smoke log.
+
+### ADR-369 — Per-CPU timers and a time base that never goes backwards
+
+**Accepted (2026-12-29).** Every AP configures its own LAPIC timer in
+`do_init_slave` (`lapic_configure`, `i386_init.c:1058`); no platform change.
+The TSC time base keeps the ADR-82 loader-provided frequency; under a VMM
+`tsc_sync_margin` is zero (`mp.c`), so QEMU TCG does not reject a skewed
+sample. The SMP smoke samples `mach_absolute_time()` on every CPU (via
+threads pinned with `thread_policy`/round-robin) and fails on any decrease,
+and cross-checks the host clock delta against wall time.
+
+*Alternatives considered.* A per-CPU timebase offset in the platform: xnu's
+scheduler and timer code assumes one monotonic base.
+
+### ADR-370 — Disk and tmpfs interrupts and I/O on every CPU
+
+**Accepted (2026-12-29).** PCI INTx/GSI stay routed to the boot CPU's LAPIC
+by the existing IOAPIC setup, and MSI is not enabled, so device interrupt
+handlers run on CPU 0 only; the driver side (`IONVMeFamily`,
+`IOStorageFamily`) must still be safe for submission from any CPU. The
+stress program reads and writes disk and tmpfs concurrently from all CPUs;
+the controller's command gate covers submission and completion
+(ADR-376).
+
+### ADR-371 — Panic stops all CPUs; halt and restart on a multi-CPU machine
+
+**Accepted (2026-12-29).** Panic uses xnu's `mp_kdp_enter`/NMI path
+(`mp.c:114`), unchanged; the SMP smoke forces a panic on a thread running on
+CPU 1 and checks the NMI/panic log for every CPU. `ACPICPU::haltCPU` and
+`quiesceCPU` stop panicking: `haltCPU` clears interrupts and halts in a
+`cli; hlt` loop, `quiesceCPU` parks the same way. Restart uses the existing
+FADT reset register path (`ACPIPlatformExpert.cpp:424`, port `0xCF9`), which
+resets the whole machine including APs. Halt (`kPEHaltCPU`) still returns -1
+because there is no AML `_S5` (GAP-47); xnu halts the boot CPU and APs park
+in `hlt` instead of panicking.
+
+### ADR-372 — Image4: the trust cache table is published atomically under a lock
+
+**Accepted (2026-12-29).** `Image4Support.c` appends to `loaded_caches[]` /
+`validated_caches[]` and increments `cache_count` with no lock, while every
+exec on any CPU queries the table. Two concurrent loads could take the same
+slot, and a reader could see the count before the slot was filled. Fix: a
+`lck_mtx` serialises writers (duplicate check, capacity check, fill, publish);
+the count is stored with release and read with acquire (`tc_published_count`)
+by `tc_find`, `tc_query` and the UUID lookup. Slots are immutable once
+published, so readers need no lock. A host test for the concurrent writer
+(pending: Image4Support.c needs the kernel headers) is the remaining part.
+
+### ADR-373 — Pthread: audited, no single-CPU assumption found
+
+**Accepted (2026-12-29).** Reviewed `Libraries/libpthread/kern` (`kern_init.c`,
+`kern_support.c`, `kern_synch.c`). The only mutable global, `pthread_kern`, is
+assigned once by `pthread_kext_register` before any AP boots; per-process
+state and psynch tables use xnu's existing locks. No change.
+
+### ADR-374 — apfs: libapfs is serialised by the kext's core lock
+
+**Accepted (2026-12-29).** `Kernel/libapfs`'s block cache (`fs.c`, `block_get`)
+is an unlocked LRU and is not safe for concurrent callers. The kext takes
+`m->core_lock` around every call into libapfs (`apfs_vnops.c:55`, `:129`,
+`:146`, also the readdir and xattr paths), so no second CPU enters the core
+concurrently. The contract is recorded here; no code change is needed for
+SMP, and the block cache stays private to the kext.
+
+### ADR-375 — tmpfs: per-node rw locks cover the shared state
+
+**Accepted (2026-12-29).** Reviewed `Kernel/Extensions/tmpfs/src`. Nodes,
+leaves and attributes are under the node rw lock/leaf lock pair; the only
+file-scope pointer, `tmpfs_lock_group`, is written once at mount time before
+the mount is published. No single-CPU-only state found; no change.
+
+### ADR-376 — IONVMeFamily: submission and completion are gated; timer and IRQ on the workloop
+
+**Accepted (2026-12-29).** `readWrite` enters `_gate->runAction(takeGated)`
+(`IONVMeController.cpp:390`) and every request slot is taken inside
+`takeGated`; the doorbell is rung in the same gate action;
+`interruptOccurred`, `timerFired` and `drain()` run on the single work loop
+thread, so they do not run beside a gate action. Requests are owned by the
+caller between `takeRequest` and `submit`, never shared. No change found.
+
+### ADR-377 — ECAMHostBridge: config cycles are stateless; the bridge owns no mutable state
+
+**Accepted (2026-12-29).** `ECAMHostBridge::configRead8/16/32` and
+`configWrite*` are aligned MMIO accesses at an offset computed from the
+bus/device/function, with no shared software state, and `IOPCIFamily`
+serialises config cycles per bridge. The map is `kIOMapInhibitCache`. No
+change found.
+
+### ADR-378 — Tests: TCG multi-thread, stress program, hw.ncpu matrix, 20 repeats, speed-up
+
+**Accepted (2026-12-29).** `Boot/run-xnu.sh` (and arm64's runner in its PR)
+always pass `-accel tcg,thread=multi`; one emulator thread hides races. New
+`Tests/boot/smoke-xnu-smp.sh` boots `-smp 1,2,4,8` and checks `hw.ncpu` and
+`hw.activecpu` equal N, one `ACPICPU ... up` line per CPU, panic on CPU 1,
+restart and the per-CPU IPI/TLB counts. The new `stress` program in the
+userland image runs threads, fork/exec, mmap/munmap in many threads, signals,
+pipes, locks, disk and tmpfs together, prints a result or fails; the smoke
+runs it 20 times on 4 CPUs and fails on the first failure (no retries). The
+stress program also runs a fixed CPU-bound loop at 1 and N workers and the
+smoke prints `speedup 1->N: X.XX` from the 1-CPU and 4-CPU runs. Existing
+boot smokes run at `-smp 1` and `-smp 4`.
+
+### ADR-379 — arm64 SMP is designed here, implemented in the next PR
+
+**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
+DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
+`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
+for each registered CPU with the entry point and context id xnu passes, and
+logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
+its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
+`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
+x86_64. Implementation and the second pull request follow review of the
+x86_64 PR.

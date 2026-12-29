@@ -151,8 +151,8 @@ static uint32_t put_lapic(uint8_t *p, uint8_t id, uint8_t uid, uint32_t flags)
 {
     p[0] = 0;
     p[1] = 8;
-    p[2] = id;
-    p[3] = uid;
+    p[2] = uid;
+    p[3] = id;
     wr32(p + 4, flags);
     return 8;
 }
@@ -352,6 +352,96 @@ static void test_madt_entries(void)
     check(rc == ACPI_OK && p.ncpus == 3, "four lapics one disabled is three cpus");
     (void)rsdp;
     (void)root;
+}
+
+static int parse_madt_table(struct table *madt, struct acpi_platform *p)
+{
+    fix_checksum(madt);
+    struct table *root = add_root(0x32000, 1, (uint64_t[]){madt->phys}, 1);
+    add_rsdp(0x21000, 1, root->phys, root->phys);
+    memset(p, 0, sizeof(*p));
+    return acpi_parse(fake_map, 0x21000, p);
+}
+
+static void test_madt_rules(void)
+{
+    struct acpi_platform p;
+    int rc;
+
+    /* Type 0 carries the ACPI processor id first and the local APIC id second. */
+    store_reset();
+    struct table *madt = make_madt(0x41000, 0xFEE00000u, 1u, 8);
+    uint8_t *e = madt->data + 44;
+    e += put_lapic(e, 2, 9, 1);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 1 && p.cpus[0].apic_id == 2 && p.cpus[0].uid == 9,
+          "type 0 apic id and processor uid read in table order");
+
+    /* Duplicate APIC id: one processor, counted once. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 3 * 8);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 1, 1, 1);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && p.cpus_duplicate == 1,
+          "duplicate lapic id counted once");
+
+    /* Disabled lapic and x2APIC entries are counted as skipped. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 2 * 8 + 2 * 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 1, 1, 0);
+    e += put_x2apic(e, 0x101, 0, 1);
+    e += put_x2apic(e, 0x102, 1, 2);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && p.cpus_disabled == 2,
+          "disabled lapic and x2apic counted as skipped");
+
+    /* The id 255 placeholder and the x2APIC entry of the same UID are one CPU. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 8 + 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0xff, 7, 1);
+    e += put_x2apic(e, 0x100, 1, 7);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 1, "placeholder lapic and its x2apic are one cpu");
+    check(p.cpus[0].x2apic && p.cpus[0].apic_id == 0x100 && p.cpus[0].uid == 7,
+          "x2apic entry kept for placeholder");
+
+    /* A type 0 entry and the x2APIC entry with the same UID: x2APIC wins. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 8 + 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 5, 5, 1);
+    e += put_x2apic(e, 0x105, 1, 5);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 1 && p.cpus[0].x2apic && p.cpus[0].apic_id == 0x105 &&
+              p.cpus[0].uid == 5,
+          "x2apic replaces its type 0 entry");
+
+    /* 70 enabled entries: the first 64 are kept, the rest logged as dropped. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 70 * 8);
+    e = madt->data + 44;
+    for (int i = 0; i < 70; i++)
+        e += put_lapic(e, (uint8_t)i, (uint8_t)i, 1);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 64 && p.cpus_dropped == 6, "70 cpus capped at 64, 6 dropped");
+    check(p.cpus[0].apic_id == 0 && p.cpus[63].apic_id == 63, "capped list keeps the first 64");
+
+    /* A repeated id after the cap is a duplicate, not a drop. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 64 * 8 + 8);
+    e = madt->data + 44;
+    for (int i = 0; i < 64; i++)
+        e += put_lapic(e, (uint8_t)i, (uint8_t)i, 1);
+    e += put_lapic(e, 0, 0, 1);
+    rc = parse_madt_table(madt, &p);
+    check(rc == ACPI_OK && p.ncpus == 64 && p.cpus_duplicate == 1 && p.cpus_dropped == 0,
+          "duplicate after the cap is a duplicate");
 }
 
 static void test_bad_tables(void)
@@ -570,6 +660,7 @@ int main(void)
 {
     test_platform();
     test_madt_entries();
+    test_madt_rules();
     test_bad_tables();
     test_cmos();
     printf("acpi-tables: %d passed, %d failed\n", checks - failures, failures);

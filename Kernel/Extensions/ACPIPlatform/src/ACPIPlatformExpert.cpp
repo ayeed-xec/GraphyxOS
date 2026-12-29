@@ -123,21 +123,31 @@ bool ACPIPlatformExpert::start(IOService *provider)
     err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, &_acpi);
     if (err != ACPI_OK) {
         IOLog("ACPIPlatform: ACPI tables unreadable (%d)\n", err);
-        return false;
+        _acpi.ncpus = 0;
     }
-    IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
-          "century=%u\n",
-          (unsigned long long)rsdp, (unsigned)_acpi.rsdp_rev, _acpi.ncpus, _acpi.nioapics,
-          _acpi.irst, (unsigned)_acpi.century);
+    else {
+        IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
+              "century=%u\n",
+              (unsigned long long)rsdp, (unsigned)_acpi.rsdp_rev, _acpi.ncpus, _acpi.nioapics,
+              _acpi.irst, (unsigned)_acpi.century);
+        if (_acpi.cpus_disabled || _acpi.cpus_duplicate || _acpi.cpus_dropped)
+            IOLog("ACPIPlatform: MADT entries skipped: %u disabled, %u duplicate, %u over %u\n",
+                  _acpi.cpus_disabled, _acpi.cpus_duplicate, _acpi.cpus_dropped,
+                  (unsigned)ACPI_MAX_CPUS);
+    }
+
+    if (_acpi.ncpus == 0) {
+        _acpi.cpus[0].apic_id = bspAPICID();
+        _acpi.cpus[0].uid = 0;
+        _acpi.cpus[0].x2apic = 0;
+        _acpi.ncpus = 1;
+        IOLog("ACPIPlatform: no usable MADT CPU list; using the boot CPU only\n");
+    }
     IOLog("ACPIPlatform: %u CPUs (MADT type 0 enabled)\n", _acpi.ncpus);
 
     if (_acpi.madt_flags & 1) {
         port_write8(0x21, 0xff);
         port_write8(0xa1, 0xff);
-    }
-    if (_acpi.ncpus == 0) {
-        IOLog("ACPIPlatform: MADT lists no enabled CPUs\n");
-        return false;
     }
 
     _cpuLock = IOLockAlloc();
@@ -147,7 +157,8 @@ bool ACPIPlatformExpert::start(IOService *provider)
         IOLog("ACPIPlatform: out of memory\n");
         return false;
     }
-    if (_cpuIC->initCPUInterruptController((int)_acpi.ncpus) != kIOReturnSuccess) {
+    if (_cpuIC->initCPUInterruptController((int)MIN(_acpi.ncpus, (uint32_t)ACPI_MAX_CPUS)) !=
+        kIOReturnSuccess) {
         IOLog("ACPIPlatform: CPU interrupt controller init failed\n");
         return false;
     }
@@ -285,8 +296,21 @@ bool ACPIPlatformExpert::configure(IOService *provider)
             found = true;
         }
     }
-    if (!found)
-        IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT\n", bsp);
+    if (!found) {
+        if (_acpi.ncpus < ACPI_MAX_CPUS) {
+            _acpi.cpus[_acpi.ncpus].apic_id = bsp;
+            _acpi.cpus[_acpi.ncpus].uid = _acpi.ncpus;
+            _acpi.cpus[_acpi.ncpus].x2apic = bsp > 0xff;
+            _acpi.ncpus++;
+            IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT; added as CPU %u\n", bsp,
+                  _acpi.ncpus - 1);
+            publishCPUNub(&_acpi.cpus[_acpi.ncpus - 1], true);
+        }
+        else {
+            IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT and the CPU list is full\n",
+                  bsp);
+        }
+    }
     for (uint32_t i = 0; i < _acpi.ncpus; i++) {
         if (_acpi.cpus[i].apic_id != bsp)
             publishCPUNub(&_acpi.cpus[i], false);
@@ -367,10 +391,9 @@ void ACPIPlatformExpert::startPhase2(void)
     }
     for (uint32_t i = 0; i < n; i++) {
         kern_return_t kr = list[i]->startPhase2();
-        if (kr != KERN_SUCCESS) {
-            IOLog("ACPIPlatform: CPU apic %u failed to start (%d)\n", list[i]->apicID(), kr);
-            panic("ACPIPlatform: CPU %u failed to start", list[i]->apicID());
-        }
+        if (kr != KERN_SUCCESS)
+            IOLog("ACPIPlatform: CPU apic %u failed to start (%d): continuing without it\n",
+                  list[i]->apicID(), kr);
     }
 }
 
