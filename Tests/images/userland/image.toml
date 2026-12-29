@@ -57,6 +57,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
 "/bin/en0"        = "test-en0"
+"/bin/en0-denied" = "test-en0-denied"
 
 [entitlements]
 # The IONetworkStack user client that names an interface en0 (ADR-381).

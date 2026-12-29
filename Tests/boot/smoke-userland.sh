@@ -61,6 +61,7 @@ boot() {
 		--trustcache "$from/trustcache.img" \
 		--out "$out" \
 		--timeout "$timeout" \
+		--nic \
 		"${machine[@]}" \
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
@@ -120,7 +121,9 @@ for arch in "$@"; do
 		'^init: bridge exited with 0$' \
 		'^en0: [0-9]+ checks, 0 failed$' \
 		'^init: en0 exited with 0$' \
-		'^init: 0 of 18 programs failed$' \
+		'^en0-denied: [0-9]+ checks, 0 failed$' \
+		'^init: en0-denied exited with 0$' \
+		'^init: 0 of 19 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

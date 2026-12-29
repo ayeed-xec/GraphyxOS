@@ -2,66 +2,52 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 //
 // Bounds-checked reader for the XML entitlements blob (entitlements_xml.h).
-// The grammar is the property list subset entitlements use: an optional XML
-// declaration and plist DOCTYPE, an optional <plist> wrapper, and one <dict>
-// of <key> and value elements (<true/>, <false/>, <string>, <integer>,
-// <dict>, <array>). Comments and entity references are refused. Duplicate
-// keys, more than GRAP_ENTITLEMENT_MAX_KEYS keys, more than
-// GRAP_ENTITLEMENT_MAX_NODES elements, nesting deeper than
-// GRAP_ENTITLEMENT_MAX_DEPTH or text longer than GRAP_ENTITLEMENT_MAX_TEXT
-// are refused.
-
-#include "../include/entitlements_xml.h"
+// Nothing is allocated: every limit is a hard refusal, and the key table that
+// refuses duplicate keys is a fixed open-addressed hash table, so a dictionary
+// of 256 keys parses in linear time.
 
 #include <string.h>
+
+#include "entitlements_xml.h"
 
 #define ENT_BLOB_MAGIC 0xfade7171u
 #define ENT_BLOB_HEADER 8u
 #define ENT_INTEGER_MAX 32u
+#define ENT_HASH_SLOTS (ENTITLEMENTS_MAX_KEYS * 2u)
+#define ENT_HASH_MASK (ENT_HASH_SLOTS - 1u)
+#define ENT_SEEN_OFFSET_BITS 14u
+#define ENT_SEEN_OFFSET_MASK ((1u << ENT_SEEN_OFFSET_BITS) - 1u)
+
+enum text_charset { TEXT_PLAIN, TEXT_REAL, TEXT_DATE, TEXT_BASE64 };
 
 struct scan {
     const char *p;
     const char *end;
 };
 
+/* One limits block per parse: the key table is shared by every dictionary in
+ * the document (total keys are bounded by ENTITLEMENTS_MAX_KEYS) and entries
+ * carry the dictionary's scope id, so sibling dictionaries do not collide. */
+struct limits {
+    const char *origin;
+    const char *end;
+    size_t depth;
+    size_t keys;
+    size_t nodes;
+    char key[ENTITLEMENTS_MAX_TEXT + 1];
+    uint32_t seen[ENT_HASH_SLOTS];
+};
+
 struct lookup {
     const char *name;
     size_t name_length;
-    int wanted;
     int found;
-    struct grap_entitlement_value *value;
+    struct entitlement_value *value;
 };
 
-struct limits {
-    unsigned depth;
-    unsigned nodes;
-    unsigned keys;
-};
-
-static int have(const struct scan *s, size_t count)
+static uint32_t load32_be(const uint8_t *p)
 {
-    return count <= (size_t)(s->end - s->p);
-}
-
-static int at(const struct scan *s, const char *text, size_t length)
-{
-    return have(s, length) && memcmp(s->p, text, length) == 0;
-}
-
-static int lit(const struct scan *s, const char *text)
-{
-    return at(s, text, strlen(text));
-}
-
-static int eat_lit(struct scan *s, const char *text)
-{
-    size_t length = strlen(text);
-
-    if (!at(s, text, length)) {
-        return 0;
-    }
-    s->p += length;
-    return 1;
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static int is_space(char c)
@@ -69,12 +55,20 @@ static int is_space(char c)
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
-static int name_char(char c)
+static int lit(const struct scan *s, const char *text)
 {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' ||
-           c == ':' || c == '-' || c == '.';
+    size_t n = strlen(text);
+
+    return (size_t)(s->end - s->p) >= n && memcmp(s->p, text, n) == 0;
 }
 
+static int name_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+           c == '-' || c == '.';
+}
+
+/* Skips whitespace and comments between elements. */
 static int skip_space(struct scan *s)
 {
     for (;;) {
@@ -82,516 +76,795 @@ static int skip_space(struct scan *s)
             s->p++;
         }
         if (!lit(s, "<!--")) {
-            return GRAP_ENTITLEMENTS_OK;
+            return ENTITLEMENTS_OK;
         }
         s->p += 4;
-        for (;;) {
-            if (!have(s, 3)) {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-            if (at(s, "-->", 3)) {
-                s->p += 3;
-                break;
-            }
+        while (s->p < s->end && !lit(s, "-->")) {
             s->p++;
         }
+        if (s->p >= s->end) {
+            return ENTITLEMENTS_INVALID;
+        }
+        s->p += 3;
     }
 }
 
-/* Reads a tag or attribute name at *s; returns its length or 0. */
-static size_t read_name(struct scan *s, const char **start)
+/* Reads '<name ...>' or '<name/>' (no attributes); opens the element. */
+static int open_tag(struct scan *s, char *name, size_t name_size, size_t *name_length,
+                    int *self_close)
 {
-    *start = s->p;
+    size_t n = 0;
+
+    if (s->p >= s->end || *s->p != '<') {
+        return ENTITLEMENTS_INVALID;
+    }
+    s->p++;
     while (s->p < s->end && name_char(*s->p)) {
-        s->p++;
+        if (n + 1 >= name_size) {
+            return ENTITLEMENTS_INVALID;
+        }
+        name[n++] = *s->p++;
     }
-    return (size_t)(s->p - *start);
-}
-
-/* After a tag name: attributes, then '>' or "/>". */
-static int read_tag_tail(struct scan *s, int *self_close)
-{
-    *self_close = 0;
+    if (n == 0) {
+        return ENTITLEMENTS_INVALID;
+    }
+    name[n] = '\0';
     for (;;) {
-        if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        while (s->p < s->end && is_space(*s->p)) {
+            s->p++;
         }
-        if (eat_lit(s, "/>")) {
+        if (s->p >= s->end) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (*s->p == '>') {
+            s->p++;
+            *self_close = 0;
+            *name_length = n;
+            return ENTITLEMENTS_OK;
+        }
+        if (*s->p == '/' && s->p + 1 < s->end && s->p[1] == '>') {
+            s->p += 2;
             *self_close = 1;
-            return GRAP_ENTITLEMENTS_OK;
+            *name_length = n;
+            return ENTITLEMENTS_OK;
         }
-        if (eat_lit(s, ">")) {
-            return GRAP_ENTITLEMENTS_OK;
+        /* An attribute such as plist's version="1.0"; its value carries no '<'. */
+        if (!name_char(*s->p)) {
+            return ENTITLEMENTS_INVALID;
         }
-        const char *attribute;
-
-        if (read_name(s, &attribute) == 0 || skip_space(s) != GRAP_ENTITLEMENTS_OK ||
-            !eat_lit(s, "=") || skip_space(s) != GRAP_ENTITLEMENTS_OK || !have(s, 1) ||
-            (*s->p != '"' && *s->p != '\'')) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        char quote = *s->p++;
-
-        while (s->p < s->end && *s->p != quote) {
-            if (*s->p == '<') {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
+        while (s->p < s->end && name_char(*s->p)) {
             s->p++;
         }
-        if (s->p == s->end) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        while (s->p < s->end && is_space(*s->p)) {
+            s->p++;
+        }
+        if (s->p >= s->end || *s->p != '=') {
+            return ENTITLEMENTS_INVALID;
         }
         s->p++;
-    }
-}
-
-/* Reads '<name ...>' or '<name/>', reporting 1 when self-closing. */
-static int open_tag(struct scan *s, const char *name, size_t length, int *self_close)
-{
-    const char *start;
-    size_t got;
-
-    if (!have(s, 1) || s->p[0] != '<' || (have(s, 2) && s->p[1] == '/')) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    s->p++;
-    got = read_name(s, &start);
-    if (got != length || memcmp(start, name, length) != 0) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    return read_tag_tail(s, self_close);
-}
-
-static int close_tag(struct scan *s, const char *name, size_t length)
-{
-    if (skip_space(s) != GRAP_ENTITLEMENTS_OK || !eat_lit(s, "</") || !at(s, name, length)) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    s->p += length;
-    if (skip_space(s) != GRAP_ENTITLEMENTS_OK || !eat_lit(s, ">")) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    return GRAP_ENTITLEMENTS_OK;
-}
-
-/* Reads element text up to the next '<'. Entity references and control
- * bytes other than whitespace are refused. */
-static int read_text(struct scan *s, const char **text, size_t *length)
-{
-    const char *start = s->p;
-
-    while (s->p < s->end && *s->p != '<') {
-        unsigned char c = (unsigned char)*s->p;
-
-        if (c == '&' || (c < 0x20 && c != '\t' && c != '\r' && c != '\n') || c == 0x7f) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        while (s->p < s->end && is_space(*s->p)) {
+            s->p++;
         }
-        if ((size_t)(s->p - start) >= GRAP_ENTITLEMENT_MAX_TEXT) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        if (s->p >= s->end || (*s->p != '"' && *s->p != '\'')) {
+            return ENTITLEMENTS_INVALID;
         }
+        {
+            char quote = *s->p++;
+
+            while (s->p < s->end && *s->p != quote) {
+                if (*s->p == '<') {
+                    return ENTITLEMENTS_INVALID;
+                }
+                s->p++;
+            }
+            if (s->p >= s->end) {
+                return ENTITLEMENTS_INVALID;
+            }
+            s->p++;
+        }
+    }
+}
+
+static int close_tag(struct scan *s, const char *name)
+{
+    size_t n = strlen(name);
+
+    if (!lit(s, "</")) {
+        return ENTITLEMENTS_INVALID;
+    }
+    s->p += 2;
+    if ((size_t)(s->end - s->p) < n || memcmp(s->p, name, n) != 0) {
+        return ENTITLEMENTS_INVALID;
+    }
+    s->p += n;
+    while (s->p < s->end && is_space(*s->p)) {
         s->p++;
     }
-    *text = start;
-    *length = (size_t)(s->p - start);
-    return GRAP_ENTITLEMENTS_OK;
-}
-
-static int parse_key(struct scan *s, const char **key, size_t *key_length)
-{
-    int self_close;
-
-    if (open_tag(s, "key", 3, &self_close) != GRAP_ENTITLEMENTS_OK || self_close) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (read_text(s, key, key_length) != GRAP_ENTITLEMENTS_OK || *key_length == 0) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    return close_tag(s, "key", 3);
-}
-
-static int skip_value(struct scan *s, unsigned depth);
-
-/* Structurally skips one already validated value element inside [first, end). */
-static int skip_value(struct scan *s, unsigned depth)
-{
-    const char *start;
-    size_t length;
-    int self_close;
-
-    if (depth > GRAP_ENTITLEMENT_MAX_DEPTH || !have(s, 1) || s->p[0] != '<' ||
-        (have(s, 2) && s->p[1] == '/')) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (s->p >= s->end || *s->p != '>') {
+        return ENTITLEMENTS_INVALID;
     }
     s->p++;
-    length = read_name(s, &start);
-    if (length == 0 || read_tag_tail(s, &self_close) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (length == 4 && memcmp(start, "true", 4) == 0) {
-        return self_close ? GRAP_ENTITLEMENTS_OK : GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (length == 5 && memcmp(start, "false", 5) == 0) {
-        return self_close ? GRAP_ENTITLEMENTS_OK : GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (self_close) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (length == 6 && memcmp(start, "string", 6) == 0) {
-        while (s->p < s->end && *s->p != '<') {
-            s->p++;
-        }
-        return close_tag(s, "string", 6);
-    }
-    if (length == 7 && memcmp(start, "integer", 7) == 0) {
-        while (s->p < s->end && *s->p != '<') {
-            s->p++;
-        }
-        return close_tag(s, "integer", 7);
-    }
-    if (length == 4 && memcmp(start, "dict", 4) == 0) {
-        if (depth >= GRAP_ENTITLEMENT_MAX_DEPTH) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        for (;;) {
-            const char *key;
-            size_t key_length;
-
-            if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-            if (eat_lit(s, "</dict>")) {
-                return GRAP_ENTITLEMENTS_OK;
-            }
-            if (parse_key(s, &key, &key_length) != GRAP_ENTITLEMENTS_OK ||
-                skip_space(s) != GRAP_ENTITLEMENTS_OK ||
-                skip_value(s, depth + 1) != GRAP_ENTITLEMENTS_OK) {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-        }
-    }
-    if (length == 5 && memcmp(start, "array", 5) == 0) {
-        if (depth >= GRAP_ENTITLEMENT_MAX_DEPTH) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        for (;;) {
-            if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-            if (eat_lit(s, "</array>")) {
-                return GRAP_ENTITLEMENTS_OK;
-            }
-            if (skip_value(s, depth + 1) != GRAP_ENTITLEMENTS_OK) {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-        }
-    }
-    return GRAP_ENTITLEMENTS_INVALID;
+    return ENTITLEMENTS_OK;
 }
 
-static int parse_value(struct scan *s, struct limits *limits, int top, struct lookup *lookup,
-                       struct grap_entitlement_value *value);
-
-/* Reports 1 when key already appears among the entries in [first, key_start),
- * 0 when it does not, -1 on a malformed prefix. */
-static int key_seen(const char *first, const char *key_start, const char *key, size_t key_length)
+static int hex_value(char c)
 {
-    struct scan prefix = {first, key_start};
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
 
-    while (prefix.p < prefix.end) {
-        const char *seen;
-        size_t seen_length;
+static int xml_char(uint32_t cp)
+{
+    return cp == 0x9u || cp == 0xau || cp == 0xdu || (cp >= 0x20u && cp <= 0xd7ffu) ||
+           (cp >= 0xe000u && cp <= 0xfffdu) || (cp >= 0x10000u && cp <= 0x10ffffu);
+}
 
-        if (skip_space(&prefix) != GRAP_ENTITLEMENTS_OK || prefix.p == prefix.end) {
-            return prefix.p == prefix.end && skip_space(&prefix) == GRAP_ENTITLEMENTS_OK ? 0 : -1;
-        }
-        if (parse_key(&prefix, &seen, &seen_length) != GRAP_ENTITLEMENTS_OK) {
+static int utf8_encode(uint32_t cp, unsigned char out[4])
+{
+    if (cp < 0x80u) {
+        out[0] = (unsigned char)cp;
+        return 1;
+    }
+    if (cp < 0x800u) {
+        out[0] = (unsigned char)(0xc0u | (cp >> 6));
+        out[1] = (unsigned char)(0x80u | (cp & 0x3fu));
+        return 2;
+    }
+    if (cp < 0x10000u) {
+        out[0] = (unsigned char)(0xe0u | (cp >> 12));
+        out[1] = (unsigned char)(0x80u | ((cp >> 6) & 0x3fu));
+        out[2] = (unsigned char)(0x80u | (cp & 0x3fu));
+        return 3;
+    }
+    out[0] = (unsigned char)(0xf0u | (cp >> 18));
+    out[1] = (unsigned char)(0x80u | ((cp >> 12) & 0x3fu));
+    out[2] = (unsigned char)(0x80u | ((cp >> 6) & 0x3fu));
+    out[3] = (unsigned char)(0x80u | (cp & 0x3fu));
+    return 4;
+}
+
+/* Decodes one text unit at *pp: a raw XML character, or a predefined or
+ * numeric character reference. Returns 1..4 bytes written to out, or -1. */
+static int decode_unit(const char **pp, const char *end, unsigned char out[4])
+{
+    const char *p = *pp;
+    const char *q;
+    const char *semi;
+    unsigned char c;
+    size_t max = 0;
+    uint32_t cp = 0;
+    size_t i;
+
+    if (p >= end) {
+        return -1;
+    }
+    c = (unsigned char)*p;
+    if (c != '&') {
+        if ((c < 0x20u && c != '\t' && c != '\n' && c != '\r') || c == 0x7fu || c == '<') {
             return -1;
         }
-        if (seen_length == key_length && memcmp(seen, key, key_length) == 0) {
-            return 1;
+        out[0] = c;
+        *pp = p + 1;
+        return 1;
+    }
+    q = p + 1;
+    while (q + max < end && max < 12 && q[max] != ';' && q[max] != '<' && q[max] != '&') {
+        max++;
+    }
+    if (q + max >= end || q[max] != ';' || max == 0) {
+        return -1;
+    }
+    semi = q + max;
+    if (max == 3 && memcmp(q, "amp", 3) == 0) {
+        out[0] = '&';
+        *pp = semi + 1;
+        return 1;
+    }
+    if (max == 2 && memcmp(q, "lt", 2) == 0) {
+        out[0] = '<';
+        *pp = semi + 1;
+        return 1;
+    }
+    if (max == 2 && memcmp(q, "gt", 2) == 0) {
+        out[0] = '>';
+        *pp = semi + 1;
+        return 1;
+    }
+    if (max == 4 && memcmp(q, "quot", 4) == 0) {
+        out[0] = '"';
+        *pp = semi + 1;
+        return 1;
+    }
+    if (max == 4 && memcmp(q, "apos", 4) == 0) {
+        out[0] = '\'';
+        *pp = semi + 1;
+        return 1;
+    }
+    if (q[0] != '#') {
+        return -1;
+    }
+    i = 1;
+    if (i < max && (q[i] == 'x' || q[i] == 'X')) {
+        size_t digits = 0;
+
+        for (i++; i < max; i++) {
+            int v = hex_value(q[i]);
+
+            if (v < 0 || cp > 0x10ffffu) {
+                return -1;
+            }
+            cp = (cp << 4) | (uint32_t)v;
+            digits++;
         }
-        if (skip_space(&prefix) != GRAP_ENTITLEMENTS_OK ||
-            skip_value(&prefix, 0) != GRAP_ENTITLEMENTS_OK) {
+        if (digits == 0) {
             return -1;
         }
+    }
+    else {
+        size_t digits = 0;
+
+        for (; i < max; i++) {
+            if (q[i] < '0' || q[i] > '9' || cp > 0x10ffffu) {
+                return -1;
+            }
+            cp = cp * 10u + (uint32_t)(q[i] - '0');
+            digits++;
+        }
+        if (digits == 0) {
+            return -1;
+        }
+    }
+    if (!xml_char(cp)) {
+        return -1;
+    }
+    *pp = semi + 1;
+    return utf8_encode(cp, out);
+}
+
+static int text_char_allowed(enum text_charset charset, unsigned char c)
+{
+    switch (charset) {
+    case TEXT_PLAIN:
+        return 1;
+    case TEXT_REAL:
+        return (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E';
+    case TEXT_DATE:
+        return (c >= '0' && c <= '9') || c == '-' || c == ':' || c == '.' || c == 'T' || c == 'Z' ||
+               c == '+';
+    case TEXT_BASE64:
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+               c == '+' || c == '/' || c == '=' || is_space((char)c);
     }
     return 0;
 }
 
-static int parse_dict_body(struct scan *s, struct limits *limits, int top, struct lookup *lookup)
+/* Reads decoded character data up to '<'. out may be NULL to validate only. */
+static int read_text(struct scan *s, char *out, size_t capacity, size_t *length,
+                     enum text_charset charset)
 {
-    const char *first = s->p;
+    size_t n = 0;
 
+    while (s->p < s->end && *s->p != '<') {
+        unsigned char unit[4];
+        int got = decode_unit(&s->p, s->end, unit);
+        int i;
+
+        if (got < 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        for (i = 0; i < got; i++) {
+            if (!text_char_allowed(charset, unit[i])) {
+                return ENTITLEMENTS_INVALID;
+            }
+            if (n >= ENTITLEMENTS_MAX_TEXT || (out != NULL && n >= capacity)) {
+                return ENTITLEMENTS_INVALID;
+            }
+            if (out != NULL) {
+                out[n] = (char)unit[i];
+            }
+            n++;
+        }
+    }
+    if (s->p >= s->end) {
+        return ENTITLEMENTS_INVALID;
+    }
+    *length = n;
+    return ENTITLEMENTS_OK;
+}
+
+/* Compares the raw key text at raw (ending at '<') with a decoded key. */
+static int text_equals(const char *raw, const char *end, const char *want, size_t want_length)
+{
+    const char *p = raw;
+    size_t at = 0;
+
+    while (p < end && *p != '<') {
+        unsigned char unit[4];
+        int got = decode_unit(&p, end, unit);
+        int i;
+
+        if (got < 0) {
+            return 0;
+        }
+        for (i = 0; i < got; i++) {
+            if (at >= want_length || (unsigned char)want[at] != unit[i]) {
+                return 0;
+            }
+            at++;
+        }
+    }
+    return at == want_length;
+}
+
+static uint32_t text_hash(const char *text, size_t length)
+{
+    uint32_t hash = 2166136261u;
+    size_t i;
+
+    for (i = 0; i < length; i++) {
+        hash ^= (uint8_t)text[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+/* Returns 1 when key is a duplicate in this dictionary scope, 0 when it was
+ * inserted, -1 when the offset cannot be encoded. */
+static int key_seen(struct limits *limits, uint32_t scope, size_t offset, const char *key,
+                    size_t length)
+{
+    uint32_t at = text_hash(key, length) & ENT_HASH_MASK;
+    uint32_t packed;
+
+    if (offset + 1u > ENT_SEEN_OFFSET_MASK) {
+        return -1;
+    }
+    packed = (scope << ENT_SEEN_OFFSET_BITS) | (uint32_t)(offset + 1u);
     for (;;) {
-        const char *key_start;
-        const char *key;
-        size_t key_length;
+        uint32_t entry = limits->seen[at];
 
-        if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        if (entry == 0) {
+            limits->seen[at] = packed;
+            return 0;
         }
-        if (lit(s, "</dict>")) {
-            return GRAP_ENTITLEMENTS_OK;
-        }
-        key_start = s->p;
-        if (parse_key(s, &key, &key_length) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        if (++limits->keys > GRAP_ENTITLEMENT_MAX_KEYS) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        int seen = key_seen(first, key_start, key, key_length);
+        if ((entry >> ENT_SEEN_OFFSET_BITS) == scope) {
+            const char *raw = limits->origin + (entry & ENT_SEEN_OFFSET_MASK) - 1u;
 
-        if (seen != 0) {
-            return GRAP_ENTITLEMENTS_INVALID;
+            if (text_equals(raw, limits->end, key, length)) {
+                return 1;
+            }
         }
-        if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        int selected = top && lookup != NULL && lookup->wanted &&
-                       key_length == lookup->name_length &&
-                       memcmp(key, lookup->name, key_length) == 0;
+        at = (at + 1u) & ENT_HASH_MASK;
+    }
+}
 
-        if (parse_value(s, limits, 0, selected ? lookup : NULL, selected ? lookup->value : NULL) !=
-            GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
+static int parse_value(struct scan *s, struct limits *limits, struct entitlement_value *value);
+
+static int parse_dict_body(struct scan *s, struct limits *limits, int top, struct lookup *lookup,
+                           uint32_t scope)
+{
+    for (;;) {
+        char name[8];
+        size_t name_length = 0;
+        size_t length = 0;
+        const char *raw;
+        int self_close = 0;
+        int match = 0;
+        int ok;
+
+        if (skip_space(s) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
         }
-        if (selected) {
+        if (lit(s, "</")) {
+            return ENTITLEMENTS_OK;
+        }
+        if (s->p >= s->end || limits->keys >= ENTITLEMENTS_MAX_KEYS) {
+            return ENTITLEMENTS_INVALID;
+        }
+        ok = open_tag(s, name, sizeof(name), &name_length, &self_close);
+        if (ok != ENTITLEMENTS_OK || self_close || name_length != 3 ||
+            memcmp(name, "key", 3) != 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        raw = s->p;
+        ok = read_text(s, limits->key, ENTITLEMENTS_MAX_TEXT, &length, TEXT_PLAIN);
+        if (ok != ENTITLEMENTS_OK || length == 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (close_tag(s, "key") != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        limits->key[length] = '\0';
+        limits->keys++;
+        if (key_seen(limits, scope, (size_t)(raw - limits->origin), limits->key, length) != 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (top && lookup != NULL && lookup->name_length == length &&
+            memcmp(limits->key, lookup->name, length) == 0) {
+            match = 1;
+        }
+        if (skip_space(s) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        ok = parse_value(s, limits, match ? lookup->value : NULL);
+        if (ok != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (match) {
             lookup->found = 1;
         }
     }
 }
 
-static int parse_value(struct scan *s, struct limits *limits, int top, struct lookup *lookup,
-                       struct grap_entitlement_value *value)
+static int parse_root(struct scan *s, struct limits *limits, struct lookup *lookup)
 {
-    const char *start;
-    size_t length;
-    int self_close;
-    struct grap_entitlement_value ignored;
+    char name[16];
+    size_t name_length = 0;
+    int self_close = 0;
+    int ok;
 
-    if (!have(s, 1) || s->p[0] != '<' || (have(s, 2) && s->p[1] == '/')) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (++limits->nodes > ENTITLEMENTS_MAX_NODES) {
+        return ENTITLEMENTS_INVALID;
     }
-    if (++limits->nodes > GRAP_ENTITLEMENT_MAX_NODES) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    s->p++;
-    length = read_name(s, &start);
-    if (length == 0 || read_tag_tail(s, &self_close) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    if (value == NULL) {
-        value = &ignored;
-    }
-    value->kind = GRAP_ENTITLEMENT_OTHER;
-    value->string = NULL;
-    value->length = 0;
-    if (length == 4 && memcmp(start, "true", 4) == 0) {
-        if (!self_close) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        value->kind = GRAP_ENTITLEMENT_TRUE;
-        return GRAP_ENTITLEMENTS_OK;
-    }
-    if (length == 5 && memcmp(start, "false", 5) == 0) {
-        if (!self_close) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-        value->kind = GRAP_ENTITLEMENT_FALSE;
-        return GRAP_ENTITLEMENTS_OK;
+    ok = open_tag(s, name, sizeof(name), &name_length, &self_close);
+    if (ok != ENTITLEMENTS_OK || name_length != 4 || memcmp(name, "dict", 4) != 0) {
+        return ENTITLEMENTS_INVALID;
     }
     if (self_close) {
-        return GRAP_ENTITLEMENTS_INVALID;
+        return ENTITLEMENTS_OK;
     }
-    if (length == 6 && memcmp(start, "string", 6) == 0) {
-        if (read_text(s, &value->string, &value->length) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
+    if (limits->depth >= ENTITLEMENTS_MAX_DEPTH) {
+        return ENTITLEMENTS_INVALID;
+    }
+    limits->depth++;
+    ok = parse_dict_body(s, limits, 1, lookup, (uint32_t)limits->nodes);
+    limits->depth--;
+    if (ok != ENTITLEMENTS_OK) {
+        return ENTITLEMENTS_INVALID;
+    }
+    return close_tag(s, "dict");
+}
+
+static int parse_boolean(struct scan *s, struct entitlement_value *value, int self_close,
+                         enum entitlement_kind kind)
+{
+    size_t length = 0;
+
+    if (!self_close) {
+        if (read_text(s, NULL, 0, &length, TEXT_PLAIN) != ENTITLEMENTS_OK || length != 0) {
+            return ENTITLEMENTS_INVALID;
         }
-        value->kind = GRAP_ENTITLEMENT_STRING;
-        return close_tag(s, "string", 6);
+        if (close_tag(s, kind == ENTITLEMENT_KIND_TRUE ? "true" : "false") != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
     }
-    if (length == 4 && memcmp(start, "dict", 4) == 0) {
-        if (limits->depth >= GRAP_ENTITLEMENT_MAX_DEPTH) {
-            return GRAP_ENTITLEMENTS_INVALID;
+    if (value != NULL) {
+        value->kind = kind;
+    }
+    return ENTITLEMENTS_OK;
+}
+
+static int parse_value(struct scan *s, struct limits *limits, struct entitlement_value *value)
+{
+    char name[16];
+    size_t name_length = 0;
+    int self_close = 0;
+    int ok;
+
+    if (++limits->nodes > ENTITLEMENTS_MAX_NODES) {
+        return ENTITLEMENTS_INVALID;
+    }
+    if (value != NULL) {
+        value->kind = ENTITLEMENT_KIND_OTHER;
+        value->length = 0;
+        value->text[0] = '\0';
+    }
+    if (s->p >= s->end) {
+        return ENTITLEMENTS_INVALID;
+    }
+    ok = open_tag(s, name, sizeof(name), &name_length, &self_close);
+    if (ok != ENTITLEMENTS_OK) {
+        return ENTITLEMENTS_INVALID;
+    }
+    if (name_length == 4 && memcmp(name, "true", 4) == 0) {
+        return parse_boolean(s, value, self_close, ENTITLEMENT_KIND_TRUE);
+    }
+    if (name_length == 5 && memcmp(name, "false", 5) == 0) {
+        return parse_boolean(s, value, self_close, ENTITLEMENT_KIND_FALSE);
+    }
+    if (name_length == 6 && memcmp(name, "string", 6) == 0) {
+        size_t length = 0;
+
+        if (self_close) {
+            if (value != NULL) {
+                value->kind = ENTITLEMENT_KIND_STRING;
+            }
+            return ENTITLEMENTS_OK;
+        }
+        ok = read_text(s, value != NULL ? value->text : NULL, ENTITLEMENTS_MAX_TEXT, &length,
+                       TEXT_PLAIN);
+        if (ok != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (value != NULL) {
+            value->kind = ENTITLEMENT_KIND_STRING;
+            value->length = length;
+            value->text[length] = '\0';
+        }
+        return close_tag(s, "string");
+    }
+    if (name_length == 4 && memcmp(name, "dict", 4) == 0) {
+        if (self_close) {
+            return ENTITLEMENTS_OK;
+        }
+        if (limits->depth >= ENTITLEMENTS_MAX_DEPTH) {
+            return ENTITLEMENTS_INVALID;
         }
         limits->depth++;
-        int result = parse_dict_body(s, limits, top, lookup);
-
+        ok = parse_dict_body(s, limits, 0, NULL, (uint32_t)limits->nodes);
         limits->depth--;
-        if (result != GRAP_ENTITLEMENTS_OK) {
-            return result;
+        if (ok != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
         }
-        return close_tag(s, "dict", 4);
+        return close_tag(s, "dict");
     }
-    if (length == 5 && memcmp(start, "array", 5) == 0) {
-        if (limits->depth >= GRAP_ENTITLEMENT_MAX_DEPTH) {
-            return GRAP_ENTITLEMENTS_INVALID;
+    if (name_length == 5 && memcmp(name, "array", 5) == 0) {
+        if (self_close) {
+            return ENTITLEMENTS_OK;
+        }
+        if (limits->depth >= ENTITLEMENTS_MAX_DEPTH) {
+            return ENTITLEMENTS_INVALID;
         }
         limits->depth++;
         for (;;) {
-            if (skip_space(s) != GRAP_ENTITLEMENTS_OK) {
+            if (skip_space(s) != ENTITLEMENTS_OK) {
                 limits->depth--;
-                return GRAP_ENTITLEMENTS_INVALID;
+                return ENTITLEMENTS_INVALID;
             }
-            if (eat_lit(s, "</array>")) {
+            if (lit(s, "</")) {
                 break;
             }
-            if (parse_value(s, limits, 0, NULL, NULL) != GRAP_ENTITLEMENTS_OK) {
+            if (parse_value(s, limits, NULL) != ENTITLEMENTS_OK) {
                 limits->depth--;
-                return GRAP_ENTITLEMENTS_INVALID;
+                return ENTITLEMENTS_INVALID;
             }
         }
         limits->depth--;
-        return GRAP_ENTITLEMENTS_OK;
+        return close_tag(s, "array");
     }
-    if (length == 7 && memcmp(start, "integer", 7) == 0) {
-        const char *text;
-        size_t text_length;
-        size_t digits;
+    if (name_length == 4 && memcmp(name, "data", 4) == 0) {
+        size_t length = 0;
 
-        if (read_text(s, &text, &text_length) != GRAP_ENTITLEMENTS_OK || text_length == 0 ||
-            text_length > ENT_INTEGER_MAX) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        if (self_close) {
+            return ENTITLEMENTS_OK;
         }
-        digits = (text[0] == '-') ? 1 : 0;
-        if (digits == text_length) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        if (read_text(s, NULL, 0, &length, TEXT_BASE64) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
         }
-        for (; digits < text_length; digits++) {
-            if (text[digits] < '0' || text[digits] > '9') {
-                return GRAP_ENTITLEMENTS_INVALID;
+        return close_tag(s, "data");
+    }
+    if (name_length == 4 && memcmp(name, "date", 4) == 0) {
+        size_t length = 0;
+
+        if (self_close || read_text(s, NULL, 0, &length, TEXT_DATE) != ENTITLEMENTS_OK ||
+            length == 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        return close_tag(s, "date");
+    }
+    if (name_length == 4 && memcmp(name, "real", 4) == 0) {
+        size_t length = 0;
+
+        if (self_close || read_text(s, NULL, 0, &length, TEXT_REAL) != ENTITLEMENTS_OK ||
+            length == 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        return close_tag(s, "real");
+    }
+    if (name_length == 7 && memcmp(name, "integer", 7) == 0) {
+        char number[ENT_INTEGER_MAX + 1];
+        size_t length = 0;
+        size_t i;
+
+        if (self_close ||
+            read_text(s, number, ENT_INTEGER_MAX, &length, TEXT_PLAIN) != ENTITLEMENTS_OK ||
+            length == 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        i = (number[0] == '-') ? 1u : 0u;
+        if (i >= length) {
+            return ENTITLEMENTS_INVALID;
+        }
+        for (; i < length; i++) {
+            if (number[i] < '0' || number[i] > '9') {
+                return ENTITLEMENTS_INVALID;
             }
         }
-        return close_tag(s, "integer", 7);
+        return close_tag(s, "integer");
     }
-    return GRAP_ENTITLEMENTS_INVALID;
+    return ENTITLEMENTS_INVALID;
+}
+
+/* Skips a processing instruction or declaration starting at '<?'. */
+static int skip_pi(struct scan *s)
+{
+    s->p += 2;
+    while (s->p + 1 < s->end) {
+        if (s->p[0] == '?' && s->p[1] == '>') {
+            s->p += 2;
+            return ENTITLEMENTS_OK;
+        }
+        if (s->p[0] == '<') {
+            return ENTITLEMENTS_INVALID;
+        }
+        s->p++;
+    }
+    return ENTITLEMENTS_INVALID;
+}
+
+/* Skips a DOCTYPE declaration; an internal subset is refused. */
+static int skip_doctype(struct scan *s)
+{
+    char quote = 0;
+
+    s->p += 9;
+    while (s->p < s->end) {
+        char c = *s->p++;
+
+        if (quote != 0) {
+            if (c == quote) {
+                quote = 0;
+            }
+        }
+        else if (c == '"' || c == '\'') {
+            quote = c;
+        }
+        else if (c == '[' || c == '<') {
+            return ENTITLEMENTS_INVALID;
+        }
+        else if (c == '>') {
+            return ENTITLEMENTS_OK;
+        }
+    }
+    return ENTITLEMENTS_INVALID;
 }
 
 static int parse_document(const char *xml, size_t length, struct lookup *lookup)
 {
     struct scan s = {xml, xml + length};
-    struct limits limits = {0, 0, 0};
-    int self_close;
+    struct limits limits;
+    char name[16];
+    size_t name_length = 0;
+    int self_close = 0;
     int wrapped = 0;
+    int ok;
 
-    if (lit(&s, "<?xml")) {
-        int closed = 0;
-
-        s.p += 5;
-        while (s.p < s.end) {
-            if (eat_lit(&s, "?>")) {
-                closed = 1;
-                break;
-            }
-            if (*s.p == '<') {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-            s.p++;
-        }
-        if (!closed) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
+    memset(&limits, 0, sizeof(limits));
+    limits.origin = xml;
+    limits.end = xml + length;
+    if (skip_space(&s) != ENTITLEMENTS_OK) {
+        return ENTITLEMENTS_INVALID;
     }
-    if (skip_space(&s) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (lit(&s, "<?")) {
+        if (skip_pi(&s) != ENTITLEMENTS_OK || skip_space(&s) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
     }
     if (lit(&s, "<!DOCTYPE")) {
-        int closed = 0;
-
-        s.p += 9;
-        while (s.p < s.end) {
-            if (*s.p == '[') {
-                return GRAP_ENTITLEMENTS_INVALID;
-            }
-            if (*s.p == '>') {
-                s.p++;
-                closed = 1;
-                break;
-            }
-            s.p++;
+        if (skip_doctype(&s) != ENTITLEMENTS_OK || skip_space(&s) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
         }
-        if (!closed) {
-            return GRAP_ENTITLEMENTS_INVALID;
-        }
-    }
-    if (skip_space(&s) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
     }
     if (lit(&s, "<plist")) {
-        if (open_tag(&s, "plist", 5, &self_close) != GRAP_ENTITLEMENTS_OK || self_close ||
-            skip_space(&s) != GRAP_ENTITLEMENTS_OK) {
-            return GRAP_ENTITLEMENTS_INVALID;
+        ok = open_tag(&s, name, sizeof(name), &name_length, &self_close);
+        if (ok != ENTITLEMENTS_OK || self_close || name_length != 5 ||
+            memcmp(name, "plist", 5) != 0) {
+            return ENTITLEMENTS_INVALID;
+        }
+        if (skip_space(&s) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
         }
         wrapped = 1;
     }
-    if (open_tag(&s, "dict", 4, &self_close) != GRAP_ENTITLEMENTS_OK || self_close) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    ok = parse_root(&s, &limits, lookup);
+    if (ok != ENTITLEMENTS_OK) {
+        return ENTITLEMENTS_INVALID;
     }
-    limits.nodes = 1;
-    limits.depth = 1;
-    if (parse_dict_body(&s, &limits, 1, lookup) != GRAP_ENTITLEMENTS_OK ||
-        close_tag(&s, "dict", 4) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (wrapped) {
+        if (skip_space(&s) != ENTITLEMENTS_OK || close_tag(&s, "plist") != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
     }
-    if (wrapped && close_tag(&s, "plist", 5) != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (skip_space(&s) != ENTITLEMENTS_OK || s.p != s.end) {
+        return ENTITLEMENTS_INVALID;
     }
-    if (skip_space(&s) != GRAP_ENTITLEMENTS_OK || s.p != s.end) {
-        return GRAP_ENTITLEMENTS_INVALID;
-    }
-    return GRAP_ENTITLEMENTS_OK;
-}
-
-static uint32_t load32_be(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    return ENTITLEMENTS_OK;
 }
 
 static int parse_blob(const void *blob, size_t blob_length, struct lookup *lookup)
 {
-    const uint8_t *bytes = blob;
+    const uint8_t *bytes = (const uint8_t *)blob;
     uint32_t magic;
     uint32_t total;
 
-    if (bytes == NULL || blob_length < ENT_BLOB_HEADER || blob_length > GRAP_ENTITLEMENT_MAX_BLOB) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (bytes == NULL || blob_length < ENT_BLOB_HEADER || blob_length > ENTITLEMENTS_MAX_BLOB) {
+        return ENTITLEMENTS_INVALID;
     }
     magic = load32_be(bytes);
     total = load32_be(bytes + 4);
-    if (magic != ENT_BLOB_MAGIC || total < ENT_BLOB_HEADER + 1 || total > blob_length ||
-        total > GRAP_ENTITLEMENT_MAX_BLOB) {
-        return GRAP_ENTITLEMENTS_INVALID;
+    if (magic != ENT_BLOB_MAGIC || total < ENT_BLOB_HEADER + 1u || total > blob_length ||
+        total > ENTITLEMENTS_MAX_BLOB) {
+        return ENTITLEMENTS_INVALID;
     }
     return parse_document((const char *)bytes + ENT_BLOB_HEADER, (size_t)total - ENT_BLOB_HEADER,
                           lookup);
 }
 
-int grap_entitlements_blob_parse(const void *blob, size_t blob_length)
+int entitlements_blob_parse(const void *blob, size_t blob_length)
 {
     return parse_blob(blob, blob_length, NULL);
 }
 
-int grap_entitlements_lookup(const void *blob, size_t blob_length, const char *name,
-                             struct grap_entitlement_value *out)
+int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
+                        struct entitlement_value *out)
 {
-    struct grap_entitlement_value ignored;
-    struct lookup lookup = {0, 0, 0, 0, NULL};
+    struct lookup lookup;
+    int result;
 
     if (name == NULL) {
-        return GRAP_ENTITLEMENTS_INVALID;
+        return ENTITLEMENTS_INVALID;
     }
+    memset(&lookup, 0, sizeof(lookup));
     lookup.name = name;
     lookup.name_length = strlen(name);
-    lookup.wanted = lookup.name_length > 0 && lookup.name_length <= GRAP_ENTITLEMENT_MAX_TEXT;
-    lookup.value = out != NULL ? out : &ignored;
-    int result = parse_blob(blob, blob_length, lookup.wanted ? &lookup : NULL);
+    lookup.value = out;
+    if (out != NULL) {
+        out->kind = ENTITLEMENT_KIND_OTHER;
+        out->length = 0;
+        out->text[0] = '\0';
+    }
+    if (lookup.name_length == 0 || lookup.name_length > ENTITLEMENTS_MAX_TEXT) {
+        return parse_blob(blob, blob_length, NULL) == ENTITLEMENTS_OK ? ENTITLEMENTS_ABSENT
+                                                                      : ENTITLEMENTS_INVALID;
+    }
+    result = parse_blob(blob, blob_length, &lookup);
+    if (result != ENTITLEMENTS_OK) {
+        return ENTITLEMENTS_INVALID;
+    }
+    if (!lookup.found) {
+        return ENTITLEMENTS_ABSENT;
+    }
+    return ENTITLEMENTS_OK;
+}
 
-    if (result != GRAP_ENTITLEMENTS_OK) {
-        return GRAP_ENTITLEMENTS_INVALID;
+int entitlements_string_equals(const void *blob, size_t blob_length, const char *name,
+                               const char *value)
+{
+    struct entitlement_value found;
+    size_t value_length;
+    int result;
+
+    if (name == NULL || value == NULL) {
+        return ENTITLEMENTS_INVALID;
     }
-    if (!lookup.wanted || !lookup.found) {
-        return GRAP_ENTITLEMENTS_ABSENT;
+    result = entitlements_lookup(blob, blob_length, name, &found);
+    if (result != ENTITLEMENTS_OK) {
+        return result;
     }
-    return GRAP_ENTITLEMENTS_OK;
+    if (found.kind != ENTITLEMENT_KIND_STRING) {
+        return ENTITLEMENTS_ABSENT;
+    }
+    value_length = strlen(value);
+    if (found.length != value_length || memcmp(found.text, value, value_length) != 0) {
+        return ENTITLEMENTS_ABSENT;
+    }
+    return ENTITLEMENTS_OK;
 }

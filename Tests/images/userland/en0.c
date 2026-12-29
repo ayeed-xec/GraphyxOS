@@ -22,6 +22,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/sockio.h>
+#include <unistd.h>
 
 #include "check.h"
 #include "device.h"
@@ -61,7 +62,8 @@ static int interface_named(const char *name)
         close(fd);
         return -1;
     }
-    for (entry = list; (char *)(entry + 1) <= (char *)list + ifc.ifc_len; entry++) {
+    for (entry = list; (char *)entry < (char *)list + ifc.ifc_len;
+         entry = (struct ifreq *)((char *)entry + _SIZEOF_ADDR_IFREQ(*entry))) {
         if (strncmp(entry->ifr_name, name, sizeof(entry->ifr_name)) == 0) {
             found = 1;
             break;
@@ -87,7 +89,7 @@ int main(void)
     }
 
     kr = io_service_get_matching_service_ool(
-        io_main, kMatching, (mach_msg_type_number_t)(sizeof(kMatching) - 1), &result, &service);
+        io_main, kMatching, (mach_msg_type_number_t)sizeof(kMatching), &result, &service);
     CHECK(kr == KERN_SUCCESS);
     CHECK(result == KERN_SUCCESS);
     CHECK(service != MACH_PORT_NULL);
@@ -104,8 +106,8 @@ int main(void)
         return finish("en0");
     }
 
-    kr = io_connect_set_properties(connection, kCommand,
-                                   (mach_msg_type_number_t)(sizeof(kCommand) - 1), &result);
+    kr = io_connect_set_properties(connection, kCommand, (mach_msg_type_number_t)sizeof(kCommand),
+                                   &result);
     CHECK(kr == KERN_SUCCESS);
     CHECK(result == KERN_SUCCESS);
 

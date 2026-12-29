@@ -125,6 +125,27 @@ expect_ok "swap entitlements for a same-length blob" "$mkmacho" tamper "$dir/wro
 expect_fail "verify refuses a same-length wrong-hash entitlements blob" "$FORGE" codesign --verify "$dir/wronghash"
 expect_contains "wrong-hash refusal names the entitlements" "entitlements"
 
+# The kernel reader (entitlements_xml.c) accepts these plist value kinds; a plist
+# outside its bounds or with duplicate keys is refused; forge must agree.
+expect_ok "fixture for all plist value kinds" "$mkmacho" "$dir/full" 0x1000
+printf '%s' '<plist version="1.0"><dict><key>ok</key><true></true><key>arr</key><array/><key>dct</key><dict/><key>s</key><string/><key>d</key><data>AAEC+w==</data><key>t</key><string>fish &amp; chips</string><key>r</key><real>1.5</real><key>dt</key><date>2026-01-02T03:04:05Z</date><key>i</key><integer>-42</integer></dict></plist>' >"$dir/full.plist"
+expect_ok "sign a plist with every valid value kind" "$FORGE" codesign --entitlements "$dir/full.plist" "$dir/full"
+expect_ok "verify the signed plist" "$FORGE" codesign --verify "$dir/full"
+expect_ok "fixture for refused plists" "$mkmacho" "$dir/bad" 0x1000
+printf '<plist><dict><key>k</key><true/><key>k</key><false/></dict></plist>' >"$dir/dup.plist"
+expect_fail "a duplicate key is refused" "$FORGE" codesign --entitlements "$dir/dup.plist" "$dir/bad"
+expect_contains "the duplicate-key refusal names the plist" "entitlements"
+printf '<dict><key>k</key><bogus/></dict>' >"$dir/bogus.plist"
+expect_fail "an unknown element is refused" "$FORGE" codesign --entitlements "$dir/bogus.plist" "$dir/bad"
+expect_contains "the unknown-element refusal names the plist" "entitlements"
+printf '<dict><key>k</key><string>&nope;</string></dict>' >"$dir/entity.plist"
+expect_fail "an unknown entity is refused" "$FORGE" codesign --entitlements "$dir/entity.plist" "$dir/bad"
+printf '<dict><key>k</key><true' >"$dir/cut.plist"
+expect_fail "a truncated plist is refused" "$FORGE" codesign --entitlements "$dir/cut.plist" "$dir/bad"
+{ printf '<dict><key>k</key><string>'; head -c 16384 /dev/zero | tr '\0' x; printf '</string></dict>'; } >"$dir/big.plist"
+expect_fail "a plist over 16 KiB is refused" "$FORGE" codesign --entitlements "$dir/big.plist" "$dir/bad"
+expect_contains "the oversized refusal names the plist" "entitlements"
+
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"
 [ "$failed" -eq 0 ]

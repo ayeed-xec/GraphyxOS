@@ -5980,28 +5980,42 @@ went to an Image4 hook that returned nothing.
   that slot's hash. The image signs `/bin/en0` from `[entitlements]` in its `image.toml`.
 - At runtime nobody grants; the kernel only reads. A program's uid, root or
   `kIOClientPrivilegeAdministrator` does not substitute for the blob.
-- The checker is xnu: `cs_entitlements_blob_get` returns slot -5 only after the code
-  directory's hash for it matches the blob the signature verified. Image4 then parses it:
-  `grap_entitlement_copy` and `grap_entitlement_boolean` in
-  `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`.
-- The blob is untrusted input. The reader allocates nothing and refuses any error: blobs over
-  16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes, duplicate
-  keys, entities, DTD internal subsets, trailing bytes and wrong header lengths return
-  `KERN_DENIED`. Only `<true/>`, `<false/>` and `<string>` have a value; everything else
-  denies.
+- The checker is xnu: `cs_entitlements_blob_get_vnode` returns slot -5 only after the code
+  directory's hash for it matches the blob the signature verified. Image4 parses it with an
+  iocount held on the executable vnode (taken under `proc_lock`, dropped after parsing, so
+  an `exec` cannot free the blob mid-parse): `image4_entitlement_copy`,
+  `image4_entitlement_boolean` and `image4_entitlement_string` in
+  `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`, exposed as the
+  AMFI copy, boolean and string query hooks.
+- The blob is untrusted input. The reader allocates nothing and refuses any error: blobs
+  over 16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes,
+  duplicate keys, DTD internal subsets, unknown entities or elements, trailing bytes and
+  wrong header lengths return `KERN_DENIED`. Valid plists are accepted (dict, array, string,
+  integer, real, date, data, true/false, self-closing empty elements, attributes, the
+  predefined and numeric entities including `&amp;`); only booleans and strings have a
+  value, other kinds are `ENTITLEMENT_KIND_OTHER` and do not deny the file. Duplicate keys
+  are found with a fixed hash table (linear). `forge` runs the same rules (`Tools/forge/src/
+  entitlements.rs`) and refuses to sign a plist the kernel would refuse.
 - The caller names a fixed key chosen by the driver, never a program-supplied one, and both
   `IONetworkStackUserClient::initWithTask` and `IONetworkStack::setProperties` require the
   same boolean before and after the connection opens.
+- The DER entitlements slot (7) is neither written by `forge` nor read by the reader; a
+  program carrying entitlements only there reads as having none.
 
 *Consequences.* A missing slot, a hash the code directory does not cover, or malformed XML is
 the same as no entitlement. A key a driver does not ask for is ignored. The parser runs in
 kernel context without allocation, so a hostile blob costs bounded stack and time.
 
 *Alternatives considered.* libxml in the kernel: it allocates and takes unbounded input.
-Binary property lists: more decoders, no gain. Caching the parsed dictionary per process:
-a second untrusted-data structure to bound, for a check that runs once per open.
+Binary property lists: more decoders, no gain. Caching the parsed dictionary with the
+signature blob: rejected on measurements. One query costs 0.32 us of parse and 0.70 us of
+hash on the host `-O2` (2.8 us and 10 us under ASan and UBSan), while a cache beside
+`cs_blob` would need locking, invalidation when `exec` replaces the vnode, and up to 16 KiB
+of parsed data per process for a check that runs once per user-client open.
 
 *Riskiest assumption first.* That a signed binary booted from the test image reaches
-`copyClientEntitlement` with the hash check holding; `Tests/host/image4` proves the parser and
-refusals, the boot proves the path.
+`copyClientEntitlement` with the hash check holding and that a program without the
+entitlement is refused. `Tests/host/image4` proves the parser and refusals; the boot test
+(`Tests/boot/smoke-userland.sh`, `/bin/en0` and `/bin/en0-denied`) has **not been proven
+yet**: it is written and wired into the image but has not been booted to completion.
 

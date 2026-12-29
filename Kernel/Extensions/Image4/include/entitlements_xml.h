@@ -7,44 +7,55 @@
 // anything unexpected is refused. The caller passes only a blob whose hash
 // the signed code directory covers (xnu's csblob_get_entitlements checks
 // special slot -5); this module does not verify that hash itself.
+//
+// The reader accepts the XML plist value kinds plutil writes (dict, array,
+// string, integer, real, date, data, true, false) and the predefined and
+// numeric XML character references. A value that is not a boolean or string
+// is reported as ENTITLEMENT_KIND_OTHER; it does not make the blob invalid.
 
-#ifndef GRAP_ENTITLEMENTS_XML_H
-#define GRAP_ENTITLEMENTS_XML_H
+#ifndef ENTITLEMENTS_XML_H
+#define ENTITLEMENTS_XML_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define GRAP_ENTITLEMENT_MAX_BLOB 16384u
-#define GRAP_ENTITLEMENT_MAX_DEPTH 16u
-#define GRAP_ENTITLEMENT_MAX_KEYS 256u
-#define GRAP_ENTITLEMENT_MAX_NODES 1024u
-#define GRAP_ENTITLEMENT_MAX_TEXT 1024u
+#define ENTITLEMENTS_MAX_BLOB 16384u
+#define ENTITLEMENTS_MAX_DEPTH 16u
+#define ENTITLEMENTS_MAX_KEYS 256u
+#define ENTITLEMENTS_MAX_NODES 1024u
+#define ENTITLEMENTS_MAX_TEXT 1024u
 
-#define GRAP_ENTITLEMENTS_OK 0
-#define GRAP_ENTITLEMENTS_ABSENT 1
-#define GRAP_ENTITLEMENTS_INVALID (-1)
+#define ENTITLEMENTS_OK 0
+#define ENTITLEMENTS_ABSENT 1
+#define ENTITLEMENTS_INVALID (-1)
 
-enum grap_entitlement_kind {
-    GRAP_ENTITLEMENT_TRUE = 1,
-    GRAP_ENTITLEMENT_FALSE = 2,
-    GRAP_ENTITLEMENT_STRING = 3,
-    GRAP_ENTITLEMENT_OTHER = 4
+enum entitlement_kind {
+    ENTITLEMENT_KIND_TRUE = 1,
+    ENTITLEMENT_KIND_FALSE = 2,
+    ENTITLEMENT_KIND_STRING = 3,
+    ENTITLEMENT_KIND_OTHER = 4
 };
 
-struct grap_entitlement_value {
-    enum grap_entitlement_kind kind;
-    const char *string;
+struct entitlement_value {
+    enum entitlement_kind kind;
     size_t length;
+    char text[ENTITLEMENTS_MAX_TEXT + 1]; /* decoded string value, NUL-terminated */
 };
 
-/* GRAP_ENTITLEMENTS_OK when the blob is a well-formed entitlements dictionary,
- * GRAP_ENTITLEMENTS_INVALID otherwise. */
-int grap_entitlements_blob_parse(const void *blob, size_t blob_length);
+/* ENTITLEMENTS_OK when the blob is a well-formed entitlements dictionary,
+ * ENTITLEMENTS_INVALID otherwise. */
+int entitlements_blob_parse(const void *blob, size_t blob_length);
 
-/* GRAP_ENTITLEMENTS_OK and *out filled when name is a top-level key,
- * GRAP_ENTITLEMENTS_ABSENT when the blob is valid and has no such key,
- * GRAP_ENTITLEMENTS_INVALID on any malformed input. */
-int grap_entitlements_lookup(const void *blob, size_t blob_length, const char *name,
-                             struct grap_entitlement_value *out);
+/* ENTITLEMENTS_OK and *out filled when name is a top-level key,
+ * ENTITLEMENTS_ABSENT when the blob is valid and has no such key,
+ * ENTITLEMENTS_INVALID on any malformed input. */
+int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
+                        struct entitlement_value *out);
+
+/* ENTITLEMENTS_OK when name is a top-level string equal to value,
+ * ENTITLEMENTS_ABSENT when the blob is valid and it is not,
+ * ENTITLEMENTS_INVALID on any malformed input. */
+int entitlements_string_equals(const void *blob, size_t blob_length, const char *name,
+                               const char *value);
 
 #endif

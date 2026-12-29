@@ -275,13 +275,19 @@ fn sign(
             .ok_or_else(|| fail("the path has no file name for the identifier"))?,
     };
     // The entitlements blob is a CS_GenericBlob header followed by the XML.
-    let ent_blob = entitlements.map(|xml| {
-        let mut blob = Vec::with_capacity(8 + xml.len());
-        blob.extend_from_slice(&CSMAGIC_EMBEDDED_ENTITLEMENTS.to_be_bytes());
-        blob.extend_from_slice(&((8 + xml.len()) as u32).to_be_bytes());
-        blob.extend_from_slice(xml);
-        blob
-    });
+    // The kernel reader would refuse a malformed or over-limit plist at boot,
+    // so a plist the kernel refuses is refused here instead of being signed.
+    let ent_blob = match entitlements {
+        Some(xml) => {
+            crate::entitlements::validate(xml).map_err(|why| fail(&why))?;
+            let mut blob = Vec::with_capacity(8 + xml.len());
+            blob.extend_from_slice(&CSMAGIC_EMBEDDED_ENTITLEMENTS.to_be_bytes());
+            blob.extend_from_slice(&((8 + xml.len()) as u32).to_be_bytes());
+            blob.extend_from_slice(xml);
+            Some(blob)
+        }
+        None => None,
+    };
     let shift = page_shift(&data);
     let mut out = data;
     // The hashes cover the finished file up to the blob, so the header's new

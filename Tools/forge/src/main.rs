@@ -5,6 +5,7 @@ mod availability;
 mod bootstrap;
 mod codesign;
 mod ctype;
+mod entitlements;
 mod flags;
 mod graph;
 mod host;
