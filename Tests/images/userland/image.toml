@@ -14,6 +14,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/hello"     = "hello"
 "/bin/hello-cli" = "hello-cli"
 "/bin/memory"    = "test-memory"
+"/bin/vectors"   = "test-vectors"
 "/bin/threads"   = "test-threads"
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
