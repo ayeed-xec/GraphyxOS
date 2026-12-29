@@ -5145,6 +5145,69 @@ on the images the writer produces on macOS CI:
   named `cab-683g`; the check now matches the 8 TiB image `cab-8t` by its
   `cab*` prefix and reads back `hello cab`.
 
+### ADR-214 — APFS writer: what it owns, what it refuses, and what it gives back
+
+**Accepted (2026-12-29).** It follows the review of the write core and changes parts of ADR-211,
+ADR-212 and ADR-213. The fixtures and `Docs/design/apfs/probes.md` decide; where they are silent
+the writer refuses, or takes the choice that is named here as ours.
+
+*State.*
+
+- All state belongs to one `struct apfs_writer`. A tree finds its nodes through a context pointer
+  (`resolve_ctx`), so two mounted containers do not see each other.
+- `apfs_txn_abort` puts everything back without I/O or allocation, and the writer goes on with the
+  same transaction id. A failed *commit* still stops the writer (ADR-212).
+- What fails inside a tree update, where no error can be returned, is remembered: the commit fails.
+
+*What a transaction may touch.*
+
+- `apfs_txn_write` takes only blocks that this transaction allocated. A mapping has whole blocks,
+  all of them the transaction's, and an object id from `apfs_txn_new_oid`.
+- An object that is carried into the next checkpoint is verified first. Damage since the container
+  was opened fails the commit instead of getting a new checksum.
+- Without a snapshot the old mapping of an object goes and its blocks are freed, as in the
+  fixtures, whose object maps hold one mapping for each object. With a snapshot at or after it,
+  the old mapping stays. How macOS hides a deleted object that a snapshot keeps is **open**: that
+  delete is refused.
+- A tree node that this transaction already wrote is written over in place. A virtual node keeps
+  its object id when it moves, so its parent does not change.
+
+*Layout.*
+
+- The free-queue trees have no fixed object ids: `encrypted` has its main queue at 1028, the others
+  at 1029, and in checkpoint 1 of `roles` both ids are 0. A queue gets its tree, and the next free
+  id, with its first record, and keeps it.
+- The data ring is used in order from `nx_xp_data_next`; a commit that would reach the newest
+  checkpoint fails.
+- Only the chunk bitmaps, CIBs and CABs that changed are written (probes B.2). A chunk bitmap is
+  read when it is first needed, and at most 256 unchanged ones stay in memory.
+- A queue longer than its node limit allows gives its oldest groups back early. No probe reached
+  the limit, so this is **our choice**; it keeps the rule that no block of the last checkpoint is
+  used again before the next one is on the disk.
+- With CABs, the address list of the space manager has one entry for each CAB. The empty list of
+  the second device starts after those, not after one for each CIB (`fsck_apfs`: "spaceman struct
+  range 6984+0 lies outside the struct").
+
+*Opening.*
+
+- Block 0 is rewritten at unmount only, so the container's size and features come from the
+  superblock of the checkpoint. It has to agree with block 0 about the rings.
+- The reader passes over at most 256 damaged checkpoints; the limit is ours, against images made
+  to be slow. A checkpoint with a feature that we do not know ends the search: an older one must not
+  stand in for it. An object newer than its checkpoint is refused (probes D.3).
+- The writer refuses more than one step back, which is not always sound (D.3), and any step that a
+  read error caused. It also refuses unknown read-only-compatible features, a second device, a
+  shrink in progress and a reaper with work left.
+- `nx_counters` are carried over unchanged. macOS counts the objects it writes there (C.4); they
+  are statistics, and nothing was seen to read them.
+
+*Proof.* `txn_writer.c` tests each of these, cuts the power at random points with any part of the
+unfinished writes lost or torn, and lets every read, write, barrier and allocation fail in turn.
+`fuzz_patch.c` fuzzes values behind good checksums. `volume_change.c` changes a volume for real:
+600 extended attributes come and most of them go, on `plain`, `roles`, a new container and one of
+8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
+when their control mounts. This replaces the images with empty commits only of ADR-213.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through

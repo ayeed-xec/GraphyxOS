@@ -49,10 +49,8 @@ only when its section 6 checks pass in CI.
     CABs, pool bitmap ring, free-queue B-tree records), transactions and checkpoints
     in `Kernel/libapfs/src/txn.c`, with the host test
     `Tests/host/apfs_core/txn_checkpoint.c` on copies of `plain` and `roles`,
-    scanning the pool queue of every checkpoint of every fixture, cutting a commit
-    at every block, and on macOS CI fresh `--clean` copies and the CAB image handed
-    to `fsck_apfs -n` and a mount (the unit-test images hold synthetic illegal
-    mappings; ADR-213) (`wp/apfs-p1`).
+    scanning the pool queue of every checkpoint of every fixture, and cutting a
+    commit at every block (`wp/apfs-p1`).
   - [x] P1b-3 Fail-stop writer (ADR-212): barrier errors propagate, any failed
     commit poisons the writer (`apfs_txn_begin` refuses), a host without a
     barrier cannot open for writing; crash cuts that drop and reorder post-barrier
@@ -61,6 +59,13 @@ only when its section 6 checks pass in CI.
     sparse 8 TiB container (65536 chunks, 521 CIBs, 2 CABs) via
     `txn_checkpoint --write`, with `mkapfs` writing CABs and multi-block pool
     bitmaps (ADR-213).
+  - [x] P1c Review of the write core (ADR-214): one writer's state is its own, abort takes a
+    transaction back, only blocks and object ids of the transaction are accepted, carried
+    objects are verified, replaced mappings are removed, allocation by free counts and whole
+    words, in-place node updates, and virtual trees through a volume's object map. Tests:
+    `txn_writer.c`, `volume_change.c`, `fuzz_patch.c`.
+  - [ ] P1d Apple's `fsck_apfs -n` accepts really changed images of `plain`, `roles` and the
+    8 TiB container on macOS CI.
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
