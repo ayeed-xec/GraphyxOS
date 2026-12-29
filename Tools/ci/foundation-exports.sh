@@ -4,18 +4,19 @@
 #
 # Compare the Foundation.framework exports in Docs/spec/Foundation-exports.md
 # with the link stub Manifests/Foundation/Foundation.tbd, and with the built
-# dylib when --build-dir names a build tree that has one.
+# dylib. Without --build-dir a dylib that is not built is passed over.
 #
 # Usage: Tools/ci/foundation-exports.sh [--build-dir DIR] [--archs "a b"]
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build_dir=${BUILD_DIR:-$root/build}
+required=0
 archs=(x86_64-graphyx arm64-graphyx)
 
 while [ "$#" -gt 0 ]; do
     case $1 in
-    --build-dir) build_dir=$2; shift 2 ;;
+    --build-dir) build_dir=$2 required=1; shift 2 ;;
     --archs) read -r -a archs <<<"$2"; shift 2 ;;
     *)
         echo "usage: Tools/ci/foundation-exports.sh [--build-dir DIR] [--archs \"a b\"]" >&2
@@ -86,7 +87,11 @@ done
 nm_bin=${LLVM_NM:-$(command -v llvm-nm || true)}
 for target in "${archs[@]}"; do
     dylib=$build_dir/$target/Foundation/Foundation.framework/Versions/C/Foundation
-    [ -f "$dylib" ] || continue
+    if [ ! -f "$dylib" ]; then
+        [ "$required" -eq 1 ] || continue
+        echo "error: $dylib is not built" >&2
+        exit 1
+    fi
     [ -n "$nm_bin" ] || {
         echo "error: llvm-nm not found; set LLVM_NM" >&2
         exit 1

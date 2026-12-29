@@ -277,6 +277,9 @@ done
 step "CoreFoundation exports match Docs/spec/CoreFoundation-exports.md on both targets"
 Tools/ci/exports.sh --build-dir "$ROOT/build"
 
+step "Foundation exports match Docs/spec/Foundation-exports.md and its link stub"
+Tools/ci/foundation-exports.sh --build-dir "$ROOT/build"
+
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
 bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 
