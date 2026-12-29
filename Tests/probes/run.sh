@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Builds each probe, Tests/probes/<group>/<probe>/main.c, with the macOS SDK's
-# clang, runs it, and writes its output and the facts of the machine into one
-# results file to send back (SYSTEM-DESIGN.md 2.3, Tests/probes/REQUESTS.md).
+# Builds each probe, Tests/probes/<group>/<probe>/main.c or main.m, with the
+# macOS SDK's clang, runs it, and writes its output and the facts of the machine
+# into one results file to send back (SYSTEM-DESIGN.md 2.3,
+# Tests/probes/REQUESTS.md). A main.m probe is Objective-C built with ARC and
+# linked against the macOS SDK's Foundation framework.
 # It runs on macOS on Apple hardware only, as an ordinary user, with the stock
 # /bin/bash 3.2, so it avoids newer bash features.
 #
@@ -82,15 +84,25 @@ for a in "${arches[@]}"; do
 done
 
 if [ "${#probes[@]}" -eq 0 ]; then
-    for src in "$ROOT"/Tests/probes/*/*/main.c; do
+    for src in "$ROOT"/Tests/probes/*/*/main.c "$ROOT"/Tests/probes/*/*/main.m; do
         [ -f "$src" ] || continue
-        rel=${src#"$ROOT"/Tests/probes/}
-        probes+=("${rel%/main.c}")
+        dir=${src%/*}
+        rel=${dir#"$ROOT"/Tests/probes/}
+        seen=0
+        for existing in ${probes[@]+"${probes[@]}"}; do
+            if [ "$existing" = "$rel" ]; then
+                seen=1
+            fi
+        done
+        if [ "$seen" -eq 0 ]; then
+            probes+=("$rel")
+        fi
     done
 fi
 [ "${#probes[@]}" -gt 0 ] || die "no probes found under $ROOT/Tests/probes"
 for p in "${probes[@]}"; do
-    [ -f "$ROOT/Tests/probes/$p/main.c" ] || die "no probe $p (expected Tests/probes/$p/main.c)"
+    [ -f "$ROOT/Tests/probes/$p/main.c" ] || [ -f "$ROOT/Tests/probes/$p/main.m" ] ||
+        die "no probe $p (expected Tests/probes/$p/main.c or main.m)"
 done
 
 if [ -n "$workdir" ]; then
@@ -110,6 +122,11 @@ fi
 mkdir "$work" || die "cannot create $work"
 
 model=$(sysctl_or hw.model unavailable)
+macos_version=$(sw_vers -productVersion)
+case "$macos_version" in
+    26.5 | 26.5.*) target_match=yes ;;
+    *) target_match=no ;;
+esac
 build=$(sw_vers -buildVersion)
 # The time and the volume tell apart the runs of one machine, such as the run on
 # the Mac's disk and the one with --workdir on an HFS+ image.
@@ -149,7 +166,9 @@ read -r clang_first <<<"$clang_version"
         echo "probes-modified-locally: yes"
     fi
     echo "macos.product: $(sw_vers -productName)"
-    echo "macos.version: $(sw_vers -productVersion)"
+    echo "macos.version: $macos_version"
+    echo "macos.target: 26.5"
+    echo "macos.target-match: $target_match"
     echo "macos.build: $build"
     echo "uname: $(uname -s -r -v -m)"
     echo "hw.model: $model"
@@ -178,9 +197,16 @@ for a in "${arches[@]}"; do
         bin="$out/bin/$name"
         echo "== probe $p arch=$a translated=$translated" >>"$results"
         # Built from the checkout with a relative source path, so the compiler's
-        # messages name the file the way the tree does.
-        if ! (cd "$ROOT" && xcrun clang -arch "$a" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            -o "$bin" "Tests/probes/$p/main.c") >"$out/bin/$name.log" 2>&1; then
+        # messages name the file the way the tree does. A main.m probe is
+        # Objective-C linked against the SDK's Foundation; a main.c probe is C.
+        src="Tests/probes/$p/main.c"
+        flags=(-std=gnu11)
+        if [ ! -f "$ROOT/$src" ]; then
+            src="Tests/probes/$p/main.m"
+            flags=(-fobjc-arc -framework Foundation)
+        fi
+        if ! (cd "$ROOT" && xcrun clang -arch "$a" "${flags[@]}" -O1 -Wall -Wextra -Werror \
+            -o "$bin" "$src") >"$out/bin/$name.log" 2>&1; then
             echo "build-failed" >>"$results"
             scrub <"$out/bin/$name.log" >>"$results"
             echo "run.sh: $p ($a) did not build; see $results" >&2
