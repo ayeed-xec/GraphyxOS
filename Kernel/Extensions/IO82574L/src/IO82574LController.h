@@ -60,6 +60,8 @@ class IO82574LController : public IOEthernetController {
     IOWorkLoop *_workLoop;
     IOPCIDevice *_pci;
     IOMemoryMap *_bar;
+    IOMemoryMap *_msixTableMap;
+    volatile UInt32 *_msixTable;
     volatile UInt8 *_registers;
     IOInterruptEventSource *_interrupt;
     IOTimerEventSource *_timer;
@@ -103,6 +105,8 @@ class IO82574LController : public IOEthernetController {
     static void hwWrite32(void *ctx, uint32_t offset, uint32_t value);
     static uint32_t cfgRead32(void *ctx, uint32_t offset);
     static void cfgWrite32(void *ctx, uint32_t offset, uint32_t value);
+    static uint32_t msixRead32(void *ctx, uint32_t entry, uint32_t word);
+    static void msixWrite32(void *ctx, uint32_t entry, uint32_t word, uint32_t value);
     static uint64_t dmaAddress(void *ctx, const void *ptr, size_t len);
     static uint32_t nowMs(void *ctx);
     static void delayMs(void *ctx, uint32_t ms);

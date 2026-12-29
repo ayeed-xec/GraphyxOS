@@ -254,7 +254,10 @@ static int msix_apply(struct e82574 *c)
     msix_set_word(c, 0, 1, (uint32_t)(c->msi_addr >> 32));
     msix_set_word(c, 0, 2, c->msi_data);
     msix_set_word(c, 0, 3, 0);
-    (void)reg_wr(c, E82574_REG_IVAR, 0);
+    /* IVAR: INT_Alloc[0..4] = RxQ0, RxQ1, TxQ0, TxQ1, Other; each nibble is a
+       3-bit vector number and a valid bit at bit 3. Only table entry 0 is
+       programmed, so every cause is routed to vector 0 (0x00088888). */
+    (void)reg_wr(c, E82574_REG_IVAR, 0x00088888u);
     return E82574_OK;
 }
 
@@ -423,6 +426,8 @@ static int write_filters(struct e82574 *c)
     return E82574_OK;
 }
 
+static uint32_t irq_mask_value(const struct e82574 *c);
+
 static int program_rings(struct e82574 *c)
 {
     uint32_t i;
@@ -497,7 +502,7 @@ static int program_rings(struct e82574 *c)
     dma_wmb(c);
     c->started = true;
     if (c->irq_mask) {
-        err = reg_wr(c, E82574_REG_IMS, E82574_IRQ_MASK);
+        err = reg_wr(c, E82574_REG_IMS, irq_mask_value(c));
         if (err != E82574_OK)
             return err;
         err = reg_wr(c, E82574_REG_IMC, 0);
@@ -872,6 +877,13 @@ int e82574_set_moderation(struct e82574 *c, uint16_t itr_256ns, uint16_t rdtr_10
     return reg_wr(c, E82574_REG_RDTR, (uint32_t)rdtr_1024ns);
 }
 
+static uint32_t irq_mask_value(const struct e82574 *c)
+{
+    if (c->msix_enabled)
+        return E82574_IRQ_MASK | E82574_ICR_MSIX_MASK;
+    return E82574_IRQ_MASK;
+}
+
 int e82574_irq_enable(struct e82574 *c, bool enable)
 {
     int err;
@@ -883,7 +895,7 @@ int e82574_irq_enable(struct e82574 *c, bool enable)
     c->irq_mask = enable;
     if (c->started) {
         if (enable) {
-            err = reg_wr(c, E82574_REG_IMS, E82574_IRQ_MASK);
+            err = reg_wr(c, E82574_REG_IMS, irq_mask_value(c));
             if (err != E82574_OK)
                 return err;
             return reg_wr(c, E82574_REG_IMC, 0);
@@ -1006,10 +1018,12 @@ uint32_t e82574_interrupt(struct e82574 *c)
         return 0;
     /* Reading ICR clears it; writing the old value back could clear an
        interrupt that arrived after the read. */
-    if ((icr & (E82574_ICR_TXDW | E82574_ICR_TXQE)) != 0)
+    if ((icr & (E82574_ICR_TXDW | E82574_ICR_TXQE | E82574_ICR_TXQ0 | E82574_ICR_TXQ1)) != 0)
         ev |= E82574_EV_TX;
-    if ((icr & E82574_ICR_RXT0) != 0)
+    if ((icr & (E82574_ICR_RXT0 | E82574_ICR_RXQ0 | E82574_ICR_RXQ1)) != 0)
         ev |= E82574_EV_RX;
+    if ((icr & E82574_ICR_MSIX_OTHER) != 0 && (icr & ~E82574_ICR_MSIX_MASK) == 0)
+        ev |= E82574_EV_ERROR;
     if ((icr & E82574_ICR_RXO) != 0) {
         c->stats.rx_overflows++;
         ev |= E82574_EV_ERROR;

@@ -289,7 +289,7 @@ static void test_msix_and_moderation(void)
     CHECK(fx.m->msix[0][2] == 0x42u);
     CHECK((fx.m->msix[0][3] & 1u) == 0);
     CHECK(start_default() == E82574_OK);
-    CHECK((model_reg(fx.m, 0x000E4u) & 0xFFFFu) == 0);
+    CHECK(model_reg(fx.m, 0x000E4u) == 0x00088888u);
     CHECK(e82574_disable_msix(&fx.c) == E82574_OK);
     CHECK(!e82574_msix_enabled(&fx.c));
     CHECK(!fx.m->msix_enabled);
@@ -304,7 +304,7 @@ static void test_msix_and_moderation(void)
     CHECK(model_reg(fx.m, 0x000C4u) == 128);
     CHECK(model_reg(fx.m, 0x02820u) == 16);
     CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
-    CHECK(model_reg(fx.m, 0x000D0u) == 0x000000DFu);
+    CHECK(model_reg(fx.m, 0x000D0u) == 0x01F000DFu);
     CHECK(e82574_irq_enable(&fx.c, false) == E82574_OK);
     CHECK(model_reg(fx.m, 0x000D0u) == 0);
     teardown();
@@ -921,7 +921,7 @@ static void test_interrupts(void)
     CHECK(e82574_enable_msix(&fx.c, 0xFEE01000ULL, 0x40u) == E82574_OK);
     CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
     CHECK(start_default() == E82574_OK);
-    CHECK(model_reg(fx.m, 0x000D0u) == 0x000000DFu);
+    CHECK(model_reg(fx.m, 0x000D0u) == 0x01F000DFu);
     CHECK(e82574_interrupt(&fx.c) == 0);
     CHECK(model_irq_count(fx.m) == 0);
     CHECK(send_one(0, 60, 0, 0, &first) == E82574_OK);
@@ -949,6 +949,14 @@ static void test_interrupts(void)
     CHECK(model_reg(fx.m, 0x000D0u) == 0);
     CHECK(send_one(0, 60, 0, 0, &first) == E82574_OK);
     CHECK(model_irq_count(fx.m) == 5);
+    /* In MSI-X mode the per-queue causes route to vector 0 through IVAR. */
+    CHECK(e82574_irq_enable(&fx.c, true) == E82574_OK);
+    model_raise_interrupt(fx.m, E82574_ICR_RXQ0);
+    ev = e82574_interrupt(&fx.c);
+    CHECK((ev & E82574_EV_RX) != 0);
+    model_raise_interrupt(fx.m, E82574_ICR_TXQ0);
+    ev = e82574_interrupt(&fx.c);
+    CHECK((ev & E82574_EV_TX) != 0);
     teardown();
 }
 

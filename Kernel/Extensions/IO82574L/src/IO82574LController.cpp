@@ -45,6 +45,24 @@ void IO82574LController::cfgWrite32(void *ctx, uint32_t offset, uint32_t value)
     self->_pci->configWrite32((UInt8)offset, value);
 }
 
+uint32_t IO82574LController::msixRead32(void *ctx, uint32_t entry, uint32_t word)
+{
+    IO82574LController *self = (IO82574LController *)ctx;
+
+    if (self->_msixTable == NULL || entry > 31 || word > 3)
+        return 0;
+    return self->_msixTable[entry * 4 + word];
+}
+
+void IO82574LController::msixWrite32(void *ctx, uint32_t entry, uint32_t word, uint32_t value)
+{
+    IO82574LController *self = (IO82574LController *)ctx;
+
+    if (self->_msixTable == NULL || entry > 31 || word > 3)
+        return;
+    self->_msixTable[entry * 4 + word] = value;
+}
+
 uint64_t IO82574LController::dmaAddress(void *ctx, const void *ptr, size_t len)
 {
     IO82574LController *self = (IO82574LController *)ctx;
@@ -120,6 +138,8 @@ bool IO82574LController::init(OSDictionary *properties)
     _workLoop = NULL;
     _pci = NULL;
     _bar = NULL;
+    _msixTableMap = NULL;
+    _msixTable = NULL;
     _registers = NULL;
     _interrupt = NULL;
     _timer = NULL;
@@ -505,6 +525,28 @@ bool IO82574LController::start(IOService *provider)
     if (!messaged)
         (void)_pci->configureInterrupts(kIOInterruptTypeLevel, 1, 1);
     _msix = messaged;
+    if (_msix) {
+        UInt8 capOff = 0;
+        UInt32 cap = _pci->findPCICapability(kIOPCIMSIXCapability, &capOff);
+        UInt32 tbl = cap != 0 ? _pci->configRead32((UInt8)(capOff + 4)) : 0;
+        UInt8 tableBar = kIOPCIConfigBaseAddress0 + (UInt8)((tbl & 7u) << 2);
+        _msixTableMap = cap != 0 ? _pci->mapDeviceMemoryWithRegister(tableBar) : NULL;
+        if (_msixTableMap != NULL) {
+            _msixTable = (volatile UInt32 *)((volatile UInt8 *)_msixTableMap->getVirtualAddress() +
+                                             (tbl & ~7u));
+            _host.msix_read32 = &IO82574LController::msixRead32;
+            _host.msix_write32 = &IO82574LController::msixWrite32;
+            UInt32 d0 = _msixTable[0];
+            UInt32 d1 = _msixTable[1];
+            UInt32 d2 = _msixTable[2];
+            uint64_t addr = (uint64_t)d0 | ((uint64_t)d1 << 32);
+            if (e82574_enable_msix(&_core, addr, d2) != E82574_OK)
+                _msix = false;
+        }
+        else {
+            _msix = false;
+        }
+    }
     _interrupt = IOInterruptEventSource::interruptEventSource(
         this,
         OSMemberFunctionCast(IOInterruptEventSource::Action, this,
@@ -572,6 +614,11 @@ void IO82574LController::stop(IOService *provider)
         _bar->release();
         _bar = NULL;
         _registers = NULL;
+    }
+    if (_msixTableMap != NULL) {
+        _msixTableMap->release();
+        _msixTableMap = NULL;
+        _msixTable = NULL;
     }
     if (_pci != NULL) {
         _pci->setBusLeadEnable(false);
