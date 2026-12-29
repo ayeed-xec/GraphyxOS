@@ -188,45 +188,12 @@ jobs:
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh
 
+      # What Apple's fsck_apfs and hdiutil said about the images that Kernel/libapfs wrote.
       - name: Show APFS fsck and mount results
         if: runner.os == 'macOS' && always()
         run: |
-          set -euo pipefail
-          log=".scratch/ci-suites/apfs_core.log"
-          if [ -f "$log" ]; then
-            cat "$log"
-            # Also carry the counts, fsck exit statuses and mount results as an
-            # annotation so they can be read through the checks API, whose
-            # message stops at 4096 characters, not only from the log download.
-            out=""
-            detail=""
-            diag=""
-            while IFS= read -r line; do
-              case "$line" in
-                "btree_write: "*|"spaceman_model: "*|"txn_checkpoint"*|"apfs_core: fsck_apfs -n "*" exit "*|"apfs_core: fsck_apfs rejected "*|"apfs_core: mount "*|"apfs_core: SKIP "*|"apfs_core: PARTIAL "*|"apfs_core: hdiutil "*) out="$out$line"$'\n' ;;
-                "apfs_core: fsck_apfs -n "*": "*) detail="$detail$line"$'\n' ;;
-                "apfs_core: diag "*) diag="$diag$line"$'\n' ;;
-              esac
-            done <"$log"
-            msg=${out//'%'/%25}
-            msg=${msg//$'\r'/%0D}
-            msg=${msg//$'\n'/%0A}
-            echo "::notice title=APFS apfs_core summary (macOS)::$msg"
-            if [ -n "$detail" ]; then
-              det=${detail:0:3600}
-              det=${det//'%'/%25}
-              det=${det//$'\r'/%0D}
-              det=${det//$'\n'/%0A}
-              echo "::notice title=APFS apfs_core fsck detail (macOS)::$det"
-            fi
-            if [ -n "$diag" ]; then
-              dg=${diag:0:3600}
-              dg=${dg//'%'/%25}
-              dg=${dg//$'\r'/%0D}
-              dg=${dg//$'\n'/%0A}
-              echo "::notice title=APFS apfs_core diagnostics (macOS)::$dg"
-            fi
-          fi
+          log=.scratch/ci-suites/apfs_core.log
+          if [ -f "$log" ]; then cat "$log"; fi
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
       # ASan and UBSan on every push in the Linux clang lane. The nightly
