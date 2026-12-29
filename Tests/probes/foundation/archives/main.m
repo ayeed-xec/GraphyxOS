@@ -261,31 +261,16 @@ static void probe_allow_list(void)
     probe_note("allow-list", "case=box-not-allowed object=%s", rejected ? "decoded" : "nil");
     report_error("allow-list", error);
 
-    // The class is allowed, but the root archive names an unknown class.
-    NSData *unknown = nil;
-    {
-        NSMutableData *data = [NSMutableData dataWithData:archive];
-        NSMutableString *text = [[NSMutableString alloc] initWithData:data
-                                                             encoding:NSASCIIStringEncoding];
-        if (text) {
-            [text replaceOccurrencesOfString:@"ProbeBox"
-                                  withString:@"NoSuchBox"
-                                     options:0
-                                       range:NSMakeRange(0, [text length])];
-            NSData *replaced = [text dataUsingEncoding:NSASCIIStringEncoding];
-            if (replaced && [replaced isEqualToData:archive]) {
-                unknown = nil;
-            }
-            else {
-                unknown = replaced;
-            }
-        }
-        if (!unknown) {
-            unknown = [@"bplist00" dataUsingEncoding:NSASCIIStringEncoding];
-        }
-    }
+    // ProbeBox is allowed, but the archive names NoSuchBox, which the runtime does
+    // not have. The class name is set on the archiver so the archive stays valid.
+    NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
+    [archiver setClassName:@"NoSuchBox" forClass:[ProbeBox class]];
+    [archiver encodeObject:box forKey:NSKeyedArchiveRootObjectKey];
+    [archiver finishEncoding];
+    NSData *unknown = [archiver encodedData];
+    NSSet *with_box = [allowed_classes() setByAddingObject:[ProbeBox class]];
     error = nil;
-    id unknown_result = [NSKeyedUnarchiver unarchivedObjectOfClasses:allowed_classes()
+    id unknown_result = [NSKeyedUnarchiver unarchivedObjectOfClasses:with_box
                                                             fromData:unknown
                                                                error:&error];
     probe_note("allow-list", "case=unknown-class object=%s", unknown_result ? "decoded" : "nil");

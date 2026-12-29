@@ -5332,15 +5332,28 @@ would not match Objective-C callers, the ABI, or Apple's exception names.
 ### ADR-300 — Parsers and unarchivers are bounded hostile-input readers
 
 **Accepted.** Property lists, JSON, XML, keyed archives and every other parser
-bound input size, nesting depth and collection counts before allocating. Keyed
-unarchivers require an explicit class allow list, enforce `NSSecureCoding`, and
-return a documented `NSError` for unknown or disallowed classes. No length from
-the input is trusted without checking it against the remaining bytes. Fuzzers
-and sanitizer builds cover each parser and unarchiver.
+bound input size, nesting depth and collection counts before allocating. No
+limit rejects input that macOS accepts, and no length from the input is trusted
+without checking it against the remaining bytes. Secure-coding keyed archives
+(`+[NSKeyedArchiver archivedDataWithRootObject:requiringSecureCoding:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClass:fromData:error:]`,
+`+[NSKeyedUnarchiver unarchivedObjectOfClasses:fromData:error:]`, and an
+unarchiver with `requiresSecureCoding` set) require an explicit class allow
+list, enforce `NSSecureCoding`, and return a documented `NSError` for unknown
+or disallowed classes. The older unarchiving calls without an allow list that
+macOS still provides (`+[NSKeyedUnarchiver unarchiveObjectWithData:]`,
+`+[NSKeyedUnarchiver unarchiveObjectWithFile:]`,
+`+[NSKeyedUnarchiver unarchiveTopLevelObjectWithData:error:]`,
+`-[NSKeyedUnarchiver initForReadingWithData:]`, and `NSUnarchiver`) work as on
+macOS: they accept what macOS accepts, return the documented `NSError` or raise
+the same exceptions for corrupt input, and impose no allow list of their own.
+Fuzzers and sanitizer builds cover each parser and unarchiver.
 
 *Alternatives considered.* Trusting the archive's claimed counts and relying on
 `NSKeyedUnarchiver` defaults. Apple's archives are attacker-controlled input;
-unbounded counts and unrestricted classes are known memory-safety bugs.
+unbounded counts and unrestricted classes are known memory-safety bugs. Applying
+an allow list to the legacy unarchiving calls was rejected: Mac programs use
+those calls, and a list would reject archives that macOS decodes.
 
 ### ADR-301 — Availability is classified from Apple's public documentation
 

@@ -48,7 +48,8 @@ static void probe_exceptions(void)
 {
     @try {
         NSMutableArray *array = [NSMutableArray array];
-        [array addObject:nil];
+        id nil_object = nil;
+        [array addObject:nil_object];
         probe_note("exception", "case=add-nil outcome=no-exception");
     }
     @catch (NSException *exception) {
@@ -78,7 +79,8 @@ static void probe_exceptions(void)
 
     @try {
         NSDictionary *dictionary = [NSDictionary dictionary];
-        (void)[dictionary objectForKey:nil];
+        NSString *nil_key = nil;
+        (void)[dictionary objectForKey:nil_key];
         probe_note("exception", "case=dict-key-nil outcome=no-exception");
     }
     @catch (NSException *exception) {
@@ -87,7 +89,8 @@ static void probe_exceptions(void)
     }
 
     @try {
-        [@"abc" rangeOfString:nil];
+        NSString *nil_string = nil;
+        [@"abc" rangeOfString:nil_string];
         probe_note("exception", "case=string-range-of-nil outcome=no-exception");
     }
     @catch (NSException *exception) {
@@ -113,7 +116,12 @@ static void probe_exceptions(void)
     }
 
     @try {
-        [NSException raise:NSGenericException reason:@"probe reason" userInfo:@{@"k" : @1}];
+        NSException *thrown = [NSException exceptionWithName:NSGenericException
+                                                      reason:@"probe reason"
+                                                    userInfo:@{
+                                                        @"k" : @1
+                                                    }];
+        [thrown raise];
     }
     @catch (NSException *exception) {
         report_exception("exception", exception);

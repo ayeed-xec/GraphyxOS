@@ -3,7 +3,10 @@
 
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #import <objc/runtime.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -331,7 +334,7 @@ static void record_protocol_rows(Protocol *__unsafe_unretained *protocols, size_
     for (size_t i = 0; i < count; i++) {
         const char *name = protocol_getName(protocols[i]);
         Dl_info info;
-        const char *image = dladdr((const void *)protocols[i], &info) && info.dli_fname
+        const char *image = dladdr((__bridge const void *)protocols[i], &info) && info.dli_fname
                                 ? info.dli_fname
                                 : "unknown";
         if (name && interesting_image(image)) {
@@ -340,6 +343,7 @@ static void record_protocol_rows(Protocol *__unsafe_unretained *protocols, size_
             kept++;
         }
     }
+    probe_note("protocol-count", "total=%u interesting=%zu", (unsigned)count, kept);
     qsort(rows, kept, sizeof(*rows), compare_rows);
     for (size_t i = 0; i < kept; i++)
         probe_note("image-protocol", "name=%s image=%s", rows[i].name, rows[i].image);
@@ -354,17 +358,64 @@ static void record_cluster(const char *kind, id object)
 
 static void record_tagged(const char *sample, id object)
 {
+    uintptr_t pointer = (uintptr_t)(__bridge const void *)object;
+    int low_bit = (int)(pointer & 1u);
+    int high_bit = (int)(pointer >> 63);
     Class cls = object_getClass(object);
-    probe_note("tagged", "sample=%s class=%s image=%s", sample, class_getName(cls),
+    probe_note("tagged", "sample=%s tagged=%d low-bit=%d high-bit=%d class=%s image=%s", sample,
+               low_bit || high_bit ? 1 : 0, low_bit, high_bit, class_getName(cls),
                class_image(cls));
+}
+
+static void probe_framework_version(void)
+{
+    int found = 0;
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name || !strstr(name, "Foundation.framework/"))
+            continue;
+        const struct mach_header_64 *header =
+            (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (!header)
+            continue;
+        const struct load_command *command =
+            (const struct load_command *)((const char *)header + sizeof(*header));
+        for (uint32_t c = 0; c < header->ncmds; c++) {
+            if (command->cmd == LC_ID_DYLIB) {
+                const struct dylib_command *dylib = (const struct dylib_command *)command;
+                const struct dylib *identity = &dylib->dylib;
+                uint32_t current = identity->current_version;
+                uint32_t compatibility = identity->compatibility_version;
+                probe_note("framework-version",
+                           "image=%s install-name=%s current=%u.%u.%u compatibility=%u.%u.%u", name,
+                           (const char *)command + identity->name.offset, current >> 16,
+                           (current >> 8) & 0xff, current & 0xff, compatibility >> 16,
+                           (compatibility >> 8) & 0xff, compatibility & 0xff);
+                found = 1;
+            }
+            command = (const struct load_command *)((const char *)command + command->cmdsize);
+        }
+    }
+    if (!found)
+        probe_note("framework-version", "image=not-found");
+
+    NSBundle *bundle = [NSBundle bundleWithPath:@"/System/Library/Frameworks/Foundation.framework"];
+    NSDictionary *info = [bundle infoDictionary];
+    const char *short_version = [[info objectForKey:@"CFBundleShortVersionString"] UTF8String];
+    const char *bundle_version = [[info objectForKey:@"CFBundleVersion"] UTF8String];
+    probe_note("framework-version", "bundle-short-version=%s bundle-version=%s",
+               short_version ? short_version : "-", bundle_version ? bundle_version : "-");
 }
 
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
     @autoreleasepool {
+        probe_framework_version();
         int total = objc_getClassList(NULL, 0);
-        Class *classes = total > 0 ? calloc((size_t)total, sizeof(*classes)) : NULL;
+        Class *classes =
+            total > 0 ? (__unsafe_unretained Class *)calloc((size_t)total, sizeof(*classes)) : NULL;
         if (!classes) {
             probe_note("setup-error", "reason=malloc");
             return 1;

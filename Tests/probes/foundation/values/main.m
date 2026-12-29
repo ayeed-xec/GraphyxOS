@@ -17,6 +17,13 @@ static void print_desc(const char *check, id object)
                [[object description] UTF8String]);
 }
 
+static void report_exception(const char *check, NSException *exception)
+{
+    const char *name = [[exception name] UTF8String];
+    const char *reason = [[exception reason] UTF8String];
+    probe_note(check, "outcome=raised name=%s reason=%s", name ? name : "-", reason ? reason : "-");
+}
+
 static void probe_hash(void)
 {
     NSArray *items = @[
@@ -69,16 +76,18 @@ static void probe_equal(void)
                [@1 isEqual:[NSNumber numberWithDouble:1.0]] ? 1 : 0);
     probe_note("equal", "number-bool-vs-int=%d",
                [[NSNumber numberWithBool:YES] isEqual:@1] ? 1 : 0);
-    probe_note("equal", "number-char-type=%s", [@(char) 1 objCType]);
-    probe_note("equal", "number-uchar-type=%s", [@(unsigned char) 1 objCType]);
-    probe_note("equal", "number-short-type=%s", [@(short) 1 objCType]);
+    probe_note("equal", "number-char-type=%s", [@((char)1) objCType]);
+    probe_note("equal", "number-uchar-type=%s", [@((unsigned char)1) objCType]);
+    probe_note("equal", "number-short-type=%s", [@((short)1) objCType]);
     probe_note("equal", "number-int-type=%s", [@1 objCType]);
-    probe_note("equal", "number-long-type=%s", [@(long) 1 objCType]);
-    probe_note("equal", "number-ll-type=%s", [@(long long) 1 objCType]);
+    probe_note("equal", "number-long-type=%s", [@((long)1) objCType]);
+    probe_note("equal", "number-ll-type=%s", [@((long long)1) objCType]);
     probe_note("equal", "number-bool-type=%s", [@YES objCType]);
-    probe_note("equal", "number-float-type=%s", [@(float) 1.5 objCType]);
+    probe_note("equal", "number-float-type=%s", [@((float)1.5) objCType]);
     probe_note("equal", "number-double-type=%s", [@2.5 objCType]);
-    probe_note("equal", "string-copy-same=%d", [@"a" copy] == @"a" ? 1 : 0);
+    NSString *literal = @"a";
+    NSString *literalCopy = [literal copy];
+    probe_note("equal", "string-copy-same=%d", literalCopy == literal ? 1 : 0);
     probe_note("equal", "array-copy-same=%d", copy == immutable ? 1 : 0);
     probe_note("equal", "array-mutable-copy-same=%d", mutableCopy == mutable ? 1 : 0);
     probe_note("equal", "array-equal=%d", [copy isEqual:immutable] ? 1 : 0);
@@ -151,8 +160,16 @@ static void probe_round(void)
     probe_note("round", "nan-compare=%ld",
                (long)[[NSDecimalNumber notANumber] compare:[NSDecimalNumber one]]);
     NSDecimalNumber *zero = [NSDecimalNumber one];
-    zero = [zero decimalNumberByDividingBy:[NSDecimalNumber zero]];
-    probe_note("round", "divide-zero=%s", [[zero description] UTF8String]);
+    @try {
+        zero = [zero decimalNumberByDividingBy:[NSDecimalNumber zero]];
+        probe_note("round", "divide-zero=%s", [[zero description] UTF8String]);
+    }
+    @catch (NSException *exception) {
+        const char *name = [[exception name] UTF8String];
+        const char *reason = [[exception reason] UTF8String];
+        probe_note("round", "divide-zero outcome=raised name=%s reason=%s", name ? name : "-",
+                   reason ? reason : "-");
+    }
 }
 
 static void probe_locale(void)
@@ -172,7 +189,7 @@ static void probe_locale(void)
     }
     NSLocale *posix = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     probe_note("locale", "posix-first-day=%ld",
-               (long)[[[posix objectForKey:NSLocaleCalendar] firstWeekday]]);
+               (long)[[posix objectForKey:NSLocaleCalendar] firstWeekday]);
     probe_note("locale", "posix-weekdays=%s",
                [[[[posix objectForKey:NSLocaleCalendar] weekdaySymbols] description] UTF8String]);
 }
@@ -241,28 +258,39 @@ static void probe_date(void)
 
     NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
     probe_note("date", "iso8601=%s", [[iso stringFromDate:reference] UTF8String]);
+    NSCalendar *calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    [calendar setTimeZone:utc];
     NSDateComponents *components =
-        [[NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]
-            components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
-                        NSCalendarUnitHour | NSCalendarUnitWeekday)
-              fromDate:fixed];
+        [calendar components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                              NSCalendarUnitHour | NSCalendarUnitWeekday)
+                    fromDate:fixed];
     probe_note("date", "components=%ld-%02ld-%02ldT%02ld weekday=%ld", (long)[components year],
                (long)[components month], (long)[components day], (long)[components hour],
                (long)[components weekday]);
     probe_note("date", "earlier=%d", [reference compare:fixed] == NSOrderedAscending ? 1 : 0);
 }
 
+#define RUN_SECTION(check, function)                                                               \
+    do {                                                                                           \
+        @try {                                                                                     \
+            function();                                                                            \
+        }                                                                                          \
+        @catch (NSException * exception) {                                                         \
+            report_exception(check, exception);                                                    \
+        }                                                                                          \
+    } while (0)
+
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
     @autoreleasepool {
-        probe_hash();
-        probe_desc();
-        probe_equal();
-        probe_round();
-        probe_locale();
-        probe_format();
-        probe_date();
+        RUN_SECTION("hash", probe_hash);
+        RUN_SECTION("desc", probe_desc);
+        RUN_SECTION("equal", probe_equal);
+        RUN_SECTION("round", probe_round);
+        RUN_SECTION("locale", probe_locale);
+        RUN_SECTION("format", probe_format);
+        RUN_SECTION("date", probe_date);
     }
     return 0;
 }

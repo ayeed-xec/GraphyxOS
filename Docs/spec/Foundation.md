@@ -358,6 +358,102 @@ are not built in F1-F9 (ADR-305). `objc4` is already on `main` from PR 16.
 | `Timer.TimerPublisher` | `Timer.TimerPublisher` | 2 | in 26.5 | Swift after F6 | pending-probe | Swift overlay; not an Objective-C class |
 | `UnitEnergy.EnergyKit` | `UnitEnergy.EnergyKit` | 1 | unknown | not built | — | Swift overlay; not an Objective-C class; no macOS availability in Apple docs; not built |
 
+## Protocol table and availability
+
+The same 27.x documentation index snapshot has 142 protocol nodes. They collapse
+to 79 protocol pages: 45 Objective-C protocols and 34 Swift-only protocol pages.
+The `27.x nodes` column counts every index occurrence, so its sum is 142 and
+every protocol node is accounted for. Availability uses the same macOS
+`introducedAt` rule: 78 pages are in 26.5 and 1 page (`ProgressManager.Property`,
+introduced in 27.0) is newer. `NSObjectProtocol` lists macOS without an
+`introducedAt` value and is treated as available in 26.5; its Objective-C
+protocol name is `NSObject` (`@protocol NSObject`). Every Objective-C protocol's
+definition library is `pending-probe`; the `foundation/classes` probe measures
+the protocol count and the image of each protocol in Foundation,
+CoreFoundation and libobjc.
+
+| Protocol | Swift name | 27.x nodes | Availability | Phase | Library | Notes |
+|---|---|---:|---|---|---|---|
+| `AttributedStringAttributeMutation` | `AttributedStringAttributeMutation` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributedStringKey` | `AttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributedStringProtocol` | `AttributedStringProtocol` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `AttributeScope` | `AttributeScope` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ContiguousBytes` | `ContiguousBytes` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `CustomLocalizedStringResourceConvertible` | `CustomLocalizedStringResourceConvertible` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `CustomNSError` | `CustomNSError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DataProtocol` | `DataProtocol` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodableAttributedStringKey` | `DecodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodableWithConfiguration` | `DecodableWithConfiguration` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DecodingConfigurationProviding` | `DecodingConfigurationProviding` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `DiscreteFormatStyle` | `DiscreteFormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodableAttributedStringKey` | `EncodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodableWithConfiguration` | `EncodableWithConfiguration` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `EncodingConfigurationProviding` | `EncodingConfigurationProviding` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `Error` | `Error` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `FormatStyle` | `FormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `LocalizedError` | `LocalizedError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `MarkdownDecodableAttributedStringKey` | `MarkdownDecodableAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `MutableDataProtocol` | `MutableDataProtocol` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.AsyncMessage` | `NotificationCenter.AsyncMessage` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.MainActorMessage` | `NotificationCenter.MainActorMessage` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NotificationCenter.MessageIdentifier` | `NotificationCenter.MessageIdentifier` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NSCacheDelegate` | — | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSCoding` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSConnectionDelegate` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSCopying` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSDecimalNumberBehaviors` | — | 3 | in 26.5 | F1 | pending-probe | — |
+| `NSDiscardableContent` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSExtensionRequestHandling` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSFastEnumeration` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSFileManagerDelegate` | `FileManagerDelegate` | 4 | in 26.5 | F4 | pending-probe | — |
+| `NSFilePresenter` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSItemProviderReading` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSItemProviderWriting` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSKeyedArchiverDelegate` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSKeyedUnarchiverDelegate` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSKeyValueObservingCustomization` | `NSKeyValueObservingCustomization` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `NSLocking` | — | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSMachPortDelegate` | — | 3 | in 26.5 | F6 | pending-probe | — |
+| `NSMetadataQueryDelegate` | — | 4 | in 26.5 | F4 | pending-probe | — |
+| `NSMutableCopying` | — | 2 | in 26.5 | F1 | pending-probe | — |
+| `NSNetServiceBrowserDelegate` | `NetServiceBrowserDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSNetServiceDelegate` | `NetServiceDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSObject` | `NSObjectProtocol` | 2 | in 26.5 | F1 | pending-probe | Objective-C Runtime module; declared `@protocol NSObject`; macOS listed without introducedAt |
+| `NSPortDelegate` | `PortDelegate` | 3 | in 26.5 | F6 | pending-probe | — |
+| `NSPredicateValidating` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSProgressReporting` | `ProgressReporting` | 2 | in 26.5 | F6 | pending-probe | — |
+| `NSSecureCoding` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSSpellServerDelegate` | — | 2 | in 26.5 | F7 | pending-probe | — |
+| `NSStreamDelegate` | `StreamDelegate` | 2 | in 26.5 | F4 | pending-probe | — |
+| `NSURLAuthenticationChallengeSender` | `URLAuthenticationChallengeSender` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDataDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLConnectionDownloadDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLDownloadDelegate` | — | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLHandleClient` | — | 1 | in 26.5 | F9 | pending-probe | — |
+| `NSURLProtocolClient` | `URLProtocolClient` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDataDelegate` | `URLSessionDataDelegate` | 4 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDelegate` | `URLSessionDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionDownloadDelegate` | `URLSessionDownloadDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionStreamDelegate` | `URLSessionStreamDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionTaskDelegate` | `URLSessionTaskDelegate` | 6 | in 26.5 | F9 | pending-probe | — |
+| `NSURLSessionWebSocketDelegate` | `URLSessionWebSocketDelegate` | 2 | in 26.5 | F9 | pending-probe | — |
+| `NSUserActivityDelegate` | — | 8 | in 26.5 | F8 | pending-probe | — |
+| `NSUserNotificationCenterDelegate` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSXMLParserDelegate` | `XMLParserDelegate` | 2 | in 26.5 | F4 | pending-probe | — |
+| `NSXPCListenerDelegate` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSXPCProxyCreating` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `ObjectiveCConvertibleAttributedStringKey` | `ObjectiveCConvertibleAttributedStringKey` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ParseableFormatStyle` | `ParseableFormatStyle` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ParseStrategy` | `ParseStrategy` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `PredicateCodableKeyPathProviding` | `PredicateCodableKeyPathProviding` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `PredicateExpression` | `PredicateExpression` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ProgressManager.Property` | `ProgressManager.Property` | 1 | newer | not built | — | Swift overlay; not an Objective-C protocol; introduced in 27.0; not built |
+| `RecoverableError` | `RecoverableError` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `ReferenceConvertible` | `ReferenceConvertible` | 1 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `SortComparator` | `SortComparator` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
+| `StandardPredicateExpression` | `StandardPredicateExpression` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
+
 ## Bridge boundary with O3
 
 PR 19 (branch `wp/objc-3-neighbours`) is the O3 work described by ADR-272. It is
@@ -471,11 +567,13 @@ exception for an `NSError` API or return `nil` without an error where Cocoa
 does not.
 
 Archives, property lists, JSON, XML and plists are hostile input. Every parser
-bounds depth, input size and collection counts; every keyed unarchiver requires
-an explicit class allow list, enforces `NSSecureCoding`, and rejects unknown or
-disallowed classes with a documented error. Decoders never allocate from an
-untrusted length without checking the remaining input. Fuzzers cover every
-parser and unarchiver, and ASan/UBSan runs are part of the phase gates.
+bounds depth, input size and collection counts without rejecting input that
+macOS accepts. Secure-coding keyed archives enforce `NSSecureCoding` and an
+explicit class allow list, and reject unknown or disallowed classes with a
+documented error; the legacy unarchiving calls without an allow list behave as
+they do on macOS (ADR-300). Decoders never allocate from an untrusted length
+without checking the remaining input. Fuzzers cover every parser and unarchiver,
+and ASan/UBSan runs are part of the phase gates.
 
 ## Test plan
 
