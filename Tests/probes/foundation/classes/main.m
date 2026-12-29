@@ -493,6 +493,21 @@ int main(int argc, char **argv)
         record_tagged("string", @"x");
         record_tagged("string-empty", @"");
         record_tagged("date", [NSDate dateWithTimeIntervalSinceReferenceDate:0]);
+
+        record_tagged("runtime-number-int", [NSNumber numberWithInt:1]);
+        record_tagged("runtime-number-longlong-small", [NSNumber numberWithLongLong:1]);
+        record_tagged("runtime-number-longlong-large", [NSNumber numberWithLongLong:INT64_MAX]);
+        record_tagged("runtime-number-double", [NSNumber numberWithDouble:2.5]);
+        record_tagged("runtime-number-bool", [NSNumber numberWithBool:YES]);
+        record_tagged("runtime-string-short", [NSString stringWithFormat:@"%s", "abc"]);
+        record_tagged("runtime-string-long",
+                      [NSString stringWithFormat:@"%s", "a string too long for one pointer"]);
+        record_tagged("runtime-string-non-ascii", [NSString stringWithFormat:@"caf%C", 0x00e9]);
+        record_tagged("runtime-date",
+                      [NSDate
+                          dateWithTimeInterval:1
+                                     sinceDate:[NSDate dateWithTimeIntervalSinceReferenceDate:0]]);
+        record_tagged("runtime-indexpath", [NSIndexPath indexPathWithIndex:1]);
     }
     return 0;
 }

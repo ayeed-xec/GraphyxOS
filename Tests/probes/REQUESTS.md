@@ -241,8 +241,12 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `nsstring-empty`, `nsstring-format`, `nsmutablestring`, `nsarray-empty`,
   `nsarray-one`, `nsmutarray`, `nsdict-empty`, `nsdict-one`, `nsmutdict`,
   `nsset-one`, `nsmutset`, `nsdata`, `nsnumber-int`, `nsindexpath`, and `tagged` for
-  each of `number-int`, `number-yes`, `number-double`, `string`, `string-empty`,
-  `date`. `image-class` lists the classes in the Foundation, CoreFoundation and
+  each of `number-int`, `number-yes`, `number-double`, `string`, `string-empty`
+  (literals, which the compiler makes constant objects), `date`, and the objects made
+  at run time `runtime-number-int`, `runtime-number-longlong-small`,
+  `runtime-number-longlong-large`, `runtime-number-double`, `runtime-number-bool`,
+  `runtime-string-short`, `runtime-string-long`, `runtime-string-non-ascii`,
+  `runtime-date` and `runtime-indexpath`. `image-class` lists the classes in the Foundation, CoreFoundation and
   libobjc images. `image-protocol` lists the protocols whose name string is in one of
   those images or starts with `NS`; `name-image` is the image holding that string,
   which can differ from the image that defines the protocol. `root` names the NSObject and
