@@ -34,5 +34,6 @@ void run_definition_tests(void);
 void run_state_tests(void);
 void run_runtime_tests(void);
 void run_jobwire_tests(void);
+void run_endpoint_tests(void);
 
 #endif

@@ -23,7 +23,22 @@ sources = [
     "src/runtime.c",
     "src/spawn.c",
     "src/jobwire.c",
+    "src/endpoint.c",
+    "src/mach.c",
 ]
+
+# The bootstrap request protocol is defined once, in libxpc; launchd builds the
+# server half from the same .defs (Docs/spec/launchd.md, L2a).
+[[generate]]
+outputs = ["bootstrap_protocol_types.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libxpc/src/bootstrap_protocol_types.h", "$out"]
+
+[[generate]]
+outputs = ["bootstrap_protocol.h", "bootstrap_protocolServer.h", "bootstrap_protocolServer.c"]
+inputs  = ["gen:bootstrap_protocol_types.h"]
+tool    = "forge"
+argv    = ["mig", "-D__MACH30__", "-I$tree/Kernel/xnu/osfmk", "-I$gen", "-header", "$gen/bootstrap_protocol.h", "-sheader", "$gen/bootstrap_protocolServer.h", "-user", "/dev/null", "-server", "$gen/bootstrap_protocolServer.c", "$tree/Libraries/libxpc/src/bootstrap_protocol.defs"]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 

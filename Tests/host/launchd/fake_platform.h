@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "endpoint.h"
 #include "launchd.h"
 #include "platform.h"
 
@@ -19,6 +20,39 @@
 #define FAKE_MAX_CHILDREN 512
 #define FAKE_MAX_SIGNALS 32
 #define FAKE_MAX_ENV 16
+#define FAKE_MAX_PORTS 512
+#define FAKE_MAX_EVENTS 256
+
+enum fake_port_kind {
+    FAKE_PORT_SERVICE,
+    FAKE_PORT_SEND,
+    FAKE_PORT_REGISTERED,
+    FAKE_PORT_NOTIFY,
+};
+
+struct fake_port {
+    bool used;
+    enum fake_port_kind kind;
+    char name[ENDPOINT_NAME_MAX];
+    uint64_t guard;
+    uint32_t root; /* SEND: slot index of its port object */
+    uint32_t messages;
+    uint32_t ext_sends;
+    bool moved;
+    pid_t holder_pid;
+    bool destroyed;
+    bool armed_destroyed;
+    bool armed_no_senders;
+    bool armed_dead_name;
+    uint32_t notify; /* SERVICE/REGISTERED root -> NOTIFY slot index + 1 */
+    uint32_t gen;
+};
+
+struct fake_event {
+    enum bootstrap_event_kind kind;
+    bootstrap_port_t port;
+    bool kernel;
+};
 
 struct fake_file {
     char path[256];
@@ -139,6 +173,10 @@ struct fake_platform {
     int initproc_spawned_calls;
     int exit_calls;
     int exit_status;
+
+    struct fake_port ports[FAKE_MAX_PORTS];
+    struct fake_event events[FAKE_MAX_EVENTS];
+    size_t nevents;
 };
 
 void fake_platform_init(struct fake_platform *f);
@@ -157,5 +195,25 @@ void fake_exit_child(struct fake_platform *f, pid_t pid, int status);
 pid_t fake_last_child(struct fake_platform *f);
 size_t fake_log_count_with(const struct fake_platform *f, const char *needle);
 size_t fake_kill_count(const struct fake_platform *f, int sig, bool group);
+
+/* Mach port model. A token is a slot index + 1; 0 is never a valid token. */
+bootstrap_port_t fake_port_find(const struct fake_platform *f, const char *name);
+bootstrap_port_t fake_send_message(struct fake_platform *f, bootstrap_port_t port);
+void fake_kill_process(struct fake_platform *f, pid_t pid);
+bootstrap_port_t fake_hold_send(struct fake_platform *f, bootstrap_port_t port);
+void fake_release_send(struct fake_platform *f, bootstrap_port_t send);
+bootstrap_port_t fake_new_registered(struct fake_platform *f, const char *name);
+int fake_deliver_reply(struct fake_platform *f, struct endpoint_domain *d,
+                       const struct endpoint_reply *rep, pid_t pid, bool ok);
+void fake_forge_notification(struct fake_platform *f, bootstrap_port_t notify,
+                             enum bootstrap_event_kind kind);
+void fake_push_event(struct fake_platform *f, enum bootstrap_event_kind kind, bootstrap_port_t port,
+                     bool kernel);
+size_t fake_live_ports(const struct fake_platform *f);
+size_t fake_event_count(const struct fake_platform *f);
+uint32_t fake_port_ext_sends(const struct fake_platform *f, bootstrap_port_t port);
+bool fake_port_is_moved(const struct fake_platform *f, bootstrap_port_t port);
+void fake_clear_events(struct fake_platform *f);
+void fake_take_messages(struct fake_platform *f, bootstrap_port_t port, uint32_t count);
 
 #endif

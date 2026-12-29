@@ -160,6 +160,12 @@ char *plist_write_xml(const struct alloc *mem, const struct plist *plist, size_t
 
 /* ---- definitions and spawn requests ---- */
 
+struct mach_service_def {
+    char name[128];
+    bool hide_until_check_in;
+    bool reset_at_close;
+};
+
 struct definition {
     char label[LABEL_MAX];
     char *program; /* absolute path of the executable */
@@ -191,6 +197,8 @@ struct definition {
     bool launch_only_once;
     uint64_t throttle_ms;
     uint64_t exit_timeout_ms; /* 0: no deadline */
+    struct mach_service_def *mach_services;
+    size_t nmach_services;
 };
 
 struct spawn_request {
@@ -238,6 +246,7 @@ struct service {
     struct service *next;
     struct definition def;
     enum state state;
+    uint64_t id; /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
 
     pid_t pid;
     pid_t pgid;
@@ -369,6 +378,8 @@ struct runtime {
     struct alloc mem;
     struct log log;
     struct domain system;
+    struct endpoint_domain *endpoints;
+    uint64_t next_service_id;
     struct timer *timers;
     bool shutting_down;
     unsigned loop_turns;

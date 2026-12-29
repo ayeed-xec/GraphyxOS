@@ -444,7 +444,17 @@ static void test_runtime_oom(void)
         fake_platform_init(&f);
         populate_dirs(&f);
         f.fail_at = fail;
-        CHECK_INT(runtime_init(&rt, &f.p, paths, 2), 0);
+        {
+            int init_result = runtime_init(&rt, &f.p, paths, 2);
+
+            if (init_result != 0) {
+                CHECK_INT(init_result, ENOMEM);
+                runtime_free(&rt);
+                CHECK_INT(f.live, 0);
+                fake_platform_free(&f);
+                continue;
+            }
+        }
         (void)runtime_load(&rt);
         a = domain_find(&rt.system, "com.test.a");
         if (a != NULL) {

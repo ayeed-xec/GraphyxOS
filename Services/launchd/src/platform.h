@@ -22,6 +22,22 @@ enum wake {
     WAKE_MESSAGE = 1u << 4,
 };
 
+/* A bootstrap port handle. 0 is none. The backend owns the real right. */
+typedef uint32_t bootstrap_port_t;
+
+enum bootstrap_event_kind {
+    BOOTSTRAP_EVENT_MESSAGE = 1, /* a message is queued on a service port */
+    BOOTSTRAP_EVENT_DESTROYED,   /* port-destroyed: receive right returned */
+    BOOTSTRAP_EVENT_NO_SENDERS,  /* the last external send right closed */
+    BOOTSTRAP_EVENT_DEAD_NAME,   /* a registered send right became dead */
+};
+
+struct bootstrap_event {
+    enum bootstrap_event_kind kind;
+    bootstrap_port_t port; /* service port token */
+    bool kernel;           /* sender is the kernel (all-zero audit token) */
+};
+
 enum dir_entry_type {
     ENTRY_FILE,
     ENTRY_LINK,
@@ -37,6 +53,8 @@ struct dir_entry {
     uint32_t mode;
     uint64_t size;
 };
+
+struct endpoint_domain;
 
 struct platform {
     void *ctx;
@@ -111,6 +129,45 @@ struct platform {
      * entry of the same name.
      */
     const char *const *(*environ)(void *ctx);
+
+    /*
+     * L2a bootstrap service ports. mach.c implements these on Mach;
+     * fake_platform.c models rights, messages and notifications for the host
+     * suite. A service port keeps launchd's send right and has one dedicated
+     * notification port created with it.
+     */
+    int (*bootstrap_port_create)(void *ctx, const char *name, uint64_t guard,
+                                 bootstrap_port_t *service_port, bootstrap_port_t *notify_port);
+    /* A notification-only port for a registered name's dead-name request. */
+    int (*bootstrap_port_notify_create)(void *ctx, uint64_t guard, bootstrap_port_t *notify_port);
+    /*
+     * Arms MACH_NOTIFY_PORT_DESTROYED and, when no_senders is set,
+     * MACH_NOTIFY_NO_SENDERS on the receive right before it moves. On error
+     * nothing is left armed.
+     */
+    int (*bootstrap_port_arm_check_in)(void *ctx, bootstrap_port_t port, bool no_senders);
+    /* Arms MACH_NOTIFY_DEAD_NAME on a send right, delivered to notify_port. */
+    int (*bootstrap_port_arm_dead_name)(void *ctx, bootstrap_port_t send,
+                                        bootstrap_port_t notify_port);
+    /* Copies a send right for a look-up reply; release_send drops one. */
+    int (*bootstrap_port_copy_send)(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_send);
+    void (*bootstrap_port_release_send)(void *ctx, bootstrap_port_t send);
+    /*
+     * Releases the endpoint's port: for a service port its receive right,
+     * inserted send right and notification port; for a registered name its
+     * send right.
+     */
+    void (*bootstrap_port_release)(void *ctx, bootstrap_port_t port);
+    void (*bootstrap_port_notify_release)(void *ctx, bootstrap_port_t notify_port);
+    int (*bootstrap_port_has_messages)(void *ctx, bootstrap_port_t port);
+    /* External send rights held by clients (not launchd's own). */
+    uint32_t (*bootstrap_port_send_count)(void *ctx, bootstrap_port_t port);
+    /* Reads the service name a notification port/right carries. */
+    int (*bootstrap_port_service_name)(void *ctx, bootstrap_port_t port, char *name, size_t cap);
+    /* Pops at most one drained Mach event; 1 for an event, 0 when none. */
+    int (*next_bootstrap_event)(void *ctx, struct bootstrap_event *event);
+    /* Binds the domain that owns the service ports; NULL on shutdown. */
+    void (*bootstrap_attach)(void *ctx, struct endpoint_domain *domain);
 };
 
 static inline struct alloc platform_alloc(const struct platform *p)
