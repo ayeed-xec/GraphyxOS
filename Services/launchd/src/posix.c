@@ -458,7 +458,7 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
                 *woken |= WAKE_CHILD;
             }
         }
-        else if (ev[i].filter == EVFILT_READ) {
+        else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
             channel_event(&ev[i]);
             *woken |= WAKE_SOCKET;
         }
@@ -496,16 +496,18 @@ static int spawn_proc_type(enum process_type type)
 
 #define POSIX_MAX_CHANNELS 64
 #define POSIX_CHANNEL_BUFFER 128
-#define POSIX_CHANNEL_WRITE_TIMEOUT_MS 5000
-#define POSIX_CHANNEL_WAIT_MS 5000
 #define POSIX_PENDING_FAILURES 2048
 
 struct job_channel {
     bool used;
+    bool watching_write;
     pid_t pid;
     int fd;
     unsigned char buffer[POSIX_CHANNEL_BUFFER];
     size_t length;
+    unsigned char *out;
+    size_t out_length;
+    size_t out_offset;
 };
 
 struct pending_failure {
@@ -582,6 +584,24 @@ static int failure_take(pid_t pid, enum jobwire_step *step, int *error)
     return 0;
 }
 
+static void channel_release(struct job_channel *ch)
+{
+    if (ch->out != NULL) {
+        wire_mem.free(NULL, ch->out);
+        ch->out = NULL;
+    }
+    if (ch->fd >= 0) {
+        (void)close(ch->fd);
+    }
+    ch->used = false;
+    ch->watching_write = false;
+    ch->fd = -1;
+    ch->pid = 0;
+    ch->length = 0;
+    ch->out_length = 0;
+    ch->out_offset = 0;
+}
+
 static void channel_finish(size_t slot)
 {
     struct job_channel *ch = &channels[slot];
@@ -596,11 +616,10 @@ static void channel_finish(size_t slot)
         }
         failure_add(ch->pid, step, error);
     }
-    close(ch->fd);
-    ch->used = false;
-    ch->fd = -1;
-    ch->pid = 0;
-    ch->length = 0;
+    else if (ch->out != NULL) {
+        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, EPIPE);
+    }
+    channel_release(ch);
 }
 
 static void channel_read(size_t slot)
@@ -634,6 +653,57 @@ static void channel_read(size_t slot)
     }
 }
 
+static void channel_write(size_t slot)
+{
+    struct job_channel *ch = &channels[slot];
+
+    while (ch->out != NULL && ch->out_offset < ch->out_length) {
+        ssize_t n = write(ch->fd, ch->out + ch->out_offset, ch->out_length - ch->out_offset);
+
+        if (n > 0) {
+            ch->out_offset += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (!ch->watching_write) {
+                struct kevent ev;
+
+                EV_SET(&ev, (uintptr_t)ch->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0,
+                       (void *)(uintptr_t)slot);
+                if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
+                    failure_add(ch->pid, JOBWIRE_STEP_REQUEST, errno);
+                    (void)kill(ch->pid, SIGKILL);
+                    channel_release(ch);
+                    return;
+                }
+                ch->watching_write = true;
+            }
+            return;
+        }
+        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, n < 0 ? errno : EIO);
+        (void)kill(ch->pid, SIGKILL);
+        channel_release(ch);
+        return;
+    }
+    if (ch->out != NULL) {
+        wire_mem.free(NULL, ch->out);
+        ch->out = NULL;
+    }
+    ch->out_length = 0;
+    ch->out_offset = 0;
+    if (ch->watching_write) {
+        struct kevent ev;
+
+        EV_SET(&ev, (uintptr_t)ch->fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        (void)kevent(state.kq, &ev, 1, NULL, 0, NULL);
+        ch->watching_write = false;
+    }
+    (void)shutdown(ch->fd, SHUT_WR);
+}
+
 static void channel_event(const struct kevent *ev)
 {
     size_t slot = (size_t)(uintptr_t)ev->udata;
@@ -644,10 +714,15 @@ static void channel_event(const struct kevent *ev)
     if (!channels[slot].used || channels[slot].fd != (int)ev->ident) {
         return;
     }
-    channel_read(slot);
+    if (ev->filter == EVFILT_WRITE) {
+        channel_write(slot);
+    }
+    else {
+        channel_read(slot);
+    }
 }
 
-static int channel_reserve(pid_t pid, int fd)
+static int channel_reserve(pid_t pid, int fd, unsigned char *out, size_t out_length)
 {
     size_t i;
 
@@ -656,75 +731,27 @@ static int channel_reserve(pid_t pid, int fd)
             struct kevent ev;
 
             channels[i].used = true;
+            channels[i].watching_write = false;
             channels[i].pid = pid;
             channels[i].fd = fd;
             channels[i].length = 0;
+            channels[i].out = out;
+            channels[i].out_length = out_length;
+            channels[i].out_offset = 0;
             EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, (void *)(uintptr_t)i);
             if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
                 channels[i].used = false;
                 channels[i].fd = -1;
                 channels[i].pid = 0;
+                channels[i].out = NULL;
+                channels[i].out_length = 0;
+                channels[i].out_offset = 0;
                 return -1;
             }
-            return 0;
+            return (int)i;
         }
     }
     return -1;
-}
-
-static void channel_pump(int timeout_ms)
-{
-    struct kevent ev[16];
-    struct timespec ts;
-    struct timespec *tsp = NULL;
-    int n;
-    int i;
-
-    if (timeout_ms >= 0) {
-        ts.tv_sec = timeout_ms / 1000;
-        ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
-        tsp = &ts;
-    }
-    n = kevent(state.kq, NULL, 0, ev, 16, tsp);
-    if (n <= 0) {
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        if (ev[i].filter == EVFILT_READ) {
-            channel_event(&ev[i]);
-        }
-        else if (ev[i].filter == EVFILT_SIGNAL) {
-            int sig = (int)ev[i].ident;
-
-            if (state.nsigs < SIG_QUEUE_MAX) {
-                state.signals[state.nsigs++] = sig;
-            }
-        }
-    }
-}
-
-static int channel_await_slot(pid_t pid, int fd)
-{
-    uint64_t deadline = posix_clock_monotonic(NULL) + POSIX_CHANNEL_WAIT_MS;
-
-    if (channel_reserve(pid, fd) == 0) {
-        return 0;
-    }
-    for (;;) {
-        uint64_t now = posix_clock_monotonic(NULL);
-        uint64_t left;
-        int slice;
-
-        if (now >= deadline) {
-            return -1;
-        }
-        left = deadline - now;
-        slice = left > 50 ? 50 : (int)left;
-        channel_pump(slice);
-        if (channel_reserve(pid, fd) == 0) {
-            return 0;
-        }
-    }
 }
 
 static void channel_remove(pid_t pid)
@@ -733,11 +760,7 @@ static void channel_remove(pid_t pid)
 
     for (i = 0; i < POSIX_MAX_CHANNELS; i++) {
         if (channels[i].used && channels[i].pid == pid) {
-            close(channels[i].fd);
-            channels[i].used = false;
-            channels[i].fd = -1;
-            channels[i].pid = 0;
-            channels[i].length = 0;
+            channel_release(&channels[i]);
             return;
         }
     }
@@ -920,20 +943,14 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         wire_mem.free(NULL, bytes);
         return r;
     }
-    if (channel_await_slot(*pid, sv[0]) != 0) {
+    r = channel_reserve(*pid, sv[0], bytes, length);
+    if (r < 0) {
         (void)kill(*pid, SIGKILL);
-        close(sv[0]);
+        (void)close(sv[0]);
         wire_mem.free(NULL, bytes);
         return EMFILE;
     }
-    r = jobwire_write_deadline(sv[0], bytes, length, POSIX_CHANNEL_WRITE_TIMEOUT_MS);
-    wire_mem.free(NULL, bytes);
-    if (r != 0) {
-        (void)kill(*pid, SIGKILL);
-        channel_remove(*pid);
-        return r;
-    }
-    (void)shutdown(sv[0], SHUT_WR);
+    channel_write((size_t)r);
     return 0;
 }
 

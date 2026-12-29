@@ -176,8 +176,11 @@ gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
 per key (key, soft/hard flags, two `i64`), nice. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
 allocation. The parent end carries `SO_NOSIGPIPE` so an early xpcproxy exit
-cannot kill process 1; launchd writes the request non-blocking with a 5-second
-deadline and fails the spawn with `ETIMEDOUT` if xpcproxy never reads it.
+cannot kill process 1. Launchd queues the request on the channel and writes
+what the non-blocking socket accepts at once; if the socket buffer is full it
+keeps the remaining bytes and finishes the write, then shuts down its write
+side, when kqueue reports `EVFILT_WRITE`, so a slow xpcproxy never blocks
+process 1.
 
 xpcproxy applies steps in this order, each failure reported at that step:
 request read/decode, RootDirectory (`chroot` then `chdir("/")`),
@@ -185,8 +188,10 @@ WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
 each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
 root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
 with `O_CREAT|O_APPEND`, mode 0644, every open with `O_NOCTTY` so a session
-leader job cannot take the console as its controlling terminal, duped to
-0/1/2), groups (`setgid`, then
+leader job cannot take the console as its controlling terminal; each source
+is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
+0/1/2 replaces a different descriptor and clears close-on-exec), groups
+(`setgid`, then
 `initgroups` for a named user or `setgroups(0, NULL)`), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
 needed first and dropped last; the job's own code never runs as root. User
@@ -203,8 +208,8 @@ jobs hold no channel and the 64-entry channel table is not a limit on jobs
 to EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
 errno)` and never as an exit; a record that does not parse is failure at step
 `request` with `EPROTO`; a channel with no record returns the normal exit. If
-all 64 channels stay busy until a five-second wait expires the spawn fails
-with `EMFILE`.
+all 64 channels are busy when a job is spawned, that spawn fails with `EMFILE`
+rather than waiting.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, park in a pause loop instead of exiting. The event loop
