@@ -8,9 +8,14 @@
 static pthread_key_t handlerKey;
 static pthread_once_t handlerOnce = PTHREAD_ONCE_INIT;
 
+static void ReleaseHandler(void *handler)
+{
+    [(NSAssertionHandler *)handler release];
+}
+
 static void MakeHandlerKey(void)
 {
-    pthread_key_create(&handlerKey, NULL);
+    pthread_key_create(&handlerKey, ReleaseHandler);
 }
 
 @implementation NSAssertionHandler

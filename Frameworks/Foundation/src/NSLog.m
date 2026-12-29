@@ -11,67 +11,81 @@
 
 extern const char **_CFGetProgname(void);
 
-static void NSLogWrite(NSString *message)
+/* The date, the program, the process and the thread. Gives the length. */
+static size_t FormatPrefix(char *buffer, size_t size)
 {
-    CFStringRef cfMessage = _NSCreateCFString(message);
-    CFIndex maximum =
-        CFStringGetMaximumSizeForEncoding(CFStringGetLength(cfMessage), kCFStringEncodingUTF8) + 1;
-    char *buffer = (char *)malloc((size_t)maximum);
-    if (buffer == NULL) {
-        CFRelease(cfMessage);
-        return;
-    }
-    if (!CFStringGetCString(cfMessage, buffer, maximum, kCFStringEncodingUTF8)) {
-        free(buffer);
-        CFRelease(cfMessage);
-        return;
-    }
-    CFRelease(cfMessage);
-
+    const char *const name = *_CFGetProgname();
     struct timeval now;
-    gettimeofday(&now, NULL);
     struct tm local;
+    uint64_t thread = 0;
+    long offset;
+    int length;
+
+    gettimeofday(&now, NULL);
     localtime_r(&now.tv_sec, &local);
-    char stamp[64];
-    long offset = local.tm_gmtoff;
-    char sign = offset < 0 ? '-' : '+';
-    long absoluteOffset = offset < 0 ? -offset : offset;
-    snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d:%02d.%06d%c%02ld%02ld",
-             local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
-             local.tm_sec, (int)now.tv_usec, sign, absoluteOffset / 3600,
-             (absoluteOffset % 3600) / 60);
+    offset = labs(local.tm_gmtoff) / 60;
+    pthread_threadid_np(NULL, &thread);
+    length = snprintf(
+        buffer, size, "%04d-%02d-%02d %02d:%02d:%02d.%06d%c%02ld%02ld %.255s[%d:%llu] ",
+        local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
+        local.tm_sec, (int)now.tv_usec, local.tm_gmtoff < 0 ? '-' : '+', offset / 60, offset % 60,
+        name != NULL ? name : "unknown", (int)getpid(), (unsigned long long)thread);
+    return length < 0 ? 0 : (size_t)length;
+}
 
-    const char *name = *_CFGetProgname();
-    if (name == NULL) {
-        name = "unknown";
+/*
+ * A line goes to the file in one piece if it fits the buffer, and in several while the file is
+ * locked if not: no memory has to be found for it. A lone surrogate becomes a question mark.
+ */
+static void WriteLine(CFStringRef message)
+{
+    char buffer[4096];
+    size_t used = FormatPrefix(buffer, sizeof(buffer));
+    CFRange rest = CFRangeMake(0, CFStringGetLength(message));
+
+    flockfile(stderr);
+    while (rest.length > 0) {
+        CFIndex bytes = 0, converted;
+
+        /* Less room than this may be too little for the next character. */
+        if (sizeof(buffer) - used < 8) {
+            fwrite(buffer, 1, used, stderr);
+            used = 0;
+        }
+        converted =
+            CFStringGetBytes(message, rest, kCFStringEncodingUTF8, 0, false, (UInt8 *)buffer + used,
+                             (CFIndex)(sizeof(buffer) - 1 - used), &bytes);
+        used += (size_t)bytes;
+        if (converted == 0) {
+            buffer[used++] = '?';
+            converted = 1;
+        }
+        rest.location += converted;
+        rest.length -= converted;
     }
-    char prefix[160];
-    snprintf(prefix, sizeof(prefix), "%s %s[%d:%lu] ", stamp, name, (int)getpid(),
-             (unsigned long)pthread_self());
-
-    fprintf(stderr, "%s%s\n", prefix, buffer);
+    buffer[used++] = '\n';
+    fwrite(buffer, 1, used, stderr);
     fflush(stderr);
-    free(buffer);
+    funlockfile(stderr);
 }
 
 void NSLogv(NSString *format, va_list args)
 {
-    if (format == nil) {
+    CFStringRef message;
+
+    if (format == nil)
         return;
-    }
-    CFStringRef cfFormat = _NSCreateCFString(format);
-    CFStringRef message =
-        CFStringCreateWithFormatAndArguments(kCFAllocatorDefault, NULL, cfFormat, args);
-    CFRelease(cfFormat);
-    if (message != NULL) {
-        NSLogWrite((NSString *)message);
-        CFRelease(message);
-    }
+    message = _NSCreateStringWithFormat(format, args);
+    if (message == NULL)
+        return;
+    WriteLine(message);
+    CFRelease(message);
 }
 
 void NSLog(NSString *format, ...)
 {
     va_list arguments;
+
     va_start(arguments, format);
     NSLogv(format, arguments);
     va_end(arguments);

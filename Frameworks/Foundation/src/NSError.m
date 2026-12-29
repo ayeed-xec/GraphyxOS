@@ -5,7 +5,7 @@
 
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
-#include <string.h>
+#include <dispatch/dispatch.h>
 
 NSErrorDomain const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
 NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
@@ -23,10 +23,10 @@ NSErrorUserInfoKey const NSFilePathErrorKey = @"NSFilePath";
 NSErrorUserInfoKey const NSStringEncodingErrorKey = @"NSStringEncoding";
 NSErrorUserInfoKey const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 
-@protocol _NSDictionaryLookup <NSObject>
-- (id)objectForKey:(id)key;
-@end
-
+/*
+ * CFError.c makes the texts of an NSError too: it reads the error through the accessors below,
+ * and knows what the POSIX and Mach domains call their codes.
+ */
 @interface NSError () {
     NSString *_domain;
     NSInteger _code;
@@ -34,25 +34,42 @@ NSErrorUserInfoKey const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 }
 @end
 
+/* Every error without user information has this one. It becomes an NSDictionary when Foundation
+   has the class. */
+static NSDictionary *EmptyDictionary(void)
+{
+    static dispatch_once_t once;
+    static CFDictionaryRef empty;
+
+    dispatch_once(&once, ^{
+      empty = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                 &kCFTypeDictionaryValueCallBacks);
+    });
+    return (NSDictionary *)empty;
+}
+
+static id UserInfoValue(NSError *error, NSString *key)
+{
+    return (id)CFDictionaryGetValue((CFDictionaryRef)[error userInfo], (CFStringRef)key);
+}
+
 @implementation NSError
 
 - (instancetype)initWithDomain:(NSErrorDomain)domain
                           code:(NSInteger)code
                       userInfo:(nullable NSDictionary *)dict
 {
-    self = [super init];
-    if (self == nil) {
+    if ((self = [super init]) == nil)
         return nil;
-    }
     if (domain == nil) {
         [self release];
-        [NSException raise:NSInvalidArgumentException
-                    format:@"*** -[NSError initWithDomain:code:userInfo:]: nil argument"];
-        return nil;
+        _NSRaise(NSInvalidArgumentException, @"*** -[NSError %s]: nil domain", sel_getName(_cmd));
     }
     _domain = [domain copy];
     _code = code;
-    _userInfo = [(id)dict retain];
+    _userInfo = dict == nil ? [(id)EmptyDictionary() retain]
+                            : (NSDictionary *)CFDictionaryCreateCopy(kCFAllocatorDefault,
+                                                                     (CFDictionaryRef)dict);
     return self;
 }
 
@@ -66,7 +83,7 @@ NSErrorUserInfoKey const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 - (void)dealloc
 {
     [_domain release];
-    [_userInfo release];
+    [(id)_userInfo release];
     [super dealloc];
 }
 
@@ -80,146 +97,73 @@ NSErrorUserInfoKey const NSDebugDescriptionErrorKey = @"NSDebugDescription";
     return _code;
 }
 
-- (nullable NSDictionary *)userInfo
+/* An error of a subclass that does not call the initializer above has an empty one as well. */
+- (NSDictionary *)userInfo
 {
-    return _userInfo;
+    return _userInfo != nil ? _userInfo : EmptyDictionary();
 }
 
-- (id)objectForKey:(id)key
+- (NSString *)localizedDescription
 {
-    if (_userInfo == nil) {
-        return nil;
-    }
-    return [(id<_NSDictionaryLookup>)_userInfo objectForKey:key];
-}
-
-- (nullable NSString *)localizedDescription
-{
-    NSString *description = [self objectForKey:NSLocalizedDescriptionKey];
-    if (description != nil) {
-        return description;
-    }
-    return [NSString stringWithFormat:@"The operation couldn\u2019t be completed. (%@ error %ld.)",
-                                      _domain, (long)_code];
+    return (NSString *)CFAutorelease(_CFErrorCreateLocalizedDescription((CFErrorRef)self));
 }
 
 - (nullable NSString *)localizedFailureReason
 {
-    return [self objectForKey:NSLocalizedFailureReasonErrorKey];
+    return [(NSString *)_CFErrorCreateLocalizedFailureReason((CFErrorRef)self) autorelease];
 }
 
 - (nullable NSString *)localizedRecoverySuggestion
 {
-    return [self objectForKey:NSLocalizedRecoverySuggestionErrorKey];
+    return [(NSString *)_CFErrorCreateLocalizedRecoverySuggestion((CFErrorRef)self) autorelease];
 }
 
 - (nullable NSArray *)localizedRecoveryOptions
 {
-    return [self objectForKey:NSLocalizedRecoveryOptionsErrorKey];
+    return UserInfoValue(self, NSLocalizedRecoveryOptionsErrorKey);
 }
 
 - (nullable id)recoveryAttempter
 {
-    return [self objectForKey:NSRecoveryAttempterErrorKey];
+    return UserInfoValue(self, NSRecoveryAttempterErrorKey);
 }
 
 - (nullable NSString *)helpAnchor
 {
-    return [self objectForKey:NSHelpAnchorErrorKey];
-}
-
-- (NSError *)errorByAddingUserInfo:(NSDictionary *)userInfo
-{
-    if (_userInfo == nil) {
-        return [NSError errorWithDomain:_domain code:_code userInfo:userInfo];
-    }
-    return [NSError errorWithDomain:_domain
-                               code:_code
-                           userInfo:userInfo != nil ? userInfo : _userInfo];
-}
-
-- (NSError *)errorWithUserInfo:(nullable NSDictionary *)userInfo
-{
-    return [NSError errorWithDomain:_domain code:_code userInfo:userInfo];
+    return UserInfoValue(self, NSHelpAnchorErrorKey);
 }
 
 - (NSString *)description
 {
-    CFMutableStringRef text = CFStringCreateMutable(kCFAllocatorDefault, 0);
-    CFStringAppendFormat(text, NULL, CFSTR("Error Domain=%@ Code=%ld \"%@\""), (CFStringRef)_domain,
-                         (long)_code, (CFStringRef)[self localizedDescription]);
-    if (_userInfo != nil) {
-        CFStringAppend(text, CFSTR(" UserInfo={"));
-        BOOL first = YES;
-        NSString *keys[] = {
-            NSLocalizedRecoverySuggestionErrorKey,
-            NSLocalizedDescriptionKey,
-            NSLocalizedFailureReasonErrorKey,
-            NSDebugDescriptionErrorKey,
-            NSFilePathErrorKey,
-            NSLocalizedRecoveryOptionsErrorKey,
-            NSHelpAnchorErrorKey,
-            NSStringEncodingErrorKey,
-            NSRecoveryAttempterErrorKey,
-            NSUnderlyingErrorKey,
-        };
-        for (NSUInteger index = 0; index < sizeof(keys) / sizeof(keys[0]); index++) {
-            id value = [self objectForKey:keys[index]];
-            if (value == nil) {
-                continue;
-            }
-            if (!first) {
-                CFStringAppend(text, CFSTR(", "));
-            }
-            first = NO;
-            CFStringRef description;
-            if (index == sizeof(keys) / sizeof(keys[0]) - 1) {
-                description =
-                    CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%p {%@}"),
-                                             (void *)value, (CFStringRef)[value description]);
-            }
-            else {
-                description = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@"),
-                                                       (CFStringRef)[value description]);
-            }
-            CFStringAppendFormat(text, NULL, CFSTR("%@=%@"), (CFStringRef)keys[index], description);
-            CFRelease(description);
-        }
-        CFStringAppend(text, CFSTR("}"));
-    }
-    return (NSString *)CFAutorelease(text);
+    return (NSString *)CFAutorelease(_CFErrorCreateDebugDescription((CFErrorRef)self));
 }
 
 - (BOOL)isEqual:(nullable id)object
 {
-    if (object == self) {
+    NSError *const other = object;
+
+    if (object == self)
         return YES;
-    }
-    if (object == nil || ![object isKindOfClass:[NSError class]]) {
-        return NO;
-    }
-    NSError *other = (NSError *)object;
-    if (_code != other->_code || ![_domain isEqualToString:other->_domain]) {
-        return NO;
-    }
-    if (_userInfo == other->_userInfo) {
-        return YES;
-    }
-    if (_userInfo == nil || other->_userInfo == nil) {
-        return NO;
-    }
-    return [(id)_userInfo isEqual:(id)other->_userInfo];
+    return [object isKindOfClass:[NSError class]] && [self code] == [other code] &&
+           [[self domain] isEqualToString:[other domain]] &&
+           CFEqual((CFDictionaryRef)[self userInfo], (CFDictionaryRef)[other userInfo]);
 }
 
 - (NSUInteger)hash
 {
-    return [_domain hash] ^ (NSUInteger)_code;
+    return [[self domain] hash] + (NSUInteger)[self code];
 }
 
+- (CFTypeID)_cfTypeID
+{
+    return CFErrorGetTypeID();
+}
+
+/* An error does not change. */
 - (id)copyWithZone:(nullable NSZone *)zone
 {
     (void)zone;
-    return [[NSError alloc] initWithDomain:_domain code:_code userInfo:_userInfo];
+    return [self retain];
 }
 
 @end

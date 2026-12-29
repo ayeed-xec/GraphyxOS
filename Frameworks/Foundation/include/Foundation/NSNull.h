@@ -8,7 +8,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSNull : NSObject <NSCopying, NSMutableCopying>
+@interface NSNull : NSObject <NSCopying>
 + (NSNull *)null;
 @end
 
