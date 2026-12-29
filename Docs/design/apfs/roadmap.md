@@ -71,7 +71,8 @@ only when its section 6 checks pass in CI.
   - [x] P2a `Tests/host/apfs_crash` (ADR-215): each write lost, kept and torn, random parts,
     every tear of a superblock, cuts one after the other, a full container, and an inspection
     that accounts for every block without the library's readers. Longer runs every night.
-  - [ ] P2b Apple's `fsck_apfs -n` and mount accept the sample of cut disks on macOS CI.
+  - [x] P2b Apple's `fsck_apfs -n` and mount accept the sample of cut disks on macOS CI: all 24
+    on macOS 15.8.3, the 12 that were written on after the cut among them.
   - [ ] P2c The workload has attributes and container objects. Files, clones and snapshots join it
     with P4 to P6.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
