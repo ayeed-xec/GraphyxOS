@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "skylight_router"
+kind = "script"
+run = "bash Tests/host/skylight_router/run.sh"
+expect = "skylight_router: 4625 checks, 0 failed"
