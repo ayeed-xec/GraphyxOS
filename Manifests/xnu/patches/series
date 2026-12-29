@@ -34,5 +34,6 @@ mockfs-memdev-4k-pages
 mockfs-only-macho
 development-iokit-tests
 arm64-virtboard
+arm64-network-vlan
 stop-under-the-signal-lock
 sigsuspend-waits-for-a-signal

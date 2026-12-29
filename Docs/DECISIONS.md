@@ -5265,3 +5265,73 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
+
+**Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
+pinned, write the controller against its public specification, keep the hardware core free of
+the kernel, and prove it on the host before booting. The network stack needs the same, and the
+kernel already builds the BSD stack.
+
+*What the kernel has.* xnu-12377.121.6 builds `INET` (which selects `SOCKETS`, `NETWORKING`,
+`ether`, `loop`, `bpfilter`), IPv6 under `INET`, `SKYWALK` on both architectures, and `VLAN` on
+x86_64 only (`Kernel/xnu/config/MASTER`, `MASTER.x86_64`, `MASTER.arm64`, `Kernel/make.sh`).
+What is missing is the family that owns `IONetworkController`/`IOEthernetController`, an
+Ethernet controller driver, and the arm64 `VLAN` selector (`Docs/spec/network.md`).
+
+*Decision.*
+
+- Vendor `IONetworkingFamily-188` whole and pinned in `Kernel/Extensions/IONetworkingFamily`:
+  the newest published tag (commit `bb910e2b458939f6b1f53c0fa6907f258b431ea4`, tree
+  `260787527188b4b361d69083cf26a44a7140b7f5`), from the Darwin 25 line that xnu-12377 belongs
+  to. Its 32 source files carry an APSL-1.1 header and its root `APPLE_LICENSE` is APSL-2.0;
+  both are allowed by `Tools/ci/licence-policy.txt`, and no other licence appears in the tree.
+  `Kernel/families.sh` builds it for both architectures. This is the build-versus-buy choice:
+  Apple's family gives macOS's class contract, properties, statistics and `en0` naming; a
+  minimal stack of our own would diverge from every userland tool that does `ioctl(SIOCGIF*)`.
+- Enable `vlan` in arm64's network configuration with the patch `arm64-network-vlan`, in the
+  kernel configuration layer where the gap is. Other x86_64-only networking options
+  (`bond`, `gif`, `stf`, `sendpipe`, `MULTIPATH`, `remote_vif`) stay as they are: the driver
+  does not need them and changing them is outside this step.
+- Write `IO82574L.kext` from Intel's published 82574L datasheet only (no Linux or BSD driver
+  source), split as IONVMeFamily is:
+  - `e82574.{h,c}` is the hardware core. It knows registers, descriptors, DMA rings, MSI-X,
+    checksum/VLAN offload, multicast/promiscuous filters, interrupt moderation, reset, watchdog
+    and removal; it talks to the card only through host callbacks, so host tests can put a
+    model behind it.
+  - `IO82574LController` is an `IOEthernetController` around the core: PCI match
+    `0x8086:0x10D3`, BAR0, MSI-X source, DMA allocation, `IONetworkInterface`, medium and link
+    state, `outputPacket`, receive delivery, multicast/promiscuous/offload hooks, watchdog and
+    teardown.
+- Treat the card as untrusted: every length, index and status bit is validated; a bad
+  descriptor drops one packet and is counted; a hang is recovered by reset after its deadline;
+  a removed card fails every entry point instead of blocking.
+- Verify on the host against a model of the card (wrong lengths, reordered completions, hang,
+  reset, removed card) under ASan/UBSan with clang and gcc-14 `-Werror`, plus a receive fuzzer;
+  then boot both architectures and show `en0` with the EEPROM MAC and link state.
+
+*Components and flows.* `IO82574LController` <-> `e82574` core <-> PCI BAR0/descriptors <->
+82574L; received frames go `IONetworkInterface::inputPacket` into the xnu `dlil` stack (IPv4/IPv6,
+BPF, Skywalk); transmitted frames come from `dlil` through `outputPacket` to the core's TX ring.
+Failure boundaries: a bad ring entry affects one frame; a hung TX ring affects the interface
+until the watchdog resets it; a vanished device ends the interface; a missing MSI-X capability
+fails `start()` with a logged reason.
+
+*Consequences.* Both architectures get `en0` through Apple's family without changing the BSD
+stack. Vendoring adds APSL-1.1 code under `Kernel/Extensions`, fingerprinted by the licence
+gate. The host suite pins descriptor bounds and state transitions, but timing against real
+silicon is not proven; QEMU `e1000e` boot is the remaining proof. Part 2 (ping, TCP, UDP,
+100 MB transfer and speed) builds on the same rings and offloads.
+
+*Alternatives considered.* A driver-glue inside xnu `bsd/dev` without IONetworkingFamily: no
+registry, no interface objects, and userland `ifconfig`/`netstat` expectations break. Using the
+virtio-net device: smaller, but virtual-only; the 82574L is a real PCIe card and QEMU's default
+`e1000e`. Porting Linux `e1000e` or FreeBSD `em`: forbidden by the clean-room rule and would
+import a much larger state machine than part 1 needs.
+
+*Riskiest assumption first.* That a datasheet-derived core and a model of the 82574L agree on
+descriptor layout, ring ownership and MSI-X cause handling; the host model suite is the first
+proof, and booting QEMU `e1000e` is the second.
+
+*Not yet (part 2).* Ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
+checksum offload validation against real packets.
