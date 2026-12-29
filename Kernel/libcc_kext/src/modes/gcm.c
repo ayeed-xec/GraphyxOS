@@ -286,14 +286,27 @@ static void gcm_counter_batch(unsigned char *out, size_t batch,
 }
 #endif
 
-/* dst = src XOR keystream. nbytes is a whole number of GCM blocks, so the
- * byte tail below is never reached from gcm_crypt; the sixteen-byte loop does
- * what the eight-byte one did, four vectors per step and all loads ahead of
- * the stores so an in-place call stays correct. SSE2 is the x86_64 baseline,
- * and a 32-byte AVX2 version measured slower here than this one. */
+/* dst = src XOR keystream. nbytes is a whole number of GCM blocks. */
+static void gcm_xor_scalar(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                           size_t nbytes)
+{
+    for (size_t i = 0; i < nbytes; i += 8) {
+        uint64_t a, b, k;
+
+        memcpy(&a, src + i, sizeof(a));
+        memcpy(&k, ks + i, sizeof(k));
+        b = a ^ k;
+        memcpy(dst + i, &b, sizeof(b));
+    }
+}
+
 #ifdef GCM_X86
-static void gcm_xor(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
-                    size_t nbytes)
+/* The byte tail is never reached from gcm_crypt; the sixteen-byte loop does
+ * what the eight-byte one does, four vectors per step and all loads ahead of
+ * the stores so an in-place call stays correct. A 32-byte AVX2 version
+ * measured slower here than this one. */
+static void gcm_xor_vector(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                           size_t nbytes)
 {
     size_t i = 0;
 
@@ -322,18 +335,23 @@ static void gcm_xor(unsigned char *dst, const unsigned char *src, const unsigned
         dst[i] = (unsigned char)(src[i] ^ ks[i]);
     }
 }
+
+/* Every x86_64 CPU has SSE2, but the kernel may not use it (ADR-680), so this
+ * asks like all other vector code. */
+static void gcm_xor(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                    size_t nbytes)
+{
+    if (gcm_have_ssse3()) {
+        gcm_xor_vector(dst, src, ks, nbytes);
+        return;
+    }
+    gcm_xor_scalar(dst, src, ks, nbytes);
+}
 #else
 static void gcm_xor(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
                     size_t nbytes)
 {
-    for (size_t i = 0; i < nbytes; i += 8) {
-        uint64_t a, b, k;
-
-        memcpy(&a, src + i, sizeof(a));
-        memcpy(&k, ks + i, sizeof(k));
-        b = a ^ k;
-        memcpy(dst + i, &b, sizeof(b));
-    }
+    gcm_xor_scalar(dst, src, ks, nbytes);
 }
 #endif
 
