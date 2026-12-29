@@ -102,7 +102,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// Signs the file and returns the hash of its code directory, which is what a
 /// trust cache lists.
 pub fn sign_and_hash(path: &Path, identifier: &str) -> Result<String, String> {
-    sign(path, Some(identifier), None)?;
+    sign_and_hash_entitled(path, identifier, None)
+}
+
+/// Signs the file with an entitlements plist, which the code directory covers
+/// in special slot -5, and returns the hash of that code directory.
+pub fn sign_and_hash_entitled(
+    path: &Path,
+    identifier: &str,
+    entitlements: Option<&[u8]>,
+) -> Result<String, String> {
+    sign(path, Some(identifier), entitlements)?;
     cdhash_of(path)
 }
 

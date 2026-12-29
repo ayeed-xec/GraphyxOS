@@ -110,6 +110,20 @@ ent_size=$(wc -c <"$dir/ent")
 expect_ok "tamper entitlements" "$mkmacho" tamper "$dir/ent" "$((ent_size - 3))"
 expect_fail "verify refuses altered entitlements" "$FORGE" codesign --verify "$dir/ent"
 expect_contains "verify says the entitlements are altered" "entitlements"
+expect_ok "fixture without entitlements" "$mkmacho" "$dir/plain" 0x1000
+expect_ok "sign without entitlements" "$FORGE" codesign --identifier org.graphyx.plain "$dir/plain"
+expect_ok "verify plain" "$FORGE" codesign --verify "$dir/plain"
+case $out in
+*"with entitlements"*) bad "verify claims a plain program carries entitlements: $out" ;;
+*) ok ;;
+esac
+expect_ok "fixture for wrong hash" "$mkmacho" "$dir/wronghash" 0x1000
+printf '<plist><dict><key>kk</key><true/></dict></plist>' >"$dir/wrong.plist"
+expect_ok "sign for wrong-hash case" "$FORGE" codesign --entitlements "$dir/wrong.plist" "$dir/wronghash"
+wh_size=$(wc -c <"$dir/wronghash")
+expect_ok "swap entitlements for a same-length blob" "$mkmacho" tamper "$dir/wronghash" "$((wh_size - 16))"
+expect_fail "verify refuses a same-length wrong-hash entitlements blob" "$FORGE" codesign --verify "$dir/wronghash"
+expect_contains "wrong-hash refusal names the entitlements" "entitlements"
 
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"

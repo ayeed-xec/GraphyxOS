@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "ed25519.h"
+#include "entitlements_xml.h"
 #include "trustcache.h"
 
 extern void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message_length,
@@ -315,11 +316,320 @@ static void test_key_ring(void)
           "empty ring refuses everything");
 }
 
+/* Entitlements XML reader: a signed blob is untrusted input. */
+static uint8_t ent_blob[65536];
+
+static size_t ent_make(const char *xml)
+{
+    size_t n = strlen(xml);
+
+    ent_blob[0] = 0xfa;
+    ent_blob[1] = 0xde;
+    ent_blob[2] = 0x71;
+    ent_blob[3] = 0x71;
+    ent_blob[4] = (uint8_t)((n + 8) >> 24);
+    ent_blob[5] = (uint8_t)((n + 8) >> 16);
+    ent_blob[6] = (uint8_t)((n + 8) >> 8);
+    ent_blob[7] = (uint8_t)(n + 8);
+    memcpy(ent_blob + 8, xml, n);
+    return n + 8;
+}
+
+static int ent_valid(const char *xml)
+{
+    return grap_entitlements_blob_parse(ent_blob, ent_make(xml)) == GRAP_ENTITLEMENTS_OK;
+}
+
+static int ent_lookup_is(const char *xml, const char *name, int kind, const char *text)
+{
+    struct grap_entitlement_value v;
+    size_t n = ent_make(xml);
+
+    memset(&v, 0, sizeof(v));
+    if (grap_entitlements_lookup(ent_blob, n, name, &v) != GRAP_ENTITLEMENTS_OK ||
+        (int)v.kind != kind) {
+        return 0;
+    }
+    if (kind == GRAP_ENTITLEMENT_STRING) {
+        return v.length == strlen(text) && memcmp(v.string, text, v.length) == 0;
+    }
+    return 1;
+}
+
+static void test_entitlements(void)
+{
+    const char *doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                      "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                      "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                      "<plist version=\"1.0\"><!-- c --><dict>"
+                      "<key>com.apple.private.true</key><true/>"
+                      "<key>com.apple.private.false</key><false/>"
+                      "<key>com.apple.private.string</key><string>com.example.id</string>"
+                      "<key>com.apple.private.int</key><integer>-42</integer>"
+                      "<key>com.apple.private.dict</key><dict><key>a</key><true/></dict>"
+                      "<key>com.apple.private.array</key><array><string>x</string><false/></array>"
+                      "</dict></plist>";
+    const char *truth = "<plist><dict><key>k</key><true/></dict></plist>";
+    size_t total;
+    int all_bad = 1;
+
+    check(ent_valid(doc), "entitlements: valid plist with prolog, comment and every value kind");
+    check(ent_lookup_is(doc, "com.apple.private.true", GRAP_ENTITLEMENT_TRUE, NULL),
+          "entitlements: lookup true");
+    check(ent_lookup_is(doc, "com.apple.private.false", GRAP_ENTITLEMENT_FALSE, NULL),
+          "entitlements: lookup false");
+    check(ent_lookup_is(doc, "com.apple.private.string", GRAP_ENTITLEMENT_STRING, "com.example.id"),
+          "entitlements: lookup string");
+    check(ent_lookup_is(doc, "com.apple.private.dict", GRAP_ENTITLEMENT_OTHER, NULL),
+          "entitlements: lookup nested dict");
+    check(ent_lookup_is(doc, "com.apple.private.array", GRAP_ENTITLEMENT_OTHER, NULL),
+          "entitlements: lookup array");
+    check(grap_entitlements_lookup(ent_blob, ent_make(truth), "missing", NULL) ==
+              GRAP_ENTITLEMENTS_ABSENT,
+          "entitlements: missing key is absent");
+    check(ent_valid("<dict></dict>"), "entitlements: bare empty dict");
+
+    /* a program with no entitlements blob at all is denied */
+    check(grap_entitlements_blob_parse(NULL, 0) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: no blob refused");
+    check(grap_entitlements_lookup(NULL, 0, "k", NULL) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: no blob lookup refused");
+    check(grap_entitlements_lookup(ent_blob, 0, "k", NULL) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: zero-length blob refused");
+    check(grap_entitlements_lookup(ent_blob, ent_make(truth), NULL, NULL) ==
+              GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: null key refused");
+
+    /* truncated blobs: every strict prefix is refused */
+    total = ent_make(truth);
+    for (size_t n = 0; n < total; n++) {
+        if (grap_entitlements_blob_parse(ent_blob, n) != GRAP_ENTITLEMENTS_INVALID) {
+            all_bad = 0;
+        }
+    }
+    check(all_bad, "entitlements: every truncated prefix refused");
+    check(ent_valid(truth), "entitlements: the whole blob is valid");
+    {
+        char tail[256];
+
+        snprintf(tail, sizeof(tail), "%sX", truth);
+        check(!ent_valid(tail), "entitlements: trailing garbage refused");
+    }
+    check(!ent_valid("<?xml version=\"1.0\""), "entitlements: unterminated declaration refused");
+    check(!ent_valid("<!-- open <dict></dict>"), "entitlements: unterminated comment refused");
+    check(!ent_valid("<!DOCTYPE plist [ <!ENTITY x \"y\"> ]><dict></dict>"),
+          "entitlements: DOCTYPE internal subset refused");
+
+    /* oversized blobs: header length and whole-blob limits */
+    total = ent_make(truth);
+    ent_blob[4] = 0;
+    ent_blob[5] = 0;
+    ent_blob[6] = 0x10;
+    ent_blob[7] = 0;
+    check(grap_entitlements_blob_parse(ent_blob, total) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: length beyond the buffer refused");
+    ent_make(truth);
+    ent_blob[4] = 0xff;
+    ent_blob[5] = 0xff;
+    ent_blob[6] = 0xff;
+    ent_blob[7] = 0xff;
+    check(grap_entitlements_blob_parse(ent_blob, total) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: 0xffffffff length refused");
+    ent_make(truth);
+    ent_blob[4] = 0;
+    ent_blob[5] = 0;
+    ent_blob[6] = 0;
+    ent_blob[7] = 4;
+    check(grap_entitlements_blob_parse(ent_blob, total) == GRAP_ENTITLEMENTS_INVALID,
+          "entitlements: length below the header refused");
+    {
+        static char big[20000];
+        size_t n = (size_t)snprintf(big, sizeof(big), "<dict><key>a</key><string>");
+
+        memset(big + n, 'x', GRAP_ENTITLEMENT_MAX_TEXT + 1);
+        n += GRAP_ENTITLEMENT_MAX_TEXT + 1;
+        memcpy(big + n, "</string></dict>", 17);
+        n += 17;
+        big[n] = '\0';
+        check(!ent_valid(big), "entitlements: text beyond the limit refused");
+        memset(ent_blob, ' ', sizeof(ent_blob));
+        memcpy(ent_blob + 8, "<dict></dict>", 13);
+        memset(ent_blob + 21, ' ', sizeof(ent_blob) - 21);
+        ent_blob[0] = 0xfa;
+        ent_blob[1] = 0xde;
+        ent_blob[2] = 0x71;
+        ent_blob[3] = 0x71;
+        ent_blob[4] = (uint8_t)(sizeof(ent_blob) >> 24);
+        ent_blob[5] = (uint8_t)(sizeof(ent_blob) >> 16);
+        ent_blob[6] = (uint8_t)(sizeof(ent_blob) >> 8);
+        ent_blob[7] = (uint8_t)sizeof(ent_blob);
+        check(grap_entitlements_blob_parse(ent_blob, sizeof(ent_blob)) == GRAP_ENTITLEMENTS_INVALID,
+              "entitlements: oversized blob refused");
+    }
+    check(!ent_valid("<dict><key>a</key><string>&amp;</string></dict>"),
+          "entitlements: entity reference refused");
+
+    /* deeply nested blobs */
+    {
+        static char deep[20000];
+
+        for (int containers = 14; containers <= 16; containers++) {
+            size_t at = (size_t)snprintf(deep, sizeof(deep), "<dict><key>a</key>");
+
+            for (int i = 0; i < containers; i++) {
+                memcpy(deep + at, "<array>", 7);
+                at += 7;
+            }
+            memcpy(deep + at, "<true/>", 7);
+            at += 7;
+            for (int i = 0; i < containers; i++) {
+                memcpy(deep + at, "</array>", 8);
+                at += 8;
+            }
+            memcpy(deep + at, "</dict>", 8);
+            at += 8;
+            deep[at] = '\0';
+            int expect = (1 + containers) <= (int)GRAP_ENTITLEMENT_MAX_DEPTH;
+            int got = ent_valid(deep);
+
+            check(got == expect, containers == 14 ? "entitlements: nesting at the limit accepted"
+                                 : containers == 15
+                                     ? "entitlements: nesting within the limit accepted"
+                                     : "entitlements: nesting beyond the limit refused");
+        }
+        size_t at = (size_t)snprintf(deep, sizeof(deep), "<dict><key>a</key>");
+
+        for (int i = 0; i < 800; i++) {
+            memcpy(deep + at, "<array>", 7);
+            at += 7;
+        }
+        for (int i = 0; i < 800; i++) {
+            memcpy(deep + at, "</array>", 8);
+            at += 8;
+        }
+        memcpy(deep + at, "</dict>", 8);
+        at += 8;
+        deep[at] = '\0';
+        check(!ent_valid(deep), "entitlements: 800-deep nesting refused");
+    }
+
+    /* duplicate keys and syntax */
+    check(!ent_valid("<dict><key>a</key><true/><key>a</key><false/></dict>"),
+          "entitlements: duplicate top-level key refused");
+    check(
+        !ent_valid("<dict><key>a</key><dict><key>b</key><true/><key>b</key><true/></dict></dict>"),
+        "entitlements: duplicate nested key refused");
+    check(
+        !ent_valid("<dict><key>a</key><dict><key>b</key><true/></dict><key>a</key><true/></dict>"),
+        "entitlements: duplicate after nested dict refused");
+    check(ent_valid("<dict><key>a</key><true/><key>b</key><true/></dict>"),
+          "entitlements: distinct keys accepted");
+    check(!ent_valid("<dict><key></key><true/></dict>"), "entitlements: empty key refused");
+    check(!ent_valid("<dict><key>a</key></dict>"), "entitlements: key without value refused");
+    check(!ent_valid("<dict><key>a</key><true></dict>"), "entitlements: unclosed true tag refused");
+    check(!ent_valid("<dict><key>a</key><true/></plist></dict>"),
+          "entitlements: mismatched close tag refused");
+    check(!ent_valid("<dict><key>a</key><bogus/></dict>"), "entitlements: unknown element refused");
+    check(!ent_valid("<dict><key>a</key><string/></dict>"),
+          "entitlements: self-closing string refused");
+    check(!ent_valid("<dict><key>a</key><integer>x</integer></dict>"),
+          "entitlements: non-numeric integer refused");
+    check(!ent_valid("<dict><key>a</key><true/><true/></dict>"),
+          "entitlements: value without key refused");
+    check(!ent_valid("<dict><key>a</key><integer></integer></dict>"),
+          "entitlements: empty integer refused");
+
+    /* key count limit */
+    {
+        static char many[8192];
+        size_t at = (size_t)snprintf(many, sizeof(many), "<dict>");
+
+        for (unsigned i = 0; i < GRAP_ENTITLEMENT_MAX_KEYS; i++) {
+            at += (size_t)snprintf(many + at, sizeof(many) - at, "<key>k%u</key><true/>", i);
+        }
+        memcpy(many + at, "</dict>", 8);
+        at += 8;
+        many[at] = '\0';
+        check(ent_valid(many), "entitlements: key count at the limit accepted");
+        at -= 8;
+        snprintf(many + at, sizeof(many) - at, "<key>extra</key><true/></dict>");
+        check(!ent_valid(many), "entitlements: one key over the limit refused");
+    }
+}
+
+/* Deterministic mutation fuzz, run under the sanitizers above. */
+static void test_entitlements_fuzz(void)
+{
+    static const char seed_xml[] =
+        "<plist version=\"1.0\"><dict>"
+        "<key>com.apple.private.true</key><true/>"
+        "<key>com.apple.private.string</key><string>com.example.id</string>"
+        "<key>com.apple.private.array</key><array><integer>7</integer>"
+        "<dict><key>a</key><false/></dict></array>"
+        "</dict></plist>";
+    uint8_t seed[sizeof(seed_xml) + 8];
+    uint8_t buf[4096];
+    size_t seed_len = strlen(seed_xml);
+    uint32_t state = 0x12345678u;
+    int iterations = 4000;
+    int bad = 0;
+
+    memcpy(seed,
+           (const uint8_t[]){0xfa, 0xde, 0x71, 0x71, (uint8_t)((seed_len + 8) >> 24),
+                             (uint8_t)((seed_len + 8) >> 16), (uint8_t)((seed_len + 8) >> 8),
+                             (uint8_t)(seed_len + 8)},
+           8);
+    memcpy(seed + 8, seed_xml, seed_len);
+    for (int i = 0; i < iterations; i++) {
+        struct grap_entitlement_value v;
+        size_t size;
+        int parsed, looked_up;
+
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        size = sizeof(seed) + (state % 64u);
+        if (size > sizeof(buf)) {
+            size = sizeof(buf);
+        }
+        memcpy(buf, seed, sizeof(seed));
+        for (size_t j = sizeof(seed); j < size; j++) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            buf[j] = (uint8_t)state;
+        }
+        for (unsigned flips = 0; flips < 1 + (state % 8u); flips++) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            buf[state % size] = (uint8_t)(state >> 8);
+        }
+        if (state % 3u == 0) {
+            size = state % (size + 1u);
+        }
+        parsed = grap_entitlements_blob_parse(buf, size);
+        looked_up = grap_entitlements_lookup(buf, size, "com.apple.private.true", &v);
+        if ((parsed != GRAP_ENTITLEMENTS_OK && parsed != GRAP_ENTITLEMENTS_INVALID) ||
+            (looked_up != GRAP_ENTITLEMENTS_OK && looked_up != GRAP_ENTITLEMENTS_ABSENT &&
+             looked_up != GRAP_ENTITLEMENTS_INVALID) ||
+            (looked_up == GRAP_ENTITLEMENTS_ABSENT && parsed != GRAP_ENTITLEMENTS_OK) ||
+            (looked_up == GRAP_ENTITLEMENTS_OK &&
+             (parsed != GRAP_ENTITLEMENTS_OK || v.kind == 0 ||
+              (v.kind == GRAP_ENTITLEMENT_STRING && v.length > GRAP_ENTITLEMENT_MAX_TEXT)))) {
+            bad++;
+        }
+    }
+    check(bad == 0, "entitlements: 4000 fuzz iterations agree with the invariants");
+}
+
 int main(void)
 {
     test_crypto();
     test_trustcache();
     test_key_ring();
+    test_entitlements();
+    test_entitlements_fuzz();
     printf("image4: %d passed, %d failed\n", checks - failures, failures);
     return failures == 0 ? 0 : 1;
 }

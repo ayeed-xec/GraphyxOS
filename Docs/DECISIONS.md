@@ -5882,3 +5882,44 @@ proof, and booting QEMU `e1000e` is the second.
 
 *Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
 checksum offload validation against real packets.
+
+### ADR-381 — Security: who grants an entitlement and who checks it
+
+IONetworkStack's user client, the one path that names an interface `en0`, is open only to a
+program carrying `com.apple.networking.ionetworkstack.user-client`
+(`Kernel/Extensions/IONetworkingFamily/IONetworkStack.cpp:935`). GRAPHYX had no way to put an
+entitlement in a signature or read one in the kernel: `IOUserClient::copyClientEntitlement`
+went to an Image4 hook that returned nothing.
+
+*Decision.*
+
+- Only the signing authority grants: `forge codesign --entitlements <plist>` embeds the plist
+  as a `CS_GenericBlob` in special slot -5 of the `SuperBlob`, and the code directory covers
+  that slot's hash. The image signs `/bin/en0` from `[entitlements]` in its `image.toml`.
+- At runtime nobody grants; the kernel only reads. A program's uid, root or
+  `kIOClientPrivilegeAdministrator` does not substitute for the blob.
+- The checker is xnu: `cs_entitlements_blob_get` returns slot -5 only after the code
+  directory's hash for it matches the blob the signature verified. Image4 then parses it:
+  `grap_entitlement_copy` and `grap_entitlement_boolean` in
+  `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`.
+- The blob is untrusted input. The reader allocates nothing and refuses any error: blobs over
+  16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes, duplicate
+  keys, entities, DTD internal subsets, trailing bytes and wrong header lengths return
+  `KERN_DENIED`. Only `<true/>`, `<false/>` and `<string>` have a value; everything else
+  denies.
+- The caller names a fixed key chosen by the driver, never a program-supplied one, and both
+  `IONetworkStackUserClient::initWithTask` and `IONetworkStack::setProperties` require the
+  same boolean before and after the connection opens.
+
+*Consequences.* A missing slot, a hash the code directory does not cover, or malformed XML is
+the same as no entitlement. A key a driver does not ask for is ignored. The parser runs in
+kernel context without allocation, so a hostile blob costs bounded stack and time.
+
+*Alternatives considered.* libxml in the kernel: it allocates and takes unbounded input.
+Binary property lists: more decoders, no gain. Caching the parsed dictionary per process:
+a second untrusted-data structure to bound, for a check that runs once per open.
+
+*Riskiest assumption first.* That a signed binary booted from the test image reaches
+`copyClientEntitlement` with the hash check holding; `Tests/host/image4` proves the parser and
+refusals, the boot proves the path.
+
