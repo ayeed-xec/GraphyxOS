@@ -12,7 +12,7 @@
 # src/cachecontrol generic and per-architecture cache control,
 # src/setjmp generic and per-architecture setjmp/longjmp,
 # src/ucontext generic and per-architecture context switching,
-# src/string/generic/* (the tag ships no per-architecture string sources),
+# src/string/generic/* but the memory functions, which are xnu's (ADR-274),
 # and src/timingsafe per architecture.
 #
 # -Wno-availability: platform/string.h and include/os/security_config.h mark
@@ -55,14 +55,12 @@ sources = [
     "src/ucontext/generic/makecontext.c",
     "src/ucontext/generic/setcontext.c",
     "src/ucontext/generic/swapcontext.c",
-    "src/string/generic/bzero.c",
     "src/string/generic/ffsll.c",
     "src/string/generic/flsll.c",
     "src/string/generic/memccpy.c",
     "src/string/generic/memchr.c",
     "src/string/generic/memcmp.c",
     "src/string/generic/memcmp_zero.c",
-    "src/string/generic/memmove.c",
     "src/string/generic/memset_pattern.c",
     "src/string/generic/strchr.c",
     "src/string/generic/strcmp.c",
@@ -110,6 +108,43 @@ argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_hel
 outputs = ["architecture/i386/reg_help.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+# The memory functions are xnu's: this tag ships them only in C, four bytes at a time
+# (ADR-274). memory.s includes xnu's files, so they are staged as headers.
+[[generate]]
+outputs = ["memory.s"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libplatform/src/memory.s", "$out"]
+
+[[generate]]
+outputs = ["asm.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libplatform/src/asm.h", "$out"]
+
+[[generate]]
+outputs = ["i386/asm.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libplatform/src/i386/asm.h", "$out"]
+
+[[generate]]
+outputs = ["xnu/arm64/bzero.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/arm64/bzero.s", "$out"]
+
+[[generate]]
+outputs = ["xnu/arm64/bcopy.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/arm64/bcopy.s", "$out"]
+
+[[generate]]
+outputs = ["xnu/x86_64/bzero.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/x86_64/bzero.s", "$out"]
+
+[[generate]]
+outputs = ["xnu/x86_64/bcopy.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/osfmk/x86_64/bcopy.s", "$out"]
 
 [exports]
 libs = ["libsystem_platform.dylib"]

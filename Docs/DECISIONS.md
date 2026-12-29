@@ -5284,3 +5284,29 @@ after it, so a component that needs another level names it and says why.
 *Alternatives considered.* `-Os` in each manifest leaves the next one to be forgotten. `-O2` for
 all is not what Apple's user space has, and makes larger code for libraries that every process
 maps.
+
+### ADR-274 — libplatform's memory functions are xnu's
+
+**Accepted (2026-12-29).**
+
+*The gap.* `memset`, `bzero`, `memcpy` and `memmove` of macOS are assembly for each processor. The
+published libplatform (375.120.2) has only the portable ones: `memset` calls `memmove` for each
+four bytes, which copies them one at a time. `malloc` clears what it gives out and takes back, so
+`malloc` and `free` cost more with every byte.
+
+*Decision.* xnu has these four functions for both processors under the same licence, and its tree
+is pinned. libplatform and its copy for dyld compile xnu's `osfmk/<arch>/bzero.s` and `bcopy.s` in
+place of `src/string/generic/bzero.c` and `memmove.c`. The files are not changed:
+`Manifests/libplatform/src/memory.s` includes them and gives them libplatform's names, and two
+small headers have the few macros they take from the kernel.
+
+- arm64 clears with `dc zva`, which xnu allows to programs (`SCTLR_DZE_ENABLED`), in blocks of 64
+  bytes, as on every processor that macOS runs on.
+- x86_64 copies overlapping memory with the direction flag set. A signal handler starts without it:
+  `sendsig` gives it `get_eflags_exportmask()`.
+
+*Alternatives considered.* Our own assembly would be one more thing to prove correct. The C
+functions with wider stores would still be a loop for every size.
+
+*Not yet:* `memset_pattern4`, `8` and `16`, `strlen`, `strcmp`, `memcmp` and the others are still
+the portable ones; xnu has some of these for arm64.
