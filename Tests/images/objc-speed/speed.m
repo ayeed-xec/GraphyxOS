@@ -16,6 +16,7 @@
 #include <objc/runtime.h>
 #include <spawn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,6 +27,7 @@ extern id objc_initWeak(id *location, id object);
 extern id objc_loadWeakRetained(id *location);
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *pool);
+extern void *objc_destructInstance(id object);
 
 enum { ROUNDS = 5 };
 
@@ -84,10 +86,10 @@ static void start(const char *name, char *path)
     });
 }
 
-#define LOOP(statement)                                                                            \
+#define LOOP(...)                                                                                  \
     ^(int count) {                                                                                 \
       for (int i = 0; i < count; i++) {                                                            \
-          statement;                                                                               \
+          __VA_ARGS__;                                                                             \
           __asm__ volatile("" : : : "memory");                                                     \
       }                                                                                            \
     }
@@ -128,6 +130,13 @@ int main(void)
       objc_autoreleasePoolPop(pool);
     });
     report("weak load and release", many, loop, LOOP(objc_release(objc_loadWeakRetained(&weak))));
+    report("malloc and free, 16 bytes", many, loop, LOOP(void *volatile p = malloc(16); free(p)));
+    report("malloc and free, 48 bytes", many, loop, LOOP(void *volatile p = malloc(48); free(p)));
+    report("malloc and free, 128 bytes", many, loop, LOOP(void *volatile p = malloc(128); free(p)));
+    report("calloc and free, 48 bytes", many, loop,
+           LOOP(void *volatile p = calloc(1, 48); free(p)));
+    report("end of an object with a plain isa", many, loop,
+           LOOP(objc_destructInstance((id)string)));
     report("block copy and release", many, loop, LOOP(Block_release(Block_copy(^{
              (void)captured;
              (void)object;
