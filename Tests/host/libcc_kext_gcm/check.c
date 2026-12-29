@@ -226,15 +226,15 @@ static void test_tag_rejection(void)
     expect_true("reject: genuine tag accepted",
                 decrypt_tc4(NO_FLIP, NO_FLIP, CCGCM_TAG_SIZE, plain, tag) == 0);
     for (size_t bit = 0; bit < 8 * CCGCM_TAG_SIZE; bit++) {
-        refused &= decrypt_tc4(NO_FLIP, bit, CCGCM_TAG_SIZE, plain, tag) ==
-                   CCMODE_INTEGRITY_FAILURE;
+        refused &=
+            decrypt_tc4(NO_FLIP, bit, CCGCM_TAG_SIZE, plain, tag) == CCMODE_INTEGRITY_FAILURE;
     }
     expect_true("reject: each flipped tag bit refused", refused);
     expect("reject: the computed tag is written", tc4_tag, tag, CCGCM_TAG_SIZE);
     refused = 1;
     for (size_t bit = 0; bit < 8 * 60; bit++) {
-        refused &= decrypt_tc4(bit, NO_FLIP, CCGCM_TAG_SIZE, plain, tag) ==
-                   CCMODE_INTEGRITY_FAILURE;
+        refused &=
+            decrypt_tc4(bit, NO_FLIP, CCGCM_TAG_SIZE, plain, tag) == CCMODE_INTEGRITY_FAILURE;
     }
     expect_true("reject: each flipped ciphertext bit refused", refused);
 }

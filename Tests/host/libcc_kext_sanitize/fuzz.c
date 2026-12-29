@@ -487,8 +487,7 @@ static void gcm_suite(void)
         ok("gcm dec aad (tamper)", ccgcm_aad(dm, dctx, aad_len, aad) == 0);
         ok("gcm dec crypt (tamper)", ccgcm_update(dm, dctx, nbytes, out, back) == 0);
         memcpy(tag2, tag, 16);
-        ok("gcm tamper rejected",
-           ccgcm_finalize(dm, dctx, 16, tag2) == CCMODE_INTEGRITY_FAILURE);
+        ok("gcm tamper rejected", ccgcm_finalize(dm, dctx, 16, tag2) == CCMODE_INTEGRITY_FAILURE);
         ok("gcm tamper: computed tag written", cc_cmp_safe(16, tag, tag2) != 0);
     }
 }

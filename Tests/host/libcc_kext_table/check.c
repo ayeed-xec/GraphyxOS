@@ -215,8 +215,7 @@ static int next_message(struct ccgcm_ctx *ctx, const unsigned char *key,
 
     memset(iv, 0xa5, sizeof(iv));
     if (ccgcm_reset(enc, ctx) != 0 || ccgcm_inc_iv(enc, ctx, iv) != 0 ||
-        ccgcm_aad(enc, ctx, 8, text) != 0 ||
-        ccgcm_update(enc, ctx, sizeof(text), text, out) != 0 ||
+        ccgcm_aad(enc, ctx, 8, text) != 0 || ccgcm_update(enc, ctx, sizeof(text), text, out) != 0 ||
         ccgcm_finalize(enc, ctx, sizeof(tag), tag) != 0 ||
         ccgcm_one_shot(enc, key, 16, want_iv, CCGCM_IV_SIZE, text, 8, text, sizeof(text), want_out,
                        want_tag, sizeof(want_tag)) != 0) {
