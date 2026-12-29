@@ -266,7 +266,12 @@ from the times seen on macOS and from P6 and P7 of `archive/11-quality.md`.
 | Composing a full 1710x1112 display at scale 2, 30 windows | 8 ms |
 | Applying a commit of 100 changes with 500 windows | 1 ms |
 
-The last three are our guesses, not measurements. The first benchmark run replaces them.
+The last three are measured by the `skylight_composite` host suite on Apple M4, macOS 26.6.2,
+a 1710x1112 display at scale 2, median and worst of 100 runs: one opaque window over the
+display 1.4 / 2.6 ms; 30 windows half see-through, all damaged 7.8 / 9.6 ms (the median meets
+8 ms, the worst is over it); 100x20 points damaged 0.003 / 0.010 ms; 4096 crossing one-point
+lines 50.3 / 62.4 ms. The input, presentation and exit budgets wait for the joined server
+(WS-11).
 
 ## Later
 

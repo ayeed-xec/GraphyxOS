@@ -22,9 +22,9 @@ accepted. Written so that an agent with this repository and nothing else can tak
 | 4 | WS-20 to WS-27, the machine | see each; most wait for other subsystems |
 | any | WS-30 probes for the open points | now; needs a Mac and its owner |
 
-State on 2026-12-30: headers, `ws_region.c` and `ws_composite.c` are written; no package is
-done. The headers were read by three agents who had not written them, and what they found is
-settled in the headers.
+State on 2026-12-30: headers are settled (read by three agents who had not written them).
+Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
+`wp/windowserver-step1`. Step 2 can start.
 
 ## Brief for every package
 
