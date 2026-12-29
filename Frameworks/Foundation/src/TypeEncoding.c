@@ -5,7 +5,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 /*
  * The grammar is that of "Type Encodings" in Apple's Objective-C Runtime Programming Guide, with
@@ -69,15 +68,11 @@ static bool read_count(struct reader *reader, size_t *count)
 /* A name in quotes: the class of an object, or a field of an instance variable's struct. */
 static bool skip_quoted(struct reader *reader)
 {
-    const char *end;
-
     if (!accept(reader, '"'))
         return true;
-    end = strchr(reader->next, '"');
-    if (end == NULL)
-        return fail(reader, "a quote has no end");
-    reader->next = end + 1;
-    return true;
+    while (*reader->next != '\0' && *reader->next != '"')
+        reader->next++;
+    return accept(reader, '"') || fail(reader, "a quote has no end");
 }
 
 /* The name of a struct or a union. That of a C++ template has types of its own in <>. */
@@ -263,19 +258,37 @@ static bool read_plain(struct reader *reader, struct type_layout *layout)
     }
 }
 
+/* const, in, inout, out, bycopy, byref, oneway and _Atomic. */
+static bool is_qualifier(char character)
+{
+    switch (character) {
+    case 'r':
+    case 'n':
+    case 'N':
+    case 'o':
+    case 'O':
+    case 'R':
+    case 'V':
+    case 'A':
+        return true;
+    default:
+        return false;
+    }
+}
+
 static bool read_type(struct reader *reader, struct type_layout *layout)
 {
     bool read;
 
-    /* const, in, inout, out, bycopy, byref, oneway and _Atomic change neither. A pointer's own
-       qualifiers come before it, and those of what it points to after. */
+    /* A qualifier changes neither size nor alignment. A pointer's own come before it, and those of
+       what it points to after. */
     for (;; reader->next++) {
         if (*reader->next == '^') {
             if (layout != NULL)
                 *layout = (struct type_layout){sizeof(void *), _Alignof(void *)};
             layout = NULL;
         }
-        else if (*reader->next == '\0' || strchr("rnNoORVA", *reader->next) == NULL) {
+        else if (!is_qualifier(*reader->next)) {
             break;
         }
     }
