@@ -40,30 +40,8 @@ static inline BOOL NSEqualRanges(NSRange range1, NSRange range2) NS_AVAILABLE_MA
     return range1.location == range2.location && range1.length == range2.length;
 }
 
-static inline NSRange NSUnionRange(NSRange range1, NSRange range2) NS_AVAILABLE_MAC(10.0)
-{
-    NSRange range;
-    range.location = range1.location < range2.location ? range1.location : range2.location;
-    NSUInteger max1 = NSMaxRange(range1);
-    NSUInteger max2 = NSMaxRange(range2);
-    range.length = (max1 > max2 ? max1 : max2) - range.location;
-    return range;
-}
-
-static inline NSRange NSIntersectionRange(NSRange range1, NSRange range2) NS_AVAILABLE_MAC(10.0)
-{
-    NSRange range = {0, 0};
-    NSUInteger start = range1.location > range2.location ? range1.location : range2.location;
-    NSUInteger max1 = NSMaxRange(range1);
-    NSUInteger max2 = NSMaxRange(range2);
-    NSUInteger end = max1 < max2 ? max1 : max2;
-    if (end > start) {
-        range.location = start;
-        range.length = end - start;
-    }
-    return range;
-}
-
+FOUNDATION_EXPORT NSRange NSUnionRange(NSRange range1, NSRange range2);
+FOUNDATION_EXPORT NSRange NSIntersectionRange(NSRange range1, NSRange range2);
 FOUNDATION_EXPORT NSString *NSStringFromRange(NSRange range);
 FOUNDATION_EXPORT NSRange NSRangeFromString(NSString *string);
 

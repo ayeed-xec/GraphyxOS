@@ -330,6 +330,33 @@ static void ranges(void)
                         NSMakeRange(0, 0)));
 }
 
+static void geometry(void)
+{
+    NSRect const one = NSMakeRect(1, 2, 3, 4), empty = NSMakeRect(9, 9, 0, 5);
+    CGRect const same = one;
+
+    /* Documented: they are the types of CoreGraphics, and so a value has their names. */
+    CHECK(strcmp(@encode(NSPoint), "{CGPoint=dd}") == 0);
+    CHECK(strcmp(@encode(NSSize), "{CGSize=dd}") == 0);
+    CHECK(strcmp(@encode(NSRect), "{CGRect={CGPoint=dd}{CGSize=dd}}") == 0);
+    CHECK([[NSValue valueWithBytes:&same objCType:"{CGRect={CGPoint=dd}{CGSize=dd}}"]
+        isEqual:[NSValue valueWithRect:one]]);
+
+    /* Documented. */
+    CHECK(NSEqualRects(NSUnionRect(one, NSMakeRect(0, 5, 2, 2)), NSMakeRect(0, 2, 4, 5)));
+    CHECK(NSEqualRects(NSUnionRect(one, empty), one) && NSEqualRects(NSUnionRect(empty, one), one));
+    CHECK(NSEqualRects(NSUnionRect(empty, empty), NSZeroRect));
+    CHECK(
+        NSEqualRects(NSIntegralRect(NSMakeRect(-1.5, 1.5, 2, 1e300)), NSMakeRect(-2, 1, 3, 1e300)));
+    CHECK(NSEqualRects(NSIntegralRect(empty), NSZeroRect));
+    CHECK(NSEqualRects(NSInsetRect(one, 1, -1), NSMakeRect(2, 1, 1, 6)));
+    CHECK(NSEqualRects(NSOffsetRect(one, 1, -1), NSMakeRect(2, 1, 3, 4)));
+    CHECK(NSPointInRect(NSMakePoint(1, 2), one) && !NSPointInRect(NSMakePoint(4, 2), one));
+    CHECK(NSIsEmptyRect(empty) && NSIsEmptyRect(NSMakeRect(0, 0, 1, -1)) && !NSIsEmptyRect(one));
+    CHECK(NSEqualPoints(NSZeroPoint, NSMakePoint(0, 0)));
+    CHECK(NSEqualSizes(NSZeroSize, NSMakeSize(0, 0)) && !NSEqualSizes(one.size, NSZeroSize));
+}
+
 struct tally value_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -365,6 +392,7 @@ struct tally value_checks(void)
     encodings();
     values();
     ranges();
+    geometry();
     [pool drain];
     return (struct tally){checks, failures};
 }

@@ -373,7 +373,25 @@ static unsigned char *Bytes(NSConcreteValue *value)
 
 @end
 
-#pragma mark Ranges and text
+#pragma mark Ranges
+
+NSRange NSUnionRange(NSRange range1, NSRange range2)
+{
+    NSUInteger const start = range1.location < range2.location ? range1.location : range2.location;
+    NSUInteger const end1 = NSMaxRange(range1), end2 = NSMaxRange(range2);
+
+    return NSMakeRange(start, (end1 > end2 ? end1 : end2) - start);
+}
+
+/* {0, 0} if they have nothing in common. */
+NSRange NSIntersectionRange(NSRange range1, NSRange range2)
+{
+    NSUInteger const start = range1.location > range2.location ? range1.location : range2.location;
+    NSUInteger const end1 = NSMaxRange(range1), end2 = NSMaxRange(range2);
+    NSUInteger const end = end1 < end2 ? end1 : end2;
+
+    return end > start ? NSMakeRange(start, end - start) : NSMakeRange(0, 0);
+}
 
 NSString *NSStringFromRange(NSRange range)
 {

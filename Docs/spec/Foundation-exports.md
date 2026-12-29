@@ -17,6 +17,9 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
 
   `_NSLog` `_NSLogv` `_NSStringFromRange` `_NSRangeFromString`
   `_NSGetSizeAndAlignment`
+  `_NSUnionRange` `_NSIntersectionRange` `_NSEqualPoints` `_NSEqualSizes`
+  `_NSEqualRects` `_NSIsEmptyRect` `_NSPointInRect` `_NSInsetRect` `_NSOffsetRect`
+  `_NSIntegralRect` `_NSUnionRect` `_NSZeroPoint` `_NSZeroSize` `_NSZeroRect`
   `_NSCocoaErrorDomain` `_NSPOSIXErrorDomain` `_NSOSStatusErrorDomain` `_NSMachErrorDomain`
   `_NSUnderlyingErrorKey` `_NSLocalizedDescriptionKey` `_NSLocalizedFailureReasonErrorKey`
   `_NSLocalizedRecoverySuggestionErrorKey` `_NSLocalizedRecoveryOptionsErrorKey`
