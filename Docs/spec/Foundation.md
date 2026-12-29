@@ -13,10 +13,13 @@ this document and for PR 19 (the O3 bridge) on `main` (ADR-302).
 Foundation is not one self-contained library of NS classes. The library image
 that owns a class decides where it is built, and each binary binds a symbol to
 one image. The Mac probe `foundation/classes` measures that image with
-`class_getImageName()`; the `Library` column below stays `pending-probe` until
-its result is merged.
+`class_getImageName()`. On macOS 26.3 (25D125), arm64, the 274 Objective-C
+classes below are in four libraries: Foundation 213, CoreFoundation 31,
+CFNetwork 29 and libobjc 1 (O1, `class`; O9 repeats it). That result decides the
+library for now; the probe runs again on 26.5 and any difference is corrected
+then (ADR-290).
 
-The boundaries known before the probe are:
+The boundaries are:
 
 - `NSObject` is a class in `libobjc` (objc4, `NSObject.mm`). CoreFoundation adds
   a category (`NSObject (CoreFoundation)`) for the bridge; Foundation adds only
@@ -30,11 +33,32 @@ The boundaries known before the probe are:
   `CF_OBJC_FUNCDISPATCHV`, the CF type-ID to class mapping, CF retain/release
   interoperability, tagged-pointer recognition, and CF-function dispatch to NS
   objects (ADR-272, ADR-293).
+- CFNetwork owns the URL loading, cookie, cache, credential, host and Bonjour
+  classes. It is a framework of its own, not a part of Foundation (ADR-313).
 - Foundation declares the complete public Objective-C interfaces; CoreFoundation
   sends only the messages named in its `CFBridgedClasses.h` contract (ADR-311).
   A class is implemented once, in the image the Mac probe reports. A public
   header may live in the Foundation framework even when the class image is
-  CoreFoundation or libobjc (ADR-312).
+  CoreFoundation, CFNetwork or libobjc (ADR-312).
+
+## Sources
+
+The probe files name the macOS version they ran on: 26.3 (25D125), not the 26.5
+target (`macos.target-match: no`). Rows marked Rosetta ran with `translated=1`;
+they are recorded and settle no x86_64 claim (`Tests/probes/REQUESTS.md`).
+
+| Id | Source |
+|---|---|
+| O1 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=arm64 translated=0` |
+| O2 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=x86_64 translated=1` |
+| O3 | probe `Tests/probes/foundation/values`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/values arch=arm64 translated=0` |
+| O4 | probe `Tests/probes/foundation/values`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/values arch=x86_64 translated=1` |
+| O5 | probe `Tests/probes/foundation/errors`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/errors arch=arm64 translated=0` |
+| O6 | probe `Tests/probes/foundation/errors`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/errors arch=x86_64 translated=1` |
+| O7 | probe `Tests/probes/foundation/archives`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/archives arch=arm64 translated=0` |
+| O8 | probe `Tests/probes/foundation/archives`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/archives arch=x86_64 translated=1` |
+| O9 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=arm64 translated=0` |
+| O10 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=x86_64 translated=1` |
 
 ## Class table and availability
 
@@ -56,15 +80,23 @@ Availability comes from each class page's `metadata.platforms` macOS
 - **unknown** — no macOS availability is published (2 pages:
   `NSBundleResourceRequest`, `UnitEnergy.EnergyKit`). Not built.
 
-`NSObject` is in `libobjc`; `NSException` and `NSNull` are already in
-CoreFoundation from PR 19; every other class's library is `pending-probe`.
+The `Library` column is the arm64 result on macOS 26.3 (25D125) (O1). Two things
+stay `pending-probe`: the same column on 26.5, and every x86_64 value, because the
+x86_64 sections ran under Rosetta (O2, O10). Those sections name the same library
+for all 274 classes. `NSBundleResourceRequest` exists on 26.3, in Foundation, but
+its documentation gives no macOS availability, so it stays not built (ADR-301).
+The Swift-only rows stay `pending-probe`: the probe asks for Objective-C names only.
 `NSBlock` and the `__NSCF*` classes are private-to-the-framework images and
 appear in the bridge section rather than this public class table.
 
 Phase assignment follows the order in the Foundation plan: F1 root and
 collections, F2 runtime services, F3 text and locale, F4 files and serialization,
 F5 archives, F6 concurrency and processes, F7 predicates/scripting/remaining
-local classes, F8 daemon-dependent services, F9 networking and Security.
+local classes, F8 daemon-dependent services, F9 networking and Security. A
+class is built in the library its row names, whichever phase it is in: phases F1
+to F4, F6 and F8 have 31 classes in CoreFoundation, two of them already there
+(`NSException`, `NSNull`), and F9 builds
+`CFNetwork.framework`, which holds every F9 class except `NSURLHandle`.
 Swift-only pages are `Swift after F<n>` and are not Objective-C classes; they
 are not built in F1-F9 (ADR-305). `objc4` is already on `main` from PR 16.
 
@@ -75,282 +107,282 @@ are not built in F1-F9 (ADR-305). `objc4` is already on `main` from PR 16.
 | `JSONDecoder` | `JSONDecoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
 | `JSONEncoder` | `JSONEncoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
 | `NotificationCenter.Notifications` | `NotificationCenter.Notifications` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C class |
-| `NSAffineTransform` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSAppleEventDescriptor` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSAppleEventManager` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSAppleScript` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSArchiver` | — | 2 | in 26.5 | F5 | pending-probe | — |
-| `NSArray` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSAssertionHandler` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSAttributedString` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSAttributedStringMarkdownParsingOptions` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSAttributedStringMarkdownSourcePosition` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSAutoreleasePool` | — | 1 | in 26.5 | F1 | pending-probe | — |
-| `NSBackgroundActivityScheduler` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSBlockOperation` | `BlockOperation` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSBundle` | `Bundle` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSBundleResourceRequest` | — | 2 | unknown | not built | — | no macOS availability in Apple docs; not built |
-| `NSByteCountFormatter` | `ByteCountFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSCache` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSCachedURLResponse` | `CachedURLResponse` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSCalendar` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSCalendarDate` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSCharacterSet` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSClassDescription` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCloneCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCloseCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCoder` | — | 2 | in 26.5 | F5 | pending-probe | — |
-| `NSComparisonPredicate` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCompoundPredicate` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCondition` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSConditionLock` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSConnection` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSConstantString` | — | 1 | in 26.5 | F1 | pending-probe | — |
-| `NSCountCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSCountedSet` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSCreateCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSData` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSDataDetector` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSDate` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSDateComponents` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSDateComponentsFormatter` | `DateComponentsFormatter` | 4 | in 26.5 | F3 | pending-probe | — |
-| `NSDateFormatter` | `DateFormatter` | 4 | in 26.5 | F3 | pending-probe | — |
-| `NSDateInterval` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSDateIntervalFormatter` | `DateIntervalFormatter` | 4 | in 26.5 | F3 | pending-probe | — |
-| `NSDecimalNumber` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSDecimalNumberHandler` | — | 7 | in 26.5 | F1 | pending-probe | — |
-| `NSDeleteCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSDictionary` | — | 3 | in 26.5 | F1 | pending-probe | — |
+| `NSAffineTransform` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSAppleEventDescriptor` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSAppleEventManager` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSAppleScript` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSArchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSArray` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSAssertionHandler` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSAttributedString` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSAttributedStringMarkdownParsingOptions` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSAttributedStringMarkdownSourcePosition` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSAutoreleasePool` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSBackgroundActivityScheduler` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSBlockOperation` | `BlockOperation` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSBundle` | `Bundle` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSBundleResourceRequest` | — | 2 | unknown | not built | Foundation | no macOS availability in Apple docs; not built |
+| `NSByteCountFormatter` | `ByteCountFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSCache` | — | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSCachedURLResponse` | `CachedURLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSCalendar` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSCalendarDate` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSCharacterSet` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSClassDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCloneCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCloseCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCoder` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSComparisonPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCompoundPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCondition` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSConditionLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSConnection` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSConstantString` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSCountCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSCountedSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSCreateCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSData` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSDataDetector` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDate` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSDateComponents` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSDateComponentsFormatter` | `DateComponentsFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDateFormatter` | `DateFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDateInterval` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDateIntervalFormatter` | `DateIntervalFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSDecimalNumber` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSDecimalNumberHandler` | — | 7 | in 26.5 | F1 | Foundation | — |
+| `NSDeleteCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDictionary` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
 | `NSDictionary.Iterator` | `NSDictionary.Iterator` | 2 | in 26.5 | Swift after F1 | pending-probe | Swift overlay; not an Objective-C class |
-| `NSDimension` | `Dimension` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSDirectoryEnumerator` | `FileManager.DirectoryEnumerator` | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSDistantObject` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSDistantObjectRequest` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSDistributedLock` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSDistributedNotificationCenter` | `DistributedNotificationCenter` | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSEnergyFormatter` | `EnergyFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSEnumerator` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSError` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSException` | — | 2 | in 26.5 | F1 | CoreFoundation (PR 19) | already in CoreFoundation (PR 19) |
-| `NSExistsCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSExpression` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSExtensionContext` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSExtensionItem` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSFileAccessIntent` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSFileCoordinator` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSFileHandle` | `FileHandle` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSFileManager` | `FileManager` | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSFileProviderService` | — | 4 | in 26.5 | F8 | pending-probe | — |
-| `NSFileSecurity` | — | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSFileVersion` | — | 6 | in 26.5 | F4 | pending-probe | — |
-| `NSFileWrapper` | `FileWrapper` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSFormatter` | `Formatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSGarbageCollector` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSGetCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSHashTable` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSHost` | `Host` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSHTTPCookie` | `HTTPCookie` | 4 | in 26.5 | F9 | pending-probe | — |
-| `NSHTTPCookieStorage` | `HTTPCookieStorage` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSHTTPURLResponse` | `HTTPURLResponse` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSIndexPath` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSIndexSet` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSIndexSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSInflectionRule` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSInflectionRuleExplicit` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSInputStream` | `InputStream` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSInvocation` | — | 1 | in 26.5 | F2 | pending-probe | — |
-| `NSInvocationOperation` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSISO8601DateFormatter` | `ISO8601DateFormatter` | 4 | in 26.5 | F3 | pending-probe | — |
-| `NSItemProvider` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSJSONSerialization` | `JSONSerialization` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSKeyedArchiver` | — | 2 | in 26.5 | F5 | pending-probe | — |
-| `NSKeyedUnarchiver` | — | 2 | in 26.5 | F5 | pending-probe | — |
+| `NSDimension` | `Dimension` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSDirectoryEnumerator` | `FileManager.DirectoryEnumerator` | 4 | in 26.5 | F4 | Foundation | — |
+| `NSDistantObject` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDistantObjectRequest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSDistributedLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSDistributedNotificationCenter` | `DistributedNotificationCenter` | 2 | in 26.5 | F8 | Foundation | — |
+| `NSEnergyFormatter` | `EnergyFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSEnumerator` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSError` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSException` | — | 2 | in 26.5 | F1 | CoreFoundation | already in CoreFoundation (PR 19) |
+| `NSExistsCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSExpression` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSExtensionContext` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSExtensionItem` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileAccessIntent` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileCoordinator` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSFileHandle` | `FileHandle` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSFileManager` | `FileManager` | 4 | in 26.5 | F4 | Foundation | — |
+| `NSFileProviderService` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSFileSecurity` | — | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSFileVersion` | — | 6 | in 26.5 | F4 | Foundation | — |
+| `NSFileWrapper` | `FileWrapper` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSFormatter` | `Formatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSGarbageCollector` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSGetCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSHashTable` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSHost` | `Host` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPCookie` | `HTTPCookie` | 4 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPCookieStorage` | `HTTPCookieStorage` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSHTTPURLResponse` | `HTTPURLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSIndexPath` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSIndexSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSIndexSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSInflectionRule` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSInflectionRuleExplicit` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSInputStream` | `InputStream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSInvocation` | — | 1 | in 26.5 | F2 | CoreFoundation | — |
+| `NSInvocationOperation` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSISO8601DateFormatter` | `ISO8601DateFormatter` | 4 | in 26.5 | F3 | Foundation | — |
+| `NSItemProvider` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSJSONSerialization` | `JSONSerialization` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSKeyedArchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSKeyedUnarchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
 | `NSKeyValueObservation` | `NSKeyValueObservation` | 1 | in 26.5 | Swift after F2 | pending-probe | Swift overlay; not an Objective-C class |
-| `NSKeyValueSharedObservers` | — | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSKeyValueSharedObserversSnapshot` | — | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSLengthFormatter` | `LengthFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSLinguisticTagger` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSListFormatter` | `ListFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSLocale` | — | 6 | in 26.5 | F3 | pending-probe | — |
-| `NSLocalizedNumberFormatRule` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSLock` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSLogicalTest` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSMachBootstrapServer` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSMachPort` | — | 3 | in 26.5 | F6 | pending-probe | — |
-| `NSMapTable` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSMassFormatter` | `MassFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMeasurement` | — | 3 | in 26.5 | F3 | pending-probe | — |
-| `NSMeasurementFormatter` | `MeasurementFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMessagePort` | `MessagePort` | 3 | in 26.5 | F6 | pending-probe | — |
-| `NSMessagePortNameServer` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSMetadataItem` | — | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSMetadataQuery` | — | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSMetadataQueryAttributeValueTuple` | — | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSMetadataQueryResultGroup` | — | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSMethodSignature` | — | 1 | in 26.5 | F2 | pending-probe | — |
-| `NSMiddleSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSMorphology` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMorphologyCustomPronoun` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMorphologyPronoun` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSMoveCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSMutableArray` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableAttributedString` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMutableCharacterSet` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSMutableData` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableDictionary` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableIndexSet` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableOrderedSet` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableSet` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableString` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSMutableURLRequest` | — | 3 | in 26.5 | F9 | pending-probe | — |
-| `NSNameSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSNetService` | `NetService` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSNetServiceBrowser` | `NetServiceBrowser` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSNotification` | — | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSNotificationCenter` | `NotificationCenter` | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSNotificationQueue` | `NotificationQueue` | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSNull` | — | 2 | in 26.5 | F1 | CoreFoundation (PR 19) | already in CoreFoundation (PR 19) |
-| `NSNumber` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSNumberFormatter` | `NumberFormatter` | 4 | in 26.5 | F3 | pending-probe | — |
+| `NSKeyValueSharedObservers` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSKeyValueSharedObserversSnapshot` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSLengthFormatter` | `LengthFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSLinguisticTagger` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSListFormatter` | `ListFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSLocale` | — | 6 | in 26.5 | F3 | CoreFoundation | — |
+| `NSLocalizedNumberFormatRule` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSLogicalTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMachBootstrapServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMachPort` | — | 3 | in 26.5 | F6 | CoreFoundation | — |
+| `NSMapTable` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMassFormatter` | `MassFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMeasurement` | — | 3 | in 26.5 | F3 | Foundation | — |
+| `NSMeasurementFormatter` | `MeasurementFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMessagePort` | `MessagePort` | 3 | in 26.5 | F6 | Foundation | — |
+| `NSMessagePortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSMetadataItem` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQuery` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQueryAttributeValueTuple` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMetadataQueryResultGroup` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSMethodSignature` | — | 1 | in 26.5 | F2 | CoreFoundation | — |
+| `NSMiddleSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMorphology` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMorphologyCustomPronoun` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMorphologyPronoun` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSMoveCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSMutableArray` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableAttributedString` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMutableCharacterSet` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSMutableData` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableDictionary` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableIndexSet` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSMutableOrderedSet` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableSet` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSMutableString` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSMutableURLRequest` | — | 3 | in 26.5 | F9 | CFNetwork | — |
+| `NSNameSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSNetService` | `NetService` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSNetServiceBrowser` | `NetServiceBrowser` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSNotification` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNotificationCenter` | `NotificationCenter` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNotificationQueue` | `NotificationQueue` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSNull` | — | 2 | in 26.5 | F1 | CoreFoundation | already in CoreFoundation (PR 19) |
+| `NSNumber` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSNumberFormatter` | `NumberFormatter` | 4 | in 26.5 | F3 | Foundation | — |
 | `NSObject` | — | 2 | in 26.5 | objc4 | libobjc | class in libobjc; CoreFoundation adds a category |
-| `NSOperation` | `Operation` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSOperationQueue` | `OperationQueue` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSOrderedCollectionChange` | — | 5 | in 26.5 | F1 | pending-probe | — |
-| `NSOrderedCollectionDifference` | — | 5 | in 26.5 | F1 | pending-probe | — |
-| `NSOrderedSet` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSOrthography` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSOutputStream` | `OutputStream` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSPersonNameComponents` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSPersonNameComponentsFormatter` | `PersonNameComponentsFormatter` | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSPipe` | `Pipe` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSPointerArray` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSPointerFunctions` | — | 6 | in 26.5 | F6 | pending-probe | — |
-| `NSPort` | `Port` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSPortCoder` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSPortMessage` | `PortMessage` | 3 | in 26.5 | F6 | pending-probe | — |
-| `NSPortNameServer` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSPositionalSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSPredicate` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSPresentationIntent` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSProcessInfo` | `ProcessInfo` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSProgress` | `Progress` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSPropertyListSerialization` | `PropertyListSerialization` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSPropertySpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSProtocolChecker` | — | 3 | in 26.5 | F2 | pending-probe | — |
-| `NSProxy` | — | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSPurgeableData` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSQuitCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSRandomSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSRangeSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSRecursiveLock` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSRegularExpression` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSRelativeDateTimeFormatter` | `RelativeDateTimeFormatter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSRelativeSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSRunLoop` | `RunLoop` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSScanner` | `Scanner` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSScriptClassDescription` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptCoercionHandler` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptCommandDescription` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptExecutionContext` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptObjectSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptSuiteRegistry` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSScriptWhoseTest` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSSecureUnarchiveFromDataTransformer` | — | 2 | in 26.5 | F5 | pending-probe | — |
-| `NSSet` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSSetCommand` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSSimpleCString` | — | 1 | in 26.5 | F1 | pending-probe | — |
-| `NSSocketPort` | `SocketPort` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSSocketPortNameServer` | — | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSSortDescriptor` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSSpecifierTest` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSSpellServer` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSStream` | `Stream` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSString` | — | 3 | in 26.5 | F1 | pending-probe | — |
-| `NSTask` | `Process` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSTermOfAddress` | — | 1 | in 26.5 | F3 | pending-probe | — |
-| `NSTextCheckingResult` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSThread` | `Thread` | 2 | in 26.5 | F6 | pending-probe | — |
-| `NSTimer` | `Timer` | 4 | in 26.5 | F6 | pending-probe | — |
-| `NSTimeZone` | — | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUbiquitousKeyValueStore` | — | 4 | in 26.5 | F8 | pending-probe | — |
-| `NSUnarchiver` | — | 2 | in 26.5 | F5 | pending-probe | — |
-| `NSUndoManager` | `UndoManager` | 2 | in 26.5 | F2 | pending-probe | — |
-| `NSUniqueIDSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSUnit` | `Unit` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitAcceleration` | `UnitAcceleration` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitAngle` | `UnitAngle` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitArea` | `UnitArea` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitConcentrationMass` | `UnitConcentrationMass` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitConverter` | `UnitConverter` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitConverterLinear` | `UnitConverterLinear` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitDispersion` | `UnitDispersion` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitDuration` | `UnitDuration` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitElectricCharge` | `UnitElectricCharge` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitElectricCurrent` | `UnitElectricCurrent` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitElectricPotentialDifference` | `UnitElectricPotentialDifference` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitElectricResistance` | `UnitElectricResistance` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitEnergy` | `UnitEnergy` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitFrequency` | `UnitFrequency` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitFuelEfficiency` | `UnitFuelEfficiency` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitIlluminance` | `UnitIlluminance` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitInformationStorage` | `UnitInformationStorage` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitLength` | `UnitLength` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitMass` | `UnitMass` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitPower` | `UnitPower` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitPressure` | `UnitPressure` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitSpeed` | `UnitSpeed` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitTemperature` | `UnitTemperature` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSUnitVolume` | `UnitVolume` | 2 | in 26.5 | F3 | pending-probe | — |
-| `NSURL` | — | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSURLAuthenticationChallenge` | `URLAuthenticationChallenge` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLCache` | `URLCache` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLComponents` | — | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSURLConnection` | — | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLCredential` | `URLCredential` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLCredentialStorage` | `URLCredentialStorage` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLDownload` | — | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLHandle` | — | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLProtectionSpace` | `URLProtectionSpace` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLProtocol` | `URLProtocol` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLQueryItem` | — | 4 | in 26.5 | F4 | pending-probe | — |
-| `NSURLRequest` | — | 3 | in 26.5 | F9 | pending-probe | — |
-| `NSURLResponse` | `URLResponse` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSession` | `URLSession` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionConfiguration` | `URLSessionConfiguration` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionDataTask` | `URLSessionDataTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionDownloadTask` | `URLSessionDownloadTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionStreamTask` | `URLSessionStreamTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionTask` | `URLSessionTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionTaskMetrics` | `URLSessionTaskMetrics` | 6 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionTaskTransactionMetrics` | `URLSessionTaskTransactionMetrics` | 6 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionUploadTask` | `URLSessionUploadTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionWebSocketMessage` | — | 1 | in 26.5 | F9 | pending-probe | — |
-| `NSURLSessionWebSocketTask` | `URLSessionWebSocketTask` | 2 | in 26.5 | F9 | pending-probe | — |
-| `NSUserActivity` | — | 4 | in 26.5 | F8 | pending-probe | — |
-| `NSUserAppleScriptTask` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSUserAutomatorTask` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSUserDefaults` | `UserDefaults` | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSUserNotification` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSUserNotificationAction` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSUserNotificationCenter` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSUserScriptTask` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSUserUnixTask` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSUUID` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSValue` | — | 2 | in 26.5 | F1 | pending-probe | — |
-| `NSValueTransformer` | `ValueTransformer` | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSWhoseSpecifier` | — | 2 | in 26.5 | F7 | pending-probe | — |
-| `NSXMLDocument` | `XMLDocument` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXMLDTD` | `XMLDTD` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXMLDTDNode` | `XMLDTDNode` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXMLElement` | `XMLElement` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXMLNode` | `XMLNode` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXMLParser` | `XMLParser` | 2 | in 26.5 | F4 | pending-probe | — |
-| `NSXPCCoder` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSXPCConnection` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSXPCInterface` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSXPCListener` | — | 2 | in 26.5 | F8 | pending-probe | — |
-| `NSXPCListenerEndpoint` | — | 2 | in 26.5 | F8 | pending-probe | — |
+| `NSOperation` | `Operation` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSOperationQueue` | `OperationQueue` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSOrderedCollectionChange` | — | 5 | in 26.5 | F1 | Foundation | — |
+| `NSOrderedCollectionDifference` | — | 5 | in 26.5 | F1 | Foundation | — |
+| `NSOrderedSet` | — | 2 | in 26.5 | F1 | CoreFoundation | — |
+| `NSOrthography` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSOutputStream` | `OutputStream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSPersonNameComponents` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSPersonNameComponentsFormatter` | `PersonNameComponentsFormatter` | 1 | in 26.5 | F3 | Foundation | — |
+| `NSPipe` | `Pipe` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPointerArray` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPointerFunctions` | — | 6 | in 26.5 | F6 | Foundation | — |
+| `NSPort` | `Port` | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSPortCoder` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPortMessage` | `PortMessage` | 3 | in 26.5 | F6 | Foundation | — |
+| `NSPortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPositionalSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPredicate` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSPresentationIntent` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSProcessInfo` | `ProcessInfo` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSProgress` | `Progress` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSPropertyListSerialization` | `PropertyListSerialization` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSPropertySpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSProtocolChecker` | — | 3 | in 26.5 | F2 | Foundation | — |
+| `NSProxy` | — | 2 | in 26.5 | F2 | Foundation | — |
+| `NSPurgeableData` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSQuitCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRandomSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRangeSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRecursiveLock` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSRegularExpression` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSRelativeDateTimeFormatter` | `RelativeDateTimeFormatter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSRelativeSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSRunLoop` | `RunLoop` | 2 | in 26.5 | F6 | CoreFoundation | — |
+| `NSScanner` | `Scanner` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSScriptClassDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCoercionHandler` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptCommandDescription` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptExecutionContext` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptObjectSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptSuiteRegistry` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSScriptWhoseTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSecureUnarchiveFromDataTransformer` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSSet` | — | 3 | in 26.5 | F1 | CoreFoundation | — |
+| `NSSetCommand` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSimpleCString` | — | 1 | in 26.5 | F1 | Foundation | — |
+| `NSSocketPort` | `SocketPort` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSSocketPortNameServer` | — | 2 | in 26.5 | F6 | Foundation | — |
+| `NSSortDescriptor` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSSpecifierTest` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSSpellServer` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSStream` | `Stream` | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSString` | — | 3 | in 26.5 | F1 | Foundation | — |
+| `NSTask` | `Process` | 4 | in 26.5 | F6 | Foundation | — |
+| `NSTermOfAddress` | — | 1 | in 26.5 | F3 | Foundation | — |
+| `NSTextCheckingResult` | — | 2 | in 26.5 | F3 | Foundation | — |
+| `NSThread` | `Thread` | 2 | in 26.5 | F6 | Foundation | — |
+| `NSTimer` | `Timer` | 4 | in 26.5 | F6 | CoreFoundation | — |
+| `NSTimeZone` | — | 2 | in 26.5 | F3 | CoreFoundation | — |
+| `NSUbiquitousKeyValueStore` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSUnarchiver` | — | 2 | in 26.5 | F5 | Foundation | — |
+| `NSUndoManager` | `UndoManager` | 2 | in 26.5 | F2 | Foundation | — |
+| `NSUniqueIDSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUnit` | `Unit` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitAcceleration` | `UnitAcceleration` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitAngle` | `UnitAngle` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitArea` | `UnitArea` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConcentrationMass` | `UnitConcentrationMass` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConverter` | `UnitConverter` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitConverterLinear` | `UnitConverterLinear` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitDispersion` | `UnitDispersion` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitDuration` | `UnitDuration` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricCharge` | `UnitElectricCharge` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricCurrent` | `UnitElectricCurrent` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricPotentialDifference` | `UnitElectricPotentialDifference` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitElectricResistance` | `UnitElectricResistance` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitEnergy` | `UnitEnergy` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitFrequency` | `UnitFrequency` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitFuelEfficiency` | `UnitFuelEfficiency` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitIlluminance` | `UnitIlluminance` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitInformationStorage` | `UnitInformationStorage` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitLength` | `UnitLength` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitMass` | `UnitMass` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitPower` | `UnitPower` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitPressure` | `UnitPressure` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitSpeed` | `UnitSpeed` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitTemperature` | `UnitTemperature` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSUnitVolume` | `UnitVolume` | 2 | in 26.5 | F3 | Foundation | — |
+| `NSURL` | — | 2 | in 26.5 | F4 | CoreFoundation | — |
+| `NSURLAuthenticationChallenge` | `URLAuthenticationChallenge` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCache` | `URLCache` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLComponents` | — | 2 | in 26.5 | F4 | Foundation | — |
+| `NSURLConnection` | — | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCredential` | `URLCredential` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLCredentialStorage` | `URLCredentialStorage` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLDownload` | — | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLHandle` | — | 2 | in 26.5 | F9 | Foundation | — |
+| `NSURLProtectionSpace` | `URLProtectionSpace` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLProtocol` | `URLProtocol` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLQueryItem` | — | 4 | in 26.5 | F4 | Foundation | — |
+| `NSURLRequest` | — | 3 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLResponse` | `URLResponse` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSession` | `URLSession` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionConfiguration` | `URLSessionConfiguration` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionDataTask` | `URLSessionDataTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionDownloadTask` | `URLSessionDownloadTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionStreamTask` | `URLSessionStreamTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTask` | `URLSessionTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTaskMetrics` | `URLSessionTaskMetrics` | 6 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionTaskTransactionMetrics` | `URLSessionTaskTransactionMetrics` | 6 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionUploadTask` | `URLSessionUploadTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionWebSocketMessage` | — | 1 | in 26.5 | F9 | CFNetwork | — |
+| `NSURLSessionWebSocketTask` | `URLSessionWebSocketTask` | 2 | in 26.5 | F9 | CFNetwork | — |
+| `NSUserActivity` | — | 4 | in 26.5 | F8 | Foundation | — |
+| `NSUserAppleScriptTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserAutomatorTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserDefaults` | `UserDefaults` | 2 | in 26.5 | F8 | CoreFoundation | — |
+| `NSUserNotification` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserNotificationAction` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserNotificationCenter` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSUserScriptTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUserUnixTask` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSUUID` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSValue` | — | 2 | in 26.5 | F1 | Foundation | — |
+| `NSValueTransformer` | `ValueTransformer` | 2 | in 26.5 | F7 | Foundation | — |
+| `NSWhoseSpecifier` | — | 2 | in 26.5 | F7 | Foundation | — |
+| `NSXMLDocument` | `XMLDocument` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLDTD` | `XMLDTD` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLDTDNode` | `XMLDTDNode` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLElement` | `XMLElement` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLNode` | `XMLNode` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXMLParser` | `XMLParser` | 2 | in 26.5 | F4 | Foundation | — |
+| `NSXPCCoder` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCConnection` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCInterface` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCListener` | — | 2 | in 26.5 | F8 | Foundation | — |
+| `NSXPCListenerEndpoint` | — | 2 | in 26.5 | F8 | Foundation | — |
 | `ProgressManager` | `ProgressManager` | 1 | newer | not built | — | Swift overlay; not an Objective-C class; introduced in 27.0; not built |
 | `ProgressReporter` | `ProgressReporter` | 1 | newer | not built | — | Swift overlay; not an Objective-C class; introduced in 27.0; not built |
 | `PropertyListDecoder` | `PropertyListDecoder` | 1 | in 26.5 | Swift after F4 | pending-probe | Swift overlay; not an Objective-C class |
@@ -368,9 +400,11 @@ every protocol node is accounted for. Availability uses the same macOS
 introduced in 27.0) is newer. `NSObjectProtocol` lists macOS without an
 `introducedAt` value and is treated as available in 26.5; its Objective-C
 protocol name is `NSObject` (`@protocol NSObject`). Every Objective-C protocol's
-definition library is `pending-probe`; the `foundation/classes` probe measures
-the protocol count and the image of each protocol in Foundation,
-CoreFoundation and libobjc.
+definition library is `pending-probe`. The `foundation/classes` probe prints a
+`name-image` for a protocol, the image that holds its name string, and that is
+not proof of the library that defines it: on 26.3 the name `NSKeyedArchiverDelegate`
+is in AppKit and `NSURLConnectionDataDelegate` in PassKitCore (O1,
+`image-protocol`). No row is filled from it.
 
 | Protocol | Swift name | 27.x nodes | Availability | Phase | Library | Notes |
 |---|---|---:|---|---|---|---|
@@ -454,6 +488,82 @@ CoreFoundation and libobjc.
 | `SortComparator` | `SortComparator` | 1 | in 26.5 | Swift after F3 | pending-probe | Swift overlay; not an Objective-C protocol |
 | `StandardPredicateExpression` | `StandardPredicateExpression` | 1 | in 26.5 | Swift after F7 | pending-probe | Swift overlay; not an Objective-C protocol |
 
+## Observed on macOS 26.3
+
+Every line here is from arm64 on 26.3 (25D125). It informs the phases and does not
+finalize 26.5 parity (ADR-308). Apart from the unstable values listed at the end
+and the total of loaded classes, the x86_64 Rosetta sections print the same results
+(O2, O4, O6, O8, O10); the x86_64 claims stay `pending-probe`.
+
+Foundation's dylib has current version 4302.0.0 and compatibility version 300.0.0;
+CoreFoundation's has 4302.0.0 and 150.0.0 (O1, `framework-version`; ADR-304).
+
+Concrete classes (O1, `cluster`):
+
+| Object | Concrete class | Library |
+|---|---|---|
+| empty string literal | `__NSCFConstantString` | CoreFoundation |
+| one-character string from `stringWithFormat:` | `NSTaggedPointerString` | CoreFoundation |
+| mutable string | `__NSCFString` | CoreFoundation |
+| empty array literal | `__NSArray0` | CoreFoundation |
+| one-element constant array literal | `NSConstantArray` | CoreFoundation |
+| mutable array | `__NSArrayM` | CoreFoundation |
+| empty dictionary literal | `__NSDictionary0` | CoreFoundation |
+| one-entry constant dictionary literal | `NSConstantDictionary` | CoreFoundation |
+| mutable dictionary | `__NSDictionaryM` | CoreFoundation |
+| one-element set | `__NSSingleObjectSetI` | CoreFoundation |
+| mutable set | `__NSSetM` | CoreFoundation |
+| empty data | `_NSZeroData` | Foundation |
+| number from `numberWithInt:` | `__NSCFNumber` | CoreFoundation |
+| one-index path | `NSIndexPath` | Foundation |
+
+Tagged pointers (O9, `tagged`). Number and string literals are constant objects
+and print `tagged=0`, with the classes `NSConstantIntegerNumber` and
+`NSConstantDoubleNumber` (Foundation), `__NSCFBoolean` and `__NSCFConstantString`
+(CoreFoundation). These samples are made at run time:
+
+| Sample | Tagged | Class | Library |
+|---|---|---|---|
+| `numberWithInt:` 1 | yes | `__NSCFNumber` | CoreFoundation |
+| `numberWithLongLong:` 1 | yes | `__NSCFNumber` | CoreFoundation |
+| `numberWithLongLong:` `INT64_MAX` | no | `__NSCFNumber` | CoreFoundation |
+| `numberWithDouble:` 2.5 | no | `__NSCFNumber` | CoreFoundation |
+| `numberWithBool:` `YES` | no | `__NSCFBoolean` | CoreFoundation |
+| `stringWithFormat:`, 3 ASCII characters | yes | `NSTaggedPointerString` | CoreFoundation |
+| `stringWithFormat:`, 33 ASCII characters | no | `__NSCFString` | CoreFoundation |
+| `stringWithFormat:`, 4 characters, one not ASCII | no | `__NSCFString` | CoreFoundation |
+| `dateWithTimeInterval:sinceDate:`, 1 s after the reference date | yes | `__NSTaggedDate` | CoreFoundation |
+| `indexPathWithIndex:` 1 | yes | `NSIndexPath` | Foundation |
+
+So CoreFoundation owns the tagged number, string and date classes and Foundation
+owns the tagged index path. Where tagging stops, in magnitude, length or number of
+indexes, is not measured.
+
+Values (O3), errors (O5) and archives (O7) hold the expected outputs for F1, F3, F4
+and F5. The lines that a design could easily get wrong are:
+
+- `NSDecimalRound` rounds `down` and `up` toward negative and positive infinity, not
+  toward and away from zero: -1.235 at 2 places gives -1.24 and -1.23 (`round`).
+- `en_US_POSIX` formats 1234567.891 without grouping and does not parse `1,234.5`
+  (`format`).
+- Dividing an `NSDecimalNumber` by zero raises
+  `NSDecimalNumberDivideByZeroException` (`round divide-zero`).
+- `objectForKey:` with a nil key on an empty dictionary does not raise; adding nil
+  to an array raises `NSInvalidArgumentException` (`exception`).
+- A missing file gives `NSCocoaErrorDomain` 260 when read and 4 when removed, each
+  with an underlying error (`file-missing`). Bad JSON and property lists give 3840
+  and bad archives 4864 (`json`, `plist`, `unarchive`).
+- Unarchiving a class outside the allow list, or one the runtime does not have, gives
+  nil and 4864 (`allow-list`). With an *empty* allow list, an archived `NSString` still
+  decodes, without an error (`malformed case=empty-allow-list`).
+
+Never expected values, because they are addresses or change between sections or runs:
+
+- the pointers printed in `NSIndexPath` and `NSUnderlyingError` descriptions;
+- `[[NSNull null] hash]` and the hash of an `NSValue` holding a range;
+- the `low-bit` and `high-bit` of a tagged pointer. Only `tagged` is a result, and the
+  encoding stays private (ADR-296).
+
 ## Bridge boundary with O3
 
 PR 19 (branch `wp/objc-3-neighbours`) is the O3 work described by ADR-272. It is
@@ -482,10 +592,15 @@ second one. The seam it establishes, which F1 consumes without changing, is:
   categories and the `CFBridgedClasses.h` minimal message contracts. Foundation
   does not declare duplicate `__NSCF*` classes or redefine those categories.
 - CoreFoundation declares only the messages it sends to bridged classes;
-  Foundation owns the complete public headers. When the Mac probe says a class
-  image is Foundation, Foundation implements it there; when it says
-  CoreFoundation, it is built or re-exported exactly as Apple does it. A public
-  header can still live in Foundation's SDK headers in either case (ADR-312).
+  Foundation owns the complete public headers. A class is implemented in the
+  library its row names: Foundation, CoreFoundation or CFNetwork. A public
+  header can still live in Foundation's SDK headers in each case (ADR-312).
+- CFNetwork is a neighbour of this seam, not a second owner of it. Its 29 classes
+  use CoreFoundation's bridge as it is and define no `CF_IS_OBJC` or bridge macro of
+  their own; a message CoreFoundation must send to one of them is added to
+  `CFBridgedClasses.h` like any other (ADR-293, ADR-313). Which of them are
+  toll-free bridged to a CFNetwork C type, and how Foundation and CFNetwork link to
+  or re-export each other, are not measured.
 - One object has one storage. `CFArray` functions on an `NSArray`, an
   `NSArray` message on a `CFArray`, and subclasses that implement only the
   primitive methods all reach the same concrete object. There are no wrapper
@@ -494,8 +609,8 @@ second one. The seam it establishes, which F1 consumes without changing, is:
   Foundation's clusters must accept tagged instances and must not assume an
   object header. The class that registers each tagged class
   (`_objc_registerTaggedPointerClass`) is the library the Mac probe says owns
-  that class; Foundation never parses or publishes the tag encoding. The probe
-  records the public class and image for each tagged sample.
+  that class: CoreFoundation for numbers, strings and dates, Foundation for
+  `NSIndexPath` (O9). Foundation never parses or publishes the tag encoding.
 
 Foundation's side of the seam is therefore limited to: public class/category
 interfaces, class clusters whose concrete classes are in the measured image,
@@ -506,7 +621,7 @@ contract and reviewed with O3, not added as a private Foundation shortcut.
 
 ## Dependencies
 
-| Phase | Foundation classes | Depends on |
+| Phase | Classes | Depends on |
 |---|---|---|
 | F1 | Root, collections, strings, numbers, data, exceptions, errors, pools, assertions | libobjc (NSObject), CoreFoundation + O3, ICU through CF |
 | F2 | Runtime services, KVC/KVO, notifications, undo, invocation | F1, objc4 public runtime API, CFRunLoop where waiting |
@@ -516,7 +631,7 @@ contract and reviewed with O3, not added as a private Foundation shortcut.
 | F6 | Threads, locks, run loops, timers, operations, processes, caches, tables | F1, libdispatch, CoreFoundation run loop, pthreads, posix_spawn |
 | F7 | Predicates, expressions, orthography, scripting, local services | F1-F6 |
 | F8 | User defaults, XPC, distributed notifications, file coordination, extensions | launchd and cfprefsd; absent until they exist |
-| F9 | URL session, cookies, caches, credentials, network services | networking and Security; absent until they exist |
+| F9 | `CFNetwork.framework`: URL loading and session, cookies, caches, credentials, hosts, network services; Foundation: `NSURLHandle` | F1, F2, F4, F6, networking and Security; absent until they exist |
 
 No phase re-implements what CoreFoundation, ICU, libdispatch or objc4 already
 does: `NSRunLoop` is on `CFRunLoop`, formatters on CF and ICU, `NSOperationQueue`
@@ -577,8 +692,7 @@ and ASan/UBSan runs are part of the phase gates.
 
 ## Test plan
 
-The Mac probes are **not run in this workspace** because there is no Mac. The
-owner runs them on macOS with:
+The Mac probes ran on macOS 26.3 (O1 to O10). They run again on macOS 26.5 with:
 
 ```sh
 Tests/probes/run.sh foundation/classes foundation/values foundation/errors foundation/archives
@@ -602,17 +716,21 @@ instruction counts and regressions, never as Mac-equivalent times.
 
 ## Open points
 
-- The Mac probe must fill the `Library` column, confirm which classes are
-  tagged and which library registers each tagged class, and record the concrete
-  cluster classes. Until then, every library value except `libobjc`,
-  `NSException` and `NSNull` is `pending-probe` (ADR-290, ADR-296).
-- `x86_64` and `arm64` results may differ; the owner should run both (Rosetta
-  covers `x86_64` on an Apple silicon Mac).
+- The probes run again on macOS 26.5, and any library, class or value that differs
+  from 26.3 is corrected then (ADR-290, ADR-308).
+- Every x86_64 claim waits for a `translated=0` run on an Intel Mac. The Rosetta
+  sections agree with arm64 and settle nothing.
+- The library that defines each protocol is not measured; `name-image` is not proof.
+- For CFNetwork, the dylib versions, the exports, the CF bridge types and the linking
+  with Foundation are not measured.
+- An empty allow list still decodes an `NSString` on 26.3. F5 must find out which
+  classes macOS accepts without a listing before it enforces ADR-300.
+- The limits of tagging are not measured.
 - `NSBlock` and the `__NSCF*` classes are not in the 27.x public class index;
   their ownership follows PR 19 and the probe's image results.
 - F8 and F9 remain blocked on launchd, cfprefsd, networking and Security, and
   are listed with their reasons rather than stubbed.
 - Swift-only pages and Swift overlay names are documented in the table but
   deferred; no Swift runtime or overlay is faked in F1-F9 (ADR-305).
-- PR 19's O3 work is on `main`. F1 now waits for the probe results and the
-  owner's review (ADR-302).
+- PR 19's O3 work is on `main` and the 26.3 results are merged, so F1 may start on
+  them after the owner's review of F0 (ADR-290, ADR-302). It does not wait for 26.5.

@@ -5268,13 +5268,20 @@ named `NSString` and so on would tell programs that methods exist which do not.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
-**Accepted.** The library image recorded by `class_getImageName()` on macOS 26.5
-decides where a Foundation class is built and which image exports it. The class
-table in `Docs/spec/Foundation.md` keeps the `Library` column `pending-probe`
-until the owner runs `Tests/probes/foundation/classes` and commits the result.
-Only facts already known without a probe are filled: `NSObject` is in `libobjc`,
-`NSException` and `NSNull` are in CoreFoundation from PR 19, and `NSBlock` and
-the `__NSCF*` classes are CoreFoundation cluster members.
+**Accepted, changed 2026-12-29.** The library image recorded by
+`class_getImageName()` on macOS decides where a Foundation class is built and
+which image exports it. The target is 26.5. Until a 26.5 result exists, the arm64
+result from macOS 26.3 (25D125) decides, and F1 may start on it:
+`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt` puts the 274
+Objective-C classes in Foundation (213), CoreFoundation (31), CFNetwork (29) and
+libobjc (1), and the class table in `Docs/spec/Foundation.md` records each one. The
+same probe, `Tests/probes/foundation/classes`, runs again on 26.5, and any
+difference is corrected then, in the table and in the build. x86_64 stays
+`pending-probe`: its section ran under Rosetta, which settles no x86_64 claim.
+`NSBlock` and the `__NSCF*` classes are CoreFoundation cluster members.
+
+*Before the change* the column waited for a 26.5 run. The only Mac at hand runs
+26.3, and waiting would hold F1 for a result that a later run can correct.
 
 *Alternatives considered.* Assuming every public NS class belongs in
 Foundation, or putting a class in both libraries. A Mac binary binds each
@@ -5355,7 +5362,11 @@ small-object and tagged-pointer optimizations.
 **Accepted.** Small `NSNumber`, `NSString`, `NSDate` and `NSIndexPath` values
 use tagged pointers only where the Mac probe confirms the behavior. The library
 that owns the class registers it with `_objc_registerTaggedPointerClass`; the
-owner is the measured library, not a Foundation assumption. Foundation never
+owner is the measured library, not a Foundation assumption. On macOS 26.3 that is
+CoreFoundation for small integers, short ASCII strings and dates, and Foundation
+for a one-index `NSIndexPath`; a double, a bool, a very large integer, a long string
+and a non-ASCII string were not tagged
+(`Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`). Foundation never
 publishes the tag encoding, and no program may depend on it. Cluster methods
 accept tagged inputs without reading an object header, and `CF_IS_OBJC` treats a
 tagged pointer as Objective-C.
@@ -5462,7 +5473,8 @@ temporary second implementation would violate the no-duplicate rule.
 ### ADR-303 — Dependencies are used, not reimplemented
 
 **Accepted.** Foundation depends on libobjc, CoreFoundation, ICU through CF,
-libdispatch, and later launchd, cfprefsd, networking and Security. `NSRunLoop`
+libdispatch, and later launchd, cfprefsd, networking and Security. The networking
+classes are CFNetwork's (ADR-313). `NSRunLoop`
 runs on `CFRunLoop`, formatters use CF and ICU, `NSOperationQueue` uses
 libdispatch, and `NSObject` memory methods come from objc4. No Foundation class
 adds a second implementation of a facility those libraries already provide.
@@ -5529,7 +5541,8 @@ afterwards. That is how unnamed coverage and parity drift happen.
 domain/code, rounding result, locale output and archive comes from a Mac probe
 or a public standard, never from our own implementation's output. A probe run
 records `macos.version`; results from a version other than 26.5 are marked as
-such and may inform only the open question, not finalize parity. Emulator times
+such and may inform only the open question, not finalize parity. The library of a
+class is the one exception: ADR-290 lets a 26.3 result decide it for now. Emulator times
 are instruction counts and regressions, never compared with Mac times.
 
 *Alternatives considered.* Recording our output as the oracle once it looks
@@ -5576,8 +5589,8 @@ sources of truth for selectors and types.
 
 **Accepted.** The public header lives in the SDK framework Apple documents,
 while the implementation lives in the image `class_getImageName()` reports. A
-class whose header is in Foundation and whose image is CoreFoundation or libobjc
-is exported or re-exported exactly as Apple does it, with one implementation.
+class whose header is in Foundation and whose image is CoreFoundation, CFNetwork or
+libobjc is exported or re-exported exactly as Apple does it, with one implementation.
 The class table records both facts separately; a mismatch is fixed by changing
 ownership of the build, not by defining a second class.
 
@@ -5585,3 +5598,25 @@ ownership of the build, not by defining a second class.
 Apple ships it in Foundation. Mac source and SDK users include
 `<Foundation/...>`; moving the header breaks source compatibility and the SDK
 layout.
+
+### ADR-313 — The networking classes are CFNetwork's, a framework of its own
+
+**Accepted (2026-12-29).** On macOS 26.3 (25D125) the URL loading, session, cookie,
+cache, credential, host and Bonjour classes, 29 of the 274 in
+`Docs/spec/Foundation.md`, are in
+`/System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork`, not in
+Foundation (`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`). They are
+built there, in `Frameworks/CFNetwork`, as phase F9. `NSURLHandle` is the one F9 class
+in Foundation. `NSURL`, the streams, the ports and `NSRunLoop` are CoreFoundation's and
+keep their phases. CFNetwork uses CoreFoundation's bridge and defines none of its own
+(ADR-293). The F9 commit that creates the directory also updates `Tools/ci/layout.txt`
+and `Docs/DESIGN.md` 3.2, as ADR-304 does for Foundation.
+
+*Not measured:* CFNetwork's dylib versions and exports, its C types that are toll-free
+bridged, and how it and Foundation link to or re-export each other. F9 waits for
+those, and for networking and Security. The library is subject to the 26.5 run like
+every other (ADR-290).
+
+*Alternatives considered.* Building the classes inside Foundation, or as a part of it
+under another name. A Mac binary binds each symbol to one image, so the classes would
+be missing where programs look for them.

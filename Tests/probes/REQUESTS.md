@@ -253,7 +253,13 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   NSProxy superclasses and images. `tagged` says whether the pointer is tagged;
   `framework-version` gives the install name and the current and compatibility
   versions of Foundation and CoreFoundation.
-- State: open
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`, and again with the run-time samples in
+  `results/20261229T085920Z-Mac15,6-25D125-disk.txt`. Settled for now (ADR-290): the
+  library of all 274 classes, the roots, the clusters and which samples are tagged.
+  Open: the same on 26.5; every x86_64 claim, because those sections ran under
+  Rosetta (`translated=1`); the library that defines each protocol, which `name-image`
+  does not prove; where tagging stops.
 
 ### R11 foundation/values: hashes, descriptions, equality, rounding, locale output and formatting of fixed values
 - Needed by: Foundation F1 and F3 (`Docs/spec/Foundation.md`; ADR-290, ADR-296,
@@ -269,7 +275,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   decimal, currency, percent, scientific and spell-out styles and parsing in fixed
   locales, `NSByteCountFormatter`); `date` (fixed dates, `NSDateFormatter`, ISO 8601,
   calendar components). No line contains the clock, host name, user name or home path.
-- State: open
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5, and every
+  x86_64 claim (Rosetta only). The hash of `NSNull` and of the `NSValue` range, and
+  the pointers in the `NSIndexPath` descriptions, are never expected values.
 
 ### R12 foundation/errors: exception names and reasons and NSError domains and codes for fixed failures
 - Needed by: Foundation F1, F4 and F5 (`Docs/spec/Foundation.md`; ADR-299,
@@ -289,7 +298,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   truncated XML, XML and binary write; the first eight bytes of the binary plist),
   `unarchive` (garbage, empty data, `initForReadingFromData:` with empty data and a
   catch of any raised exception).
-- State: open
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5, and every
+  x86_64 claim (Rosetta only). The pointers printed for `NSUnderlyingError` are never
+  expected values.
 
 ### R13 foundation/archives: NSSecureCoding archives of fixed objects and the bytes a Mac reads and writes
 - Needed by: Foundation F5 (`Docs/spec/Foundation.md`; ADR-300, ADR-308).
@@ -305,4 +317,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   allow list, and an archive with an unknown class name); `malformed` (truncated,
   header-only, empty, text, and an empty allow list). Errors print domain, code and
   localized description.
-- State: open
+- State: observed in `results/20261229T085442Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
+  arm64 `translated=0`. Open: the same on 26.5; every x86_64
+  claim (Rosetta only); and which classes decode without being in the allow list,
+  since an empty list still decoded an `NSString`.

@@ -1361,6 +1361,18 @@ no code at all.)
   and nothing in CI runs them; CI checks the runner with `bash -n`, shellcheck and the
   host-tool gate, and runs it against stand-ins for the macOS commands
   (`test_probe_runner` in `Tests/tools/run.sh`); the probes pass the format gate.
+  2026-12-29, requests R10 to R13: the four Foundation probes ran on the same M3 Pro,
+  macOS 26.3 (25D125), not the 26.5 target, and every section ends `== exit 0`. The
+  results are `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt` and, for
+  `foundation/classes` with run-time tagged samples,
+  `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`. They fill the
+  library of all 274 Objective-C classes in `Docs/spec/Foundation.md` (Foundation 213,
+  CoreFoundation 31, CFNetwork 29, libobjc 1); F1 may start on them after the F0
+  review (ADR-290, ADR-302), and the networking classes are planned as
+  `CFNetwork.framework` (ADR-313). Still open: the run on 26.5; every x86_64 claim,
+  since those sections ran under Rosetta; the library that defines each protocol; the
+  limits of tagging; which classes decode without an allow-list entry; and CFNetwork's
+  versions, exports, bridged types and linking. R8 and R9 are still open too.
 
 **Repository-wide**
 - GAP-60 Closed. The tree is now the section 3.2 layout (ADR-30): the imported desktop
