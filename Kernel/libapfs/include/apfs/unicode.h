@@ -17,5 +17,8 @@ struct apfs_unicode_seq {
 uint8_t apfs_unicode_ccc(uint32_t cp);
 int apfs_unicode_nfd(uint32_t cp, struct apfs_unicode_seq *out);
 int apfs_unicode_fold(uint32_t cp, struct apfs_unicode_seq *out);
+/* 1 if cp may appear in a new name: assigned in Unicode 16.0, not in the private-use
+   planes 15 and 16 (macOS 26.3, probes.md L.1). Decomposition and folding use 17.0. */
+int apfs_unicode_assigned_16(uint32_t cp);
 
 #endif

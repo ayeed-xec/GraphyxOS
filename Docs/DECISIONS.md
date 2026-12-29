@@ -5018,6 +5018,196 @@ still may not depend on anything of the kernel that compiles or links.
 *Not yet:* `mount(8)` itself, which waits for libutil and APFS.framework. The root stays
 read-only (ADR-186): a volume is mounted over each directory that has to be written.
 
+### ADR-210 — APFS names: NFD, fold, NFD with 17.0 tables, and a 16.0 create set
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+L) and corrects section 5 of `behaviour.md`, which said NFD(fold(name)).
+
+- The comparison hash on a case-insensitive volume is over
+  `NFD(fold(NFD(name)))`; the case-sensitive hash is `NFD(name)`. Both are CRC-32C over
+  the UTF-32LE code points without a terminator, low 22 bits kept.
+- Decomposition and full case folding use the generated **Unicode 17.0** tables, and
+  agreed with macOS 26.3 on every name it accepts (probes.md L.2).
+- A new name is accepted only when it is UTF-8, every character is assigned in
+  **Unicode 16.0** and outside the private-use planes 15 and 16, and it has at most
+  255 UTF-16 units **as given**, not after decomposition. `Kernel/libapfs` generates the
+  16.0 set separately (`apfs_unicode_assigned_16`), while the 17.0 tables still read
+  names already on a disk.
+- Failure to create is `APFS_ERR_INVAL` (EILSEQ in the kext) for bad UTF-8 or a refused
+  character, and `APFS_ERR_NAMETOOLONG` (ENAMETOOLONG) for length. Looking up such a name
+  does not apply the create rules: an unassigned character simply does not match, giving
+  ENOENT.
+- Deliberate difference from macOS: macOS has only the 16.0 tables. For a name made
+  outside macOS with a character assigned only in 17.0, our lookup hashes with the
+  17.0 mapping. No macOS-created name can contain one, and create refuses it.
+
+### ADR-211 — APFS transactions, checkpoints and the pool queue release rule
+
+**Accepted (2026-12-28).** It applies the 2026-12-28 study (`Docs/design/apfs/probes.md`
+B.2) and the fixture decode of the same day. A queued pool group is released
+oldest-first only when a transaction needs a pool block, and never before F + 2.
+
+- `apfs_writer_open` reads the newest valid descriptor and superblock, the checkpoint
+  map and the spacemanager object, loads the chunk bitmaps and the main and pool free
+  queues, and starts at `nx.xid + 1`.
+- Each commit allocates content blocks from the spacemanager and container omap
+  (copy-on-write physical object) from the same allocator, while ephemeral objects
+  (space manager, reaper, pool and main free-queue B-trees) are rewritten into the
+  container's fixed data ring, never overwriting a block the live checkpoint still
+  references. Unknown ephemeral objects, such as the reaper, are copied forward with
+  the new xid instead of being dropped.
+- Free-queue B-trees are rebuilt from the in-memory queues on every commit; a
+  one-block extent stored as a ghost (value offset `BTOFF_INVALID`) is loaded as a
+  one-block extent and written back as a ghost (ADR-213).
+- The pool queue is released only when `apfs_spaceman_pool_alloc` needs blocks
+  that `pool_free` does not have: the oldest group is released when its xid F
+  satisfies F + 2 <= the transaction being committed. Free pool blocks are used
+  first, so the queue length follows the pool capacity, not a count of held
+  transactions.
+- Evidence decoded from every checkpoint of every `Tests/fixtures/apfs/*.raw.gz`:
+  - the 11 images with a 6-block pool (1 chunk, 1 CIB; 32–64 MiB) hold xids T − 1
+    and T: two live blocks plus two queued groups of two do not leave room for a
+    third;
+  - `roles.raw.gz` (576 MiB, 5 chunks, 18-block pool), checkpoint 6, holds xids
+    2 to 6 (T − 4 to T) because 6 pool blocks are still free;
+  - probe B.2's 256 MiB container (2 chunks, 1 CIB, 9-block pool) saw T − 2 to T:
+    two live blocks + three queued groups of two + one free block; B.2 did not
+    record its image size, and the 9-block pool fixes it to the 2-chunk geometry
+    (129–256 MiB, with 256 MiB the size named in the study).
+  The earlier fixed F + 2 reading matched the 6-block fixtures only because their
+  pool cannot hold a third group; `roles.raw.gz` and B.2 rule it out as a fixed
+  hold.
+- `Tests/host/apfs_core/txn_checkpoint.c` proves the writer on copies of `plain` and
+  `roles`: mappings, omap versions across transactions, free-queue aging,
+  data-ring wrap, reaper copy-forward, abort, reopen after close, every-block crash
+  cuts of a commit, and the pool queue of every checkpoint of every fixture against
+  the allocator. `Tests/host/apfs_core/spaceman_model.c` covers an 8 TiB container
+  with two CABs. The unit-test images contain deliberately illegal mappings
+  (`ov_size` 100 or 512, oid 4000 above `nx_next_oid`), so on macOS CI fresh copies
+  that only run `--clean` (empty commits that age the queues) and the CAB image are
+  handed to `fsck_apfs -n` and mounted read-only (ADR-213).
+
+### ADR-212 — APFS writer fails stop on a failed barrier or write
+
+**Accepted (2026-12-28).** A checkpoint commit has two barriers: one after the
+checkpoint data and before the superblock, one after the superblock. The old
+writer ignored the barrier result, so a commit reported success after the disk
+failed to flush. Now:
+
+- `barrier_call` returns `APFS_ERR_IO` when the host's barrier fails; the commit
+  stops before writing the superblock if the first barrier fails, and returns
+  the error after it if the second one fails.
+- Any failed commit poisons the writer (`apfs_txn_begin` returns NULL until the
+  writer is closed and reopened): the spaceman has already rotated and blocks
+  may be on disk with the new xid, so the in-memory state cannot be restored
+  exactly and no further transaction may be attempted.
+- A host without a `barrier` callback is refused at `apfs_host_check` for
+  writing (reads stay allowed): checkpoint ordering cannot be honoured without
+  a flush.
+- `Tests/host/apfs_core/txn_checkpoint.c` covers first-barrier failure (old
+  state on disk after reopen), second-barrier failure (error, then refusal),
+  first-write failure (old state), and crash cuts that drop and reorder every
+  write past a chosen barrier, at each barrier of a two-transaction log: every
+  cut reopens at exactly one committed state.
+- The `--write` mode commits a full checkpoint on a mkapfs image and reopens
+  it; on a sparse 8 TiB container (65536 chunks, 521 CIBs, 2 CABs) it passes in
+  under a second. `Tests/host/apfs_core/run.sh` runs it wherever the filesystem
+  keeps holes, and hands the image to `fsck_apfs` on macOS.
+
+### ADR-213 — Free-queue ghosts and CAB containers in mkapfs
+
+**Accepted (2026-12-28).** Findings from running Apple's `fsck_apfs -n` and mount
+on the images the writer produces on macOS CI:
+
+- A one-block extent in a free queue is a ghost: the record has no value, value
+  offset `0xffff`. `queue_load_cb` in `Kernel/libapfs/src/txn.c` skipped ghosts,
+  so rebuilding the queue dropped blocks 202 and 222 of `plain.raw.gz` and 718
+  and 732 of `roles.raw.gz`: the bitmap bit stayed set with no queue record,
+  which `fsck_apfs` reported as `overallocation detected on Main device`. The
+  loader reads a ghost as a one-block extent and `queue_insert_cb` writes a
+  one-block record as a ghost. `txn_checkpoint.c` now checks those fixture
+  ghosts and their round trip; the `plain` aging expectation rises from 23 to
+  25 freed blocks (30 queued blocks, two of them ghosts, minus 5 still live).
+- `fsck_apfs` rejected the unit-test images for state the tests create on
+  purpose: `apfs_txn_set_mapping(t, 2000, 100, ...)` with `ov_size` 100 or 512
+  (not multiples of the block size) and oid 4000 above `nx_next_oid`. CI
+  therefore runs `fsck_apfs` and the mount on fresh copies that only run
+  `txn_checkpoint --clean` (34 empty commits that age the queues and close and
+  reopen), plus the `--write` CAB image, not on the synthetic unit-test images.
+- `Boot/mkapfs/mkapfs.c` writes containers with CABs and *s* pool-bitmap blocks.
+  The four space manager arrays (pool xid, current slot, next link, addresses)
+  move with *s*; CIB addresses are replaced by CAB addresses when CABs exist;
+  a volume whose space manager would need more than one block is refused. The
+  earlier 683 GiB test image had 44 CIBs and no CAB; the sparse 8 TiB test
+  image has 65536 chunks, 521 CIBs and 2 CABs, and its space manager is again
+  one 4096-byte block.
+- The mount check compared the CAB image's tag against `cab`, but the image was
+  named `cab-683g`; the check now matches the 8 TiB image `cab-8t` by its
+  `cab*` prefix and reads back `hello cab`.
+
+### ADR-214 — APFS writer: what it owns, what it refuses, and what it gives back
+
+**Accepted (2026-12-29).** It follows the review of the write core and changes parts of ADR-211,
+ADR-212 and ADR-213. The fixtures and `Docs/design/apfs/probes.md` decide; where they are silent
+the writer refuses, or takes the choice that is named here as ours.
+
+*State.*
+
+- All state belongs to one `struct apfs_writer`. A tree finds its nodes through a context pointer
+  (`resolve_ctx`), so two mounted containers do not see each other.
+- `apfs_txn_abort` puts everything back without I/O or allocation, and the writer goes on with the
+  same transaction id. A failed *commit* still stops the writer (ADR-212).
+- What fails inside a tree update, where no error can be returned, is remembered: the commit fails.
+
+*What a transaction may touch.*
+
+- `apfs_txn_write` takes only blocks that this transaction allocated. A mapping has whole blocks,
+  all of them the transaction's, and an object id from `apfs_txn_new_oid`.
+- An object that is carried into the next checkpoint is verified first. Damage since the container
+  was opened fails the commit instead of getting a new checksum.
+- Without a snapshot the old mapping of an object goes and its blocks are freed, as in the
+  fixtures, whose object maps hold one mapping for each object. With a snapshot at or after it,
+  the old mapping stays. How macOS hides a deleted object that a snapshot keeps is **open**: that
+  delete is refused.
+- A tree node that this transaction already wrote is written over in place. A virtual node keeps
+  its object id when it moves, so its parent does not change.
+
+*Layout.*
+
+- The free-queue trees have no fixed object ids: `encrypted` has its main queue at 1028, the others
+  at 1029, and in checkpoint 1 of `roles` both ids are 0. A queue gets its tree, and the next free
+  id, with its first record, and keeps it.
+- The data ring is used in order from `nx_xp_data_next`; a commit that would reach the newest
+  checkpoint fails.
+- Only the chunk bitmaps, CIBs and CABs that changed are written (probes B.2). A chunk bitmap is
+  read when it is first needed, and at most 256 unchanged ones stay in memory.
+- A queue longer than its node limit allows gives its oldest groups back early. No probe reached
+  the limit, so this is **our choice**; it keeps the rule that no block of the last checkpoint is
+  used again before the next one is on the disk.
+- With CABs, the address list of the space manager has one entry for each CAB. The empty list of
+  the second device starts after those, not after one for each CIB (`fsck_apfs`: "spaceman struct
+  range 6984+0 lies outside the struct").
+
+*Opening.*
+
+- Block 0 is rewritten at unmount only, so the container's size and features come from the
+  superblock of the checkpoint. It has to agree with block 0 about the rings.
+- The reader passes over at most 256 damaged checkpoints; the limit is ours, against images made
+  to be slow. A checkpoint with a feature that we do not know ends the search: an older one must not
+  stand in for it. An object newer than its checkpoint is refused (probes D.3).
+- The writer refuses more than one step back, which is not always sound (D.3), and any step that a
+  read error caused. It also refuses unknown read-only-compatible features, a second device, a
+  shrink in progress and a reaper with work left.
+- `nx_counters` are carried over unchanged. macOS counts the objects it writes there (C.4); they
+  are statistics, and nothing was seen to read them.
+
+*Proof.* `txn_writer.c` tests each of these, cuts the power at random points with any part of the
+unfinished writes lost or torn, and lets every read, write, barrier and allocation fail in turn.
+`fuzz_patch.c` fuzzes values behind good checksums. `volume_change.c` changes a volume for real:
+600 extended attributes come and most of them go, on `plain`, `roles`, a new container and one of
+8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
+when their control mounts. This replaces the images with empty commits only of ADR-213.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through

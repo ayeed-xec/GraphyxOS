@@ -48,6 +48,8 @@ int apfs_errno(int error)
         return ERANGE;
     case APFS_ERR_NOSPACE:
         return ENOSPC;
+    case APFS_ERR_NAMETOOLONG:
+        return ENAMETOOLONG;
     default:
         return EIO;
     }

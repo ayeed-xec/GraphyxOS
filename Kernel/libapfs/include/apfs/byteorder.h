@@ -24,4 +24,27 @@ static inline uint64_t apfs_le64(const void *p)
     return (uint64_t)apfs_le32(b) | ((uint64_t)apfs_le32(b + 4) << 32);
 }
 
+static inline void apfs_put_le16(void *p, uint16_t v)
+{
+    unsigned char *b = p;
+    b[0] = (unsigned char)(v & 0xffu);
+    b[1] = (unsigned char)(v >> 8);
+}
+
+static inline void apfs_put_le32(void *p, uint32_t v)
+{
+    unsigned char *b = p;
+    b[0] = (unsigned char)(v & 0xffu);
+    b[1] = (unsigned char)((v >> 8) & 0xffu);
+    b[2] = (unsigned char)((v >> 16) & 0xffu);
+    b[3] = (unsigned char)(v >> 24);
+}
+
+static inline void apfs_put_le64(void *p, uint64_t v)
+{
+    unsigned char *b = p;
+    apfs_put_le32(b, (uint32_t)(v & 0xffffffffu));
+    apfs_put_le32(b + 4, (uint32_t)(v >> 32));
+}
+
 #endif
