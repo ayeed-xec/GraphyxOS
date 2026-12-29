@@ -18,13 +18,11 @@
 static const char *const programs[] = {
     "hello",          "hello-cli", "memory",     "threads",     "queues",   "images", "processes",
     "tmpfs",          "sh",        "shell-edit", "job-control", "sh-suite", "locale", "commands",
-    "corefoundation", "objc",      "bridge",     "stress",
+    "corefoundation", "objc",      "bridge",
 };
 
-#define PROGRAM_COUNT (sizeof(programs) / sizeof(programs[0]))
-
-/* The stress program runs only when boot-args ask for it (smoke-xnu-smp.sh passes
- * "stress"), so a normal userland boot does not spend time on it. */
+/* The word "stress" in the boot-args asks for that program instead of the others
+ * (Tests/boot/smoke-xnu-smp.sh). */
 static int stress_requested(void)
 {
     char args[1024];
@@ -84,13 +82,17 @@ int main(void)
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
-    size_t count = stress_requested() ? PROGRAM_COUNT : PROGRAM_COUNT - 1;
+    static char *const stress_arguments[] = {"stress", NULL};
+    const int stress = stress_requested();
+    const size_t count = stress ? 1 : sizeof(programs) / sizeof(programs[0]);
 
     if (!open_console())
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
-    for (size_t i = 0; i < count; i++) {
+    if (stress)
+        failed += run("/bin/stress", "stress", stress_arguments);
+    for (size_t i = 0; !stress && i < count; i++) {
         char path[64];
         char *const arguments[] = {path, "one", "two", NULL};
         int shell = strcmp(programs[i], "sh") == 0;

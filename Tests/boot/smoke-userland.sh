@@ -9,6 +9,7 @@
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
+# USERLAND_CPUS (1 without it) is the number of x86_64 processors.
 # XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The image,
 # userland.img, and trustcache.img, which lists every Mach-O file in it (ADR-165),
 # are beside them.
@@ -39,6 +40,7 @@ boot() {
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
 		timeout=900
+		machine=(--smp "${USERLAND_CPUS:-1}")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
