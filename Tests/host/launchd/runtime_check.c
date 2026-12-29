@@ -653,6 +653,36 @@ static void test_many_run_at_load(void)
     fake_platform_free(&f);
 }
 
+/* The descriptors come back without an event: launchd must look again by itself. */
+static void test_deferred_retry_without_wake(void)
+{
+    static struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+    struct service *s;
+
+    fake_platform_init(&f);
+    f.spawn_error = EAGAIN;
+    add_job(&f, dir_system, "late.plist",
+            "<plist><dict><key>Label</key><string>com.test.late</string>"
+            "<key>Program</key><string>/bin/late</string>"
+            "<key>RunAtLoad</key><true/></dict></plist>");
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(runtime_load(&rt), 1);
+    runtime_turn(&rt, -1);
+    CHECK_INT(f.last_wait_ms, 1000);
+    s = domain_find(&rt.system, "com.test.late");
+    CHECK(s != NULL && s->state == STATE_WAITING);
+    f.spawn_error = 0;
+    runtime_turn(&rt, -1);
+    CHECK(s != NULL && s->state == STATE_RUNNING && s->pid != 0);
+    runtime_turn(&rt, -1);
+    CHECK_INT(f.last_wait_ms, -1);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_runtime_tests(void)
 {
     test_log();
@@ -666,4 +696,5 @@ void run_runtime_tests(void)
     test_spawn_session_only();
     test_many_jobs();
     test_many_run_at_load();
+    test_deferred_retry_without_wake();
 }

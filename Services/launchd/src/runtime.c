@@ -411,6 +411,22 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
     return runtime_apply(rt, svc, event, &a);
 }
 
+/* What a deferred start waits for, a free descriptor or process, may be given back by a
+ * process that is no child of launchd, which wakes nothing here. */
+#define DEFERRED_RETRY_MS 1000
+
+static bool any_deferred(const struct runtime *rt)
+{
+    const struct service *svc;
+
+    for (svc = rt->system.services; svc != NULL; svc = svc->next) {
+        if (svc->state == STATE_WAITING && svc->spawn_deferred) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 {
     struct service *svc = rt->system.services;
@@ -457,6 +473,9 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
                 wait_ms = until_deadline;
             }
         }
+    }
+    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && any_deferred(rt)) {
+        wait_ms = DEFERRED_RETRY_MS;
     }
     p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
                    wait_ms, &woken);
