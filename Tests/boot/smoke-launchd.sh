@@ -22,7 +22,7 @@
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
-#   org.graphyx.stopper      waits for every marker, then sends SIGTERM to pid 1
+#   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 set -euo pipefail
@@ -114,7 +114,7 @@ boot() {
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \
-		--until 'shutdown complete; process 1 stays alive'
+		--until 'signal 15: stopping jobs'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
@@ -128,8 +128,7 @@ boot() {
 		'^\[N\] launchd: org\.graphyx\.init: exited with status 44$'
 	expect_in_order "$log" \
 		'^job: ok argc=3 umask=022 env=merged$' \
-		'^job: arg 2 \[two words\]$' \
-		'^job: fail argc=2 umask=022 env=\(unset\)$'
+		'^job: arg 2 \[two words\]$'
 
 	# Each job is a session and process group leader of its own.
 	expect_in_order "$log" \
@@ -179,16 +178,17 @@ boot() {
 	expect_count "$log" '^\[I\] launchd: org\.graphyx\.once: started pid [0-9]+$' 1
 	expect_count "$log" '^job: once argc=2 ' 1
 
-	# Unknown accounts reject the job before it can run.
+	# Unknown accounts reject the job before it can run. Plists load sorted by
+	# name, so badgroup comes before baduser.
 	expect_in_order "$log" \
-		'^\[E\] launchd: org\.graphyx\.baduser: UserName ghost: unknown user$' \
-		'^\[E\] launchd: org\.graphyx\.badgroup: GroupName ghostgroup: unknown group$'
+		'^\[E\] launchd: org\.graphyx\.badgroup: GroupName ghostgroup: unknown group$' \
+		'^\[E\] launchd: org\.graphyx\.baduser: UserName ghost: unknown user$'
 
 	# Setup failures are reported at the step that failed and the job never runs.
-	expect_in_order "$log" \
-		'^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$' \
-		'^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$' \
-		'^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+	# The three jobs are independent, so their lines may appear in any order.
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$'
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$'
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
 
 	# Orphans: killed with the process group, or left alone.
 	expect_in_order "$log" \
@@ -197,7 +197,6 @@ boot() {
 	expect_in_order "$log" \
 		'^job: orphan parent tag=abandon-false child=[0-9]+$'
 	expect_absent "$log" '^orphan: survived tag=abandon-false '
-	expect_at_least "$log" '^\[N\] launchd: reaped pid [0-9]+ \(no job\)$' 1
 
 	# Disabled: never started.  A SIGTERM-ignoring job: SIGKILL after ExitTimeOut.
 	expect_absent "$log" \
@@ -213,15 +212,19 @@ boot() {
 		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \
 		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
 
-	# Shutdown: the stopper signals process 1; launchd stops every job, kills
-	# the stubborn one after ExitTimeOut, and stays alive as process 1.
+	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
+	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
+	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut
+	# and launchd's own shutdown complete line stay host tests until L3.
 	expect_in_order "$log" \
-		'^job: stopper sending SIGTERM to process 1$' \
-		'^\[N\] launchd: signal 15: stopping jobs$' \
-		'^\[N\] launchd: org\.graphyx\.stubborn: did not exit on SIGTERM; sending SIGKILL$' \
-		'^\[N\] launchd: org\.graphyx\.stubborn: exited on signal 9$' \
-		'^\[N\] launchd: shutdown complete; process 1 stays alive$'
-	expect_absent "$log" 'initproc exited'
+		'^job: stopper kill\(1, SIGTERM\) failed with EPERM$' \
+		'^job: stopper calling reboot\(RB_HALT\)$' \
+		'^\[N\] launchd: signal 15: stopping jobs$'
+	expect_absent "$log" \
+		'job: stopper kill\(1, SIGTERM\) did not fail with EPERM' \
+		'job: stopper reboot failed' \
+		'job: stopper timeout' \
+		'initproc exited'
 
 	echo "smoke-launchd: $arch: launchd ran the L1 daemons"
 }

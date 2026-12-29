@@ -203,23 +203,29 @@ Failure versus the job's own exit: a failed step writes
 exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
 job's own exit, reported by its wait status. Launchd watches each parent end
 in kqueue and frees the channel as soon as xpcproxy closes it, so running
-jobs hold no channel and the 64-entry channel table is not a limit on jobs
-(500 running jobs are tested). At close and at reap launchd reads the channel
-to EOF: a non-empty record is a setup failure, delivered as `spawn_fail(step,
-errno)` and never as an exit; a record that does not parse is failure at step
-`request` with `EPROTO`; a channel with no record returns the normal exit. If
-all 64 channels are busy when a job is spawned, that spawn fails with `EMFILE`
-rather than waiting.
+jobs hold no channel (500 running jobs are tested). The channel table starts
+at 64 slots and grows as needed (200 RunAtLoad jobs are tested), and a slot is
+reserved before spawning so a process is never started without one and then
+killed. When the platform still returns `EMFILE`, `ENFILE` or `EAGAIN` from
+`spawn_job` (fds exhausted), launchd leaves the job waiting without blocking
+and retries it on each event-loop wake until a slot is free. At close and at
+reap launchd reads the channel to EOF: a non-empty record is a setup failure,
+delivered as `spawn_fail(step, errno)` and never as an exit; a record that
+does not parse is failure at step `request` with `EPROTO`; a channel with no
+record returns the normal exit.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, enter a loop that reaps every child with `waitpid` and
 pauses once none are left. The event loop blocks in `kevent` until a signal,
 a channel event or the earliest timer deadline.
 
-launchd opens the console with `O_NOCTTY` and writes its log there. A job
-that opens `/dev/console` without `O_NOCTTY` can take and revoke the console
-on close or exit, so console writes then fail; launchd reopens `/dev/console`
-onto fds 1 and 2 and retries the line.
+launchd opens the console with `O_NOCTTY` and writes its log there. If
+`/dev/console` cannot be opened at startup, process 1 keeps `/dev/null` on
+fds 0-2 and continues; it tries `/dev/console` again on every later log line
+and switches to it once it opens. A job that opens `/dev/console` without
+`O_NOCTTY` can take and revoke the console on close or exit, so console
+writes then fail; launchd reopens `/dev/console` onto fds 1 and 2 and retries
+the line.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
@@ -230,8 +236,10 @@ window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
 <errno>`, `<label>: spawn failed: <errno>`, `<label>: exited with status <n>`,
 `<label>: exited on signal <n>`, `<label>: did not exit on SIGTERM; sending
 SIGKILL` (once, when `ExitTimeOut` fires), `<label>: removing job pid <pid>`.
-Shutdown and reap lines are `signal <n>: stopping jobs` and `reaped pid <pid>
-(no job)`; a parent-less child exit is how a surviving orphan shows up. Load
+Shutdown is `signal <n>: stopping jobs`. A child whose parent already died is
+reaped by xnu itself (`P_LIST_DEADPARENT` in `kern_exit.c`), so launchd never
+sees a surviving orphan as `reaped pid <pid> (no job)`; the line remains only
+for an unexpected wait result. Load
 and plist lines name the file or key; no line contains environment values or
 password data. `Tests/boot/smoke-launchd.sh` asserts these exact lines and
 levels.
@@ -480,8 +488,12 @@ each allocation.
   survives), and `ExitTimeOut` (a job that ignores SIGTERM is killed with
   SIGKILL after its timeout). The stopper job waits on marker files, never a
   fixed sleep, gives a killed orphan three seconds to show up if the kill
-  were wrong, then sends SIGTERM to process 1; the smoke asserts the shutdown
-  lines and the kernel's `panic ... initproc exited` end.
+  were wrong, checks that `kill(1, SIGTERM)` fails with `EPERM` (xnu refuses
+  that signal for everyone, as on macOS), then calls `reboot(RB_HALT)`; the
+  kernel itself sends SIGTERM to process 1 in `reboot(2)` and kills the jobs,
+  and the smoke runs until `signal 15: stopping jobs`. The stubborn job's
+  SIGKILL after `ExitTimeOut` and launchd's `shutdown complete` stay host
+  tests until `launchctl` can stop a job (L3).
 - The old `Tests/images/userland` test init becomes a job that launchd starts
   and `Tests/boot/smoke-userland.sh` keeps every check. The L1 image does not
   carry the 14 userland `/bin` programs, so each of the old init's execs fails

@@ -11,7 +11,8 @@
  *                    kills it with its process group unless AbandonProcessGroup
  *   crash            kills itself with SIGSEGV so the throttle can be observed
  *   stubborn         ignores SIGTERM until ExitTimeOut's SIGKILL
- *   stopper          waits for every marker, then sends SIGTERM to process 1 */
+ *   stopper          waits for every marker, checks kill(1, SIGTERM) is EPERM,
+ *                    then calls reboot(RB_HALT); the kernel signals process 1 */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -20,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -225,10 +227,22 @@ static void run_stopper(void)
     }
     if (missing) {
         printf("job: stopper timeout\n");
+        fflush(stdout);
     }
     else {
         sleep(3);
-        printf("job: stopper sending SIGTERM to process 1\n");
+        errno = 0;
+        if (kill(1, SIGTERM) == 0 || errno != EPERM) {
+            printf("job: stopper kill(1, SIGTERM) did not fail with EPERM: %d\n", errno);
+        }
+        else {
+            printf("job: stopper kill(1, SIGTERM) failed with EPERM\n");
+            printf("job: stopper calling reboot(RB_HALT)\n");
+            fflush(stdout);
+            if (reboot(RB_HALT) != 0) {
+                printf("job: stopper reboot failed: %d\n", errno);
+            }
+        }
     }
     fflush(stdout);
     for (;;) {
