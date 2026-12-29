@@ -184,7 +184,9 @@ request read/decode, RootDirectory (`chroot` then `chdir("/")`),
 WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
 each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
 root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
-with `O_CREAT|O_APPEND`, mode 0644, duped to 0/1/2), groups (`setgid`, then
+with `O_CREAT|O_APPEND`, mode 0644, every open with `O_NOCTTY` so a session
+leader job cannot take the console as its controlling terminal, duped to
+0/1/2), groups (`setgid`, then
 `initgroups` for a named user or `setgroups(0, NULL)`), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
 needed first and dropped last; the job's own code never runs as root. User
@@ -208,6 +210,11 @@ Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, park in a pause loop instead of exiting. The event loop
 blocks in `kevent` until a signal, a channel event or the earliest timer
 deadline.
+
+launchd opens the console with `O_NOCTTY` and writes its log there. A job
+that opens `/dev/console` without `O_NOCTTY` can take and revoke the console
+on close or exit, so console writes then fail; launchd reopens `/dev/console`
+onto fds 1 and 2 and retries the line.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to

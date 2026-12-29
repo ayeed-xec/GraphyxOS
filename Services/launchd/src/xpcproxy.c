@@ -178,19 +178,21 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     int err_fd = default_stderr;
 
     if (spec->stdin_path != NULL) {
-        in_fd = open(spec->stdin_path, O_RDONLY | O_CLOEXEC);
+        in_fd = open(spec->stdin_path, O_RDONLY | O_NOCTTY | O_CLOEXEC);
         if (in_fd < 0) {
             report_failure(fd, JOBWIRE_STEP_STDIN, errno);
         }
     }
     if (spec->stdout_path != NULL) {
-        out_fd = open(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        out_fd =
+            open(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
     }
     if (out_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
     }
     if (spec->stderr_path != NULL) {
-        err_fd = open(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        err_fd =
+            open(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
     }
     if (err_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDERR, errno);
@@ -250,19 +252,19 @@ int main(int argc, char **argv)
     }
 
     if (spec.stdin_path == NULL) {
-        default_stdin = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        default_stdin = open("/dev/null", O_RDONLY | O_NOCTTY | O_CLOEXEC);
         if (default_stdin < 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDIN, errno);
         }
     }
     if (spec.stdout_path == NULL) {
-        default_stdout = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        default_stdout = open("/dev/null", O_WRONLY | O_NOCTTY | O_CLOEXEC);
         if (default_stdout < 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDOUT, errno);
         }
     }
     if (spec.stderr_path == NULL) {
-        default_stderr = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        default_stderr = open("/dev/null", O_WRONLY | O_NOCTTY | O_CLOEXEC);
         if (default_stderr < 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDERR, errno);
         }

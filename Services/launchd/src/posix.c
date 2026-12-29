@@ -136,13 +136,48 @@ static int write_all(int fd, const char *buf, size_t len)
     return 0;
 }
 
+static int posix_console_open(void)
+{
+    int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+
+    if (fd < 0) {
+        return -1;
+    }
+    if (fd != STDOUT_FILENO && dup2(fd, STDOUT_FILENO) < 0) {
+        (void)close(fd);
+        return -1;
+    }
+    if (fd != STDERR_FILENO && dup2(fd, STDERR_FILENO) < 0) {
+        (void)close(fd);
+        return -1;
+    }
+    if (fd != STDOUT_FILENO && fd != STDERR_FILENO) {
+        (void)close(fd);
+    }
+    (void)fcntl(STDOUT_FILENO, F_SETFD, 0);
+    (void)fcntl(STDERR_FILENO, F_SETFD, 0);
+    state.console_fd = STDERR_FILENO;
+    return 0;
+}
+
+static void console_write_bytes(const char *buf, size_t length)
+{
+    int fd = state.console_fd >= 0 ? state.console_fd : STDERR_FILENO;
+
+    if (write_all(fd, buf, length) == 0) {
+        return;
+    }
+    if (posix_console_open() != 0) {
+        return;
+    }
+    (void)write_all(state.console_fd, buf, length);
+}
+
 static void posix_console_write(void *ctx, const char *line, size_t length)
 {
     (void)ctx;
-    if (state.console_fd >= 0) {
-        (void)write_all(state.console_fd, line, length);
-        (void)write_all(state.console_fd, "\n", 1);
-    }
+    console_write_bytes(line, length);
+    console_write_bytes("\n", 1);
 }
 
 static void posix_log_write(void *ctx, enum log_level level, const char *line, size_t length)
@@ -163,7 +198,7 @@ static void posix_log_write(void *ctx, enum log_level level, const char *line, s
     memcpy(buf + pos, line, length);
     pos += length;
     buf[pos++] = '\n';
-    (void)write_all(STDERR_FILENO, buf, pos);
+    console_write_bytes(buf, pos);
 }
 
 static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned char **bytes,
@@ -361,24 +396,7 @@ static int posix_stdio_init(void)
         errno = saved;
         return -1;
     }
-    fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
-    if (fd < 0) {
-        return -1;
-    }
-    if (std_fd_install(fd, STDOUT_FILENO) != 0) {
-        int saved = errno;
-
-        if (fd > STDERR_FILENO) {
-            (void)close(fd);
-        }
-        errno = saved;
-        return -1;
-    }
-    if (dup2(STDOUT_FILENO, STDERR_FILENO) < 0) {
-        return -1;
-    }
-    state.console_fd = STDERR_FILENO;
-    return 0;
+    return posix_console_open();
 }
 
 static int posix_init(void)

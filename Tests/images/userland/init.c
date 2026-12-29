@@ -49,7 +49,7 @@ int main(void)
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
 
-    if (open("/dev/console", O_RDWR) != 0 || dup(0) != 1 || dup(0) != 2)
+    if (open("/dev/console", O_RDWR | O_NOCTTY) != 0 || dup(0) != 1 || dup(0) != 2)
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
