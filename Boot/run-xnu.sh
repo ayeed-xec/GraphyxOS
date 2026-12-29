@@ -137,7 +137,7 @@ for disk in "${DISKS[@]+"${DISKS[@]}"}"; do
 done
 # A QEMU e1000e (Intel 82574L) on the PCIe root, for the IO82574L driver.
 nic_opt=()
-[[ $NIC = 1 ]] && nic_opt=(-nic none -device e1000e,mac=52:54:00:12:34:56)
+[[ $NIC = 1 ]] && nic_opt=(-nic none -device "e1000e,mac=52:54:00:12:34:56")
 [[ ! -e "$OUT" ]] || {
 	echo "run-xnu.sh: $OUT exists; every run gets a new directory" >&2
 	exit 2
