@@ -6081,3 +6081,47 @@ proof, and booting QEMU `e1000e` is the second.
 
 *Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
 checksum offload validation against real packets.
+
+### ADR-400 — Graphics: the window server is a restartable C program, tested without its machine
+
+GRAPHYX has no window server, and launchd, IOSurface, display and HID drivers, which it needs
+to run, do not exist yet. The design is `Docs/design/WINDOWSERVER.md`, the observed behavior
+`Docs/spec/windowserver.md` (R14 to R21).
+
+*Decision.*
+
+- The logic of both ends is C11 in `PrivateFrameworks/SkyLight/src`: `shared/` for the wire
+  format and types, `server/` for scene, compositor, input and timing, `client/` for the
+  program's end. It includes no system header and reaches the machine through callbacks, as
+  the 82574L driver's core does (ADR-380). `Services/WindowServer` is a thin `main`.
+- The messages are our own fixed little-endian layouts (ADR-07), decoded as untrusted bytes.
+- One thread owns the server's state. No call blocks on a client.
+- The first compositor is in software, and stays as the reference for a GPU one.
+- The server may die: window numbers carry the server's epoch, and clients build their windows
+  again from what they remember and from surfaces that outlive the server.
+- Behavior follows the spec's claims. They come from macOS 26.6.2, so each stays pending for
+  26.5.
+
+*Components and flows.* Program -> SkyLight client half -> Mach message -> `ws_server` ->
+`ws_scene` -> `ws_composite` -> display; HID report -> `ws_hid` -> `ws_router` -> message ->
+program. Pixels travel only as surface memory. Failure boundaries: a bad message ends one
+connection; a dead program takes only its own windows; a dead server costs a frame gap and the
+input under way.
+
+*Consequences.* Most of the server can be written and fuzzed now, on any host and by several
+people at once, since the headers fix the seams. What only the kernel can show (ports, surface
+memory, refreshes) stays unproven until the platform packages run on GRAPHYX. A program with
+its window state in the client costs a second copy of a few hundred bytes a window.
+
+*Alternatives considered.* Wayland or X11: neither has macOS's levels, global coordinates or
+focus, and every program is ours to serve through SkyLight anyway. A server inside the kernel:
+a crash would take the machine. Objective-C, which section 4 of DESIGN.md gives to private
+frameworks: the exported Objective-C classes of SkyLight can still be written on top, and the C
+part is testable where there is no objc4. Server-side state only, without rebuilding: a crash
+would then lose every window.
+
+*Riskiest assumption first.* That a client can rebuild its windows so well that a program does
+not notice a restart. `Tests/host/skylight_joined` kills and restarts a server in memory first;
+the same test on GRAPHYX is the proof.
+
+*Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.

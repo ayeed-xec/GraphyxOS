@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-29T18:10:39Z
+commit: 0e2ff3920a1ca3a2f0b95e26f950c4dbd6813190
+probes-modified-locally: yes
+macos.product: macOS
+macos.version: 26.6.2
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25G83
+uname: Darwin 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:11:03 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8132 arm64
+hw.model: Mac16,12
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M4
+hw.ncpu: 10
+hw.memsize: 17179869184
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+== probe windowserver/events arch=arm64 translated=0
+permission listen=0 post=0
+part interactive=0
+event stage=app type=appkit-defined ms=346.4 age-ms=100.52 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=346.4
+event stage=app type=appkit-defined ms=353.4 age-ms=107.47 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=353.4
+step name=A-make-key-and-front
+event stage=view method=becomeFirstResponder ms=1.5
+focus same-turn a-key=0 a-main=0 app-active=0
+step name=first-responder
+focus made=1
+step name=activate-request
+event stage=app type=appkit-defined ms=9.5 age-ms=8.83 window=none flags=0 subtype=1
+notification name=NSApplicationWillBecomeActiveNotification window=- ms=9.9
+notification name=NSWindowDidBecomeMainNotification window=A ms=10.5
+notification name=NSWindowDidBecomeKeyNotification window=A ms=10.6
+notification name=NSApplicationDidBecomeActiveNotification window=- ms=12.1
+focus after-request app-active=1 a-key=1
+step name=B-make-key-and-front
+notification name=NSWindowDidResignKeyNotification window=A ms=1.2
+notification name=NSWindowDidBecomeKeyNotification window=B ms=1.3
+notification name=NSWindowDidResignMainNotification window=A ms=2.0
+notification name=NSWindowDidBecomeMainNotification window=B ms=2.0
+event stage=view method=becomeFirstResponder ms=3.6
+focus same-turn a-key=0 b-key=1
+event stage=app type=appkit-defined ms=18.5 age-ms=1.99 window=own flags=0 subtype=22
+event stage=app type=appkit-defined ms=18.8 age-ms=2.12 window=own flags=0 subtype=22
+event stage=app type=appkit-defined ms=18.9 age-ms=2.19 window=own flags=0 subtype=23
+event stage=app type=appkit-defined ms=19.0 age-ms=2.24 window=own flags=0 subtype=23
+step name=B-order-out
+notification name=NSWindowDidResignMainNotification window=B ms=1.9
+notification name=NSWindowDidResignKeyNotification window=B ms=2.5
+focus later a-key=0 b-key=0
+step name=self-made-click
+event stage=app type=left-down ms=0.6 age-ms=0.44 window=own flags=0 at=50.00,50.00 clicks=1 button=0 pressure=1.00 delta=0.0,0.0 number=set subtype=0 cg-click-state=1 cg-continuous=0 cg-source-is-us=1 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=left-down ms=0.8
+notification name=NSWindowDidBecomeKeyNotification window=A ms=1.5
+notification name=NSWindowDidBecomeMainNotification window=A ms=2.1
+event stage=view method=acceptsFirstMouse: ms=3.1
+event stage=app type=left-up ms=7.0 age-ms=6.68 window=own flags=0 at=50.00,50.00 clicks=1 button=0 pressure=0.00 delta=0.0,0.0 number=set subtype=0 cg-click-state=1 cg-continuous=0 cg-source-is-us=1 cg-window-is-ours=0 cg-y-sum=1112.0
+event stage=window method=left-up ms=7.1
+step name=self-made-key
+event stage=app type=key-down ms=1.2 age-ms=1.07 window=own flags=0 key=a code=0 characters=a repeat=0
+event stage=window method=key-down ms=1.4
+event stage=view method=keyDown: ms=1.6
+event stage=app type=key-up ms=1.7 age-ms=0.76 window=own flags=0 key=a code=0 characters=a repeat=0
+event stage=window method=key-up ms=1.8
+event stage=view method=keyUp: ms=1.8
+step name=move-and-resize-by-program
+notification name=NSWindowDidMoveNotification window=A ms=0.8
+notification name=NSWindowDidResizeNotification window=A ms=2.9
+event stage=app type=appkit-defined ms=142.6 age-ms=100.61 window=own flags=0 subtype=4
+event stage=window method=appkit-defined ms=142.8
+step name=close
+notification name=NSWindowWillCloseNotification window=A ms=0.3
+notification name=NSWindowDidResignMainNotification window=A ms=2.4
+notification name=NSWindowDidResignKeyNotification window=A ms=3.1
+notification name=NSWindowWillCloseNotification window=B ms=4.8
+== exit 0
