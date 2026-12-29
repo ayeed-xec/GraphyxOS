@@ -1191,7 +1191,7 @@ static void write_space(const struct layout *l, uint64_t used)
     s->cibs_per_cab = CIBS_PER_CAB;
     s->devices[0] = (struct spaceman_device){l->blocks,        l->chunks,    l->cibs, l->cabs,
                                              l->blocks - used, (uint32_t)ao, 0,       0};
-    s->devices[1].addresses = (uint32_t)(ao + 8ull * l->cibs);
+    s->devices[1].addresses = (uint32_t)(ao + 8ull * (l->cabs != 0 ? l->cabs : l->cibs));
     s->flags = 1; /* SM_FLAG_VERSIONED */
     s->pool_multiplier = POOL_BITMAPS;
     s->pool_blocks = l->pool_blocks;
