@@ -494,6 +494,95 @@ static void probe_strings(void)
     }
 }
 
+static NSString *decoded(const char *bytes, NSUInteger length, NSStringEncoding encoding)
+{
+    NSString *const string = [[NSString alloc] initWithBytes:bytes length:length encoding:encoding];
+    NSMutableString *const units = [NSMutableString string];
+
+    for (NSUInteger i = 0; i < [string length]; i++)
+        [units appendFormat:@"%04x ", [string characterAtIndex:i]];
+    return string != nil ? units : nil;
+}
+
+// What a byte order mark becomes.
+static void probe_marks(void)
+{
+    child("mark", "utf16-little", ^{
+      return decoded("\xff\xfe\x2d\x4e", 4, NSUTF16StringEncoding);
+    });
+    child("mark", "utf16-big", ^{
+      return decoded("\xfe\xff\x4e\x2d", 4, NSUTF16StringEncoding);
+    });
+    child("mark", "utf16-none", ^{
+      return decoded("\x2d\x4e", 2, NSUTF16StringEncoding);
+    });
+    child("mark", "utf16-given-order", ^{
+      return decoded("\xff\xfe\x2d\x4e", 4, NSUTF16LittleEndianStringEncoding);
+    });
+    child("mark", "utf32-none", ^{
+      return decoded("\x2d\x4e\0\0", 4, NSUTF32StringEncoding);
+    });
+    child("mark", "utf8", ^{
+      return decoded("\xef\xbb\xbf"
+                     "a",
+                     4, NSUTF8StringEncoding);
+    });
+}
+
+// What a failed assertion raises, and what it logs: the line is not in the result, only its text
+// after the thread's number.
+static NSString *failure(void (^fail)(NSAssertionHandler *handler))
+{
+    char text[1024];
+    int ends[2], saved;
+    NSString *raised = @"nothing";
+
+    must(pipe(ends) == 0, "pipe");
+    saved = dup(STDERR_FILENO);
+    must(saved >= 0 && dup2(ends[1], STDERR_FILENO) >= 0, "dup2");
+    close(ends[1]);
+    @try {
+        fail([NSAssertionHandler currentHandler]);
+    }
+    @catch (NSException *exception) {
+        raised = [NSString stringWithFormat:@"%@ <%@>", [exception name], [exception reason]];
+    }
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+    ssize_t const count = read(ends[0], text, sizeof(text) - 1);
+    close(ends[0]);
+    text[count > 0 ? count : 0] = '\0';
+    const char *const message = strstr(text, "] ");
+    return [NSString stringWithFormat:@"%@ log=<%s>", raised, message != NULL ? message + 2 : ""];
+}
+
+static void probe_assertions(void)
+{
+    child("assertion", "function", ^{
+      return failure(^(NSAssertionHandler *handler) {
+        [handler handleFailureInFunction:@"f" file:@"file.m" lineNumber:12 description:@"%d", 5];
+      });
+    });
+    child("assertion", "instance-method", ^{
+      return failure(^(NSAssertionHandler *handler) {
+        [handler handleFailureInMethod:@selector(description)
+                                object:[[NSObject alloc] init]
+                                  file:@"file.m"
+                            lineNumber:12
+                           description:@"%d", 5];
+      });
+    });
+    child("assertion", "class-method", ^{
+      return failure(^(NSAssertionHandler *handler) {
+        [handler handleFailureInMethod:@selector(new)
+                                object:[NSObject class]
+                                  file:@"file.m"
+                            lineNumber:12
+                           description:@"%d", 5];
+      });
+    });
+}
+
 // NSLog's number in brackets is that of the thread, if it is the one printed here.
 static void probe_log(void)
 {
@@ -530,6 +619,8 @@ int main(int argc, char **argv)
         probe_values();
         probe_subclasses();
         probe_strings();
+        probe_marks();
+        probe_assertions();
         probe_log();
     }
     return 0;

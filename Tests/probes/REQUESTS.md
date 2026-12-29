@@ -344,6 +344,8 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `value-equal` (`NSValue` with good and bad encodings and wrong sizes, with the texts of
   the exceptions); `subclass` (an initializer of a cluster sent to a subclass without
   it); `string-bounds`, `string-nil`, `string-empty`, `string-replace` and `string-lines`;
+  `mark` (a byte order mark in `initWithBytes:length:encoding:`); `assertion` (the reason of
+  the exception and the logged line of `NSAssertionHandler`);
   `log` (whether the number in an `NSLog` line is the thread's id). A call that may crash
   runs in a child, and `signal=` says how it ended.
 - Run: `Tests/probes/run.sh foundation/f1a`. It needs no password and writes only into a

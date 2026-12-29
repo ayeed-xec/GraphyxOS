@@ -5974,9 +5974,9 @@ part of the binary interface, not values Foundation may lay out differently.
   `CodeGen::ConstantStringLayout::getByteSize` in llvm-project `llvmorg-21.1.6`, the
   version `Tools/toolchain/llvm/manifest.toml` pins; the same constants are asserted in
   `Manifests/CoreFoundation/src/CFString.c`). Its class is `__NSCFConstantString` in
-  CoreFoundation. `NSConstantString` in Foundation implements the old
-  `{ isa; const char *str; unsigned int length; }` layout emitted with
-  `-fno-constant-cfstrings`; both classes present the same `NSString` contract.
+  CoreFoundation. The old `{ isa; const char *str; unsigned int length; }` layout, which
+  clang emits with `-fno-constant-cfstrings` and gives to `NSConstantString`, is not
+  built: nothing here is compiled with that flag, and a program that is does not link.
 - Constant integer, float and double numbers on macOS are `NSConstantIntegerNumber`,
   `NSConstantFloatNumber` and `NSConstantDoubleNumber` in Foundation (measured in
   `foundation/values`,
@@ -6013,7 +6013,7 @@ Foundation-owned F1 classes are built in `Frameworks/Foundation/src` (source roo
 |---|---|---|
 | libobjc | `NSObject` | `Libraries/objc4/runtime/NSObject.mm` |
 | CoreFoundation | `NSException`, `NSNull`, `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber`, `__NSCFBoolean` | `Manifests/CoreFoundation/src/NSObject.m`, `NSException.m`, `CFBridgedClasses.h` |
-| Foundation | `NSString`, `NSMutableString`, `NSConstantString`, `NSNumber`, `NSValue`, `NSError`, `NSAutoreleasePool`, `NSAssertionHandler` | `Frameworks/Foundation/src/` |
+| Foundation | `NSString`, `NSMutableString`, `NSNumber`, `NSValue`, `NSConcreteValue`, `NSError`, `NSAutoreleasePool`, `NSAssertionHandler` | `Frameworks/Foundation/src/` |
 
 `NSException` and `NSNull` are extended in place; their implementations in
 `Manifests/CoreFoundation/src/NSObject.m` and `NSException.m` are the only ones.
@@ -6053,12 +6053,11 @@ CoreFoundation's conversion (`CFStringCreateWithBytes`, `CFStringGetBytes`) — 
 no second encoding table in Foundation — and `initWithFormat:` calls the formatter of
 CoreFoundation, with `-description` for `%@`.
 
-### ADR-319 — NSLog writes one line per call to stderr, and to the system log when logd exists
+### ADR-319 — NSLog writes one line per call to stderr
 
-**Accepted, changed 2026-12-29.** `NSLog` writes one line per call to standard error
-and, when the system log daemon is reachable, also sends the formatted message through
-`os_log`/the system log facility; the sending is best-effort and never fails the call
-when no daemon is running. The Foundation function name, signature and format
+**Accepted, changed 2026-12-29.** `NSLog` writes one line per call to standard error.
+It does not send the message to the system log yet: there is no log daemon to receive it.
+When there is one, sending is best-effort and never fails the call. The Foundation function name, signature and format
 behaviour match macOS: `%@` uses `-description`, `%p` prints pointers, and positional
 arguments (`%1$@`) work because formatting is delegated to CoreFoundation (ADR-318).
 `NSLogv` takes a `va_list`. `NSAutoreleasePool` pushes and pops through libobjc's pool
@@ -6081,9 +6080,8 @@ gets `name`, `reason`, `userInfo`, `+raise:format:`, `+raise:format:arguments:`,
 `+name`/`+reason`/`+userInfo` accessors; `NSRangeException`,
 `NSInvalidArgumentException`, `NSInternalInconsistencyException`,
 `NSMallocException`, `NSObjectInaccessibleException` and `NSGenericException` are
-string constants, not classes. `NSError` is a Foundation
-cluster: `NSError` and its concrete `__NSError`-style subclass (private) store domain,
-code and userInfo; `NSCocoaErrorDomain`, `NSPOSIXErrorDomain`, `NSOSStatusErrorDomain`,
+string constants, not classes. `NSError` stores
+domain, code and userInfo itself and has no private subclass; `NSCocoaErrorDomain`, `NSPOSIXErrorDomain`, `NSOSStatusErrorDomain`,
 `NSMachErrorDomain`, `NSUnderlyingErrorKey`, `NSLocalizedDescriptionKey`,
 `NSLocalizedFailureReasonErrorKey`, `NSFilePathErrorKey` and the other public
 `NSErrorUserInfoKey` values are exported with Apple's string values. The probe's
@@ -6222,6 +6220,14 @@ surrogate as a question mark and the rest of the line after it, and has the thre
 The handler of `NSAssertionHandler` belongs to its thread and is released when the thread
 ends.
 
+The other way does not work yet: an error that `CFErrorCreate` made has the class
+`__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
+It needs a bridged class like that of the strings, and is an open point of F1b, as is the
+bridge of the collections in its `userInfo`.
+
+A failed assertion logs its place, and the reason of the exception is the program's text
+alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
+
 `errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
 not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
 
@@ -6278,3 +6284,19 @@ processor, and the time of `dlopen` has to be measured.
 after the load: two kinds of string in a process, and the old ones would still not be
 `NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
 Foundation.
+
+### ADR-328 — NSRect is CGRect
+
+**Accepted (2026-12-29).** On 64-bit macOS `NSPoint`, `NSSize` and `NSRect` are other names
+for `CGPoint`, `CGSize` and `CGRect`, which Apple documents. The name of a struct is in its
+type encoding, so with structs of our own an `NSValue` from a program built for macOS,
+`{CGRect={CGPoint=dd}{CGSize=dd}}`, was not a rectangle here.
+
+`CoreFoundation/CFCGTypes.h` has the three structs and `CGFloat`, as on macOS. The published
+tree does not have that header, so `0013-geometry-types.patch` adds one of our own.
+`CoreGraphics.h` still defines them too, for the hosts that build it without CoreFoundation;
+one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
+
+The functions that macOS exports are functions here and not only inline: a program that is
+already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
+`NSIntersectionRect` and `NSStringFromRect`, are of F1b.

@@ -737,7 +737,7 @@ instruction counts and regressions, never as Mac-equivalent times.
 
 ## F1a root design
 
-The settled choices for F1a are recorded as ADR-314 to ADR-326; ADR-327 is a proposal. The concrete points:
+The settled choices for F1a are recorded as ADR-314 to ADR-328; ADR-327 is a proposal. The concrete points:
 
 ### Superclasses and the CoreFoundation bridge
 
@@ -759,8 +759,8 @@ reports `class_getSuperclass()`.
 ### Constant objects
 
 Constant strings use clang's 32-byte CFString constant layout
-(`isa`, `flags`, `bytes`, `length`), class `__NSCFConstantString` in CoreFoundation;
-`NSConstantString` in Foundation keeps the older 24-byte layout. Constant numbers
+(`isa`, `flags`, `bytes`, `length`), class `__NSCFConstantString` in CoreFoundation.
+`NSConstantString` with the older 24-byte layout is not built (ADR-315). Constant numbers
 (`NSConstantIntegerNumber`, `NSConstantFloatNumber`, `NSConstantDoubleNumber`) are
 not built in F1a: the pinned `llvmorg-21.1.6` clang does not emit them and their
 layout has not been measured on a Mac; they stay out of headers, sources and exports
@@ -775,7 +775,7 @@ open point, with the probes recording the class and first words on macOS.
 
 CoreFoundation owns `NSException`, `NSNull` and the four `__NSCF*` classes in F1a;
 they are changed only in `Manifests/CoreFoundation/src`. Foundation owns `NSString`,
-`NSMutableString`, `NSConstantString`, `NSNumber`, `NSValue`, `NSConcreteValue`,
+`NSMutableString`, `NSNumber`, `NSValue`, `NSConcreteValue`,
 `NSError`, `NSAutoreleasePool` and `NSAssertionHandler` in `Frameworks/Foundation/src`.
 libobjc owns `NSObject`.
 
@@ -791,8 +791,8 @@ open point.
 
 ### NSLog
 
-`NSLog` writes one line per call to standard error and sends the message to the
-system log when logd is available; with no logd it still succeeds. Formatting is
+`NSLog` writes one line per call to standard error. The system log is an open point
+until there is a daemon to receive the message. Formatting is
 delegated to CoreFoundation (ADR-318, ADR-319). The exact stderr line format, time
 zone and fractional-second digits are open (ADR-319): the `foundation/nslog` probe
 records the line on macOS 26.5 before this spec fixes it.
