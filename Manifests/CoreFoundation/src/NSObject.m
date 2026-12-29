@@ -12,6 +12,8 @@
 #include "CFInternal.h"
 #include "CFRuntime_Internal.h"
 
+#include <objc/objc-internal.h>
+
 extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *pool);
 
@@ -158,19 +160,173 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
 @end
 
 /*
- * The types with a class of their own, which is all that tells them apart in a message.
- * Foundation's NSString, NSNumber and the other public classes go between these and
- * NSObject; until it exists they have the methods of every CF object.
+ * Bridged classes inherit Foundation's public class (ADR-314): __NSCFString is an
+ * NSString and __NSCFNumber an NSNumber when Foundation is loaded. With Foundation
+ * absent the weak superclass is nil and these are root classes; each therefore
+ * implements its own reference counting, equality, hashing and description.
  */
+#define CF_NSCF_LIFECYCLE(classTypeID)                                                             \
+    -(id)retain                                                                                    \
+    {                                                                                              \
+        if (_objc_isTaggedPointer(self))                                                           \
+            return self;                                                                           \
+        return (id)_CFNonObjCRetain((CFTypeRef)self);                                              \
+    }                                                                                              \
+    -(oneway void)release                                                                          \
+    {                                                                                              \
+        if (_objc_isTaggedPointer(self))                                                           \
+            return;                                                                                \
+        _CFNonObjCRelease((CFTypeRef)self);                                                        \
+    }                                                                                              \
+    -(NSUInteger)retainCount                                                                       \
+    {                                                                                              \
+        if (_objc_isTaggedPointer(self))                                                           \
+            return (NSUInteger) - 1;                                                               \
+        return (NSUInteger)CFGetRetainCount((CFTypeRef)self);                                      \
+    }                                                                                              \
+    -(BOOL)_tryRetain                                                                              \
+    {                                                                                              \
+        return _objc_isTaggedPointer(self) || _CFTryRetain((CFTypeRef)self) != NULL;               \
+    }                                                                                              \
+    -(BOOL)_isDeallocating                                                                         \
+    {                                                                                              \
+        return !_objc_isTaggedPointer(self) && _CFIsDeallocating((CFTypeRef)self);                 \
+    }                                                                                              \
+    -(BOOL)allowsWeakReference                                                                     \
+    {                                                                                              \
+        return _objc_isTaggedPointer(self) || !_CFIsDeallocating((CFTypeRef)self);                 \
+    }                                                                                              \
+    -(BOOL)retainWeakReference                                                                     \
+    {                                                                                              \
+        return _objc_isTaggedPointer(self) || _CFTryRetain((CFTypeRef)self) != NULL;               \
+    }                                                                                              \
+    -(CFTypeID)_cfTypeID                                                                           \
+    {                                                                                              \
+        return (classTypeID);                                                                      \
+    }
+
+#pragma mark Strings
+
+static const unsigned CF_stringTaggedCharacters = 49;
+static const unsigned CF_stringTaggedLengthShift = 49;
+
+/* ASCII of at most 7 bytes, or NULL: seven 7-bit characters and a 3-bit length. */
+CF_EXPORT CFStringRef _CFTaggedStringCreate(const uint8_t *bytes, CFIndex length)
+{
+    if (length < 1 || length > 7)
+        return NULL;
+    uintptr_t payload = ((uintptr_t)(length - 1)) << CF_stringTaggedLengthShift;
+    for (CFIndex i = 0; i < length; i++) {
+        if (bytes[i] >= 0x80)
+            return NULL;
+        payload |= ((uintptr_t)bytes[i]) << (7 * i);
+    }
+    return (CFStringRef)_objc_makeTaggedPointer(OBJC_TAG_NSString, payload);
+}
+
+CF_INLINE CFIndex _CFTaggedStringLength(CFStringRef str)
+{
+    return (CFIndex)((_objc_getTaggedPointerValue(str) >> CF_stringTaggedLengthShift) & 7) + 1;
+}
+
+CF_INLINE UniChar _CFTaggedStringCharacter(CFStringRef str, CFIndex index)
+{
+    (void)CF_stringTaggedCharacters;
+    return (UniChar)((_objc_getTaggedPointerValue(str) >> (7 * index)) & 0x7f);
+}
+
+extern Boolean _CFStringIsMutable(CFStringRef str);
+
 __attribute__((visibility("hidden")))
-@interface __NSCFString : __NSCFType
+@interface __NSCFString : NSString
 @end
 
 @implementation __NSCFString
+
+CF_NSCF_LIFECYCLE(CFStringGetTypeID())
+
+- (NSUInteger)length
+{
+    return (NSUInteger)CFStringGetLength((CFStringRef)self);
+}
+
+- (unichar)characterAtIndex:(NSUInteger)index
+{
+    return CFStringGetCharacterAtIndex((CFStringRef)self, (CFIndex)index);
+}
+
+- (void)getCharacters:(unichar *)buffer range:(NSRange)range
+{
+    CFStringGetCharacters((CFStringRef)self,
+                          CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
+                          (UniChar *)buffer);
+}
+
+- (BOOL)_cfIsMutable
+{
+    return _CFStringIsMutable((CFStringRef)self);
+}
+
+- (id)copyWithZone:(struct _NSZone *)zone
+{
+    (void)zone;
+    if (!_CFStringIsMutable((CFStringRef)self))
+        return [(id)self retain];
+    return (id)CFStringCreateCopy(kCFAllocatorDefault, (CFStringRef)self);
+}
+
+- (id)mutableCopyWithZone:(struct _NSZone *)zone
+{
+    (void)zone;
+    return (id)CFStringCreateMutableCopy(kCFAllocatorDefault, 0, (CFStringRef)self);
+}
+
+- (void)replaceCharactersInRange:(NSRange)range withString:(id)string
+{
+    if (!_CFStringIsMutable((CFStringRef)self))
+        [NSException raise:(NSString *)CFSTR("NSInvalidArgumentException")
+                    format:(NSString *)CFSTR("Attempt to mutate immutable object with "
+                                             "replaceCharactersInRange:withString:")];
+    CFStringRef replacement = (CFStringRef)string;
+    CFStringRef owned = NULL;
+    if (CF_IS_OBJC(_kCFRuntimeIDCFString, (const void *)replacement)) {
+        UniChar *units = (UniChar *)malloc(sizeof(UniChar) * ([(NSString *)string length] + 1));
+        if (units == NULL)
+            return;
+        [(NSString *)string getCharacters:units range:NSMakeRange(0, [(NSString *)string length])];
+        owned = CFStringCreateWithCharacters(kCFAllocatorDefault, units,
+                                             (CFIndex)[(NSString *)string length]);
+        free(units);
+        replacement = owned;
+    }
+    CFStringReplace((CFMutableStringRef)self,
+                    CFRangeMake((CFIndex)range.location, (CFIndex)range.length), replacement);
+    if (owned != NULL)
+        CFRelease(owned);
+}
+
 - (NSString *)description
 {
     return (NSString *)self;
 }
+
+- (NSUInteger)hash
+{
+    return (NSUInteger)_CFNonObjCHash((CFTypeRef)self);
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if (other == self)
+        return YES;
+    if (other == nil)
+        return NO;
+    if (_objc_isTaggedPointer((__bridge const void *)other) ||
+        CF_IS_OBJC(_kCFRuntimeIDCFString, (const void *)other))
+        return [(NSString *)other isEqual:self];
+    return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
+}
+
 @end
 
 @interface __NSCFConstantString : __NSCFString
@@ -191,25 +347,343 @@ __attribute__((visibility("hidden")))
     return self;
 }
 
+- (NSUInteger)retainCount
+{
+    return (NSUInteger)-1;
+}
+
+- (BOOL)_tryRetain
+{
+    return YES;
+}
+
+- (BOOL)_isDeallocating
+{
+    return NO;
+}
+
 - (id)copyWithZone:(struct _NSZone *)zone
 {
     (void)zone;
     return self;
 }
+
+- (id)mutableCopyWithZone:(struct _NSZone *)zone
+{
+    (void)zone;
+    return (id)CFStringCreateMutableCopy(kCFAllocatorDefault, 0, (CFStringRef)self);
+}
+@end
+
+@interface NSTaggedPointerString : NSString
+@end
+
+@implementation NSTaggedPointerString
+- (id)retain
+{
+    return self;
+}
+
+- (oneway void)release
+{
+}
+
+- (id)autorelease
+{
+    return self;
+}
+
+- (NSUInteger)retainCount
+{
+    return (NSUInteger)-1;
+}
+
+- (BOOL)_tryRetain
+{
+    return YES;
+}
+
+- (BOOL)_isDeallocating
+{
+    return NO;
+}
+
+- (BOOL)allowsWeakReference
+{
+    return YES;
+}
+
+- (BOOL)retainWeakReference
+{
+    return YES;
+}
+
+- (CFTypeID)_cfTypeID
+{
+    return CFStringGetTypeID();
+}
+
+- (NSUInteger)length
+{
+    return (NSUInteger)_CFTaggedStringLength((CFStringRef)self);
+}
+
+- (unichar)characterAtIndex:(NSUInteger)index
+{
+    return _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)index);
+}
+
+- (void)getCharacters:(unichar *)buffer range:(NSRange)range
+{
+    NSUInteger const length = [self length];
+    for (NSUInteger i = 0; i < range.length; i++) {
+        NSUInteger const index = range.location + i;
+        buffer[i] =
+            index < length ? _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)index) : 0;
+    }
+}
+
+- (BOOL)_cfIsMutable
+{
+    return NO;
+}
+
+- (id)copyWithZone:(struct _NSZone *)zone
+{
+    (void)zone;
+    return self;
+}
+
+- (id)mutableCopyWithZone:(struct _NSZone *)zone
+{
+    (void)zone;
+    NSUInteger const length = [self length];
+    UniChar units[8];
+    [self getCharacters:units range:NSMakeRange(0, length)];
+    CFMutableStringRef result = CFStringCreateMutable(kCFAllocatorDefault, 0);
+    if (result != NULL)
+        CFStringAppendCharacters(result, units, (CFIndex)length);
+    return (id)result;
+}
+
+- (NSString *)description
+{
+    return (NSString *)self;
+}
+
+- (NSUInteger)hash
+{
+    NSUInteger const length = [self length];
+    UniChar units[8];
+    [self getCharacters:units range:NSMakeRange(0, length)];
+    CFStringRef copy = CFStringCreateWithCharacters(kCFAllocatorDefault, units, (CFIndex)length);
+    NSUInteger const hash = copy != NULL ? (NSUInteger)_CFNonObjCHash((CFTypeRef)copy) : 0;
+    if (copy != NULL)
+        CFRelease(copy);
+    return hash;
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if (other == self)
+        return YES;
+    if (other == nil)
+        return NO;
+    NSUInteger const length = [self length];
+    if ([other isKindOfClass:[NSString class]]) {
+        NSString *string = (NSString *)other;
+        if ([string length] != length)
+            return NO;
+        for (NSUInteger i = 0; i < length; i++)
+            if ([string characterAtIndex:i] !=
+                _CFTaggedStringCharacter((CFStringRef)self, (CFIndex)i))
+                return NO;
+        return YES;
+    }
+    return NO;
+}
+@end
+
+#pragma mark Numbers
+
+/*
+ * Tagged numbers hold a signed 40-bit integer, below the smallest value 26.3 was
+ * measured not to tag (ADR-317). The exact macOS limit is an open point.
+ */
+static const uint64_t CF_numberTaggedMask = ((uint64_t)1 << 40) - 1;
+
+CF_EXPORT id _CFTaggedNumberCreate(int64_t value)
+{
+    if (value < -((int64_t)1 << 39) || value > (((int64_t)1 << 39) - 1))
+        return nil;
+    return (id)_objc_makeTaggedPointer(OBJC_TAG_NSNumber, (uintptr_t)value & CF_numberTaggedMask);
+}
+
+CF_INLINE int64_t _CFTaggedNumberValue(id number)
+{
+    uint64_t const raw = _objc_getTaggedPointerValue((const void *)number) & CF_numberTaggedMask;
+    return raw & (((uint64_t)1 << 39)) ? (int64_t)(raw | ~CF_numberTaggedMask) : (int64_t)raw;
+}
+
+__attribute__((visibility("hidden")))
+@interface __NSCFNumber : NSNumber
+@end
+
+static const char *CFObjCTypeForCFNumberType(CFNumberType type)
+{
+    switch (type) {
+    case kCFNumberSInt8Type:
+        return "c";
+    case kCFNumberSInt16Type:
+        return "s";
+    case kCFNumberSInt32Type:
+        return "i";
+    case kCFNumberSInt64Type:
+        return "q";
+    case kCFNumberFloat32Type:
+        return "f";
+    case kCFNumberFloat64Type:
+        return "d";
+    case kCFNumberCharType:
+        return "c";
+    case kCFNumberShortType:
+        return "s";
+    case kCFNumberIntType:
+        return "i";
+    case kCFNumberLongType:
+        return "q";
+    case kCFNumberLongLongType:
+        return "q";
+    case kCFNumberFloatType:
+        return "f";
+    case kCFNumberDoubleType:
+        return "d";
+    case kCFNumberCFIndexType:
+        return "q";
+    case kCFNumberNSIntegerType:
+        return "q";
+    case kCFNumberCGFloatType:
+        return "d";
+    default:
+        return "q";
+    }
+}
+
+@implementation __NSCFNumber
+
+CF_NSCF_LIFECYCLE(CFNumberGetTypeID())
+
+- (const char *)objCType
+{
+    if (_objc_isTaggedPointer(self))
+        return "q";
+    return CFObjCTypeForCFNumberType(CFNumberGetType((CFNumberRef)self));
+}
+
+- (void)getValue:(void *)value
+{
+    if (_objc_isTaggedPointer(self)) {
+        if (value != NULL)
+            *(int64_t *)value = _CFTaggedNumberValue(self);
+        return;
+    }
+    CFNumberType const type = CFNumberGetType((CFNumberRef)self);
+    if (value != NULL)
+        CFNumberGetValue((CFNumberRef)self, type, value);
+}
+
+- (BOOL)boolValue
+{
+    if (_objc_isTaggedPointer(self))
+        return _CFTaggedNumberValue(self) != 0;
+    char value = 0;
+    if (!CFNumberGetValue((CFNumberRef)self, kCFNumberCharType, &value))
+        return NO;
+    return value != 0;
+}
+
+- (NSString *)description
+{
+    NSString *result = nil;
+    if (_objc_isTaggedPointer(self)) {
+        char buffer[32];
+        snprintf(buffer, sizeof(buffer), "%lld", (long long)_CFTaggedNumberValue(self));
+        return (NSString *)CFAutorelease(
+            CFStringCreateWithCString(kCFAllocatorDefault, buffer, kCFStringEncodingUTF8));
+    }
+    return (NSString *)CFAutorelease(CFCopyDescription((CFTypeRef)self));
+}
+
+- (NSUInteger)hash
+{
+    if (_objc_isTaggedPointer(self)) {
+        int64_t const value = _CFTaggedNumberValue(self);
+        CFNumberRef copy = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
+        if (copy == NULL)
+            return 0;
+        NSUInteger const hash = (NSUInteger)_CFNonObjCHash((CFTypeRef)copy);
+        CFRelease(copy);
+        return hash;
+    }
+    return (NSUInteger)_CFNonObjCHash((CFTypeRef)self);
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if (other == self)
+        return YES;
+    if (other == nil)
+        return NO;
+    if (_objc_isTaggedPointer(self)) {
+        if ([other isKindOfClass:[NSNumber class]]) {
+            double mine, theirs;
+            [self getValue:&mine];
+            [other getValue:&theirs];
+            return mine == theirs;
+        }
+        return NO;
+    }
+    return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
+}
 @end
 
 __attribute__((visibility("hidden")))
-@interface __NSCFBoolean : __NSCFType
+@interface __NSCFBoolean : __NSCFNumber
 @end
 
 @implementation __NSCFBoolean
-@end
 
-__attribute__((visibility("hidden")))
-@interface __NSCFNumber : __NSCFType
-@end
+CF_NSCF_LIFECYCLE(CFBooleanGetTypeID())
 
-@implementation __NSCFNumber
+- (const char *)objCType
+{
+    return "c";
+}
+
+- (void)getValue:(void *)value
+{
+    if (value != NULL)
+        *(char *)value = CFBooleanGetValue((CFBooleanRef)self) ? 1 : 0;
+}
+
+- (BOOL)boolValue
+{
+    return CFBooleanGetValue((CFBooleanRef)self) ? YES : NO;
+}
+
+- (NSUInteger)hash
+{
+    return (NSUInteger)_CFNonObjCHash((CFTypeRef)self);
+}
+
+- (BOOL)isEqual:(id)other
+{
+    if (other == self)
+        return YES;
+    if (other == nil)
+        return NO;
+    return _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)other);
+}
 @end
 
 @implementation NSNull
@@ -321,6 +795,8 @@ CF_PRIVATE void __CFInitializeObjC(void)
     _SetCFRuntimeObjcClass((uintptr_t)[NSNull class], _kCFRuntimeIDCFNull);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFBoolean class], _kCFRuntimeIDCFBoolean);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFNumber class], _kCFRuntimeIDCFNumber);
+    _objc_registerTaggedPointerClass(OBJC_TAG_NSString, [NSTaggedPointerString class]);
+    _objc_registerTaggedPointerClass(OBJC_TAG_NSNumber, [__NSCFNumber class]);
 #if defined(__x86_64__)
     objc_setForwardHandler((void *)_CF_forwarding_prep_0, (void *)_CF_forwarding_prep_1);
 #else

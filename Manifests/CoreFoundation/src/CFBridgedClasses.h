@@ -106,9 +106,19 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)setObject:(id)object;
 @end
 
+/*
+ * Foundation's public root classes, linked weakly upward (ADR-314). When Foundation
+ * is loaded these names resolve to its classes, so __NSCFString is an NSString and
+ * __NSCFNumber an NSNumber; in a CoreFoundation-only process the weak class is nil
+ * and the __NSCF class is a root class that implements its own lifecycle methods.
+ */
+__attribute__((weak_import))
 @interface NSString : NSObject
 - (NSUInteger)length;
 - (unichar)characterAtIndex:(NSUInteger)index;
+- (NSString *)substringWithRange:(NSRange)range;
+- (id)copy;
+- (id)mutableCopy;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 - (void)getLineStart:(NSUInteger *)start
                  end:(NSUInteger *)end
@@ -207,7 +217,14 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)setLength:(NSUInteger)length;
 @end
 
-@interface NSNumber : NSObject
+__attribute__((weak_import))
+@interface NSValue : NSObject
+- (void)getValue:(void *)value;
+- (const char *)objCType;
+@end
+
+__attribute__((weak_import))
+@interface NSNumber : NSValue
 - (BOOL)boolValue;
 - (CFComparisonResult)compare:(NSNumber *)other;
 - (CFNumberType)_cfNumberType;
