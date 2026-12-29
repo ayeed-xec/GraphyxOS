@@ -489,7 +489,8 @@ static int gcm_reset(const struct ccmode_gcm *mode, void *vctx)
     ctx->aad_used = 0;
     ctx->text_used = 0;
     ctx->counter_used = 0;
-    ctx->flags &= (unsigned)CCGCM_KEY_SET;
+    /* next_iv belongs to the key as well: ccgcm_inc_iv counts on from it. */
+    ctx->flags &= CCGCM_KEY_SET | CCGCM_NEXT_IV_SET;
     return 0;
 }
 

@@ -265,35 +265,43 @@ const struct ccmode_cbc *cctdes_cbc_decrypt_mode(void)
 int ccgcm_init_with_iv(const struct ccmode_gcm *mode, void *ctx, size_t key_len, const void *key,
                        const void *iv)
 {
+    struct ccgcm_ctx *gcm = (struct ccgcm_ctx *)ctx;
     int rc;
 
     rc = mode->setkey(mode, ctx, key_len, key);
     if (rc != 0) {
         return rc;
     }
-    return mode->set_iv(mode, ctx, CCGCM_IV_SIZE, iv);
+    rc = mode->set_iv(mode, ctx, CCGCM_IV_SIZE, iv);
+    if (rc != 0) {
+        return rc;
+    }
+    memcpy(gcm->next_iv, iv, CCGCM_IV_SIZE);
+    gcm->flags |= CCGCM_NEXT_IV_SET;
+    return 0;
 }
 
+/* SP 800-38D 8.2.1: the IV is a 32-bit fixed field, ESP's salt, and a 64-bit
+ * invocation field. The IV of init_with_iv may have served a message, so the
+ * field is incremented before it is used. */
 int ccgcm_inc_iv(const struct ccmode_gcm *mode, void *ctx, void *iv)
 {
     struct ccgcm_ctx *gcm = (struct ccgcm_ctx *)ctx;
-    uint32_t v;
+    int rc;
 
-    if (!(gcm->flags & CCGCM_IV_SET)) {
+    if (!(gcm->flags & CCGCM_NEXT_IV_SET)) {
         return -1;
     }
-
-    v = (uint32_t)gcm->j0[12] << 24 | (uint32_t)gcm->j0[13] << 16 | (uint32_t)gcm->j0[14] << 8 |
-        (uint32_t)gcm->j0[15];
-    v++;
-    gcm->j0[12] = (unsigned char)(v >> 24);
-    gcm->j0[13] = (unsigned char)(v >> 16);
-    gcm->j0[14] = (unsigned char)(v >> 8);
-    gcm->j0[15] = (unsigned char)v;
-
-    memcpy(gcm->counter, gcm->j0, CCAES_BLOCK_SIZE);
-    gcm->counter_used = CCAES_BLOCK_SIZE;
-    memcpy(iv, gcm->j0, CCAES_BLOCK_SIZE);
-    (void)mode;
+    for (size_t i = CCGCM_IV_SIZE; i-- > CCGCM_IV_SIZE - 8;) {
+        gcm->next_iv[i]++;
+        if (gcm->next_iv[i] != 0) {
+            break;
+        }
+    }
+    rc = mode->set_iv(mode, ctx, CCGCM_IV_SIZE, gcm->next_iv);
+    if (rc != 0) {
+        return rc;
+    }
+    memcpy(iv, gcm->next_iv, CCGCM_IV_SIZE);
     return 0;
 }

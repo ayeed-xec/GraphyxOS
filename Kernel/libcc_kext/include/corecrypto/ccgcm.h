@@ -39,6 +39,7 @@
 #define CCGCM_KEY_SET 0x1u
 #define CCGCM_IV_SET 0x2u
 #define CCGCM_AAD_DONE 0x4u
+#define CCGCM_NEXT_IV_SET 0x8u
 
 struct ccgcm_ctx {
     struct ccaes_key key;
@@ -54,6 +55,8 @@ struct ccgcm_ctx {
     size_t aad_used;
     size_t text_used;
     size_t counter_used;
+    /* The IV of ccgcm_init_with_iv, which ccgcm_inc_iv counts on; reset keeps it. */
+    unsigned char next_iv[CCGCM_IV_SIZE];
     unsigned flags;
 };
 

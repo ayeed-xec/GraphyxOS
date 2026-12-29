@@ -52,8 +52,9 @@ five-field subset each test needs, and the real proof is the kernel link.
 ## Notes
 
 - GCM context is caller-owned; `ccgcm_init_with_iv` is `setkey` + 96-bit
-  `set_iv`, and `ccgcm_inc_iv` increments the rightmost 32 bits of the counter
-  block and copies the new block into the caller's 16-byte buffer.
+  `set_iv`, and `ccgcm_inc_iv` increments the last 64 bits of that IV, starts
+  a message with it and writes its 12 bytes to the caller. The context keeps
+  the IV across resets, because ESP resets it before every packet.
 - DES/3DES `cbc` modes take the IV buffer the caller supplies; our
   `ccmode_cbc` declares it `const void *`, so the shim casts it back to the
   `void *` that `ccdes_cbc_*` (correctly) advances.

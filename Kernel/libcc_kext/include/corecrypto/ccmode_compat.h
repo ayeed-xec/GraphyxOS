@@ -52,13 +52,15 @@ const struct ccmode_cbc *cckeckext_aes_cbc_decrypt_mode(void);
 
 /*
  * GCM helpers shaped like Apple's: init_with_iv sets the key and a 96-bit IV
- * in one call, inc_iv advances the rightmost 32 bits of the counter block and
- * copies the new block to `iv`. Contexts are caller-owned and fixed size.
+ * in one call, inc_iv starts the next message of that key with the next IV.
+ * Contexts are caller-owned and fixed size.
  */
 /* Sets the key and a 96-bit IV in one call; -1 for a key length AES rejects. */
 int ccgcm_init_with_iv(const struct ccmode_gcm *mode, void *ctx, size_t key_len, const void *key,
                        const void *iv);
-/* Adds one to the counter's low 32 bits and copies the new block to `iv`. */
+/* Adds one to the last 64 bits of the IV given to ccgcm_init_with_iv, which a
+ * reset and other messages leave alone, starts a message with the result and
+ * writes its 12 bytes to `iv`. -1 if the key was set without an IV. */
 int ccgcm_inc_iv(const struct ccmode_gcm *mode, void *ctx, void *iv);
 
 #endif /* _CORECRYPTO_CCMODE_COMPAT_H_ */

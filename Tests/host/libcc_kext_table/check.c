@@ -202,33 +202,75 @@ static void check_tdes(void)
     CHECK(ecb_enc->init(ecb_enc, &ctx, CCDES_KEY_SIZE, plain) != 0);
 }
 
+/* One message as ESP sends it: a reset, the next IV, the text and the tag. The tag has to
+ * be that of a message whose IV was given, and the 12 bytes of the IV are all that is
+ * written. */
+static int next_message(struct ccgcm_ctx *ctx, const unsigned char *key,
+                        const unsigned char want_iv[CCGCM_IV_SIZE])
+{
+    const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
+    static const unsigned char text[20] = "the next message of";
+    unsigned char iv[CCGCM_IV_SIZE + 4], out[sizeof(text)], want_out[sizeof(text)];
+    unsigned char tag[CCGCM_TAG_SIZE], want_tag[CCGCM_TAG_SIZE];
+
+    memset(iv, 0xa5, sizeof(iv));
+    if (ccgcm_reset(enc, ctx) != 0 || ccgcm_inc_iv(enc, ctx, iv) != 0 ||
+        ccgcm_aad(enc, ctx, 8, text) != 0 ||
+        ccgcm_update(enc, ctx, sizeof(text), text, out) != 0 ||
+        ccgcm_finalize(enc, ctx, sizeof(tag), tag) != 0 ||
+        ccgcm_one_shot(enc, key, 16, want_iv, CCGCM_IV_SIZE, text, 8, text, sizeof(text), want_out,
+                       want_tag, sizeof(want_tag)) != 0) {
+        return 0;
+    }
+    for (size_t i = CCGCM_IV_SIZE; i < sizeof(iv); i++) {
+        if (iv[i] != 0xa5) {
+            return 0;
+        }
+    }
+    return memcmp(iv, want_iv, CCGCM_IV_SIZE) == 0 && memcmp(out, want_out, sizeof(out)) == 0 &&
+           memcmp(tag, want_tag, sizeof(tag)) == 0;
+}
+
 static void check_gcm(void)
 {
     const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
     const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
     const unsigned char key[16] = {0};
     const unsigned char iv0[12] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
-                                   0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b};
-    unsigned char nonce[CCAES_BLOCK_SIZE];
-    unsigned char tag[CCGCM_TAG_SIZE];
+                                   0x06, 0x07, 0x08, 0x09, 0xff, 0xfe};
+    const unsigned char iv1[12] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                   0x06, 0x07, 0x08, 0x09, 0xff, 0xff};
+    const unsigned char iv2[12] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                   0x06, 0x07, 0x08, 0x0a, 0x00, 0x00};
+    const unsigned char iv3[12] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                   0x06, 0x07, 0x08, 0x0a, 0x00, 0x01};
+    const unsigned char last[12] = {0x00, 0x01, 0x02, 0x03, 0xff, 0xff,
+                                    0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    const unsigned char first[12] = {0x00, 0x01, 0x02, 0x03};
+    unsigned char nonce[CCGCM_IV_SIZE];
     struct ccgcm_ctx ctx;
-    size_t i;
-    int nonzero = 0;
 
     CHECK(enc != NULL);
     CHECK(dec != NULL);
     CHECK(enc != dec);
 
+    /* The IV of init_with_iv serves a message of its own; the next ones count on from it. */
     CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(key), key, iv0) == 0);
-    CHECK(ccgcm_inc_iv(enc, &ctx, nonce) == 0);
-    CHECK(memcmp(nonce, iv0, 12) == 0);
-    CHECK(nonce[12] == 0 && nonce[13] == 0 && nonce[14] == 0 && nonce[15] == 2);
+    CHECK(next_message(&ctx, key, iv1));
+    CHECK(next_message(&ctx, key, iv2));
+    /* Another IV in between does not make the count start again. */
+    CHECK(ccgcm_set_iv(enc, &ctx, sizeof(iv0), iv0) == 0);
+    CHECK(next_message(&ctx, key, iv3));
 
-    CHECK(enc->finalize(enc, &ctx, sizeof(tag), tag) == 0);
-    for (i = 0; i < sizeof(tag); i++) {
-        nonzero |= tag[i];
-    }
-    CHECK(nonzero != 0);
+    /* The carry ends at the invocation field: the salt is the peer's as well. */
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(key), key, last) == 0);
+    CHECK(next_message(&ctx, key, first));
+
+    /* A new key has no IV to count on from. */
+    CHECK(ccgcm_init(enc, &ctx, sizeof(key), key) == 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce) != 0);
+    CHECK(ccgcm_set_iv(enc, &ctx, sizeof(iv0), iv0) == 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce) != 0);
 }
 
 int main(void)
