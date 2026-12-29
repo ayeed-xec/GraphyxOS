@@ -253,6 +253,7 @@ static void probe_date(void)
     [formatter setLocale:[NSLocale localeWithLocaleIdentifier:@"fr_FR"]];
     probe_note("date", "formatter-fr=%s", [[formatter stringFromDate:fixed] UTF8String]);
     [formatter setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
+    [formatter setDateFormat:@"yyyy-MM-dd'T'HH:mm:ssZ"];
     probe_note("date", "parse-iso=%s",
                [[[formatter dateFromString:@"2001-01-01T00:00:00+0000"] description] UTF8String]);
 

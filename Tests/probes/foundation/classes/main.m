@@ -334,10 +334,9 @@ static void record_protocol_rows(Protocol *__unsafe_unretained *protocols, size_
     for (size_t i = 0; i < count; i++) {
         const char *name = protocol_getName(protocols[i]);
         Dl_info info;
-        const char *image = dladdr((__bridge const void *)protocols[i], &info) && info.dli_fname
-                                ? info.dli_fname
-                                : "unknown";
-        if (name && interesting_image(image)) {
+        const char *image =
+            name && dladdr(name, &info) && info.dli_fname ? info.dli_fname : "unknown";
+        if (name && (interesting_image(image) || strncmp(name, "NS", 2) == 0)) {
             rows[kept].name = name;
             rows[kept].image = image;
             kept++;
@@ -346,7 +345,7 @@ static void record_protocol_rows(Protocol *__unsafe_unretained *protocols, size_
     probe_note("protocol-count", "total=%u interesting=%zu", (unsigned)count, kept);
     qsort(rows, kept, sizeof(*rows), compare_rows);
     for (size_t i = 0; i < kept; i++)
-        probe_note("image-protocol", "name=%s image=%s", rows[i].name, rows[i].image);
+        probe_note("image-protocol", "name=%s name-image=%s", rows[i].name, rows[i].image);
     free(rows);
 }
 

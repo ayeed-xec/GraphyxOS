@@ -242,8 +242,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `nsarray-one`, `nsmutarray`, `nsdict-empty`, `nsdict-one`, `nsmutdict`,
   `nsset-one`, `nsmutset`, `nsdata`, `nsnumber-int`, `nsindexpath`, and `tagged` for
   each of `number-int`, `number-yes`, `number-double`, `string`, `string-empty`,
-  `date`. `image-class` and `image-protocol` list the classes and protocols in the
-  Foundation, CoreFoundation and libobjc images; `root` names the NSObject and
+  `date`. `image-class` lists the classes in the Foundation, CoreFoundation and
+  libobjc images. `image-protocol` lists the protocols whose name string is in one of
+  those images or starts with `NS`; `name-image` is the image holding that string,
+  which can differ from the image that defines the protocol. `root` names the NSObject and
   NSProxy superclasses and images. `tagged` says whether the pointer is tagged;
   `framework-version` gives the install name and the current and compatibility
   versions of Foundation and CoreFoundation.
