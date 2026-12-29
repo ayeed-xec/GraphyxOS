@@ -120,10 +120,13 @@ bool ACPIPlatformExpert::start(IOService *provider)
         IOLog("ACPIPlatform: no ACPI RSDP in /efi/configuration-table\n");
         return false;
     }
-    err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, &_acpi);
+    _bootAPICID = bspAPICID();
+    err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, _bootAPICID, &_acpi);
     if (err != ACPI_OK) {
-        IOLog("ACPIPlatform: ACPI tables unreadable (%d)\n", err);
-        _acpi.ncpus = 0;
+        /* xnu counts one processor for such a table too (ADR-364). */
+        IOLog("ACPIPlatform: ACPI tables unreadable (%d); using the boot processor only\n", err);
+        _acpi.cpus[0].apic_id = _bootAPICID;
+        _acpi.ncpus = 1;
     }
     else {
         IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
@@ -136,14 +139,9 @@ bool ACPIPlatformExpert::start(IOService *provider)
                   (unsigned)ACPI_MAX_CPUS);
     }
 
-    if (_acpi.ncpus == 0) {
-        _acpi.cpus[0].apic_id = bspAPICID();
-        _acpi.cpus[0].uid = 0;
-        _acpi.cpus[0].x2apic = 0;
-        _acpi.ncpus = 1;
-        IOLog("ACPIPlatform: no usable MADT CPU list; using the boot CPU only\n");
-    }
-    IOLog("ACPIPlatform: %u CPUs (MADT type 0 enabled)\n", _acpi.ncpus);
+    if (err == ACPI_OK && !_acpi.boot_cpu_listed)
+        IOLog("ACPIPlatform: the MADT does not list the boot processor, APIC id %u\n", _bootAPICID);
+    IOLog("ACPIPlatform: %u processors\n", _acpi.ncpus);
 
     if (_acpi.madt_flags & 1) {
         port_write8(0x21, 0xff);
@@ -157,8 +155,7 @@ bool ACPIPlatformExpert::start(IOService *provider)
         IOLog("ACPIPlatform: out of memory\n");
         return false;
     }
-    if (_cpuIC->initCPUInterruptController((int)MIN(_acpi.ncpus, (uint32_t)ACPI_MAX_CPUS)) !=
-        kIOReturnSuccess) {
+    if (_cpuIC->initCPUInterruptController((int)_acpi.ncpus) != kIOReturnSuccess) {
         IOLog("ACPIPlatform: CPU interrupt controller init failed\n");
         return false;
     }
@@ -274,9 +271,6 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
-    uint32_t bsp = _bootAPICID = bspAPICID();
-    bool found = false;
-
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
 
@@ -290,31 +284,8 @@ bool ACPIPlatformExpert::configure(IOService *provider)
     if (!super::configure(provider))
         return false;
 
-    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
-        if (_acpi.cpus[i].apic_id == bsp) {
-            publishCPUNub(&_acpi.cpus[i], true);
-            found = true;
-        }
-    }
-    if (!found) {
-        if (_acpi.ncpus < ACPI_MAX_CPUS) {
-            _acpi.cpus[_acpi.ncpus].apic_id = bsp;
-            _acpi.cpus[_acpi.ncpus].uid = _acpi.ncpus;
-            _acpi.cpus[_acpi.ncpus].x2apic = bsp > 0xff;
-            _acpi.ncpus++;
-            IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT; added as CPU %u\n", bsp,
-                  _acpi.ncpus - 1);
-            publishCPUNub(&_acpi.cpus[_acpi.ncpus - 1], true);
-        }
-        else {
-            IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT and the CPU list is full\n",
-                  bsp);
-        }
-    }
-    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
-        if (_acpi.cpus[i].apic_id != bsp)
-            publishCPUNub(&_acpi.cpus[i], false);
-    }
+    for (uint32_t i = 0; i < _acpi.ncpus; i++)
+        publishCPUNub(&_acpi.cpus[i], i == 0);
     publishRTCNub();
     return true;
 }
@@ -365,6 +336,10 @@ void ACPIPlatformExpert::cpuRegistered(ACPICPU *cpu)
         startPhase2();
 }
 
+/*
+ * Start every processor: the one xnu runs on first, which it requires, and the
+ * others by APIC id, the order in which xnu numbers them.
+ */
 void ACPIPlatformExpert::startPhase2(void)
 {
     ACPICPU *list[ACPI_MAX_CPUS];
@@ -381,8 +356,8 @@ void ACPIPlatformExpert::startPhase2(void)
         if (!cpu)
             continue;
         uint32_t j = n;
-        while (j > 0 && !cpu->isBootCPU() &&
-               (list[j - 1]->isBootCPU() || list[j - 1]->apicID() > cpu->apicID())) {
+        while (j > 0 && !list[j - 1]->isBootCPU() &&
+               (cpu->isBootCPU() || list[j - 1]->apicID() > cpu->apicID())) {
             list[j] = list[j - 1];
             j--;
         }

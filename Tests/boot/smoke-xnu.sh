@@ -88,7 +88,7 @@ for cpus in 1 4; do
 		'Darwin Kernel Version 12377\.121\.6' \
 		'Image4: Image4 and AMFI trust cache interfaces registered' \
 		"ACPIPlatform: RSDP 0x[0-9a-f]+ rev [0-9]+, MADT cpus=$cpus" \
-		"ACPIPlatform: $cpus CPUs \\(MADT type 0 enabled\\)" \
+		"ACPIPlatform: $cpus processors" \
 		'attempting to load 1 external trust cache modules' \
 		"Image4: static trust cache loaded: $ENTRIES entries, key id 2, uuid [0-9a-f]{32}" \
 		'loaded external trust cache module: 0' \

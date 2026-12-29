@@ -65,10 +65,9 @@ static int acpi_map_table(acpi_map_fn map, uint64_t phys, struct acpi_map *out)
 }
 
 /*
- * Record one enabled processor. A type 9 (x2APIC) entry is authoritative over
- * a type 0 entry for the same APIC id or UID; entries that name a processor
- * already held are duplicates, and entries above ACPI_MAX_CPUS are counted
- * and dropped so a large MADT boots on the first 64 processors.
+ * Record one enabled processor. The APIC id is what names a processor (ACPI 6.5
+ * 5.2.12.2 and 5.2.12.12): firmware repeats the ACPI UID, so two entries with
+ * one UID and two ids are two processors.
  */
 static void madt_add_cpu(struct acpi_platform *out, uint32_t apic_id, uint32_t uid, uint8_t x2apic)
 {
@@ -76,24 +75,15 @@ static void madt_add_cpu(struct acpi_platform *out, uint32_t apic_id, uint32_t u
         struct acpi_cpu *cpu = &out->cpus[i];
         if (cpu->apic_id != apic_id)
             continue;
-        if (x2apic && !cpu->x2apic) {
+        if (i == 0 && !out->boot_cpu_listed) {
+            out->boot_cpu_listed = 1;
             cpu->uid = uid;
-            cpu->x2apic = 1;
+            cpu->x2apic = x2apic;
         }
         else {
             out->cpus_duplicate++;
         }
         return;
-    }
-    if (x2apic) {
-        for (uint32_t i = 0; i < out->ncpus; i++) {
-            struct acpi_cpu *cpu = &out->cpus[i];
-            if (!cpu->x2apic && cpu->uid == uid) {
-                cpu->apic_id = apic_id;
-                cpu->x2apic = 1;
-                return;
-            }
-        }
     }
     if (out->ncpus >= ACPI_MAX_CPUS) {
         out->cpus_dropped++;
@@ -132,7 +122,7 @@ static int acpi_parse_madt(const struct acpi_map *table, struct acpi_platform *o
                 out->cpus_disabled++;
                 break;
             }
-            /* A local APIC id of 255 marks a placeholder for a type 9 entry. */
+            /* 255 is the broadcast id: the processor is in a type 9 entry. */
             if (entry[3] == 0xff)
                 break;
             madt_add_cpu(out, entry[3], entry[2], 0);
@@ -156,6 +146,8 @@ static int acpi_parse_madt(const struct acpi_map *table, struct acpi_platform *o
                 out->cpus_disabled++;
                 break;
             }
+            if (acpi_read32(entry + 4) == 0xffffffffu) /* broadcast */
+                break;
             madt_add_cpu(out, acpi_read32(entry + 4), acpi_read32(entry + 12), 1);
             break;
         }
@@ -187,7 +179,8 @@ static void acpi_parse_fadt(const struct acpi_map *table, struct acpi_platform *
     out->reset_value = base[128];
 }
 
-int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, struct acpi_platform *out)
+int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, uint32_t boot_apic_id,
+               struct acpi_platform *out)
 {
     struct acpi_map rsdp, root;
     uint64_t root_phys;
@@ -240,6 +233,8 @@ int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, struct acpi_platform *out)
         ((uint8_t *)&tmp)[i] = 0;
     int have_madt = 0;
     tmp.rsdp_rev = revision;
+    tmp.cpus[0].apic_id = boot_apic_id;
+    tmp.ncpus = 1;
 
     for (uint32_t off = SDT_HEADER_LEN; off + entry_size <= root_len; off += entry_size) {
         const uint64_t phys =

@@ -37,3 +37,4 @@ arm64-virtboard
 stop-under-the-signal-lock
 sigsuspend-waits-for-a-signal
 x86-smp-madt-parity
+x86-lockdown-after-processors
