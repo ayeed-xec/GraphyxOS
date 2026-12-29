@@ -449,6 +449,19 @@ What exists, and whether it is a real implementation:
   past it yet. `Boot/run-xnu.sh`
   defaults to Skylake-Client for that reason;
   `--cpu Penryn` boots stock `tsc_init` with a time base at the wrong rate.
+- **BUG-36** Closed (ADR-313): the XOR of CTR mode and that of GCM in `Kernel/libcc_kext` used SSE2
+  in the kernel without saving it, so on x86_64 a program's ymm0 and ymm1 had other values after a
+  `sendto` through IPsec with AES-GCM. `Tests/images/userland/vectors.c` fails on the kernel before
+  the change; `Tests/boot/smoke-userland.sh` runs it on both architectures.
+- **BUG-37** Open (kernel lane, security): `finalize` of the GCM decryption mode in
+  `Kernel/libcc_kext/src/modes/gcm.c` writes the computed tag and returns 0; it does not compare it
+  with the tag it was given. `esp_input.c` passes the tag of the packet and goes by the return value,
+  so ESP with AES-GCM accepts a changed packet. Seen in the library with a wrong tag, which gave 0;
+  not tried with a packet. Found while writing `vectors.c`.
+- **BUG-38** Open (kernel lane): `ccgcm_inc_iv` in `Kernel/libcc_kext/src/table/modes_compat.c`
+  returns -1 after a reset, and `esp_gcm_encrypt_aes` resets first, so ESP with AES-GCM and an
+  explicit IV sends nothing (`ip4_output (ipsec): error code 22`). When it does work it writes 16
+  bytes, and the caller's buffer has 12. `vectors.c` uses the implicit IV of RFC 8750 for this reason.
 
 ## Gaps by subsystem
 
