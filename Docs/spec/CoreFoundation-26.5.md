@@ -9,8 +9,8 @@ swift-corelibs-foundation 6.4.4 base (ADR-174) built in Darwin mode (ADR-175)
 against GRAPHYX's own headers and libraries.
 
 Status: **runs on GRAPHYX**, on x86_64 and arm64. The framework loads
-`libicucore.A.dylib` and `libSystem.B.dylib` and nothing in it is unresolved. Parity counts
-are at the top of `Docs/spec/CoreFoundation-exports.md`.
+`libicucore.A.dylib`, `libobjc.A.dylib` and `libSystem.B.dylib` and nothing in it is unresolved.
+Parity counts are at the top of `Docs/spec/CoreFoundation-exports.md`.
 
 ## Source and build
 
