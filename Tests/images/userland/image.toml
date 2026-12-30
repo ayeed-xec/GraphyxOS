@@ -58,6 +58,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/bridge"     = "test-bridge"
 "/bin/foundation-cf" = "test-foundation-cf"
 "/bin/foundation" = "test-foundation"
+"/bin/stress"     = "test-stress"
 
 [directories]
 "/dev"             = "755"

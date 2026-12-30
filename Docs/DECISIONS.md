@@ -5341,6 +5341,123 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
 
+### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
+
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
+launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
+from about 2013, has no service domains, and its job execution depends on private Apple
+parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
+does not want to grow.
+
+- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
+  pages are a reference for behaviour only, next to public documentation and what macOS
+  does when observed. No code from it is copied into a file of ours. If code is ever
+  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
+  which file and why.
+- No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
+  macOS documents poorly is recorded by the read-only probe
+  `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
+  `pending-probe` until its results are back.
+- `libxpc` stays the only client library. The `launch_*`, `vproc_*` and
+  `os_transaction_*` calls a program needs are added to `Libraries/libxpc`, not to a new
+  library. launchd is the server side of `Libraries/libxpc/src/bootstrap_protocol.defs`,
+  generated from that same file by MIG; the protocol is never forked.
+- The daemon is split into a kernel-free core (state machines, plists, throttle and
+  calendar arithmetic, domains) and a thin platform shell (spawn, clock, ports, kqueue,
+  files), so the core runs under AddressSanitizer, UBSan, a fake clock and a fuzzer in
+  host tests.
+- No service name is special in code: boot steps are data. A missing kernel, libc or
+  libxpc capability is fixed in that component, never worked around in launchd.
+- Phases L0 to L6 each have their own branch `wp/launchd-<n>-<name>` and pull request;
+  the checklist is kept in `Docs/spec/launchd.md` so a new session continues from it.
+
+#### ADR-250, L1 addendum — job setup through `/usr/libexec/xpcproxy`
+
+**Accepted (2026-12-28).** launchd adds no posix_spawn attribute to xnu for
+RootDirectory, WorkingDirectory, resource limits, Nice or Umask. Every job
+starts as `/usr/libexec/xpcproxy`, which applies those steps and replaces
+itself with the job by `posix_spawn(POSIX_SPAWN_SETEXEC)`, keeping the pid.
+
+- Context: a job's spawn needs both kernel-carried state (process group,
+  signal defaults and mask, process type, resource coalition, registered
+  ports) and root-only process setup (root directory, working directory,
+  rlimits, nice, umask, stdio, groups, user). xnu already exposes the first
+  group through `spawn_private.h`. The second group is local setup that needs
+  root before the user is dropped.
+- Options compared:
+  1. Add one posix_spawn attribute per L1 key to xnu and libsyscall (the
+     original spec wording). Single-process spawn, but five new kernel structs,
+     exec-time validation, ABI additions and a kernel change for every L1 key.
+     Rejected.
+  2. Fork and apply the setup inside launchd itself. No descriptor protocol,
+     but launchd would carry `chroot` and rlimit changes in its own process
+     and could not drop privilege atomically before exec. Rejected.
+  3. Spawn a small root helper `/usr/libexec/xpcproxy` that applies the
+     root-only steps in order, drops root last and execs in place. Chosen; it
+     is also what macOS launchd does.
+- Decision: option 3. launchd creates one resource coalition in L1 (per-service
+  coalition in L5), passes it with `posix_spawnattr_setcoalition_np`, registers
+  the bootstrap port when launchd has one (`posix_spawnattr_set_registered_ports_np`;
+  the bootstrap namespace is L2), and sets PGID, signal defaults/mask, process
+  type and `POSIX_SPAWN_CLOEXEC_DEFAULT` on `/usr/libexec/xpcproxy`. The job
+  request travels on descriptor 3 (`JOBWIRE_FD`), the child end of a socketpair
+  marked close-on-exec by xpcproxy and read to EOF before any step. The wire
+  (`JOB1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
+- Failure contract: xpcproxy applies RootDirectory, WorkingDirectory, hard
+  then soft limits, Nice, Umask, standard streams (root opens the log files),
+  groups, then user — root first, drop last — and on a failed step writes
+  `JOBFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
+  closes at exec, so launchd reads EOF (0 bytes). launchd therefore tells a
+  setup failure (non-empty record at reap) from the job's own exit (EOF); an
+  invalid record is REQUEST/EPROTO. A setup failure is delivered as
+  `EV_SPAWN_FAIL` with step and errno, logged as
+  `<label>: setup failed at <step>: <errno>`, and treated as a job that never
+  ran (pid/pgid cleared, run count undone, throttle or settle; remove if a
+  remove was pending). It is not a crash and does not raise the crash count.
+- Consequences: L1 keys need no xnu or libsyscall change; xpcproxy is a small
+  root-only program with no service logic, replaced in place so pids are
+  unchanged. Costs: one extra exec per start, a fixed fd 3 contract, and
+  `InitGroups`/user lookup happens inside RootDirectory because xpcproxy reads
+  the passwd/group files after `chroot`. xpcproxy never runs job code.
+- Riskiest assumption and how it is proved: that GRAPHYX xnu's
+  `POSIX_SPAWN_SETEXEC`, coalition and registered-ports attributes behave as
+  their headers state. Proved first by building xpcproxy and launchd for
+  x86_64 and arm64 and by `Tests/boot/smoke-launchd.sh` on both.
+- Rollback: return `posix_spawn_job` to direct spawn; L1 keys needing root
+  setup then fail loudly instead of silently running unconfigured.
+- Migration: L1 ships xpcproxy in the same commit as the spawn change; L2
+  reuses the registered bootstrap port without changing the wire; L4/L5 extend
+  the request and channel table in place.
+
+
+### ADR-251 — A server may compile against the kernel's header-only components
+
+**Accepted (2026-12-28, in the launchd L1 session).** A component in the
+`server` layer may declare a `kernel`-layer dependency only when it is
+header-only in ADR-182's sense: `kind = "data"`, no sources, no exported
+libraries, and an `install_list`. `Tools/forge/src/graph.rs`'s
+`header_dependency` now also admits `server`; code, libraries and every other
+kernel edge stay fenced.
+
+- **Context.** `/sbin/launchd` and `/usr/libexec/xpcproxy` are `server`-layer
+  executables. They include Mach and BSD user headers (`<mach/mach.h>`,
+  `<sys/coalition.h>`, `<sys/event.h>`, `<spawn_private.h>`) staged by the
+  kernel-layer header-only `xnu-headers` and `libsyscall-headers`, and forge
+  only searches declared dependencies' staged headers (ADR-96). ADR-182 and
+  ADR-190 opened this edge to `frameworks` and `commands`; without it launchd
+  cannot compile or link.
+- **Decision.** Extend the same kind-checked exception to `server`, with a
+  unit test beside the existing ones in `Tools/forge/src/graph.rs`.
+- **Why.** A header-only component has no object code to link; the fence
+  still stops servers from linking or calling kernel code.
+- **Trade-off.** The layer table gains one more narrow exception; a kernel
+  component with sources or libraries still needs a full architecture
+  decision.
+- **Rollback.** Revert the `header_dependency` change and its test in
+  `Tools/forge/src/graph.rs` and remove `xnu-headers` and
+  `libsyscall-headers` from the launchd and xpcproxy manifests.
+
 ### ADR-270 — libobjc: Apple's runtime in every process, as on macOS
 
 **Accepted.** `libobjc.A.dylib` is objc4-951.7, built from the sources and with the settings of
@@ -5537,6 +5654,237 @@ vnode that is marked for reclaim.
 *Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
+
+### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
+
+**Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
+bring-up: `intel_startCPU` (`osfmk/i386/mp.c:428`), the real-mode trampoline
+`slave_pstart`/`pstart` (`osfmk/x86_64/start.s:264`, `:141`), per-CPU data
+(`osfmk/i386/mp_desc.c:543`), the AP path `do_init_slave` (`i386_init.c:1119`)
+and LAPIC/timer setup. The platform reaches it only through
+`ml_processor_register` (`machine_routines.c:595`), called twice per CPU:
+`start=false` to register, `start=true` from `startPhase2` to boot.
+`IOCPU::startCPU` is called only through `PE_cpu_start_from_kext`
+(`iokit/Kernel/IOCPU.cpp:106`), which x86_64 does not use; `ACPICPU::startCPU`
+therefore stays `KERN_NOT_SUPPORTED` on x86_64. The platform's duties are the
+MADT CPU set, the nubs, `initCPUInterruptController`, the
+order of `startPhase2`, and logging a refused start instead of panicking.
+x86_64 only; arm64 is ADR-379.
+
+*Alternatives considered.* Starting APs from `ACPICPU::startCPU` duplicates
+xnu's trampoline and INIT-SIPI logic and races `intel_startCPU`; a kext-side
+liveness probe (ADR-365) is the fallback, not the first choice.
+
+### ADR-361 — xnu and the platform driver read the same processors from the MADT
+
+**Accepted (2026-12-29).** xnu sizes its per-CPU storage from
+`acpi_count_enabled_logical_processors()` before any driver runs, and ACPIPlatform
+registers processors from its own reading of the table (`acpi_tables.c`). More
+registered than counted would overrun that storage, so both apply the rules of
+ADR-362 to ADR-364. The xnu side is the patch series `x86-smp-madt-parity`; the
+vendored xnu stays as it is.
+
+*Alternatives considered.* Passing the count from the driver to xnu: xnu counts
+before any driver starts. One shared parser: the driver cannot be called that early.
+
+### ADR-362 — An APIC id is a processor: MADT types 0 and 9
+
+**Accepted (2026-12-29).** Type 0 (local APIC, 8 bytes, 8-bit id) and type 9 (local
+x2APIC, 16 bytes, 32-bit id) entries both count when bit 0 of their flags is set. The
+APIC id names the processor: an id that is repeated, in either type, is one. The
+broadcast ids, 255 in type 0 and 0xffffffff in type 9, name none (ACPI 6.5, 5.2.12.2
+and 5.2.12.12). The driver logs how many entries were disabled, repeated or over the
+limit, and `Tests/host/acpi-tables` covers each rule.
+
+*Alternatives considered.* Matching a type 9 entry to a type 0 entry by ACPI UID.
+Firmware repeats the UID, zero most often, and the match then merges processors that
+are different: a table with five lost two, the boot processor among them.
+
+### ADR-363 — At most 64 processors, and the boot processor is always one
+
+**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and so is the width of its
+`cpumask_t`. Both readers start their list with the processor that is running, from
+CPUID leaf 0xb, or leaf 1 where there is none, and add the table's others up to 64.
+So the boot processor counts when the table lists it last, above the limit, as
+disabled or not at all, and xnu and the driver agree in each case.
+
+*Alternatives considered.* Raising `MAX_CPUS`, which changes `cpumask_t` and the
+commpage for machines we do not have. Adding the boot processor afterwards, which
+xnu's own count then did not include.
+
+### ADR-364 — A bad or missing MADT boots the boot processor only
+
+**Accepted (2026-12-29).** When a table cannot be mapped, has a wrong checksum or a
+malformed entry, or there is no MADT, the driver logs the reason and registers the
+boot processor. xnu's counter gives 1 for a missing or malformed MADT. Without the
+MADT there are no I/O APICs either, so only devices that send messages interrupt.
+Without an RSDP there is no platform, as before.
+
+*Alternatives considered.* A panic: a defect in the firmware would then be a machine
+that does not start.
+
+### ADR-365 — A processor that never answers
+
+**Proposed (2026-12-29), not built.** `intel_startCPU()` waits ten seconds for a
+processor it has started, and then halts the machine. Our target is to log it and go
+on without it. That needs a state for a processor that failed to start in the
+scheduler, which has dense processor ids, checks in
+`check_all_cpus_are_done_starting()` that each registered one is online, and asserts
+on `pcs_managed_cores`; or a test of each processor by the platform driver before it
+registers it. Either is a pull request of its own, with a boot argument that keeps
+one processor silent to test it. Until then xnu's behaviour stands.
+
+*Alternatives considered.* Returning a failure from `intel_startCPU()` alone: the
+scheduler then panics a moment later, for the same processor.
+
+### ADR-366 — A processor that xnu refuses to start is logged
+
+**Accepted (2026-12-29).** `ml_processor_register()` returns `KERN_FAILURE` for a
+processor above the limit of the `cpus=` boot argument. `startPhase2()` logs it and
+goes on to the next, where it used to panic. It is called for each registered
+processor, because xnu completes its set-up in the call for the last.
+
+### ADR-367 — Processors start in xnu's order, before its data is read-only
+
+**Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
+either stops a machine with more than one processor.
+
+- The boot processor is started first: xnu's idle threads and the wait for the
+  others assume that it is booted. The driver starts it, then the others by APIC id,
+  the order in which `cpu_topology_sort()` numbers them.
+- `processor_init()` writes `processor_count` and `processor_array`, which are
+  read-only after `machine_lockdown()`. On x86 the driver registers processors from
+  IOKit matching, which runs beside the thread that locks down; xnu waits there for
+  the number of processors, which `initCPUInterruptController()` announces, and not
+  for their registration. The patch series `x86-lockdown-after-processors` makes
+  `machine_lockdown()` wait until the last one is registered and started. If a
+  processor's driver does not start, the platform driver says every ten seconds how
+  many are missing.
+
+*Alternatives considered.* Announcing the number later, in the driver alone. It was
+tried: xnu refuses to start a processor before it has the number, and when the
+number comes just before the first start, the waiting thread still locks down first.
+Leaving the data writable, which gives up a protection.
+
+### ADR-368 — Interprocessor interrupts and TLB shootdown are xnu's
+
+**Accepted (2026-12-29).** `lapic_send_ipi()`, `mp_rendezvous()` and the pmap's TLB
+flush are used as they are. `/bin/stress` maps, checks and unmaps memory from 12
+threads of one address space, and sends signals from thread to thread, on up to 8
+processors.
+
+### ADR-369 — Timers and the clock on every processor
+
+**Accepted (2026-12-29).** Each processor sets up its own local APIC timer in
+`do_init_slave()`. The time base is the loader's (ADR-82). `/bin/stress` keeps the
+latest `mach_absolute_time()` that any thread has read, and fails when another
+thread then reads an earlier one.
+
+### ADR-370 — Device interrupts go to the boot processor
+
+**Accepted (2026-12-29).** Messages from PCI devices are addressed to the boot
+processor's local APIC (`ACPIPlatformExpert::callPlatformFunction`), so their handlers
+run there. Requests come from any processor; ADR-374 to ADR-376 are the review of the
+file systems and the disk driver for that.
+
+*Not tested:* the disk under load on more than one processor. `/bin/stress` reads the
+root, a RAM disk, and writes tmpfs.
+
+### ADR-371 — Stopping a machine with more than one processor
+
+**Accepted (2026-12-29).** A panic stops the other processors through xnu's
+`mp_kdp_enter()`, unchanged. `ACPICPU::haltCPU` and `quiesceCPU` stop the processor
+they run on with interrupts off, where they used to panic. A restart uses the FADT
+reset register, which resets every processor. Halt still returns an error, because
+turning the machine off needs AML (GAP-47).
+
+*Tested:* each smoke ends in the panic of a finished process 1, on whichever
+processor it ran. *Not tested:* a restart on more than one processor.
+
+### ADR-372 — Image4: the trust cache table is published atomically under a lock
+
+**Accepted (2026-12-29).** `Image4Support.c` appends to `loaded_caches[]` /
+`validated_caches[]` and increments `cache_count` with no lock, while every
+exec on any CPU queries the table. Two concurrent loads could take the same
+slot, and a reader could see the count before the slot was filled. Fix: a
+`lck_mtx` serialises writers (duplicate check, capacity check, fill, publish);
+the count is stored with release and read with acquire (`tc_published_count`)
+by `tc_find`, `tc_query` and the UUID lookup. Slots are immutable once
+published, so readers need no lock.
+
+*Not tested:* two loads at once. `Image4Support.c` needs the kernel's headers, so
+the host suite does not build it.
+
+### ADR-373 — Pthread: audited, no single-CPU assumption found
+
+**Accepted (2026-12-29).** Reviewed `Libraries/libpthread/kern` (`kern_init.c`,
+`kern_support.c`, `kern_synch.c`). The only mutable global, `pthread_kern`, is
+assigned once by `pthread_kext_register` before any AP boots; per-process
+state and psynch tables use xnu's existing locks. No change.
+
+### ADR-374 — apfs: libapfs is serialised by the kext's core lock
+
+**Accepted (2026-12-29).** `Kernel/libapfs`'s block cache (`fs.c`, `block_get`)
+is an unlocked LRU and is not safe for concurrent callers. The kext takes
+`m->core_lock` around every call into libapfs (`apfs_vnops.c:55`, `:129`,
+`:146`, also the readdir and xattr paths), so no second CPU enters the core
+concurrently. The contract is recorded here; no code change is needed for
+SMP, and the block cache stays private to the kext.
+
+### ADR-375 — tmpfs: per-node rw locks cover the shared state
+
+**Accepted (2026-12-29).** Reviewed `Kernel/Extensions/tmpfs/src`. Nodes,
+leaves and attributes are under the node rw lock/leaf lock pair; the only
+file-scope pointer, `tmpfs_lock_group`, is written once at mount time before
+the mount is published. No single-CPU-only state found; no change.
+
+### ADR-376 — IONVMeFamily: submission and completion are gated; timer and IRQ on the workloop
+
+**Accepted (2026-12-29).** `readWrite` enters `_gate->runAction(takeGated)`
+(`IONVMeController.cpp:390`) and every request slot is taken inside
+`takeGated`; the doorbell is rung in the same gate action;
+`interruptOccurred`, `timerFired` and `drain()` run on the single work loop
+thread, so they do not run beside a gate action. Requests are owned by the
+caller between `takeRequest` and `submit`, never shared. No change found.
+
+### ADR-377 — ECAMHostBridge: config cycles are stateless; the bridge owns no mutable state
+
+**Accepted (2026-12-29).** `ECAMHostBridge::configRead8/16/32` and
+`configWrite*` are aligned MMIO accesses at an offset computed from the
+bus/device/function, with no shared software state, and `IOPCIFamily`
+serialises config cycles per bridge. The map is `kIOMapInhibitCache`. No
+change found.
+
+### ADR-378 — Tests on 1, 2, 4 and 8 processors
+
+**Accepted (2026-12-29).** `Boot/run-xnu.sh` runs QEMU with `-accel tcg,thread=multi`:
+one emulator thread for all processors hides races. `Tests/boot/smoke-xnu.sh` boots T0
+on 1 and 4. `Tests/boot/smoke-xnu-smp.sh` boots `/bin/stress` on 1, 2, 4 and 8, then
+on 4 again 20 times, 3 in CI, and then all the programs of `smoke-userland.sh` on 4.
+It fails on a panic, a processor that did not start, or a wrong `hw.ncpu` or
+`hw.activecpu`, and it does not try again.
+
+`/bin/stress` runs locks, memory, pipes, signals, fork and exec, files and the clock
+in 12 threads. The data under its locks is not atomic, so a lock that does not
+exclude shows. It then gives one thread, and as many as there are processors, the same
+work, and prints how much more was done in the time, the best of three. On 4
+processors that has to be 1.25 times or more when the host has as many: it is 2.5 to
+3.6 on an idle host and was 1.46 on one that was compiling.
+
+*Alternatives considered.* Counting signals sent and handled: signals that are pending
+merge, so the two differ on a correct system.
+
+### ADR-379 — arm64 SMP is designed here, implemented in the next PR
+
+**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
+DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
+`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
+for each registered CPU with the entry point and context id xnu passes, and
+logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
+its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
+`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
+x86_64. Implementation and the second pull request follow review of the
+x86_64 PR.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
@@ -6300,3 +6648,75 @@ one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
 The functions that macOS exports are functions here and not only inline: a program that is
 already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
 `NSIntersectionRect` and `NSStringFromRect`, are of F1b.
+
+### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
+
+**Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
+pinned, write the controller against its public specification, keep the hardware core free of
+the kernel, and prove it on the host before booting. The network stack needs the same, and the
+kernel already builds the BSD stack.
+
+*What the kernel has.* xnu-12377.121.6 builds `INET` (which selects `SOCKETS`, `NETWORKING`,
+`ether`, `loop`, `bpfilter`), IPv6 under `INET`, `SKYWALK` on both architectures, and `VLAN` on
+x86_64 only (`Kernel/xnu/config/MASTER`, `MASTER.x86_64`, `MASTER.arm64`, `Kernel/make.sh`).
+What is missing is the family that owns `IONetworkController`/`IOEthernetController`, an
+Ethernet controller driver, and the arm64 `VLAN` selector (`Docs/spec/network.md`).
+
+*Decision.*
+
+- Vendor `IONetworkingFamily-188` whole and pinned in `Kernel/Extensions/IONetworkingFamily`:
+  the newest published tag (commit `bb910e2b458939f6b1f53c0fa6907f258b431ea4`, tree
+  `260787527188b4b361d69083cf26a44a7140b7f5`), from the Darwin 25 line that xnu-12377 belongs
+  to. Its 32 source files carry an APSL-1.1 header and its root `APPLE_LICENSE` is APSL-2.0;
+  both are allowed by `Tools/ci/licence-policy.txt`, and no other licence appears in the tree.
+  `Kernel/families.sh` builds it for both architectures. This is the build-versus-buy choice:
+  Apple's family gives macOS's class contract, properties, statistics and `en0` naming; a
+  minimal stack of our own would diverge from every userland tool that does `ioctl(SIOCGIF*)`.
+- Enable `vlan` in arm64's network configuration with the patch `arm64-network-vlan`, in the
+  kernel configuration layer where the gap is. Other x86_64-only networking options
+  (`bond`, `gif`, `stf`, `sendpipe`, `MULTIPATH`, `remote_vif`) stay as they are: the driver
+  does not need them and changing them is outside this step.
+- Write `IO82574L.kext` from Intel's published 82574L datasheet only (no Linux or BSD driver
+  source), split as IONVMeFamily is:
+  - `e82574.{h,c}` is the hardware core. It knows registers, descriptors, DMA rings, interrupt causes,
+    checksum/VLAN offload, multicast/promiscuous filters, interrupt moderation, reset, watchdog
+    and removal; it talks to the card only through host callbacks, so host tests can put a
+    model behind it.
+  - `IO82574LController` is an `IOEthernetController` around the core: PCI match
+    `0x8086:0x10D3`, BAR0, the message interrupt IOPCIFamily made, DMA allocation, `IONetworkInterface`, medium and link
+    state, `outputPacket`, receive delivery, multicast/promiscuous/offload hooks, watchdog and
+    teardown.
+- Treat the card as untrusted: every length, index and status bit is validated; a bad
+  descriptor drops one packet and is counted; a hang is recovered by reset after its deadline;
+  a removed card fails every entry point instead of blocking.
+- Verify on the host against a model of the card (wrong lengths, reordered completions, hang,
+  reset, removed card) under ASan/UBSan with clang and gcc-14 `-Werror`, plus a receive fuzzer;
+  then boot both architectures and show the card's MAC address and link state. Naming the
+  interface `en0` takes a program with an entitlement, which nothing can have yet: part 2.
+
+*Components and flows.* `IO82574LController` <-> `e82574` core <-> PCI BAR0/descriptors <->
+82574L; received frames go `IONetworkInterface::inputPacket` into the xnu `dlil` stack (IPv4/IPv6,
+BPF, Skywalk); transmitted frames come from `dlil` through `outputPacket` to the core's TX ring.
+Failure boundaries: a bad ring entry affects one frame; a hung TX ring affects the interface
+until the watchdog resets it; a vanished device ends the interface; a card without message
+interrupts fails `start()` with a logged reason. The MSI-X capability and table stay
+IOPCIFamily's alone, as for the NVMe controller (ADR-201).
+
+*Consequences.* Both architectures get their Ethernet interface through Apple's family without
+changing the BSD stack. Vendoring adds APSL-1.1 code under `Kernel/Extensions`, fingerprinted by the licence
+gate. The host suite pins descriptor bounds and state transitions, but timing against real
+silicon is not proven; QEMU `e1000e` boot is the remaining proof. Part 2 (ping, TCP, UDP,
+100 MB transfer and speed) builds on the same rings and offloads.
+
+*Alternatives considered.* A driver-glue inside xnu `bsd/dev` without IONetworkingFamily: no
+registry, no interface objects, and userland `ifconfig`/`netstat` expectations break. Using the
+virtio-net device: smaller, but virtual-only; the 82574L is a real PCIe card and QEMU's default
+`e1000e`. Porting Linux `e1000e` or FreeBSD `em`: forbidden by the clean-room rule and would
+import a much larger state machine than part 1 needs.
+
+*Riskiest assumption first.* That a datasheet-derived core and a model of the 82574L agree on
+descriptor layout, ring ownership and MSI-X cause handling; the host model suite is the first
+proof, and booting QEMU `e1000e` is the second.
+
+*Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
+checksum offload validation against real packets.

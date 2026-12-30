@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: processor_init() writes processor_count and processor_array, which are
+#      read-only after machine_lockdown(). On x86 the platform driver registers
+#      processors from IOKit matching, on its own thread, and only their number
+#      was waited for, so with more than one processor xnu faulted (ADR-367).
+# fate: delete when x86 xnu waits for registration before it protects the data.
+--- a/osfmk/i386/machine_routines.c
++++ b/osfmk/i386/machine_routines.c
+@@ -87,6 +87,7 @@
+ 
+ LCK_GRP_DECLARE(max_cpus_grp, "max_cpus");
+ LCK_MTX_DECLARE(max_cpus_lock, &max_cpus_grp);
++static bool processors_registered;
+ static int max_cpus_initialized = 0;
+ #define MAX_CPUS_SET    0x1
+ #define MAX_CPUS_WAIT   0x2
+@@ -665,6 +666,11 @@
+ 		assert(max_cpus_initialized == MAX_CPUS_SET);
+ 
+ 		ml_cpu_init_completed();
++
++		lck_mtx_lock(&max_cpus_lock);
++		processors_registered = true;
++		thread_wakeup((event_t) &processors_registered);
++		lck_mtx_unlock(&max_cpus_lock);
+ 	} else {
+ 		assert(os_atomic_load(&done_registering_and_starting, relaxed) == false);
+ 	}
+@@ -1367,6 +1373,16 @@
+ void
+ machine_lockdown(void)
+ {
++	/*
++	 * processor_init() writes read-only-late data for every processor, and the
++	 * platform driver registers them from IOKit matching, on another thread.
++	 */
++	lck_mtx_lock(&max_cpus_lock);
++	while (!processors_registered) {
++		lck_mtx_sleep(&max_cpus_lock, LCK_SLEEP_DEFAULT, (event_t) &processors_registered, THREAD_UNINT);
++	}
++	lck_mtx_unlock(&max_cpus_lock);
++
+ 	x86_64_protect_data_const();
+ }
+ 

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Services/launchd: property lists, definitions, the state machine, domains and
+# the runtime, against a fake platform. Built twice into a fresh directory under
+# .scratch/launchd/, once with AddressSanitizer and UndefinedBehaviorSanitizer
+# and once optimised without them.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+mkdir -p "$root/.scratch/launchd"
+dir=$(mktemp -d "$root/.scratch/launchd/run.XXXXXX")
+cc=${CC:-clang}
+
+src="$root/Services/launchd/src"
+core=("$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
+	"$src/runtime.c" "$src/spawn.c" "$src/jobwire.c")
+tests=("$here/check.c" "$here/definition.c" "$here/state.c"
+	"$here/runtime_check.c" "$here/fake_platform.c"
+	"$here/jobwire_check.c")
+
+"$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
+	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	-fno-omit-frame-pointer -I"$src" -I"$here" \
+	-o "$dir/check-asan" "${core[@]}" "${tests[@]}"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/check-asan"
+
+"$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
+	-I"$src" -I"$here" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"
+"$dir/check-opt" >/dev/null
+echo "launchd: optimised build passed"
