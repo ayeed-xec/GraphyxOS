@@ -54,8 +54,7 @@ static void fill_edge(uint32_t *pixels, uint32_t length, uint32_t scale, bool in
 {
     double step = 1.0 / (double)scale;
     for (uint32_t i = 0; i < length; i++) {
-        double offset =
-            inner_first ? (double)i + 0.5 : (double)(length - 1u - i) + 0.5;
+        double offset = inner_first ? (double)i + 0.5 : (double)(length - 1u - i) + 0.5;
         uint32_t alpha = alpha_at(offset * step);
         pixels[i] = alpha << 24;
     }

@@ -175,8 +175,8 @@ enum ws_event_type {
 // The router keeps this. The wire format checks only that numbers are finite, enumerations
 // known and unused bytes 0.
 struct ws_event {
-    uint16_t type;   // enum ws_event_type
-    uint16_t button; // 0 left, 1 right, 2 and up the others
+    uint16_t type;      // enum ws_event_type
+    uint16_t button;    // 0 left, 1 right, 2 and up the others
     uint32_t modifiers; // enum ws_modifier
     ws_window_id window;
     uint32_t number;  // rises with every event the server makes; never 0
@@ -190,8 +190,8 @@ struct ws_event {
     float pressure; // 0..1
     uint16_t click_count;
     uint16_t key_code; // the virtual key code of the public HIToolbox Events.h
-    uint8_t repeat; // 1 for a key-down the server made from a held key
-    uint8_t phase;  // scrolling: the device's phase bits, passed through
+    uint8_t repeat;    // 1 for a key-down the server made from a held key
+    uint8_t phase;     // scrolling: the device's phase bits, passed through
     uint8_t momentum_phase;
 };
 

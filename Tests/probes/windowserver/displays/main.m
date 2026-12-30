@@ -28,10 +28,11 @@ static void modes(int index, CGDirectDisplayID display)
                CGColorSpaceIsWideGamutRGB(space));
     CGColorSpaceRelease(space);
     CGDisplayModeRef now = CGDisplayCopyDisplayMode(display);
-    NSDictionary *options = @{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES};
+    NSDictionary *options =
+        @{(__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes : @YES};
     NSArray *plain = CFBridgingRelease(CGDisplayCopyAllDisplayModes(display, NULL));
-    NSArray *all = CFBridgingRelease(
-        CGDisplayCopyAllDisplayModes(display, (__bridge CFDictionaryRef)options));
+    NSArray *all =
+        CFBridgingRelease(CGDisplayCopyAllDisplayModes(display, (__bridge CFDictionaryRef)options));
     probe_note("mode-count", "index=%d default=%lu with-duplicates=%lu", index,
                (unsigned long)plain.count, (unsigned long)all.count);
     for (id item in all) {

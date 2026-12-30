@@ -426,8 +426,7 @@ static void test_limits(void)
         b = ws_region_bounds(&far);
         CHECK(b.x == 0 && b.y == 0 && b.width == 0 && b.height == 0);
         CHECK(ws_region_add(&far, hi) == WS_OK);
-        CHECK(ws_region_intersect(&far, (struct ws_rect){-coord_max, -coord_max, 1, 1}) ==
-              WS_OK);
+        CHECK(ws_region_intersect(&far, (struct ws_rect){-coord_max, -coord_max, 1, 1}) == WS_OK);
         CHECK(far.count == 0);
         ws_region_free(&far);
     }
@@ -580,8 +579,8 @@ static void simplify_checked(struct ws_region *r, bool bm[GRID_H][GRID_W])
         struct ws_rect eb = bitmap_bounds(bm);
 
         CHECK(r->count == 1);
-        CHECK(r->rects[0].x == eb.x && r->rects[0].y == eb.y &&
-              r->rects[0].width == eb.width && r->rects[0].height == eb.height);
+        CHECK(r->rects[0].x == eb.x && r->rects[0].y == eb.y && r->rects[0].width == eb.width &&
+              r->rects[0].height == eb.height);
         bitmap_clear(bm);
         bitmap_add(bm, eb);
     }
@@ -992,8 +991,7 @@ static void fuzz_run(const uint8_t *data, size_t size)
             alloc_fail = false;
             FZ_REQUIRE(st == WS_OK || st == WS_ERR_NO_MEMORY);
             if (st == WS_ERR_NO_MEMORY)
-                FZ_REQUIRE(t->count == old_count && t->capacity == old_cap &&
-                           t->rects == old_ptr);
+                FZ_REQUIRE(t->count == old_count && t->capacity == old_cap && t->rects == old_ptr);
             else if (!ws_rect_empty(rect))
                 FZ_REQUIRE(ws_region_contains(t, rect.x, rect.y));
         }
@@ -1009,8 +1007,7 @@ static void fuzz_run(const uint8_t *data, size_t size)
             alloc_fail = false;
             FZ_REQUIRE(st == WS_OK || st == WS_ERR_NO_MEMORY);
             if (st == WS_ERR_NO_MEMORY)
-                FZ_REQUIRE(t->count == old_count && t->capacity == old_cap &&
-                           t->rects == old_ptr);
+                FZ_REQUIRE(t->count == old_count && t->capacity == old_cap && t->rects == old_ptr);
             else if (!ws_rect_empty(rect))
                 FZ_REQUIRE(!ws_region_contains(t, rect.x, rect.y));
         }
@@ -1048,8 +1045,7 @@ static void fuzz_run(const uint8_t *data, size_t size)
             else {
                 FZ_REQUIRE(to->count == from->count);
                 if (to->count > 0)
-                    FZ_REQUIRE(memcmp(to->rects, from->rects,
-                                      to->count * sizeof(*to->rects)) == 0);
+                    FZ_REQUIRE(memcmp(to->rects, from->rects, to->count * sizeof(*to->rects)) == 0);
             }
         }
         else if (op == 8) {
@@ -1065,8 +1061,8 @@ static void fuzz_run(const uint8_t *data, size_t size)
                 FZ_REQUIRE(t->count == before_count);
             else
                 FZ_REQUIRE(t->count == 1 || before_count == 1);
-            FZ_REQUIRE(after.x == before.x && after.y == before.y &&
-                       after.width == before.width && after.height == before.height);
+            FZ_REQUIRE(after.x == before.x && after.y == before.y && after.width == before.width &&
+                       after.height == before.height);
         }
         else {
             ws_region_free(&a);

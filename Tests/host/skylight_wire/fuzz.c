@@ -59,7 +59,8 @@ static int exercise(const uint8_t *data, size_t size)
             return 1;
         }
         len = ws_commit_end(&writer);
-    } else {
+    }
+    else {
         len = ws_wire_encode(&out, buf, buf_size);
     }
     if (len != size || memcmp(buf, data, size) != 0) {
@@ -110,13 +111,13 @@ static size_t gen_random(uint8_t *buf, size_t cap)
 static size_t gen_header(uint8_t *buf, size_t cap)
 {
     static const uint16_t types[] = {
-        WS_MSG_HELLO,       WS_MSG_CREATE_WINDOW, WS_MSG_RESTORE_WINDOW, WS_MSG_COMMIT,
-        WS_MSG_QUERY_WINDOW, WS_MSG_LIST_WINDOWS, WS_MSG_LIST_DISPLAYS, WS_MSG_ADD_SURFACE,
-        WS_MSG_REMOVE_SURFACE, WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE, WS_MSG_SET_CURSOR,
-        WS_MSG_WELCOME,     WS_MSG_REPLY,         WS_MSG_WINDOW_INFO,    WS_MSG_EVENT,
-        WS_MSG_VISIBILITY,  WS_MSG_SURFACE_RELEASED, WS_MSG_PRESENTED,   WS_MSG_DISPLAY_INFO,
-        WS_MSG_DISPLAYS_CHANGED
-    };
+        WS_MSG_HELLO,          WS_MSG_CREATE_WINDOW, WS_MSG_RESTORE_WINDOW,
+        WS_MSG_COMMIT,         WS_MSG_QUERY_WINDOW,  WS_MSG_LIST_WINDOWS,
+        WS_MSG_LIST_DISPLAYS,  WS_MSG_ADD_SURFACE,   WS_MSG_REMOVE_SURFACE,
+        WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE,      WS_MSG_SET_CURSOR,
+        WS_MSG_WELCOME,        WS_MSG_REPLY,         WS_MSG_WINDOW_INFO,
+        WS_MSG_EVENT,          WS_MSG_VISIBILITY,    WS_MSG_SURFACE_RELEASED,
+        WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO,  WS_MSG_DISPLAYS_CHANGED};
     size_t len = 16u + (size_t)(rng_next() % (uint32_t)(cap - 15u));
     uint16_t type = types[rng_next() % (sizeof(types) / sizeof(types[0]))];
     size_t i;
@@ -172,11 +173,13 @@ static size_t gen_valid_commit(uint8_t *buf, size_t cap)
                 op.u.order.relative = 0;
             else
                 op.u.order.relative = rng_next();
-        } else if (op.kind == WS_OP_SET_ALPHA) {
+        }
+        else if (op.kind == WS_OP_SET_ALPHA) {
             uint32_t bits = rng_next() & 0x7F7FFFFFu;
 
             memcpy(&op.u.alpha, &bits, sizeof(bits));
-        } else if (op.kind == WS_OP_SET_SURFACE) {
+        }
+        else if (op.kind == WS_OP_SET_SURFACE) {
             op.u.contents.surface = rng_next();
             op.u.contents.width = rng_next();
             op.u.contents.height = rng_next();
@@ -184,14 +187,17 @@ static size_t gen_valid_commit(uint8_t *buf, size_t cap)
             op.u.contents.damage.y = (int32_t)rng_next();
             op.u.contents.damage.width = (int32_t)rng_next();
             op.u.contents.damage.height = (int32_t)rng_next();
-        } else if (op.kind == WS_OP_SET_BOUNDS) {
+        }
+        else if (op.kind == WS_OP_SET_BOUNDS) {
             op.u.bounds.x = (int32_t)rng_next();
             op.u.bounds.y = (int32_t)rng_next();
             op.u.bounds.width = (int32_t)rng_next();
             op.u.bounds.height = (int32_t)rng_next();
-        } else if (op.kind == WS_OP_SET_LEVEL) {
+        }
+        else if (op.kind == WS_OP_SET_LEVEL) {
             op.u.level = (int32_t)rng_next();
-        } else if (op.kind == WS_OP_SET_FLAGS) {
+        }
+        else if (op.kind == WS_OP_SET_FLAGS) {
             op.u.flags = rng_next();
         }
         if (!ws_commit_add(&writer, &op))
@@ -213,11 +219,14 @@ int main(void)
 
         if (mode < 3) {
             len = gen_random(buf, 200);
-        } else if (mode < 6) {
+        }
+        else if (mode < 6) {
             len = gen_header(buf, 200);
-        } else if (mode == 6) {
+        }
+        else if (mode == 6) {
             len = gen_valid_commit(buf, sizeof(buf));
-        } else {
+        }
+        else {
             len = gen_header(buf, 200);
             if (len > 0)
                 buf[rng_next() % (uint32_t)len] ^= (uint8_t)(1u << (rng_next() % 8u));

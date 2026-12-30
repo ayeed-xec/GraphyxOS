@@ -119,13 +119,11 @@ static uint32_t *image_row(const struct ws_image *img, uint32_t y)
 
 static const uint32_t *image_row_const(const struct ws_image *img, uint32_t y)
 {
-    const unsigned char *row =
-        (const unsigned char *)img->pixels + (size_t)y * img->row_bytes;
+    const unsigned char *row = (const unsigned char *)img->pixels + (size_t)y * img->row_bytes;
     return (const uint32_t *)(const void *)row;
 }
 
-static void mem_image_create(struct mem_image *m, uint32_t width, uint32_t height,
-                             size_t row_bytes)
+static void mem_image_create(struct mem_image *m, uint32_t width, uint32_t height, size_t row_bytes)
 {
     memset(m, 0, sizeof(*m));
     m->img.width = width;
@@ -312,21 +310,20 @@ static void ref_render(const struct ws_image *target, struct ws_rect display, ui
                     for (size_t k = cover; k-- > 0;) {
                         uint32_t pix = 0;
                         uint32_t a = ref_alpha_byte(layers[k].alpha);
-                        if (a == 0u ||
-                            !ref_layer_pixel(&layers[k], display, scale, tx, ty, &pix))
+                        if (a == 0u || !ref_layer_pixel(&layers[k], display, scale, tx, ty, &pix))
                             continue;
                         current = ref_blend(current, pix, a, layers[k].opaque);
                         written++;
                         blended++;
                     }
-                } else {
+                }
+                else {
                     current = background | 0xff000000u;
                     written++;
                     for (size_t k = layer_count; k-- > 0;) {
                         uint32_t pix = 0;
                         uint32_t a = ref_alpha_byte(layers[k].alpha);
-                        if (a == 0u ||
-                            !ref_layer_pixel(&layers[k], display, scale, tx, ty, &pix))
+                        if (a == 0u || !ref_layer_pixel(&layers[k], display, scale, tx, ty, &pix))
                             continue;
                         current = ref_blend(current, pix, a, layers[k].opaque);
                         written++;
@@ -386,10 +383,8 @@ static void random_scene_build(struct random_scene *sc)
         struct ws_layer *layer = &sc->layers[i];
         layer->bounds.width = (int32_t)rng_range(9u);
         layer->bounds.height = (int32_t)rng_range(9u);
-        layer->bounds.x =
-            sc->display.x + (int32_t)rng_range((uint32_t)sc->display.width + 9u) - 4;
-        layer->bounds.y =
-            sc->display.y + (int32_t)rng_range((uint32_t)sc->display.height + 9u) - 4;
+        layer->bounds.x = sc->display.x + (int32_t)rng_range((uint32_t)sc->display.width + 9u) - 4;
+        layer->bounds.y = sc->display.y + (int32_t)rng_range((uint32_t)sc->display.height + 9u) - 4;
         uint32_t pick = rng_range(8u);
         if (pick == 0u)
             layer->alpha = 0.0f;
@@ -411,7 +406,8 @@ static void random_scene_build(struct random_scene *sc)
         if (layer->bounds.width > 0 && layer->bounds.height > 0 && rng_range(3u) == 0u) {
             iw = (uint32_t)layer->bounds.width * sc->scale;
             ih = (uint32_t)layer->bounds.height * sc->scale;
-        } else {
+        }
+        else {
             iw = 1u + rng_range(12u);
             ih = 1u + rng_range(12u);
         }
@@ -426,11 +422,10 @@ static void random_scene_build(struct random_scene *sc)
         struct ws_rect r;
         if (rng_range(16u) == 0u) {
             r = (struct ws_rect){-100000000, -100000000, 200000000, 200000000};
-        } else {
-            r.x = sc->display.x +
-                  (int32_t)rng_range((uint32_t)sc->display.width + 7u) - 3;
-            r.y = sc->display.y +
-                  (int32_t)rng_range((uint32_t)sc->display.height + 7u) - 3;
+        }
+        else {
+            r.x = sc->display.x + (int32_t)rng_range((uint32_t)sc->display.width + 7u) - 3;
+            r.y = sc->display.y + (int32_t)rng_range((uint32_t)sc->display.height + 7u) - 3;
             r.width = (int32_t)rng_range((uint32_t)sc->display.width + 2u);
             r.height = (int32_t)rng_range((uint32_t)sc->display.height + 2u);
         }
@@ -451,20 +446,19 @@ static void random_scene_build(struct random_scene *sc)
 
 #if !defined(WS_LIBFUZZER) && !defined(WS_FUZZ_STANDALONE)
 static void check_reference_scene(const struct mem_image *target, struct ws_rect display,
-                                  uint32_t scale, const struct ws_layer *layers,
-                                  size_t layer_count, struct ws_rect *damage, size_t damage_count,
-                                  uint32_t background)
+                                  uint32_t scale, const struct ws_layer *layers, size_t layer_count,
+                                  struct ws_rect *damage, size_t damage_count, uint32_t background)
 {
     mem_image_restore((struct mem_image *)target);
     struct ws_region region = {damage, damage_count, damage_count};
     unsigned char *ref_mem = xmalloc(target->bytes);
     memcpy(ref_mem, target->before, target->bytes);
     struct ws_composite_stats expected = {0, 0};
-    ref_render(&target->img, display, scale, layers, layer_count, damage, damage_count,
-               background, ref_mem, &expected);
+    ref_render(&target->img, display, scale, layers, layer_count, damage, damage_count, background,
+               ref_mem, &expected);
     struct ws_composite_stats stats = {7, 7};
-    enum ws_status status = ws_composite(&target->img, display, scale, layers, layer_count,
-                                         &region, background, &stats);
+    enum ws_status status = ws_composite(&target->img, display, scale, layers, layer_count, &region,
+                                         background, &stats);
     CHECK(status == WS_OK);
     CHECK(memcmp(target->mem, ref_mem, target->bytes) == 0);
     CHECK(padding_intact(target));
@@ -481,8 +475,8 @@ static void run_random_scene(void)
     unsigned char *ref_mem = xmalloc(sc.target.bytes);
     memcpy(ref_mem, sc.target.before, sc.target.bytes);
     struct ws_composite_stats expected = {0, 0};
-    ref_render(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
-               sc.damage.rects, sc.damage.count, sc.background, ref_mem, &expected);
+    ref_render(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count, sc.damage.rects,
+               sc.damage.count, sc.background, ref_mem, &expected);
     struct ws_composite_stats stats = {7, 7};
     enum ws_status status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers,
                                          sc.layer_count, &sc.damage, sc.background, &stats);
@@ -533,7 +527,7 @@ static void test_invalid_arguments(void)
     struct ws_region bad_region;
     uint32_t bad_scale;
 
-#define expect_invalid(tgt, disp, sc, ls, cnt, reg)                                               \
+#define expect_invalid(tgt, disp, sc, ls, cnt, reg)                                                \
     do {                                                                                           \
         mem_image_restore(&target);                                                                \
         enum ws_status st =                                                                        \
@@ -777,8 +771,7 @@ static void test_hidden_layers_and_null_stats(void)
     unsigned char *ref_mem = xmalloc(target.bytes);
     memcpy(ref_mem, target.before, target.bytes);
     struct ws_composite_stats expected = {0, 0};
-    ref_render(&target.img, display, scale, layers, 5, &dmg, 1, background, ref_mem,
-               &expected);
+    ref_render(&target.img, display, scale, layers, 5, &dmg, 1, background, ref_mem, &expected);
     struct ws_composite_stats stats = {0, 0};
     enum ws_status status =
         ws_composite(&target.img, display, scale, layers, 5, &region, background, &stats);
@@ -792,8 +785,7 @@ static void test_hidden_layers_and_null_stats(void)
     // Only the translucent layer: background plus one blended store per pixel.
     mem_image_restore(&target);
     stats = (struct ws_composite_stats){0, 0};
-    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background,
-                          &stats);
+    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, &stats);
     CHECK(status == WS_OK);
     CHECK(stats.pixels_written == 192 && stats.pixels_blended == 96);
 
@@ -802,8 +794,7 @@ static void test_hidden_layers_and_null_stats(void)
     ref_mem = xmalloc(target.bytes);
     memcpy(ref_mem, target.before, target.bytes);
     ref_render(&target.img, display, scale, &layers[3], 1, &dmg, 1, background, ref_mem, NULL);
-    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background,
-                          NULL);
+    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
     free(ref_mem);
@@ -892,21 +883,21 @@ static void test_uncovered_piece_limit(unsigned stripes)
     memcpy(ref_mem, target.before, target.bytes);
     ref_render(&target.img, display, 1, layers, count, &dmg, 1, background, ref_mem, NULL);
     struct ws_composite_stats stats = {0, 0};
-    enum ws_status status = ws_composite(&target.img, display, 1, layers, count, &region,
-                                         background, &stats);
+    enum ws_status status =
+        ws_composite(&target.img, display, 1, layers, count, &region, background, &stats);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
 
     if (stripes <= 1024u) {
         CHECK(stats.pixels_written == (uint64_t)width * height);
         CHECK(stats.pixels_blended == 0);
-    } else {
+    }
+    else {
         CHECK(stats.pixels_written > (uint64_t)width * height);
         CHECK(stats.pixels_blended > 0);
     }
     CHECK(memcmp(stripe_px, stripe_before, (size_t)stripes * 2u * sizeof(uint32_t)) == 0);
-    CHECK(memcmp(bottom_px, bottom_before, (size_t)width * height * sizeof(uint32_t)) ==
-          0);
+    CHECK(memcmp(bottom_px, bottom_before, (size_t)width * height * sizeof(uint32_t)) == 0);
 
     free(ref_mem);
     free(stripe_before);
@@ -925,8 +916,7 @@ static void test_failed_allocation(void)
     // Ensure at least two damage rectangles so region growth and plan growth allocate.
     sc.damage_rects[0] =
         (struct ws_rect){sc.display.x, sc.display.y, sc.display.width, sc.display.height};
-    sc.damage_rects[1] =
-        (struct ws_rect){sc.display.x - 1, sc.display.y - 1, 1, 1};
+    sc.damage_rects[1] = (struct ws_rect){sc.display.x - 1, sc.display.y - 1, 1, 1};
     sc.damage.rects = sc.damage_rects;
     sc.damage.count = 2;
     sc.damage.capacity = 2;
@@ -941,8 +931,8 @@ static void test_failed_allocation(void)
 
     unsigned char *ref_mem = xmalloc(sc.target.bytes);
     memcpy(ref_mem, sc.target.before, sc.target.bytes);
-    ref_render(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
-               sc.damage.rects, sc.damage.count, sc.background, ref_mem, NULL);
+    ref_render(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count, sc.damage.rects,
+               sc.damage.count, sc.background, ref_mem, NULL);
 
     const unsigned long attempts = 64u;
     bool saw_no_memory = false;
@@ -952,14 +942,14 @@ static void test_failed_allocation(void)
         alloc_fail_at = i;
         struct ws_composite_stats stats = {0, 0};
         enum ws_status status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers,
-                                             sc.layer_count, &sc.damage, sc.background,
-                                             &stats);
+                                             sc.layer_count, &sc.damage, sc.background, &stats);
         alloc_fail_at = 0;
         CHECK(status == WS_OK || status == WS_ERR_NO_MEMORY);
         if (status == WS_ERR_NO_MEMORY) {
             saw_no_memory = true;
             CHECK(memcmp(sc.target.mem, sc.target.before, sc.target.bytes) == 0);
-        } else {
+        }
+        else {
             CHECK(memcmp(sc.target.mem, ref_mem, sc.target.bytes) == 0);
         }
     }
@@ -1015,12 +1005,12 @@ static void test_scattered_pieces(void)
         mem_image_restore(&target);
         unsigned char *ref_mem = xmalloc(target.bytes);
         memcpy(ref_mem, target.before, target.bytes);
-        ref_render(&target.img, display, 1, layers, OPAQUE + COLUMNS, &dmg, 1, background,
-                   ref_mem, NULL);
+        ref_render(&target.img, display, 1, layers, OPAQUE + COLUMNS, &dmg, 1, background, ref_mem,
+                   NULL);
         lib_work = 0;
         struct ws_composite_stats stats = {0, 0};
-        enum ws_status status = ws_composite(&target.img, display, 1, layers,
-                                             OPAQUE + COLUMNS, &region, background, &stats);
+        enum ws_status status = ws_composite(&target.img, display, 1, layers, OPAQUE + COLUMNS,
+                                             &region, background, &stats);
         CHECK(status == WS_OK);
         CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
         CHECK(lib_work <= (unsigned long long)(OPAQUE + COLUMNS) + 4096);
@@ -1039,8 +1029,7 @@ static void test_scattered_pieces(void)
         uint32_t *opaque_px = xmalloc((size_t)OPAQUE * sizeof(uint32_t));
         for (int i = 0; i < OPAQUE; i++) {
             opaque_px[i] = (uint32_t)(rng_next() >> 32) | 0xff000000u;
-            layers[i].bounds =
-                (struct ws_rect){2 + (i % 33) * 12, 2 + (i / 33) * 12, 1, 1};
+            layers[i].bounds = (struct ws_rect){2 + (i % 33) * 12, 2 + (i / 33) * 12, 1, 1};
             layers[i].image.pixels = &opaque_px[i];
             layers[i].image.width = 1;
             layers[i].image.height = 1;
@@ -1066,8 +1055,8 @@ static void test_scattered_pieces(void)
         mem_image_restore(&target);
         lib_work = 0;
         struct ws_composite_stats stats = {0, 0};
-        enum ws_status status = ws_composite(&target.img, display, 1, layers, count, &region,
-                                             0xff070809u, &stats);
+        enum ws_status status =
+            ws_composite(&target.img, display, 1, layers, count, &region, 0xff070809u, &stats);
         CHECK(status == WS_OK);
         CHECK(stats.pixels_blended > 0);
         CHECK(lib_work <= (unsigned long long)count + 4096);
@@ -1107,8 +1096,8 @@ int main(void)
         run_random_scene();
         iter++;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        double elapsed = (double)(now.tv_sec - start.tv_sec) +
-                         (double)(now.tv_nsec - start.tv_nsec) / 1e9;
+        double elapsed =
+            (double)(now.tv_sec - start.tv_sec) + (double)(now.tv_nsec - start.tv_nsec) / 1e9;
         if (elapsed >= 2.0)
             break;
     }

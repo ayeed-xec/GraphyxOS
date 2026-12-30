@@ -80,8 +80,8 @@ enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id clie
 //     with a zero side, is WS_ERR_INVALID; so is surface 0 with anything else not 0;
 //   - unknown flags and bounds that fail ws_rect_valid are WS_ERR_INVALID.
 // After any successful call `visible` is already right in ws_scene_find.
-enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
-                              const struct ws_op *ops, size_t count, size_t *failed);
+enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const struct ws_op *ops,
+                              size_t count, size_t *failed);
 
 // The client is gone: all its windows go, and its reports not yet taken. None of its
 // surfaces is reported; the caller unmaps them all. Cannot fail: when there is no memory for

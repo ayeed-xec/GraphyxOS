@@ -281,13 +281,14 @@ static bool make_room(struct ws_router *r, struct client *c, size_t need)
         for (size_t i = 0; i < q->count; i++) {
             struct qitem *item = &q->items[(q->head + i) % q->cap];
             uint16_t type = item->ev.type;
-            if (moved == SIZE_MAX && (type == WS_EVENT_MOUSE_MOVED ||
-                                      type == WS_EVENT_MOUSE_DRAGGED)) {
+            if (moved == SIZE_MAX &&
+                (type == WS_EVENT_MOUSE_MOVED || type == WS_EVENT_MOUSE_DRAGGED)) {
                 moved = i;
-            } else if (scroll == SIZE_MAX && type == WS_EVENT_SCROLL) {
+            }
+            else if (scroll == SIZE_MAX && type == WS_EVENT_SCROLL) {
                 scroll = i;
-            } else if (press == SIZE_MAX && type == WS_EVENT_KEY_DOWN &&
-                       item->ev.repeat == 0) {
+            }
+            else if (press == SIZE_MAX && type == WS_EVENT_KEY_DOWN && item->ev.repeat == 0) {
                 size_t at;
                 struct key_slot *slot = key_find(c, item->ev.key_code, &at);
                 if (slot != NULL && slot->down_no == item->ev.number && !slot->taken)
@@ -310,8 +311,7 @@ static bool make_room(struct ws_router *r, struct client *c, size_t need)
                 continue;
             for (size_t j = i + 1; j < q->count; j++) {
                 struct qitem *later = &q->items[(q->head + j) % q->cap];
-                if (later->ev.type == WS_EVENT_MOUSE_EXITED &&
-                    later->pair_no == item->ev.number) {
+                if (later->ev.type == WS_EVENT_MOUSE_EXITED && later->pair_no == item->ev.number) {
                     entered = i;
                     exited = j;
                     break;
@@ -345,9 +345,9 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
     struct queue *q = &c->q;
     if (kind == DELIVER_JOIN && q->count > 0) {
         struct ws_event *last = &q->items[(q->head + q->count - 1) % q->cap].ev;
-        if (last->type == ev->type && last->window == ev->window &&
-            last->button == ev->button && last->modifiers == ev->modifiers &&
-            last->phase == ev->phase && last->momentum_phase == ev->momentum_phase) {
+        if (last->type == ev->type && last->window == ev->window && last->button == ev->button &&
+            last->modifiers == ev->modifiers && last->phase == ev->phase &&
+            last->momentum_phase == ev->momentum_phase) {
             last->time_ns = ev->time_ns;
             last->x = ev->x;
             last->y = ev->y;
@@ -367,10 +367,8 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
             if (q->count > 0)
                 last = &q->items[(q->head + q->count - 1) % q->cap].ev;
             if (last != NULL &&
-                ((last->type == WS_EVENT_APP_ACTIVATED &&
-                  ev->type == WS_EVENT_APP_DEACTIVATED) ||
-                 (last->type == WS_EVENT_APP_DEACTIVATED &&
-                  ev->type == WS_EVENT_APP_ACTIVATED))) {
+                ((last->type == WS_EVENT_APP_ACTIVATED && ev->type == WS_EVENT_APP_DEACTIVATED) ||
+                 (last->type == WS_EVENT_APP_DEACTIVATED && ev->type == WS_EVENT_APP_ACTIVATED))) {
                 // The queue is full and the client has not read the state before this one:
                 // the newest state replaces it, so the client still ends in the right one.
                 *last = *ev;
@@ -381,12 +379,13 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
                 return false;
             }
         }
-    } else if (kind == DELIVER_CONVERT && q->reserved > 0) {
+    }
+    else if (kind == DELIVER_CONVERT && q->reserved > 0) {
         q->reserved--;
-    } else {
+    }
+    else {
         size_t need = (kind == DELIVER_RESERVE ? 2u : 1u) + app_places(r);
-        if (q->count + q->reserved + need > r->config.queue_limit &&
-            !make_room(r, c, need)) {
+        if (q->count + q->reserved + need > r->config.queue_limit && !make_room(r, c, need)) {
             q->dropped++;
             return false;
         }
@@ -646,8 +645,7 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
         for (uint32_t b = 0; b < BUTTON_COUNT; b++) {
             struct button_state *st = &router->buttons[b];
             if (st->down && !st->strayed &&
-                far_beyond(input->x, input->y, st->down_x, st->down_y,
-                           router->config.click_slop))
+                far_beyond(input->x, input->y, st->down_x, st->down_y, router->config.click_slop))
                 st->strayed = true;
         }
         if (router->held == 0) {
@@ -663,7 +661,8 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                 ev.delta_y = input->delta_y;
                 deliver(router, router->hover.client, &ev, DELIVER_JOIN, 0);
             }
-        } else if (router->capture_window != 0) {
+        }
+        else if (router->capture_window != 0) {
             struct ws_event ev = {0};
             ev.type = WS_EVENT_MOUSE_DRAGGED;
             ev.window = router->capture_window;
@@ -693,9 +692,8 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                 // it and its capture, drag and release all belong to the window under the
                 // pointer.
                 const struct ws_target *t =
-                    router->pointer_valid
-                        ? target_at(front_to_back, count, router->px, router->py)
-                        : NULL;
+                    router->pointer_valid ? target_at(front_to_back, count, router->px, router->py)
+                                          : NULL;
                 ws_window_id window = t != NULL ? t->window : 0;
                 ws_client_id client = t != NULL ? t->client : 0;
                 struct ws_rect bounds = t != NULL ? t->bounds : (struct ws_rect){0, 0, 0, 0};
@@ -769,7 +767,8 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
             window = router->capture_window;
             client = router->capture_client;
             bounds = router->capture_bounds;
-        } else {
+        }
+        else {
             hover_update(router, time_ns, modifiers, front_to_back, count);
             window = router->hover.window;
             client = router->hover.client;
@@ -801,7 +800,8 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
         ev.type = input->down ? WS_EVENT_KEY_DOWN : WS_EVENT_KEY_UP;
         ev.repeat = input->down ? input->repeat : 0;
         ev.key_code = input->key_code;
-    } else {
+    }
+    else {
         ev.type = WS_EVENT_FLAGS_CHANGED;
         ev.key_code = input->key_code;
     }
@@ -824,7 +824,8 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                 ac->keys[ac->key_count].down_no = ev.number;
                 ac->keys[ac->key_count].taken = false;
                 ac->key_count++;
-            } else if (ac->q.reserved > 0) {
+            }
+            else if (ac->q.reserved > 0) {
                 ac->q.reserved--;
             }
         }

@@ -22,10 +22,10 @@ static _Noreturn void fuzz_fail(int line, const char *what)
     abort();
 }
 
-#define FZ_CHECK(cond)                                                                          \
-    do {                                                                                        \
-        if (!(cond))                                                                            \
-            fuzz_fail(__LINE__, #cond);                                                         \
+#define FZ_CHECK(cond)                                                                             \
+    do {                                                                                           \
+        if (!(cond))                                                                               \
+            fuzz_fail(__LINE__, #cond);                                                            \
     } while (0)
 
 static void fuzz_case(const uint8_t *data, size_t size)
@@ -77,7 +77,8 @@ static void fuzz_case(const uint8_t *data, size_t size)
                     if (in[i].repeat == 0) {
                         if (in[i].down != 0) {
                             down_count[in[i].key_code]++;
-                        } else {
+                        }
+                        else {
                             FZ_CHECK(down_count[in[i].key_code] > 0);
                             down_count[in[i].key_code]--;
                         }
@@ -90,14 +91,14 @@ static void fuzz_case(const uint8_t *data, size_t size)
                 FZ_CHECK(rep.time_ns == now);
                 FZ_CHECK(rep.key_code < 256);
             }
-        } else {
+        }
+        else {
             uint8_t report[4] = {0};
             size_t len = size - offset < sizeof report ? size - offset : sizeof report;
             consumed = len;
             memcpy(report, data + offset, len);
             size_t n = ws_mouse_report(&mouse, report, len, now, 0,
-                                       display_count > 0 ? displays : NULL,
-                                       display_count, in);
+                                       display_count > 0 ? displays : NULL, display_count, in);
             FZ_CHECK(n <= WS_HID_INPUTS_MAX);
             for (size_t i = 0; i < n; i++) {
                 FZ_CHECK(in[i].type == WS_INPUT_POINTER || in[i].type == WS_INPUT_BUTTON ||

@@ -8,8 +8,8 @@
 #include "../ws.h"
 
 #import <CoreVideo/CoreVideo.h>
-#import <IOSurface/IOSurfaceObjC.h>
 #import <IOSurface/IOSurface.h>
+#import <IOSurface/IOSurfaceObjC.h>
 #include <mach/mach.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -82,8 +82,7 @@ static int child(int in, int out)
     must(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) == KERN_SUCCESS,
          "reply port");
     struct ask q = {{0}};
-    q.header.msgh_bits =
-        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    q.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
     q.header.msgh_size = sizeof(q);
     q.header.msgh_remote_port = ports[0];
     q.header.msgh_local_port = reply;
@@ -144,8 +143,7 @@ static void sharing(const char *self, char *work)
     must(mach_port_insert_right(mach_task_self(), service, service, MACH_MSG_TYPE_MAKE_SEND) ==
              KERN_SUCCESS,
          "send right");
-    must(mach_ports_register(mach_task_self(), &service, 1) == KERN_SUCCESS,
-         "mach_ports_register");
+    must(mach_ports_register(mach_task_self(), &service, 1) == KERN_SUCCESS, "mach_ports_register");
     int down[2];
     int up[2];
     must(pipe(down) == 0 && pipe(up) == 0, "pipe");
@@ -165,8 +163,7 @@ static void sharing(const char *self, char *work)
          "child asked");
     struct answer m;
     memset(&m, 0, sizeof(m));
-    m.header.msgh_bits =
-        MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
+    m.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
     m.header.msgh_size = sizeof(m);
     m.header.msgh_remote_port = got.q.header.msgh_remote_port;
     m.body.msgh_descriptor_count = SHARED;
@@ -191,8 +188,9 @@ static void sharing(const char *self, char *work)
     must(write(down[1], ".", 1) == 1, "turn 0");
     must(read(up[0], &c, 1) == 1, "child turn 1");
     probe_note("in-use", "step=child-raised-count in-use=%d", IOSurfaceIsInUse(s));
-    probe_note("share", "side=parent step=after-child-wrote first-pixel=%#x seed=%u in-use=%d "
-                        "own-use-count=%d",
+    probe_note("share",
+               "side=parent step=after-child-wrote first-pixel=%#x seed=%u in-use=%d "
+               "own-use-count=%d",
                peek(s), IOSurfaceGetSeed(s), IOSurfaceIsInUse(s), IOSurfaceGetUseCount(s));
     IOSurfaceLock(s, 0, NULL);
     must(write(down[1], ".", 1) == 1, "turn 1");
@@ -230,8 +228,9 @@ static void rows(void)
         if (s)
             CFRelease(s);
     }
-    probe_note("row-align", "bytes-per-row-1-becomes=%zu alloc-1-becomes=%zu max-width=%zu "
-                            "max-height=%zu max-row=%zu",
+    probe_note("row-align",
+               "bytes-per-row-1-becomes=%zu alloc-1-becomes=%zu max-width=%zu "
+               "max-height=%zu max-row=%zu",
                IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, 1),
                IOSurfaceAlignProperty(kIOSurfaceAllocSize, 1),
                IOSurfaceGetPropertyMaximum(kIOSurfaceWidth),

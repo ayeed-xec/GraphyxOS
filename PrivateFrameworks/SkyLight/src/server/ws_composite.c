@@ -396,9 +396,8 @@ static void draw_span(const struct canvas *canvas, struct span span, const struc
 
     for (uint32_t y = 0; y < span.height; y++, sampler_next(&rows)) {
         uint32_t *to = target_row(canvas->target, span.left, span.top + y);
-        const uint32_t *from =
-            (const uint32_t *)(const void *)((const char *)image->pixels +
-                                             (size_t)rows.at * image->row_bytes);
+        const uint32_t *from = (const uint32_t *)(const void *)((const char *)image->pixels +
+                                                                (size_t)rows.at * image->row_bytes);
         if (!stretched)
             draw_row(to, from + dx, span.width, layer, blend);
         else if (!blend && rows.at == last_row)
@@ -480,8 +479,7 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
             size_t end = start;
             for (; end < plan.count && plan.pieces[end].damage == d; end++) {
                 struct ws_rect rect = plan.pieces[end].rect;
-                uint64_t pixels =
-                    (uint64_t)rect.width * scale * ((uint64_t)rect.height * scale);
+                uint64_t pixels = (uint64_t)rect.width * scale * ((uint64_t)rect.height * scale);
                 done.pixels_written += pixels;
                 if (plan.pieces[end].blend)
                     done.pixels_blended += pixels;

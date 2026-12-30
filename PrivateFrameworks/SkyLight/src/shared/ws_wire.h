@@ -107,7 +107,7 @@ struct ws_cursor {
 struct ws_window_info {
     ws_window_id window;
     ws_client_id client;
-    uint32_t pid; // of the owner, told to the server by the kernel
+    uint32_t pid;          // of the owner, told to the server by the kernel
     struct ws_rect bounds; // all zero until the window was first ordered in (claim 17)
     int32_t level;
     float alpha;

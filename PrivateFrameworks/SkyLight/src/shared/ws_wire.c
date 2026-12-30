@@ -195,8 +195,7 @@ static uint16_t read_u16(const uint8_t *p)
 
 static uint32_t read_u32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-           ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static uint64_t read_u64(const uint8_t *p)
@@ -560,8 +559,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         count = read_u32(p + 16);
         if (count > WS_WIRE_MAX_OPS)
             return WS_ERR_LIMIT;
-        if ((size_t)msg_len !=
-            (size_t)WS_COMMIT_FIXED_SIZE + (size_t)count * (size_t)WS_OP_SIZE)
+        if ((size_t)msg_len != (size_t)WS_COMMIT_FIXED_SIZE + (size_t)count * (size_t)WS_OP_SIZE)
             return WS_ERR_INVALID;
         ops = p + WS_COMMIT_FIXED_SIZE;
         for (i = 0; i < count; i++)
@@ -999,8 +997,7 @@ bool ws_commit_add(struct ws_commit_writer *writer, const struct ws_op *op)
         writer->failed = true;
         return false;
     }
-    if (writer->length > writer->capacity ||
-        writer->capacity - writer->length < WS_OP_SIZE ||
+    if (writer->length > writer->capacity || writer->capacity - writer->length < WS_OP_SIZE ||
         writer->length > WS_WIRE_MAX_MESSAGE - WS_OP_SIZE) {
         writer->failed = true;
         return false;

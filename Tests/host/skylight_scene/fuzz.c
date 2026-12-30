@@ -13,8 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ws_scene.h"
 #include "ws_region.h"
+#include "ws_scene.h"
 
 static unsigned long alloc_calls;
 static unsigned long alloc_fail_at = ~0UL;
@@ -24,8 +24,8 @@ static void *test_realloc(void *ptr, size_t size);
 
 #define malloc test_malloc
 #define realloc test_realloc
-#include "ws_scene.c"
 #include "ws_region.c"
+#include "ws_scene.c"
 #undef malloc
 #undef realloc
 
@@ -140,8 +140,7 @@ static void need_whole(struct model *m, struct ws_rect r, bool shadow)
     need_rect(m, r);
     if (shadow) {
         struct ws_rect grown = {r.x - WS_SHADOW_MARGIN, r.y - WS_SHADOW_MARGIN,
-                                r.width + 2 * WS_SHADOW_MARGIN,
-                                r.height + 2 * WS_SHADOW_MARGIN};
+                                r.width + 2 * WS_SHADOW_MARGIN, r.height + 2 * WS_SHADOW_MARGIN};
         need_rect(m, grown);
     }
 }
@@ -282,8 +281,8 @@ static struct ws_op mkop(uint16_t kind, ws_window_id id)
 }
 
 // Applies ops to the model copy; false when the commit must fail at *failed.
-static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *ops,
-                      size_t n, enum ws_status *st, size_t *failed)
+static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *ops, size_t n,
+                      enum ws_status *st, size_t *failed)
 {
     for (size_t i = 0; i < n; i++) {
         const struct ws_op *op = &ops[i];
@@ -391,7 +390,8 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
                         *failed = i;
                         return false;
                     }
-                } else if (ri < 0 || !m->w[ri].on_screen) {
+                }
+                else if (ri < 0 || !m->w[ri].on_screen) {
                     rel = 0;
                 }
             }
@@ -417,7 +417,8 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             size_t pos;
             if (rel == 0) {
                 pos = place == WS_PLACE_ABOVE ? 0 : m->no;
-            } else {
+            }
+            else {
                 int rp = opos(m, rel);
                 pos = rp < 0 ? (place == WS_PLACE_ABOVE ? 0 : m->no)
                              : (place == WS_PLACE_ABOVE ? (size_t)rp : (size_t)rp + 1);
@@ -437,13 +438,14 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             uint32_t height = op->u.contents.height;
             struct ws_rect dmg = op->u.contents.damage;
             if (surface == 0) {
-                if (width != 0 || height != 0 || dmg.x != 0 || dmg.y != 0 ||
-                    dmg.width != 0 || dmg.height != 0) {
+                if (width != 0 || height != 0 || dmg.x != 0 || dmg.y != 0 || dmg.width != 0 ||
+                    dmg.height != 0) {
                     *st = WS_ERR_INVALID;
                     *failed = i;
                     return false;
                 }
-            } else {
+            }
+            else {
                 if (width == 0 || height == 0) {
                     *st = WS_ERR_INVALID;
                     *failed = i;
@@ -479,8 +481,9 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
                 bool shadow = old_has != new_has && (w->flags & WS_WINDOW_SHADOW) != 0;
                 if (w->on_screen)
                     need_whole(m, w->bounds, shadow);
-            } else if (w->on_screen && dmg.width > 0 && dmg.height > 0 &&
-                       w->bounds.width > 0 && w->bounds.height > 0) {
+            }
+            else if (w->on_screen && dmg.width > 0 && dmg.height > 0 && w->bounds.width > 0 &&
+                     w->bounds.height > 0) {
                 int64_t bw = w->bounds.width, bh = w->bounds.height;
                 int64_t x0 = (int64_t)dmg.x * bw / width;
                 int64_t x1 = ((int64_t)dmg.x + dmg.width) * bw + width - 1;
@@ -618,8 +621,8 @@ static void verify(struct model *m, bool partial)
                 if (got && !disp)
                     fail("damage outside displays", __LINE__);
                 if (m->need[y][x] && disp && !got) {
-                    fprintf(stderr, "need cell %d,%d missing (round %d, %s)\n", x, y,
-                            cur_round, cur_what);
+                    fprintf(stderr, "need cell %d,%d missing (round %d, %s)\n", x, y, cur_round,
+                            cur_what);
                     for (size_t q = 0; q < cur_n; q++)
                         fprintf(stderr,
                                 "  op %zu kind %u window %u order %u/%u bounds %d,%d,%d,%d "
@@ -628,8 +631,7 @@ static void verify(struct model *m, bool partial)
                                 (unsigned)cur_ops[q].u.order.place,
                                 (unsigned)cur_ops[q].u.order.relative, cur_ops[q].u.bounds.x,
                                 cur_ops[q].u.bounds.y, cur_ops[q].u.bounds.width,
-                                cur_ops[q].u.bounds.height,
-                                (unsigned)cur_ops[q].u.contents.surface,
+                                cur_ops[q].u.bounds.height, (unsigned)cur_ops[q].u.contents.surface,
                                 (unsigned)cur_ops[q].u.contents.width,
                                 (unsigned)cur_ops[q].u.contents.height,
                                 cur_ops[q].u.contents.damage.x, cur_ops[q].u.contents.damage.y,
@@ -719,9 +721,11 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         int w = (int)pick(5), h = (int)pick(5);
         if (pick(20) == 0) {
             op.u.bounds = (struct ws_rect){x, y, -1, h};
-        } else if (pick(20) == 0) {
+        }
+        else if (pick(20) == 0) {
             op.u.bounds = (struct ws_rect){WS_COORD_MAX + 1, y, w, h};
-        } else {
+        }
+        else {
             op.u.bounds = (struct ws_rect){x, y, w, h};
         }
         return op;
@@ -785,19 +789,24 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
             dmg.y = (int)pick(sh);
             dmg.width = (int)pick(sw - (uint32_t)dmg.x + 1);
             dmg.height = (int)pick(sh - (uint32_t)dmg.y + 1);
-        } else if (dm == 4) {
+        }
+        else if (dm == 4) {
             dmg = (struct ws_rect){(int)sw + 1, 0, 1, 1};
-        } else if (dm == 5) {
+        }
+        else if (dm == 5) {
             dmg = (struct ws_rect){0, 0, -1, 1};
-        } else if (dm == 6) {
+        }
+        else if (dm == 6) {
             dmg = (struct ws_rect){0, 0, 0, 0};
-        } else {
+        }
+        else {
             dmg = (struct ws_rect){0, 0, (int)sw, (int)sh};
         }
         if (surface == 0 && pick(4) != 0) {
             sw = sh = 0;
             dmg = (struct ws_rect){0, 0, 0, 0};
-        } else if (surface == 0 && pick(2) == 1) {
+        }
+        else if (surface == 0 && pick(2) == 1) {
             // Invalid: surface 0 with other values.
         }
         if (surface != 0 && pick(30) == 0) {
@@ -857,18 +866,20 @@ static void run_rounds(uint32_t seed, int rounds)
                 enum ws_status st = ws_scene_window_create(s, client, &id);
                 REQUIRE(st == WS_OK);
                 REQUIRE(id == ((m.epoch << WS_EPOCH_SHIFT) | m.next_count));
-                m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0, 1.0f, 0, 0, 0, 0,
-                                            false, false, false, false};
+                m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0,     1.0f,  0,    0,
+                                            0,  0,      false,        false, false, false};
                 m.next_count++;
                 verify(&m, true);
             }
-        } else if (action < 18) {
+        }
+        else if (action < 18) {
             // Displays added, moved and taken away.
             struct ws_rect nd[2];
             size_t cnt;
             if (pick(5) == 0) {
                 cnt = 0;
-            } else {
+            }
+            else {
                 int x0 = (int)pick(4), y0 = (int)pick(6);
                 nd[0] = (struct ws_rect){x0, y0, (int)(1 + pick(8 - (uint32_t)x0)),
                                          (int)(1 + pick(8 - (uint32_t)y0))};
@@ -886,12 +897,14 @@ static void run_rounds(uint32_t seed, int rounds)
                 for (int x = 0; x < GW; x++)
                     m.need[y][x] = cell_in_displays(s, x, y);
             verify(&m, true);
-        } else if (action < 22) {
+        }
+        else if (action < 22) {
             ws_client_id client = 1 + pick(3);
             ws_scene_client_gone(s, client);
             model_gone(&m, client);
             verify(&m, true);
-        } else if (action < 27 && m.nd > 0 && m.nw < MAXW) {
+        }
+        else if (action < 27 && m.nd > 0 && m.nw < MAXW) {
             // Restore a destroyed number of this epoch, or ask for one in use.
             ws_window_id id = m.dead[pick((uint32_t)m.nd)];
             ws_client_id client = 1 + pick(3);
@@ -900,13 +913,15 @@ static void run_rounds(uint32_t seed, int rounds)
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_ERR_NOT_OWNER);
                 REQUIRE(damage_equal(&before, &s->damage));
                 verify(&m, true);
-            } else {
+            }
+            else {
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_OK);
-                m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0, 1.0f, 0, 0, 0, 0,
-                                            false, false, false, false};
+                m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0,     1.0f,  0,    0,
+                                            0,  0,      false,        false, false, false};
                 verify(&m, true);
             }
-        } else {
+        }
+        else {
             ws_client_id client = 1 + pick(3);
             size_t n = 1 + pick(4);
             struct ws_op ops[4];
@@ -925,25 +940,22 @@ static void run_rounds(uint32_t seed, int rounds)
                 REQUIRE(st == WS_OK);
                 m = m2;
                 verify(&m, true);
-            } else {
+            }
+            else {
                 if (st != want || failed != want_failed) {
-                    fprintf(stderr,
-                            "round %d client %u ops %zu: want %d at %zu, got %d at %zu\n",
-                            round, (unsigned)client, n, (int)want, want_failed, (int)st,
-                            failed);
+                    fprintf(stderr, "round %d client %u ops %zu: want %d at %zu, got %d at %zu\n",
+                            round, (unsigned)client, n, (int)want, want_failed, (int)st, failed);
                     for (size_t q = 0; q < n; q++)
                         fprintf(stderr,
                                 "  op %zu kind %u window %u order %u/%u bounds %d,%d,%d,%d "
                                 "surface %u %ux%u dmg %d,%d,%d,%d\n",
                                 q, (unsigned)ops[q].kind, (unsigned)ops[q].window,
-                                (unsigned)ops[q].u.order.place,
-                                (unsigned)ops[q].u.order.relative, ops[q].u.bounds.x,
-                                ops[q].u.bounds.y, ops[q].u.bounds.width,
+                                (unsigned)ops[q].u.order.place, (unsigned)ops[q].u.order.relative,
+                                ops[q].u.bounds.x, ops[q].u.bounds.y, ops[q].u.bounds.width,
                                 ops[q].u.bounds.height, (unsigned)ops[q].u.contents.surface,
                                 (unsigned)ops[q].u.contents.width,
-                                (unsigned)ops[q].u.contents.height,
-                                ops[q].u.contents.damage.x, ops[q].u.contents.damage.y,
-                                ops[q].u.contents.damage.width,
+                                (unsigned)ops[q].u.contents.height, ops[q].u.contents.damage.x,
+                                ops[q].u.contents.damage.y, ops[q].u.contents.damage.width,
                                 ops[q].u.contents.damage.height);
                     exit(1);
                 }
@@ -974,8 +986,7 @@ static void fixed_checks(void)
     ops[1].u.flags = WS_WINDOW_SHADOW;
     ops[2].u.order.place = WS_PLACE_ABOVE;
     REQUIRE(ws_scene_apply(s, 9, ops, 3, NULL) == WS_OK);
-    REQUIRE(ws_scene_apply(s, 9, (struct ws_op[]){mkop(WS_OP_DESTROY, id)}, 1, NULL) ==
-            WS_OK);
+    REQUIRE(ws_scene_apply(s, 9, (struct ws_op[]){mkop(WS_OP_DESTROY, id)}, 1, NULL) == WS_OK);
     REQUIRE(ws_scene_window_create(s, 9, &id) == WS_OK);
     REQUIRE(id == 0x01000002u); // a destroyed number is never given again
     struct ws_scene *full = ws_scene_create(1);
@@ -1087,7 +1098,8 @@ static void fixed_checks(void)
             REQUIRE(a->windows[find_index(a, a1)].window.surface == 1);
             REQUIRE(a->release_count == 0);
             REQUIRE(a->damage.count == 0);
-        } else {
+        }
+        else {
             REQUIRE(st == WS_OK);
         }
         ws_scene_destroy(a);

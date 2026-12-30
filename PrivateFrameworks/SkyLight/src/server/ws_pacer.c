@@ -61,7 +61,8 @@ void ws_pacer_vsync(struct ws_pacer *pacer, uint64_t vsync_ns, uint64_t now)
         return;
     if (target <= vsync_ns) {
         steps = 1;
-    } else {
+    }
+    else {
         diff = target - vsync_ns;
         steps = diff / pacer->refresh_ns;
         rem = diff % pacer->refresh_ns;
@@ -85,8 +86,7 @@ uint64_t ws_pacer_damage(struct ws_pacer *pacer, uint64_t now)
     if (v != UINT64_MAX && v - now < pacer->budget_ns)
         v = add_sat(v, pacer->refresh_ns);
     if (pacer->composed_vsync != 0 &&
-        (v <= pacer->composed_vsync ||
-         v - pacer->composed_vsync <= pacer->refresh_ns / 2u)) {
+        (v <= pacer->composed_vsync || v - pacer->composed_vsync <= pacer->refresh_ns / 2u)) {
         half = pacer->refresh_ns / 2u;
         if (pacer->composed_vsync > UINT64_MAX - half)
             v = UINT64_MAX;

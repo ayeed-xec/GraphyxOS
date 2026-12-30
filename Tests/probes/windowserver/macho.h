@@ -85,8 +85,8 @@ static inline uint64_t macho_uleb(const uint8_t **p, const uint8_t *end)
     return value;
 }
 
-static inline void macho_trie(const uint8_t *start, const uint8_t *end, uint64_t offset,
-                              char *name, size_t length, size_t capacity, unsigned depth,
+static inline void macho_trie(const uint8_t *start, const uint8_t *end, uint64_t offset, char *name,
+                              size_t length, size_t capacity, unsigned depth,
                               macho_export_block block)
 {
     if (depth > 512 || offset >= (uint64_t)(end - start))

@@ -55,10 +55,9 @@ static void sort_times(double *a, size_t n)
 }
 
 static void bench_scene_runs(const char *name, const struct ws_image *target,
-                             struct ws_rect display, uint32_t scale,
-                             const struct ws_layer *layers, size_t layer_count,
-                             struct ws_rect *damage, size_t damage_count, uint32_t background,
-                             double goal_ms, unsigned runs)
+                             struct ws_rect display, uint32_t scale, const struct ws_layer *layers,
+                             size_t layer_count, struct ws_rect *damage, size_t damage_count,
+                             uint32_t background, double goal_ms, unsigned runs)
 {
     struct ws_region region = {damage, damage_count, damage_count};
     double times[RUNS];
@@ -69,8 +68,8 @@ static void bench_scene_runs(const char *name, const struct ws_image *target,
     for (unsigned i = 0; i < runs; i++) {
         stats = (struct ws_composite_stats){0, 0};
         double start = now_ms();
-        enum ws_status status = ws_composite(target, display, scale, layers, layer_count,
-                                             &region, background, &stats);
+        enum ws_status status =
+            ws_composite(target, display, scale, layers, layer_count, &region, background, &stats);
         double end = now_ms();
         if (status != WS_OK)
             failed = true;
@@ -145,7 +144,8 @@ static void make_thirty(struct thirty_scene *s, struct ws_rect display)
         if (i % 2u == 0u) {
             layer->alpha = 1.0f;
             layer->opaque = true;
-        } else {
+        }
+        else {
             layer->alpha = 0.5f;
             layer->opaque = false;
         }
@@ -163,11 +163,11 @@ static void bench_thirty(const struct ws_image *target, struct ws_rect display)
     struct thirty_scene s;
     make_thirty(&s, display);
     struct ws_rect whole = display;
-    bench_scene("30 windows, half see-through, all damaged", target, display, SCALE, s.layers,
-                30, &whole, 1, 0xff000000u, 8.0);
+    bench_scene("30 windows, half see-through, all damaged", target, display, SCALE, s.layers, 30,
+                &whole, 1, 0xff000000u, 8.0);
     struct ws_rect small = {800, 500, 100, 20};
-    bench_scene("30 windows, 100x20 points damaged", target, display, SCALE, s.layers, 30,
-                &small, 1, 0xff000000u, 0.2);
+    bench_scene("30 windows, 100x20 points damaged", target, display, SCALE, s.layers, 30, &small,
+                1, 0xff000000u, 0.2);
     free_thirty(&s);
 }
 
@@ -184,7 +184,8 @@ static void bench_lines(const struct ws_image *target, struct ws_rect display)
             uint32_t pos = (uint32_t)(i % 855u) * 2u;
             layer->bounds = (struct ws_rect){(int32_t)pos, display.y, 1, display.height};
             layer->image = vertical;
-        } else {
+        }
+        else {
             uint32_t pos = (uint32_t)((i - count / 2u) % 556u) * 2u;
             layer->bounds = (struct ws_rect){display.x, (int32_t)pos, display.width, 1};
             layer->image = horizontal;
@@ -193,8 +194,8 @@ static void bench_lines(const struct ws_image *target, struct ws_rect display)
         layer->opaque = true;
     }
     struct ws_rect whole = display;
-    bench_scene("4096 crossing one-point lines", target, display, SCALE, layers, count, &whole,
-                1, 0xff000000u, 68.0);
+    bench_scene("4096 crossing one-point lines", target, display, SCALE, layers, count, &whole, 1,
+                0xff000000u, 68.0);
     free(layers);
     free(vertical.pixels);
     free(horizontal.pixels);
@@ -225,24 +226,24 @@ static void bench_pieces(const struct ws_image *target, struct ws_rect display)
     memset(layers, 0, COUNT * sizeof(*layers));
     for (unsigned i = 0; i < OPAQUE; i++) {
         struct ws_layer *layer = &layers[i];
-        layer->bounds = (struct ws_rect){
-            (int32_t)((i * 37u + 11u) % (unsigned)display.width),
-            (int32_t)((i * 53u + 17u) % (unsigned)display.height), 1, 1};
+        layer->bounds =
+            (struct ws_rect){(int32_t)((i * 37u + 11u) % (unsigned)display.width),
+                             (int32_t)((i * 53u + 17u) % (unsigned)display.height), 1, 1};
         layer->image = point;
         layer->alpha = 1.0f;
         layer->opaque = true;
     }
     for (unsigned i = 0; i < COLUMNS; i++) {
         struct ws_layer *layer = &layers[OPAQUE + i];
-        layer->bounds = (struct ws_rect){
-            (int32_t)((i * 7u) % (unsigned)display.width), display.y, 1, display.height};
+        layer->bounds = (struct ws_rect){(int32_t)((i * 7u) % (unsigned)display.width), display.y,
+                                         1, display.height};
         layer->image = column;
         layer->alpha = 0.5f;
         layer->opaque = false;
     }
     struct ws_rect whole = display;
-    bench_scene_runs("330 opaque points, 3766 see-through columns", target, display, SCALE,
-                     layers, COUNT, &whole, 1, 0xff000000u, 8.0, 3u);
+    bench_scene_runs("330 opaque points, 3766 see-through columns", target, display, SCALE, layers,
+                     COUNT, &whole, 1, 0xff000000u, 8.0, 3u);
     free(layers);
     free(column.pixels);
     free(point.pixels);

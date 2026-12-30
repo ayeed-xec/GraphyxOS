@@ -8,8 +8,8 @@
 // public=other a header of another public framework, public=no none.
 
 #import <Foundation/Foundation.h>
-#import <objc/runtime.h>
 #include <ctype.h>
+#import <objc/runtime.h>
 
 #include "../macho.h"
 
@@ -67,9 +67,9 @@ static void scan_header(NSData *data, NSString *framework)
             const char *start = p;
             while (p < end && (isalnum((unsigned char)*p) || *p == '_'))
                 p++;
-            CFStringRef word = CFStringCreateWithBytesNoCopy(
-                NULL, (const UInt8 *)start, p - start, kCFStringEncodingASCII, false,
-                kCFAllocatorNull);
+            CFStringRef word =
+                CFStringCreateWithBytesNoCopy(NULL, (const UInt8 *)start, p - start,
+                                              kCFStringEncodingASCII, false, kCFAllocatorNull);
             if (word != NULL) {
                 [wanted[(__bridge NSString *)word] addObject:framework];
                 CFRelease(word);
@@ -103,7 +103,8 @@ static void scan_sdk(void)
                 if ([part hasSuffix:@".framework"])
                     framework = part.stringByDeletingPathExtension;
             }
-            NSData *data = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:item]];
+            NSData *data =
+                [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:item]];
             if (framework != nil && data != nil) {
                 scan_header(data, framework);
                 files++;
@@ -214,10 +215,10 @@ static void report(int which)
         }
         if (l == LANG_C)
             [families addObject:family(e->name)];
-        NSString *headers =
-            users.count ? [[users.allObjects sortedArrayUsingSelector:@selector(compare:)]
-                              componentsJoinedByString:@","]
-                        : @"-";
+        NSString *headers = users.count
+                                ? [[users.allObjects sortedArrayUsingSelector:@selector(compare:)]
+                                      componentsJoinedByString:@","]
+                                : @"-";
         if ((e->flags & EXPORT_SYMBOL_FLAGS_REEXPORT) != 0) {
             NSString *library = library_at(which, e->ordinal);
             [targets addObject:library];
@@ -227,8 +228,8 @@ static void report(int which)
                        library.UTF8String, e->imported[0] ? e->imported : "same", e->name);
         }
         else {
-            probe_note("export", "image=%s lang=%s public=%s headers=%s name=%s",
-                       image_name[which], lang_name[l], visibility, headers.UTF8String, e->name);
+            probe_note("export", "image=%s lang=%s public=%s headers=%s name=%s", image_name[which],
+                       lang_name[l], visibility, headers.UTF8String, e->name);
         }
     }
     for (int l = 0; l < LANG_COUNT; l++)

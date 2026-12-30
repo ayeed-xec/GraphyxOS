@@ -124,8 +124,7 @@ static bool messages_equal(const struct ws_message *a, const struct ws_message *
     case WS_MSG_SET_KEY_WINDOW:
         return a->u.window.window == b->u.window.window;
     case WS_MSG_REPLY:
-        return a->u.reply.status == b->u.reply.status &&
-               a->u.reply.value == b->u.reply.value;
+        return a->u.reply.status == b->u.reply.status && a->u.reply.value == b->u.reply.value;
     case WS_MSG_WINDOW_INFO:
         return a->u.info.window == b->u.info.window && a->u.info.client == b->u.info.client &&
                a->u.info.pid == b->u.info.pid && bounds_equal(a->u.info.bounds, b->u.info.bounds) &&
@@ -600,8 +599,7 @@ static bool ops_equal(const struct ws_op *a, const struct ws_op *b)
     case WS_OP_SET_LEVEL:
         return a->u.level == b->u.level;
     case WS_OP_ORDER:
-        return a->u.order.place == b->u.order.place &&
-               a->u.order.relative == b->u.order.relative;
+        return a->u.order.place == b->u.order.place && a->u.order.relative == b->u.order.relative;
     case WS_OP_SET_ALPHA:
         return a->u.alpha == b->u.alpha;
     case WS_OP_SET_FLAGS:
@@ -940,7 +938,8 @@ static void test_limits(void)
         if (i < WS_WIRE_MAX_OPS - 1) {
             if (!ws_commit_add(&w, &single))
                 CHECK(false);
-        } else {
+        }
+        else {
             CHECK(!ws_commit_add(&w, &single));
         }
     }
@@ -972,8 +971,7 @@ static void test_header_checks(void)
 {
     static const uint8_t hello_bytes[28] = {
         0x57, 0x53, 0x56, 0x31, 0x01, 0x00, 0x01, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x44, 0x33,
-        0x22, 0x11, 0x01, 0x00, 0x03, 0x00, 0xd4, 0xc3, 0xb2, 0xa1, 0x88, 0x77, 0x66, 0x55
-    };
+        0x22, 0x11, 0x01, 0x00, 0x03, 0x00, 0xd4, 0xc3, 0xb2, 0xa1, 0x88, 0x77, 0x66, 0x55};
     uint8_t buf[32];
     size_t i;
 
@@ -1036,13 +1034,13 @@ static void test_rejections(void)
     // Payload size one short and one long for every fixed-size type.
     {
         static const uint16_t types[] = {
-            WS_MSG_HELLO,       WS_MSG_RESTORE_WINDOW, WS_MSG_QUERY_WINDOW, WS_MSG_LIST_WINDOWS,
-            WS_MSG_ADD_SURFACE, WS_MSG_REMOVE_SURFACE, WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE,
-            WS_MSG_SET_CURSOR,  WS_MSG_WELCOME,        WS_MSG_REPLY,       WS_MSG_WINDOW_INFO,
-            WS_MSG_EVENT,       WS_MSG_VISIBILITY,     WS_MSG_SURFACE_RELEASED,
-            WS_MSG_PRESENTED,   WS_MSG_DISPLAY_INFO
-        };
-        static const uint32_t sizes[] = {28, 20, 20, 20, 32, 20, 20, 20, 36,
+            WS_MSG_HELLO,          WS_MSG_RESTORE_WINDOW, WS_MSG_QUERY_WINDOW,
+            WS_MSG_LIST_WINDOWS,   WS_MSG_ADD_SURFACE,    WS_MSG_REMOVE_SURFACE,
+            WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE,       WS_MSG_SET_CURSOR,
+            WS_MSG_WELCOME,        WS_MSG_REPLY,          WS_MSG_WINDOW_INFO,
+            WS_MSG_EVENT,          WS_MSG_VISIBILITY,     WS_MSG_SURFACE_RELEASED,
+            WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO};
+        static const uint32_t sizes[] = {28, 20, 20, 20,  32, 20, 20, 20, 36,
                                          28, 24, 60, 100, 24, 24, 32, 44};
         static const uint16_t header_only[] = {WS_MSG_CREATE_WINDOW, WS_MSG_LIST_DISPLAYS,
                                                WS_MSG_DISPLAYS_CHANGED};
@@ -1419,8 +1417,7 @@ static void test_rejections(void)
     {
         struct ws_op op;
         struct ws_commit_writer w;
-        static const uint32_t bad_alpha[] = {0x7F800000u, 0xFF800000u, 0x7FC00000u,
-                                             0xFFC00001u};
+        static const uint32_t bad_alpha[] = {0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC00001u};
 
         for (i = 0; i < 4; i++) {
             memset(&op, 0, sizeof(op));

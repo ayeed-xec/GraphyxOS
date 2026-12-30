@@ -4,9 +4,9 @@
 // windowserver/events: the order and fields of mouse, key, focus and window events in
 // this probe's own window. Part one runs alone with events the probe makes for itself.
 // Part two needs a person: run it with WS_INTERACTIVE=1 in the environment, and the
-// window says what to do; WS_INTERACTIVE=rest asks only for steps 5 to 10. Only the keys a, b, c and shift are recorded; any other key is
-// printed as "other", without its code. Nothing is read from other programs: no event
-// tap or global monitor is used.
+// window says what to do; WS_INTERACTIVE=rest asks only for steps 5 to 10. Only the keys a, b, c
+// and shift are recorded; any other key is printed as "other", without its code. Nothing is read
+// from other programs: no event tap or global monitor is used.
 
 #include "../ws.h"
 
@@ -103,10 +103,11 @@ static void print_event(NSEvent *e)
     NSMutableString *s = [NSMutableString string];
     [s appendFormat:@"stage=app type=%s ms=%.1f age-ms=%.2f window=%s flags=%#lx", type_name(t),
                     (ws_now() - zero) * 1000, (ws_now() - e.timestamp) * 1000,
-                    e.windowNumber == 0 ? "none" : [NSApp windowWithWindowNumber:e.windowNumber]
-                                                       ? "own"
-                                                       : "unknown",
-                    (unsigned long)(e.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask)];
+                    e.windowNumber == 0                             ? "none"
+                    : [NSApp windowWithWindowNumber:e.windowNumber] ? "own"
+                                                                    : "unknown",
+                    (unsigned long)(e.modifierFlags &
+                                    NSEventModifierFlagDeviceIndependentFlagsMask)];
     if (is_mouse(t)) {
         [s appendFormat:@" at=%.2f,%.2f clicks=%ld button=%ld pressure=%.2f delta=%.1f,%.1f "
                         @"number=%s subtype=%d",
@@ -117,8 +118,8 @@ static void print_event(NSEvent *e)
     if (is_key(t)) {
         const char *k = own_key(e);
         if (k != NULL)
-            [s appendFormat:@" key=%s code=%u characters=%@ repeat=%d", k, e.keyCode,
-                            e.characters, e.isARepeat];
+            [s appendFormat:@" key=%s code=%u characters=%@ repeat=%d", k, e.keyCode, e.characters,
+                            e.isARepeat];
         else
             [s appendFormat:@" key=other"];
     }
@@ -142,8 +143,8 @@ static void print_event(NSEvent *e)
                             CGEventGetIntegerValueField(c, kCGMouseEventClickState),
                             CGEventGetIntegerValueField(c, kCGScrollWheelEventIsContinuous),
                             CGEventGetIntegerValueField(c, kCGEventSourceUnixProcessID) == getpid(),
-                            CGEventGetIntegerValueField(
-                                c, kCGMouseEventWindowUnderMousePointer) == e.windowNumber,
+                            CGEventGetIntegerValueField(c, kCGMouseEventWindowUnderMousePointer) ==
+                                e.windowNumber,
                             top.y + bottom.y];
         }
     }
@@ -220,17 +221,18 @@ static void step_note(const char *stage, const char *method)
         [self removeTrackingArea:a];
     [self addTrackingArea:[[NSTrackingArea alloc]
                               initWithRect:NSZeroRect
-                                   options:NSTrackingMouseEnteredAndExited |
-                                           NSTrackingMouseMoved | NSTrackingActiveAlways |
-                                           NSTrackingInVisibleRect
+                                   options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
+                                           NSTrackingActiveAlways | NSTrackingInVisibleRect
                                      owner:self
                                   userInfo:nil]];
 }
 - (void)drawRect:(NSRect)dirty
 {
     (void)dirty;
-    NSArray *colours = @[ [NSColor systemYellowColor], [NSColor systemGreenColor],
-                          [NSColor systemOrangeColor], [NSColor systemCyanColor] ];
+    NSArray *colours = @[
+        [NSColor systemYellowColor], [NSColor systemGreenColor], [NSColor systemOrangeColor],
+        [NSColor systemCyanColor]
+    ];
     [(NSColor *)colours[(NSUInteger)colour % colours.count] setFill];
     NSRectFill(self.bounds);
     [self.text drawInRect:NSInsetRect(self.bounds, 24, 24)
@@ -423,15 +425,15 @@ static void alone(void)
     stage("self-made-key");
     for (int up = 0; up < 2; up++)
         [NSApp postEvent:[NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown
-                                          location:NSZeroPoint
-                                     modifierFlags:0
-                                         timestamp:ws_now()
-                                      windowNumber:a.windowNumber
-                                           context:nil
-                                        characters:@"a"
-                       charactersIgnoringModifiers:@"a"
-                                         isARepeat:NO
-                                           keyCode:0]
+                                                location:NSZeroPoint
+                                           modifierFlags:0
+                                               timestamp:ws_now()
+                                            windowNumber:a.windowNumber
+                                                 context:nil
+                                              characters:@"a"
+                             charactersIgnoringModifiers:@"a"
+                                               isARepeat:NO
+                                                 keyCode:0]
                  atStart:NO];
     stage("move-and-resize-by-program");
     [a setFrameOrigin:NSMakePoint(220, 420)];
@@ -464,8 +466,9 @@ static void ask(ProbeWindow *w, const char *name, NSString *text, double limit, 
 static void frozen(ProbeWindow *w)
 {
     ProbeView *v = (ProbeView *)w.contentView;
-    v.text = @"10 of 10. In 8 seconds this window FREEZES for 12 seconds, on purpose.\n\nWhile frozen: "
-             @"click in it twice, type abc, then drag it by its title bar. Look at the pointer.";
+    v.text =
+        @"10 of 10. In 8 seconds this window FREEZES for 12 seconds, on purpose.\n\nWhile frozen: "
+        @"click in it twice, type abc, then drag it by its title bar. Look at the pointer.";
     v->colour++;
     v.needsDisplay = YES;
     stage("frozen");
@@ -491,11 +494,11 @@ static void frozen(ProbeWindow *w)
     [watcher start];
     probe_note("frozen", "step=main-thread-asleep");
     sleep(12); // no event is taken from the queue
-    probe_note("frozen", "step=main-thread-awake server-moved-it=%d position-changes=%d "
-                         "first-after-s=%.1f moved-by=%g,%g client-knows=%d",
-               !CGRectEqualToRect(start, last), changes, first,
-               last.origin.x - start.origin.x, last.origin.y - start.origin.y,
-               w.frame.origin.x == last.origin.x);
+    probe_note("frozen",
+               "step=main-thread-awake server-moved-it=%d position-changes=%d "
+               "first-after-s=%.1f moved-by=%g,%g client-knows=%d",
+               !CGRectEqualToRect(start, last), changes, first, last.origin.x - start.origin.x,
+               last.origin.y - start.origin.y, w.frame.origin.x == last.origin.x);
     zero = ws_now();
     ws_spin(2);
     stop = YES;
@@ -516,9 +519,10 @@ static void with_person(BOOL rest)
         ask(w, "double-click", @"2 of 10. Double-click in this window.", 45, ^BOOL {
           return v->doubles >= 1;
         });
-        ask(w, "right-click", @"3 of 10. Right-click in this window (two-finger click).", 45, ^BOOL {
-          return v->rights >= 1;
-        });
+        ask(w, "right-click", @"3 of 10. Right-click in this window (two-finger click).", 45,
+            ^BOOL {
+              return v->rights >= 1;
+            });
         ask(w, "drag", @"4 of 10. Press inside this text, drag a little, and let go.", 45, ^BOOL {
           return v->drag_ups >= 1;
         });
@@ -533,16 +537,17 @@ static void with_person(BOOL rest)
       return v->repeats >= 3;
     });
     NSRect before = w.frame;
-    ask(w, "title-drag", @"8 of 10. Move this window by its title bar, then resize it from its "
-                         @"bottom right corner.",
+    ask(w, "title-drag",
+        @"8 of 10. Move this window by its title bar, then resize it from its "
+        @"bottom right corner.",
         90, ^BOOL {
           return !NSEqualPoints(w.frame.origin, before.origin) &&
-                 !NSEqualSizes(w.frame.size, before.size) &&
-                 [NSEvent pressedMouseButtons] == 0;
+                 !NSEqualSizes(w.frame.size, before.size) && [NSEvent pressedMouseButtons] == 0;
         });
     __block BOOL left = NO;
-    ask(w, "focus", @"9 of 10. Click any other window or the desktop, then click back in this "
-                    @"window twice, slowly.",
+    ask(w, "focus",
+        @"9 of 10. Click any other window or the desktop, then click back in this "
+        @"window twice, slowly.",
         90, ^BOOL {
           if (!NSApp.active)
               left = YES;

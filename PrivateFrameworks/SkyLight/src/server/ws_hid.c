@@ -92,8 +92,7 @@ void ws_keyboard_init(struct ws_keyboard *keyboard, uint64_t repeat_delay_ns, ui
     if (keyboard == NULL)
         return;
     memset(keyboard, 0, sizeof *keyboard);
-    keyboard->repeat_delay_ns =
-        repeat_delay_ns != 0 ? repeat_delay_ns : WS_HID_DEFAULT_DELAY_NS;
+    keyboard->repeat_delay_ns = repeat_delay_ns != 0 ? repeat_delay_ns : WS_HID_DEFAULT_DELAY_NS;
     keyboard->repeat_ns = repeat_ns != 0 ? repeat_ns : WS_HID_DEFAULT_REPEAT_NS;
 }
 
@@ -235,123 +234,232 @@ uint64_t ws_keyboard_wake_time(const struct ws_keyboard *keyboard)
 int32_t ws_key_code(uint8_t usage)
 {
     switch (usage) {
-    case 0x04: return 0x00; // a
-    case 0x05: return 0x0B; // b
-    case 0x06: return 0x08; // c
-    case 0x07: return 0x02; // d
-    case 0x08: return 0x0E; // e
-    case 0x09: return 0x03; // f
-    case 0x0A: return 0x05; // g
-    case 0x0B: return 0x04; // h
-    case 0x0C: return 0x22; // i
-    case 0x0D: return 0x26; // j
-    case 0x0E: return 0x28; // k
-    case 0x0F: return 0x25; // l
-    case 0x10: return 0x2E; // m
-    case 0x11: return 0x2D; // n
-    case 0x12: return 0x1F; // o
-    case 0x13: return 0x23; // p
-    case 0x14: return 0x0C; // q
-    case 0x15: return 0x0F; // r
-    case 0x16: return 0x01; // s
-    case 0x17: return 0x11; // t
-    case 0x18: return 0x20; // u
-    case 0x19: return 0x09; // v
-    case 0x1A: return 0x0D; // w
-    case 0x1B: return 0x07; // x
-    case 0x1C: return 0x10; // y
-    case 0x1D: return 0x06; // z
+    case 0x04:
+        return 0x00; // a
+    case 0x05:
+        return 0x0B; // b
+    case 0x06:
+        return 0x08; // c
+    case 0x07:
+        return 0x02; // d
+    case 0x08:
+        return 0x0E; // e
+    case 0x09:
+        return 0x03; // f
+    case 0x0A:
+        return 0x05; // g
+    case 0x0B:
+        return 0x04; // h
+    case 0x0C:
+        return 0x22; // i
+    case 0x0D:
+        return 0x26; // j
+    case 0x0E:
+        return 0x28; // k
+    case 0x0F:
+        return 0x25; // l
+    case 0x10:
+        return 0x2E; // m
+    case 0x11:
+        return 0x2D; // n
+    case 0x12:
+        return 0x1F; // o
+    case 0x13:
+        return 0x23; // p
+    case 0x14:
+        return 0x0C; // q
+    case 0x15:
+        return 0x0F; // r
+    case 0x16:
+        return 0x01; // s
+    case 0x17:
+        return 0x11; // t
+    case 0x18:
+        return 0x20; // u
+    case 0x19:
+        return 0x09; // v
+    case 0x1A:
+        return 0x0D; // w
+    case 0x1B:
+        return 0x07; // x
+    case 0x1C:
+        return 0x10; // y
+    case 0x1D:
+        return 0x06; // z
 
-    case 0x1E: return 0x12; // 1
-    case 0x1F: return 0x13; // 2
-    case 0x20: return 0x14; // 3
-    case 0x21: return 0x15; // 4
-    case 0x22: return 0x17; // 5
-    case 0x23: return 0x16; // 6
-    case 0x24: return 0x1A; // 7
-    case 0x25: return 0x1C; // 8
-    case 0x26: return 0x19; // 9
-    case 0x27: return 0x1D; // 0
+    case 0x1E:
+        return 0x12; // 1
+    case 0x1F:
+        return 0x13; // 2
+    case 0x20:
+        return 0x14; // 3
+    case 0x21:
+        return 0x15; // 4
+    case 0x22:
+        return 0x17; // 5
+    case 0x23:
+        return 0x16; // 6
+    case 0x24:
+        return 0x1A; // 7
+    case 0x25:
+        return 0x1C; // 8
+    case 0x26:
+        return 0x19; // 9
+    case 0x27:
+        return 0x1D; // 0
 
-    case 0x28: return 0x24; // return
-    case 0x29: return 0x35; // escape
-    case 0x2A: return 0x33; // delete (backspace)
-    case 0x2B: return 0x30; // tab
-    case 0x2C: return 0x31; // space
-    case 0x2D: return 0x1B; // minus
-    case 0x2E: return 0x18; // equal
-    case 0x2F: return 0x21; // left bracket
-    case 0x30: return 0x1E; // right bracket
-    case 0x31: return 0x2A; // backslash
-    case 0x33: return 0x29; // semicolon
-    case 0x34: return 0x27; // quote
-    case 0x35: return 0x32; // grave
-    case 0x36: return 0x2B; // comma
-    case 0x37: return 0x2F; // period
-    case 0x38: return 0x2C; // slash
-    case 0x39: return 0x39; // caps lock
+    case 0x28:
+        return 0x24; // return
+    case 0x29:
+        return 0x35; // escape
+    case 0x2A:
+        return 0x33; // delete (backspace)
+    case 0x2B:
+        return 0x30; // tab
+    case 0x2C:
+        return 0x31; // space
+    case 0x2D:
+        return 0x1B; // minus
+    case 0x2E:
+        return 0x18; // equal
+    case 0x2F:
+        return 0x21; // left bracket
+    case 0x30:
+        return 0x1E; // right bracket
+    case 0x31:
+        return 0x2A; // backslash
+    case 0x33:
+        return 0x29; // semicolon
+    case 0x34:
+        return 0x27; // quote
+    case 0x35:
+        return 0x32; // grave
+    case 0x36:
+        return 0x2B; // comma
+    case 0x37:
+        return 0x2F; // period
+    case 0x38:
+        return 0x2C; // slash
+    case 0x39:
+        return 0x39; // caps lock
 
-    case 0x3A: return 0x7A; // F1
-    case 0x3B: return 0x78; // F2
-    case 0x3C: return 0x63; // F3
-    case 0x3D: return 0x76; // F4
-    case 0x3E: return 0x60; // F5
-    case 0x3F: return 0x61; // F6
-    case 0x40: return 0x62; // F7
-    case 0x41: return 0x64; // F8
-    case 0x42: return 0x65; // F9
-    case 0x43: return 0x6D; // F10
-    case 0x44: return 0x67; // F11
-    case 0x45: return 0x6F; // F12
+    case 0x3A:
+        return 0x7A; // F1
+    case 0x3B:
+        return 0x78; // F2
+    case 0x3C:
+        return 0x63; // F3
+    case 0x3D:
+        return 0x76; // F4
+    case 0x3E:
+        return 0x60; // F5
+    case 0x3F:
+        return 0x61; // F6
+    case 0x40:
+        return 0x62; // F7
+    case 0x41:
+        return 0x64; // F8
+    case 0x42:
+        return 0x65; // F9
+    case 0x43:
+        return 0x6D; // F10
+    case 0x44:
+        return 0x67; // F11
+    case 0x45:
+        return 0x6F; // F12
 
-    case 0x4A: return 0x73; // home
-    case 0x4B: return 0x74; // page up
-    case 0x4C: return 0x75; // forward delete
-    case 0x4D: return 0x77; // end
-    case 0x4E: return 0x79; // page down
-    case 0x4F: return 0x7C; // right arrow
-    case 0x50: return 0x7B; // left arrow
-    case 0x51: return 0x7D; // down arrow
-    case 0x52: return 0x7E; // up arrow
+    case 0x4A:
+        return 0x73; // home
+    case 0x4B:
+        return 0x74; // page up
+    case 0x4C:
+        return 0x75; // forward delete
+    case 0x4D:
+        return 0x77; // end
+    case 0x4E:
+        return 0x79; // page down
+    case 0x4F:
+        return 0x7C; // right arrow
+    case 0x50:
+        return 0x7B; // left arrow
+    case 0x51:
+        return 0x7D; // down arrow
+    case 0x52:
+        return 0x7E; // up arrow
 
-    case 0x53: return 0x47; // keypad clear
-    case 0x54: return 0x4B; // keypad divide
-    case 0x55: return 0x43; // keypad multiply
-    case 0x56: return 0x4E; // keypad minus
-    case 0x57: return 0x45; // keypad plus
-    case 0x58: return 0x4C; // keypad enter
-    case 0x59: return 0x53; // keypad 1
-    case 0x5A: return 0x54; // keypad 2
-    case 0x5B: return 0x55; // keypad 3
-    case 0x5C: return 0x56; // keypad 4
-    case 0x5D: return 0x57; // keypad 5
-    case 0x5E: return 0x58; // keypad 6
-    case 0x5F: return 0x59; // keypad 7
-    case 0x60: return 0x5B; // keypad 8
-    case 0x61: return 0x5C; // keypad 9
-    case 0x62: return 0x52; // keypad 0
-    case 0x63: return 0x41; // keypad period
-    case 0x67: return 0x51; // keypad equal
+    case 0x53:
+        return 0x47; // keypad clear
+    case 0x54:
+        return 0x4B; // keypad divide
+    case 0x55:
+        return 0x43; // keypad multiply
+    case 0x56:
+        return 0x4E; // keypad minus
+    case 0x57:
+        return 0x45; // keypad plus
+    case 0x58:
+        return 0x4C; // keypad enter
+    case 0x59:
+        return 0x53; // keypad 1
+    case 0x5A:
+        return 0x54; // keypad 2
+    case 0x5B:
+        return 0x55; // keypad 3
+    case 0x5C:
+        return 0x56; // keypad 4
+    case 0x5D:
+        return 0x57; // keypad 5
+    case 0x5E:
+        return 0x58; // keypad 6
+    case 0x5F:
+        return 0x59; // keypad 7
+    case 0x60:
+        return 0x5B; // keypad 8
+    case 0x61:
+        return 0x5C; // keypad 9
+    case 0x62:
+        return 0x52; // keypad 0
+    case 0x63:
+        return 0x41; // keypad period
+    case 0x67:
+        return 0x51; // keypad equal
 
-    case 0x68: return 0x69; // F13
-    case 0x69: return 0x6B; // F14
-    case 0x6A: return 0x71; // F15
-    case 0x6B: return 0x6A; // F16
-    case 0x6C: return 0x40; // F17
-    case 0x6D: return 0x4F; // F18
-    case 0x6E: return 0x50; // F19
-    case 0x6F: return 0x5A; // F20
+    case 0x68:
+        return 0x69; // F13
+    case 0x69:
+        return 0x6B; // F14
+    case 0x6A:
+        return 0x71; // F15
+    case 0x6B:
+        return 0x6A; // F16
+    case 0x6C:
+        return 0x40; // F17
+    case 0x6D:
+        return 0x4F; // F18
+    case 0x6E:
+        return 0x50; // F19
+    case 0x6F:
+        return 0x5A; // F20
 
-    case 0x75: return 0x72; // help
+    case 0x75:
+        return 0x72; // help
 
-    case 0xE0: return 0x3B; // left control
-    case 0xE1: return 0x38; // left shift
-    case 0xE2: return 0x3A; // left option
-    case 0xE3: return 0x37; // left command
-    case 0xE4: return 0x3E; // right control
-    case 0xE5: return 0x3C; // right shift
-    case 0xE6: return 0x3D; // right option
-    case 0xE7: return 0x36; // right command
+    case 0xE0:
+        return 0x3B; // left control
+    case 0xE1:
+        return 0x38; // left shift
+    case 0xE2:
+        return 0x3A; // left option
+    case 0xE3:
+        return 0x37; // left command
+    case 0xE4:
+        return 0x3E; // right control
+    case 0xE5:
+        return 0x3C; // right shift
+    case 0xE6:
+        return 0x3D; // right option
+    case 0xE7:
+        return 0x36; // right command
 
     default:
         return -1;
@@ -401,7 +509,8 @@ size_t ws_mouse_report(struct ws_mouse *mouse, const uint8_t *report, size_t len
 
         if (point_in_displays(displays, count, x, y, &current)) {
             can_move = true;
-        } else if (!ws_rect_empty(displays[0])) {
+        }
+        else if (!ws_rect_empty(displays[0])) {
             current = 0;
             x = clamp_to(x, displays[0].x, displays[0].width);
             y = clamp_to(y, displays[0].y, displays[0].height);

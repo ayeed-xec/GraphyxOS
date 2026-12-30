@@ -69,8 +69,8 @@ static inline NSDictionary *ws_info(CGWindowID number)
 // Whether CGWindowListCopyWindowInfo, asked for this one window, lists it.
 static inline BOOL ws_listed(CGWindowID number)
 {
-    NSArray *list = CFBridgingRelease(
-        CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number));
+    NSArray *list =
+        CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number));
     return list.count > 0;
 }
 
@@ -97,18 +97,17 @@ static inline void ws_report(const char *check, const char *step, CGWindowID num
         return;
     }
     CGRect r = ws_bounds(info);
-    probe_note(check,
-               "step=%s exists=yes listed=%d onscreen=%s layer=%d alpha=%g bounds=%g,%g,%gx%g sharing=%d "
-               "store=%d memory=%lld",
-               step, ws_listed(number),
-               info[(__bridge NSString *)kCGWindowIsOnscreen] ? (ws_onscreen(info) ? "1" : "0")
-                                                              : "absent",
-               [info[(__bridge NSString *)kCGWindowLayer] intValue],
-               [info[(__bridge NSString *)kCGWindowAlpha] doubleValue], r.origin.x, r.origin.y,
-               r.size.width, r.size.height,
-               [info[(__bridge NSString *)kCGWindowSharingState] intValue],
-               [info[(__bridge NSString *)kCGWindowStoreType] intValue],
-               [info[(__bridge NSString *)kCGWindowMemoryUsage] longLongValue]);
+    probe_note(
+        check,
+        "step=%s exists=yes listed=%d onscreen=%s layer=%d alpha=%g bounds=%g,%g,%gx%g sharing=%d "
+        "store=%d memory=%lld",
+        step, ws_listed(number),
+        info[(__bridge NSString *)kCGWindowIsOnscreen] ? (ws_onscreen(info) ? "1" : "0") : "absent",
+        [info[(__bridge NSString *)kCGWindowLayer] intValue],
+        [info[(__bridge NSString *)kCGWindowAlpha] doubleValue], r.origin.x, r.origin.y,
+        r.size.width, r.size.height, [info[(__bridge NSString *)kCGWindowSharingState] intValue],
+        [info[(__bridge NSString *)kCGWindowStoreType] intValue],
+        [info[(__bridge NSString *)kCGWindowMemoryUsage] longLongValue]);
 }
 
 static inline NSWindow *ws_window(NSRect rect, NSWindowStyleMask style)

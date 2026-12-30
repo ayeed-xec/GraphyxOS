@@ -60,8 +60,7 @@ static NSString *one_line(id value)
 {
     if ([value isKindOfClass:[NSDictionary class]]) {
         NSMutableArray *parts = [NSMutableArray array];
-        for (NSString *key in
-             [[value allKeys] sortedArrayUsingSelector:@selector(compare:)])
+        for (NSString *key in [[value allKeys] sortedArrayUsingSelector:@selector(compare:)])
             [parts addObject:[NSString stringWithFormat:@"%@:%@", key, one_line(value[key])]];
         return [NSString stringWithFormat:@"{%@}", [parts componentsJoinedByString:@","]];
     }
@@ -93,8 +92,10 @@ static void launchd_plist(NSString *path)
 // Every system launchd job that owns a Mach service named after the graphics stack.
 static void related_services(void)
 {
-    NSArray *words = @[ @"windowserver", @"skylight", @"coregraphics", @"carenderserver",
-                        @"quartzcore", @"iosurface", @"windowmanager", @"dock.server" ];
+    NSArray *words = @[
+        @"windowserver", @"skylight", @"coregraphics", @"carenderserver", @"quartzcore",
+        @"iosurface", @"windowmanager", @"dock.server"
+    ];
     for (NSString *folder in
          @[ @"/System/Library/LaunchDaemons", @"/System/Library/LaunchAgents" ]) {
         NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder
@@ -110,7 +111,8 @@ static void related_services(void)
                 for (NSString *word in words) {
                     if ([name.lowercaseString containsString:word]) {
                         probe_note("related-service", "name=%s job=%s folder=%s", name.UTF8String,
-                                   [plist[@"Label"] UTF8String], folder.lastPathComponent.UTF8String);
+                                   [plist[@"Label"] UTF8String],
+                                   folder.lastPathComponent.UTF8String);
                         break;
                     }
                 }

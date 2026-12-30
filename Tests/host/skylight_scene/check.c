@@ -11,8 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ws_scene.h"
 #include "ws_region.h"
+#include "ws_scene.h"
 
 static unsigned long alloc_calls;
 static unsigned long alloc_fail_at = ~0UL;
@@ -26,8 +26,8 @@ static void *test_realloc(void *ptr, size_t size);
 // chosen allocation can fail.
 #define malloc test_malloc
 #define realloc test_realloc
-#include "ws_scene.c"
 #include "ws_region.c"
+#include "ws_scene.c"
 #undef malloc
 #undef realloc
 
@@ -67,13 +67,13 @@ static unsigned long checks;
 static const struct ws_rect D1 = {0, 0, 16, 12};
 static const struct ws_rect D2 = {0, 0, 200, 200};
 
-static struct ws_rect R(int x, int y, int w, int h)
-{
+static struct ws_rect R(int x, int y, int w, int h) {
     struct ws_rect r = {x, y, w, h};
     return r;
 }
 
-static struct ws_op op_bounds(ws_window_id id, struct ws_rect r)
+static struct ws_op
+op_bounds(ws_window_id id, struct ws_rect r)
 {
     struct ws_op op;
     memset(&op, 0, sizeof op);
@@ -205,8 +205,7 @@ static void expect_damage(struct ws_scene *s, struct ws_rect want)
             bool got = ws_region_contains(&r, x, y);
             bool w = ws_rect_contains(want, x, y);
             if (got != w) {
-                fprintf(stderr, "damage at (%d,%d): got %d want %d\n", x, y, (int)got,
-                        (int)w);
+                fprintf(stderr, "damage at (%d,%d): got %d want %d\n", x, y, (int)got, (int)w);
             }
             CHECK(got == w);
         }
@@ -218,8 +217,8 @@ static void no_damage_at(struct ws_scene *s, int line)
 {
     struct ws_region r = take(s);
     if (r.count != 0)
-        fprintf(stderr, "no_damage at %d: %zu rects, first %d,%d,%d,%d, all=%d\n", line,
-                r.count, r.rects[0].x, r.rects[0].y, r.rects[0].width, r.rects[0].height,
+        fprintf(stderr, "no_damage at %d: %zu rects, first %d,%d,%d,%d, all=%d\n", line, r.count,
+                r.rects[0].x, r.rects[0].y, r.rects[0].width, r.rects[0].height,
                 (int)s->damage_all);
     CHECK(r.count == 0);
     free_region(&r);
@@ -236,8 +235,7 @@ static void expect_order(struct ws_scene *s, const ws_window_id *want, size_t n)
         if (w[i] == NULL)
             continue;
         if (w[i]->id != want[i])
-            fprintf(stderr, "order[%zu] = %u want %u\n", i, (unsigned)w[i]->id,
-                    (unsigned)want[i]);
+            fprintf(stderr, "order[%zu] = %u want %u\n", i, (unsigned)w[i]->id, (unsigned)want[i]);
         CHECK(w[i]->id == want[i]);
     }
 }
@@ -302,8 +300,7 @@ static bool same_scene(const struct ws_scene *a, const struct ws_scene *b)
             x->window.was_on_screen != y->window.was_on_screen ||
             x->window.visible != y->window.visible || x->window.surface != y->window.surface ||
             x->window.surface_width != y->window.surface_width ||
-            x->window.surface_height != y->window.surface_height ||
-            x->reported != y->reported)
+            x->window.surface_height != y->window.surface_height || x->reported != y->reported)
             return false;
     }
     return true;
@@ -395,7 +392,9 @@ static void test_ordering_sequence(void)
     CHECK(ws_scene_window_create(s, 1, &B) == WS_OK);
     CHECK(ws_scene_window_create(s, 1, &C) == WS_OK);
     struct ws_rect ra = R(0, 0, 50, 50), rb = R(10, 10, 50, 50), rc = R(20, 20, 50, 50);
-    struct ws_op setup[6] = {op_bounds(A, ra), op_bounds(B, rb), op_bounds(C, rc),
+    struct ws_op setup[6] = {op_bounds(A, ra),
+                             op_bounds(B, rb),
+                             op_bounds(C, rc),
                              op_order(A, WS_PLACE_ABOVE, 0),
                              op_order(B, WS_PLACE_ABOVE, 0),
                              op_order(C, WS_PLACE_ABOVE, 0)};
@@ -496,8 +495,8 @@ static void test_levels_and_order_rules(void)
     ws_window_id w[4] = {0};
     for (int i = 0; i < 4; i++)
         w[i] = new_window(s, 1, R(i * 10, 0, 8, 8));
-    struct ws_op lv[4] = {op_level(w[0], INT32_MIN), op_level(w[1], INT32_MAX),
-                          op_level(w[2], 0), op_level(w[3], 2147483630)};
+    struct ws_op lv[4] = {op_level(w[0], INT32_MIN), op_level(w[1], INT32_MAX), op_level(w[2], 0),
+                          op_level(w[3], 2147483630)};
     ok(s, 1, lv, 4);
     {
         ws_window_id want[] = {w[1], w[3], w[2], w[0]};
@@ -949,16 +948,16 @@ static void test_surface_rules_and_damage(void)
 
     // Invalid surface ops.
     struct ws_op bad[10] = {
-        op_surface(a, 1, 0, 4, R(0, 0, 0, 0)),        // zero side
-        op_surface(a, 1, 4, 0, R(0, 0, 0, 0)),        // zero side
-        op_surface(a, 0, 4, 4, R(0, 0, 0, 0)),        // 0 with other values
-        op_surface(a, 0, 0, 0, R(1, 0, 0, 0)),        // 0 with a position
-        op_surface(a, 1, 8, 8, R(0, 0, 9, 1)),        // outside
-        op_surface(a, 1, 8, 8, R(0, 8, 1, 1)),        // outside
-        op_surface(a, 1, 8, 8, R(0, 0, -1, 1)),       // negative side
-        op_surface(a, 1, 8, 8, R(-1, 0, 1, 1)),       // negative position
-        op_surface(a, 1, 8, 8, R(7, 7, 2, 1)),        // outside in 64 bits
-        op_surface(a, 1, 8, 8, R(0, 0, 0, -2)),       // negative side
+        op_surface(a, 1, 0, 4, R(0, 0, 0, 0)),  // zero side
+        op_surface(a, 1, 4, 0, R(0, 0, 0, 0)),  // zero side
+        op_surface(a, 0, 4, 4, R(0, 0, 0, 0)),  // 0 with other values
+        op_surface(a, 0, 0, 0, R(1, 0, 0, 0)),  // 0 with a position
+        op_surface(a, 1, 8, 8, R(0, 0, 9, 1)),  // outside
+        op_surface(a, 1, 8, 8, R(0, 8, 1, 1)),  // outside
+        op_surface(a, 1, 8, 8, R(0, 0, -1, 1)), // negative side
+        op_surface(a, 1, 8, 8, R(-1, 0, 1, 1)), // negative position
+        op_surface(a, 1, 8, 8, R(7, 7, 2, 1)),  // outside in 64 bits
+        op_surface(a, 1, 8, 8, R(0, 0, 0, -2)), // negative side
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         size_t failed = 99;
@@ -973,7 +972,7 @@ static void test_surface_rules_and_damage(void)
 
     // Damage in pixels maps to points outward. 8 pixels over 100 points: pixel (1,1)
     // covers x 12..25, y 12..25.
-    ok1(s, 1, op_surface(a, 1, 8,8, R(1, 1, 1, 1)));
+    ok1(s, 1, op_surface(a, 1, 8, 8, R(1, 1, 1, 1)));
     {
         struct ws_region r = take(s);
         for (int y = 22; y < 35; y++)
@@ -1129,9 +1128,9 @@ static void test_commit_rules(void)
     CHECK(ws_scene_apply(s, 1, ops, 0, &failed) == WS_OK && failed == 777);
 
     // A failing change at each index: the whole commit changes nothing.
-    enum ws_status want_status[11] = {WS_ERR_INVALID, WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER,
-                                      WS_ERR_INVALID, WS_ERR_INVALID,   WS_ERR_INVALID,
-                                      WS_ERR_INVALID, WS_ERR_INVALID,   WS_ERR_NOT_OWNER,
+    enum ws_status want_status[11] = {WS_ERR_INVALID,   WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER,
+                                      WS_ERR_INVALID,   WS_ERR_INVALID,   WS_ERR_INVALID,
+                                      WS_ERR_INVALID,   WS_ERR_INVALID,   WS_ERR_NOT_OWNER,
                                       WS_ERR_NOT_OWNER, WS_ERR_NOT_OWNER};
     // bb is ordered out and owned by client 1, so ordering above it is invalid.
     struct ws_scene *base = make_scene(1, D2);
@@ -1151,30 +1150,57 @@ static void test_commit_rules(void)
             struct ws_op bad;
             memset(&bad, 0, sizeof bad);
             switch (which) {
-            case 0: bad.kind = 77; bad.window = ba; break;
-            case 1: bad = op_alpha(99999, 0.5f); break;
-            case 2: bad = op_alpha(bo, 0.5f); break;
-            case 3: bad = op_bounds(ba, R(0, 0, WS_SIZE_MAX + 1, 1)); break;
-            case 4: bad = op_alpha(ba, NAN); break;
-            case 5: bad = op_flags(ba, 0x40); break;
-            case 6: bad = op_order(ba, WS_PLACE_ABOVE, bb); break;
-            case 7: bad = op_surface(ba, 1, 4, 4, R(3, 0, 2, 1)); break;
-            case 8: bad = op_order(bo, WS_PLACE_ABOVE, 0); break;
-            case 9: bad = op_surface(bo, 5, 4, 4, R(0, 0, 0, 0)); break;
-            case 10: bad = op_destroy(bo); break;
+            case 0:
+                bad.kind = 77;
+                bad.window = ba;
+                break;
+            case 1:
+                bad = op_alpha(99999, 0.5f);
+                break;
+            case 2:
+                bad = op_alpha(bo, 0.5f);
+                break;
+            case 3:
+                bad = op_bounds(ba, R(0, 0, WS_SIZE_MAX + 1, 1));
+                break;
+            case 4:
+                bad = op_alpha(ba, NAN);
+                break;
+            case 5:
+                bad = op_flags(ba, 0x40);
+                break;
+            case 6:
+                bad = op_order(ba, WS_PLACE_ABOVE, bb);
+                break;
+            case 7:
+                bad = op_surface(ba, 1, 4, 4, R(3, 0, 2, 1));
+                break;
+            case 8:
+                bad = op_order(bo, WS_PLACE_ABOVE, 0);
+                break;
+            case 9:
+                bad = op_surface(bo, 5, 4, 4, R(0, 0, 0, 0));
+                break;
+            case 10:
+                bad = op_destroy(bo);
+                break;
             }
             // A commit of good ops around the bad one at each position.
             struct ws_op commit[4];
             for (int k = 0; k < 4; k++) {
                 if (k == bad_at) {
                     commit[k] = bad;
-                } else if (k == 0) {
+                }
+                else if (k == 0) {
                     commit[k] = op_bounds(ba, R(2, 2, 22, 22));
-                } else if (k == 1) {
+                }
+                else if (k == 1) {
                     commit[k] = op_surface(ba, 2, 4, 4, R(0, 0, 0, 0));
-                } else if (k == 2) {
+                }
+                else if (k == 2) {
                     commit[k] = op_level(ba, 9);
-                } else {
+                }
+                else {
                     commit[k] = op_alpha(ba, 0.25f);
                 }
             }
@@ -1237,9 +1263,8 @@ static void test_commit_rules(void)
     ws_window_id z = new_window(t4, 1, R(0, 0, 20, 20));
     ok1(t4, 1, op_surface(z, 1, 4, 4, R(0, 0, 0, 0)));
     reset_damage(t4);
-    struct ws_op same[5] = {op_bounds(z, R(0, 0, 20, 20)), op_level(z, 0),
-                            op_alpha(z, 1.0f), op_flags(z, 0),
-                            op_order(z, WS_PLACE_ABOVE, 0)};
+    struct ws_op same[5] = {op_bounds(z, R(0, 0, 20, 20)), op_level(z, 0), op_alpha(z, 1.0f),
+                            op_flags(z, 0), op_order(z, WS_PLACE_ABOVE, 0)};
     ok(t4, 1, same, 5);
     no_damage(t4);
     ws_scene_destroy(t4);
@@ -1294,7 +1319,8 @@ static void test_alloc_failures(void)
             saw_failure = true;
             CHECK(failed == 0);
             CHECK(same_scene(a, b));
-        } else {
+        }
+        else {
             CHECK(st == WS_OK);
             CHECK(same_scene(a, probe));
         }
@@ -1373,9 +1399,12 @@ static void test_offscreen_damage(void)
     ws_window_id a = 0, b = 0;
     reset_damage(s);
     CHECK(ws_scene_window_create(s, cl, &a) == WS_OK);
-    struct ws_op off[7] = {op_bounds(a, R(10, 10, 20, 20)), op_level(a, 3),
-                           op_alpha(a, 0.5f), op_flags(a, WS_WINDOW_OPAQUE),
-                           op_surface(a, 1, 4, 4, R(0, 0, 4, 4)), op_level(a, 2),
+    struct ws_op off[7] = {op_bounds(a, R(10, 10, 20, 20)),
+                           op_level(a, 3),
+                           op_alpha(a, 0.5f),
+                           op_flags(a, WS_WINDOW_OPAQUE),
+                           op_surface(a, 1, 4, 4, R(0, 0, 4, 4)),
+                           op_level(a, 2),
                            op_bounds(a, R(12, 12, 5, 5))};
     ok(s, cl, off, 7);
     no_damage(s);
@@ -1546,7 +1575,8 @@ static void test_commit_work(void)
             saw_failure = true;
             CHECK(failed == 0);
             CHECK(same_scene(&snap, s));
-        } else {
+        }
+        else {
             CHECK(st == WS_OK);
         }
     }

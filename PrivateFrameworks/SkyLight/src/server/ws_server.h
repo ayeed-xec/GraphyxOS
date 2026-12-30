@@ -106,8 +106,7 @@ enum ws_status ws_server_input(struct ws_server *server, const struct ws_input *
 // makes PRESENTED, with vsync_ns, the commits in frames up to `shown` and those before
 // `vsync_ns` that changed no pixel of it. When the main display changes they go by the new
 // one, and with no display they are PRESENTED at once, with the call's `now` as the time.
-void ws_server_vsync(struct ws_server *server, uint32_t display, uint64_t vsync_ns,
-                     uint64_t shown);
+void ws_server_vsync(struct ws_server *server, uint32_t display, uint64_t vsync_ns, uint64_t shown);
 // While this is true the host must report every refresh of the display.
 bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display);
 

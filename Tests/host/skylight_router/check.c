@@ -12,13 +12,13 @@
 
 static int checks;
 
-#define CHECK(cond)                                                                      \
-    do {                                                                                 \
-        checks++;                                                                        \
-        if (!(cond)) {                                                                   \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);              \
-            exit(1);                                                                     \
-        }                                                                                \
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        checks++;                                                                                  \
+        if (!(cond)) {                                                                             \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                        \
+            exit(1);                                                                               \
+        }                                                                                          \
     } while (0)
 
 // The router object is compiled with malloc, calloc and realloc renamed, so the test
@@ -1053,17 +1053,18 @@ static void test_alloc_failures(void)
         struct ws_event ev[8];
         enum ws_status st;
         struct snap before;
-#define STEP(call)                                                                       \
-    do {                                                                                 \
-        before = snapshot(r);                                                            \
-        st = (call);                                                                     \
-        if (st == WS_ERR_NO_MEMORY) {                                                    \
-            CHECK(same_snap(before, snapshot(r)));                                       \
-            saw_nomem = true;                                                            \
-            alloc_fail_at = 0;                                                           \
-        } else {                                                                         \
-            CHECK(st == WS_OK);                                                          \
-        }                                                                                \
+#define STEP(call)                                                                                 \
+    do {                                                                                           \
+        before = snapshot(r);                                                                      \
+        st = (call);                                                                               \
+        if (st == WS_ERR_NO_MEMORY) {                                                              \
+            CHECK(same_snap(before, snapshot(r)));                                                 \
+            saw_nomem = true;                                                                      \
+            alloc_fail_at = 0;                                                                     \
+        }                                                                                          \
+        else {                                                                                     \
+            CHECK(st == WS_OK);                                                                    \
+        }                                                                                          \
     } while (0)
         STEP(ws_router_activate(r, 1, 10));
         in = ptr(10, 10, 10, 10, 20);

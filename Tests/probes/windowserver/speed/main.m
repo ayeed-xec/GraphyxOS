@@ -45,9 +45,9 @@ static double seen_ms[RUNS];
     arc4random_buf(data.mutableBytes, data.length);
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, rgb,
-                                     (CGBitmapInfo)kCGImageAlphaNoneSkipLast, provider, NULL,
-                                     false, kCGRenderingIntentDefault);
+    CGImageRef image =
+        CGImageCreate(width, height, 8, 32, width * 4, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast,
+                      provider, NULL, false, kCGRenderingIntentDefault);
     CGContextDrawImage([NSGraphicsContext currentContext].CGContext, self.bounds, image);
     CGImageRelease(image);
     CGColorSpaceRelease(rgb);
@@ -337,7 +337,8 @@ int main(int argc, char **argv)
     @autoreleasepool {
         ws_app(NSApplicationActivationPolicyAccessory);
         CFTypeRef power = IOPSCopyPowerSourcesInfo();
-        NSString *source = power ? (__bridge NSString *)IOPSGetProvidingPowerSourceType(power) : nil;
+        NSString *source =
+            power ? (__bridge NSString *)IOPSGetProvidingPowerSourceType(power) : nil;
         probe_note("conditions", "power=%s low-power-mode=%d thermal-state=%ld",
                    source ? source.UTF8String : "unknown",
                    [NSProcessInfo processInfo].lowPowerModeEnabled,

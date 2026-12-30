@@ -22,8 +22,7 @@ static uint64_t ref_next_vsync(uint64_t refresh, uint64_t last, uint64_t now)
 
     if (now < last)
         return last;
-    v = (unsigned __int128)last +
-        ((unsigned __int128)(now - last) / refresh + 1) * refresh;
+    v = (unsigned __int128)last + ((unsigned __int128)(now - last) / refresh + 1) * refresh;
     return v > (unsigned __int128)UINT64_MAX ? UINT64_MAX : (uint64_t)v;
 }
 
@@ -52,7 +51,8 @@ static uint64_t ref_vsync_target(uint64_t refresh, uint64_t target, uint64_t rep
         return 0;
     if (target <= report) {
         steps = 1;
-    } else {
+    }
+    else {
         unsigned __int128 diff = (unsigned __int128)target - report;
         unsigned __int128 rem = diff % refresh;
 
@@ -75,15 +75,13 @@ static uint64_t ref_damage(uint64_t refresh, uint64_t budget, uint64_t last, uin
     if (now < last)
         v = last;
     else
-        v = (unsigned __int128)last +
-            ((unsigned __int128)(now - last) / refresh + 1) * refresh;
+        v = (unsigned __int128)last + ((unsigned __int128)(now - last) / refresh + 1) * refresh;
     if (v - now < budget)
         v += refresh;
     if (composed != 0) {
         threshold = (unsigned __int128)composed + refresh / 2;
         if (v <= threshold)
-            v = (unsigned __int128)last +
-                ((threshold - last) / refresh + 1) * refresh;
+            v = (unsigned __int128)last + ((threshold - last) / refresh + 1) * refresh;
     }
     return v > (unsigned __int128)UINT64_MAX ? UINT64_MAX : (uint64_t)v;
 }
@@ -618,32 +616,33 @@ static void jitter_trial(unsigned long trial)
             span = high - low + 1;
             d = low + (int64_t)((uint64_t)rnd32() % (uint64_t)span);
             candidate = (uint64_t)((int64_t)true_time(refresh, index_p) + (j0 - d));
-            if (index_p > index0 && candidate > report0 && candidate > now &&
-                candidate < wake0) {
+            if (index_p > index0 && candidate > report0 && candidate > now && candidate < wake0) {
                 report = candidate;
                 sent = true;
             }
         }
-    } else if (kind == 2u) {
+    }
+    else if (kind == 2u) {
         if (index_p > index0 + 1u) {
             uint64_t index_m = index_p - 1u;
 
             low = max2(max2((int64_t)budget + 1, (int64_t)(refresh / 2u) + 1),
                        (int64_t)refresh + j0 - (int64_t)(quarter - 1u));
-            high = min2((int64_t)(promise - now) - 1,
-                        (int64_t)refresh + j0 + (int64_t)(quarter - 1u));
+            high =
+                min2((int64_t)(promise - now) - 1, (int64_t)refresh + j0 + (int64_t)(quarter - 1u));
             if (low <= high) {
                 span = high - low + 1;
                 d = low + (int64_t)((uint64_t)rnd32() % (uint64_t)span);
-                candidate = (uint64_t)((int64_t)true_time(refresh, index_m) +
-                                       ((int64_t)refresh + j0 - d));
+                candidate =
+                    (uint64_t)((int64_t)true_time(refresh, index_m) + ((int64_t)refresh + j0 - d));
                 if (candidate > report0 && candidate > now && candidate < wake0) {
                     report = candidate;
                     sent = true;
                 }
             }
         }
-    } else {
+    }
+    else {
         for (attempt = 0; attempt < 3u && !sent; attempt++) {
             uint32_t pick = rnd32() % 3u;
             uint64_t index_m = index_p;
@@ -654,8 +653,7 @@ static void jitter_trial(unsigned long trial)
             else if (pick == 2u && index_p > 1u)
                 index_m = index_p - 2u;
             candidate = (uint64_t)((int64_t)true_time(refresh, index_m) + j1);
-            if (index_m > index0 && candidate > report0 && candidate > now &&
-                candidate < wake0) {
+            if (index_m > index0 && candidate > report0 && candidate > now && candidate < wake0) {
                 report = candidate;
                 sent = true;
             }
@@ -666,7 +664,8 @@ static void jitter_trial(unsigned long trial)
         vsync(&p, report);
         CHECK(p.target_vsync == ref_vsync_target(refresh, promise, report));
         CHECK(p.last_vsync_ns == report);
-    } else {
+    }
+    else {
         CHECK(p.target_vsync == promise);
         CHECK(p.last_vsync_ns == report0);
     }
@@ -684,12 +683,14 @@ static void jitter_trial(unsigned long trial)
         CHECK(report < wake0);
         if (promise - report < refresh / 2u) {
             CHECK(ret == report + refresh);
-        } else {
+        }
+        else {
             uint64_t diff = ret > promise ? ret - promise : promise - ret;
 
             CHECK(diff < refresh / 2u);
         }
-    } else {
+    }
+    else {
         CHECK(ret == promise);
     }
 
@@ -895,8 +896,7 @@ struct fz_model {
 static int fz_same(const struct ws_pacer *p, const struct fz_model *m)
 {
     return p->refresh_ns == m->refresh_ns && p->budget_ns == m->budget_ns &&
-           p->last_vsync_ns == m->last_vsync_ns &&
-           p->composed_vsync == m->composed_vsync &&
+           p->last_vsync_ns == m->last_vsync_ns && p->composed_vsync == m->composed_vsync &&
            p->target_vsync == m->target_vsync;
 }
 
@@ -962,7 +962,8 @@ static void fz_bytes(const uint8_t *data, size_t size)
             if (refresh == 0 || budget == 0 || budget >= refresh) {
                 FZ_REQUIRE(st == WS_ERR_INVALID);
                 FZ_REQUIRE(memcmp(&p, &saved, sizeof(p)) == 0);
-            } else {
+            }
+            else {
                 FZ_REQUIRE(st == WS_OK);
                 m.valid = 1;
                 m.refresh_ns = refresh;
@@ -984,9 +985,10 @@ static void fz_bytes(const uint8_t *data, size_t size)
             now = fz_u64(data, size, &off);
             if (m.target_vsync != 0) {
                 expect = m.target_vsync;
-            } else {
-                expect = ref_damage(m.refresh_ns, m.budget_ns, m.last_vsync_ns,
-                                    m.composed_vsync, now);
+            }
+            else {
+                expect =
+                    ref_damage(m.refresh_ns, m.budget_ns, m.last_vsync_ns, m.composed_vsync, now);
                 m.target_vsync = expect;
             }
             got = ws_pacer_damage(&p, now);
@@ -1029,8 +1031,8 @@ static void fz_bytes(const uint8_t *data, size_t size)
             if (!m.valid)
                 break;
             now = fz_u64(data, size, &off);
-            expect = ref_begin(m.refresh_ns, m.budget_ns, m.last_vsync_ns,
-                               &m.composed_vsync, &m.target_vsync, now);
+            expect = ref_begin(m.refresh_ns, m.budget_ns, m.last_vsync_ns, &m.composed_vsync,
+                               &m.target_vsync, now);
             got = ws_pacer_begin(&p, now);
             FZ_REQUIRE(got == expect);
             FZ_REQUIRE(fz_same(&p, &m));

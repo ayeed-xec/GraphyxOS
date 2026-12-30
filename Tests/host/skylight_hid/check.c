@@ -15,13 +15,13 @@
 static unsigned long checks;
 static unsigned long failed;
 
-#define CHECK(cond)                                                                             \
-    do {                                                                                        \
-        checks++;                                                                               \
-        if (!(cond)) {                                                                          \
-            failed++;                                                                           \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                     \
-        }                                                                                       \
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        checks++;                                                                                  \
+        if (!(cond)) {                                                                             \
+            failed++;                                                                              \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                        \
+        }                                                                                          \
     } while (0)
 
 #define NS_PER_MS UINT64_C(1000000)
@@ -57,36 +57,29 @@ static void test_key_codes(void)
         uint8_t usage;
         int32_t code;
     } map[] = {
-        {0x04, 0x00}, {0x05, 0x0B}, {0x06, 0x08}, {0x07, 0x02}, {0x08, 0x0E},
-        {0x09, 0x03}, {0x0A, 0x05}, {0x0B, 0x04}, {0x0C, 0x22}, {0x0D, 0x26},
-        {0x0E, 0x28}, {0x0F, 0x25}, {0x10, 0x2E}, {0x11, 0x2D}, {0x12, 0x1F},
-        {0x13, 0x23}, {0x14, 0x0C}, {0x15, 0x0F}, {0x16, 0x01}, {0x17, 0x11},
-        {0x18, 0x20}, {0x19, 0x09}, {0x1A, 0x0D}, {0x1B, 0x07}, {0x1C, 0x10},
-        {0x1D, 0x06},
-        {0x1E, 0x12}, {0x1F, 0x13}, {0x20, 0x14}, {0x21, 0x15}, {0x22, 0x17},
-        {0x23, 0x16}, {0x24, 0x1A}, {0x25, 0x1C}, {0x26, 0x19}, {0x27, 0x1D},
-        {0x28, 0x24}, {0x29, 0x35}, {0x2A, 0x33}, {0x2B, 0x30}, {0x2C, 0x31},
-        {0x2D, 0x1B}, {0x2E, 0x18}, {0x2F, 0x21}, {0x30, 0x1E}, {0x31, 0x2A},
-        {0x33, 0x29}, {0x34, 0x27}, {0x35, 0x32}, {0x36, 0x2B}, {0x37, 0x2F},
-        {0x38, 0x2C}, {0x39, 0x39},
-        {0x3A, 0x7A}, {0x3B, 0x78}, {0x3C, 0x63}, {0x3D, 0x76}, {0x3E, 0x60},
-        {0x3F, 0x61}, {0x40, 0x62}, {0x41, 0x64}, {0x42, 0x65}, {0x43, 0x6D},
-        {0x44, 0x67}, {0x45, 0x6F},
-        {0x4A, 0x73}, {0x4B, 0x74}, {0x4C, 0x75}, {0x4D, 0x77}, {0x4E, 0x79},
-        {0x4F, 0x7C}, {0x50, 0x7B}, {0x51, 0x7D}, {0x52, 0x7E},
-        {0x53, 0x47}, {0x54, 0x4B}, {0x55, 0x43}, {0x56, 0x4E}, {0x57, 0x45},
-        {0x58, 0x4C}, {0x59, 0x53}, {0x5A, 0x54}, {0x5B, 0x55}, {0x5C, 0x56},
-        {0x5D, 0x57}, {0x5E, 0x58}, {0x5F, 0x59}, {0x60, 0x5B}, {0x61, 0x5C},
-        {0x62, 0x52}, {0x63, 0x41}, {0x67, 0x51},
-        {0x68, 0x69}, {0x69, 0x6B}, {0x6A, 0x71}, {0x6B, 0x6A}, {0x6C, 0x40},
-        {0x6D, 0x4F}, {0x6E, 0x50}, {0x6F, 0x5A},
-        {0x75, 0x72},
-        {0xE0, 0x3B}, {0xE1, 0x38}, {0xE2, 0x3A}, {0xE3, 0x37}, {0xE4, 0x3E},
-        {0xE5, 0x3C}, {0xE6, 0x3D}, {0xE7, 0x36},
+        {0x04, 0x00}, {0x05, 0x0B}, {0x06, 0x08}, {0x07, 0x02}, {0x08, 0x0E}, {0x09, 0x03},
+        {0x0A, 0x05}, {0x0B, 0x04}, {0x0C, 0x22}, {0x0D, 0x26}, {0x0E, 0x28}, {0x0F, 0x25},
+        {0x10, 0x2E}, {0x11, 0x2D}, {0x12, 0x1F}, {0x13, 0x23}, {0x14, 0x0C}, {0x15, 0x0F},
+        {0x16, 0x01}, {0x17, 0x11}, {0x18, 0x20}, {0x19, 0x09}, {0x1A, 0x0D}, {0x1B, 0x07},
+        {0x1C, 0x10}, {0x1D, 0x06}, {0x1E, 0x12}, {0x1F, 0x13}, {0x20, 0x14}, {0x21, 0x15},
+        {0x22, 0x17}, {0x23, 0x16}, {0x24, 0x1A}, {0x25, 0x1C}, {0x26, 0x19}, {0x27, 0x1D},
+        {0x28, 0x24}, {0x29, 0x35}, {0x2A, 0x33}, {0x2B, 0x30}, {0x2C, 0x31}, {0x2D, 0x1B},
+        {0x2E, 0x18}, {0x2F, 0x21}, {0x30, 0x1E}, {0x31, 0x2A}, {0x33, 0x29}, {0x34, 0x27},
+        {0x35, 0x32}, {0x36, 0x2B}, {0x37, 0x2F}, {0x38, 0x2C}, {0x39, 0x39}, {0x3A, 0x7A},
+        {0x3B, 0x78}, {0x3C, 0x63}, {0x3D, 0x76}, {0x3E, 0x60}, {0x3F, 0x61}, {0x40, 0x62},
+        {0x41, 0x64}, {0x42, 0x65}, {0x43, 0x6D}, {0x44, 0x67}, {0x45, 0x6F}, {0x4A, 0x73},
+        {0x4B, 0x74}, {0x4C, 0x75}, {0x4D, 0x77}, {0x4E, 0x79}, {0x4F, 0x7C}, {0x50, 0x7B},
+        {0x51, 0x7D}, {0x52, 0x7E}, {0x53, 0x47}, {0x54, 0x4B}, {0x55, 0x43}, {0x56, 0x4E},
+        {0x57, 0x45}, {0x58, 0x4C}, {0x59, 0x53}, {0x5A, 0x54}, {0x5B, 0x55}, {0x5C, 0x56},
+        {0x5D, 0x57}, {0x5E, 0x58}, {0x5F, 0x59}, {0x60, 0x5B}, {0x61, 0x5C}, {0x62, 0x52},
+        {0x63, 0x41}, {0x67, 0x51}, {0x68, 0x69}, {0x69, 0x6B}, {0x6A, 0x71}, {0x6B, 0x6A},
+        {0x6C, 0x40}, {0x6D, 0x4F}, {0x6E, 0x50}, {0x6F, 0x5A}, {0x75, 0x72}, {0xE0, 0x3B},
+        {0xE1, 0x38}, {0xE2, 0x3A}, {0xE3, 0x37}, {0xE4, 0x3E}, {0xE5, 0x3C}, {0xE6, 0x3D},
+        {0xE7, 0x36},
     };
     static const uint8_t unknown[] = {
-        0x00, 0x01, 0x02, 0x03, 0x32, 0x46, 0x47, 0x48, 0x49, 0x64, 0x65,
-        0x66, 0x70, 0x74, 0x84, 0x86, 0xE8, 0xFF,
+        0x00, 0x01, 0x02, 0x03, 0x32, 0x46, 0x47, 0x48, 0x49,
+        0x64, 0x65, 0x66, 0x70, 0x74, 0x84, 0x86, 0xE8, 0xFF,
     };
 
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++)
@@ -145,28 +138,28 @@ static void test_claim_45_sequences(void)
 
     make_report(report, 0x02, NULL, 0);
     n = ws_keyboard_report(&kb, report, 8, t, in);
-    CHECK(n == 1 && in[0].type == WS_INPUT_MODIFIERS && in[0].key_code == 0x38 &&
-          in[0].down == 1 && in[0].modifiers == WS_MOD_SHIFT);
+    CHECK(n == 1 && in[0].type == WS_INPUT_MODIFIERS && in[0].key_code == 0x38 && in[0].down == 1 &&
+          in[0].modifiers == WS_MOD_SHIFT);
     types[0] = n == 1 ? in[0].type : 0;
 
     keys[0] = 0x05;
     make_report(report, 0x02, keys, 1);
     n = ws_keyboard_report(&kb, report, 8, t + NS_PER_MS, in);
-    CHECK(n == 1 && in[0].type == WS_INPUT_KEY && in[0].key_code == 0x0B &&
-          in[0].down == 1 && in[0].modifiers == WS_MOD_SHIFT);
+    CHECK(n == 1 && in[0].type == WS_INPUT_KEY && in[0].key_code == 0x0B && in[0].down == 1 &&
+          in[0].modifiers == WS_MOD_SHIFT);
     types[1] = n == 1 ? in[0].type : 0;
 
     make_report(report, 0x00, keys, 1);
     n = ws_keyboard_report(&kb, report, 8, t + 2 * NS_PER_MS, in);
-    CHECK(n == 1 && in[0].type == WS_INPUT_MODIFIERS && in[0].key_code == 0x38 &&
-          in[0].down == 0 && in[0].modifiers == 0);
+    CHECK(n == 1 && in[0].type == WS_INPUT_MODIFIERS && in[0].key_code == 0x38 && in[0].down == 0 &&
+          in[0].modifiers == 0);
     types[2] = n == 1 ? in[0].type : 0;
     CHECK(ws_keyboard_modifiers(&kb) == 0);
 
     make_report(report, 0x00, NULL, 0);
     n = ws_keyboard_report(&kb, report, 8, t + 3 * NS_PER_MS, in);
-    CHECK(n == 1 && in[0].type == WS_INPUT_KEY && in[0].key_code == 0x0B &&
-          in[0].down == 0 && in[0].modifiers == 0);
+    CHECK(n == 1 && in[0].type == WS_INPUT_KEY && in[0].key_code == 0x0B && in[0].down == 0 &&
+          in[0].modifiers == 0);
     last_modifiers = n == 1 ? in[0].modifiers : 1u;
     types[3] = n == 1 ? in[0].type : 0;
 
@@ -184,8 +177,7 @@ static void test_twenty_inputs(void)
     static const uint8_t new_keys[6] = {0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
     static const uint16_t old_codes[6] = {0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03};
     static const uint16_t new_codes[6] = {0x05, 0x04, 0x22, 0x26, 0x28, 0x25};
-    static const uint16_t mod_codes[8] = {0x3B, 0x38, 0x3A, 0x37,
-                                          0x3E, 0x3C, 0x3D, 0x36};
+    static const uint16_t mod_codes[8] = {0x3B, 0x38, 0x3A, 0x37, 0x3E, 0x3C, 0x3D, 0x36};
     static const uint32_t mod_states[8] = {
         WS_MOD_CONTROL,
         WS_MOD_CONTROL | WS_MOD_SHIFT,
@@ -203,21 +195,20 @@ static void test_twenty_inputs(void)
     size_t n = ws_keyboard_report(&kb, report, 8, UINT64_C(2000000000), in);
     CHECK(n == 6);
     for (size_t i = 0; i < 6; i++) {
-        CHECK(in[i].type == WS_INPUT_KEY && in[i].key_code == old_codes[i] &&
-              in[i].down == 1 && in[i].modifiers == 0);
+        CHECK(in[i].type == WS_INPUT_KEY && in[i].key_code == old_codes[i] && in[i].down == 1 &&
+              in[i].modifiers == 0);
     }
 
     make_report(report, 0xFF, new_keys, 6);
     n = ws_keyboard_report(&kb, report, 8, UINT64_C(2000000000) + NS_PER_MS, in);
     CHECK(n == 20);
     for (size_t i = 0; i < 6; i++) {
-        CHECK(in[i].type == WS_INPUT_KEY && in[i].down == 0 &&
-              in[i].key_code == old_codes[i] && in[i].modifiers == 0);
+        CHECK(in[i].type == WS_INPUT_KEY && in[i].down == 0 && in[i].key_code == old_codes[i] &&
+              in[i].modifiers == 0);
     }
     for (size_t i = 0; i < 8; i++) {
         CHECK(in[6 + i].type == WS_INPUT_MODIFIERS && in[6 + i].down == 1 &&
-              in[6 + i].key_code == mod_codes[i] &&
-              in[6 + i].modifiers == mod_states[i]);
+              in[6 + i].key_code == mod_codes[i] && in[6 + i].modifiers == mod_states[i]);
     }
     for (size_t i = 0; i < 6; i++) {
         CHECK(in[14 + i].type == WS_INPUT_KEY && in[14 + i].down == 1 &&
@@ -260,8 +251,7 @@ static void test_modifier_pairs(void)
     ws_keyboard_init(&kb, 0, 0);
     make_report(report, 0x02, NULL, 0);
     size_t n = ws_keyboard_report(&kb, report, 8, UINT64_C(3100000000), in);
-    CHECK(n == 1 && in[0].key_code == 0x38 && in[0].down == 1 &&
-          in[0].modifiers == WS_MOD_SHIFT);
+    CHECK(n == 1 && in[0].key_code == 0x38 && in[0].down == 1 && in[0].modifiers == WS_MOD_SHIFT);
 
     make_report(report, 0x20, NULL, 0);
     n = ws_keyboard_report(&kb, report, 8, UINT64_C(3100000000) + NS_PER_MS, in);
@@ -515,14 +505,14 @@ static void test_repeat(void)
     CHECK(ws_keyboard_wake_time(&kb) == due);
 
     CHECK(ws_keyboard_repeat(&kb, due, &rep));
-    CHECK(rep.type == WS_INPUT_KEY && rep.key_code == 0x0B && rep.down == 1 &&
-          rep.repeat == 1 && rep.modifiers == 0 && rep.time_ns == due);
+    CHECK(rep.type == WS_INPUT_KEY && rep.key_code == 0x0B && rep.down == 1 && rep.repeat == 1 &&
+          rep.modifiers == 0 && rep.time_ns == due);
     CHECK(ws_keyboard_wake_time(&kb) == due + UINT64_C(84000000));
 
     CHECK(!ws_keyboard_repeat(&kb, due + UINT64_C(84000000) - 1, &rep));
     CHECK(ws_keyboard_repeat(&kb, due + UINT64_C(84000000), &rep));
-    CHECK(rep.type == WS_INPUT_KEY && rep.key_code == 0x0B && rep.down == 1 &&
-          rep.repeat == 1 && rep.time_ns == due + UINT64_C(84000000));
+    CHECK(rep.type == WS_INPUT_KEY && rep.key_code == 0x0B && rep.down == 1 && rep.repeat == 1 &&
+          rep.time_ns == due + UINT64_C(84000000));
     CHECK(ws_keyboard_wake_time(&kb) == due + 2 * UINT64_C(84000000));
     CHECK(!ws_keyboard_repeat(&kb, due + 2 * UINT64_C(84000000) - 1, &rep));
     CHECK(ws_keyboard_repeat(&kb, due + 2 * UINT64_C(84000000), &rep));
@@ -647,8 +637,8 @@ static void test_mouse_basic(void)
     size_t n = ws_mouse_report(&m, mr, 4, t, WS_MOD_SHIFT, one, 1, in);
     CHECK(n == 4);
     CHECK(in[0].type == WS_INPUT_POINTER && in[0].x == 13.0 && in[0].y == 8.0 &&
-          in[0].delta_x == 3.0 && in[0].delta_y == -2.0 &&
-          in[0].modifiers == WS_MOD_SHIFT && in[0].time_ns == t);
+          in[0].delta_x == 3.0 && in[0].delta_y == -2.0 && in[0].modifiers == WS_MOD_SHIFT &&
+          in[0].time_ns == t);
     CHECK(m.x == 13.0 && m.y == 8.0 && m.buttons == 0x05);
     CHECK(in[1].type == WS_INPUT_BUTTON && in[1].button == 0 && in[1].down == 1 &&
           in[1].pressure == 1.0f && in[1].modifiers == WS_MOD_SHIFT);
@@ -724,8 +714,8 @@ static void test_mouse_edges(void)
     m = (struct ws_mouse){50.0, 40.0, 0};
     make_mouse(mr, 0, -100, 0, 0);
     n = ws_mouse_report(&m, mr, 3, UINT64_C(9200000000), 0, one, 1, in);
-    CHECK(n == 1 && in[0].type == WS_INPUT_POINTER && in[0].x == 10.0 &&
-          in[0].y == 40.0 && in[0].delta_x == -100.0 && in[0].delta_y == 0.0);
+    CHECK(n == 1 && in[0].type == WS_INPUT_POINTER && in[0].x == 10.0 && in[0].y == 40.0 &&
+          in[0].delta_x == -100.0 && in[0].delta_y == 0.0);
     CHECK(m.x == 10.0 && m.y == 40.0);
 
     make_mouse(mr, 0, 120, 0, 0);
@@ -752,14 +742,14 @@ static void test_mouse_edges(void)
     m = (struct ws_mouse){50.0, 40.0, 0};
     make_mouse(mr, 0, 120, 120, 0);
     n = ws_mouse_report(&m, mr, 3, UINT64_C(9200000000), 0, one, 1, in);
-    CHECK(n == 1 && in[0].x == 109.0 && in[0].y == 69.0 &&
-          in[0].delta_x == 120.0 && in[0].delta_y == 120.0);
+    CHECK(n == 1 && in[0].x == 109.0 && in[0].y == 69.0 && in[0].delta_x == 120.0 &&
+          in[0].delta_y == 120.0);
 
     m = (struct ws_mouse){50.0, 40.0, 0};
     make_mouse(mr, 0, -120, -120, 0);
     n = ws_mouse_report(&m, mr, 3, UINT64_C(9200000000), 0, one, 1, in);
-    CHECK(n == 1 && in[0].x == 10.0 && in[0].y == 20.0 &&
-          in[0].delta_x == -120.0 && in[0].delta_y == -120.0);
+    CHECK(n == 1 && in[0].x == 10.0 && in[0].y == 20.0 && in[0].delta_x == -120.0 &&
+          in[0].delta_y == -120.0);
 
     m = (struct ws_mouse){99.0, 50.0, 0};
     make_mouse(mr, 0, 1, 0, 0);
@@ -811,15 +801,13 @@ static void test_mouse_display_changes(void)
     make_mouse(mr, 0, -1, 0, 0);
     n = ws_mouse_report(&m, mr, 3, UINT64_C(9300000000), 0, left_only, 1, in);
     CHECK(n == 1 && in[0].type == WS_INPUT_POINTER);
-    CHECK(in[0].x == 98.0 && in[0].y == 50.0 && in[0].delta_x == -1.0 &&
-          in[0].delta_y == 0.0);
+    CHECK(in[0].x == 98.0 && in[0].y == 50.0 && in[0].delta_x == -1.0 && in[0].delta_y == 0.0);
     CHECK(point_on(left_only, 1, m.x, m.y));
 
     m = (struct ws_mouse){150.0, 80.0, 0};
     make_mouse(mr, 0, 1, 0, 0);
     n = ws_mouse_report(&m, mr, 3, UINT64_C(9300000000), 0, first_far, 2, in);
-    CHECK(n == 1 && in[0].x == 201.0 && in[0].y == 200.0 &&
-          in[0].delta_x == 1.0);
+    CHECK(n == 1 && in[0].x == 201.0 && in[0].y == 200.0 && in[0].delta_x == 1.0);
     CHECK(point_on(first_far, 2, m.x, m.y));
 
     m = (struct ws_mouse){13.0, 8.0, 0};

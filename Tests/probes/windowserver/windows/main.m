@@ -53,7 +53,8 @@ static void create(void)
     NSDictionary *info = ws_info(id1);
     for (NSString *key in [info.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         id value = info[key];
-        NSString *type = CFBridgingRelease(CFCopyTypeIDDescription(CFGetTypeID((__bridge CFTypeRef)value)));
+        NSString *type =
+            CFBridgingRelease(CFCopyTypeIDDescription(CFGetTypeID((__bridge CFTypeRef)value)));
         // The owner is this probe; its process number changes from run to run.
         BOOL pid = [key isEqualToString:(__bridge NSString *)kCGWindowOwnerPID];
         BOOL own = [value isKindOfClass:[NSNumber class]] && [value intValue] == getpid();

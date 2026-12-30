@@ -14,13 +14,13 @@
 #include <string.h>
 #include <time.h>
 
-#include "ws_scene.h"
 #include "ws_region.h"
+#include "ws_scene.h"
 
 // The scene and region objects are compiled here so the benchmark can read the
 // collected damage count as the review did.
-#include "ws_scene.c"
 #include "ws_region.c"
+#include "ws_scene.c"
 
 static double now_ms(void)
 {
@@ -40,13 +40,13 @@ static void *xalloc(size_t bytes)
     return p;
 }
 
-static struct ws_rect R(int x, int y, int w, int h)
-{
+static struct ws_rect R(int x, int y, int w, int h) {
     struct ws_rect r = {x, y, w, h};
     return r;
 }
 
-static struct ws_op op_bounds(ws_window_id id, struct ws_rect r)
+static struct ws_op
+op_bounds(ws_window_id id, struct ws_rect r)
 {
     struct ws_op op;
     memset(&op, 0, sizeof op);

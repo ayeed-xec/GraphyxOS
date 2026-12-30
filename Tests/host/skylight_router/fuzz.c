@@ -46,10 +46,10 @@ static void fail(const char *what, int line, ws_client_id c, ws_window_id w)
     exit(1);
 }
 
-#define ASSERT(cond, what, c, w)                                                         \
-    do {                                                                                 \
-        if (!(cond))                                                                     \
-            fail(what, __LINE__, (c), (w));                                              \
+#define ASSERT(cond, what, c, w)                                                                   \
+    do {                                                                                           \
+        if (!(cond))                                                                               \
+            fail(what, __LINE__, (c), (w));                                                        \
     } while (0)
 
 static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
@@ -66,12 +66,13 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
     if (ev.type == WS_EVENT_KEY_DOWN || ev.type == WS_EVENT_KEY_UP ||
         ev.type == WS_EVENT_FLAGS_CHANGED) {
         if (t->check_keys)
-            ASSERT((int)c == t->key_owner, "key or modifier event went to the wrong client", c,
-                   w);
-    } else if (ev.type == WS_EVENT_APP_DEACTIVATED) {
+            ASSERT((int)c == t->key_owner, "key or modifier event went to the wrong client", c, w);
+    }
+    else if (ev.type == WS_EVENT_APP_DEACTIVATED) {
         if (t->app_from >= 0)
             ASSERT((int)c == t->app_from, "APP_DEACTIVATED went to the wrong client", c, w);
-    } else if (ev.type == WS_EVENT_APP_ACTIVATED) {
+    }
+    else if (ev.type == WS_EVENT_APP_ACTIVATED) {
         if (t->app_to >= 0)
             ASSERT((int)c == t->app_to, "APP_ACTIVATED went to the wrong client", c, w);
     }
@@ -81,7 +82,8 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
         t->down_open[ev.button] = true;
         t->owner[ev.button] = (int)c;
         t->win[ev.button] = w;
-    } else if (ev.type == WS_EVENT_MOUSE_UP) {
+    }
+    else if (ev.type == WS_EVENT_MOUSE_UP) {
         ASSERT(ev.button < BUTTON_LIMIT, "button out of range", c, w);
         ASSERT(t->down_open[ev.button], "up without its down", c, w);
         ASSERT(t->owner[ev.button] == (int)c && t->win[ev.button] == w,
@@ -91,21 +93,25 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
             ASSERT(t->allowed_up[c][w] > 0, "up taken after its window went", c, w);
             t->allowed_up[c][w]--;
         }
-    } else if (ev.type == WS_EVENT_MOUSE_ENTERED) {
+    }
+    else if (ev.type == WS_EVENT_MOUSE_ENTERED) {
         ASSERT(!t->gone[w], "entered a gone window", c, w);
         ASSERT(!t->in_window[c][w], "entered twice", c, w);
         t->in_window[c][w] = true;
         t->allowed_exit[c][w] = false;
-    } else if (ev.type == WS_EVENT_MOUSE_EXITED) {
+    }
+    else if (ev.type == WS_EVENT_MOUSE_EXITED) {
         if (t->gone[w])
             ASSERT(t->allowed_exit[c][w], "exited after its window went", c, w);
         if (t->allowed_exit[c][w]) {
             t->allowed_exit[c][w] = false;
-        } else {
+        }
+        else {
             ASSERT(t->in_window[c][w], "exited without entered", c, w);
             t->in_window[c][w] = false;
         }
-    } else if (w != 0) {
+    }
+    else if (w != 0) {
         ASSERT(!t->gone[w], "event for a gone window", c, w);
     }
     return 1;
@@ -201,8 +207,7 @@ static void run(const uint8_t *data, size_t len)
                 if (!held[in.button]) {
                     if (held_count == 0 && pointer_valid) {
                         for (size_t i = 0; i < count; i++) {
-                            if (!ts[i].ignores_mouse &&
-                                ws_rect_contains(ts[i].bounds, px, py)) {
+                            if (!ts[i].ignores_mouse && ws_rect_contains(ts[i].bounds, px, py)) {
                                 active = ts[i].client;
                                 break;
                             }
@@ -211,7 +216,8 @@ static void run(const uint8_t *data, size_t len)
                     held[in.button] = true;
                     held_count++;
                 }
-            } else if (held[in.button]) {
+            }
+            else if (held[in.button]) {
                 held[in.button] = false;
                 held_count--;
             }
@@ -264,7 +270,8 @@ static void run(const uint8_t *data, size_t len)
                     if (!visible[w] && t.gone[w])
                         t.gone[w] = false;
                     visible[w] = true;
-                } else {
+                }
+                else {
                     visible[w] = false;
                 }
                 ignores[w] = (take(data, len, &pos, 0) & 1) != 0;
@@ -302,8 +309,8 @@ static void run(const uint8_t *data, size_t len)
                     t.allowed_up[c][w] = 0;
                 }
                 for (int btn = 0; btn < BUTTON_LIMIT; btn++) {
-                    if (t.down_open[btn] && t.win[btn] == w &&
-                        t.owner[btn] >= 1 && t.owner[btn] <= CLIENT_LIMIT)
+                    if (t.down_open[btn] && t.win[btn] == w && t.owner[btn] >= 1 &&
+                        t.owner[btn] <= CLIENT_LIMIT)
                         t.allowed_up[t.owner[btn]][w]++;
                 }
                 ws_router_window_gone(r, w);

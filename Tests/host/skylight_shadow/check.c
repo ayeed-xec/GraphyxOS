@@ -15,8 +15,7 @@
 
 static uint32_t image_pixel(const struct ws_image *image, uint32_t x, uint32_t y)
 {
-    const unsigned char *row =
-        (const unsigned char *)image->pixels + (size_t)y * image->row_bytes;
+    const unsigned char *row = (const unsigned char *)image->pixels + (size_t)y * image->row_bytes;
     uint32_t value;
 
     memcpy(&value, row + (size_t)x * sizeof(value), sizeof(value));
@@ -124,7 +123,8 @@ static void check_corner_monotone(const struct ws_image *image, bool inner_left,
         if (inner_left) {
             for (uint32_t x = 0; x + 1 < w; x++)
                 CHECK(image_alpha(image, x + 1, y) <= image_alpha(image, x, y));
-        } else {
+        }
+        else {
             for (uint32_t x = 1; x < w; x++)
                 CHECK(image_alpha(image, x - 1, y) <= image_alpha(image, x, y));
         }
@@ -133,7 +133,8 @@ static void check_corner_monotone(const struct ws_image *image, bool inner_left,
         if (inner_top) {
             for (uint32_t y = 0; y + 1 < h; y++)
                 CHECK(image_alpha(image, x, y + 1) <= image_alpha(image, x, y));
-        } else {
+        }
+        else {
             for (uint32_t y = 1; y < h; y++)
                 CHECK(image_alpha(image, x, y - 1) <= image_alpha(image, x, y));
         }
@@ -370,8 +371,8 @@ static void check_scale(uint32_t scale)
                 struct ws_rect display = {0, 0, 1, 1};
                 struct ws_region none = {NULL, 0, 0};
 
-                CHECK(ws_composite(&target, display, 1, out, count, &none, 0xff000000u,
-                                   NULL) == WS_OK);
+                CHECK(ws_composite(&target, display, 1, out, count, &none, 0xff000000u, NULL) ==
+                      WS_OK);
             }
         }
     }
@@ -432,8 +433,8 @@ static void check_compose(void)
     size_t n = ws_shadow_layers(&shadow, window, 0.5f, layers + 1);
     CHECK(n == WS_SHADOW_LAYERS);
     CHECK(ws_region_add(&damage, display) == WS_OK);
-    CHECK(ws_composite(&target_image, display, COMPOSE_SCALE, layers, n + 1u, &damage,
-                       background, &stats) == WS_OK);
+    CHECK(ws_composite(&target_image, display, COMPOSE_SCALE, layers, n + 1u, &damage, background,
+                       &stats) == WS_OK);
     CHECK(stats.pixels_written > 0);
     CHECK(stats.pixels_blended > 0);
 
@@ -454,7 +455,8 @@ static void check_compose(void)
                 (int64_t)py >= (int64_t)window.y * COMPOSE_SCALE &&
                 (int64_t)py < (int64_t)(window.y + window.height) * COMPOSE_SCALE) {
                 want = window_colour;
-            } else {
+            }
+            else {
                 for (size_t i = 1; i <= n; i++) {
                     const struct ws_image *im = &layers[i].image;
                     int64_t left = ((int64_t)layers[i].bounds.x - display.x) * COMPOSE_SCALE;
@@ -467,10 +469,8 @@ static void check_compose(void)
                         continue;
                     uint64_t dx = (uint64_t)((int64_t)px - left);
                     uint64_t dy = (uint64_t)((int64_t)py - top);
-                    uint64_t drawn_w =
-                        (uint64_t)(uint32_t)layers[i].bounds.width * COMPOSE_SCALE;
-                    uint64_t drawn_h =
-                        (uint64_t)(uint32_t)layers[i].bounds.height * COMPOSE_SCALE;
+                    uint64_t drawn_w = (uint64_t)(uint32_t)layers[i].bounds.width * COMPOSE_SCALE;
+                    uint64_t drawn_h = (uint64_t)(uint32_t)layers[i].bounds.height * COMPOSE_SCALE;
                     uint32_t sx = (uint32_t)(((2u * dx + 1u) * im->width) / (2u * drawn_w));
                     uint32_t sy = (uint32_t)(((2u * dy + 1u) * im->height) / (2u * drawn_h));
                     unsigned ia = image_alpha(im, sx, sy);
@@ -575,8 +575,8 @@ static int shadow_fuzz_input(const uint8_t *data, size_t size)
             struct ws_rect display = {0, 0, 1, 1};
             struct ws_region none = {NULL, 0, 0};
 
-            FZ_REQUIRE(ws_composite(&target, display, 1, layers, n, &none, 0xff000000u,
-                                    NULL) == WS_OK);
+            FZ_REQUIRE(ws_composite(&target, display, 1, layers, n, &none, 0xff000000u, NULL) ==
+                       WS_OK);
         }
     }
     ws_shadow_free(&shadow);
