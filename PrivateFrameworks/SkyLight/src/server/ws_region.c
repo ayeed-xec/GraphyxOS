@@ -90,9 +90,22 @@ enum ws_status ws_region_subtract(struct ws_region *region, struct ws_rect rect)
     return cut_out(region, rect, 0);
 }
 
+// Rectangles never overlap, so the common areas add up to the covered part.
+static bool rect_covered(const struct ws_region *region, struct ws_rect rect)
+{
+    uint64_t want = (uint64_t)rect.width * (uint64_t)rect.height;
+    uint64_t have = 0;
+    for (size_t i = 0; i < region->count; i++) {
+        struct ws_rect common = ws_rect_intersect(region->rects[i], rect);
+        if (!ws_rect_empty(common))
+            have += (uint64_t)common.width * (uint64_t)common.height;
+    }
+    return have == want;
+}
+
 enum ws_status ws_region_add(struct ws_region *region, struct ws_rect rect)
 {
-    if (ws_rect_empty(rect))
+    if (ws_rect_empty(rect) || rect_covered(region, rect))
         return WS_OK;
     enum ws_status status = cut_out(region, rect, 1);
     if (status != WS_OK)

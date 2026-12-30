@@ -703,20 +703,39 @@ static void test_alloc_failure(void)
     CHECK(ws_region_add(&r, (struct ws_rect){2, 2, 4, 4}) == WS_OK);
     CHECK(ws_region_area(&r) == 16);
 
-    // One rectangle cut by an inner rectangle becomes five rectangles, still
-    // within the first capacity of eight; the next add needs to grow.
+    // A rectangle already covered splits nothing and allocates nothing; the
+    // count stays one instead of the five a subtract-then-add would make.
     CHECK(ws_region_add(&r, (struct ws_rect){3, 3, 2, 2}) == WS_OK);
-    CHECK(r.count == 5);
+    CHECK(r.count == 1);
     CHECK(ws_region_area(&r) == 16);
     alloc_fail = true;
     alloc_calls = 0;
     snap_take(&s, &r);
-    CHECK(ws_region_add(&r, (struct ws_rect){2, 2, 1, 1}) == WS_ERR_NO_MEMORY);
-    CHECK(alloc_calls == 1);
+    CHECK(ws_region_add(&r, (struct ws_rect){2, 2, 1, 1}) == WS_OK);
+    CHECK(alloc_calls == 0);
     snap_same(&s, &r);
     alloc_fail = false;
-    CHECK(ws_region_add(&r, (struct ws_rect){2, 2, 1, 1}) == WS_OK);
-    CHECK(ws_region_area(&r) == 16);
+
+    // A real split that grows: eight 4x4 squares spaced apart fill the first
+    // capacity, and a 4x2 cutter into one of them makes three pieces and itself.
+    {
+        struct ws_region split = {0};
+
+        for (int32_t i = 0; i < 8; i++)
+            CHECK(ws_region_add(&split, (struct ws_rect){i * 6, 20, 4, 4}) == WS_OK);
+        CHECK(split.count == 8);
+        alloc_fail = true;
+        alloc_calls = 0;
+        snap_take(&s, &split);
+        CHECK(ws_region_add(&split, (struct ws_rect){17, 21, 4, 2}) == WS_ERR_NO_MEMORY);
+        CHECK(alloc_calls == 1);
+        snap_same(&s, &split);
+        alloc_fail = false;
+        CHECK(ws_region_add(&split, (struct ws_rect){17, 21, 4, 2}) == WS_OK);
+        CHECK(split.count == 11);
+        CHECK(ws_region_area(&split) == 130);
+        ws_region_free(&split);
+    }
 
     // Intersect never allocates, even when realloc is armed to fail.
     {
@@ -815,6 +834,44 @@ static void test_alloc_failure(void)
         ws_region_free(&dst);
     }
 
+    ws_region_free(&r);
+}
+
+static void test_add_contained(void)
+{
+    struct ws_region r = {0};
+
+    // Redundant adds of covered rectangles keep the region as it was, one
+    // rectangle and no growth, however many times they are repeated.
+    CHECK(ws_region_add(&r, (struct ws_rect){10, 10, 40, 40}) == WS_OK);
+    CHECK(r.count == 1);
+    for (int i = 0; i < 28; i++) {
+        CHECK(ws_region_add(&r, (struct ws_rect){12 + i, 11 + i, 4, 3}) == WS_OK);
+        CHECK(r.count == 1);
+        CHECK(ws_region_area(&r) == 1600);
+    }
+    CHECK(ws_region_add(&r, (struct ws_rect){10, 10, 40, 40}) == WS_OK);
+    CHECK(r.count == 1);
+    ws_region_free(&r);
+
+    // Covered by two rectangles together: no split and no growth either.
+    CHECK(ws_region_add(&r, (struct ws_rect){0, 0, 8, 8}) == WS_OK);
+    CHECK(ws_region_add(&r, (struct ws_rect){8, 0, 8, 8}) == WS_OK);
+    CHECK(r.count == 2);
+    CHECK(ws_region_add(&r, (struct ws_rect){0, 0, 16, 8}) == WS_OK);
+    CHECK(r.count == 2);
+    CHECK(ws_region_area(&r) == 128);
+    CHECK(ws_region_add(&r, (struct ws_rect){4, 2, 8, 2}) == WS_OK);
+    CHECK(r.count == 2);
+    ws_region_free(&r);
+
+    // Partly new still splits: the covered part is removed, the new part kept.
+    CHECK(ws_region_add(&r, (struct ws_rect){0, 0, 10, 10}) == WS_OK);
+    CHECK(ws_region_add(&r, (struct ws_rect){5, 5, 10, 10}) == WS_OK);
+    CHECK(r.count == 3);
+    CHECK(ws_region_area(&r) == 175);
+    CHECK(ws_region_contains(&r, 14, 14));
+    CHECK(ws_region_contains(&r, 4, 4));
     ws_region_free(&r);
 }
 
@@ -1067,6 +1124,7 @@ int main(void)
     test_free_reuse();
     test_random_sequences();
     test_alloc_failure();
+    test_add_contained();
     printf("skylight_region: %lu checks, 0 failed\n", checks);
     return 0;
 }

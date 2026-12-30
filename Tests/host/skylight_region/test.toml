@@ -7,4 +7,4 @@
 name = "skylight_region"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_region: 23101 checks, 0 failed"
+expect = "skylight_region: 23220 checks, 0 failed"
