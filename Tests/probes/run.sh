@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Builds each probe, Tests/probes/<group>/<probe>/main.c or main.m, with the
-# macOS SDK's clang, runs it, and writes its output and the facts of the machine
-# into one results file to send back (SYSTEM-DESIGN.md 2.3,
-# Tests/probes/REQUESTS.md). A main.m probe is Objective-C built with ARC and
-# linked against the macOS SDK's Foundation framework.
+# Builds each probe, Tests/probes/<group>/<probe>/main.c, main.m or main.swift,
+# with the macOS SDK's clang or Apple's swiftc, runs it, and writes its output
+# and the facts of the machine into one results file to send back
+# (SYSTEM-DESIGN.md 2.3, Tests/probes/REQUESTS.md). A main.m probe is Objective-C built with ARC and
+# linked against the macOS SDK's Foundation framework; a main.swift probe is
+# built for macOS 26.0.
 # It runs on macOS on Apple hardware only, as an ordinary user, with the stock
 # /bin/bash 3.2, so it avoids newer bash features.
 #
@@ -84,7 +85,8 @@ for a in "${arches[@]}"; do
 done
 
 if [ "${#probes[@]}" -eq 0 ]; then
-    for src in "$ROOT"/Tests/probes/*/*/main.c "$ROOT"/Tests/probes/*/*/main.m; do
+    for src in "$ROOT"/Tests/probes/*/*/main.c "$ROOT"/Tests/probes/*/*/main.m \
+        "$ROOT"/Tests/probes/*/*/main.swift; do
         [ -f "$src" ] || continue
         dir=${src%/*}
         rel=${dir#"$ROOT"/Tests/probes/}
@@ -102,7 +104,8 @@ fi
 [ "${#probes[@]}" -gt 0 ] || die "no probes found under $ROOT/Tests/probes"
 for p in "${probes[@]}"; do
     [ -f "$ROOT/Tests/probes/$p/main.c" ] || [ -f "$ROOT/Tests/probes/$p/main.m" ] ||
-        die "no probe $p (expected Tests/probes/$p/main.c or main.m)"
+        [ -f "$ROOT/Tests/probes/$p/main.swift" ] ||
+        die "no probe $p (expected Tests/probes/$p/main.c, main.m or main.swift)"
 done
 
 if [ -n "$workdir" ]; then
@@ -152,6 +155,8 @@ commit=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || commit=unknown
 changed=$(git -C "$ROOT" status --porcelain -- Tests/probes 2>/dev/null) || changed=""
 clang_version=$(xcrun clang --version 2>&1) || clang_version=unknown
 read -r clang_first <<<"$clang_version"
+swiftc_version=$(xcrun swiftc --version 2>/dev/null) || swiftc_version=unavailable
+read -r swiftc_first <<<"$swiftc_version"
 
 # Record facts only, never the host name, user name or serial number: the file
 # is committed to a public repository. uname -a would print the host name, so
@@ -181,6 +186,7 @@ read -r clang_first <<<"$clang_version"
     echo "sdk.version: $(xcrun --show-sdk-version 2>/dev/null || echo unknown)"
     echo "sdk.build: $(xcrun --show-sdk-build-version 2>/dev/null || echo unknown)"
     echo "clang: $clang_first"
+    echo "swiftc: $swiftc_first"
     if [ -n "$workdir" ]; then
         echo "workdir: given with --workdir"
     fi
@@ -200,13 +206,15 @@ for a in "${arches[@]}"; do
         # messages name the file the way the tree does. A main.m probe is
         # Objective-C linked against the SDK's Foundation; a main.c probe is C.
         src="Tests/probes/$p/main.c"
-        flags=(-std=gnu11)
-        if [ ! -f "$ROOT/$src" ]; then
+        compile=(clang -arch "$a" -std=gnu11 -O1 -Wall -Wextra -Werror)
+        if [ -f "$ROOT/Tests/probes/$p/main.m" ]; then
             src="Tests/probes/$p/main.m"
-            flags=(-fobjc-arc -framework Foundation)
+            compile=(clang -arch "$a" -fobjc-arc -framework Foundation -O1 -Wall -Wextra -Werror)
+        elif [ -f "$ROOT/Tests/probes/$p/main.swift" ]; then
+            src="Tests/probes/$p/main.swift"
+            compile=(swiftc -target "$a-apple-macosx26.0" -swift-version 5 -O -warnings-as-errors)
         fi
-        if ! (cd "$ROOT" && xcrun clang -arch "$a" "${flags[@]}" -O1 -Wall -Wextra -Werror \
-            -o "$bin" "$src") >"$out/bin/$name.log" 2>&1; then
+        if ! (cd "$ROOT" && xcrun "${compile[@]}" -o "$bin" "$src") >"$out/bin/$name.log" 2>&1; then
             echo "build-failed" >>"$results"
             scrub <"$out/bin/$name.log" >>"$results"
             echo "run.sh: $p ($a) did not build; see $results" >&2
