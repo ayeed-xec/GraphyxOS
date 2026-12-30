@@ -642,8 +642,9 @@ static void check_compact(ccec_full_ctx_t key, int rounds)
             wrong += memcmp(file + 1 + bytes, x, bytes) != 0;
         }
     }
-    CHECK(wrong == 0 && points > (unsigned long)rounds / 4 &&
-          points < 3 * (unsigned long)rounds / 4);
+    /* Half the draws are points. With 40 draws, all or none is chance once in 2^39; a
+       quarter to three quarters was chance once in 450. */
+    CHECK(wrong == 0 && points != 0 && points != (unsigned long)rounds);
     to_bytes(prime, x);
     CHECK(ccec_compact_import_pub(cp, bytes, x, back) != 0);
     CHECK(ccec_compact_import_pub(cp, bytes - 1, x, back) != 0 &&

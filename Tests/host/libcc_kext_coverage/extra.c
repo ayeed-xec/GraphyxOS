@@ -16,6 +16,8 @@
 #include <corecrypto/ccchacha_compat.h>
 #include <corecrypto/ccctrdrbg.h>
 #include <corecrypto/cccurve25519.h>
+#include <corecrypto/ccec.h>
+#include <corecrypto/ccec_priv.h>
 #include <corecrypto/ccentropy.h>
 #include <corecrypto/ccgcm.h>
 #include <corecrypto/ccglue.h>
@@ -31,6 +33,7 @@
 #include <corecrypto/ccnistkdf.h>
 #include <corecrypto/ccprime.h>
 #include <corecrypto/ccrc2.h>
+#include <corecrypto/ccrng.h>
 #include <corecrypto/ccsrp.h>
 
 #include "../libcc_kext_zp/field.h"
@@ -753,7 +756,7 @@ static void check_backends_and_kdfs(void)
         if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 0, NULL, 0, NULL, 0, okm) != 0) {
             failures++;
         }
-        if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 5, "label", 7, "ctx", 80, okm) != 0) {
+        if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 5, "label", 3, "ctx", 80, okm) != 0) {
             failures++;
         }
         ccansikdf_x963(ccsha256_di(), 32, okm, 0, NULL, 80, okm);
@@ -898,7 +901,7 @@ static void check_rand_and_zp_guards(void)
     unsigned char big[CCZP_MAX_MODULUS_BYTES + 4];
     unsigned char two[1] = {2};
     unsigned char four[1] = {4};
-    unsigned char zero[1] = {0};
+    unsigned char zero[4] = {0};
     unsigned char a[4] = {0, 0, 0, 0x0d}; /* equal to the modulus */
     unsigned char r[4];
     struct field zp;
@@ -1697,6 +1700,231 @@ static void check_rsa_guards(void)
     }
 }
 
+#define EC_KEY_ROOM (sizeof(struct ccec_full_ctx) + 3 * 9 * sizeof(cc_unit))
+#define EC_BYTES 66 /* a coordinate of P-521 */
+
+/* What the EC calls refuse, one argument at a time, on one curve. */
+static void check_ec_refusals(ccec_const_cp_t cp, ccec_full_ctx_t key, struct ccrng_state *rng)
+{
+    ccec_pub_ctx_t pub = ccec_ctx_public(key);
+    _Alignas(16) unsigned char room[EC_KEY_ROOM];
+    ccec_full_ctx_t other = (ccec_full_ctx_t)(void *)room;
+    ccec_pub_ctx_t other_pub = ccec_ctx_public(other);
+    const size_t bytes = ccec_cp_prime_size(cp);
+    uint8_t x[EC_BYTES], y[EC_BYTES], k[EC_BYTES], digest[32] = {1}, sig[160];
+    uint8_t file[1 + 3 * EC_BYTES];
+    size_t nbits, x_len = sizeof(x), y_len = sizeof(y), k_len = sizeof(k), sig_len = sizeof(sig);
+    size_t len;
+    bool valid = true;
+
+    memset(room, 0, sizeof(room));
+    if (ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, &k_len) != CCERR_OK ||
+        x_len != bytes || y_len != bytes || k_len != bytes) {
+        failures++;
+        return;
+    }
+    if (ccec_get_pubkey_components(NULL, &nbits, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, NULL, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, NULL, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, NULL, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, &x_len, NULL, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, &x_len, y, NULL) != CCERR_PARAMETER ||
+        ccec_get_fullkey_components(NULL, &nbits, x, &x_len, y, &y_len, k, &k_len) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, NULL, &k_len) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, NULL) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, NULL, x, &x_len, y, &y_len, k, &k_len) !=
+            CCERR_PARAMETER) {
+        failures++;
+    }
+    len = bytes - 1;
+    if (ccec_get_pubkey_components(pub, &nbits, x, &len, y, &y_len) != CCERR_BUFFER_TOO_SMALL ||
+        len != bytes) {
+        failures++;
+    }
+
+    if (ccec_make_pub(1, bytes, x, bytes, y, other_pub) != CCERR_PARAMETER || /* no such curve */
+        ccec_make_pub(nbits, bytes, NULL, bytes, y, other_pub) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, NULL, other_pub) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, y, NULL) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, x, other_pub) == CCERR_OK || /* not on the curve */
+        ccec_make_pub(nbits, bytes, x, bytes, y, other_pub) != CCERR_OK) {
+        failures++;
+    }
+    /* Zeros in front change nothing, a number too long is refused. */
+    memset(file, 0, sizeof(file));
+    memcpy(file + 16, x, bytes);
+    if (ccec_make_pub(nbits, 16 + bytes, file, bytes, y, other_pub) != CCERR_OK) {
+        failures++;
+    }
+    file[0] = 1;
+    if (ccec_make_pub(nbits, 16 + bytes, file, bytes, y, other_pub) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    ccec_x963_export(1, file, key);
+    len = 1 + 3 * bytes;
+    if (ccec_x963_import_priv(NULL, len, file, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, NULL, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, file, NULL) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len - 1, file, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, file, other) != CCERR_OK) {
+        failures++;
+    }
+    file[1] ^= 1; /* the point of another number */
+    if (ccec_x963_import_priv(cp, len, file, other) != CCERR_PARAMETER) {
+        failures++;
+    }
+    file[1] ^= 1;
+    memset(file + 1 + 2 * bytes, 0, bytes); /* no private number is 0 */
+    if (ccec_x963_import_priv(cp, len, file, other) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    if (ccec_generate_key(NULL, rng, other) != CCERR_PARAMETER ||
+        ccec_generate_key(cp, rng, NULL) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(NULL, rng, other, other) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(cp, rng, NULL, other) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(cp, rng, other, NULL) != CCERR_PARAMETER ||
+        ccec_blind(rng, NULL, pub, other_pub) != CCERR_PARAMETER ||
+        ccec_blind(rng, key, NULL, other_pub) != CCERR_PARAMETER ||
+        ccec_unblind(rng, key, pub, NULL) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    len = sizeof(k);
+    if (ccecdh_compute_shared_secret(NULL, pub, &len, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, NULL, &len, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, pub, NULL, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, pub, &len, NULL, rng) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    if (ccec_sign(NULL, 32, digest, &sig_len, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, NULL, &sig_len, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, digest, NULL, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, digest, &sig_len, NULL, rng) != CCERR_PARAMETER ||
+        ccec_verify(pub, 32, digest, 8, digest, NULL) != CCERR_PARAMETER ||
+        ccec_verify(NULL, 32, digest, 8, digest, &valid) != CCERR_PARAMETER || valid ||
+        ccec_verify(pub, 32, NULL, 8, digest, &valid) != CCERR_PARAMETER ||
+        ccec_verify(pub, 32, digest, 8, NULL, &valid) != CCERR_PARAMETER) {
+        failures++;
+    }
+}
+
+static int ec_random(struct ccrng_state *rng, size_t len, void *out)
+{
+    (void)rng;
+    return ccentropy_get(out, len) == 0 ? CCERR_OK : CCERR_INTERNAL;
+}
+
+/*
+ * Every curve: a digest longer than the order counts by its leftmost bits only,
+ * and a compact key comes back whole, which takes a square root (P-224's is the
+ * long one, Tonelli and Shanks).
+ */
+static void check_ec_curves(void)
+{
+    const ccec_const_cp_t curves[] = {ccec_cp_192(), ccec_cp_224(), ccec_cp_256(), ccec_cp_384(),
+                                      ccec_cp_521()};
+    struct ccrng_state state = {.generate = ec_random};
+    struct ccrng_state *rng = &state;
+
+    for (size_t i = 0; i < sizeof(curves) / sizeof(curves[0]); i++) {
+        const size_t bytes = ccec_cp_prime_size(curves[i]);
+        const unsigned spare = (unsigned)(8 * bytes - ccec_cp_order_bitlen(curves[i]));
+        _Alignas(16) unsigned char room[2][EC_KEY_ROOM];
+        ccec_full_ctx_t key = (ccec_full_ctx_t)(void *)room[0];
+        ccec_pub_ctx_t back = (ccec_pub_ctx_t)(void *)room[1];
+        uint8_t digest[EC_BYTES + 6], x[EC_BYTES], again[EC_BYTES], sig[160];
+        size_t sig_len = sizeof(sig);
+        unsigned points = 0;
+        bool valid = false;
+
+        if (ccec_generate_key(curves[i], rng, key) != CCERR_OK) {
+            failures++;
+            continue;
+        }
+        memset(digest, 0xa5, sizeof(digest));
+        if (ccec_sign(key, bytes + 6, digest, &sig_len, sig, rng) != CCERR_OK) {
+            failures++;
+        }
+        digest[bytes] ^= 1; /* past the order's length */
+        if (spare != 0) {
+            digest[bytes - 1] ^= 1;
+        }
+        if (ccec_verify(ccec_ctx_public(key), bytes + 6, digest, sig_len, sig, &valid) !=
+                CCERR_OK ||
+            !valid) {
+            failures++;
+        }
+        digest[bytes - 1] ^= (uint8_t)(1u << spare); /* the last bit that counts */
+        if (ccec_verify(ccec_ctx_public(key), bytes + 6, digest, sig_len, sig, &valid) !=
+                CCERR_OK ||
+            valid) {
+            failures++;
+        }
+
+        for (unsigned round = 0; round < 32; round++) {
+            if (round != 0 && ccec_generate_key(curves[i], rng, key) != CCERR_OK) {
+                failures++;
+            }
+            ccec_compact_export_pub(x, ccec_ctx_public(key));
+            if (ccec_compact_import_pub(curves[i], bytes, x, back) != CCERR_OK) {
+                failures++;
+            }
+            ccec_compact_export_pub(again, back);
+            if (memcmp(x, again, bytes) != 0) {
+                failures++;
+            }
+            x[bytes - 1] ^= 1; /* a point's x or not, by chance */
+            points += ccec_compact_import_pub(curves[i], bytes, x, back) == CCERR_OK;
+        }
+        if (points == 0 || points == 32) { /* by chance once in 2^31 */
+            failures++;
+        }
+        check_ec_refusals(curves[i], key, rng);
+    }
+}
+
+/* The kernel's own 128-bit division, which a hosted program has from libgcc. */
+extern unsigned __int128 __udivti3(unsigned __int128 n, unsigned __int128 d);
+extern unsigned __int128 __umodti3(unsigned __int128 n, unsigned __int128 d);
+extern __int128 __modti3(__int128 n, __int128 d);
+
+static void check_u128_division(void)
+{
+    static const uint64_t halves[] = {0, 1, 2, 0xffffffffULL, 1ULL << 63, 0xfffffffffffffff1ULL};
+    const size_t count = sizeof(halves) / sizeof(halves[0]);
+
+    for (size_t i = 0; i < count * count * count * count; i++) {
+        const unsigned __int128 n =
+            (unsigned __int128)halves[i % count] << 64 | halves[i / count % count];
+        const unsigned __int128 d = (unsigned __int128)halves[i / count / count % count] << 64 |
+                                    halves[i / count / count / count];
+        const __int128 sn = (__int128)n, sd = (__int128)d;
+        const unsigned __int128 size_n = sn < 0 ? -n : n, size_d = sd < 0 ? -d : d;
+        unsigned __int128 q, r;
+        __int128 sr;
+
+        if (d == 0) {
+            continue;
+        }
+        q = __udivti3(n, d);
+        r = __umodti3(n, d);
+        if (r >= d || q * d + r != n || (q != 0 && d > n / q)) {
+            failures++;
+        }
+        sr = __modti3(sn, sd);
+        r = __umodti3(size_n, size_d);
+        if (sr != (__int128)(sn < 0 ? -r : r)) { /* the sign of the dividend */
+            failures++;
+        }
+    }
+}
+
 int main(void)
 {
     check_aes_ecb();
@@ -1728,5 +1956,7 @@ int main(void)
     check_aead_rejection_guards();
     check_drbg_limit_guards();
     check_rsa_guards();
+    check_ec_curves();
+    check_u128_division();
     return failures != 0;
 }

@@ -20,7 +20,7 @@
 #   taken    the edge itself ran at least once: neither "never executed" nor
 #            "taken 0". This is the stronger number, and it is the one that
 #            says whether both sides of an error check are exercised. Floor:
-#            COVERAGE_MIN_TAKEN, default 83.
+#            COVERAGE_MIN_TAKEN, default 84.
 #
 # The taken floor is a ratchet: it may only be raised (ADR-68). Lowering it is
 # a change to this gate's contract, not a test adjustment. The run prints the
@@ -39,7 +39,7 @@ dir=$(cd "$dir" && pwd)
 obj="$dir/obj"
 library="$root/Kernel/libcc_kext"
 floor=${COVERAGE_MIN:-98}
-taken_floor=${COVERAGE_MIN_TAKEN:-83}
+taken_floor=${COVERAGE_MIN_TAKEN:-84}
 line_floor=${COVERAGE_MIN_LINES:-95}
 
 # gcc with gcov, or the stage-1 clang with llvm-cov, whose `gcov` command reads
