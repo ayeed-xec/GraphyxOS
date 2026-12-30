@@ -73,8 +73,8 @@ only when its section 6 checks pass in CI.
     that accounts for every block without the library's readers. Longer runs every night.
   - [x] P2b Apple's `fsck_apfs -n` and mount accept the sample of cut disks on macOS CI: all 24
     on macOS 15.8.3, the 12 that were written on after the cut among them.
-  - [ ] P2c The workload has attributes and container objects. Files, clones and snapshots join it
-    with P4 to P6.
+  - [ ] P2c The workload has attributes and container objects, and files, directories, links and
+    holes in `apfs_files`. Clones and snapshots join it with P5 and P6.
 - [x] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
   lost-checkpoint reporting. `Tests/host/apfs_tools` compares both with Apple's on macOS CI; the
   differences are in probes Q.3.

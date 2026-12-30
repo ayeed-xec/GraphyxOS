@@ -36,6 +36,7 @@ on:
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
+      - "Tests/host/apfs_files/**"
       - "Commands/apfs_cmds/**"
       - "Tests/host/apfs_tools/**"
       - "Tests/host/apfs_read/**"
@@ -71,6 +72,7 @@ on:
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
+      - "Tests/host/apfs_files/**"
       - "Commands/apfs_cmds/**"
       - "Tests/host/apfs_tools/**"
       - "Tests/host/apfs_read/**"
@@ -157,7 +159,7 @@ jobs:
               libcc_kext_zp libcc_kext libcc_kext_aes_diff
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-              apfs_codec apfs_core apfs_crash apfs_tools mkapfs
+              apfs_codec apfs_core apfs_crash apfs_files apfs_tools mkapfs
               libkeymgr_behaviour
             bench: "0"
             gates: "0"
@@ -200,7 +202,7 @@ jobs:
       - name: Show APFS fsck and mount results
         if: runner.os == 'macOS' && always()
         run: |
-          for suite in apfs_core apfs_crash apfs_tools; do
+          for suite in apfs_core apfs_crash apfs_files apfs_tools; do
             log=.scratch/ci-suites/$suite.log
             if [ -f "$log" ]; then cat "$log"; fi
           done
