@@ -184,6 +184,9 @@ static void cast_schedule(const uint8_t x0[16], struct cccast_key *key)
         key->km[i] = k[i];
         key->kr[i] = k[16 + i];
     }
+    cc_clear(sizeof(x), x);
+    cc_clear(sizeof(z), z);
+    cc_clear(sizeof(k), k);
 }
 
 void cccast_init(struct cccast_key *key, size_t key_len, const void *key_bytes)
@@ -197,6 +200,7 @@ void cccast_init(struct cccast_key *key, size_t key_len, const void *key_bytes)
 
     key->rounds = (key_len * 8u <= 80u) ? 12u : 16u;
     cast_schedule(raw, key);
+    cc_clear(sizeof(raw), raw);
 }
 
 void cccast_encrypt_block(const struct cccast_key *key, const void *in, void *out)

@@ -183,4 +183,6 @@ void ccblowfish_decrypt_cbc(const struct ccblowfish_key *key, void *iv, size_t l
         chain[0] = c0;
         chain[1] = c1;
     }
+    blowfish_store_be(ivb, chain[0]);
+    blowfish_store_be(ivb + 4, chain[1]);
 }
