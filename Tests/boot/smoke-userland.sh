@@ -46,7 +46,8 @@ boot() {
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
-		timeout=900
+		# The leak check of the collections takes most of it.
+		timeout=1800
 		# QEMU's "max" has 52-bit virtual addresses, which XNU asserts
 		# against in vm_sanitize.c; smoke-xnu-arm64.sh still boots on it.
 		machine=(--cpu cortex-a710)
