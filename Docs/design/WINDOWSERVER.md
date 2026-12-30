@@ -189,6 +189,13 @@ events wait in that client's queue until it takes them.
 - The server sends key codes and modifiers. Characters are made in the client, for each event
   from the modifiers of that moment (claim 45). The router remembers the modifiers of the last
   input, so EXITED, ENTERED and APP_ events made without an input carry them too.
+- **Open: a key release goes to the app active at that moment**, not necessarily the one that
+  got the press: the kept place for a KEY_UP moves to the active client when the active client
+  changed while the key was held. Whether macOS does the same is not known; a probe is needed
+  (hold a key, switch apps, release it, and see which app gets the release).
+- **Open: there is no secure-input design.** The router has no state for secure keyboard entry
+  (password fields) and gives every key to the active client. What macOS does, and the
+  interface to ask for it, need a probe first.
 
 ## Messages
 
@@ -305,3 +312,5 @@ lines 50.3 / 62.4 ms. The input, presentation and exit budgets wait for the join
 | Input methods, key layouts | the client half | a probe; the layout files |
 | Accessibility, event taps | the router's input side | the permission service |
 | Pointer acceleration, gestures | `ws_hid` | a probe; a HID driver |
+| Key release after an app switch | the router's key path | a probe: hold a key, switch apps, release |
+| Secure input | the router's key path | a probe of macOS, then a design |
