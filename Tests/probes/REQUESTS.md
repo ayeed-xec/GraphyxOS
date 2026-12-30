@@ -26,6 +26,7 @@ the source or the manual page says the same.
 Each request is one entry below:
 
 ```
+
 ### R<n> <group>/<probe>: <what it settles>
 - Needed by: <tier or subsystem, and the design text that needs it>
 - Spec: <Docs/spec/... file>
@@ -260,6 +261,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   Open: the same on 26.5; every x86_64 claim, because those sections ran under
   Rosetta (`translated=1`); the library that defines each protocol, which `name-image`
   does not prove; where tagging stops.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R11 foundation/values: hashes, descriptions, equality, rounding, locale output and formatting of fixed values
 - Needed by: Foundation F1 and F3 (`Docs/spec/Foundation.md`; ADR-290, ADR-296,
@@ -279,6 +281,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5, and every
   x86_64 claim (Rosetta only). The hash of `NSNull` and of the `NSValue` range, and
   the pointers in the `NSIndexPath` descriptions, are never expected values.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R12 foundation/errors: exception names and reasons and NSError domains and codes for fixed failures
 - Needed by: Foundation F1, F4 and F5 (`Docs/spec/Foundation.md`; ADR-299,
@@ -302,6 +305,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5, and every
   x86_64 claim (Rosetta only). The pointers printed for `NSUnderlyingError` are never
   expected values.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R13 foundation/archives: NSSecureCoding archives of fixed objects and the bytes a Mac reads and writes
 - Needed by: Foundation F5 (`Docs/spec/Foundation.md`; ADR-300, ADR-308).
@@ -321,6 +325,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5; every x86_64
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R14 foundation/nslog: the exact stderr line NSLog writes
 - Needed by: Foundation F1 (`Docs/spec/Foundation.md`; ADR-319).
@@ -329,7 +334,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
 - Asks: the exact bytes between `nslog-begin` and `nslog-end`: one `NSLog` call
   with a fixed format and argument, capturing the date/time zone, fractional-second
   digits, process name and pid format, spacing, and trailing newline.
-- State: open; no Mac result yet. The probe records the line on macOS 26.5.
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64
+  claim (Rosetta only). The date, the time and the numbers in brackets are never expected
+  values.
 
 ### R15 foundation/f1a: what F1a assumes about numbers, values, ranges, strings and subclasses
 - Needed by: Foundation F1a (`Docs/spec/Foundation.md`; ADR-321 to ADR-326).
@@ -350,8 +358,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   runs in a child, and `signal=` says how it ended.
 - Run: `Tests/probes/run.sh foundation/f1a`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open; no Mac result yet. Every value marked "assumed" in
-  `Tests/images/userland/foundation*.m` waits for it.
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+  `Docs/spec/Foundation.md` lists what differs from what F1a assumed.
 
 ### R16 commoncrypto/modes: CommonCrypto where neither a standard nor a published test answers
 - Needed by: `libcommonCrypto` Group B (ADR-341).
@@ -363,7 +372,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   block); `cbc-partial-<cipher>` (the status for a message that is not whole blocks), each
   for `aes`, `des`, `3des`, `cast`, `rc2` and `blowfish`; `equal-keys-3des`, `weak-key-des`,
   `key-256-rc4`, `key-512-rc4`, `key-5-rc2`, `key-128-rc2` and `key-17-aes`.
-- State: open
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+  The rows of `Docs/spec/commoncrypto.md` that wait for it are still to be settled.
 
 ### R17 launchd/services: bootstrap services, check-in and vproc in the user domain
 - Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
@@ -377,7 +388,8 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
   exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
   check-in error of a child of a job that owns the name.
-- State: open
+- State: open. `run.sh` cannot run it: `Tests/probes/launchd-probe.sh` starts temporary jobs in
+  the login session of the user, and nobody has done that yet.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
@@ -513,7 +525,8 @@ windows they open themselves, take no picture and ask for no permission.
   `subclass` (which methods go through `getUUIDBytes:` and what inherited initializers do).
 - Run: `Tests/probes/run.sh foundation/uuid`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R61 foundation/decimal: the layout and the arithmetic of NSDecimal
 - Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
@@ -527,7 +540,8 @@ windows they open themselves, take no picture and ask for no permission.
   `random` and `random-more` (fixed pseudo-random operands, to check a model of the rules).
 - Run: `Tests/probes/run.sh foundation/decimal`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R62 foundation/decimal-number: NSDecimalNumber, its behaviors and its place among numbers
 - Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
@@ -545,7 +559,8 @@ windows they open themselves, take no picture and ask for no permission.
   `copy`; `subclass`.
 - Run: `Tests/probes/run.sh foundation/decimal-number`. It needs no password and writes only
   into a new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R63 foundation/affine-transform: the arithmetic, limits and texts of NSAffineTransform
 - Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
@@ -559,7 +574,8 @@ windows they open themselves, take no picture and ask for no permission.
   `debug-description`; `subclass`.
 - Run: `Tests/probes/run.sh foundation/affine-transform`. It needs no password and writes only
   into a new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R64 foundation/invocation: method signatures, invocations and message forwarding
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -576,7 +592,8 @@ windows they open themselves, take no picture and ask for no permission.
   forwarding methods and what an unanswered message does).
 - Run: `Tests/probes/run.sh foundation/invocation`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R65 foundation/proxy: what NSProxy and NSProtocolChecker answer themselves and what they forward
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -588,7 +605,8 @@ windows they open themselves, take no picture and ask for no permission.
   and denied messages, returned targets, nil target and protocol, equality, lifetime).
 - Run: `Tests/probes/run.sh foundation/proxy`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R66 foundation/notifications: NSNotification, its center and its queue
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -602,7 +620,8 @@ windows they open themselves, take no picture and ask for no permission.
   `queue-lifetime` (NSNotificationQueue).
 - Run: `Tests/probes/run.sh foundation/notifications`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R67 foundation/undo: groups, stacks, names and notifications of NSUndoManager
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -615,7 +634,8 @@ windows they open themselves, take no picture and ask for no permission.
   (`prepareWithInvocationTarget:`); `event` (groups opened and closed by the run loop).
 - Run: `Tests/probes/run.sh foundation/undo`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R68 foundation/kvc: how key-value coding finds, converts and combines values
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -630,7 +650,8 @@ windows they open themselves, take no picture and ask for no permission.
   empty and nil values); `dictionary`, `array`, `set` and `ordered-set`.
 - Run: `Tests/probes/run.sh foundation/kvc`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R69 foundation/kvo: what key-value observing reports, in which order and on which class
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
@@ -644,7 +665,8 @@ windows they open themselves, take no picture and ask for no permission.
   during a call, stress); `shared` (NSKeyValueSharedObservers).
 - Run: `Tests/probes/run.sh foundation/kvo`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R74 security/library: Security's versions, links, exported names, classes and the services beside it
 - Needed by: A5 runtimes, Security (`Frameworks/Security`, `Manifests/Security`).
@@ -657,7 +679,8 @@ windows they open themselves, take no picture and ask for no permission.
   `not-in-stub` and `stub-only` (differences from the SDK's Security.tbd), `class-count`,
   `class-family`, `service` (names and keys of thirteen launchd plists). It needs the
   command line tools for the SDK.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R75 security/keys: what a key in memory is and does
 - Needed by: A5 runtimes, Security.
@@ -668,7 +691,8 @@ windows they open themselves, take no picture and ask for no permission.
   `encrypt`, `encrypt-odd`, `decrypt`, `exchange`, `create` (good and malformed key data),
   `random-key`, `random-attribute`, `random-public`, `random-bytes`, `null`. The fixed keys are
   throwaway test vectors. No key is permanent and no keychain function is called.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R76 security/certificates: what a certificate and a policy object report
 - Needed by: A5 runtimes, Security.
@@ -678,7 +702,8 @@ windows they open themselves, take no picture and ask for no permission.
   `short-description`, `equal`, `malformed` (22 forms of one certificate), `policy`,
   `policy-equal`, `policy-description`, `policy-identifier`, `policy-from-identifier`,
   `null`. Eleven certificates made for the probe; nothing is evaluated.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R77 security/trust: accepted chains with the caller's own anchors
 - Needed by: A5 runtimes, Security.
@@ -690,7 +715,8 @@ windows they open themselves, take no picture and ask for no permission.
   talks to trustd. Refused chains are not asked: Apple's public header and published
   source say the search then includes the user's keychains, and the only switch that
   prevents it is not public.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R80 cfnetwork/library: what CFNetwork is, what it links and exports and which classes it owns
 - Needed by: CFNetwork, stage A5 (the library's layout, link order and headers).
@@ -700,11 +726,13 @@ windows they open themselves, take no picture and ask for no permission.
   CFNetwork, Foundation and CoreServices with its kind: plain, weak, upward, delayed, re-export);
   `export`, `export-count` and `export-total` (each exported name, its language and whether a
   public header names it); `reexport` and `reexport-count` (each name of CFNetwork that Foundation
-  re-exports one by one, and the name it points to if that differs); `tbd` and `tbd-only` (against the SDK); `class`, `class-protocols`
+  re-exports one by one, and the name it points to if that differs); `tbd` and `tbd-only`
+  (against the SDK); `class`, `class-protocols`
   and `class-count` (each class, its superclass and size, public or private); `class-image`
   (which library owns `NSURL`, `NSStream`, `NSURLHandle` and others).
 - Run: `Tests/probes/run.sh cfnetwork/library`. It needs no password and no network.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R81 cfnetwork/bridge: which CF networking types are toll-free bridged and how the objects compare, copy and print
 - Needed by: CFNetwork, stage A5 (object model of the CF and NS halves).
@@ -715,7 +743,8 @@ windows they open themselves, take no picture and ask for no permission.
   `cf-copy`, `copy-independent`, `host`, `session-configuration`, `equal` (equality and hash
   when one property differs); `archive`; `description` (without addresses).
 - Run: `Tests/probes/run.sh cfnetwork/bridge`. It needs no password and no network.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R82 cfnetwork/objects: requests, responses, cookies, caches, configurations and CFHTTPMessage without a connection
 - Needed by: CFNetwork, stage A5 (value types and parsers).
@@ -731,7 +760,8 @@ windows they open themselves, take no picture and ask for no permission.
   `storage`; `message-*` (CFHTTPMessage with whole, split and malformed input).
 - Run: `Tests/probes/run.sh cfnetwork/objects`. It uses only stores it makes in memory and
   reads no shared cookie, cache or credential store.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
 ### R83 cfnetwork/loading: how NSURLSession and CFReadStream behave against a small server
 - Needed by: CFNetwork, stage A5 (HTTP/1.1 loader, redirects, cookies, cache,
@@ -751,4 +781,5 @@ windows they open themselves, take no picture and ask for no permission.
   A modern line equal to the classic line is not printed; `modern-same` counts them.
 - Run: `Tests/probes/run.sh cfnetwork/loading`. It takes about 70 seconds for each
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
-- State: open
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
