@@ -7,8 +7,6 @@
  * document named at the function; nothing is taken from Apple's corecrypto.
  */
 
-#include <string.h>
-
 #include <corecrypto/cc.h>
 #include <corecrypto/cc_priv.h>
 #include <corecrypto/ccchacha20poly1305_priv.h>
