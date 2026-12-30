@@ -22,6 +22,17 @@ static struct apfs_node_list *node_bucket(struct apfs_mounted *m, uint64_t ino)
     return &m->nodes[(ino ^ (ino >> 32)) & m->node_mask];
 }
 
+/* It waits rather than fail. */
+struct apfs_range *apfs_range_new(void)
+{
+    return IOMallocType(struct apfs_range);
+}
+
+void apfs_range_free(struct apfs_range *range)
+{
+    IOFreeType(range, struct apfs_range);
+}
+
 int apfs_nodes_init(struct apfs_mounted *m)
 {
     m->nodes = hashinit(desiredvnodes / 4, M_TEMP, &m->node_mask);
@@ -64,73 +75,91 @@ static int xattr_size(struct apfs_mounted *m, uint64_t ino, const char *name, ui
     return apfs_volume_readxattr(&m->volume, ino, name, strlen(name), 0, NULL, 0, &none, size);
 }
 
-/* Reads the inode, and finishes what stat(2) shows and the record does not hold. */
+/* Reads the inode, and finishes what stat(2) shows and the record does not hold. With core_lock. */
+static int info_read(struct apfs_node *node, struct apfs_file_info *info)
+{
+    struct apfs_mounted *m = node->mounted;
+    uint64_t size;
+    int error = apfs_volume_stat(&m->volume, node->ino, info);
+
+    if (error != APFS_ERR_OK)
+        return error;
+    if (S_ISDIR(info->mode)) {
+        info->size = ((uint64_t)info->links + 2) * 32;
+    }
+    else if (S_ISLNK(info->mode)) {
+        error = xattr_size(m, node->ino, APFS_SYMLINK_XATTR, &size);
+        /* The attribute holds the target and its NUL. */
+        if (error == APFS_ERR_OK && (size < 2 || size > MAXPATHLEN))
+            error = APFS_ERR_CORRUPT;
+        if (error == APFS_ERR_OK)
+            info->size = size - 1;
+    }
+    else if (info->bsd_flags & UF_COMPRESSED) {
+        error = xattr_size(m, node->ino, XATTR_RESOURCEFORK_NAME, &size);
+        if (error == APFS_ERR_NOTFOUND)
+            size = 0, error = APFS_ERR_OK;
+        if (error == APFS_ERR_OK)
+            info->allocated = roundup(size, (uint64_t)m->block_size);
+    }
+    if (error == APFS_ERR_OK && (type_of(info->mode) == VBAD || info->size > (uint64_t)INT64_MAX))
+        error = APFS_ERR_CORRUPT;
+    return error;
+}
+
 static int node_load(struct apfs_node *node)
 {
     struct apfs_mounted *m = node->mounted;
-    struct apfs_file_info *info = &node->info;
-    uint64_t size;
     int error;
 
     lck_mtx_lock(m->core_lock);
-    error = apfs_volume_stat(&m->volume, node->ino, info);
-    if (error == APFS_ERR_OK) {
-        if (S_ISDIR(info->mode)) {
-            info->size = ((uint64_t)info->links + 2) * 32;
-        }
-        else if (S_ISLNK(info->mode)) {
-            error = xattr_size(m, node->ino, APFS_SYMLINK_XATTR, &size);
-            /* The attribute holds the target and its NUL. */
-            if (error == APFS_ERR_OK && (size < 2 || size > MAXPATHLEN))
-                error = APFS_ERR_CORRUPT;
-            if (error == APFS_ERR_OK)
-                info->size = size - 1;
-        }
-        else if (info->bsd_flags & UF_COMPRESSED) {
-            error = xattr_size(m, node->ino, XATTR_RESOURCEFORK_NAME, &size);
-            if (error == APFS_ERR_NOTFOUND)
-                size = 0, error = APFS_ERR_OK;
-            if (error == APFS_ERR_OK)
-                info->allocated = roundup(size, (uint64_t)m->container.block_size);
-        }
-    }
+    error = info_read(node, &node->info);
     lck_mtx_unlock(m->core_lock);
-    if (error == APFS_ERR_NOTFOUND)
-        return ENOENT;
-    if (error == APFS_ERR_OK && (type_of(info->mode) == VBAD || info->size > (uint64_t)INT64_MAX))
-        error = APFS_ERR_CORRUPT;
-    return apfs_errno(error);
+    node->size = node->info.size;
+    node->disk_size = node->info.size;
+    return error == APFS_ERR_NOTFOUND ? ENOENT : apfs_errno(error);
 }
 
 static void node_free(struct apfs_node *node)
 {
-    if (node->extent_lock != NULL)
-        lck_mtx_free(node->extent_lock, apfs_lock_group);
+    apfs_ranges_remove(&node->reserved, 0, UINT64_MAX);
+    apfs_ranges_remove(&node->dirty, 0, UINT64_MAX);
+    if (node->data != NULL)
+        lck_rw_free(node->data, apfs_lock_group);
+    lck_mtx_free(node->leaf, apfs_lock_group);
     IOFreeType(node, struct apfs_node);
 }
 
-static int node_attach(struct apfs_node *node, vnode_t dvp, struct componentname *cnp, vnode_t *vpp)
+static struct apfs_node *node_new(struct apfs_mounted *m, uint64_t ino)
+{
+    struct apfs_node *node = IOMallocType(struct apfs_node);
+
+    node->mounted = m;
+    node->ino = ino;
+    node->state = APFS_NODE_ATTACHING;
+    node->leaf = lck_mtx_alloc_init(apfs_lock_group, LCK_ATTR_NULL);
+    apfs_ranges_init(&node->reserved);
+    apfs_ranges_init(&node->dirty);
+    return node;
+}
+
+static int node_attach(struct apfs_node *node, vnode_t *vpp)
 {
     struct apfs_mounted *m = node->mounted;
     const enum vtype type = type_of(node->info.mode);
     struct vnode_fsparam param;
     int error;
 
-    if (type == VREG) {
-        node->extent_lock = lck_mtx_alloc_init(apfs_lock_group, LCK_ATTR_NULL);
-        if (node->extent_lock == NULL)
-            return ENOMEM;
-    }
+    if (type == VREG)
+        node->data = lck_rw_alloc_init(apfs_lock_group, LCK_ATTR_NULL);
     memset(&param, 0, sizeof(param));
     param.vnfs_mp = m->mp;
     param.vnfs_vtype = type;
     param.vnfs_str = "apfs";
-    param.vnfs_dvp = dvp;
     param.vnfs_fsnode = node;
     param.vnfs_vops = apfs_vnodeop_p;
     param.vnfs_markroot = node->ino == APFS_ROOT_INODE;
-    param.vnfs_cnp = cnp;
-    param.vnfs_flags = VNFS_ADDFSREF;
+    param.vnfs_flags = VNFS_ADDFSREF | VNFS_NOCACHE;
     if (type == VREG)
         param.vnfs_filesize = (off_t)node->info.size;
     if (type == VBLK || type == VCHR) {
@@ -139,8 +168,6 @@ static int node_attach(struct apfs_node *node, vnode_t dvp, struct componentname
     }
     if (type == VFIFO)
         param.vnfs_vops = apfs_fifoop_p;
-    if (cnp == NULL || dvp == NULLVP)
-        param.vnfs_flags |= VNFS_NOCACHE;
     error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &param, vpp);
     if (error == 0)
         vnode_settag(*vpp, VT_APFS);
@@ -157,65 +184,76 @@ static void node_settled(struct apfs_node *node)
         wakeup(node);
 }
 
-int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t dvp, struct componentname *cnp,
-                  vnode_t *vpp)
+static struct apfs_node *node_find(struct apfs_mounted *m, uint64_t ino)
+{
+    struct apfs_node *node;
+
+    LIST_FOREACH(node, node_bucket(m, ino), link)
+    {
+        if (node->ino == ino)
+            break;
+    }
+    return node;
+}
+
+bool apfs_node_in_use(struct apfs_mounted *m, uint64_t ino)
+{
+    bool found;
+
+    lck_mtx_lock(m->node_lock);
+    found = node_find(m, ino) != NULL;
+    lck_mtx_unlock(m->node_lock);
+    return found;
+}
+
+int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
 {
     struct apfs_node *fresh = NULL;
     struct apfs_node *node;
+    vnode_t leaving = NULLVP;
+    uint32_t leaving_vid = 0;
     vnode_t vp = NULLVP;
     int error;
 
     for (;;) {
+        uint32_t vid;
+
         lck_mtx_lock(m->node_lock);
-        LIST_FOREACH(node, node_bucket(m, ino), link)
-        {
-            if (node->ino == ino)
-                break;
-        }
+        node = node_find(m, ino);
         if (node == NULL) {
             if (fresh == NULL) {
                 lck_mtx_unlock(m->node_lock);
-                fresh = IOMallocType(struct apfs_node);
-                fresh->mounted = m;
-                fresh->ino = ino;
-                fresh->state = APFS_NODE_ATTACHING;
+                fresh = node_new(m, ino);
                 continue;
             }
             LIST_INSERT_HEAD(node_bucket(m, ino), fresh, link);
             lck_mtx_unlock(m->node_lock);
             break;
         }
-        if (node->state & APFS_NODE_ATTACHING) {
+        vp = node->vp;
+        vid = vp != NULLVP ? vnode_vid(vp) : 0;
+        if ((node->state & APFS_NODE_ATTACHING) || (vp == leaving && vid == leaving_vid)) {
             node->state |= APFS_NODE_WAITED;
             /* The node may be gone on waking, so look for it again. */
             msleep(node, m->node_lock, PDROP | PINOD, "apfs_node", NULL);
             continue;
         }
-        vp = node->vp;
-        {
-            const uint32_t vid = vnode_vid(vp);
-
-            lck_mtx_unlock(m->node_lock);
-            /* Fails when the vnode is on its way out, and the node with it. */
-            if (vnode_getwithvid(vp, vid) != 0)
-                continue;
+        lck_mtx_unlock(m->node_lock);
+        if (vnode_getwithvid(vp, vid) != 0) {
+            /* The vnode is on its way out, and wakes who waits for the node to go with it. */
+            leaving = vp;
+            leaving_vid = vid;
+            continue;
         }
         if (fresh != NULL)
             node_free(fresh);
-        /* A file with several links is known by the one it was last reached by. */
-        if (cnp != NULL && dvp != NULLVP) {
-            vnode_update_identity(vp, dvp, cnp->cn_nameptr, cnp->cn_namelen, 0,
-                                  VNODE_UPDATE_PARENT | VNODE_UPDATE_NAME);
-            if (cnp->cn_flags & MAKEENTRY)
-                cache_enter(dvp, vp, cnp);
-        }
         *vpp = vp;
         return 0;
     }
 
     error = node_load(fresh);
     if (error == 0)
-        error = node_attach(fresh, dvp, cnp, &vp);
+        error = node_attach(fresh, &vp);
     lck_mtx_lock(m->node_lock);
     if (error != 0)
         LIST_REMOVE(fresh, link);
@@ -233,37 +271,289 @@ int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t dvp, struct comp
 
 int apfs_node_by_number(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
 {
-    struct componentname named;
-    uint8_t *name;
+    struct apfs_node *node;
     size_t length = 0;
+    uint8_t *name;
     int error;
 
-    if (ino < APFS_ROOT_INODE)
+    /* What waits in the private directory for its last user has no name to be found by. */
+    if (ino < APFS_ROOT_INODE || ino == APFS_PRIVATE_INODE)
         return ENOENT;
-    if (ino == APFS_ROOT_INODE)
-        return apfs_node_get(m, ino, NULLVP, NULL, vpp);
+    error = apfs_node_get(m, ino, vpp);
+    if (error != 0 || ino == APFS_ROOT_INODE)
+        return error;
+    node = apfs_node_of(*vpp);
     /* A path is built from the names of vnodes, so this one needs its own. */
     name = IOMallocZeroData(APFS_NAME_BYTES + 1);
-    if (name == NULL)
-        return ENOMEM;
-    lck_mtx_lock(m->core_lock);
-    error = apfs_volume_name(&m->volume, ino, name, APFS_NAME_BYTES, &length);
-    lck_mtx_unlock(m->core_lock);
-    if (error == APFS_ERR_OK) {
-        memset(&named, 0, sizeof(named));
-        named.cn_nameiop = LOOKUP;
-        named.cn_flags = ISLASTCN;
-        named.cn_pnbuf = (char *)name;
-        named.cn_pnlen = APFS_NAME_BYTES + 1;
-        named.cn_nameptr = (char *)name;
-        named.cn_namelen = (int)length;
-        error = apfs_node_get(m, ino, NULLVP, &named, vpp);
+    if (name == NULL) {
+        error = ENOMEM;
     }
     else {
+        struct apfs_file_info info;
+
+        apfs_node_info(node, &info);
+        lck_mtx_lock(m->core_lock);
+        if (node->hidden || node->gone || info.parent_id == APFS_PRIVATE_INODE)
+            error = APFS_ERR_NOTFOUND;
+        else
+            error = apfs_volume_name(&m->volume, ino, name, APFS_NAME_BYTES, &length);
+        if (error == APFS_ERR_OK)
+            vnode_update_identity(*vpp, NULLVP, (const char *)name, (int)length, 0,
+                                  VNODE_UPDATE_NAME);
+        lck_mtx_unlock(m->core_lock);
         error = apfs_errno(error);
+        IOFreeData(name, APFS_NAME_BYTES + 1);
     }
-    IOFreeData(name, APFS_NAME_BYTES + 1);
+    if (error != 0) {
+        vnode_put(*vpp);
+        *vpp = NULLVP;
+    }
     return error;
+}
+
+/* ---- What a node keeps of its inode ---- */
+
+static void overlay(struct apfs_file_info *info, const struct apfs_file_change *c)
+{
+    if (c->set & APFS_SET_MODE)
+        info->mode = (uint16_t)((info->mode & S_IFMT) | (c->mode & ALLPERMS));
+    if (c->set & APFS_SET_OWNER)
+        info->owner = c->owner;
+    if (c->set & APFS_SET_GROUP)
+        info->group = c->group;
+    if (c->set & APFS_SET_FLAGS)
+        info->bsd_flags = c->bsd_flags;
+    if (c->set & APFS_SET_CREATE_TIME)
+        info->create_time = c->create_time;
+    if (c->set & APFS_SET_MOD_TIME)
+        info->mod_time = c->mod_time;
+    if (c->set & APFS_SET_CHANGE_TIME)
+        info->change_time = c->change_time;
+    if (c->set & APFS_SET_ACCESS_TIME)
+        info->access_time = c->access_time;
+    if (c->set & APFS_SET_WRITTEN)
+        info->generation++;
+}
+
+static void merge(struct apfs_file_change *into, const struct apfs_file_change *c)
+{
+    if (c->set & APFS_SET_MODE)
+        into->mode = c->mode;
+    if (c->set & APFS_SET_OWNER)
+        into->owner = c->owner;
+    if (c->set & APFS_SET_GROUP)
+        into->group = c->group;
+    if (c->set & APFS_SET_FLAGS)
+        into->bsd_flags = c->bsd_flags;
+    if (c->set & APFS_SET_CREATE_TIME)
+        into->create_time = c->create_time;
+    if (c->set & APFS_SET_MOD_TIME)
+        into->mod_time = c->mod_time;
+    if (c->set & APFS_SET_CHANGE_TIME)
+        into->change_time = c->change_time;
+    if (c->set & APFS_SET_ACCESS_TIME)
+        into->access_time = c->access_time;
+    into->set |= c->set;
+}
+
+int apfs_node_refresh(struct apfs_node *node)
+{
+    struct apfs_file_info info;
+    int error = info_read(node, &info);
+
+    if (error != APFS_ERR_OK)
+        return error;
+    lck_mtx_lock(node->leaf);
+    node->info = info;
+    overlay(&node->info, &node->pending);
+    node->stale = false;
+    lck_mtx_unlock(node->leaf);
+    return APFS_ERR_OK;
+}
+
+void apfs_node_stale(struct apfs_node *node)
+{
+    lck_mtx_lock(node->leaf);
+    node->stale = true;
+    lck_mtx_unlock(node->leaf);
+}
+
+void apfs_node_info(struct apfs_node *node, struct apfs_file_info *info)
+{
+    bool stale;
+
+    lck_mtx_lock(node->leaf);
+    stale = node->stale && !node->gone;
+    lck_mtx_unlock(node->leaf);
+    if (stale) {
+        /* If that fails it shows what it last was. */
+        lck_mtx_lock(node->mounted->core_lock);
+        (void)apfs_node_refresh(node);
+        lck_mtx_unlock(node->mounted->core_lock);
+    }
+    lck_mtx_lock(node->leaf);
+    *info = node->info;
+    if (node->data != NULL) {
+        info->size = node->size;
+        info->allocated += node->reserved.bytes;
+    }
+    lck_mtx_unlock(node->leaf);
+}
+
+bool apfs_node_compressed(struct apfs_node *node)
+{
+    bool is;
+
+    lck_mtx_lock(node->leaf);
+    is = (node->info.bsd_flags & UF_COMPRESSED) != 0;
+    lck_mtx_unlock(node->leaf);
+    return is;
+}
+
+void apfs_node_queue(struct apfs_node *node)
+{
+    struct apfs_mounted *m = node->mounted;
+
+    if (atomic_load(&node->queued))
+        return;
+    lck_mtx_lock(m->node_lock);
+    if (!atomic_load(&node->queued)) {
+        LIST_INSERT_HEAD(&m->changed, node, changed_link);
+        atomic_store(&node->queued, true);
+    }
+    lck_mtx_unlock(m->node_lock);
+}
+
+void apfs_node_pend(struct apfs_node *node, const struct apfs_file_change *change)
+{
+    if (node->mounted->writer == NULL)
+        return;
+    lck_mtx_lock(node->leaf);
+    if (!node->gone) {
+        merge(&node->pending, change);
+        overlay(&node->info, change);
+    }
+    lck_mtx_unlock(node->leaf);
+    apfs_node_queue(node);
+    apfs_work(node->mounted, APFS_WORK_CHANGED);
+}
+
+void apfs_node_modified(struct apfs_node *node)
+{
+    const uint64_t now = apfs_now();
+    const struct apfs_file_change change = {
+        .set = APFS_SET_MOD_TIME | APFS_SET_CHANGE_TIME | APFS_SET_WRITTEN,
+        .mod_time = now,
+        .change_time = now,
+    };
+
+    apfs_node_pend(node, &change);
+}
+
+/*
+ * The access time is kept as mount(8) allows: it moves when the file was changed since it was last
+ * read, or a day has passed, unless the mount wants every access in it. When macOS does is not
+ * known (request R27 of Tests/probes/REQUESTS.md).
+ */
+void apfs_node_accessed(struct apfs_node *node)
+{
+    struct apfs_mounted *m = node->mounted;
+    struct apfs_file_change change = {.set = APFS_SET_ACCESS_TIME, .access_time = apfs_now()};
+    const uint64_t flags = vfs_flags(m->mp);
+    uint64_t last;
+    int rc;
+
+    if (m->writer == NULL || atomic_load(&m->stopped) || (flags & (MNT_NOATIME | MNT_RDONLY)) != 0)
+        return;
+    lck_mtx_lock(node->leaf);
+    last = node->info.access_time;
+    if ((flags & MNT_STRICTATIME) == 0 && last > node->info.mod_time &&
+        last > node->info.change_time && change.access_time - last < 86400ull * NSEC_PER_SEC) {
+        lck_mtx_unlock(node->leaf);
+        return;
+    }
+    lck_mtx_unlock(node->leaf);
+    if (!vnode_isdir(node->vp)) {
+        apfs_node_pend(node, &change);
+        return;
+    }
+    /* A directory may go out of use under core_lock, so nothing of it waits. */
+    if (apfs_change_begin(m) != 0)
+        return;
+    do
+        rc = node->gone || node->hidden ? APFS_ERR_OK
+                                        : apfs_volume_setattr(&m->volume, node->ino, &change);
+    while (apfs_change_again(m, &rc));
+    lck_mtx_lock(node->leaf);
+    node->info.access_time = change.access_time;
+    lck_mtx_unlock(node->leaf);
+    (void)apfs_change_end(m, rc);
+}
+
+int apfs_node_settle(struct apfs_node *node)
+{
+    struct apfs_mounted *m = node->mounted;
+    struct apfs_file_change change;
+    int rc = APFS_ERR_OK;
+    int error;
+
+    lck_mtx_lock(node->leaf);
+    change.set = node->pending.set;
+    lck_mtx_unlock(node->leaf);
+    if (change.set == 0 || node->gone)
+        return 0;
+    error = apfs_change_begin(m);
+    if (error != 0)
+        return error;
+    lck_mtx_lock(node->leaf);
+    change = node->pending;
+    memset(&node->pending, 0, sizeof(node->pending));
+    lck_mtx_unlock(node->leaf);
+    if (change.set != 0) {
+        do
+            rc = apfs_volume_setattr(&m->volume, node->ino, &change);
+        while (apfs_change_again(m, &rc));
+        apfs_node_stale(node);
+    }
+    return apfs_change_end(m, rc);
+}
+
+/* ---- The end of a node ---- */
+
+/*
+ * The last user is gone. This may come while core_lock is held, when a file moves and its old
+ * directory goes out of use with that, so a directory leaves everything to the worker.
+ */
+void apfs_node_inactive(vnode_t vp)
+{
+    struct apfs_node *node = apfs_node_of(vp);
+    bool delete;
+
+    if (node == NULL)
+        return;
+    if (node->data != NULL) {
+        lck_rw_lock_exclusive(node->data);
+        node->opened = vnode_isinuse(vp, 0);
+        lck_rw_unlock_exclusive(node->data);
+        if (node->opened)
+            return;
+    }
+    lck_mtx_lock(node->leaf);
+    delete = node->hidden && !node->gone;
+    if (delete &&node->data == NULL)
+        node->gone = true;
+    lck_mtx_unlock(node->leaf);
+    if (!delete)
+        return;
+    if (node->data != NULL) {
+        lck_rw_lock_exclusive(node->data);
+        if (!node->gone)
+            apfs_file_discard(node);
+        lck_rw_unlock_exclusive(node->data);
+    }
+    else {
+        apfs_removed_add(node->mounted, node->ino);
+    }
 }
 
 void apfs_node_reclaim(vnode_t vp)
@@ -274,34 +564,66 @@ void apfs_node_reclaim(vnode_t vp)
     if (node == NULL)
         return;
     m = node->mounted;
+    apfs_node_inactive(vp);
+    /* Whoever looks for the inode next reads it from the tree. */
+    if (!vnode_isdir(vp) && !node->gone)
+        (void)apfs_node_settle(node);
+    if (node->data != NULL) {
+        apfs_write_wait(node);
+        apfs_file_unreserve(node, 0, UINT64_MAX);
+    }
     vnode_removefsref(vp);
     lck_mtx_lock(m->node_lock);
     LIST_REMOVE(node, link);
+    if (atomic_load(&node->queued))
+        LIST_REMOVE(node, changed_link);
+    if (node->state & APFS_NODE_WAITED)
+        wakeup(node);
     lck_mtx_unlock(m->node_lock);
     vnode_clearfsnode(vp);
     node_free(node);
 }
 
-int apfs_node_extent(struct apfs_node *node, uint64_t offset, struct apfs_extent *out)
+/* ---- Blocks ---- */
+
+int apfs_node_extent_locked(struct apfs_node *node, uint64_t offset, struct apfs_extent *out)
 {
     struct apfs_mounted *m = node->mounted;
-    int error = APFS_ERR_OK;
+    uint64_t stream;
+    int error;
 
-    lck_mtx_lock(node->extent_lock);
-    if (offset < node->extent.offset || offset - node->extent.offset >= node->extent.length) {
-        struct apfs_extent found;
-
-        lck_mtx_lock(m->core_lock);
-        error = apfs_volume_extent(&m->volume, node->info.private_id, offset, &found);
-        lck_mtx_unlock(m->core_lock);
-        if (error == APFS_ERR_OK &&
-            (offset < found.offset || offset - found.offset >= found.length))
-            error = APFS_ERR_CORRUPT;
-        if (error == APFS_ERR_OK)
-            node->extent = found;
-    }
-    if (error == APFS_ERR_OK)
+    lck_mtx_lock(node->leaf);
+    if (offset >= node->extent.offset && offset - node->extent.offset < node->extent.length) {
         *out = node->extent;
-    lck_mtx_unlock(node->extent_lock);
+        lck_mtx_unlock(node->leaf);
+        return APFS_ERR_OK;
+    }
+    stream = node->info.private_id;
+    lck_mtx_unlock(node->leaf);
+    error = apfs_volume_extent(&m->volume, stream, offset, out);
+    if (error == APFS_ERR_OK && (offset < out->offset || offset - out->offset >= out->length))
+        error = APFS_ERR_CORRUPT;
+    if (error == APFS_ERR_OK) {
+        lck_mtx_lock(node->leaf);
+        node->extent = *out;
+        lck_mtx_unlock(node->leaf);
+    }
+    return error;
+}
+
+int apfs_node_extent(struct apfs_node *node, uint64_t offset, struct apfs_extent *out)
+{
+    int error;
+
+    lck_mtx_lock(node->leaf);
+    if (offset >= node->extent.offset && offset - node->extent.offset < node->extent.length) {
+        *out = node->extent;
+        lck_mtx_unlock(node->leaf);
+        return 0;
+    }
+    lck_mtx_unlock(node->leaf);
+    lck_mtx_lock(node->mounted->core_lock);
+    error = apfs_node_extent_locked(node, offset, out);
+    lck_mtx_unlock(node->mounted->core_lock);
     return apfs_errno(error);
 }

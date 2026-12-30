@@ -1,0 +1,1258 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * Writes to an APFS volume, over two restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
+ *
+ * It is /sbin/launchd on a volume on disk0 and mounts a second one, of disk1, in /mnt. A file there
+ * tells it which start this is:
+ *
+ * 1. Every operation is tried, files are made to be kept, and the machine is shut down.
+ * 2. The files are all there. Processes work on the same names at once, and others write until
+ *    the machine loses its power.
+ * 3. What was synced before that is there, what is there is whole, and nothing else is.
+ *
+ * It runs on Tests/boot/t0/start.S, prints a line per check and exits 42, or 44 if one failed.
+ */
+
+#include "system.h"
+
+int t0_main(long *stack);
+
+#define DEVICE "/dev/disk1"
+#define VOLUME "/mnt"
+
+static int failures;
+static _Alignas(16384) u8 buffer[MIB + 16384];
+static struct file_status st;
+static struct volume_status volume;
+
+/* The compiler calls these even where there is no library. */
+void *memcpy(void *to, const void *from, unsigned long n);
+void *memset(void *to, int c, unsigned long n);
+
+void *memcpy(void *to, const void *from, unsigned long n)
+{
+    for (unsigned long i = 0; i < n; i++)
+        ((u8 *)to)[i] = ((const u8 *)from)[i];
+    return to;
+}
+
+void *memset(void *to, int c, unsigned long n)
+{
+    for (unsigned long i = 0; i < n; i++)
+        ((u8 *)to)[i] = (u8)c;
+    return to;
+}
+
+/* ---- Printing and small things ---- */
+
+static unsigned long length_of(const char *s)
+{
+    unsigned long n = 0;
+
+    while (s[n] != 0)
+        n++;
+    return n;
+}
+
+static void say(const char *s)
+{
+    t0_write(1, s, length_of(s));
+}
+
+static char *number(char *to, u64 v)
+{
+    char digits[24];
+    int at = 0;
+
+    do
+        digits[at++] = (char)('0' + v % 10);
+    while ((v /= 10) != 0);
+    while (at > 0)
+        *to++ = digits[--at];
+    *to = 0;
+    return to;
+}
+
+static void say_number(long long n)
+{
+    char text[24];
+
+    if (n < 0)
+        say("-");
+    number(text, n < 0 ? 0ull - (u64)n : (u64)n);
+    say(text);
+}
+
+static void check(const char *what, long long got, long long want)
+{
+    if (got == want) {
+        say("apfswrite: ");
+        say(what);
+        say(": ok\n");
+        return;
+    }
+    failures++;
+    say("apfswrite: ");
+    say(what);
+    say(": FAILED, ");
+    say_number(got);
+    say(" instead of ");
+    say_number(want);
+    say("\n");
+}
+
+static u64 microseconds(void)
+{
+    long now[2] = {0, 0};
+
+    trap(SYS_gettimeofday, P(now), 0, 0, 0, 0, 0);
+    return (u64)now[0] * 1000000 + (u32)now[1];
+}
+
+static void rest(long us)
+{
+    long time[2] = {us / 1000000, us % 1000000};
+
+    trap(SYS_select, 0, 0, 0, 0, P(time), 0);
+}
+
+/* A name out of a folder, a word and a number. */
+static const char *path(char *to, const char *folder, const char *word, u64 n)
+{
+    char *p = to;
+
+    while (*folder != 0)
+        *p++ = *folder++;
+    while (*word != 0)
+        *p++ = *word++;
+    number(p, n);
+    return to;
+}
+
+/* ---- Files ---- */
+
+/* The byte of a file: of which one, and at which place. No two blocks are alike. */
+static u64 word_of(u64 file, u64 at)
+{
+    u64 x = (at / 8 + 1) * 0x9e3779b97f4a7c15ull + file * 0xbf58476d1ce4e5b9ull;
+
+    x = (x ^ x >> 30) * 0xbf58476d1ce4e5b9ull;
+    return x ^ x >> 31;
+}
+
+static u8 byte_of(u64 file, u64 at)
+{
+    return (u8)(word_of(file, at) >> 8 * (at & 7));
+}
+
+struct anywhere {
+    u64 word;
+} __attribute__((packed));
+
+static void fill(u8 *p, u64 file, u64 at, u64 size)
+{
+    u64 i = 0;
+
+    for (; at % 8 == 0 && size - i >= 8; i += 8)
+        ((struct anywhere *)(void *)(p + i))->word = word_of(file, at + i);
+    for (; i < size; i++)
+        p[i] = byte_of(file, at + i);
+}
+
+static u64 differences(const u8 *p, u64 file, u64 at, u64 size)
+{
+    u64 wrong = 0;
+    u64 i = 0;
+
+    for (; at % 8 == 0 && size - i >= 8; i += 8)
+        wrong += ((const struct anywhere *)(const void *)(p + i))->word != word_of(file, at + i);
+    for (; i < size; i++)
+        wrong += p[i] != byte_of(file, at + i);
+    return wrong;
+}
+
+static u64 not_zero(const u8 *p, u64 size)
+{
+    u64 wrong = 0;
+
+    for (u64 i = 0; i < size; i++)
+        wrong += p[i] != 0;
+    return wrong;
+}
+
+static long open_file(const char *name, int flags)
+{
+    return t0_open(name, flags, 0644);
+}
+
+static void close_file(long fd)
+{
+    trap(SYS_close, fd, 0, 0, 0, 0, 0);
+}
+
+static long write_at(long fd, const void *from, u64 size, u64 at)
+{
+    return trap(SYS_pwrite, fd, P(from), (long)size, (long)at, 0, 0);
+}
+
+static long read_at(long fd, void *to, u64 size, u64 at)
+{
+    return trap(SYS_pread, fd, P(to), (long)size, (long)at, 0, 0);
+}
+
+static long control(long fd, int command, const void *argument)
+{
+    return trap(SYS_fcntl, fd, command, P(argument), 0, 0, 0);
+}
+
+static long get_status(const char *name)
+{
+    return trap(SYS_lstat64, P(name), P(&st), 0, 0, 0, 0);
+}
+
+static long call1(long what, const char *name)
+{
+    return trap(what, P(name), 0, 0, 0, 0, 0);
+}
+
+static long call2(long what, const char *name, const void *other)
+{
+    return trap(what, P(name), P(other), 0, 0, 0, 0);
+}
+
+static long rename_with(const char *from, const char *to, int flags)
+{
+    return trap(SYS_renameatx_np, -2, P(from), -2, P(to), flags, 0);
+}
+
+/* The bytes `from` to `to` of a file. 0, or what went wrong. */
+static long write_range(long fd, u64 file, u64 from, u64 to, u64 step)
+{
+    while (from < to) {
+        const u64 n = to - from < step ? to - from : step;
+        long got;
+
+        fill(buffer, file, from, n);
+        got = write_at(fd, buffer, n, from);
+        if (got != (long)n)
+            return got < 0 ? got : -1000;
+        from += n;
+    }
+    return 0;
+}
+
+/* How many bytes or words of a range are not what write_range wrote, or less than 0. */
+static long read_range(long fd, u64 file, u64 from, u64 to)
+{
+    u64 wrong = 0;
+
+    while (from < to) {
+        const u64 n = to - from < MIB ? to - from : MIB;
+        const long got = read_at(fd, buffer, n, from);
+
+        if (got != (long)n)
+            return got < 0 ? got : -1000;
+        wrong += differences(buffer, file, from, n);
+        from += n;
+    }
+    return (long)wrong;
+}
+
+static long make_file(const char *name, u64 file, u64 size)
+{
+    const long fd = open_file(name, O_RDWR | O_CREAT | O_TRUNC);
+    long error;
+
+    if (fd < 0)
+        return fd;
+    error = write_range(fd, file, 0, size, MIB);
+    close_file(fd);
+    return error;
+}
+
+/* Whether a file has a size and is all as make_file wrote it. */
+static long check_file(const char *name, u64 file, u64 size)
+{
+    const long fd = open_file(name, O_RDONLY);
+    long wrong;
+
+    if (fd < 0)
+        return fd;
+    wrong = trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    if (wrong == 0)
+        wrong = (u64)st.size != size ? -2000 : read_range(fd, file, 0, size);
+    close_file(fd);
+    return wrong;
+}
+
+/* The names in a folder without "." and "..", or an error. */
+static long count_names(const char *name)
+{
+    const long fd = open_file(name, O_RDONLY);
+    long long base = 0;
+    long names = 0;
+    long got;
+
+    if (fd < 0)
+        return fd;
+    while ((got = trap(SYS_getdirentries64, fd, P(buffer), 65536, P(&base), 0, 0)) > 0) {
+        for (long at = 0; at < got;) {
+            const struct entry *e = (const struct entry *)(const void *)(buffer + at);
+
+            names += !(e->name[0] == '.' &&
+                       (e->name_length == 1 || (e->name[1] == '.' && e->name_length == 2)));
+            at += e->length;
+        }
+    }
+    close_file(fd);
+    return got < 0 ? got : names;
+}
+
+static long mount_volume(int flags)
+{
+    static const char *const device = DEVICE;
+
+    return trap(SYS_mount, P("apfs"), P(VOLUME), flags, P(&device), 0, 0);
+}
+
+static long unmount_volume(void)
+{
+    return trap(SYS_unmount, P(VOLUME), 0, 0, 0, 0, 0);
+}
+
+static u64 free_blocks(void)
+{
+    call2(SYS_statfs64, VOLUME, &volume);
+    return volume.free;
+}
+
+/* ---- Processes ---- */
+
+/* Runs a function in processes of its own at the same time, and adds up what they return. */
+static long in_parallel(int count, long (*work)(int))
+{
+    long failed = 0;
+
+    for (int i = 0; i < count; i++) {
+        const long parent = trap(SYS_getpid, 0, 0, 0, 0, 0, 0);
+        const long child = trap(SYS_fork, 0, 0, 0, 0, 0, 0);
+
+        if (child < 0)
+            return child;
+        /* A child without a library around the call gets its own number here as well. */
+        if (trap(SYS_getpid, 0, 0, 0, 0, 0, 0) != parent) {
+            const long wrong = work(i);
+
+            if (wrong != 0) {
+                say("apfswrite: process ");
+                say_number(i);
+                say(": ");
+                say_number(wrong);
+                say("\n");
+            }
+            trap(SYS_exit, wrong != 0, 0, 0, 0, 0, 0);
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        int status = 0;
+
+        if (trap(SYS_wait4, -1, P(&status), 0, 0, 0, 0) < 0 || status != 0)
+            failed++;
+    }
+    return failed;
+}
+
+/* ---- The first start: every operation ---- */
+
+static void check_contents(void)
+{
+    const u64 size = 3 * MIB + 5000;
+    long fd = open_file(VOLUME "/contents", O_RDWR | O_CREAT | O_EXCL);
+    long at;
+    u8 *map;
+
+    check("a file is made", fd >= 0, 1);
+    check("that name is taken now", open_file(VOLUME "/contents", O_RDWR | O_CREAT | O_EXCL),
+          -EXIST);
+    check("it is written", write_range(fd, 1, 0, size, 70001), 0);
+    check("and read back", read_range(fd, 1, 0, size), 0);
+    check("a part is written over", write_range(fd, 2, 100001, 250003, 9001), 0);
+    check("fsync", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    check("before the part", read_range(fd, 1, 0, 100001), 0);
+    check("the part", read_range(fd, 2, 100001, 250003), 0);
+    check("behind it", read_range(fd, 1, 250003, size), 0);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("its size", st.size, (long long)size);
+    check("its blocks", st.blocks, (long long)((size + 4095) / 4096 * 8));
+
+    check("it is made shorter", trap(SYS_ftruncate, fd, 10001, 0, 0, 0, 0), 0);
+    check("and longer", trap(SYS_ftruncate, fd, 200000, 0, 0, 0, 0), 0);
+    check("what was kept", read_range(fd, 1, 0, 10001), 0);
+    check("all of the rest is read", read_at(fd, buffer, MIB, 10001), 200000 - 10001);
+    check("and is zeros", (long long)not_zero(buffer, 200000 - 10001), 0);
+    check("a write far behind the end", write_range(fd, 1, 5 * MIB + 3, 5 * MIB + 9000, MIB), 0);
+    check("there is a gap", read_at(fd, buffer, MIB, 2 * MIB), (long long)MIB);
+    check("that is zeros", (long long)not_zero(buffer, MIB), 0);
+    check("F_FULLFSYNC", control(fd, F_FULLFSYNC, 0), 0);
+    check("F_BARRIERFSYNC", control(fd, F_BARRIERFSYNC, 0), 0);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("a gap has no blocks", st.blocks < 1000, 1);
+    at = trap(SYS_lseek, fd, 100000, 3, 0, 0, 0); /* SEEK_HOLE */
+    check("SEEK_HOLE", at >= 10001 && at <= 100000, 1);
+    at = trap(SYS_lseek, fd, 100000, 4, 0, 0, 0); /* SEEK_DATA */
+    check("SEEK_DATA", at, (long long)(5 * MIB));
+    check("SEEK_DATA behind the end", trap(SYS_lseek, fd, 6 * MIB, 4, 0, 0, 0), -NXIO);
+    close_file(fd);
+
+    fd = open_file(VOLUME "/contents", O_WRONLY | O_APPEND);
+    fill(buffer, 1, 5 * MIB + 9000, 100);
+    check("O_APPEND",
+          trap(SYS_pwrite, fd, P(buffer), 100, 0, 0, 0) == 100 &&
+              get_status(VOLUME "/contents") == 0 && st.size == 5 * MIB + 9100,
+          1);
+    close_file(fd);
+    fd = open_file(VOLUME "/contents", O_RDWR);
+    check("the end is what was added", read_range(fd, 1, 5 * MIB + 3, 5 * MIB + 9100), 0);
+
+    /* Through a mapping, and seen by both sides. */
+    check("another size", trap(SYS_ftruncate, fd, 300000, 0, 0, 0, 0), 0);
+    map = (u8 *)trap(SYS_mmap, 0, 300000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    check("the file is mapped", P(map) > 0 && P(map) % 4096 == 0, 1);
+    if (P(map) > 0) {
+        fill(map, 3, 0, 300000);
+        check("read sees the mapping", read_range(fd, 3, 0, 300000), 0);
+        check("a write from a mapping of the file itself", write_at(fd, map + 4096, 100000, 8),
+              100000);
+        check("the mapping sees it", (long long)differences(map + 8, 3, 4096, 100000), 0);
+        fill(map, 3, 0, 300000);
+        check("msync", trap(SYS_msync, P(map), 300000, MS_SYNC, 0, 0, 0), 0);
+        check("it is unmapped", trap(SYS_munmap, P(map), 300000, 0, 0, 0, 0), 0);
+    }
+    close_file(fd);
+    check("the file has what the mapping wrote", check_file(VOLUME "/contents", 3, 300000), 0);
+    fd = open_file(VOLUME "/contents", O_RDWR);
+    control(fd, F_NOCACHE, (const void *)1);
+    check("a write past the cache", write_range(fd, 4, 0, MIB, 65536), 0);
+    check("a read past it", read_range(fd, 4, 0, MIB), 0);
+    close_file(fd);
+    check("the file goes", call1(SYS_unlink, VOLUME "/contents"), 0);
+    check("and is gone", get_status(VOLUME "/contents"), -NOENT);
+}
+
+static void check_space(void)
+{
+    struct preallocation more = {4, 3, 0, 4 * MIB, 0}; /* F_ALLOCATEALL, F_PEOFPOSMODE */
+    struct hole hole = {0, 0, 65536, 131072};
+    long fd = open_file(VOLUME "/space", O_RDWR | O_CREAT);
+    const u64 before = free_blocks();
+    char name[64];
+    long got = 0;
+    int files = 0;
+
+    check("a file for holes", write_range(fd, 5, 0, MIB, MIB), 0);
+    check("blocks are taken at the write", (long long)(before - free_blocks()), 256);
+    check("fsync does not take them again",
+          trap(SYS_fsync, fd, 0, 0, 0, 0, 0) == 0 && before - free_blocks() <= 260, 1);
+    check("F_PUNCHHOLE", control(fd, F_PUNCHHOLE, &hole), 0);
+    check("it reads as zeros",
+          read_at(fd, buffer, 131072, 65536) == 131072 && not_zero(buffer, 131072) == 0, 1);
+    check("before the hole", read_range(fd, 5, 0, 65536), 0);
+    check("behind the hole", read_range(fd, 5, 65536 + 131072, MIB), 0);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("its blocks are free", st.blocks, (long long)((MIB - 131072) / 512));
+    check("the hole is written to", write_range(fd, 5, 65536, 65536 + 131072, 5000), 0);
+    check("and all is there", read_range(fd, 5, 0, MIB), 0);
+    hole.offset = 100;
+    check("F_PUNCHHOLE inside a block", control(fd, F_PUNCHHOLE, &hole), -INVAL);
+    check("F_PREALLOCATE", control(fd, F_PREALLOCATE, &more), 0);
+    check("all of it", more.allocated, 4 * MIB);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("the size stays", st.size, (long long)MIB);
+    check("the blocks are the file's", st.blocks, 5 * MIB / 512);
+    check("it grows into them", write_range(fd, 5, MIB, 3 * MIB, 100000), 0);
+    check("fsync", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    check("with the right contents", read_range(fd, 5, 0, 3 * MIB), 0);
+    more.length = 1ll << 40;
+    check("F_PREALLOCATE of more than there is", control(fd, F_PREALLOCATE, &more), -NOSPC);
+    close_file(fd);
+
+    /* Until the volume is full, and a little further. */
+    fill(buffer, 6, 0, MIB);
+    call2(SYS_mkdir, VOLUME "/full", (void *)0755);
+    while (files < 4000 && got >= 0) {
+        fd = open_file(path(name, VOLUME "/full/", "", (u64)files++), O_RDWR | O_CREAT);
+        got = fd;
+        for (int i = 0; fd >= 0 && i < 16 && got >= 0; i++)
+            got = write_at(fd, buffer, MIB, (u64)i * MIB);
+        if (fd >= 0)
+            close_file(fd);
+    }
+    check("a full volume says so", got, -NOSPC);
+    say("apfswrite: free blocks then: ");
+    say_number((long long)free_blocks());
+    say("\n");
+    check("sync on it", trap(SYS_sync, 0, 0, 0, 0, 0, 0), 0);
+    got = 0;
+    for (int i = 0; i < files; i++) {
+        const long error = call1(SYS_unlink, path(name, VOLUME "/full/", "", (u64)i));
+
+        got += error != 0 && !(error == -NOENT && i == files - 1);
+    }
+    check("everything can be deleted on it", got, 0);
+    check("the folder too", call1(SYS_rmdir, VOLUME "/full"), 0);
+    check("the other file as well", call1(SYS_unlink, VOLUME "/space"), 0);
+    trap(SYS_sync, 0, 0, 0, 0, 0, 0);
+    trap(SYS_sync, 0, 0, 0, 0, 0, 0);
+    trap(SYS_sync, 0, 0, 0, 0, 0, 0);
+    check("and the space is back", before - free_blocks() < 200, 1);
+}
+
+static void check_names(void)
+{
+    char name[300];
+    u64 number_of_it;
+    long fd;
+    long got;
+
+    check("mkdir", call2(SYS_mkdir, VOLUME "/names", (void *)0750), 0);
+    check("its mode", get_status(VOLUME "/names") == 0 ? st.mode : 0, 040750);
+    check("a file in it", make_file(VOLUME "/names/a", 10, 100), 0);
+    check("another", make_file(VOLUME "/names/b", 11, 200), 0);
+    check("a name that is not there", get_status(VOLUME "/names/c"), -NOENT);
+    check("rename", call2(SYS_rename, VOLUME "/names/a", VOLUME "/names/c"), 0);
+    check("the new name", check_file(VOLUME "/names/c", 10, 100), 0);
+    check("the old one is gone", get_status(VOLUME "/names/a"), -NOENT);
+    check("rename over a file", call2(SYS_rename, VOLUME "/names/c", VOLUME "/names/b"), 0);
+    check("that has the other's contents", check_file(VOLUME "/names/b", 10, 100), 0);
+    make_file(VOLUME "/names/a", 12, 300);
+    check("rename with exchange", rename_with(VOLUME "/names/a", VOLUME "/names/b", RENAME_SWAP),
+          0);
+    check("one", check_file(VOLUME "/names/a", 10, 100), 0);
+    check("and the other", check_file(VOLUME "/names/b", 12, 300), 0);
+    check("rename to a name that is taken",
+          rename_with(VOLUME "/names/a", VOLUME "/names/b", RENAME_EXCL), -EXIST);
+    check("rename to one that is not",
+          rename_with(VOLUME "/names/a", VOLUME "/names/d", RENAME_EXCL), 0);
+    call2(SYS_mkdir, VOLUME "/names/folder", (void *)0755);
+    call2(SYS_mkdir, VOLUME "/names/other", (void *)0755);
+    check("a folder into itself",
+          call2(SYS_rename, VOLUME "/names/folder", VOLUME "/names/folder/x"), -INVAL);
+    check("a file over a folder", call2(SYS_rename, VOLUME "/names/d", VOLUME "/names/folder"),
+          -ISDIR);
+    check("a folder over a file", call2(SYS_rename, VOLUME "/names/folder", VOLUME "/names/d"),
+          -NOTDIR);
+    make_file(VOLUME "/names/folder/x", 13, 5);
+    check("over a folder with something",
+          call2(SYS_rename, VOLUME "/names/other", VOLUME "/names/folder"), -NOTEMPTY);
+    check("rmdir of it", call1(SYS_rmdir, VOLUME "/names/folder"), -NOTEMPTY);
+    check("over an empty folder", call2(SYS_rename, VOLUME "/names/folder", VOLUME "/names/other"),
+          0);
+    check("what is in it came along", check_file(VOLUME "/names/other/x", 13, 5), 0);
+    check("a file to another folder", call2(SYS_rename, VOLUME "/names/other/x", VOLUME "/x"), 0);
+    check("..", get_status(VOLUME "/names/other/..") == 0 && st.ino > 2, 1);
+    check("rmdir", call1(SYS_rmdir, VOLUME "/names/other"), 0);
+    call1(SYS_unlink, VOLUME "/x");
+
+    check("a hard link", call2(SYS_link, VOLUME "/names/b", VOLUME "/names/b2"), 0);
+    get_status(VOLUME "/names/b");
+    number_of_it = st.ino;
+    check("two links", st.nlink, 2);
+    check("to the same file", get_status(VOLUME "/names/b2") == 0 && st.ino == number_of_it, 1);
+    check("a link to a folder", call2(SYS_link, VOLUME "/names", VOLUME "/names2"), -NOTPERMITTED);
+    check("the first name goes", call1(SYS_unlink, VOLUME "/names/b"), 0);
+    check("the second stays", check_file(VOLUME "/names/b2", 12, 300), 0);
+    check("one link", st.nlink, 1);
+
+    check("a symbolic link", call2(SYS_symlink, "b2", VOLUME "/names/s"), 0);
+    got = trap(SYS_readlink, P(VOLUME "/names/s"), P(name), sizeof(name), 0, 0, 0);
+    check("where it leads", got == 2 && name[0] == 'b' && name[1] == '2', 1);
+    check("through it", check_file(VOLUME "/names/s", 12, 300), 0);
+    check("a FIFO", trap(SYS_mkfifo, P(VOLUME "/names/fifo"), 0600, 0, 0, 0, 0), 0);
+    check("is one", get_status(VOLUME "/names/fifo") == 0 ? st.mode : 0, 010600);
+    check("a device", trap(SYS_mknod, P(VOLUME "/names/dev"), 020600, 0x3000002, 0, 0, 0),
+          -NOTPERMITTED);
+    check("four names", count_names(VOLUME "/names"), 4);
+
+    fd = open_file(VOLUME "/names/b2", O_RDWR);
+    check("a file goes while it is open", call1(SYS_unlink, VOLUME "/names/b2"), 0);
+    check("it is read all the same", read_range(fd, 12, 0, 300), 0);
+    check("and written", write_range(fd, 12, 300, MIB, MIB), 0);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("without a link", st.nlink, 0);
+    close_file(fd);
+
+    for (int i = 0; i < 255; i++)
+        name[i] = 'n';
+    name[255] = 0;
+    fd = trap(SYS_mkdir, P(VOLUME "/long"), 0755, 0, 0, 0, 0);
+    {
+        char long_name[300] = VOLUME "/long/";
+        const unsigned long at = length_of(long_name);
+
+        for (unsigned long i = 0; i < 256; i++)
+            long_name[at + i] = i < 255 ? 'n' : 0;
+        check("a name of 255", make_file(long_name, 14, 10), 0);
+        check("is found", check_file(long_name, 14, 10), 0);
+        long_name[at + 255] = 'n';
+        long_name[at + 256] = 0;
+        check("one of 256", make_file(long_name, 14, 10), -NAMETOOLONG);
+        long_name[at + 255] = 0;
+        call1(SYS_unlink, long_name);
+        long_name[at] = (char)0xff;
+        long_name[at + 1] = 0;
+        check("a name that is not UTF-8", make_file(long_name, 14, 10), -ILSEQ);
+    }
+    call1(SYS_rmdir, VOLUME "/long");
+    call1(SYS_unlink, VOLUME "/names/d");
+    call1(SYS_unlink, VOLUME "/names/s");
+    call1(SYS_unlink, VOLUME "/names/fifo");
+    check("the folder is empty again", call1(SYS_rmdir, VOLUME "/names"), 0);
+}
+
+static void check_attributes(void)
+{
+    static const char name[] = VOLUME "/attributes";
+    long when[4] = {1000000000, 250000, 1000000001, 500000};
+    long fd;
+    long got;
+
+    make_file(name, 20, 1000);
+    check("chmod", call2(SYS_chmod, name, (void *)04711), 0);
+    check("chown", trap(SYS_chown, P(name), 501, 20, 0, 0, 0), 0);
+    check("chflags", call2(SYS_chflags, name, (void *)UF_HIDDEN), 0);
+    check("utimes", call2(SYS_utimes, name, when), 0);
+    get_status(name);
+    check("the owner", st.uid, 501);
+    check("the group", st.gid, 20);
+    check("the flags", st.flags, UF_HIDDEN);
+    check("the time of the last read", st.access.seconds, 1000000000);
+    check("the time of the last write", st.modify.seconds, 1000000001);
+    check("to the microsecond", st.modify.nanoseconds, 500000000);
+    check("it was made no later than that", st.birth.seconds, 1000000001);
+    check("chflags uchg", call2(SYS_chflags, name, (void *)UF_IMMUTABLE), 0);
+    check("a file that must not change", open_file(name, O_RDWR), -NOTPERMITTED);
+    check("nor go", call1(SYS_unlink, name), -NOTPERMITTED);
+    check("chflags again", call2(SYS_chflags, name, 0), 0);
+
+    fill(buffer, 21, 0, 100000);
+    check("a small attribute", trap(SYS_setxattr, P(name), P("small"), P(buffer), 100, 0, 0), 0);
+    check("a large one", trap(SYS_setxattr, P(name), P("large"), P(buffer), 100000, 0, 0), 0);
+    check("one that is there, as a new one",
+          trap(SYS_setxattr, P(name), P("small"), P(buffer), 100, 0, 2), -EXIST);
+    check("one that is not, as an old one",
+          trap(SYS_setxattr, P(name), P("none"), P(buffer), 100, 0, 4), -NOATTR);
+    for (int i = 0; i < 100000; i++)
+        buffer[i] = 0;
+    got = trap(SYS_getxattr, P(name), P("large"), P(buffer), 100000, 0, 0);
+    check("the large one's size", got, 100000);
+    check("and value", (long long)differences(buffer, 21, 0, 100000), 0);
+    check("their names", trap(SYS_listxattr, P(name), P(buffer), 1000, 0, 0, 0), 12);
+    check("the small one goes", trap(SYS_removexattr, P(name), P("small"), 0, 0, 0, 0), 0);
+    check("and is gone", trap(SYS_getxattr, P(name), P("small"), P(buffer), 100, 0, 0), -NOATTR);
+    fill(buffer, 22, 0, 300000);
+    check("a resource fork",
+          trap(SYS_setxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 300000, 0, 0), 0);
+    for (int i = 0; i < 300000; i++)
+        buffer[i] = 0;
+    check("is read from the middle",
+          trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 1000, 200000, 0),
+          1000);
+    check("with its contents", (long long)differences(buffer, 22, 200000, 1000), 0);
+
+    fd = open_file(name, O_RDWR);
+    write_range(fd, 20, 0, 1000, 1000);
+    close_file(fd);
+    get_status(name);
+    check("a write moves the time", st.modify.seconds > 1000000001, 1);
+    check("the file goes with its attributes", call1(SYS_unlink, name), 0);
+}
+
+/* ---- Files that are kept ---- */
+
+#define KEEP VOLUME "/keep"
+#define KEEP_FILES 700
+
+static void make_kept(void)
+{
+    long when[4] = {1111111111, 0, 1222222222, 123456};
+    char name[64];
+    long wrong = 0;
+    long fd;
+
+    call2(SYS_mkdir, KEEP, (void *)0755);
+    call2(SYS_mkdir, KEEP "/many", (void *)0711);
+    for (u64 i = 0; i < KEEP_FILES; i++)
+        wrong += make_file(path(name, KEEP "/many/", "file ", i), 100 + i, i * 37) != 0;
+    check("files to keep", wrong, 0);
+    check("a large one", make_file(KEEP "/large", 30, 20 * MIB + 77), 0);
+    fd = open_file(KEEP "/sparse", O_RDWR | O_CREAT);
+    check("one with gaps",
+          write_range(fd, 31, 7 * MIB, 7 * MIB + 100, MIB) == 0 &&
+              write_range(fd, 31, 900 * MIB, 900 * MIB + 5000, MIB) == 0,
+          1);
+    close_file(fd);
+    call2(SYS_link, KEEP "/large", KEEP "/many/linked");
+    call2(SYS_symlink, "many/linked", KEEP "/symbolic");
+    make_file(KEEP "/described", 32, 4096);
+    fill(buffer, 33, 0, 200000);
+    trap(SYS_setxattr, P(KEEP "/described"), P("one"), P(buffer), 200000, 0, 0);
+    trap(SYS_setxattr, P(KEEP "/described"), P("two"), P("2"), 1, 0, 0);
+    call2(SYS_chmod, KEEP "/described", (void *)0604);
+    trap(SYS_chown, P(KEEP "/described"), 777, 888, 0, 0, 0);
+    call2(SYS_chflags, KEEP "/described", (void *)UF_HIDDEN);
+    call2(SYS_utimes, KEEP "/described", when);
+}
+
+static void check_kept(void)
+{
+    char name[64];
+    long wrong = 0;
+    long fd;
+
+    for (u64 i = 0; i < KEEP_FILES; i++)
+        wrong += check_file(path(name, KEEP "/many/", "file ", i), 100 + i, i * 37) != 0;
+    check("the kept files", wrong, 0);
+    check("and no others", count_names(KEEP "/many"), KEEP_FILES + 1);
+    check("the large one", check_file(KEEP "/symbolic", 30, 20 * MIB + 77), 0);
+    check("under two names", st.nlink, 2);
+    fd = open_file(KEEP "/sparse", O_RDONLY);
+    check("the one with gaps",
+          read_range(fd, 31, 7 * MIB, 7 * MIB + 100) == 0 &&
+              read_range(fd, 31, 900 * MIB, 900 * MIB + 5000) == 0 &&
+              read_at(fd, buffer, MIB, 500 * MIB) == (long)MIB && not_zero(buffer, MIB) == 0,
+          1);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("its size", st.size, 900 * MIB + 5000);
+    check("its gaps have no blocks", st.blocks < 200, 1);
+    close_file(fd);
+    get_status(KEEP "/described");
+    check("the mode", st.mode, 0100604);
+    check("the owner", st.uid, 777);
+    check("the group", st.gid, 888);
+    check("the flags", st.flags, UF_HIDDEN);
+    check("the time of the last write", st.modify.seconds, 1222222222);
+    check("to the microsecond", st.modify.nanoseconds, 123456000);
+    check("its attribute",
+          trap(SYS_getxattr, P(KEEP "/described"), P("one"), P(buffer), 200000, 0, 0) == 200000 &&
+              differences(buffer, 33, 0, 200000) == 0,
+          1);
+    check("and its contents", check_file(KEEP "/described", 32, 4096), 0);
+}
+
+/* ---- Many at once ---- */
+
+static u32 dice(u32 *seed)
+{
+    *seed = *seed * 1664525u + 1013904223u;
+    return *seed >> 8;
+}
+
+#define SHARED VOLUME "/shared"
+#define SHARED_NAMES 12u
+
+/* All processes use the same few names for everything, so most calls find something else there
+ * than the one before left. Only errors that say so are right. */
+static long on_the_same_names(int me)
+{
+    u32 seed = (u32)me * 7919u + 1;
+    char a[64];
+    char b[64];
+
+    for (int i = 0; i < 400; i++) {
+        const u32 what = dice(&seed) % 10;
+        const u32 size = dice(&seed) % 60000;
+        long got = 0;
+        long fd;
+
+        path(a, SHARED, dice(&seed) % 2 ? "/one/" : "/two/", dice(&seed) % SHARED_NAMES);
+        path(b, SHARED, dice(&seed) % 2 ? "/one/" : "/two/", dice(&seed) % SHARED_NAMES);
+        switch (what) {
+        case 0:
+        case 1:
+        case 2:
+            fd = open_file(a, O_RDWR | O_CREAT);
+            got = fd;
+            if (fd >= 0) {
+                got = write_range(fd, 40, size, size + 5000, 5000);
+                if (got == 0 && what == 1)
+                    got = trap(SYS_ftruncate, fd, size, 0, 0, 0, 0);
+                if (got == 0 && what == 2)
+                    got = control(fd, dice(&seed) % 2 ? F_FULLFSYNC : F_BARRIERFSYNC, 0);
+                close_file(fd);
+            }
+            break;
+        case 3:
+            got = call1(SYS_unlink, a);
+            break;
+        case 4:
+            got = call2(SYS_rename, a, b);
+            break;
+        case 5:
+            got = rename_with(a, b, RENAME_SWAP);
+            break;
+        case 6:
+            got = call2(SYS_link, a, b);
+            break;
+        case 7:
+            got = trap(SYS_mkdir, P(a), 0755, 0, 0, 0, 0);
+            break;
+        case 8:
+            got = call1(SYS_rmdir, a);
+            break;
+        default:
+            /* Every byte is what one of them wrote there, or zero. */
+            fd = open_file(a, O_RDONLY);
+            got = fd;
+            if (fd >= 0) {
+                const long n = read_at(fd, buffer, 70000, 0);
+
+                got = n < 0 ? n : 0;
+                for (long at = 0; at < n; at++) {
+                    if (buffer[at] != 0 && buffer[at] != byte_of(40, (u64)at))
+                        got = -3000;
+                }
+                close_file(fd);
+            }
+            break;
+        }
+        if (got < 0 && got != -NOENT && got != -EXIST && got != -ISDIR && got != -NOTEMPTY &&
+            got != -NOTDIR && got != -NOTPERMITTED && got != -INVAL) {
+            say("apfswrite: operation ");
+            say_number(what);
+            say(" on ");
+            say(a);
+            say("\n");
+            return got;
+        }
+    }
+    return 0;
+}
+
+static long in_a_folder_each(int me)
+{
+    char folder[64];
+    char name[80];
+    long wrong = 0;
+
+    path(folder, SHARED "/", "own ", (u64)me);
+    if (trap(SYS_mkdir, P(folder), 0755, 0, 0, 0, 0) != 0)
+        return -1;
+    for (u64 round = 0; round < 3; round++) {
+        for (u64 i = 0; i < 100; i++)
+            wrong += make_file(path(name, folder, "/", i), i + round, 3000 + i * 100) != 0;
+        for (u64 i = 0; i < 100; i++)
+            wrong += check_file(path(name, folder, "/", i), i + round, 3000 + i * 100) != 0;
+        wrong += count_names(folder) != 100;
+        for (u64 i = 0; i < 100; i++)
+            wrong += call1(SYS_unlink, path(name, folder, "/", i)) != 0;
+    }
+    wrong += call1(SYS_rmdir, folder) != 0;
+    return wrong;
+}
+
+/* Each has every fourth piece of one file, in memory and with read and write. */
+static long in_one_file(int me)
+{
+    const u64 piece = 10000;
+    const long fd = open_file(SHARED "/file", O_RDWR | O_CREAT);
+    long wrong = 0;
+
+    if (fd < 0)
+        return fd;
+    for (u64 i = (u64)me; i < 400; i += 4)
+        wrong += write_range(fd, 41, i * piece, (i + 1) * piece, piece) != 0;
+    for (u64 i = (u64)me; i < 400; i += 4)
+        wrong += read_range(fd, 41, i * piece, (i + 1) * piece) != 0;
+    close_file(fd);
+    return wrong;
+}
+
+static void check_together(void)
+{
+    call2(SYS_mkdir, SHARED, (void *)0755);
+    call2(SYS_mkdir, SHARED "/one", (void *)0755);
+    call2(SYS_mkdir, SHARED "/two", (void *)0755);
+    check("four processes in four folders", in_parallel(4, in_a_folder_each), 0);
+    check("four in one file", in_parallel(4, in_one_file), 0);
+    check("which is whole", check_file(SHARED "/file", 41, 4000000), 0);
+    check("six on the same names", in_parallel(6, on_the_same_names), 0);
+}
+
+/* ---- Speed ---- */
+
+static void speed(const char *what, u64 amount, const char *unit, u64 since)
+{
+    const u64 took = microseconds() - since;
+
+    say("apfswrite: speed: ");
+    say(what);
+    say(": ");
+    say_number((long long)(amount * 1000000 / (took == 0 ? 1 : took)));
+    say(unit);
+    say("\n");
+}
+
+static void measure(void)
+{
+    char name[64];
+    long wrong = 0;
+    u64 start = microseconds();
+    u32 seed = 5;
+    long fd = open_file(VOLUME "/speed", O_RDWR | O_CREAT);
+
+    fill(buffer, 50, 0, MIB);
+    for (u64 i = 0; i < 64; i++)
+        wrong += write_at(fd, buffer, MIB, i * MIB) != (long)MIB;
+    control(fd, F_FULLFSYNC, 0);
+    speed("write 64 MiB in a row", 64, " MiB/s", start);
+    start = microseconds();
+    for (int i = 0; i < 2000; i++)
+        wrong += write_at(fd, buffer, 4096, dice(&seed) % 16384 * 4096ull) != 4096;
+    control(fd, F_FULLFSYNC, 0);
+    speed("write 2000 blocks at random", 2000, " a second", start);
+    close_file(fd);
+    wrong += unmount_volume() != 0;
+    start = microseconds();
+    wrong += mount_volume(0) != 0;
+    say("apfswrite: speed: mount: ");
+    say_number((long long)(microseconds() - start));
+    say(" us\n");
+    fd = open_file(VOLUME "/speed", O_RDWR);
+    start = microseconds();
+    for (int i = 0; i < 2000; i++)
+        wrong += read_at(fd, buffer, 4096, dice(&seed) % 16384 * 4096ull) != 4096;
+    speed("read 2000 blocks at random", 2000, " a second", start);
+    close_file(fd);
+    wrong += unmount_volume() != 0;
+    wrong += mount_volume(0) != 0;
+    fd = open_file(VOLUME "/speed", O_RDWR);
+    start = microseconds();
+    for (u64 i = 0; i < 64; i++)
+        wrong += read_at(fd, buffer, MIB, i * MIB) != (long)MIB;
+    speed("read 64 MiB in a row", 64, " MiB/s", start);
+    start = microseconds();
+    for (int i = 0; i < 100; i++) {
+        wrong += write_at(fd, buffer, 4096, (u64)i * 4096) != 4096;
+        wrong += trap(SYS_fsync, fd, 0, 0, 0, 0, 0) != 0;
+    }
+    speed("fsync", 100, " a second", start);
+    start = microseconds();
+    for (int i = 0; i < 100; i++) {
+        wrong += write_at(fd, buffer, 4096, (u64)i * 4096) != 4096;
+        wrong += control(fd, F_FULLFSYNC, 0) != 0;
+    }
+    speed("F_FULLFSYNC", 100, " a second", start);
+    close_file(fd);
+    wrong += call1(SYS_unlink, VOLUME "/speed") != 0;
+
+    /* A second lot in the same folder takes no longer than the first did. */
+    call2(SYS_mkdir, VOLUME "/lots", (void *)0755);
+    for (u64 lot = 0; lot < 4; lot++) {
+        start = microseconds();
+        for (u64 i = lot * 1500; i < (lot + 1) * 1500; i++)
+            wrong += make_file(path(name, VOLUME "/lots/", "", i), i, 1000) != 0;
+        speed("make files of 1000 bytes", 1500, " a second", start);
+    }
+    start = microseconds();
+    trap(SYS_sync, 0, 0, 0, 0, 0, 0);
+    speed("sync after that", 1, " a second", start);
+    for (u64 lot = 0; lot < 4; lot++) {
+        start = microseconds();
+        for (u64 i = lot * 1500; i < (lot + 1) * 1500; i++)
+            wrong += call1(SYS_unlink, path(name, VOLUME "/lots/", "", i)) != 0;
+        speed("delete them", 1500, " a second", start);
+    }
+    wrong += call1(SYS_rmdir, VOLUME "/lots") != 0;
+    check("nothing went wrong while that was measured", wrong, 0);
+}
+
+/* ---- The power cut ---- */
+
+#define CUT VOLUME "/cut"
+
+/* What a file of the generation `n` says of itself, in front of its contents. */
+struct stamp {
+    u64 n;
+    u64 size;
+};
+
+static u64 stamped_size(u64 n)
+{
+    return 16 + n * 7919 % 90000;
+}
+
+static long write_stamped(const char *name, u64 n)
+{
+    const struct stamp stamp = {n, stamped_size(n)};
+    const long fd = open_file(name, O_RDWR | O_CREAT | O_TRUNC);
+    long error;
+
+    if (fd < 0)
+        return fd;
+    error = write_at(fd, &stamp, sizeof(stamp), 0) == sizeof(stamp) ? 0 : -1;
+    if (error == 0)
+        error = write_range(fd, n, sizeof(stamp), stamp.size, MIB);
+    if (error == 0)
+        error = control(fd, F_FULLFSYNC, 0);
+    close_file(fd);
+    return error;
+}
+
+/* Replaces a file by a newer one, always the whole of it. */
+static long replaces(void)
+{
+    long error = 0;
+
+    for (u64 n = 1; error == 0; n++) {
+        error = write_stamped(CUT "/new", n);
+        if (error == 0)
+            error = call2(SYS_rename, CUT "/new", CUT "/whole");
+        /* From here on the older one must never come back. */
+        if (error == 0)
+            error = write_stamped(CUT "/count", n);
+    }
+    return error;
+}
+
+/* Adds to a file that is synced each time, and says in another how much is certain. */
+static long appends(void)
+{
+    const long fd = open_file(CUT "/log", O_RDWR | O_CREAT);
+    const long certain = open_file(CUT "/certain", O_RDWR | O_CREAT);
+    long error = 0;
+
+    for (u64 at = 0; error == 0; at += 777) {
+        error = write_range(fd, 60, at, at + 777, 777);
+        if (error == 0)
+            error = control(fd, F_FULLFSYNC, 0);
+        if (error == 0 && write_at(certain, &at, sizeof(at), 0) != sizeof(at))
+            error = -1;
+        if (error == 0)
+            error = control(certain, F_FULLFSYNC, 0);
+    }
+    return error;
+}
+
+/* Makes, changes and deletes files without a sync. */
+static long churns(int me)
+{
+    char a[64];
+    char b[64];
+    u32 seed = (u32)me;
+    long error = 0;
+
+    while (error == 0) {
+        const u32 size = dice(&seed) % 50000;
+        long fd;
+
+        path(a, CUT "/churn/", me == 0 ? "a" : "b", dice(&seed) % 40);
+        path(b, CUT "/churn/", me == 0 ? "a" : "b", dice(&seed) % 40);
+        switch (dice(&seed) % 4) {
+        case 0:
+            error = call1(SYS_unlink, a);
+            break;
+        case 1:
+            error = call2(SYS_rename, a, b);
+            break;
+        default:
+            fd = open_file(a, O_RDWR | O_CREAT);
+            error = fd;
+            if (fd >= 0) {
+                error = write_range(fd, 61, size, size + 20000, 20000);
+                if (error == 0 && dice(&seed) % 2)
+                    error = trap(SYS_ftruncate, fd, size + 100, 0, 0, 0, 0);
+                close_file(fd);
+            }
+            break;
+        }
+        if (error == -NOENT)
+            error = 0;
+        if (error > 0)
+            error = 0;
+    }
+    return error;
+}
+
+static long writes_until_the_end(int me)
+{
+    return me == 0 ? replaces() : me == 1 ? appends() : churns(me - 2);
+}
+
+static long read_stamp(const char *name, struct stamp *stamp)
+{
+    const long fd = open_file(name, O_RDONLY);
+    long wrong;
+
+    if (fd < 0)
+        return fd;
+    wrong = read_at(fd, stamp, sizeof(*stamp), 0) != sizeof(*stamp) ? -1 : 0;
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    if (wrong == 0 && (stamp->size != stamped_size(stamp->n) || (u64)st.size != stamp->size))
+        wrong = -2;
+    if (wrong == 0)
+        wrong = read_range(fd, stamp->n, sizeof(*stamp), stamp->size);
+    close_file(fd);
+    return wrong;
+}
+
+static void check_cut(void)
+{
+    struct stamp whole = {0, 0};
+    struct stamp count = {0, 0};
+    char name[64];
+    u64 certain = 0;
+    long wrong = 0;
+    long long size;
+    long fd;
+
+    check("the file that was replaced is whole", read_stamp(CUT "/whole", &whole), 0);
+    /* The count is written over in place, so the cut may have hit it. */
+    if (read_stamp(CUT "/count", &count) == 0)
+        check("and not an older one", whole.n >= count.n, 1);
+    say("apfswrite: generation ");
+    say_number((long long)whole.n);
+    say("\n");
+    fd = open_file(CUT "/certain", O_RDONLY);
+    check("how much of the log is certain", read_at(fd, &certain, 8, 0), 8);
+    close_file(fd);
+    get_status(CUT "/log");
+    size = st.size;
+    check("the log has that", size >= (long long)certain + 777, 1);
+    fd = open_file(CUT "/log", O_RDONLY);
+    check("and only what was written", read_range(fd, 60, 0, (u64)size), 0);
+    close_file(fd);
+    for (u64 i = 0; i < 80; i++) {
+        long n;
+
+        fd = open_file(path(name, CUT "/churn/", i < 40 ? "a" : "b", i % 40), O_RDONLY);
+        if (fd < 0) {
+            wrong += fd != -NOENT;
+            continue;
+        }
+        n = read_at(fd, buffer, 100000, 0);
+        wrong += n < 0;
+        for (long at = 0; at < n; at++) {
+            if (buffer[at] != 0 && buffer[at] != byte_of(61, (u64)at)) {
+                wrong++;
+                break;
+            }
+        }
+        close_file(fd);
+    }
+    check("no file has what nobody wrote", wrong, 0);
+}
+
+/* ---- The starts ---- */
+
+static void check_mounts(void)
+{
+    long fd;
+
+    check("the volume is mounted read-only", mount_volume(MNT_RDONLY), 0);
+    check("nothing can be made on it", open_file(VOLUME "/x", O_RDWR | O_CREAT), -ROFS);
+    check("mount -u -w", mount_volume(MNT_UPDATE), 0);
+    check("now it can", make_file(VOLUME "/x", 1, 5000), 0);
+    fd = open_file(VOLUME "/x", O_RDWR);
+    check("mount -u -r with a file open for writing", mount_volume(MNT_UPDATE | MNT_RDONLY), -BUSY);
+    check("which goes on", write_range(fd, 1, 5000, 9000, 4000), 0);
+    close_file(fd);
+    check("mount -u -r", mount_volume(MNT_UPDATE | MNT_RDONLY), 0);
+    check("the file is there", check_file(VOLUME "/x", 1, 9000), 0);
+    check("it cannot be written to", open_file(VOLUME "/x", O_RDWR), -ROFS);
+    check("mount -u -w again", mount_volume(MNT_UPDATE), 0);
+    check("the file goes", call1(SYS_unlink, VOLUME "/x"), 0);
+    check("unmount", unmount_volume(), 0);
+    check("mount", mount_volume(0), 0);
+    check("the file stayed away", get_status(VOLUME "/x"), -NOENT);
+    call2(SYS_statfs64, VOLUME, &volume);
+    check("statfs: the blocks' size", volume.block_size, 4096);
+    check("statfs: the size of a transfer", volume.io_size, 2097152);
+}
+
+/* The volume the program is on: it was mounted read-only, and becomes writable like any other. */
+static void check_root(int first)
+{
+    static const char *const device = "/dev/disk0";
+
+    check("mount -u -w /", trap(SYS_mount, P("apfs"), P("/"), MNT_UPDATE, P(&device), 0, 0), 0);
+    if (first)
+        check("a file on the root", make_file("/kept", 70, 100000), 0);
+    else
+        check("the file on the root", check_file("/kept", 70, 100000), 0);
+}
+
+static int finish(void)
+{
+    if (failures == 0)
+        say("apfswrite: all checks passed\n");
+    return failures == 0 ? 42 : 44;
+}
+
+static int restart(void)
+{
+    const int result = finish();
+
+    if (result != 42)
+        return result;
+    trap(SYS_reboot, 0, 0, 0, 0, 0, 0);
+    rest(60000000);
+    return 44;
+}
+
+int t0_main(long *stack)
+{
+    long started;
+
+    (void)stack;
+    if (t0_open("/dev/console", O_RDWR, 0) != 0 || trap(41, 0, 0, 0, 0, 0, 0) != 1)
+        return 43;
+    trap(41, 0, 0, 0, 0, 0, 0);
+    say("apfswrite: begin\n");
+    if (mount_volume(0) != 0) {
+        check("the volume is mounted", 0, 1);
+        return 44;
+    }
+    started = get_status(VOLUME "/started twice") == 0  ? 3
+              : get_status(VOLUME "/started once") == 0 ? 2
+                                                        : 1;
+    say("apfswrite: start ");
+    say_number(started);
+    say("\n");
+    check_root(started == 1);
+    if (started == 1) {
+        check("unmount", unmount_volume(), 0);
+        check_mounts();
+        check_contents();
+        check_names();
+        check_attributes();
+        check_space();
+        make_kept();
+        check("a mark for the next start", make_file(VOLUME "/started once", 0, 0), 0);
+        return restart();
+    }
+    check_kept();
+    if (started == 2) {
+        measure();
+        check_together();
+        call2(SYS_mkdir, CUT, (void *)0755);
+        call2(SYS_mkdir, CUT "/churn", (void *)0755);
+        check("a mark for the next start", make_file(VOLUME "/started twice", 0, 0), 0);
+        trap(SYS_sync, 0, 0, 0, 0, 0, 0);
+        if (trap(SYS_getpid, 0, 0, 0, 0, 0, 0) == 1 && finish() == 42) {
+            const long child = trap(SYS_fork, 0, 0, 0, 0, 0, 0);
+
+            if (child >= 0 && trap(SYS_getpid, 0, 0, 0, 0, 0, 0) != 1) {
+                check("they only stop with the machine", in_parallel(4, writes_until_the_end), -1);
+                return 0;
+            }
+            rest(12000000);
+            say("apfswrite: now the power goes\n");
+            rest(600000000);
+        }
+        return 44;
+    }
+    check_cut();
+    return restart();
+}
