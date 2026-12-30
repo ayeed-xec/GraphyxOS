@@ -19,7 +19,8 @@ enum ws_send_result {
     WS_SEND_GONE, // the client is dead; ws_server_disconnect follows
 };
 
-// No callback may call back into the server.
+// No callback may call back into the server. send may not be NULL: ws_server_create refuses a
+// host without it, since the server has no other way to reach a client.
 struct ws_server_host {
     void *context;
     enum ws_send_result (*send)(void *context, ws_client_id client, const void *bytes,
