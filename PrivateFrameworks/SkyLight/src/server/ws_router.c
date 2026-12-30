@@ -579,8 +579,17 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                 return WS_OK;
             if (router->held == 0) {
                 hover_update(router, time_ns, modifiers, front_to_back, count);
-                ws_window_id window = router->hover.window;
-                ws_client_id client = router->hover.client;
+                // The press target comes from the hit test, not from hover: a client that
+                // hung with a full queue kept its ENTERED out, yet a click on it activates
+                // it and its capture, drag and release all belong to the window under the
+                // pointer.
+                const struct ws_target *t =
+                    router->pointer_valid
+                        ? target_at(front_to_back, count, router->px, router->py)
+                        : NULL;
+                ws_window_id window = t != NULL ? t->window : 0;
+                ws_client_id client = t != NULL ? t->client : 0;
+                struct ws_rect bounds = t != NULL ? t->bounds : (struct ws_rect){0, 0, 0, 0};
                 if (window != 0 && router->active != client) {
                     struct ws_event act = {0};
                     act.modifiers = modifiers;
@@ -595,7 +604,7 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                     }
                     router->active = client;
                 }
-                start_down(router, b, input, window, client, router->hover.bounds);
+                start_down(router, b, input, window, client, bounds);
                 router->capture_button = b;
                 router->capture_window = st->sent ? window : 0;
                 router->capture_client = st->sent ? client : 0;

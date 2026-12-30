@@ -60,8 +60,10 @@ void ws_router_destroy(struct ws_router *router);
 //     mouse; a change of window sends EXITED to the old one, then ENTERED to the new one,
 //     before the MOVED that caused it; none while a button is held. The pointer starts at
 //     0, 0 and is over no window until the first POINTER;
-//   - the first button down captures: until every button is up, all pointer, button and
-//     scroll events go to that window, also outside its bounds, and moves are DRAGGED,
+//   - the first button down captures: its window is the one the hit test gives under the
+//     pointer, even when that window's ENTERED could not be queued (hover is then none),
+//     and the activation below is named after it; until every button is up, all pointer,
+//     button and scroll events go to that window, also outside its bounds, and moves are DRAGGED,
 //     with the button that began the capture. A down on no window captures "nothing", its
 //     drag and up go nowhere, and the active client stays. After the UP that ends a capture
 //     come the EXITED and ENTERED that are due, with its time;

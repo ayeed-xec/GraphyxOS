@@ -168,7 +168,9 @@ window's square bounds.
 events wait in that client's queue until it takes them.
 
 - Input is delivered when it comes, not at the refresh (claim 42), with the device's time.
-- The first press captures the pointer for its window until all buttons are up.
+- The first press captures the pointer for its window until all buttons are up. That window
+  comes from the hit test, not from hover, so a hung client whose ENTERED could not be queued
+  is still activated and gets the press, its drag and its release.
 - Clicks are counted in the server (claim 40). The count of a release after a drag is 0. A
   press held long without moving keeps its count, a choice where the evidence is open.
 - Focus is in two steps: the server knows the active client, the client says which of its

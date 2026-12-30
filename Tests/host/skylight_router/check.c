@@ -1070,6 +1070,59 @@ static void test_alloc_failures(void)
     CHECK(completed);
 }
 
+// A click whose ENTERED could not be queued (the client under the pointer hung with a full
+// queue) still takes its window from the hit test: it activates that client, and keys go
+// to it; capture, drag and release follow the same window.
+static void test_press_full_queue_target(void)
+{
+    struct ws_router_config cfg = {0, 0, 4};
+    struct ws_router *r = ws_router_create(&cfg);
+    CHECK(r != NULL);
+    struct ws_target ts[2] = {{1, 1, R1, false}, {2, 2, R2, false}};
+    struct ws_event ev[16];
+    struct ws_input in;
+    CHECK(ws_router_set_key_window(r, 2, 2) == WS_OK);
+    CHECK(ws_router_activate(r, 1, ms(1)) == WS_OK);
+    in = ptr(10, 10, 10, 10, ms(2));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    drain(r, 1, ev, 16);
+    CHECK(ws_router_activate(r, 2, ms(3)) == WS_OK);
+    for (int i = 0; i < 4; i++) {
+        in = mods((uint32_t)(i + 1), 0x99, ms(4 + (uint64_t)i));
+        CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    }
+    CHECK(ws_router_activate(r, 1, ms(10)) == WS_OK);
+    in = ptr(210, 10, 200, 0, ms(20));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    // ENTERED to window 2 was dropped; click it and hold, drag and release.
+    in = btn(0, 1, ms(30));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    CHECK(ws_router_active(r) == 2);
+    in = ptr(220, 20, 10, 10, ms(40));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    in = btn(0, 0, ms(50));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    int n = drain(r, 1, ev, 16);
+    CHECK(n > 0);
+    CHECK(ws_router_pending(r, 1) == 0);
+    n = drain(r, 2, ev, 16);
+    for (int i = 0; i < n; i++) {
+        if (ev[i].type == WS_EVENT_MOUSE_DOWN || ev[i].type == WS_EVENT_MOUSE_UP ||
+            ev[i].type == WS_EVENT_MOUSE_DRAGGED)
+            CHECK(ev[i].window == 2);
+    }
+    in = key(1, 0x1f, ms(60));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    in = key(0, 0x1f, ms(70));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    CHECK(ws_router_pending(r, 1) == 0);
+    n = drain(r, 2, ev, 16);
+    CHECK(n == 2);
+    CHECK(ev[0].type == WS_EVENT_KEY_DOWN && ev[0].key_code == 0x1f && ev[0].window == 2);
+    CHECK(ev[1].type == WS_EVENT_KEY_UP && ev[1].key_code == 0x1f && ev[1].window == 2);
+    ws_router_destroy(r);
+}
+
 int main(void)
 {
     test_click_counts();
@@ -1093,6 +1146,7 @@ int main(void)
     test_scroll_capture();
     test_activate();
     test_defaults();
+    test_press_full_queue_target();
     test_alloc_failures();
     printf("skylight_router: %d checks, 0 failed\n", checks);
     return 0;
