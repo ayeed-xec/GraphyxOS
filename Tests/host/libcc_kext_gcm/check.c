@@ -412,9 +412,9 @@ static void test_text_limit(void)
 int ccaes_ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
                         unsigned char *counter, size_t nblocks, const void *in, void *out,
                         int decrypt, unsigned char *keystream) __attribute__((weak));
-#endif
 
 #define GNI_MAX_BLOCKS 40
+#define GNI_CHECKS 39
 static int gcm_ni_checks;
 static uint32_t gni_rng = 0x2545f491u;
 
@@ -664,7 +664,6 @@ static void gni_mode_inplace(void)
 
 static void test_gcm_ni_kernel(void)
 {
-#if defined(__x86_64__) || defined(__i386__)
     static const size_t blocks[] = {8, 9, 15, 16, 23, 24, 31, 39};
     char what[96];
 
@@ -690,8 +689,12 @@ static void test_gcm_ni_kernel(void)
     gni_call_case("fused gcm kernel: counter ends at 2^32-1, 8 blocks", 16, 8, 0, 0, 0xfffffff7u);
     gni_reject_cases();
     gni_mode_inplace();
-#endif
+    if (gcm_ni_checks != GNI_CHECKS) {
+        fprintf(stderr, "  expected %d fused kernel checks, ran %d\n", GNI_CHECKS, gcm_ni_checks);
+        failed++;
+    }
 }
+#endif
 
 int main(void)
 {
@@ -734,12 +737,21 @@ int main(void)
     test_long_message();
     test_reset_without_key();
     test_text_limit();
-    test_gcm_ni_kernel();
-
-    if (passed + failed != 70 + gcm_ni_checks) {
-        fprintf(stderr, "  expected %d checks, ran %d\n", 70 + gcm_ni_checks, passed + failed);
+    if (passed + failed != 70) {
+        fprintf(stderr, "  expected 70 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);
+
+    /* Counted apart: not every host has the kernel, and the line above is the suite's. */
+#if defined(__x86_64__) || defined(__i386__)
+    const int before = failed;
+
+    test_gcm_ni_kernel();
+    if (gcm_ni_checks > 0) {
+        printf("libcc_kext_gcm: fused kernel: %d checks, %d failed\n", gcm_ni_checks,
+               failed - before);
+    }
+#endif
     return failed != 0;
 }
