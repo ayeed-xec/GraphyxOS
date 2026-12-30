@@ -45,7 +45,7 @@ programs()
 		-include programs.h)
 	objects "$out/tests" "${tests[@]}"
 	# One of them checks that the headers serve C++. Nothing of it needs watching.
-	flags=(clang++ -O1 "${common[@]:1}" -w -fno-exceptions -I"$suite/shim/cxx"
+	flags=("$(command -v clang++ || echo clang)" -O1 "${common[@]:1}" -w -fno-exceptions -I"$suite/shim/cxx"
 		"${paths[@]}" -I"$programs/util" -I"$programs/test")
 	objects "$out/tests" "$programs/CommonCrypto/CommonCPP.cpp"
 	"$@" "${common[@]}" -Wall -Wextra "${paths[@]}" -I"$programs/util" -I"$programs/test" \
