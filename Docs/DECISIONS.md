@@ -7361,13 +7361,22 @@ value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
   members it calls. None of them calls it, so there is no cycle and no upward link; libSystem
   reexports it through `requiredlibs`, which names it already.
 - libcorecrypto keeps every name it exports; CommonCrypto exports the published list
-  (`exports.exp-in`) less what is missing, and a gate compares the dylib with the record.
-- The published code changes in six places, each a patch with its reason: errors of the
+  (`exports.exp-in`) less what is missing, and `forge test libcommonCrypto_dylib` compares the dylib
+  with the record (`Docs/spec/libcommonCrypto-exports.md`).
+- Its version is 65535.0.0. The project's, 600035, does not fit the 16 bits a Mach-O file has
+  for it, and Apple's published linker then writes the largest number that does.
+- `memcpy()` and `assert()` come from headers some files do not include; the build adds them
+  with `-include`, as the headers of our libcorecrypto do not carry a C library's.
+- The published code changes in twelve places, each a patch with its reason: errors of the
   number arithmetic reach the caller (0001); buffers with private values are wiped before they
   are given back (0002); EC key diversification is left out (0003); a SHA-3 HMAC does not write
   past the public `CCHmacContext` (0004); releasing an EC key that was never made is no crash
   (0005); an operation that needs a private key refuses a public one instead of reading past
-  it (0006).
+  it (0006). A fuzzer that calls a cryptor in any order (`Tests/host/libcommonCrypto/fuzz.c`)
+  found the rest: `kCCBoth` read past two tables (0007); CCM took a nonce and a tag longer than
+  their fields (0008); a cryptor that could not be made was freed by fields never written
+  (0009); GCM's functions ran on cryptors of other modes (0010); padding ran on modes it is not
+  for (0011); ciphertext stealing wrote past the buffer of held blocks (0012).
 - `CCCKG2*` and `CCECCryptorTwinDiversify*` are not exported at all. A program that needs one
   fails to bind by name instead of getting an error that looks like an answer.
 

@@ -10,7 +10,7 @@ CommonCrypto callers in this tree and from public standards. The design
 record is ADR-340, amended for the symmetric modes by ADR-341 and for the public-key
 part and the library by ADR-350 to ADR-356, in
 [Docs/DECISIONS.md](../DECISIONS.md); its summary and trade-offs are in
-[Design](#design) below. Groups A and B are done, Group C is in work.
+[Design](#design) below. Groups A, B and C are done.
 
 The 2026-12-22 owner request in `Docs/STATUS.md` is still the starting list,
 but a fresh scan of the callers found three things it does not say:
@@ -204,7 +204,7 @@ Constraints that shape the design:
 flowchart LR
   subgraph Userland
     CC["libcommonCrypto<br/>(CommonCryptor, CommonKeyDerivation, CommonCMAC, ...)"]
-    DYL["libcommonCrypto.dylib<br/>(Group C: install name, reexported by libSystem)"]
+    DYL["libcommonCrypto.dylib<br/>(reexported by libSystem)"]
   end
   subgraph libcc_kext
     Compat["src/compat/commoncrypto_compat.c<br/>Group A wrappers + private headers"]
@@ -263,11 +263,10 @@ published answers.
   OFB and CTR for every block cipher, streaming CCM, and `ccmode_factory.h`.
   Rollback: revert; the bridge has no user yet, but the kernel faults listed in
   ADR-341 come back with it.
-- Group C: `ccz` allocating big-number class over `ccn`, then DH, EC, RSA
-  and hash-to-curve adapters; then build the dylib with install name
-  `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem, and
-  boot `smoke-userland.sh` on both targets. The number, DH, EC and RSA code is done, and so
-  is everything else the sources call; the dylib comes next.
+- Group C (done): the `ccz` allocating big-number class over `ccn`, DH, EC, RSA and
+  hash-to-curve; then `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem
+  (`Docs/spec/libcommonCrypto-exports.md`), and `/bin/commoncrypto` in the image that
+  `Tests/boot/smoke-userland.sh` boots on both.
 - Blocked permanently until a public specification exists: `ccckg2`,
   `CCECCryptorTwinDiversify*`.
 

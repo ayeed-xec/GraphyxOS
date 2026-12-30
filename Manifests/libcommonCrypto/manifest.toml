@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libcommonCrypto.dylib: Apple's published CommonCrypto on our own corecrypto
+# (Kernel/libcc_kext, as libcorecrypto.dylib). ADR-356; the series in
+# Manifests/libcommonCrypto/patches gives the reason for each change. Two parts of
+# the public interface are missing, and are not exported: CommonCollabKeyGen.c
+# (CCCKG*, no public text defines what it calls) and EC twin diversification.
+# Docs/spec/libcommonCrypto-exports.md has their names.
+
+name    = "libcommonCrypto"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "dylib"
+
+source_root = "Libraries/libcommonCrypto"
+
+sources = [
+    "lib/CommonBigNum.c",
+    "lib/CommonCMAC.c",
+    "lib/CommonCryptor.c",
+    "lib/CommonCryptorChaCha20.c",
+    "lib/CommonCryptorChaCha20Poly1305.c",
+    "lib/CommonCryptorDES.c",
+    "lib/CommonCryptorGCM.c",
+    "lib/CommonDH.c",
+    "lib/CommonDigest.c",
+    "lib/CommonECCryptor.c",
+    "lib/CommonHMAC.c",
+    "lib/CommonKeyDerivation.c",
+    "lib/CommonKeyDerivationSPI.c",
+    "lib/CommonRSACryptor.c",
+    "lib/CommonRandom.c",
+    "lib/CommonSymmetricKeywrap.c",
+    "lib/ccDispatch.c",
+    "lib/ccGlobals.c",
+    "lib/corecryptoSymmetricBridge.c",
+    "lib/timingsafe_bcmp.c",
+    "libcn/CommonBaseXX.c",
+    "libcn/CommonBuffering.c",
+    "libcn/CommonCRC.c",
+    "libcn/adler32.c",
+    "libcn/crc16-a.c",
+    "libcn/crc16-b.c",
+    "libcn/crc16-ccitt-false.c",
+    "libcn/crc16-ccitt-true.c",
+    "libcn/crc16-dect-r.c",
+    "libcn/crc16-dect-x.c",
+    "libcn/crc16-icode.c",
+    "libcn/crc16-usb.c",
+    "libcn/crc16-verifone.c",
+    "libcn/crc16-xmodem.c",
+    "libcn/crc16.c",
+    "libcn/crc32-bzip2.c",
+    "libcn/crc32-castagnoli.c",
+    "libcn/crc32-mpeg-2.c",
+    "libcn/crc32-posix.c",
+    "libcn/crc32-xfer.c",
+    "libcn/crc32.c",
+    "libcn/crc64-ecma-182.c",
+    "libcn/crc8-icode.c",
+    "libcn/crc8-itu.c",
+    "libcn/crc8-rohc.c",
+    "libcn/crc8-wcdma.c",
+    "libcn/crc8.c",
+    "libcn/gen_std_crc_table.c",
+    "libcn/normal_crc.c",
+    "libcn/reflect.c",
+    "libcn/reverse_crc.c",
+    "libcn/reverse_poly.c",
+]
+
+install_name          = "/usr/lib/system/libcommonCrypto.dylib"
+# The project is version 600035, which does not fit the 16 bits a Mach-O file has
+# for it; Apple's linker then writes the largest number that does.
+current_version       = "65535.0.0"
+compatibility_version = "1.0.0"
+umbrella              = "System"
+exported_symbols      = ["Manifests/libcommonCrypto/exports.txt"]
+
+include_dirs    = ["lib", "libcn"]
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# As the Release configuration of CommonCrypto.xcodeproj has them, and the headers
+# of memcpy() and assert(), which some files use without including one.
+[flags.x86_64-graphyx]
+cflags = [
+    "-std=gnu99", "-Os", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
+    "-include", "string.h", "-include", "assert.h",
+    "-DCORECRYPTO_DONOT_USE_TRANSPARENT_UNION=1",
+    "-Werror=vla", "-Werror=implicit-function-declaration",
+    "-Werror=incompatible-pointer-types", "-Werror=int-conversion",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-std=gnu99", "-Os", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
+    "-include", "string.h", "-include", "assert.h",
+    "-DCORECRYPTO_DONOT_USE_TRANSPARENT_UNION=1",
+    "-Werror=vla", "-Werror=implicit-function-declaration",
+    "-Werror=incompatible-pointer-types", "-Werror=int-conversion",
+]
+
+[exports]
+libs = ["libcommonCrypto.dylib"]
+
+[deps]
+internal = [
+    "xnu-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "AppleFeatures",
+    "Libc-headers",
+    "dyld-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libsyscall-headers",
+    "libdispatch-headers",
+    "libplatform-headers",
+    "libSystem-headers",
+    "libsystem_trace-headers",
+    "CarbonHeaders-headers",
+    "libcommonCrypto-headers",
+    "libcorecrypto",
+    "compiler-rt",
+    "libdyld",
+    "libplatform",
+    "libmalloc",
+    "Libc",
+    "libsyscall",
+    "libdispatch",
+    "libsystem_trace",
+]
