@@ -190,7 +190,7 @@ int main(int argc, char **argv)
         codes[code == APFS_CHECK_CLEAN ? 0 : code == APFS_CHECK_DAMAGED ? 1 : 2]++;
         if ((code != APFS_CHECK_CLEAN && code != APFS_CHECK_DAMAGED && code != APFS_CHECK_LOCKED &&
              code != APFS_CHECK_UNAVAILABLE) ||
-            (code == APFS_CHECK_CLEAN && !readable(result.xid))) {
+            (code == APFS_CHECK_CLEAN && result.repairs == 0 && !readable(result.xid))) {
             fprintf(stderr, "fuzz: seed %lu round %lu: exit %d, and the library says %d\n", seed,
                     round, code, library_error);
             for (uint32_t i = 0; i < changed; i++) {

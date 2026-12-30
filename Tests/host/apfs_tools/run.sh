@@ -129,7 +129,7 @@ result "nothing of that wrote" "$status"
 
 # --- new containers ---
 made=()
-sound() { # sound <image> [-]: with - it is too large for the inspector
+sound() { # sound <image> [-]: with - it is not for the inspector
 	"$fsck" -W -n "$1" >"${1%.raw}.ours" 2>&1 || {
 		cat "${1%.raw}.ours"
 		return 1
@@ -137,10 +137,11 @@ sound() { # sound <image> [-]: with - it is too large for the inspector
 	[ $# -eq 2 ] || "$dir/inspected" "$1"
 }
 fresh() { # fresh <name> <MiB> [option]...
-	local image=$dir/$1.raw size=$2 status=0
+	local image=$dir/$1.raw size=$2 status=0 inspector=()
+	case $1 in blocks*) inspector=(-) ;; esac # it knows blocks of 4096 bytes only
 	shift 2
 	truncate_to "$image" "$size"
-	"$newfs" "$@" "$image" && sound "$image" || status=1
+	"$newfs" "$@" "$image" && sound "$image" "${inspector[@]+"${inspector[@]}"}" || status=1
 	result "$(basename "$image" .raw)" "$status"
 	made+=("$image")
 }
@@ -151,6 +152,7 @@ fresh limits 64 -r 4194304 -q 8388608 -v Limits
 fresh sized 64 -s 16777216
 fresh data 64 -R D -v Data
 fresh bare 64 -C
+for size in 8192 16384 65536; do fresh "blocks$size" 64 -b "$size"; done
 # The structures change with the size: CIBs of many, and then CABs above them. The files have holes.
 for size in 5000 70000 9000000; do
 	status=0
@@ -159,29 +161,33 @@ for size in 5000 70000 9000000; do
 	result "large$size" "$status"
 done
 
-# The layout of the checkpoints that macOS chose (probes 1 and B.7).
+# The layout of the checkpoints that macOS chose (probes 1, B.7 and Q.1).
 number() { # number <image> <offset> <bytes>
 	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
 }
-geometry() { # geometry <MiB> <descriptor blocks> <data blocks> <volumes>
-	local image=$dir/geometry$1.raw got
+geometry() { # geometry <MiB> <descriptor blocks> <data blocks> <volumes> <block size>
+	local image=$dir/geometry$1-$5.raw got
 	truncate_to "$image" "$1"
-	"$newfs" "$image" || return 1
+	"$newfs" -b "$5" "$image" || return 1
 	got="$(number "$image" 104 4) $(number "$image" 108 4) $(number "$image" 180 4)"
 	[ "$got" = "$2 $3 $4" ] || {
 		echo "$suite: $1 MiB: $got, not $2 $3 $4"
 		return 1
 	}
 }
-while read -r size desc data volumes; do
+while read -r size desc data volumes block; do
 	status=0
-	geometry "$size" "$desc" "$data" "$volumes" || status=1
-	result "geometry of $size MiB" "$status"
+	geometry "$size" "$desc" "$data" "$volumes" "$block" || status=1
+	result "geometry of $size MiB, blocks of $block" "$status"
 done <<'TABLE'
-64 8 160 1
-256 8 332 1
-1024 16 992 2
-10240 76 7184 20
+64 8 160 1 4096
+128 8 304 1 4096
+256 8 332 1 4096
+1024 16 992 2 4096
+10240 76 7184 20 4096
+64 8 52 1 8192
+64 8 52 1 16384
+64 8 52 1 65536
 TABLE
 
 # More volumes, until there is no place for one (one for each 512 MiB).
@@ -237,6 +243,15 @@ spoil() { # spoil <image> <what> <expected exit>
 		cat "$dir/$tag.ours"
 		return 1
 	fi
+	case $2 in # what does not change the exit code is said
+	field-queue-count) grep -q "^warning: sm: main free queue" "$dir/$tag.ours" ;;
+	field-entry-hash | field-stream-count | field-reference-count)
+		grep -q "found to be corrupt and needs to be repaired" "$dir/$tag.ours"
+		;;
+	esac || {
+		echo "$suite: $tag: not a word about the damage"
+		return 1
+	}
 	case $2 in # a lost checkpoint is never passed over in silence
 	superblock | superblock-[mtz]* | map | map-* | spaceman | reaper | omap | omap-tree | volume)
 		[ "$3" -ne 0 ] || grep -q "What it added to transaction ID" "$dir/$tag.ours" || {
@@ -280,15 +295,19 @@ has_volume() { ls -la "$1" && df "$1"; }
 for image in "${made[@]}"; do
 	tag=$(basename "$image" .raw)
 	status=0
-	judge "$image" || status=1
-	# No volume to mount, and containers that macOS formats and does not mount.
-	case $tag in bare | size[123]) ;; *) mounted "$image" has_volume || status=1 ;; esac
+	# Apple's fsck_apfs does not open containers below 4 MiB, its own neither (probes Q.2). The
+	# kernel mounts them.
+	case $tag in size[123]) ;; *) judge "$image" || status=1 ;; esac
+	[ "$tag" = bare ] || mounted "$image" has_volume || status=1
 	result "Apple's tools on $tag" "$status"
 done
 
 # Exit codes that differ, and why: Docs/design/apfs/probes.md, section Q.3.
 differs() { # differs <what>
-	case $1 in *) return 1 ;; esac
+	case $1 in
+	field-link-count | field-mode | field-entry-type) ;;
+	*) return 1 ;;
+	esac
 }
 for what in "${damaged[@]}"; do
 	image=$dir/damaged-aged-$what

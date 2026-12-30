@@ -599,7 +599,11 @@ static void check_queue(struct check *c, const uint8_t *q, int pool)
         check_error(c, "%s tree is invalid", state.what);
         return;
     }
-    if (state.blocks != apfs_le64(q) || state.oldest != apfs_le64(q + 16))
+    /* Apple's tool puts the count of this queue right, and passes the container. */
+    if (!pool && state.oldest == apfs_le64(q + 16) && state.blocks != apfs_le64(q))
+        check_warning(c, "%s: %llu blocks, but the space manager has %llu", state.what,
+                      (unsigned long long)state.blocks, (unsigned long long)apfs_le64(q));
+    else if (state.blocks != apfs_le64(q) || state.oldest != apfs_le64(q + 16))
         check_error(c, "%s: %llu blocks since xid %llu, but the space manager has %llu since %llu",
                     state.what, (unsigned long long)state.blocks, (unsigned long long)state.oldest,
                     (unsigned long long)apfs_le64(q), (unsigned long long)apfs_le64(q + 16));
@@ -1187,6 +1191,32 @@ static int block0_sound(struct check *c, uint8_t *b)
     return 1;
 }
 
+/* What the volumes have set aside, and how much of that they use. Apple's tool says it, and passes
+   the container. */
+static void check_reserve(struct check *c, const uint8_t *sm, const uint8_t *volumes)
+{
+    uint64_t blocks = 0;
+    uint64_t taken = 0;
+    uint32_t i;
+
+    for (i = 0; i < APFS_NX_MAX_FILE_SYSTEMS; i++) {
+        const uint8_t *sb = volumes + (size_t)i * c->bs;
+        const uint64_t reserve = apfs_le64(sb + FS(apfs_fs_reserve_block_count));
+        const uint64_t used = apfs_le64(sb + FS(apfs_fs_alloc_count));
+
+        if (apfs_le64(c->nx + NX(nx_fs_oid) + 8u * i) == 0)
+            continue;
+        blocks += reserve;
+        taken += used < reserve ? used : reserve;
+    }
+    if (blocks != apfs_le64(sm + 184))
+        check_warning(c, "sm: invalid sm_fs_reserve_block_count (%llu, expected %llu)",
+                      (unsigned long long)apfs_le64(sm + 184), (unsigned long long)blocks);
+    if (taken != apfs_le64(sm + 192))
+        check_warning(c, "sm: invalid sm_fs_reserve_alloc_count (%llu, expected %llu)",
+                      (unsigned long long)apfs_le64(sm + 192), (unsigned long long)taken);
+}
+
 static void check_container(struct check *c)
 {
     struct mappings map = {0};
@@ -1194,6 +1224,7 @@ static void check_container(struct check *c)
     uint8_t *volumes = NULL;
     uint8_t *sm = NULL;
     uint32_t sm_size;
+    uint32_t errors;
     uint32_t i;
     int loose = 0;
 
@@ -1284,8 +1315,14 @@ static void check_container(struct check *c)
     /* Only when the uses of every volume are known can one be missing. */
     if (sm != NULL && c->options->only_volume == 0 && !c->unavailable) {
         check_say(c, SAY_SPACE);
+        check_reserve(c, sm, volumes);
+        errors = c->result->errors;
         check_space(c, sm);
+        if (c->result->errors != errors)
+            check_say(c, SAY_BAD_SPACE);
     }
+    if (c->result->repairs != 0)
+        check_say(c, SAY_REPAIRS);
     free(sm);
 out:
     free(map.m);

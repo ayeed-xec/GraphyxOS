@@ -29,6 +29,8 @@ enum apfs_check_line {
     APFS_CHECK_FAILURE, /* "** ...": what was not */
     APFS_CHECK_WARNING, /* "warning: ..." */
     APFS_CHECK_ERROR,   /* "error: ..." */
+    APFS_CHECK_REPAIR,  /* "** ...": what comes next, for damage that Apple's tool can repair */
+    APFS_CHECK_INVALID, /* "   ...": the part that was found bad, ERROR */
     APFS_CHECK_SUMMARY, /* a line of the space summary, as it is */
 };
 
@@ -66,6 +68,7 @@ struct apfs_check_result {
     uint64_t lost_xid; /* the newest checkpoint, when that is another one, else 0 */
     uint32_t errors;
     uint32_t warnings;
+    uint32_t repairs; /* damage that Apple's tool offers to repair, and exits 0 for (probes Q.3) */
     uint32_t volumes;
     uint64_t files;
     char problem[200]; /* the first error */

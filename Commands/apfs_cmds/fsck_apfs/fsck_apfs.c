@@ -77,15 +77,19 @@ static void print_escaped(const char *s)
 
 static void print_xml(const struct apfs_check_message *m)
 {
-    static const char *const types[] = {"VERIFY",  "INFORMATION", "SUCCESS",    "FAILURE",
-                                        "WARNING", "ERROR",       "INFORMATION"};
+    static const char *const types[] = {"VERIFY", "INFORMATION", "SUCCESS", "FAIL",       "ERROR",
+                                        "ERROR",  "REPAIR",      "ERROR",   "INFORMATION"};
+    /* What has no number is for whoever wants all of it. */
+    const int verbosity = m->line == APFS_CHECK_WARNING || m->line == APFS_CHECK_ERROR;
 
     printf("<plist version=\"1.0\">\n\t<dict>\n"
            "\t\t<key>fsck_msg_type</key> <string>%s</string>\n"
-           "\t\t<key>fsck_verbosity</key> <integer>0</integer>\n"
+           "\t\t<key>fsck_verbosity</key> <integer>%d</integer>\n"
            "\t\t<key>fsck_msg_number</key> <integer>%u</integer>\n"
            "\t\t<key>fsck_msg_string</key> <string>",
-           types[m->line], m->number);
+           types[m->line], verbosity, m->number);
+    if (verbosity)
+        fputs(m->line == APFS_CHECK_WARNING ? "warning: " : "error: ", stdout);
     print_escaped(m->format);
     fputs("</string>\n", stdout);
     if (m->args != 0) {
@@ -110,7 +114,8 @@ static void print_xml(const struct apfs_check_message *m)
 
 static void print_message(void *arg, const struct apfs_check_message *m)
 {
-    static const char *const prefix[] = {"** ", "   ", "** ", "** ", "warning: ", "error: ", ""};
+    static const char *const prefix[] = {
+        "** ", "   ", "** ", "** ", "warning: ", "error: ", "** ", "   ", ""};
     const struct output *o = arg;
 
     if (o->summary != NULL && (m->line == APFS_CHECK_WARNING || m->line == APFS_CHECK_ERROR))
@@ -118,8 +123,11 @@ static void print_message(void *arg, const struct apfs_check_message *m)
     if (o->style == STYLE_XML) {
         print_xml(m);
     }
-    else if (o->style == STYLE_GUI && m->line <= APFS_CHECK_FAILURE) {
-        printf("(S,\"%s\",%u)\n", m->format, m->args);
+    else if (o->style == STYLE_GUI && m->line != APFS_CHECK_WARNING &&
+             m->line != APFS_CHECK_ERROR && m->line != APFS_CHECK_SUMMARY) {
+        printf("(%c,\"%s\",%u)\n",
+               m->line == APFS_CHECK_FAILURE || m->line == APFS_CHECK_INVALID ? 'E' : 'S',
+               m->format, m->args);
         for (uint32_t i = 0; i < m->args; i++)
             printf("%s\n", m->arg[i]);
     }

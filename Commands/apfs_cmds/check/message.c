@@ -37,21 +37,28 @@ static const struct {
                        "vs"},
     [SAY_SPACE] = {APFS_CHECK_PHASE, 210, "Verifying allocated space.", NULL},
     [SAY_CONTAINER_OK] = {APFS_CHECK_SUCCESS, 128, "The container %1$@ appears to be OK.", "s"},
-    [SAY_BAD_CONTAINER_SUPERBLOCK] = {APFS_CHECK_NOTE, 0, "Container superblock is invalid.", NULL},
-    [SAY_BAD_CHECKPOINT] = {APFS_CHECK_NOTE, 0, "Most recent checkpoint is invalid.", NULL},
-    [SAY_BAD_SPACEMAN] = {APFS_CHECK_NOTE, 0, "Space manager is invalid.", NULL},
-    [SAY_BAD_OMAP] = {APFS_CHECK_NOTE, 0, "Object map is invalid.", NULL},
-    [SAY_BAD_SNAPSHOT_TREE] = {APFS_CHECK_NOTE, 0, "Snapshot metadata tree is invalid.", NULL},
-    [SAY_BAD_FILES] = {APFS_CHECK_NOTE, 0, "fsroot tree is invalid.", NULL},
-    [SAY_BAD_EXTENTS] = {APFS_CHECK_NOTE, 0, "Extent ref tree is invalid.", NULL},
-    [SAY_VOLUME_CORRUPT] = {APFS_CHECK_FAILURE, 0,
+    [SAY_BAD_CONTAINER_SUPERBLOCK] = {APFS_CHECK_INVALID, 0, "Container superblock is invalid.",
+                                      NULL},
+    [SAY_BAD_CHECKPOINT] = {APFS_CHECK_INVALID, 0, "Most recent checkpoint is invalid.", NULL},
+    [SAY_BAD_SPACEMAN] = {APFS_CHECK_INVALID, 0, "Space manager is invalid.", NULL},
+    [SAY_BAD_OMAP] = {APFS_CHECK_INVALID, 0, "Object map is invalid.", NULL},
+    [SAY_BAD_SNAPSHOT_TREE] = {APFS_CHECK_INVALID, 0, "Snapshot metadata tree is invalid.", NULL},
+    [SAY_BAD_FILES] = {APFS_CHECK_INVALID, 308, "fsroot tree is invalid.", NULL},
+    [SAY_BAD_EXTENTS] = {APFS_CHECK_INVALID, 309, "Extent ref tree is invalid.", NULL},
+    [SAY_BAD_SPACE] = {APFS_CHECK_INVALID, 311, "Space Verification failed.", NULL},
+    [SAY_VOLUME_CORRUPT] = {APFS_CHECK_FAILURE, 108,
                             "The volume %1$@ with UUID %2$@ was found to be corrupt and cannot be "
                             "repaired.",
                             "vs"},
+    [SAY_VOLUME_REPAIR] = {APFS_CHECK_FAILURE, 109,
+                           "The volume %1$@ with UUID %2$@ was found to be corrupt and needs to be "
+                           "repaired.",
+                           "vs"},
+    [SAY_REPAIRS] = {APFS_CHECK_REPAIR, 216, "Performing deferred repairs.", NULL},
     [SAY_VOLUME_INCOMPLETE] = {APFS_CHECK_FAILURE, 0,
                                "The volume %1$@ with UUID %2$@ could not be verified completely.",
                                "vs"},
-    [SAY_CONTAINER_INCOMPLETE] = {APFS_CHECK_FAILURE, 0,
+    [SAY_CONTAINER_INCOMPLETE] = {APFS_CHECK_FAILURE, 127,
                                   "The container %1$@ could not be verified completely.", "s"},
     [SAY_QUICK_CLEAN] = {APFS_CHECK_SUCCESS, 0, "QUICKCHECK ONLY; FILESYSTEM CLEAN", NULL},
     [SAY_QUICK_DIRTY] = {APFS_CHECK_FAILURE, 0, "QUICKCHECK ONLY; FILESYSTEM DIRTY", NULL},
@@ -120,6 +127,17 @@ void check_warning(struct check *c, const char *format, ...)
     va_list args;
 
     c->result->warnings++;
+    va_start(args, format);
+    say(c, APFS_CHECK_WARNING, format, args);
+    va_end(args);
+}
+
+void check_repairable(struct check *c, const char *format, ...)
+{
+    va_list args;
+
+    c->result->warnings++;
+    c->result->repairs++;
     va_start(args, format);
     say(c, APFS_CHECK_WARNING, format, args);
     va_end(args);

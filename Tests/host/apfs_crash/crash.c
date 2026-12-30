@@ -429,7 +429,7 @@ static int passes_fsck(struct disk *d, uint64_t xid)
     struct apfs_host host = host_on(d);
 
     return apfs_check(&host, &options, &result) == APFS_CHECK_CLEAN && result.xid == xid &&
-           result.errors == 0;
+           result.errors + result.repairs == 0;
 }
 
 /* The disk holds checkpoint safe, or the next one when that can be complete. Returns the xid. */

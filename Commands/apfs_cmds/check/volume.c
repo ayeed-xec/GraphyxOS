@@ -298,7 +298,8 @@ static void name_record(struct check *c, struct volume *v, uint64_t id, const ui
     if (apfs_name_hash_utf8(key + 12, key_len - 13u, v->fold, &hash) != APFS_ERR_OK)
         BAD("drec: the name is not UTF-8");
     if ((apfs_le32(key + 8) & APFS_DREC_HASH_MASK) != hash << APFS_DREC_HASH_SHIFT)
-        BAD("drec: invalid name hash");
+        check_repairable(c, "(oid 0x%llx) apfs_root: drec: invalid name hash",
+                         (unsigned long long)id);
     if (len < DREC_FIXED ||
         !fields(val + DREC_FIXED, len - DREC_FIXED, FIELD_SIBLING, &data, &data_len) ||
         (data != NULL && data_len != 8))
@@ -569,8 +570,9 @@ static void check_streams(struct check *c, struct volume *v)
             check_error(c, "(oid 0x%llx) apfs_root: dstream: nothing uses it",
                         (unsigned long long)s->id);
         else if (s->users != s->count || s->forks > 1 || (s->forks != 0 && s->users != 0))
-            check_error(c, "(oid 0x%llx) apfs_root: dstream id: invalid refcnt (%u, expected %u)",
-                        (unsigned long long)s->id, s->count, s->users);
+            (s->forks == 0 && s->users < s->count ? check_repairable : check_error)(
+                c, "(oid 0x%llx) apfs_root: dstream id: invalid refcnt (%u, expected %u)",
+                (unsigned long long)s->id, s->count, s->users);
     }
 }
 
@@ -695,8 +697,9 @@ static void sweep(struct check *c, struct volume *v, uint64_t to, int64_t expect
                 check_error(c, "extentref tree: block 0x%llx is in a file, but not in the tree",
                             (unsigned long long)v->swept);
             else
-                check_error(c, "extentref tree: block 0x%llx: invalid refcnt (%lld, expected %lld)",
-                            (unsigned long long)v->swept, (long long)expected, (long long)v->depth);
+                (v->depth != 0 && v->depth < expected ? check_repairable : check_error)(
+                    c, "extentref tree: block 0x%llx: invalid refcnt (%lld, expected %lld)",
+                    (unsigned long long)v->swept, (long long)expected, (long long)v->depth);
         }
         v->swept = next;
     }
@@ -790,6 +793,7 @@ void check_volume(struct check *c, const uint8_t *sb, uint32_t number)
     const uint64_t features = apfs_le64(sb + FS(apfs_incompatible_features));
     const int locked = (apfs_le64(sb + FS(apfs_fs_flags)) & APFS_FS_UNENCRYPTED) == 0;
     const uint32_t errors = c->result->errors;
+    const uint32_t repairs = c->result->repairs;
     const uint8_t *id = sb + FS(apfs_vol_uuid);
     char formatted[APFS_MODIFIED_NAMELEN + 1];
     char modified[APFS_MODIFIED_NAMELEN + 1];
@@ -901,6 +905,8 @@ void check_volume(struct check *c, const uint8_t *sb, uint32_t number)
     free_volume(&v);
     if (c->result->errors != errors)
         check_say(c, SAY_VOLUME_CORRUPT, name, uuid);
+    else if (c->result->repairs != repairs)
+        check_say(c, SAY_VOLUME_REPAIR, name, uuid);
     else
         check_say(c, SAY_VOLUME_OK, name, uuid);
 }

@@ -118,7 +118,10 @@ enum check_message {
     SAY_BAD_SNAPSHOT_TREE,
     SAY_BAD_FILES,
     SAY_BAD_EXTENTS,
+    SAY_BAD_SPACE,
     SAY_VOLUME_CORRUPT,
+    SAY_VOLUME_REPAIR,
+    SAY_REPAIRS,
     SAY_VOLUME_INCOMPLETE,
     SAY_CONTAINER_INCOMPLETE,
     SAY_QUICK_CLEAN,
@@ -130,6 +133,9 @@ enum check_message {
 void check_say(struct check *c, enum check_message message, ...);
 __attribute__((format(printf, 2, 3))) void check_warning(struct check *c, const char *format, ...);
 __attribute__((format(printf, 2, 3))) void check_error(struct check *c, const char *format, ...);
+/* Damage to a volume that a repair would put right without a loss. */
+__attribute__((format(printf, 2, 3))) void check_repairable(struct check *c, const char *format,
+                                                            ...);
 /* Damage in a checkpoint that is passed over. Apple's tool calls it an error, and can exit 0. */
 __attribute__((format(printf, 2, 3))) void check_spoiled(struct check *c, const char *format, ...);
 /* A line of the space summary. */
