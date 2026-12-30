@@ -540,8 +540,8 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         msg.u.hello.former_client = read_u32(p + 24);
         memcpy(msg.u.hello.former_token, p + 28, WS_WIRE_TOKEN_SIZE);
         // The pair goes together: no claim without a token, no token without a claim.
-        if ((msg.u.hello.former_epoch == 0) != all_zero(msg.u.hello.former_token,
-                                                        WS_WIRE_TOKEN_SIZE))
+        if ((msg.u.hello.former_epoch == 0) !=
+            all_zero(msg.u.hello.former_token, WS_WIRE_TOKEN_SIZE))
             return WS_ERR_INVALID;
         break;
     }

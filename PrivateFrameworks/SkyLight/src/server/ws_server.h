@@ -87,9 +87,9 @@ enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_clie
 // are not handed out again in this epoch (ADR-402). When a HELLO names a former client of
 // this epoch, with the same pid and that client's WELCOME token, that is still here, the
 // server does this for that one by itself, and `send` is not called for it again; a call for
-// a client that is gone does nothing. When the active client goes or gives up being it, the client of the front
-// window on screen at level 0 that is not its own becomes active, or nobody. ACTIVATE with 0
-// from a client that is not active changes nothing. That is our choice; macOS's rule is not
+// a client that is gone does nothing. When the active client goes or gives up being it, the client
+// of the front window on screen at level 0 that is not its own becomes active, or nobody. ACTIVATE
+// with 0 from a client that is not active changes nothing. That is our choice; macOS's rule is not
 // known.
 void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_t now);
 

@@ -76,8 +76,8 @@ static void print_event(NSEvent *e)
                                     NSEventModifierFlagDeviceIndependentFlagsMask)];
     if (mouse)
         [s appendFormat:@" at=%.1f,%.1f clicks=%ld pressure=%.2f delta=%.2f,%.2f number=%s",
-                        e.locationInWindow.x, e.locationInWindow.y, (long)e.clickCount,
-                        e.pressure, e.deltaX, e.deltaY, e.eventNumber != 0 ? "set" : "0"];
+                        e.locationInWindow.x, e.locationInWindow.y, (long)e.clickCount, e.pressure,
+                        e.deltaX, e.deltaY, e.eventNumber != 0 ? "set" : "0"];
     if (key) {
         NSString *c = e.charactersIgnoringModifiers.lowercaseString;
         [s appendFormat:@" key=%s code=%u repeat=%d",
@@ -133,10 +133,10 @@ static BOOL enough(NSEventType t)
     [[NSColor windowBackgroundColor] setFill];
     NSRectFill(self.bounds);
     [self.text drawInRect:NSInsetRect(self.bounds, 24, 24)
-             withAttributes:@{
-                 NSFontAttributeName : [NSFont boldSystemFontOfSize:22],
-                 NSForegroundColorAttributeName : [NSColor labelColor]
-             }];
+           withAttributes:@{
+               NSFontAttributeName : [NSFont boldSystemFontOfSize:22],
+               NSForegroundColorAttributeName : [NSColor labelColor]
+           }];
 }
 - (void)mouseDown:(NSEvent *)e
 {
@@ -177,10 +177,9 @@ static unsigned long long cursor_checksum(CGImageRef image)
     unsigned char *bytes = malloc(width * height * 4);
     if (bytes == NULL)
         return 0;
-    CGContextRef ctx = CGBitmapContextCreate(bytes, width, height, 8, width * 4,
-                                             CGImageGetColorSpace(image),
-                                             kCGImageAlphaPremultipliedLast |
-                                                 kCGBitmapByteOrder32Host);
+    CGContextRef ctx =
+        CGBitmapContextCreate(bytes, width, height, 8, width * 4, CGImageGetColorSpace(image),
+                              kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Host);
     unsigned long long sum = 0;
     if (ctx != NULL) {
         CGContextSetBlendMode(ctx, kCGBlendModeCopy);
@@ -200,11 +199,9 @@ static void describe_cursor(const char *name, NSCursor *cursor)
         return;
     }
     CGPoint hot = cursor.hotSpot;
-    probe_note("cursor",
-               "name=%s size=%lux%lu hotspot=%.0f,%.0f checksum=%llu frames=%lu",
-               name, (unsigned long)cursor.image.size.width,
-               (unsigned long)cursor.image.size.height, hot.x, hot.y,
-               cursor_checksum(cursor.image.CGImage),
+    probe_note("cursor", "name=%s size=%lux%lu hotspot=%.0f,%.0f checksum=%llu frames=%lu", name,
+               (unsigned long)cursor.image.size.width, (unsigned long)cursor.image.size.height,
+               hot.x, hot.y, cursor_checksum(cursor.image.CGImage),
                (unsigned long)CGImageGetImagesCount(cursor.image.CGImage));
 }
 
@@ -254,9 +251,10 @@ static void menu_step(void)
     step_note("menu");
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"observe"];
     for (long i = 0; i < 3; i++) {
-        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"item %ld", i]
-                                                     action:@selector(pick:)
-                                              keyEquivalent:@""];
+        NSMenuItem *item =
+            [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"item %ld", i]
+                                       action:@selector(pick:)
+                                keyEquivalent:@""];
         item.tag = i;
         item.target = [MenuTarget class];
         [menu addItem:item];
@@ -266,8 +264,7 @@ static void menu_step(void)
     __block int tracking_ticks = 0;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.25
                                             repeats:YES
-                                              block:^(
-                                                  void) {
+                                              block:^(void) {
                                                 if ([NSMenu menuWindow] != nil)
                                                     tracking_ticks++;
                                               }];
@@ -280,9 +277,7 @@ static void menu_step(void)
     ws_spin(0.5);
     NSWindow *menu_window = [NSMenu menuWindow];
     if (menu_window != nil)
-        probe_note("menu",
-                   "menu-window level=%g ours=%d onscreen=%d",
-                   (double)menu_window.level,
+        probe_note("menu", "menu-window level=%g ours=%d onscreen=%d", (double)menu_window.level,
                    [NSApp windowWithWindowNumber:menu_window.windowNumber] != nil,
                    ws_onscreen(ws_info(menu_window.windowNumber)));
     probe_note("menu", "tracking-ticks=%d", tracking_ticks);
@@ -292,11 +287,10 @@ static void sheet_step(void)
 {
     // A sheet: what level, whether it is key while up, what ending it sends.
     step_note("sheet");
-    NSWindow *sheet = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(0, 0, 240, 120)
-                  styleMask:NSWindowStyleMaskTitled
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
+    NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 240, 120)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
     sheet.title = @"sheet";
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 60, 200, 24)];
     NSButton *close = [[NSButton alloc] initWithFrame:NSMakeRect(20, 20, 120, 32)];
@@ -360,11 +354,10 @@ static void secure_step(void)
     view.text = @"Type a, then b, then c, in the small field that just opened. "
                 @"Nothing else.";
     view.needsDisplay = YES;
-    NSWindow *small = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(500, 300, 240, 90)
-                  styleMask:NSWindowStyleMaskTitled
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
+    NSWindow *small = [[NSWindow alloc] initWithContentRect:NSMakeRect(500, 300, 240, 90)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
     small.title = @"type here";
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(16, 40, 200, 24)];
     small.contentView = field;
@@ -391,24 +384,23 @@ int main(int argc, char **argv)
     @autoreleasepool {
         NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
         probe_note("system", "version=%ld.%ld.%ld kernel=%s word=%lu", (long)v.majorVersion,
-                   (long)v.minorVersion, (long)v.patchVersion,
-                   geteuid() == 0 ? "root" : "user", sizeof(void *) * 8);
+                   (long)v.minorVersion, (long)v.patchVersion, geteuid() == 0 ? "root" : "user",
+                   sizeof(void *) * 8);
         zero = ws_now();
         [ObserveApp sharedApplication];
         ws_app(NSApplicationActivationPolicyRegular);
         probe_note("part", "interactive=%d", interactive);
         NSWindow *window = [[NSWindow alloc]
             initWithContentRect:NSMakeRect(420, 340, 700, 420)
-                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-                            NSWindowStyleMaskResizable
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
+                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                NSWindowStyleMaskResizable
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
         window.title = @"GRAPHYX observe probe";
         view = [[ObserveView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
-        view.text = interactive
-            ? @"Follow the numbered steps as they appear."
-            : @"This run asks only what needs no person. Run again with "
-              @"WS_INTERACTIVE=1 for the rest.";
+        view.text = interactive ? @"Follow the numbered steps as they appear."
+                                : @"This run asks only what needs no person. Run again with "
+                                  @"WS_INTERACTIVE=1 for the rest.";
         window.contentView = view;
         [window makeKeyAndOrderFront:nil];
         [NSApp activate];
@@ -419,7 +411,8 @@ int main(int argc, char **argv)
             sheet_step();
             key_away_step();
             secure_step();
-        } else {
+        }
+        else {
             sheet_step();
             secure_step();
         }
