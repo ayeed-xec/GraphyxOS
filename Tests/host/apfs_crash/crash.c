@@ -19,6 +19,7 @@
  */
 
 #include "../apfs_core/volume_edit.h"
+#include "check.h"
 #include "inspect.h"
 
 #include <stdlib.h>
@@ -412,6 +413,25 @@ static int holds(struct apfs_host *host, const struct apfs_nx *nx, const struct 
     return ok;
 }
 
+/* fsck_apfs says the same of it: this checkpoint, and nothing wrong. */
+static void check_print(void *arg, const struct apfs_check_message *m)
+{
+    (void)arg;
+    if (m->line == APFS_CHECK_ERROR)
+        fprintf(stderr, "%s: %s\n", g_place, m->text);
+}
+
+static int passes_fsck(struct disk *d, uint64_t xid)
+{
+    const struct apfs_check_options options = {
+        .device = "disk", .volumes = "rdisks", .bytes = d->blocks * BLOCK, .print = check_print};
+    struct apfs_check_result result;
+    struct apfs_host host = host_on(d);
+
+    return apfs_check(&host, &options, &result) == APFS_CHECK_CLEAN && result.xid == xid &&
+           result.errors == 0;
+}
+
 /* The disk holds checkpoint safe, or the next one when that can be complete. Returns the xid. */
 static uint64_t judge(struct disk *d, const struct target *at, const struct history *h,
                       uint64_t safe, int next, int thorough)
@@ -440,6 +460,7 @@ static uint64_t judge(struct disk *d, const struct target *at, const struct hist
         if (w != NULL)
             CHECK(apfs_spaceman_check(apfs_writer_spaceman(w)) == APFS_ERR_OK);
         apfs_writer_close(w);
+        CHECK(passes_fsck(d, seen.xid));
     }
     if (failures != before)
         fprintf(stderr, "%s: failed\n", g_place);
