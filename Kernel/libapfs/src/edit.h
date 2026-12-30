@@ -34,6 +34,7 @@
 #define INODE_PREALLOCATED 0x8000000u /* probes K.4 */
 
 #define UF_COMPRESSED 0x20u
+#define UF_HIDDEN 0x8000u
 
 /* extended fields: their types, and the flags that macOS gives them */
 #define FIELD_SIBLING 1u
@@ -255,6 +256,9 @@ int apfs_inode_weigh(struct apfs_edit *e, const struct inode *n, uint32_t most, 
 /* Gives the attributes that make a file a compressed one to another inode. */
 int apfs_compression_move(struct apfs_edit *e, struct inode *from, uint64_t to);
 int apfs_compression_header(struct apfs_edit *e, uint64_t ino, uint64_t *size);
+/* The Finder information of a file that loses UF_HIDDEN does not say so any more either. Uses
+ * key[1]; changes one record. */
+int apfs_finder_info_show(struct apfs_edit *e, const struct inode *n);
 /* An attribute that is a record of its own, not a stream. */
 int apfs_xattr_add(struct apfs_edit *e, uint64_t ino, const char *name, uint32_t flags,
                    const void *value, size_t len);

@@ -80,6 +80,7 @@ void model_forget(struct model *m, int node);
 void model_resize(struct model *m, int node, uint64_t size);
 int model_set_attribute(struct model *m, int node, uint32_t which, const uint8_t *value,
                         uint32_t len, uint32_t flags, uint64_t time);
+void model_set_flags(struct model *m, int node, uint32_t flags);
 
 /* A number for all that is below the root: equal for a model and a volume that holds the same. */
 uint64_t model_digest(const struct model *m);

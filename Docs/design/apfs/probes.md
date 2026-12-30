@@ -1087,7 +1087,13 @@ Repeated: once each. Confidence: high.
 - **A file whose Finder information has the invisible bit (0x4000 in the flags at byte 8) is
   shown with `UF_HIDDEN`**, though the inode's flags are 0. Seen with the image `plain-1` of
   `Tests/host/apfs_files`: of its eight names with Finder information, macOS added the flag to
-  the one with the bit. The macOS part of that suite now asks for this case by itself.
+  the one with the bit. The macOS part of that suite asks for the rest by itself, on the runner:
+  - Setting such information sets the flag, and it stays when the information is removed or
+    changed to one without the bit.
+  - `chflags nohidden` clears the bit as well. Information with nothing else in it is then gone
+    (ENOATTR).
+  - `chflags hidden` makes no Finder information.
+  Whether the flag is in the inode after the first of these was not looked at; ours puts it there.
 - A symlink's own attributes work with `XATTR_NOFOLLOW`, next to `com.apple.fs.symlink`
   (flags 0x6).
 - 200 attributes of 3000 bytes on one file were accepted.

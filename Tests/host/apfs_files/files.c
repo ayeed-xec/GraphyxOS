@@ -767,7 +767,9 @@ static void test_expand(const char *path)
               info.size == size && info.bsd_flags == COMPRESSED);
         if (rnd(2) == 0)
             CHECK(commit(&w) == APFS_ERR_OK);
-        REPEAT(&w, rc, apfs_volume_expand(&w.vol, c.file[i], &state, ++w.time));
+        do
+            REPEAT(&w, rc, apfs_volume_expand(&w.vol, c.file[i], &state, ++w.time));
+        while (rc == APFS_ERR_OK && state.hidden != 0);
         CHECK(rc == APFS_ERR_OK);
         now = contents(&w, c.file[i], &again);
         CHECK(again == size && memcmp(was, now, (size_t)size) == 0);

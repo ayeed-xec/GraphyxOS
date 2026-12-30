@@ -17,6 +17,8 @@
 #define STREAM_VALUE (4u + 8u + DSTREAM_BYTES)
 #define FINDER_INFO_NAME "com.apple.FinderInfo"
 #define FINDER_INFO_BYTES 32u
+#define FINDER_FLAGS 8u        /* where its flags are, big-endian, */
+#define FINDER_INVISIBLE 0x40u /* and one of them */
 #define SECURITY_NAME "com.apple.system.Security"
 #define FIRMLINK_NAME "com.apple.fs.firmlink"
 #define COMPRESSION_MAGIC 0x636d7066u
@@ -344,8 +346,13 @@ int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name
         rc = apfs_record_add(e, k, e->val, as_stream ? STREAM_VALUE : (uint32_t)len + 4u);
     if (fork)
         apfs_inode_flag(n, len != 0 ? INODE_FORK : 0, INODE_FORK | INODE_NO_FORK);
-    else if (is_named(name, name_len, FINDER_INFO_NAME))
+    else if (is_named(name, name_len, FINDER_INFO_NAME)) {
         apfs_inode_flag(n, APFS_INODE_HAS_FINDER_INFO, 0);
+        /* One that says that nobody is to see the file sets the flag, which stays when the
+           information goes (probes H.4). */
+        if ((((const uint8_t *)value)[FINDER_FLAGS] & FINDER_INVISIBLE) != 0)
+            apfs_put_le32(n->val + I(bsd_flags), apfs_le32(n->val + I(bsd_flags)) | UF_HIDDEN);
+    }
     else if (is_named(name, name_len, SECURITY_NAME))
         apfs_inode_flag(n, INODE_SECURITY, 0);
     inode_touched(n, time);
@@ -455,6 +462,30 @@ int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *n
     if (rc == APFS_ERR_OK)
         rc = apfs_inode_store(e, n);
     return apfs_edit_end(e, rc, time);
+}
+
+int apfs_finder_info_show(struct apfs_edit *e, const struct inode *n)
+{
+    struct key *k = &e->key[1];
+    uint8_t *info = e->data + 4;
+    uint32_t len;
+    int rc;
+
+    if ((apfs_le64(n->val + I(internal_flags)) & APFS_INODE_HAS_FINDER_INFO) == 0)
+        return APFS_ERR_OK;
+    rc = apfs_key_xattr(k, n->id, FINDER_INFO_NAME, sizeof(FINDER_INFO_NAME) - 1u);
+    if (rc == APFS_ERR_OK)
+        rc = apfs_record_get(e, &e->vol->tree, k, e->data, e->vol->block_size, &len);
+    if (rc != APFS_ERR_OK)
+        return rc == APFS_ERR_NOTFOUND ? APFS_ERR_OK : rc;
+    if (len != 4u + FINDER_INFO_BYTES || (apfs_le16(e->data) & XATTR_STREAM) != 0 ||
+        (info[FINDER_FLAGS] & FINDER_INVISIBLE) == 0)
+        return APFS_ERR_OK;
+    info[FINDER_FLAGS] &= (uint8_t)~FINDER_INVISIBLE;
+    if (all_zero(info, FINDER_INFO_BYTES))
+        return apfs_record_remove(e, k);
+    apfs_copy(e->val, e->data, len);
+    return apfs_record_set(e, k, e->val, len);
 }
 
 /* ---- compressed files ---- */
