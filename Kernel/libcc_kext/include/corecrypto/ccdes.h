@@ -18,6 +18,7 @@
 #define _CORECRYPTO_CCDES_H_
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccmode_impl.h>
 
 #define CCDES_BLOCK_SIZE 8
 #define CCDES_KEY_SIZE 8
@@ -70,5 +71,38 @@ int ccdes_key_is_weak(const void *key, size_t key_len);
 
 /* Rewrites every byte in place to odd parity, as SP 800-67 asks of a DES key. */
 void ccdes_key_set_odd_parity(void *key, size_t key_len);
+
+/*
+ * SP 800-38A modes; see <corecrypto/ccmode_impl.h> for how they are called.
+ * `ccdes_*` takes an 8-byte key and `ccdes3_*` a 24-byte one. Weak, semi-weak
+ * and repeated keys are accepted: `ccdes_key_is_weak()` is for a caller that
+ * wants to refuse them.
+ */
+const struct ccmode_ecb *ccdes_ecb_encrypt_mode(void);
+const struct ccmode_ecb *ccdes_ecb_decrypt_mode(void);
+const struct ccmode_cbc *ccdes_cbc_encrypt_mode(void);
+const struct ccmode_cbc *ccdes_cbc_decrypt_mode(void);
+const struct ccmode_cfb *ccdes_cfb_encrypt_mode(void);
+const struct ccmode_cfb *ccdes_cfb_decrypt_mode(void);
+const struct ccmode_cfb8 *ccdes_cfb8_encrypt_mode(void);
+const struct ccmode_cfb8 *ccdes_cfb8_decrypt_mode(void);
+const struct ccmode_ctr *ccdes_ctr_crypt_mode(void);
+const struct ccmode_ofb *ccdes_ofb_crypt_mode(void);
+
+/*
+ * The kernel defines the two CBC accessors itself, as lookups in
+ * `g_crypto_funcs` (`bsd/nfs/gss/ccrypto.c`), so a kernel build of this library
+ * leaves them out.
+ */
+const struct ccmode_ecb *ccdes3_ecb_encrypt_mode(void);
+const struct ccmode_ecb *ccdes3_ecb_decrypt_mode(void);
+const struct ccmode_cbc *ccdes3_cbc_encrypt_mode(void);
+const struct ccmode_cbc *ccdes3_cbc_decrypt_mode(void);
+const struct ccmode_cfb *ccdes3_cfb_encrypt_mode(void);
+const struct ccmode_cfb *ccdes3_cfb_decrypt_mode(void);
+const struct ccmode_cfb8 *ccdes3_cfb8_encrypt_mode(void);
+const struct ccmode_cfb8 *ccdes3_cfb8_decrypt_mode(void);
+const struct ccmode_ctr *ccdes3_ctr_crypt_mode(void);
+const struct ccmode_ofb *ccdes3_ofb_crypt_mode(void);
 
 #endif /* _CORECRYPTO_CCDES_H_ */

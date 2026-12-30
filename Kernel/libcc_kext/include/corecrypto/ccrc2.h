@@ -10,6 +10,8 @@
 #ifndef _CORECRYPTO_CCRC2_H_
 #define _CORECRYPTO_CCRC2_H_
 
+#include <corecrypto/ccmode_impl.h>
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,5 +29,18 @@ void ccrc2_init(struct ccrc2_key *key, size_t key_len, const void *key_bytes,
                 size_t effective_bits);
 void ccrc2_encrypt_block(const struct ccrc2_key *key, const void *in, void *out);
 void ccrc2_decrypt_block(const struct ccrc2_key *key, const void *in, void *out);
+
+/* SP 800-38A modes; see <corecrypto/ccmode_impl.h> for how they are called. */
+/* The effective key length is the whole key, key_len * 8 bits. */
+const struct ccmode_ecb *ccrc2_ecb_encrypt_mode(void);
+const struct ccmode_ecb *ccrc2_ecb_decrypt_mode(void);
+const struct ccmode_cbc *ccrc2_cbc_encrypt_mode(void);
+const struct ccmode_cbc *ccrc2_cbc_decrypt_mode(void);
+const struct ccmode_cfb *ccrc2_cfb_encrypt_mode(void);
+const struct ccmode_cfb *ccrc2_cfb_decrypt_mode(void);
+const struct ccmode_cfb8 *ccrc2_cfb8_encrypt_mode(void);
+const struct ccmode_cfb8 *ccrc2_cfb8_decrypt_mode(void);
+const struct ccmode_ctr *ccrc2_ctr_crypt_mode(void);
+const struct ccmode_ofb *ccrc2_ofb_crypt_mode(void);
 
 #endif /* _CORECRYPTO_CCRC2_H_ */

@@ -126,6 +126,7 @@ suites=(
 	libcc_kext_rc2 libcc_kext_rc4 libcc_kext_rsa_pub libcc_kext_glue
 	libcc_kext_aes_diff libcc_kext_chapoly_diff libcc_kext_digest_diff
 	libcc_kext_ec_diff libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
+	libcc_kext_commoncrypto_compat
 )
 # The timing (`libcc_kext_ct`) and throughput (`libcc_kext_bench`) suites are
 # deliberately absent: they run hundreds of thousands of timed calls and would
@@ -145,6 +146,24 @@ while IFS= read -r line; do ssrc+=("$line"); done < <(find "$root/Tests/host/$s"
 		exit 1
 	fi
 done
+
+# The symmetric suite's own half goes through CommonCrypto's published bridge,
+# which wants CommonCrypto's headers; the bridge itself is not measured.
+s=libcc_kext_symmetric
+mkdir -p "$dir/include/CommonCrypto"
+for header in "$root"/Libraries/libcommonCrypto/include/*.h; do
+	link="$dir/include/CommonCrypto/$(basename "$header")"
+	[ -e "$link" ] || ln -s "$header" "$link"
+done
+"$cover_cc" -std=gnu11 -w -I"$library/include" -I"$root/Libraries/libcommonCrypto/lib" \
+	-I"$dir/include" '-D__unused=__attribute__((unused))' --coverage \
+	-o "$dir/bin/$s" "$root/Tests/host/$s/bridge.c" \
+	"$root/Libraries/libcommonCrypto/lib/corecryptoSymmetricBridge.c" "${objs[@]}" -lm
+if ! "$dir/bin/$s" >"$dir/bin/$s.log" 2>&1; then
+	echo "libcc_kext_coverage: suite $s failed" >&2
+	cat "$dir/bin/$s.log" >&2
+	exit 1
+fi
 
 # Functions no suite reaches, called here so their branches are measured.
 "${cc[@]}" -o "$dir/bin/extra" "$root/Tests/host/libcc_kext_coverage/extra.c" "${objs[@]}" -lm

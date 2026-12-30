@@ -82,75 +82,129 @@ void ccchacha20_block(const uint32_t state[CCCHACHA20_STATE_WORDS], void *out)
 #ifdef CCCHACHA_SIMD
 
 /*
- * Four blocks in lockstep: one register per state word, the fourth word of
- * each block the only lane that differs. The transpose back to four serialised
- * blocks is 64 word stores, which is noise next to 80 quarter-rounds on 16
- * registers.
+ * Four blocks in lockstep on the 128-bit registers: one register per state
+ * word, the fourth word of each block the only lane that differs. The state
+ * lives in sixteen named registers for the same reason `chacha20_blocks8`
+ * spells them out: an array is addressable, `cc_clear` or not, and every round
+ * then becomes stack traffic. The output transpose is two unpack stages, so
+ * the keystream leaves in block order through four 16-byte stores per block
+ * instead of sixty-four word stores and a stack buffer.
+ *
+ * The dispatch only reaches this pass with SSSE3 present, so the two
+ * byte-aligned rotates are PSHUFB; rotates 12 and 7 stay shifts.
  */
-#define VROTL(v, n) (_mm_or_si128(_mm_slli_epi32((v), (n)), _mm_srli_epi32((v), 32 - (n))))
+#define CCCHACHA_SSSE3 __attribute__((target("ssse3")))
 
-#define VQR(a, b, c, d)                                                                            \
-    do {                                                                                           \
-        (a) = _mm_add_epi32((a), (b));                                                             \
-        (d) = VROTL(_mm_xor_si128((d), (a)), 16);                                                  \
-        (c) = _mm_add_epi32((c), (d));                                                             \
-        (b) = VROTL(_mm_xor_si128((b), (c)), 12);                                                  \
-        (a) = _mm_add_epi32((a), (b));                                                             \
-        (d) = VROTL(_mm_xor_si128((d), (a)), 8);                                                   \
-        (c) = _mm_add_epi32((c), (d));                                                             \
-        (b) = VROTL(_mm_xor_si128((b), (c)), 7);                                                   \
-    } while (0)
-
-static void chacha20_blocks4(const uint32_t state[CCCHACHA20_STATE_WORDS], const unsigned char *in,
-                             unsigned char *out)
-{
-    __m128i x[CCCHACHA20_STATE_WORDS];
-    uint32_t t[CCCHACHA20_STATE_WORDS][4];
-
-    for (unsigned i = 0; i < CCCHACHA20_STATE_WORDS; i++) {
-        x[i] = _mm_set1_epi32((int)state[i]);
-    }
-    x[12] = _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2), (int)(state[12] + 1),
-                          (int)state[12]);
-
-    for (unsigned i = 0; i < 10; i++) {
-        VQR(x[0], x[4], x[8], x[12]);
-        VQR(x[1], x[5], x[9], x[13]);
-        VQR(x[2], x[6], x[10], x[14]);
-        VQR(x[3], x[7], x[11], x[15]);
-        VQR(x[0], x[5], x[10], x[15]);
-        VQR(x[1], x[6], x[11], x[12]);
-        VQR(x[2], x[7], x[8], x[13]);
-        VQR(x[3], x[4], x[9], x[14]);
-    }
-
-    for (unsigned i = 0; i < CCCHACHA20_STATE_WORDS; i++) {
-        if (i != 12) {
-            x[i] = _mm_add_epi32(x[i], _mm_set1_epi32((int)state[i]));
-        }
-    }
-    x[12] = _mm_add_epi32(x[12], _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2),
-                                               (int)(state[12] + 1), (int)state[12]));
-    for (unsigned i = 0; i < CCCHACHA20_STATE_WORDS; i++) {
-        _mm_storeu_si128((__m128i *)(void *)t[i], x[i]);
-    }
-    for (unsigned b = 0; b < 4; b++) {
-        for (unsigned i = 0; i < CCCHACHA20_STATE_WORDS; i++) {
-            uint32_t v = t[i][b];
-
-            if (in != NULL) {
-                v ^= load32(in + b * CCCHACHA20_BLOCK_SIZE + 4 * i);
-            }
-            store32(out + b * CCCHACHA20_BLOCK_SIZE + 4 * i, v);
-        }
-    }
-    cc_clear(sizeof(t), t);
-}
-
+/* Byte-shuffle masks for the 16- and 8-bit rotates, each repeated over two
+ * 128-bit lanes so the same table serves the 128-bit and 256-bit kernels. */
 static const unsigned char chacha_rot[64] __attribute__((aligned(32))) = {
     2,  3,  0,  1,  6, 7, 4,  5,  10, 11, 8, 9, 14, 15, 12, 13, 2,  3,  0,  1, 6, 7,
     4,  5,  10, 11, 8, 9, 14, 15, 12, 13, 3, 0, 1,  2,  7,  4,  5,  6,  11, 8, 9, 10,
     15, 12, 13, 14, 3, 0, 1,  2,  7,  4,  5, 6, 11, 8,  9,  10, 15, 12, 13, 14};
+
+#define CHACHA_ROTL32(v, n) (_mm_or_si128(_mm_slli_epi32((v), (n)), _mm_srli_epi32((v), 32 - (n))))
+
+#define CHACHA_QR4(a, b, c, d)                                                                     \
+    do {                                                                                           \
+        (a) = _mm_add_epi32((a), (b));                                                             \
+        (d) = _mm_shuffle_epi8(_mm_xor_si128((d), (a)), rot[0]);                                   \
+        (c) = _mm_add_epi32((c), (d));                                                             \
+        (b) = CHACHA_ROTL32(_mm_xor_si128((b), (c)), 12);                                          \
+        (a) = _mm_add_epi32((a), (b));                                                             \
+        (d) = _mm_shuffle_epi8(_mm_xor_si128((d), (a)), rot[2]);                                   \
+        (c) = _mm_add_epi32((c), (d));                                                             \
+        (b) = CHACHA_ROTL32(_mm_xor_si128((b), (c)), 7);                                           \
+    } while (0)
+
+/* One group of four state words across the four blocks, written as the 16
+ * bytes at `off` of each block; the input is XORed on the way out. */
+#define CHACHA_EMIT4(xa, xb, xc, xd, off)                                                          \
+    do {                                                                                           \
+        const __m128i t0_ = _mm_unpacklo_epi32((xa), (xb));                                        \
+        const __m128i t1_ = _mm_unpacklo_epi32((xc), (xd));                                        \
+        const __m128i t2_ = _mm_unpackhi_epi32((xa), (xb));                                        \
+        const __m128i t3_ = _mm_unpackhi_epi32((xc), (xd));                                        \
+        __m128i u0_ = _mm_unpacklo_epi64(t0_, t1_);                                                \
+        __m128i u1_ = _mm_unpackhi_epi64(t0_, t1_);                                                \
+        __m128i u2_ = _mm_unpacklo_epi64(t2_, t3_);                                                \
+        __m128i u3_ = _mm_unpackhi_epi64(t2_, t3_);                                                \
+                                                                                                   \
+        if (in != NULL) {                                                                          \
+            u0_ = _mm_xor_si128(                                                                   \
+                u0_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 0 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+            u1_ = _mm_xor_si128(                                                                   \
+                u1_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 1 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+            u2_ = _mm_xor_si128(                                                                   \
+                u2_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 2 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+            u3_ = _mm_xor_si128(                                                                   \
+                u3_, _mm_loadu_si128((                                                             \
+                         const __m128i *)(const void *)(in + 3 * CCCHACHA20_BLOCK_SIZE + (off)))); \
+        }                                                                                          \
+        _mm_storeu_si128((__m128i *)(void *)(out + 0 * CCCHACHA20_BLOCK_SIZE + (off)), u0_);       \
+        _mm_storeu_si128((__m128i *)(void *)(out + 1 * CCCHACHA20_BLOCK_SIZE + (off)), u1_);       \
+        _mm_storeu_si128((__m128i *)(void *)(out + 2 * CCCHACHA20_BLOCK_SIZE + (off)), u2_);       \
+        _mm_storeu_si128((__m128i *)(void *)(out + 3 * CCCHACHA20_BLOCK_SIZE + (off)), u3_);       \
+    } while (0)
+
+CCCHACHA_SSSE3 static void chacha20_blocks4(const uint32_t state[CCCHACHA20_STATE_WORDS],
+                                            const unsigned char *in, unsigned char *out)
+{
+    const volatile __m128i *rot = (const volatile __m128i *)(const void *)chacha_rot;
+    __m128i x0 = _mm_set1_epi32((int)state[0]);
+    __m128i x1 = _mm_set1_epi32((int)state[1]);
+    __m128i x2 = _mm_set1_epi32((int)state[2]);
+    __m128i x3 = _mm_set1_epi32((int)state[3]);
+    __m128i x4 = _mm_set1_epi32((int)state[4]);
+    __m128i x5 = _mm_set1_epi32((int)state[5]);
+    __m128i x6 = _mm_set1_epi32((int)state[6]);
+    __m128i x7 = _mm_set1_epi32((int)state[7]);
+    __m128i x8 = _mm_set1_epi32((int)state[8]);
+    __m128i x9 = _mm_set1_epi32((int)state[9]);
+    __m128i x10 = _mm_set1_epi32((int)state[10]);
+    __m128i x11 = _mm_set1_epi32((int)state[11]);
+    __m128i x12 = _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2), (int)(state[12] + 1),
+                                (int)state[12]);
+    __m128i x13 = _mm_set1_epi32((int)state[13]);
+    __m128i x14 = _mm_set1_epi32((int)state[14]);
+    __m128i x15 = _mm_set1_epi32((int)state[15]);
+
+    for (unsigned i = 0; i < 10; i++) {
+        CHACHA_QR4(x0, x4, x8, x12);
+        CHACHA_QR4(x1, x5, x9, x13);
+        CHACHA_QR4(x2, x6, x10, x14);
+        CHACHA_QR4(x3, x7, x11, x15);
+        CHACHA_QR4(x0, x5, x10, x15);
+        CHACHA_QR4(x1, x6, x11, x12);
+        CHACHA_QR4(x2, x7, x8, x13);
+        CHACHA_QR4(x3, x4, x9, x14);
+    }
+
+    x0 = _mm_add_epi32(x0, _mm_set1_epi32((int)state[0]));
+    x1 = _mm_add_epi32(x1, _mm_set1_epi32((int)state[1]));
+    x2 = _mm_add_epi32(x2, _mm_set1_epi32((int)state[2]));
+    x3 = _mm_add_epi32(x3, _mm_set1_epi32((int)state[3]));
+    x4 = _mm_add_epi32(x4, _mm_set1_epi32((int)state[4]));
+    x5 = _mm_add_epi32(x5, _mm_set1_epi32((int)state[5]));
+    x6 = _mm_add_epi32(x6, _mm_set1_epi32((int)state[6]));
+    x7 = _mm_add_epi32(x7, _mm_set1_epi32((int)state[7]));
+    x8 = _mm_add_epi32(x8, _mm_set1_epi32((int)state[8]));
+    x9 = _mm_add_epi32(x9, _mm_set1_epi32((int)state[9]));
+    x10 = _mm_add_epi32(x10, _mm_set1_epi32((int)state[10]));
+    x11 = _mm_add_epi32(x11, _mm_set1_epi32((int)state[11]));
+    x12 = _mm_add_epi32(x12, _mm_set_epi32((int)(state[12] + 3), (int)(state[12] + 2),
+                                           (int)(state[12] + 1), (int)state[12]));
+    x13 = _mm_add_epi32(x13, _mm_set1_epi32((int)state[13]));
+    x14 = _mm_add_epi32(x14, _mm_set1_epi32((int)state[14]));
+    x15 = _mm_add_epi32(x15, _mm_set1_epi32((int)state[15]));
+
+    CHACHA_EMIT4(x0, x1, x2, x3, 0);
+    CHACHA_EMIT4(x4, x5, x6, x7, 16);
+    CHACHA_EMIT4(x8, x9, x10, x11, 32);
+    CHACHA_EMIT4(x12, x13, x14, x15, 48);
+}
 
 #define VROTL256(v, n)                                                                             \
     (_mm256_or_si256(_mm256_slli_epi32((v), (n)), _mm256_srli_epi32((v), 32 - (n))))
@@ -242,18 +296,24 @@ chacha20_blocks8(const uint32_t state[CCCHACHA20_STATE_WORDS], const unsigned ch
         transpose8x8_32(hi); /* words 8..15 of all eight blocks */
         /* The XOR rides on the store: an unaliased call makes one pass over the
          * data, not two (keystream written, then read back to XOR it). */
-        for (unsigned b = 0; b < 8; b++) {
-            __m256i a = lo[b];
-            __m256i c = hi[b];
+        if (in != NULL) {
+            for (unsigned b = 0; b < 8; b++) {
+                __m256i a =
+                    _mm256_xor_si256(lo[b], _mm256_loadu_si256((const __m256i *)(const void *)in));
+                __m256i c = _mm256_xor_si256(
+                    hi[b], _mm256_loadu_si256((const __m256i *)(const void *)(in + 32)));
 
-            if (in != NULL) {
-                a = _mm256_xor_si256(a, _mm256_loadu_si256((const __m256i *)(const void *)in));
-                c = _mm256_xor_si256(c,
-                                     _mm256_loadu_si256((const __m256i *)(const void *)(in + 32)));
+                _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE), a);
+                _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE + 32), c);
+                in += CCCHACHA20_BLOCK_SIZE;
             }
-            _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE), a);
-            _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE + 32), c);
-            in += CCCHACHA20_BLOCK_SIZE;
+        }
+        else {
+            for (unsigned b = 0; b < 8; b++) {
+                _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE), lo[b]);
+                _mm256_storeu_si256((__m256i *)(void *)(out + b * CCCHACHA20_BLOCK_SIZE + 32),
+                                    hi[b]);
+            }
         }
     }
 }

@@ -814,6 +814,18 @@ static int collect_cb(const struct apfs_btree_entry *e, void *arg)
 }
 
 /* Checks the tree reaches exactly the live blocks and matches the model hash. */
+/* The numbers at the end of the root on disk are those of the tree in memory. */
+static int root_agrees(struct harness *h, const struct apfs_btree *tree)
+{
+    uint8_t b[4096];
+
+    return read_block(h, tree->root_paddr, b) == APFS_ERR_OK &&
+           apfs_le64(b + 4096 - 16) == tree->key_count &&
+           apfs_le64(b + 4096 - 8) == tree->node_count &&
+           apfs_le32(b + 4096 - 24) == tree->longest_key &&
+           apfs_le32(b + 4096 - 20) == tree->longest_val;
+}
+
 static void verify_tree(struct harness *h, const struct apfs_btree *tree, uint32_t expect_keys,
                         uint64_t expect_hash, const char *what, int current)
 {
@@ -831,6 +843,7 @@ static void verify_tree(struct harness *h, const struct apfs_btree *tree, uint32
     CHECK(rc && !v.bad, "%s: node structure", what);
     CHECK(v.nodes == tree->node_count, "%s: node_count %llu != nodes %u", what,
           (unsigned long long)tree->node_count, v.nodes);
+    CHECK(root_agrees(h, tree), "%s: the root on disk has other counts", what);
     if (current) {
         CHECK(h->d.live == tree->node_count, "%s: live %u != node_count %llu", what, h->d.live,
               (unsigned long long)tree->node_count);
@@ -1587,6 +1600,8 @@ static void test_wide(int virt, int in_place, int fail, uint64_t ops)
               w->seen, count, (unsigned long long)h.tree.key_count);
         CHECK(h.d.live == h.tree.node_count, "wide op %llu: %u blocks, %llu nodes",
               (unsigned long long)op, h.d.live, (unsigned long long)h.tree.node_count);
+        CHECK(root_agrees(&h, &h.tree), "wide op %llu: the root on disk has other counts",
+              (unsigned long long)op);
         if (rc != APFS_ERR_OK || h.d.live != h.tree.node_count)
             break;
         if (op % 16u == 15u)

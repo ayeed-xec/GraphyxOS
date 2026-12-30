@@ -18,6 +18,7 @@
  */
 
 #include "jobwire.h"
+#include "mach.h"
 #include "platform.h"
 
 #include <dirent.h>
@@ -433,6 +434,11 @@ static int posix_init(void)
         errno = saved;
         return -1;
     }
+    if (mach_init(state.kq) != 0) {
+        close(state.kq);
+        state.kq = -1;
+        return -1;
+    }
     return 0;
 }
 
@@ -471,6 +477,9 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
             channel_event(&ev[i]);
             *woken |= WAKE_SOCKET;
+        }
+        else if (ev[i].filter == EVFILT_MACHPORT) {
+            (void)mach_kqueue_event(&ev[i], woken);
         }
     }
 }
@@ -553,16 +562,6 @@ static int ensure_jobs_coalition(void)
     jobs_coalition = cid;
     jobs_coalition_ready = true;
     return 0;
-}
-
-static mach_port_t launchd_bootstrap_port(void)
-{
-    mach_port_t bp = MACH_PORT_NULL;
-
-    if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &bp) != KERN_SUCCESS) {
-        return MACH_PORT_NULL;
-    }
-    return bp;
 }
 
 static void failure_add(pid_t pid, enum jobwire_step step, int error)
@@ -824,7 +823,6 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     unsigned char *bytes = NULL;
     size_t length = 0;
     size_t i;
-    mach_port_t bp = MACH_PORT_NULL;
     int sv[2] = {-1, -1};
     int one = 1;
     int fl;
@@ -953,13 +951,6 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
                                             COALITION_TASKROLE_NONE);
     }
-    bp = launchd_bootstrap_port();
-    if (r == 0 && bp != MACH_PORT_NULL) {
-        mach_port_t ports[1];
-
-        ports[0] = bp;
-        r = posix_spawnattr_set_registered_ports_np(&attr, ports, 1);
-    }
     if (r == 0) {
         r = posix_spawnattr_setflags(&attr, flags);
     }
@@ -980,9 +971,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     }
     (void)posix_spawnattr_destroy(&attr);
     (void)posix_spawn_file_actions_destroy(&fa);
-    if (bp != MACH_PORT_NULL) {
-        (void)mach_port_deallocate(mach_task_self(), bp);
-    }
+
     close(sv[1]);
     if (r != 0) {
         if (slot != (size_t)-1) {
@@ -1121,6 +1110,20 @@ static struct platform platform = {
     .reap = posix_reap,
     .set_pgid = posix_set_pgid,
     .sysctl_initproc_spawned = posix_sysctl_initproc_spawned,
+    .bootstrap_port_create = mach_port_create,
+    .bootstrap_port_notify_create = mach_port_notify_create,
+    .bootstrap_port_arm_check_in = mach_port_arm_check_in,
+    .bootstrap_port_arm_dead_name = mach_port_arm_dead_name,
+    .bootstrap_port_copy_send = mach_port_copy_send,
+    .bootstrap_port_release_send = mach_port_release_send,
+    .bootstrap_port_release = mach_port_release,
+    .bootstrap_port_notify_release = mach_port_notify_release,
+    .bootstrap_port_has_messages = mach_port_has_messages,
+    .bootstrap_port_send_count = mach_port_send_count,
+    .bootstrap_port_service_name = mach_port_service_name,
+    .next_bootstrap_event = mach_next_bootstrap_event,
+    .bootstrap_attach = mach_set_domain,
+    .bootstrap_set_log = mach_set_log,
     .exit = posix_exit,
     .environ = posix_environ,
 };

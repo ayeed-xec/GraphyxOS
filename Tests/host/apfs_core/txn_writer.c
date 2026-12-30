@@ -770,13 +770,13 @@ static void test_power_cuts(const struct disk *base, uint32_t cuts)
         CHECK(apfs_txn_begin(w, &t) == APFS_ERR_OK);
         CHECK(random_changes(t, &m[i + 1u], 12) == APFS_ERR_OK);
         CHECK(apfs_txn_commit(t) == APFS_ERR_OK);
-        CHECK(d.epoch == 2u * (i + 1u));
+        CHECK(d.epoch == 1u + 2u * (i + 1u)); /* the first one settles the disk */
     }
     apfs_writer_close(w);
     cut = disk_copy(base);
     for (i = 0; i < cuts && failures == 0; i++) {
-        const uint64_t epoch = i % (2u * COMMITS); /* the one that was cut off */
-        const uint64_t safe = first + epoch / 2u;
+        const uint64_t epoch = 1u + i % (2u * COMMITS); /* the one that was cut off */
+        const uint64_t safe = first + (epoch - 1u) / 2u;
         const uint32_t part = rnd(4);
         uint64_t xid;
         size_t k;
@@ -798,7 +798,7 @@ static void test_power_cuts(const struct disk *base, uint32_t cuts)
         }
         xid = newest(&cut);
         CHECK(xid == safe || xid == safe + 1u);
-        CHECK(xid == safe || epoch % 2u == 1u);
+        CHECK(xid == safe || epoch % 2u == 0);
         seen |= 1u << (xid - first);
         CHECK(xid >= first && xid - first <= COMMITS && reopens_as(&cut, &m[xid - first]));
         /* And the writer goes on from there. */

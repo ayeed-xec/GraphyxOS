@@ -292,11 +292,15 @@ static void test_ignored_keys(void)
         CHECK_INT(def.nenvp, 1);
         CHECK(strcmp(def.envp[0], "SECRET_NAME=sup3rsecret") == 0);
         CHECK(strstr(def.label, "sup3rsecret") == NULL);
+        CHECK_INT(def.nmach_services, 1);
+        CHECK(strcmp(def.mach_services[0].name, "com.example.svc") == 0);
+        CHECK(!def.mach_services[0].hide_until_check_in);
+        CHECK(!def.mach_services[0].reset_at_close);
         definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "EnvironmentVariables: entry ignored") >= 2);
     CHECK(fake_log_count_with(&f, "KeepAlive: dictionary conditions are phase 4") == 1);
-    CHECK(fake_log_count_with(&f, "MachServices: phase 2 key") == 1);
+    CHECK(fake_log_count_with(&f, "MachServices: phase 2 key") == 0);
     CHECK(fake_log_count_with(&f, "WatchPaths: phase 4 key") == 1);
     CHECK(fake_log_count_with(&f, "MysteryKey: unknown key") == 1);
     CHECK(fake_log_count_with(&f, "Umask: value out of range") == 1);
@@ -413,6 +417,49 @@ static void test_definition_oom(void)
     fake_platform_free(&f);
 }
 
+static void test_mach_services(void)
+{
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct alloc mem;
+    int error = -1;
+
+    fake_platform_init(&f);
+    memset(&log, 0, sizeof(log));
+    log.platform = &f.p;
+    memset(&def, 0, sizeof(def));
+    mem = platform_alloc(&f.p);
+    CHECK(define_text(&f, &log,
+                      "<plist><dict>\n"
+                      "<key>Label</key><string>com.example.mach</string>\n"
+                      "<key>ProgramArguments</key><array><string>/bin/x</string></array>\n"
+                      "<key>MachServices</key><dict>\n"
+                      "<key>com.example.plain</key><true/>\n"
+                      "<key>com.example.off</key><false/>\n"
+                      "<key>com.example.flags</key><dict>"
+                      "<key>HideUntilCheckIn</key><true/>"
+                      "<key>ResetAtClose</key><true/>"
+                      "<key>Unknown</key><true/></dict>\n"
+                      "<key>com.example.bad</key><string>no</string>\n"
+                      "</dict>\n"
+                      "</dict></plist>\n",
+                      &def, &error));
+    if (error == 0) {
+        CHECK_INT(def.nmach_services, 2);
+        CHECK(strcmp(def.mach_services[0].name, "com.example.plain") == 0);
+        CHECK(!def.mach_services[0].hide_until_check_in);
+        CHECK(!def.mach_services[0].reset_at_close);
+        CHECK(strcmp(def.mach_services[1].name, "com.example.flags") == 0);
+        CHECK(def.mach_services[1].hide_until_check_in);
+        CHECK(def.mach_services[1].reset_at_close);
+        definition_free(&mem, &def);
+    }
+    CHECK(fake_log_count_with(&f, "MachServices com.example.bad") == 1);
+    CHECK(fake_log_count_with(&f, "MachServices Unknown: unknown key") == 1);
+    fake_platform_free(&f);
+}
+
 void run_definition_tests(void)
 {
     test_full_definition();
@@ -421,4 +468,5 @@ void run_definition_tests(void)
     test_ignored_keys();
     test_unknown_accounts();
     test_definition_oom();
+    test_mach_services();
 }

@@ -216,16 +216,31 @@ CC_AES_TARGET static void ni_cbc_encrypt(const struct ccaes_key *key, unsigned c
 int ccaes_vaes256_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
                              unsigned char *counter, size_t nblocks, const void *in, void *out,
                              int decrypt, unsigned char *keystream) __attribute__((weak));
+int ccaes_ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
+                        unsigned char *counter, size_t nblocks, const void *in, void *out,
+                        int decrypt, unsigned char *keystream) __attribute__((weak));
 
+/* The fused GCM batch, chosen once per call for the run of whole blocks the
+ * mode hands over. VAES256 folds two blocks per instruction where the CPU has
+ * it; AES-NI with PCLMULQDQ and SSSE3 folds eight blocks through the 128-bit
+ * kernel otherwise. Below eight blocks the mode's own batch loop is kept, so
+ * a short message pays neither kernel's setup. */
 static int ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
                          unsigned char *counter, size_t nblocks, const void *in, void *out,
                          int decrypt, unsigned char *keystream)
 {
-    if (nblocks < 8 || ccaes_vaes256_gcm_blocks == 0 || !cc_cpu_has(CC_CPU_VAES256) ||
-        !cc_cpu_has(CC_CPU_VPCLMUL) || !cc_cpu_has(CC_CPU_AVX2)) {
+    if (nblocks < 8) {
         return -1;
     }
-    return ccaes_vaes256_gcm_blocks(key, h, y, counter, nblocks, in, out, decrypt, keystream);
+    if (ccaes_vaes256_gcm_blocks != 0 && cc_cpu_has(CC_CPU_VAES256) && cc_cpu_has(CC_CPU_VPCLMUL) &&
+        cc_cpu_has(CC_CPU_AVX2)) {
+        return ccaes_vaes256_gcm_blocks(key, h, y, counter, nblocks, in, out, decrypt, keystream);
+    }
+    if (ccaes_ni_gcm_blocks != 0 && cc_cpu_has(CC_CPU_AES) && cc_cpu_has(CC_CPU_CLMUL) &&
+        cc_cpu_has(CC_CPU_SSSE3)) {
+        return ccaes_ni_gcm_blocks(key, h, y, counter, nblocks, in, out, decrypt, keystream);
+    }
+    return -1;
 }
 
 static const struct ccaes_impl ni = {

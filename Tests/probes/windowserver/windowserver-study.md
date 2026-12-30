@@ -321,6 +321,6 @@ With a person at the Mac: `WS_INTERACTIVE=1 Tests/probes/run.sh windowserver/eve
 - `run.sh` links only Foundation. The probes name their other frameworks in the object
   file (`ws.h`), so `run.sh` did not need to change.
 
-The questions behind these probes are R14 to R21 in `Tests/probes/REQUESTS.md`. The claims
+The questions behind these probes are R18 to R25 in `Tests/probes/REQUESTS.md`. The claims
 drawn from the answers are in `Docs/spec/windowserver.md`, and the design is
 `Docs/design/WINDOWSERVER.md`.

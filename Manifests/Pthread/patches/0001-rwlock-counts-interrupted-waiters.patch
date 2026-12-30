@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a signal can end a thread's wait for a read-write lock, and the kernel then
+#      lost count of the threads that wait, in two ways (ADR-205). An unlock that
+#      granted the lock to such a thread kept the grant for the next one to come:
+#      any reader, or no one at all for a writer, because the two sides wrote down
+#      a writer's grant under different numbers. The grant is now its thread's,
+#      which finds it as its wait returns, as a condition variable's waiter does.
+#      An unlock that came before all its waiters counted the thread once as it
+#      first came and once more as it came back, and so granted the lock while
+#      another was still on its way. A thread that leaves is now expected again.
+--- a/kern/kern_synch.c
++++ b/kern/kern_synch.c
+@@ -282,7 +282,7 @@
+ static void __dead2 psynch_rw_rdcontinue(void *, wait_result_t);
+ static void __dead2 psynch_rw_wrcontinue(void *, wait_result_t);
+ 
+-static int ksyn_wakeupreaders(ksyn_wait_queue_t kwq, uint32_t limitread, int allreaders, uint32_t updatebits, int *wokenp);
++static void ksyn_wakeupreaders(ksyn_wait_queue_t kwq, uint32_t limitread, int allreaders, uint32_t updatebits);
+ static int kwq_find_rw_lowest(ksyn_wait_queue_t kwq, int flags, uint32_t premgen, int *type, uint32_t lowest[]);
+ static ksyn_waitq_element_t ksyn_queue_find_seq(ksyn_wait_queue_t kwq, ksyn_queue_t kq, uint32_t seq);
+ 
+@@ -829,8 +829,23 @@
+ 	if (error != 0) {
+ 		if (kwe->kwe_kwqqueue) {
+ 			ksyn_queue_remove_item(kwq, &kwq->kw_ksynqueues[kqi], kwe);
++			if (kwq->kw_prepost.count != 0 &&
++					is_seqlower_eq(kwe->kwe_lockseq, kwq->kw_prepost.lseq)) {
++				/*
++				 * A preposted unlock had this thread in place. It is not
++				 * any more, and is counted again when it comes back.
++				 */
++				kwq->kw_prepost.count++;
++			}
++		} else if (kwe->kwe_psynchretval != 0) {
++			/*
++			 * An unlock granted the lock after the wait was interrupted. It
++			 * counted this thread, so the grant is this thread's to take.
++			 */
++			error = 0;
+ 		}
+-	} else {
++	}
++	if (error == 0) {
+ 		pthread_kern->uthread_set_returnval(uth, kwe->kwe_psynchretval);
+ 	}
+ 
+@@ -1436,10 +1451,9 @@
+ 
+ 	ksyn_wqlock(kwq);
+ 	_ksyn_check_init(kwq, lgenval);
+-	if (_kwq_handle_interrupted_wakeup(kwq, type, lockseq, retval) ||
+-			// handle overlap first as they are not counted against pre_rwwc
+-			// handle_overlap uses the flags in lgenval (vs. lockseq)
+-			_kwq_handle_overlap(kwq, type, lgenval, rw_wc, retval) ||
++	// handle overlap first as they are not counted against pre_rwwc
++	// handle_overlap uses the flags in lgenval (vs. lockseq)
++	if (_kwq_handle_overlap(kwq, type, lgenval, rw_wc, retval) ||
+ 			_kwq_handle_preposted_wakeup(kwq, prepost_type, lockseq, retval)) {
+ 		ksyn_wqunlock(kwq);
+ 		goto out;
+@@ -1513,7 +1527,6 @@
+ 	int diff;
+ 	uint32_t count = 0;
+ 	uint32_t curgen = lgenval & PTHRW_COUNT_MASK;
+-	int clearedkflags = 0;
+ 
+ 	error = ksyn_wqfind(rwlock, lgenval, ugenval, rw_wc, flags,
+ 			(KSYN_WQTYPE_INDROP | KSYN_WQTYPE_RWLOCK), &kwq);
+@@ -1542,7 +1555,6 @@
+ 	/* no prepost and all threads are in place, reset the bit */
+ 	if ((isinit != 0) && ((kwq->kw_kflags & KSYN_KWF_INITCLEARED) != 0)){
+ 		kwq->kw_kflags &= ~KSYN_KWF_INITCLEARED;
+-		clearedkflags = 1;
+ 	}
+ 	
+ 	/* can handle unlock now */
+@@ -1560,14 +1572,6 @@
+ 		*retval = updatebits;
+ 	}
+ 
+-	// <rdar://problem/22244050> If any of the wakeups failed because they
+-	// already returned to userspace because of a signal then we need to ensure
+-	// that the reset state is not cleared when that thread returns. Otherwise,
+-	// _pthread_rwlock_lock will clear the interrupted state before it is read.
+-	if (clearedkflags != 0 && kwq->kw_intr.count > 0) {
+-		kwq->kw_kflags |= KSYN_KWF_INITCLEARED;
+-	}
+-	
+ 	ksyn_wqunlock(kwq);
+ 	pthread_kern->psynch_wait_cleanup();
+ 	ksyn_wqrelease(kwq, 0, (KSYN_WQTYPE_INDROP | KSYN_WQTYPE_RWLOCK));
+@@ -2158,14 +2162,11 @@
+ }
+ 
+ /* wakeup readers to upto the writer limits */
+-int
++void
+ ksyn_wakeupreaders(ksyn_wait_queue_t kwq, uint32_t limitread, int allreaders,
+-		uint32_t updatebits, int *wokenp)
++		uint32_t updatebits)
+ {
+ 	ksyn_queue_t kq;
+-	int failedwakeup = 0;
+-	int numwoken = 0;
+-	kern_return_t kret = KERN_SUCCESS;
+ 	uint32_t lbits = 0;
+ 	
+ 	lbits = updatebits;
+@@ -2173,16 +2174,9 @@
+ 	kq = &kwq->kw_ksynqueues[KSYN_QUEUE_READ];
+ 	while ((kq->ksynq_count != 0) &&
+ 			(allreaders || (is_seqlower(kq->ksynq_firstnum, limitread) != 0))) {
+-		kret = ksyn_signal(kwq, KSYN_QUEUE_READ, NULL, lbits);
+-		if (kret == KERN_NOT_WAITING) {
+-			failedwakeup++;
+-		}
+-		numwoken++;
++		/* a reader whose wait was interrupted finds its grant as it returns */
++		(void)ksyn_signal(kwq, KSYN_QUEUE_READ, NULL, lbits);
+ 	}
+-	
+-	if (wokenp != NULL)
+-		*wokenp = numwoken;
+-	return(failedwakeup);
+ }
+ 
+ 
+@@ -2196,17 +2190,15 @@
+ {
+ 	uint32_t low_writer, limitrdnum;
+ 	int rwtype, error=0;
+-	int allreaders, nfailed;
++	int allreaders;
+ 	uint32_t updatebits=0, numneeded = 0;;
+ 	int prepost = flags & KW_UNLOCK_PREPOST;
+ 	thread_t preth = THREAD_NULL;
+ 	ksyn_waitq_element_t kwe;
+ 	uthread_t uth;
+ 	thread_t th;
+-	int woken = 0;
+ 	int block = 1;
+ 	uint32_t lowest[KSYN_QUEUE_MAX]; /* np need for upgrade as it is handled separately */
+-	kern_return_t kret = KERN_SUCCESS;
+ 	ksyn_queue_t kq;
+ 	int curthreturns = 0;
+ 	
+@@ -2278,12 +2270,7 @@
+ 			}
+ 			
+ 			
+-			nfailed = ksyn_wakeupreaders(kwq, limitrdnum, allreaders,
+-					updatebits, &woken);
+-			if (nfailed != 0) {
+-				_kwq_mark_interruped_wakeup(kwq, KWQ_INTR_READ, nfailed,
+-						limitrdnum, updatebits);
+-			}
++			ksyn_wakeupreaders(kwq, limitrdnum, allreaders, updatebits);
+ 			
+ 			error = 0;
+ 			
+@@ -2317,11 +2304,8 @@
+ 					updatebits |= PTH_RWL_WBIT;
+ 				}
+ 				/* setup next in the queue */
+-				kret = ksyn_signal(kwq, KSYN_QUEUE_WRITE, NULL, updatebits);
+-				if (kret == KERN_NOT_WAITING) {
+-					_kwq_mark_interruped_wakeup(kwq, KWQ_INTR_WRITE, 1,
+-							low_writer, updatebits);
+-				}
++				/* an interrupted writer finds its grant as it returns, too */
++				(void)ksyn_signal(kwq, KSYN_QUEUE_WRITE, NULL, updatebits);
+ 				error = 0;
+ 			}
+ 			kwq->kw_nextseqword = (rw_wc & PTHRW_COUNT_MASK) + updatebits;

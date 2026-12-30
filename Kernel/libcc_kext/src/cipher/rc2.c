@@ -72,6 +72,7 @@ void ccrc2_init(struct ccrc2_key *key, size_t key_len, const void *key_bytes, si
     for (size_t i = 0; i < 64; i++) {
         key->k[i] = (uint16_t)(l[2 * i] + 256u * l[2 * i + 1]);
     }
+    cc_clear(sizeof(l), l);
 }
 
 static uint16_t rc2_rol(uint16_t x, unsigned int s)

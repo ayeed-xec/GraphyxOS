@@ -108,6 +108,7 @@ static void stream_dec(const struct ccmode_gcm *dec, size_t key_len, const unsig
                        const unsigned char *tag)
 {
     ccgcm_ctx_decl(dec, ctx);
+    unsigned char received[CCGCM_TAG_SIZE];
     int ok = 1;
 
     ok &= ccgcm_init(dec, ctx, key_len, key) == 0;
@@ -122,7 +123,8 @@ static void stream_dec(const struct ccmode_gcm *dec, size_t key_len, const unsig
 
         ok &= ccgcm_update(dec, ctx, take, ct + done, out + done) == 0;
     }
-    ok &= ccgcm_finalize(dec, ctx, CCGCM_TAG_SIZE, (unsigned char *)tag) == 0;
+    memcpy(received, tag, sizeof(received));
+    ok &= ccgcm_finalize(dec, ctx, CCGCM_TAG_SIZE, received) == 0;
     if (!ok) {
         fprintf(stderr, "  streaming decrypt calls failed\n");
         failed++;
@@ -166,8 +168,8 @@ int main(void)
                         rng_fill(pt, text_len);
                         rng_fill(aad, aad_len);
 
-                        ok &= ccgcm_one_shot(enc, key, key_len, iv, 12, aad_p, aad_len, pt_p,
-                                             text_len, ct, tag, CCGCM_TAG_SIZE) == 0;
+                        ok &= ccgcm_one_shot(enc, key_len, key, 12, iv, aad_len, aad_p, text_len,
+                                             pt_p, ct, CCGCM_TAG_SIZE, tag) == 0;
 
                         chunk = 16;
                         stream_enc(enc, key_len, key, iv, aad, aad_len, pt, text_len, chunk, out,
@@ -181,10 +183,9 @@ int main(void)
                             ok &= same_bytes(tag2, tag, CCGCM_TAG_SIZE);
                         }
 
-                        /* Decrypt returns the computed tag; comparing it is
-                         * the caller's job, as in the vector suite. */
-                        ok &= ccgcm_one_shot(dec, key, key_len, iv, 12, aad_p, aad_len, ct,
-                                             text_len, back, tag2, CCGCM_TAG_SIZE) == 0;
+                        memcpy(tag2, tag, sizeof(tag2));
+                        ok &= ccgcm_one_shot(dec, key_len, key, 12, iv, aad_len, aad_p, text_len,
+                                             ct, back, CCGCM_TAG_SIZE, tag2) == 0;
                         ok &= same_bytes(back, pt, text_len);
                         ok &= cc_cmp_safe(CCGCM_TAG_SIZE, tag2, tag) == 0;
 
@@ -196,16 +197,12 @@ int main(void)
 
                         if ((blocks * 4 + ti + aad_len) % 97 == 0) {
                             unsigned char bad[CCGCM_TAG_SIZE];
-                            unsigned char computed[CCGCM_TAG_SIZE];
-                            int completed;
 
                             memcpy(bad, tag, sizeof(bad));
                             bad[0] ^= 0x80;
-                            completed =
-                                ccgcm_one_shot(dec, key, key_len, iv, 12, aad_p, aad_len, ct,
-                                               text_len, back, computed, CCGCM_TAG_SIZE) == 0;
-                            ok &= completed;
-                            ok &= cc_cmp_safe(CCGCM_TAG_SIZE, computed, bad) != 0;
+                            ok &= ccgcm_one_shot(dec, key_len, key, 12, iv, aad_len, aad_p,
+                                                 text_len, ct, back, CCGCM_TAG_SIZE,
+                                                 bad) == CCMODE_INTEGRITY_FAILURE;
                         }
 
 #if defined(__APPLE__)

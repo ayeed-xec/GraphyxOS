@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+Subject: [PATCH] CoreFoundation: strings and numbers of other classes
+
+The published functions read the object of a CFString before they ask whether it is one
+(CFStringGetBytes, the check for a mutable string, and the case conversions), so a tagged
+string or a subclass of NSString crashes or is refused. Ask first (ADR-321).
+
+CFStringFindAndReplace keeps the end of its range in 32 bits. A conversion of a double to 128
+bits rounds down, not toward zero, and its low half does not hold the 2^64 that -0.5 gives. Of NaN
+it makes what the processor makes of it, and x86_64 and arm64 differ: NaN is 0 now.
+
+A string of another class gets the options of CFStringFindAndReplace as NSString has them, where
+literal is what is asked for and not what is left out.
+
+CFStringGetCString says yes for a buffer of one byte and a string of one character that is stored
+as UTF-16, and writes its zero after the buffer: a converter to UTF-8 takes no room for a dry run.
+
+CFError's texts have the six characters \U2019 where an apostrophe belongs. They are keys of a table
+of localized strings, which turns them into one; without a table the key is the text.
+
+ForFoundationOnly.h declares what NSObject.m gives Foundation.
+
+diff --git a/Sources/CoreFoundation/CFError.c b/Sources/CoreFoundation/CFError.c
+index 229898c..770d383 100644
+--- a/Sources/CoreFoundation/CFError.c
++++ b/Sources/CoreFoundation/CFError.c
+@@ -272,11 +272,11 @@ CFStringRef _CFErrorCreateLocalizedDescription(CFErrorRef err) {
+     	CFStringRef result = NULL, reasonOrDesc;
+ 
+ 	if ((reasonOrDesc = _CFErrorCopyUserInfoKey(err, kCFErrorLocalizedFailureReasonKey))) {	    // First look for kCFErrorLocalizedFailureReasonKey
+-	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\\U2019t be completed. %@"), reasonOrDesc);
++	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\u2019t be completed. %@"), reasonOrDesc);
+ 	} else if ((reasonOrDesc = _CFErrorCopyUserInfoKey(err, kCFErrorDescriptionKey))) {	    // Then try kCFErrorDescriptionKey
+-	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\\U2019t be completed. (%@ error %ld - %@)"), CFErrorGetDomain(err), (long)CFErrorGetCode(err), reasonOrDesc);
++	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\u2019t be completed. (%@ error %ld - %@)"), CFErrorGetDomain(err), (long)CFErrorGetCode(err), reasonOrDesc);
+ 	} else {	// Last resort, just the domain and code
+-	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\\U2019t be completed. (%@ error %ld.)"), CFErrorGetDomain(err), (long)CFErrorGetCode(err));
++	    result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("The operation couldn\u2019t be completed. (%@ error %ld.)"), CFErrorGetDomain(err), (long)CFErrorGetCode(err));
+ 	}
+ 	if (reasonOrDesc) CFRelease(reasonOrDesc);
+ 	return result;
+@@ -286,7 +286,7 @@ CFStringRef _CFErrorCreateLocalizedDescription(CFErrorRef err) {
+     // Then look for kCFErrorLocalizedFailureReasonKey; if there, create a full sentence from that.
+     CFStringRef reason = _CFErrorCopyUserInfoKey(err, kCFErrorLocalizedFailureReasonKey);
+     if (reason) {
+-	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\\U2019t be completed. %@"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem. The %@ will be replaced by a second sentence which indicates why the operation failed.");
++	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\u2019t be completed. %@"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem. The %@ will be replaced by a second sentence which indicates why the operation failed.");
+         CFStringRef result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, operationFailedStr, reason);
+ 	CFRelease(operationFailedStr);
+         CFRelease(reason);
+@@ -298,12 +298,12 @@ CFStringRef _CFErrorCreateLocalizedDescription(CFErrorRef err) {
+     CFStringRef desc = _CFErrorCopyUserInfoKey(err, kCFErrorDescriptionKey);
+     CFStringRef localizedDomain = CFCopyLocalizedStringFromTableInBundle(CFErrorGetDomain(err), CFSTR("Error"), cfBundle, "These are localized in the comment above");
+     if (desc) {     // We have kCFErrorDescriptionKey, so include that with the error domain and code
+-	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\\U2019t be completed. (%@ error %ld - %@)"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem, followed by a parenthetical sentence which indicates error domain, code, and a description when there is no other way to present an error to the user. The first %@ indicates the error domain, %ld indicates the error code, and the second %@ indicates the description; so this might become '(Mach error 42 - Server error.)' for instance.");
++	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\u2019t be completed. (%@ error %ld - %@)"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem, followed by a parenthetical sentence which indicates error domain, code, and a description when there is no other way to present an error to the user. The first %@ indicates the error domain, %ld indicates the error code, and the second %@ indicates the description; so this might become '(Mach error 42 - Server error.)' for instance.");
+ 	result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, operationFailedStr, localizedDomain, (long)CFErrorGetCode(err), desc);
+ 	CFRelease(operationFailedStr);
+         CFRelease(desc);
+     } else {        // We don't have kCFErrorDescriptionKey, so just use error domain and code
+-	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\\U2019t be completed. (%@ error %ld.)"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem, followed by a parenthetical sentence which indicates error domain and code when there is no other way to present an error to the user. The %@ indicates the error domain while %ld indicates the error code; so this might become '(Mach error 42.)' for instance.");
++	CFStringRef operationFailedStr = CFCopyLocalizedStringFromTableInBundle(CFSTR("The operation couldn\u2019t be completed. (%@ error %ld.)"), CFSTR("Error"), cfBundle, "A generic error string indicating there was a problem, followed by a parenthetical sentence which indicates error domain and code when there is no other way to present an error to the user. The %@ indicates the error domain while %ld indicates the error code; so this might become '(Mach error 42.)' for instance.");
+ 	result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, operationFailedStr, localizedDomain, (long)CFErrorGetCode(err));
+ 	CFRelease(operationFailedStr);
+     }
+diff --git a/Sources/CoreFoundation/CFNumber.c b/Sources/CoreFoundation/CFNumber.c
+index fca8f61..70bfabd 100644
+--- a/Sources/CoreFoundation/CFNumber.c
++++ b/Sources/CoreFoundation/CFNumber.c
+@@ -354,6 +354,12 @@ static void cvtSInt128ToFloat64(Float64 *out, const CFSInt128Struct *in) {
+ static void cvtFloat64ToSInt128(CFSInt128Struct *out, const Float64 *in) {
+     CFSInt128Struct i;
+     Float64 d = *in;
++    if (isnan(d)) { // What C makes of it differs between processors, and CFNumberCompare needs 0
++	i.high = 0;
++	i.low = 0;
++	*out = i;
++	return;
++    }
+     if (d < FLOAT_NEGATIVE_2_TO_THE_127) {
+ 	i.high = 0x8000000000000000LL;
+ 	i.low = 0x0000000000000000ULL;
+@@ -366,9 +372,14 @@ static void cvtFloat64ToSInt128(CFSInt128Struct *out, const Float64 *in) {
+ 	*out = i;
+ 	return;
+     }
+-    Float64 t = floor(d / FLOAT_POSITIVE_2_TO_THE_64);
++    Float64 m = fabs(d);
++    Float64 t = floor(m / FLOAT_POSITIVE_2_TO_THE_64);
+     i.high = (int64_t)t;
+-    i.low = (uint64_t)(d - t * FLOAT_POSITIVE_2_TO_THE_64);
++    i.low = (uint64_t)(m - t * FLOAT_POSITIVE_2_TO_THE_64);
++    if (d < 0) { // toward zero, as the conversions to the shorter types are
++	i.low = ~i.low + 1;
++	i.high = ~i.high + (i.low == 0 ? 1 : 0);
++    }
+     *out = i;
+ }
+ 
+diff --git a/Sources/CoreFoundation/CFString.c b/Sources/CoreFoundation/CFString.c
+index ad16048..c7b19f9 100644
+--- a/Sources/CoreFoundation/CFString.c
++++ b/Sources/CoreFoundation/CFString.c
+@@ -653,7 +653,7 @@ CF_INLINE Boolean __CFCanUseLengthByte(CFIndex len) {
+ #define __CFAssertIfFixedLengthIsOK(cf, reqLen) CFAssert2(!__CFStrIsFixed(cf) || (reqLen <= __CFStrDesiredCapacity(cf)), __kCFLogAssertion, "%s(): length %ld too large", __PRETTY_FUNCTION__, reqLen)
+ 
+ #define CF_RETURN_IF_NOT_MUTABLE(cf) do { \
+-    if(!__CFStrIsMutable(cf)) {\
++    if(!CF_IS_OBJC(_kCFRuntimeIDCFString, cf) && !__CFStrIsMutable(cf)) {\
+         fprintf(stderr, "CFString: %s(): Expect mutable string\n", __PRETTY_FUNCTION__);\
+         return;\
+     } \
+@@ -2192,7 +2192,7 @@ CFIndex CFStringGetBytes(CFStringRef str, CFRange range, CFStringEncoding encodi
+ #endif
+     __CFAssertIsNotNegative(maxBufLen);
+     
+-    {
++    if (!CF_IS_OBJC(_kCFRuntimeIDCFString, str)) {
+         __CFAssertIsString(str);
+         __CFAssertRangeIsInStringBounds(str, range.location, range.length);
+ 
+@@ -5188,10 +5188,10 @@ void CFStringAppendFormat(CFMutableStringRef str, CFDictionaryRef formatOptions,
+ 
+ 
+ CFIndex CFStringFindAndReplace(CFMutableStringRef string, CFStringRef stringToFind, CFStringRef replacementString, CFRange rangeToSearch, CFStringCompareFlags compareOptions) {
+-    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFIndex, (NSMutableString *)string, replaceOccurrencesOfString:(NSString *)stringToFind withString:(NSString *)replacementString options:(NSStringCompareOptions)compareOptions range:NSMakeRange(rangeToSearch.location, rangeToSearch.length));
++    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFIndex, (NSMutableString *)string, replaceOccurrencesOfString:(NSString *)stringToFind withString:(NSString *)replacementString options:(NSStringCompareOptions)((compareOptions & kCFCompareNonliteral) ? (compareOptions & ~kCFCompareNonliteral) : (compareOptions | 2 /* NSLiteralSearch: Foundation has the option for the other case */)) range:NSMakeRange(rangeToSearch.location, rangeToSearch.length));
+     CFRange foundRange;
+     Boolean backwards = ((compareOptions & kCFCompareBackwards) != 0);
+-    UInt32 endIndex = rangeToSearch.location + rangeToSearch.length;
++    CFIndex endIndex = rangeToSearch.location + rangeToSearch.length;
+ #define MAX_RANGES_ON_STACK (1000 / sizeof(CFRange))
+     CFRange rangeBuffer[MAX_RANGES_ON_STACK];	// Used to avoid allocating memory
+     CFRange *ranges = rangeBuffer;
+@@ -5396,12 +5396,13 @@ void CFStringLowercase(CFMutableStringRef string, CFLocaleRef locale) {
+     CFIndex currentIndex = 0;
+     CFIndex length;
+     const uint8_t *langCode;
+-    Boolean isEightBit = __CFStrIsEightBit(string);
+ 
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)string, _cfLowercase:(const void *)locale);
+ 
+     CF_RETURN_IF_NOT_MUTABLE(string);
+ 
++    Boolean isEightBit = __CFStrIsEightBit(string);
++
+     length = __CFStrLength(string);
+ 
+     langCode = (const uint8_t *)(_CFCanUseLocale(locale) ? _CFStrGetSpecialCaseHandlingLanguageIdentifierForLocale(locale, false) : NULL);
+@@ -5487,12 +5488,13 @@ void CFStringUppercase(CFMutableStringRef string, CFLocaleRef locale) {
+     CFIndex currentIndex = 0;
+     CFIndex length;
+     const uint8_t *langCode;
+-    Boolean isEightBit = __CFStrIsEightBit(string);
+ 
+     CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, void, (NSMutableString *)string, _cfUppercase:(const void *)locale);
+ 
+     CF_RETURN_IF_NOT_MUTABLE(string);
+ 
++    Boolean isEightBit = __CFStrIsEightBit(string);
++
+     length = __CFStrLength(string);
+ 
+     langCode = (const uint8_t *)(_CFCanUseLocale(locale) ? _CFStrGetSpecialCaseHandlingLanguageIdentifierForLocale(locale, false) : NULL);
+@@ -5579,7 +5581,6 @@ void CFStringCapitalize(CFMutableStringRef string, CFLocaleRef locale) {
+     CFIndex currentIndex = 0;
+     CFIndex length;
+     const uint8_t *langCode;
+-    Boolean isEightBit = __CFStrIsEightBit(string);
+     Boolean isLastCased = false;
+     const uint8_t *caseIgnorableForBMP;
+ 
+@@ -5587,6 +5588,8 @@ void CFStringCapitalize(CFMutableStringRef string, CFLocaleRef locale) {
+ 
+     CF_RETURN_IF_NOT_MUTABLE(string);
+ 
++    Boolean isEightBit = __CFStrIsEightBit(string);
++
+     length = __CFStrLength(string);
+ 
+     caseIgnorableForBMP = CFUniCharGetBitmapPtrForPlane(kCFUniCharCaseIgnorableCharacterSet, 0);
+diff --git a/Sources/CoreFoundation/CFStringEncodings.c b/Sources/CoreFoundation/CFStringEncodings.c
+index bd20a0f..03a0ecb 100644
+--- a/Sources/CoreFoundation/CFStringEncodings.c
++++ b/Sources/CoreFoundation/CFStringEncodings.c
+@@ -679,6 +679,11 @@ CFIndex __CFStringEncodeByteStream(CFStringRef string, CFIndex rangeLoc, CFIndex
+     CFIndex numCharsProcessed = 0;	/* Number of processed chars */
+     const UniChar *unichars;
+ 
++    if (buffer && max <= 0) { // The converters take a length of 0 for a dry run, and would report characters that they did not write
++        if (usedBufLen) *usedBufLen = 0;
++        return 0;
++    }
++
+     if (encoding == kCFStringEncodingUTF8 && (unichars = CFStringGetCharactersPtr(string))) {
+         static dispatch_once_t onceToken;
+         static CFStringEncodingToBytesProc __CFToUTF8 = NULL;
+diff --git a/Sources/CoreFoundation/include/ForFoundationOnly.h b/Sources/CoreFoundation/include/ForFoundationOnly.h
+index 0b00899..e276951 100644
+--- a/Sources/CoreFoundation/include/ForFoundationOnly.h
++++ b/Sources/CoreFoundation/include/ForFoundationOnly.h
+@@ -413,6 +413,29 @@ CF_EXPORT CFIndex _CFStringGetLength2(CFStringRef str);
+ CF_EXPORT CFHashCode __CFStringHash(CFTypeRef cf);
+ CF_EXPORT CFHashCode CFStringHashISOLatin1CString(const uint8_t *bytes, CFIndex len);
+ CF_EXPORT CFHashCode CFStringHashCString(const uint8_t *bytes, CFIndex len);
++
++/* For NSString and NSNumber usage: what an object of the bridged classes is and holds.
++*/
++CF_EXPORT Boolean _CFIsObjC(CFTypeID typeID, void *obj);	// true if CFRuntime sends the object a message for this type
++CF_EXPORT Boolean _CFStringIsMutable(CFStringRef str);
++
++CF_EXPORT CFStringRef _Nullable _CFTaggedStringCreate(const uint8_t *bytes, CFIndex length);	// NULL if it does not fit
++CF_EXPORT CFIndex _CFTaggedStringGetBytes(CFStringRef str, uint8_t *_Nullable buffer);	// the length, or 0 if `str` is not tagged; `buffer` has 8 bytes
++
++typedef struct {
++    CFNumberType type;	// SInt8, SInt16, SInt32, SInt64, SInt128, Float32 or Float64
++    double real;	// the value of the last two
++    __int128 integer;	// the value of the others
++} _CFNumberContents;
++
++CF_EXPORT CFNumberRef _Nullable _CFTaggedNumberCreate(CFNumberType type, int64_t value);	// NULL if it does not fit
++CF_EXPORT CFNumberRef _Nullable _CFNumberCreateWithContents(const _CFNumberContents *contents);
++CF_EXPORT void _CFNumberGetContents(CFTypeRef number, _CFNumberContents *contents);	// of any NSNumber
++CF_EXPORT Boolean _CFNumberContentsAreReal(const _CFNumberContents *contents);
++CF_EXPORT CFComparisonResult _CFNumberContentsCompare(const _CFNumberContents *first, const _CFNumberContents *second);
++CF_EXPORT CFHashCode _CFNumberContentsHash(const _CFNumberContents *contents);
++CF_EXPORT Boolean _CFNumberContentsGetValue(const _CFNumberContents *contents, CFNumberType type, void *_Nullable value);
++CF_EXPORT CFStringRef _CFNumberContentsCopyText(const _CFNumberContents *contents, CFDictionaryRef _Nullable locale);
+ CF_EXPORT CFHashCode CFStringHashCharacters(const UniChar *characters, CFIndex len);
+ CF_EXPORT CFHashCode CFStringHashNSString(CFStringRef str);
+ 

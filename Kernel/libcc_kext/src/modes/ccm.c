@@ -6,206 +6,323 @@
  *
  * CCM is CBC-MAC over B0 || A || P and counter-mode encryption under the
  * same key. B0 carries the flags (AAD present, tag size, L-1), the nonce and
- * the payload length in L bytes. A block A_i is flags | nonce | counter, with
+ * the payload length in L bytes. A counter block A_i is flags | nonce | i, with
  * A_0 reserved for the tag mask and data starting at counter 1.
  *
- * Both lengths are checked against 2^(8L)-1 before anything is written, and
- * the tag comparison uses cc_cmp_safe, so a caller learns only success or
- * failure, not how many tag bytes matched.
+ * Both lengths go into the MAC before the data does, so `set_iv` takes them and
+ * the later steps are held to them: a message that turns out longer or shorter
+ * ends without a tag.
  */
 
-#include <corecrypto/cc.h>
-#include <corecrypto/ccaes.h>
 #include <corecrypto/ccccm.h>
-
 #include <corecrypto/ccmem.h>
 
 #include "aes_priv.h"
+#include "block_modes.h"
 
-#define BLOCK 16
+#define BLOCK CCAES_BLOCK_SIZE
+/* Bytes per pass of the two halves. The second one then finds the data in the
+ * first level cache. */
+#define CCM_PASS 4096
 
-static int tag_len_ok(size_t tag_len)
+/* Where a message stands. The values are ones that a context nobody set up is
+ * unlikely to hold. */
+enum {
+    CCM_NONE = 0,
+    CCM_AAD = 0x43434d41,  /* taking associated data */
+    CCM_TEXT = 0x43434d54, /* taking the payload */
+};
+
+/* CBC-MAC over any number of bytes; a partial block stays open in the chain. */
+static void mac_bytes(const struct ccaes_key *key, ccccm_nonce *n, const uint8_t *p, size_t len)
 {
-    return tag_len >= 4 && tag_len <= 16 && (tag_len % 2) == 0;
-}
+    size_t whole;
 
-/* CBC-MAC one block into `x`. */
-static void mac_block(const struct ccaes_key *key, unsigned char x[BLOCK], const unsigned char *b)
-{
-    for (unsigned i = 0; i < BLOCK; i++) {
-        x[i] = (unsigned char)(x[i] ^ b[i]);
+    while (len > 0 && n->mac_used != 0) {
+        n->mac[n->mac_used++] ^= *p++;
+        len--;
+        if (n->mac_used == BLOCK) {
+            ccaes_encrypt_block(key, n->mac, n->mac);
+            n->mac_used = 0;
+        }
     }
-    ccaes_encrypt_block(key, x, x);
-}
-
-/* MAC arbitrary data, zero-padded to whole blocks. */
-static void mac_data(const struct ccaes_key *key, unsigned char x[BLOCK], const unsigned char *p,
-                     size_t len)
-{
-    const size_t whole = len / BLOCK;
-    unsigned char b[BLOCK];
-
-    ccaes_cbcmac(key, x, whole, p);
-    p += whole * BLOCK;
-    len -= whole * BLOCK;
-    if (len > 0) {
-        memset(b, 0, sizeof(b));
-        memcpy(b, p, len);
-        mac_block(key, x, b);
+    whole = len / BLOCK;
+    if (whole != 0) {
+        ccaes_cbcmac(key, n->mac, whole, p);
+        p += whole * BLOCK;
+        len -= whole * BLOCK;
     }
-    cc_clear(sizeof(b), b);
-}
-
-/* The counter block for index `i` (0 is the tag mask). */
-static void ctr_block(const unsigned char *nonce, size_t nonce_len, unsigned l_minus_1, uint64_t i,
-                      unsigned char a[BLOCK])
-{
-    memset(a, 0, BLOCK);
-    a[0] = (unsigned char)l_minus_1;
-    memcpy(a + 1, nonce, nonce_len);
-    for (size_t k = 0; k < 15 - nonce_len; k++) {
-        a[BLOCK - 1 - k] = (unsigned char)(i >> (8 * k));
+    for (; len > 0; len--) {
+        n->mac[n->mac_used++] ^= *p++;
     }
 }
 
-static void ctr_crypt(const struct ccaes_key *key, const unsigned char *nonce, size_t nonce_len,
-                      unsigned l_minus_1, const unsigned char *src, unsigned char *dst,
-                      size_t nbytes)
+/* Closes an open block with zero bytes, which are what the chain has there. */
+static void mac_pad(const struct ccaes_key *key, ccccm_nonce *n)
 {
-    unsigned char a[BLOCK], stream[BLOCK];
-    const size_t whole = nbytes / BLOCK;
-    size_t off = 0;
+    if (n->mac_used != 0) {
+        ccaes_encrypt_block(key, n->mac, n->mac);
+        n->mac_used = 0;
+    }
+}
 
-    ctr_block(nonce, nonce_len, l_minus_1, 1, a);
-    if (ccaes_impl()->ctr_blocks != 0 && whole != 0) {
-        const uint64_t low =
-            (uint64_t)a[12] << 24 | (uint64_t)a[13] << 16 | (uint64_t)a[14] << 8 | (uint64_t)a[15];
+/* The counter field is the last L bytes. It never overflows, because `set_iv`
+ * bounds the payload by what L bytes can count, so adding in the last eight
+ * bytes leaves the nonce alone. */
+static void ctr_bytes(const struct ccaes_key *key, ccccm_nonce *n, const uint8_t *in, uint8_t *out,
+                      size_t len)
+{
+    uint8_t ks[BLOCK_BATCH_BYTES];
+    size_t most = 0;
+
+    for (; len > 0 && n->keystream_used < BLOCK; len--) {
+        *out++ = (uint8_t)(*in++ ^ n->keystream[n->keystream_used++]);
+    }
+    if (len >= BLOCK && ccaes_impl()->ctr_blocks != 0) {
+        const size_t whole = len / BLOCK;
+        const uint64_t low = (uint64_t)n->counter[12] << 24 | (uint64_t)n->counter[13] << 16 |
+                             (uint64_t)n->counter[14] << 8 | (uint64_t)n->counter[15];
 
         if (low + (uint64_t)whole <= 0xffffffffULL) {
-            ccaes_impl()->ctr_blocks(key, a, whole, src, dst);
-            off = whole * BLOCK;
+            ccaes_impl()->ctr_blocks(key, n->counter, whole, in, out);
+            in += whole * BLOCK;
+            out += whole * BLOCK;
+            len -= whole * BLOCK;
         }
     }
-    for (; off < nbytes; off += BLOCK) {
-        size_t take = nbytes - off < BLOCK ? nbytes - off : BLOCK;
+    while (len >= BLOCK) {
+        const size_t take = block_min(len / BLOCK, sizeof(ks) / BLOCK) * BLOCK;
 
-        ctr_block(nonce, nonce_len, l_minus_1, (uint64_t)(off / BLOCK + 1), a);
-        ccaes_encrypt_block(key, a, stream);
-        for (size_t i = 0; i < take; i++) {
-            dst[off + i] = (unsigned char)(src[off + i] ^ stream[i]);
+        block_counters(BLOCK, n->counter, take / BLOCK, ks);
+        ccaes_impl()->encrypt_blocks(key, take / BLOCK, ks, ks);
+        block_xor(out, in, ks, take);
+        most = most > take ? most : take;
+        in += take;
+        out += take;
+        len -= take;
+    }
+    if (len > 0) {
+        block_counters(BLOCK, n->counter, 1, n->keystream);
+        ccaes_encrypt_block(key, n->keystream, n->keystream);
+        for (n->keystream_used = 0; len > 0; len--) {
+            *out++ = (uint8_t)(*in++ ^ n->keystream[n->keystream_used++]);
         }
     }
-    cc_clear(sizeof(a), a);
-    cc_clear(sizeof(stream), stream);
+    if (most != 0) {
+        cc_clear(most, ks);
+    }
 }
 
-static int build_b0(unsigned char b0[BLOCK], const void *nonce, size_t nonce_len, size_t aad_len,
-                    size_t nbytes, size_t tag_len, unsigned l_minus_1)
+static int ccm_init(const struct ccmode_ccm *mode, struct ccccm_ctx *ctx, size_t key_len,
+                    const void *key)
 {
-    memset(b0, 0, BLOCK);
-    b0[0] = (unsigned char)((aad_len != 0 ? 0x40 : 0x00) | (((unsigned)(tag_len - 2) / 2) << 3) |
-                            l_minus_1);
-    memcpy(b0 + 1, nonce, nonce_len);
-    for (size_t k = 0; k < 15 - nonce_len; k++) {
-        b0[BLOCK - 1 - k] = (unsigned char)(nbytes >> (8 * k));
-    }
-    return 0;
+    (void)mode;
+    return ccaes_mode_key(&ctx->key, key_len, key);
 }
 
-static int ccm_core(int encrypt, size_t key_len, const void *key, const void *nonce,
-                    size_t nonce_len, const void *aad, size_t aad_len, const void *in,
-                    size_t nbytes, void *out, size_t tag_len)
+/* Big-endian `v` in the last `len` bytes before `end`. */
+static void store_be(uint8_t *end, uint64_t v, size_t len)
 {
-    struct ccaes_key sched;
-    unsigned char x[BLOCK], b0[BLOCK], a[BLOCK], stream[BLOCK];
-    unsigned char want[BLOCK];
-    const unsigned char *src = (const unsigned char *)in;
-    const unsigned char *mac_in = src;
-    unsigned char *dst = (unsigned char *)out;
-    size_t l = 15 - nonce_len;
-    uint64_t limit;
-    int rc = 0;
-
-    if (key == NULL || nonce == NULL || !tag_len_ok(tag_len) || nonce_len < 7 || nonce_len > 13 ||
-        (nbytes != 0 && (in == NULL || out == NULL)) || (aad_len != 0 && aad == NULL)) {
-        return -1;
+    for (; len > 0; len--, v >>= 8) {
+        *--end = (uint8_t)v;
     }
-    if (key_len != 16 && key_len != 24 && key_len != 32) {
-        return -1;
+}
+
+static int ccm_set_iv(const struct ccmode_ccm *mode, struct ccccm_ctx *ctx, ccccm_nonce *n,
+                      size_t nonce_len, const void *nonce, size_t mac_size, size_t aad_len,
+                      size_t data_len)
+{
+    const size_t l = 15 - nonce_len;
+    uint8_t block[BLOCK] = {0};
+
+    (void)mode;
+    memset(n, 0, sizeof(*n));
+    if (nonce == NULL || nonce_len < 7 || nonce_len > 13 || mac_size < 4 || mac_size > BLOCK ||
+        (mac_size & 1) != 0 || (l < 8 && ((uint64_t)data_len >> (8 * l)) != 0)) {
+        return CCERR_PARAMETER;
     }
-    /* The payload and AAD lengths must fit in L bytes. */
-    limit = l >= 8 ? UINT64_MAX : ((1ULL << (8 * l)) - 1);
-    if ((uint64_t)nbytes > limit || (uint64_t)aad_len > limit ||
-        (uint64_t)aad_len > 0xffffffffULL) {
-        return -1;
-    }
+    n->mac_size = mac_size;
+    n->nonce_size = nonce_len;
+    n->aad_left = aad_len;
+    n->data_left = data_len;
 
-    ccaes_expand_key(&sched, key_len, key);
-    build_b0(b0, nonce, nonce_len, aad_len, nbytes, tag_len, (unsigned)(l - 1));
+    /* A_1, the first counter block of the payload (SP 800-38C A.3). */
+    n->counter[0] = (uint8_t)(l - 1);
+    memcpy(n->counter + 1, nonce, nonce_len);
+    n->counter[BLOCK - 1] = 1;
+    n->keystream_used = BLOCK;
 
-    memset(x, 0, sizeof(x));
-    mac_block(&sched, x, b0);
+    /* B_0 (A.2.1). */
+    block[0] =
+        (uint8_t)((aad_len != 0 ? 0x40u : 0u) | ((unsigned)(mac_size - 2) / 2) << 3 | (l - 1));
+    memcpy(block + 1, nonce, nonce_len);
+    store_be(block + BLOCK, data_len, l);
+    mac_bytes(&ctx->key, n, block, BLOCK);
 
+    /* The length of the associated data, in the shortest of three forms (A.2.2). */
     if (aad_len != 0) {
-        /* Only the two shortest AAD length encodings are needed here: the
-         * kernel never passes more than 2^32-1 bytes of AAD. */
-        unsigned char hdr[BLOCK];
+        size_t used = 2;
 
-        memset(hdr, 0, sizeof(hdr));
         if (aad_len < 0xff00u) {
-            hdr[0] = (unsigned char)(aad_len >> 8);
-            hdr[1] = (unsigned char)aad_len;
-
-            memcpy(hdr + 2, aad, aad_len < BLOCK - 2 ? aad_len : BLOCK - 2);
-            mac_block(&sched, x, hdr);
-            if (aad_len > BLOCK - 2) {
-                mac_data(&sched, x, (const unsigned char *)aad + (BLOCK - 2),
-                         aad_len - (BLOCK - 2));
-            }
+            store_be(block + used, aad_len, 2);
+        }
+        else if ((uint64_t)aad_len >> 32 == 0) {
+            used = 6;
+            store_be(block + used, aad_len, 4);
+            block[0] = 0xff;
+            block[1] = 0xfe;
         }
         else {
-            hdr[0] = 0xff;
-            hdr[1] = 0xfe;
-            hdr[2] = (unsigned char)(aad_len >> 24);
-            hdr[3] = (unsigned char)(aad_len >> 16);
-            hdr[4] = (unsigned char)(aad_len >> 8);
-            hdr[5] = (unsigned char)aad_len;
-
-            mac_block(&sched, x, hdr);
-            mac_data(&sched, x, (const unsigned char *)aad, aad_len);
+            used = 10;
+            store_be(block + used, aad_len, 8);
+            block[0] = 0xff;
+            block[1] = 0xff;
         }
+        mac_bytes(&ctx->key, n, block, used);
     }
+    n->state = CCM_AAD;
+    return CCERR_OK;
+}
 
-    /* The CBC-MAC covers the plaintext, so it starts after the decrypt. */
-    if (!encrypt) {
-        ctr_crypt(&sched, (const unsigned char *)nonce, nonce_len, (unsigned)(l - 1), src, dst,
-                  nbytes);
-        mac_in = dst;
+static int ccm_cbcmac(const struct ccmode_ccm *mode, struct ccccm_ctx *ctx, ccccm_nonce *n,
+                      size_t nbytes, const void *in)
+{
+    (void)mode;
+    if (n->state != CCM_AAD || nbytes > n->aad_left) {
+        n->state = CCM_NONE;
+        return CCMODE_INVALID_CALL_SEQUENCE;
     }
+    n->aad_left -= nbytes;
+    mac_bytes(&ctx->key, n, (const uint8_t *)in, nbytes);
+    return CCERR_OK;
+}
 
-    mac_data(&sched, x, mac_in, nbytes);
-
-    /* Mask the tag with E(A_0). */
-    ctr_block((const unsigned char *)nonce, nonce_len, (unsigned)(l - 1), 0, a);
-    ccaes_encrypt_block(&sched, a, stream);
-    for (size_t i = 0; i < tag_len; i++) {
-        want[i] = (unsigned char)(x[i] ^ stream[i]);
+/* From the associated data to the payload, once all of the first is there. */
+static void ccm_begin_text(const struct ccaes_key *key, ccccm_nonce *n)
+{
+    if (n->state == CCM_AAD && n->aad_left == 0) {
+        mac_pad(key, n);
+        n->state = CCM_TEXT;
     }
+}
 
-    if (encrypt) {
-        ctr_crypt(&sched, (const unsigned char *)nonce, nonce_len, (unsigned)(l - 1), src, dst,
-                  nbytes);
-        memcpy(dst + nbytes, want, tag_len);
-    }
-    else if (cc_cmp_safe(tag_len, (const unsigned char *)in + nbytes, want) != 0) {
-        cc_clear(nbytes, dst);
-        rc = -1;
-    }
+/* The MAC covers the plaintext: what goes in on encryption, and what came out
+ * on decryption. */
+static int ccm_crypt(struct ccccm_ctx *ctx, ccccm_nonce *n, size_t nbytes, const void *in,
+                     void *out, int decrypt)
+{
+    const uint8_t *src = (const uint8_t *)in;
+    uint8_t *dst = (uint8_t *)out;
 
-    cc_clear(sizeof(sched), &sched);
-    cc_clear(sizeof(x), x);
-    cc_clear(sizeof(stream), stream);
-    cc_clear(sizeof(want), want);
+    ccm_begin_text(&ctx->key, n);
+    if (n->state != CCM_TEXT || nbytes > n->data_left) {
+        n->state = CCM_NONE;
+        return CCMODE_INVALID_CALL_SEQUENCE;
+    }
+    n->data_left -= nbytes;
+    while (nbytes > 0) {
+        const size_t take = block_min(nbytes, CCM_PASS);
+
+        if (!decrypt) {
+            mac_bytes(&ctx->key, n, src, take);
+        }
+        ctr_bytes(&ctx->key, n, src, dst, take);
+        if (decrypt) {
+            mac_bytes(&ctx->key, n, dst, take);
+        }
+        src += take;
+        dst += take;
+        nbytes -= take;
+    }
+    return CCERR_OK;
+}
+
+static int ccm_encrypt_update(struct ccccm_ctx *ctx, ccccm_nonce *n, size_t nbytes, const void *in,
+                              void *out)
+{
+    return ccm_crypt(ctx, n, nbytes, in, out, 0);
+}
+
+static int ccm_decrypt_update(struct ccccm_ctx *ctx, ccccm_nonce *n, size_t nbytes, const void *in,
+                              void *out)
+{
+    return ccm_crypt(ctx, n, nbytes, in, out, 1);
+}
+
+static int ccm_finalize(struct ccccm_ctx *ctx, ccccm_nonce *n, void *mac)
+{
+    const size_t mac_size = n->mac_size;
+    int rc = CCERR_OK;
+
+    ccm_begin_text(&ctx->key, n);
+    if (n->state == CCM_TEXT && n->data_left == 0) {
+        mac_pad(&ctx->key, n);
+        /* A_0 masks the tag. */
+        memset(n->counter + 1 + n->nonce_size, 0, BLOCK - 1 - n->nonce_size);
+        ccaes_encrypt_block(&ctx->key, n->counter, n->keystream);
+        block_xor((uint8_t *)mac, n->mac, n->keystream, mac_size);
+    }
+    else {
+        rc = CCMODE_INVALID_CALL_SEQUENCE;
+    }
+    cc_clear(sizeof(*n), n);
+    if (rc == CCERR_OK) {
+        n->mac_size = mac_size;
+    }
+    return rc;
+}
+
+static const struct ccmode_ccm ccm_encrypt_mode = {
+    .size = sizeof(struct ccccm_ctx),
+    .block_size = 1,
+    .key_size = CCAES_KEY_SIZE_256,
+    .init = ccm_init,
+    .set_iv = ccm_set_iv,
+    .cbcmac = ccm_cbcmac,
+    .ccm = ccm_encrypt_update,
+    .finalize = ccm_finalize,
+};
+
+static const struct ccmode_ccm ccm_decrypt_mode = {
+    .size = sizeof(struct ccccm_ctx),
+    .block_size = 1,
+    .key_size = CCAES_KEY_SIZE_256,
+    .init = ccm_init,
+    .set_iv = ccm_set_iv,
+    .cbcmac = ccm_cbcmac,
+    .ccm = ccm_decrypt_update,
+    .finalize = ccm_finalize,
+};
+
+const struct ccmode_ccm *ccaes_ccm_encrypt_mode(void)
+{
+    return &ccm_encrypt_mode;
+}
+
+const struct ccmode_ccm *ccaes_ccm_decrypt_mode(void)
+{
+    return &ccm_decrypt_mode;
+}
+
+/* One message through the steps above, up to the computed tag. */
+static int ccm_run(const struct ccmode_ccm *mode, size_t key_len, const void *key,
+                   const void *nonce, size_t nonce_len, const void *aad, size_t aad_len,
+                   const void *in, size_t nbytes, void *out, size_t tag_len, uint8_t tag[BLOCK])
+{
+    struct ccccm_ctx ctx;
+    ccccm_nonce n;
+    int rc = -1;
+
+    if (key == NULL || (nbytes != 0 && (in == NULL || out == NULL)) ||
+        (aad_len != 0 && aad == NULL) || mode->init(mode, &ctx, key_len, key) != 0) {
+        return -1;
+    }
+    if (mode->set_iv(mode, &ctx, &n, nonce_len, nonce, tag_len, aad_len, nbytes) == 0 &&
+        mode->cbcmac(mode, &ctx, &n, aad_len, aad) == 0 &&
+        mode->ccm(&ctx, &n, nbytes, in, out) == 0 && mode->finalize(&ctx, &n, tag) == 0) {
+        rc = 0;
+    }
+    cc_clear(sizeof(ctx), &ctx);
     return rc;
 }
 
@@ -213,12 +330,33 @@ int ccm_encrypt(size_t key_len, const void *key, const void *nonce, size_t nonce
                 const void *aad, size_t aad_len, const void *in, size_t nbytes, void *out,
                 size_t tag_len)
 {
-    return ccm_core(1, key_len, key, nonce, nonce_len, aad, aad_len, in, nbytes, out, tag_len);
+    uint8_t tag[BLOCK];
+
+    if (ccm_run(&ccm_encrypt_mode, key_len, key, nonce, nonce_len, aad, aad_len, in, nbytes, out,
+                tag_len, tag) != 0) {
+        return -1;
+    }
+    memcpy((uint8_t *)out + nbytes, tag, tag_len);
+    return 0;
 }
 
 int ccm_decrypt(size_t key_len, const void *key, const void *nonce, size_t nonce_len,
                 const void *aad, size_t aad_len, const void *in, size_t nbytes, void *out,
                 size_t tag_len)
 {
-    return ccm_core(0, key_len, key, nonce, nonce_len, aad, aad_len, in, nbytes, out, tag_len);
+    uint8_t tag[BLOCK];
+    int rc = 0;
+
+    if (ccm_run(&ccm_decrypt_mode, key_len, key, nonce, nonce_len, aad, aad_len, in, nbytes, out,
+                tag_len, tag) != 0) {
+        return -1;
+    }
+    if (cc_cmp_safe(tag_len, (const uint8_t *)in + nbytes, tag) != 0) {
+        if (nbytes != 0) {
+            cc_clear(nbytes, out);
+        }
+        rc = -1;
+    }
+    cc_clear(sizeof(tag), tag);
+    return rc;
 }

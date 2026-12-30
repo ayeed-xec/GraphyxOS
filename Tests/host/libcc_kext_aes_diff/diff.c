@@ -91,7 +91,7 @@ static int cbc(size_t key_len, size_t len)
     for (done = 0; done < total;) {
         const size_t take = piece(total - done, 16);
 
-        bad |= enc->crypt(enc, ectx, chain, take / 16, in + done, out + done) != 0;
+        bad |= enc->cbc(ectx, chain, take / 16, in + done, out + done) != 0;
         done += take;
     }
     memcpy(back + 5, out, total);
@@ -99,7 +99,7 @@ static int cbc(size_t key_len, size_t len)
     for (done = 0; done < total;) {
         const size_t take = piece(total - done, 16);
 
-        bad |= dec->crypt(dec, dctx, chain, take / 16, back + 5 + done, back + 5 + done) != 0;
+        bad |= dec->cbc(dctx, chain, take / 16, back + 5 + done, back + 5 + done) != 0;
         done += take;
     }
     bad |= memcmp(back + 5, in, total) != 0;
@@ -111,7 +111,6 @@ static int ctr(size_t key_len, size_t len)
 {
     const struct ccmode_ctr *mode = ccaes_ctr_crypt_mode();
     ccctr_ctx_decl(ccctr_context_size(mode), ctx);
-    ccctr_iv_decl(ccctr_iv_n(mode), counter);
     unsigned char start[16];
     unsigned char *in = plain + len % 9;
     unsigned char *out = cipher + len % 13;
@@ -123,18 +122,16 @@ static int ctr(size_t key_len, size_t len)
         memset(start + 12, 0xff, 4);
         start[15] = (unsigned char)(0xff - len % 5);
     }
-    bad |= ccctr_init(mode, ctx, key_len, key) != 0;
-    ccctr_set_ctr(mode, counter, start);
+    bad |= ccctr_init(mode, ctx, key_len, key, start) != 0;
     for (done = 0; done < len;) {
         const size_t take = piece(len - done, 1 + rnd32() % 16);
 
-        bad |= mode->crypt(mode, ctx, counter, take, in + done, out + done) != 0;
+        bad |= mode->ctr(ctx, take, in + done, out + done) != 0;
         done += take;
     }
     memcpy(back + 2, out, len);
-    bad |= ccctr_init(mode, ctx, key_len, key) != 0;
-    ccctr_set_ctr(mode, counter, start);
-    bad |= mode->crypt(mode, ctx, counter, len, back + 2, back + 2) != 0;
+    bad |= ccctr_init(mode, ctx, key_len, key, start) != 0;
+    bad |= mode->ctr(ctx, len, back + 2, back + 2) != 0;
     bad |= memcmp(back + 2, in, len) != 0;
     emit(out, len);
     return bad;
@@ -157,11 +154,11 @@ static int xts(size_t key_len, size_t len)
     }
     bad |= ccxts_init(enc, ectx, key_len, key, key + key_len) != 0;
     bad |= ccxts_init(dec, dctx, key_len, key, key + key_len) != 0;
-    ccxts_set_tweak(enc, tweak, iv);
-    ccxts_update(enc, ectx, tweak, total, in, out);
+    ccxts_set_tweak(enc, ectx, tweak, iv);
+    ccxts_update(enc, ectx, tweak, total / 16, in, out);
     memcpy(back + 7, out, total);
-    ccxts_set_tweak(dec, tweak, iv);
-    ccxts_update(dec, dctx, tweak, total, back + 7, back + 7);
+    ccxts_set_tweak(dec, dctx, tweak, iv);
+    ccxts_update(dec, dctx, tweak, total / 16, back + 7, back + 7);
     bad |= memcmp(back + 7, in, total) != 0;
     emit(out, total);
     return bad;
@@ -175,11 +172,12 @@ static int gcm(size_t key_len, size_t len)
     const size_t aad_len = len % 37;
     int bad = 0;
 
-    bad |= ccgcm_one_shot(ccaes_gcm_encrypt_mode(), key, key_len, iv, 12, aad, aad_len, in, len,
-                          out, tag, sizeof(tag)) != 0;
+    bad |= ccgcm_one_shot(ccaes_gcm_encrypt_mode(), key_len, key, 12, iv, aad_len, aad, len, in,
+                          out, sizeof(tag), tag) != 0;
     memcpy(back + 9, out, len);
-    bad |= ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, key_len, iv, 12, aad, aad_len, back + 9,
-                          len, back + 9, tag2, sizeof(tag2)) != 0;
+    memcpy(tag2, tag, sizeof(tag2));
+    bad |= ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key_len, key, 12, iv, aad_len, aad, len,
+                          back + 9, back + 9, sizeof(tag2), tag2) != 0;
     bad |= memcmp(back + 9, in, len) != 0;
     bad |= memcmp(tag, tag2, sizeof(tag)) != 0;
     emit(out, len);

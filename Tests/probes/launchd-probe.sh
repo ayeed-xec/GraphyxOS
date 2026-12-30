@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Run on macOS as your normal user (never root, never sudo). It answers the
-# open questions of Docs/spec/launchd.md (R10 in Tests/probes/REQUESTS.md):
+# open questions of Docs/spec/launchd.md (R17 in Tests/probes/REQUESTS.md):
 # launchctl exit statuses and text, event order, throttle and ExitTimeOut
 # timing, and the environment a launchd job is given.
 #
@@ -419,6 +419,252 @@ probe_lc "load legacy plist" load "$TMPDIR_PROBE/leg.plist"
 sleep 0.4
 probe_lc "unload legacy plist" unload "$TMPDIR_PROBE/leg.plist"
 wait_gone "$leg_label" || say "unload legacy job: still present after 15s"
+
+say ""
+say "== bootstrap service checks (pending-probe for L2a) =="
+BOOT_HELPER="$TMPDIR_PROBE/bootstrap_probe"
+cat >"$TMPDIR_PROBE/bootstrap_probe.c" <<'EOF'
+#include <servers/bootstrap.h>
+#include <mach/mach.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifndef BOOTSTRAP_PER_PID_SERVICE
+#define BOOTSTRAP_PER_PID_SERVICE 0x40000
+#endif
+
+static void show(const char *what, const char *name, kern_return_t kr)
+{
+	printf("bootstrap-probe: %s %s -> %d\n", what, name, (int)kr);
+	fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+	mach_port_t bp = bootstrap_port;
+	mach_port_t port = MACH_PORT_NULL;
+	kern_return_t kr;
+
+	if (argc < 3) {
+		return 2;
+	}
+	if (strcmp(argv[1], "lookup") == 0) {
+		kr = bootstrap_look_up(bp, argv[2], &port);
+		show("lookup", argv[2], kr);
+		if (kr == KERN_SUCCESS) {
+			sleep(1);
+			mach_port_deallocate(mach_task_self(), port);
+			printf("bootstrap-probe: lookup closed %s\n", argv[2]);
+		}
+		return 0;
+	}
+	if (strcmp(argv[1], "checkin-hold") == 0) {
+		int delay = argc > 3 ? atoi(argv[3]) : 0;
+		if (delay > 0) {
+			sleep((unsigned)delay);
+		}
+		kr = bootstrap_check_in(bp, argv[2], &port);
+		show("checkin-hold", argv[2], kr);
+		if (kr == KERN_SUCCESS) {
+			sleep(20);
+		}
+		return 0;
+	}
+	if (strcmp(argv[1], "checkin-once") == 0) {
+		kr = bootstrap_check_in(bp, argv[2], &port);
+		show("checkin-once", argv[2], kr);
+		return 0;
+	}
+	if (strcmp(argv[1], "child") == 0) {
+		kr = bootstrap_check_in(bp, argv[2], &port);
+		show("child-checkin", argv[2], kr);
+		return 0;
+	}
+	if (strcmp(argv[1], "register") == 0) {
+		name_t field;
+		memset(field, 0, sizeof(field));
+		strncpy(field, argv[2], sizeof(field) - 1);
+		kr = bootstrap_register(bp, field, MACH_PORT_NULL);
+		show("register", argv[2], kr);
+		return 0;
+	}
+	if (strcmp(argv[1], "parent") == 0) {
+		mach_port_t parent = MACH_PORT_NULL;
+		kr = bootstrap_parent(bp, &parent);
+		show("parent", "(system bootstrap)", kr);
+		if (kr == KERN_SUCCESS) {
+			natural_t t1 = 0, t2 = 0;
+			mach_vm_address_t a1 = 0, a2 = 0;
+			kern_return_t k1 = mach_port_kobject(mach_task_self(), bp, &t1, &a1);
+			kern_return_t k2 = mach_port_kobject(mach_task_self(), parent, &t2, &a2);
+			int same = k1 == KERN_SUCCESS && k2 == KERN_SUCCESS &&
+			    t1 == t2 && a1 == a2;
+			printf("bootstrap-probe: parent same-object -> %d (k1=%d k2=%d)\n",
+			    same, (int)k1, (int)k2);
+			mach_port_deallocate(mach_task_self(), parent);
+		}
+		return 0;
+	}
+	if (strcmp(argv[1], "lookup-pid") == 0 && argc > 3) {
+		pid_t target = (pid_t)atoi(argv[3]);
+		kr = bootstrap_look_up2(bp, argv[2], &port, target, NULL,
+		    BOOTSTRAP_PER_PID_SERVICE);
+		show("lookup-pid", argv[2], kr);
+		if (kr == KERN_SUCCESS) {
+			mach_port_deallocate(mach_task_self(), port);
+		}
+		return 0;
+	}
+	return 2;
+}
+EOF
+if xcrun clang -std=gnu11 -O1 -Wall -Wextra -Werror \
+	-o "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c" \
+	>"$TMPDIR_PROBE/bootstrap_probe.build" 2>&1; then
+	probe_boot() {
+		desc="$1"
+		shift
+		out=$("$BOOT_HELPER" "$@" 2>&1)
+		rc=$?
+		printf 'bootstrap %s -> exit %d\n' "$desc" "$rc"
+		if [ -n "$out" ]; then
+			printf '%s\n' "$out" | redact | head -n 12 | indent
+		fi
+	}
+
+	# 3 and 5 and 6: the system bootstrap from an ordinary process.
+	probe_boot "parent of system bootstrap" parent
+	probe_boot "lookup-pid system name at own pid" lookup-pid \
+		com.apple.system.logger "$$"
+	probe_boot "register name as user" register "$PREFIX.reg.$$"
+	probe_boot "checkin system name as user" checkin-once \
+		com.apple.system.logger
+	probe_boot "lookup missing name" lookup "$PREFIX.missing.$$"
+
+	# 1: HideUntilCheckIn before and after check-in, and after the job exits.
+	hide_label="$PREFIX.hide.$$"
+	hide_name="org.graphyx.probe.hide.$$"
+	track "$hide_label"
+	cat >"$TMPDIR_PROBE/hide.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$hide_label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$BOOT_HELPER</string>
+		<string>checkin-hold</string>
+		<string>$hide_name</string>
+		<string>2</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>$hide_name</key>
+		<dict>
+			<key>HideUntilCheckIn</key><true/>
+		</dict>
+	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>StandardOutPath</key><string>$TMPDIR_PROBE/hide.out</string>
+	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/hide.err</string>
+</dict>
+</plist>
+EOF
+if provide_plist "$hide_label" "$TMPDIR_PROBE/hide.plist"; then
+	probe_boot "lookup HideUntilCheckIn before check-in" lookup "$hide_name"
+	sleep 3
+	probe_boot "lookup HideUntilCheckIn after check-in" lookup "$hide_name"
+	probe_lc "bootout $hide_label" bootout "$DOMAIN/$hide_label"
+	wait_gone "$hide_label" || say "bootout HideUntilCheckIn job: still present after 15s"
+	probe_boot "lookup HideUntilCheckIn after exit" lookup "$hide_name"
+fi
+
+	# 2: ResetAtClose when the last look-up send right is closed.
+	reset_label="$PREFIX.reset.$$"
+	reset_name="org.graphyx.probe.reset.$$"
+	track "$reset_label"
+	cat >"$TMPDIR_PROBE/reset.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$reset_label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$BOOT_HELPER</string>
+		<string>checkin-hold</string>
+		<string>$reset_name</string>
+		<string>0</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>$reset_name</key>
+		<dict>
+			<key>ResetAtClose</key><true/>
+		</dict>
+	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>StandardOutPath</key><string>$TMPDIR_PROBE/reset.out</string>
+	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/reset.err</string>
+</dict>
+</plist>
+EOF
+if provide_plist "$reset_label" "$TMPDIR_PROBE/reset.plist"; then
+	wait_file "$TMPDIR_PROBE/reset.out" || say "reset job: check-in line never appeared"
+	probe_lc "print $reset_label before lookup" print "$DOMAIN/$reset_label"
+	probe_boot "lookup ResetAtClose service" lookup "$reset_name"
+	sleep 1
+	probe_lc "print $reset_label after send right closed" print "$DOMAIN/$reset_label"
+	sleep 1
+	probe_lc "print $reset_label after one more second" print "$DOMAIN/$reset_label"
+	probe_lc "bootout $reset_label" bootout "$DOMAIN/$reset_label"
+	wait_gone "$reset_label" || say "bootout ResetAtClose job: still present after 15s"
+fi
+
+	# 4: a child of the job, not the job itself, tries to check in its name.
+	child_label="$PREFIX.child.$$"
+	child_name="org.graphyx.probe.child.$$"
+	track "$child_label"
+	cat >"$TMPDIR_PROBE/child.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$child_label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>exec "$BOOT_HELPER" child "$child_name"</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>$child_name</key>
+		<dict/>
+	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>StandardOutPath</key><string>$TMPDIR_PROBE/child.out</string>
+	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/child.err</string>
+</dict>
+</plist>
+EOF
+if provide_plist "$child_label" "$TMPDIR_PROBE/child.plist"; then
+	if wait_file "$TMPDIR_PROBE/child.out"; then
+		printf 'bootstrap child of job checking in:\n'
+		redact <"$TMPDIR_PROBE/child.out" | head -n 12 | indent
+	else
+		say "child of job: helper printed nothing"
+	fi
+	probe_lc "bootout $child_label" bootout "$DOMAIN/$child_label"
+	wait_gone "$child_label" || say "bootout child job: still present after 15s"
+fi
+else
+	printf 'bootstrap helper build-failed:\n'
+	redact <"$TMPDIR_PROBE/bootstrap_probe.build" | head -n 12 | indent
+fi
 
 say ""
 say "probe finished; cleanup removes all $PREFIX.* jobs and the temporary directory"

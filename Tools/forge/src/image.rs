@@ -48,6 +48,10 @@ pub struct Spec {
     /// trust cache. The build makes it with a generate step or a rule.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Path of a program -> the entitlements plist embedded in its signature
+    /// and covered by its code directory (ADR-381), relative to the tree.
+    #[serde(default)]
+    pub entitlements: BTreeMap<String, String>,
 }
 
 impl Spec {
@@ -81,6 +85,18 @@ impl Spec {
             if file_source(value).is_none() {
                 return Err(format!(
                     "error: E-SCHEMA: '{value}', the file at '{path}', is not '<component>:<relative path>'"
+                ));
+            }
+        }
+        for (path, plist) in &spec.entitlements {
+            if !spec.programs.contains_key(path) {
+                return Err(format!(
+                    "error: E-SCHEMA: '{path}' has entitlements but is not a program"
+                ));
+            }
+            if plist.is_empty() || plist.split('/').any(|p| matches!(p, "" | "." | "..")) {
+                return Err(format!(
+                    "error: E-SCHEMA: '{plist}', the entitlements of '{path}', is not a repository path"
                 ));
             }
         }
@@ -322,7 +338,14 @@ pub fn make(
         } else {
             m.bundle_id.clone()
         };
-        let cdhash = codesign::sign_and_hash(&file, &identifier)?;
+        let entitlements = match spec.entitlements.get(path) {
+            Some(plist) => Some(
+                std::fs::read(tree.join(plist))
+                    .map_err(|e| format!("error: E-IMAGE: read {plist}: {e}"))?,
+            ),
+            None => None,
+        };
+        let cdhash = codesign::sign_and_hash_entitled(&file, &identifier, entitlements.as_deref())?;
         hashes.push_str(&format!("{cdhash} {path}\n"));
     }
     for (path, value) in &spec.files {
@@ -534,6 +557,29 @@ mod tests {
         assert_eq!(spec.components(), vec!["dyld", "init"]);
         assert_eq!(mode_of(&spec.directories["/private/tmp"]), Some(0o1777));
         assert!(spec.compress);
+    }
+
+    #[test]
+    fn entitlements_name_a_program_and_a_plist_in_the_tree() {
+        let good = format!(
+            "{USERLAND}[entitlements]\n\"/sbin/launchd\" = \"Tests/images/userland/en0.plist\"\n"
+        );
+        let spec = Spec::parse(&good).expect("parses");
+        assert_eq!(
+            spec.entitlements["/sbin/launchd"],
+            "Tests/images/userland/en0.plist"
+        );
+        for bad in [
+            "[entitlements]\n\"/tmp\" = \"Tests/images/userland/en0.plist\"\n",
+            "[entitlements]\n\"/sbin/launchd\" = \"../en0.plist\"\n",
+            "[entitlements]\n\"/sbin/launchd\" = \"/etc/passwd\"\n",
+            "[entitlements]\n\"/sbin/launchd\" = \"\"\n",
+        ] {
+            assert!(
+                Spec::parse(&format!("{USERLAND}{bad}")).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
     }
 
     #[test]

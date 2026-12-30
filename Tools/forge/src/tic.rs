@@ -152,9 +152,24 @@ fn mirror(from: &Path, to: &Path) -> Result<(), String> {
 mod tests {
     use super::{mirror, name_by_code};
 
+    // A filesystem that folds case (macOS APFS by default) cannot hold both `N` and `n`;
+    // the checks below need one, so they run where the temp directory is case-sensitive.
+    fn folds_case(at: &std::path::Path) -> bool {
+        let probe = at.join("forge-tic-probe");
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::write(&probe, b"").unwrap();
+        let folded = at.join("FORGE-TIC-PROBE").exists();
+        std::fs::remove_file(&probe).ok();
+        folded
+    }
+
     #[test]
     fn directories_are_named_by_character_code() {
         let dir = std::env::temp_dir().join(format!("forge-tic-code-{}", std::process::id()));
+        if folds_case(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
         for name in ["N", "n", "i"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
@@ -174,6 +189,10 @@ mod tests {
     #[test]
     fn names_that_differ_only_by_case_are_refused() {
         let dir = std::env::temp_dir().join(format!("forge-tic-case-{}", std::process::id()));
+        if folds_case(&dir) {
+            std::fs::remove_dir_all(&dir).ok();
+            return;
+        }
         std::fs::create_dir_all(dir.join("i")).unwrap();
         std::fs::write(dir.join("i/iterm"), b"a").unwrap();
         std::fs::write(dir.join("i/iTerm"), b"b").unwrap();

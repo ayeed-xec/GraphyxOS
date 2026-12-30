@@ -277,6 +277,9 @@ done
 step "CoreFoundation exports match Docs/spec/CoreFoundation-exports.md on both targets"
 Tools/ci/exports.sh --build-dir "$ROOT/build"
 
+step "Foundation exports match Docs/spec/Foundation-exports.md and its link stub"
+Tools/ci/foundation-exports.sh --build-dir "$ROOT/build"
+
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
 bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 
@@ -388,6 +391,32 @@ build_disk() {
         "$boot_out/IO82574L.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
+}
+
+# The kernel's half of the pthread library, from a copy that takes the patch series
+# of Manifests/Pthread (ADR-205). The copy stays out of $boot_out: CI uploads that folder as
+# another user, who cannot read what mktemp -d makes.
+build_pthread() {
+    local entry copy
+    pthread_out=$boot_out/Pthread.kext
+    copy=$(mktemp -d "$out_base/pthread.XXXXXX")
+    cp -R Libraries/libpthread/kern "$copy/kern"
+    while read -r entry; do
+        case $entry in
+            '' | '#'*) continue ;;
+        esac
+        (cd "$copy" && patchseries -p 1 "$ROOT/Manifests/Pthread/patches/$entry")
+    done <Manifests/Pthread/patches/series
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --src "$copy/kern" \
+        --plist Kernel/Extensions/Pthread/Info.plist \
+        --module pthread \
+        --include Libraries/libpthread --include Libraries/libpthread/include \
+        --include Libraries/libpthread/private --private-first \
+        --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
+        --out "$pthread_out"
 }
 
 # The file system in memory (ADR-200), for /tmp and the like.
@@ -612,24 +641,15 @@ FACTS
         done
         platform_out=$boot_out/VirtBoardPlatform.kext
         image4_out=$boot_out/Image4.kext
-        pthread_out=$boot_out/Pthread.kext
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
-            --src Libraries/libpthread/kern \
-            --plist Kernel/Extensions/Pthread/Info.plist \
-            --module pthread \
-            --include Libraries/libpthread --include Libraries/libpthread/include \
-            --include Libraries/libpthread/private --private-first \
-            --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
-            --out "$pthread_out"
+        build_pthread
         build_apfs
         build_tmpfs
         build_disk
@@ -747,24 +767,15 @@ FACTS
         done
         kext_out=$boot_out/ACPIPlatform.kext
         image4_out=$boot_out/Image4.kext
-        pthread_out=$boot_out/Pthread.kext
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
-            --src Libraries/libpthread/kern \
-            --plist Kernel/Extensions/Pthread/Info.plist \
-            --module pthread \
-            --include Libraries/libpthread --include Libraries/libpthread/include \
-            --include Libraries/libpthread/private --private-first \
-            --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
-            --out "$pthread_out"
+        build_pthread
         build_apfs
         build_tmpfs
         build_disk

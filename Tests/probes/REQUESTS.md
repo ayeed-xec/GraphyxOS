@@ -322,13 +322,70 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
 
-The window system (R14 to R21). The design is `Docs/design/WINDOWSERVER.md`, and the
+### R14 foundation/nslog: the exact stderr line NSLog writes
+- Needed by: Foundation F1 (`Docs/spec/Foundation.md`; ADR-319).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/nslog`
+- Asks: the exact bytes between `nslog-begin` and `nslog-end`: one `NSLog` call
+  with a fixed format and argument, capturing the date/time zone, fractional-second
+  digits, process name and pid format, spacing, and trailing newline.
+- State: open; no Mac result yet. The probe records the line on macOS 26.5.
+
+### R15 foundation/f1a: what F1a assumes about numbers, values, ranges, strings and subclasses
+- Needed by: Foundation F1a (`Docs/spec/Foundation.md`; ADR-321 to ADR-326).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/f1a`
+- Asks: `number` and `number-init` (class, `objCType`, `CFNumberType`, description,
+  hash and conversions of every `numberWith...` and `initWith...` method at the limits of
+  its type); `equal` and `hash` (25 numbers of mixed types against each other: `isEqual:`,
+  `isEqualToNumber:`, `compare:`, `CFEqual`, equal hashes); `number-nil`; `range`
+  (`NSRangeFromString` on good, empty and malformed text); `encoding`
+  (`NSGetSizeAndAlignment`), `value`, `value-description`, `value-size`, `value-nil` and
+  `value-equal` (`NSValue` with good and bad encodings and wrong sizes, with the texts of
+  the exceptions); `subclass` (an initializer of a cluster sent to a subclass without
+  it); `string-bounds`, `string-nil`, `string-empty`, `string-replace` and `string-lines`;
+  `mark` (a byte order mark in `initWithBytes:length:encoding:`); `assertion` (the reason of
+  the exception and the logged line of `NSAssertionHandler`);
+  `log` (whether the number in an `NSLog` line is the thread's id). A call that may crash
+  runs in a child, and `signal=` says how it ended.
+- Run: `Tests/probes/run.sh foundation/f1a`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open; no Mac result yet. Every value marked "assumed" in
+  `Tests/images/userland/foundation*.m` waits for it.
+
+### R16 commoncrypto/modes: CommonCrypto where neither a standard nor a published test answers
+- Needed by: `libcommonCrypto` Group B (ADR-341).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/modes`
+- Asks: `ctr-wrap-<cipher>` (how wide the counter is, with an IV of all ones) and
+  `ctr-no-option-<cipher>` (the same without `kCCModeOptionCTR_BE`); `cfb-pieces-<cipher>`,
+  `cfb8-pieces-<cipher>` and `ofb-pieces-<cipher>` (five bytes at a time, ending inside a
+  block); `cbc-partial-<cipher>` (the status for a message that is not whole blocks), each
+  for `aes`, `des`, `3des`, `cast`, `rc2` and `blowfish`; `equal-keys-3des`, `weak-key-des`,
+  `key-256-rc4`, `key-512-rc4`, `key-5-rc2`, `key-128-rc2` and `key-17-aes`.
+- State: open
+
+### R17 launchd/services: bootstrap services, check-in and vproc in the user domain
+- Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
+  and L3 (user/gui domains, vproc).
+- Spec: `Docs/spec/launchd.md`, "Mach services and the bootstrap server (L2a)" and
+  "vproc: `swap_integer` and `switch_session`".
+- Probe: `Tests/probes/launchd-probe.sh`
+- Asks: `parent` (whether `bootstrap_parent` on the system bootstrap returns the same
+  port), `lookup-pid` (per-pid look-up error in the system domain), `register`
+  (non-root error), `checkin-once` (ordinary user checking in a system name), and
+  `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
+  exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
+  check-in error of a child of a job that owns the name.
+- State: open
+
+The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
 that is not the target release, so no answer is settled for 26.5. The probes look only at
 windows they open themselves, take no picture and ask for no permission.
 
-### R14 windowserver/structure: what WindowServer is made of, which services it owns and what it links
+### R18 windowserver/structure: what WindowServer is made of, which services it owns and what it links
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Processes and
   components"; ADR-07, ADR-400).
 - Spec: `Docs/spec/windowserver.md`
@@ -344,7 +401,7 @@ windows they open themselves, take no picture and ask for no permission.
   starts the server and what happens when it dies, which the job's file does not say and
   which may not be tried on a Mac in use.
 
-### R15 windowserver/interface: the names SkyLight and CoreGraphics export and which of them are public
+### R19 windowserver/interface: the names SkyLight and CoreGraphics export and which of them are public
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "SkyLight's exported
   functions"; ADR-07, ADR-400).
 - Spec: `Docs/spec/windowserver.md`
@@ -358,7 +415,7 @@ windows they open themselves, take no picture and ask for no permission.
   Swift and C++ names are public, which a search of the headers cannot tell. What a name
   does is not asked: a name alone is no specification.
 
-### R16 windowserver/windows: numbers, order, levels, places, cover, minimising and full screen of our own windows
+### R20 windowserver/windows: numbers, order, levels, places, cover, minimising and full screen of our own windows
 - Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`, "The
   scene"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`
@@ -373,7 +430,7 @@ windows they open themselves, take no picture and ask for no permission.
   really on the glass for shadows, transparency and very high levels, since no picture is
   taken; Spaces, tabs, sheets and menus, which are not asked.
 
-### R17 windowserver/drawing: sharing of surfaces, buffer layout, pixel formats and when a transaction commits
+### R21 windowserver/drawing: sharing of surfaces, buffer layout, pixel formats and when a transaction commits
 - Needed by: S22 graphics, S23 CoreGraphics and S24 CoreAnimation, wave 4
   (`Docs/design/WINDOWSERVER.md`, "Surfaces"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`
@@ -388,7 +445,7 @@ windows they open themselves, take no picture and ask for no permission.
   deeper windows change the stored pixels; whether the port or the use count kept a
   surface in use.
 
-### R18 windowserver/displays: display sizes, modes, colour and the timing of display links
+### R22 windowserver/displays: display sizes, modes, colour and the timing of display links
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Displays and
   frame timing"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`
@@ -401,7 +458,7 @@ windows they open themselves, take no picture and ask for no permission.
   variable rates, several displays, mixed scales, mode changes and displays coming and
   going, none of which this Mac could show.
 
-### R19 windowserver/failure: what happens to a window when its program dies, stops or is busy
+### R23 windowserver/failure: what happens to a window when its program dies, stops or is busy
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Failure"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`
 - Probe: `Tests/probes/windowserver/failure`
@@ -412,7 +469,7 @@ windows they open themselves, take no picture and ask for no permission.
   (25G83), arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; the
   server's own death, which would log the user out.
 
-### R20 windowserver/speed: how long windows, commits and frames take and what a window costs in memory
+### R24 windowserver/speed: how long windows, commits and frames take and what a window costs in memory
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Budgets"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`
 - Probe: `Tests/probes/windowserver/speed`
@@ -424,7 +481,7 @@ windows they open themselves, take no picture and ask for no permission.
   power and at 120 Hz; the server's own memory and processor time, which need root. The
   numbers are measurements of one Mac and never expected values.
 
-### R21 windowserver/events: the path, order, content and age of input events, and focus
+### R25 windowserver/events: the path, order, content and age of input events, and focus
 - Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`,
   "Input"; ADR-400).
 - Spec: `Docs/spec/windowserver.md`

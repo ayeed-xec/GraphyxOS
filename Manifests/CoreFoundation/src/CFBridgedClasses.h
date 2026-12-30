@@ -106,9 +106,19 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)setObject:(id)object;
 @end
 
+/*
+ * Foundation's public root classes (ADR-314). CoreFoundation never references their
+ * class symbols: it looks them up by name at startup and attaches them as
+ * superclasses of __NSCFString and __NSCFNumber when Foundation is linked. In a
+ * CoreFoundation-only process these names are only declarations for the message
+ * signatures it compiles.
+ */
 @interface NSString : NSObject
 - (NSUInteger)length;
 - (unichar)characterAtIndex:(NSUInteger)index;
+- (NSString *)substringWithRange:(NSRange)range;
+- (id)copy;
+- (id)mutableCopy;
 - (void)getCharacters:(unichar *)buffer range:(NSRange)range;
 - (void)getLineStart:(NSUInteger *)start
                  end:(NSUInteger *)end
@@ -207,7 +217,12 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)setLength:(NSUInteger)length;
 @end
 
-@interface NSNumber : NSObject
+@interface NSValue : NSObject
+- (void)getValue:(void *)value;
+- (const char *)objCType;
+@end
+
+@interface NSNumber : NSValue
 - (BOOL)boolValue;
 - (CFComparisonResult)compare:(NSNumber *)other;
 - (CFNumberType)_cfNumberType;

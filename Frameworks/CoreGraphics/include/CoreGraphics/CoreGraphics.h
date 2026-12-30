@@ -20,7 +20,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* CoreFoundation/CFCGTypes.h has the same four types, for Foundation; the guard is its own. */
+#ifndef CFCGTYPES_DEFINED
 typedef double CGFloat;
+#endif
 
 /*
  * NSInteger/NSUInteger — the signed and unsigned machine words the Foundation
@@ -39,6 +42,8 @@ typedef unsigned int NSUInteger;
 #endif
 #endif
 
+#ifndef CFCGTYPES_DEFINED
+#define CFCGTYPES_DEFINED 1
 typedef struct CGPoint {
     CGFloat x;
     CGFloat y;
@@ -53,6 +58,7 @@ typedef struct CGRect {
     CGPoint origin;
     CGSize size;
 } CGRect;
+#endif
 
 typedef struct CGAffineTransform {
     CGFloat a, b, c, d;

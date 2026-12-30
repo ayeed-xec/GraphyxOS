@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "check.h"
+#include "endpoint.h"
 #include "fake_platform.h"
 #include "launchd.h"
 #include "platform.h"
@@ -444,7 +445,17 @@ static void test_runtime_oom(void)
         fake_platform_init(&f);
         populate_dirs(&f);
         f.fail_at = fail;
-        CHECK_INT(runtime_init(&rt, &f.p, paths, 2), 0);
+        {
+            int init_result = runtime_init(&rt, &f.p, paths, 2);
+
+            if (init_result != 0) {
+                CHECK_INT(init_result, ENOMEM);
+                runtime_free(&rt);
+                CHECK_INT(f.live, 0);
+                fake_platform_free(&f);
+                continue;
+            }
+        }
         (void)runtime_load(&rt);
         a = domain_find(&rt.system, "com.test.a");
         if (a != NULL) {
@@ -683,6 +694,71 @@ static void test_deferred_retry_without_wake(void)
     fake_platform_free(&f);
 }
 
+static void test_bootstrap_port_created(void)
+{
+    struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+
+    fake_platform_init(&f);
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK(fake_port_find(&f, "com.apple.xpc.launchd.domain.system") != 0);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
+static void test_budget_does_not_block(void)
+{
+    static struct fake_platform f;
+    struct runtime rt;
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+    char text[384];
+    char file[64];
+    char label[64];
+    int i;
+    int running = 0;
+
+    fake_platform_init(&f);
+    for (i = 0; i < 70; i++) {
+        snprintf(text, sizeof(text),
+                 "<plist><dict><key>Label</key><string>com.test.budget.%d</string>"
+                 "<key>Program</key><string>/bin/budget</string>"
+                 "<key>MachServices</key><dict><key>svc.budget.%d</key><true/></dict>"
+                 "</dict></plist>",
+                 i, i);
+        snprintf(file, sizeof(file), "budget%d.plist", i);
+        add_job(&f, dir_system, file, text);
+    }
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(runtime_load(&rt), 70);
+    for (i = 0; i < 70; i++) {
+        struct endpoint *ep;
+
+        snprintf(label, sizeof(label), "svc.budget.%d", i);
+        ep = endpoint_find(rt.endpoints, label);
+        CHECK(ep != NULL);
+        if (ep != NULL) {
+            fake_push_event(&f, BOOTSTRAP_EVENT_MESSAGE, ep->port, false);
+        }
+    }
+    runtime_turn(&rt, -1);
+    CHECK_INT(f.last_wait_ms, 0);
+    for (i = 0; i < 70; i++) {
+        struct service *s;
+
+        snprintf(label, sizeof(label), "com.test.budget.%d", i);
+        s = domain_find(&rt.system, label);
+        if (s != NULL && s->state == STATE_RUNNING && s->pid != 0) {
+            running++;
+        }
+    }
+    CHECK_INT(running, 70);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_runtime_tests(void)
 {
     test_log();
@@ -697,4 +773,6 @@ void run_runtime_tests(void)
     test_many_jobs();
     test_many_run_at_load();
     test_deferred_retry_without_wake();
+    test_bootstrap_port_created();
+    test_budget_does_not_block();
 }

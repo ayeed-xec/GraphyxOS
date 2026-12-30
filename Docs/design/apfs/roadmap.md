@@ -30,7 +30,7 @@ only when its section 6 checks pass in CI.
 - [x] P0 Known faults fixed: name hash is NFD(fold(NFD(name))), a new name is refused
   unless every character is assigned in Unicode 16.0 and the name is at most 255
   UTF-16 units as given, and reading old names is unchanged (`wp/apfs-p0`).
-- [ ] P1 Write core in `Kernel/libapfs`: B-tree insert, delete, split and merge; object
+- [x] P1 Write core in `Kernel/libapfs`: B-tree insert, delete, split and merge; object
   map updates; space manager; free queues; transactions and checkpoints.
   - [x] P1a Copy-on-write B-tree write core in `Kernel/libapfs/src/btree.c`: insert,
     delete, split, merge, root collapse, ghosts and rollback, with the host model
@@ -68,10 +68,18 @@ only when its section 6 checks pass in CI.
     8 TiB container on macOS CI.
 - [ ] P2 Crash testing with a logging disk at every barrier, replay of any subset and
   torn writes.
+  - [x] P2a `Tests/host/apfs_crash` (ADR-215): each write lost, kept and torn, random parts,
+    every tear of a superblock, cuts one after the other, a full container, and an inspection
+    that accounts for every block without the library's readers. Longer runs every night.
+  - [x] P2b Apple's `fsck_apfs -n` and mount accept the sample of cut disks on macOS CI: all 24
+    on macOS 15.8.3, the 12 that were written on after the cut among them.
+  - [ ] P2c The workload has attributes and container objects. Files, clones and snapshots join it
+    with P4 to P6.
 - [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
   lost-checkpoint reporting.
 - [ ] P4 Read-write mount: files, directories, links, xattrs, sparse files, sync calls,
-  unmount and remount.
+  unmount and remount. The mount reads every node of the file-system tree first, as macOS does
+  (probes D.2, ADR-215).
 - [ ] P5 Clones and `copyfile`.
 - [ ] P6 Snapshots (compatibility marked "Not verified" until macOS accepts ours).
 - [ ] P7 Compression read for 3, 4, 7, 8 and LZFSE, write for 7 and 8.

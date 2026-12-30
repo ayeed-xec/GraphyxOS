@@ -9,6 +9,7 @@
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
+# USERLAND_CPUS (1 without it) is the number of x86_64 processors.
 # XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The image,
 # userland.img, and trustcache.img, which lists every Mach-O file in it (ADR-165),
 # are beside them.
@@ -38,7 +39,9 @@ boot() {
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
-		timeout=900
+		# CI takes 600 s, most of it in the shell's tests.
+		timeout=1800
+		machine=(--smp "${USERLAND_CPUS:-1}")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -61,10 +64,11 @@ boot() {
 		--trustcache "$from/trustcache.img" \
 		--out "$out" \
 		--timeout "$timeout" \
+		--nic \
 		"${machine[@]}" \
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
-	grep -aE '^[a-z-]+: .*(FAILED|failed:)|^dyld' "$out/serial.txt" >&2 || true
+	grep -aE '^[a-z-]+: .*(FAIL|failed:)|^sh-suite:   stderr:|^dyld' "$out/serial.txt" >&2 || true
 	# tmpfs.kext counts what a volume still holds when it goes.
 	! grep -aE '^tmpfs: .* are left over' "$out/serial.txt" >&2 || fail "$arch: tmpfs lost memory"
 	local prev=0 line want
@@ -118,7 +122,15 @@ for arch in "$@"; do
 		'^init: objc exited with 0$' \
 		'^bridge: [0-9]+ checks, 0 failed$' \
 		'^init: bridge exited with 0$' \
-		'^init: 0 of 17 programs failed$' \
+		'^foundation-cf: [0-9]+ checks, 0 failed$' \
+		'^init: foundation-cf exited with 0$' \
+		'^foundation: [0-9]+ checks, 0 failed$' \
+		'^init: foundation exited with 0$' \
+		'^en0: [0-9]+ checks, 0 failed$' \
+		'^init: en0 exited with 0$' \
+		'^en0-denied: [0-9]+ checks, 0 failed$' \
+		'^init: en0-denied exited with 0$' \
+		'^init: 0 of 21 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"
