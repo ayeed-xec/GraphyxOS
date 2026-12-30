@@ -46,14 +46,14 @@ uint64_t ws_pacer_next_vsync(const struct ws_pacer *pacer, uint64_t now)
     return grid_after(pacer->last_vsync_ns, pacer->refresh_ns, steps);
 }
 
-void ws_pacer_vsync(struct ws_pacer *pacer, uint64_t vsync_ns)
+void ws_pacer_vsync(struct ws_pacer *pacer, uint64_t vsync_ns, uint64_t now)
 {
     uint64_t target;
     uint64_t diff;
     uint64_t steps;
     uint64_t rem;
 
-    if (vsync_ns <= pacer->last_vsync_ns)
+    if (vsync_ns <= pacer->last_vsync_ns || vsync_ns > now)
         return;
     pacer->last_vsync_ns = vsync_ns;
     target = pacer->target_vsync;

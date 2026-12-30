@@ -26,11 +26,12 @@ enum ws_status ws_pacer_init(struct ws_pacer *pacer, uint64_t refresh_ns, uint64
 // once.
 uint64_t ws_pacer_next_vsync(const struct ws_pacer *pacer, uint64_t now);
 
-// The display reports a refresh. A report not newer than the last one is ignored. The next
-// ones are counted from here, so a drifting or late report corrects the pacer. A promised
-// refresh moves to the nearest one of the new count, but at least one refresh after the
-// report.
-void ws_pacer_vsync(struct ws_pacer *pacer, uint64_t vsync_ns);
+// The display reports a refresh at `vsync_ns`, as of `now`. A report not newer than the
+// last one, or later than `now` (impossible: a refresh cannot be reported before it
+// happens), is ignored, so one bad time cannot freeze the display. The next ones are
+// counted from here, so a drifting or late report corrects the pacer. A promised refresh
+// moves to the nearest one of the new count, but at least one refresh after the report.
+void ws_pacer_vsync(struct ws_pacer *pacer, uint64_t vsync_ns, uint64_t now);
 
 // Something changed at `now`. Returns the refresh it will be shown at: the one already
 // promised, if any; otherwise the first refresh v after `now` with v - now >= budget_ns and,

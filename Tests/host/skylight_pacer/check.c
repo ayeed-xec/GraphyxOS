@@ -126,6 +126,11 @@ static void make_pacer(struct ws_pacer *p, uint64_t refresh, uint64_t budget, ui
     CHECK(ws_pacer_init(p, refresh, budget, first) == WS_OK);
 }
 
+static void vsync(struct ws_pacer *p, uint64_t t)
+{
+    ws_pacer_vsync(p, t, t);
+}
+
 static uint64_t rng_state = UINT64_C(0x9E3779B97F4A7C15);
 
 static uint32_t rnd32(void)
@@ -329,7 +334,7 @@ static void test_damage_composed(void)
     make_pacer(&p, 1000, 100, 9000);
     CHECK(ws_pacer_damage(&p, 9500) == 10000);
     CHECK(ws_pacer_begin(&p, 9900) == 10000);
-    ws_pacer_vsync(&p, 10500);
+    vsync(&p, 10500);
     CHECK(p.last_vsync_ns == 10500);
     CHECK(ws_pacer_damage(&p, 10000) == 11500);
     CHECK(p.target_vsync == 11500);
@@ -337,14 +342,14 @@ static void test_damage_composed(void)
     make_pacer(&p, 1000, 100, 9000);
     CHECK(ws_pacer_damage(&p, 9500) == 10000);
     CHECK(ws_pacer_begin(&p, 9900) == 10000);
-    ws_pacer_vsync(&p, 10501);
+    vsync(&p, 10501);
     CHECK(ws_pacer_damage(&p, 10000) == 10501);
     CHECK(p.target_vsync == 10501);
 
     make_pacer(&p, 1000, 100, 9000);
     CHECK(ws_pacer_damage(&p, 9500) == 10000);
     CHECK(ws_pacer_begin(&p, 9900) == 10000);
-    ws_pacer_vsync(&p, 9900);
+    vsync(&p, 9900);
     CHECK(p.last_vsync_ns == 9900);
     CHECK(ws_pacer_damage(&p, 9500) == 10900);
     CHECK(p.target_vsync == 10900);
@@ -378,72 +383,72 @@ static void test_vsync(void)
     struct ws_pacer p;
 
     make_pacer(&p, 1000, 100, 1000);
-    ws_pacer_vsync(&p, 500);
+    vsync(&p, 500);
     CHECK(p.last_vsync_ns == 1000);
     CHECK(ws_pacer_next_vsync(&p, 1000) == 2000);
-    ws_pacer_vsync(&p, 1000);
+    vsync(&p, 1000);
     CHECK(p.last_vsync_ns == 1000);
     CHECK(p.target_vsync == 0);
-    ws_pacer_vsync(&p, 1500);
+    vsync(&p, 1500);
     CHECK(p.last_vsync_ns == 1500);
     CHECK(p.target_vsync == 0);
     CHECK(ws_pacer_next_vsync(&p, 1500) == 2500);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1000) == 2000);
-    ws_pacer_vsync(&p, 900);
+    vsync(&p, 900);
     CHECK(p.target_vsync == 2000);
     CHECK(p.last_vsync_ns == 1000);
-    ws_pacer_vsync(&p, 1000);
+    vsync(&p, 1000);
     CHECK(p.target_vsync == 2000);
     CHECK(p.last_vsync_ns == 1000);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1950) == 3000);
     CHECK(p.target_vsync == 3000);
-    ws_pacer_vsync(&p, 1990);
+    vsync(&p, 1990);
     CHECK(p.target_vsync == 2990);
     CHECK(p.last_vsync_ns == 1990);
-    ws_pacer_vsync(&p, 2000);
+    vsync(&p, 2000);
     CHECK(p.target_vsync == 3000);
     CHECK(p.last_vsync_ns == 2000);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1950) == 3000);
-    ws_pacer_vsync(&p, 1350);
+    vsync(&p, 1350);
     CHECK(p.target_vsync == 3350);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1950) == 3000);
-    ws_pacer_vsync(&p, 1500);
+    vsync(&p, 1500);
     CHECK(p.target_vsync == 2500);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1000) == 2000);
-    ws_pacer_vsync(&p, 2500);
+    vsync(&p, 2500);
     CHECK(p.target_vsync == 3500);
     CHECK(p.last_vsync_ns == 2500);
 
     make_pacer(&p, 1000, 100, 1000);
     CHECK(ws_pacer_damage(&p, 1000) == 2000);
-    ws_pacer_vsync(&p, 1999);
+    vsync(&p, 1999);
     CHECK(p.target_vsync == 2999);
 
     make_pacer(&p, 100, 10, UINT64_MAX - 1000);
     CHECK(ws_pacer_damage(&p, UINT64_MAX - 1000) == UINT64_MAX - 900);
-    ws_pacer_vsync(&p, UINT64_MAX - 100);
+    vsync(&p, UINT64_MAX - 100);
     CHECK(p.target_vsync == UINT64_MAX);
-    ws_pacer_vsync(&p, UINT64_MAX);
+    vsync(&p, UINT64_MAX);
     CHECK(p.target_vsync == UINT64_MAX);
     CHECK(p.last_vsync_ns == UINT64_MAX);
-    ws_pacer_vsync(&p, UINT64_MAX);
+    vsync(&p, UINT64_MAX);
     CHECK(p.last_vsync_ns == UINT64_MAX);
 
     make_pacer(&p, 1, 0, 0);
     CHECK(ws_pacer_damage(&p, 0) == 1);
-    ws_pacer_vsync(&p, UINT64_MAX - 1);
+    vsync(&p, UINT64_MAX - 1);
     CHECK(p.target_vsync == UINT64_MAX);
-    ws_pacer_vsync(&p, UINT64_MAX);
+    vsync(&p, UINT64_MAX);
     CHECK(p.target_vsync == UINT64_MAX);
 }
 
@@ -655,7 +660,7 @@ static void jitter_trial(unsigned long trial)
     }
 
     if (sent) {
-        ws_pacer_vsync(&p, report);
+        vsync(&p, report);
         CHECK(p.target_vsync == ref_vsync_target(refresh, promise, report));
         CHECK(p.last_vsync_ns == report);
     } else {
@@ -772,7 +777,7 @@ static void test_random_api(void)
             expect_last = report;
             expect_target = ref_vsync_target(refresh, target, report);
         }
-        ws_pacer_vsync(&p, report);
+        vsync(&p, report);
         CHECK(p.last_vsync_ns == expect_last);
         CHECK(p.target_vsync == expect_target);
     }
@@ -823,6 +828,25 @@ static void test_random_begin_actions(void)
     }
 }
 
+// A refresh report later than the moment it is given for is impossible: the pacer ignores
+// it, so one bad time cannot freeze the display.
+static void test_vsync_future(void)
+{
+    struct ws_pacer p;
+
+    make_pacer(&p, 1000, 100, 1000);
+    ws_pacer_vsync(&p, UINT64_C(1000000000000), 2000);
+    CHECK(p.last_vsync_ns == 1000);
+    CHECK(ws_pacer_next_vsync(&p, 2000) == 3000);
+    CHECK(ws_pacer_damage(&p, 1950) == 3000);
+    ws_pacer_vsync(&p, UINT64_C(1000000000000), 2000);
+    CHECK(p.last_vsync_ns == 1000);
+    CHECK(p.target_vsync == 3000);
+    ws_pacer_vsync(&p, 2000, 2000);
+    CHECK(p.last_vsync_ns == 2000);
+    CHECK(p.target_vsync == 3000);
+}
+
 int main(void)
 {
     test_init();
@@ -833,6 +857,7 @@ int main(void)
     test_damage_composed();
     test_two_changes_one_frame();
     test_vsync();
+    test_vsync_future();
     test_begin();
     test_random_jitter();
     test_random_api();
@@ -901,9 +926,9 @@ static uint64_t fz_u64(const uint8_t *data, size_t size, size_t *off)
     }
 }
 
-static void ref_vsync_op(struct fz_model *m, uint64_t vsync_ns)
+static void ref_vsync_op(struct fz_model *m, uint64_t vsync_ns, uint64_t now)
 {
-    if (vsync_ns <= m->last_vsync_ns)
+    if (vsync_ns <= m->last_vsync_ns || vsync_ns > now)
         return;
     m->last_vsync_ns = vsync_ns;
     if (m->target_vsync != 0)
@@ -982,12 +1007,14 @@ static void fz_bytes(const uint8_t *data, size_t size)
         }
         case 3: {
             uint64_t vsync_ns;
+            uint64_t now;
 
             if (!m.valid)
                 break;
             vsync_ns = fz_u64(data, size, &off);
-            ref_vsync_op(&m, vsync_ns);
-            ws_pacer_vsync(&p, vsync_ns);
+            now = fz_u64(data, size, &off);
+            ref_vsync_op(&m, vsync_ns, now);
+            ws_pacer_vsync(&p, vsync_ns, now);
             FZ_REQUIRE(fz_same(&p, &m));
             break;
         }
