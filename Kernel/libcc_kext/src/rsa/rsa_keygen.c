@@ -17,9 +17,13 @@
    it their product has all its bits. */
 #define SQRT_HALF 0xB504F333F9DE6485ULL
 
-/* FIPS 186-5 allows 5 nlen candidates for a prime before giving up, and 10 nlen
-   for the second; a generator that works needs far fewer. */
-#define CANDIDATES_PER_BIT 10
+/* FIPS 186-5 gives up after 5 nlen candidates for p and 10 nlen for q, nlen
+   being twice the bits of either. It does not count a draw below the bound
+   above, which most are; one in 177 of the others is a prime of 512 bits. */
+#define CANDIDATES_PER_BIT_P 10
+#define CANDIDATES_PER_BIT_Q 20
+/* So many draws below it in a row, and the generator is stuck. */
+#define SMALL_DRAWS 512
 
 /* The top 64 of the lowest `bits` bits of s. */
 static cc_unit top_limb(const cc_unit *s, size_t bits)
@@ -50,15 +54,23 @@ static int random_prime(size_t bits, cc_unit *p, const cc_unit *other, cc_size n
     const cc_size n = ccn_nof(bits);
     const cczp_t zp = (cczp_t)(void *)ws;
     cc_unit *scratch = ws + cczp_nof_n(n);
+    const size_t candidates = bits * (other == NULL ? CANDIDATES_PER_BIT_P : CANDIDATES_PER_BIT_Q);
+    int small = 0;
 
-    for (size_t tries = 0; tries < CANDIDATES_PER_BIT * bits; tries++) {
+    for (size_t tried = 0; tried < candidates && small < SMALL_DRAWS;) {
         int status = ccn_random_bits(bits, p, rng);
 
         if (status != CCERR_OK) {
             return status;
         }
+        if (top_limb(p, bits) < SQRT_HALF) {
+            small++;
+            continue;
+        }
+        small = 0;
+        tried++;
         p[0] |= 1;
-        if (top_limb(p, bits) < SQRT_HALF || ccprime_trial_division(n, p) == 0 ||
+        if (ccprime_trial_division(n, p) == 0 ||
             (other != NULL && !far_apart(n, p, other, bits, scratch))) {
             continue;
         }

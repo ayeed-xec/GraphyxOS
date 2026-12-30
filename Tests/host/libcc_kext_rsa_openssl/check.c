@@ -67,6 +67,24 @@ static int zero_generate(struct ccrng_state *state, size_t len, void *out)
 }
 static struct ccrng_state stuck = {.generate = zero_generate};
 
+/* 49 of 50 draws are too small for a prime, which must not count as candidates
+   that were tried: one key in 2000 was refused when they did. */
+static int small_generate(struct ccrng_state *state, size_t len, void *out)
+{
+    static unsigned draws;
+    const int status = ccrng_generate(rng, len, out);
+
+    (void)state;
+    if (++draws % 50 != 0) {
+        ((uint8_t *)out)[len - 1] = 0;
+    }
+    else {
+        ((uint8_t *)out)[len - 1] |= 0xc0;
+    }
+    return status;
+}
+static struct ccrng_state mostly_small = {.generate = small_generate};
+
 struct digest {
     const struct ccdigest_info *di;
     const uint8_t *oid;
@@ -839,6 +857,10 @@ static void check_generator_refusals(void)
     CHECK(ccrsa_generate_fips186_key(1024, fk, 3, f4, rng, &broken) != 0);
     ccrsa_ctx_n(fk) = ccn_nof(1024);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 3, f4, &stuck, rng) != 0);
+    for (int i = 0; i < 4; i++) {
+        ccrsa_ctx_n(fk) = ccn_nof(1024);
+        CHECK(ccrsa_generate_fips186_key(1024, fk, 3, f4, &mostly_small, rng) == 0);
+    }
     ccrsa_ctx_n(fk) = ccn_nof(960);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 3, f4, rng, rng) != 0);
     free(fk);

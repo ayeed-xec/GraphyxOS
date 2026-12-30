@@ -10,4 +10,4 @@
 name = "libcc_kext_rsa_openssl"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_rsa_openssl: 23214 passed, 0 failed in every lane"
+expect = "libcc_kext_rsa_openssl: 23218 passed, 0 failed in every lane"
