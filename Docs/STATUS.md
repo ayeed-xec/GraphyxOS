@@ -1178,10 +1178,7 @@ with `mount_tmpfs` and checks files, names, renames, links, attributes, maps, ho
 limits on it, with vnodes taken away and with more in files than the page cache keeps
 (240 checks). The root itself is read-only. There is no launchd, shell
 or shared cache yet, and no crash reporter reads the report of a program that dies.
-One CPU only, enforced: `run-xnu-arm64.sh` refuses `--smp` other than 1 and
-the loader refuses an FDT with more than one `cpu@` node (the device tree
-names cpu0 alone, `GICv3` sets `ICC_BPR1_EL1`/`ICC_IGRPEN1_EL1` on the boot
-CPU only, `VirtBoardPMGR` has no PSCI CPU_OFF). Open: after the init panic xnu
+It runs on several processors since ADR-570. Open: after the init panic xnu
 panics again in `SavePanicInfo` ("Kernel data abort") and then
 "pe_init.c:722 Assertion failed: panic_info", up to "Nested panic count
 exceeds limit 5": the loader gives no panic region, so gPanicBase stays unset
@@ -2824,7 +2821,14 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   processors that the MADT lists. `Tests/boot/smoke-xnu-smp.sh` ran `/bin/stress` on 1,
   2, 4 and 8 processors under QEMU, twice more on 4, and then the 17 programs of
   `smoke-userland.sh` on 4: no check failed, and 4 processors did 3.7 to 4 times the work
-  of one. *Not yet:* a processor that never answers (ADR-365), a restart and the disk on
-  more than one processor, and arm64 (ADR-379).
+  of one. *Not yet:* a processor that never answers (ADR-365).
   A signal could leave the waiters of a read-write lock asleep for good; that is fixed in
   `Pthread.kext` (ADR-205), and 24 boots on 4 processors had no thread left behind.
+- arm64 on more than one processor (2026-12-30, ADR-570 to ADR-580): the loader starts each
+  processor of the device tree once and names those that answered, by their MPIDR, and xnu
+  starts them. `/bin/stress` passes under QEMU on 1, 2, 4 and 8 processors.
+  The disk, APFS, network and launchd tests pass on 4, and the machine restarts and turns
+  itself off from there. `Tests/boot/smoke-xnu-arm64-cpus.sh` has processors that are
+  refused, silent and out of range, MPIDRs out of order, and `cpus=2`. *Not yet:* a run on
+  hardware or on an arm64 host, which orders memory less strictly than QEMU here
+  (ADR-578), and device interrupts on other processors than the first (ADR-577).

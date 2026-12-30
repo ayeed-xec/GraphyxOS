@@ -90,7 +90,7 @@ kernel's `CPU_ON` finds the processor off. Then:
 
 The order of the log is the order of the tree. The page with the stub and the words lies below
 the kernel's `physBase`, which is memory xnu never uses, so a processor that wakes up later
-runs the stub, finds the word that closes it, and turns itself off. If there is no such
+runs the stub, writes its word where nobody looks any more, and turns itself off. If there is no such
 memory, the loader leaves the others out and says so.
 
 Memory: the loader writes the stub with caches on and cleans it to the point of coherency; the
@@ -165,11 +165,10 @@ stays 32. It is the only change to xnu, in the patch that adds the board.
 | 1, 2, 4, 8, and 4 many times, `/bin/stress`, the speed-up | `Tests/boot/smoke-xnu-smp.sh` |
 | Every program of the userland image on 4 | `Tests/boot/smoke-userland.sh` |
 | Disk, APFS and network on 4 | their smokes |
-| MPIDRs `0x101 0x100 0x1 0x0` in that order, started on `0x0` | an edited tree on an 18-processor machine |
-| A processor that PSCI refuses | the tree of 5 processors on a machine with 4 |
-| A processor that is silent | one held by QEMU's debugger port |
-| `cpus=2` of 4 | `hw.ncpu` |
-| Power off, restart, panic | QEMU's exit and the log |
+| MPIDRs `0x101 0x100 0x1 0x0` in that order, started on `0x0` | `Tests/boot/smoke-xnu-arm64-cpus.sh`: an edited tree on an 18-processor machine |
+| A processor that PSCI refuses, one that is silent, one the board cannot hold | the same boot: `0x102` is in the tree only, `0x2` is held by QEMU's debugger port, `0x200` is out of range |
+| `cpus=2` of those 4 | its second boot |
+| Power off, restart, panic | QEMU's exit and the log of the boots above |
 
 QEMU's TCG on an x86_64 host gives the guest an order of memory accesses that is stronger than
 Arm's. A passing test here does not show that a barrier is not missing. The barriers were

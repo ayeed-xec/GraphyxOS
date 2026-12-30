@@ -20,7 +20,8 @@
 #
 # Same options and outputs as run-xnu.sh, with --aavmf-dir in place of
 # --ovmf-dir. --dtb gives the firmware FILE as the machine's device tree, which
-# says what processors there are, whatever --smp made. QEMU_ARGS adds QEMU options for debugging (-d int, -s).
+# says what processors there are, whatever --smp made. QEMU_ARGS adds QEMU options
+# for debugging (-d int, -s).
 set -euo pipefail
 set -C
 

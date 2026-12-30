@@ -6157,15 +6157,51 @@ processor from a table filled at start, not from the registry, which has locks.
 **Accepted (2026-12-30).** SPIs and LPIs are routed to the boot processor, as ADR-370 has it for
 x86_64 and for the same reasons.
 
-### ADR-579 — arm64 runs the tests of ADR-378, and four of its own
+### ADR-578 — What our drivers promise about the order of memory
+
+**Accepted (2026-12-30).** Our kernel extensions were read for arm64 with several processors,
+because the tests cannot show such a fault (ADR-579). The rules, and what did not keep them:
+
+- *Before a device is told* of memory, `DMB OSHST`; after it says that it wrote, `DMB OSHLD`.
+  `IONVMeFamily` and `IO82574L` did so.
+- *Before a buffer goes back to a device* that may write to it, what the driver read of it has been
+  read. A store barrier does not order reads. The completion queue's doorbell and the
+  network card's receive ring lacked this.
+- *A cause is cleared before the work is looked at.* The write that clears it is posted: it
+  can arrive after the driver has read the ring, and take a new cause with it. `IO82574L` now
+  reads a register back first. x86_64 had the same fault.
+- *A write to PCI configuration space is complete* before the next access, for which
+  `ECAMHostBridge` has a `DSB`: arm64 does not order accesses to two devices.
+- *An interrupt is acknowledged* before its handler reads memory (ADR-575).
+
+`GICv3ITS` (`DSB ISHST` before the command and after a table), `tmpfs` (locks), `Image4` (a
+count published with release and read with acquire) and `PL031RTC` (single registers) needed no
+change. `OSSynchronizeIO` before an interrupt is enabled is xnu's own.
+
+### ADR-579 — arm64 runs the tests of ADR-378, and two boots of its own
 
 **Accepted (2026-12-30).** `Tests/boot/smoke-xnu-smp.sh` runs both architectures with the same
-programs and the same limits, and `Boot/run-xnu-arm64.sh` uses `thread=multi`. arm64 also
-boots a machine whose MPIDRs are neither dense nor in order, one with a processor PSCI
-refuses, one with a processor that is silent, and `cpus=2`.
+programs and the same limits, and `Boot/run-xnu-arm64.sh` uses `thread=multi`. The disk, APFS
+and network tests take the number of processors from `BOOT_CPUS`. arm64 also has
+`Tests/boot/smoke-xnu-arm64-cpus.sh`: one boot whose MPIDRs are neither dense nor in order and
+where one processor is refused, one is silent and one has no place on the board, and the same
+boot with `cpus=2`. One boot for all of these keeps CI short.
 
 QEMU on an x86_64 host orders memory accesses more strongly than Arm does, so these tests do not
 show that no barrier is missing.
+
+### ADR-580 — The arm64 device tree gives xnu's time limits as times
+
+**Accepted (2026-12-30).** xnu's limits for a spin lock, a masked interrupt and the debugger's
+round are counts of timer ticks, chosen for Apple's 24 MHz. QEMU's `cortex-a710` counts at
+62.5 MHz and its `max` at 1 GHz, where 35.5 ms of masked interrupts became 0.85 ms and the 250 ms
+of a lock 6 ms. An APFS boot on four processors panicked by it: 19 ms, with the test's factor of
+20 on top. xnu takes each limit from `/machine-timeouts` as a time and converts it with the
+timer's real rate, so the loader writes them there, with the values xnu has.
+
+*Alternatives considered.* A larger `ml-timeout-global-scale`: that factor is for a slow
+emulator, and it would have to differ for each processor model. A change of the constants in xnu:
+the tree is where a board describes itself.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
