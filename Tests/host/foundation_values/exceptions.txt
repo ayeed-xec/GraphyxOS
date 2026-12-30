@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Where Foundation's values may differ from macOS: the name of the difference, the
+# processor (or any), the program, and what the two lines look like as a pair,
+# "macOS | ours". A difference that no line here allows fails the comparison. The program
+# harness is the image checks run with our sources under other names.
+underflow any decimal ^(operation|power|random) .*\|.* plain=.*2/-n0e0:
+underflow any decimal ^operation case=20e-128,0\.1 op=multiply
+underflow any decimal ^random .*\|.* 2/-n0e0:
+underflow any decimal-number ^arithmetic[a-z0-9-]* case=multiply-underflow
+underflow any random ^below-(product|power)
+underflow any checks NSDecimal(Multiply|Power).*NSCalculationUnderflow
+underflow any checks NSDecimalIsNotANumber
+underflow any checks NSDecimalNumberUnderflowException
+trap any decimal ^round .* scale=-9223372036854775808 .*signal=[45] \|
+trap any decimal ^power .* power=9223372036854775808 signal=[45] \|
+trap any checks survives
+nil-uuid x86_64 checks \[empty compare:\(NSUUID \*\)nil\]
+nan-race any checks pthread_join.*right\[i\]
+memory any checks NSMallocException
+arm64-conversion x86_64 decimal-number ^(convert|bridge)
+arm64-conversion x86_64 decimal-number ^hash case=x
+arm64-conversion x86_64 decimal-number ^relate case=nan-
+arm64-conversion x86_64 decimal-number ^number-decimal case=double\(0x1p\+64,
+arm64-conversion x86_64 affine-transform ^hash
+arm64-conversion x86_64 checks (intValue|charValue|shortValue|unsignedIntValue|boolValue|hash)
+unused-words any checks other\._reserved == 0
+register-bits arm64 checks \[large charValue\] == -1
+unused-words any decimal ^raw case=compact-dirty
+wide-zero any decimal ^operation case=0-wide,5 op=(add|subtract)
+class-layout any uuid ^class
+class-layout any decimal-number ^(class|constant|subclass case=alloc)
+class-layout any affine-transform ^class
+class-layout any uuid ^text string-class=
+archiving any uuid ^protocol
+archiving any decimal-number ^protocol
+archiving any affine-transform ^protocol
+copy-in-harness any decimal-number ^copy case=(child-)?same
+copy-in-harness any harness \[\[one copy\] autorelease\] == one
+other-name any harness hasPrefix:@"<(__NSConcreteUUID|NSAffineTransform)
