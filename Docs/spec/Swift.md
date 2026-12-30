@@ -20,7 +20,7 @@ recorded and settle no x86_64 claim.
 
 | Id | Source |
 |---|---|
-| O1 | probe `Tests/probes/swift/libraries` (R70), macOS 26.3 (25D125), Mac15,6, output `@RESULTS@` |
+| O1 | probe `Tests/probes/swift/libraries` (R70), macOS 26.3 (25D125), Mac15,6, output `Tests/probes/results/20261230T181546Z-Mac15,6-25D125-disk.txt` |
 | O2 | probe `Tests/probes/swift/values` (R71), same machine and file |
 | O3 | probe `Tests/probes/swift/objc` (R72), same machine and file |
 | O4 | probe `Tests/probes/swift/concurrency` (R73), same machine and file |

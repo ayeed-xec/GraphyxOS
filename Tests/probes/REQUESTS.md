@@ -508,7 +508,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `link` (install name, versions, and every library loaded, loaded weakly or
   re-exported) and `exports` (how many names, how many of them re-exported, and a hash of
   the sorted list) for each library in `/usr/lib/swift` that the design names.
-- State: observed in `@RESULTS@`, macOS 26.3 (25D125),
+- State: observed in `results/20261230T181546Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
   arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64.
 
 ### R71 swift/values: what the standard library's values print
@@ -517,7 +517,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/swift/values`
 - Asks: `version` (the runtime's own version) and one line for each case of strings,
   numbers, dictionaries, errors, casts and `Mirror`.
-- State: observed in `@RESULTS@`, macOS 26.3 (25D125),
+- State: observed in `results/20261230T181546Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
   arm64 `translated=0`. Open: the same on 26.5, where `version` settles which release
   macOS ships, and natively on x86_64.
 
@@ -527,7 +527,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/swift/objc`
 - Asks: the class each bridged string, array, dictionary, set, number and error has, and
   calls between Swift and Objective-C classes in both directions.
-- State: observed in `@RESULTS@`, macOS 26.3 (25D125),
+- State: observed in `results/20261230T181546Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
   arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64; the same casts in a
   program without Foundation.
 
@@ -537,5 +537,5 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/swift/concurrency`
 - Asks: one line for each case of `async`/`await`, task groups, cancellation, actors, a
   global actor, the main actor and task priorities.
-- State: observed in `@RESULTS@`, macOS 26.3 (25D125),
+- State: observed in `results/20261230T181546Z-Mac15,6-25D125-disk.txt`, macOS 26.3 (25D125),
   arm64 `translated=0`. Open: the same on 26.5 and natively on x86_64.
