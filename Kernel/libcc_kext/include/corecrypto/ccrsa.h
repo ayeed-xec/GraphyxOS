@@ -61,9 +61,9 @@ typedef struct ccrsa_full_ctx *ccrsa_full_ctx_t;
 #define ccrsa_full_ctx_size(_size_) ccn_sizeof_n(ccrsa_full_ctx_n_(ccrsa_size_n_(_size_)))
 
 #define ccrsa_pub_ctx_decl(_size_, _name_)                                                         \
-    cc_ctx_decl(struct ccrsa_pub_ctx, ccrsa_pub_ctx_size(_size_), _name_)
+    cc_ctx_decl_vla(struct ccrsa_pub_ctx, ccrsa_pub_ctx_size(_size_), _name_)
 #define ccrsa_full_ctx_decl(_size_, _name_)                                                        \
-    cc_ctx_decl(struct ccrsa_full_ctx, ccrsa_full_ctx_size(_size_), _name_)
+    cc_ctx_decl_vla(struct ccrsa_full_ctx, ccrsa_full_ctx_size(_size_), _name_)
 
 /* What is where. These take either context, as long as it has the field. */
 #define ccrsa_unit_(_ctx_, _at_) ((cc_unit *)(void *)(_ctx_) + (_at_))

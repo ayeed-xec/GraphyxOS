@@ -70,6 +70,8 @@ struct ccrng_state *__real_ccrng(int *status);
 void *__wrap_malloc(size_t size);
 void __wrap_free(void *block);
 struct ccrng_state *__wrap_ccrng(int *status);
+int __real_getentropy(void *buffer, size_t size);
+int __wrap_getentropy(void *buffer, size_t size);
 
 static long blocks;     /* given out and not given back */
 static long until_fail; /* 1 makes the next malloc() fail, 0 none */
@@ -85,6 +87,7 @@ static unsigned long secrets_seen;
 #if __has_feature(memory_sanitizer)
 #undef MARKED_BY_MSAN
 #define MARKED_BY_MSAN 1
+#include <sanitizer/msan_interface.h>
 #endif
 #endif
 
@@ -148,6 +151,19 @@ struct ccrng_state *__wrap_ccrng(int *status)
         return &broken;
     }
     return __real_ccrng(status);
+}
+
+/* LLVM's MSan does not know that getentropy() fills the buffer; Ubuntu's does. */
+int __wrap_getentropy(void *buffer, size_t size)
+{
+    int status = __real_getentropy(buffer, size);
+
+#if MARKED_BY_MSAN
+    if (status == 0) {
+        __msan_unpoison(buffer, size);
+    }
+#endif
+    return status;
 }
 
 /* Runs `attempt` with the first malloc() failing, then the second, until it has
@@ -945,9 +961,11 @@ static void test_digests(void)
     CHECK(CCDigestCreateByOID((const uint8_t *)"\x06\x01\x00", 3) == NULL);
 
     {
-        static const uint8_t cmac_key[16] = "sixteen bytes...";
-        CCCmacContextPtr cmac = CCAESCmacCreate(cmac_key, sizeof(cmac_key));
+        uint8_t cmac_key[16];
+        CCCmacContextPtr cmac;
 
+        memcpy(cmac_key, "sixteen bytes...", sizeof(cmac_key));
+        cmac = CCAESCmacCreate(cmac_key, sizeof(cmac_key));
         CHECK(cmac != NULL);
         secret = cmac_key;
         secret_size = sizeof(cmac_key);

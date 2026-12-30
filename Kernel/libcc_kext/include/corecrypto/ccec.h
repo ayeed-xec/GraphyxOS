@@ -58,9 +58,9 @@ typedef struct ccec_full_ctx *ccec_full_ctx_t;
 #define ccec_pub_ctx_size(_size_) (sizeof(struct ccec_pub_ctx) + 2 * ccn_sizeof_size(_size_))
 #define ccec_full_ctx_size(_size_) (sizeof(struct ccec_full_ctx) + 3 * ccn_sizeof_size(_size_))
 #define ccec_pub_ctx_decl_cp(_cp_, _name_)                                                         \
-    cc_ctx_decl(struct ccec_pub_ctx, ccec_pub_ctx_size(ccec_ccn_size(_cp_)), _name_)
+    cc_ctx_decl_vla(struct ccec_pub_ctx, ccec_pub_ctx_size(ccec_ccn_size(_cp_)), _name_)
 #define ccec_full_ctx_decl_cp(_cp_, _name_)                                                        \
-    cc_ctx_decl(struct ccec_full_ctx, ccec_full_ctx_size(ccec_ccn_size(_cp_)), _name_)
+    cc_ctx_decl_vla(struct ccec_full_ctx, ccec_full_ctx_size(ccec_ccn_size(_cp_)), _name_)
 
 /* These take either context, as long as it has the field. */
 #define ccec_ctx_cp(_ctx_) ((_ctx_)->cp)

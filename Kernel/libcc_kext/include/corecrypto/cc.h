@@ -13,14 +13,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* CommonBigNum.c and CommonHMAC.c call memcpy() and strlen() with no header but
- * ours to declare them. The kernel and dyld have no <string.h>. */
-#if !defined(KERNEL) && !defined(CCGLUE_FREESTANDING) && defined(__has_include)
-#if __has_include(<string.h>)
-#include <string.h>
-#endif
-#endif
-
 /*
  * Apple's <cc_config.h> and <cc_impl.h> used to be included here when present
  * (`__has_include`) because they owned the configuration and implementation

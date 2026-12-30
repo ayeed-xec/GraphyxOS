@@ -65,9 +65,9 @@ static inline size_t ccdh_gp_prime_bitlen(ccdh_const_gp_t gp)
 #define ccdh_pub_ctx_size(_size_) (sizeof(struct ccdh_pub_ctx) + ccn_sizeof_size(_size_))
 #define ccdh_full_ctx_size(_size_) (sizeof(struct ccdh_full_ctx) + 2 * ccn_sizeof_size(_size_))
 #define ccdh_pub_ctx_decl_gp(_gp_, _name_)                                                         \
-    cc_ctx_decl(struct ccdh_pub_ctx, ccdh_pub_ctx_size(ccdh_ccn_size(_gp_)), _name_)
+    cc_ctx_decl_vla(struct ccdh_pub_ctx, ccdh_pub_ctx_size(ccdh_ccn_size(_gp_)), _name_)
 #define ccdh_full_ctx_decl_gp(_gp_, _name_)                                                        \
-    cc_ctx_decl(struct ccdh_full_ctx, ccdh_full_ctx_size(ccdh_ccn_size(_gp_)), _name_)
+    cc_ctx_decl_vla(struct ccdh_full_ctx, ccdh_full_ctx_size(ccdh_ccn_size(_gp_)), _name_)
 
 /* These take either context, as long as it has the field. */
 #define ccdh_ctx_gp(_ctx_) ((_ctx_)->gp)
