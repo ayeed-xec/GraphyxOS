@@ -9,6 +9,9 @@
 // else is refused.
 
 /* libkern.h provides kern_return_t and the kernel types amfi.h uses. */
+#include <sys/errno.h>
+
+#include <kern/locks.h>
 #include <libkern/libkern.h>
 
 #include <libkern/amfi/amfi.h>
@@ -20,6 +23,11 @@
 
 #include "../include/trustcache.h"
 #include "Image4Internal.h"
+
+/* Entitlements.cpp: reads the process's signed XML entitlements blob. */
+extern kern_return_t image4_entitlement_copy(proc_t proc, const char *name, void **value);
+extern kern_return_t image4_entitlement_boolean(proc_t proc, const char *name);
+extern kern_return_t image4_entitlement_string(proc_t proc, const char *name, const char *value);
 
 #if defined(TC_HAVE_BUILD_KEY)
 /* Written by Tools/tcsign into the build directory; never in the tree. */
@@ -34,6 +42,14 @@
 static const TrustCache_t *loaded_caches[IMAGE4_MAX_CACHES];
 static tc_validated_t validated_caches[IMAGE4_MAX_CACHES];
 static uint32_t cache_count;
+static lck_grp_t *image4_lock_group;
+static lck_mtx_t *image4_cache_lock;
+
+/* The table is append-only: a slot is filled before the count that publishes it. */
+static uint32_t tc_published_count(void)
+{
+    return __atomic_load_n(&cache_count, __ATOMIC_ACQUIRE);
+}
 
 static const tc_key_t tc_keys[] = {
     {.key_id = TC_KEY_ID, .public_key = {TC_PRODUCTION_PUBLIC_KEY}},
@@ -104,11 +120,17 @@ static TCReturn_t tc_add(TrustCacheRuntime_t *runtime, TCType_t type, TrustCache
                tc_result_name(result));
         return tc_return(kTCReturnError, IMAGE4_COMPONENT_TC, (uint32_t)result);
     }
+    if (image4_cache_lock == NULL) {
+        return tc_return(kTCReturnError, IMAGE4_COMPONENT_TC, 0);
+    }
+    lck_mtx_lock(image4_cache_lock);
     if (cache_count >= IMAGE4_MAX_CACHES) {
+        lck_mtx_unlock(image4_cache_lock);
         return tc_return(kTCReturnOutOfMemory, IMAGE4_COMPONENT_TC, 0);
     }
     for (uint32_t i = 0; i < cache_count; i++) {
         if (memcmp(loaded_caches[i]->uuid, validated.uuid, TC_UUID_SIZE) == 0) {
+            lck_mtx_unlock(image4_cache_lock);
             return tc_return(kTCReturnDuplicate, IMAGE4_COMPONENT_TC, 0);
         }
     }
@@ -118,10 +140,12 @@ static TCReturn_t tc_add(TrustCacheRuntime_t *runtime, TCType_t type, TrustCache
     trustCache->payload = data;
     loaded_caches[cache_count] = trustCache;
     validated_caches[cache_count] = validated;
-    cache_count++;
+    uint32_t published = cache_count + 1;
+    __atomic_store_n(&cache_count, published, __ATOMIC_RELEASE);
     if (runtime != NULL) {
-        runtime->numCaches = cache_count;
+        runtime->numCaches = published;
     }
+    lck_mtx_unlock(image4_cache_lock);
     {
         char uuid[2 * TC_UUID_SIZE + 1];
         hex(uuid, validated.uuid, TC_UUID_SIZE);
@@ -170,7 +194,7 @@ static const TrustCache_t *tc_find(const TrustCacheQueryToken_t *queryToken, con
     if (tc == NULL || queryToken->trustCacheEntry == NULL) {
         return NULL;
     }
-    for (uint32_t i = 0; i < cache_count; i++) {
+    for (uint32_t i = 0; i < tc_published_count(); i++) {
         if (loaded_caches[i] == tc) {
             if (entry != NULL) {
                 *entry = (const uint8_t *)queryToken->trustCacheEntry;
@@ -191,8 +215,9 @@ static TCReturn_t tc_query(const TrustCacheRuntime_t *runtime, TCQueryType_t que
         return tc_return(kTCReturnInvalidParam, IMAGE4_COMPONENT_TC, 0);
     }
     /* Static caches take precedence over loaded ones. */
+    uint32_t published = tc_published_count();
     for (uint32_t pass = 0; pass < 2; pass++) {
-        for (uint32_t i = 0; i < cache_count; i++) {
+        for (uint32_t i = 0; i < published; i++) {
             bool is_static = tc_type_static(loaded_caches[i]->type);
             const uint8_t *entry;
 
@@ -314,7 +339,7 @@ static TCReturn_t tc_check_runtime_for_uuid(const TrustCacheRuntime_t *runtime,
     if (checkUUID == NULL) {
         return tc_return(kTCReturnInvalidParam, IMAGE4_COMPONENT_TC, 0);
     }
-    for (uint32_t i = 0; i < cache_count; i++) {
+    for (uint32_t i = 0; i < tc_published_count(); i++) {
         if (memcmp(loaded_caches[i]->uuid, checkUUID, kUUIDSize) == 0) {
             if (trustCacheRet != NULL) {
                 *trustCacheRet = loaded_caches[i];
@@ -423,9 +448,7 @@ static kern_return_t ent_query_boolean(const void *os_entitlements, const char *
 
 static kern_return_t ent_query_boolean_with_proc(const proc_t proc, const char *entitlement_name)
 {
-    (void)proc;
-    (void)entitlement_name;
-    return KERN_DENIED;
+    return image4_entitlement_boolean(proc, entitlement_name);
 }
 
 static kern_return_t ent_query_string(const void *os_entitlements, const char *entitlement_name,
@@ -440,10 +463,7 @@ static kern_return_t ent_query_string(const void *os_entitlements, const char *e
 static kern_return_t ent_query_string_with_proc(const proc_t proc, const char *entitlement_name,
                                                 const char *entitlement_value)
 {
-    (void)proc;
-    (void)entitlement_name;
-    (void)entitlement_value;
-    return KERN_DENIED;
+    return image4_entitlement_string(proc, entitlement_name, entitlement_value);
 }
 
 static kern_return_t ent_copy_as_object(const void *os_entitlements, const char *entitlement_name,
@@ -460,12 +480,7 @@ static kern_return_t ent_copy_as_object(const void *os_entitlements, const char 
 static kern_return_t ent_copy_as_object_with_proc(const proc_t proc, const char *entitlement_name,
                                                   void **entitlement_object)
 {
-    (void)proc;
-    (void)entitlement_name;
-    if (entitlement_object != NULL) {
-        *entitlement_object = NULL;
-    }
-    return KERN_DENIED;
+    return image4_entitlement_copy(proc, entitlement_name, entitlement_object);
 }
 
 static void ent_invalidate(void *os_entitlements)
@@ -582,6 +597,16 @@ void image4_hex(char *out, const uint8_t *bytes, size_t count)
 
 int image4_register(void)
 {
+    image4_lock_group = lck_grp_alloc_init("Image4", LCK_GRP_ATTR_NULL);
+    if (image4_lock_group == NULL) {
+        return ENOMEM;
+    }
+    image4_cache_lock = lck_mtx_alloc_init(image4_lock_group, LCK_ATTR_NULL);
+    if (image4_cache_lock == NULL) {
+        lck_grp_free(image4_lock_group);
+        image4_lock_group = NULL;
+        return ENOMEM;
+    }
     img4_interface_register(&image4_interface);
     amfi_interface_register(&amfi_interface);
     return image4_policy_register();

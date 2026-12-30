@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# en0: the program that carries the IONetworkStack user-client entitlement (ADR-381).
+# The IOConnect client is generated from xnu's device.defs, so no MIG layout is written
+# out here; the generated calls go through libSystem's mach_msg.
+name    = "test-en0"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images/userland"
+sources = ["en0.c"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+[flags.x86_64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]

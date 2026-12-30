@@ -362,10 +362,12 @@ build_families() {
 }
 # family_kext NAME: one of our kexts that stands on a family, into $boot_out.
 family_kext() {
+    local extra=()
+    [ "$1" = IO82574L ] && extra=(--cflag -D__PRIVATE_SPI__)
     FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
         --kernel-framework "$kframework" \
         --xnu-src "$xnu_src" \
-        --families "$families/include" --private-first \
+        --families "$families/include" --private-first "${extra[@]}" \
         --src "Kernel/Extensions/$1/src" \
         --plist "Kernel/Extensions/$1/Info.plist" \
         --out "$boot_out/$1.kext"
@@ -379,10 +381,39 @@ build_disk() {
     build_families
     family_kext ECAMHostBridge
     family_kext IONVMeFamily
+    family_kext IO82574L
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
-        "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext")
+        "$families/IONetworkingFamily.kext"
+        "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
+        "$boot_out/IO82574L.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
+}
+
+# The kernel's half of the pthread library, from a copy that takes the patch series
+# of Manifests/Pthread (ADR-205). The copy stays out of $boot_out: CI uploads that folder as
+# another user, who cannot read what mktemp -d makes.
+build_pthread() {
+    local entry copy
+    pthread_out=$boot_out/Pthread.kext
+    copy=$(mktemp -d "$out_base/pthread.XXXXXX")
+    cp -R Libraries/libpthread/kern "$copy/kern"
+    while read -r entry; do
+        case $entry in
+            '' | '#'*) continue ;;
+        esac
+        (cd "$copy" && patchseries -p 1 "$ROOT/Manifests/Pthread/patches/$entry")
+    done <Manifests/Pthread/patches/series
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --src "$copy/kern" \
+        --plist Kernel/Extensions/Pthread/Info.plist \
+        --module pthread \
+        --include Libraries/libpthread --include Libraries/libpthread/include \
+        --include Libraries/libpthread/private --private-first \
+        --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
+        --out "$pthread_out"
 }
 
 # The file system in memory (ADR-200), for /tmp and the like.
@@ -418,9 +449,42 @@ build_userland() {
     }
     userland_cdhashes=()
     while read -r hash _; do
-        userland_cdhashes+=(--cdhash "$hash")
+        userland_cdhashes+=("$hash")
     done <"$userland/cdhashes"
     cp "$userland/root.img" "$boot_out/userland.img"
+
+    report=$("$FORGE" image -t "$arch-graphyx" launchd 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    launchd_root=${report##* Mach-O files, }
+    launchd_root=${launchd_root%/root.img}
+    [ -f "$launchd_root/root.img" ] || {
+        echo "error: forge image wrote no launchd image for $arch" >&2
+        exit 1
+    }
+    launchd_cdhashes=()
+    while read -r hash _; do
+        launchd_cdhashes+=("$hash")
+    done <"$launchd_root/cdhashes"
+    cp "$launchd_root/root.img" "$boot_out/launchd.img"
+}
+
+# tcsign refuses a list that names one cdhash twice, and the userland and
+# launchd images share dyld and the system libraries, so each hash both carry
+# is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
+trustcache_args() {
+    local hash
+    local -A seen=()
+    cdhash_args=()
+    for hash in "$@"; do
+        [ -n "$hash" ] || continue
+        [ -n "${seen[$hash]:-}" ] && continue
+        seen[$hash]=1
+        cdhash_args+=(--cdhash "$hash")
+    done
 }
 
 # Apple's tests of the Objective-C runtime (ADR-271), for Tests/boot/smoke-objc.sh:
@@ -449,7 +513,7 @@ build_objc_suite() {
     done
     while read -r hash _; do
         [ -z "${seen[$hash]:-}" ] || continue
-        userland_cdhashes+=(--cdhash "$hash")
+        userland_cdhashes+=("$hash")
     done <"$suite/cdhashes"
     cp "$suite/root.img" "$boot_out/objc-suite.img"
 }
@@ -555,10 +619,11 @@ FACTS
         sign_disk
         build_userland
         build_objc_suite
+        trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \
-            "${userland_cdhashes[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+        cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
@@ -573,24 +638,15 @@ FACTS
         done
         platform_out=$boot_out/VirtBoardPlatform.kext
         image4_out=$boot_out/Image4.kext
-        pthread_out=$boot_out/Pthread.kext
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
-            --src Libraries/libpthread/kern \
-            --plist Kernel/Extensions/Pthread/Info.plist \
-            --module pthread \
-            --include Libraries/libpthread --include Libraries/libpthread/include \
-            --include Libraries/libpthread/private --private-first \
-            --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
-            --out "$pthread_out"
+        build_pthread
         build_apfs
         build_tmpfs
         build_disk
@@ -685,10 +741,11 @@ FACTS
         sign_disk
         build_userland
         build_objc_suite
+        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \
-            "${userland_cdhashes[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+        cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         # Byte 84 is the first entry's hash type, 2 (SHA-256); 1 (SHA-1) is a
@@ -707,24 +764,15 @@ FACTS
         done
         kext_out=$boot_out/ACPIPlatform.kext
         image4_out=$boot_out/Image4.kext
-        pthread_out=$boot_out/Pthread.kext
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
             --xnu-src "$xnu_src" \
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
-        FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
-            --kernel-framework "$kframework" \
-            --xnu-src "$xnu_src" \
-            --src Libraries/libpthread/kern \
-            --plist Kernel/Extensions/Pthread/Info.plist \
-            --module pthread \
-            --include Libraries/libpthread --include Libraries/libpthread/include \
-            --include Libraries/libpthread/private --private-first \
-            --define __PTHREAD_EXPOSE_INTERNALS__=1 --cflag -Wno-int-conversion \
-            --out "$pthread_out"
+        build_pthread
         build_apfs
         build_tmpfs
         build_disk

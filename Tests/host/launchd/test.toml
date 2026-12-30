@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Services/launchd: property lists, definitions, the state machine, domains and
+# the runtime, against a fake platform, with AddressSanitizer, UBSan and an
+# optimised build.
+name = "launchd"
+kind   = "script"
+run    = "bash run.sh"
+expect = "launchd: optimised build passed"

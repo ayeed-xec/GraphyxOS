@@ -43,13 +43,13 @@ bash "$BOOT/run-xnu.sh" \
 	--out "$OUT" \
 	--ovmf-dir "$OVMF_DIR" \
 	--timeout 300 \
-	--until 'CPUs (MADT type 0 enabled)'
+	--until 'ACPIPlatform: 1 processors'
 
 LOG=$OUT/serial.log
 for want in 'LOADER kc hdr=' \
 	'Darwin Kernel Version 12377\.121\.6' \
 	'ACPIPlatform: RSDP 0x[0-9a-f]+ rev 2, MADT cpus=[1-9]' \
-	'CPUs \(MADT type 0 enabled\)'; do
+	'ACPIPlatform: 1 processors'; do
 	grep -aqE "$want" "$LOG" || {
 		echo "smoke-acpiplatform: the serial log does not match: $want" >&2
 		exit 1
@@ -58,7 +58,7 @@ done
 # The run stops at the marker, so a later failure (GAP-39 trust cache) may
 # already be in the log; only a panic before the marker fails this check.
 tr -d '\000' <"$LOG" >"$OUT/serial.txt"
-marker=$(grep -anE 'CPUs \(MADT type 0 enabled\)' "$OUT/serial.txt" | head -n 1 | cut -d: -f1 || true)
+marker=$(grep -anE 'ACPIPlatform: 1 processors' "$OUT/serial.txt" | head -n 1 | cut -d: -f1 || true)
 bad=$(grep -anE 'panic\(|Debugger called|Unable to find driver for this platform' "$OUT/serial.txt" | head -n 1 | cut -d: -f1 || true)
 if [ -z "$marker" ] || { [ -n "$bad" ] && [ "$bad" -lt "$marker" ]; }; then
 	echo "smoke-acpiplatform: the kernel panicked before ACPIPlatform started" >&2

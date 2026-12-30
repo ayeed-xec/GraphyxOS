@@ -13,7 +13,8 @@
 
 #include <stdint.h>
 
-#define ACPI_MAX_CPUS 256
+/* Equal to xnu's MAX_CPUS: more would overrun its per-CPU arrays. */
+#define ACPI_MAX_CPUS 64
 #define ACPI_MAX_IOAPICS 16
 
 /* Negative results; ACPI_OK is 0. Each failure leaves the output untouched. */
@@ -75,17 +76,24 @@ struct acpi_platform {
     struct acpi_gas reset_reg;
     uint8_t reset_value;
     uint32_t ncpus;
-    struct acpi_cpu cpus[ACPI_MAX_CPUS];
+    uint32_t cpus_disabled;              /* MADT type 0/9 entries with the enable bit clear */
+    uint32_t cpus_duplicate;             /* enabled entries for an APIC id already held */
+    uint32_t cpus_dropped;               /* enabled entries above ACPI_MAX_CPUS */
+    int boot_cpu_listed;                 /* the MADT names the boot processor */
+    struct acpi_cpu cpus[ACPI_MAX_CPUS]; /* the boot processor is the first */
     uint32_t nioapics;
     struct acpi_ioapic ioapics[ACPI_MAX_IOAPICS];
 };
 
 /* Parse the tables starting at rsdp_phys. On success returns ACPI_OK and fills
- * *out; MADT is required, FADT is used when present. */
+ * *out; MADT is required, FADT is used when present. The list of processors
+ * starts with boot_apic_id, the one that is running, whether or not the MADT
+ * names it. */
 #ifdef __cplusplus
 extern "C" {
 #endif
-int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, struct acpi_platform *out);
+int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, uint32_t boot_apic_id,
+               struct acpi_platform *out);
 #ifdef __cplusplus
 }
 #endif

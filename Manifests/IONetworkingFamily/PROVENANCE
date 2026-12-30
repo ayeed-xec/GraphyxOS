@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IONetworkingFamily.git
+* Tag: IONetworkingFamily-188
+* Commit: bb910e2b458939f6b1f53c0fa6907f258b431ea4
+* Upstream URL: https://github.com/apple-oss-distributions/IONetworkingFamily
+* Files vendored: the complete tree at the tag, into
+  Kernel/Extensions/IONetworkingFamily
+* License: APSL-1.1 AND APSL-2.0 (the first is the header of the 32 source and header
+  files, the second is APPLE_LICENSE at the tree root)
+* Local patches: none
+* Built from it: IONetworkingFamily.kext and the headers it installs under
+  IOKit/network, by Kernel/families.sh (ADR-380). Its Info.plist has the
+  Xcode placeholder $(PRODUCT_BUNDLE_IDENTIFIER); families.sh writes the
+  derived plist with com.apple.iokit.IONetworkingFamily into the build output.
