@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# Foundation.framework: the root classes (F1a). Sources are in Frameworks/Foundation/src,
-# public headers in Frameworks/Foundation/include/Foundation and staged by the
+# Foundation.framework: the root classes (F1a) and the values of F1c. Sources are in
+# Frameworks/Foundation/src, public headers in Frameworks/Foundation/include/Foundation and staged by the
 # Foundation-headers component. Foundation links CoreFoundation; CoreFoundation finds
 # Foundation's superclasses by name at startup (ADR-314).
 name    = "Foundation"
