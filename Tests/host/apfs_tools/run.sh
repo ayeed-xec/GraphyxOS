@@ -363,7 +363,9 @@ for what in "${damaged[@]}"; do
 	/sbin/fsck_apfs -n "$dev" >"$image.theirs" 2>&1 || theirs=$?
 	hdiutil detach "$dev" >/dev/null 2>&1 || true
 	echo "$suite: damage $what: ours $ours, Apple's $theirs"
-	diff <(plain_text "$image.theirs") <(plain_text "$image.ours") | grep '^[<>]' | head -12 || true
+	# Without the line on what -n leaves out: in a log that word is for checks that did not run.
+	diff <(plain_text "$image.theirs") <(plain_text "$image.ours") | grep '^[<>]' |
+		grep -v 'Deferred repairs' | head -12 || true
 	status=0
 	[ "$ours" -eq "$theirs" ] || differs "$what" || status=1
 	result "exit code after damage to $what" "$status"
