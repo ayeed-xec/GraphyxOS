@@ -34,6 +34,8 @@
 #define BLOCK 512
 #define SPIN_ROUNDS 20000000u
 #define MAX_SPINNERS 64
+#define LOCK_ROUNDS 8000
+#define STUCK_SECONDS 30
 
 static struct worker {
     pthread_t thread;
@@ -236,12 +238,65 @@ static void *worker(void *argument)
     return NULL;
 }
 
+static void interrupt(int number)
+{
+    (void)number;
+}
+
+static atomic_long lock_rounds;
+
+static void *lock_worker(void *argument)
+{
+    self = (int)(intptr_t)argument;
+    for (int round = 0; round < LOCK_ROUNDS; round++) {
+        wrong_pair += !pair_agrees((round + self) % 8 == 0);
+        atomic_fetch_add(&lock_rounds, 1);
+    }
+    atomic_fetch_add(&finished, 1);
+    while (atomic_load(&finished) < THREADS)
+        usleep(1000);
+    return NULL;
+}
+
 static long long milliseconds(void)
 {
     struct timespec now;
 
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/*
+ * Threads wait for one read-write lock while signals interrupt their waits. A thread
+ * that the kernel miscounts then is asleep for good, and every thread behind it (ADR-205).
+ */
+static bool interrupted_locks_are_granted(void)
+{
+    const long all = (long)THREADS * LOCK_ROUNDS;
+    long long moved = milliseconds();
+    long last = 0;
+
+    atomic_store(&finished, 0);
+    for (intptr_t i = 0; i < THREADS; i++)
+        CHECK(pthread_create(&workers[i].thread, NULL, lock_worker, (void *)i) == 0);
+    for (unsigned next = 0; atomic_load(&finished) < THREADS; next++) {
+        const long now = atomic_load(&lock_rounds);
+
+        if (now != last) {
+            last = now;
+            moved = milliseconds();
+        }
+        else if (milliseconds() - moved > STUCK_SECONDS * 1000) {
+            printf("stress: the lock's threads stopped after %ld of %ld rounds\n", now, all);
+            return false;
+        }
+        /* The last thread to finish may end between the two, and that is no failure. */
+        if (atomic_load(&finished) < THREADS)
+            pthread_kill(workers[next % THREADS].thread, SIGUSR2);
+    }
+    for (int i = 0; i < THREADS; i++)
+        CHECK(pthread_join(workers[i].thread, NULL) == 0);
+    return atomic_load(&lock_rounds) == all;
 }
 
 static void *spin(void *argument)
@@ -274,6 +329,7 @@ static long long spin_time(int count)
 int main(void)
 {
     struct sigaction action = {.sa_handler = on_signal, .sa_flags = SA_RESTART};
+    struct sigaction interruption = {.sa_handler = interrupt};
     const int ncpu = sysctl_int("hw.ncpu");
     const int active = sysctl_int("hw.activecpu");
     long long start, speedup = 0;
@@ -282,6 +338,7 @@ int main(void)
     printf("stress: hw.ncpu=%d hw.activecpu=%d\n", ncpu, active);
     CHECK(ncpu >= 1 && ncpu <= MAX_SPINNERS && active == ncpu);
     CHECK(sigaction(SIGUSR1, &action, NULL) == 0);
+    CHECK(sigaction(SIGUSR2, &interruption, NULL) == 0);
     /* The root is read-only, so without a volume here every file fails. */
     CHECK(access("/private/tmp", W_OK) == 0 ||
           run("/sbin/mount_tmpfs", "mount_tmpfs", "/private/tmp"));
@@ -310,6 +367,15 @@ int main(void)
     CHECK(wrong_pipe == 0);
     CHECK(wrong_signal == 0);
     CHECK(wrong_child == 0);
+
+    start = milliseconds();
+    if (!interrupted_locks_are_granted()) {
+        CHECK(!"every thread is granted the lock");
+        return finish("stress"); /* its threads are asleep for good */
+    }
+    CHECK(wrong_pair == 0);
+    printf("stress: %d locks interrupted by signals, %lld ms\n", THREADS * LOCK_ROUNDS,
+           milliseconds() - start);
 
     /* The best of three, because the host may have other work. */
     for (int i = 0; ncpu >= 1 && ncpu <= MAX_SPINNERS && i < 3; i++) {
