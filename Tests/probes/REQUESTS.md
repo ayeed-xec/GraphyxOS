@@ -321,3 +321,15 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5; every x86_64
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
+
+### R14 commoncrypto/modes: CommonCrypto where neither a standard nor a published test answers
+- Needed by: `libcommonCrypto` Group B (ADR-341).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/modes`
+- Asks: `ctr-wrap-<cipher>` (how wide the counter is, with an IV of all ones) and
+  `ctr-no-option-<cipher>` (the same without `kCCModeOptionCTR_BE`); `cfb-pieces-<cipher>`,
+  `cfb8-pieces-<cipher>` and `ofb-pieces-<cipher>` (five bytes at a time, ending inside a
+  block); `cbc-partial-<cipher>` (the status for a message that is not whole blocks), each
+  for `aes`, `des`, `3des`, `cast`, `rc2` and `blowfish`; `equal-keys-3des`, `weak-key-des`,
+  `key-256-rc4`, `key-512-rc4`, `key-5-rc2`, `key-128-rc2` and `key-17-aes`.
+- State: open

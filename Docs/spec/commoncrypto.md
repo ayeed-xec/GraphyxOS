@@ -7,8 +7,9 @@ Status: 2026-12-30. Scope: `Libraries/libcommonCrypto/lib` against our own
 corecrypto (`Kernel/libcc_kext`). No Apple corecrypto source or header was
 consulted; names and signatures below come only from the published
 CommonCrypto callers in this tree and from public standards. The design
-record is ADR-340 in [Docs/DECISIONS.md](../DECISIONS.md); its summary and
-trade-offs are in [Design](#design) below.
+record is ADR-340, amended for the symmetric modes by ADR-341, in
+[Docs/DECISIONS.md](../DECISIONS.md); its summary and trade-offs are in
+[Design](#design) below. Groups A and B are done, Group C is not started.
 
 The 2026-12-22 owner request in `Docs/STATUS.md` is still the starting list,
 but a fresh scan of the callers found three things it does not say:
@@ -21,10 +22,8 @@ but a fresh scan of the callers found three things it does not say:
    alone cannot satisfy both, so building the real dylib needs a bridge patch
    or an Apple-shaped compatibility header beside the kernel API.
 3. `corecryptoSymmetricBridge.c` expects Apple's mode-struct layout for CBC,
-   CTR, XTS, CFB, CFB8, OFB and CCM (for example `mode->cbc(ctx, iv, ...)` and
-   `mode->set_tweak(ctx, tweak, iv)`), while `ccaes.h`/`ccxts.h` define our
-   own `crypt`/`set_tweak` fields. This affects every cipher/mode in
-   `ccmodeList`, not only the missing factory header.
+   CTR, XTS, CFB, CFB8, OFB and CCM. Our structures now have it (ADR-341): see
+   [Symmetric modes](#symmetric-modes).
 
 ## Missing headers and declarations
 
@@ -36,7 +35,7 @@ but a fresh scan of the callers found three things it does not say:
 | `ccckg2.h` | `CommonCollabKeyGen.c:14` | **None public**; Apple's collaborative key generation v2 protocol is unpublished | **No: do not invent.** Blocks `CommonCollabKeyGen.c` entirely |
 | `ccdh_gp.h` | `CommonDH.c:32,42,50,108` | RFC 3526 §8 group 5 prime; existing `ccdh.h` | Partly: group 5 constants and bit length are public, but key generation/shared-secret API must match our `ccdh.h`; needs a small adapter |
 | `ccec_priv.h` | `CommonECCryptor.c` (`ccec_generate_key` `:171`, `ccec_sign` `:433`, `ccec_verify` `:451`, `ccecdh_compute_shared_secret` `:492`, diversify `:528-548`) | FIPS 186-4/SP 800-56A for keygen/sign/ECDH; existing `ccec.h`. **Key diversification has no public specification** | Keygen/sign/verify/ECDH can be adapted to our `ccec` API. Diversify functions cannot be invented; list them as blocked |
-| `ccmode_factory.h` | `corecryptoSymmetricBridge.h:36`; `corecryptoSymmetricBridge.c:71` `ccmodeList` | NIST SP 800-38A (ECB/CBC/CFB/CFB8/OFB/CTR), SP 800-38C (CCM), IEEE 1619 (XTS), RFC 8439 (ChaCha20-Poly1305) | Structure and accessors are buildable; requires the mode-layout adapter noted above plus CFB/CFB8/OFB/CCM streaming implementations not yet in `src/modes` |
+| `ccmode_factory.h` | `corecryptoSymmetricBridge.h:36`; `corecryptoSymmetricBridge.c:71` `ccmodeList` | NIST SP 800-38A (ECB/CBC/CFB/CFB8/OFB/CTR), SP 800-38C (CCM), IEEE 1619 (XTS) | Done (Group B) |
 | `ccrsa_priv.h` | `CommonRSACryptor.c` (`ccrsa_generate_fips186_key`, sign/verify/encrypt/decrypt, import/export) | FIPS 186-4, PKCS #1 v2.2 (RFC 8017), existing `ccrsa.h` | Mostly wrappers over existing `ccrsa`; provider/context shapes need checking per call |
 | `ccwrap_priv.h` | `CommonSymmetricKeywrap.c:57,70,104,128` | RFC 3394 §2.2 (AES key wrap) | Yes: size helpers and `_withiv` wrap/unwrap on the existing AES-ECB mode |
 | `ccz.h` | `CommonBigNum.c` and RSA/EC/DH callers | Big integer arithmetic (no standard dictates an opaque API); existing `ccn` backend | Large API; implementable as an allocating adapter over `ccn`, not in this first PR |
@@ -83,9 +82,9 @@ but a fresh scan of the callers found three things it does not say:
   as an incomplete struct in `ccrc4.h` so the bridge header compiles.
 - `CCAES_KEY_SIZE_128/192/256` — `CommonCMAC.c:41` and other callers; added
   to `ccaes.h` though the 2026-12-22 request did not list them.
-- `ccgcm_set_iv_legacy()` — `corecryptoSymmetricBridge.c:406`. **Do not edit
-  GCM here**: another session owns `src/modes/gcm.c` and the GCM header. The
-  wrapper is one call to the existing `ccgcm_set_iv` and belongs to that work.
+- `ccgcm_set_iv_legacy()` — `corecryptoSymmetricBridge.c:406`. Done (Group B): as
+  `ccgcm_set_iv`, and an empty IV is accepted, which SP 800-38D does not allow
+  and `CCRegression/CommonCrypto/CommonCryptoSymGCM.c` has a vector for.
 - `ccdh_gp_rfc3526group05()`, `ccdh_gp_prime_bitlen()`, `ccdh_generate_key()`,
   `ccdh_compute_shared_secret()` — `CommonDH.c`.
 - `ccec_generate_key()`, `ccec_sign()`, `ccec_verify()`,
@@ -97,6 +96,46 @@ but a fresh scan of the callers found three things it does not say:
   (RFC 9380 hash-to-curve, existing `cch2c.h`/`cch2c` code).
 - `ccrsa_*` family listed in `CommonRSACryptor.c` and `ccz_*` family in
   `CommonBigNum.c`.
+
+## Symmetric modes
+
+`ccmodeList` names, for each direction, nine modes of AES, six each of DES, 3DES,
+CAST, RC2 and Blowfish, and RC4 behind the OFB entry. What each does where the
+standards or the callers leave a choice, and what settled it:
+
+| Subject | Behaviour | Settled by |
+|---|---|---|
+| Block size reported | The cipher's for ECB, CBC and XTS; 1 for the rest, which then take any length in any pieces | `CommonCryptor.c`, `ccIsStreaming` |
+| CFB | Full-block feedback, 16 or 8 bytes; a short last block is the head of a whole one | SP 800-38A section 6.3; CCRegression |
+| CTR counter | Big-endian, the last 64 bits of the block, wraps without a carry | `CommonCryptoSymCTR.c` vector for AES; for 8-byte blocks it is the whole block (pending-probe `commoncrypto/modes:ctr-wrap-des`) |
+| CTR options | `kCCModeOptionCTR_BE` changes nothing | `CommonCryptor.h`; pending-probe `commoncrypto/modes:ctr-no-option-aes` |
+| CCM | Nonce 7 to 13 bytes, tag 4 to 16 and even, associated data below 2^64 with all three length forms; declared lengths have to be kept or there is no tag | SP 800-38C appendix A |
+| GCM IV | Any length from 1 byte; empty through the legacy call | SP 800-38D; `CommonCryptoSymGCM.c` |
+| GCM tag | Compared in constant time; `-3` when it does not match | `CommonCryptorGCM.c`, `CCCryptorGCMFinal` |
+| XTS | Ciphertext stealing from 17 bytes up; shorter than a block is not touched | IEEE 1619 section 5.3 |
+| XTS, equal keys | Reported, and the context works | `CommonCryptor.c`, `ccInitCryptor` |
+| CBC with stealing | CS3, always swapped; one block alone is plain CBC | RFC 3962 section 5; `CommonCryptoCTSPadding.c` |
+| RC2 | Effective key bits are eight times the key's length | `CommonCryptoSymRC2.c` |
+| RC4 | Keys of 1 byte up; the schedule reads 256 bytes of a longer one | the algorithm; `CommonCryptor.h` allows 512; pending-probe `commoncrypto/modes:key-512-rc4` |
+| DES weak keys, 3DES equal keys | Accepted | `CommonCryptor.c` ignores the error either way; pending-probe `commoncrypto/modes:equal-keys-3des` |
+| Wrong key length | An error from setup | SP 800-38A; RFC 2144; RFC 2268 |
+
+AES has no secret-dependent branch or index. CAST, RC2, Blowfish and RC4 are
+defined by tables indexed with secret bytes, and are written that way.
+
+A decryption that fails its tag through the one-shot calls leaves no plaintext.
+Through the streaming calls the caller already holds it, which is the published
+interface.
+
+`Tests/host/libcc_kext_symmetric` proves the table: published vectors, 7009
+messages whose answers PyCryptodome computed and OpenSSL confirmed where it has
+the mode (`answers.py`; it has no CTR over the 8-byte ciphers and no CFB8 over
+CAST, RC2 and Blowfish), and Apple's own CCRegression programs.
+
+### Answers only a Mac has
+
+Request R14 in `Tests/probes/REQUESTS.md` asks for the rows above that say
+pending-probe, and for the status codes of messages that end inside a block.
 
 ## Undefined by public material (not invented)
 
@@ -129,15 +168,15 @@ Constraints that shape the design:
   answers where those exist.
 - Results that no public document defines are not implemented.
 - Secret data: no secret-dependent branch, index or division; wipe after use.
-- `src/arch`, SHA-512 and GCM belong to another session and are not edited.
-- Existing kernel entry points must keep their signatures.
+- xnu is not edited, so what `g_crypto_funcs` hands it must have the shape its
+  published callers use.
 
 ### Options considered
 
 | Option | Pros | Cons | Verdict |
 |---|---|---|---|
-| A. Compatibility layer inside `Kernel/libcc_kext` (new headers, wrapper C file), kernel API untouched | Small, reversible, testable per function, no kernel ABI change | Bridge/mode-layout mismatch must be adapted later | **Chosen** |
-| B. Change the kernel API to Apple's shapes (`ccc_*`, mode structs) | CommonCrypto calls compile unchanged | Breaks kernel callers and collides with GCM/AES work owned elsewhere | Rejected |
+| A. Compatibility layer inside `Kernel/libcc_kext` (new headers, wrapper C file) | Small, reversible, testable per function | A layer over the mode structs would cost a call and a copied context each time, and be a second definition | **Chosen** for the functions |
+| B. Give the mode structs the shape the published callers use, once, for kernel and userland | The bridge and xnu compile unchanged; one definition; no adapter call | Every user in our tree moves with it | **Chosen** for the modes (ADR-341) |
 | C. Rewrite CommonCrypto callers against our kernel API | No compatibility layer | Wide, hides missing semantics, rewrites published code | Rejected |
 | D. Wait until every header and function exists, then build the dylib | One big change | Nothing testable until the end; blocked functions hold up the rest | Rejected |
 
@@ -151,7 +190,7 @@ flowchart LR
   end
   subgraph libcc_kext
     Compat["src/compat/commoncrypto_compat.c<br/>Group A wrappers + private headers"]
-    Modes["src/modes: AES, ECB/CBC/CTR, XTS,<br/>ChaCha20-Poly1305 (Group B: CFB/OFB/CCM)"]
+    Modes["src/modes: AES, ECB/CBC/CTR, XTS,<br/>ChaCha20-Poly1305 <br/>CFB, CFB8, OFB, CCM"]
     MAC["src/mac: HMAC, CMAC"]
     KDF["src/kdf: PBKDF2, NIST KDF"]
     Cipher["src/cipher: RC4"]
@@ -192,8 +231,6 @@ published answers.
   encryption adds the pad block itself and wipes its copy of the final block;
   decryption returns the whole-input plaintext length and wipes the output
   when the padding is malformed.
-- Mode-layout mismatch with `corecryptoSymmetricBridge.c`: deferred to Group B
-  as an adapter, not a kernel struct change.
 - Undefined results (`ccckg2`, EC key diversification, `cc_absolute_time` on
   Darwin): left unimplemented and documented with what they block.
 
@@ -204,10 +241,10 @@ published answers.
   alias, key-wrap private API, PKCS#7 and XTS padding helpers, RC4-EAY
   descriptor, all with host tests and official/RFC vectors. Rollback: revert
   the single commit; no existing kernel interface changed.
-- Group B: CBC/CTR/XTS mode-layout adapter and CFB/CFB8/OFB mode engine for
-  every block cipher, plus the `ccmode_factory.h` matrix and CCM streaming.
-  Rollback: the adapter sits beside the existing mode structs and can be
-  removed without touching them.
+- Group B (done): the mode structures in the published callers' shape, CFB, CFB8,
+  OFB and CTR for every block cipher, streaming CCM, and `ccmode_factory.h`.
+  Rollback: revert; the bridge has no user yet, but the kernel faults listed in
+  ADR-341 come back with it.
 - Group C: `ccz` allocating big-number class over `ccn`, then DH, EC, RSA
   and hash-to-curve adapters; then build the dylib with install name
   `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem, and

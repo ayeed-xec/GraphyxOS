@@ -6591,6 +6591,61 @@ expanded-key context provide the exact key-wrap behavior CommonCrypto
 expects. Group A tests RFC 3394 vectors against that path before any
 larger adapter work.
 
+### ADR-341 — CommonCrypto Group B: one definition of the mode structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It amends ADR-340: the bridge patch of its item 2 and the
+"mode layout adapter" of Group B are not needed, and its item 4 no longer holds, since the
+work it reserved is on the branch this one starts from.
+
+*Context.* `corecryptoSymmetricBridge.c` calls the members of `struct ccmode_cbc`,
+`ccmode_ctr`, `ccmode_xts`, `ccmode_gcm` and `ccmode_ccm` through macros of
+`<corecrypto/...>`, and its context sizes and IV handling fix what each member takes. xnu,
+which GRAPHYX does not edit, calls the same members through `g_crypto_funcs`. Our structures
+had their own shape. A survey of both sets of callers found three places where that shape
+was not only different from the bridge but wrong for the kernel:
+
+- `corecrypto_aesxts.c` passes a number of blocks (`ptlen / 16`) where our XTS took bytes,
+  so one sixteenth of each unit was encrypted and the rest left as it was;
+- `corecrypto_aes.c` and `gss_krb5_mech.c` pass a NULL IV and mean zero; our CBC start left
+  the chain as it found it;
+- `esp_input.c` relies on the GCM finish to report a tag that does not match; ours returned
+  success and left the comparison to the caller.
+
+*Decision.* The structures of `<corecrypto/ccmode_impl.h>` take the shape the published
+callers use, for the kernel and userland alike, and our own users move to it. The bridge
+and xnu compile as published: no patch, no adapter and no second definition.
+
+- CFB, CFB8, OFB and CTR of every block cipher are one engine, `src/modes/block_modes.h`,
+  always inlined over a constant descriptor per cipher, so there is no indirect call per
+  block. CFB and OFB encrypt through the cipher's CBC and CFB decrypts through its ECB,
+  which for AES are the accelerated kernels; AES-CTR, XTS and GCM keep theirs.
+- A stream mode reports a block size of 1 and carries the rest of a keystream block, because
+  that is how `CommonCryptor.c` decides whether to buffer.
+- The counter is the last 64 bits of the block and wraps without a carry. SP 800-38A
+  leaves the width open; `CCRegression/CommonCrypto/CommonCryptoSymCTR.c` has a vector that
+  crosses 2^64. GCM keeps its 32-bit counter.
+- CCM is streaming, and checks at the end that the lengths declared in B0 were kept. A
+  message that broke them gets an error and a tag of length 0, never a wrong tag.
+- A GCM tag that does not match is `CCMODE_INTEGRITY_FAILURE`, compared in constant time.
+  The computed tag is still written, since `CCCryptorGCMFinal` hands it to its caller.
+- Equal XTS keys are reported after the context is ready. `ccInitCryptor()` ignores that
+  error by name "so as not to break clients"; xnu passes it on.
+
+*Alternatives considered.* (b) Separate definitions for userland with an adapter: every call
+through one more pointer, a copied context, and two definitions that drift; the three kernel
+faults would have stayed. (c) Patching the bridge to our shape: a patch to carry for each
+CommonCrypto release, and the same faults.
+
+*Consequences.* The kernel's NFS, IPsec and swap encryption now do what their callers mean.
+Data that an earlier GRAPHYX kernel swapped is not readable, which does not matter: swap
+does not outlive a boot. CAST, RC2, Blowfish and RC4 look up tables by secret bytes, as
+their definitions do, and are not constant time.
+
+*Riskiest assumption first.* That one shape serves the bridge and xnu. The bridge compiles
+unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-check for
+both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
+CCRegression programs over it.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
