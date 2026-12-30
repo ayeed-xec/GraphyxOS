@@ -499,3 +499,252 @@ windows they open themselves, take no picture and ask for no permission.
   on x86_64; dragging the title bar of a frozen window; a real click on an inactive
   program's window; momentum after a flick; event taps and made-up input, which need a
   permission.
+
+### R60 foundation/uuid: how NSUUID is built, parsed, printed, hashed and subclassed
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/uuid`
+- Asks: `class`, `method` and `protocol` (the class each initializer returns, its superclass,
+  size, methods and coding class); `random` (version, variant and repeats of 2000 new
+  UUIDs); `parse` (good, malformed, non-ASCII, nil and wrong-class text); `bytes` (NULL in
+  and out); `text` (`UUIDString`, `description`, `debugDescription`); `hash` (36 UUIDs
+  against `CFHash` and the hash of `NSData` with the same bytes); `equal` (nil, strings,
+  `CFUUID`, subclasses); `copy`; `compare` (each byte, order, nil and wrong class);
+  `subclass` (which methods go through `getUUIDBytes:` and what inherited initializers do).
+- Run: `Tests/probes/run.sh foundation/uuid`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R61 foundation/decimal: the layout and the arithmetic of NSDecimal
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/decimal`
+- Asks: `layout` and `raw` (bit fields, error values, which bytes a function writes);
+  `compact`; `compare` (23 values against each other); `round` (every mode, positive and
+  negative scales, limits); `normalize`; `operands` and `operation` (add, subtract,
+  multiply and divide in every rounding mode with the returned error); `alias` (the result
+  in the place of an operand); `power` and `power-of-10`; `string` and `string-locale`;
+  `random` and `random-more` (fixed pseudo-random operands, to check a model of the rules).
+- Run: `Tests/probes/run.sh foundation/decimal`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R62 foundation/decimal-number: NSDecimalNumber, its behaviors and its place among numbers
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/decimal-number`
+- Asks: `class`, `method`, `protocol`, `name` and `constant`; `with-mantissa`, `with-decimal`,
+  `with-integer`, `class-method` and `instance-method` (every way to make one); `parse` and
+  `parse-locale`; `text` and `text-locale`; `convert` and `convert-type` (every
+  `...Value` method at the limits of its type); `relate`, `hash` and `bridge` (against
+  `NSNumber` and `CFNumber`); `arithmetic` and `arithmetic-...` (each operation with the
+  default, a nil, a raising, a silent and a recording behavior, nil and `NSNumber`
+  operands, the messages a behavior gets and what its answer does); `default` (the default
+  behavior, per thread); `handler-error`, `handler-setting` and `handler-object`;
+  `number-decimal` (`decimalValue` of every kind of `NSNumber`, and `numberWithDouble:`);
+  `copy`; `subclass`.
+- Run: `Tests/probes/run.sh foundation/decimal-number`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: open
+
+### R63 foundation/affine-transform: the arithmetic, limits and texts of NSAffineTransform
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/affine-transform`
+- Asks: `class`, `layout`, `protocol`, `method` and `appkit` (which methods exist without
+  AppKit); `make`; `translate`, `degrees`, `degrees-rule`, `radians`, `radians-rule` and
+  `scale` (order of application, conversion of degrees, NaN and infinity); `invert` and
+  `invert-threshold` (the exception and the exact determinant at which it starts); `join`,
+  `join-nil` and `join-override`; `point`; `hash`; `equal`; `description` and
+  `debug-description`; `subclass`.
+- Run: `Tests/probes/run.sh foundation/affine-transform`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: open
+
+### R64 foundation/invocation: method signatures, invocations and message forwarding
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation`
+- Asks: `class`, `instance-methods` and `class-methods`; `signature` (every type encoding, good
+  and malformed: count, frame length, return type, the exception text), `signature-index`,
+  `signature-equal`, `signature-description`, `signature-missing`; `return`,
+  `return-before-invoke` and `return-nil-target` (the bytes of each return type);
+  `arguments`, `argument-index-set`, `argument-index-get`, `argument-NULL`, `void-return`;
+  `retain`, `retain-block`, `retain-object`, `retain-target`, `retain-result` and
+  `retain-replace` (what `retainArguments` keeps); `invoke` (reuse, exceptions, wrong use);
+  `forward` (the order of the forwarding methods and what an unanswered message does).
+- Run: `Tests/probes/run.sh foundation/invocation`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R65 foundation/proxy: what NSProxy and NSProtocolChecker answer themselves and what they forward
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/proxy`
+- Asks: `class`, `instance-methods`, `class-methods`, `protocol-methods` and `proxy-conforms`;
+  `relay` (a forwarding proxy: which messages reach `forwardInvocation:`); `bare` (a proxy that
+  overrides nothing: the exception texts); `class-side`; `checker` (allowed, inherited, optional
+  and denied messages, returned targets, nil target and protocol, equality, lifetime).
+- Run: `Tests/probes/run.sh foundation/proxy`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R66 foundation/notifications: NSNotification, its center and its queue
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/notifications`
+- Asks: `class`, `instance-methods` and `class-methods`; `notification` (creation, equality, hash,
+  copy, description, subclasses); `center`, `order`, `match`, `wrong`, `remove`, `add` and
+  `nested` (who is called, in which order, and changes during a post); `lifetime`; `queue`
+  (blocks on operation queues); `threads` and `stress` (removal while another thread posts);
+  `queue-default`, `queue-style`, `queue-coalesce`, `queue-modes`, `queue-dequeue` and
+  `queue-lifetime` (NSNotificationQueue).
+- Run: `Tests/probes/run.sh foundation/notifications`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R67 foundation/undo: groups, stacks, names and notifications of NSUndoManager
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/undo`
+- Asks: `class`, `instance-methods` and `class-methods`; `basic` (order, empty groups, the redo
+  stack); `mismatch` (unbalanced calls and nil arguments with their texts); `levels`; `nested`;
+  `name`; `user-info`; `remove`; `discardable`; `notification` (the order and the state at each
+  one); `inside` (calls made and exceptions raised while undoing); `retain`; `prepare`
+  (`prepareWithInvocationTarget:`); `event` (groups opened and closed by the run loop).
+- Run: `Tests/probes/run.sh foundation/undo`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R68 foundation/kvc: how key-value coding finds, converts and combines values
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvc`
+- Asks: `get-order`, `set-order` and `direct-ivars` (the search for accessors and instance
+  variables); `collection-get`, `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and
+  `mutable-ordered-set` (which proxy is made and which accessors it calls); `type-get`,
+  `type-set-...` and their `-ivar` forms (every scalar and struct type); `getter-form`, `self`,
+  `undefined-get`, `undefined-set`, `path-get`, `path-set` and `validate`; `operator-...`
+  (collection operators on arrays, sets, empty and nil values); `dictionary`, `array`, `set`
+  and `ordered-set`.
+- Run: `Tests/probes/run.sh foundation/kvc`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R69 foundation/kvo: what key-value observing reports, in which order and on which class
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvo`
+- Asks: `options` and `change` (every option set and the change dictionary); `setter-type`;
+  `automatic`, `manual`, `dependent` and `path`; `array`, `set`, `ordered-set` and
+  `collection-observer` (to-many changes); `register` (order, duplicates, contexts, removal
+  exceptions, nil arguments); `inside` (changes made in a callback); `class` (the generated
+  class); `lifetime`; `threads` (the calling thread, removal during a call, stress); `shared`
+  (NSKeyValueSharedObservers).
+- Run: `Tests/probes/run.sh foundation/kvo`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: open
+
+### R74 security/library: Security's versions, links, exported names, classes and the services beside it
+- Needed by: A5 runtimes, Security (`Frameworks/Security`, `Manifests/Security`).
+- Spec: none yet; the measurements are for the first Security specification.
+- Probe: `Tests/probes/security/library`
+- Asks: `library` and `link` (install name, versions, each linked library with its kind),
+  `dependency` (version, link count and re-exports of each one that is loaded), `sdk`,
+  `header-class`, `export` (every exported C name that a public header mentions),
+  `export-count`, `export-total`, `private-family` (the other names, as counts per prefix),
+  `not-in-stub` and `stub-only` (differences from the SDK's Security.tbd), `class-count`,
+  `class-family`, `service` (names and keys of thirteen launchd plists). It needs the
+  command line tools for the SDK.
+- State: open
+
+### R75 security/keys: what a key in memory is and does
+- Needed by: A5 runtimes, Security.
+- Spec: none yet; `Docs/spec/commoncrypto.md` covers the primitives below it.
+- Probe: `Tests/probes/security/keys`
+- Asks: `type`, `key`, `external`, `attribute`, `equal`, `support` (87 algorithms, seven key
+  pairs, five operations), `sign`, `sign-odd`, `verify`, `encrypt`, `encrypt-odd`,
+  `decrypt`, `exchange`, `create` (good and malformed key data), `random-key`,
+  `random-attribute`, `random-public`, `random-bytes`, `null`. The fixed keys are
+  throwaway test vectors. No key is permanent and no keychain function is called.
+- State: open
+
+### R76 security/certificates: what a certificate and a policy object report
+- Needed by: A5 runtimes, Security.
+- Spec: none yet.
+- Probe: `Tests/probes/security/certificates`
+- Asks: `type`, `certificate`, `names`, `fields`, `normalized`, `values`, `value`, `select`,
+  `short-description`, `equal`, `malformed` (22 forms of one certificate), `policy`,
+  `policy-equal`, `policy-description`, `policy-identifier`, `policy-from-identifier`,
+  `null`. Eleven certificates made for the probe; nothing is evaluated.
+- State: open
+
+### R77 security/trust: accepted chains with the caller's own anchors
+- Needed by: A5 runtimes, Security.
+- Spec: none yet.
+- Probe: `Tests/probes/security/trust`
+- Asks: `create`, `type`, `setting`, `evaluate` (22 accepted cases), `result`, `exceptions`,
+  `async`, `threads`; `stopped` if macOS refuses a chain, after which the probe ends with
+  status 1. Every evaluation has its own anchors only, a fixed date and no network. It
+  talks to trustd. Refused chains are not asked: Apple's public header and published
+  source say the search then includes the user's keychains, and the only switch that
+  prevents it is not public.
+- State: open
+
+### R80 cfnetwork/library: what CFNetwork is, what it links and exports and which classes it owns
+- Needed by: CFNetwork, stage A5 (the library's layout, link order and headers).
+- Spec: `Docs/spec/Foundation.md` (who owns which class); a CFNetwork spec does not exist yet.
+- Probe: `Tests/probes/cfnetwork/library`
+- Asks: `id` (install name and versions); `link` and `link-count` (every linked library of
+  CFNetwork, Foundation and CoreServices with its kind: plain, weak, upward, delayed, re-export);
+  `export`, `export-count` and `export-total` (each exported name, its language and whether a
+  public header names it); `tbd` and `tbd-only` (against the SDK); `class`, `class-protocols`
+  and `class-count` (each class, its superclass and size, public or private); `class-image`
+  (which library owns `NSURL`, `NSStream`, `NSURLHandle` and others).
+- Run: `Tests/probes/run.sh cfnetwork/library`. It needs no password and no network.
+- State: open
+
+### R81 cfnetwork/bridge: which CF networking types are toll-free bridged and how the objects compare, copy and print
+- Needed by: CFNetwork, stage A5 (object model of the CF and NS halves).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/bridge`
+- Asks: `object` and `type` (the concrete class and CF type of each object); `cf-type-id`,
+  `cf-kind` and `cf-bridge` (whether a CF type answers as an NS class or the reverse); `copy`,
+  `cf-copy`, `equal` (equality and hash when one property differs); `archive`; `description`
+  (without addresses).
+- Run: `Tests/probes/run.sh cfnetwork/bridge`. It needs no password and no network.
+- State: open
+
+### R82 cfnetwork/objects: requests, responses, cookies, caches, configurations and CFHTTPMessage without a connection
+- Needed by: CFNetwork, stage A5 (value types and parsers).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/objects`
+- Asks: `request`, `method` and `header-*` (defaults, names, bad names and values, merging);
+  `content-length`, `content-type`, `status-code`, `status-text`, `filename` and
+  `filename-url` (what a response makes of its headers); `cookie-parse`, `cookie-create`,
+  `cookie-request` and `storage-*` (attributes, dates, limits, domains, paths, order, policies);
+  `cache-*` (keys, the size limit, removal); `configuration` (defaults of the ephemeral and
+  the default configuration, never the contents of its stores); `message-*` (CFHTTPMessage
+  with whole, split and malformed input).
+- Run: `Tests/probes/run.sh cfnetwork/objects`. It uses only stores it makes in memory and
+  reads no shared cookie, cache or credential store.
+- State: open
+
+### R83 cfnetwork/loading: how NSURLSession and CFReadStream behave against a small server
+- Needed by: CFNetwork, stage A5 (HTTP/1.1 loader, redirects, cookies, cache,
+  authentication, WebSocket, errors).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/loading`
+- Asks, each for the classic loader (the default) and the modern one
+  (`usesClassicLoadingMode` off): `head` (request heads, reserved and invalid fields,
+  uploads); `connection` (reuse, stale connections, limits); `redirect`; `cookie`; `cache`
+  (freshness, revalidation, policies, statuses); `framing` (lengths, chunks, bad status lines
+  and headers, early responses, `Expect`, header sizes); `encoding`; `auth`; `error`
+  (timeouts, cancel, bad addresses); `resume`; `protocol` (`NSURLProtocol`); `websocket` and
+  `websocket-frame`; `tls-hello` and `tls-extension` (the first TLS message; no certificate,
+  no keychain); `delegate-order` and `delegate-queue`; `stream-request` and `stream-auth`
+  (`CFReadStream`); `language`. A modern line equal to the classic line is not printed;
+  `modern-same` counts them.
+- Run: `Tests/probes/run.sh cfnetwork/loading`. It takes about 70 seconds for each
+  architecture, listens only on 127.0.0.1 and sends nothing to any other address.
+- State: open
