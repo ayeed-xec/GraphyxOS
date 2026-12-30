@@ -485,7 +485,7 @@ int same_text(NSString *got, NSString *want)
 }
 
 /* The text with a %p for each address. */
-static NSString *without_addresses(NSString *text)
+NSString *without_addresses(NSString *text)
 {
     NSMutableString *const result = [NSMutableString string];
     NSUInteger const length = [text length];
@@ -531,7 +531,8 @@ static const struct {
 } parts[] = {{"arrays", array_checks},       {"dictionaries", dictionary_checks},
              {"sets", set_checks},           {"ordered sets", ordered_checks},
              {"data", data_checks},          {"bridge", bridge_checks},
-             {"callbacks", callback_checks}, {"memory", memory_checks}};
+             {"callbacks", callback_checks}, {"indexes", index_checks},
+             {"memory", memory_checks}};
 
 static void run(size_t i)
 {

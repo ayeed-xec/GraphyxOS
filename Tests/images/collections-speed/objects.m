@@ -276,6 +276,119 @@ static void data(NSUInteger n)
     free(bytes);
 }
 
+/* Every other index, so that no two are in one range. */
+static void index_sets(NSUInteger n)
+{
+    CFIndex const size = (CFIndex)n;
+    CFTypeRef (^const grow)(void) = ^CFTypeRef {
+      NSMutableIndexSet *const made = [[NSMutableIndexSet alloc] init];
+
+      for (NSUInteger i = 0; i < n; i++)
+          [made addIndex:2 * i];
+      return made;
+    };
+    NSMutableIndexSet *const set = (NSMutableIndexSet *)grow();
+    CFTypeRef (^const make)(void) = ^CFTypeRef {
+      return [[NSIndexSet alloc] initWithIndexSet:set];
+    };
+
+    speed("ns", "index set add", size, size, ^{
+      CFRelease(grow());
+    });
+    speed("ns", "index set add first", size, size, ^{
+      NSMutableIndexSet *const made = [[NSMutableIndexSet alloc] init];
+
+      for (NSUInteger i = n; i > 0; i--)
+          [made addIndex:2 * i];
+      [made release];
+    });
+    speed("ns", "index set remove first", size, size, ^{
+      NSMutableIndexSet *const made = [set mutableCopy];
+
+      for (NSUInteger i = 0; i < n; i++)
+          [made removeIndex:2 * i];
+      [made release];
+    });
+    speed("ns", "index set look up", size, size, ^{
+      for (NSUInteger i = 0; i < n; i++)
+          sink = [set containsIndex:2 * i];
+    });
+    speed("ns", "index set enumerate", size, size, ^{
+      [set enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        (void)stop;
+        sink = index;
+      }];
+    });
+    speed("ns", "index set copy", size, size, ^{
+      CFRelease(make());
+    });
+    memory("ns", "index set", size, make);
+    [set release];
+}
+
+/* A path with this many indexes, which begin with 0 and count up. */
+static void index_paths(NSUInteger n)
+{
+    CFIndex const size = (CFIndex)n;
+    NSUInteger *const indexes = malloc((n + 1) * sizeof(*indexes));
+
+    for (NSUInteger i = 0; i < n; i++)
+        indexes[i] = i;
+    CFTypeRef (^const make)(void) = ^CFTypeRef {
+      return [[NSIndexPath alloc] initWithIndexes:indexes length:n];
+    };
+    NSIndexPath *const path = (NSIndexPath *)make(), *const same = (NSIndexPath *)make();
+
+    speed("ns", "index path create", size, size, ^{
+      NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+
+      sink = (uintptr_t)[NSIndexPath indexPathWithIndexes:indexes length:n];
+      [pool drain];
+    });
+    speed("ns", "index path read", size, size, ^{
+      for (NSUInteger i = 0; i < n; i++)
+          sink = [path indexAtPosition:i];
+    });
+    speed("ns", "index path compare", size, size, ^{
+      sink = (uintptr_t)[path compare:same];
+    });
+    memory("ns", "index path", size, make);
+    [path release];
+    [same release];
+    free(indexes);
+}
+
+static void counted_sets(NSUInteger n)
+{
+    id const *const objects = (id const *)keys;
+    CFIndex const size = (CFIndex)n;
+    CFTypeRef (^const grow)(void) = ^CFTypeRef {
+      NSCountedSet *const made = [[NSCountedSet alloc] init];
+
+      for (NSUInteger i = 0; i < n; i++)
+          [made addObject:objects[i]];
+      return made;
+    };
+    NSCountedSet *const set = (NSCountedSet *)grow();
+
+    speed("ns", "counted set add", size, size, ^{
+      CFRelease(grow());
+    });
+    speed("ns", "counted set look up", size, size, ^{
+      for (NSUInteger i = 0; i < n; i++)
+          sink = [set countForObject:(id)equal_keys[i]];
+    });
+    speed("ns", "counted set enumerate", size, size, ^{
+      for (id each in set)
+          sink = (uintptr_t)each;
+    });
+    speed("ns", "counted set copy", size, size, ^{
+      [[set copy] release];
+    });
+    memory("ns", "counted set", size, grow);
+    [set release];
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -289,6 +402,9 @@ int main(void)
         sets(n);
         ordered_sets(n);
         data(n);
+        index_sets(n);
+        index_paths(n);
+        counted_sets(n);
         [pool drain];
     }
     return 0;

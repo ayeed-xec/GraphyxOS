@@ -167,6 +167,12 @@ static void without_memory(void)
     id (^const data)(void) = ^id {
       return [NSMutableData dataWithLength:100];
     };
+    id (^const indexes)(void) = ^id {
+      return [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(200, 100)];
+    };
+    id (^const counted)(void) = ^id {
+      return [NSCountedSet setWithArray:many];
+    };
     id (^const none)(void) = ^id {
       return @"";
     };
@@ -260,6 +266,47 @@ static void without_memory(void)
 , {"append data", data,
    ^(id object){
        for (int i = 0; i < 20; i++)[object appendBytes:"0123456789abcdef" length:16];
+}
+}
+, {"add to an index set and shift it", indexes,
+   ^(id object){
+       for (NSUInteger i = 0; i < 40;
+            i++)[object addIndex:(i % 2 == 0 ? 300 + 2 * i : 200 - 2 * i)];
+[object shiftIndexesStartingAtIndex:251 by:7];
+}
+}
+, {"remove from an index set", indexes,
+   ^(id object){
+       for (NSUInteger i = 0; i < 40; i++)[object removeIndex:210 + 2 * i];
+}
+}
+, {"combine index sets", indexes,
+   ^(id object){
+       NSMutableIndexSet *const other = [NSMutableIndexSet indexSet];
+for (NSUInteger i = 0; i < 9; i++)
+    [other addIndex:3 * i];
+[object addIndexes:other];
+[object removeIndexes:other];
+}
+}
+, {"add to a counted set", counted,
+   ^(id object){
+       for (NSString * each in more)[object addObject:each];
+}
+}
+, {"index paths", none,
+   ^(id object){
+       NSIndexPath *path = [NSIndexPath indexPathWithIndex:NSIntegerMax];
+(void)object;
+for (NSUInteger i = 0; i < 6; i++)
+    path = [path indexPathByAddingIndex:i];
+}
+}
+, {"insert and remove at indexes", array,
+   ^(id object){
+       NSIndexSet *const some = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(5, 140)];
+[object insertObjects:more atIndexes:some];
+[object removeObjectsAtIndexes:some];
 }
 }
 , {"make immutable copies", none,

@@ -7,7 +7,7 @@ license = "BSD-2-Clause"
 state   = "working"
 kind    = "executable"
 source_root = "Tests/images/userland"
-sources = ["collections.m", "collections-arrays.m", "collections-bridge.m", "collections-callbacks.m", "collections-data.m", "collections-dictionaries.m", "collections-memory.m", "collections-ordered.m", "collections-sets.m"]
+sources = ["collections.m", "collections-arrays.m", "collections-bridge.m", "collections-callbacks.m", "collections-data.m", "collections-dictionaries.m", "collections-indexes.m", "collections-memory.m", "collections-ordered.m", "collections-sets.m"]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 

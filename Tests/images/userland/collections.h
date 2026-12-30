@@ -50,6 +50,7 @@ struct tally ordered_checks(void);
 struct tally data_checks(void);
 struct tally bridge_checks(void);
 struct tally callback_checks(void);
+struct tally index_checks(void);
 struct tally memory_checks(void);
 
 #define COUNT_OF(list) (sizeof(list) / sizeof((list)[0]))
@@ -131,6 +132,9 @@ static inline uint32_t random_below(uint32_t *seed, uint32_t limit)
 
 /* "Name: reason" of what the block raises, or "nothing". */
 NSString *raised(void (^body)(void));
+
+/* Writes %p for each address. */
+NSString *without_addresses(NSString *text);
 
 /* Whether the two are equal; it prints them when they are not. */
 int same_text(NSString *got, NSString *want);
