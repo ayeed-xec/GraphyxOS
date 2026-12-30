@@ -29,7 +29,7 @@ CFSortIndexes sorts a list of numbers that stand for the values. The same sort t
 themselves, and gives its memory back when the comparison raises.
 
 diff --git a/Sources/CoreFoundation/CFArray.c b/Sources/CoreFoundation/CFArray.c
-index e38c4f9c..ee8ecd06 100644
+index e38c4f9c..8d3a41cf 100644
 --- a/Sources/CoreFoundation/CFArray.c
 +++ b/Sources/CoreFoundation/CFArray.c
 @@ -28,12 +28,12 @@ struct __CFArrayBucket {
@@ -149,7 +149,7 @@ index e38c4f9c..ee8ecd06 100644
          END_MUTATION(array);
      }
  }
-@@ -692,22 +705,49 @@ void CFArrayRemoveValueAtIndex(CFMutableArrayRef array, CFIndex idx) {
+@@ -692,98 +705,118 @@ void CFArrayRemoveValueAtIndex(CFMutableArrayRef array, CFIndex idx) {
      _CFArrayReplaceValues(array, CFRangeMake(idx, 1), NULL, 0);
  }
  
@@ -203,7 +203,10 @@ index e38c4f9c..ee8ecd06 100644
      struct __CFArrayDeque *deque = (struct __CFArrayDeque *)array->_store;
      struct __CFArrayBucket *buckets;
      CFIndex cnt, futureCnt, numNewElems;
-@@ -717,73 +757,66 @@ static void __CFArrayRepositionDequeRegions(CFMutableArrayRef array, CFRange ran
+     CFIndex L, A, B, C, R;
+ 
+-    buckets = (struct __CFArrayBucket *)((uint8_t *)deque + sizeof(struct __CFArrayDeque));
++    buckets = deque ? (struct __CFArrayBucket *)((uint8_t *)deque + sizeof(struct __CFArrayDeque)) : NULL;
      cnt = __CFArrayGetCount(array);
      futureCnt = cnt - range.length + newCount;
  
