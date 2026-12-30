@@ -1,0 +1,225 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# Swift: names that differ from macOS
+
+The names that Apple's Swift libraries have and the public swift-6.3.2-RELEASE build of
+the same libraries lacks. [Swift.md](Swift.md) says what they mean and what is done about
+them (ADR-555). The comparison ran on a Mac against the macOS 26.5 SDK (25F70) installed
+there, under ADR-13: only names that differ are recorded.
+
+| Library | arm64 | x86_64 |
+|---|---:|---:|
+| `libswiftCore` | 192 | 192 |
+| `libswiftSwiftOnoneSupport`, `libswift_Concurrency`, `libswift_StringProcessing`, `libswift_RegexParser`, `libswiftRegexBuilder`, `libswiftSynchronization`, `libswiftObservation`, `libswiftDistributed`, `libswiftRuntime`, `libswift_Volatile`, `libswift_Builtin_float` | 0 | 0 |
+| `libswiftRemoteMirror` | 390 | 390 |
+
+`libswiftRemoteMirror` is read by debuggers only and is not built (ADR-554); its 390 names
+are C++ template instances and are not listed.
+
+## `libswiftCore`, both architectures
+
+- `_$sSD8_VariantV11removeValue6forKeyq_Sgx_tFSS_SSTs5`
+- `_$sSD8_VariantV11removeValue6forKeyq_Sgx_tFSS_s11AnyHashableVTs5`
+- `_$sSD8_VariantV11removeValue6forKeyq_Sgx_tFSS_ypTs5`
+- `_$sSD8_VariantV11removeValue6forKeyq_Sgx_tFs11AnyHashableV_SSTs5`
+- `_$sSD8_VariantV11removeValue6forKeyq_Sgx_tFs11AnyHashableV_ypTs5`
+- `_$sSD8_VariantV20isUniquelyReferencedSbyFSS_SSTs5`
+- `_$sSD8_VariantV20isUniquelyReferencedSbyFSS_s11AnyHashableVTs5`
+- `_$sSD8_VariantV20isUniquelyReferencedSbyFSS_ypTs5`
+- `_$sSD8_VariantV20isUniquelyReferencedSbyFs11AnyHashableV_SSTs5`
+- `_$sSD8_VariantV20isUniquelyReferencedSbyFs11AnyHashableV_ypTs5`
+- `_$sSD8_VariantV21__specialize_setValue_6forKeyyq_n_xtF`
+- `_$sSD8_VariantV24__specialize_removeValue6forKeyq_Sgx_tF`
+- `_$sSD8_VariantV33__specialize_isUniquelyReferencedSbyF`
+- `_$sSD8_VariantV8setValue_6forKeyyq_n_xtFSS_SSTs5`
+- `_$sSD8_VariantV8setValue_6forKeyyq_n_xtFSS_s11AnyHashableVTs5`
+- `_$sSD8_VariantV8setValue_6forKeyyq_n_xtFSS_ypTs5`
+- `_$sSD8_VariantV8setValue_6forKeyyq_n_xtFs11AnyHashableV_SSTs5`
+- `_$sSD8_VariantV8setValue_6forKeyyq_n_xtFs11AnyHashableV_ypTs5`
+- `_$sSTsE13_copyContents12initializing8IteratorQz_SitSry7ElementQzG_tFSaySSG_Ts5`
+- `_$sSTsE13_copyContents12initializing8IteratorQz_SitSry7ElementQzG_tFShySSG_Ts5`
+- `_$sSTsE26__specialize__copyContents12initializing8IteratorQz_SitSry7ElementQzG_tF`
+- `_$sSa034_makeUniqueAndReserveCapacityIfNotB0yyFSS_Ts5`
+- `_$sSa034_makeUniqueAndReserveCapacityIfNotB0yyFyp_Ts5`
+- `_$sSa047__specialize__makeUniqueAndReserveCapacityIfNotC0yyF`
+- `_$sSa12_endMutationyyFSS_Ts5`
+- `_$sSa12_endMutationyyFyp_Ts5`
+- `_$sSa13_adoptStorage_5countSayxG_SpyxGts016_ContiguousArrayB0CyxGn_SitFZSS_Ts5`
+- `_$sSa13_adoptStorage_5countSayxG_SpyxGts016_ContiguousArrayB0CyxGn_SitFZyp_Ts5`
+- `_$sSa15_checkSubscript_20wasNativeTypeCheckeds16_DependenceTokenVSi_SbtFSS_Ts5`
+- `_$sSa15_checkSubscript_20wasNativeTypeCheckeds16_DependenceTokenVSi_SbtFyp_Ts5`
+- `_$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFSS_Ts5`
+- `_$sSa16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyp_Ts5`
+- `_$sSa19__specialize_append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lF`
+- `_$sSa19__specialize_appendyyxnF`
+- `_$sSa20_reserveCapacityImpl07minimumB013growForAppendySi_SbtFSS_Ts5`
+- `_$sSa20_reserveCapacityImpl07minimumB013growForAppendySi_SbtFyp_Ts5`
+- `_$sSa25__specialize__endMutationyyF`
+- `_$sSa26__specialize__adoptStorage_5countSayxG_SpyxGts016_ContiguousArrayC0CyxGn_SitFZ`
+- `_$sSa28__specialize__checkSubscript_20wasNativeTypeCheckeds16_DependenceTokenVSi_SbtF`
+- `_$sSa29__specialize__createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtF`
+- `_$sSa33__specialize__reserveCapacityImpl07minimumC013growForAppendySi_SbtF`
+- `_$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntFSS_Ts5`
+- `_$sSa37_appendElementAssumeUniqueAndCapacity_03newB0ySi_xntFyp_Ts5`
+- `_$sSa50__specialize__appendElementAssumeUniqueAndCapacity_03newC0ySi_xntF`
+- `_$sSa6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFSS_SaySSGTs5`
+- `_$sSa6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFSS_ShySSGTs5`
+- `_$sSa6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFyp_SayypGTs5`
+- `_$sSa6appendyyxnFSS_Ts5`
+- `_$sSa6appendyyxnFyp_Ts5`
+- `_$sSh21__specialize_containsySbxF`
+- `_$sSh8_VariantV19__specialize_insertySb8inserted_x17memberAfterInserttxnF`
+- `_$sSh8_VariantV19__specialize_removeyxSgxF`
+- `_$sSh8_VariantV6insertySb8inserted_x17memberAfterInserttxnFSS_Ts5`
+- `_$sSh8_VariantV6insertySb8inserted_x17memberAfterInserttxnFs11AnyHashableV_Ts5`
+- `_$sSh8_VariantV6removeyxSgxFSS_Ts5`
+- `_$sSh8_VariantV6removeyxSgxFs11AnyHashableV_Ts5`
+- `_$sSh8containsySbxFSS_Ts5`
+- `_$sSh8containsySbxFs11AnyHashableV_Ts5`
+- `_$sSq19__specialize_equals3lhs3rhsSbxSg_ADtFZ`
+- `_$sSqsSQRzlE2eeoiySbxSg_ABtFZSS_Ts5`
+- `_$sSqsSQRzlE2eeoiySbxSg_ABtFZs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV13copyAndResize8capacityySi_tFSS_Ts5`
+- `_$ss10_NativeSetV13copyAndResize8capacityySi_tFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV16_unsafeInsertNew_2atyxn_s10_HashTableV6BucketVtFSS_Ts5`
+- `_$ss10_NativeSetV16_unsafeInsertNew_2atyxn_s10_HashTableV6BucketVtFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV17__specialize_copyyyF`
+- `_$ss10_NativeSetV18__specialize_index5afterSh5IndexVyx_GAG_tF`
+- `_$ss10_NativeSetV19__specialize_resize8capacityySi_tF`
+- `_$ss10_NativeSetV20__specialize__delete2atys10_HashTableV6BucketV_tF`
+- `_$ss10_NativeSetV22__specialize_insertNew_2at8isUniqueyxn_s10_HashTableV6BucketVSbtF`
+- `_$ss10_NativeSetV26__specialize_copyAndResize8capacityySi_tF`
+- `_$ss10_NativeSetV29__specialize__unsafeInsertNew_2atyxn_s10_HashTableV6BucketVtF`
+- `_$ss10_NativeSetV4copyyyFSS_Ts5`
+- `_$ss10_NativeSetV4copyyyFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV5index5afterSh5IndexVyx_GAG_tFSS_Ts5`
+- `_$ss10_NativeSetV5index5afterSh5IndexVyx_GAG_tFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV6resize8capacityySi_tFSS_Ts5`
+- `_$ss10_NativeSetV6resize8capacityySi_tFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV7_delete2atys10_HashTableV6BucketV_tFSS_Ts5`
+- `_$ss10_NativeSetV7_delete2atys10_HashTableV6BucketV_tFs11AnyHashableV_Ts5`
+- `_$ss10_NativeSetV9insertNew_2at8isUniqueyxn_s10_HashTableV6BucketVSbtFSS_Ts5`
+- `_$ss10_NativeSetV9insertNew_2at8isUniqueyxn_s10_HashTableV6BucketVSbtFs11AnyHashableV_Ts5`
+- `_$ss11_StringGutsV15_smallCodeUnitss6UInt64V_AEtvg`
+- `_$ss11_StringGutsV15_smallCodeUnitss6UInt64V_AEtvpMV`
+- `_$ss11_StringGutsV29_largeContiguousUTF8CodeUnitsSRys5UInt8VGvg`
+- `_$ss11_StringGutsV29_largeContiguousUTF8CodeUnitsSRys5UInt8VGvpMV`
+- `_$ss11_StringGutsV36_isLargeZeroTerminatedContiguousUTF8Sbvg`
+- `_$ss11_StringGutsV36_isLargeZeroTerminatedContiguousUTF8SbvpMV`
+- `_$ss11_StringGutsV8_isSmallSbvg`
+- `_$ss11_StringGutsV8_isSmallSbvpMV`
+- `_$ss12_ArrayBufferV14immutableCountSivgSS_Ts5`
+- `_$ss12_ArrayBufferV14immutableCountSivgyp_Ts5`
+- `_$ss12_ArrayBufferV16beginCOWMutationSbyFSS_Ts5`
+- `_$ss12_ArrayBufferV16beginCOWMutationSbyFyp_Ts5`
+- `_$ss12_ArrayBufferV19firstElementAddressSpyxGvgSS_Ts5`
+- `_$ss12_ArrayBufferV19firstElementAddressSpyxGvgyp_Ts5`
+- `_$ss12_ArrayBufferV20__specialize__natives011_ContiguousaB0VyxGvg`
+- `_$ss12_ArrayBufferV20__specialize__natives011_ContiguousaB0VyxGvpMV`
+- `_$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFSS_Ts5`
+- `_$ss12_ArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyp_Ts5`
+- `_$ss12_ArrayBufferV20isUniquelyReferencedSbyFSS_Ts5`
+- `_$ss12_ArrayBufferV20isUniquelyReferencedSbyFyp_Ts5`
+- `_$ss12_ArrayBufferV27__specialize_immutableCountSivg`
+- `_$ss12_ArrayBufferV27__specialize_immutableCountSivpMV`
+- `_$ss12_ArrayBufferV29__specialize_beginCOWMutationSbyF`
+- `_$ss12_ArrayBufferV30isMutableAndUniquelyReferencedSbyFSS_Ts5`
+- `_$ss12_ArrayBufferV30isMutableAndUniquelyReferencedSbyFyp_Ts5`
+- `_$ss12_ArrayBufferV32__specialize_firstElementAddressSpyxGvg`
+- `_$ss12_ArrayBufferV32__specialize_firstElementAddressSpyxGvpMV`
+- `_$ss12_ArrayBufferV33__specialize__consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtF`
+- `_$ss12_ArrayBufferV33__specialize_isUniquelyReferencedSbyF`
+- `_$ss12_ArrayBufferV43__specialize_isMutableAndUniquelyReferencedSbyF`
+- `_$ss12_ArrayBufferV7_natives011_ContiguousaB0VyxGvgSS_Ts5`
+- `_$ss12_ArrayBufferV7_natives011_ContiguousaB0VyxGvgyp_Ts5`
+- `_$ss15ContiguousArrayV034_makeUniqueAndReserveCapacityIfNotD0yyFSS_Ts5`
+- `_$ss15ContiguousArrayV034_makeUniqueAndReserveCapacityIfNotD0yyFyp_Ts5`
+- `_$ss15ContiguousArrayV047__specialize__makeUniqueAndReserveCapacityIfNotE0yyF`
+- `_$ss15ContiguousArrayV12_endMutationyyFSS_Ts5`
+- `_$ss15ContiguousArrayV12_endMutationyyFyp_Ts5`
+- `_$ss15ContiguousArrayV16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFSS_Ts5`
+- `_$ss15ContiguousArrayV16_createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtFyp_Ts5`
+- `_$ss15ContiguousArrayV19__specialize_append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lF`
+- `_$ss15ContiguousArrayV19__specialize_appendyyxnF`
+- `_$ss15ContiguousArrayV20_reserveCapacityImpl07minimumD013growForAppendySi_SbtFSS_Ts5`
+- `_$ss15ContiguousArrayV20_reserveCapacityImpl07minimumD013growForAppendySi_SbtFyp_Ts5`
+- `_$ss15ContiguousArrayV25__specialize__endMutationyyF`
+- `_$ss15ContiguousArrayV29__specialize__createNewBuffer14bufferIsUnique15minimumCapacity13growForAppendySb_SiSbtF`
+- `_$ss15ContiguousArrayV33__specialize__reserveCapacityImpl07minimumE013growForAppendySi_SbtF`
+- `_$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntFSS_Ts5`
+- `_$ss15ContiguousArrayV37_appendElementAssumeUniqueAndCapacity_03newD0ySi_xntFyp_Ts5`
+- `_$ss15ContiguousArrayV50__specialize__appendElementAssumeUniqueAndCapacity_03newE0ySi_xntF`
+- `_$ss15ContiguousArrayV6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFSS_SaySSGTs5`
+- `_$ss15ContiguousArrayV6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFSS_ShySSGTs5`
+- `_$ss15ContiguousArrayV6append10contentsOfyqd__n_t7ElementQyd__RszSTRd__lFyp_SayypGTs5`
+- `_$ss15ContiguousArrayV6appendyyxnFSS_Ts5`
+- `_$ss15ContiguousArrayV6appendyyxnFyp_Ts5`
+- `_$ss17_NativeDictionaryV12ensureUnique02isD08capacityS2b_SitFSS_SSTs5`
+- `_$ss17_NativeDictionaryV12ensureUnique02isD08capacityS2b_SitFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV12ensureUnique02isD08capacityS2b_SitFSS_ypTs5`
+- `_$ss17_NativeDictionaryV12ensureUnique02isD08capacityS2b_SitFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV12ensureUnique02isD08capacityS2b_SitFs11AnyHashableV_ypTs5`
+- `_$ss17_NativeDictionaryV12mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtFSS_SSTs5`
+- `_$ss17_NativeDictionaryV12mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV12mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtFSS_ypTs5`
+- `_$ss17_NativeDictionaryV12mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV12mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtFs11AnyHashableV_ypTs5`
+- `_$ss17_NativeDictionaryV15uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtFSS_SSTs5`
+- `_$ss17_NativeDictionaryV15uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV15uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtFSS_ypTs5`
+- `_$ss17_NativeDictionaryV15uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV15uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtFs11AnyHashableV_ypTs5`
+- `_$ss17_NativeDictionaryV17__specialize_copyyyF`
+- `_$ss17_NativeDictionaryV20__specialize__insert2at3key5valueys10_HashTableV6BucketV_xnq_ntF`
+- `_$ss17_NativeDictionaryV20_copyOrMoveAndResize8capacity12moveElementsySi_SbtFSS_SSTs5`
+- `_$ss17_NativeDictionaryV20_copyOrMoveAndResize8capacity12moveElementsySi_SbtFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV20_copyOrMoveAndResize8capacity12moveElementsySi_SbtFSS_ypTs5`
+- `_$ss17_NativeDictionaryV20_copyOrMoveAndResize8capacity12moveElementsySi_SbtFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV20_copyOrMoveAndResize8capacity12moveElementsySi_SbtFs11AnyHashableV_ypTs5`
+- `_$ss17_NativeDictionaryV25__specialize_ensureUnique02isE08capacityS2b_SitF`
+- `_$ss17_NativeDictionaryV25__specialize_mutatingFind_8isUniques10_HashTableV6BucketV6bucket_Sb5foundtx_SbtF`
+- `_$ss17_NativeDictionaryV28__specialize_uncheckedRemove2at8isUniquex3key_q_5valuets10_HashTableV6BucketV_SbtF`
+- `_$ss17_NativeDictionaryV33__specialize__copyOrMoveAndResize8capacity12moveElementsySi_SbtF`
+- `_$ss17_NativeDictionaryV4copyyyFSS_SSTs5`
+- `_$ss17_NativeDictionaryV4copyyyFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV4copyyyFSS_ypTs5`
+- `_$ss17_NativeDictionaryV4copyyyFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV4copyyyFs11AnyHashableV_ypTs5`
+- `_$ss17_NativeDictionaryV7_insert2at3key5valueys10_HashTableV6BucketV_xnq_ntFSS_SSTs5`
+- `_$ss17_NativeDictionaryV7_insert2at3key5valueys10_HashTableV6BucketV_xnq_ntFSS_s11AnyHashableVTs5`
+- `_$ss17_NativeDictionaryV7_insert2at3key5valueys10_HashTableV6BucketV_xnq_ntFSS_ypTs5`
+- `_$ss17_NativeDictionaryV7_insert2at3key5valueys10_HashTableV6BucketV_xnq_ntFs11AnyHashableV_SSTs5`
+- `_$ss17_NativeDictionaryV7_insert2at3key5valueys10_HashTableV6BucketV_xnq_ntFs11AnyHashableV_ypTs5`
+- `_$ss17_dictionaryUpCastySDyq0_q1_GSDyxq_GSHRzSHR0_r2_lFSS_s11AnyHashableVAEypTs5`
+- `_$ss17_dictionaryUpCastySDyq0_q1_GSDyxq_GSHRzSHR0_r2_lFSS_s11AnyHashableVSSypTs5`
+- `_$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFSS_Ts5`
+- `_$ss22_ContiguousArrayBufferV20_consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtFyp_Ts5`
+- `_$ss22_ContiguousArrayBufferV30isMutableAndUniquelyReferencedSbyFSS_Ts5`
+- `_$ss22_ContiguousArrayBufferV30isMutableAndUniquelyReferencedSbyFyp_Ts5`
+- `_$ss22_ContiguousArrayBufferV33__specialize__consumeAndCreateNew14bufferIsUnique15minimumCapacity13growForAppendAByxGSb_SiSbtF`
+- `_$ss22_ContiguousArrayBufferV43__specialize_isMutableAndUniquelyReferencedSbyF`
+- `_$ss22__RawDictionaryStorageC17__specialize_find_9hashValues10_HashTableV6BucketV6bucket_Sb5foundtx_SitSHRzlF`
+- `_$ss22__RawDictionaryStorageC17__specialize_findys10_HashTableV6BucketV6bucket_Sb5foundtxSHRzlF`
+- `_$ss22__RawDictionaryStorageC4find_9hashValues10_HashTableV6BucketV6bucket_Sb5foundtx_SitSHRzlFSS_Ts5`
+- `_$ss22__RawDictionaryStorageC4find_9hashValues10_HashTableV6BucketV6bucket_Sb5foundtx_SitSHRzlFs11AnyHashableV_Ts5`
+- `_$ss22__RawDictionaryStorageC4findys10_HashTableV6BucketV6bucket_Sb5foundtxSHRzlFSS_Ts5`
+- `_$ss22__RawDictionaryStorageC4findys10_HashTableV6BucketV6bucket_Sb5foundtxSHRzlFs11AnyHashableV_Ts5`
+- `_$ss29__specialize_dictionaryUpCastySDyq0_q1_GSDyxq_GSHRzSHR0_r2_lF`
+- `_$ss29_availabilityNextMajorVersionSi_S2itvg`
+- `_$ss32_copyCollectionToContiguousArrayys0dE0Vy7ElementQzGxSlRzlFSaySSG_Ts5`
+- `_$ss32_copyCollectionToContiguousArrayys0dE0Vy7ElementQzGxSlRzlFShySSG_Ts5`
+- `_$ss44__specialize_copyCollectionToContiguousArrayys0eF0Vy7ElementQzGxSlRzlF`
+- `__swift_stdlib_CFStringCreateTaggedPointerString`
+
+## Only in the running system
+
+macOS 26.3 (25D125) exports these, and neither the 26.5 SDK nor the public build has them.
+They are not provided (ADR-555).
+
+- `_$sSS10_wordIndex6beforeSS0B0VAD_tF`
+- `_$sSS17_nearestWordIndex9atOrBelowSS0C0VAD_tF`
+- `_swift_asyncLet_end`
+- `_swift_asyncLet_start`
+- `_swift_asyncLet_wait`
+- `_swift_asyncLet_wait_throwing`
