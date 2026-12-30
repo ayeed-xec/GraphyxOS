@@ -7,9 +7,10 @@ Status: 2026-12-30. Scope: `Libraries/libcommonCrypto/lib` against our own
 corecrypto (`Kernel/libcc_kext`). No Apple corecrypto source or header was
 consulted; names and signatures below come only from the published
 CommonCrypto callers in this tree and from public standards. The design
-record is ADR-340, amended for the symmetric modes by ADR-341, in
+record is ADR-340, amended for the symmetric modes by ADR-341 and for the public-key
+part and the library by ADR-350 to ADR-356, in
 [Docs/DECISIONS.md](../DECISIONS.md); its summary and trade-offs are in
-[Design](#design) below. Groups A and B are done, Group C is not started.
+[Design](#design) below. Groups A and B are done, Group C is in work.
 
 The 2026-12-22 owner request in `Docs/STATUS.md` is still the starting list,
 but a fresh scan of the callers found three things it does not say:
@@ -138,6 +139,25 @@ CAST, RC2 and Blowfish), and Apple's own CCRegression programs.
 Request R16 in `Tests/probes/REQUESTS.md` asks for the rows above that say
 pending-probe, and for the status codes of messages that end inside a block.
 
+## Public keys
+
+What the published callers and tests fix, read from them before any code was written:
+
+| Subject | Behaviour | Settled by |
+|---|---|---|
+| `ccrsa_ctx_n`, `CCZP_N` | Assignable; the caller sets the capacity before an import or a make | `CommonRSACryptor.c`; xnu `corecrypto_rsa.c` |
+| `ccrsa_import_priv_n`, `ccrsa_import_pub_n` | Limbs of the modulus, 0 when it is not such a key; no upper limit, since an 8192-bit key has to fail as `kCCMemoryFailure` | `CommonRSA.c` in CCRegression |
+| Bytes after an RSA public key | Accepted | the AirTunes key in the same file has two |
+| `p < q` | Accepted and exchanged; `CCRSAGetCRTComponents` refuses `p <= q` | the same file; `CommonRSACryptor.c` |
+| Equal primes, a wrong length, a missing part | Refused | the same file |
+| EC hash length | Any; the leftmost bits of a long one | `CommonEC.c` signs 16 bytes; FIPS 186-5 6.4.1 |
+| EC signature that does not verify | No error and `valid = false` | `CommonEC.c` |
+| Point off the curve, scalar out of range | `kCCInvalidKey` | `CommonEC.c` |
+| Compact EC key | The x coordinate, 32 bytes for P-256 | `CommonEC.c`; draft-jivsov-ecc-compact |
+| DH shared secret | No leading zero bytes | `CommonDH.c` |
+| Text of a number | Lower-case hexadecimal or decimal, no leading zeros | `CommonBigNum.c` in CCRegression |
+| `ccz_cmp` | -1, 0 or 1 | the same file |
+
 ## Undefined by public material (not invented)
 
 1. **`ccckg2` / `CommonCollabKeyGen.c`** — the commitment/share protocol has
@@ -148,6 +168,8 @@ pending-probe, and for the status codes of messages that end inside a block.
    that maps entropy to a diversified scalar has no public specification.
    It blocks the TwinDiversify entry points; key generation, ECDH, ECDSA and
    hash-to-curve are specified elsewhere and do not depend on it.
+   Correction (2026-12-30): the published `CommonECCryptor.h` does define the
+   transform. It stays out until the owner decides (ADR-354).
 3. **`cc_absolute_time` on non-Android platforms** — no target-value is
    defined; Darwin callers use `mach_absolute_time` directly.
 

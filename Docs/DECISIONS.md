@@ -7217,6 +7217,152 @@ unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-
 both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
 CCRegression programs over it.
 
+### ADR-350 — CommonCrypto Group C: one definition of the public-key structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It does for numbers, RSA, DH and EC what ADR-341 did for the modes,
+and amends ADR-340 in the same way: no second name and no adapter where the names collide.
+
+*Context.* `CommonRSACryptor.c`, `CommonECCryptor.c`, `CommonDH.c` and xnu's
+`corecrypto_rsa.c` reach into the contexts through macros (`ccrsa_ctx_n(fk) = n`,
+`CCZP_N(ccrsa_ctx_zm(fk)) = n`, `cczp_prime(ccrsa_ctx_private_zp(fk))`), size them with
+`ccrsa_full_ctx_size(ccn_sizeof(bits))` and copy them (`memcpy` of a full EC context's public
+part). Ours had `ccrsa_make_pub`, `ccrsa_sign_pkcs1v15`, `ccrsa_sign_pss`, `struct cczp` and
+`ccdh_compute_shared_secret` under the same names with other arguments, and byte strings where
+the callers expect limbs. Five more calls outside the public-key part had the same fault:
+`cccmac_init`, `ccchacha20`, `ccdes_cbc_cksum`, `cchkdf` and `ccrng_uniform`.
+
+*Decision.*
+
+- A number is `cc_unit` limbs, least significant first, everywhere. `struct cczp` is the
+  modulus with what its Montgomery arithmetic needs, followed by its limbs.
+- The contexts are `struct ccrsa_full_ctx` (public part first), `struct ccec_full_ctx` (public
+  part first) and `struct ccdh_full_ctx`. Their fields are reached only through macros, so xnu
+  and the published sources compile as they are.
+- One arithmetic engine, `src/ccn`, serves RSA, DH, the curves without a kernel of their own,
+  prime testing and `ccz`. `src/rsa/bn.c` and the byte-string `cczp` go.
+- Our own users and tests move to the new shape. The test programs keep their vectors and
+  their assertions; only how they hand a key over changes.
+- Nothing here allocates. The engine works in space its caller has, so all of it can stay in
+  the kernel build, where only RSA verification is reachable.
+
+*Alternatives considered.* (b) New names beside the old and a patch for each published caller:
+two definitions of an RSA key in one library. (c) Handles that point to our old contexts:
+the callers size, copy and wipe the contexts themselves.
+
+*Riskiest assumption first.* That one layout serves every macro of the three callers and xnu:
+all four are compiled unedited, with warnings as errors, before the arithmetic is written.
+
+### ADR-351 — `ccz`: a signed number that grows, wipes and can say no
+
+*Context.* `CommonBigNum.c` gives `ccz` a class with `ccz_alloc`, `ccz_realloc` and
+`ccz_free`. It ignores what the arithmetic returns, and its own `cc_realloc` passes the
+result of `malloc` to `memcpy` unchecked, so running out of memory would crash or, worse,
+leave a wrong number behind a `kCCSuccess`.
+
+*Decision.*
+
+- A `ccz` is a class pointer, a sign, a length, a capacity and a pointer to limbs. Zero is
+  never negative. Division truncates toward zero and the remainder has the dividend's sign,
+  except that `ccz_mod`, `ccz_mulmod` and `ccz_expmod` give the residue in `[0, m)`.
+- Growing is `ccz_alloc`, copy, `ccz_free` of the old limbs with their size, which the class
+  wipes; `ccz_realloc` is not called. Capacity grows by half again so that repeated
+  additions are not quadratic. Limbs that a result no longer uses are wiped at once.
+- Every operation that can allocate returns `CCERR_OK` or an error, and leaves its result
+  as it was when it fails. Results may be any of the operands.
+- `Manifests/libcommonCrypto/patches/0001` makes `CommonBigNum.c` hand that error on as
+  `kCCMemoryFailure` or `kCCParamError` and closes the two leaks on its error paths.
+- Lengths are public, limbs are not: arithmetic has no branch or index on a limb, except
+  primality (which tells its answer) and exponentiation to an even modulus.
+
+*Alternative considered.* Stopping the process when memory runs out: honest, but a library
+does not decide that for a program that can be told.
+
+### ADR-352 — Randomness in user space, and what `fork` does to it
+
+*Decision.* `ccrng(&error)` is the process's generator (`src/rand/user_rng.c`): CTR_DRBG over
+AES-256, seeded by `getentropy(2)` on first use, reseeded every 4096 refills, behind a lock.
+libSystem already calls `cc_atfork_prepare`, `_parent` and `_child`; the child wipes its copy
+and seeds itself anew, so parent and child never give the same bytes. CommonCrypto has no
+generator of its own and no state to reset. In the kernel `ccrng` is the kernel's PRNG.
+
+`ccrng_uniform` takes the published shape: a status, and the number through a pointer. It
+returned 0 for a generator that failed, and after two draws it accepted a biased value; it
+now draws until a value is accepted, and reports a failure.
+
+Every call that needs randomness fails when it has none: key generation, encryption padding,
+PSS salts, and ECDSA signing. ECDSA nonces are RFC 6979's with fresh random bytes as the
+additional input of its section 3.6, so neither a weak generator nor a repeated fault alone
+gives the key away.
+
+### ADR-353 — RSA: CRT with a check, one answer for every bad padding, FIPS 186 keys
+
+*Decision.*
+
+- The private operation is CRT with fixed-window exponentiation over Montgomery
+  multiplication, no branch or index on a secret, and the result is raised to the public
+  exponent and compared before it is released: one faulty CRT half would give `p` away.
+- Keys come from FIPS 186-5 A.1.3: probable primes of half the modulus each, above
+  `sqrt(2) * 2^(k-1)`, differing in their top 100 bits, `gcd(p - 1, e) = 1`,
+  `d = e^-1 mod lcm(p - 1, q - 1)` and above `2^(nlen/2)`, with a sign and verify check.
+  Exponents are odd and above 2^16; sizes from 1024 bits (the published tests make them) to 4096.
+- An imported key has to be consistent: `n = p q`, `p != q`, both odd, and `dp`, `dq` and
+  `qinv` are derived from `p`, `q` and `e`, not believed. `p` is the larger prime.
+- PKCS #1 v1.5 and OAEP decryption look at every byte of the block and return one error,
+  after the same work, whatever was wrong. For v1.5 the difference between success and
+  failure remains visible, as the interface requires; OAEP is the one to use.
+- Verification builds the expected block and compares all of it. PSS takes the salt length
+  as given and refuses any other.
+- Kernels: portable C and, on x86_64 with BMI2 and ADX, two carry chains.
+
+### ADR-354 — Elliptic curves: five curves, one generic engine, three fast ones
+
+*Decision.* `ccec_get_cp` knows P-192, P-224, P-256, P-384 and P-521. A context holds affine
+coordinates and the scalar as plain limbs. Key generation, ECDH, signing and verification go to
+the existing P-256, P-384 and P-521 code; P-192, P-224, blinding, compact keys, and
+hash-to-curve for P-384 and P-521 use the complete addition formulas of Renes, Costello and
+Batina over the engine of ADR-350. The generic engine runs on all five curves, so the tests
+use it as a second implementation of the fast ones.
+
+- Every public key is checked on import: coordinates below `p`, on the curve, not infinity.
+  The curves have cofactor 1, so that is the whole check. A private key has to be in
+  `[1, n - 1]` and to match the public point beside it.
+- A hash longer than the order is cut to its leftmost bits (FIPS 186-5 6.4.1), and one of
+  any length is accepted, since the published tests sign 16 bytes with P-256.
+- A signature is strict DER. A malformed one is an error; a well-formed one that does not
+  verify is `valid = false` without an error, which is what `CommonEC.c` expects.
+- A compact key is the x coordinate; its y is the smaller root (draft-jivsov-ecc-compact).
+- Hash-to-curve is RFC 9380's `P384_XMD:SHA-384` and `P521_XMD:SHA-512` construction with the
+  hash the caller names. `CCH2C_P384_SHA512` pairs P-384 with SHA-512, which is not a suite of
+  the RFC: the generic construction is defined, but no published answer exists for it.
+
+`CCECCryptorTwinDiversify*` stays out. `CommonECCryptor.h` does describe it completely
+(`s = (t mod (q - 1)) + 1`, `u P + v G`, `d u + v`), so the reason given in ADR-340, that no
+public text defines it, does not hold; whether to add it is the owner's decision.
+
+### ADR-355 — Diffie-Hellman group 5
+
+*Decision.* RFC 3526 group 5, generator 2, with private exponents of 256 random bits, twice the
+RFC's highest estimate for the group (SP 800-56A 5.6.1.1). A peer's value has to be in
+`[2, p - 2]`. The shared secret has no leading zero bytes, as `CommonDH.c` says; the public
+value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
+`CCDHRelease` frees the private exponent without wiping it, so patch 0002 wipes it.
+
+### ADR-356 — libcommonCrypto.dylib: links, exports and what is missing
+
+*Decision.*
+
+- `/usr/lib/system/libcommonCrypto.dylib` is built from the published sources with the patch
+  series of `Manifests/libcommonCrypto/patches`, and links libcorecrypto and the libSystem
+  members it calls. None of them calls it, so there is no cycle and no upward link; libSystem
+  reexports it through `requiredlibs`, which names it already.
+- libcorecrypto keeps every name it exports; CommonCrypto exports the published list
+  (`exports.exp-in`) less what is missing, and a gate compares the dylib with the record.
+- `CCCKG2*` and `CCECCryptorTwinDiversify*` are not exported at all. A program that needs one
+  fails to bind by name instead of getting an error that looks like an answer.
+
+*Riskiest assumption.* That no member of libSystem below it needs it at start-up. Checked by
+linking, and by booting both architectures.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
