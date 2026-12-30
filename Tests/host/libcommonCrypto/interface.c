@@ -127,6 +127,10 @@ static bool holds_secret(const uint8_t *block, size_t size)
 void __wrap_free(void *block)
 {
     if (block != NULL) {
+#if MARKED_BY_MSAN
+        /* The search reads all of it, padding that nobody wrote included. */
+        __msan_unpoison(block, malloc_usable_size(block));
+#endif
         secrets_seen += holds_secret(block, malloc_usable_size(block));
         blocks--;
     }
