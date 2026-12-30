@@ -42,6 +42,30 @@ files() {
 	return "$rc"
 }
 
+# When macOS moves the time of the last read, on the volume that this runs on. It judges nothing:
+# our kernel has a rule of its own until this is known (ADR-223).
+access_times() {
+	local d=$dir/access name now
+	mkdir -p "$d/folder"
+	for name in older newer yesterday; do echo contents >"$d/$name"; done
+	touch -m -t 202001020000 "$d"/{older,newer,yesterday}
+	touch -a -t 202001010000 "$d/older"
+	touch -a -t 202001030000 "$d/newer"
+	touch -a -t "$(date -v-25H +%Y%m%d%H%M)" "$d/yesterday"
+	touch -a -t 202001010000 "$d/folder"
+	mount | grep ' / \| /System/Volumes/Data ' || true
+	for name in older newer yesterday folder; do
+		now=$(stat -f %a "$d/$name")
+		if [ -d "$d/$name" ]; then ls "$d/$name"; else cat "$d/$name" >/dev/null; fi
+		sleep 2
+		echo "access time: $name: $now, after a read $(stat -f %a "$d/$name"), it is $(date +%s)"
+	done
+	now=$(stat -f %a "$d/older")
+	cat "$d/older" >/dev/null
+	echo "access time: a second read: $now, then $(stat -f %a "$d/older")"
+}
+access_times
+
 bad=0
 seen=0
 for packed in "$images"/*.raw.gz; do

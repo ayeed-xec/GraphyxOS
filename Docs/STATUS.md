@@ -1168,7 +1168,9 @@ only a DEVELOPMENT kernel accepts (`arm_vm_init.c`; ADR-173).
 On both architectures the collection also carries `apfs.kext` (ADR-186), and
 `Tests/boot/smoke-apfs.sh` boots it from an APFS root that `Boot/mkapfs` wrote,
 plain and compressed (patchseries `mockfs-only-macho`: mockfs took any root
-device, so an APFS one was served as `/sbin/launchd`).
+device, so an APFS one was served as `/sbin/launchd`). It mounts volumes for writing too
+(ADR-223): `Tests/boot/smoke-apfs-write.sh` finds files again after a restart and a power
+cut, on an NVMe disk with a volume of our `newfs_apfs`.
 Dynamically linked programs run on both (ADR-187): `Tests/boot/smoke-userland.sh`
 boots the root that `forge image userland` builds, with dyld, libSystem and the
 libraries of `/usr/lib/system` at their macOS paths, each signed and in the trust
@@ -1318,8 +1320,8 @@ the planned Rust `apfs-core` crate: ADR-117 made it a from-scratch, clean-room C
 implementation from Apple's public reference, in `Kernel/libapfs/` (phase 0
 read-only core merged; host suites `Tests/host/apfs_core/`, `apfs_read` and
 `mkapfs`; `Kernel/Extensions/apfs` mounts it read-only as the root, ADR-186; not
-yet: sealed volumes, several volumes in a container, writing; design set in
-`Docs/design/apfs/`; later phases in its `roadmap.md`). GAP-72 Open:
+yet: sealed volumes, several volumes in a container; design set in
+`Docs/design/apfs/`; writing since ADR-223, except to volumes with clones or snapshots; later phases in its `roadmap.md`). GAP-72 Open:
 `Tests/host/apfs_codec`, which checks the decmpfs decoders against the system zlib
 and libcompression, runs in full only on a Mac by hand. The gates image has no zlib
 headers and Linux has no libcompression, so CI reports it as skipped (exit 77), and

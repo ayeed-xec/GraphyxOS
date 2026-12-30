@@ -474,7 +474,7 @@ void apfs_node_modified(struct apfs_node *node)
 /*
  * The access time is kept as mount(8) allows: it moves when the file was changed since it was last
  * read, or a day has passed, unless the mount wants every access in it. When macOS does is not
- * known (request R27 of Tests/probes/REQUESTS.md).
+ * known (ADR-223).
  */
 void apfs_node_accessed(struct apfs_node *node)
 {

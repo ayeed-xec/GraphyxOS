@@ -5340,6 +5340,33 @@ them.
 - We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
   its own tools: an image must not claim to come from Apple's.
 
+### ADR-223 — APFS is mounted for writing
+
+**Accepted (2026-12-30).** `apfs.kext` changes a volume through the volume operations of libapfs
+(ADR-220) and keeps contents in the unified buffer cache. The locks and their order are in
+`Docs/design/apfs/read-write.md`, section 4.
+
+- The pager takes no lock of a file. Whatever changes a file's size or makes a hole leaves
+  a state after each step that a page-out may meet.
+- What waits in memory is bounded in time: 5 seconds for changes, 30 for pages of a mapping.
+- An operation on names takes one lock for the container. macOS works on several directories at once;
+  ours gives that up for an order of locks that can be checked by reading, and a commit is the
+  only long holder.
+- When access times are written is not known of macOS. Ours are written when the last one is older
+  than the last change of the file, or older than a day.
+- A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).
+- A full node gives its last record to its right neighbour, and to a new node only when that is
+  full too (probes E.1). A new node each time left folders with one record in most leaves.
+
+*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine three times with one disk, the last time
+after a power cut, and Apple's tools judge the volumes on macOS CI. `Tests/host/apfs_ranges` tests
+the ranges.
+
+*Alternatives considered.* A lock for each directory: renames need an order between any two
+directories and a check for loops across them, and all of them meet again in the one open
+transaction. Metadata in the buffer cache of the kernel (`buf_t`): its writes cannot be held back
+until the barrier in an order of our own, and libapfs would no longer run whole on the host.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
