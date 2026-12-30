@@ -371,7 +371,7 @@ static void check_md4(void)
                                      0x5f, 0xc1, 0x0a, 0xe8, 0x7a, 0xa6, 0x72, 0x9d};
     uint8_t out[16];
 
-    ccdigest(ccmd4_di(), 3, "abc", out);
+    ccdigest(&ccmd4_di, 3, "abc", out);
     expect_bytes(out, want, sizeof want);
 }
 
@@ -399,7 +399,7 @@ static void check_md2(void)
                                      0x30, 0x28, 0x3a, 0x69, 0xe6, 0xde, 0xd6, 0xbb};
     uint8_t out[16];
 
-    ccdigest(ccmd2_di(), 3, "abc", out);
+    ccdigest(&ccmd2_di, 3, "abc", out);
     expect_bytes(out, want, sizeof want);
 }
 
@@ -480,7 +480,7 @@ static void check_md2_and_rc2_tails(void)
                                         0x0f, 0x79, 0xc3, 0x84, 0x62, 0x7b, 0xaf, 0xb2};
     static const uint8_t rc2_want[8] = {0x22, 0x69, 0x55, 0x2a, 0xb0, 0xf8, 0x5c, 0xa6};
     static const uint8_t zero[8] = {0};
-    const struct ccdigest_info *di = ccmd2_di();
+    const struct ccdigest_info *di = &ccmd2_di;
     uint8_t out[16];
     struct ccrc2_key key;
     uint8_t got[8];
@@ -982,7 +982,7 @@ static void check_table_and_glue(void)
         return;
     }
     {
-        cchmac_ctx_decl(di->output_size, di->block_size, ctx);
+        cchmac_ctx_decl(di->state_size, di->block_size, ctx);
 
         t->cchmac_init_fn(di, ctx, sizeof(key), key);
         t->cchmac_update_fn(di, ctx, sizeof(data), data);

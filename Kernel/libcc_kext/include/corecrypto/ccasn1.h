@@ -45,6 +45,36 @@
 /* 2.16.840.1.101.3.4.2.3 */
 #define CCASN1_OID_SHA512 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x03"
 #define CCASN1_OID_SHA512_LEN 11
+/* 2.16.840.1.101.3.4.2.5 */
+#define CCASN1_OID_SHA512_224 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x05"
+#define CCASN1_OID_SHA512_224_LEN 11
+/* 2.16.840.1.101.3.4.2.6 */
+#define CCASN1_OID_SHA512_256 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x06"
+#define CCASN1_OID_SHA512_256_LEN 11
+/* 2.16.840.1.101.3.4.2.7 */
+#define CCASN1_OID_SHA3_224 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x07"
+#define CCASN1_OID_SHA3_224_LEN 11
+/* 2.16.840.1.101.3.4.2.8 */
+#define CCASN1_OID_SHA3_256 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x08"
+#define CCASN1_OID_SHA3_256_LEN 11
+/* 2.16.840.1.101.3.4.2.9 */
+#define CCASN1_OID_SHA3_384 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x09"
+#define CCASN1_OID_SHA3_384_LEN 11
+/* 2.16.840.1.101.3.4.2.10 */
+#define CCASN1_OID_SHA3_512 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x0a"
+#define CCASN1_OID_SHA3_512_LEN 11
+/* 1.2.840.113549.2.2 */
+#define CCASN1_OID_MD2 "\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x02"
+#define CCASN1_OID_MD2_LEN 10
+/* 1.2.840.113549.2.4 */
+#define CCASN1_OID_MD4 "\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x04"
+#define CCASN1_OID_MD4_LEN 10
+/* 1.2.840.113549.2.5 */
+#define CCASN1_OID_MD5 "\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x05"
+#define CCASN1_OID_MD5_LEN 10
+/* 1.3.36.3.2.1 */
+#define CCASN1_OID_RIPEMD160 "\x06\x05\x2b\x24\x03\x02\x01"
+#define CCASN1_OID_RIPEMD160_LEN 7
 
 /*
  * Encode arcs[0..narcs) as a DER OID into out. The first arc must be 0, 1 or 2,

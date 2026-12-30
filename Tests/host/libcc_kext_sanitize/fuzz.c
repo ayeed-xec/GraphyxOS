@@ -240,7 +240,7 @@ static void cmac_suite(void)
         fill(data, dlen);
         ok("cmac one-shot", cccmac_one_shot(klen, key, dlen, data, t1) == 0);
 
-        ok("cmac init", cccmac_init(&ctx, klen, key) == 0);
+        ok("cmac init", cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, klen, key) == 0);
         for (size_t off = 0; off < dlen; off++) {
             cccmac_update(&ctx, 1, data + off);
         }

@@ -56,4 +56,12 @@ int ccchacha20_set_counter(struct ccchacha20_ctx *ctx, uint32_t counter);
  */
 int ccchacha20_crypt(struct ccchacha20_ctx *ctx, size_t nbytes, const void *in, void *out);
 
+/*
+ * All of it in one call, for a 32-byte key and a 12-byte nonce, from block
+ * `counter` on. Returns 0, or -1 with `out` untouched for a missing buffer or a
+ * message that needs more blocks than the counter has left.
+ */
+int ccchacha20(const void *key, const void *nonce, uint32_t counter, size_t nbytes, const void *in,
+               void *out);
+
 #endif /* _CORECRYPTO_CCHACHA_H_ */

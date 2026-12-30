@@ -63,15 +63,15 @@ struct ccdigest_info {
 
 typedef const struct ccdigest_info *(*ccdigest_info_selector_t)(void);
 
-/* The contract sizes a context exactly from its two arguments and uses a VLA
- * for the `_di_` form. This header has no VLA: every context is declared with
- * the width of the widest digest the library implements, which is at least as
- * large as any digest can ask for and costs a few bytes of stack. */
+/* The contract sizes a context exactly from its two arguments, and so does this
+ * header, since a caller may keep one in a structure whose size is fixed. For
+ * the `_di_` form the contract has a VLA; here it is as wide as the widest
+ * digest the library implements, which costs a few bytes of stack. */
 #define ccdigest_ctx_size(_state_size_, _block_size_)                                              \
     ((_state_size_) + sizeof(uint64_t) + (_block_size_) + sizeof(unsigned int))
 #define ccdigest_di_size(_di_) (ccdigest_ctx_size((_di_)->state_size, (_di_)->block_size))
 #define ccdigest_ctx_decl(_state_size_, _block_size_, _name_)                                      \
-    cc_ctx_decl(struct ccdigest_ctx, CCK_MAX_CTX, _name_)
+    cc_ctx_decl_vla(struct ccdigest_ctx, ccdigest_ctx_size((_state_size_), (_block_size_)), _name_)
 #define ccdigest_ctx_clear(_state_size_, _block_size_, _name_)                                     \
     cc_clear(ccdigest_ctx_size(_state_size_, _block_size_), _name_)
 #define ccdigest_di_decl(_di_, _name_) cc_ctx_decl(struct ccdigest_ctx, CCK_MAX_CTX, _name_)
@@ -84,6 +84,8 @@ typedef const struct ccdigest_info *(*ccdigest_info_selector_t)(void);
 /* Apple's name for the same pointer, used by the kernel's corecrypto_md5.c
  * and corecrypto_sha1.c. */
 #define ccdigest_state_ccn(_di_, _ctx_) ccdigest_state((_di_), (_ctx_))
+/* The same as bytes: CommonDigest.c saves contexts by hand. */
+#define ccdigest_state_u8(_di_, _ctx_) ((uint8_t *)ccdigest_state((_di_), (_ctx_)))
 #define ccdigest_data(_di_, _ctx_)                                                                 \
     (((ccdigest_ctx_t)(_ctx_))->state + (_di_)->state_size + sizeof(uint64_t))
 #define ccdigest_num(_di_, _ctx_)                                                                  \

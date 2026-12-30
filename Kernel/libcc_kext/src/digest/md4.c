@@ -6,6 +6,7 @@
  * is MD5's and the length is 64-bit little-endian (RFC 1320 §3.2).
  */
 
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccmd4.h>
 #include <corecrypto/ccmem.h>
 
@@ -120,16 +121,13 @@ static void md4_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsign
     }
 }
 
-const struct ccdigest_info *ccmd4_di(void)
-{
-    static const struct ccdigest_info di = {
-        .output_size = 16,
-        .state_size = 16,
-        .block_size = 64,
-        .compress = md4_compress,
-        .final = md4_final,
-        .initial_state = md4_iv,
-    };
-
-    return &di;
-}
+const struct ccdigest_info ccmd4_di = {
+    .output_size = 16,
+    .state_size = 16,
+    .block_size = 64,
+    .oid_size = CCASN1_OID_MD4_LEN,
+    .oid = (const unsigned char *)CCASN1_OID_MD4,
+    .compress = md4_compress,
+    .final = md4_final,
+    .initial_state = md4_iv,
+};

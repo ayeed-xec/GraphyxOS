@@ -101,7 +101,7 @@ static void test_case(const char *name, const char *key_hex, const char *msg_hex
     expect(what, tag_hex, tag, CCCMAC_TAG_SIZE);
 
     snprintf(what, sizeof(what), "%s: streaming init", name);
-    expect_true(what, cccmac_init(&ctx, key_len, key) == 0);
+    expect_true(what, cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, key_len, key) == 0);
     while (off < msg_len) {
         size_t n = chunks[chunk++ % (sizeof(chunks) / sizeof(chunks[0]))];
 
@@ -126,7 +126,8 @@ static void test_subkeys(void)
     struct cccmac_ctx ctx;
     int ok;
 
-    ok = cccmac_init(&ctx, unhex("2b7e151628aed2a6abf7158809cf4f3c", key), key) == 0;
+    ok = cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, unhex("2b7e151628aed2a6abf7158809cf4f3c", key),
+                     key) == 0;
     expect_true("subkeys: init", ok);
     memcpy(k1, ctx.k1, sizeof(k1));
     memcpy(k2, ctx.k2, sizeof(k2));
@@ -161,9 +162,12 @@ static void test_bad_key_length(void)
     unsigned char tag[CCCMAC_TAG_SIZE];
     struct cccmac_ctx ctx;
 
-    expect_true("bad key: 15 bytes rejected", cccmac_init(&ctx, 15, key) != 0);
-    expect_true("bad key: 20 bytes rejected", cccmac_init(&ctx, 20, key) != 0);
-    expect_true("bad key: 33 bytes rejected", cccmac_init(&ctx, 33, key) != 0);
+    expect_true("bad key: 15 bytes rejected",
+                cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, 15, key) != 0);
+    expect_true("bad key: 20 bytes rejected",
+                cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, 20, key) != 0);
+    expect_true("bad key: 33 bytes rejected",
+                cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, 33, key) != 0);
     expect_true("bad key: one-shot rejects too", cccmac_one_shot(20, key, 0, NULL, tag) != 0);
 }
 

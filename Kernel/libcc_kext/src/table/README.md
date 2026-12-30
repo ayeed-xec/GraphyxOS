@@ -44,8 +44,8 @@ and the two GCM helpers added here.)
 | crypto_digest_ctx_size, crypto_digest_init, crypto_digest_update, crypto_digest_final, crypto_digest | `src/table/cryptodispatch.c` over `crypto_digest_alg_t` |
 | crypto_hmac_ctx_size, crypto_hmac_di_size, crypto_hmac_init, crypto_hmac_update, crypto_hmac_final, crypto_hmac_oneshot, crypto_hmac_verify | `src/table/cryptodispatch.c` over `cchmac`, constant-time verify |
 
-The tests for these live in `Tests/host/libcc_kext_dispatch` (119 checks) and
-`Tests/host/libcc_kext_table2` (133 checks). Neither compiles
+The tests for these live in `Tests/host/libcc_kext_dispatch` (137 checks) and
+`Tests/host/libcc_kext_table2` (137 checks). Neither compiles
 `register_crypto.h`: the struct shapes there are a verbatim excerpt of the
 five-field subset each test needs, and the real proof is the kernel link.
 

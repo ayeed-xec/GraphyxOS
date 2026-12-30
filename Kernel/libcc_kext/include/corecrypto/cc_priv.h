@@ -36,6 +36,24 @@
                 (uint32_t)_b_[3];                                                                  \
     } while (0)
 
+/* Big-endian stores, for CommonDigest.c. */
+#define CC_STORE32_BE(_v_, _p_)                                                                    \
+    do {                                                                                           \
+        const uint32_t _w_ = (_v_);                                                                \
+        uint8_t *_b_ = (uint8_t *)(_p_);                                                           \
+        _b_[0] = (uint8_t)(_w_ >> 24);                                                             \
+        _b_[1] = (uint8_t)(_w_ >> 16);                                                             \
+        _b_[2] = (uint8_t)(_w_ >> 8);                                                              \
+        _b_[3] = (uint8_t)_w_;                                                                     \
+    } while (0)
+#define CC_STORE64_BE(_v_, _p_)                                                                    \
+    do {                                                                                           \
+        const uint64_t _w64_ = (_v_);                                                              \
+        uint8_t *_b64_ = (uint8_t *)(_p_);                                                         \
+        CC_STORE32_BE((uint32_t)(_w64_ >> 32), _b64_);                                             \
+        CC_STORE32_BE((uint32_t)_w64_, _b64_ + 4);                                                 \
+    } while (0)
+
 /* Keeps the generator still until the matching parent or child call. */
 void cc_atfork_prepare(void);
 void cc_atfork_parent(void);
