@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: APSL-1.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: ADR-380: the arm64 DEVELOPMENT configuration does not select the
+#      `vlan` option (x86_64 RELEASE does), so 802.1Q tag insertion/stripping
+#      and the VLAN filter table in the 82574L driver cannot be negotiated on
+#      arm64. The option exists in config/MASTER (<vlan>); only the selector is
+#      missing.
+# fate: delete when xnu selects vlan in NETWORKING for the arm64 configurations
+#       GRAPHYX builds.
+--- a/config/MASTER.arm64
++++ b/config/MASTER.arm64
+@@ -32,7 +32,7 @@
+ #  SKYWALK_RELEASE = [ SKYWALK_BASE ]
+ #  SKYWALK_DEV =    [ SKYWALK_BASE ]
+ #  SKYWALK_DEBUG =  [ SKYWALK_BASE ]
+-#  NETWORKING =     [ inet bpfilter if_bridge traffic_mgt dummynet ah_all_crypto if_fake if_redirect ]
++#  NETWORKING =     [ inet bpfilter vlan if_bridge traffic_mgt dummynet ah_all_crypto if_fake if_redirect ]
+ #  NETWORKING_RELEASE = [ NETWORKING ]
+ #  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless kctl_test ]
+ #  NETWORKING_DEBUG = [ NETWORKING_DEV ]

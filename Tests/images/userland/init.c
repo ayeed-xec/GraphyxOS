@@ -50,7 +50,7 @@ static int open_console(void)
 {
     for (int fd = 0; fd <= 2; fd++)
         close(fd);
-    return open("/dev/console", O_RDWR) == 0 && dup(0) == 1 && dup(0) == 2;
+    return open("/dev/console", O_RDWR | O_NOCTTY) == 0 && dup(0) == 1 && dup(0) == 2;
 }
 
 static int run(const char *path, const char *name, char *const argv[])
@@ -77,6 +77,22 @@ static int run(const char *path, const char *name, char *const argv[])
     return status != 0;
 }
 
+static int console_init(void)
+{
+    int fd;
+
+    fd = open("/dev/console", O_RDWR | O_NOCTTY);
+    if (fd < 0)
+        return -1;
+    if (fd != STDOUT_FILENO && dup2(fd, STDOUT_FILENO) < 0)
+        return -1;
+    if (fd != STDERR_FILENO && dup2(fd, STDERR_FILENO) < 0)
+        return -1;
+    if (fd > STDERR_FILENO)
+        close(fd);
+    return 0;
+}
+
 int main(void)
 {
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
@@ -92,13 +108,13 @@ int main(void)
     printf("init: begin, process %d\n", getpid());
     if (stress)
         failed += run("/bin/stress", "stress", stress_arguments);
+    else
+        failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
     for (size_t i = 0; !stress && i < count; i++) {
         char path[64];
         char *const arguments[] = {path, "one", "two", NULL};
         int shell = strcmp(programs[i], "sh") == 0;
 
-        if (shell)
-            failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
         snprintf(path, sizeof(path), "/bin/%s", programs[i]);
         failed += run(path, programs[i], shell ? sh_arguments : arguments);
     }

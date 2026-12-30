@@ -5341,6 +5341,123 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
 
+### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
+
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
+launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
+from about 2013, has no service domains, and its job execution depends on private Apple
+parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
+does not want to grow.
+
+- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
+  pages are a reference for behaviour only, next to public documentation and what macOS
+  does when observed. No code from it is copied into a file of ours. If code is ever
+  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
+  which file and why.
+- No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
+  macOS documents poorly is recorded by the read-only probe
+  `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
+  `pending-probe` until its results are back.
+- `libxpc` stays the only client library. The `launch_*`, `vproc_*` and
+  `os_transaction_*` calls a program needs are added to `Libraries/libxpc`, not to a new
+  library. launchd is the server side of `Libraries/libxpc/src/bootstrap_protocol.defs`,
+  generated from that same file by MIG; the protocol is never forked.
+- The daemon is split into a kernel-free core (state machines, plists, throttle and
+  calendar arithmetic, domains) and a thin platform shell (spawn, clock, ports, kqueue,
+  files), so the core runs under AddressSanitizer, UBSan, a fake clock and a fuzzer in
+  host tests.
+- No service name is special in code: boot steps are data. A missing kernel, libc or
+  libxpc capability is fixed in that component, never worked around in launchd.
+- Phases L0 to L6 each have their own branch `wp/launchd-<n>-<name>` and pull request;
+  the checklist is kept in `Docs/spec/launchd.md` so a new session continues from it.
+
+#### ADR-250, L1 addendum — job setup through `/usr/libexec/xpcproxy`
+
+**Accepted (2026-12-28).** launchd adds no posix_spawn attribute to xnu for
+RootDirectory, WorkingDirectory, resource limits, Nice or Umask. Every job
+starts as `/usr/libexec/xpcproxy`, which applies those steps and replaces
+itself with the job by `posix_spawn(POSIX_SPAWN_SETEXEC)`, keeping the pid.
+
+- Context: a job's spawn needs both kernel-carried state (process group,
+  signal defaults and mask, process type, resource coalition, registered
+  ports) and root-only process setup (root directory, working directory,
+  rlimits, nice, umask, stdio, groups, user). xnu already exposes the first
+  group through `spawn_private.h`. The second group is local setup that needs
+  root before the user is dropped.
+- Options compared:
+  1. Add one posix_spawn attribute per L1 key to xnu and libsyscall (the
+     original spec wording). Single-process spawn, but five new kernel structs,
+     exec-time validation, ABI additions and a kernel change for every L1 key.
+     Rejected.
+  2. Fork and apply the setup inside launchd itself. No descriptor protocol,
+     but launchd would carry `chroot` and rlimit changes in its own process
+     and could not drop privilege atomically before exec. Rejected.
+  3. Spawn a small root helper `/usr/libexec/xpcproxy` that applies the
+     root-only steps in order, drops root last and execs in place. Chosen; it
+     is also what macOS launchd does.
+- Decision: option 3. launchd creates one resource coalition in L1 (per-service
+  coalition in L5), passes it with `posix_spawnattr_setcoalition_np`, registers
+  the bootstrap port when launchd has one (`posix_spawnattr_set_registered_ports_np`;
+  the bootstrap namespace is L2), and sets PGID, signal defaults/mask, process
+  type and `POSIX_SPAWN_CLOEXEC_DEFAULT` on `/usr/libexec/xpcproxy`. The job
+  request travels on descriptor 3 (`JOBWIRE_FD`), the child end of a socketpair
+  marked close-on-exec by xpcproxy and read to EOF before any step. The wire
+  (`JOB1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
+- Failure contract: xpcproxy applies RootDirectory, WorkingDirectory, hard
+  then soft limits, Nice, Umask, standard streams (root opens the log files),
+  groups, then user — root first, drop last — and on a failed step writes
+  `JOBFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
+  closes at exec, so launchd reads EOF (0 bytes). launchd therefore tells a
+  setup failure (non-empty record at reap) from the job's own exit (EOF); an
+  invalid record is REQUEST/EPROTO. A setup failure is delivered as
+  `EV_SPAWN_FAIL` with step and errno, logged as
+  `<label>: setup failed at <step>: <errno>`, and treated as a job that never
+  ran (pid/pgid cleared, run count undone, throttle or settle; remove if a
+  remove was pending). It is not a crash and does not raise the crash count.
+- Consequences: L1 keys need no xnu or libsyscall change; xpcproxy is a small
+  root-only program with no service logic, replaced in place so pids are
+  unchanged. Costs: one extra exec per start, a fixed fd 3 contract, and
+  `InitGroups`/user lookup happens inside RootDirectory because xpcproxy reads
+  the passwd/group files after `chroot`. xpcproxy never runs job code.
+- Riskiest assumption and how it is proved: that GRAPHYX xnu's
+  `POSIX_SPAWN_SETEXEC`, coalition and registered-ports attributes behave as
+  their headers state. Proved first by building xpcproxy and launchd for
+  x86_64 and arm64 and by `Tests/boot/smoke-launchd.sh` on both.
+- Rollback: return `posix_spawn_job` to direct spawn; L1 keys needing root
+  setup then fail loudly instead of silently running unconfigured.
+- Migration: L1 ships xpcproxy in the same commit as the spawn change; L2
+  reuses the registered bootstrap port without changing the wire; L4/L5 extend
+  the request and channel table in place.
+
+
+### ADR-251 — A server may compile against the kernel's header-only components
+
+**Accepted (2026-12-28, in the launchd L1 session).** A component in the
+`server` layer may declare a `kernel`-layer dependency only when it is
+header-only in ADR-182's sense: `kind = "data"`, no sources, no exported
+libraries, and an `install_list`. `Tools/forge/src/graph.rs`'s
+`header_dependency` now also admits `server`; code, libraries and every other
+kernel edge stay fenced.
+
+- **Context.** `/sbin/launchd` and `/usr/libexec/xpcproxy` are `server`-layer
+  executables. They include Mach and BSD user headers (`<mach/mach.h>`,
+  `<sys/coalition.h>`, `<sys/event.h>`, `<spawn_private.h>`) staged by the
+  kernel-layer header-only `xnu-headers` and `libsyscall-headers`, and forge
+  only searches declared dependencies' staged headers (ADR-96). ADR-182 and
+  ADR-190 opened this edge to `frameworks` and `commands`; without it launchd
+  cannot compile or link.
+- **Decision.** Extend the same kind-checked exception to `server`, with a
+  unit test beside the existing ones in `Tools/forge/src/graph.rs`.
+- **Why.** A header-only component has no object code to link; the fence
+  still stops servers from linking or calling kernel code.
+- **Trade-off.** The layer table gains one more narrow exception; a kernel
+  component with sources or libraries still needs a full architecture
+  decision.
+- **Rollback.** Revert the `header_dependency` change and its test in
+  `Tools/forge/src/graph.rs` and remove `xnu-headers` and
+  `libsyscall-headers` from the launchd and xpcproxy manifests.
+
 ### ADR-270 — libobjc: Apple's runtime in every process, as on macOS
 
 **Accepted.** `libobjc.A.dylib` is objc4-951.7, built from the sources and with the settings of
@@ -6123,3 +6240,75 @@ every other (ADR-290).
 *Alternatives considered.* Building the classes inside Foundation, or as a part of it
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
+
+### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
+
+**Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
+pinned, write the controller against its public specification, keep the hardware core free of
+the kernel, and prove it on the host before booting. The network stack needs the same, and the
+kernel already builds the BSD stack.
+
+*What the kernel has.* xnu-12377.121.6 builds `INET` (which selects `SOCKETS`, `NETWORKING`,
+`ether`, `loop`, `bpfilter`), IPv6 under `INET`, `SKYWALK` on both architectures, and `VLAN` on
+x86_64 only (`Kernel/xnu/config/MASTER`, `MASTER.x86_64`, `MASTER.arm64`, `Kernel/make.sh`).
+What is missing is the family that owns `IONetworkController`/`IOEthernetController`, an
+Ethernet controller driver, and the arm64 `VLAN` selector (`Docs/spec/network.md`).
+
+*Decision.*
+
+- Vendor `IONetworkingFamily-188` whole and pinned in `Kernel/Extensions/IONetworkingFamily`:
+  the newest published tag (commit `bb910e2b458939f6b1f53c0fa6907f258b431ea4`, tree
+  `260787527188b4b361d69083cf26a44a7140b7f5`), from the Darwin 25 line that xnu-12377 belongs
+  to. Its 32 source files carry an APSL-1.1 header and its root `APPLE_LICENSE` is APSL-2.0;
+  both are allowed by `Tools/ci/licence-policy.txt`, and no other licence appears in the tree.
+  `Kernel/families.sh` builds it for both architectures. This is the build-versus-buy choice:
+  Apple's family gives macOS's class contract, properties, statistics and `en0` naming; a
+  minimal stack of our own would diverge from every userland tool that does `ioctl(SIOCGIF*)`.
+- Enable `vlan` in arm64's network configuration with the patch `arm64-network-vlan`, in the
+  kernel configuration layer where the gap is. Other x86_64-only networking options
+  (`bond`, `gif`, `stf`, `sendpipe`, `MULTIPATH`, `remote_vif`) stay as they are: the driver
+  does not need them and changing them is outside this step.
+- Write `IO82574L.kext` from Intel's published 82574L datasheet only (no Linux or BSD driver
+  source), split as IONVMeFamily is:
+  - `e82574.{h,c}` is the hardware core. It knows registers, descriptors, DMA rings, interrupt causes,
+    checksum/VLAN offload, multicast/promiscuous filters, interrupt moderation, reset, watchdog
+    and removal; it talks to the card only through host callbacks, so host tests can put a
+    model behind it.
+  - `IO82574LController` is an `IOEthernetController` around the core: PCI match
+    `0x8086:0x10D3`, BAR0, the message interrupt IOPCIFamily made, DMA allocation, `IONetworkInterface`, medium and link
+    state, `outputPacket`, receive delivery, multicast/promiscuous/offload hooks, watchdog and
+    teardown.
+- Treat the card as untrusted: every length, index and status bit is validated; a bad
+  descriptor drops one packet and is counted; a hang is recovered by reset after its deadline;
+  a removed card fails every entry point instead of blocking.
+- Verify on the host against a model of the card (wrong lengths, reordered completions, hang,
+  reset, removed card) under ASan/UBSan with clang and gcc-14 `-Werror`, plus a receive fuzzer;
+  then boot both architectures and show the card's MAC address and link state. Naming the
+  interface `en0` takes a program with an entitlement, which nothing can have yet: part 2.
+
+*Components and flows.* `IO82574LController` <-> `e82574` core <-> PCI BAR0/descriptors <->
+82574L; received frames go `IONetworkInterface::inputPacket` into the xnu `dlil` stack (IPv4/IPv6,
+BPF, Skywalk); transmitted frames come from `dlil` through `outputPacket` to the core's TX ring.
+Failure boundaries: a bad ring entry affects one frame; a hung TX ring affects the interface
+until the watchdog resets it; a vanished device ends the interface; a card without message
+interrupts fails `start()` with a logged reason. The MSI-X capability and table stay
+IOPCIFamily's alone, as for the NVMe controller (ADR-201).
+
+*Consequences.* Both architectures get their Ethernet interface through Apple's family without
+changing the BSD stack. Vendoring adds APSL-1.1 code under `Kernel/Extensions`, fingerprinted by the licence
+gate. The host suite pins descriptor bounds and state transitions, but timing against real
+silicon is not proven; QEMU `e1000e` boot is the remaining proof. Part 2 (ping, TCP, UDP,
+100 MB transfer and speed) builds on the same rings and offloads.
+
+*Alternatives considered.* A driver-glue inside xnu `bsd/dev` without IONetworkingFamily: no
+registry, no interface objects, and userland `ifconfig`/`netstat` expectations break. Using the
+virtio-net device: smaller, but virtual-only; the 82574L is a real PCIe card and QEMU's default
+`e1000e`. Porting Linux `e1000e` or FreeBSD `em`: forbidden by the clean-room rule and would
+import a much larger state machine than part 1 needs.
+
+*Riskiest assumption first.* That a datasheet-derived core and a model of the 82574L agree on
+descriptor layout, ring ownership and MSI-X cause handling; the host model suite is the first
+proof, and booting QEMU `e1000e` is the second.
+
+*Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
+checksum offload validation against real packets.

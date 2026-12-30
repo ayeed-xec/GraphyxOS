@@ -102,6 +102,32 @@ Tests/fixtures/apfs/xattrs.raw.manifest.json
 # Property lists, binary ones among them, that libxpc_plist/cases.py writes.
 Tests/host/libxpc_plist/cases.bin
 
+# launchd L1 job plists (Tests/images/launchd/plists): the XML declaration and
+# DOCTYPE must be the first lines, so the SPDX comment sits inside <plist>.
+Tests/images/launchd/plists/org.graphyx.badgroup.plist
+Tests/images/launchd/plists/org.graphyx.baduser.plist
+Tests/images/launchd/plists/org.graphyx.init.plist
+Tests/images/launchd/plists/org.graphyx.job.plist
+Tests/images/launchd/plists/org.graphyx.throttle.plist
+Tests/images/launchd/plists/org.graphyx.crash.plist
+Tests/images/launchd/plists/org.graphyx.disabled.plist
+Tests/images/launchd/plists/org.graphyx.keys.plist
+Tests/images/launchd/plists/org.graphyx.once.plist
+Tests/images/launchd/plists/org.graphyx.orphan-abandon.plist
+Tests/images/launchd/plists/org.graphyx.orphan.plist
+Tests/images/launchd/plists/org.graphyx.reader.plist
+Tests/images/launchd/plists/org.graphyx.rootexec.plist
+Tests/images/launchd/plists/org.graphyx.rootmissing.plist
+Tests/images/launchd/plists/org.graphyx.session.plist
+Tests/images/launchd/plists/org.graphyx.stdio.plist
+Tests/images/launchd/plists/org.graphyx.stopper.plist
+Tests/images/launchd/plists/org.graphyx.stubborn.plist
+Tests/images/launchd/plists/org.graphyx.workmissing.plist
+
+# The stdin content the keys job reads whole through redirection; a header
+# would change the bytes the job sees.
+Tests/images/launchd/data/stdin.txt
+
 # Unicode Character Database 17.0.0 files copied whole from
 # unicode-org/unicodetools (Tools/forge/data/unicode/PROVENANCE); the LICENSE
 # file is the Unicode License v3 text they ship under, and the data files
