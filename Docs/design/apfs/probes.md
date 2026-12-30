@@ -1666,7 +1666,17 @@ are of version 2332.140.13.704.3. *high* unless noted.
   `-C` leaves one checkpoint, xid 1.
 - `nx_newest_mounted_version` is 2332140013704003 in checkpoint 2, and `nx_ephemeral_info[0]` is
   0x0000000400040001.
-- Containers of 1, 2, 3, 4, 5 and 8 MiB are all formatted.
+- Containers of 1, 2, 3, 4, 5 and 8 MiB are all formatted, and the kernel mounts them.
+- Larger blocks: 64 MiB with `-b` 8192, 16384 and 65536 has 8 descriptor blocks, 52 data blocks and
+  a limit of one node for each free queue. With 8192 that rules out the 142 records of a leaf that
+  B.7 gives for 4096: a larger node has more.
+- A volume with a reserve counts what it has against it at once: `sm_fs_reserve_alloc_count` is 5 in
+  a new container. With 0 there `fsck_apfs` warns, and exits 0.
+- `-D` gives the volume the UUID `61706673-7575-6964-RRRR-766F6C756D00` ("apfsuuid", the role,
+  "volum"). `-D -R D` made the role 0x280, not the 0x40 that `diskutil` gives a Data volume (K.9);
+  the numbers of the other letters are not known yet.
+- `-o conformance` sets bit 0x2 of `apfs_readonly_compatible_features`, and the file-system tree has
+  one record more.
 
 ### Q.2 fsck_apfs
 
@@ -1680,8 +1690,18 @@ are of version 2332.140.13.704.3. *high* unless noted.
   space manager or the trees of files.
 - `-s` adds a table after `Verifying allocated space.` with the blocks of the container, the space
   manager, the object maps, the trees and the volumes.
-- `-g` prints `(S,"<format>",<number of arguments>)` and each argument on a line; `-x` prints one
-  property list for each message, with the type, number, format and arguments. The numbers are in
+- Containers of 1, 2 and 3 MiB: `error: device /dev/rdisk6 failed to open with error: Result too
+  large`, exit 66, also for those of Apple's own `newfs_apfs`.
+- **Exit 0 does not mean that nothing is wrong.** Some damage is a `warning:` that a repair puts
+  right. The volume is then `found to be corrupt and needs to be repaired`, `** Performing deferred
+  repairs.` follows, the container `appears to be OK`, and the exit code is 0: a wrong name hash, a
+  stream or an extent that is counted more often than it is used, a mode without a type. A wrong
+  count of the main free queue is a warning for the container.
+- A link count that is too high is not noticed. The type of a directory record that no file can have
+  is a warning, and the volume `appears to be OK`.
+- `-g` prints `(S,"<format>",<number of arguments>)`, with `E` for what is invalid or corrupt, and
+  each argument on a line; `-x` prints one property list for each message, with the type, number,
+  format and arguments. Warnings and errors have type ERROR, number 0 and verbosity 1. The numbers are in
   `Commands/apfs_cmds/check/message.c`.
 
 ### Q.3 Where our tools differ on purpose
@@ -1690,5 +1710,9 @@ are of version 2332.140.13.704.3. *high* unless noted.
   `-o conformance`, and formatting one volume of a container again.
 - `fsck_apfs` repairs nothing: `-y` checks, and damage is `cannot be repaired`. It does not dump
   block 0, and writes no log in `/var/log` unless `-E` names one.
+- It exits as Apple's does, 0 included, for damage that Apple's calls repairable, and says so in the
+  same words. It exits 8 where Apple's exits 0 for three kinds: a wrong link count (deleting one name
+  would lose the file, or keep it for ever), a directory record with another type than its file, and
+  an inode whose mode has no type, for which a repair can only guess.
 - When it had to go back to an older checkpoint it says which one was lost (A-2). The exit code is
   Apple's.

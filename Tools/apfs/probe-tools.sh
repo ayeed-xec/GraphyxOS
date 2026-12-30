@@ -27,6 +27,10 @@ run() {
 	echo "= exit $status"
 }
 
+number() { # <image> <offset> <bytes>
+	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
+}
+
 attach() { # <name> <megabytes>
 	mkfile -n "$2m" "$1.raw"
 	disk=
@@ -112,8 +116,8 @@ for size in 1 2 3 4 5 8; do
 	detach
 done
 
-# What a new container and its volume hold, beyond what new1 to new3 show below.
-echo "== block sizes and options, for their structures"
+# How a new container uses its space. Q.1 has what is in it.
+echo "== block sizes and options: the space they use"
 n=0
 while read -r options; do
 	n=$((n + 1))
@@ -122,9 +126,6 @@ while read -r options; do
 	run /sbin/newfs_apfs $options "$disk"
 	run /sbin/fsck_apfs -n -s "$disk"
 	detach
-	while IFS= read -r line; do
-		echo "layout$n.raw.bz2: $line"
-	done < <(bzip2 -9 <"layout$n.raw" | base64 | fold -w 200)
 done <<'CASES'
 -v Plain
 -b 8192 -v Blocks8
@@ -153,21 +154,72 @@ done
 echo "== a second volume, and a name that is taken"
 attach two 64
 run /sbin/newfs_apfs -v One "$disk"
-sleep 2
+detach
+run hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse two.raw >two.devices
+cat two.devices
 container=
-while read -r line; do
-	case $line in *Container*disk*) [ -n "$container" ] || container=disk${line##*disk} ;; esac
-done < <(diskutil list "$disk")
-container=${container%% *}
-echo "container [$container]"
+while read -r word type _; do
+	case $word in /dev/disk*) [ -n "$disk" ] || disk=$word ;; esac
+	# The type of a container; its volumes are slices of it.
+	case $type in EF57347C-*) container=$word ;; esac
+done <two.devices
 if [ -n "$container" ]; then
-	run /sbin/newfs_apfs -A -v Two "/dev/$container"
-	run /sbin/newfs_apfs -A -v One "/dev/$container"
-	run /sbin/fsck_apfs -n "/dev/${container}"
-	run /sbin/fsck_apfs -n "/dev/${container}s1"
-	run /sbin/fsck_apfs -n "/dev/${container}s9"
+	run /sbin/newfs_apfs -A -v Two "$container"
+	run /sbin/newfs_apfs -A -v One "$container"
+	run diskutil unmountDisk "$container"
+	run /sbin/fsck_apfs -n "$container"
+	run /sbin/fsck_apfs -n "${container}s1"
+	run /sbin/fsck_apfs -n "${container}s2"
+	run /sbin/fsck_apfs -n "${container}s9"
 	run diskutil apfs list "$container"
 fi
+
+# Descriptor blocks, data blocks, volumes, and the node limits of the two queues.
+echo "== the geometry of other block sizes"
+while read -r block size; do
+	attach "geometry$block-$size" "$size"
+	run /sbin/newfs_apfs -b "$block" "$disk"
+	detach
+	image=geometry$block-$size.raw
+	first=$(number "$image" 120 8)
+	echo "geometry $image $(number "$image" 104 4) $(number "$image" 108 4) $(number "$image" 180 4)"
+	# The space manager, an object of type 5, is among the first of the data blocks.
+	for at in 0 1 2 3 4 5 6 7; do
+		at=$(((first + at) * block))
+		[ "$(number "$image" $((at + 24)) 2)" = 5 ] || continue
+		echo "queues $(number "$image" $((at + 224)) 2) $(number "$image" $((at + 264)) 2)"
+	done
+done <<'SIZES'
+8192 128
+8192 512
+8192 2048
+8192 5120
+16384 256
+16384 2048
+16384 5120
+65536 512
+65536 2048
+65536 5120
+65536 20480
+SIZES
+
+# The role that a letter stands for: the 16 bits at byte 964 of the volume superblock, whose
+# magic number is APSB.
+echo "== the letters of -R"
+for letter in a b c d e f g h i j k l m n o p q r s t u v w x y z \
+	A B C D E F G H I J K L M N O P Q R S T U V W X Y Z; do
+	attach "role-$(printf %d "'$letter")" 8
+	status=0
+	/sbin/newfs_apfs -R "$letter" -D "$disk" >/dev/null 2>&1 || status=$?
+	detach
+	image=role-$(printf %d "'$letter").raw
+	role=
+	while IFS=: read -r at _; do
+		at=$((at - 32))
+		role="role $(number "$image" $((at + 964)) 2), features $(number "$image" $((at + 40)) 8)"
+	done < <(LC_ALL=C grep -abo APSB "$image")
+	echo "$letter: exit $status $role"
+done
 
 echo "== fsck_apfs options"
 for options in "" "-n" "-q" "-y" "-l" "-n -l" "-g -n" "-x -n" "-W -n" "-s -n" "-S -n" "-o -n" "-d -n" "-f -n" "-p" "-n -y" "-E - -n"; do
