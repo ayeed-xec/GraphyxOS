@@ -33,6 +33,10 @@ struct tracker {
     bool gone[WINDOW_LIMIT + 1];
     int allowed_up[CLIENT_LIMIT + 1][WINDOW_LIMIT + 1];
     bool allowed_exit[CLIENT_LIMIT + 1][WINDOW_LIMIT + 1];
+    bool check_keys; // a key or modifier event must go to key_owner
+    int key_owner;
+    int app_from; // APP_DEACTIVATED must go to this client (-1: not checking)
+    int app_to;   // APP_ACTIVATED must go to this client (-1: not checking)
 };
 
 static void fail(const char *what, int line, ws_client_id c, ws_window_id w)
@@ -59,6 +63,18 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
     t->last_number[c] = ev.number;
     t->have_last[c] = true;
     ws_window_id w = ev.window;
+    if (ev.type == WS_EVENT_KEY_DOWN || ev.type == WS_EVENT_KEY_UP ||
+        ev.type == WS_EVENT_FLAGS_CHANGED) {
+        if (t->check_keys)
+            ASSERT((int)c == t->key_owner, "key or modifier event went to the wrong client", c,
+                   w);
+    } else if (ev.type == WS_EVENT_APP_DEACTIVATED) {
+        if (t->app_from >= 0)
+            ASSERT((int)c == t->app_from, "APP_DEACTIVATED went to the wrong client", c, w);
+    } else if (ev.type == WS_EVENT_APP_ACTIVATED) {
+        if (t->app_to >= 0)
+            ASSERT((int)c == t->app_to, "APP_ACTIVATED went to the wrong client", c, w);
+    }
     if (ev.type == WS_EVENT_MOUSE_DOWN) {
         ASSERT(ev.button < BUTTON_LIMIT, "button out of range", c, w);
         ASSERT(!t->down_open[ev.button], "down without its up", c, w);
@@ -79,6 +95,7 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
         ASSERT(!t->gone[w], "entered a gone window", c, w);
         ASSERT(!t->in_window[c][w], "entered twice", c, w);
         t->in_window[c][w] = true;
+        t->allowed_exit[c][w] = false;
     } else if (ev.type == WS_EVENT_MOUSE_EXITED) {
         if (t->gone[w])
             ASSERT(t->allowed_exit[c][w], "exited after its window went", c, w);
@@ -92,6 +109,14 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
         ASSERT(!t->gone[w], "event for a gone window", c, w);
     }
     return 1;
+}
+
+static void drain_all(struct ws_router *r, struct tracker *t)
+{
+    for (ws_client_id c = 1; c <= CLIENT_LIMIT; c++) {
+        while (pop_one(r, c, t))
+            ;
+    }
 }
 
 static uint8_t take(const uint8_t *data, size_t len, size_t *pos, uint8_t fallback)
@@ -109,6 +134,14 @@ static void run(const uint8_t *data, size_t len)
         return;
     struct tracker t;
     memset(&t, 0, sizeof(t));
+    t.app_from = -1;
+    t.app_to = -1;
+    ws_client_id active = 0;
+    bool held[BUTTON_LIMIT] = {false, false, false};
+    int held_count = 0;
+    bool pointer_valid = false;
+    double px = 0.0;
+    double py = 0.0;
     bool visible[WINDOW_LIMIT + 1] = {false, true, true, true, true};
     bool ignores[WINDOW_LIMIT + 1] = {false, false, false, false, false};
     struct ws_target all[WINDOW_LIMIT] = {
@@ -120,6 +153,8 @@ static void run(const uint8_t *data, size_t len)
     size_t pos = 0;
     while (pos < len) {
         uint8_t op = take(data, len, &pos, 0) % 12;
+        if (op == 5 || op == 6 || op == 8 || op == 10)
+            drain_all(r, &t);
         struct ws_target ts[WINDOW_LIMIT];
         size_t count = 0;
         for (int i = 0; i < WINDOW_LIMIT; i++) {
@@ -146,6 +181,9 @@ static void run(const uint8_t *data, size_t len)
             in.modifiers = op;
             in.time_ns = pos * 1000000ULL;
             ws_router_input(r, &in, ts, count);
+            px = in.x;
+            py = in.y;
+            pointer_valid = true;
             break;
         }
         case 2:
@@ -157,6 +195,26 @@ static void run(const uint8_t *data, size_t len)
             in.down = (uint8_t)(d & 1);
             in.pressure = 0.5f;
             in.time_ns = pos * 1000000ULL;
+            // Model the press: the first button down activates the client of the window
+            // under the pointer by the hit test.
+            if (in.down) {
+                if (!held[in.button]) {
+                    if (held_count == 0 && pointer_valid) {
+                        for (size_t i = 0; i < count; i++) {
+                            if (!ts[i].ignores_mouse &&
+                                ws_rect_contains(ts[i].bounds, px, py)) {
+                                active = ts[i].client;
+                                break;
+                            }
+                        }
+                    }
+                    held[in.button] = true;
+                    held_count++;
+                }
+            } else if (held[in.button]) {
+                held[in.button] = false;
+                held_count--;
+            }
             ws_router_input(r, &in, ts, count);
             break;
         }
@@ -179,7 +237,11 @@ static void run(const uint8_t *data, size_t len)
             in.down = (uint8_t)(b & 1);
             in.repeat = (uint8_t)((b >> 1) & 1);
             in.time_ns = pos * 1000000ULL;
+            t.check_keys = true;
+            t.key_owner = (int)active;
             ws_router_input(r, &in, ts, count);
+            drain_all(r, &t);
+            t.check_keys = false;
             break;
         }
         case 6: {
@@ -188,7 +250,11 @@ static void run(const uint8_t *data, size_t len)
             in.key_code = (uint16_t)(b & 0x7f);
             in.modifiers = (uint32_t)(b & 3);
             in.time_ns = pos * 1000000ULL;
+            t.check_keys = true;
+            t.key_owner = (int)active;
             ws_router_input(r, &in, ts, count);
+            drain_all(r, &t);
+            t.check_keys = false;
             break;
         }
         case 7: {
@@ -216,7 +282,14 @@ static void run(const uint8_t *data, size_t len)
         }
         case 8: {
             uint8_t b = take(data, len, &pos, 0);
-            ws_router_activate(r, (ws_client_id)(b % 4), pos * 1000000ULL);
+            ws_client_id next = (ws_client_id)(b % 4);
+            t.app_from = (int)active;
+            t.app_to = (int)next;
+            ws_router_activate(r, next, pos * 1000000ULL);
+            active = next;
+            drain_all(r, &t);
+            t.app_from = -1;
+            t.app_to = -1;
             break;
         }
         case 9: {
@@ -243,6 +316,8 @@ static void run(const uint8_t *data, size_t len)
             uint8_t b = take(data, len, &pos, 0);
             ws_client_id c = (ws_client_id)(1 + b % 2);
             ws_router_client_gone(r, c);
+            if (active == c)
+                active = 0;
             for (int w = 1; w <= WINDOW_LIMIT; w++) {
                 t.in_window[c][w] = false;
                 t.allowed_exit[c][w] = false;
@@ -257,6 +332,8 @@ static void run(const uint8_t *data, size_t len)
         default:
             break;
         }
+        ASSERT((int)ws_router_active(r) == (int)active, "active client differs from the model",
+               active, 0);
         uint8_t b = take(data, len, &pos, 0);
         ws_client_id c = (ws_client_id)(1 + b % CLIENT_LIMIT);
         int rounds = 1 + (b >> 4);
