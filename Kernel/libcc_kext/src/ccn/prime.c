@@ -61,11 +61,13 @@ static cc_unit fold(cc_size n, const cc_unit *p, cc_unit m)
 int ccprime_trial_division(cc_size n, const cc_unit *p)
 {
     cc_unit above = 0;
+    cc_unit even = (p[0] & 1) ^ 1;
 
     for (cc_size i = 1; i < n; i++) {
         above |= p[i];
     }
-    if ((p[0] & 1) == 0) {
+    cc_declassify(sizeof(even), &even);
+    if (even != 0) {
         return above == 0 && p[0] == 2;
     }
     for (size_t first = 0; first < SMALL_PRIMES;) {
@@ -83,8 +85,17 @@ int ccprime_trial_division(cc_size n, const cc_unit *p)
             const cc_unit prime = small_primes[first];
 
             /* A multiple of an odd number, times its inverse, is the quotient;
-               anything else lands above every quotient there is. */
-            if (rest * ccn_inv64(prime) <= ~(cc_unit)0 / prime) {
+               anything else lands above every quotient there is, and then its
+               product with the prime does not fit a limb. In halves, for a
+               compiler may turn the 128-bit product into a test of overflow. */
+            const cc_unit quotient = rest * ccn_inv64(prime);
+            const cc_unit low = (quotient & 0xffffffff) * prime;
+            const cc_unit high = ((quotient >> 32) * prime + (low >> 32)) >> 32;
+            int divides = high == 0;
+
+            /* Never for a prime that is kept. */
+            cc_declassify(sizeof(divides), &divides);
+            if (divides) {
                 return above == 0 && p[0] == prime;
             }
         }
@@ -175,9 +186,10 @@ static int round_passes(cczp_const_t zp, size_t twos, cc_unit *ws)
     cc_unit *rest = ROUND_REST(ws, n);
     /* How often 2 divides p - 1 stays hidden up to 64 times, which no random
        prime reaches. */
-    const size_t squarings = twos > 64 ? twos : 64;
+    size_t squarings = twos > 64 ? twos : 64;
     cc_unit good;
 
+    cc_declassify(sizeof(squarings), &squarings);
     cczp_pow_ws(zp, x, ROUND_BASE(ws, n), cczp_bitlen(zp), ROUND_ODD(ws, n), rest);
     good = 0 - (cc_unit)(ccn_cmp(n, x, one) == 0);
     for (size_t i = 0; i < squarings; i++) {
@@ -186,6 +198,7 @@ static int round_passes(cczp_const_t zp, size_t twos, cc_unit *ws)
         good |= counts & (0 - (cc_unit)(ccn_cmp(n, x, minus_one) == 0));
         cczp_sqr_ws(zp, x, x, rest);
     }
+    cc_declassify(sizeof(good), &good);
     return (int)(good & 1);
 }
 

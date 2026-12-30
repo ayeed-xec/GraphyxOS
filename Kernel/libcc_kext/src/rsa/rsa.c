@@ -289,23 +289,48 @@ out:
     return status;
 }
 
+/* Whether both factors look prime. Nothing else tells of a damaged one when the
+   modulus is made of them. */
+static int primes_are_prime(ccrsa_full_ctx_t fk)
+{
+    const cc_size n = cczp_n(ccrsa_ctx_private_zp(fk));
+    int good = 1;
+    ccn_ws_decl(CCPRIME_TEST_WS(n), ws);
+
+    for (int i = 0; i < 2 && good; i++) {
+        cczp_const_t prime = i == 0 ? ccrsa_ctx_private_zp(fk) : ccrsa_ctx_private_zq(fk);
+
+        good = ccprime_trial_division(n, cczp_prime(prime)) != 0 &&
+               ccprime_fixed_bases(prime, 1, ws) != 0;
+    }
+    ccn_clear(CCPRIME_TEST_WS(n), ws);
+    return good;
+}
+
 int ccrsa_make_priv(ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e, size_t p_nbytes,
                     const uint8_t *p, size_t q_nbytes, const uint8_t *q)
 {
     cc_unit eu[CCZP_MAX_N];
     cc_unit pu[ccrsa_prime_n_(CCZP_MAX_N)];
     cc_unit qu[ccrsa_prime_n_(CCZP_MAX_N)];
+    cc_size room;
     cc_size h;
     int status = CCERR_PARAMETER;
 
     if (fk == NULL || !fits(ccrsa_ctx_n(fk))) {
         return CCERR_PARAMETER;
     }
-    h = ccrsa_prime_n_(ccrsa_ctx_n(fk));
+    room = ccrsa_ctx_n(fk);
+    h = ccrsa_prime_n_(room);
     if (read_number(CCZP_MAX_N, eu, e_nbytes, e) == CCERR_OK &&
         read_number(h, pu, p_nbytes, p) == CCERR_OK &&
         read_number(h, qu, q_nbytes, q) == CCERR_OK) {
         status = ccrsa_set_priv(fk, h, pu, qu, CCZP_MAX_N, eu, 0, NULL, 0, NULL);
+        if (status == CCERR_OK && !primes_are_prime(fk)) {
+            cc_clear(ccrsa_full_ctx_size(ccn_sizeof_n(room)), fk);
+            ccrsa_ctx_n(fk) = room;
+            status = CCERR_PARAMETER;
+        }
     }
     cc_clear(sizeof(pu), pu);
     cc_clear(sizeof(qu), qu);

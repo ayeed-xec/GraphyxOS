@@ -86,7 +86,10 @@ int ccn_zero(cc_size n, cc_unit *r)
 
 void ccn_set(cc_size n, cc_unit *r, const cc_unit *s)
 {
-    cc_memmove(r, s, n * sizeof(cc_unit));
+    /* A number of no limbs may have no address. */
+    if (n != 0) {
+        cc_memmove(r, s, n * sizeof(cc_unit));
+    }
 }
 
 void ccn_seti(cc_size n, cc_unit *r, cc_unit v)
