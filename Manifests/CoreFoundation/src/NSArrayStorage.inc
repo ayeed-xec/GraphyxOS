@@ -179,16 +179,20 @@ CF_STORAGE_LIFECYCLE(_kCFRuntimeIDCFArray)
     CF_OBJECT_LIST(order, count);
     CF_OBJECT_LIST(gone, range.length);
     [self getObjects:order range:NSMakeRange(0, count)];
-    for (NSUInteger i = 0; i < count; i++) {
-        id const object = order[i];
+    for (NSUInteger i = NSMaxRange(range); i > range.location; i--) {
+        BOOL const stays = test(order[i - 1]);
 
-        if (i >= range.location && i < NSMaxRange(range) && !test(object))
-            gone[removed++] = object;
-        else
-            order[kept++] = object;
+        /* It may have released the next one. */
+        if (*[self __mutations] != mutations)
+            __CFRaiseMutated(self);
+        gone[i - 1 - range.location] = stays ? nil : order[i - 1];
     }
-    if (*[self __mutations] != mutations)
-        __CFRaiseMutated(self);
+    for (NSUInteger i = 0; i < count; i++) {
+        if (i >= range.location && i < NSMaxRange(range) && gone[i - range.location] != nil)
+            gone[removed++] = order[i];
+        else
+            order[kept++] = order[i];
+    }
     if (removed == 0)
         return;
     _CFArrayArrangeValues((CFMutableArrayRef)self, (const void **)order, (CFIndex)kept,
@@ -198,14 +202,11 @@ CF_STORAGE_LIFECYCLE(_kCFRuntimeIDCFArray)
 - (void)sortWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator
 {
     NSUInteger const count = [self count];
-    unsigned long const mutations = *[self __mutations];
 
     CHECK_MUTABLE;
     CF_OBJECT_LIST(order, count);
     [self getObjects:order range:NSMakeRange(0, count)];
-    __CFSortObjects(self, _cmd, order, count, options, comparator);
-    if (*[self __mutations] != mutations)
-        __CFRaiseMutated(self);
+    __CFSortObjects(self, _cmd, order, count, options, comparator, [self __mutations]);
     _CFArrayArrangeValues((CFMutableArrayRef)self, (const void **)order, (CFIndex)count, NULL, 0);
 }
 
@@ -214,10 +215,15 @@ CF_STORAGE_LIFECYCLE(_kCFRuntimeIDCFArray)
 - (id)mutableCopyWithZone:(struct _NSZone *)zone
 {
     NSUInteger const count = [self count];
-    id const copy = createMutable(self, _cmd, count);
 
     (void)zone;
-    if (count > 0)
-        replace(copy, _cmd, NSMakeRange(0, 0), [self __contiguousObjects], count);
-    return copy;
+    if (!_CFArrayHoldsObjects((CFArrayRef)self)) {
+        id const copy =
+            (id)CFArrayCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFArrayRef)self);
+
+        if (copy == nil)
+            __CFRaiseNoMemory(self, _cmd, count);
+        return copy;
+    }
+    return addAll(createMutable(self, _cmd, count), _cmd, [self __contiguousObjects], count);
 }

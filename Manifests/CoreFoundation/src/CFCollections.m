@@ -174,18 +174,45 @@ NSUInteger __CFCopyOut(id<NSFastEnumeration> collection, id *objects, NSUInteger
             break;
         objects[filled++] = object;
     }
+    /* A subclass can have fewer than its -count says. */
+    for (NSUInteger i = filled; i < count; i++)
+        objects[i] = nil;
     return filled;
 }
 
-void __CFSortObjects(id receiver, SEL selector, id *objects, NSUInteger count,
-                     NSSortOptions options, NSComparator comparator)
+void __CFKeepObjects(id const *objects, NSUInteger count)
 {
+    for (NSUInteger i = 0; i < count; i++)
+        [[objects[i] retain] autorelease];
+}
+
+id __CFCheckNew(CFTypeRef object, id receiver, SEL selector)
+{
+    if (object == NULL)
+        __CFRaiseNoMemory(receiver, selector, 1);
+    return (id)object;
+}
+
+id __CFAutoreleaseNew(CFTypeRef object, id receiver, SEL selector)
+{
+    return [__CFCheckNew(object, receiver, selector) autorelease];
+}
+
+void __CFSortObjects(id receiver, SEL selector, id *objects, NSUInteger count,
+                     NSSortOptions options, NSComparator comparator, unsigned long const *mutations)
+{
+    unsigned long const start = __CFMutationCount(mutations);
+
     if (comparator == NULL)
         __CFRaiseNil(receiver, selector, "comparator");
     /* An object pointer is a value of CFIndex's size; the comparator gets it back as it was. */
     if (!_CFTrySortValues((CFIndex *)objects, (CFIndex)count, options,
                           ^CFComparisonResult(CFIndex first, CFIndex second) {
-                            return comparator((id)first, (id)second);
+                            NSComparisonResult const order = comparator((id)first, (id)second);
+
+                            if (__CFMutationCount(mutations) != start)
+                                __CFRaiseMutated(receiver);
+                            return order;
                           }))
         __CFRaiseNoMemory(receiver, selector, count);
 }
@@ -232,7 +259,7 @@ void __CFEnumerateIndexes(id collection, NSUInteger count, NSEnumerationOptions 
                           unsigned long const *mutations, void (^body)(NSUInteger, BOOL *))
 {
     BOOL const reverse = (options & NSEnumerationReverse) != 0;
-    unsigned long const start = mutations == NULL ? 0 : *mutations;
+    unsigned long const start = __CFMutationCount(mutations);
 
     if (count > 1 && (options & NSEnumerationConcurrent) != 0) {
         _Atomic(BOOL) stopped = NO;
@@ -247,7 +274,7 @@ void __CFEnumerateIndexes(id collection, NSUInteger count, NSEnumerationOptions 
           if (stop)
               atomic_store_explicit(stoppedPointer, YES, memory_order_relaxed);
         });
-        if (mutations != NULL && *mutations != start)
+        if (__CFMutationCount(mutations) != start)
             __CFRaiseMutated(collection);
         return;
     }
@@ -257,7 +284,7 @@ void __CFEnumerateIndexes(id collection, NSUInteger count, NSEnumerationOptions 
         /* A body that ends the loop may have changed the collection. */
         if (stop)
             return;
-        if (mutations != NULL && *mutations != start)
+        if (__CFMutationCount(mutations) != start)
             __CFRaiseMutated(collection);
     }
 }
@@ -368,10 +395,11 @@ void __CFAppendObject(CFMutableStringRef text, id object, id locale, NSUInteger 
 NSString *__CFDescribeList(id<NSFastEnumeration> objects, NSUInteger count, CFStringRef open,
                            CFStringRef close, id locale, NSUInteger level)
 {
-    CFMutableStringRef const text = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
+    CFMutableStringRef const text = (CFMutableStringRef)__CFAutoreleaseNew(
+        CFStringCreateMutable(kCFAllocatorSystemDefault, 0), (id)objects,
+        @selector(descriptionWithLocale:indent:));
     NSUInteger i = 0;
 
-    CFAutorelease(text);
     __CFAppendIndent(text, level);
     CFStringAppend(text, open);
     CFStringAppend(text, CFSTR("\n"));

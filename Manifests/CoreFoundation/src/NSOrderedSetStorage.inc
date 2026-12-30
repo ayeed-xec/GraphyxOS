@@ -27,6 +27,9 @@
 
 - (BOOL)containsObject:(id)object
 {
+    /* The table alone has the answer. */
+    if (object != nil && _table != NULL)
+        return CFBasicHashFindBucket(_table, (uintptr_t)object).count > 0;
     return object != nil && FIND(object) != NSNotFound;
 }
 

@@ -6529,8 +6529,7 @@ part of the binary interface, not values Foundation may lay out differently.
   measurement records the layout; `@42` and `@2.5` in a GRAPHYX-compiled program
   compile to `+[NSNumber numberWithInt:]` and `+[NSNumber numberWithDouble:]`.
 - A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
-  CoreFoundation; their layouts and classes are built in F1b with the collection
-  clusters, from the same clang file.
+  CoreFoundation; ADR-498 leaves them out for the same reason.
 
 *Open point:* the pinned `llvmorg-21.1.6` clang emits only constant strings; constant
 numbers, arrays and dictionaries are emitted by Apple's compiler on macOS. The
@@ -6764,8 +6763,8 @@ ends.
 
 The other way does not work yet: an error that `CFErrorCreate` made has the class
 `__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
-It needs a bridged class like that of the strings, and is an open point of F1b, as is the
-bridge of the collections in its `userInfo`.
+It needs a bridged class like that of the strings, which is ADR-500. Its `userInfo` is an
+`NSDictionary` since the first change of F1b.
 
 A failed assertion logs its place, and the reason of the exception is the program's text
 alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
@@ -7453,6 +7452,8 @@ what the published sources do wrong with objects:
   at the collection saw an object that was gone. The storage is complete before the release.
 - No memory for a deque, a temporary buffer or a copy was a write to address 0. The allocation
   comes before the first change; the CF functions stop with a message and the methods raise.
+- A deque that is filled at one end moved all its values each time that end was full. The free room
+  is shared out, so a million insertions at the front cost no more for each than a thousand.
 - `CFArrayCreateCopy` and `CFArrayCreateMutableCopy` ask for all objects at once instead of one
   message for each.
 
@@ -7468,11 +7469,16 @@ Up to eight, a search compares them one by one. Above that a `CFBasicHash` table
 index of each object, so `containsObject:`, `addObject:` and building stay constant for each
 object.
 
-An insertion or a removal in the middle moves the indexes behind it. The mutable class remembers
-the first position whose index may be wrong; the table still says whether an object is in the set,
-and only the position behind that point is searched for by address. Reads never correct the table,
-because several threads may read. `minusSet:`, `intersectSet:`, `removeObjectsInArray:` and the
-sort write all indexes again in one pass.
+An insertion or a removal in the middle moves the objects behind it, and their indexes in the table
+are then off by as much. The mutable class does not correct them: the table says whether an object
+is in the set and about where, and the search goes by address from there to both sides. A change at
+the front moves all by one, which a common offset takes up; so does any change for the longer part
+of the objects. The changes add up how far the others are off, and when that is more than 64 places
+for each object on average the change writes all indexes again. A search is so at most that far off
+on average, and a change costs in proportion to the objects that it moves. The table has no
+references: an object leaves it by its address, also when its `-hash` has changed. Reads never
+correct the table, because several threads may read. `minusSet:`, `intersectSet:`,
+`removeObjectsInArray:` and the sort write all indexes again in one pass.
 
 *Alternatives considered.* A tree with counts: every index costs a walk, and `objectAtIndex:` is
 the most frequent call. Correcting indexes at each insertion: linear work through a hash table
@@ -7509,7 +7515,9 @@ every small data would be 80 bytes. The concrete classes in CoreFoundation: cont
 gives the address of that word to the compiler's loop, whose handler raises `NSGenericException`.
 The block methods and the enumerators compare the same word after each object and raise the same
 exception. A subclass of a program's own has no such word: its count stands in for it between two
-batches of sixteen.
+batches of sixteen. The compiler's loop calls the handler of the runtime, which ends the process
+unless a library sets another; CoreFoundation sets one that raises, in `__CFInitializeObjC`.
+A block that ends the loop with `*stop` may change the collection in the same call (assumed).
 
 Replacing the object of a key that is there also counts as a change, as it does in `CFBasicHash`.
 `CFBasicHash` counts in 16 bits next to the number of entries; a loop body that makes exactly
@@ -7560,9 +7568,17 @@ a CF function with a private selector in the message.
 `NSMallocException`, after the initializer has released what it had, and leaves an existing
 collection as it was. Every mutation allocates before it changes. The CF functions keep their own
 way: a creation function gives NULL, a mutation ends the process with a message, since a C program
-has no handler for an exception.
+has no handler for an exception. So does a mutable data that a CF function made, whose storage is
+grown inside `CFData.c`, and a search in data for more than 256 bytes; `NSConcreteMutableData`
+raises. A CF function on an object of Cocoa's sends it a message, and an exception of the method goes
+through the function.
 
-A capacity is a hint: at most that much is reserved, and a wrong one costs only speed.
+A method that takes several objects from another collection, such as `addEntriesFromDictionary:` or
+`unionSet:`, keeps those that it has added when an exception ends it. `setDictionary:` and `setSet:`
+change nothing then.
+
+A capacity is a hint: at most that much is reserved, for data at most 1 MiB, and a wrong one costs
+only speed.
 
 *Alternatives considered.* Ending the process as CoreFoundation does: it takes away the exception
 that Cocoa documents for `NSMutableData` and that programs with large images handle.
@@ -7605,12 +7621,13 @@ class, and a program without Foundation has no `NSError`.
 
 ### ADR-501 — The text of a collection is the old property list form
 
-**Accepted (2026-12-30).** `-description` and `-descriptionWithLocale:indent:` write what macOS 26.3
-was measured to write: `(`, each object on its own line four spaces further in, `)`; `{`,
-`key = value;`, `}`; and `{(`, `)}` for a set. A collection inside writes itself with a deeper
-indent. A string or a description of any other object is written bare if it has only ASCII
-letters, digits and `_`, and is not empty; otherwise between quotes, with `\"`, `\\`, `\n` and
-`\Uxxxx` for what is not ASCII (documented for old property lists; the set of bare
-characters is assumed). Keys that are all strings are sorted, which is documented.
+**Accepted (2026-12-30).** `-description` and `-descriptionWithLocale:indent:` write what
+macOS 26.3 was measured to write: `(`, each object on its own line four spaces further in,
+`)`; `{`, `key = value;`, `}`; and `{(`, `)}` for a set. A collection inside writes itself
+with a deeper indent; a set inside another collection is written as a quoted text (assumed).
+A string or a description of any other object is written bare if it has only ASCII letters,
+digits and `_`, and is not empty; otherwise between quotes, with `\"`, `\\`, `\n` and
+`\Uxxxx` for what is not ASCII (documented for old property lists; the set of bare characters
+is assumed). Keys that are all strings are sorted, which is documented.
 
 A collection that holds itself is not followed: macOS runs out of stack there, and so do we.

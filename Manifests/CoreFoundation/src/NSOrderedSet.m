@@ -27,8 +27,8 @@ __attribute__((visibility("hidden")))
     CFBasicHashRef _table;
     /* The table has the index plus this, so that a change at the front moves no index. */
     long _offset;
-    /* How far searches of changing methods went from where the table said. */
-    NSUInteger _strayed;
+    /* The sum of how far each object is from the index in the table, or more. */
+    NSUInteger _moved;
 }
 @end
 
@@ -61,6 +61,9 @@ CF_STATIC_OBJECT(mutablePlaceholder, "__NSPlaceholderOrderedSet");
 
 #pragma mark The table
 
+/* How many steps a search may take on average before the indexes are written again. */
+#define MOST_STRAYED 64
+
 /* The array has the references. */
 static CFDictionaryKeyCallBacks const objectCallBacks = {0, NULL, NULL, NULL, CFEqual, CFHash};
 
@@ -83,16 +86,20 @@ static uintptr_t sameKey(uintptr_t key)
 
 /* The index of the object that is equal to this one. An index in the table is where the object was
    when it was written; the objects have moved at most as far as there were changes since. */
-static NSUInteger find(id const *objects, NSUInteger count, CFBasicHashRef table, long offset,
-                       id object, NSUInteger *strayed)
+static NSUInteger find(id collection, id const *objects, NSUInteger count, CFBasicHashRef table,
+                       long offset, id object, unsigned long const *mutations)
 {
     CFBasicHashBucket bucket;
     NSUInteger start;
 
     if (table == NULL) {
+        unsigned long const before = __CFMutationCount(mutations);
+
         for (NSUInteger i = 0; i < count; i++) {
             if (__CFObjectsEqual(objects[i], object))
                 return i;
+            if (__CFMutationCount(mutations) != before)
+                __CFRaiseMutated(collection);
         }
         return NSNotFound;
     }
@@ -105,16 +112,10 @@ static NSUInteger find(id const *objects, NSUInteger count, CFBasicHashRef table
     if (start >= count)
         start = count - 1;
     for (NSUInteger distance = 0; distance < count; distance++) {
-        if (start + distance < count && objects[start + distance] == (id)bucket.weak_key) {
-            if (strayed != NULL)
-                *strayed += distance;
+        if (start + distance < count && objects[start + distance] == (id)bucket.weak_key)
             return start + distance;
-        }
-        if (distance <= start && objects[start - distance] == (id)bucket.weak_key) {
-            if (strayed != NULL)
-                *strayed += distance;
+        if (distance <= start && objects[start - distance] == (id)bucket.weak_key)
             return start - distance;
-        }
     }
     return NSNotFound;
 }
@@ -137,7 +138,7 @@ static CFBasicHashRef createUnique(id receiver, SEL selector, id const *objects,
     @try {
         for (NSUInteger i = 0; i < count; i++) {
             if (table == NULL) {
-                if (find(unique, found, NULL, 0, objects[i], NULL) != NSNotFound)
+                if (find(receiver, unique, found, NULL, 0, objects[i], NULL) != NSNotFound)
                     continue;
             }
             else {
@@ -312,7 +313,7 @@ static id createMutableWith(id receiver, SEL selector, id const *objects, NSUInt
 {
     (void)objects;
     (void)count;
-    __CFRaiseNotConcrete(self, _cmd);
+    __CFRaiseNotConcrete([self autorelease], _cmd);
 }
 
 - (id)initWithObject:(id)object
@@ -668,7 +669,9 @@ static BOOL intersects(NSOrderedSet *self, id other)
     CF_OBJECT_LIST(objects, count);
 
     [self getObjects:objects range:NSMakeRange(0, count)];
-    __CFSortObjects(self, _cmd, objects, count, options, comparator);
+    if ([self __mutations] == NULL)
+        __CFKeepObjects(objects, count);
+    __CFSortObjects(self, _cmd, objects, count, options, comparator, [self __mutations]);
     return [NSArray arrayWithObjects:objects count:count];
 }
 
@@ -723,13 +726,14 @@ static BOOL intersects(NSOrderedSet *self, id other)
 - (id)initWithCapacity:(NSUInteger)capacity
 {
     __CFCheckCapacity(self, _cmd, capacity);
-    return [self init];
+    /* Not self: a subclass may have an -init that calls this. */
+    return [super init];
 }
 
 - (id)initWithObjects:(id const *)objects count:(NSUInteger)count
 {
     __CFCheckObjects(self, _cmd, objects, count);
-    self = [self initWithCapacity:count];
+    self = [self init];
     for (NSUInteger i = 0; self != nil && i < count; i++)
         [self addObject:objects[i]];
     return self;
@@ -797,18 +801,16 @@ static BOOL intersects(NSOrderedSet *self, id other)
 {
     NSUInteger const low = first < second ? first : second;
     NSUInteger const high = first < second ? second : first;
-    id const lowObject = [[self objectAtIndex:low] retain];
-    id const highObject = [[self objectAtIndex:high] retain];
+    id const objects[] = {[self objectAtIndex:low], [self objectAtIndex:high]};
 
+    __CFKeepObjects(objects, 2);
     /* An object can be in the set only once, so both go before one comes back. */
     if (low != high) {
         [self removeObjectAtIndex:high];
         [self removeObjectAtIndex:low];
-        [self insertObject:highObject atIndex:low];
-        [self insertObject:lowObject atIndex:high];
+        [self insertObject:objects[1] atIndex:low];
+        [self insertObject:objects[0] atIndex:high];
     }
-    [lowObject release];
-    [highObject release];
 }
 
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(id const *)objects count:(NSUInteger)count
@@ -817,6 +819,8 @@ static BOOL intersects(NSOrderedSet *self, id other)
 
     __CFCheckRange(self, _cmd, range, [self count]);
     __CFCheckObjects(self, _cmd, objects, count);
+    /* This set may have the only references. */
+    __CFKeepObjects(objects, count);
     [self removeObjectsInRange:range];
     for (NSUInteger i = 0; i < count; i++) {
         if (![self containsObject:objects[i]])
@@ -856,8 +860,17 @@ static BOOL intersects(NSOrderedSet *self, id other)
 
 - (void)removeObjectsInArray:(NSArray *)array
 {
-    for (id object in array)
-        [self removeObject:object];
+    /* One pass; for a few objects it costs more than it saves. A copy, because `array` can be this
+       set's own -array. */
+    if ([array count] <= 8) {
+        for (id object in [[array copy] autorelease])
+            [self removeObject:object];
+        return;
+    }
+    NSSet *const gone = [NSSet setWithArray:array];
+    [self __keepObjects:^BOOL(id object) {
+      return ![gone containsObject:object];
+    }];
 }
 
 /* `other` is a set or an ordered set, which both answer containsObject:. */
@@ -926,10 +939,8 @@ static void combine(NSMutableOrderedSet *self, id other, BOOL keepCommon)
     __CFCheckRange(self, _cmd, range, [self count]);
     CF_OBJECT_LIST(objects, range.length);
     [self getObjects:objects range:range];
-    __CFSortObjects(self, _cmd, objects, range.length, options, comparator);
-    /* This set may have the only references. */
-    for (NSUInteger i = 0; i < range.length; i++)
-        [[objects[i] retain] autorelease];
+    __CFKeepObjects(objects, range.length);
+    __CFSortObjects(self, _cmd, objects, range.length, options, comparator, NULL);
     [self replaceObjectsInRange:range withObjects:objects count:range.length];
 }
 
@@ -939,9 +950,11 @@ static void combine(NSMutableOrderedSet *self, id other, BOOL keepCommon)
 
 @implementation __NSOrderedSetI
 
+CF_ALLOC_GIVES(placeholder)
+
 #define OBJECTS _objects
 #define COUNT _count
-#define FIND(object) find(_objects, _count, _table, 0, object, NULL)
+#define FIND(object) find(self, _objects, _count, _table, 0, object, NULL)
 #include "NSOrderedSetStorage.inc"
 #undef OBJECTS
 #undef COUNT
@@ -968,9 +981,12 @@ static void combine(NSMutableOrderedSet *self, id other, BOOL keepCommon)
 
 @implementation __NSOrderedSetM
 
+CF_ALLOC_GIVES(mutablePlaceholder)
+
 #define OBJECTS ((id const *)_CFArrayGetValuesPtr(_list))
 #define COUNT ((NSUInteger)_CFNonObjCArrayGetCount(_list))
-#define FIND(object) find(OBJECTS, COUNT, _table, _offset, object, NULL)
+#define FIND(object)                                                                               \
+    find(self, OBJECTS, COUNT, _table, _offset, object, _CFArrayGetMutationsPtr(_list))
 #include "NSOrderedSetStorage.inc"
 
 - (void)dealloc
@@ -987,62 +1003,113 @@ static void combine(NSMutableOrderedSet *self, id other, BOOL keepCommon)
     return _CFArrayGetMutationsPtr(_list);
 }
 
-/* Writes the index of an object that the table has, which needs no memory. */
-static void setIndex(__NSOrderedSetM *self, id object, NSUInteger index)
-{
-    CFBasicHashTrySetValue(self->_table, (uintptr_t)object,
-                           (uintptr_t)((long)index + self->_offset), sameKey, true);
-}
-
-/* The table with the right index of every object. */
+/* The table with the right index of every object. It cannot fail: an object whose -hash raises, or
+   gives another number than when it went in, is found from its old index. */
 static void renumber(__NSOrderedSetM *self)
 {
     id const *const objects = (id const *)_CFArrayGetValuesPtr(self->_list);
     NSUInteger const count = (NSUInteger)_CFNonObjCArrayGetCount(self->_list);
 
     self->_offset = 0;
-    self->_strayed = 0;
+    self->_moved = 0;
     if (self->_table == NULL)
         return;
-    for (NSUInteger i = 0; i < count; i++)
-        setIndex(self, objects[i], i);
+    @try {
+        for (NSUInteger i = 0; i < count; i++)
+            CFBasicHashUpdateValue(self->_table, (uintptr_t)objects[i], i);
+    }
+    @catch (...) {
+    }
 }
 
-/* FIND for a method that changes the set: it corrects the table when searching in it has cost as
-   much as that. */
-static NSUInteger findToChange(__NSOrderedSetM *self, id object)
+/* `length` places came or went with `before` objects before them and `after` behind. The offset
+   takes up the change for the longer part; the indexes of the shorter one are off by it. When a
+   search costs MOST_STRAYED steps on average, all indexes are written again. */
+static void noteMove(__NSOrderedSetM *self, NSUInteger before, NSUInteger after, long length)
 {
-    NSUInteger const count = (NSUInteger)_CFNonObjCArrayGetCount(self->_list);
-    NSUInteger const index = find((id const *)_CFArrayGetValuesPtr(self->_list), count,
-                                  self->_table, self->_offset, object, &self->_strayed);
+    NSUInteger const shorter = before < after ? before : after;
 
-    if (self->_strayed > count)
+    if (before < after)
+        self->_offset -= length;
+    self->_moved += shorter * (NSUInteger)labs(length);
+    if (self->_moved > MOST_STRAYED * (before + after))
         renumber(self);
-    return index;
 }
 
-/* An object that is not in the set. All memory is there before the first change. */
+/* Takes an object, which is still alive, out of the table. The table has no reference to it, so it
+   must go even if its -hash or -isEqual: gives something else than when it went in. */
+static void forget(CFBasicHashRef table, id object)
+{
+    CFBasicHashBucket bucket = {0};
+    CFIndex buckets;
+
+    @try {
+        bucket = CFBasicHashFindBucket(table, (uintptr_t)object);
+    }
+    @catch (...) {
+        bucket.count = 0;
+    }
+    if (bucket.count == 0 || bucket.weak_key != (uintptr_t)object) {
+        buckets = CFBasicHashGetNumBuckets(table);
+        for (CFIndex i = 0; i < buckets; i++) {
+            bucket = CFBasicHashGetBucket(table, i);
+            if (bucket.count > 0 && bucket.weak_key == (uintptr_t)object)
+                break;
+            bucket.count = 0;
+        }
+    }
+    if (bucket.count > 0)
+        CFBasicHashRemoveValueAtIndex(table, bucket.idx);
+}
+
+/* A table for the objects of the set, or an exception. */
+static CFBasicHashRef createOwnTable(__NSOrderedSetM *self, SEL selector)
+{
+    id const *const objects = (id const *)_CFArrayGetValuesPtr(self->_list);
+    NSUInteger const count = (NSUInteger)_CFNonObjCArrayGetCount(self->_list);
+    CFBasicHashRef const table = createTable(2 * SMALL_COUNT);
+
+    if (table == NULL)
+        __CFRaiseNoMemory(self, selector, count + 1);
+    @try {
+        for (NSUInteger i = 0; i < count; i++)
+            CFBasicHashTrySetValue(table, (uintptr_t)objects[i], i, sameKey, false);
+    }
+    @catch (id exception) {
+        CFRelease(table);
+        @throw;
+    }
+    return table;
+}
+
+/* An object that is not in the set. It goes into the table first, because its -hash can raise, and
+   to take it out again needs no memory. */
 static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger index)
 {
     NSUInteger const count = (NSUInteger)_CFNonObjCArrayGetCount(self->_list);
+    long offset;
 
     __CFCheckCapacity(self, selector, count + 1);
     if (self->_table == NULL && count >= SMALL_COUNT) {
-        self->_table = createTable(2 * SMALL_COUNT);
-        if (self->_table == NULL)
-            __CFRaiseNoMemory(self, selector, count + 1);
-        renumber(self);
+        self->_table = createOwnTable(self, selector);
+        self->_offset = 0;
+        self->_moved = 0;
     }
-    if (self->_table != NULL && !CFBasicHashTryReserve(self->_table, (CFIndex)count + 1))
-        __CFRaiseNoMemory(self, selector, count + 1);
+    if (self->_table != NULL) {
+        /* What noteMove will make of it. */
+        offset = self->_offset - (index < count - index ? 1 : 0);
+        if (!CFBasicHashTrySetValue(self->_table, (uintptr_t)object,
+                                    (uintptr_t)((long)index + offset), sameKey, false))
+            __CFRaiseNoMemory(self, selector, count + 1);
+    }
     if (!_CFArrayTryReplaceValues(self->_list, CFRangeMake((CFIndex)index, 0),
-                                  (const void **)&object, 1))
+                                  (const void **)&object, 1)) {
+        if (self->_table != NULL)
+            forget(self->_table, object);
         __CFRaiseNoMemory(self, selector, count + 1);
-    if (self->_table == NULL)
-        return;
-    if (index == 0 && count > 0)
-        self->_offset--;
-    setIndex(self, object, index);
+    }
+    if (self->_table != NULL)
+        noteMove(self, index, count - index, 1);
 }
 
 - (void)insertObject:(id)object atIndex:(NSUInteger)index
@@ -1053,7 +1120,7 @@ static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger in
         __CFRaiseNil(self, _cmd, "object");
     if (index > count)
         __CFRaiseIndex(self, _cmd, index, count);
-    if (FIND(object) == NSNotFound)
+    if (![self containsObject:object])
         insert(self, _cmd, object, index);
 }
 
@@ -1061,8 +1128,7 @@ static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger in
 {
     if (object == nil)
         __CFRaiseNil(self, _cmd, "object");
-    if (_table != NULL ? CFBasicHashFindBucket(_table, (uintptr_t)object).count == 0
-                       : FIND(object) == NSNotFound)
+    if (![self containsObject:object])
         insert(self, _cmd, object, COUNT);
 }
 
@@ -1072,18 +1138,20 @@ static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger in
 
     if (index >= count)
         __CFRaiseIndex(self, _cmd, index, count);
-    if (_table != NULL) {
-        CFBasicHashRemoveValue(_table, (uintptr_t)OBJECTS[index]);
-        if (index == 0)
-            _offset++;
-    }
-    /* To remove needs no memory. */
+    if (_table != NULL)
+        forget(_table, OBJECTS[index]);
+    id const object = [OBJECTS[index] retain];
+    /* To remove one needs no memory. */
     _CFArrayTryReplaceValues(_list, CFRangeMake((CFIndex)index, 1), NULL, 0);
+    if (_table != NULL)
+        noteMove(self, index, count - index - 1, -1);
+    /* Its -dealloc finds the set as it is now. */
+    [object release];
 }
 
 - (void)removeObject:(id)object
 {
-    NSUInteger const index = object == nil ? NSNotFound : findToChange(self, object);
+    NSUInteger const index = [self indexOfObject:object];
 
     if (index != NSNotFound)
         [self removeObjectAtIndex:index];
@@ -1095,30 +1163,31 @@ static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger in
         CFRelease(_table);
     _table = NULL;
     _offset = 0;
-    _strayed = 0;
+    _moved = 0;
     _CFArrayRemoveAllValues(_list);
 }
 
 - (void)replaceObjectAtIndex:(NSUInteger)index withObject:(id)object
 {
     NSUInteger const count = COUNT;
+    uintptr_t const value = (uintptr_t)((long)index + _offset);
     NSUInteger present;
 
     if (object == nil)
         __CFRaiseNil(self, _cmd, "object");
     if (index >= count)
         __CFRaiseIndex(self, _cmd, index, count);
-    present = findToChange(self, object);
+    present = FIND(object);
     /* An object that is at another index stays there. */
     if (present != NSNotFound && present != index)
         return;
-    if (_table != NULL) {
-        CFBasicHashRemoveValue(_table, (uintptr_t)OBJECTS[index]);
-        if (!CFBasicHashTrySetValue(_table, (uintptr_t)object, (uintptr_t)((long)index + _offset),
-                                    sameKey, true)) {
-            /* The table was as large before, so its memory is there. */
-            HALT;
-        }
+    if (_table != NULL && present == index) {
+        CFBasicHashReplaceValue(_table, (uintptr_t)object, value);
+    }
+    else if (_table != NULL) {
+        if (!CFBasicHashTrySetValue(_table, (uintptr_t)object, value, sameKey, true))
+            __CFRaiseNoMemory(self, _cmd, count + 1);
+        forget(_table, OBJECTS[index]);
     }
     _CFArrayTryReplaceValues(_list, CFRangeMake((CFIndex)index, 1), (const void **)&object, 1);
 }
@@ -1131,27 +1200,28 @@ static void insert(__NSOrderedSetM *self, SEL selector, id object, NSUInteger in
 
     if (first >= count || second >= count)
         __CFRaiseIndex(self, _cmd, first >= count ? first : second, count);
+    if (_table != NULL) {
+        CFBasicHashUpdateValue(_table, (uintptr_t)objects[first],
+                               (uintptr_t)((long)second + _offset));
+        CFBasicHashUpdateValue(_table, (uintptr_t)objects[second],
+                               (uintptr_t)((long)first + _offset));
+    }
     object = objects[first];
     objects[first] = objects[second];
     objects[second] = object;
     ++*_CFArrayGetMutationsPtr(_list);
-    if (_table != NULL) {
-        setIndex(self, objects[first], first);
-        setIndex(self, objects[second], second);
-    }
 }
 
-/* Leaves out the objects of the list `gone`, in one pass. */
+/* The set with this order, without the objects of the list `gone`, in one pass. */
 static void arrange(__NSOrderedSetM *self, id const *order, NSUInteger count, id const *gone,
                     NSUInteger goneCount)
 {
-    if (self->_table != NULL) {
-        for (NSUInteger i = 0; i < goneCount; i++)
-            CFBasicHashRemoveValue(self->_table, (uintptr_t)gone[i]);
-    }
-    /* The objects are released by the array, and find the set whole if they look. */
-    for (NSUInteger i = 0; i < goneCount; i++)
+    /* They are released when the set is whole, because a -dealloc can look at it. */
+    for (NSUInteger i = 0; i < goneCount; i++) {
+        if (self->_table != NULL)
+            forget(self->_table, gone[i]);
         [gone[i] retain];
+    }
     _CFArrayArrangeValues(self->_list, (const void **)order, (CFIndex)count, (const void **)gone,
                           (CFIndex)goneCount);
     renumber(self);
@@ -1177,9 +1247,10 @@ static void arrange(__NSOrderedSetM *self, id const *order, NSUInteger count, id
             order[kept++] = object;
         else
             gone[removed++] = object;
+        /* The test may have released the next one. */
+        if (*[self __mutations] != mutations)
+            __CFRaiseMutated(self);
     }
-    if (*[self __mutations] != mutations)
-        __CFRaiseMutated(self);
     if (removed > 0)
         arrange(self, order, kept, gone, removed);
 }
@@ -1195,57 +1266,113 @@ static void arrange(__NSOrderedSetM *self, id const *order, NSUInteger count, id
         [self removeAllObjects];
         return;
     }
-    if (_table != NULL) {
+    CF_OBJECT_LIST(gone, range.length);
+    [self getObjects:gone range:range];
+    for (NSUInteger i = 0; i < range.length; i++)
+        [gone[i] retain];
+    BOOL const removed = _CFArrayTryReplaceValues(
+        _list, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), NULL, 0);
+    if (removed && _table != NULL) {
         for (NSUInteger i = 0; i < range.length; i++)
-            CFBasicHashRemoveValue(_table, (uintptr_t)OBJECTS[range.location + i]);
-        if (range.location == 0)
-            _offset += (long)range.length;
+            forget(_table, gone[i]);
+        noteMove(self, range.location, count - NSMaxRange(range), -(long)range.length);
     }
-    _CFArrayTryReplaceValues(_list, CFRangeMake((CFIndex)range.location, (CFIndex)range.length),
-                             NULL, 0);
+    for (NSUInteger i = 0; i < range.length; i++)
+        [gone[i] release];
+    if (!removed)
+        __CFRaiseNoMemory(self, _cmd, range.length);
+}
+
+static void reverse(id *objects, NSUInteger count)
+{
+    for (NSUInteger i = 0; i < count / 2; i++) {
+        id const object = objects[i];
+
+        objects[i] = objects[count - 1 - i];
+        objects[count - 1 - i] = object;
+    }
+}
+
+/* Puts the last `added` objects of the list before the first `tail` ones. */
+static void rotate(id *objects, NSUInteger tail, NSUInteger added)
+{
+    if (tail == 0 || added == 0)
+        return;
+    reverse(objects, tail);
+    reverse(objects + tail, added);
+    reverse(objects, tail + added);
 }
 
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(id const *)objects count:(NSUInteger)count
 {
     NSUInteger const before = COUNT;
-    __NSOrderedSetM *result;
+    unsigned long const mutations = *[self __mutations];
 
     __CFCheckRange(self, _cmd, range, before);
     __CFCheckObjects(self, _cmd, objects, count);
     __CFCheckCapacity(self, _cmd, before - range.length + count);
     if (range.length == 0 && count == 0)
         return;
-    /* What stays goes into the table first, so that it wins over an equal new object. */
-    CF_OBJECT_LIST(all, before - range.length + count);
-    CF_OBJECT_LIST(added, count);
+    NSUInteger const kept = before - range.length;
     NSUInteger const tail = before - NSMaxRange(range);
-    NSUInteger addedCount = 0;
+    NSUInteger added = 0;
+    CFBasicHashRef table = NULL;
+    CF_OBJECT_LIST(gone, range.length);
+    CF_OBJECT_LIST(order, kept + count);
 
-    [self getObjects:all range:NSMakeRange(0, range.location)];
-    [self getObjects:all + range.location range:NSMakeRange(NSMaxRange(range), tail)];
-    memcpy(all + range.location + tail, objects, count * sizeof(id));
-    result = [createMutableWith(self, _cmd, all, before - range.length + count) autorelease];
-    /* Its order is the head, the tail, the new ones: the new ones go between the two. */
-    addedCount = [result count] - range.location - tail;
-    [result getObjects:added range:NSMakeRange(range.location + tail, addedCount)];
-    memmove(all + range.location + addedCount, all + range.location, tail * sizeof(id));
-    memcpy(all + range.location, added, addedCount * sizeof(id));
-    _CFArrayArrangeValues(result->_list, (const void **)all,
-                          (CFIndex)(range.location + addedCount + tail), NULL, 0);
-    renumber(result);
+    /* The new objects are at the end of the list until their number is known. */
+    [self getObjects:gone range:range];
+    [self getObjects:order range:NSMakeRange(0, range.location)];
+    [self getObjects:order + range.location range:NSMakeRange(NSMaxRange(range), tail)];
+    @try {
+        if (kept + count > SMALL_COUNT) {
+            table = createTable(kept + count);
+            if (table == NULL)
+                __CFRaiseNoMemory(self, _cmd, kept + count);
+        }
+        /* What stays goes into the table first, so that it wins over an equal new object. */
+        for (NSUInteger i = 0; i < kept + count; i++) {
+            BOOL const stays = i < kept;
+            id const object = stays ? order[i] : objects[i - kept];
+            BOOL isNew = YES;
 
-    /* The old storage goes with `result`. The change is counted in the storage that stays. */
-    unsigned long const mutations = *_CFArrayGetMutationsPtr(_list);
-    CFMutableArrayRef const list = _list;
-    CFBasicHashRef const table = _table;
-    _list = result->_list;
-    _table = result->_table;
-    _offset = 0;
-    _strayed = 0;
-    *_CFArrayGetMutationsPtr(_list) = mutations + 1;
-    ++*_CFArrayGetMutationsPtr(list);
-    result->_list = list;
-    result->_table = table;
+            if (table != NULL) {
+                CFIndex const entries = CFBasicHashGetCount(table);
+
+                CFBasicHashTrySetValue(table, (uintptr_t)object, i, sameKey, false);
+                isNew = CFBasicHashGetCount(table) != entries;
+            }
+            else if (!stays) {
+                isNew = find(self, order, kept + added, NULL, 0, object,
+                             _CFArrayGetMutationsPtr(_list)) == NSNotFound;
+            }
+            if (*[self __mutations] != mutations)
+                __CFRaiseMutated(self);
+            if (!stays && isNew)
+                order[kept + added++] = object;
+        }
+        if (!_CFArrayTryReserve(_list, (CFIndex)(kept + added)))
+            __CFRaiseNoMemory(self, _cmd, kept + added);
+        rotate(order + range.location, tail, added);
+    }
+    @catch (id exception) {
+        if (table != NULL)
+            CFRelease(table);
+        @throw;
+    }
+    /* From here on nothing can fail. An object can be in both lists. */
+    for (NSUInteger i = 0; i < added; i++)
+        [order[range.location + i] retain];
+    if (_table != NULL)
+        CFRelease(_table);
+    _table = NULL;
+    if (table != NULL && kept + added <= SMALL_COUNT)
+        CFRelease(table);
+    else
+        _table = table;
+    arrange(self, order, kept + added, NULL, 0);
+    for (NSUInteger i = 0; i < range.length; i++)
+        [gone[i] release];
 }
 
 - (void)sortRange:(NSRange)range
@@ -1253,14 +1380,12 @@ static void arrange(__NSOrderedSetM *self, id const *order, NSUInteger count, id
     usingComparator:(NSComparator)comparator
 {
     NSUInteger const count = COUNT;
-    unsigned long const mutations = *[self __mutations];
 
     __CFCheckRange(self, _cmd, range, count);
     CF_OBJECT_LIST(order, count);
     [self getObjects:order range:NSMakeRange(0, count)];
-    __CFSortObjects(self, _cmd, order + range.location, range.length, options, comparator);
-    if (*[self __mutations] != mutations)
-        __CFRaiseMutated(self);
+    __CFSortObjects(self, _cmd, order + range.location, range.length, options, comparator,
+                    [self __mutations]);
     arrange(self, order, count, NULL, 0);
 }
 

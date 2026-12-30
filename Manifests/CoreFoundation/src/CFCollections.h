@@ -186,9 +186,6 @@ static inline NSUInteger NSMaxRange(NSRange range)
 - (void)intersectSet:(NSSet *)other;
 @end
 
-/* An array that takes over the caller's references. It is autoreleased. */
-CF_PRIVATE NSArray *__CFArrayWithRetainedObjects(id const *objects, NSUInteger count);
-
 #pragma mark Storage of CoreFoundation's own
 
 CF_PRIVATE Boolean _CFArrayTryReserve(CFMutableArrayRef array, CFIndex count);
@@ -199,6 +196,7 @@ CF_PRIVATE void _CFArrayArrangeValues(CFMutableArrayRef array, const void **valu
                                       const void **gone, CFIndex goneCount);
 CF_PRIVATE Boolean _CFArrayIsMutable(CFArrayRef array);
 CF_PRIVATE Boolean _CFArrayHoldsObjects(CFArrayRef array);
+CF_PRIVATE Boolean _CFArrayValuesAreEqual(CFArrayRef array, const void *value1, const void *value2);
 CF_PRIVATE const void **_CFArrayGetValuesPtr(CFArrayRef array);
 CF_PRIVATE unsigned long *_CFArrayGetMutationsPtr(CFArrayRef array);
 CF_PRIVATE CFIndex _CFNonObjCArrayGetCount(CFArrayRef array);
@@ -296,6 +294,15 @@ extern Boolean _CFIsDeallocating(CFTypeRef cf);
         uintptr_t reserved;                                                                        \
     } name = {name##_class, 0}
 
+/* +alloc of a hidden class, whose name a program has from [object class]. An object that nobody
+   gave storage would have nothing to read, so it is what +alloc of the public class gives. */
+#define CF_ALLOC_GIVES(name)                                                                       \
+    +(id)allocWithZone : (struct _NSZone *)zone                                                    \
+    {                                                                                              \
+        (void)zone;                                                                                \
+        return (id) & (name);                                                                      \
+    }
+
 #pragma mark Exceptions
 
 /* The names as the runtime has them: a class for `receiver` and a method for `selector`. */
@@ -380,9 +387,25 @@ CF_PRIVATE void __CFFreeArguments(__CFArgumentList *list);
 /* The objects of any collection, in the order it enumerates them. They are not retained. */
 CF_PRIVATE NSUInteger __CFCopyOut(id<NSFastEnumeration> collection, id *objects, NSUInteger count);
 
-/* Sorts the pointers. Without memory it raises. */
+/* Sorts the pointers. Without memory it raises, and when `mutations` changes, because the objects
+   are not retained: a comparator that changes the collection it sorts may have released them. */
 CF_PRIVATE void __CFSortObjects(id receiver, SEL selector, id *objects, NSUInteger count,
-                                NSSortOptions options, NSComparator comparator);
+                                NSSortOptions options, NSComparator comparator,
+                                unsigned long const *mutations);
+
+/* Keeps the objects of a list until the pool is drained. A subclass of a program has no count of
+   its changes to look at, and may let go of an object as soon as its place has another. */
+CF_PRIVATE void __CFKeepObjects(id const *objects, NSUInteger count);
+
+/* What __mutations gave, to be compared after a call that can run any code. */
+CF_INLINE unsigned long __CFMutationCount(unsigned long const *mutations)
+{
+    return mutations == NULL ? 0 : *mutations;
+}
+
+/* A new object that there may have been no memory for; the second is autoreleased. */
+CF_PRIVATE id __CFCheckNew(CFTypeRef object, id receiver, SEL selector);
+CF_PRIVATE id __CFAutoreleaseNew(CFTypeRef object, id receiver, SEL selector);
 
 /* Where a comparator puts `object` in a sorted list, see indexOfObject:inSortedRange:... */
 CF_PRIVATE NSUInteger __CFSearchSorted(id receiver, SEL selector, id object, NSRange range,

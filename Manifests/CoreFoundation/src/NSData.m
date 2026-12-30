@@ -44,8 +44,10 @@ static id create(Class class, NSData *data)
     if ([class instancesRespondToSelector:@selector(initWithBytes:length:)])
         return [[class alloc] initWithBytes:[data bytes] length:length];
     if (class == [NSMutableData class])
-        return (id)CFDataCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFDataRef)data);
-    return (id)CFDataCreate(kCFAllocatorSystemDefault, [data bytes], (CFIndex)length);
+        return __CFCheckNew(CFDataCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFDataRef)data),
+                            data, @selector(mutableCopyWithZone:));
+    return __CFCheckNew(CFDataCreate(kCFAllocatorSystemDefault, [data bytes], (CFIndex)length),
+                        data, @selector(copyWithZone:));
 }
 
 #pragma mark NSData
@@ -130,9 +132,9 @@ static id create(Class class, NSData *data)
 {
     NSUInteger const length = [self length];
     uint8_t const *const bytes = [self bytes];
-    CFMutableStringRef const text = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
+    CFMutableStringRef const text = (CFMutableStringRef)__CFAutoreleaseNew(
+        CFStringCreateMutable(kCFAllocatorSystemDefault, 0), self, _cmd);
 
-    CFAutorelease(text);
     CFStringAppendFormat(text, NULL, CFSTR("{length = %lu, bytes = 0x"), (unsigned long)length);
     if (length <= 24) {
         for (NSUInteger i = 0; i < length; i++)
@@ -274,6 +276,12 @@ static void checkMutable(id self, SEL selector)
 
 CF_STORAGE_LIFECYCLE(_kCFRuntimeIDCFData)
 
+/* A program's [[object class] alloc] gets what NSMutableData gives. */
++ (id)allocWithZone:(struct _NSZone *)zone
+{
+    return (id)[NSMutableData allocWithZone:zone];
+}
+
 - (NSUInteger)length
 {
     return (NSUInteger)CFDataGetLength((CFDataRef)self);
@@ -306,7 +314,7 @@ CF_STORAGE_LIFECYCLE(_kCFRuntimeIDCFData)
 - (id)copyWithZone:(struct _NSZone *)zone
 {
     (void)zone;
-    return (id)CFDataCreateCopy(kCFAllocatorSystemDefault, (CFDataRef)self);
+    return __CFCheckNew(CFDataCreateCopy(kCFAllocatorSystemDefault, (CFDataRef)self), self, _cmd);
 }
 
 @end

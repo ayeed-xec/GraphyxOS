@@ -86,14 +86,21 @@ static id freeze(id dictionary)
     return __CFAsObjectOf(dictionary, [__NSDictionaryI class]);
 }
 
-static id createSingle(id receiver, SEL selector, id object, id key)
+static id createSingle(id receiver, SEL selector, id object, id key,
+                       uintptr_t (*makeKey)(uintptr_t))
 {
     __NSSingleEntryDictionaryI *const dictionary =
         class_createInstance([__NSSingleEntryDictionaryI class], 0);
 
     if (dictionary == nil)
         __CFRaiseNoMemory(receiver, selector, 1);
-    dictionary->_key = key;
+    @try {
+        dictionary->_key = (id)makeKey((uintptr_t)key);
+    }
+    @catch (id exception) {
+        [dictionary release];
+        @throw;
+    }
     dictionary->_object = [object retain];
     return dictionary;
 }
@@ -107,7 +114,7 @@ static id createDictionary(id receiver, SEL selector, id const *objects, id cons
     if (count == 0)
         return __NSDictionary0__;
     if (count == 1)
-        return createSingle(receiver, selector, objects[0], (id)makeKey((uintptr_t)keys[0]));
+        return createSingle(receiver, selector, objects[0], keys[0], makeKey);
     dictionary = createMutable(receiver, selector, count);
     @try {
         for (NSUInteger i = 0; i < count; i++) {
@@ -119,7 +126,7 @@ static id createDictionary(id receiver, SEL selector, id const *objects, id cons
             id key, object;
 
             [dictionary getObjects:&object andKeys:&key count:1];
-            single = createSingle(receiver, selector, object, [key retain]);
+            single = createSingle(receiver, selector, object, key, retainKey);
         }
     }
     @catch (id exception) {
@@ -141,7 +148,34 @@ static id createDictionaryFrom(id self, SEL _cmd, NSDictionary *other)
     CF_OBJECT_LIST(keys, count);
 
     [other getObjects:objects andKeys:keys count:count];
+    __CFCheckObjects(self, _cmd, keys, count);
+    __CFCheckObjects(self, _cmd, objects, count);
     return createDictionary(self, _cmd, objects, keys, count, retainKey);
+}
+
+static id createMutableFrom(id self, SEL _cmd, NSDictionary *other)
+{
+    NSUInteger const count = [other count];
+    CF_OBJECT_LIST(objects, count);
+    CF_OBJECT_LIST(keys, count);
+    id dictionary;
+
+    [other getObjects:objects andKeys:keys count:count];
+    __CFCheckObjects(self, _cmd, keys, count);
+    __CFCheckObjects(self, _cmd, objects, count);
+    dictionary = createMutable(self, _cmd, count);
+    @try {
+        for (NSUInteger i = 0; i < count; i++) {
+            if (!CFBasicHashTrySetValue(TABLE(dictionary), (uintptr_t)keys[i],
+                                        (uintptr_t)objects[i], retainKey, false))
+                __CFRaiseNoMemory(self, _cmd, count);
+        }
+    }
+    @catch (id exception) {
+        [dictionary release];
+        @throw;
+    }
+    return dictionary;
 }
 
 /* The same table in one step, if it is not much larger than its entries. */
@@ -165,6 +199,45 @@ static BOOL cannotChange(NSDictionary *dictionary)
 
     return class == [__NSDictionaryI class] || class == [__NSSingleEntryDictionaryI class] ||
            class == [__NSDictionary0 class];
+}
+
+#pragma mark Tables that a CF function made
+
+static BOOL holdsObjects(id self)
+{
+    CFBasicHashCallbacks const callBacks = __CFBasicHashGetCallbacks(self);
+
+    return callBacks.equateKeys ==
+               (Boolean(*)(uintptr_t, uintptr_t))kCFTypeDictionaryKeyCallBacks.equal &&
+           callBacks.equateValues ==
+               (Boolean(*)(uintptr_t, uintptr_t))kCFTypeDictionaryValueCallBacks.equal;
+}
+
+static BOOL sameCallbacks(id first, id second)
+{
+    CFBasicHashCallbacks const mine = __CFBasicHashGetCallbacks(first);
+    CFBasicHashCallbacks const theirs = __CFBasicHashGetCallbacks(second);
+
+    return mine.equateKeys == theirs.equateKeys && mine.equateValues == theirs.equateValues &&
+           mine.hashKey == theirs.hashKey;
+}
+
+/* Whether one of the two has values that need not be objects: only callbacks know what they are. */
+static BOOL holdOther(NSDictionary *first, NSDictionary *second)
+{
+    Class const made = [__NSCFDictionary class];
+
+    return (object_getClass(first) == made && !holdsObjects(first)) ||
+           (object_getClass(second) == made && !holdsObjects(second));
+}
+
+/* Such a table is equal only to one with the same callbacks. */
+static BOOL sameTables(id first, id second)
+{
+    Class const made = [__NSCFDictionary class];
+
+    return object_getClass(first) == made && object_getClass(second) == made &&
+           sameCallbacks(first, second) && _CFNonObjCEqual(first, second);
 }
 
 #pragma mark NSDictionary
@@ -256,7 +329,7 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
     (void)objects;
     (void)keys;
     (void)count;
-    __CFRaiseNotConcrete(self, _cmd);
+    __CFRaiseNotConcrete([self autorelease], _cmd);
 }
 
 - (id)initWithObjectsAndKeys:(id)first, ...
@@ -409,6 +482,13 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
         if (++i == count)
             return;
     }
+    /* A subclass can have fewer than its -count says. */
+    for (; i < count; i++) {
+        if (keys != NULL)
+            keys[i] = nil;
+        if (objects != NULL)
+            objects[i] = nil;
+    }
 }
 
 - (NSArray *)allKeys
@@ -558,15 +638,26 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
     CF_OBJECT_LIST(keys, count);
     CF_OBJECT_LIST(order, count);
     id *const objectList = objects, *const orderList = order;
+    unsigned long const *const mutations = [self __mutations];
+    unsigned long const start = __CFMutationCount(mutations);
 
     if (comparator == NULL)
         __CFRaiseNil(self, _cmd, "comparator");
     [self getObjects:objects andKeys:keys count:count];
+    if (mutations == NULL) {
+        __CFKeepObjects(objects, count);
+        __CFKeepObjects(keys, count);
+    }
     for (NSUInteger i = 0; i < count; i++)
         ((CFIndex *)orderList)[i] = (CFIndex)i;
     if (!_CFTrySortValues((CFIndex *)orderList, (CFIndex)count, options,
                           ^CFComparisonResult(CFIndex first, CFIndex second) {
-                            return comparator(objectList[first], objectList[second]);
+                            NSComparisonResult const result =
+                                comparator(objectList[first], objectList[second]);
+
+                            if (__CFMutationCount(mutations) != start)
+                                __CFRaiseMutated(self);
+                            return result;
                           }))
         __CFRaiseNoMemory(self, _cmd, count);
     for (NSUInteger i = 0; i < count; i++)
@@ -611,6 +702,8 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
         return YES;
     if (other == nil || [other count] != [self count])
         return NO;
+    if (holdOther(self, other))
+        return sameTables(self, other);
     [self enumerateKeysAndObjectsUsingBlock:^(id key, id object, BOOL *stop) {
       id const theirs = [other objectForKey:key];
 
@@ -662,25 +755,30 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
 {
     NSUInteger const count = [self count];
     CF_OBJECT_LIST(keys, count);
-    CFMutableStringRef const text = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
+    CFMutableStringRef const text = (CFMutableStringRef)__CFAutoreleaseNew(
+        CFStringCreateMutable(kCFAllocatorSystemDefault, 0), self, _cmd);
     BOOL allStrings = YES;
 
-    CFAutorelease(text);
     [self getObjects:NULL andKeys:keys count:count];
+    /* The text of an object can be made by any code. */
+    __CFKeepObjects(keys, count);
     for (NSUInteger i = 0; i < count && allStrings; i++)
         allStrings = CFGetTypeID(keys[i]) == _kCFRuntimeIDCFString;
     if (allStrings)
-        __CFSortObjects(self, _cmd, keys, count, NSSortStable,
-                        ^NSComparisonResult(id first, id second) {
-                          return CFStringCompare((CFStringRef)first, (CFStringRef)second, 0);
-                        });
+        __CFSortObjects(
+            self, _cmd, keys, count, NSSortStable,
+            ^NSComparisonResult(id first, id second) {
+              return CFStringCompare((CFStringRef)first, (CFStringRef)second, 0);
+            },
+            NULL);
     __CFAppendIndent(text, level);
     CFStringAppend(text, CFSTR("{\n"));
     for (NSUInteger i = 0; i < count; i++) {
         __CFAppendIndent(text, level + 1);
         __CFAppendObject(text, keys[i], locale, level + 1);
         CFStringAppend(text, CFSTR(" = "));
-        __CFAppendObject(text, [self objectForKey:keys[i]], locale, level + 1);
+        __CFAppendObject(text, [[[self objectForKey:keys[i]] retain] autorelease], locale,
+                         level + 1);
         CFStringAppend(text, CFSTR(";\n"));
     }
     __CFAppendIndent(text, level);
@@ -693,12 +791,12 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
 - (id)valueForKey:(NSString *)key
 {
     if (key != nil && CFStringHasPrefix((CFStringRef)key, CFSTR("@"))) {
-        CFStringRef const name =
-            CFStringCreateWithSubstring(kCFAllocatorSystemDefault, (CFStringRef)key,
-                                        CFRangeMake(1, CFStringGetLength((CFStringRef)key) - 1));
+        CFRange const rest = CFRangeMake(1, CFStringGetLength((CFStringRef)key) - 1);
 
-        CFAutorelease(name);
-        return [super valueForKey:(NSString *)name];
+        return [super
+            valueForKey:__CFAutoreleaseNew(CFStringCreateWithSubstring(kCFAllocatorSystemDefault,
+                                                                       (CFStringRef)key, rest),
+                                           self, _cmd)];
     }
     return [self objectForKey:key];
 }
@@ -724,14 +822,15 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
 - (id)initWithCapacity:(NSUInteger)capacity
 {
     __CFCheckCapacity(self, _cmd, capacity);
-    return [self init];
+    /* Not self: a subclass may have an -init that calls this. */
+    return [super init];
 }
 
 - (id)initWithObjects:(id const *)objects forKeys:(id const *)keys count:(NSUInteger)count
 {
     __CFCheckObjects(self, _cmd, objects, count);
     __CFCheckObjects(self, _cmd, keys, count);
-    self = [self initWithCapacity:count];
+    self = [self init];
     for (NSUInteger i = 0; self != nil && i < count; i++) {
         if ([self objectForKey:keys[i]] == nil)
             [self setObject:objects[i] forKey:keys[i]];
@@ -816,6 +915,7 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
     CF_OBJECT_LIST(keys, count);
 
     [self getObjects:NULL andKeys:keys count:count];
+    __CFKeepObjects(keys, count);
     for (NSUInteger i = 0; i < count; i++)
         [self removeObjectForKey:keys[i]];
 }
@@ -831,6 +931,8 @@ static void splitPairs(__CFArgumentList *list, __CFArgumentList *keys, id receiv
 #pragma mark None
 
 @implementation __NSDictionary0
+
+CF_ALLOC_GIVES(placeholder)
 
 CF_STATIC_LIFECYCLE
 
@@ -866,6 +968,8 @@ CF_STATIC_LIFECYCLE
 #pragma mark One
 
 @implementation __NSSingleEntryDictionaryI
+
+CF_ALLOC_GIVES(placeholder)
 
 - (void)dealloc
 {
@@ -915,6 +1019,8 @@ CF_STATIC_LIFECYCLE
 
 @implementation __NSDictionaryI
 
+CF_ALLOC_GIVES(placeholder)
+
 #include "NSDictionaryStorage.inc"
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -956,6 +1062,8 @@ static void setEntry(id self, SEL selector, id object, id key, uintptr_t (*makeK
 
 @implementation __NSDictionaryM
 
+CF_ALLOC_GIVES(mutablePlaceholder)
+
 #include "NSDictionaryStorage.inc"
 
 - (void)setObject:(id)object forKey:(id)key
@@ -985,6 +1093,16 @@ static void setEntry(id self, SEL selector, id object, id key, uintptr_t (*makeK
     CFBasicHashRemoveAllValues(TABLE(self));
 }
 
+- (void)setDictionary:(NSDictionary *)other
+{
+    if (other == self)
+        return;
+    /* The old entries go with it, when the new ones are in their place. */
+    id const entries = createMutableFrom(self, _cmd, other);
+    CFBasicHashExchangeContents(TABLE(self), TABLE(entries));
+    [entries release];
+}
+
 - (id)copyWithZone:(struct _NSZone *)zone
 {
     CFBasicHashRef const table = [self count] < 2 ? NULL : copyTable(self, _cmd);
@@ -1006,17 +1124,16 @@ static void setEntry(id self, SEL selector, id object, id key, uintptr_t (*makeK
 
 #pragma mark A dictionary that a CF function made
 
-static BOOL holdsObjects(id self)
+/* Whether the dictionary releases its keys, so that it can be given a copy. */
+static BOOL ownsKeys(id self)
 {
-    CFBasicHashCallbacks const callBacks = __CFBasicHashGetCallbacks(self);
-
-    return callBacks.equateKeys ==
-               (Boolean(*)(uintptr_t, uintptr_t))kCFTypeDictionaryKeyCallBacks.equal &&
-           callBacks.equateValues ==
-               (Boolean(*)(uintptr_t, uintptr_t))kCFTypeDictionaryValueCallBacks.equal;
+    return __CFBasicHashGetCallbacks(self).releaseKey ==
+           (void (*)(CFAllocatorRef, uintptr_t))kCFTypeDictionaryKeyCallBacks.release;
 }
 
 @implementation __NSCFDictionary
+
+CF_ALLOC_GIVES(mutablePlaceholder)
 
 #include "NSDictionaryStorage.inc"
 
@@ -1031,8 +1148,7 @@ static void checkMutable(id self, SEL selector)
 - (void)setObject:(id)object forKey:(id)key
 {
     checkMutable(self, _cmd);
-    checkEntry(self, _cmd, object, key);
-    if (holdsObjects(self))
+    if (holdsObjects(self) && ownsKeys(self))
         setEntry(self, _cmd, object, key, copyKey, YES);
     else
         CFBasicHashSetValue(TABLE(self), (uintptr_t)key, (uintptr_t)object);
@@ -1052,18 +1168,11 @@ static void checkMutable(id self, SEL selector)
     CFBasicHashRemoveAllValues(TABLE(self));
 }
 
-- (BOOL)isEqual:(id)other
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level
 {
     if (holdsObjects(self))
-        return [super isEqual:other];
-    return other != nil && _CFNonObjCEqual(self, other);
-}
-
-- (NSString *)description
-{
-    if (holdsObjects(self))
-        return [super description];
-    return (NSString *)CFAutorelease(CFCopyDescription(self));
+        return [super descriptionWithLocale:locale indent:level];
+    return __CFAutoreleaseNew(CFCopyDescription(self), self, _cmd);
 }
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -1072,7 +1181,8 @@ static void checkMutable(id self, SEL selector)
     if (!CFBasicHashIsMutable(TABLE(self)))
         return [self retain];
     if (!holdsObjects(self))
-        return (id)CFDictionaryCreateCopy(kCFAllocatorSystemDefault, (CFDictionaryRef)self);
+        return __CFCheckNew(
+            CFDictionaryCreateCopy(kCFAllocatorSystemDefault, (CFDictionaryRef)self), self, _cmd);
     return createDictionaryFrom(self, _cmd, self);
 }
 
@@ -1080,7 +1190,9 @@ static void checkMutable(id self, SEL selector)
 {
     if (holdsObjects(self))
         return [super mutableCopyWithZone:zone];
-    return (id)CFDictionaryCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFDictionaryRef)self);
+    return __CFCheckNew(
+        CFDictionaryCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFDictionaryRef)self), self,
+        _cmd);
 }
 
 @end
@@ -1162,8 +1274,12 @@ CF_STATIC_LIFECYCLE
 
 - (id)initWithDictionary:(NSDictionary *)other copyItems:(BOOL)copy
 {
-    if (copy || self != (id)&placeholder)
-        return [super initWithDictionary:other copyItems:copy];
+    if (copy)
+        return [super initWithDictionary:other copyItems:YES];
+    /* The keys of a dictionary were copied when they went into it, and a CFDictionary can have keys
+       without a copy method. */
+    if (self != (id)&placeholder)
+        return createMutableFrom(self, _cmd, other);
     return cannotChange(other) ? [other retain] : createDictionaryFrom(self, _cmd, other);
 }
 

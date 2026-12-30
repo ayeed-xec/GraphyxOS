@@ -765,8 +765,8 @@ Constant strings use clang's 32-byte CFString constant layout
 not built in F1a: the pinned `llvmorg-21.1.6` clang does not emit them and their
 layout has not been measured on a Mac; they stay out of headers, sources and exports
 until the `foundation/values` probe records the layout. Constant arrays and
-dictionaries use `NSConstantArray` and `NSConstantDictionary` in CoreFoundation (F1b
-for the collection class implementations). The layout source is
+dictionaries are `NSConstantArray` and `NSConstantDictionary` in CoreFoundation and are
+left out for the same reason (ADR-498). The layout source is
 `clang/lib/CodeGen/CGObjCMac.cpp`, `CGObjCCommonMac::GenerateConstantObject`
 (llvm-project commit `154d2267b897`); number/array/dictionary constants remain an
 open point, with the probes recording the class and first words on macOS.
@@ -855,7 +855,8 @@ their own: the documentation allows any object as the key set and only promises 
 ### Growth, hashing and mutation
 
 - An `__NSArrayM` grows as `CFArray` does: a deque of doubled capacity, so an insertion or a
-  removal moves the shorter side and one at either end moves nothing.
+  removal moves the shorter side and one at either end moves nothing. When the shorter side has
+  no room, the free room is shared out again; the deque grows once less than a 32nd is free.
 - A dictionary and a set grow through `CFBasicHash`'s table of primes, at a load below 0.62
   above the smallest sizes, and shrink again.
 - A key's hash is `CFHash`, equality `CFEqual`; both reach `-hash` and `-isEqual:` of an object.
@@ -915,7 +916,7 @@ retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` r
 | nil object or key for a dictionary | `NSInvalidArgumentException` | `*** -[__NSDictionaryM setObject:forKey:]: object cannot be nil (key: k)`, `key cannot be nil` (assumed) |
 | a mutating message to an immutable CF object | `NSInternalInconsistencyException` | `-[__NSCFArray addObject:]: mutating method sent to immutable object` (assumed) |
 | a capacity or a count that no memory holds | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithCapacity:]: capacity (N) is ridiculous` (assumed) |
-| no memory | `NSMallocException` | `*** -[class selector]: no memory for N bytes` (assumed) |
+| no memory | `NSMallocException` | `*** -[class selector]: no memory for N objects`, or `bytes` for data (assumed) |
 
 `objectForKey:nil` gives nil (measured). When an exception ends a mutating method the
 collection is as it was before.

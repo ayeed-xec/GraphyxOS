@@ -116,6 +116,7 @@ static id createSetFrom(id self, SEL _cmd, NSSet *other)
     CF_OBJECT_LIST(objects, count);
 
     [other getObjects:objects];
+    __CFCheckObjects(self, _cmd, objects, count);
     return createSet(self, _cmd, objects, count);
 }
 
@@ -139,6 +140,41 @@ static BOOL cannotChange(NSSet *set)
     Class const class = object_getClass(set);
 
     return class == [__NSSetI class] || class == [__NSSingleObjectSetI class];
+}
+
+#pragma mark Tables that a CF function made
+
+static BOOL holdsObjects(id self)
+{
+    return __CFBasicHashGetCallbacks(self).equateKeys ==
+           (Boolean(*)(uintptr_t, uintptr_t))kCFTypeSetCallBacks.equal;
+}
+
+static BOOL sameCallbacks(id first, id second)
+{
+    CFBasicHashCallbacks const mine = __CFBasicHashGetCallbacks(first);
+    CFBasicHashCallbacks const theirs = __CFBasicHashGetCallbacks(second);
+
+    return mine.equateKeys == theirs.equateKeys && mine.equateValues == theirs.equateValues &&
+           mine.hashKey == theirs.hashKey;
+}
+
+/* Whether one of the two has values that need not be objects: only callbacks know what they are. */
+static BOOL holdOther(NSSet *first, NSSet *second)
+{
+    Class const made = [__NSCFSet class];
+
+    return (object_getClass(first) == made && !holdsObjects(first)) ||
+           (object_getClass(second) == made && !holdsObjects(second));
+}
+
+/* Such a table is equal only to one with the same callbacks. */
+static BOOL sameTables(id first, id second)
+{
+    Class const made = [__NSCFSet class];
+
+    return object_getClass(first) == made && object_getClass(second) == made &&
+           sameCallbacks(first, second) && _CFNonObjCEqual(first, second);
 }
 
 #pragma mark NSSet
@@ -199,7 +235,7 @@ static BOOL cannotChange(NSSet *set)
 {
     (void)objects;
     (void)count;
-    __CFRaiseNotConcrete(self, _cmd);
+    __CFRaiseNotConcrete([self autorelease], _cmd);
 }
 
 - (id)initWithObjects:(id)first, ...
@@ -420,8 +456,11 @@ static BOOL cannotChange(NSSet *set)
 
 - (BOOL)isEqualToSet:(NSSet *)other
 {
-    return other == self ||
-           (other != nil && [other count] == [self count] && [self isSubsetOfSet:other]);
+    if (other == self)
+        return YES;
+    if (other == nil || [other count] != [self count])
+        return NO;
+    return holdOther(self, other) ? sameTables(self, other) : [self isSubsetOfSet:other];
 }
 
 - (BOOL)isSubsetOfSet:(NSSet *)other
@@ -475,6 +514,7 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
     CF_OBJECT_LIST(objects, count + more);
     [self getObjects:objects];
     __CFCopyOut(others, objects + count, more);
+    __CFCheckObjects(self, _cmd, objects, count + more);
     return [createSet(self, _cmd, objects, count + more) autorelease];
 }
 
@@ -547,13 +587,14 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 - (id)initWithCapacity:(NSUInteger)capacity
 {
     __CFCheckCapacity(self, _cmd, capacity);
-    return [self init];
+    /* Not self: a subclass may have an -init that calls this. */
+    return [super init];
 }
 
 - (id)initWithObjects:(id const *)objects count:(NSUInteger)count
 {
     __CFCheckObjects(self, _cmd, objects, count);
-    self = [self initWithCapacity:count];
+    self = [self init];
     for (NSUInteger i = 0; self != nil && i < count; i++)
         [self addObject:objects[i]];
     return self;
@@ -621,14 +662,26 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 {
     NSUInteger const count = [self count];
     CF_OBJECT_LIST(objects, count);
+    unsigned long const *const mutations = [self __mutations];
+    unsigned long const start = __CFMutationCount(mutations);
+    NSUInteger gone = 0;
 
     if (other == self)
         return;
     [self getObjects:objects];
+    if (mutations == NULL)
+        __CFKeepObjects(objects, count);
+    /* The other set can run any code, so all questions come before the first change. */
     for (NSUInteger i = 0; i < count; i++) {
-        if (![other containsObject:objects[i]])
-            [self removeObject:objects[i]];
+        BOOL const stays = [other containsObject:objects[i]];
+
+        if (__CFMutationCount(mutations) != start)
+            __CFRaiseMutated(self);
+        if (!stays)
+            objects[gone++] = objects[i];
     }
+    for (NSUInteger i = 0; i < gone; i++)
+        [self removeObject:objects[i]];
 }
 
 - (void)setSet:(NSSet *)other
@@ -647,6 +700,7 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
     CF_OBJECT_LIST(objects, count);
 
     [self getObjects:objects];
+    __CFKeepObjects(objects, count);
     for (NSUInteger i = 0; i < count; i++)
         [self removeObject:objects[i]];
 }
@@ -656,6 +710,8 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 #pragma mark One
 
 @implementation __NSSingleObjectSetI
+
+CF_ALLOC_GIVES(placeholder)
 
 - (void)dealloc
 {
@@ -699,6 +755,8 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 
 @implementation __NSSetI
 
+CF_ALLOC_GIVES(placeholder)
+
 #include "NSSetStorage.inc"
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -722,6 +780,8 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 
 @implementation __NSSetM
 
+CF_ALLOC_GIVES(mutablePlaceholder)
+
 #include "NSSetStorage.inc"
 
 - (void)addObject:(id)object
@@ -742,6 +802,16 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 - (void)removeAllObjects
 {
     CFBasicHashRemoveAllValues(TABLE(self));
+}
+
+- (void)setSet:(NSSet *)other
+{
+    if (other == self)
+        return;
+    /* The old objects go with it, when the new ones are in their place. */
+    id const objects = [[NSMutableSet alloc] initWithSet:other copyItems:NO];
+    CFBasicHashExchangeContents(TABLE(self), TABLE(objects));
+    [objects release];
 }
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -765,13 +835,9 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 
 #pragma mark A set that a CF function made
 
-static BOOL holdsObjects(id self)
-{
-    return __CFBasicHashGetCallbacks(self).equateKeys ==
-           (Boolean(*)(uintptr_t, uintptr_t))kCFTypeSetCallBacks.equal;
-}
-
 @implementation __NSCFSet
+
+CF_ALLOC_GIVES(mutablePlaceholder)
 
 #include "NSSetStorage.inc"
 
@@ -804,18 +870,11 @@ static void checkMutable(id self, SEL selector)
     CFBasicHashRemoveAllValues(TABLE(self));
 }
 
-- (BOOL)isEqual:(id)other
+- (NSString *)descriptionWithLocale:(id)locale
 {
     if (holdsObjects(self))
-        return [super isEqual:other];
-    return other != nil && _CFNonObjCEqual(self, other);
-}
-
-- (NSString *)description
-{
-    if (holdsObjects(self))
-        return [super description];
-    return (NSString *)CFAutorelease(CFCopyDescription(self));
+        return [super descriptionWithLocale:locale];
+    return __CFAutoreleaseNew(CFCopyDescription(self), self, _cmd);
 }
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -824,7 +883,7 @@ static void checkMutable(id self, SEL selector)
     if (!CFBasicHashIsMutable(TABLE(self)))
         return [self retain];
     if (!holdsObjects(self))
-        return (id)CFSetCreateCopy(kCFAllocatorSystemDefault, (CFSetRef)self);
+        return __CFCheckNew(CFSetCreateCopy(kCFAllocatorSystemDefault, (CFSetRef)self), self, _cmd);
     return createSetFrom(self, _cmd, self);
 }
 
@@ -832,7 +891,8 @@ static void checkMutable(id self, SEL selector)
 {
     if (holdsObjects(self))
         return [super mutableCopyWithZone:zone];
-    return (id)CFSetCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFSetRef)self);
+    return __CFCheckNew(CFSetCreateMutableCopy(kCFAllocatorSystemDefault, 0, (CFSetRef)self), self,
+                        _cmd);
 }
 
 @end

@@ -67,7 +67,7 @@ static NSArray *singleObjectArray(id receiver, SEL selector, id object)
 
     if (array == nil)
         __CFRaiseNoMemory(receiver, selector, 1);
-    array->_object = object;
+    array->_object = [object retain];
     return array;
 }
 
@@ -79,7 +79,7 @@ static id createArray(id receiver, SEL selector, id const *objects, NSUInteger c
     if (count == 0)
         return __NSArray0__;
     if (count == 1)
-        return singleObjectArray(receiver, selector, [objects[0] retain]);
+        return singleObjectArray(receiver, selector, objects[0]);
     array = allocateArray(receiver, selector, count);
     for (NSUInteger i = 0; i < count; i++)
         array->_objects[i] = [objects[i] retain];
@@ -87,18 +87,32 @@ static id createArray(id receiver, SEL selector, id const *objects, NSUInteger c
     return array;
 }
 
-NSArray *__CFArrayWithRetainedObjects(id const *objects, NSUInteger count)
+/* Copies objects of any array to their places in a new one, and gives the new one up if the class
+   of `other` raises. They are retained when all are there. */
+static void fillPlaces(__NSArrayI *array, NSUInteger place, NSArray *other, NSRange range)
 {
-    __NSArrayI *array;
+    id const *const objects = [other __contiguousObjects];
 
-    if (count == 0)
-        return __NSArray0__;
-    if (count == 1)
-        return [singleObjectArray([NSArray class], @selector(array), objects[0]) autorelease];
-    array = allocateArray([NSArray class], @selector(array), count);
-    memcpy(array->_objects, objects, count * sizeof(id));
+    if (objects != NULL && NSMaxRange(range) <= [other count]) {
+        memcpy(array->_objects + place, objects + range.location, range.length * sizeof(id));
+        return;
+    }
+    @try {
+        [other getObjects:array->_objects + place range:range];
+    }
+    @catch (...) {
+        [array release];
+        @throw;
+    }
+}
+
+/* Retains all the objects, which are an array's own from then on. */
+static id fillEnd(__NSArrayI *array, NSUInteger count)
+{
+    for (NSUInteger i = 0; i < count; i++)
+        [array->_objects[i] retain];
     array->_count = count;
-    return [array autorelease];
+    return array;
 }
 
 /* The objects of another array, which may be of any class. */
@@ -112,11 +126,8 @@ static id createArrayFrom(id receiver, SEL selector, NSArray *other)
         return createArray(receiver, selector, &object, count);
     }
     array = allocateArray(receiver, selector, count);
-    [other getObjects:array->_objects range:NSMakeRange(0, count)];
-    for (NSUInteger i = 0; i < count; i++)
-        [array->_objects[i] retain];
-    array->_count = count;
-    return array;
+    fillPlaces(array, 0, other, NSMakeRange(0, count));
+    return fillEnd(array, count);
 }
 
 static BOOL cannotChange(NSArray *array)
@@ -203,8 +214,7 @@ static NSUInteger likelyCapacity(NSUInteger capacity)
 {
     (void)objects;
     (void)count;
-    [self release];
-    __CFRaiseNotConcrete(self, _cmd);
+    __CFRaiseNotConcrete([self autorelease], _cmd);
 }
 
 - (id)initWithObjects:(id)first, ...
@@ -306,6 +316,8 @@ static NSUInteger likelyCapacity(NSUInteger capacity)
 static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, BOOL identical)
 {
     id const *const objects = [self __contiguousObjects];
+    unsigned long const *const mutations = [self __mutations];
+    unsigned long const start = __CFMutationCount(mutations);
     NSUInteger const end = NSMaxRange(range);
 
     __CFCheckRange(self, selector, range, [self count]);
@@ -315,6 +327,8 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
         id const candidate = OBJECT_AT(self, objects, i);
         if (candidate == object || (!identical && [object isEqual:candidate]))
             return i;
+        if (__CFMutationCount(mutations) != start)
+            __CFRaiseMutated(self);
     }
     return NSNotFound;
 }
@@ -439,6 +453,21 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
 
 #pragma mark Comparison
 
+/* Whether the array is a CFArray. */
+static BOOL isStorage(NSArray *array)
+{
+    Class const class = object_getClass(array);
+
+    return class == [__NSCFArray class] || class == [__NSArrayM class];
+}
+
+/* Whether it holds values that need not be objects: only its callbacks know what they are. */
+static BOOL holdsOther(NSArray *array)
+{
+    return object_getClass(array) == [__NSCFArray class] &&
+           !_CFArrayHoldsObjects((CFArrayRef)array);
+}
+
 - (BOOL)isEqual:(id)other
 {
     return other == self ||
@@ -455,14 +484,25 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
     NSUInteger const count = [self count];
     id const *const mine = [self __contiguousObjects];
     id const *const theirs = [other __contiguousObjects];
+    unsigned long const *const myMutations = [self __mutations];
+    unsigned long const *const theirMutations = [other __mutations];
+    unsigned long const myStart = __CFMutationCount(myMutations);
+    unsigned long const theirStart = __CFMutationCount(theirMutations);
 
     if (other == self)
         return YES;
     if (other == nil || [other count] != count)
         return NO;
+    if (holdsOther(self) || holdsOther(other))
+        return isStorage(self) && isStorage(other) &&
+               (holdsOther(other) ? _CFNonObjCEqual(self, other) : _CFNonObjCEqual(other, self));
     for (NSUInteger i = 0; i < count; i++) {
         if (!__CFObjectsEqual(OBJECT_AT(self, mine, i), OBJECT_AT(other, theirs, i)))
             return NO;
+        if (__CFMutationCount(myMutations) != myStart)
+            __CFRaiseMutated(self);
+        if (__CFMutationCount(theirMutations) != theirStart)
+            __CFRaiseMutated(other);
     }
     return YES;
 }
@@ -496,12 +536,9 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
     if (count == 0)
         return [createArray(self, _cmd, &object, 1) autorelease];
     array = allocateArray(self, _cmd, count + 1);
-    [self getObjects:array->_objects range:NSMakeRange(0, count)];
+    fillPlaces(array, 0, self, NSMakeRange(0, count));
     array->_objects[count] = object;
-    for (NSUInteger i = 0; i <= count; i++)
-        [array->_objects[i] retain];
-    array->_count = count + 1;
-    return [array autorelease];
+    return [fillEnd(array, count + 1) autorelease];
 }
 
 - (NSArray *)arrayByAddingObjectsFromArray:(NSArray *)other
@@ -514,12 +551,9 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
     if (count + more == 1)
         return [createArrayFrom(self, _cmd, other) autorelease];
     array = allocateArray(self, _cmd, count + more);
-    [self getObjects:array->_objects range:NSMakeRange(0, count)];
-    [other getObjects:array->_objects + count range:NSMakeRange(0, more)];
-    for (NSUInteger i = 0; i < count + more; i++)
-        [array->_objects[i] retain];
-    array->_count = count + more;
-    return [array autorelease];
+    fillPlaces(array, 0, self, NSMakeRange(0, count));
+    fillPlaces(array, count, other, NSMakeRange(0, more));
+    return [fillEnd(array, count + more) autorelease];
 }
 
 - (NSArray *)subarrayWithRange:(NSRange)range
@@ -532,11 +566,8 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
         return [createArray(self, _cmd, &object, range.length) autorelease];
     }
     array = allocateArray(self, _cmd, range.length);
-    [self getObjects:array->_objects range:range];
-    for (NSUInteger i = 0; i < range.length; i++)
-        [array->_objects[i] retain];
-    array->_count = range.length;
-    return [array autorelease];
+    fillPlaces(array, 0, self, range);
+    return [fillEnd(array, range.length) autorelease];
 }
 
 - (NSArray *)sortedArrayWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator
@@ -545,7 +576,9 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
     CF_OBJECT_LIST(objects, count);
 
     [self getObjects:objects range:NSMakeRange(0, count)];
-    __CFSortObjects(self, _cmd, objects, count, options, comparator);
+    if ([self __mutations] == NULL)
+        __CFKeepObjects(objects, count);
+    __CFSortObjects(self, _cmd, objects, count, options, comparator, [self __mutations]);
     return [createArray(self, _cmd, objects, count) autorelease];
 }
 
@@ -568,7 +601,7 @@ static NSUInteger search(NSArray *self, SEL selector, id object, NSRange range, 
    needs no hint and the one it gives is empty. */
 - (NSData *)sortedArrayHint
 {
-    return (NSData *)CFAutorelease(CFDataCreate(kCFAllocatorSystemDefault, NULL, 0));
+    return __CFAutoreleaseNew(CFDataCreate(kCFAllocatorSystemDefault, NULL, 0), self, _cmd);
 }
 
 - (NSArray *)sortedArrayUsingFunction:(NSComparisonFunction)function
@@ -603,10 +636,10 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 
 - (NSString *)componentsJoinedByString:(NSString *)separator
 {
-    CFMutableStringRef const text = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
+    CFMutableStringRef const text = (CFMutableStringRef)__CFAutoreleaseNew(
+        CFStringCreateMutable(kCFAllocatorSystemDefault, 0), self, _cmd);
     BOOL first = YES;
 
-    CFAutorelease(text);
     for (id object in self) {
         CFStringRef const part = (CFStringRef)[object description];
 
@@ -616,7 +649,7 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
             CFStringAppend(text, part);
         first = NO;
     }
-    return (NSString *)CFAutorelease(CFStringCreateCopy(kCFAllocatorSystemDefault, text));
+    return __CFAutoreleaseNew(CFStringCreateCopy(kCFAllocatorSystemDefault, text), self, _cmd);
 }
 
 - (NSString *)description
@@ -668,13 +701,14 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 - (id)initWithCapacity:(NSUInteger)capacity
 {
     __CFCheckCapacity(self, _cmd, capacity);
-    return [self init];
+    /* Not self: a subclass may have an -init that calls this. */
+    return [super init];
 }
 
 - (id)initWithObjects:(id const *)objects count:(NSUInteger)count
 {
     __CFCheckObjects(self, _cmd, objects, count);
-    self = [self initWithCapacity:count];
+    self = [self init];
     for (NSUInteger i = 0; self != nil && i < count; i++)
         [self addObject:objects[i]];
     return self;
@@ -744,11 +778,11 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 
 - (void)exchangeObjectAtIndex:(NSUInteger)first withObjectAtIndex:(NSUInteger)second
 {
-    id const object = [[self objectAtIndex:first] retain];
+    id const objects[] = {[self objectAtIndex:first], [self objectAtIndex:second]};
 
-    [self replaceObjectAtIndex:first withObject:[self objectAtIndex:second]];
-    [self replaceObjectAtIndex:second withObject:object];
-    [object release];
+    __CFKeepObjects(objects, 2);
+    [self replaceObjectAtIndex:first withObject:objects[1]];
+    [self replaceObjectAtIndex:second withObject:objects[0]];
 }
 
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(id *)objects count:(NSUInteger)count
@@ -757,6 +791,8 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 
     __CFCheckRange(self, _cmd, range, [self count]);
     __CFCheckObjects(self, _cmd, objects, count);
+    /* An object that goes may be further on in the list. */
+    __CFKeepObjects(objects, count);
     for (NSUInteger i = 0; i < common; i++)
         [self replaceObjectAtIndex:range.location + i withObject:objects[i]];
     for (NSUInteger i = range.length; i > common; i--)
@@ -769,6 +805,7 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
          withObjectsFromArray:(NSArray *)other
                         range:(NSRange)otherRange
 {
+    __CFCheckRange(self, _cmd, otherRange, [other count]);
     CF_OBJECT_LIST(objects, otherRange.length);
 
     [other getObjects:objects range:otherRange];
@@ -803,7 +840,8 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
         [self removeObjectAtIndex:range.location + i - 1];
 }
 
-/* Removes the objects of the range that fail the test, in one pass where the storage allows. */
+/* Removes the objects of the range that fail the test, which is asked about each once, from the
+   last to the first. Where the storage allows it is one pass. */
 - (void)__keepObjects:(BOOL (^)(id object))test inRange:(NSRange)range
 {
     __CFCheckRange(self, @selector(removeObjectsInRange:), range, [self count]);
@@ -865,6 +903,7 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
     NSUInteger const objects = [self count];
     __attribute__((cleanup(__CFFreeObjectList))) id *const gone =
         __CFAllocateObjectList(self, _cmd, objects == 0 ? 1 : objects);
+    __block NSUInteger next = objects;
 
     memset(gone, 0, objects * sizeof(id));
     for (NSUInteger i = 0; i < count; i++) {
@@ -872,16 +911,14 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
             __CFRaiseIndex(self, _cmd, indices[i], objects);
         gone[indices[i]] = self;
     }
-    for (NSUInteger i = objects; i > 0; i--) {
-        NSUInteger end = i;
-
-        while (i > 0 && gone[i - 1] != nil)
-            i--;
-        if (i < end)
-            [self removeObjectsInRange:NSMakeRange(i, end - i)];
-        if (i == 0)
-            break;
-    }
+    /* It asks for each object once, from the last to the first. */
+    if (count > 0)
+        [self
+            __keepObjects:^BOOL(id candidate) {
+              (void)candidate;
+              return gone[--next] == nil;
+            }
+                  inRange:NSMakeRange(0, objects)];
 }
 
 #pragma mark Sorting
@@ -892,10 +929,8 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
     CF_OBJECT_LIST(objects, count);
 
     [self getObjects:objects range:NSMakeRange(0, count)];
-    __CFSortObjects(self, _cmd, objects, count, options, comparator);
-    /* Replacing one releases it, and it may be further on in the list. */
-    for (NSUInteger i = 0; i < count; i++)
-        [[objects[i] retain] autorelease];
+    __CFKeepObjects(objects, count);
+    __CFSortObjects(self, _cmd, objects, count, options, comparator, NULL);
     [self replaceObjectsInRange:NSMakeRange(0, count) withObjects:objects count:count];
 }
 
@@ -924,6 +959,8 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 #pragma mark None
 
 @implementation __NSArray0
+
+CF_ALLOC_GIVES(placeholder)
 
 CF_STATIC_LIFECYCLE
 
@@ -968,6 +1005,8 @@ CF_STATIC_LIFECYCLE
 #pragma mark One
 
 @implementation __NSSingleObjectArrayI
+
+CF_ALLOC_GIVES(placeholder)
 
 - (void)dealloc
 {
@@ -1022,6 +1061,8 @@ CF_STATIC_LIFECYCLE
 #pragma mark Several
 
 @implementation __NSArrayI
+
+CF_ALLOC_GIVES(placeholder)
 
 - (void)dealloc
 {
@@ -1090,7 +1131,20 @@ static void replace(id self, SEL selector, NSRange range, id const *objects, NSU
         __CFRaiseNoMemory(self, selector, [self count] - range.length + count);
 }
 
+/* Puts the objects into a new array, or gives it up. */
+static id addAll(id array, SEL selector, id const *objects, NSUInteger count)
+{
+    if (count > 0 && !_CFArrayTryReplaceValues((CFMutableArrayRef)array, CFRangeMake(0, 0),
+                                               (const void **)objects, (CFIndex)count)) {
+        [array autorelease];
+        __CFRaiseNoMemory(array, selector, count);
+    }
+    return array;
+}
+
 @implementation __NSArrayM
+
+CF_ALLOC_GIVES(mutablePlaceholder)
 
 #define CHECK_MUTABLE
 #include "NSArrayStorage.inc"
@@ -1106,6 +1160,8 @@ static void replace(id self, SEL selector, NSRange range, id const *objects, NSU
 
 /* An array that a CF function made. */
 @implementation __NSCFArray
+
+CF_ALLOC_GIVES(mutablePlaceholder)
 
 #define CHECK_MUTABLE                                                                              \
     do {                                                                                           \
@@ -1128,18 +1184,35 @@ static void replace(id self, SEL selector, NSRange range, id const *objects, NSU
     return index == kCFNotFound ? NSNotFound : (NSUInteger)index;
 }
 
-- (BOOL)isEqual:(id)other
+- (NSUInteger)indexOfObject:(id)object inRange:(NSRange)range
 {
+    CFIndex index;
+
     if (_CFArrayHoldsObjects((CFArrayRef)self))
-        return [super isEqual:other];
-    return other != nil && _CFNonObjCEqual(self, other);
+        return [super indexOfObject:object inRange:range];
+    __CFCheckRange(self, _cmd, range, [self count]);
+    index = CFArrayGetFirstIndexOfValue(
+        (CFArrayRef)self, CFRangeMake((CFIndex)range.location, (CFIndex)range.length), object);
+    return index == kCFNotFound ? NSNotFound : (NSUInteger)index;
 }
 
-- (NSString *)description
+- (void)removeObject:(id)object inRange:(NSRange)range
 {
     if (_CFArrayHoldsObjects((CFArrayRef)self))
-        return [super description];
-    return (NSString *)CFAutorelease(CFCopyDescription(self));
+        [super removeObject:object inRange:range];
+    else
+        [self
+            __keepObjects:^BOOL(id candidate) {
+              return !_CFArrayValuesAreEqual((CFArrayRef)self, object, candidate);
+            }
+                  inRange:range];
+}
+
+- (NSString *)descriptionWithLocale:(id)locale indent:(NSUInteger)level
+{
+    if (_CFArrayHoldsObjects((CFArrayRef)self))
+        return [super descriptionWithLocale:locale indent:level];
+    return __CFAutoreleaseNew(CFCopyDescription(self), self, _cmd);
 }
 
 - (id)copyWithZone:(struct _NSZone *)zone
@@ -1148,8 +1221,13 @@ static void replace(id self, SEL selector, NSRange range, id const *objects, NSU
     /* The callbacks of the array go with it, and nothing in an immutable one can change. */
     if (!_CFArrayIsMutable((CFArrayRef)self))
         return [self retain];
-    if (!_CFArrayHoldsObjects((CFArrayRef)self))
-        return (id)CFArrayCreateCopy(kCFAllocatorSystemDefault, (CFArrayRef)self);
+    if (!_CFArrayHoldsObjects((CFArrayRef)self)) {
+        id const copy = (id)CFArrayCreateCopy(kCFAllocatorSystemDefault, (CFArrayRef)self);
+
+        if (copy == nil)
+            __CFRaiseNoMemory(self, _cmd, [self count]);
+        return copy;
+    }
     return createArray(self, _cmd, [self __contiguousObjects], [self count]);
 }
 
@@ -1181,9 +1259,7 @@ CF_STATIC_LIFECYCLE
     if (self == (id)&placeholder)
         return createArray(self, _cmd, objects, count);
     array = createMutable(self, _cmd, count);
-    if (count > 0)
-        replace(array, _cmd, NSMakeRange(0, 0), objects, count);
-    return array;
+    return addAll(array, _cmd, objects, count);
 }
 
 - (id)initWithArray:(NSArray *)other copyItems:(BOOL)copy
