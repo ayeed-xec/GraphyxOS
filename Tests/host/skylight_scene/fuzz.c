@@ -561,7 +561,19 @@ static const char *cur_what = "start";
 static struct ws_op cur_ops[4];
 static size_t cur_n;
 
-static void verify(struct model *m, bool expect_no_damage)
+static bool damage_equal(const struct ws_region *a, const struct ws_region *b)
+{
+    if (a->count != b->count)
+        return false;
+    if (a->count == 0)
+        return true;
+    return memcmp(a->rects, b->rects, a->count * sizeof a->rects[0]) == 0;
+}
+
+// Checks the scene against the model. With partial set, damage is taken only some of
+// the time and visibility and release reports are popped only in part, so pending
+// work carries over between rounds.
+static void verify(struct model *m, bool partial)
 {
     struct ws_scene *s = m->s;
     // Order and window fields.
@@ -595,43 +607,44 @@ static void verify(struct model *m, bool expect_no_damage)
     recompute_visible(m);
 
     // Damage: at least what changed, nothing outside displays.
-    struct ws_region dmg = {0};
-    REQUIRE(ws_scene_take_damage(s, &dmg) == WS_OK);
-    REQUIRE(dmg.count <= WS_DAMAGE_LIMIT);
-    for (int y = 0; y < GH; y++) {
-        for (int x = 0; x < GW; x++) {
-            bool got = ws_region_contains(&dmg, x, y);
-            bool disp = cell_in_displays(s, x, y);
-            if (got && !disp)
-                fail("damage outside displays", __LINE__);
-            if (expect_no_damage && got)
-                fail("damage after a failed commit", __LINE__);
-            if (!expect_no_damage && m->need[y][x] && disp && !got) {
-                fprintf(stderr, "need cell %d,%d missing (round %d, %s)\n", x, y,
-                        cur_round, cur_what);
-                for (size_t q = 0; q < cur_n; q++)
-                    fprintf(stderr,
-                            "  op %zu kind %u window %u order %u/%u bounds %d,%d,%d,%d "
-                            "surface %u %ux%u dmg %d,%d,%d,%d alpha %g flags %u level %d\n",
-                            q, (unsigned)cur_ops[q].kind, (unsigned)cur_ops[q].window,
-                            (unsigned)cur_ops[q].u.order.place,
-                            (unsigned)cur_ops[q].u.order.relative, cur_ops[q].u.bounds.x,
-                            cur_ops[q].u.bounds.y, cur_ops[q].u.bounds.width,
-                            cur_ops[q].u.bounds.height, (unsigned)cur_ops[q].u.contents.surface,
-                            (unsigned)cur_ops[q].u.contents.width,
-                            (unsigned)cur_ops[q].u.contents.height,
-                            cur_ops[q].u.contents.damage.x, cur_ops[q].u.contents.damage.y,
-                            cur_ops[q].u.contents.damage.width,
-                            cur_ops[q].u.contents.damage.height, (double)cur_ops[q].u.alpha,
-                            (unsigned)cur_ops[q].u.flags, (int)cur_ops[q].u.level);
-                fail("damage too small", __LINE__);
+    if (!partial || pick(3) == 0) {
+        struct ws_region dmg = {0};
+        REQUIRE(ws_scene_take_damage(s, &dmg) == WS_OK);
+        REQUIRE(dmg.count <= WS_DAMAGE_LIMIT);
+        for (int y = 0; y < GH; y++) {
+            for (int x = 0; x < GW; x++) {
+                bool got = ws_region_contains(&dmg, x, y);
+                bool disp = cell_in_displays(s, x, y);
+                if (got && !disp)
+                    fail("damage outside displays", __LINE__);
+                if (m->need[y][x] && disp && !got) {
+                    fprintf(stderr, "need cell %d,%d missing (round %d, %s)\n", x, y,
+                            cur_round, cur_what);
+                    for (size_t q = 0; q < cur_n; q++)
+                        fprintf(stderr,
+                                "  op %zu kind %u window %u order %u/%u bounds %d,%d,%d,%d "
+                                "surface %u %ux%u dmg %d,%d,%d,%d alpha %g flags %u level %d\n",
+                                q, (unsigned)cur_ops[q].kind, (unsigned)cur_ops[q].window,
+                                (unsigned)cur_ops[q].u.order.place,
+                                (unsigned)cur_ops[q].u.order.relative, cur_ops[q].u.bounds.x,
+                                cur_ops[q].u.bounds.y, cur_ops[q].u.bounds.width,
+                                cur_ops[q].u.bounds.height,
+                                (unsigned)cur_ops[q].u.contents.surface,
+                                (unsigned)cur_ops[q].u.contents.width,
+                                (unsigned)cur_ops[q].u.contents.height,
+                                cur_ops[q].u.contents.damage.x, cur_ops[q].u.contents.damage.y,
+                                cur_ops[q].u.contents.damage.width,
+                                cur_ops[q].u.contents.damage.height, (double)cur_ops[q].u.alpha,
+                                (unsigned)cur_ops[q].u.flags, (int)cur_ops[q].u.level);
+                    fail("damage too small", __LINE__);
+                }
             }
         }
+        ws_region_free(&dmg);
+        memset(m->need, 0, sizeof m->need);
     }
-    ws_region_free(&dmg);
-    memset(m->need, 0, sizeof m->need);
 
-    // Visibility: exactly the windows whose visible changed since reported.
+    // Visibility: the windows whose visible changed since reported.
     bool expect[MAXW];
     size_t expected = 0;
     for (size_t i = 0; i < m->nw; i++) {
@@ -641,9 +654,12 @@ static void verify(struct model *m, bool expect_no_damage)
     }
     ws_window_id rw;
     bool rv;
+    size_t want_reports = partial ? pick((uint32_t)(expected + 1)) : expected;
     size_t got_reports = 0;
     bool seen[MAXW] = {false};
-    while (ws_scene_next_visibility(s, &rw, &rv)) {
+    for (size_t q = 0; q < want_reports; q++) {
+        if (!ws_scene_next_visibility(s, &rw, &rv))
+            fail("missing visibility report", __LINE__);
         int wi = mfind(m, rw);
         if (wi < 0)
             fail("visibility for unknown window", __LINE__);
@@ -654,23 +670,28 @@ static void verify(struct model *m, bool expect_no_damage)
         seen[wi] = true;
         got_reports++;
     }
-    REQUIRE(got_reports == expected);
+    if (want_reports == expected && ws_scene_next_visibility(s, &rw, &rv))
+        fail("extra visibility report", __LINE__);
+    REQUIRE(got_reports == want_reports);
     for (size_t i = 0; i < m->nw; i++)
-        m->w[i].reported = m->w[i].visible;
+        if (seen[i])
+            m->w[i].reported = m->w[i].visible;
 
     // Releases, in order.
     ws_client_id rc;
     uint32_t rs;
-    size_t got_rel = 0;
-    while (ws_scene_next_released(s, &rc, &rs)) {
-        if (got_rel >= m->np)
-            fail("extra release report", __LINE__);
-        REQUIRE(m->pending[got_rel].client == rc);
-        REQUIRE(m->pending[got_rel].surface == rs);
-        got_rel++;
+    size_t want_rel = partial ? pick((uint32_t)(m->np + 1)) : m->np;
+    for (size_t q = 0; q < want_rel; q++) {
+        if (!ws_scene_next_released(s, &rc, &rs))
+            fail("missing release report", __LINE__);
+        REQUIRE(m->pending[q].client == rc);
+        REQUIRE(m->pending[q].surface == rs);
     }
-    REQUIRE(got_rel == m->np);
-    m->np = 0;
+    if (want_rel == m->np && ws_scene_next_released(s, &rc, &rs))
+        fail("extra release report", __LINE__);
+    for (size_t q = want_rel; q < m->np; q++)
+        m->pending[q - want_rel] = m->pending[q];
+    m->np -= want_rel;
 
     // The model's reported state matches what the scene holds.
     for (size_t i = 0; i < m->nw; i++) {
@@ -839,7 +860,7 @@ static void run_rounds(uint32_t seed, int rounds)
                 m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0, 1.0f, 0, 0, 0, 0,
                                             false, false, false, false};
                 m.next_count++;
-                verify(&m, false);
+                verify(&m, true);
             }
         } else if (action < 18) {
             // Displays added, moved and taken away.
@@ -858,29 +879,32 @@ static void run_rounds(uint32_t seed, int rounds)
                     cnt = 2;
                 }
             }
+            verify(&m, false);
             REQUIRE(ws_scene_set_displays(s, nd, cnt) == WS_OK);
             memset(m.need, 0, sizeof m.need);
             for (int y = 0; y < GH; y++)
                 for (int x = 0; x < GW; x++)
                     m.need[y][x] = cell_in_displays(s, x, y);
-            verify(&m, false);
+            verify(&m, true);
         } else if (action < 22) {
             ws_client_id client = 1 + pick(3);
             ws_scene_client_gone(s, client);
             model_gone(&m, client);
-            verify(&m, false);
+            verify(&m, true);
         } else if (action < 27 && m.nd > 0 && m.nw < MAXW) {
             // Restore a destroyed number of this epoch, or ask for one in use.
             ws_window_id id = m.dead[pick((uint32_t)m.nd)];
             ws_client_id client = 1 + pick(3);
             if (mfind(&m, id) >= 0) {
+                struct ws_region before = s->damage;
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_ERR_NOT_OWNER);
+                REQUIRE(damage_equal(&before, &s->damage));
                 verify(&m, true);
             } else {
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_OK);
                 m.w[m.nw++] = (struct mwin){id, client, {0, 0, 0, 0}, 0, 1.0f, 0, 0, 0, 0,
                                             false, false, false, false};
-                verify(&m, false);
+                verify(&m, true);
             }
         } else {
             ws_client_id client = 1 + pick(3);
@@ -895,11 +919,12 @@ static void run_rounds(uint32_t seed, int rounds)
             size_t want_failed = 0;
             bool ok = model_ops(&m2, client, ops, n, &want, &want_failed);
             size_t failed = 999;
+            struct ws_region before = s->damage;
             enum ws_status st = ws_scene_apply(s, client, ops, n, &failed);
             if (ok) {
                 REQUIRE(st == WS_OK);
                 m = m2;
-                verify(&m, false);
+                verify(&m, true);
             } else {
                 if (st != want || failed != want_failed) {
                     fprintf(stderr,
@@ -922,10 +947,13 @@ static void run_rounds(uint32_t seed, int rounds)
                                 ops[q].u.contents.damage.height);
                     exit(1);
                 }
+                if (!damage_equal(&before, &s->damage))
+                    fail("failed commit changed damage", __LINE__);
                 verify(&m, true);
             }
         }
     }
+    verify(&m, false);
     ws_scene_destroy(s);
 }
 

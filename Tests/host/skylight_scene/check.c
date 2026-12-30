@@ -1129,9 +1129,10 @@ static void test_commit_rules(void)
     CHECK(ws_scene_apply(s, 1, ops, 0, &failed) == WS_OK && failed == 777);
 
     // A failing change at each index: the whole commit changes nothing.
-    enum ws_status want_status[8] = {WS_ERR_INVALID, WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER,
-                                     WS_ERR_INVALID, WS_ERR_INVALID,   WS_ERR_INVALID,
-                                     WS_ERR_INVALID, WS_ERR_INVALID};
+    enum ws_status want_status[11] = {WS_ERR_INVALID, WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER,
+                                      WS_ERR_INVALID, WS_ERR_INVALID,   WS_ERR_INVALID,
+                                      WS_ERR_INVALID, WS_ERR_INVALID,   WS_ERR_NOT_OWNER,
+                                      WS_ERR_NOT_OWNER, WS_ERR_NOT_OWNER};
     // bb is ordered out and owned by client 1, so ordering above it is invalid.
     struct ws_scene *base = make_scene(1, D2);
     ws_window_id ba = new_window(base, 1, R(0, 0, 20, 20));
@@ -1145,54 +1146,58 @@ static void test_commit_rules(void)
         ;
     while (ws_scene_next_released(base, &cl, &surf))
         ;
-    for (int which = 0; which < 8; which++) {
-        struct ws_op bad;
-        memset(&bad, 0, sizeof bad);
-        switch (which) {
-        case 0: bad.kind = 77; bad.window = ba; break;
-        case 1: bad = op_alpha(99999, 0.5f); break;
-        case 2: bad = op_alpha(bo, 0.5f); break;
-        case 3: bad = op_bounds(ba, R(0, 0, WS_SIZE_MAX + 1, 1)); break;
-        case 4: bad = op_alpha(ba, NAN); break;
-        case 5: bad = op_flags(ba, 0x40); break;
-        case 6: bad = op_order(ba, WS_PLACE_ABOVE, bb); break;
-        case 7: bad = op_surface(ba, 1, 4, 4, R(3, 0, 2, 1)); break;
-        }
-        // A commit of good ops around the bad one at each position.
-        struct ws_op commit[4];
-        int bad_at = which % 4;
-        for (int k = 0; k < 4; k++) {
-            if (k == bad_at) {
-                commit[k] = bad;
-            } else if (k == 0) {
-                commit[k] = op_bounds(ba, R(2, 2, 22, 22));
-            } else if (k == 1) {
-                commit[k] = op_surface(ba, 2, 4, 4, R(0, 0, 0, 0));
-            } else if (k == 2) {
-                commit[k] = op_level(ba, 9);
-            } else {
-                commit[k] = op_alpha(ba, 0.25f);
+    for (int which = 0; which < 11; which++) {
+        for (int bad_at = 0; bad_at < 4; bad_at++) {
+            struct ws_op bad;
+            memset(&bad, 0, sizeof bad);
+            switch (which) {
+            case 0: bad.kind = 77; bad.window = ba; break;
+            case 1: bad = op_alpha(99999, 0.5f); break;
+            case 2: bad = op_alpha(bo, 0.5f); break;
+            case 3: bad = op_bounds(ba, R(0, 0, WS_SIZE_MAX + 1, 1)); break;
+            case 4: bad = op_alpha(ba, NAN); break;
+            case 5: bad = op_flags(ba, 0x40); break;
+            case 6: bad = op_order(ba, WS_PLACE_ABOVE, bb); break;
+            case 7: bad = op_surface(ba, 1, 4, 4, R(3, 0, 2, 1)); break;
+            case 8: bad = op_order(bo, WS_PLACE_ABOVE, 0); break;
+            case 9: bad = op_surface(bo, 5, 4, 4, R(0, 0, 0, 0)); break;
+            case 10: bad = op_destroy(bo); break;
             }
+            // A commit of good ops around the bad one at each position.
+            struct ws_op commit[4];
+            for (int k = 0; k < 4; k++) {
+                if (k == bad_at) {
+                    commit[k] = bad;
+                } else if (k == 0) {
+                    commit[k] = op_bounds(ba, R(2, 2, 22, 22));
+                } else if (k == 1) {
+                    commit[k] = op_surface(ba, 2, 4, 4, R(0, 0, 0, 0));
+                } else if (k == 2) {
+                    commit[k] = op_level(ba, 9);
+                } else {
+                    commit[k] = op_alpha(ba, 0.25f);
+                }
+            }
+            struct ws_scene *twin = make_scene(1, D2);
+            ws_window_id ta = new_window(twin, 1, R(0, 0, 20, 20));
+            ws_window_id tb = new_window(twin, 1, R(30, 0, 20, 20));
+            ws_window_id to = new_window(twin, 2, R(60, 0, 20, 20));
+            ok1(twin, 1, op_surface(ta, 1, 4, 4, R(0, 0, 0, 0)));
+            ok1(twin, 1, op_level(tb, 5));
+            ok1(twin, 1, op_order(tb, WS_PLACE_OUT, 0));
+            reset_damage(twin);
+            while (ws_scene_next_visibility(twin, NULL, NULL))
+                ;
+            while (ws_scene_next_released(twin, &cl, &surf))
+                ;
+            (void)to;
+            failed = 1234;
+            enum ws_status st = ws_scene_apply(base, 1, commit, 4, &failed);
+            CHECK(st == want_status[which]);
+            CHECK(failed == (size_t)bad_at);
+            CHECK(same_scene(base, twin));
+            ws_scene_destroy(twin);
         }
-        struct ws_scene *twin = make_scene(1, D2);
-        ws_window_id ta = new_window(twin, 1, R(0, 0, 20, 20));
-        ws_window_id tb = new_window(twin, 1, R(30, 0, 20, 20));
-        ws_window_id to = new_window(twin, 2, R(60, 0, 20, 20));
-        ok1(twin, 1, op_surface(ta, 1, 4, 4, R(0, 0, 0, 0)));
-        ok1(twin, 1, op_level(tb, 5));
-        ok1(twin, 1, op_order(tb, WS_PLACE_OUT, 0));
-        reset_damage(twin);
-        while (ws_scene_next_visibility(twin, NULL, NULL))
-            ;
-        while (ws_scene_next_released(twin, &cl, &surf))
-            ;
-        (void)to;
-        failed = 1234;
-        enum ws_status st = ws_scene_apply(base, 1, commit, 4, &failed);
-        CHECK(st == want_status[which]);
-        CHECK(failed == (size_t)bad_at);
-        CHECK(same_scene(base, twin));
-        ws_scene_destroy(twin);
     }
     ws_scene_destroy(base);
 

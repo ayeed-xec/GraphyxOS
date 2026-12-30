@@ -4,4 +4,4 @@
 name = "skylight_scene"
 kind = "script"
 run = "bash Tests/host/skylight_scene/run.sh"
-expect = "skylight_scene: 649946 checks, 0 failed"
+expect = "skylight_scene: 650486 checks, 0 failed"
