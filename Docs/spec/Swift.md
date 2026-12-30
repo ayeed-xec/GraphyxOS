@@ -229,9 +229,9 @@ none for macOS.
 | `libswiftDispatch` | 1.0.0 | Core, `_Concurrency`, libdispatch | our script | 2 |
 | `libswiftCoreFoundation` | 1.0.0 | Core, CoreFoundation | our script | 2 |
 
-Darwin is first in step 2 because `_Concurrency`, `Synchronization` and `Observation` have
-`import Darwin` in their sources, and upstream's Supplemental project looks for
-`libswiftDarwin.tbd` and `Darwin.swiftmodule` in the SDK. The compiler imports `_Concurrency` and
+Darwin is first in step 2 because the sources of `Synchronization` and `Observation` import
+it, and upstream's build of `Synchronization` looks for `libswiftDarwin.tbd` and
+`Darwin.swiftmodule` in the SDK. The compiler imports `_Concurrency` and
 `_StringProcessing` into every program, but a program links them only if it uses them, so
 the programs of step 1 must not (claims 6 and 7).
 

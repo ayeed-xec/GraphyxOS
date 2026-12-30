@@ -7487,7 +7487,8 @@ is 0.0.0, as on macOS, and for an overlay the version of the project it comes fr
 
 - Step 1 has Core, SwiftOnoneSupport, `_Builtin_float` and ObjectiveC. The last two are there
   because `import Darwin` and Objective-C classes written in Swift link them.
-- Step 2 has the rest, Darwin first, because three of the others import it.
+- Step 2 has the rest, Darwin first, because Synchronization and Observation
+  import it.
 - Not built: `Distributed`, `Runtime` and `_Volatile`, until something needs them;
   `RemoteMirror` and `Demangle`, which debuggers use; `_Differentiation` and `Cxx`.
 
@@ -7551,9 +7552,11 @@ not checked for, and the public build does without it.
   the public documentation. `os_signpost_enabled` gives the answer `os_log_type_enabled` gives
   for a debug message of the same log handle: no for `OS_LOG_DISABLED`, yes for others. An
   emitted signpost is written where that handle's messages are written, with its kind, name
-  and identifier. Step 1 measures what this costs the runtime, which asks at every scan, and
-  if the cost shows, the filter is added to `os_log` itself so both follow it. The test emits
-  a signpost and reads it back, and does the same with `OS_LOG_DISABLED`, which must be silent.
+  and identifier. So the runtime's tracing is on in every Swift program. Step 1 measures
+  what that costs at each scan of the runtime, and step 2 for tasks and actors; if the cost
+  shows, the filter is added to `os_log` itself so both follow it. `libsystem_trace` keeps no
+  log, so the test listens on the socket it writes to, emits a signpost and reads it there,
+  and does the same with `OS_LOG_DISABLED`, which must be silent.
 - The arguments of `_os_signpost_emit_with_name_impl` need a published open-source caller. If
   there is none, the runtime's tracing is switched off by upstream's own build option and
   the reason is written here.
