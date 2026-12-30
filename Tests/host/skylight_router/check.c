@@ -708,28 +708,46 @@ static void test_full_queue(void)
     in = ptr(10, 10, 10, 10, 1000);
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     int n = drain(r, 1, ev, 16);
-    CHECK(n == 3);
+    // APP_ACTIVATED, ENTERED (with its kept place): the place kept for an APP_ event and
+    // the kept place for EXITED leave no room for MOVED, which drops.
+    CHECK(n == 2);
+    CHECK(ev[0].type == WS_EVENT_APP_ACTIVATED);
+    CHECK(ev[1].type == WS_EVENT_MOUSE_ENTERED);
+    CHECK(ws_router_dropped(r, 1) == 1);
     in = ptr(500, 500, 490, 490, ms(100));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     n = drain(r, 1, ev, 16);
     CHECK(n == 1 && ev[0].type == WS_EVENT_MOUSE_EXITED);
     in = ptr(10, 10, -490, -490, ms(110));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    // ENTERED with its kept place and MOVED take every normal place the limit leaves; a
+    // scroll makes room by evicting the oldest MOVED, not by dropping.
     in = scr(1, 0, ms(120));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
-    // ENTERED (with a kept place), MOVED, scroll: 4 places used.
-    in = scr(2, 0, ms(130));
+    CHECK(ws_router_dropped(r, 1) == 1);
+    CHECK(ws_router_pending(r, 1) == 2);
+    // A scroll of the same phase joins the one waiting: distance adds, place count stays.
+    in = scr(1, 0, ms(130));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
-    CHECK(ws_router_dropped(r, 1) == 0);
-    in = scr(3, 0, ms(140));
+    CHECK(ws_router_pending(r, 1) == 2);
+    // A new phase joins nothing; a repeated key down evicts the oldest scroll, and once
+    // nothing evictable is left the next repeat drops.
+    in = scr(4, 0, ms(140));
+    in.phase = 1;
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     CHECK(ws_router_dropped(r, 1) == 1);
-    CHECK(ws_router_pending(r, 1) == 3);
+    CHECK(ws_router_pending(r, 1) == 2);
+    in = key(1, 0x30, ms(150));
+    in.repeat = 1;
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    in = key(1, 0x30, ms(160));
+    in.repeat = 1;
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    CHECK(ws_router_dropped(r, 1) == 2);
     n = drain(r, 1, ev, 16);
-    CHECK(n == 3);
+    CHECK(n == 2);
     CHECK(ev[0].type == WS_EVENT_MOUSE_ENTERED);
-    CHECK(ev[1].type == WS_EVENT_SCROLL && ev[1].delta_x == 1);
-    CHECK(ev[2].type == WS_EVENT_SCROLL && ev[2].delta_x == 2);
+    CHECK(ev[1].type == WS_EVENT_KEY_DOWN && ev[1].repeat == 1);
     ws_router_destroy(r);
 
     // An ENTERED with its EXITED queued is dropped together when it must make room.
@@ -743,11 +761,10 @@ static void test_full_queue(void)
     CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
     in = ptr(410, 10, 400, 0, ms(100));
     CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
-    CHECK(ws_router_dropped(r, 1) == 0);
+    CHECK(ws_router_dropped(r, 1) == 2);
     n = drain(r, 1, ev, 16);
-    CHECK(n == 2);
+    CHECK(n == 1);
     CHECK(ev[0].type == WS_EVENT_MOUSE_ENTERED && ev[0].window == 3);
-    CHECK(ev[1].type == WS_EVENT_MOUSE_MOVED && ev[1].window == 3);
     ws_router_destroy(r);
 }
 
@@ -963,7 +980,8 @@ static void test_defaults(void)
     CHECK(ev[5].type == WS_EVENT_MOUSE_UP && ev[5].click_count == 0);
     ws_router_destroy(r);
 
-    // Default queue limit: 4096 places, one kept for the hovered window's EXITED.
+    // Default queue limit: 4096 places, one kept for the hovered window's EXITED and one
+    // for an APP_ event. Compatible scrolls join into one.
     r = ws_router_create(NULL);
     CHECK(r != NULL);
     ws_router_activate(r, 1, 1);
@@ -974,8 +992,19 @@ static void test_defaults(void)
         in = scr(1, 0, ms(100 + (uint64_t)i));
         CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     }
-    CHECK(ws_router_pending(r, 1) == 4095);
-    CHECK(ws_router_dropped(r, 1) == 1);
+    CHECK(ws_router_pending(r, 1) == 1);
+    CHECK(ws_router_dropped(r, 1) == 0);
+    n = drain(r, 1, ev, 16);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_SCROLL && ev[0].delta_x == 4096);
+    // Scrolls that cannot join fill what is left and then evict the oldest scroll.
+    for (int i = 0; i < 4096; i++) {
+        in = scr(1, 0, ms(100 + (uint64_t)i));
+        in.phase = (uint8_t)(i % 2 + 1);
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+        CHECK(ws_router_pending(r, 1) <= 4096);
+    }
+    CHECK(ws_router_pending(r, 1) == 4094);
+    CHECK(ws_router_dropped(r, 1) == 0);
     ws_router_destroy(r);
 }
 
@@ -1181,7 +1210,7 @@ static void test_dropped_click_does_not_count(void)
         in.repeat = 1;
         CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     }
-    CHECK(ws_router_pending(r, 1) >= 2);
+    CHECK(ws_router_pending(r, 1) >= 1);
     in = btn(0, 1, ms(20));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     in = btn(0, 0, ms(30));
@@ -1195,6 +1224,102 @@ static void test_dropped_click_does_not_count(void)
     CHECK(n == 2);
     CHECK(ev[0].type == WS_EVENT_MOUSE_DOWN && ev[0].click_count == 1);
     CHECK(ev[1].type == WS_EVENT_MOUSE_UP && ev[1].click_count == 1);
+    ws_router_destroy(r);
+}
+
+// Compatible scroll events join (same window, modifiers, phase and momentum phase): the
+// distance adds and the phase boundaries stay. A full queue of scrolls never costs the
+// KEY_UP whose press was queued, nor an APP_ event, and the queue stays within its limit.
+static void test_scroll_join_and_keep(void)
+{
+    struct ws_router *r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    struct ws_target ts[1] = {{1, 1, R1, false}};
+    struct ws_event ev[16];
+    struct ws_input in;
+    CHECK(ws_router_activate(r, 1, ms(1)) == WS_OK);
+    in = ptr(10, 10, 10, 10, ms(2));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    drain(r, 1, ev, 16);
+    for (int i = 1; i <= 60; i++) {
+        in = scr(1, 2, ms(10 + (uint64_t)i));
+        in.phase = 3;
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    }
+    CHECK(ws_router_pending(r, 1) == 1);
+    in = scr(5, 5, ms(100));
+    in.phase = 4;
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    in = scr(1, 1, ms(110));
+    in.phase = 4;
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    CHECK(ws_router_pending(r, 1) == 2);
+    in = scr(1, 1, ms(120));
+    in.phase = 4;
+    in.momentum_phase = 1;
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    CHECK(ws_router_pending(r, 1) == 3);
+    int n = drain(r, 1, ev, 16);
+    CHECK(n == 3);
+    CHECK(ev[0].type == WS_EVENT_SCROLL && ev[0].phase == 3);
+    CHECK(ev[0].delta_x == 60 && ev[0].delta_y == 120);
+    CHECK(ev[1].type == WS_EVENT_SCROLL && ev[1].phase == 4 && ev[1].momentum_phase == 0);
+    CHECK(ev[1].delta_x == 6 && ev[1].delta_y == 6);
+    CHECK(ev[2].type == WS_EVENT_SCROLL && ev[2].phase == 4 && ev[2].momentum_phase == 1);
+    ws_router_destroy(r);
+
+    struct ws_router_config cfg = {0, 0, 8};
+    r = ws_router_create(&cfg);
+    CHECK(r != NULL);
+    struct ws_target ts2[2] = {{1, 1, R1, false}, {2, 2, {400, 0, 100, 100}, false}};
+    CHECK(ws_router_set_key_window(r, 1, 1) == WS_OK);
+    CHECK(ws_router_activate(r, 1, ms(1)) == WS_OK);
+    in = ptr(10, 10, 10, 10, ms(2));
+    CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+    drain(r, 1, ev, 16);
+    in = key(1, 0x10, ms(3));
+    CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+    for (int i = 0; i < 40; i++) {
+        in = scr(1, 0, ms(10 + (uint64_t)i));
+        in.phase = (uint8_t)(i % 2 + 1);
+        CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+        CHECK(ws_router_pending(r, 1) <= 8);
+    }
+    // The scrolls fill the queue; the kept place still lets the KEY_UP through.
+    in = key(0, 0x10, ms(100));
+    CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+    CHECK(ws_router_pending(r, 1) <= 8);
+    CHECK(ws_router_dropped(r, 1) == 0);
+    n = drain(r, 1, ev, 16);
+    CHECK(n >= 2);
+    CHECK(ev[0].type == WS_EVENT_KEY_DOWN && ev[0].key_code == 0x10);
+    CHECK(ev[n - 1].type == WS_EVENT_KEY_UP && ev[n - 1].key_code == 0x10);
+
+    // APP_ events survive a queue full of scrolls: the client still learns it is inactive.
+    for (int i = 0; i < 20; i++) {
+        in = scr(1, 0, ms(110 + (uint64_t)i));
+        in.phase = (uint8_t)(i % 2 + 1);
+        CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+    }
+    CHECK(ws_router_pending(r, 1) == 6);
+    CHECK(ws_router_activate(r, 2, ms(200)) == WS_OK);
+    n = drain(r, 1, ev, 16);
+    CHECK(n >= 1 && ev[n - 1].type == WS_EVENT_APP_DEACTIVATED);
+    in = ptr(410, 10, 400, 0, ms(210));
+    CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+    drain(r, 1, ev, 16);
+    drain(r, 2, ev, 16);
+    for (int i = 0; i < 20; i++) {
+        in = scr(1, 0, ms(220 + (uint64_t)i));
+        in.phase = (uint8_t)(i % 2 + 1);
+        CHECK(ws_router_input(r, &in, ts2, 2) == WS_OK);
+        CHECK(ws_router_pending(r, 2) <= 8);
+    }
+    CHECK(ws_router_activate(r, 1, ms(300)) == WS_OK);
+    n = drain(r, 2, ev, 16);
+    CHECK(n >= 2 && ev[n - 1].type == WS_EVENT_APP_DEACTIVATED);
+    n = drain(r, 1, ev, 16);
+    CHECK(n >= 1 && ev[n - 1].type == WS_EVENT_APP_ACTIVATED);
     ws_router_destroy(r);
 }
 
@@ -1224,6 +1349,7 @@ int main(void)
     test_press_full_queue_target();
     test_router_remembers_modifiers();
     test_dropped_click_does_not_count();
+    test_scroll_join_and_keep();
     test_alloc_failures();
     printf("skylight_router: %d checks, 0 failed\n", checks);
     return 0;

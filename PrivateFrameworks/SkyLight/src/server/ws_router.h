@@ -64,9 +64,9 @@ void ws_router_destroy(struct ws_router *router);
 //     pointer, even when that window's ENTERED could not be queued (hover is then none),
 //     and the activation below is named after it; until every button is up, all pointer,
 //     button and scroll events go to that window, also outside its bounds, and moves are
-//     DRAGGED, with the button that began the capture. A down on no window captures "nothing", its
-//     drag and up go nowhere, and the active client stays. After the UP that ends a capture
-//     come the EXITED and ENTERED that are due, with its time;
+//     DRAGGED, with the button that began the capture. A down on no window captures
+//     "nothing", its drag and up go nowhere, and the active client stays. After the UP that
+//     ends a capture come the EXITED and ENTERED that are due, with its time;
 //   - window coordinates are the pointer minus the window's bounds in the list given; for a
 //     window that is not in the list, minus its last known ones;
 //   - a down on a window whose client is not the active one first makes it active: the
@@ -86,19 +86,26 @@ void ws_router_destroy(struct ws_router *router);
 //   - time_ns is the input's own. An event is numbered when it is made.
 //   - modifiers remembers the state after the last input; EXITED, ENTERED and APP_ events,
 //     including those made by ws_router_scene_changed and ws_router_activate, carry it.
-// Joining: a MOVED or DRAGGED replaces the client's newest queued event when that has
-// the same type, window, button and modifiers; it keeps the replaced event's number, has
-// the new time and place, and the sum of the deltas. Nothing else is ever joined, so
-// several moves can wait with other events between them. macOS gave one (claim 44); this
+// Joining: a MOVED, DRAGGED or SCROLL replaces the client's newest queued event when that
+// has the same type, window, button, modifiers, phase and momentum phase; it keeps the
+// replaced event's number, has the new time and place, and the sum of the deltas, so the
+// distance adds and the phase boundaries stay. Nothing else is ever joined, so several
+// moves can wait with other events between them. macOS gave one (claim 44); this
 // difference is wanted, since it keeps the order.
-// Full queue: the oldest MOVED or DRAGGED makes room, else the oldest ENTERED whose EXITED is
-// also queued, with that EXITED; this may take time in proportion to the queue. Failing
-// both, the new event is dropped, and counted. An UP and an EXITED are never dropped: a DOWN is
-// queued only if a place for its UP can be kept too, and an ENTERED only with one for its
-// EXITED. Kept places count towards the limit and have their memory. An EXITED is sent only
-// to a window whose ENTERED was queued. A first DOWN that is dropped captures "nothing";
-// a later one that is dropped leaves the capture as it is. In both cases its own UP is not
-// sent, and the activation before it stands.
+// Full queue: the oldest MOVED or DRAGGED makes room, else the oldest SCROLL, else the
+// oldest ENTERED whose EXITED is also queued, with that EXITED, else the oldest key press
+// whose KEY_DOWN the client has not taken, with its kept place; this may take time in
+// proportion to the queue. Failing all, the new event is dropped, and counted. An UP, a
+// KEY_UP and an EXITED are never dropped, and neither is an APP_ event: a DOWN or a key
+// press is queued only if a place for its UP or KEY_UP can be kept too, an ENTERED only
+// with one for its EXITED, and one place is kept apart from normal events for an APP_
+// event (when even that is full, a newest APP_ state replaces the opposite one waiting at
+// the tail). Kept places count towards the limit and have their memory, and a client's key
+// places stay within the limit. A KEY_UP moves its kept place to the active client when
+// the active client changed since the press. An EXITED is sent only to a window whose
+// ENTERED was queued. A first DOWN that is dropped captures "nothing"; a later one that is
+// dropped leaves the capture as it is. In both cases its own UP is not sent, and the
+// activation before it stands.
 // WS_ERR_INVALID for an unknown type, a button above 31 or a number that is not finite.
 // WS_ERR_NO_MEMORY leaves the router and every queue as they were.
 enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *input,
@@ -122,7 +129,8 @@ size_t ws_router_pending(const struct ws_router *router, ws_client_id client);
 uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client);
 
 // The window is gone. Its queued events go, except an UP whose DOWN, or an EXITED whose
-// ENTERED, the client has already taken. A capture by it becomes "nothing", but each DOWN the
+// ENTERED, the client has already taken; a queued KEY_DOWN gives up its kept KEY_UP place.
+// A capture by it becomes "nothing", but each DOWN the
 // client has taken still gets its UP, with this window's number, when the button goes up. No
 // EXITED is made. When it was the key window there is none.
 // The client is gone: everything of it is forgotten and nothing is made. When it was active,

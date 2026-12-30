@@ -20,6 +20,8 @@ void ws_test_work(unsigned long n);
 // Enough places for every event one input can add to one client: exited, entered,
 // deactivated, activated, and its own event.
 #define RESERVE_EXTRA 8u
+// A place kept apart from normal events so an APP_ event is never lost.
+#define APP_RESERVE 1u
 
 struct qitem {
     struct ws_event ev;
@@ -31,14 +33,25 @@ struct queue {
     size_t cap;
     size_t head;
     size_t count;
-    size_t reserved; // places kept for a DOWN's UP and an ENTERED's EXITED
+    size_t reserved; // places kept for a DOWN's UP, a KEY_DOWN's KEY_UP and an ENTERED's EXITED
     uint64_t dropped;
+};
+
+// A key press whose KEY_DOWN was queued: its release has a kept place on this client
+// until the KEY_UP is queued.
+struct key_slot {
+    uint16_t key_code;
+    uint32_t down_no;
+    bool taken; // the client has taken its KEY_DOWN
 };
 
 struct client {
     ws_client_id id;
     ws_window_id key_window;
     struct queue q;
+    struct key_slot *keys;
+    size_t key_cap;
+    size_t key_count;
 };
 
 struct button_state {
@@ -94,6 +107,7 @@ enum deliver_kind {
     DELIVER_JOIN,
     DELIVER_RESERVE,
     DELIVER_CONVERT,
+    DELIVER_APP,
 };
 
 static bool far_beyond(double x1, double y1, double x2, double y2, double slop)
@@ -229,21 +243,63 @@ static bool pair_set_holds(const uint64_t *set, size_t mask, uint64_t key)
     return false;
 }
 
-// Frees `need` places under the limit by dropping the oldest move, else the oldest
-// entered with its exited queued. Only a full queue pays for the scan.
-static bool make_room(struct queue *q, size_t limit, size_t need)
+static struct key_slot *key_find(struct client *c, uint16_t key_code, size_t *at)
 {
+    for (size_t i = 0; i < c->key_count; i++) {
+        WS_WORK(1);
+        if (c->keys[i].key_code == key_code) {
+            if (at != NULL)
+                *at = i;
+            return &c->keys[i];
+        }
+    }
+    return NULL;
+}
+
+static void key_remove(struct client *c, size_t at)
+{
+    c->keys[at] = c->keys[--c->key_count];
+}
+
+static size_t app_places(const struct ws_router *r)
+{
+    return r->config.queue_limit > APP_RESERVE ? APP_RESERVE : 0;
+}
+
+// Frees `need` places under the limit by dropping, in order: the oldest move or drag, the
+// oldest scroll, the oldest entered with its exited queued, or the oldest key press whose
+// KEY_DOWN the client has not taken, with the place kept for its KEY_UP. Only a full queue
+// pays for the scan.
+static bool make_room(struct ws_router *r, struct client *c, size_t need)
+{
+    struct queue *q = &c->q;
+    size_t limit = r->config.queue_limit;
     while (q->count + q->reserved + need > limit) {
         size_t moved = SIZE_MAX;
+        size_t scroll = SIZE_MAX;
+        size_t press = SIZE_MAX;
         for (size_t i = 0; i < q->count; i++) {
-            uint16_t type = q->items[(q->head + i) % q->cap].ev.type;
-            if (type == WS_EVENT_MOUSE_MOVED || type == WS_EVENT_MOUSE_DRAGGED) {
+            struct qitem *item = &q->items[(q->head + i) % q->cap];
+            uint16_t type = item->ev.type;
+            if (moved == SIZE_MAX && (type == WS_EVENT_MOUSE_MOVED ||
+                                      type == WS_EVENT_MOUSE_DRAGGED)) {
                 moved = i;
-                break;
+            } else if (scroll == SIZE_MAX && type == WS_EVENT_SCROLL) {
+                scroll = i;
+            } else if (press == SIZE_MAX && type == WS_EVENT_KEY_DOWN &&
+                       item->ev.repeat == 0) {
+                size_t at;
+                struct key_slot *slot = key_find(c, item->ev.key_code, &at);
+                if (slot != NULL && slot->down_no == item->ev.number && !slot->taken)
+                    press = i;
             }
         }
         if (moved != SIZE_MAX) {
             q_remove_at(q, moved);
+            continue;
+        }
+        if (scroll != SIZE_MAX) {
+            q_remove_at(q, scroll);
             continue;
         }
         size_t entered = SIZE_MAX;
@@ -262,10 +318,20 @@ static bool make_room(struct queue *q, size_t limit, size_t need)
                 }
             }
         }
-        if (entered == SIZE_MAX)
+        if (entered != SIZE_MAX) {
+            q_remove_at(q, exited);
+            q_remove_at(q, entered);
+            continue;
+        }
+        if (press == SIZE_MAX)
             return false;
-        q_remove_at(q, exited);
-        q_remove_at(q, entered);
+        struct qitem *item = &q->items[(q->head + press) % q->cap];
+        size_t at;
+        if (key_find(c, item->ev.key_code, &at) != NULL)
+            key_remove(c, at);
+        if (q->reserved > 0)
+            q->reserved--;
+        q_remove_at(q, press);
     }
     return true;
 }
@@ -280,7 +346,8 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
     if (kind == DELIVER_JOIN && q->count > 0) {
         struct ws_event *last = &q->items[(q->head + q->count - 1) % q->cap].ev;
         if (last->type == ev->type && last->window == ev->window &&
-            last->button == ev->button && last->modifiers == ev->modifiers) {
+            last->button == ev->button && last->modifiers == ev->modifiers &&
+            last->phase == ev->phase && last->momentum_phase == ev->momentum_phase) {
             last->time_ns = ev->time_ns;
             last->x = ev->x;
             last->y = ev->y;
@@ -294,12 +361,32 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
             return true;
         }
     }
-    if (kind == DELIVER_CONVERT && q->reserved > 0) {
+    if (kind == DELIVER_APP) {
+        if (q->count + q->reserved + 1 > r->config.queue_limit) {
+            struct ws_event *last = NULL;
+            if (q->count > 0)
+                last = &q->items[(q->head + q->count - 1) % q->cap].ev;
+            if (last != NULL &&
+                ((last->type == WS_EVENT_APP_ACTIVATED &&
+                  ev->type == WS_EVENT_APP_DEACTIVATED) ||
+                 (last->type == WS_EVENT_APP_DEACTIVATED &&
+                  ev->type == WS_EVENT_APP_ACTIVATED))) {
+                // The queue is full and the client has not read the state before this one:
+                // the newest state replaces it, so the client still ends in the right one.
+                *last = *ev;
+                return true;
+            }
+            if (!make_room(r, c, 1)) {
+                q->dropped++;
+                return false;
+            }
+        }
+    } else if (kind == DELIVER_CONVERT && q->reserved > 0) {
         q->reserved--;
     } else {
-        size_t need = kind == DELIVER_RESERVE ? 2u : 1u;
+        size_t need = (kind == DELIVER_RESERVE ? 2u : 1u) + app_places(r);
         if (q->count + q->reserved + need > r->config.queue_limit &&
-            !make_room(q, r->config.queue_limit, need)) {
+            !make_room(r, c, need)) {
             q->dropped++;
             return false;
         }
@@ -308,6 +395,24 @@ static bool deliver(struct ws_router *r, ws_client_id id, struct ws_event *ev,
     }
     ev->number = next_number(r);
     q_push(q, *ev, pair_no);
+    return true;
+}
+
+static bool key_grow(struct client *c, size_t entries, size_t limit)
+{
+    size_t target = entries < limit ? entries : limit;
+    if (target <= c->key_cap)
+        return true;
+    size_t cap = c->key_cap == 0 ? 4 : c->key_cap * 2;
+    if (cap < target)
+        cap = target;
+    if (cap > limit)
+        cap = limit;
+    struct key_slot *keys = realloc(c->keys, cap * sizeof(*keys));
+    if (keys == NULL)
+        return false;
+    c->keys = keys;
+    c->key_cap = cap;
     return true;
 }
 
@@ -320,6 +425,8 @@ static bool reserve_ids(struct ws_router *r, const ws_client_id *ids, size_t n)
         if (c == NULL)
             return false;
         if (!q_grow(&c->q, c->q.count + RESERVE_EXTRA, r->config.queue_limit))
+            return false;
+        if (!key_grow(c, c->key_count + RESERVE_EXTRA, r->config.queue_limit))
             return false;
     }
     return true;
@@ -598,11 +705,11 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
                     act.time_ns = time_ns;
                     if (router->active != 0) {
                         act.type = WS_EVENT_APP_DEACTIVATED;
-                        deliver(router, router->active, &act, DELIVER_NORMAL, 0);
+                        deliver(router, router->active, &act, DELIVER_APP, 0);
                     }
                     if (client != 0) {
                         act.type = WS_EVENT_APP_ACTIVATED;
-                        deliver(router, client, &act, DELIVER_NORMAL, 0);
+                        deliver(router, client, &act, DELIVER_APP, 0);
                     }
                     router->active = client;
                 }
@@ -680,7 +787,7 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
         ev.delta_y = input->delta_y;
         ev.phase = input->phase;
         ev.momentum_phase = input->momentum_phase;
-        deliver(router, client, &ev, DELIVER_NORMAL, 0);
+        deliver(router, client, &ev, DELIVER_JOIN, 0);
         return WS_OK;
     }
 
@@ -701,6 +808,59 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
     ev.window = ac != NULL ? ac->key_window : 0;
     ev.modifiers = modifiers;
     ev.time_ns = time_ns;
+    if (input->type != WS_INPUT_KEY) {
+        deliver(router, active, &ev, DELIVER_NORMAL, 0);
+        return WS_OK;
+    }
+    if (input->down) {
+        if (input->repeat || ac == NULL || key_find(ac, input->key_code, NULL) != NULL) {
+            deliver(router, active, &ev, DELIVER_NORMAL, 0);
+            return WS_OK;
+        }
+        // A press keeps a place for its KEY_UP.
+        if (deliver(router, active, &ev, DELIVER_RESERVE, 0)) {
+            if (ac->key_count < ac->key_cap) {
+                ac->keys[ac->key_count].key_code = input->key_code;
+                ac->keys[ac->key_count].down_no = ev.number;
+                ac->keys[ac->key_count].taken = false;
+                ac->key_count++;
+            } else if (ac->q.reserved > 0) {
+                ac->q.reserved--;
+            }
+        }
+        return WS_OK;
+    }
+    // The release goes to the active client. Its kept place is on the client that got the
+    // press; when that is another client the place moves here first.
+    size_t at = 0;
+    if (ac != NULL && key_find(ac, input->key_code, &at) != NULL) {
+        key_remove(ac, at);
+        deliver(router, active, &ev, DELIVER_CONVERT, 0);
+        return WS_OK;
+    }
+    struct client *holder = NULL;
+    size_t holder_at = 0;
+    for (size_t i = 0; i < router->client_count && holder == NULL; i++) {
+        struct client *c = router->clients[i];
+        if (c == ac)
+            continue;
+        if (key_find(c, input->key_code, &holder_at) != NULL)
+            holder = c;
+    }
+    if (holder != NULL) {
+        key_remove(holder, holder_at);
+        if (holder->q.reserved > 0)
+            holder->q.reserved--;
+        if (ac != NULL) {
+            size_t need = 1u + app_places(router);
+            if (ac->q.count + ac->q.reserved + need <= router->config.queue_limit ||
+                make_room(router, ac, need)) {
+                ac->q.reserved++;
+                deliver(router, active, &ev, DELIVER_CONVERT, 0);
+                return WS_OK;
+            }
+        }
+    }
     deliver(router, active, &ev, DELIVER_NORMAL, 0);
     return WS_OK;
 }
@@ -734,11 +894,11 @@ enum ws_status ws_router_activate(struct ws_router *router, ws_client_id client,
     ev.time_ns = time_ns;
     if (router->active != 0) {
         ev.type = WS_EVENT_APP_DEACTIVATED;
-        deliver(router, router->active, &ev, DELIVER_NORMAL, 0);
+        deliver(router, router->active, &ev, DELIVER_APP, 0);
     }
     if (client != 0) {
         ev.type = WS_EVENT_APP_ACTIVATED;
-        deliver(router, client, &ev, DELIVER_NORMAL, 0);
+        deliver(router, client, &ev, DELIVER_APP, 0);
     }
     router->active = client;
     return WS_OK;
@@ -776,6 +936,12 @@ bool ws_router_next(struct ws_router *router, ws_client_id client, struct ws_eve
         if (st->down && st->sent && !st->taken && st->down_no == out->number)
             st->taken = true;
     }
+    if (out->type == WS_EVENT_KEY_DOWN && out->repeat == 0) {
+        size_t at;
+        struct key_slot *slot = key_find(c, out->key_code, &at);
+        if (slot != NULL && slot->down_no == out->number)
+            slot->taken = true;
+    }
     c->q.head = (c->q.head + 1) % c->q.cap;
     c->q.count--;
     return true;
@@ -791,6 +957,21 @@ uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client)
 {
     const struct client *c = find_client(router, client);
     return c != NULL ? c->q.dropped : 0;
+}
+
+// A queued KEY_DOWN that is removed (its window went away) also gives up the place kept
+// for its KEY_UP.
+static void drop_key_press(struct client *c, const struct qitem *item)
+{
+    if (item->ev.type != WS_EVENT_KEY_DOWN || item->ev.repeat != 0)
+        return;
+    size_t at;
+    struct key_slot *slot = key_find(c, item->ev.key_code, &at);
+    if (slot != NULL && slot->down_no == item->ev.number) {
+        key_remove(c, at);
+        if (c->q.reserved > 0)
+            c->q.reserved--;
+    }
 }
 
 void ws_router_window_gone(struct ws_router *router, ws_window_id window)
@@ -868,6 +1049,7 @@ void ws_router_window_gone(struct ws_router *router, ws_window_id window)
                     q->reserved--;
                     router->hover.rsv = false;
                 }
+                drop_key_press(c, &item);
             }
             q->count = keep;
             free(set);
@@ -901,6 +1083,7 @@ void ws_router_window_gone(struct ws_router *router, ws_window_id window)
                 q->reserved--;
                 router->hover.rsv = false;
             }
+            drop_key_press(c, item);
             q_remove_at(q, i);
         }
     }
@@ -947,6 +1130,7 @@ void ws_router_client_gone(struct ws_router *router, ws_client_id client)
         }
     }
     free(c->q.items);
+    free(c->keys);
     for (size_t i = 0; i < router->client_count; i++) {
         if (router->clients[i] == c) {
             for (size_t k = i; k + 1 < router->client_count; k++)
@@ -984,6 +1168,7 @@ void ws_router_destroy(struct ws_router *router)
         return;
     for (size_t i = 0; i < router->client_count; i++) {
         free(router->clients[i]->q.items);
+        free(router->clients[i]->keys);
         free(router->clients[i]);
     }
     free(router->clients);

@@ -181,9 +181,11 @@ events wait in that client's queue until it takes them.
   one that steals the focus is a policy for later, at that one place. When the active client
   goes or steps back, the client of the front window at level 0 among the others' follows it;
   macOS's rule is not known.
-- A program that does not read loses only the pointer's path: moves are joined, and presses and
-  keys are kept up to `queue_limit`. macOS was seen to keep presses (claim 44); for keys this
-  is our choice.
+- A program that does not read loses only the pointer's path and old scrolls: moves and
+  compatible scrolls (same window, modifiers, phase and momentum phase) are joined, the oldest
+  scroll is evicted when the queue is full, and presses, key presses with the place kept for
+  their release, and APP_ events are kept up to `queue_limit` (one place stays free for an APP_
+  event). macOS was seen to keep presses (claim 44); for keys and scrolls this is our choice.
 - The server sends key codes and modifiers. Characters are made in the client, for each event
   from the modifiers of that moment (claim 45). The router remembers the modifiers of the last
   input, so EXITED, ENTERED and APP_ events made without an input carry them too.
