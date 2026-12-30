@@ -258,6 +258,42 @@ static void exports(NSDictionary *headers, NSSet *tbd)
         say("tbd-only", @"name=%@", name);
 }
 
+static void reexports(void)
+{
+    intptr_t slide = 0;
+    const struct mach_header_64 *header = macho_image(foundation_path, &slide);
+    must(header != NULL, foundation_path);
+    NSMutableArray *libraries = [NSMutableArray array];
+    macho_dylibs(header, ^(const char *kind, const char *name, uint32_t current,
+                           uint32_t compatibility) {
+      (void)current;
+      (void)compatibility;
+      if (strcmp(kind, "id") != 0)
+          [libraries addObject:@(name)];
+    });
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    __block bool known = true;
+    bool ok = macho_exports(
+        header, slide, ^(const char *name, uint64_t flags, uint64_t ordinal, const char *imported) {
+          if ((flags & EXPORT_SYMBOL_FLAGS_REEXPORT) == 0)
+              return;
+          if (ordinal == 0 || ordinal > libraries.count)
+              known = false;
+          else if ([libraries[ordinal - 1] isEqualToString:@(cfnetwork_path)])
+              names[@(name)] = imported[0] != '\0' ? @(imported) : @(name);
+        });
+    must(ok, "export trie");
+    must(known, "re-export ordinal");
+    for (NSString *name in [names.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        if ([names[name] isEqualToString:name])
+            say("reexport", @"image=Foundation from=CFNetwork name=%@", name);
+        else
+            say("reexport", @"image=Foundation from=CFNetwork name=%@ to=%@", name, names[name]);
+    }
+    say("reexport-count", @"image=Foundation from=CFNetwork count=%lu",
+        (unsigned long)names.count);
+}
+
 static NSString *image_of(Class class)
 {
     const char *image = class_getImageName(class);
@@ -316,6 +352,7 @@ int main(int argc, char **argv)
         NSString *root = sdk_frameworks();
         NSDictionary *headers = header_words(root);
         exports(headers, tbd_names(root));
+        reexports();
         classes(headers);
     }
     return 0;
