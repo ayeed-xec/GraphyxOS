@@ -117,7 +117,9 @@ enum ws_status ws_scene_take_damage(struct ws_scene *scene, struct ws_region *ou
 // destroyed is not reported. A window is covered only by on-screen windows in front of it
 // that are WS_WINDOW_OPAQUE, have alpha 1 and have contents. When what is uncovered falls
 // into more than 1024 rectangles, windows further back cover nothing: a window may then be
-// called visible that is not, but never the reverse. Allocates nothing.
+// called visible that is not, but never the reverse. Allocates nothing. Draining to the end
+// costs time linear in the number of windows and reports: each call resumes where the last
+// one stopped, through an index by window number that commits build.
 bool ws_scene_next_visibility(struct ws_scene *scene, ws_window_id *window, bool *visible);
 
 // Surfaces that stopped being any window's contents, one a call, in the order they were let

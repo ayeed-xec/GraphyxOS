@@ -16,6 +16,8 @@
 
 static unsigned long alloc_calls;
 static unsigned long alloc_fail_at = ~0UL;
+static unsigned long long scene_work;
+#define WS_WORK(n) (scene_work += (unsigned long long)(n))
 
 static void *test_malloc(size_t size);
 static void *test_realloc(void *ptr, size_t size);
@@ -1427,11 +1429,63 @@ static void test_offscreen_damage(void)
     ws_scene_destroy(s);
 }
 
+// Draining visibility reports walks the scene a bounded number of times, with a
+// resume cursor and an id lookup, instead of rescanning from the start for each one.
+static void test_visibility_drain_work(void)
+{
+    static const struct ws_rect big = {0, 0, 200, 200};
+    struct ws_scene *s = make_scene(1, big);
+    enum { N = 1024 };
+    ws_window_id ids[N];
+    static struct ws_op ops[N * 2];
+
+    for (int i = 0; i < N; i++) {
+        ids[i] = 0;
+        CHECK(ws_scene_window_create(s, 1, &ids[i]) == WS_OK);
+        ops[2 * i] = op_bounds(ids[i], R((i % 32) * 6, (i / 32) * 6, 1, 1));
+        ops[2 * i + 1] = op_order(ids[i], WS_PLACE_ABOVE, 0);
+    }
+    ok(s, 1, ops, N * 2);
+    reset_damage(s);
+
+    scene_work = 0;
+    size_t reports = 0;
+    ws_window_id id = 0;
+    bool vis = false;
+    while (ws_scene_next_visibility(s, &id, &vis)) {
+        CHECK(vis);
+        if (reports == 0)
+            CHECK(id == ids[N - 1]);
+        reports++;
+    }
+    CHECK(reports == N);
+    CHECK(scene_work >= reports);
+    CHECK(scene_work <= (unsigned long long)(N + reports) * 16);
+
+    // Off-screen reports come next, by ascending number, still with bounded work.
+    struct ws_op out[5];
+    for (int i = 0; i < 5; i++)
+        out[i] = op_order(ids[100 + i], WS_PLACE_OUT, 0);
+    ok(s, 1, out, 5);
+    scene_work = 0;
+    reports = 0;
+    while (ws_scene_next_visibility(s, &id, &vis)) {
+        CHECK(!vis);
+        CHECK(id == ids[100 + (int)reports]);
+        reports++;
+    }
+    CHECK(reports == 5);
+    CHECK(scene_work >= reports);
+    CHECK(scene_work <= (unsigned long long)(N + reports) * 16);
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
     test_numbers_and_epochs();
     test_damage_bounded();
     test_offscreen_damage();
+    test_visibility_drain_work();
     test_restore();
     test_ordering_sequence();
     test_levels_and_order_rules();
