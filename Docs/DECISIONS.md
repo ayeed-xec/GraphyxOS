@@ -7537,3 +7537,29 @@ re-measures it on the machine, and the fallback is (a) for event fan-out only, w
 audit-token check moved to the one place shared memory is written.
 
 *Not yet.* The Mach half and the QEMU probe; the two-process test of WS-11 over it.
+
+### ADR-461 — Window server: the surface is a kernel object with port-mediated mapping, and the use count is the kernel's
+
+WS-21 needs window pixels that cross a process boundary without a copy and that outlive their
+creator's death by exactly as long as the screen still shows them. The joined suite already
+pins the map contract: the mapped memory is height * row_bytes for the declared shape, and a
+reader's view stays valid until it is done.
+
+Options. (a) Copy on commit. Doubles every commit's bandwidth — about 15 MiB per full-window
+commit at the design's 1710x1112 scale 2 — and is outside the 8 ms compose budget the speed
+work pinned. Not chosen for the steady state; kept as the fallback for a program past its
+surface limit: map its extra surface read-only, copy once, drop the port. (b) A user-space
+registry in the server with fds. No kernel part, but a program can close its fd under a live
+frame and the server learns only at the next read fault. Kept as the kernel-free core's model:
+`ws_surface.c` (suite `Tests/host/skylight_surface`, 69 checks) proves the lifetime rules —
+last use frees, a reader's view outlives unmap and death, limits refuse before memory is
+taken, double unmap and use after death are refused — before the kernel part exists. (c) A
+kernel service: one IOService per surface, a port per surface, the use count the sum of send
+rights plus the creator's retain, byte limits enforced at create. Chosen for the machine: the
+counter is the kernel's, a dying holder's rights vanish with it, and a program cannot forge a
+use. What the kernel adds over the core is exactly one thing — the counter cannot be forged.
+
+Budgets (design doc, section Budgets): 24 surfaces and 96 MiB per program, 512 MiB for the
+server, map and unmap O(1). Riskiest assumption: that a kernel service in Kernel/Extensions
+following the vendored IOService families can enforce create-time limits without a copy path
+of its own; the QEMU probe list in Docs/design/WS21-IOSURFACE.md tests it first.
