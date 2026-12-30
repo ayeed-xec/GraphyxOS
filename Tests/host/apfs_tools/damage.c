@@ -418,6 +418,20 @@ static void f_volume_blocks(void)
 {
     add(volume_block, FS(apfs_fs_alloc_count), 8, 1);
 }
+/* The table 8 bytes shorter, with the keys behind it and all else in order. */
+static void f_table_length(void)
+{
+    const uint64_t at = volume.omap.tree.root_paddr;
+    uint8_t b[BLOCK];
+    uint32_t keys;
+
+    get(at, b);
+    keys = 56u + apfs_le16(b + 42);
+    memmove(b + keys - 8u, b + keys, apfs_le16(b + 44));
+    apfs_put_le16(b + 42, (uint16_t)(apfs_le16(b + 42) - 8u));
+    apfs_put_le16(b + 46, (uint16_t)(apfs_le16(b + 46) + 8u));
+    put_sealed(at, b);
+}
 static void f_key_count(void)
 {
     add(volume.tree.root_paddr, BLOCK - 16, 8, 1);
@@ -526,6 +540,7 @@ static const struct {
     {"field-files", 0, f_files},
     {"field-directories", 0, f_directories},
     {"field-volume-blocks", 0, f_volume_blocks},
+    {"field-table-length", 8, f_table_length},
     {"field-key-count", 8, f_key_count},
     {"field-node-count", 8, f_node_count},
     {"field-link-count", 8, f_link_count},

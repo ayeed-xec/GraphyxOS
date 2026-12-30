@@ -219,6 +219,7 @@ static int node_open(struct check *c, const struct check_tree *t, uint64_t oid, 
     const uint32_t flags = apfs_le16(b + 32);
     const uint32_t entry = t->key != 0 ? 4u : 8u;
     const char *wrong = NULL;
+    uint32_t table = 0;
 
     n->b = b;
     n->level = apfs_le16(b + 34);
@@ -227,13 +228,17 @@ static int node_open(struct check *c, const struct check_tree *t, uint64_t oid, 
     n->end = c->bs - (root ? NODE_INFO : 0u);
     n->toc = NODE_HEADER + apfs_le16(b + 40);
     n->keys = n->toc + apfs_le16(b + 42);
+    /* With records of one size macOS takes no table shorter than they could need (probes Q.4). */
+    if (n->fixed)
+        table = ((c->bs - NODE_HEADER) / (entry + t->key + (n->level == 0 ? t->val : 8u)) * entry) &
+                ~7u;
     if ((flags & ~7u) != 0 || ((flags & APFS_BTNODE_ROOT) != 0) != root ||
         ((flags & APFS_BTNODE_FIXED_KV_SIZE) != 0) != n->fixed ||
         ((flags & APFS_BTNODE_LEAF) != 0) != (n->level == 0))
         wrong = "btn_flags";
     else if (n->level > MAX_LEVEL)
         wrong = "btn_level";
-    else if (n->keys > n->end)
+    else if (n->keys > n->end || n->keys - n->toc < table)
         wrong = "btn_table_space";
     else if (n->count > (n->keys - n->toc) / entry || (n->count == 0 && (!root || n->level != 0)))
         wrong = "btn_nkeys";
