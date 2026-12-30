@@ -52,8 +52,8 @@ a domain are in `NSURLErrorDomain`.
    `NSHTTPCookieName` (L1). A program built with `-framework Foundation` binds
    `Foundation/_OBJC_CLASS_$_NSURLSession` and has no load command for CFNetwork (L1). R80 looked only for
    re-exported libraries and does not show this.
-7. TLS and QUIC are not in CFNetwork's plain links. `Network.framework` is `/usr/lib/libnetwork.dylib`,
-   which links `libboringssl.dylib` and `libquic.dylib` upward, and `libapple_nghttp2` plainly (L1). So the
+7. TLS and QUIC are not in CFNetwork's plain links. `Network.framework` and `/usr/lib/libnetwork.dylib`
+   are one library (same UUID), which links `libboringssl.dylib` and `libquic.dylib` upward, and `libapple_nghttp2` plainly (L1). So the
    Mac keeps TLS, QUIC and HTTP/2 framing in separate libraries. Which of them a given load uses was not
    measured.
 
@@ -116,9 +116,6 @@ L1 was read on arm64 only.
 ```mermaid
 flowchart TB
   App["Program"] --> F["Foundation"]
-  App --> CFN
-  F -- "plain link, re-exports names" --> CFN["CFNetwork.framework"]
-  CFN -. "upward" .-> F
   subgraph CFN["CFNetwork.framework"]
     Obj["Objective-C classes, N7 to N15"] --> Load["Classic loader, N11"]
     CAPI["C functions, N2 to N6"] --> H1c
@@ -128,6 +125,9 @@ flowchart TB
     H2c --> Tls["TLS, N17"]
     Tls --> Conn
   end
+  App --> CFN
+  F -- "plain link, re-exports names" --> CFN
+  CFN -. "upward" .-> F
   CFN --> CF["CoreFoundation"]
   CFN --> Sec["Security: SecTrust"]
   Tls --> CC["libcorecrypto, ours"]
@@ -383,7 +383,7 @@ which is documented as a difference. A disk cache comes with N24.
 ### Shared stores and background sessions (N24, N25)
 
 Cookies, caches and credentials that several programs share need a file with locks or a service. H1 says
-that background sessions go on without the program, so something else must run them.
+that a background session works on behalf of a suspended program, so something else must run it (inference).
 
 | Option | Verdict |
 |---|---|
