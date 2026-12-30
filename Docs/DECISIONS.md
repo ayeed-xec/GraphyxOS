@@ -7389,6 +7389,526 @@ the same test on GRAPHYX is the proof.
 
 *Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.
 
+### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
+
+**Proposed.** Design in `Docs/spec/Security.md`.
+
+*Context.* `Frameworks/Security` is Security-61901.120.67, pruned for its licences (ADR-17, 24, 42, 49,
+161). Nothing in it is built. Apple's lists of files per target are not published. Many parts need
+components that are absent (hardware key store, MobileAsset, LocalAuthentication, SQLite) or were
+removed (NSS ASN.1, S/MIME). A trust library that answers wrongly is worse than none.
+
+*Decision.*
+
+1. Build the published source from a list of files that we choose and review. Changes are patches in
+   `Manifests/Security/patches`; new files are BSD-2-Clause.
+2. Order: certificates, signatures, trust engine, trustd, root store, modern keys, revocation. The
+   keychain gets its own design. One pull request per phase (S1 to S8 in the spec). The engine has three:
+   S4a trust data and its loader, S4b path builder and checks, S4c limits and fuzzing. trustd has three:
+   S5a protocol, S5b protection against overload and crashes, S5c the client.
+3. A function that is not built is absent from the exports and from the installed headers and stands in
+   a generated list of missing names. No function reports success for a part that does not exist.
+4. `SecAsn1Types.h` and what builds on it stay out. 38 such files are still in the tree and are not used.
+   The trust and key files that include them are patched to libDER; the spec lists each place.
+5. SQLite is cut out of the engine in S4b, not added. The spec lists each cut and what it does to a
+   result.
+6. Five rules decide every path, also one nobody has found yet: trustd accepts only positive lists of
+   operations, request keys, options (name and type) and constraint keys; a verdict comes only from trustd in
+   this session; something absent never removes a requirement; a setter without effect is absent or returns an
+   error; every compiled-in certificate, key and hash is on one list.
+7. A phase starts only when its part of a source inventory of these classes is complete, checked by a second
+   person and committed with the patch: S2 the compiled-in data and policy setters, S4a the constraint keys, S4b
+   everything. `Docs/spec/Security-inventory.md` is its beginning and names the files that nobody
+   has read in full.
+
+*Components and flows.* Security.framework → libDER, CoreFoundation, libcommonCrypto, libcorecrypto; from
+S3 on Foundation (F1b); from S5c on libxpc and trustd. S2 needs a libcommonCrypto that is built, and its
+manifest does not exist yet.
+
+*Consequences.* Behaviour and error numbers come from the source macOS uses. Programs that need a missing
+function fail to link instead of being misled. The export comparison stays far below 100 % for long.
+
+*Alternatives considered.* (a) Our own implementation: about 25,000 lines of security code again.
+(b) Another project's library behind Apple's names: other rules, and second cryptography against ADR-12.
+(c) The whole framework at once: blocked by hardware and account parts.
+
+*Riskiest assumption first.* ADR-521.
+
+*Not yet.* Keychain, Authorization, CMS, code signing, Secure Transport.
+
+### ADR-521 — libDER from the last release that published it, completed by us and fuzzed
+
+**Proposed.** The owner decides whether a second, older Security release may be a source.
+
+*Context.* All certificate code stands on libDER. The tree has its headers (from xnu) and no
+implementation. Security-58286.41.2 of February 2018 is the last release that contains it, under
+APSL-2.0. Its six sources compile without a warning for arm64 and x86_64 with their own headers; five
+compile against the newer headers and `oids.c` needs one more private header. Our certificate, policy,
+trust and key files use 25 functions and 127 identifiers; 5 and 55 of them are not in that release. Its
+reader accepts a length in the long form where DER requires the short one.
+
+*Decision.* Vendor that directory as a component of its own with its origin recorded. Write the five
+functions and 55 identifiers ourselves from the published declarations, X.690 and the identifier
+registries. Patch the return type of `DEROidCompare`, and refuse every length that is not in its only
+valid form. Merge only after a fuzzing run of at least 24 hours with ASan and UBSan without a finding.
+
+*Components and flows.* libDER is a static library used by the framework and by trustd. It takes a pointer
+and a length and allocates nothing.
+
+*Consequences.* One DER reader for all trust code. We maintain an old copy and must judge its faults
+ourselves.
+
+*Alternatives considered.* (a) A new reader from the headers: the fallback. (b) `cck_der_*` behind
+libDER's names: another model, an adapter for every template.
+
+*Riskiest assumption first.* That the 2018 code reads certificates as macOS 26 does. Phase S2 compares
+accept and reject with the Mac for randomly changed certificates. Whether macOS accepts other length forms
+inside a certificate has not been measured.
+
+### ADR-522 — Trust is evaluated in trustd, never in the calling program
+
+**Proposed.** The sandbox question in item 4 is the owner's.
+
+*Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
+trustd owns the anchors, caches and network. The published client has a table of functions that can
+replace the messages, meant for tests. trustd exits when it cannot enter its sandbox, and GRAPHYX has no
+sandbox yet (ADR-149).
+
+*Decision.*
+
+1. Evaluation runs in trustd as the user `_trustd`. Until trustd runs, the evaluating functions of
+   SecTrust are absent.
+2. The engine is built first as a library for host tests, through the published table `gTrustd`. The
+   released framework is compiled without that variable and without the branches that read it.
+   `SecTrustEvaluateLeafOnly`, which decides in the caller, is absent. A test checks both names.
+3. An unreachable or broken trustd is an error and never "trusted", also where the published client returns
+   success with an invalid result. The client does not evaluate by itself
+   and sends an interrupted request once more at most (published: up to four times).
+4. macOS sends ordinary programs to `com.apple.trustd.agent` in the user's domain. Our client uses
+   `com.apple.trustd` for everyone until launchd has user domains (L3). The agent comes before the first
+   setting kept per user.
+5. The failing sandbox call is not made to look successful. Either S5a waits for the kernel's sandbox
+   (recommended), or the owner accepts trustd without one under the seven conditions in the spec. Revocation
+   (S8) needs the sandbox in any case, because it brings the network.
+6. Anchors that a program gives for its own evaluation need no right. Changing stored settings needs an
+   entitlement, read from the kernel by audit token (ADR-381); this includes the reset, for which the
+   published code asks none. If the entitlement cannot be read, the answer is no.
+7. trustd keeps two operations: evaluate, and get the count of exception resets. It refuses every other
+   operation, unknown request keys, unknown options and options of a wrong type, a request without a policy, and
+   a policy without the eleven basic options. An empty reply is an error.
+8. Sources that search keychains or the network are not compiled until S9 and S8.
+9. The protocol (S5a), the protection (S5b) and the client (S5c) are separate pull requests.
+10. Loading a serialized trust object restores its input and never its result, chain, details or exceptions.
+    The published code restores all of them, so a forged object answers "trusted" without trustd. The
+    asynchronous call gets its own internal copy, which keeps the exceptions. Exceptions have a positive list.
+11. An unverified signature is an error by itself. The published engine refuses such a chain through its score
+    and, in addition, the weak-key check. Neither is an explicit rule, so ours adds one.
+12. Setters without effect are absent or return `errSecUnimplemented`; the spec has the table.
+
+*Components and flows.* Program → SecTrust → XPC → trustd → path builder → chain, result, details. trustd
+parses every certificate again.
+
+*Consequences.* Trust depends on launchd L2a, named libxpc services that give the caller's audit token,
+the CF-to-XPC conversion, `SecTask`, and the account `_trustd` with its directories. Until L3 one process
+serves all users, so the limits of ADR-524 come before the client. Programs that load trust objects or call the
+refused setters see a difference from macOS.
+
+*Alternatives considered.* (a) In the calling process: every program carries the engine and its faults,
+and no single place enforces stored settings and lists. (b) In process now, trustd later: two security
+models, and the first tends to stay. (c) Waiting for L3:
+holds up trust for a separation that has nothing to separate yet.
+
+*Riskiest assumption first.* That the engine builds without SQLite, MobileAsset and CFNetwork. S4b shows it.
+
+### ADR-523 — No root store until its origin is decided; then our own list
+
+**Proposed.** Needs the owner's decision.
+
+*Context.* Apple's list (security_certificates-55349.120.10) has no licence, and its scripts say "All
+rights reserved". Mozilla's list is MPL-2.0, which our policy prohibits. A root store decides which
+sites every user trusts.
+
+The engine also has a second source of anchors: six Apple roots compiled in from `SecAppleAnchor.c`, trusted
+for every purpose whenever the caller does not limit the evaluation to its own anchors. They are reached in
+several ways, also in the client, which falls back to them when trustd does not answer. It also skips the
+expiry check for these and a few other compiled-in certificates. `SecCertificate.c` brings more: escrow, device
+and external roots.
+
+*Decision.* Start without system anchors: no store, and the compiled-in roots removed at their origin together
+with the exception from expiry. The client functions that use them are absent from S2 on. Two tests: no anchor
+exists unless the caller gives it, and the bytes of no removed certificate are in the framework, trustd or a
+library in them. Public chains are then reported as not trusted, which is true. Afterwards
+build our own list: every root fetched from its operator, with fingerprint, source, date and
+reason, and a named person who removes distrusted roots. The store is read as a whole or not at all. S6 may start only with a distrust list, constraints per root and a recorded decision on CT
+(ADR-527).
+
+*Components and flows.* List in the repository → build → read-only resource → trustd.
+
+*Consequences.* Until S6 only anchors given by the program work, and no public web site verifies.
+
+*Alternatives considered.* (a) Apple's list: no licence. (b) Mozilla's list: prohibited.
+(c) Keeping Apple's six roots: an anchor nobody decided on.
+
+*Riskiest assumption first.* That each operator's terms allow us to pass on its root certificate. Check
+the ten most used first.
+
+### ADR-524 — Hostile certificates, time and work have limits
+
+**Proposed.**
+
+*Context.* Certificates come from the network. The published path builder defines a limit of 15 certificates
+per chain and uses it nowhere; its limit of 100 chains can be exceeded. We found
+no limit on the size of a certificate or on the number of its names.
+
+*Decision.*
+
+1. Limits at trustd's boundary for the request, certificates, anchors, policies, options, exceptions, SCTs, OCSP
+   answers, depth of property lists, names and keys, taken from measured real chains with a wide margin. Exact
+   limits of our own for the length and number of paths. Each is tested at the limit and one above.
+2. A deadline for each request, checked before each path, signature and step of the name and policy checks.
+3. Limits per process and per user, a fixed number of workers, a bounded queue served in turn.
+4. A record of the running request that survives a crash. A request that crashed trustd twice is refused
+   until the next boot. launchd's throttle covers the rest.
+5. The clock is read once per evaluation and never widened. A stored result is evaluated again when it is
+   older than 4500 s. The published check never expires when the verify date is far from the clock.
+6. S1, S2, S4c and S5a each need 24 hours of fuzzing without a finding before they are merged.
+7. A name constraint of a form we do not support refuses the chain, critical or not.
+
+*Consequences.* A chain larger than the limit is refused where macOS may accept it; this difference is
+listed.
+
+*Alternatives considered.* No limits of our own: one crafted chain could occupy trustd for everyone.
+
+*Riskiest assumption first.* That real chains stay far below the limits. The numbers in the spec are starting
+values; S4c and S5b measure them.
+
+### ADR-525 — One implementation of keys: the modern one
+
+**Proposed.** Needs the owner's decision on `SecKeyCreateRandomKey`.
+
+*Context.* macOS has two implementations behind SecKeyRef (R75). A random key without the data protection
+option is a CDSA key, with other limits, and ends the process with signal 11 when the size is missing.
+Equal modern keys have unequal hashes. RSA in `Kernel/libcc_kext` verifies only with SHA-1 and SHA-256 and
+only up to 4096 bits; the published code allows 8192.
+
+*Decision.*
+
+1. Build only the modern implementation: public keys in S3, private keys in S7. S3 has RSA and EC on P-256,
+   P-384 and P-521. A patch removes Curve25519, Curve448, Kyber, ML-KEM, ML-DSA and CryptoTokenKit from
+   `SecKey.m`; those types give the error for an unknown type and are listed as missing.
+2. `SecKeyCreateRandomKey` stays absent until the owner decides whether it may give a modern key where
+   macOS gives a CDSA key. A crash is never copied.
+3. RSA with SHA-384 and SHA-512 is a condition for S3, not an addition for later.
+4. Private operations need an entry in the constant-time test.
+5. Recommended: equal keys get equal hashes, recorded as a difference, after a check on 26.5. A key
+   that is not stored says so, where macOS says `perm=true`.
+
+*Consequences.* No CDSA, no plug-ins. S3 needs Foundation F1b, because the key files use mutable data and
+strings. The file keychain, if it comes, reopens this decision.
+
+*Alternatives considered.* Both implementations: full parity for a deprecated path that needs securityd.
+
+*Riskiest assumption first.* That CommonCrypto Group C gives the published key files the names they call.
+
+### ADR-526 — Revocation is absent until it works
+
+**Proposed.**
+
+*Context.* Revocation needs CFNetwork, a cache and an OCSP decoder; the published decoder uses the removed
+NSS templates. Apple's "Valid" database is Apple's own service.
+
+*Decision.* Until S8 there is no way to ask for revocation and get silence:
+
+1. `SecPolicyCreateRevocation` and every other policy constructor that sets a revocation option are absent.
+   The published `SecPolicy.c` sets one in 34 lines.
+2. `SecTrustSetOptions` returns `errSecUnimplemented` for `kSecTrustOptionRequireRevPerCert`. The published
+   function returns success and does nothing.
+3. trustd refuses a request that carries a revocation option or an OCSP answer. `SecTrustSetOCSPResponse` is
+   absent.
+
+S8 adds OCSP, decoded with libDER. GRAPHYX does not contact Apple's service. Whether OCSP is on by default is
+decided with S8, because it tells the responder which sites a person visits.
+
+*Consequences.* Before S8 an ordinary evaluation accepts a revoked certificate. This is stated in the
+release notes. Whether public roots (S6) may ship before S8 is the owner's decision.
+
+*Alternatives considered.* A policy object that checks nothing: a false promise. Apple's database: not
+our service to use.
+
+*Riskiest assumption first.* That OCSP answers can be read without the NSS templates; test with answers
+generated by OpenSSL.
+
+### ADR-527 — Trust data: one resource of ours, and no evaluation without it
+
+**Proposed.** The decision on Certificate Transparency is the owner's.
+
+*Context.* The engine asks `OTATrustUtilities.m` for roots, distrusted keys, CT logs, pins and extended
+validation. That file belongs to Apple's update service and is not built. The engine treats missing data as
+"no objection": without the lists it skips the check for distrusted keys, and without a recent date it
+skips the CT check that the SSL policy demands.
+
+*Decision.*
+
+1. Our own file gives these functions from one read-only resource with a version and a digest.
+2. A missing or damaged resource ends every evaluation in an error. An empty list in a valid resource is a
+   statement of ours and stands in the list of differences from macOS.
+3. No switch turns CT off, and no check is skipped because data is old or a digest could not be made.
+   `trustdVariants.m` and the feature flags become constants, listed with their effect; where the published code
+   uses one to skip a check, the condition is removed.
+   The loader refuses the whole resource if one root lacks an explicit constraint or has one with a wrong type or
+   an unknown key. In the published engine such a root is trusted for everything.
+4. Before the first public root there must be a distrust list with an owner, constraints per root, and a
+   recorded decision on CT: enforced with a log list of our own, or no CT, named as a difference. In the second
+   case the SSL policy no longer asks for it and trustd refuses the option.
+5. The spec lists every check that is off, with the phase that brings it.
+
+*Components and flows.* Resource → trustd → path builder and policy checks.
+
+*Consequences.* One file must be right for trust to work at all; S4a tests it missing, cut, with a wrong
+digest and with an unknown version.
+
+*Alternatives considered.* (a) Functions that return nothing: the checks disappear in silence. (b) Apple's
+update service: not ours to use.
+
+*Riskiest assumption first.* That we found every caller. S4b links without the published file, so a forgotten
+one fails the build.
+
+### ADR-530 — CFNetwork: its own framework, linked with Foundation in both directions
+
+**Proposed.** Design in `Docs/spec/CFNetwork.md`. Settles what ADR-313 left "not measured".
+
+*Context.* On macOS 26.3 (25D125, R80) CFNetwork exports 951 names. Foundation links it plainly, it links
+Foundation upward, and no networking class is bridged to a C type (R81). Foundation re-exports 106 of its names
+one by one (R80 `reexport`), so a program built with `-framework Foundation` binds `NSURLSession` in
+Foundation.
+
+*Decision.*
+
+1. `Frameworks/CFNetwork` starts with the C functions and depends on CoreFoundation only (N1 to N6).
+2. The first class (N7) adds the upward link to Foundation, Foundation's plain link back, and the
+   re-exports, each name together with its class.
+3. The forge gets a key for a list of re-exported symbols; Foundation is then linked by Apple's ld64, which
+   is in the tree and documents the option. ld64 refuses it together with a list of exported symbols, so the
+   forge rejects a manifest with both.
+4. CoreFoundation keeps finding its six CFNetwork functions by name. Its three functions that make socket
+   streams get a permanent check for a library that did not load; today they call a null pointer.
+   That patch has no phase number and no owner yet, and N3 to N6 wait for it.
+
+*Components and flows.* Program → Foundation → CFNetwork → CoreFoundation, Security, libcorecrypto.
+
+*Consequences.* C work can land while Foundation is in progress. From N7 on, Foundation does not load
+without CFNetwork, as on macOS.
+
+*Alternatives considered.* (a) Classes inside Foundation: refused by ADR-313. (b) Re-export the whole
+library from Foundation: exports 951 names there instead of 106. (c) No re-export: Mac programs do not find
+their classes.
+
+*Riskiest assumption first.* That symbol re-exports work with our linker and dyld. Two small libraries in
+the image show it before N7.
+
+*Not yet.* CoreServices, which re-exports the library, is not in the tree.
+
+### ADR-531 — The classic loader first; a setting we cannot honour fails the task
+
+**Proposed.** The choice for unsupported settings is the owner's.
+
+*Context.* `NSURLSession` has two loaders with different behaviour. Classic is the default (R82) and the
+header says that may change. A program can ask for the modern one, for HTTP/3, a proxy or a background
+session.
+
+*Decision.* Build the classic loader (N11), the modern one last (N23). Until a part exists, a session whose
+configuration asks for it can be made, and each of its tasks ends with an error that names the setting. The
+same holds for settings of a request, a task and the proxy dictionary: SOCKS or PAC alone fails and never
+goes direct. Every setting works, fails by name, or is absent. Shared stores and background sessions are
+absent, not empty; a cache reads back a disk capacity of 0. A test walks the public headers and compares
+them with the table of settings.
+
+*Consequences.* Nothing pretends. A program that asks for the modern loader without need fails here and
+works on a Mac.
+
+*Alternatives considered.* Use the classic loader silently: against ADR-305. Leave the property out, or
+raise: the program stops on a harmless line.
+
+*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, `waitsForConnectivity` to YES, or
+cellular, expensive or constrained access to NO. Each of them fails every task of the session or request. Not
+measured.
+
+### ADR-532 — Refuse what cannot be framed safely, with an error
+
+**Proposed.** Owner decision, row by row (D1 to D19 in the spec). Recommended: all but D16,
+chunk extensions, which should be skipped instead.
+
+*Context.* The classic loader sends CR LF inside header names and methods, takes a bad status line as an
+HTTP/0.9 answer, accepts a chunked body without an end, a cut gzip body and a head of any tested size (R83).
+The modern one ends the process for the first and repeated a refused password until the server gave in after
+99 refusals.
+
+*Decision.* Refuse each with a public error: -1000 for a request, -1017, -1005, -1015 or -1103 for a
+response, -1011 for any redirect from https to http that would resend a body (307, 308, and 301 or 302
+with PUT, for example); the description names the rule. -1022 is not used, because it names App Transport
+Security, which comes only with N18d. Never end the process. One definition of origin
+(scheme, host, port) decides where credentials, a `Cookie` field, bodies and tickets may go. Every body end
+is proven or the body is an error; every wait and buffer has a limit of its own, and only a longer
+request timeout that the program set itself goes beyond one. Among the limits: head 1
+MiB, 64 KiB per line, 2,000 fields; expansion 200 to 1 after 64 MiB; five requests per task with one
+credential; 1 GiB for a completion handler. Transfer codings other than one `chunked` are refused. Every row
+is one switch and one test.
+
+*Consequences.* Request injection and most smuggling are closed. Some careless servers that work with a Mac
+fail here. The list of differences is public. Refusing chunk extensions, as classic does, breaks a MUST of
+RFC 9112 7.1.1; the owner is asked whether to skip them instead.
+
+*Alternatives considered.* (a) Copy classic exactly: copies the holes. (b) Copy modern: ends processes.
+(c) Refuse only D1: the smallest safe step, if the owner wants to be closer to macOS.
+
+*Riskiest assumption first.* That the limits are above real use. They are chosen, not measured.
+
+### ADR-533 — TLS 1.3 from picotls, on our own cryptography
+
+**Proposed.** The owner decides on the library and on TLS 1.2.
+
+*Context.* ADR-12, as amended, excludes BoringSSL and makes TLS use our primitives. macOS keeps TLS in
+libraries of its own below Network.framework. libcorecrypto has X25519, P-256, P-384, AES-GCM,
+ChaCha20-Poly1305, HKDF, SHA-2 and ML-KEM-768. RSA-PSS with SHA-384 and SHA-512 is in work.
+
+*Decision.*
+
+1. Vendor the core files of picotls (MIT, commit 599baf2f) as a static library without exported names,
+   and write the binding to libcorecrypto. None of its other cryptography enters the tree.
+2. A connection is secure only with three positive records: chain received, handshake signature checked with
+   its key, trust given. picotls skips the first check without a callback, and the second when the callback
+   does not set it; so the wrapper owns both and fails when a record is missing.
+3. A resumed connection asks nobody about trust. Tickets come only from connections that Security accepted,
+   are bound to origin, session, settings and trust result, and end within an hour. The hour limits new reuse of
+   a live connection too, but cuts nothing that runs. An exception by the program holds for one task, also on a
+   new connection when origin and chain are exactly the same; the signature is checked again. Key exchange is always
+   fresh. The message buffer has a limit and an all-zero X25519 result is refused.
+4. No early data, no certificate compression, no ECH at first.
+5. TLS 1.3 only. An older server gives -1200. TLS 1.2 is phase N28 if servers require it.
+
+*Consequences.* One set of cryptography. picotls has no releases and no LICENSE file at its root (the MIT
+text is in the file headers), so we pin a commit, check each file and must watch it.
+
+*Alternatives considered.* OpenSSL, BoringSSL, s2n-tls, rustls and Mbed TLS bring or need other
+cryptography; Mbed TLS also fails the licence gate because GPL is one of its two licences. coreTLS: old, TLS
+1.3 support not checked. Our own: the fallback.
+
+*Riskiest assumption first.* That the binding interoperates. N17 proves it against another implementation
+before any program can reach it.
+
+### ADR-534 — https exists only with a verdict from Security, and never falls back
+
+**Proposed.**
+
+*Context.* The Security design gives trust for the program's own anchors in S5c, for public sites in S6 and
+revocation in S8. None is built. S8 itself needs CFNetwork.
+
+*Decision.* Until N18a every `https` request fails before a byte is sent, and TLS properties of streams
+return false until N18b. From N18a `SecTrust` decides; no answer means failure. CFNetwork has no roots. trustd does not
+link CFNetwork before S8 and then loads over http only. A body over TLS that ends with the connection needs
+`close_notify`, else it is an error. HSTS is absent until N29.
+
+*Consequences.* First only servers whose anchor the program supplies can be reached. The missing check of
+revocation, and transport security rules that are not measured yet, stand in the release notes.
+
+*Alternatives considered.* A root list in CFNetwork: two sources of trust. A switch that skips the check:
+no.
+
+*Riskiest assumption first.* That S5c answers fast enough for each connection. N18a measures it.
+
+### ADR-535 — HTTP/2 from nghttp2
+
+**Proposed.**
+
+*Context.* macOS links `libapple_nghttp2` (R80). HTTP/2 has a long record of attacks on servers and clients.
+
+*Decision.* Vendor nghttp2 1.72.0 (MIT, commit f3ba7e87), static, only over TLS with ALPN, no push. Every
+limit is set explicitly. Resets are counted by us, since nghttp2 documents its own limit for servers only.
+
+*Consequences.* A maintained parser; we follow its security releases.
+
+*Alternatives considered.* Our own framing and HPACK: no gain worth the risk.
+
+*Riskiest assumption first.* That its limits cover the floods in the threat table. One test each in N19.
+
+### ADR-536 — QUIC and HTTP/3 last, from ngtcp2 and nghttp3
+
+**Proposed.**
+
+*Context.* HTTP/3 needs QUIC, loss recovery, congestion control and QPACK. The behaviour of macOS is not
+measured.
+
+*Decision.* ngtcp2 1.27.1 and nghttp3 1.20.0 (both MIT) with keys from ADR-533. QUIC (N21) is tested on the
+host before HTTP/3 (N22) uses it. TCP stays the fallback. A server is asked only after it has announced
+HTTP/3 over https, and its certificate must be valid for the original host. ngtcp2's helper for picotls needs
+OpenSSL, so N21 writes its own on libcorecrypto. nghttp3's submodule sfparse (MIT) gets its own pin.
+
+*Consequences.* Late, but without a second TLS library: ngtcp2's documentation names the same picotls
+commit.
+
+*Alternatives considered.* quiche and lsquic need BoringSSL; MsQuic brings its own threads and TLS.
+
+*Riskiest assumption first.* That our binding serves QUIC's header protection fast enough. N21 measures it.
+
+### ADR-537 — Cookies for the exact host while there is no list of public suffixes
+
+**Proposed.** Owner decision.
+
+*Context.* Without a list, a site under `.co.uk` can set cookies for all others there. The common list is
+MPL-2.0, which our policy refuses. The parser of macOS accepts such domains; what its store does was not
+measured.
+
+*Decision.* A cookie whose domain attribute does not match the host is refused. While there is no list, every
+other cookie is kept for the exact host only, also when the attribute names the host itself.
+
+*Consequences.* Safe, also when unsure. Logins shared between hosts of one site do not work.
+
+*Alternatives considered.* (a) The list as separate data under an exception: works best, needs the owner.
+(b) Refuse only one-label domains: leaves `.co.uk` open. (c) Our own list: never complete.
+
+*Riskiest assumption first.* That programs, unlike browsers, seldom need shared cookies. Not measured.
+
+### ADR-538 — Exports: 951 names listed, each built or absent, and a gate that needs the library
+
+**Proposed.**
+
+*Context.* 335 of the 951 names are in public headers. 578 C and 38 Objective-C names are in none, and no
+public source we know of says what most of them do.
+
+*Decision.* `Docs/spec/CFNetwork-exports.md` lists every name as built with its phase, or absent with the
+reason. The gate fails for a missing, an unlisted or an extra name, a wrong total, and when there is no
+library to compare. An absent name is not exported and not declared in the installed headers. A private name
+is added only when published source shows its behaviour, as for the six that CoreFoundation calls.
+
+*Consequences.* Parity by count stays near one third. Programs that use private names do not load.
+
+*Alternatives considered.* Empty functions for the rest: against ADR-305.
+
+*Riskiest assumption first.* That 26.5 has the same names. The first run there corrects the list.
+
+### ADR-539 — Network input is parsed in the program, by small fuzzed C code
+
+**Proposed.**
+
+*Context.* Our design loads inside the calling program, where delegates, streams and custom protocols run.
+GRAPHYX has no sandbox, so a separate process would limit little today.
+
+*Decision.* The parsers of our own are plain C, take a pointer and a length, allocate nothing and check
+every length. The same files run on Linux under a fuzzer. Each parser, ours or vendored, runs 24 hours with
+ASan and UBSan without a finding before it is merged, 60 seconds on each push, and every night. A run
+without the fuzzer's runtime is a failure. The threat table names one limit and one test for each attack.
+
+*Consequences.* A memory error that remains still gives an attacker the program. That is stated, not hidden.
+
+*Alternatives considered.* (a) A loading process for all programs: better isolation, needs the parts that
+N24 waits for; to be looked at again with that design. (b) A memory-safe language: a new runtime in a base
+framework.
+
+*Riskiest assumption first.* That fuzzing finds what review misses. N1 is small enough to test both.
+
+*Not yet.* Shared stores, background sessions, Bonjour, system proxies: each waits for services nobody has
+built.
+
 ### ADR-550 — Swift is pinned to swift-6.3.2-RELEASE, not 6.4.4
 
 **Accepted.** The design is `Docs/spec/Swift.md`. The runtime, the standard library and
