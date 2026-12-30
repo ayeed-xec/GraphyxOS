@@ -104,8 +104,8 @@ standards or the callers leave a choice, and what settled it:
 |---|---|---|
 | Block size reported | The cipher's for ECB, CBC and XTS; 1 for the rest, which then take any length in any pieces | `CommonCryptor.c`, `ccIsStreaming` |
 | CFB | Full-block feedback, 16 or 8 bytes; a short last block is the head of a whole one | SP 800-38A section 6.3; CCRegression |
-| CTR counter | Big-endian, the last 64 bits of the block, wraps without a carry | `CommonCryptoSymCTR.c` vector for AES; for 8-byte blocks it is the whole block (pending-probe `commoncrypto/modes:ctr-wrap-des`) |
-| CTR options | `kCCModeOptionCTR_BE` changes nothing | `CommonCryptor.h`; pending-probe `commoncrypto/modes:ctr-no-option-aes` |
+| CTR counter | Big-endian, the last 64 bits of the block, wraps without a carry | `CommonCryptoSymCTR.c` vector for AES; for 8-byte blocks it is the whole block (`commoncrypto/modes:ctr-wrap-des`, macOS 26.3) |
+| CTR options | `kCCModeOptionCTR_BE` changes nothing | `CommonCryptor.h`; `commoncrypto/modes:ctr-no-option-aes`, macOS 26.3 |
 | CCM | Nonce 7 to 13 bytes, tag 4 to 16 and even, associated data below 2^64 with all three length forms; declared lengths have to be kept or there is no tag | SP 800-38C appendix A |
 | GCM IV | Any length from 1 byte; empty through the legacy call | SP 800-38D; `CommonCryptoSymGCM.c` |
 | GCM IVs made here (`ccgcm_inc_iv`) | One more than the last, 4 fixed bytes and a 64-bit counter; refused without `ccgcm_init_with_iv` and once the counter is used up | xnu `esp_rijndael.c`; RFC 4106; SP 800-38D section 8.2.1 |
@@ -114,9 +114,10 @@ standards or the callers leave a choice, and what settled it:
 | XTS, equal keys | Reported, and the context works | `CommonCryptor.c`, `ccInitCryptor` |
 | CBC with stealing | CS3, always swapped; one block alone is plain CBC | RFC 3962 section 5; `CommonCryptoCTSPadding.c` |
 | RC2 | Effective key bits are eight times the key's length | `CommonCryptoSymRC2.c` |
-| RC4 | Keys of 1 byte up; the schedule reads 256 bytes of a longer one | the algorithm; `CommonCryptor.h` allows 512; pending-probe `commoncrypto/modes:key-512-rc4` |
-| DES weak keys, 3DES equal keys | Accepted | `CommonCryptor.c` ignores the error either way; pending-probe `commoncrypto/modes:equal-keys-3des` |
-| Wrong key length | An error from setup | SP 800-38A; RFC 2144; RFC 2268 |
+| RC4 | Keys of 1 byte up; the schedule reads 256 bytes of a longer one | the algorithm; `CommonCryptor.h` allows 512; `commoncrypto/modes:key-512-rc4`, macOS 26.3 |
+| DES weak keys, 3DES equal keys | Accepted | `CommonCryptor.c` ignores the error either way; `commoncrypto/modes:equal-keys-3des`, macOS 26.3 |
+| Wrong key length | An error from setup; -4310 (`kCCKeySizeError`) for AES | SP 800-38A; RFC 2144; RFC 2268; `commoncrypto/modes:key-17-aes`, macOS 26.3 |
+| A message that ends inside a block, no padding | CFB, CFB8, OFB and CTR give every byte; CBC ends with -4303 (`kCCAlignmentError`) after the whole blocks | `commoncrypto/modes:cbc-partial-aes`, `cfb-pieces-aes`, macOS 26.3 |
 
 AES has no secret-dependent branch or index. CAST, RC2, Blowfish and RC4 are
 defined by tables indexed with secret bytes, and are written that way.
@@ -132,10 +133,12 @@ CAST, RC2 and Blowfish), and Apple's own CCRegression programs.
 
 ### Answers only a Mac has
 
-Request R16 in `Tests/probes/REQUESTS.md` asks for the rows above that say
-pending-probe, and for the status codes of messages that end inside a block. Request R50
-asks about numbers, DH, EC and RSA. Until it has run, these are our own choice
-(`commoncrypto/publickey` run over our library; the third column has the check):
+Request R16 in `Tests/probes/REQUESTS.md` ran on macOS 26.3 (25D125), arm64 and x86_64
+under Rosetta, which agree. Our library prints the same 43 lines, and
+`Tests/host/libcommonCrypto/run.sh` holds it to them. The same on 26.5 is not verified.
+
+Request R50 asks about numbers, DH, EC and RSA. Until it has run, these are our own
+choice (`commoncrypto/publickey` run over our library; the third column has the check):
 
 | Subject | What we do (pending-probe) | Check |
 |---|---|---|

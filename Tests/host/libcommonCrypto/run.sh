@@ -81,6 +81,20 @@ start()
 }
 
 build plain clang -O2
+
+# The probe of request R16 over our library has to print what it printed on a Mac.
+# Its own header refuses to be built elsewhere, and gives it only these three.
+clang "${common[@]}" "${paths[@]}" -DPROBE_H -include stdio.h -include stdlib.h -include string.h \
+	-o "$dir/plain/modes" "$root/Tests/probes/commoncrypto/modes/main.c" \
+	"$dir"/plain/ours/*.o "$dir"/plain/theirs/*.o -lpthread
+for accel in 0 1; do
+	if ! CC_NO_ACCEL=$accel "$dir/plain/modes" | diff <(grep -v '^#' "$suite/modes-macos-26.3.txt") - >&2; then
+		echo "libcommonCrypto: modes differ from macOS 26.3 (CC_NO_ACCEL=$accel)" >&2
+		exit 1
+	fi
+done
+echo "modes: $(grep -vc '^#' "$suite/modes-macos-26.3.txt") answers, as macOS 26.3 gave them"
+
 programs plain clang -O2
 start regression "$dir/plain/regression"
 start interface "$dir/plain/interface"
