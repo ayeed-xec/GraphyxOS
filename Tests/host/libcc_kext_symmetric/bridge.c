@@ -575,7 +575,7 @@ static int sweep_row(const struct answer *row, uint64_t seed, uint8_t sha256[32]
         if (block > 1) {
             draw(&g, iv, iv_len);
         }
-        if (mode == CTR && i % 2 == 1) {
+        if (mode == CTR && block >= 8 && i % 2 == 1) {
             memset(iv + block - 8, 0xff, 7);
         }
         if (tag_len != 0) {

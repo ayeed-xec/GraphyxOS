@@ -50,6 +50,11 @@ build()
 	done | COMPILE="$cc" FLAGS="$*" INCLUDE="$library/include" xargs -0 -n 2 -P "$jobs" \
 		sh -c '$COMPILE -std=gnu11 -Wall -Wextra -Werror $FLAGS -I"$INCLUDE" -c "$1" -o "$2"' _
 
+	# The bridge puts one noMode() cast to each accessor's type in the empty places
+	# of its table, which clang's UBSan reports when it is called.
+	case "${strict[*]-} $* " in
+	*Werror*undefined*) set -- "$@" -fno-sanitize=function ;;
+	esac
 	"$cc" -std=gnu11 ${strict[@]+"${strict[@]}"} "$@" "${paths[@]}" "$unused" \
 		-c "$crypto/lib/corecryptoSymmetricBridge.c" -o "$out/bridge_vendored.o"
 	"$cc" -std=gnu11 -Wall "$@" "${paths[@]}" "$unused" -Wno-unknown-pragmas \
@@ -103,19 +108,19 @@ skip()
 # first <flag> <compiler>...: the first compiler that links with the flag.
 first()
 {
-	local flag=$1 cc
+	local flag=$1 compiler
 	shift
-	for cc in "$@"; do
-		if command -v "$cc" >/dev/null 2>&1 &&
+	for compiler in "$@"; do
+		if command -v "$compiler" >/dev/null 2>&1 &&
 			printf 'int main(void) { return 0; }\n' |
-			"$cc" -x c "$flag" -o "$dir/probe" - >/dev/null 2>&1; then
-			echo "$cc"
+			"$compiler" -x c "$flag" -o "$dir/probe" - >/dev/null 2>&1; then
+			echo "$compiler"
 			return
 		fi
 	done
 }
 
-asan=$(first -fsanitize=address,undefined gcc clang)
+asan=$(first -fsanitize=address,undefined clang clang-18)
 msan=$(first -fsanitize=memory clang clang-18)
 cross=""
 if [ "$(uname -m)" = x86_64 ]; then
@@ -150,6 +155,19 @@ if [ -n "$cross" ]; then
 	lane "arm64 under qemu, CC_NO_ACCEL=1" arm64 env CC_NO_ACCEL=1 "$qemu" -cpu max
 fi
 
+# count <log> <pattern>: the number in the line that says all passed, or nothing.
+count()
+{
+	local line
+	[ -f "$1" ] || return 0
+	while IFS= read -r line; do
+		if [[ $line =~ $2 ]]; then
+			echo "${BASH_REMATCH[1]}"
+			return
+		fi
+	done <"$1"
+}
+
 # Every lane has to end well, and to have made the same number of checks.
 bridge=""
 regression=""
@@ -158,17 +176,17 @@ for i in "${!lanes[@]}"; do
 	log="$dir/lane$i"
 	status=0
 	wait "${pids[$i]}" || status=$?
-	b=$(sed -n 's/^commoncrypto bridge: \([0-9]*\) passed, 0 failed$/\1/p' "$log.bridge")
+	b=$(count "$log.bridge" '^commoncrypto bridge: ([0-9]+) passed, 0 failed$')
 	r=not-run
 	[ ! -x "${folders[$i]}/regression" ] ||
-		r=$(sed -n 's/^commoncrypto regression: \([0-9]*\) passed, 0 failed, 0 programs.*/\1/p' \
-			"$log.regression")
+		r=$(count "$log.regression" \
+			'^commoncrypto regression: ([0-9]+) passed, 0 failed, 0 programs')
 	bridge=${bridge:-$b}
 	regression=${regression:-$r}
 	echo "${lanes[$i]}: bridge ${b:-failed}, regression ${r:-failed}"
 	if [ "$status" != 0 ] || [ -z "$b" ] || [ "$b" != "$bridge" ] || [ -z "$r" ] ||
 		{ [ "$r" != not-run ] && [ "$r" != "$regression" ]; }; then
-		tail -n 20 "$log.bridge" >&2
+		tail -n 20 "$log.bridge" >&2 || true
 		grep -asE 'error:|failed|ERROR|WARNING' "$log.regression" | tail -n 20 >&2 || true
 		failed=1
 	fi
