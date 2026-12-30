@@ -81,7 +81,6 @@ typedef unsigned int mach_port_type_number_t;
 #define MACH_MSGH_BITS_REMOTE(bits) ((bits) & MACH_MSGH_BITS_REMOTE_MASK)
 #define MACH_MSGH_BITS_LOCAL(bits) (((bits) & MACH_MSGH_BITS_LOCAL_MASK) >> 8)
 #define MACH_MSGH_BITS_VOUCHER(bits) (((bits) & MACH_MSGH_BITS_VOUCHER_MASK) >> 16)
-#define MACH_MSGH_BITS_REPLY(bits) MACH_MSGH_BITS_REMOTE(bits)
 #define MACH_MSGH_BITS(remote, local) ((remote) | ((local) << 8))
 
 typedef struct {
@@ -92,9 +91,6 @@ typedef struct {
     mach_port_name_t msgh_voucher_port;
     mach_msg_id_t msgh_id;
 } mach_msg_header_t;
-
-#define msgh_request_port msgh_local_port
-#define msgh_reply_port msgh_remote_port
 
 typedef struct {
     mach_msg_size_t msgh_descriptor_count;

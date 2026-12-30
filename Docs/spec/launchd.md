@@ -48,10 +48,8 @@ namespace, and it starts, watches, stops and reaps every service.
       leaked port, right, descriptor, process or memory and no lost message
       (host loop; a smaller boot count if the emulator is slower), and
       recorded costs of lookup, check-in and first-message start.
-      Still open for L2a: the boot tests in `Tests/images/launchd` and
-      `Tests/boot/smoke-launchd.sh`, the target `forge` build with the
-      generated MIG server on x86_64 and arm64, and running the new
-      `Tests/probes/launchd-probe.sh` part on the Mac.
+      Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
+      part on the Mac.
 - [ ] L2b Mach and XPC services: `xpc_main` for a named service from libxpc,
       XPC service bundles (`BundleProgram`) and their per-process bootstrap
       domain, per-process lookup by target (L3 wires the per-pid domain),
@@ -313,10 +311,14 @@ right) dies, xnu's port-destroyed path queues the receive right itself, with
 every unread message, as a `MACH_NOTIFY_PORT_DESTROYED` notification to
 launchd's notification port and re-guards it. launchd finds the endpoint
 from the notification port token (one notification port belongs to one
-service port), adopts the returned right under the same token, removes it
-from the kernel-name table, registers it with kqueue again, and if messages
-are queued asks the state machine to start the job again under the normal
-throttle. Senders never lose their send right: the port object stays alive
+service port), adopts the returned right under the same token, registers it
+with kqueue again, and if messages are queued asks the state machine to start the job again under the normal
+throttle. launchd keeps a send right of its own for every service port. That
+right holds the port's name in launchd's space while a job has the receive
+right, so the port always returns under the name it was made with; xnu panics
+when it does not (`ipc_right_copyout_recv_and_unlock_space`). When kqueue
+refuses to watch a returned port, launchd logs it and tries again on every turn
+of its loop. Senders never lose their send right: the port object stays alive
 and the same send right stays valid across check-in, death and return.
 
 The notification port is never sent to a job. Notifications are accepted only
@@ -409,7 +411,7 @@ inserted).
 - `register`: local alias added to the endpoint table for a privileged job;
   it holds a copy of the supplied send right and is removed when the
   registering job exits. `register` of a name that is in any job's
-  `MachServices` is `NAME_IN_USE`.
+  `MachServices` is `SERVICE_ACTIVE`.
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
   nonzero target): L3. In L2a any such look-up returns `UNKNOWN_SERVICE` and
   never resolves a system name.

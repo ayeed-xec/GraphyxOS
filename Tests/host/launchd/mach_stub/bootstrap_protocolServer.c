@@ -14,6 +14,11 @@
 #include "bootstrap_protocol.h"
 #include "bootstrap_protocolServer.h"
 
+/* MIG writes these into each server file; no installed header has them. */
+#define msgh_request_port msgh_local_port
+#define msgh_reply_port msgh_remote_port
+#define MACH_MSGH_BITS_REPLY(bits) MACH_MSGH_BITS_REMOTE(bits)
+
 static boolean_t name_ok(const service_name_t name)
 {
     return memchr(name, '\0', sizeof(service_name_t)) != NULL;

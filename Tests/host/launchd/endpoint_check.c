@@ -11,6 +11,7 @@
 #include "endpoint.h"
 #include "fake_platform.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -485,6 +486,55 @@ static void test_swap_integer_and_session(void)
     env_free(&e);
 }
 
+static int refuse_port_create(void *ctx, const char *name, uint64_t guard,
+                              bootstrap_port_t *service_port, bootstrap_port_t *notify_port)
+{
+    (void)ctx;
+    (void)name;
+    (void)guard;
+    (void)service_port;
+    (void)notify_port;
+    return ENOMEM;
+}
+
+/* ResetAtClose destroys the old port before it makes the new one. When that
+ * fails the name is not lost: look-ups say why, and the first one after memory
+ * is back makes the port. */
+static void test_reset_at_close_without_memory(void)
+{
+    struct env e;
+    struct endpoint *ep;
+    struct endpoint_reply rep;
+    struct endpoint_request req;
+    int (*create)(void *, const char *, uint64_t, bootstrap_port_t *, bootstrap_port_t *);
+
+    env_init(&e);
+    endpoint_add_service(e.d, 1, "a", true, "svc.reset", false, true);
+    ep = endpoint_find(e.d, "svc.reset");
+    endpoint_add_child(e.d, 1, 60, true);
+    CHECK_INT(do_check_in(&e, "svc.reset", 60, 0, false, &rep), 0);
+    CHECK_INT(fake_deliver_reply(&e.f, e.d, &rep, 60, true), 0);
+    create = e.f.p.bootstrap_port_create;
+    e.f.p.bootstrap_port_create = refuse_port_create;
+    fake_kill_process(&e.f, 60);
+    CHECK_INT(drain_events(&e), 1);
+    CHECK_INT(ep->port, 0);
+    CHECK_INT(ep->state, ENDPOINT_HELD);
+    memset(&req, 0, sizeof(req));
+    req.routine = ENDPOINT_ROUTINE_LOOK_UP;
+    req.pid = 70;
+    req.name = "svc.reset";
+    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NO_MEMORY);
+    CHECK_INT(do_check_in(&e, "svc.reset", 60, 0, false, &rep), BOOTSTRAP_NO_MEMORY);
+    e.f.p.bootstrap_port_create = create;
+    CHECK_INT(endpoint_request(e.d, &req, &rep), 0);
+    CHECK_INT(rep.kind, ENDPOINT_REPLY_SEND);
+    CHECK(ep->port != 0 && ep->notify_port != 0);
+    e.f.p.bootstrap_port_release_send(e.f.p.ctx, rep.port);
+    CHECK_INT(do_check_in(&e, "svc.reset", 60, 0, false, &rep), 0);
+    env_free(&e);
+}
+
 static void test_reset_at_close(void)
 {
     struct env e;
@@ -857,6 +907,7 @@ void run_endpoint_tests(void)
     test_register_and_parent();
     test_swap_integer_and_session();
     test_reset_at_close();
+    test_reset_at_close_without_memory();
     test_forged_notification();
     test_allocation_failures();
     test_cycle_leak();

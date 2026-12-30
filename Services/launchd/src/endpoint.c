@@ -128,6 +128,29 @@ static void release_endpoint_ports(struct endpoint_domain *d, struct endpoint *e
     ep->notify_port = 0;
 }
 
+/*
+ * Gives a service that has no port a new one. ResetAtClose destroys the old
+ * port first, so a failure leaves the name without a port; the next look-up or
+ * check-in of the name tries again.
+ */
+static int renew_port(struct endpoint_domain *d, struct endpoint *ep)
+{
+    bootstrap_port_t port = 0;
+    bootstrap_port_t notify = 0;
+    int r;
+
+    if (ep->port != 0) {
+        return 0;
+    }
+    r = d->p->bootstrap_port_create(d->p->ctx, ep->name, endpoint_guard(ep), &port, &notify);
+    if (r != 0) {
+        return map_platform_error(r);
+    }
+    ep->port = port;
+    ep->notify_port = notify;
+    return 0;
+}
+
 static void unlink_endpoint(struct endpoint_domain *d, struct endpoint *ep)
 {
     size_t b = (size_t)(hash_name(ep->name) % d->nbuckets);
@@ -508,24 +531,12 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
              * makes a new port under the same name before any look-up is
              * served. Queued messages belong to the destroyed port.
              */
-            bootstrap_port_t port = 0;
-            bootstrap_port_t notify = 0;
-            int r;
-
             d->p->bootstrap_port_release(d->p->ctx, ep->port);
             ep->port = 0;
             ep->notify_port = 0;
-            r = d->p->bootstrap_port_create(d->p->ctx, ep->name, endpoint_guard(ep), &port,
-                                            &notify);
-            if (r != 0) {
-                return map_platform_error(r);
-            }
-            ep->port = port;
-            ep->notify_port = notify;
             ep->state = ENDPOINT_HELD;
             ep->pending_start = false;
-            evaluate(ep);
-            return 0;
+            return renew_port(d, ep);
         }
         messages = d->p->bootstrap_port_has_messages(d->p->ctx, ep->port);
         if (messages < 0) {
@@ -600,7 +611,7 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     ep = endpoint_find(d, req->name);
-    if (ep == NULL || ep->registered || ep->port == 0) {
+    if (ep == NULL || ep->registered) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     child = find_child(d, req->pid);
@@ -609,6 +620,10 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
     }
     if (ep->state == ENDPOINT_MOVED) {
         return BOOTSTRAP_SERVICE_ACTIVE;
+    }
+    r = renew_port(d, ep);
+    if (r != 0) {
+        return r;
     }
     if (!ep->notification_armed) {
         r = d->p->bootstrap_port_arm_check_in(d->p->ctx, ep->port, false);
@@ -708,7 +723,7 @@ static int handle_look_up(struct endpoint_domain *d, const struct endpoint_reque
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     ep = endpoint_find(d, req->name);
-    if (ep == NULL || ep->port == 0) {
+    if (ep == NULL) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     if (!ep->visible) {
@@ -716,6 +731,10 @@ static int handle_look_up(struct endpoint_domain *d, const struct endpoint_reque
     }
     if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 && !ep->privileged) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
+    }
+    r = renew_port(d, ep);
+    if (r != 0) {
+        return r;
     }
     r = d->p->bootstrap_port_copy_send(d->p->ctx, ep->port, &send);
     if (r != 0) {

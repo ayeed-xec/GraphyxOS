@@ -29,5 +29,7 @@ int mk_client_right_is_dead(mach_port_name_t client_name);
 int mk_launchd_name_is_dead(mach_port_name_t launchd_name);
 int mk_port_name_is_held(int port_id);
 void mk_drop_receive(int port_id);
+/* The next `count` attempts to watch a port with kqueue fail with ENOMEM. */
+void mk_fail_watches(int count);
 
 #endif

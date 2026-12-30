@@ -584,6 +584,9 @@ static bool process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
             else if (nr == BOOTSTRAP_UNKNOWN_SERVICE) {
                 log_message(&rt->log, LOG_NOTE, "bootstrap: notification on an unknown port");
             }
+            else if (nr != 0) {
+                log_message(&rt->log, LOG_ERROR, "bootstrap: cannot renew a service port: %d", nr);
+            }
         }
     }
     (void)drain_endpoint_actions(rt, now_ms);

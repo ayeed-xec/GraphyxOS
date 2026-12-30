@@ -10,7 +10,9 @@
  * right that outlives its port turns into a dead-name right; a dead-name
  * notification carries one additional reference that the receiver has to
  * drop. MACH_NOTIFY_PORT_DESTROYED hands the receive right back under the
- * name the task already holds for the port when it has one.
+ * name the task already holds for the port when it has one. A message sent
+ * through a send right does not fit a full queue: the kernel then hands the
+ * right back, under a new name when the message had taken the task's last one.
  */
 
 #include "mach_stub.h"
@@ -22,6 +24,7 @@
 #include <mach/task.h>
 #include <mach/task_special_ports.h>
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +38,7 @@ NDR_record_t NDR_record = {0};
 #define MK_MAX_ENTRIES 1024
 #define MK_MAX_MSG_BYTES (512u * 1024u)
 #define MK_MAX_DESCRIPTORS 16u
+#define MK_QLIMIT 5 /* MACH_PORT_QLIMIT_DEFAULT */
 
 struct mk_msg {
     struct mk_msg *next;
@@ -85,6 +89,7 @@ static int next_port_id = 1;
 static int service_seq;
 static uid_t client_euid = 501;
 static pid_t client_pid = 4242;
+static int failing_watches;
 
 static struct mk_entry *tab_name(struct mk_entry *tab, uint32_t name);
 static struct mk_entry *tab_port(struct mk_entry *tab, int port);
@@ -904,13 +909,25 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
 
         e = tab_name(lents, remote_name);
         port = e->port;
-        (void)port;
+        if (remote_disp == MACH_MSG_TYPE_MOVE_SEND && ports[port].qcount >= MK_QLIMIT) {
+            uint64_t guard = e->guard;
+
+            e->send--;
+            prune(lents, e);
+            e = tab_get(lents, &next_lname, port, guard);
+            e->send++;
+            msg->msgh_remote_port = e->name;
+            return MACH_SEND_TIMED_OUT;
+        }
         switch (remote_disp) {
         case MACH_MSG_TYPE_MOVE_SEND_ONCE:
             e->send_once--;
             prune(lents, e);
             break;
         case MACH_MSG_TYPE_MOVE_SEND:
+            e->send--;
+            prune(lents, e);
+            break;
         case MACH_MSG_TYPE_COPY_SEND:
         case MACH_MSG_TYPE_MAKE_SEND:
         case MACH_MSG_TYPE_MAKE_SEND_ONCE:
@@ -1061,11 +1078,15 @@ int kevent(int kq, const struct kevent *changelist, int nchanges, struct kevent 
            int nevents, const void *timeout)
 {
     (void)kq;
-    (void)changelist;
     (void)nchanges;
     (void)eventlist;
     (void)nevents;
     (void)timeout;
+    if (changelist->flags & EV_ADD && failing_watches > 0) {
+        failing_watches--;
+        errno = ENOMEM;
+        return -1;
+    }
     return 0;
 }
 
@@ -1091,6 +1112,7 @@ void mk_reset(void)
     next_cname = 0x1000;
     next_port_id = 1;
     service_seq = 0;
+    failing_watches = 0;
     client_euid = 501;
     client_pid = 4242;
 }
@@ -1375,9 +1397,15 @@ mach_msg_return_t mk_client_send(mach_port_name_t dest_client_send,
             return MACH_SEND_INVALID_REPLY;
         }
         de = tab_get(lents, &next_lname, re->port, 0);
-        de->send_once++;
+        if (MACH_MSGH_BITS_LOCAL(src->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND) {
+            de->send++;
+            reply_disp = MACH_MSG_TYPE_MOVE_SEND;
+        }
+        else {
+            de->send_once++;
+            reply_disp = MACH_MSG_TYPE_MOVE_SEND_ONCE;
+        }
         reply_lname = de->name;
-        reply_disp = MACH_MSG_TYPE_MOVE_SEND_ONCE;
     }
     if (bits_complex != 0) {
         for (unsigned i = 0; i < desc_count; i++) {
@@ -1462,6 +1490,11 @@ mach_msg_return_t mk_client_recv(mach_port_name_t recv_client, void *buf, size_t
     free(m->bytes);
     free(m);
     return MACH_MSG_SUCCESS;
+}
+
+void mk_fail_watches(int count)
+{
+    failing_watches = count;
 }
 
 void mk_set_client_identity(uid_t euid, pid_t pid)

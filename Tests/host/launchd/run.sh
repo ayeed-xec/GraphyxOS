@@ -3,7 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Services/launchd: property lists, definitions, the state machine, domains and
-# the runtime, against a fake platform. Built twice into a fresh directory under
+# the runtime against a fake platform, and the Mach layer against a model of
+# Mach ports. Each is built twice into a fresh directory under
 # .scratch/launchd/, once with AddressSanitizer and UndefinedBehaviorSanitizer
 # and once optimised without them.
 set -euo pipefail
@@ -26,6 +27,18 @@ tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	-fno-omit-frame-pointer -I"$src" -I"$here" \
 	-o "$dir/check-asan" "${core[@]}" "${tests[@]}"
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/check-asan"
+
+# The Mach layer, src/mach.c, against the in-memory Mach model in mach_stub/.
+mach=("$src/mach.c" "$src/endpoint.c" "$src/log.c" "$here/mach_stub/mach_stub.c"
+	"$here/mach_stub/bootstrap_protocolServer.c" "$here/mach_check.c")
+"$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
+	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	-fno-omit-frame-pointer -I"$here/mach_stub" -I"$src" \
+	-o "$dir/mach-asan" "${mach[@]}"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
+"$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
+	-I"$here/mach_stub" -I"$src" -o "$dir/mach-opt" "${mach[@]}"
+"$dir/mach-opt" >/dev/null
 
 "$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-I"$src" -I"$here" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"

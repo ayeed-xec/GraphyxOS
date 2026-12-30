@@ -5607,14 +5607,12 @@ right to the job (`MACH_MSG_TYPE_MOVE_RECEIVE`), launchd arms
 MPO_STRICT` with the endpoint guard). xnu sends the receive right back with
 its unread messages in the notification and re-guards it; launchd finds the
 endpoint from the notification port token (one notification port belongs to
-one service port), adopts the returned right (whose name in launchd's space
-is fresh) into the token table, which keeps one entry per `(name, token)`
-pair so a registered alias of the same port does not hide the service's own
-name, and starts the job again under the throttle rules if messages are
+one service port), adopts the returned right, and starts the job again under the throttle rules if messages are
 queued. An oversized message (`MACH_RCV_TOO_LARGE`) is logged through the
 bounded log at error level and the drain continues with the next message.
-Send rights
-never move and remain valid across the whole cycle. Notifications are
+launchd keeps a send right of its own for every service port: it holds the
+port's name in launchd's space, and xnu panics when a guarded service port
+returns under another name. Send rights never move and remain valid across the whole cycle. Notifications are
 accepted only on the notification port and only with an all-zero audit token
 (the kernel's); a forged notification changes nothing.
 
@@ -5654,16 +5652,16 @@ receive right (port-destroyed), launchd releases the old port and creates a
 new port under the same name, returning the endpoint to `held` so the next
 message starts the job again; clients holding the old send right get a
 port-death notice. It does not send `SIGTERM` to the job. The port-destroyed
-notification is accepted for the armed service port from any descriptor name
-the kernel returns, because a receive right that returns to launchd gets a
-fresh name; the token table keeps several names per service port so an
-aliased registration does not hide the service's own name. Dead-name
+notification names its service port by the notification port it arrives on;
+the port has the name it was made with (ADR-253). When launchd cannot make the
+new port, it logs that and the next look-up or check-in of the name tries
+again. Dead-name
 notifications release the dead-name reference launchd holds, and a failed
 reply releases its reply right and any send right it carried. A look-up
 with `BOOTSTRAP_PRIVILEGED_SERVER` sees only names of root jobs; an unflagged
 look-up sees both. `register` is a privileged (uid 0) live launchd child's
-alias to its own port, removed when the job exits; an existing name is
-`BOOTSTRAP_NAME_IN_USE`. `parent` returns a copy of the system bootstrap
+name for a port, its own service port included, removed when the job exits; an
+existing name is `BOOTSTRAP_SERVICE_ACTIVE`. `parent` returns a copy of the system bootstrap
 port. Per-process look-ups (nonzero target or `BOOTSTRAP_PER_PID_SERVICE`) and
 user/session domains are L3: in L2a they return `BOOTSTRAP_UNKNOWN_SERVICE`,
 and `create_server` returns `BOOTSTRAP_NOT_PRIVILEGED`, never success.

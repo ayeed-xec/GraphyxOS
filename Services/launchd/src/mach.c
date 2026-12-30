@@ -80,17 +80,18 @@ struct slot {
     uint32_t notify; /* notification token of a service port */
     uint32_t ext_sends;
     uint64_t guard;
-    mach_port_name_t name;      /* receive right, or send right for REGISTERED */
-    mach_port_name_t send_name; /* launchd's send right for a service port */
+    mach_port_name_t name; /* receive right, or send right for REGISTERED */
+    /*
+     * launchd's send right for a service port, held for as long as the slot
+     * lives. It keeps the port's name in launchd's space while a job has the
+     * receive right, and xnu panics when a guarded service port comes back
+     * under another name (ipc_right_copyout_recv_and_unlock_space).
+     */
+    mach_port_name_t send_name;
     enum kq_watch watch;
+    enum kq_watch watch_due; /* what to watch for, while kqueue refuses it */
     int32_t next_free;
     char sname[ENDPOINT_NAME_MAX];
-};
-
-struct hash_ent {
-    uint32_t key_name;
-    uint32_t token;
-    uint8_t state; /* 0 empty, 1 live, 2 tombstone */
 };
 
 struct event_ring {
@@ -110,15 +111,9 @@ static struct {
     size_t nslots;
     size_t capslots;
     int32_t free_head;
-    struct hash_ent *names;
-    size_t nnames;
-    size_t capnames;
-    size_t used_names;
-    struct hash_ent *kern;
-    size_t nkern;
-    size_t capkern;
-    size_t used_kern;
     struct event_ring events;
+    bool events_due; /* a slot has an event in ev_due */
+    bool watch_due;  /* a slot has a watch kqueue refused */
 } M;
 
 /* The request being served right now (single loop, one message at a time). */
@@ -140,29 +135,6 @@ static union {
     mach_msg_header_t head;
     char bytes[1024];
 } outbox;
-
-static uint64_t fnv1a(const char *s)
-{
-    uint64_t h = 1469598103934665603ull;
-
-    while (*s != '\0') {
-        h ^= (unsigned char)*s++;
-        h *= 1099511628211ull;
-    }
-    return h;
-}
-
-static uint32_t hash_kern_key(mach_port_name_t name)
-{
-    uint32_t x = name;
-
-    x ^= x >> 16;
-    x *= 0x7feb352dU;
-    x ^= x >> 15;
-    x *= 0x846ca68bU;
-    x ^= x >> 16;
-    return x;
-}
 
 static uint32_t token_make(size_t idx, unsigned gen)
 {
@@ -265,240 +237,6 @@ static void slot_free(uint32_t token)
     M.free_head = (int32_t)idx;
 }
 
-/* --- hash tables ------------------------------------------------------- */
-
-static size_t names_rehash_into(struct hash_ent *nt, size_t cap)
-{
-    size_t count = 0;
-
-    for (size_t i = 0; i < M.nslots; i++) {
-        struct slot *s = &M.slots[i];
-        size_t pos;
-
-        if (!s->live || (s->kind != TK_BOOTSTRAP && s->kind != TK_SERVICE)) {
-            continue;
-        }
-        pos = (size_t)(fnv1a(s->sname) & (cap - 1));
-        while (nt[pos].state == 1) {
-            pos = (pos + 1) & (cap - 1);
-        }
-        nt[pos].state = 1;
-        nt[pos].key_name = 0;
-        nt[pos].token = token_make(i, s->gen);
-        count++;
-    }
-    return count;
-}
-
-static size_t kern_rehash_into(struct hash_ent *nt, size_t cap)
-{
-    size_t count = 0;
-
-    for (size_t i = 0; i < M.nslots; i++) {
-        struct slot *s = &M.slots[i];
-
-        if (!s->live) {
-            continue;
-        }
-        mach_port_name_t keys[3] = {s->name, s->send_name, (mach_port_name_t)0};
-
-        for (int which = 0; which < 2; which++) {
-            mach_port_name_t k = keys[which];
-            size_t pos;
-
-            if (k == MACH_PORT_NULL || k == MACH_PORT_DEAD) {
-                continue;
-            }
-            uint32_t tok = token_make(i, s->gen);
-
-            pos = hash_kern_key(k) & (cap - 1);
-            while (nt[pos].state == 1) {
-                if (nt[pos].key_name == k && nt[pos].token == tok) {
-                    break;
-                }
-                pos = (pos + 1) & (cap - 1);
-            }
-            if (nt[pos].state == 1) {
-                continue;
-            }
-            nt[pos].state = 1;
-            nt[pos].key_name = k;
-            nt[pos].token = tok;
-            count++;
-        }
-    }
-    return count;
-}
-
-static int names_ensure(void)
-{
-    if (M.capnames != 0 && (M.used_names + 1) * 4 + 8 <= M.capnames) {
-        return 0;
-    }
-    size_t ncap = M.capnames != 0 ? M.capnames * 2 : 64;
-    struct hash_ent *nt = calloc(ncap, sizeof(*nt));
-
-    if (nt == NULL) {
-        return ENOMEM;
-    }
-    M.nnames = names_rehash_into(nt, ncap);
-    free(M.names);
-    M.names = nt;
-    M.capnames = ncap;
-    M.used_names = M.nnames;
-    return 0;
-}
-
-static int kern_ensure(size_t extra)
-{
-    if (M.capkern != 0 && (M.used_kern + extra) * 4 + 8 <= M.capkern) {
-        return 0;
-    }
-    size_t ncap = M.capkern != 0 ? M.capkern : 64;
-
-    while ((M.used_kern + extra) * 4 + 8 > ncap) {
-        ncap *= 2;
-    }
-    struct hash_ent *nt = calloc(ncap, sizeof(*nt));
-
-    if (nt == NULL) {
-        return ENOMEM;
-    }
-    M.nkern = kern_rehash_into(nt, ncap);
-    free(M.kern);
-    M.kern = nt;
-    M.capkern = ncap;
-    M.used_kern = M.nkern;
-    return 0;
-}
-
-static void names_put(const char *name, uint32_t token)
-{
-    size_t pos;
-
-    if (names_ensure() != 0) {
-        return;
-    }
-    pos = (size_t)(fnv1a(name) & (M.capnames - 1));
-    while (M.names[pos].state == 1) {
-        if (M.names[pos].token == token) {
-            return;
-        }
-        pos = (pos + 1) & (M.capnames - 1);
-    }
-    M.names[pos].state = 1;
-    M.names[pos].token = token;
-    M.names[pos].key_name = 0;
-    M.used_names++;
-}
-
-static uint32_t names_get(const char *name)
-{
-    size_t pos;
-
-    if (M.capnames == 0) {
-        return 0;
-    }
-    pos = (size_t)(fnv1a(name) & (M.capnames - 1));
-    for (size_t probes = 0; probes < M.capnames; probes++) {
-        struct hash_ent *e = &M.names[pos];
-        struct slot *s;
-
-        if (e->state == 0) {
-            return 0;
-        }
-        if (e->state == 1) {
-            s = slot_get(e->token);
-            if (s != NULL && strcmp(s->sname, name) == 0) {
-                return e->token;
-            }
-        }
-        pos = (pos + 1) & (M.capnames - 1);
-    }
-    return 0;
-}
-
-static void names_del(uint32_t token)
-{
-    size_t pos;
-
-    if (M.capnames == 0) {
-        return;
-    }
-    struct slot *s = slot_get(token);
-
-    if (s == NULL) {
-        return;
-    }
-    pos = (size_t)(fnv1a(s->sname) & (M.capnames - 1));
-    for (size_t probes = 0; probes < M.capnames; probes++) {
-        struct hash_ent *e = &M.names[pos];
-
-        if (e->state == 0) {
-            return;
-        }
-        if (e->state == 1 && e->token == token) {
-            e->state = 2;
-            if (M.used_names > 0) {
-                M.used_names--;
-            }
-            return;
-        }
-        pos = (pos + 1) & (M.capnames - 1);
-    }
-}
-
-static void kern_put(mach_port_name_t name, uint32_t token)
-{
-    size_t pos;
-
-    if (name == MACH_PORT_NULL || name == MACH_PORT_DEAD) {
-        return;
-    }
-    if (kern_ensure(1) != 0) {
-        return;
-    }
-    pos = hash_kern_key(name) & (M.capkern - 1);
-    for (size_t probes = 0; probes < M.capkern; probes++) {
-        if (M.kern[pos].state == 1 && M.kern[pos].key_name == name && M.kern[pos].token == token) {
-            return;
-        }
-        if (M.kern[pos].state != 1) {
-            break;
-        }
-        pos = (pos + 1) & (M.capkern - 1);
-    }
-    M.kern[pos].state = 1;
-    M.kern[pos].key_name = name;
-    M.kern[pos].token = token;
-    M.used_kern++;
-}
-
-static void kern_del(mach_port_name_t name, uint32_t token)
-{
-    size_t pos;
-
-    if (M.capkern == 0 || name == MACH_PORT_NULL || name == MACH_PORT_DEAD) {
-        return;
-    }
-    pos = hash_kern_key(name) & (M.capkern - 1);
-    for (size_t probes = 0; probes < M.capkern; probes++) {
-        struct hash_ent *e = &M.kern[pos];
-
-        if (e->state == 0) {
-            return;
-        }
-        if (e->state == 1 && e->key_name == name && e->token == token) {
-            e->state = 2;
-            if (M.used_kern > 0) {
-                M.used_kern--;
-            }
-            return;
-        }
-        pos = (pos + 1) & (M.capkern - 1);
-    }
-}
-
 /* --- event queue ------------------------------------------------------- */
 
 static int event_push(enum bootstrap_event_kind kind, bootstrap_port_t port, bool kernel)
@@ -513,6 +251,7 @@ static int event_push(enum bootstrap_event_kind kind, bootstrap_port_t port, boo
             struct slot *s = slot_get(port);
             if (s != NULL) {
                 s->ev_due |= 1u << (unsigned)kind;
+                M.events_due = true;
             }
             return ENOMEM;
         }
@@ -541,6 +280,9 @@ static bool event_pop(struct bootstrap_event *ev)
         r->count--;
         return true;
     }
+    if (!M.events_due) {
+        return false;
+    }
     for (size_t i = 0; i < M.nslots; i++) {
         struct slot *s = &M.slots[i];
 
@@ -557,23 +299,59 @@ static bool event_pop(struct bootstrap_event *ev)
             }
         }
     }
+    M.events_due = false;
     return false;
 }
 
 /* --- kqueue ------------------------------------------------------------ */
 
-static void kq_watch(struct slot *s, uint32_t token, enum kq_watch watch)
+static int kq_watch(struct slot *s, uint32_t token, enum kq_watch watch)
 {
     struct kevent ev;
 
-    if (M.kq < 0 || s->name == MACH_PORT_NULL || s->name == MACH_PORT_DEAD) {
-        return;
-    }
     EV_SET(&ev, s->name, EVFILT_MACHPORT,
            EV_ADD | EV_ENABLE | (watch == KW_FIRST_MESSAGE ? EV_CLEAR : 0), 0, 0,
            (void *)(uintptr_t)token);
-    if (kevent(M.kq, &ev, 1, NULL, 0, NULL) == 0) {
-        s->watch = watch;
+    if (kevent(M.kq, &ev, 1, NULL, 0, NULL) != 0) {
+        return errno != 0 ? errno : EIO;
+    }
+    s->watch = watch;
+    s->watch_due = KW_NONE;
+    return 0;
+}
+
+/*
+ * Watches a service port that came back to launchd. Its name is already in
+ * use, so there is no caller to refuse: a watch the kernel has no memory for
+ * is logged and tried again on every turn of the loop.
+ */
+static void kq_rewatch(struct slot *s, uint32_t token)
+{
+    int error = kq_watch(s, token, KW_FIRST_MESSAGE);
+
+    if (error == 0) {
+        return;
+    }
+    s->watch_due = KW_FIRST_MESSAGE;
+    M.watch_due = true;
+    if (M.log != NULL) {
+        log_message(M.log, LOG_ERROR, "%s: cannot watch the service port: %d", s->sname, error);
+    }
+}
+
+static void kq_retry_watches(void)
+{
+    if (!M.watch_due) {
+        return;
+    }
+    M.watch_due = false;
+    for (size_t i = 0; i < M.nslots; i++) {
+        struct slot *s = &M.slots[i];
+
+        if (s->live && s->watch_due != KW_NONE &&
+            kq_watch(s, token_make(i, s->gen), s->watch_due) != 0) {
+            M.watch_due = true;
+        }
     }
 }
 
@@ -581,6 +359,7 @@ static void kq_unwatch(struct slot *s)
 {
     struct kevent ev;
 
+    s->watch_due = KW_NONE;
     if (M.kq < 0 || s->watch == KW_NONE || s->name == MACH_PORT_NULL || s->name == MACH_PORT_DEAD) {
         s->watch = KW_NONE;
         return;
@@ -725,7 +504,6 @@ kern_return_t bootstrap_handle_check_in(mach_port_t bootstrap, mach_port_t *serv
     }
     moved = s->name;
     kq_unwatch(s);
-    kern_del(s->name, rep.port);
     s->name = MACH_PORT_NULL;
     s->holds_receive = false;
     s->notified = false;
@@ -756,12 +534,10 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     s = slot_get(token);
     s->name = service_name;
     name_copy(s->sname, name, sizeof(s->sname));
-    kern_put(service_name, token);
     fill_request(&req, ENDPOINT_ROUTINE_REGISTER, name, flags, true, token, 0, 0, 0, 0);
     memset(&rep, 0, sizeof(rep));
     error = endpoint_request(M.domain, &req, &rep);
     if (error != 0) {
-        kern_del(service_name, token);
         (void)mach_port_deallocate(mach_task_self(), service_name);
         slot_free(token);
         return (kern_return_t)error;
@@ -897,8 +673,8 @@ static bool send_reply(mach_msg_header_t *reply)
 {
     mach_msg_return_t mr;
     int tries = 0;
-    mach_port_name_t remote = reply->msgh_remote_port;
-    unsigned remote_disp = MACH_MSGH_BITS_REMOTE(reply->msgh_bits);
+    mach_port_name_t remote;
+    unsigned remote_disp;
 
     for (;;) {
         mr = mach_msg(reply, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply->msgh_size, 0, MACH_PORT_NULL,
@@ -912,9 +688,12 @@ static bool send_reply(mach_msg_header_t *reply)
         break;
     }
     /*
-     * A reply that could not be sent leaves its right with launchd; release
-     * it according to the disposition carried in the message.
+     * A reply that could not be sent leaves its right with launchd. When the
+     * queue was full the kernel took the right and handed it back, so it can
+     * have a new name: only the header as the call left it names the right.
      */
+    remote = reply->msgh_remote_port;
+    remote_disp = MACH_MSGH_BITS_REMOTE(reply->msgh_bits);
     if (remote != MACH_PORT_NULL && remote != MACH_PORT_DEAD &&
         (remote_disp == MACH_MSG_TYPE_MOVE_SEND_ONCE || remote_disp == MACH_MSG_TYPE_MOVE_SEND)) {
         (void)mach_port_deallocate(mach_task_self(), remote);
@@ -968,7 +747,7 @@ static void clear_reply_send_descriptors(mach_msg_header_t *reply)
 
 static void reply_sender_error(mach_msg_header_t *in, int code)
 {
-    unsigned reply_disp = MACH_MSGH_BITS_REPLY(in->msgh_bits);
+    unsigned reply_disp = MACH_MSGH_BITS_REMOTE(in->msgh_bits);
 
     if (in->msgh_remote_port == MACH_PORT_NULL || in->msgh_remote_port == MACH_PORT_DEAD ||
         reply_disp == MACH_MSG_TYPE_MAKE_SEND || reply_disp == MACH_MSG_TYPE_COPY_SEND) {
@@ -1030,7 +809,6 @@ static void retire_send_slot(uint32_t token)
         return;
     }
     if (t->name != MACH_PORT_NULL) {
-        kern_del(t->name, token);
         t->name = MACH_PORT_NULL;
     }
     root = slot_get(t->root);
@@ -1063,10 +841,7 @@ static void reclaim_check_in_reply(uint32_t token, mach_msg_header_t *reply)
     }
     s->name = desc->name;
     s->holds_receive = true;
-    kern_put(s->name, token);
-    if (M.kq >= 0 && s->watch == KW_NONE) {
-        kq_watch(s, token, KW_FIRST_MESSAGE);
-    }
+    kq_rewatch(s, token);
     desc->name = MACH_PORT_NULL;
 }
 
@@ -1201,10 +976,12 @@ static void drain_bootstrap(void)
         (void)bootstrap_protocol_server(in, &outbox.head);
         if (in->msgh_id == 402) {
             __Request__register_t *r = (__Request__register_t *)(void *)in;
-            if (((mig_reply_error_t *)&outbox.head)->RetCode != KERN_SUCCESS) {
-                /* The handler already released the received send right. */
-                r->service.name = MACH_PORT_NULL;
-            }
+
+            /*
+             * The handler consumed the send right: the endpoint keeps it when
+             * the name was registered, and a refusal released it.
+             */
+            r->service.name = MACH_PORT_NULL;
         }
         bool delivered = send_reply(&outbox.head);
         if (cur.pending_check_in != 0) {
@@ -1306,8 +1083,7 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
             root->notified = false;
             root->armed_destroyed = false;
             root->armed_no_senders = false;
-            kern_put(root->name, ns->root);
-            kq_watch(root, ns->root, KW_FIRST_MESSAGE);
+            kq_rewatch(root, ns->root);
             (void)event_push(BOOTSTRAP_EVENT_DESTROYED, notify_token, true);
         }
         else if (in->msgh_id == MACH_NOTIFY_NO_SENDERS) {
@@ -1332,7 +1108,6 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
                 continue;
             }
             if (root->name != MACH_PORT_NULL) {
-                kern_del(root->name, ns->root);
                 if (root->name != MACH_PORT_DEAD) {
                     (void)mach_port_deallocate(mach_task_self(), root->name);
                 }
@@ -1376,8 +1151,6 @@ void mach_shutdown(void)
         }
     }
     free(M.slots);
-    free(M.names);
-    free(M.kern);
     free(M.events.items);
     memset(&M, 0, sizeof(M));
     M.kq = -1;
@@ -1448,15 +1221,13 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     struct slot *s;
     struct slot *n;
     bool bootstrap;
+    int error;
 
     if (!M.ready || name == NULL || service_port == NULL || notify_port == NULL) {
         return EINVAL;
     }
     bootstrap = strcmp(name, "com.apple.xpc.launchd.domain.system") == 0;
-    if (names_get(name) != 0) {
-        return KERN_FAILURE;
-    }
-    if (slots_reserve(2) != 0 || names_ensure() != 0 || kern_ensure(4) != 0) {
+    if (slots_reserve(2) != 0) {
         return ENOMEM;
     }
     recv = construct_service_port(
@@ -1507,15 +1278,17 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     n->name = notify;
     n->root = stok;
     n->holds_receive = true;
-    kern_put(recv, stok);
-    kern_put(send, stok);
-    kern_put(notify, ntok);
-    names_put(name, stok);
     if (bootstrap) {
         M.bootstrap_token = stok;
     }
-    kq_watch(s, stok, bootstrap ? KW_DRAIN : KW_FIRST_MESSAGE);
-    kq_watch(n, ntok, KW_DRAIN);
+    error = kq_watch(s, stok, bootstrap ? KW_DRAIN : KW_FIRST_MESSAGE);
+    if (error == 0) {
+        error = kq_watch(n, ntok, KW_DRAIN);
+    }
+    if (error != 0) {
+        mach_port_release(ctx, stok);
+        return error;
+    }
     *service_port = stok;
     *notify_port = ntok;
     return 0;
@@ -1527,11 +1300,12 @@ int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_
     mach_port_name_t notify;
     uint32_t ntok;
     struct slot *n;
+    int error;
 
     if (!M.ready || notify_port == NULL) {
         return EINVAL;
     }
-    if (slots_reserve(1) != 0 || kern_ensure(1) != 0) {
+    if (slots_reserve(1) != 0) {
         return ENOMEM;
     }
     notify = construct_notify_port(guard);
@@ -1547,8 +1321,11 @@ int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_
     n->guard = guard;
     n->name = notify;
     n->holds_receive = true;
-    kern_put(notify, ntok);
-    kq_watch(n, ntok, KW_DRAIN);
+    error = kq_watch(n, ntok, KW_DRAIN);
+    if (error != 0) {
+        mach_port_notify_release(ctx, ntok);
+        return error;
+    }
     *notify_port = ntok;
     return 0;
 }
@@ -1637,7 +1414,7 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     if (!M.ready || out_send == NULL) {
         return EINVAL;
     }
-    if (slots_reserve(1) != 0 || kern_ensure(1) != 0) {
+    if (slots_reserve(1) != 0) {
         return ENOMEM;
     }
     s = slot_get(port);
@@ -1661,7 +1438,6 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     t = slot_get(tok);
     t->name = send;
     t->root = port;
-    kern_put(send, tok);
     s = slot_get(port);
     if (s != NULL) {
         s->ext_sends++;
@@ -1680,7 +1456,6 @@ void mach_port_release_send(void *ctx, bootstrap_port_t send)
         return;
     }
     if (t->name != MACH_PORT_NULL && t->name != MACH_PORT_DEAD) {
-        kern_del(t->name, send);
         (void)mach_port_deallocate(mach_task_self(), t->name);
         t->name = MACH_PORT_NULL;
     }
@@ -1719,26 +1494,22 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
         }
         kq_unwatch(s);
         if (s->name != MACH_PORT_NULL) {
-            kern_del(s->name, port);
             destroy_receive(s->name, s->guard);
             s->name = MACH_PORT_NULL;
             s->holds_receive = false;
         }
         if (s->send_name != MACH_PORT_NULL) {
-            kern_del(s->send_name, port);
             if (s->kind == TK_BOOTSTRAP) {
                 (void)task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, MACH_PORT_NULL);
             }
             (void)mach_port_deallocate(mach_task_self(), s->send_name);
             s->send_name = MACH_PORT_NULL;
         }
-        names_del(port);
         slot_free(port);
         return;
     }
     if (s->kind == TK_REGISTERED) {
         if (s->name != MACH_PORT_NULL) {
-            kern_del(s->name, port);
             (void)mach_port_deallocate(mach_task_self(), s->name);
             s->name = MACH_PORT_NULL;
         }
@@ -1757,7 +1528,6 @@ void mach_port_notify_release(void *ctx, bootstrap_port_t notify_port)
     }
     kq_unwatch(n);
     if (n->name != MACH_PORT_NULL) {
-        kern_del(n->name, notify_port);
         destroy_receive(n->name, n->guard);
         n->name = MACH_PORT_NULL;
         n->holds_receive = false;
@@ -1812,5 +1582,6 @@ int mach_next_bootstrap_event(void *ctx, struct bootstrap_event *event)
     if (event == NULL) {
         return 0;
     }
+    kq_retry_watches();
     return event_pop(event) ? 1 : 0;
 }

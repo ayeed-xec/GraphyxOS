@@ -227,8 +227,9 @@ static void run_orphan(const char *tag)
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
-        "keys",         "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
-        "mach-lookups", "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
+        "keys",       "reader",       "abandon-true",  "crash-3",    "fail-3",
+        "mach-start", "mach-lookups", "mach-echo-2",   "mach-queue", "mach-wrong",
+        "mach-bad",   "mach-die-2",   "mach-register",
     };
     int tries, i;
     int missing = 1;
@@ -272,6 +273,9 @@ static void run_stopper(void)
 
 #define MACH_ECHO_SERVICE "com.graphyx.mach.echo"
 #define MACH_DIE_SERVICE "com.graphyx.mach.die"
+#define MACH_REGISTER_SERVICE "com.graphyx.mach.register"
+#define MACH_REGISTERED_NAME "com.graphyx.mach.registered"
+#define MACH_ALIAS_NAME "com.graphyx.mach.alias"
 #define MACH_TEST_MSG 4101
 
 static void mach_wait_marker(const char *tag, int seconds)
@@ -683,6 +687,85 @@ static void mach_bad_main(void)
     mark_done("mach-bad");
 }
 
+static void mach_register_check(int ok, const char *what)
+{
+    if (ok) {
+        return;
+    }
+    printf("mach-register: %s; FAIL\n", what);
+    fflush(stdout);
+    _exit(1);
+}
+
+/* Looks a name up, expects the port, and drops the right it was given. */
+static int mach_name_is(const char *name, mach_port_t port)
+{
+    mach_port_t found = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_look_up(bootstrap_port, (char *)(uintptr_t)name, &found);
+
+    if (kr != KERN_SUCCESS) {
+        printf("mach-register: look-up of %s failed: %s\n", name, bootstrap_strerror(kr));
+        return 0;
+    }
+    (void)mach_port_deallocate(mach_task_self(), found);
+    return found == port;
+}
+
+/*
+ * The first run registers a port of its own and a second name for its service
+ * port, then exits with a message waiting in the service. launchd has to take
+ * the service port back under the name it always had (xnu panics otherwise),
+ * drop both registered names and start the job again for the message.
+ */
+static void mach_register_main(void)
+{
+    mach_port_t service = MACH_PORT_NULL;
+    mach_port_t port = MACH_PORT_NULL;
+    mach_port_t gone = MACH_PORT_NULL;
+    kern_return_t kr = bootstrap_check_in(bootstrap_port, MACH_REGISTER_SERVICE, &service);
+    int i;
+
+    mach_register_check(kr == KERN_SUCCESS, "check-in");
+    if (marker_exists("mach-register-1")) {
+        kr = bootstrap_look_up(bootstrap_port, MACH_REGISTERED_NAME, &gone);
+        mach_register_check(kr == BOOTSTRAP_UNKNOWN_SERVICE, "registered name outlived its job");
+        kr = bootstrap_look_up(bootstrap_port, MACH_ALIAS_NAME, &gone);
+        mach_register_check(kr == BOOTSTRAP_UNKNOWN_SERVICE, "second name outlived its job");
+        mach_register_check(mach_receive(service, 30) == MACH_TEST_MSG, "queued message");
+        printf("mach-register: restart got msg id=%d, names gone\n", MACH_TEST_MSG);
+        fflush(stdout);
+        mark_done("mach-register");
+        return;
+    }
+
+    kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+    mach_register_check(kr == KERN_SUCCESS, "allocate");
+    kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+    mach_register_check(kr == KERN_SUCCESS, "send right");
+    kr = bootstrap_register(bootstrap_port, MACH_REGISTERED_NAME, port);
+    mach_register_check(kr == KERN_SUCCESS, "register");
+    for (i = 0; i < 10; i++) {
+        mach_register_check(mach_name_is(MACH_REGISTERED_NAME, port), "look-up");
+    }
+    kr = bootstrap_register(bootstrap_port, MACH_REGISTERED_NAME, port);
+    mach_register_check(kr == BOOTSTRAP_SERVICE_ACTIVE, "second register of one name");
+    mach_register_check(mach_send_raw(port, MACH_TEST_MSG, 0, MACH_PORT_NULL) == KERN_SUCCESS,
+                        "send");
+    mach_register_check(mach_receive(port, 10) == MACH_TEST_MSG, "receive");
+    printf("mach-register: registered port answers\n");
+
+    kr = mach_port_insert_right(mach_task_self(), service, service, MACH_MSG_TYPE_MAKE_SEND);
+    mach_register_check(kr == KERN_SUCCESS, "service send right");
+    kr = bootstrap_register(bootstrap_port, MACH_ALIAS_NAME, service);
+    mach_register_check(kr == KERN_SUCCESS, "register the service port");
+    mach_register_check(mach_name_is(MACH_ALIAS_NAME, service), "look-up of the second name");
+    mach_register_check(mach_send_raw(service, MACH_TEST_MSG, 0, MACH_PORT_NULL) == KERN_SUCCESS,
+                        "send to the service");
+    printf("mach-register: exiting with a message queued\n");
+    fflush(stdout);
+    mark_done("mach-register-1");
+}
+
 static void mach_die_client_main(void)
 {
     mach_port_t sp = MACH_PORT_NULL;
@@ -775,6 +858,10 @@ int main(int argc, char **argv)
     }
     if (strcmp(tag, "mach-bad") == 0) {
         mach_bad_main();
+        return 0;
+    }
+    if (strcmp(tag, "mach-register") == 0) {
+        mach_register_main();
         return 0;
     }
     if (strcmp(tag, "mach-die-client") == 0) {

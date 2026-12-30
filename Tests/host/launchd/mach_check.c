@@ -6,7 +6,7 @@
  * Mach model in Tests/host/launchd/mach_stub. The model shares port names
  * between launchd's receive and send rights and counts rights the way the
  * kernel does, so leaked or double-released rights show up as a count that
- * does not return to its baseline. Each check here pins one review finding.
+ * does not return to its baseline.
  */
 
 #include <errno.h>
@@ -219,7 +219,7 @@ static mach_port_name_t send_register(mach_port_name_t reply, const char *name,
     return dest;
 }
 
-/* Point 1: a complex message with a bad id must reply MIG_BAD_ID and drop
+/* A complex message with a bad id must reply MIG_BAD_ID and drop
  * every right it received without walking launchd's stack. */
 static void test_malformed_complex_bad_id(void)
 {
@@ -256,7 +256,7 @@ static void test_malformed_complex_bad_id(void)
     stop_launchd();
 }
 
-/* Point 1 again: a complex message whose size does not match the routine. */
+/* A complex message whose size does not match the routine. */
 static void test_malformed_complex_bad_size(void)
 {
     struct {
@@ -292,7 +292,7 @@ static void test_malformed_complex_bad_size(void)
     stop_launchd();
 }
 
-/* Point 2: a look_up whose reply cannot be sent must release the reply right
+/* A look_up whose reply cannot be sent must release the reply right
  * and the carried send right; the counts return to baseline. */
 static void test_reply_send_failure_releases_rights(void)
 {
@@ -309,7 +309,7 @@ static void test_reply_send_failure_releases_rights(void)
     stop_launchd();
 }
 
-/* Point 2b: the parent look-up reply carries a copied send right; when the
+/* The parent look-up reply carries a copied send right; when the
  * reply fails that copy must be released too. */
 static void test_parent_reply_failure_releases_copy(void)
 {
@@ -331,48 +331,204 @@ static void test_parent_reply_failure_releases_copy(void)
     stop_launchd();
 }
 
-/* Point 3: a register that aliases a service port must not clobber the
- * kernel-name table; after the client destroys the moved port the
- * port-destroyed notice still reaches the service and it can check in. */
-static void test_alias_keeps_service_reachable(void)
+/* The mach.c token of a service's port, as a name in launchd's space. */
+static mach_port_name_t service_port_name(int index)
 {
-    mach_port_name_t reply;
+    mach_port_name_t name = mk_service_recv_name(index);
+
+    check_true(name != MACH_PORT_NULL, "service port exists");
+    return name;
+}
+
+static mach_port_name_t check_in_ok(const char *name, pid_t pid)
+{
     unsigned char rbuf[512];
     size_t rsize = 0;
+    mach_port_name_t reply = mk_client_reply_port();
 
-    start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.a", false, false), 0, "add service");
-    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
-    reply = mk_client_reply_port();
-    send_register(reply, "alias.a", mk_client_send_right_for_launchd_name(mk_service_recv_name(1)),
-                  0, 200);
-    wake(boot_token);
-    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
-    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
-    check_true(endpoint_find(dom, "svc.a") != NULL && endpoint_find(dom, "alias.a") != NULL,
-               "both names exist");
-
-    reply = mk_client_reply_port();
-    send_check_in(reply, "svc.a", 200);
+    send_check_in(reply, name, pid);
     wake(boot_token);
     check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv check-in reply");
     check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
-               "check-in reply complex");
-    mk_client_destroy_receive(((__Reply__check_in_t *)rbuf)->service.name);
+               "check-in accepted");
+    return ((__Reply__check_in_t *)rbuf)->service.name;
+}
 
-    wake((uint32_t)endpoint_find(dom, "svc.a")->notify_port);
-    drain_events();
+/* The port a look-up of the name returns, or 0 when it is refused. */
+static mach_port_name_t look_up(const char *name, int *code)
+{
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    mach_port_name_t reply = mk_client_reply_port();
 
-    reply = mk_client_reply_port();
-    send_check_in(reply, "svc.a", 200);
+    send_lookup(reply, name);
     wake(boot_token);
-    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv second check-in");
-    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
-               "second check-in accepted");
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv look-up reply");
+    if ((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        *code = ((mig_reply_error_t *)rbuf)->RetCode;
+        return MACH_PORT_NULL;
+    }
+    *code = 0;
+    return ((__Reply__look_up_t *)rbuf)->service.name;
+}
+
+static int register_port(const char *name, mach_port_name_t port, pid_t pid)
+{
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    mach_port_name_t reply = mk_client_reply_port();
+
+    send_register(reply, name, port, 0, pid);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    return ((mig_reply_error_t *)rbuf)->RetCode;
+}
+
+/* launchd keeps the right a register message carries: look-ups return the port
+ * until the job that registered it exits, and then the right is released. */
+static void test_registered_name_is_served(void)
+{
+    mach_port_name_t owned;
+    int code = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    owned = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    check_int(register_port("reg.s", owned, 200), KERN_SUCCESS, "register accepted");
+    for (int i = 0; i < 3; i++) {
+        check_int(look_up("reg.s", &code), owned, "look-up returns the registered port");
+        check_int(code, 0, "look-up of a registered name");
+        mk_client_dealloc(owned);
+    }
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "second send right");
+    check_int(register_port("reg.s", owned, 200), BOOTSTRAP_SERVICE_ACTIVE, "name is taken");
+    check_int(look_up("reg.s", &code), owned, "a refused register changes nothing");
+    endpoint_drop_child(dom, 200);
+    check_int(look_up("reg.s", &code), 0, "name goes with its job");
+    check_int(code, BOOTSTRAP_UNKNOWN_SERVICE, "look-up after the job");
+    check_int(mk_launchd_right_count(), base_rights, "registered right released");
     stop_launchd();
 }
 
-/* Point 5: an oversized message is logged through the bounded log and the
+/* A job registers a second name for its own service port. launchd's send right
+ * for the service has to outlive the alias: it keeps the port's name, and xnu
+ * panics when a service port returns to launchd under another one. */
+static void test_alias_keeps_service_reachable(void)
+{
+    mach_port_name_t name;
+    mach_port_name_t port;
+    int code = 0;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.a", false, false), 0, "add service");
+    /* Service ports are numbered from the bootstrap port, 0. */
+    name = service_port_name(1);
+    for (int round = 0; round < 3; round++) {
+        check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+        port = check_in_ok("svc.a", 200);
+        check_int(mk_client_make_send(port), KERN_SUCCESS, "job send right");
+        check_int(register_port("alias.a", port, 200), KERN_SUCCESS, "alias accepted");
+        check_int(look_up("alias.a", &code), port, "alias names the service port");
+        mk_client_destroy_receive(port);
+        wake((uint32_t)endpoint_find(dom, "svc.a")->notify_port);
+        drain_events();
+        endpoint_drop_child(dom, 200);
+        check_true(endpoint_find(dom, "alias.a") == NULL, "alias goes with the job");
+        check_int(service_port_name(1), name, "service port returns under its name");
+        check_true(look_up("svc.a", &code) != 0, "service still answers");
+    }
+    stop_launchd();
+}
+
+/* A reply that finds the client's queue full is dropped with the right it was
+ * to be sent through, which the kernel hands back under a new name. */
+static void test_full_reply_queue_releases_right(void)
+{
+    __Request__look_up_t req;
+    mach_port_name_t reply;
+    mach_port_name_t dest;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.q", false, false), 0, "add service");
+    base_rights = mk_launchd_right_count();
+    reply = mk_client_reply_port();
+    for (int i = 0; i < 40; i++) {
+        memset(&req, 0, sizeof(req));
+        req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND);
+        dest = mk_client_send_right_for_launchd_name(service_port_name(0));
+        req.Head.msgh_remote_port = dest;
+        req.Head.msgh_local_port = reply;
+        req.Head.msgh_id = 403;
+        req.NDR = NDR_record;
+        /* Refusals and answers that carry a right, by turns. */
+        snprintf(req.name, sizeof(req.name), "%s", i % 2 == 0 ? "svc.q" : "svc.none");
+        check_int(mk_client_send(dest, reply, &req, sizeof(req)), 0, "send look_up");
+        wake(boot_token);
+        check_int(mk_launchd_right_count(), base_rights, "rights after an unread reply");
+    }
+    stop_launchd();
+}
+
+/* A service whose ports cannot be watched would never start: it is refused,
+ * and nothing it was given stays behind. */
+static void test_unwatched_service_is_refused(void)
+{
+    bootstrap_port_t port = 0;
+    bootstrap_port_t notify = 0;
+
+    start_launchd();
+    mk_fail_watches(1);
+    check_int(pf.bootstrap_port_create(pf.ctx, "svc.w", 2, &port, &notify), ENOMEM,
+              "service port without a watch");
+    check_int(mk_launchd_right_count(), base_rights, "nothing left of the port");
+    mk_fail_watches(1);
+    check_int(pf.bootstrap_port_notify_create(pf.ctx, 2, &notify), ENOMEM,
+              "notification port without a watch");
+    check_int(mk_launchd_right_count(), base_rights, "nothing left of the notify port");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.w", false, false), 0,
+              "the name is free afterwards");
+    stop_launchd();
+}
+
+/* A returned service port that kqueue refuses is reported and watched again
+ * on a later turn, so the message that waits in it still starts the job. */
+static void test_returned_port_is_watched_again(void)
+{
+    struct endpoint_action acts[4];
+    struct endpoint *ep;
+    mach_port_name_t port;
+    mach_port_name_t client;
+    mach_msg_header_t ping;
+    int code = 0;
+    int before;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.v", false, false), 0, "add service");
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    ep = endpoint_find(dom, "svc.v");
+    client = look_up("svc.v", &code);
+    port = check_in_ok("svc.v", 200);
+    mk_client_destroy_receive(port);
+    before = logs;
+    mk_fail_watches(3);
+    wake((uint32_t)ep->notify_port);
+    check_int(logs, before + 1, "the refusal is logged");
+    drain_events();
+    drain_events();
+    endpoint_drop_child(dom, 200);
+    memset(&ping, 0, sizeof(ping));
+    ping.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    check_int(mk_client_send(client, 0, &ping, sizeof(ping)), 0, "client message");
+    drain_events();
+    wake((uint32_t)ep->port);
+    drain_events();
+    check_int(take_actions(acts, 4), 1, "the message starts the job");
+    stop_launchd();
+}
+
+/* An oversized message is logged through the bounded log and the
  * drain continues with the next queued message. */
 static void test_oversized_message_does_not_starve_drain(void)
 {
@@ -413,7 +569,7 @@ static void test_oversized_message_does_not_starve_drain(void)
     stop_launchd();
 }
 
-/* Point 5b: a flood of oversized messages cannot flood the log. */
+/* A flood of oversized messages cannot flood the log. */
 static void test_oversized_flood_is_rate_limited(void)
 {
     mach_port_name_t reply;
@@ -448,7 +604,7 @@ static void test_oversized_flood_is_rate_limited(void)
     stop_launchd();
 }
 
-/* Point 6: a stranger's check-in on a moved port is NOT_PRIVILEGED, not
+/* A stranger's check-in on a moved port is NOT_PRIVILEGED, not
  * SERVICE_ACTIVE. */
 static void test_stranger_check_in_after_move(void)
 {
@@ -475,7 +631,7 @@ static void test_stranger_check_in_after_move(void)
     stop_launchd();
 }
 
-/* Point 7: a registered port that dies carries one extra reference in the
+/* A registered port that dies carries one extra reference in the
  * dead-name notice; handling it must leave no reference behind. */
 static void test_dead_name_reference_is_released(void)
 {
@@ -487,6 +643,7 @@ static void test_dead_name_reference_is_released(void)
 
     start_launchd();
     check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
     owned = mk_client_reply_port();
     check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
     reply = mk_client_reply_port();
@@ -496,14 +653,15 @@ static void test_dead_name_reference_is_released(void)
     check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
     reg = endpoint_find(dom, "reg.d");
     check_true(reg != NULL, "registered endpoint exists");
-    base_rights = mk_launchd_right_count();
     mk_client_destroy_receive(owned);
     wake((uint32_t)reg->notify_port);
+    drain_events();
+    check_true(endpoint_find(dom, "reg.d") == NULL, "a dead port loses its name");
     check_int(mk_launchd_right_count(), base_rights, "no leaked dead reference");
     stop_launchd();
 }
 
-/* Point 8: a failed check-in reply must not mark the live child dead, which
+/* A failed check-in reply must not mark the live child dead, which
  * would cause an extra START. */
 static void test_failed_check_in_reply_keeps_child_alive(void)
 {
@@ -580,7 +738,7 @@ static void test_check_in_then_job_message(void)
     stop_launchd();
 }
 
-/* Point 1/9: a deterministic fuzzer sends real complex messages with random
+/* A deterministic fuzzer sends real complex messages with random
  * ids, sizes, dispositions and descriptor counts through the bootstrap port.
  * Under ASan/UBSan it must not read outside the buffer, crash or leak a
  * right; every message is drained and the right count returns to baseline. */
@@ -688,7 +846,11 @@ int main(void)
     test_malformed_complex_bad_size();
     test_reply_send_failure_releases_rights();
     test_parent_reply_failure_releases_copy();
+    test_registered_name_is_served();
     test_alias_keeps_service_reachable();
+    test_full_reply_queue_releases_right();
+    test_unwatched_service_is_refused();
+    test_returned_port_is_watched_again();
     test_oversized_message_does_not_starve_drain();
     test_oversized_flood_is_rate_limited();
     test_stranger_check_in_after_move();

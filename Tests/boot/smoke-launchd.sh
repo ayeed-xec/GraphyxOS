@@ -236,6 +236,12 @@ boot() {
 		'^mach-die: died holding the port$' \
 		'^mach-die: restart got msg id=4101$' \
 		'^mach-die: client ok$'
+	# A registered port answers look-ups, and a service port with a second name
+	# returns to launchd with its queued message when the job exits.
+	expect_in_order "$log" \
+		'^mach-register: registered port answers$' \
+		'^mach-register: exiting with a message queued$' \
+		'^mach-register: restart got msg id=4101, names gone$'
 	expect_absent "$log" \
 		'^mach-echo: check-in failed' \
 		'^mach-echo: receive failed' \
@@ -246,6 +252,7 @@ boot() {
 		'^mach-bad: task_for_pid failed' \
 		'^mach-bad: sentinel failed' \
 		'^mach-bad: malformed send [0-9]+ failed' \
+		'^mach-register: .*FAIL$' \
 		'^mach: timeout waiting' \
 		'^mach-lookup: [0-9]+ lookups ok$'
 
