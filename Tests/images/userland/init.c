@@ -77,22 +77,6 @@ static int run(const char *path, const char *name, char *const argv[])
     return status != 0;
 }
 
-static int console_init(void)
-{
-    int fd;
-
-    fd = open("/dev/console", O_RDWR | O_NOCTTY);
-    if (fd < 0)
-        return -1;
-    if (fd != STDOUT_FILENO && dup2(fd, STDOUT_FILENO) < 0)
-        return -1;
-    if (fd != STDERR_FILENO && dup2(fd, STDERR_FILENO) < 0)
-        return -1;
-    if (fd > STDERR_FILENO)
-        close(fd);
-    return 0;
-}
-
 int main(void)
 {
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};

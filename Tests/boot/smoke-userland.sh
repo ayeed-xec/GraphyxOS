@@ -67,7 +67,7 @@ boot() {
 		"${machine[@]}" \
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
-	grep -aE '^[a-z-]+: .*(FAILED|failed:)|^dyld' "$out/serial.txt" >&2 || true
+	grep -aE '^[a-z-]+: .*(FAIL|failed:)|^sh-suite:   stderr:|^dyld' "$out/serial.txt" >&2 || true
 	# tmpfs.kext counts what a volume still holds when it goes.
 	! grep -aE '^tmpfs: .* are left over' "$out/serial.txt" >&2 || fail "$arch: tmpfs lost memory"
 	local prev=0 line want
