@@ -40,12 +40,12 @@
 // older epoch stands on the token alone. Anything else is a new connection.
 
 #define WS_CLIENTS_MAX 4096u
-#define WS_OUTBOX_MAX 1024u    // queued answers and notices of one client
-#define WS_TICKET_BYTES 256u   // room for any one encoded answer or notice
-#define WS_EVENT_BYTES 128u    // room for one encoded event, inside its queue slot
-#define WS_PRESENTED_MAX 1024u // unpaid commits of one client
+#define WS_OUTBOX_MAX 1024u            // queued answers and notices of one client
+#define WS_TICKET_BYTES 256u           // room for any one encoded answer or notice
+#define WS_EVENT_BYTES 128u            // room for one encoded event, inside its queue slot
+#define WS_PRESENTED_MAX 1024u         // unpaid commits of one client
 #define WS_PID_ROWS_MAX WS_CLIENTS_MAX // ADR-403: one row per program seen this epoch
-#define WS_DAMAGE_KEEP 1024u   // past this the owed damage is replaced by its bounds
+#define WS_DAMAGE_KEEP 1024u           // past this the owed damage is replaced by its bounds
 #define WS_WINDOW_NUMBER_MAX 0xffffffu // as in ws_scene.c: numbers of one epoch
 
 // The composite is built and drawn in one call; the pieces are forward-declared here.
@@ -100,11 +100,11 @@ struct ws_surface_use {
     uint32_t width;  // pixels, as added
     uint32_t height;
     uint32_t row_bytes;
-    void *pixels;   // from the host's map, until unmapped
+    void *pixels; // from the host's map, until unmapped
     bool mapped;
-    bool removed;   // REMOVE_SURFACE accepted: no later commit may name it
-    bool reported;  // its SURFACE_RELEASED went out; false again when it is added anew
-    bool cursor_held; // shown as the cursor while this client is active
+    bool removed;         // REMOVE_SURFACE accepted: no later commit may name it
+    bool reported;        // its SURFACE_RELEASED went out; false again when it is added anew
+    bool cursor_held;     // shown as the cursor while this client is active
     uint32_t win_readers; // windows whose contents it is
 };
 
@@ -125,15 +125,15 @@ struct ws_client {
     bool refused; // the HELLO had no version in common: nothing more is accepted
     bool may_restore;
     uint32_t claim_epoch; // the epoch of the claim that stood, 0 for none
-    bool list_open; // a LIST whose entries are not all taken by `send`
+    bool list_open;       // a LIST whose entries are not all taken by `send`
     bool cursor_set;
     uint32_t created_windows;
     size_t open_count;
     uint32_t last_commit_serial; // of the last COMMIT or SET_CURSOR applied
     uint8_t welcome_token[WS_WIRE_TOKEN_SIZE];
-    struct ws_cursor mine; // the cursor this client last set, applied while it is active
-    struct ws_ring out; // answers and notices, in the order they were made
-    struct ws_ring ev;  // events, drained after the outbox
+    struct ws_cursor mine;           // the cursor this client last set, applied while it is active
+    struct ws_ring out;              // answers and notices, in the order they were made
+    struct ws_ring ev;               // events, drained after the outbox
     struct ws_surface_use *surfaces; // by surface number, for the binary search
     size_t surfaces_count, surfaces_capacity;
     struct ws_presented *presented;
@@ -183,12 +183,12 @@ struct ws_server {
     size_t layers_capacity;
     struct ws_pid_row *pids;
     size_t pids_count;
-    ws_window_id max_window;   // the highest number given out this epoch
-    double cursor_x, cursor_y; // the pointer's place, whole points
-    struct ws_cursor cursor;   // the applied cursor: the active client's last word
+    ws_window_id max_window;    // the highest number given out this epoch
+    double cursor_x, cursor_y;  // the pointer's place, whole points
+    struct ws_cursor cursor;    // the applied cursor: the active client's last word
     ws_client_id cursor_client; // whose surface it holds, 0 when it is not a surface
-    uint64_t last_main_vsync;  // of the last refresh of the main display
-    uint64_t last_shown;       // the frame now on the glass, 0 while none is
+    uint64_t last_main_vsync;   // of the last refresh of the main display
+    uint64_t last_shown;        // the frame now on the glass, 0 while none is
 };
 
 // ---- the rings ----
@@ -512,7 +512,7 @@ static const struct ws_image *arrow_image(void)
 // The rectangle of the applied cursor at the pointer's place, or an empty one.
 static struct ws_rect cursor_rect(struct ws_server *s)
 {
-    struct ws_rect r = { 0, 0, 0, 0 };
+    struct ws_rect r = {0, 0, 0, 0};
     if (s->cursor.shape == WS_CURSOR_SURFACE) {
         struct ws_client *c = client_of(s, s->cursor_client);
         struct ws_surface_use *row = c ? surface_find(c, s->cursor.surface) : NULL;
@@ -522,14 +522,15 @@ static struct ws_rect cursor_rect(struct ws_server *s)
         r.y = (int32_t)s->cursor_y - (int32_t)s->cursor.hot_y;
         r.width = (int32_t)(row->width / s->cursor.scale);
         r.height = (int32_t)(row->height / s->cursor.scale);
-    } else if (s->cursor.shape == WS_CURSOR_ARROW) {
+    }
+    else if (s->cursor.shape == WS_CURSOR_ARROW) {
         r.x = (int32_t)s->cursor_x;
         r.y = (int32_t)s->cursor_y;
         r.width = ARROW_W;
         r.height = ARROW_H;
     }
     if (ws_rect_empty(r) || !ws_rect_valid(r))
-        return (struct ws_rect){ 0, 0, 0, 0 };
+        return (struct ws_rect){0, 0, 0, 0};
     return r;
 }
 
@@ -549,7 +550,8 @@ static void cursor_damage(struct ws_server *s, uint64_t now)
 
 // A use of a surface is let go: the one SURFACE_RELEASED, when both uses are gone, and the
 // unmapping of a removed surface that nothing shows any more.
-static void surface_use_dropped(struct ws_server *s, struct ws_client *c, struct ws_surface_use *row)
+static void surface_use_dropped(struct ws_server *s, struct ws_client *c,
+                                struct ws_surface_use *row)
 {
     if (row->win_readers != 0 || row->cursor_held)
         return;
@@ -574,14 +576,14 @@ static void cursor_apply(struct ws_server *s, uint64_t now)
 {
     ws_client_id a = ws_router_active(s->router);
     struct ws_client *c = client_of(s, a);
-    struct ws_cursor want = { WS_CURSOR_ARROW, 0, 0, 0, 0 };
+    struct ws_cursor want = {WS_CURSOR_ARROW, 0, 0, 0, 0};
     struct ws_surface_use *row = NULL;
     if (c != NULL && c->cursor_set) {
         want = c->mine;
         if (want.shape == WS_CURSOR_SURFACE) {
             row = surface_find(c, want.surface);
             if (row == NULL || row->removed) {
-                want = (struct ws_cursor){ WS_CURSOR_ARROW, 0, 0, 0, 0 };
+                want = (struct ws_cursor){WS_CURSOR_ARROW, 0, 0, 0, 0};
                 row = NULL;
             }
         }
@@ -684,11 +686,12 @@ static void pump_reports(struct ws_server *s)
 // every display is told that something changed.
 static void pump_damage(struct ws_server *s, uint64_t now)
 {
-    struct ws_region got = { NULL, 0, 0 };
+    struct ws_region got = {NULL, 0, 0};
     bool all = false;
     if (ws_scene_take_damage(s->scene, &got) != WS_OK) {
         all = true; // no memory: every pixel is drawn, which needs none
-    } else {
+    }
+    else {
         for (size_t i = 0; i < got.count; i++)
             for (size_t k = 0; k < s->displays_count; k++) {
                 struct ws_display_state *d = &s->displays[k];
@@ -741,7 +744,7 @@ static void disconnect_client(struct ws_server *s, ws_client_id id, uint64_t now
         if (c->surfaces[i].mapped)
             s->host.unmap_surface(s->host.context, id, c->surfaces[i].number);
     if (s->cursor_client == id) {
-        s->cursor = (struct ws_cursor){ WS_CURSOR_ARROW, 0, 0, 0, 0 };
+        s->cursor = (struct ws_cursor){WS_CURSOR_ARROW, 0, 0, 0, 0};
         s->cursor_client = 0;
     }
     ring_clear(c, &c->out);
@@ -836,8 +839,7 @@ void ws_server_destroy(struct ws_server *server)
             struct ws_client *c = &server->clients[i];
             for (size_t k = 0; k < c->surfaces_count; k++)
                 if (c->surfaces[k].mapped)
-                    server->host.unmap_surface(server->host.context, c->id,
-                                               c->surfaces[k].number);
+                    server->host.unmap_surface(server->host.context, c->id, c->surfaces[k].number);
             ring_clear(c, &c->out);
             ring_clear(c, &c->ev);
             free(c->out.slot);
@@ -935,7 +937,8 @@ enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_
             budget = refresh / 4;
         if (same) {
             d->pacer = old[i].pacer; // the same display: its phase is kept
-        } else {
+        }
+        else {
             ws_pacer_init(&d->pacer, refresh, budget, now);
         }
         ws_pacer_damage(&d->pacer, now);
@@ -994,7 +997,8 @@ static enum ws_status hello_handle(struct ws_server *s, struct ws_client *c, uin
                 takeover(s, other->id, now);
                 c->may_restore = true;
                 c->claim_epoch = s->config.epoch;
-            } else {
+            }
+            else {
                 // Gone, never here, or the fresh number of this very connection: the token
                 // callback must draw exactly the presented bytes for the pair (ADR-401).
                 uint8_t want[WS_WIRE_TOKEN_SIZE];
@@ -1006,15 +1010,16 @@ static enum ws_status hello_handle(struct ws_server *s, struct ws_client *c, uin
                 c->may_restore = true;
                 c->claim_epoch = m->u.hello.former_epoch;
             }
-        } else {
+        }
+        else {
             // An earlier epoch: the server has no memory of it; the token callback draws the
             // bytes for the pair, and only its saying yes lets old numbers come back.
             uint8_t want[WS_WIRE_TOKEN_SIZE];
             s->config.token(s->host.context, m->u.hello.former_epoch, m->u.hello.former_client,
                             want);
             if (!token_same(want, m->u.hello.former_token))
-                return hello_refused(s, c, serial, m->u.hello.former_epoch,
-                                     m->u.hello.former_token, now);
+                return hello_refused(s, c, serial, m->u.hello.former_epoch, m->u.hello.former_token,
+                                     now);
             c->may_restore = true;
             c->claim_epoch = m->u.hello.former_epoch;
         }
@@ -1177,15 +1182,15 @@ static enum ws_status commit_handle(struct ws_server *s, struct ws_client *c, ui
     wins_compact(c, s->scene);
     surfaces_settle(s, c, s->scene);
     if (c->presented_count == c->presented_capacity) {
-        size_t want =
-            c->presented_capacity == 0 ? 16 : c->presented_capacity * 2;
+        size_t want = c->presented_capacity == 0 ? 16 : c->presented_capacity * 2;
         if (want > WS_PRESENTED_MAX)
             want = WS_PRESENTED_MAX;
         struct ws_presented *grown = realloc(c->presented, want * sizeof *c->presented);
         if (grown == NULL) {
             // Applied, but the client is told at the next refresh that can hold a record.
             ;
-        } else {
+        }
+        else {
             c->presented = grown;
             c->presented_capacity = want;
         }
@@ -1223,7 +1228,6 @@ static void fill_info(struct ws_client *c, const struct ws_window *w, struct ws_
     info->flags = w->flags;
     info->on_screen = w->on_screen ? 1u : 0u;
 }
-
 
 static enum ws_status create_handle(struct ws_server *s, struct ws_client *c, uint32_t serial,
                                     uint64_t now)
@@ -1473,8 +1477,7 @@ static enum ws_status add_surface_handle(struct ws_server *s, struct ws_client *
         if (st != WS_OK)
             return st;
         return reply_commit(c, &t, serial,
-                            surface_find(c, info->surface) != NULL ? WS_ERR_INVALID
-                                                                   : WS_ERR_LIMIT,
+                            surface_find(c, info->surface) != NULL ? WS_ERR_INVALID : WS_ERR_LIMIT,
                             0);
     }
     struct ws_image image;
@@ -1680,7 +1683,8 @@ void ws_server_writable(struct ws_server *server, ws_client_id client)
     // A refused HELLO owes its REPLY before any HELLO stands; only events wait for one.
     while (c->out.count > 0) {
         struct ws_outbox *e = ring_head(&c->out);
-        enum ws_send_result r = server->host.send(server->host.context, client, e->bytes != NULL ? e->bytes : e->inl, e->length);
+        enum ws_send_result r = server->host.send(server->host.context, client,
+                                                  e->bytes != NULL ? e->bytes : e->inl, e->length);
         if (r == WS_SEND_FULL)
             return;
         if (r == WS_SEND_GONE) {
@@ -1828,15 +1832,20 @@ static size_t window_layers(struct ws_server *s, struct ws_display_state *d,
     l->bounds = w->bounds;
     l->alpha = w->alpha;
     l->image.pixels = NULL;
+    l->opaque = false; // the contents blend with their own per-pixel alpha
     if (w->surface != 0) {
         struct ws_client *c = client_of(s, w->client);
         struct ws_surface_use *row = c ? surface_find(c, w->surface) : NULL;
         if (row != NULL && row->mapped && !row->removed) {
-            l->image.width = (uint32_t)row->width * d->scale;
-            l->image.height = (uint32_t)row->height * d->scale;
-            l->image.row_bytes = (uint32_t)(row->width * d->scale * 4);
+            // the mapped memory is the surface at its declared pixel size (ws_server.h:
+            // the host checks that it holds height * row_bytes); the stretch to the
+            // window's bounds is the compositor's job
+            l->image.width = (uint32_t)row->width;
+            l->image.height = (uint32_t)row->height;
+            l->image.row_bytes = (uint32_t)(row->width * 4);
             l->image.pixels = row->pixels;
-        } else if (row != NULL) {
+        }
+        else if (row != NULL) {
             row->win_readers++;
         }
         if (row != NULL && l->image.pixels != NULL)
@@ -1862,7 +1871,8 @@ static enum ws_status compose_one(struct ws_server *s, struct ws_display_state *
             d->owed_all = true; // the whole display stays owed
             return WS_ERR_NO_MEMORY;
         }
-    } else {
+    }
+    else {
         for (size_t i = 0; i < d->owed.count; i++) {
             struct ws_rect cut = ws_rect_intersect(d->owed.rects[i], d->bounds);
             if (ws_rect_empty(cut))
@@ -1912,11 +1922,14 @@ static enum ws_status compose_one(struct ws_server *s, struct ws_display_state *
             continue;
         layers_used += got;
     }
-    // The cursor is the front-most layer, when it is over this display.
+    // The cursor is the front-most layer (ws_composite.h: layers are given front to
+    // back, so it comes first), when it is over this display.
     struct ws_rect cr = cursor_rect(s);
     if (!ws_rect_empty(cr) && !ws_rect_empty(ws_rect_intersect(cr, d->bounds)) &&
         layers_used < layer_room) {
-        struct ws_layer *l = &layers[layers_used++];
+        memmove(layers + 1, layers, layers_used * sizeof *layers);
+        struct ws_layer *l = layers;
+        layers_used++;
         l->bounds = cr;
         l->image = *arrow_image();
         l->alpha = 1.0f;
