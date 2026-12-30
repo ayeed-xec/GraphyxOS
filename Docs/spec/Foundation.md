@@ -834,3 +834,119 @@ yet. A change of its own has to correct them after the same run on 26.5:
 | `[string hasPrefix:@""]` (`string-empty`) | NO | YES |
 | `[value isEqual:number]`, both holding the int 5 (`value-equal`) | YES; the reverse is NO | NO both ways |
 | Two bytes of UTF-16 without a mark, `NSUnicodeStringEncoding` (`mark case=utf16-none`) | read as big-endian | read in the order of the machine |
+
+## F1c values
+
+`NSUUID`, `NSDecimal` with its twelve C functions, `NSDecimalNumber`,
+`NSDecimalNumberHandler`, `NSDecimalNumberBehaviors`, `-[NSNumber decimalValue]` and
+`NSAffineTransform`. The decisions are ADR-545 to ADR-549. The expected values were measured
+on macOS 26.3 (25D125), arm64 and x86_64 under Rosetta, with the probes `foundation/uuid`,
+`foundation/decimal`, `foundation/decimal-number` and `foundation/affine-transform` (O15 to
+O22, requests R60 to R63); 26.5 and a native x86_64 Mac are not measured.
+
+### Parts
+
+| File in `Frameworks/Foundation/src` | What it holds |
+|---|---|
+| `Decimal.c`, `Decimal.h` | the arithmetic, in plain C without any system type of Foundation |
+| `NSDecimal.m` | the exported C functions and the text with a locale |
+| `NSDecimalNumber.m` | the number, its placeholder, the handler, `decimalValue` of `NSNumber` |
+| `NSUUID.m` | `NSUUID` and the hidden class `__NSConcreteUUID` that `+alloc` gives |
+| `NSAffineTransform.m` | the transform |
+
+`NSDecimalNumber` is an `NSNumber` that CoreFoundation reads through `_cfNumberType` and
+`_getValue:forType:`, the two messages of ADR-321, so `CFNumberGetValue` and `CFEqual` work
+without a change to CoreFoundation.
+
+### Rules
+
+- **NSDecimal.** 20 bytes: a signed exponent of 8 bits, a length of 4 bits, sign, compact flag,
+  18 reserved bits and eight 16-bit words, lowest first. Length 0 with the sign set is NaN.
+- **Adding** brings both numbers to one exponent (`NSDecimalNormalize`): the number with the
+  higher exponent is scaled up as far as 128 bits hold it exactly; if they do not, it is scaled
+  by 10^38, 33, 28, 24, 19, 14, 9, 4 or 0, by its length in words, and the other one loses its
+  last digits. Only then is loss of precision reported, and only by adding and normalizing.
+- **Multiplying and dividing** keep 128 bits and cut off the rest. A quotient is the left mantissa
+  times 10^38 divided by the right one.
+- **The rounding mode** given to the arithmetic functions has no effect; `NSDecimalRound` alone
+  rounds. `NSRoundDown` goes to minus infinity, `NSRoundUp` to plus infinity.
+- **A power** of 2^63 or more is a negative one: 2 to `NSUIntegerMax` is 0.5.
+- **NaN** is below every other `NSDecimalNumber` and equal to itself. Against any other number an
+  `NSDecimalNumber` compares as its `doubleValue` does (ADR-322).
+- **Reading a double** has two rules. `+[NSDecimalNumber numberWithDouble:]` scales it in steps of
+  ten to 64 bits, so 1/3 is 0.333333333333333248. `-[NSNumber decimalValue]` takes 16 significant
+  digits, 7 for a float, so 1/3 is 0.3333333333333333.
+- **`longLongValue`** and its unsigned and long forms scale the low 64 bits of the mantissa, so
+  the value of 9223372036854775807.9 is 0 and that of NaN is 9. `doubleValue` goes in steps of
+  ten and is not always the nearest double: 1e23 reads 9.9999999999999992e22.
+- **Behaviors.** The scale is asked first, then the mode, then the operation runs, and an error is
+  put to the behavior. A nil behavior means scale 0. The default behavior belongs to a thread.
+- **NSUUID** reads exactly 36 characters 8-4-4-4-12, prints capitals, compares unsigned bytes and
+  hashes them as `CFHashBytes`. A subclass does not store bytes: its two initializers return nil.
+- **NSAffineTransform.** Translating, scaling and rotating come before what is there. A
+  determinant of at most 2^-52 has no inverse and raises `NSGenericException`.
+
+### Where the expected values come from
+
+| Expected values | Origin |
+|---|---|
+| layout, encoding and constants of `NSDecimal`; canonical results; every rule above | measured |
+| parsing, texts, conversions, hashes, exceptions with name and reason, order of the behavior's calls | measured |
+| UUID forms accepted and refused, version and variant, subclasses, nil arguments | measured |
+| products, inverse, its limit, nil arguments, hash and texts of the transform | measured |
+| fused products on arm64, unfused on x86_64 | measured, x86_64 under Rosetta |
+| multiplying or raising to an exponent below -128 is NaN with `NSCalculationUnderflow` | documented |
+| rounding modes and calculation errors as named values | documented |
+| powers of 2^63 and the scale `NSIntegerMin` | assumed: the same rule as their neighbours |
+| words of the mantissa past the length are never read | assumed |
+| lengths over 8 count as 8 | assumed |
+| a `NULL` decimal is not allowed and ends the program | assumed |
+| out of memory raises `NSMallocException` | assumed, as `NSString` and `NSValue` do |
+
+### Differences from macOS
+
+Meant:
+
+1. Multiplying and raising to a power below the least exponent give NaN and
+   `NSCalculationUnderflow`. macOS wraps the exponent: 1e-128 times 1e-128 is 1 there (ADR-546).
+2. The scale `NSIntegerMin` and the power 2^63 give a result. macOS traps (ADR-546).
+3. Conversions out of range give the arm64 result on x86_64 too (ADR-547).
+4. Words past the length are ignored. macOS reads them in some functions (ADR-548).
+5. A zero with a length above 0, which no function makes, is added as a plain zero; macOS leaves
+   the compact flag of the sum set.
+6. The classes that hold static numbers and the bridge to Swift do not exist, and the sizes of
+   the objects differ: 32 bytes for a number and 16 for a handler, 16 and 32 on macOS.
+7. `NSString` is not accepted as an operand. macOS does, through a method it does not document.
+8. A mixed comparison of an integer and a decimal is exact in the sense of ADR-322.
+9. `-[NSDecimalNumber isEqualToValue:]` of nil is NO. macOS crashes.
+10. `-[NSUUID compare:]` of nil compares with sixteen zero bytes, as on arm64. On x86_64 macOS
+    the result for the zero UUID differs, so it appears to depend on bytes it never set.
+11. `+notANumber` is one object from the first call on. On macOS threads that ask for it first at
+    the same time can get different ones.
+12. Clang's constant numbers do not exist here. On macOS `[@(1.0 / 3) decimalValue]` of such a
+    constant follows the rule of `numberWithDouble:`; here it follows that of `NSNumber`.
+
+Copied although they look like mistakes, for the owner to know: the two readings of a double,
+the wrapped exponent of doubles near 1e-110, the low 64 bits in `longLongValue`, a
+quotient too small to hold that reads as NaN without an error, 0 to a negative power as NaN
+without an error, separators of several characters printed backwards, and zero matrices for nil
+transforms.
+
+### Missing
+
+- `NSCoding` and `NSSecureCoding` of `NSUUID`, `NSDecimalNumber`, `NSDecimalNumberHandler` and
+  `NSAffineTransform`, with `initWithCoder:`, `encodeWithCoder:`, `supportsSecureCoding` and
+  `classForCoder` (F5). The headers do not declare them.
+- `-[NSScanner scanDecimal:]` and `NSDecimalNumber` in `NSNumberFormatter`, with those classes.
+- `NSPurgeableData`, `NSOrderedCollectionDifference` and `NSOrderedCollectionChange`, after F1b.
+
+### Tests
+
+- `Tests/host/foundation_decimal` runs `Decimal.c` against exact arithmetic on decimal digits
+  and against measured values, under ASan and UBSan, on Linux and on a Mac.
+- `foundation-uuid.m`, `foundation-decimal.m` and `foundation-transform.m` in
+  `Tests/images/userland` run in the image on both processors.
+- `Tests/host/foundation_values/run.sh` compares with Apple's Foundation on a Mac, line by line:
+  the four probes, random values, the image checks, threads. `exceptions.txt` names each difference allowed.
+  `run.sh speed` measures both. The usage is `run.sh [compare|speed] [arm64|x86_64]...`;
+  `ROUNDS` and `SEED` set the random comparison.
