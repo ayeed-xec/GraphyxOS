@@ -743,7 +743,9 @@ static int wr_node_fits(const struct apfs_btree *tree, uint16_t level, int is_ro
         uint32_t klen = tree->key_size;
         uint32_t vlen = level > 0 ? 8u : tree->val_size;
         uint32_t room = end - BTREE_HDR_SIZE;
-        uint32_t toc_bytes = wr_round8(room / (4u + klen + vlen)) * 4u;
+        /* The table is as long as a node without a tree's description could need, in whole
+           8 bytes, as macOS has it with every block size (probes Q.4). */
+        uint32_t toc_bytes = ((tree->node_size - BTREE_HDR_SIZE) / (4u + klen + vlen) * 4u) & ~7u;
         /* Ghosts take less room than the table expects, so its length is a limit of its own. */
         if (toc_bytes > room || n > toc_bytes / 4u)
             return 0;

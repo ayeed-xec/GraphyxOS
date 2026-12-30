@@ -1716,3 +1716,37 @@ are of version 2332.140.13.704.3. *high* unless noted.
   an inode whose mode has no type, for which a repair can only guess.
 - When it had to go back to an older checkpoint it says which one was lost (A-2). The exit code is
   Apple's.
+
+### Q.4 The third run: other block sizes and the letters of `-R`
+
+Same machine as Q.1. New containers, the checkpoint areas and the node limits of the two queues:
+
+| Block | Size | Descriptor | Data | Volumes | Pool queue | Main queue |
+|---|---|---|---|---|---|---|
+| 8192 | 128 MiB | 8 | 124 | 1 | 1 | 3 |
+| 8192 | 512 MiB | 8 | 304 | 1 | 1 | 8 |
+| 8192 | 2 GiB | 12 | 1268 | 4 | 1 | 57 |
+| 8192 | 5 GiB | 20 | 3148 | 10 | 1 | 143 |
+| 16384 | 256 MiB | 8 | 52 | 1 | 1 | 1 |
+| 16384 | 2 GiB | 8 | 1072 | 4 | 1 | 8 |
+| 16384 | 5 GiB | 12 | 2720 | 10 | 1 | 36 |
+| 65536 | 512 MiB | 8 | 52 | 1 | 1 | 1 |
+| 65536 | 2 GiB | 8 | 148 | 4 | 1 | 1 |
+| 65536 | 5 GiB | 8 | 988 | 10 | 1 | 3 |
+| 65536 | 20 GiB | 12 | 10292 | 40 | 1 | 9 |
+
+The node limits follow the number of blocks, not of bytes. One leaf counts for `(block - 112) / 28`
+records, a record of the main queue for 32 blocks, from 262144 blocks on for 16 and from 1048576 on
+for 8, a record of the pool queue for 8. That gives every row here and in B.7.
+
+- **The table of a B-tree node with keys and values of fixed size** has
+  `(block - 56) / (key + value + 4) * 4` bytes, rounded down to 8, in a root too: 448, 904, 1808 and
+  7272 for an object map with the four block sizes, and 576, 1160, 2328 and 9352 for a free queue.
+  Apple's `fsck_apfs` refused our 8192-byte container for a table of 896 bytes (`invalid
+  btn_table_space`), and took longer ones.
+- **The letters of `-R`** are not those of `diskutil`, and the case matters: `s` 0x1 (with feature
+  0x10), `r` 0x4, `v` 0x8, `b` 0x10, `i` 0x20, `d` 0x40, `p` 0xc0, `h` 0x140, `k` 0x180, `S` 0x1c0,
+  `D` 0x280. `a`, `e`, `n`, `o` and `u` are known but exit 73, `x` exits 77, and every other letter
+  exits 64. What those six need is open; ours refuses them with 69.
+- `newfs_apfs -A` on a container that is attached as a disk image fails with `unable to format volume
+  inside /dev/disk6: Result too large` and 73.

@@ -16,6 +16,9 @@
 #define SM_NO_CHUNK 0xffffffffu
 #define SM_QUEUE_RECORD 24u /* xid and address; a count */
 #define SM_QUEUE_TOC 4u
+/* What of a block the node limits of the queues do not count on: every limit that was measured
+   (probes B.7 and Q.4) needs more than 100 and at most 120 bytes. */
+#define SM_LIMIT_OVERHEAD 112u
 
 struct sm_run {
     uint64_t paddr;
@@ -233,9 +236,11 @@ static uint32_t queue_nodes(uint64_t blocks, uint64_t per_leaf)
     return (uint32_t)(leaves == 0u ? 1u : leaves);
 }
 
-static uint32_t queue_node_records(uint32_t room)
+/* The records that a node of a queue's tree holds in room bytes: a table entry and a place each. */
+static uint32_t queue_node_records(uint32_t block_size, uint32_t room)
 {
-    const uint32_t entries = (room / (SM_QUEUE_TOC + SM_QUEUE_RECORD) + 7u) & ~7u;
+    const uint32_t most = (block_size - 56u) / (SM_QUEUE_TOC + SM_QUEUE_RECORD);
+    const uint32_t entries = (most * SM_QUEUE_TOC & ~7u) / SM_QUEUE_TOC;
     const uint32_t fit = (room - entries * SM_QUEUE_TOC) / SM_QUEUE_RECORD;
 
     return entries < fit ? entries : fit;
@@ -243,8 +248,8 @@ static uint32_t queue_node_records(uint32_t room)
 
 uint32_t apfs_sm_queue_tree_nodes(uint32_t block_size, uint64_t records)
 {
-    const uint32_t root = queue_node_records(block_size - 56u - 40u);
-    const uint32_t node = queue_node_records(block_size - 56u);
+    const uint32_t root = queue_node_records(block_size, block_size - 56u - 40u);
+    const uint32_t node = queue_node_records(block_size, block_size - 56u);
     uint64_t nodes = 1;
 
     while (records > root) {
@@ -267,7 +272,6 @@ int apfs_sm_geometry(uint32_t block_size, uint64_t blocks, struct apfs_sm_geom *
     uint32_t cabs;
     uint64_t pool;
     uint64_t s;
-    uint64_t gib;
     uint64_t records;
     uint64_t per_leaf;
     uint64_t bytes;
@@ -289,10 +293,9 @@ int apfs_sm_geometry(uint32_t block_size, uint64_t blocks, struct apfs_sm_geom *
     s = (pool + bits_per_block - 1u) / bits_per_block;
     if (s > SM_NONE / APFS_SM_POOL_BITMAP_SLOTS)
         return APFS_ERR_OVERFLOW;
-    gib = (1ull << 30) / block_size;
-    if (gib == 0u)
-        gib = 1u;
-    records = blocks >= 4ull * gib ? 8u : blocks >= gib ? 16u : 32u;
+    /* Records for each block of the container: fewer in a large one, by its blocks and not its
+       bytes (probes Q.4). */
+    records = blocks >= 1ull << 20 ? 8u : blocks >= 1ull << 18 ? 16u : 32u;
     /* With CABs the address array holds only the CAB addresses; the CIB
      * addresses live inside the CABs (probes.md B.7: 8 TiB is one block). */
     bytes = (uint64_t)SM_STRUCT_SIZE + 8ull * s + ((2ull * s + 7u) & ~7ull) + 32ull * s +
@@ -311,7 +314,7 @@ int apfs_sm_geometry(uint32_t block_size, uint64_t blocks, struct apfs_sm_geom *
     geom->pool_blocks = pool;
     geom->pool_bitmap_blocks = (uint32_t)s;
     geom->pool_bitmap_slots = (uint32_t)s * APFS_SM_POOL_BITMAP_SLOTS;
-    per_leaf = queue_node_records(block_size - 56u - 40u); /* 142 for blocks of 4096 bytes */
+    per_leaf = (block_size - SM_LIMIT_OVERHEAD) / (SM_QUEUE_TOC + SM_QUEUE_RECORD);
     geom->pool_node_limit = queue_nodes(pool, per_leaf * 8u);
     geom->main_node_limit = queue_nodes(blocks, per_leaf * records);
     geom->sm_bytes = (uint32_t)sm_bytes;
