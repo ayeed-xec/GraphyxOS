@@ -16,6 +16,7 @@ fi
 	echo "probe-tools: $1 exists; every run gets a new folder" >&2
 	exit 2
 }
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$1" && cd "$1" || exit 1
 disk=
 
@@ -28,7 +29,8 @@ run() {
 
 attach() { # <name> <megabytes>
 	mkfile -n "$2m" "$1.raw"
-	disk=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$1.raw" | awk 'NR == 1 { print $1 }')
+	disk=
+	read -r disk _ < <(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$1.raw")
 	case $disk in
 	/dev/disk[0-9]*) ;;
 	*)
@@ -110,39 +112,104 @@ for size in 1 2 3 4 5 8; do
 	detach
 done
 
+# What a new container and its volume hold, beyond what new1 to new3 show below.
+echo "== block sizes and options, for their structures"
+n=0
+while read -r options; do
+	n=$((n + 1))
+	attach "layout$n" 64
+	# shellcheck disable=SC2086
+	run /sbin/newfs_apfs $options "$disk"
+	run /sbin/fsck_apfs -n -s "$disk"
+	detach
+	while IFS= read -r line; do
+		echo "layout$n.raw.bz2: $line"
+	done < <(bzip2 -9 <"layout$n.raw" | base64 | fold -w 200)
+done <<'CASES'
+-v Plain
+-b 8192 -v Blocks8
+-b 16384 -v Blocks16
+-b 65536 -v Blocks64
+-o conformance -v Conformance
+-D -R D -v Data
+-C
+CASES
+
+echo "== small containers: checked and mounted"
+for size in 1 2 3 4 5; do
+	attach "small$size" "$size"
+	run /sbin/newfs_apfs -v "Small$size" "$disk"
+	run /sbin/fsck_apfs -n "$disk"
+	detach
+	run hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse "small$size.raw" >"small$size.devices"
+	cat "small$size.devices"
+	while read -r word _; do
+		case $word in /dev/disk*) [ -n "$disk" ] || disk=$word ;; esac
+	done <"small$size.devices"
+	[ -z "$disk" ] || run ls -lan "/Volumes/Small$size"
+	[ -z "$disk" ] || detach
+done
+
 echo "== a second volume, and a name that is taken"
 attach two 64
 run /sbin/newfs_apfs -v One "$disk"
-container=$(diskutil list "$disk" | awk '/Container/ { print $NF }')
-synthetic=$(diskutil apfs list | awk -v d="${disk#/dev/}" '/APFS Container Reference/ { c = $NF } /Physical Store/ && index($0, d) { print c }')
-echo "container [$container] synthesized [$synthetic]"
-run /sbin/newfs_apfs -A -v Two "$disk"
-[ -z "$synthetic" ] || run /sbin/newfs_apfs -A -v Three "/dev/$synthetic"
-[ -z "$synthetic" ] || run /sbin/newfs_apfs -A -v One "/dev/$synthetic"
+sleep 2
+container=
+while read -r line; do
+	case $line in *Container*disk*) [ -n "$container" ] || container=disk${line##*disk} ;; esac
+done < <(diskutil list "$disk")
+container=${container%% *}
+echo "container [$container]"
+if [ -n "$container" ]; then
+	run /sbin/newfs_apfs -A -v Two "/dev/$container"
+	run /sbin/newfs_apfs -A -v One "/dev/$container"
+	run /sbin/fsck_apfs -n "/dev/${container}"
+	run /sbin/fsck_apfs -n "/dev/${container}s1"
+	run /sbin/fsck_apfs -n "/dev/${container}s9"
+	run diskutil apfs list "$container"
+fi
 
 echo "== fsck_apfs options"
-for options in "" "-n" "-q" "-y" "-l" "-n -l" "-g -n" "-x -n" "-W -n" "-s -n" "-S -n" "-o -n" "-d -n" "-f -n" "-p" "-n -y" "-E 1 -n"; do
+for options in "" "-n" "-q" "-y" "-l" "-n -l" "-g -n" "-x -n" "-W -n" "-s -n" "-S -n" "-o -n" "-d -n" "-f -n" "-p" "-n -y" "-E - -n"; do
 	# shellcheck disable=SC2086
 	run /sbin/fsck_apfs $options "$disk"
 done
-[ -z "$synthetic" ] || run /sbin/fsck_apfs -n "/dev/${synthetic}s1"
-[ -z "$synthetic" ] || run /sbin/fsck_apfs -n "/dev/${synthetic}s9"
 detach
 run /sbin/fsck_apfs -n two.raw
 
-echo "== block 0 cleared, and the newest superblocks"
-cp two.raw zero.raw
-dd if=/dev/zero of=zero.raw bs=4096 count=1 conv=notrunc 2>/dev/null
-disk=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount zero.raw | awk 'NR == 1 { print $1 }')
-run /sbin/fsck_apfs -n "$disk"
+# A volume with files, and what is said of a damaged one, in every form.
+echo "== files"
+attach files 64
+run /sbin/newfs_apfs -v Files "$disk"
 detach
-
-echo "== the images, for comparison"
-for image in new1 new2 new3; do
-	shasum -a 256 "$image.raw"
-	for block in 0 1 2 3 4; do
-		dd if="$image.raw" bs=4096 skip=$block count=1 2>/dev/null | xxd | grep -v ': 0000 0000 0000 0000 0000 0000 0000 0000' | head -60
-		echo --
+if hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse files.raw >files.devices; then
+	read -r disk _ <files.devices
+	at=/Volumes/Files
+	mkdir "$at/folder"
+	for i in 1 2 3 4 5 6 7 8 9; do mkfile "${i}00k" "$at/folder/$i"; done
+	ls -lan "$at"
+	detach
+fi
+attached() { # <image>
+	read -r disk _ < <(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -readonly "$1")
+}
+attached files.raw
+run /sbin/fsck_apfs -n -s "$disk"
+detach
+# The damage that Tests/host/apfs_tools compares, in every form of the output.
+clang -std=gnu11 -O1 -I"$root/Kernel/libapfs/include" -o damage \
+	"$root/Tests/host/apfs_tools/damage.c" "$root"/Kernel/libapfs/src/*.c
+for what in files extents volume-omap volume omap map superblock spaceman bitmap-set \
+	bitmap-clear field-files field-link-count field-extent-address field-reference-count; do
+	echo "== damage to $what"
+	./damage files.raw "$what" "damaged-$what.raw" || continue
+	attached "damaged-$what.raw"
+	for options in "-n" "-n -x" "-n -g" "-q" "-y" "-n -E -"; do
+		# shellcheck disable=SC2086
+		run /sbin/fsck_apfs $options "$disk"
 	done
+	echo "-- on standard output alone"
+	/sbin/fsck_apfs -n "$disk" 2>/dev/null </dev/null
+	detach
 done
 exit 0

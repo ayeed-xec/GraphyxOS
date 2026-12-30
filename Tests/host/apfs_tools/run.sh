@@ -64,9 +64,16 @@ fsck=$dir/fsck_apfs
 
 # The names of the devices are the only difference between two runs.
 plain_text() { # plain_text <text>
-	sed -E -e 's@(volume )[^ ]*s([0-9]+)(\.| with)@\1VOLUME\2\3@' \
-		-e 's@container [^ ]+ (appears|could)@container DISK \1@' \
-		-e '/^fsck_apfs exit /d' "$1"
+	local line volume='^(.*volume )[^ ]*s([0-9]+)(\.| with.*)$' disk='^(.*container )[^ ]+( (appears|could) .*)$'
+	while IFS= read -r line; do
+		case $line in "fsck_apfs exit "*) continue ;; esac
+		if [[ $line =~ $volume ]]; then
+			line="${BASH_REMATCH[1]}VOLUME${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+		elif [[ $line =~ $disk ]]; then
+			line="${BASH_REMATCH[1]}DISK${BASH_REMATCH[2]}"
+		fi
+		printf '%s\n' "$line"
+	done <"$1"
 }
 
 # --- the images that macOS made ---

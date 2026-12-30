@@ -218,7 +218,7 @@ a hash are at most what fits in the tree, and are searched in it, not collected.
 ## 12. The tools
 
 `newfs_apfs` and `fsck_apfs` are in `Commands/apfs_cmds`, with their back end for devices and image
-files. Both use libapfs.
+files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
 
 - **`newfs_apfs`** writes what macOS writes: the same geometry (B.7), objects, identifiers and flags,
   and two checkpoints. It uses the write core: an empty container is laid down as checkpoint 1,
@@ -228,8 +228,9 @@ files. Both use libapfs.
   `fsck_apfs` and the tests. It verifies each object, then what they say of each other: owners
   and counts of extents, links, names and hashes, sizes, sibling records, the object map
   against the trees, and every block of the space manager against all users.
-- It uses the readers of libapfs, so a fault there could hide from it. `Tests/host/apfs_crash/inspect.c`
-  shares no code with either and stays the second opinion.
+- It walks the maps and trees itself, and takes checksums, name hashes and the geometry from
+  libapfs, so a fault in those could hide from it. `Tests/host/apfs_crash/inspect.c` shares no code
+  with either and stays the second opinion.
 - **A lost checkpoint.** Apple's tool can go back to an older checkpoint and exit 0 (probes 12, D.1). Ours
   exits with the same code, and says on a line of its own which checkpoint was lost and which
   one it checked.

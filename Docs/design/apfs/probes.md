@@ -1647,3 +1647,48 @@ string in the superblock), `Statistics`.
 - **Seals, firmlinks:** their bytes (A-7, K.10).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
   16 KiB steps of K.2 match its page size, and the speeds of N.
+
+## Q. newfs_apfs and fsck_apfs, on macOS 15
+
+Measured by `Tools/apfs/probe-tools.sh` in CI on **macOS 15.8.3 (24H241)**, not on 26.3; both tools
+are of version 2332.140.13.704.3. *high* unless noted.
+
+### Q.1 newfs_apfs
+
+- It prints nothing when it succeeds. A wrong use prints one line and its usage, and exits 64:
+  `missing argument`, `unknown option '-Z'`, `invalid value for '-b'` (512, 5000), the same for
+  `'-R'`, `unrecognized option 'bogus'` (`-o`), `quota must be larger than reserve`.
+- 66: `unable to open /missing: No such file or directory`, `<directory>: Is a directory`, and with
+  `-A` `<device> is not an APFS container`. 73: `unable to format volume inside <device>: No space
+  left on device`; block 0 is then still zero, so it is written last.
+- `-s`, `-q` and `-r` take bytes, also with a unit (`1g`). `-s` sets both the quota and the reserve.
+- Block 0 is a copy of the superblock of checkpoint 2, with an `nx_counters` value of its own.
+  `-C` leaves one checkpoint, xid 1.
+- `nx_newest_mounted_version` is 2332140013704003 in checkpoint 2, and `nx_ephemeral_info[0]` is
+  0x0000000400040001.
+- Containers of 1, 2, 3, 4, 5 and 8 MiB are all formatted.
+
+### Q.2 fsck_apfs
+
+- 64 with the usage: no device, an unknown option, `-l` without `-n` or `-q` (`Missing required
+  option`), `-o` with `-n` or `-q` and `-y` with `-n` or `-l` (`Conflicting options`).
+- 66: `error: unable to access /missing: No such file or directory`.
+- `-f` and `-p`: `warning: option -f is not implemented, ignoring`, and it goes on.
+- A device without a container: a dump of block 0, `error: Device does not contain a valid APFS
+  container.`, `Container superblock is invalid.`, exit 8.
+- `-q` ends with `** QUICKCHECK ONLY; FILESYSTEM CLEAN` and 0, or `DIRTY` and 3. It does not read the
+  space manager or the trees of files.
+- `-s` adds a table after `Verifying allocated space.` with the blocks of the container, the space
+  manager, the object maps, the trees and the volumes.
+- `-g` prints `(S,"<format>",<number of arguments>)` and each argument on a line; `-x` prints one
+  property list for each message, with the type, number, format and arguments. The numbers are in
+  `Commands/apfs_cmds/check/message.c`.
+
+### Q.3 Where our tools differ on purpose
+
+- `newfs_apfs` refuses with 69 what it cannot make as macOS does: encryption, `-F`, `-D`,
+  `-o conformance`, and formatting one volume of a container again.
+- `fsck_apfs` repairs nothing: `-y` checks, and damage is `cannot be repaired`. It does not dump
+  block 0, and writes no log in `/var/log` unless `-E` names one.
+- When it had to go back to an older checkpoint it says which one was lost (A-2). The exit code is
+  Apple's.

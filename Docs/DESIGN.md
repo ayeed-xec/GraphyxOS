@@ -140,7 +140,8 @@ graphyx/
 │   │                             libclosure_static, libmalloc_static,
 │   │                             libpthread_static, libsystem_m_static,
 │   │                             libsystem_sandbox_static, libcxx_static,
-│   │                             libcxxabi_static and compiler-rt_static)
+│   │                             libcxxabi_static and compiler-rt_static; for
+│   │                             commands, libapfs_static from Kernel/libapfs)
 │   ├── AvailabilityVersions/     Availability.h and its family, Apple's, generated
 │   ├── AppleFeatures/            AppleFeatures.h, ours (Docs/spec/AppleFeatures.md)
 │   ├── architecture/             architecture/arm/asm_help.h, ours (Docs/spec/architecture-arm-asm_help.md)
