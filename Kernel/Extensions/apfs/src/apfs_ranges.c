@@ -85,7 +85,7 @@ void apfs_ranges_add(struct apfs_ranges *r, uint64_t start, uint64_t end)
 
 void apfs_ranges_remove(struct apfs_ranges *r, uint64_t start, uint64_t end)
 {
-    struct apfs_range *range = first_after(r, start);
+    struct apfs_range *range = start < end ? first_after(r, start) : NULL;
 
     while (range != NULL && range->start < end) {
         struct apfs_range *next = RB_NEXT(apfs_range_tree, &r->tree, range);

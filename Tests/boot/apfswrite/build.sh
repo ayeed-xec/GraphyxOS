@@ -47,7 +47,7 @@ elif [ "$what" = image ] && [ "$#" -eq 3 ]; then
 	mkdir -p "$(dirname "$3")" "$work/root/sbin" "$work/root/dev" "$work/root/mnt"
 	cp "$1" "$work/root/sbin/launchd"
 	chmod 755 "$work/root/sbin/launchd"
-	"$2" -s 256 "$work/root" "$3"
+	"$2" -s 64 "$work/root" "$3"
 	echo "apfswrite: wrote $3"
 else
 	usage

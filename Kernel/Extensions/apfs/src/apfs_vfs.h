@@ -117,9 +117,10 @@ struct apfs_node {
     /* Under the leaf. What the tree holds, with the changes on top that are not there yet. */
     struct apfs_file_info info;
     struct apfs_file_change pending;
-    bool stale;  /* the tree has something newer */
-    bool hidden; /* the last name is gone, and the inode waits for the last user */
-    bool gone;   /* so is the inode */
+    bool invisible; /* says the Finder information */
+    bool stale;     /* the tree has something newer */
+    bool hidden;    /* the last name is gone, and the inode waits for the last user */
+    bool gone;      /* so is the inode */
 
     /* Of a directory, under core_lock. */
     uint64_t version; /* of its names */
