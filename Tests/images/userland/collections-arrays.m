@@ -709,7 +709,8 @@ static void mistakes(void)
         "NSInvalidArgumentException: *** -[NSArray objectAtIndex:]: method only defined for "
         "abstract class.  Define -[ProbeBareArray objectAtIndex:]!",
         (void)[[[[objc_getClass("ProbeBareArray") alloc] init] autorelease] objectAtIndex:0]);
-    /* Nothing of that changed the array, and an empty one has no last object to remove. */
+    /* Nothing of that changed the array. Assumed: removing the last object of an empty one does
+       nothing (R40 asks). */
     CHECK([mutable isEqual:two]);
     CHECK([[NSMutableArray array] count] == 0);
     [[NSMutableArray array] removeLastObject];

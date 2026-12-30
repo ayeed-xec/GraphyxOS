@@ -919,8 +919,9 @@ retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` r
 | a capacity or a count that no memory holds | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithCapacity:]: capacity (N) is ridiculous` (assumed) |
 | no memory | `NSMallocException` | `*** -[class selector]: no memory for N objects`, or `bytes` for data (assumed) |
 
-`objectForKey:nil` gives nil (measured). When an exception ends a mutating method the
-collection is as it was before.
+`objectForKey:nil` gives nil (measured). `removeLastObject` of an empty array does nothing
+(assumed; the documentation says that it raises `NSRangeException`, and request R40 asks). When an
+exception ends a mutating method the collection is as it was before.
 
 ### Speed and memory
 
