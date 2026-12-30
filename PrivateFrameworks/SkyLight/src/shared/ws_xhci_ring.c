@@ -98,7 +98,8 @@ enum ws_status ws_xhci_ring_enqueue(struct ws_xhci_ring *r, uint64_t parameter, 
             r->cycle ^= 1u;
         r->enqueue_seg = (r->enqueue_seg + 1) % WS_XHCI_RING_SEGS;
         r->enqueue_trb = 0;
-    } else {
+    }
+    else {
         r->enqueue_trb++;
     }
     return WS_OK;

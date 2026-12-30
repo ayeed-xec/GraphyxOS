@@ -16,8 +16,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ws_types.h"
 #include "../server/ws_composite.h" /* struct ws_image */
+#include "ws_types.h"
 
 #define WS_DISPLAYS_MAX 16u /* already pinned by ws_types.h */
 
@@ -62,11 +62,12 @@ void ws_displays_unregister(struct ws_displays *d, const struct ws_display_provi
 size_t ws_displays_count(const struct ws_displays *d);
 
 /* The mode list of one display; false when the display is not listed. */
-bool ws_displays_modes(const struct ws_displays *d, uint32_t display, const struct ws_display_mode **modes,
-                       size_t *count);
+bool ws_displays_modes(const struct ws_displays *d, uint32_t display,
+                       const struct ws_display_mode **modes, size_t *count);
 
 /* The begin/end contract of ws_server.h, over the listed displays. */
-bool ws_displays_begin(struct ws_displays *d, uint32_t display, struct ws_image *out, uint32_t *age);
+bool ws_displays_begin(struct ws_displays *d, uint32_t display, struct ws_image *out,
+                       uint32_t *age);
 void ws_displays_end(struct ws_displays *d, uint32_t display, bool shown);
 
 /* The pacer's target: steps only when a frame was shown since the last step. */
