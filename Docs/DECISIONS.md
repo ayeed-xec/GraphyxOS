@@ -7388,3 +7388,269 @@ not notice a restart. `Tests/host/skylight_joined` kills and restarts a server i
 the same test on GRAPHYX is the proof.
 
 *Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.
+
+### ADR-550 — Swift is pinned to swift-6.3.2-RELEASE, not 6.4.4
+
+**Accepted.** The design is `Docs/spec/Swift.md`. The runtime, the standard library and
+concurrency are built from `swiftlang/swift` at `swift-6.3.2-RELEASE`, commit
+`cd8d8ad0019e4e291906b311e0d25d7039cddc9c`. CoreFoundation stays at 6.4.4 (ADR-174).
+
+*Why.* The 26.5 SDK's own Swift interface was written by Swift 6.3.2, so that is most
+likely the version macOS 26.5 ships. Public 6.3.2 lacks 192 names that the 26.5 SDK has;
+public 6.4.4 lacks the same 192 and up to 6 more. Both releases are based on LLVM 21.1.6, so
+the version of our compiler decides nothing here. A newer runtime would also report a
+version, and behave in ways, that macOS 26.5 does not.
+
+*Alternatives considered.* 6.4.4, to have one Swift tag in the tree: CoreFoundation is built
+without Swift (ADR-198), so nothing ties the two together.
+
+*Riskiest assumption.* That 26.5 runs what its SDK was built with. The probe
+`swift/values:version` on a 26.5 machine settles it. macOS 26.3 reports 6.2.0.
+
+### ADR-551 — The pinned swift.org toolchain compiles Swift first, our own build later
+
+**Accepted.** CI downloads `swift-6.3.2-RELEASE-ubuntu24.04.tar.gz` from
+`download.swift.org`, refuses it unless its SHA-256 is
+`827b2e935b52425068729d277148f286b37886231299d71f9136bcffd7084339`, and unpacks only what the
+build uses. The recipe is a tool of its own, `Tools/toolchain/swift`, whose hash is the cache
+key, as for LLVM.
+
+- The archive's OpenPGP signature was checked on a Mac when the hash was written down. CI
+  checks the hash only, so the image gets no GnuPG, which is GPL.
+- Its `swiftc` compiles the Swift files and its clang the runtime's C++, as upstream does: the
+  two agree on Swift's calling conventions by construction.
+- Its lld is not used. Swift's fork refuses to link for macOS (ADR-31). The project's own
+  linkers link: ld64.lld from stage 1, and Apple's ld64 where ADR-133 asks for it.
+- The compiler is a host tool. Nothing of it, and none of the libraries that come with it,
+  goes into the system.
+
+*Alternatives considered.* Building the compiler first: it needs Swift to build itself, and
+hours in CI, before anything proves the design. The macOS toolchain on a Mac runner: a
+second kind of runner for a build the project does on Linux.
+
+*Not yet.* That this Linux compiler can build the standard library for a `macosx` triple is
+the first thing step 1 tries. The Swift compiler inside our build is later work.
+
+### ADR-552 — Swift's source is fetched by pin and built by upstream's own CMake project
+
+**Accepted.** `VENDORS` gets an entry `swift` with `fetch = true`, the commit and tree of
+`Docs/spec/Swift.md`, and `patches = "Manifests/swift/patches"`; a second entry pins
+`swift-experimental-string-processing`. The source is never committed and never edited.
+Paths the build does not read, such as the compiler and its tests, go in the `prune` list.
+
+The libraries are built by upstream's three projects under `Runtimes/`: Core (`libswiftCore`,
+SwiftOnoneSupport, `_Concurrency`), Overlay (`_Builtin_float`) and Supplemental (the regex
+libraries, Synchronization, Observation). Core's Apple cache files hold the settings that
+reproduce Apple's build, but only for `arm64e` and `x86_64` with the vendor `apple`. Our own
+cache files include the common one and set the triple, plain `arm64`, and Concurrency, which
+is off by default for Apple. No project builds the overlays ObjectiveC, Darwin, Dispatch and
+CoreFoundation for macOS, so the same script compiles each of them as one module. The script
+is in `Tools/toolchain/swift`, the only place besides LLVM where the gates allow CMake and
+Python. It first runs upstream's `Resync.cmake`, which copies the shared sources into that
+project, inside the build directory and never in the checkout. `forge` runs it as the component's recipe and stages the result, so the graph, the
+signing and the images treat it as any other component.
+
+*Alternatives considered.* Listing the files in a forge manifest: the standard library is
+one module with generated files and dozens of flags, and each release changes them, so a
+copy of that knowledge would drift. Upstream's older `build-script`: it needs the compiler
+and LLVM trees.
+
+*Not yet.* A first trial on a Mac stopped while CMake configured, because `os/signpost.h` and
+an import library for libdispatch were not there. No object file has been built.
+
+### ADR-553 — The triple is ours, the interface is macOS's
+
+**Accepted.** Swift is compiled for `<arch>-graphyx-macosx26.5`, as C is (ADR-03), with
+library evolution, Objective-C interoperation and strict availability. The compiler gives
+that triple `os(macOS)` and `_runtime(_ObjC)`.
+
+A program built for macOS accepts the library because of three things: the install name by
+which dyld finds it, the exported names it binds to, and the stable ABI that library
+evolution keeps. Step 1 tests all three. Our dyld compares no compatibility version; ours
+follow macOS for parity only. No check of who built a library is involved. The public 6.3.2 libraries ran programs from Apple's `swiftc` on a Mac with the
+same output as Apple's own (`Docs/spec/Swift.md`, claim 11).
+
+arm64 is plain `arm64`, as every GRAPHYX library is. Apple's own is `arm64e`; a program from
+the normal `swiftc` is `arm64`.
+
+*Risk.* If the compiler treats the vendor `apple` specially somewhere, the standard library
+is built for `<arch>-apple-macosx26.5` and only linked by us. The output's platform and
+version are the same in both.
+
+### ADR-554 — Which Swift libraries exist, where, and in which order
+
+**Accepted.** The table "Libraries" in `Docs/spec/Swift.md` is the list. All are in
+`/usr/lib/swift` with macOS's install names and compatibility versions. Those were measured
+on 26.3; programs built with the 26.5 SDK record 0.0.0 instead of 1.0.0 for `_Concurrency` and
+`_Builtin_float`, so the probe on 26.5 settles these two. The current version
+is 0.0.0, as on macOS, and for an overlay the version of the project it comes from.
+
+- Step 1 has Core, SwiftOnoneSupport, `_Builtin_float` and ObjectiveC. The last two are there
+  because `import Darwin` and Objective-C classes written in Swift link them.
+- Step 2 has the rest, Darwin first, because three of the others import it.
+- Not built: `Distributed`, `Runtime` and `_Volatile`, until something needs them;
+  `RemoteMirror` and `Demangle`, which debuggers use; `_Differentiation` and `Cxx`.
+
+A missing library is a missing file. No empty library is installed for one.
+
+### ADR-555 — The 192 missing names are added by a patch
+
+**Accepted.** `Docs/spec/Swift-exports.md` lists them. Step 1 adds them to `libswiftCore` with
+a patch in `Manifests/swift/patches`:
+
+- the ready-made generic copies through the `@_specialize(exported: true, ...)` attributes
+  that upstream uses for this purpose, so the compiler writes the code from the same source;
+- the `_StringGuts` helpers, `_availabilityNextMajorVersion` and
+  `_swift_stdlib_CFStringCreateTaggedPointerString` as real functions, each from what public
+  source says it does.
+
+A name whose meaning no allowed source tells stays missing, and is listed with that reason.
+The six names that only 26.3 exports are not provided: the 26.5 SDK does not have them.
+
+*Why it can wait inside step 1.* No program or system library that was checked uses any of
+the 192. They are for programs that nobody has checked.
+
+### ADR-556 — Swift finds Foundation at run time, and bridges when Foundation is ready
+
+**Accepted.** `libswiftCore` does not link CoreFoundation or Foundation. It finds what it needs
+by name, as the public source does, and `Docs/spec/Swift.md` lists each name.
+
+What happens until Foundation has them:
+
+- A program that does not cross to Foundation is not affected. This is the program of step 1.
+  Its own classes, classes that inherit from `NSObject`, and calls in both directions need
+  only objc4.
+- Strings, arrays, dictionaries and sets all need the six classes that
+  `swift_stdlib_connectNSBaseClasses` looks up: `NSArray`, `NSMutableArray`, `NSDictionary`,
+  `NSSet`, `NSString` and `NSEnumerator`. It connects them one by one and stops at the first
+  that is absent, so they must arrive together.
+- Strings also need the messages marked missing in the spec. `isNSString__` is sent to any
+  object, so its place is a category of `NSObject` in CoreFoundation.
+- Until then a program that turns one of these values into an Objective-C object most likely
+  ends with an unrecognised selector: the library notices the failure only in a debug build.
+  This is a known limit of step 1. The tests of bridging are listed as not passing, with the
+  missing class as the reason. Swift gets no replacement for any of them.
+
+*Consequence.* The order of work is Foundation F1b (collections), then the bridging tests of
+Swift. That work belongs to the Foundation branches; this one only says what is needed.
+
+*Alternatives considered.* An upward link to Foundation as in macOS's library: it would make
+every Swift program load Foundation. macOS delays that load, which our dyld and linkers were
+not checked for, and the public build does without it.
+
+### ADR-557 — A missing system function is added to the library that owns it
+
+**Accepted.** `Docs/spec/Swift-needs.md` lists what Swift imports. Five names are missing.
+
+- `os_system_version_get_current_version` is called without a check, by an entry that upstream
+  keeps for programs that inlined an older `#available`. Such a program would crash. The
+  function reads the version the kernel reports, not a constant, and goes to the libSystem
+  member that has it on macOS. Today's `#available` uses `_availability_version_check`, which
+  our libdyld has.
+- The four `os_signpost` functions go to `libsystem_trace`, with `<os/signpost.h>` written from
+  the public documentation. `os_signpost_enabled` gives the answer `os_log_type_enabled` gives
+  for a debug message of the same log handle: no for `OS_LOG_DISABLED`, yes for others. An
+  emitted signpost is written where that handle's messages are written, with its kind, name
+  and identifier. Step 1 measures what this costs the runtime, which asks at every scan, and
+  if the cost shows, the filter is added to `os_log` itself so both follow it. The test emits
+  a signpost and reads it back, and does the same with `OS_LOG_DISABLED`, which must be silent.
+- The arguments of `_os_signpost_emit_with_name_impl` need a published open-source caller. If
+  there is none, the runtime's tracing is switched off by upstream's own build option and
+  the reason is written here.
+
+*Alternatives considered.* Switching tracing off from the start: macOS's library has it, and
+programs use the same functions.
+
+### ADR-558 — Concurrency runs on libdispatch with priority escalation
+
+**Accepted.** `libswift_Concurrency` uses the global and main queues of our libdispatch.
+Priority escalation is on: upstream switches it on when
+`<dispatch/swift_concurrency_private.h>` is present, and our libdispatch has that header and
+exports the functions behind it. A build with the public macOS SDK does not have the header,
+so the public libraries do not show this path working.
+
+In 6.3.2 `defaultActorDrain` in `Actor.cpp` jumps over the initialisation of a variable on
+that path, which clang refuses. A patch gives the early exit its own `return`.
+
+*Risk.* The path is less tested in public than the other one. Step 2 tests priorities,
+contended actors and many tasks on 1, 2, 4 and 8 processors, and with the thread sanitizer
+where it works.
+
+### ADR-559 — An overlay is built from public source, or designed, never empty
+
+**Accepted.** ObjectiveC comes from our pinned objc4 and Dispatch from our pinned libdispatch,
+so an overlay and its library cannot drift apart. `_Builtin_float` comes from Swift 6.3.2.
+Darwin starts from the last public files, in Swift 6.2.x, and CoreFoundation from 5.3.3; each
+gets its own pin when step 2 begins.
+
+For `_DarwinFoundation1` to `3` and the small libraries that re-export them, step 2 first
+compares their names with those the 6.2 Darwin overlay had. For `System`, `XPC`, `IOKit` and
+`os` no source was found; they get a design in the spec. Programs link most of them weakly,
+so they start without them.
+
+### ADR-560 — Foundation's Swift side will use swift-foundation
+
+**Accepted as a direction; no code.** Amends nothing in ADR-305: no overlay is faked.
+
+The Swift types of Foundation (`Data`, `Date`, `URL`, `JSONEncoder`, formatting) come from
+`swiftlang/swift-foundation` at `swift-6.3.2-RELEASE`, commit
+`dbacc67779dc0a41ddc9493acbaa332d76c9fb03`. It is published under Apache-2.0 with the Swift
+exception, and it carries conditions for being built inside Apple's framework. On macOS
+these types are in `Foundation.framework` itself, and `libswiftFoundation.dylib` only
+re-exports it, so ours will be too.
+
+- Internationalisation uses our `libicucore` (ADR-197), not the ICU that swift-foundation
+  brings, so the system has one set of locale data.
+- The bridges between these types and the NS classes are not all in swift-foundation. The
+  missing ones are written by us.
+
+*Not checked.* How much of the source builds with the framework's conditions, and whether
+our ICU has every function it calls. *Alternative considered.* swift-corelibs-foundation: its
+NS classes are written in Swift and replace the Objective-C ones we already have.
+
+### ADR-561 — A program from Apple's compiler is tested on a Mac, never committed
+
+**Accepted.** The goal is a program that Apple's `swiftc` compiled. Such a program contains
+code Apple's tools produced, and the repository holds source only. So there are two tests:
+
+- CI builds the same source with the pinned compiler, puts it in the userland image, boots
+  it on both architectures and compares the output with the macOS probe's.
+- On a Mac, a script compiles that source with Apple's `swiftc`, puts it in a copy of the
+  image and boots it in QEMU. Its command, exit status and output go in the pull request.
+
+The linker gives an arm64 program an ad-hoc signature. The image treats it like any other
+program, by the project's normal signing or trust cache; nothing is switched off for it.
+
+*Risk.* The second test is run by hand, so it can become stale. Each step repeats it.
+
+### ADR-562 — Swift is a cached stage in CI, with a measured budget
+
+**Accepted.** A workflow of its own, `stage1-swift.yml`, follows `stage1-llvm.yml`: it builds
+when its key changes, and the other jobs restore the result.
+
+| Item | Size or time | Source |
+|---|---|---|
+| Compiler archive | 1.07 GB | measured |
+| Unpacked in full | 3.52 GB | measured, from the archive's list |
+| `swift-frontend` and `clang-21` | 0.38 GB | measured, from the same list |
+| Build tree, installed libraries, build time | unknown | nothing was built |
+
+- Two caches: the compiler, pruned to what the build runs, keyed by its hash; and the built
+  libraries for each architecture, keyed by the source pin, the patches, the script, the
+  compiler's hash and the headers they are built against.
+- The workflow only calls the script inside the gate image, so the host tool gate stays as it
+  is: `Tools/toolchain/swift` is already allowed CMake and Python, workflows are not.
+- The two architectures are separate jobs. Each job prints free disk and elapsed time, and
+  the first run's numbers replace "unknown" here before step 1 is reviewed.
+- The boot jobs only restore the libraries, so a change elsewhere costs a download.
+
+*Risk.* A repository's Actions caches share one limit, and LLVM already takes part of it. If
+the first numbers do not fit, the compiler is not cached but downloaded.
+
+### ADR-563 — No prespecialised metadata library
+
+**Accepted.** macOS has `/usr/lib/libswiftPrespecialized.dylib`, a table of metadata for common
+types made for one build of its shared cache. The runtime asks dyld for the table
+(`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
+No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
+measures it.
