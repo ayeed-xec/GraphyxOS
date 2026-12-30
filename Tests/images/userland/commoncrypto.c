@@ -425,8 +425,10 @@ static void test_key_derivation(void)
              "64cc2a23b7a1da4310420350405fdf5d632cb9bda3700d753e96cbcfeb81d4496259e7075d6da9d2"));
     CHECK(CCHKDFExtract(parameters, kCCDigestSHA256, secret, 32, prk, 32) == kCCSuccess);
     CHECK(is(prk, 32, "b5f68c62b280afbf6ed017e167cbca5949c805e7afb7edb8718f6e4157474326"));
-    CHECK(CCHKDFExpand(parameters, kCCDigestSHA256, prk, 32, secret, 0) != kCCSuccess ||
-          secret[0] == 0);
+    memset(out, 0, sizeof(out));
+    CHECK(CCHKDFExpand(parameters, kCCDigestSHA256, prk, 32, out, 40) == kCCSuccess);
+    CHECK(is(out, 40,
+             "64cc2a23b7a1da4310420350405fdf5d632cb9bda3700d753e96cbcfeb81d4496259e7075d6da9d2"));
     CCKDFParametersDestroy(parameters);
 
     CHECK(CCKDFParametersCreateAnsiX963(&parameters, "info", 4) == kCCSuccess);
