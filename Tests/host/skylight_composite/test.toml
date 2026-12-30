@@ -3,4 +3,4 @@
 name = "skylight_composite"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_composite: 1256 checks, 0 failed"
+expect = "skylight_composite: 1262 checks, 0 failed"

@@ -25,6 +25,17 @@
 // their number.
 #define UNCOVERED_MAX 1024
 
+// Past this many planned pieces for one damage rectangle, every layer is painted over the
+// whole clip, back to front. See-through layers never cut the uncovered region down, so
+// without this bound each one would be split by every uncovered piece made before it.
+#define PIECES_MAX 2048
+
+#ifndef WS_WORK
+#define WS_WORK(n) ((void)(n))
+#else
+void ws_test_work(unsigned long n);
+#endif
+
 #define NO_LAYER SIZE_MAX // the background
 
 // A part of one layer, in global points, inside one damage rectangle.
@@ -124,6 +135,7 @@ static enum ws_status plan_add(struct plan *plan, struct piece piece)
         plan->pieces = pieces;
         plan->capacity = capacity;
     }
+    WS_WORK(1);
     plan->pieces[plan->count++] = piece;
     return WS_OK;
 }
@@ -163,6 +175,8 @@ static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, 
         bool full = layer->opaque && alpha == 255;
         if (full && uncovered->count > UNCOVERED_MAX)
             return plan_plain(plan, start, clip, damage, layers, count);
+        if (uncovered->count > PIECES_MAX - (plan->count - start))
+            return plan_plain(plan, start, clip, damage, layers, count);
         bool covers = full;
         for (size_t r = 0; r < uncovered->count && status == WS_OK; r++) {
             struct ws_rect rect = ws_rect_intersect(uncovered->rects[r], layer->bounds);
@@ -172,6 +186,8 @@ static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, 
         if (covers && status == WS_OK)
             status = ws_region_subtract(uncovered, layer->bounds);
     }
+    if (uncovered->count > PIECES_MAX - (plan->count - start))
+        return plan_plain(plan, start, clip, damage, layers, count);
     for (size_t r = 0; r < uncovered->count && status == WS_OK; r++)
         status = plan_add(plan, (struct piece){uncovered->rects[r], damage, NO_LAYER, false});
     return status;

@@ -29,6 +29,8 @@ compile_lib() {
     local cc="$1" dir="$2"
     "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_composite.c" \
         -o "$dir/ws_composite.o"
+    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" '-DWS_WORK(n)=ws_test_work(n)' -I"$srv" \
+        -c "$srv/ws_composite.c" -o "$dir/ws_composite_hooked.o"
     "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_region.c" \
         -o "$dir/ws_region.o"
 }
@@ -40,13 +42,13 @@ compile_lib() {
 compile_lib "$clang_bin" "$out/clang"
 "$clang_bin" "${warn[@]}" "${san[@]}" -I"$srv" -c "$here/check.c" \
     -o "$out/clang/check.o"
-"$clang_bin" "${san[@]}" "$out/clang/check.o" "$out/clang/ws_composite.o" \
+"$clang_bin" "${san[@]}" "$out/clang/check.o" "$out/clang/ws_composite_hooked.o" \
     "$out/clang/ws_region.o" -o "$out/clang/check"
 
 if command -v gcc-14 >/dev/null 2>&1; then
     compile_lib gcc-14 "$out/gcc14"
     gcc-14 "${warn[@]}" "${san[@]}" -I"$srv" -c "$here/check.c" -o "$out/gcc14/check.o"
-    gcc-14 "${san[@]}" "$out/gcc14/check.o" "$out/gcc14/ws_composite.o" \
+    gcc-14 "${san[@]}" "$out/gcc14/check.o" "$out/gcc14/ws_composite_hooked.o" \
         "$out/gcc14/ws_region.o" -o "$out/gcc14/check"
     "$out/gcc14/check"
 else

@@ -148,9 +148,13 @@ client from PRESENTED times and `ws_pacer_divisor`, and stops while a window is 
 is never touched, so cost follows the visible damaged pixels. `ws_server` makes the layer list
 for each display: the pointer's picture, then for each window front to back its surface and
 then its shadow's eight tiles. The software compositor stays as the reference when a GPU
-backend comes: both must give the same picture. In a picture cut into more than 1024 pieces it
-paints over instead of cutting out, which bounds the time: 4096 crossing windows took 3.1 s
-before that rule and 68 ms after it (one Mac, 1710x1112 at scale 2).
+backend comes: both must give the same picture. In a picture cut into more than 1024 uncovered
+pieces, or planned into more than 2048 pieces for one damage rectangle (see-through layers
+never cut the uncovered region down, so each one would meet every uncovered piece before
+it), it paints over instead of cutting out, which bounds the work: at most 2048 cut pieces
+or one per layer. 4096 crossing windows took 3.1 s before that rule and 68 ms after it (one
+Mac, 1710x1112 at scale 2); 330 opaque 1-point windows in front of 3766 see-through
+1-point columns now plan one piece per layer instead of one per uncovered piece.
 
 Known cost: a window with round corners cannot say it is opaque, so its whole area is blended
 and it covers nothing. The answer, if the benchmark shows it matters, is a flag with an opaque

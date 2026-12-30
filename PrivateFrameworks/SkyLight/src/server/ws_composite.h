@@ -43,8 +43,9 @@ struct ws_composite_stats {
 // out = s' + round(d * (255 - s'.alpha) / 255), limited to 255. A pixel hidden under a
 // fully opaque layer is never read or written for the layers below: its final value is
 // stored without drawing what is under it. In a picture cut into more than 1024 uncovered
-// pieces this saving stops, so that no arrangement of windows makes the work explode; the
-// result is the same.
+// pieces, or planned into more than 2048 pieces for one damage rectangle, this saving
+// stops and every layer is painted once over the whole rectangle, so that no arrangement
+// of windows makes the work explode; the result is the same.
 //
 // WS_ERR_INVALID, with the target untouched, when a size, row length, scale or alpha is
 // out of range. WS_ERR_NO_MEMORY leaves the target untouched too. `stats` may be NULL.

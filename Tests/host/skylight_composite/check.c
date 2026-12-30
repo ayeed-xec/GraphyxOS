@@ -51,6 +51,16 @@ static void *xmalloc(size_t bytes)
 static unsigned long alloc_calls;
 static unsigned long alloc_fail_at;
 
+// The library this test links calls ws_test_work(1) for each planned piece.
+static unsigned long long lib_work;
+
+void ws_test_work(unsigned long n);
+
+void ws_test_work(unsigned long n)
+{
+    lib_work += n;
+}
+
 void *ws_test_realloc(void *ptr, size_t size);
 
 void *ws_test_realloc(void *ptr, size_t size)
@@ -959,6 +969,114 @@ static void test_failed_allocation(void)
     free(ref_mem);
     random_scene_free(&sc);
 }
+
+// See-through layers never cut the uncovered region down, so without a piece budget each of
+// them is split by every uncovered piece made before it. Past the budget each layer is
+// painted once over the clip, with the same pixels; planned pieces stay bounded by a
+// constant plus one per layer.
+static void test_scattered_pieces(void)
+{
+    rng_seed(FIXED_SEED ^ 0x7777ULL);
+    {
+        const uint32_t width = 64, height = 48;
+        struct ws_rect display = {0, 0, (int32_t)width, (int32_t)height};
+        enum { OPAQUE = 33, COLUMNS = 64 };
+        struct mem_image target;
+        mem_image_create(&target, width, height, (size_t)width * 4u);
+        struct ws_layer layers[OPAQUE + COLUMNS];
+        memset(layers, 0, sizeof(layers));
+        uint32_t opaque_px[OPAQUE];
+        for (int i = 0; i < OPAQUE; i++) {
+            opaque_px[i] = (uint32_t)(rng_next() >> 32) | 0xff000000u;
+            layers[i].bounds = (struct ws_rect){2 + (i % 11) * 5, 2 + (i / 11) * 13, 1, 1};
+            layers[i].image.pixels = &opaque_px[i];
+            layers[i].image.width = 1;
+            layers[i].image.height = 1;
+            layers[i].image.row_bytes = 4;
+            layers[i].alpha = 1.0f;
+            layers[i].opaque = true;
+        }
+        uint32_t column_px[48];
+        for (uint32_t y = 0; y < height; y++)
+            column_px[y] = (uint32_t)(rng_next() >> 32) | 0x80000000u;
+        for (int i = 0; i < COLUMNS; i++) {
+            struct ws_layer *layer = &layers[OPAQUE + i];
+            layer->bounds = (struct ws_rect){i, 0, 1, (int32_t)height};
+            layer->image.pixels = column_px;
+            layer->image.width = 1;
+            layer->image.height = height;
+            layer->image.row_bytes = 4;
+            layer->alpha = 0.5f;
+            layer->opaque = false;
+        }
+        struct ws_rect dmg = display;
+        struct ws_region region = {&dmg, 1, 1};
+        uint32_t background = 0xff070809u;
+        mem_image_restore(&target);
+        unsigned char *ref_mem = xmalloc(target.bytes);
+        memcpy(ref_mem, target.before, target.bytes);
+        ref_render(&target.img, display, 1, layers, OPAQUE + COLUMNS, &dmg, 1, background,
+                   ref_mem, NULL);
+        lib_work = 0;
+        struct ws_composite_stats stats = {0, 0};
+        enum ws_status status = ws_composite(&target.img, display, 1, layers,
+                                             OPAQUE + COLUMNS, &region, background, &stats);
+        CHECK(status == WS_OK);
+        CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
+        CHECK(lib_work <= (unsigned long long)(OPAQUE + COLUMNS) + 4096);
+        free(ref_mem);
+        mem_image_destroy(&target);
+    }
+    {
+        const uint32_t width = 400, height = 300;
+        struct ws_rect display = {0, 0, (int32_t)width, (int32_t)height};
+        enum { OPAQUE = 330, COLUMNS = 3766 };
+        size_t count = (size_t)OPAQUE + (size_t)COLUMNS;
+        struct mem_image target;
+        mem_image_create(&target, width, height, (size_t)width * 4u);
+        struct ws_layer *layers = (struct ws_layer *)(void *)xmalloc(count * sizeof(*layers));
+        memset(layers, 0, count * sizeof(*layers));
+        uint32_t *opaque_px = xmalloc((size_t)OPAQUE * sizeof(uint32_t));
+        for (int i = 0; i < OPAQUE; i++) {
+            opaque_px[i] = (uint32_t)(rng_next() >> 32) | 0xff000000u;
+            layers[i].bounds =
+                (struct ws_rect){2 + (i % 33) * 12, 2 + (i / 33) * 12, 1, 1};
+            layers[i].image.pixels = &opaque_px[i];
+            layers[i].image.width = 1;
+            layers[i].image.height = 1;
+            layers[i].image.row_bytes = 4;
+            layers[i].alpha = 1.0f;
+            layers[i].opaque = true;
+        }
+        uint32_t *column_px = xmalloc((size_t)height * sizeof(uint32_t));
+        for (uint32_t y = 0; y < height; y++)
+            column_px[y] = (uint32_t)(rng_next() >> 32) | 0x80000000u;
+        for (int i = 0; i < COLUMNS; i++) {
+            struct ws_layer *layer = &layers[OPAQUE + i];
+            layer->bounds = (struct ws_rect){i % (int)width, 0, 1, (int32_t)height};
+            layer->image.pixels = column_px;
+            layer->image.width = 1;
+            layer->image.height = height;
+            layer->image.row_bytes = 4;
+            layer->alpha = 0.5f;
+            layer->opaque = false;
+        }
+        struct ws_rect dmg = display;
+        struct ws_region region = {&dmg, 1, 1};
+        mem_image_restore(&target);
+        lib_work = 0;
+        struct ws_composite_stats stats = {0, 0};
+        enum ws_status status = ws_composite(&target.img, display, 1, layers, count, &region,
+                                             0xff070809u, &stats);
+        CHECK(status == WS_OK);
+        CHECK(stats.pixels_blended > 0);
+        CHECK(lib_work <= (unsigned long long)count + 4096);
+        free(column_px);
+        free(opaque_px);
+        free(layers);
+        mem_image_destroy(&target);
+    }
+}
 #endif
 
 #ifdef WS_LIBFUZZER
@@ -1007,6 +1125,7 @@ int main(void)
     test_oversized_damage_and_extreme_places();
     test_uncovered_piece_limit(1024u);
     test_uncovered_piece_limit(1025u);
+    test_scattered_pieces();
     test_failed_allocation();
     for (uint32_t i = 0; i < RANDOM_SCENES; i++) {
         rng_seed(FIXED_SEED + (uint64_t)i * 0x100000001b3ULL);
