@@ -707,8 +707,9 @@ a crash.
 For each class: normal use, limits, wrong input, subclassing with primitives
 only, bridging in both directions, and many threads. Host tests run with the
 sanitizers where the code allows it. On GRAPHYX the same tests run from the
-userland image in `Tests/boot/smoke-userland.sh` on x86_64 and arm64. The objc4
-tests that wait for Foundation run after F1. `Tools/ci/objc-exports.sh` checks
+userland image in `Tests/boot/smoke-userland.sh` on x86_64 and arm64. Those of
+Apple's objc4 tests that use Foundation run in `Tests/boot/smoke-objc.sh`;
+`Tests/conformance/objc4/known-failures.txt` names what the others wait for. `Tools/ci/objc-exports.sh` checks
 that library, stub and spec agree; `Tools/ci/check-parity.sh` checks that the
 Foundation parity ratchet rises and never falls. Benchmarks begin in F1 using
 the same source on GRAPHYX and on a Mac; emulator results are reported only as
@@ -920,6 +921,60 @@ retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` r
 
 `objectForKey:nil` gives nil (measured). When an exception ends a mutating method the
 collection is as it was before.
+
+### Speed and memory
+
+`Tests/boot/bench-collections.sh` counts the instructions of each operation in the emulator,
+whose clock counts them. They say nothing about the time on a Mac. On arm64, for each element or
+byte (for all of it with no element, and for a new data object), and the same with the CF
+functions in brackets:
+
+| Operation, number of elements | 0 | 1 | 10 | 1,000 | 1,000,000 |
+|---|---|---|---|---|---|
+| array, create | 235 (1,219) | 893 (1,349) | 259 (269) | 173 (154) | 172 (148) |
+| array, add | 1,156 (1,202) | 2,229 (2,092) | 612 (523) | 362 (302) | 365 (287) |
+| array, insert first | 1,129 (1,195) | 2,203 (2,086) | 767 (672) | 469 (403) | 463 (387) |
+| array, read | 8 (9) | 51 (59) | 36 (42) | 40 (40) | 40 (40) |
+| array, find missing | 190 (59) | 364 (218) | 187 (163) | 167 (157) | 167 (157) |
+| array, enumerate | 63 (28) | 130 (83) | 22 (45) | 10 (41) | 10 (41) |
+| array, copy | 1,422 (1,226) | 2,291 (2,096) | 380 (342) | 154 (155) | 151 (148) |
+| array, sort | 2,078 (1,276) | 3,181 (2,170) | 2,455 (1,767) | 7,463 (4,794) | - |
+| array, bytes | 0 (48) | 16 (64) | 96 (128) | 8,192 (8,192) | 8,011,776 (8,011,776) |
+| dictionary, create | 263 (2,167) | 1,268 (3,942) | 1,160 (1,094) | 1,071 (1,072) | 866 (856) |
+| dictionary, set | 2,331 (2,167) | 4,335 (3,945) | 2,008 (1,915) | 2,660 (2,826) | 2,050 (2,078) |
+| dictionary, look up | 8 (9) | 394 (669) | 664 (651) | 935 (928) | 388 (383) |
+| dictionary, look up missing | 44 (55) | 188 (192) | 786 (772) | 347 (339) | 368 (368) |
+| dictionary, enumerate | 167 (75) | 130 (212) | 100 (92) | 103 (97) | 126 (116) |
+| dictionary, copy | 2,555 (1,370) | 4,534 (2,861) | 636 (637) | 391 (412) | 403 (429) |
+| dictionary, set and remove | 2,320 (2,177) | 4,743 (4,378) | 2,635 (2,539) | 3,784 (4,054) | 5,000 (5,307) |
+| dictionary, bytes | 0 (64) | 32 (128) | 288 (288) | 28,736 (28,736) | 38,043,712 (38,043,712) |
+| set, create | 411 (2,068) | 923 (3,149) | 853 (849) | 863 (887) | 635 (664) |
+| set, add | 2,123 (2,067) | 3,340 (3,148) | 1,554 (1,539) | 2,405 (2,555) | 1,766 (1,818) |
+| set, look up | 8 (9) | 423 (677) | 665 (659) | 942 (936) | 394 (388) |
+| set, enumerate | 98 (75) | 130 (210) | 100 (90) | 102 (95) | 125 (114) |
+| set, copy | 1,201 (1,280) | 3,702 (2,073) | 386 (392) | 206 (216) | 216 (229) |
+| set, bytes | 0 (48) | 16 (80) | 112 (160) | 14,336 (14,384) | 19,021,824 (19,021,872) |
+| ordered set, create | 290 | 1,014 | 1,010 | 917 | 687 |
+| ordered set, add | 1,760 | 2,814 | 2,696 | 4,221 | 2,803 |
+| ordered set, insert first | 1,733 | 2,801 | 2,853 | 4,330 | 2,901 |
+| ordered set, look up | 8 | 424 | 703 | 980 | 433 |
+| ordered set, remove first | 1,808 | 3,215 | 2,717 | 3,008 | 4,704 |
+| ordered set, enumerate | 111 | 198 | 29 | 10 | 10 |
+| ordered set, bytes | 0 | 32 | 400 | 36,928 | 46,055,488 |
+| data, create | 453 (1,179) | 903 (1,186) | 911 (1,272) | 1,194 (1,616) | 372,208 (591,184) |
+| data, append | 1,071 (1,603) | 1,657 (1,733) | 258 (289) | 131 (133) | 122 (129) |
+| data, to Base64 | 1,707 | 2,727 | 288 | 16 | 14 |
+| data, from Base64 | 2,722 | 3,105 | 344 | 34 | 31 |
+| data, bytes | 0 (64) | 32 (64) | 32 (80) | 1,024 (1,280) | 1,015,840 (1,015,856) |
+
+The cost of an element does not grow with the number of elements, apart from the logarithm of a
+sort and the misses of a larger table, so nothing here is quadratic. The rows `bytes` are what
+`malloc` gives out for the whole collection of immutable objects: an empty one takes nothing, as
+the process has one of each class. x86_64 has the same picture.
+
+Compared with the published functions, copying a CFArray of a thousand objects takes less than
+half the instructions, and appending to it a seventh less. Reading one element takes 11 more: the published
+`CFArrayGetValueAtIndex` did not look at the class, and read any other array as a CFArray.
 
 ### Methods that wait
 
