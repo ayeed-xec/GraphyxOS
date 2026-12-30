@@ -7305,7 +7305,9 @@ gives the key away.
   `sqrt(2) * 2^(k-1)`, differing in their top 100 bits, `gcd(p - 1, e) = 1`,
   `d = e^-1 mod lcm(p - 1, q - 1)` and above `2^(nlen/2)`, with a sign and verify check.
   Exponents are odd and above 2^16; sizes from 1024 bits (the published tests make them) to 4096.
-- An imported key has to be consistent: `n = p q`, `p != q`, both odd, and `dp`, `dq` and
+- An imported key has to be consistent: `n = p q`, `p != q`, both odd, and
+  either `n` and `d` agree with them or, when only `p`, `q` and `e` are given, both pass trial
+  division and a strong probable-prime test to base 2; `dp`, `dq` and
   `qinv` are derived from `p`, `q` and `e`, not believed. `p` is the larger prime.
 - PKCS #1 v1.5 and OAEP decryption look at every byte of the block and return one error,
   after the same work, whatever was wrong. For v1.5 the difference between success and
@@ -7359,6 +7361,12 @@ value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
   reexports it through `requiredlibs`, which names it already.
 - libcorecrypto keeps every name it exports; CommonCrypto exports the published list
   (`exports.exp-in`) less what is missing, and a gate compares the dylib with the record.
+- The published code changes in six places, each a patch with its reason: errors of the
+  number arithmetic reach the caller (0001); buffers with private values are wiped before they
+  are given back (0002); EC key diversification is left out (0003); a SHA-3 HMAC does not write
+  past the public `CCHmacContext` (0004); releasing an EC key that was never made is no crash
+  (0005); an operation that needs a private key refuses a public one instead of reading past
+  it (0006).
 - `CCCKG2*` and `CCECCryptorTwinDiversify*` are not exported at all. A program that needs one
   fails to bind by name instead of getting an error that looks like an answer.
 

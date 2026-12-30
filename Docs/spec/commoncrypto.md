@@ -86,17 +86,13 @@ but a fresh scan of the callers found three things it does not say:
 - `ccgcm_set_iv_legacy()` — `corecryptoSymmetricBridge.c:406`. Done (Group B): as
   `ccgcm_set_iv`, and an empty IV is accepted, which SP 800-38D does not allow
   and `CCRegression/CommonCrypto/CommonCryptoSymGCM.c` has a vector for.
-- `ccdh_gp_rfc3526group05()`, `ccdh_gp_prime_bitlen()`, `ccdh_generate_key()`,
-  `ccdh_compute_shared_secret()` — `CommonDH.c`.
-- `ccec_generate_key()`, `ccec_sign()`, `ccec_verify()`,
-  `ccecdh_compute_shared_secret()`, `ccec_keysize_is_supported()`,
-  `ccec_diversify_min_entropy_len()` and the diversify key functions —
-  `CommonECCryptor.c`.
-- `cch2c_p256_sha256_sswu_ro_info()`, `cch2c_p384_sha512_sswu_ro_info()`,
-  `cch2c_p521_sha512_sswu_ro_info()` — `CommonECCryptor.c:560-568`
-  (RFC 9380 hash-to-curve, existing `cch2c.h`/`cch2c` code).
-- `ccrsa_*` family listed in `CommonRSACryptor.c` and `ccz_*` family in
-  `CommonBigNum.c`.
+- Group C, done: `ccdh_gp.h` for `CommonDH.c`; `ccec_priv.h` and `cch2c.h` for
+  `CommonECCryptor.c`, without the `ccec_diversify_*` calls; `ccrsa_priv.h` for
+  `CommonRSACryptor.c`; `ccz.h` for `CommonBigNum.c`; `ccrng_system.h`; the checksum
+  `ccdes_cbc_cksum()`, `ccchacha20()` and an `oid` in every digest's descriptor, without
+  which a PKCS #1 v1.5 signature names no digest. Every published source except
+  `CommonCollabKeyGen.c` compiles and links, and `Tests/host/libcommonCrypto` runs Apple's
+  own tests and ours over all of it.
 
 ## Symmetric modes
 
@@ -166,8 +162,7 @@ What the published callers and tests fix, read from them before any code was wri
 2. **EC key diversification** (`CCECCryptorTwinDiversifyEntropySize`,
    `CCECCryptorTwinDiversifyKey`, `ccec_diversify_key_*`) — the transform
    that maps entropy to a diversified scalar has no public specification.
-   It blocks the TwinDiversify entry points; key generation, ECDH, ECDSA and
-   hash-to-curve are specified elsewhere and do not depend on it.
+   It blocks the TwinDiversify entry points and nothing else.
    Correction (2026-12-30): the published `CommonECCryptor.h` does define the
    transform. It stays out until the owner decides (ADR-354).
 3. **`cc_absolute_time` on non-Android platforms** — no target-value is
@@ -271,7 +266,8 @@ published answers.
 - Group C: `ccz` allocating big-number class over `ccn`, then DH, EC, RSA
   and hash-to-curve adapters; then build the dylib with install name
   `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem, and
-  boot `smoke-userland.sh` on both targets.
+  boot `smoke-userland.sh` on both targets. The number, DH, EC and RSA code is done, and so
+  is everything else the sources call; the dylib comes next.
 - Blocked permanently until a public specification exists: `ccckg2`,
   `CCECCryptorTwinDiversify*`.
 
