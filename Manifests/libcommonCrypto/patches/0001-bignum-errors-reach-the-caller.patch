@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CommonBigNum.c ignored what the arithmetic returns, so a number that could not
+# be made for lack of memory came back as a success, and cc_realloc() copied into
+# a NULL pointer. The errors now reach the caller, the two functions that read a
+# string free the number they give up, and CCBigNumCreateRandom() returns an
+# error where it never ended: without randomness, and for more significant bits
+# than the number has.
+--- a/lib/CommonBigNum.c
++++ b/lib/CommonBigNum.c
+@@ -47,6 +47,8 @@
+ cc_realloc(void *ctx CC_UNUSED, size_t oldsize,
+                  void *p, size_t newsize) {
+     void *r = malloc(newsize);
++    if (!r)
++        return NULL;
+     memcpy(r, p, oldsize);
+     cc_clear(oldsize, p);
+     free(p);
+@@ -60,6 +62,29 @@
+ 	.ccz_free = cc_free
+ };
+ 
++static CCStatus
++translate_corecrypto_error_code(int error)
++{
++    switch (error) {
++        case CCERR_OK:
++            return kCCSuccess;
++        case CCERR_PARAMETER:
++            return kCCParamError;
++        default:
++            return kCCMemoryFailure;
++    }
++}
++
++/* Gives up a number whose value could not be made. */
++static CCBigNumRef
++fail(CCStatus *status, CCStatus error, ccz *r)
++{
++    CCBigNumFree((CCBigNumRef)r);
++    if (status)
++        *status = error;
++    return NULL;
++}
++
+ CCBigNumRef
+ CCCreateBigNum(CCStatus *status)
+ {
+@@ -96,8 +121,8 @@
+     CC_DEBUG_LOG("Entering\n");
+     const ccz *s = (ccz *)bn;
+     ccz *r = (ccz *)CCCreateBigNum(status);
+-    if (r)
+-        ccz_set(r, s);
++    if (r && ccz_set(r, s))
++        return fail(status, kCCMemoryFailure, r);
+     return (CCBigNumRef)r;
+ }
+ 
+@@ -130,8 +155,8 @@
+ {
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)CCCreateBigNum(status);
+-    if (r) {
+-        ccz_read_uint(r, len, s);
++    if (r && ccz_read_uint(r, len, s)) {
++        return fail(status, kCCMemoryFailure, r);
+     }
+     return (CCBigNumRef)r;
+ }
+@@ -152,14 +177,9 @@
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)CCCreateBigNum(status);
+     if (r) {
+-        if (ccz_read_radix(r, strlen(in), in, 16)) {
+-            ccz_zero(r);
+-            if (status)
+-                *status = kCCDecodeError;
+-            return NULL;
+-        }
+-    } else {
+-        *status = kCCMemoryFailure;
++        int error = ccz_read_radix(r, strlen(in), in, 16);
++        if (error)
++            return fail(status, error == CCERR_PARAMETER ? kCCDecodeError : kCCMemoryFailure, r);
+     }
+     return (CCBigNumRef)r;
+ }
+@@ -181,8 +201,9 @@
+         return NULL;
+     }
+ 
+-    if (ccz_write_radix(s, to_size, to, 16)) {
+-        *status = kCCParamError;
++    int error = ccz_write_radix(s, to_size, to, 16);
++    if (error) {
++        *status = translate_corecrypto_error_code(error);
+         free(to);
+         return NULL;
+     }
+@@ -197,14 +218,9 @@
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)CCCreateBigNum(status);
+     if (r) {
+-        if (ccz_read_radix(r, strlen(in), in, 10)) {
+-            ccz_zero(r);
+-            if (status)
+-                *status = kCCDecodeError;
+-            return NULL;
+-        }
+-    } else {
+-        *status = kCCMemoryFailure;
++        int error = ccz_read_radix(r, strlen(in), in, 10);
++        if (error)
++            return fail(status, error == CCERR_PARAMETER ? kCCDecodeError : kCCMemoryFailure, r);
+     }
+     return (CCBigNumRef)r;
+ }
+@@ -226,8 +242,9 @@
+         return NULL;
+     }
+ 
+-    if (ccz_write_radix(s, to_size, to, 10)) {
+-        *status = kCCParamError;
++    int error = ccz_write_radix(s, to_size, to, 10);
++    if (error) {
++        *status = translate_corecrypto_error_code(error);
+         free(to);
+         return NULL;
+     }
+@@ -268,8 +285,7 @@
+ {
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)bn;
+-    ccz_seti(r, num);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_seti(r, num));
+ }
+ 
+ uint32_t
+@@ -301,8 +317,13 @@
+     struct ccrng_state *rng = ccDRBGGetRngState();
+     ccz *r = (ccz *)CCCreateBigNum(status);
+     if (r && top > 0) {
++        /* No number of `top` bits has more than that between its first and its last. */
++        if (bottom < 0 || bottom > top)
++            return fail(status, kCCParamError, r);
+         do {
+-            ccz_random_bits(r, top, rng);
++            int error = ccz_random_bits(r, top, rng);
++            if (error)
++                return fail(status, error == CCERR_MEMORY_ALLOC_FAIL ? kCCMemoryFailure : kCCRNGFailure, r);
+         } while(ccz_bitlen(r) - ccz_trailing_zeros(r) < (unsigned long) bottom);
+     }
+     return (CCBigNumRef)r;
+@@ -315,8 +336,7 @@
+     ccz *r = (ccz *)res;
+     ccz *s = (ccz *)a;
+     ccz *t = (ccz *)b;
+-    ccz_add(r, s, t);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_add(r, s, t));
+ }
+ 
+ CCStatus
+@@ -325,8 +345,7 @@
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)res;
+     ccz *s = (ccz *)a;
+-    ccz_addi(r, s, b);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_addi(r, s, b));
+ }
+ 
+ CCStatus
+@@ -336,8 +355,7 @@
+     ccz *r = (ccz *)res;
+     ccz *s = (ccz *)a;
+     ccz *t = (ccz *)b;
+-    ccz_sub(r, s, t);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_sub(r, s, t));
+ }
+ 
+ CCStatus
+@@ -346,40 +364,35 @@
+     CC_DEBUG_LOG("Entering\n");
+     ccz *r = (ccz *)res;
+     ccz *s = (ccz *)a;
+-    ccz_subi(r, s, b);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_subi(r, s, b));
+ }
+ 
+ CCStatus
+ CCBigNumMul(CCBigNumRef res, const CCBigNumRef a, const CCBigNumRef b)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_mul((ccz *)res, (ccz *)a, (ccz *)b);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_mul((ccz *)res, (ccz *)a, (ccz *)b));
+ }
+ 
+ CCStatus
+ CCBigNumMulI(CCBigNumRef res, const CCBigNumRef a, const uint32_t b)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_muli((ccz *)res, (ccz *)a, b);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_muli((ccz *)res, (ccz *)a, b));
+ }
+ 
+ CCStatus
+ CCBigNumDiv(CCBigNumRef quotient, CCBigNumRef remainder, const CCBigNumRef a, const CCBigNumRef b)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_divmod((ccz *)quotient, (ccz *)remainder, (ccz *)a, (ccz *)b);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_divmod((ccz *)quotient, (ccz *)remainder, (ccz *)a, (ccz *)b));
+ }
+ 
+ CCStatus
+ CCBigNumMod(CCBigNumRef res, CCBigNumRef dividend, CCBigNumRef modulus)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_mod((ccz *)res, (ccz *)dividend, (ccz *)modulus);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_mod((ccz *)res, (ccz *)dividend, (ccz *)modulus));
+ }
+ 
+ CCStatus
+@@ -393,7 +406,8 @@
+     mod = CCCreateBigNum(&status);
+     if(!mod) goto err;
+     status = CCBigNumSetI(mod, modulus);
+-    ccz_mod((ccz *)r, (ccz *) dividend, (ccz *)mod);
++    if(status == kCCSuccess) status = CCBigNumMod(r, dividend, mod);
++    if(status != kCCSuccess) goto err;
+ 
+     *res = CCBigNumGetI(&status, r);
+ err:
+@@ -406,8 +420,7 @@
+ CCBigNumMulMod(CCBigNumRef res, const CCBigNumRef a, const CCBigNumRef b, const CCBigNumRef modulus)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-	ccz_mulmod((ccz *)res, (ccz *)a, (ccz *)b, (ccz *)modulus);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_mulmod((ccz *)res, (ccz *)a, (ccz *)b, (ccz *)modulus));
+ }
+ 
+ CCStatus
+@@ -415,27 +428,21 @@
+ {
+     CC_DEBUG_LOG("Entering\n");
+ 
+-    if (ccz_expmod((ccz *)res, (ccz *)a, (ccz *)power, (ccz *)modulus)) {
+-        return kCCParamError;
+-    }
+-
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_expmod((ccz *)res, (ccz *)a, (ccz *)power, (ccz *)modulus));
+ }
+ 
+ CCStatus
+ CCBigNumLeftShift(CCBigNumRef res, const CCBigNumRef a, const uint32_t digits)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_lsl((ccz *) res, (ccz *) a, digits);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_lsl((ccz *) res, (ccz *) a, digits));
+ }
+ 
+ CCStatus
+ CCBigNumRightShift(CCBigNumRef res, const CCBigNumRef a, const uint32_t digits)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    ccz_lsr((ccz *)res, (ccz *)a, digits);
+-    return kCCSuccess;
++    return translate_corecrypto_error_code(ccz_lsr((ccz *)res, (ccz *)a, digits));
+ }
+ 
+ bool

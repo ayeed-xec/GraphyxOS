@@ -85,6 +85,26 @@ cc=("$cover_cc" -O0 -g --coverage -fprofile-update=atomic -std=gnu11 -DCCFIPS_FA
 
 [ "$(uname -m)" != x86_64 ] || export CC_CPU_DISABLE=avx512f,avx512ifma,vaes
 
+# in_turn COMMAND: runs it beside the others, one for each processor, and
+# all_done waits for them. Counts from programs that end together are added up:
+# both gcov runtimes lock the file they add to.
+processors=$(getconf _NPROCESSORS_ONLN)
+running=0
+in_turn() {
+	if [ "$running" -ge "$processors" ]; then
+		wait -n || exit 1
+		running=$((running - 1))
+	fi
+	"$@" &
+	running=$((running + 1))
+}
+all_done() {
+	while [ "$running" -gt 0 ]; do
+		wait -n || exit 1
+		running=$((running - 1))
+	done
+}
+
 units=()
 while IFS= read -r line; do units+=("$line"); done < <(find "$library/src" -name '*.c' | sort)
 objs=()
@@ -92,11 +112,14 @@ for src in "${units[@]}"; do
 	rel=${src#"$library/src/"}
 	o="$obj/${rel%.c}.o"
 	mkdir -p "$(dirname "$o")"
-	"${cc[@]}" -c "$src" -o "$o"
+	in_turn "${cc[@]}" -c "$src" -o "$o"
 	objs+=("$o")
 done
+all_done
 
 suites=(
+	# the longest first, so that the others run beside it
+	libcc_kext_he
 	libcc_kext libcc_kext_cc libcc_kext_ccm libcc_kext_chacha libcc_kext_cmac
 	libcc_kext_cts3 libcc_kext_der libcc_kext_des libcc_kext_dispatch
 	libcc_kext_drbg libcc_kext_ed25519 libcc_kext_errors libcc_kext_gcm
@@ -115,7 +138,6 @@ suites=(
 	libcc_kext_xof libcc_kext_kem libcc_kext_polyzp libcc_kext_ecies
 	libcc_kext_vrf libcc_kext_cclr libcc_kext_h2c
 	libcc_kext_spake libcc_kext_sae libcc_kext_ckg libcc_kext_sigma
-	libcc_kext_he
 	libcc_kext_registry libcc_kext_ripemd
 	libcc_kext_rsa
 	libcc_kext_sha3 libcc_kext_table libcc_kext_table2 libcc_kext_x25519
@@ -135,20 +157,24 @@ suites=(
 # object (mem/run.sh), so it adds no coverage of the library's copies.
 # The shani unit exists only on x86_64, and its check.c calls it by name.
 [ "$(uname -m)" != x86_64 ] || suites+=(libcc_kext_sha1_shani)
-for s in "${suites[@]}"; do
+# shellcheck disable=SC2317 # called through in_turn
+suite_run() {
+	local s=$1 input=/dev/null ssrc=()
 	# a suite may hold more than its check.c (the registry's flip.c is one)
-	ssrc=()
-while IFS= read -r line; do ssrc+=("$line"); done < <(find "$root/Tests/host/$s" -maxdepth 1 -name '*.c' | sort)
-	"${cc[@]}" -o "$dir/bin/$s" "${ssrc[@]}" "${objs[@]}" -lm
+	while IFS= read -r line; do ssrc+=("$line"); done < <(find "$root/Tests/host/$s" -maxdepth 1 -name '*.c' | sort)
+	"${cc[@]}" -o "$dir/bin/$s" "${ssrc[@]}" "${objs[@]}" -lm || return 1
 	# the numbers suite reads its cases, the others read nothing
-	input=/dev/null
 	[ "$s" != libcc_kext_numbers ] || input="$root/Tests/host/$s/cases.txt"
 	if ! "$dir/bin/$s" <"$input" >"$dir/bin/$s.log" 2>&1; then
 		echo "libcc_kext_coverage: suite $s failed" >&2
 		cat "$dir/bin/$s.log" >&2
-		exit 1
+		return 1
 	fi
+}
+for s in "${suites[@]}"; do
+	in_turn suite_run "$s"
 done
+all_done
 
 # The symmetric suite's own half goes through CommonCrypto's published bridge,
 # which wants CommonCrypto's headers; the bridge itself is not measured.
@@ -162,6 +188,20 @@ done
 	-I"$dir/include" '-D__unused=__attribute__((unused))' --coverage \
 	-o "$dir/bin/$s" "$root/Tests/host/$s/bridge.c" \
 	"$root/Libraries/libcommonCrypto/lib/corecryptoSymmetricBridge.c" "${objs[@]}" -lm
+if ! "$dir/bin/$s" >"$dir/bin/$s.log" 2>&1; then
+	echo "libcc_kext_coverage: suite $s failed" >&2
+	cat "$dir/bin/$s.log" >&2
+	exit 1
+fi
+
+# The published CommonCrypto over the same objects: what it makes of wrong keys,
+# short room and no memory is what the public-key code's error paths are for.
+s=libcommonCrypto
+if ! bash "$root/Tests/host/$s/interface.sh" "$dir/$s" "$dir/bin/$s" "$cover_cc" --coverage -- \
+	"${objs[@]}" >"$dir/bin/$s.build" 2>&1; then
+	cat "$dir/bin/$s.build" >&2
+	exit 1
+fi
 if ! "$dir/bin/$s" >"$dir/bin/$s.log" 2>&1; then
 	echo "libcc_kext_coverage: suite $s failed" >&2
 	cat "$dir/bin/$s.log" >&2
