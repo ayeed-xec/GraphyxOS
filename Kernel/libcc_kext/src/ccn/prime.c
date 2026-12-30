@@ -2,301 +2,315 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * Miller-Rabin probable-prime testing and candidate generation.
+ * Probable primes: division by the primes below 1620, Miller-Rabin, and random
+ * candidates.
  *
- * The candidate is a caller-owned big-endian byte string. Trial division by
- * 2, 3, 5, ..., 43 removes the cheap composites; the remaining witnesses are
- * the same primes as fixed bases, so a call with `rounds` up to fourteen is
- * entirely deterministic (the list is the standard one whose strong
- * pseudoprime record bounds below 3.3e24 are known). Larger requests add
- * random bases in [2, n-2] from the system DRBG.
- *
- * The modular exponentiation itself is cczp over the candidate as modulus,
- * which is why this file needs no second big-integer implementation.
+ * A candidate for a key is a secret once it is accepted, so for a number that
+ * turns out prime the work depends on its length alone. A number that turns
+ * out composite is thrown away, and the time may say where it failed.
  */
 
-#include <corecrypto/ccmem.h>
+#include "ccn_priv.h"
 
 #include <corecrypto/ccprime.h>
-#include <corecrypto/ccrand.h>
 
-#define PRIME_SMALL_COUNT 14
-#define PRIME_RANDOM_TRIES 128
-
-static const uint8_t prime_small[PRIME_SMALL_COUNT] = {
-    2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43,
+/* The first fourteen of these after 2 are also the fixed bases, which settle
+   every number below 3.3e24 (Sorenson and Webster, 2015). */
+static const uint16_t small_primes[] = {
+    3,    5,    7,    11,   13,   17,   19,   23,   29,   31,   37,   41,   43,   47,   53,   59,
+    61,   67,   71,   73,   79,   83,   89,   97,   101,  103,  107,  109,  113,  127,  131,  137,
+    139,  149,  151,  157,  163,  167,  173,  179,  181,  191,  193,  197,  199,  211,  223,  227,
+    229,  233,  239,  241,  251,  257,  263,  269,  271,  277,  281,  283,  293,  307,  311,  313,
+    317,  331,  337,  347,  349,  353,  359,  367,  373,  379,  383,  389,  397,  401,  409,  419,
+    421,  431,  433,  439,  443,  449,  457,  461,  463,  467,  479,  487,  491,  499,  503,  509,
+    521,  523,  541,  547,  557,  563,  569,  571,  577,  587,  593,  599,  601,  607,  613,  617,
+    619,  631,  641,  643,  647,  653,  659,  661,  673,  677,  683,  691,  701,  709,  719,  727,
+    733,  739,  743,  751,  757,  761,  769,  773,  787,  797,  809,  811,  821,  823,  827,  829,
+    839,  853,  857,  859,  863,  877,  881,  883,  887,  907,  911,  919,  929,  937,  941,  947,
+    953,  967,  971,  977,  983,  991,  997,  1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051,
+    1061, 1063, 1069, 1087, 1091, 1093, 1097, 1103, 1109, 1117, 1123, 1129, 1151, 1153, 1163, 1171,
+    1181, 1187, 1193, 1201, 1213, 1217, 1223, 1229, 1231, 1237, 1249, 1259, 1277, 1279, 1283, 1289,
+    1291, 1297, 1301, 1303, 1307, 1319, 1321, 1327, 1361, 1367, 1373, 1381, 1399, 1409, 1423, 1427,
+    1429, 1433, 1439, 1447, 1451, 1453, 1459, 1471, 1481, 1483, 1487, 1489, 1493, 1499, 1511, 1523,
+    1531, 1543, 1549, 1553, 1559, 1567, 1571, 1579, 1583, 1597, 1601, 1607, 1609, 1613, 1619,
 };
 
-static int prime_cmp_bytes(const uint8_t *a, const uint8_t *b, size_t len)
+#define SMALL_PRIMES (sizeof(small_primes) / sizeof(small_primes[0]))
+#define FIXED_BASES 14
+#define RANDOM_TRIES 128
+
+/* p / 2^(64 n) mod m times a unit: zero exactly when m divides p. */
+static cc_unit fold(cc_size n, const cc_unit *p, cc_unit m)
 {
-    for (size_t i = 0; i < len; i++) {
-        if (a[i] != b[i]) {
-            return a[i] > b[i] ? 1 : -1;
+    const cc_unit inverse = ccn_inv64(m);
+    cc_unit carry = 0;
+
+    /* p + k m is a multiple of 2^64 at every limb; what is carried out stays
+       at or below m. */
+    for (cc_size i = 0; i < n; i++) {
+        const cc_unit limb = p[i];
+        const cc_unit diff = limb - carry;
+        const cc_unit borrow = (cc_unit)(limb < carry);
+        const cc_unit q = diff * inverse;
+
+        carry = (cc_unit)(((unsigned __int128)q * m) >> 64) + borrow;
+    }
+    return carry;
+}
+
+int ccprime_trial_division(cc_size n, const cc_unit *p)
+{
+    cc_unit above = 0;
+
+    for (cc_size i = 1; i < n; i++) {
+        above |= p[i];
+    }
+    if ((p[0] & 1) == 0) {
+        return above == 0 && p[0] == 2;
+    }
+    for (size_t first = 0; first < SMALL_PRIMES;) {
+        cc_unit product = 1;
+        cc_unit next = small_primes[first];
+        size_t end = first;
+        cc_unit rest;
+
+        while (end < SMALL_PRIMES && !__builtin_mul_overflow(product, small_primes[end], &next)) {
+            product = next;
+            end++;
         }
-    }
-    return 0;
-}
+        rest = fold(n, p, product);
+        for (; first < end; first++) {
+            const cc_unit prime = small_primes[first];
 
-static size_t prime_skip_zeroes(const uint8_t *a, size_t len)
-{
-    size_t i = 0;
-
-    while (i < len && a[i] == 0) {
-        i++;
-    }
-    return i;
-}
-
-/* The value `a` is `v`, where v is a byte. */
-static int prime_equals_small(const uint8_t *a, size_t len, unsigned v)
-{
-    size_t i = prime_skip_zeroes(a, len);
-
-    if (i + 1 != len) {
-        return 0;
-    }
-    return a[i] == v;
-}
-
-/* a mod v, for a one-byte v. */
-static unsigned prime_mod_small(const uint8_t *a, size_t len, unsigned v)
-{
-    unsigned r = 0;
-
-    for (size_t i = 0; i < len; i++) {
-        r = (r * 256u + a[i]) % v;
-    }
-    return r;
-}
-
-/* out = in >> shift, big endian, with both strings `len` bytes. */
-static void prime_shr(uint8_t *out, const uint8_t *in, size_t len, size_t shift)
-{
-    size_t bytes = shift / 8;
-    unsigned bits = (unsigned)(shift % 8);
-
-    memset(out, 0, len);
-    for (size_t i = 0; i < len; i++) {
-        /* out[i] comes from in[i + bytes] and the low `bits` of the byte to its
-         * left, which is the more significant one in big-endian order. */
-        size_t src = i + bytes;
-        unsigned v = 0;
-
-        if (src < len) {
-            v = (unsigned)in[src] >> bits;
-            if (bits != 0 && src > 0) {
-                v |= (unsigned)in[src - 1] << (8u - bits);
+            /* A multiple of an odd number, times its inverse, is the quotient;
+               anything else lands above every quotient there is. */
+            if (rest * ccn_inv64(prime) <= ~(cc_unit)0 / prime) {
+                return above == 0 && p[0] == prime;
             }
-        }
-        out[i] = (uint8_t)v;
-    }
-}
-
-/* A random base in [2, n-2], reduced and rejected until it lands in range. */
-static int prime_random_base(struct ccrng_state *rng, const uint8_t *n, size_t len,
-                             const uint8_t *nm1, uint8_t *out)
-{
-    size_t top = prime_skip_zeroes(n, len);
-    unsigned top_bits = 0;
-    uint8_t top_byte;
-
-    if (top == len) {
-        return -1;
-    }
-    top_byte = n[top];
-    while (top_byte != 0) {
-        top_bits++;
-        top_byte >>= 1;
-    }
-
-    for (unsigned tries = 0; tries < PRIME_RANDOM_TRIES; tries++) {
-        if (ccrng_generate(rng, len, out) != 0) {
-            return -1;
-        }
-        /* Keep the candidate below 2^bitlen(n), so most draws are usable. */
-        out[top] &= (uint8_t)(0xffu >> (8u - top_bits));
-        for (size_t i = 0; i < top; i++) {
-            out[i] = 0;
-        }
-        if (prime_cmp_bytes(out, nm1, len) < 0 && !prime_equals_small(out, len, 0) &&
-            !prime_equals_small(out, len, 1)) {
-            return 0;
-        }
-    }
-    return -1;
-}
-
-/*
- * One Miller-Rabin round for the odd n > 2 with n - 1 = d * 2^s: 1 if the base
- * witnesses n as probably prime, 0 if it proves n composite, -1 on an error.
- */
-static int prime_round(const struct cczp *zp, const uint8_t *base, const uint8_t *d, size_t len,
-                       const uint8_t *nm1, size_t s)
-{
-    uint8_t x[CCZP_MAX_MODULUS_BYTES];
-    uint8_t one[CCZP_MAX_MODULUS_BYTES];
-
-    memset(one, 0, len);
-    one[len - 1] = 1;
-    if (cczp_pow(zp, x, base, d, len) != 0) {
-        return -1;
-    }
-    if (prime_cmp_bytes(x, one, len) == 0 || prime_cmp_bytes(x, nm1, len) == 0) {
-        return 1;
-    }
-    for (size_t i = 1; i < s; i++) {
-        if (cczp_sqr(zp, x, x) != 0) {
-            return -1;
-        }
-        if (prime_cmp_bytes(x, nm1, len) == 0) {
-            return 1;
-        }
-        if (prime_cmp_bytes(x, one, len) == 0) {
-            return 0;
-        }
-    }
-    return 0;
-}
-
-int ccprime_is_probable(const uint8_t *n, size_t n_len, size_t rounds)
-{
-    struct cczp zp;
-    uint8_t nm1[CCZP_MAX_MODULUS_BYTES];
-    uint8_t d[CCZP_MAX_MODULUS_BYTES];
-    uint8_t base[CCZP_MAX_MODULUS_BYTES];
-    size_t top;
-    size_t len;
-    size_t s = 0;
-    size_t deterministic;
-    struct ccrng_state *rng = NULL;
-
-    if (n == NULL || n_len == 0 || n_len > CCZP_MAX_MODULUS_BYTES) {
-        return -1;
-    }
-    top = prime_skip_zeroes(n, n_len);
-    if (top == n_len) {
-        return 0;
-    }
-    n += top;
-    len = n_len - top;
-
-    if ((n[len - 1] & 1u) == 0) {
-        return prime_equals_small(n, len, 2) ? 1 : -1;
-    }
-    if (prime_equals_small(n, len, 1)) {
-        return 0;
-    }
-
-    for (size_t i = 0; i < PRIME_SMALL_COUNT; i++) {
-        unsigned p = prime_small[i];
-
-        if (prime_mod_small(n, len, p) == 0) {
-            return prime_equals_small(n, len, p) ? 1 : 0;
-        }
-    }
-
-    /* nm1 = n - 1 and its 2-adic valuation s. */
-    memcpy(nm1, n, len);
-    for (size_t i = len; i-- > 0;) {
-        if (nm1[i] != 0) {
-            nm1[i]--;
-            break;
-        }
-        nm1[i] = 0xff;
-    }
-    for (size_t i = len; i-- > 0;) {
-        if (nm1[i] == 0) {
-            s += 8;
-        }
-        else {
-            unsigned v = nm1[i];
-
-            while ((v & 1u) == 0) {
-                s++;
-                v >>= 1;
-            }
-            break;
-        }
-    }
-    prime_shr(d, nm1, len, s);
-
-    if (cczp_init(&zp, n, len) != 0) {
-        return -1;
-    }
-
-    /*
-     * The fixed bases fill the deterministic budget; zero rounds means the
-     * whole list, which is the safest reading of the default. Anything past
-     * the list is a random round.
-     */
-    deterministic = rounds == 0 ? PRIME_SMALL_COUNT : rounds;
-    if (deterministic > PRIME_SMALL_COUNT) {
-        deterministic = PRIME_SMALL_COUNT;
-    }
-    if (rounds > PRIME_SMALL_COUNT) {
-        rng = ccrng_get();
-        if (rng == NULL) {
-            return -1;
-        }
-    }
-
-    for (size_t round = 0; round < rounds || (rounds == 0 && round < PRIME_SMALL_COUNT); round++) {
-        int rc;
-
-        if (round < deterministic) {
-            memset(base, 0, len);
-            base[len - 1] = prime_small[round];
-            if (prime_cmp_bytes(base, nm1, len) >= 0) {
-                continue;
-            }
-        }
-        else if (prime_random_base(rng, n, len, nm1, base) != 0) {
-            return -1;
-        }
-
-        rc = prime_round(&zp, base, d, len, nm1, s);
-        if (rc <= 0) {
-            return rc;
         }
     }
     return 1;
 }
 
+int ccn_random_bits(size_t bits, cc_unit *r, struct ccrng_state *rng)
+{
+    const cc_size n = ccn_nof(bits);
+    int status;
+
+    if (n == 0) {
+        return CCERR_PARAMETER;
+    }
+    status = ccrng_generate(rng, ccn_sizeof_n(n), r);
+    if (status != 0) {
+        ccn_clear(n, r);
+        return status < 0 ? status : CCERR_INTERNAL;
+    }
+    r[n - 1] &= ~(cc_unit)0 >> (64 * n - bits);
+    return CCERR_OK;
+}
+
+int ccn_random_below(cc_size n, cc_unit *r, const cc_unit *bound, struct ccrng_state *rng)
+{
+    const size_t bits = ccn_bitlen(n, bound);
+
+    for (cc_size i = ccn_nof(bits); i < n; i++) {
+        r[i] = 0;
+    }
+    /* Half the draws or more are good, so running out means the generator is
+       stuck. */
+    for (int i = 0; i < RANDOM_TRIES; i++) {
+        const int status = ccn_random_bits(bits, r, rng);
+
+        if (status != CCERR_OK) {
+            return status;
+        }
+        if (ccn_zero(n, r) == 0 && ccn_cmp(n, r, bound) < 0) {
+            return CCERR_OK;
+        }
+    }
+    ccn_clear(n, r);
+    return CCERR_INTERNAL;
+}
+
+/* The number of zero bits below the lowest one set in s, which is not 0. */
+static size_t trailing_zeros(cc_size n, const cc_unit *s)
+{
+    size_t zeros = 0;
+    cc_unit seen = 0;
+
+    for (cc_size i = 0; i < n; i++) {
+        const cc_unit here = ccn_mask_nonzero(s[i]) & ~seen;
+        const size_t at = 64 * i + (size_t)__builtin_ctzll(s[i] | (cc_unit)1 << 63);
+
+        zeros |= at & here;
+        seen |= here;
+    }
+    return zeros;
+}
+
+/* s >>= shift, with all the work of every shift there could be. */
+static void shift_right(cc_size n, cc_unit *s, size_t shift)
+{
+    for (unsigned bit = 0; ((size_t)1 << bit) < 64 * n; bit++) {
+        const cc_unit mask = 0 - (cc_unit)((shift >> bit) & 1);
+        const cc_size limbs = ((size_t)1 << bit) / 64;
+        const unsigned bits = (unsigned)(((size_t)1 << bit) % 64);
+
+        for (cc_size i = 0; i < n; i++) {
+            const cc_unit low = i + limbs < n ? s[i + limbs] : 0;
+            const cc_unit over = i + limbs + 1 < n ? s[i + limbs + 1] : 0;
+            const cc_unit moved = (low >> bits) | ((over << 1) << (63 - bits));
+
+            s[i] ^= (s[i] ^ moved) & mask;
+        }
+    }
+}
+
+/* What the rounds share: n limbs each of 1 and p - 1 in Montgomery form, and
+   the odd part of p - 1. */
+#define ROUND_ONE(_ws_, _n_) (_ws_)
+#define ROUND_MINUS_ONE(_ws_, _n_) ((_ws_) + (_n_))
+#define ROUND_ODD(_ws_, _n_) ((_ws_) + 2 * (_n_))
+#define ROUND_BASE(_ws_, _n_) ((_ws_) + 3 * (_n_))
+#define ROUND_REST(_ws_, _n_) ((_ws_) + 5 * (_n_))
+
+static size_t rounds_begin(cczp_const_t zp, cc_unit *ws)
+{
+    const cc_size n = cczp_n(zp);
+    cc_unit *odd = ROUND_ODD(ws, n);
+    size_t twos;
+
+    cczp_one(zp, ROUND_ONE(ws, n), ROUND_REST(ws, n));
+    (void)ccn_sub(n, ROUND_MINUS_ONE(ws, n), cczp_prime(zp), ROUND_ONE(ws, n));
+    ccn_set(n, odd, cczp_prime(zp));
+    odd[0] ^= 1;
+    twos = trailing_zeros(n, odd);
+    shift_right(n, odd, twos);
+    return twos;
+}
+
+/* One round with the base at ROUND_BASE, in Montgomery form. */
+static int round_passes(cczp_const_t zp, size_t twos, cc_unit *ws)
+{
+    const cc_size n = cczp_n(zp);
+    const cc_unit *one = ROUND_ONE(ws, n);
+    const cc_unit *minus_one = ROUND_MINUS_ONE(ws, n);
+    cc_unit *x = ROUND_BASE(ws, n) + n;
+    cc_unit *rest = ROUND_REST(ws, n);
+    /* How often 2 divides p - 1 stays hidden up to 64 times, which no random
+       prime reaches. */
+    const size_t squarings = twos > 64 ? twos : 64;
+    cc_unit good;
+
+    cczp_pow_ws(zp, x, ROUND_BASE(ws, n), cczp_bitlen(zp), ROUND_ODD(ws, n), rest);
+    good = 0 - (cc_unit)(ccn_cmp(n, x, one) == 0);
+    for (size_t i = 0; i < squarings; i++) {
+        const cc_unit counts = 0 - (cc_unit)(i < twos);
+
+        good |= counts & (0 - (cc_unit)(ccn_cmp(n, x, minus_one) == 0));
+        cczp_sqr_ws(zp, x, x, rest);
+    }
+    return (int)(good & 1);
+}
+
+int ccprime_miller_rabin(cczp_const_t zp, size_t rounds, struct ccrng_state *rng, cc_unit *ws)
+{
+    const cc_size n = cczp_n(zp);
+    const size_t twos = rounds_begin(zp, ws);
+    cc_unit *base = ROUND_BASE(ws, n);
+
+    for (size_t i = 0; i < rounds; i++) {
+        /* A random number is as random when it is read as a Montgomery form.
+           1 and p - 1 prove nothing, so another is drawn for them. */
+        do {
+            const int status = ccn_random_below(n, base, cczp_prime(zp), rng);
+
+            if (status != CCERR_OK) {
+                return status;
+            }
+        } while (cczp_bitlen(zp) > 2 && (ccn_cmp(n, base, ROUND_ONE(ws, n)) == 0 ||
+                                         ccn_cmp(n, base, ROUND_MINUS_ONE(ws, n)) == 0));
+        if (round_passes(zp, twos, ws) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int ccprime_fixed_bases(cczp_const_t zp, size_t bases, cc_unit *ws)
+{
+    const cc_size n = cczp_n(zp);
+    const size_t twos = rounds_begin(zp, ws);
+    cc_unit *base = ROUND_BASE(ws, n);
+
+    for (size_t i = 0; i < bases && i < FIXED_BASES; i++) {
+        ccn_seti(n, base, i == 0 ? 2 : small_primes[i - 1]);
+        if (ccn_cmp(n, base, cczp_prime(zp)) >= 0) {
+            break;
+        }
+        cczp_to_mont(zp, base, base, ROUND_REST(ws, n));
+        if (round_passes(zp, twos, ws) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int ccprime_is_probable(const uint8_t *n, size_t n_len, size_t rounds)
+{
+    cczp_decl_n(CCZP_MAX_N, zp);
+    cc_unit ws[CCPRIME_TEST_WS(CCZP_MAX_N)];
+    cc_size limbs;
+    int answer;
+
+    if (n == NULL || n_len == 0 || n_len > CCZP_MAX_MODULUS_BYTES) {
+        return -1;
+    }
+    while (n[0] == 0) {
+        n++;
+        n_len--;
+        if (n_len == 0) {
+            return 0;
+        }
+    }
+    limbs = ccn_nof_size(n_len);
+    CCZP_N(zp) = limbs;
+    (void)ccn_read_uint(limbs, cczp_prime_writable(zp), n_len, n);
+    if ((n[n_len - 1] & 1) == 0) {
+        return ccprime_trial_division(limbs, cczp_prime(zp)) != 0 ? 1 : -1;
+    }
+    if (cczp_init(zp) != CCERR_OK) {
+        return 0; /* 1 */
+    }
+    answer = ccprime_trial_division(limbs, cczp_prime(zp));
+    if (answer != 0) {
+        answer = ccprime_fixed_bases(zp, rounds == 0 ? FIXED_BASES : rounds, ws);
+    }
+    if (answer > 0 && rounds > FIXED_BASES) {
+        answer = ccprime_miller_rabin(zp, rounds - FIXED_BASES, ccrng_get(), ws);
+    }
+    cc_clear(sizeof(ws), ws);
+    cc_clear(sizeof(zp), zp);
+    return answer < 0 ? -1 : answer;
+}
+
 int ccprime_random(const struct ccdigest_info *di, size_t bits, uint8_t *out)
 {
-    struct ccrng_state *rng;
-    size_t bytes;
-    size_t top_abs;
-    size_t second_abs;
-    size_t top_byte;
-    size_t second_byte;
-    unsigned excess;
+    cc_unit candidate[CCZP_MAX_N];
+    cc_size n;
 
     (void)di;
-    if (out == NULL || bits < 2 || bits > CCZP_MAX_MODULUS_BYTES * 8) {
+    if (out == NULL || bits < 2 || bits > ccn_bitsof_n(CCZP_MAX_N)) {
         return -1;
     }
-    rng = ccrng_get();
-    if (rng == NULL) {
+    n = ccn_nof(bits);
+    if (ccn_random_bits(bits, candidate, ccrng_get()) != CCERR_OK) {
         return -1;
     }
-
-    bytes = (bits + 7) / 8;
-    if (ccrng_generate(rng, bytes, out) != 0) {
-        return -1;
-    }
-
-    /* Drop the bits above `bits`, then set bits `bits - 1` and `bits - 2`. */
-    excess = (unsigned)(bytes * 8 - bits);
-    out[0] &= (uint8_t)(0xffu >> excess);
-
-    top_abs = bits - 1;
-    top_byte = bytes - 1 - top_abs / 8;
-    out[top_byte] |= (uint8_t)(1u << (unsigned)(top_abs % 8));
-    second_abs = bits - 2;
-    second_byte = bytes - 1 - second_abs / 8;
-    out[second_byte] |= (uint8_t)(1u << (unsigned)(second_abs % 8));
-
-    out[bytes - 1] |= 1u;
+    ccn_set_bit(candidate, bits - 1);
+    ccn_set_bit(candidate, bits - 2);
+    candidate[0] |= 1;
+    ccn_write_uint(n, candidate, CC_BITLEN_TO_BYTELEN(bits), out);
+    ccn_clear(n, candidate);
     return 0;
 }

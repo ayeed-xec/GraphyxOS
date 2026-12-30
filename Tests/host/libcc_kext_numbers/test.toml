@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The number engine of Kernel/libcc_kext (src/ccn) against Python's integers:
+# products, squares, long division both ways, gcd, inverses with an odd or an
+# even modulus, Montgomery arithmetic, powers, reduction of a number twice as
+# long, and primality of Mersenne primes, Carmichael numbers, strong
+# pseudoprimes and every odd number below 2000. Operands lean to limbs of all
+# ones and all zeros. Each case runs accelerated, portable, under ASan, UBSan
+# and MSan, and on arm64 under qemu.
+name = "libcc_kext_numbers"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_numbers: 26410 passed, 0 failed in every lane"

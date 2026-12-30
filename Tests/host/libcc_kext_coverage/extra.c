@@ -32,8 +32,8 @@
 #include <corecrypto/ccprime.h>
 #include <corecrypto/ccrc2.h>
 #include <corecrypto/ccsrp.h>
-#include <corecrypto/cczp.h>
 
+#include "../libcc_kext_zp/field.h"
 #include "ghash.h"
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -911,7 +911,7 @@ static void check_rand_and_zp_guards(void)
     unsigned char zero[1] = {0};
     unsigned char a[4] = {0, 0, 0, 0x0d}; /* equal to the modulus */
     unsigned char r[4];
-    struct cczp zp;
+    struct field zp;
     struct ccctrdrbg_info info;
     struct ccctrdrbg_state state;
 
@@ -951,16 +951,16 @@ static void check_rand_and_zp_guards(void)
         failures++;
     }
 
-    if (cczp_init(NULL, m4, sizeof(m4)) != -1 || cczp_init(&zp, m4, 0) != -1 ||
-        cczp_init(&zp, m_even, sizeof(m_even)) != -1 ||
-        cczp_init(&zp, m_one, sizeof(m_one)) != -1 || cczp_init(&zp, big, sizeof(big)) != -1) {
+    if (field_init(NULL, m4, sizeof(m4)) != -1 || field_init(&zp, m4, 0) != -1 ||
+        field_init(&zp, m_even, sizeof(m_even)) != -1 ||
+        field_init(&zp, m_one, sizeof(m_one)) != -1 || field_init(&zp, big, sizeof(big)) != -1) {
         failures++;
     }
-    if (cczp_init(&zp, m4, sizeof(m4)) != 0) {
+    if (field_init(&zp, m4, sizeof(m4)) != 0) {
         failures++;
     }
-    if (cczp_add(&zp, r, a, a) != -1 || cczp_inv(&zp, r, zero) != -1 ||
-        cczp_cmp(NULL, a, a) != -1 || cczp_pow(&zp, r, a, NULL, 0) != -1) {
+    if (field_add(&zp, r, a, a) != -1 || field_inv(&zp, r, zero) != -1 ||
+        field_cmp(NULL, a, a) != -1 || field_pow(&zp, r, a, NULL, 0) != -1) {
         failures++;
     }
     cc_glue_set_allocator(NULL);
