@@ -5257,6 +5257,89 @@ because it verifies the checkpoint's own objects and not the trees. macOS reads 
 file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
 the mount (P4).
 
+### ADR-216 — APFS writes metadata through a cache of its own
+
+**Accepted (2026-12-30).** Every metadata block passes through `Kernel/libapfs/src/cache.c`, a
+`struct apfs_host` in front of the device's. A written block waits in memory, and `barrier` writes
+all that wait before it asks the device for one.
+
+- The write core hands over each changed node at once, about twenty for a new file, and most
+  of them again for the next one. A transaction now writes each block once, in the order of the
+  addresses.
+- It is a layer below the library, not a change to it: the order of a commit (ADR-211) and its proof by
+  the crash suite (ADR-215) stay as they are, because they are stated in barriers.
+- xnu's buffer cache could do some of this with delayed writes. But it may write a block at any time
+  in any order and drops the error, and its size is that of the whole system. The host tests could not
+  run it either.
+- All reads and writes of the container's metadata take this way, so there is one copy of a block.
+
+### ADR-217 — An APFS operation looks first, then changes, and is never taken back
+
+**Accepted (2026-12-30).** An operation checks everything that can refuse it, and reserves its
+space, before it changes a record. An error after that marks the transaction, which then cannot be
+committed (ADR-214), and the container stops as in ADR-212.
+
+- What is left to fail is a broken disk, damage, or no memory. A roll-back of one operation would
+  run only then, and need the same disk and memory.
+- The volume becomes read-only and says so once. Reading goes on; the disk holds the last checkpoint.
+  macOS panics in some of these cases; a file system must not take the machine with it.
+
+### ADR-218 — One lock for an APFS container's structures, and a gate for the commit
+
+**Accepted (2026-12-30).** `container.core` serialises libapfs (ADR-374 extended to writing). A file
+has a read-write lock for its size and block map; `container.gate` keeps a commit from passing
+contents that are on their way. The order is file, gate, core
+([read-write.md](design/apfs/read-write.md), section 4).
+
+- Operations on names take only `core`. Without locks on directories there is no order between them
+  to get wrong, and the check for a loop in a rename holds while the tree is changed.
+- An operation under `core` works in memory. Reading and writing contents does not take it once the
+  blocks are known.
+- *Open.* A commit holds `core` while it waits for the disk. To let operations go on into the next
+  transaction, a commit would need its own copy of the changed blocks. This is measured before it is
+  built.
+
+### ADR-219 — APFS allocates contents when they are written out, and commits them after they arrive
+
+**Accepted (2026-12-30).** `write` reserves the number of blocks and gives `ENOSPC` when they are not
+there. The blocks are chosen when the pages go out. A checkpoint waits for the contents of all
+blocks that it is the first to refer to, and the size it holds does not pass them.
+
+- A file written in pieces gets one extent; a short-lived one costs no write.
+- After a power cut no file shows what was in its blocks before. An append that was not synced shows
+  the old size, as on macOS (probes C.1).
+
+### ADR-220 — What fsync promises on APFS
+
+**Accepted (2026-12-30).** As macOS (probes C.1): `fsync` writes the contents of the file and makes no
+checkpoint; `F_BARRIERFSYNC`, `F_FULLFSYNC`, `fsync_volume_np` and `sync` write one, or none when nothing
+changed. A program that must find a new file after a power cut uses `F_FULLFSYNC`, as Apple's manual
+page says. A stronger `fsync` would cost every program that relies on the fast one.
+
+- Our commit always waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC` here.
+- A transaction that nobody syncs is committed after 5 s; macOS took 1 to 22 s.
+
+### ADR-221 — APFS keeps space back so that deleting always works
+
+**Accepted (2026-12-30).** Contents may not take the last blocks of a container, new names may take half
+of those, and removing may take all. Blocks in the free queue are released early when nothing else is
+left, but never those that the newest two checkpoints can reach (probes D.3).
+
+- On macOS deleting always worked on a full volume, and the amount held back followed no rule that
+  we could find (probes B.5). The amounts are ours.
+
+### ADR-222 — One checker for APFS, and a lost checkpoint is reported
+
+**Accepted (2026-12-30).** `Commands/apfs_cmds/check` is a library used by `fsck_apfs` and the tests. Its
+options, text and exit codes are those of Apple's tool where the manual page or a measurement gives
+them.
+
+- Apple's tool can go back to an older checkpoint and exit 0 (probes D.1). Ours keeps the exit code, for
+  programs that read it, and adds a line that names the lost checkpoint and the one that was checked.
+- `Tests/host/apfs_crash/inspect.c` shares no code with the checker or the library, and judges both.
+- We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
+  its own tools: an image must not claim to come from Apple's.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through

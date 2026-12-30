@@ -1,0 +1,247 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# APFS read-write: the design
+
+Status: design for P3 and P4 of [roadmap.md](roadmap.md), written before the code. The decisions
+are ADR-216 to ADR-222 in [Docs/DECISIONS.md](../../DECISIONS.md). Letters and numbers in brackets
+are sections of [probes.md](probes.md): what a real Mac did. "Ours" marks a choice that macOS does
+not show or that we could not measure.
+
+## 1. The layers
+
+```
+ vnode operations, pager, sync        Kernel/Extensions/apfs     knows xnu, not the format
+ -----------------------------------------------------------------------------------------
+ volume operations                    libapfs  fsw.c             create, link, rename, extents ...
+ volume transaction                   libapfs  volume_txn.c      a volume's trees in a transaction
+ container transaction, checkpoint    libapfs  txn.c             exists (P1)
+ B-trees, object maps, space          libapfs                    exists (P1)
+ block cache                          libapfs  cache.c           new, below all of them
+ -----------------------------------------------------------------------------------------
+ device                               struct apfs_host           buffers in the kernel, a file in tests
+```
+
+The format is known to libapfs alone. The kext never sees a record, and the host tests run the same
+code that the kernel runs.
+
+## 2. The block cache
+
+The write core changes a tree by building the new node and calling `write_blocks` for it, once for
+each record. Creating a file changes about five records in three trees, so without a cache it would
+write some twenty blocks, and most of them again for the next file.
+
+`cache.c` is a `struct apfs_host` that stands in front of another one. Every metadata block passes
+through it, in both directions.
+
+- Blocks are found by address in a hash table. Clean ones are kept in the order of their last use
+  and the oldest gives way.
+- A written block stays in memory, marked dirty. **`barrier` writes all dirty blocks first**, in
+  the order of their addresses and joined into runs of up to 1 MiB, and only then calls the
+  device's barrier. The commit's order (contents, barrier, superblock, barrier) is thus kept
+  without a change to `txn.c`.
+- A dirty block may be written earlier when the cache is full. That is safe at any time: a
+  transaction writes only blocks that no checkpoint refers to (ADR-214).
+- The checksum of a block is verified when it comes from the disk. It is not computed again when
+  the block is found in memory: `verified` is a property of the cached block, and a write clears it
+  only if the block's bytes come from outside the library, which never happens.
+- A block that is freed in the transaction that made it is dropped without being written.
+- Limits: the size of the cache is given at creation. The kext takes 1/64 of the memory, at least
+  2 MiB and at most 128 MiB for a container.
+- An error of an early write is remembered and returned by the next barrier, so no commit
+  can miss it.
+
+File contents do not pass through it. They are in the unified buffer cache, once.
+
+## 3. Transactions
+
+### 3.1 How an operation joins
+
+There is one open transaction for a container. An operation is a call into libapfs that
+
+1. **looks**: reads all it needs, and refuses what cannot be done (`EEXIST`, `ENOENT`, `ENOSPC`,
+   a name that is not allowed). Nothing has changed yet, so a refusal costs nothing;
+2. **reserves**: asks the space manager whether the most blocks that it can need are there;
+3. **changes** the records. From here on nothing can be refused.
+
+An error in step 3 is a failed read or write, damage on the disk, or no memory. The transaction
+then holds half an operation and must never become a checkpoint: it is marked, and the container
+stops (section 5). There is no roll-back of a single operation. It would be code that only
+runs when the machine is already failing, and it could fail for the same reason. Other journals
+draw the line in the same place.
+
+An operation is therefore whole or absent after a power cut. So is every pair of operations
+in their order: if the second is there, the first is.
+
+### 3.2 When a transaction commits
+
+- `sync`, `F_FULLFSYNC`, `F_BARRIERFSYNC`, `fsync_volume_np`, unmount, and the change to
+  read-only: at once, one checkpoint each, none when nothing changed (C.1).
+- By size: when 2048 blocks of metadata (8 MiB) are dirty, or a quarter of the cache, whichever is
+  less. macOS closes one at 254 to 300 freed blocks (C.1); ours is larger because our
+  commit has a fixed price of two barriers. The free queue's nodes set a second limit: the
+  transaction also ends before the queue could outgrow its place in the checkpoint.
+- By time: 5 seconds after the first change. macOS took 1 to 22 s (C.1).
+- For space: when an allocation finds nothing but the queue holds blocks, see section 6.
+
+A commit is done by the thread that asks for it, or by the container's own thread for time.
+
+### 3.3 The volume's part
+
+At commit, before the container's object map: the extent-reference tree, the file-system tree,
+the volume's object map, then the volume superblock (the order of B.4). The counters of the
+superblock (files, directories, symbolic links, blocks allocated and freed, `apfs_fs_alloc_count`)
+are kept in memory and written with it. `apfs_last_mod_time` is set by each commit that
+changed the volume.
+
+Unmount sets `apfs_unmount_time`, adds the entry to `apfs_modified_by`, and copies the newest
+superblock to block 0, as macOS does (C.3). The name we write there is `apfs.kext (GRAPHYX)`.
+
+## 4. Locks
+
+Outermost first:
+
+| Lock | Kind | Protects |
+|---|---|---|
+| `node.data` | read-write, one for each file | the size of the file and the map from offsets to blocks. Read: `read`, `pagein`, `pageout`, writing inside the file. Exclusive: a new size |
+| `container.gate` | read-write | the point of a commit. Held shared from the allocation of blocks until their contents are on the disk; a commit takes it exclusive |
+| `container.core` | mutex | everything in libapfs: the trees, the caches, the open transaction |
+| `mounted.nodes` | mutex, alone | the table of files in use |
+
+- An operation on names takes only `container.core`. The tree is the truth about names, so there is
+  nothing else to lock, and two directories never have to be locked in an order. A rename checks
+  for a loop under the same lock that changes the tree.
+- Two files' `node.data` are never held at once.
+- `core` is held for the time of an operation, which works in memory. A commit holds it too. What
+  this costs is measured in P4b, and it is the first thing to improve if it shows.
+- User memory is never touched under `gate` or `core`, because it may be a mapping of a file here,
+  whose page-in needs them.
+- The pager can run for a thread that holds `node.data` of the same file (writing copies from user
+  memory, and the copy may page). `node.data` is therefore released around the copy, or the
+  pages are brought in first; the pager takes it only shared, and never waits for an exclusive
+  holder that waits for pages.
+
+## 5. When something fails
+
+A failed commit, a failed metadata write, or an error in step 3 of an operation stops the container,
+as ADR-212 has it for the writer:
+
+- the volume says so once in the log and becomes read-only: every call that would change it gives
+  `EROFS`, `fsync` and `sync` give `EIO`;
+- reading goes on. The trees in memory are what the last operation left, their dirty blocks stay in
+  the cache;
+- unmount works and writes nothing;
+- the disk holds the last checkpoint, whole.
+
+There is no panic. A write of file contents that fails is the business of that file: `EIO`
+to the caller or to the next `fsync`, and the volume goes on. Its blocks belong to the file and
+hold what the disk gives back.
+
+## 6. Space
+
+*Contents are allocated late.* `write` puts pages in the unified buffer cache and notes, for the
+blocks that the file does not have yet, a **reservation**. The blocks are chosen when the pages
+are written out, for the whole reserved run at once, so a file written in small pieces is
+still one extent, and one that is deleted at once never reaches the disk. When there is not
+enough left to reserve, `write` gives `ENOSPC`, never a later step.
+
+*What a program is told.* `f_bavail` is what is free, plus what the queue will give back, less
+reservations and the amount held back (B.5: it rises in the call that deletes).
+
+*What is held back.* So that deleting always works, contents may not take the last blocks: twice
+the most a transaction may dirty, at most 1/64 of the container and at least 256 blocks. Creating
+an entry stops at half of that, and removing one may use it all. The rule of macOS is unknown (B.5).
+
+*Blocks in the queue.* A freed block can be used again after 33 transactions or when the queue
+is over 1/32 of the container (B.3). When an allocation finds nothing else, the oldest entries are
+released early, but never one that the newest checkpoint or the one before it can reach (D.3).
+If that is not enough, one commit makes more of them old enough. So a full volume from which a file
+was deleted takes a new one at once.
+
+## 7. File contents
+
+- **Overwriting** goes to the same blocks when the file owns them alone (B.4). No transaction.
+- **Order.** A checkpoint must not refer to blocks whose contents are still on their way, or a power
+  cut would show what another file left there. Whoever writes to newly allocated blocks holds
+  `gate` until the write is done, and the commit waits for it.
+- **The size on disk** never passes what has blocks or holes: a commit while pages wait writes the
+  old size. This is what macOS shows (C.1: an append keeps the old size).
+- **Holes** are extents with address 0, without gaps (K.2). Truncating up makes one, whatever the
+  size; writing far past the end makes one between. Hole-filling is by blocks, not in the
+  steps of 16 KiB that an arm64 Mac takes.
+- **Pages** come and go through `cluster_*` with `VNOP_BLOCKMAP`. A mapped file is the same pages.
+  A page of a hole that a mapping made dirty has no reservation; its blocks are taken when it
+  is written, and if there are none, the pager reports the error to `msync` and `fsync`.
+- **Compressed files** are decompressed when they are opened for writing (I.4).
+
+## 8. What the calls promise
+
+| Call | Contents | New files, sizes, names | After a power cut |
+|---|---|---|---|
+| `write` | in memory | in memory | nothing promised |
+| `fsync` | on the way to the disk | no checkpoint | overwritten bytes are there if the disk kept them |
+| `F_BARRIERFSYNC` | written | one checkpoint | what follows is not there without it |
+| `F_FULLFSYNC` | written | one checkpoint | everything up to the call is there |
+| `sync`, `fsync_volume_np` | of all files, written | one checkpoint | the same |
+
+This is what macOS does (C.1), including that `fsync` alone does not make a new file safe. Apple's
+manual page says so and names `F_FULLFSYNC` for it. Ours differs in one point: our commit always
+waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
+
+## 9. Deleting
+
+- The last name of a file that is in use goes to the private directory as `0x<inode>-dead`
+  (K.6). Its records go when the last user is done.
+- A file with many extents is deleted from its end in steps, each a whole operation, so no
+  transaction is without limit. A power cut in between leaves a shorter file in the private
+  directory.
+- A read-write mount finishes what is left there.
+
+## 10. Mounting
+
+1. Choose the checkpoint: the newest whose container **and every node of the file-system trees** are
+   good (D.2). Nodes are read in the order of their addresses, in runs, and checked. If the
+   newest fails, one step back is taken, and said in the log.
+2. For writing: refuse what `apfs_writer_open` refuses (ADR-214), volumes with snapshots,
+   encryption, a seal, a clone we cannot count (P5, P6, P9, P10), or an unknown feature.
+   These mount read-only when asked to.
+3. Nothing is written by a mount (C.3), except to finish deletions.
+
+`mount -u` from read-only to read-write opens the writer; the other way commits and closes it.
+
+## 11. Limits on hostile disks
+
+As in ADR-214: every count and size is held to the block or the tree that it is in. No
+recursion follows the disk; the depth of a tree is at most 16. The names of a directory that share
+a hash are at most what fits in the tree, and are searched in it, not collected.
+
+## 12. The tools
+
+`newfs_apfs` and `fsck_apfs` are in `Commands/apfs_cmds`, with their back end for devices and image
+files. Both use libapfs.
+
+- **`newfs_apfs`** writes what macOS writes: the same geometry (B.7), objects, identifiers and flags,
+  and two checkpoints. It uses the write core: an empty container is laid down as checkpoint 1,
+  and the volume is the first transaction. Options that we cannot honour (encryption) are refused with a
+  message.
+- **The checker** is `Commands/apfs_cmds/check`: a library with a callback for its messages, used by
+  `fsck_apfs` and the tests. It verifies each object, then what they say of each other: owners
+  and counts of extents, links, names and hashes, sizes, sibling records, the object map
+  against the trees, and every block of the space manager against all users.
+- It uses the readers of libapfs, so a fault there could hide from it. `Tests/host/apfs_crash/inspect.c`
+  shares no code with either and stays the second opinion.
+- **A lost checkpoint.** Apple's tool can go back to an older checkpoint and exit 0 (probes 12, D.1). Ours
+  exits with the same code, and says on a line of its own which checkpoint was lost and which
+  one it checked.
+
+## 13. How it is proven
+
+- The volume operations against a model in memory: long random runs, each followed by reading
+  everything back, the checker, and `inspect.c`.
+- The crash suite with files in its workload, a cut at each barrier.
+- Every read, write, barrier and allocation fails once; the disk must hold the last checkpoint.
+- Fuzzing of records behind good checksums, through the operations that change them.
+- On macOS in CI: `fsck_apfs -n` and a mount of images that `newfs_apfs` made and images that the
+  model run and our kernel wrote.
+- In the guest, on 1 and 4 processors: many threads on the same files and directories, a restart, a
+  power cut, and the speeds.

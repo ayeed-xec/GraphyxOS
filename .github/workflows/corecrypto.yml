@@ -201,6 +201,11 @@ jobs:
             if [ -f "$log" ]; then cat "$log"; fi
           done
 
+      # What Apple's own tools print and how they exit, which ours have to match.
+      - name: Record Apple's newfs_apfs and fsck_apfs
+        if: runner.os == 'macOS' && always()
+        run: bash Tools/apfs/probe-tools.sh .scratch/apfs-tools
+
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
       # ASan and UBSan on every push in the Linux clang lane. The nightly
       # 24-hour run is apfs-nightly in apfs.yml.
