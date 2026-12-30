@@ -20,8 +20,6 @@ nil-uuid x86_64 checks \[empty compare:\(NSUUID \*\)nil\]
 nan-race any checks pthread_join.*right\[i\]
 memory any checks NSMallocException
 arm64-conversion x86_64 decimal-number ^(convert|bridge)
-arm64-conversion x86_64 decimal-number ^hash case=x
-arm64-conversion x86_64 decimal-number ^relate case=nan-
 arm64-conversion x86_64 decimal-number ^number-decimal case=double\(0x1p\+64,
 arm64-conversion x86_64 affine-transform ^hash
 arm64-conversion x86_64 checks (intValue|charValue|shortValue|unsignedIntValue|boolValue|hash)

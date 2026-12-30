@@ -341,6 +341,8 @@ static void comparing(void)
     CHECK([nan isEqual:nan] && [nan compare:number(@"-1e127")] == NSOrderedAscending);
     CHECK([one isEqual:@1] && [@1 isEqual:one] && [one hash] == [@1 hash]);
     CHECK([number(@"0.1") isEqualToNumber:@0.1] && [number(@"0.1") hash] == [@0.1 hash]);
+    CHECK([[NSDecimalNumber notANumber] isEqual:@(NAN)] && [@(NAN) isEqual:number(@"x")]);
+    CHECK([[NSDecimalNumber notANumber] hash] == [@(NAN) hash]);
     CHECK([@2 compare:one] == NSOrderedDescending && [one compare:@2] == NSOrderedAscending);
     CHECK(![one isEqual:nil] && ![one isEqual:@"1"]);
     CHECK([one compare:(NSNumber *)nil] == NSOrderedDescending);

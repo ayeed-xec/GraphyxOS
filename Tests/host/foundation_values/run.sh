@@ -33,7 +33,7 @@ failed=0
 inputs() {
 	case $1 in
 	checks) files=("$here/checks.m" "$userland"/foundation-{uuid,decimal,transform}.m) ;;
-	random | threads | speed) files=("$here/$1.m") ;;
+	random | threads | speed | memory) files=("$here/$1.m") ;;
 	*) files=("$root/Tests/probes/foundation/$1/main.m") ;;
 	esac
 	arc=-fno-objc-arc
@@ -45,11 +45,11 @@ build_ours() {
 	shift 2
 	mkdir -p "$dir"
 	ours=(-arch "$arch" -include "$here/ours.h" -I "$here/include" -fno-modules -g "$@")
-	for name in NSUUID NSAffineTransform NSDecimal NSDecimalNumber; do
+	for name in Allocation NSUUID NSAffineTransform NSDecimal NSDecimalNumber; do
 		"$compiler" "${ours[@]}" -Os -Wall -Wextra -Werror -Wno-objc-designated-initializers \
 			-c "$source_dir/$name.m" -o "$dir/$name.o"
 	done
-	"$compiler" "${ours[@]}" -Os -Wno-objc-protocol-method-implementation \
+	"$compiler" "${ours[@]}" -Os -DTEST_SUPPORT -Wno-objc-protocol-method-implementation \
 		-c "$here/support.m" -o "$dir/support.o"
 	"$compiler" -arch "$arch" -std=gnu11 -Os -g "$@" -c "$source_dir/Decimal.c" -o "$dir/Decimal.o"
 }
@@ -70,7 +70,7 @@ run_one() {
 	mkdir -p "$dir/work"
 	case $name in
 	random) set -- "${ROUNDS:-20000}" "${SEED:-1}" ;;
-	checks | threads | speed) set -- ;;
+	checks | threads | speed | memory) set -- ;;
 	*) set -- "$dir/work" ;;
 	esac
 	"$dir/$name" "$@" </dev/null >"$dir/$name.raw" 2>&1 || status=$?
@@ -175,6 +175,13 @@ for arch in "$@"; do
 		link_ours "$mine" checks
 		run_one "$mine" checks
 		grep -qx 'exit 0' "$mine/checks.txt" || failed=1
+		link_ours "$mine" memory
+		run_one "$mine" memory
+		grep 'memory:\|: failed' "$mine/memory.txt" || true
+		if ! grep -qx 'exit 0' "$mine/memory.txt"; then
+			echo "memory: FAILED, see $mine/memory.txt"
+			failed=1
+		fi
 		failures "$arch" harness "$mine/checks.txt"
 	done
 	echo "== $arch image checks that macOS fails"

@@ -23,7 +23,12 @@ if [ -z "$cc" ]; then
 	exit 1
 fi
 
-"$cc" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow -Wconversion \
+warnings=(-Wall -Wextra -Werror -Wshadow -Wconversion)
+if ! printf '#ifndef __clang__\n#error\n#endif\n' | "$cc" -x c -E - >/dev/null 2>&1; then
+	warnings+=(-Wno-maybe-uninitialized)
+fi
+
+"$cc" -std=gnu11 -O1 -g "${warnings[@]}" \
 	-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
 	-I "$root/Frameworks/Foundation/src" -o "$dir/test_decimal" \
 	"$root/Frameworks/Foundation/src/Decimal.c" \

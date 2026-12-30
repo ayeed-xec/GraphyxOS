@@ -628,6 +628,11 @@ static void check_text(void)
     free(separator);
 }
 
+static void expect_whole(const char *what, const Decimal *result)
+{
+    expect(result->length <= DECIMAL_WORDS && result->reserved == 0, what, result, result, result);
+}
+
 static void check_garbage(void)
 {
     union {
@@ -646,13 +651,25 @@ static void check_garbage(void)
         two.bytes[i] = (unsigned char)draw();
     }
     decimal_add(&result, &one.number, &two.number);
+    expect_whole("add", &result);
     decimal_subtract(&result, &one.number, &two.number);
+    expect_whole("subtract", &result);
     decimal_multiply(&result, &one.number, &two.number);
+    expect_whole("multiply", &result);
     decimal_divide(&result, &one.number, &two.number);
+    expect_whole("divide", &result);
     decimal_power(&result, &one.number, draw());
+    expect_whole("power", &result);
     decimal_scale(&result, &one.number, (int16_t)draw());
+    expect_whole("scale", &result);
+    decimal_scale(&result, &one.number, 0);
+    expect_whole("scale by 0", &result);
     decimal_round(&result, &one.number, (int64_t)draw(), (enum decimal_rounding)below(8));
+    expect_whole("round", &result);
+    decimal_round(&result, &one.number, below(300) - 150, (enum decimal_rounding)below(8));
+    expect_whole("round near", &result);
     decimal_copy(&result, &one.number);
+    expect_whole("copy", &result);
     decimal_compare(&one.number, &two.number);
     decimal_to_double(&one.number);
     decimal_to_int64(&one.number);
@@ -660,9 +677,19 @@ static void check_garbage(void)
     expect(decimal_to_text(&one.number, text) <= sizeof(text), "text of garbage", &one.number,
            &one.number, &one.number);
     result = decimal_from_double(real.number);
+    expect_whole("double", &result);
     result = decimal_from_digits(draw(), below(1000) - 500, below(2) != 0);
+    expect_whole("digits", &result);
+    result = decimal_from_integer(draw(), below(1000) - 500, below(2) != 0);
+    expect_whole("integer", &result);
+    result = one.number;
+    decimal_compact(&result);
+    expect_whole("compact", &result);
+    if (below(2) != 0)
+        two.number.exponent = one.number.exponent;
     decimal_normalize(&one.number, &two.number);
-    decimal_compact(&one.number);
+    expect_whole("normalize left", &one.number);
+    expect_whole("normalize right", &two.number);
 }
 
 static Decimal parse(const char *text)

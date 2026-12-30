@@ -7,6 +7,8 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <uuid/uuid.h>
 
 #define NSUUID OurNSUUID
@@ -73,10 +75,30 @@ CFHashCode CFHashBytes(UInt8 *bytes, CFIndex length);
 void _CFNumberGetContents(CFTypeRef number, _CFNumberContents *contents);
 Boolean _CFNumberContentsAreReal(const _CFNumberContents *contents);
 CFHashCode _CFNumberContentsHash(const _CFNumberContents *contents);
+id _NSCreateInstance(Class name);
 BOOL _NSGetDecimalSeparator(id locale, CFTypeRef *separator);
 void _NSRaise(NSString *name, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3)
     __attribute__((noreturn));
 CF_EXTERN_C_END
+
+extern long allocationsLeft;
+extern BOOL allocationFailed;
+
+void *TestCalloc(size_t count, size_t size);
+id TestCreateInstance(Class name, size_t extra);
+int TestSetSpecific(pthread_key_t key, const void *value);
+CFStringRef TestCreateWithBytes(CFAllocatorRef allocator, const UInt8 *bytes, CFIndex length,
+                                CFStringEncoding encoding, Boolean external);
+CFStringRef TestCreateWithCharacters(CFAllocatorRef allocator, const UniChar *units,
+                                     CFIndex length);
+
+#ifndef TEST_SUPPORT
+#define calloc TestCalloc
+#define class_createInstance TestCreateInstance
+#define pthread_setspecific TestSetSpecific
+#define CFStringCreateWithBytes TestCreateWithBytes
+#define CFStringCreateWithCharacters TestCreateWithCharacters
+#endif
 
 #define alarm(seconds) alarm((seconds) * 30)
 
