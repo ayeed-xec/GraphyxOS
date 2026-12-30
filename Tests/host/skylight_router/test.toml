@@ -3,5 +3,5 @@
 
 name = "skylight_router"
 kind = "script"
-run = "bash Tests/host/skylight_router/run.sh"
+run = "bash run.sh"
 expect = "skylight_router: 15982 checks, 0 failed"
