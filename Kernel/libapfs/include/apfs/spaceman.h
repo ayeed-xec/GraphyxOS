@@ -101,6 +101,10 @@ int apfs_spaceman_end(struct apfs_spaceman *sm, uint64_t *bitmap);
  * matches no checkpoint and can only be destroyed. */
 int apfs_spaceman_finish(struct apfs_spaceman *sm, uint64_t xid, uint64_t *next_oid, uint8_t **obj,
                          uint32_t *bytes);
+/* The blocks set aside for volumes, sm_fs_reserve_block_count, and how many of them their volumes
+ * have in use, sm_fs_reserve_alloc_count. The next finish writes what was set. */
+void apfs_spaceman_volume_reserve(const struct apfs_spaceman *sm, uint64_t *blocks, uint64_t *used);
+void apfs_spaceman_set_volume_reserve(struct apfs_spaceman *sm, uint64_t blocks, uint64_t used);
 /* The object id of a queue's tree in the last checkpoint, 0 when it has none. */
 uint64_t apfs_spaceman_queue_oid(const struct apfs_spaceman *sm, int pool);
 /* Restores a space manager from the spaceman_phys object read from a

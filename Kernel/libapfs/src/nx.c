@@ -172,7 +172,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
             uint8_t *obuf = objbuf;
             int rc;
 
-            if (emsize == 0 || emsize % block_size != 0)
+            if (emsize == 0 || emsize % block_size != 0 || emsize / block_size > nx->xp_data_blocks)
                 return APFS_ERR_CORRUPT;
             if (emsize > NX_MAX_SPACEMAN_BYTES)
                 return APFS_ERR_UNSUPPORTED;

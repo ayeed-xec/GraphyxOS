@@ -65,6 +65,7 @@ int apfs_txn_commit(struct apfs_txn *t);
  * of a volume, are the caller's to restore. */
 void apfs_txn_abort(struct apfs_txn *t);
 uint64_t apfs_txn_xid(const struct apfs_txn *t);
+struct apfs_host *apfs_txn_host(struct apfs_txn *t);
 /* The first error that makes this transaction fail to commit, or APFS_ERR_OK. */
 int apfs_txn_error(const struct apfs_txn *t);
 
@@ -84,6 +85,12 @@ int apfs_txn_set_object(struct apfs_txn *t, uint64_t oid, uint32_t size, const v
                         uint64_t *paddr_out);
 /* Removes a virtual object of the container and frees its bytes. */
 int apfs_txn_delete_object(struct apfs_txn *t, uint64_t oid);
+
+/* Enters a volume, whose superblock is the virtual object oid, in the container superblock, and
+ * sets blocks aside that no other volume may have. *index is the place that it got. Fails with
+ * APFS_ERR_OVERFLOW when every place is taken, and with APFS_ERR_NOSPACE when the blocks that are
+ * free do not cover all that is set aside. */
+int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint32_t *index);
 
 /* The store for the nodes of physical trees, such as those of object maps. Valid until the
  * transaction ends. */

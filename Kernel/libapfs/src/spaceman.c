@@ -1897,6 +1897,18 @@ static void name_queue_tree(struct apfs_spaceman *sm, const struct sm_queue *q, 
         apfs_put_le64(sm->obj + at, (*next_oid)++);
 }
 
+void apfs_spaceman_volume_reserve(const struct apfs_spaceman *sm, uint64_t *blocks, uint64_t *used)
+{
+    *blocks = apfs_le64(sm->obj + 184);
+    *used = apfs_le64(sm->obj + 192);
+}
+
+void apfs_spaceman_set_volume_reserve(struct apfs_spaceman *sm, uint64_t blocks, uint64_t used)
+{
+    apfs_put_le64(sm->obj + 184, blocks);
+    apfs_put_le64(sm->obj + 192, used);
+}
+
 uint64_t apfs_spaceman_queue_oid(const struct apfs_spaceman *sm, int pool)
 {
     return sm == NULL ? 0 : apfs_le64(sm->obj + (pool ? 208 : 248));
