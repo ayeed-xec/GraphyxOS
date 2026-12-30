@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Build the I/O Kit families the disk stack stands on (ADR-201), from Apple's
-# published sources: IOPCIFamily.kext and IOStorageFamily.kext. A family has two
-# products, the kext and the headers its drivers include, so <out> holds
+# Build the I/O Kit families the disk and network stacks stand on (ADR-201,
+# ADR-380), from Apple's published sources: IOPCIFamily.kext, IOStorageFamily.kext
+# and IONetworkingFamily.kext. A family has two products, the kext and the
+# headers its drivers include, so <out> holds
 #
-#   IOPCIFamily.kext  IOStorageFamily.kext
-#   include/          IOKit/pci, IOKit/storage and what iig writes of the
-#                     DriverKit classes; a driver passes it as --include-first
+#   IOPCIFamily.kext  IOStorageFamily.kext  IONetworkingFamily.kext
+#   include/          IOKit/pci, IOKit/storage, IOKit/network and what iig
+#                     writes of the DriverKit classes; a driver passes it as
+#                     --include-first
 #
 # <out> is new for each run.
 
@@ -42,9 +44,11 @@ out=$(cd "$out" && pwd -P)
 # The build works on copies: IOPCIFamily takes a patch series.
 pci=$out/src/IOPCIFamily
 storage=$out/src/IOStorageFamily
+networking=$out/src/IONetworkingFamily
 mkdir -p "$out/src"
 cp -R Kernel/Extensions/IOPCIFamily "$pci"
 cp -R Kernel/Extensions/IOStorageFamily "$storage"
+cp -R Kernel/Extensions/IONetworkingFamily "$networking"
 while read -r entry; do
     case $entry in
         '' | '#'*) continue ;;
@@ -54,9 +58,10 @@ done <Manifests/IOPCIFamily/patches/series
 
 # The headers, under the names Apple's projects install them.
 include=$out/include
-mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,BlockStorageDeviceDriverKit}
+mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/network,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,BlockStorageDeviceDriverKit}
 cp "$pci"/IOKit/pci/*.h "$include/IOKit/pci/"
 cp "$storage"/*.h "$include/IOKit/storage/"
+cp "$networking"/*.h "$include/IOKit/network/"
 # xnu exports this one to families only, not in Kernel.framework.
 cp "$xnu_src/iokit/IOKit/perfcontrol/IOPerfControl.h" "$include/IOKit/perfcontrol/"
 # Apple's Kernel.framework has AvailabilityVersions' headers too
@@ -81,6 +86,14 @@ interface BlockStorageDeviceDriverKit "$storage/BlockStorageDeviceDriverKit/IOUs
 
 # IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
 clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
+# IONetworkingFamily's Info.plist keeps Xcode's bundle identifier placeholder.
+dollar='$'
+placeholder="${dollar}(PRODUCT_BUNDLE_IDENTIFIER)"
+: > "$out/src/IONetworkingFamily.plist"
+while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "${line//"$placeholder"/com.apple.iokit.IONetworkingFamily}" \
+        >> "$out/src/IONetworkingFamily.plist"
+done < "$networking/Info.plist"
 
 common=(--arch "$arch" --kernel-framework "$kframework" --xnu-src "$xnu_src" --private-first --vendored --no-module
     --include-first "$include" --cflag -Wno-inconsistent-missing-override --cflag -Wno-availability)
@@ -93,3 +106,6 @@ FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$storage" --include-first
     --include-first "$include/BlockStorageDeviceDriverKit" \
     --source "$out/src/IOUserBlockStorageDevice.iig.cpp" \
     --plist "$out/src/IOStorageFamily.plist" --out "$out/IOStorageFamily.kext"
+FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --cflag -D__PRIVATE_SPI__ \
+    --src "$networking" --include-first "$networking" \
+    --plist "$out/src/IONetworkingFamily.plist" --out "$out/IONetworkingFamily.kext"
