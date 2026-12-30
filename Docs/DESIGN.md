@@ -191,7 +191,7 @@ graphyx/
 │                                 stage their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
-│   └── configd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
+│   └── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/

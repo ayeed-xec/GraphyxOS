@@ -44,9 +44,9 @@ fn may_depend(from: &str, to: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// A framework or a command compiles against SDK headers installed by the
-/// kernel (`sys/_types`, Mach) from a header-only component (ADR-182, ADR-190, ADR-200).
-/// Kernel code and libraries stay fenced.
+/// A framework, command or server compiles against SDK headers installed by the
+/// kernel (`sys/_types`, Mach) from a header-only component (ADR-182, ADR-190,
+/// ADR-200, ADR-251). Kernel code and libraries stay fenced.
 fn header_dependency(
     from_layer: &str,
     dep_layer: &str,
@@ -55,7 +55,7 @@ fn header_dependency(
     dep_has_libs: bool,
     dep_has_install_list: bool,
 ) -> bool {
-    (from_layer == "frameworks" || from_layer == "commands")
+    (from_layer == "frameworks" || from_layer == "commands" || from_layer == "server")
         && dep_layer == "kernel"
         && dep_kind == "data"
         && !dep_compiles
@@ -311,6 +311,25 @@ mod tests {
         ));
         assert!(!header_dependency(
             "commands", "kernel", "dylib", false, false, true
+        ));
+    }
+
+    #[test]
+    fn servers_may_depend_on_kernel_header_only_components() {
+        assert!(header_dependency(
+            "server", "kernel", "data", false, false, true
+        ));
+        assert!(!header_dependency(
+            "server", "kernel", "data", true, false, true
+        ));
+        assert!(!header_dependency(
+            "server", "kernel", "dylib", false, false, true
+        ));
+        assert!(!header_dependency(
+            "server", "kernel", "data", false, true, true
+        ));
+        assert!(!header_dependency(
+            "server", "kernel", "data", false, false, false
         ));
     }
 

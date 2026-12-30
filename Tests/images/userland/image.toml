@@ -56,6 +56,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/corefoundation" = "test-corefoundation"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
+"/bin/stress"     = "test-stress"
 "/bin/en0"        = "test-en0"
 "/bin/en0-denied" = "test-en0-denied"
 
