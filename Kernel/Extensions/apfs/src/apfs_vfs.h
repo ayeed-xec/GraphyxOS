@@ -79,6 +79,7 @@ struct apfs_mounted {
     bool gate_closed;       /* a commit is waiting for the holders, or being written */
     bool commit_barrier;    /* the next commit writes the device's cache in any case */
     uint64_t commits_begun; /* so that all who wait share the one that begins after their call */
+    uint64_t commit_failed; /* the last of them that did not get everything to the disk */
 
     lck_mtx_t *node_lock;
     struct apfs_node_list *nodes;
@@ -95,6 +96,9 @@ struct apfs_mounted {
     /* When the changes are written that nobody has asked for, in ns of uptime. */
     uint64_t changed_due;
     uint64_t mapped_due;
+
+    atomic_bool closing; /* it becomes read-only: nobody opens a file to write any more, */
+    bool frozen;         /* and then no contents get blocks; under core_lock */
 
     atomic_bool stopped; /* an error came between a change and the disk (ADR-218) */
 };
@@ -140,7 +144,8 @@ struct apfs_node {
 
     atomic_bool all_dirty; /* any page may have to be written */
     atomic_int write_error;
-    uint32_t writing; /* pages on their way to the disk, under gate_lock */
+    atomic_uint turned_away; /* counts pages that the pager gave back to be tried again */
+    uint32_t writing;        /* pages on their way to the disk, under gate_lock */
 };
 
 /* apfs_node.state */

@@ -174,8 +174,9 @@ int apfs_commit(struct apfs_mounted *m, bool barrier)
     while (m->gate_closed)
         msleep(&m->gate_closed, m->gate_lock, PINOD, "apfs_commit", NULL);
     if (m->commits_begun >= wanted) {
+        error = m->commit_failed >= wanted || atomic_load(&m->stopped) ? EIO : 0;
         lck_mtx_unlock(m->gate_lock);
-        return atomic_load(&m->stopped) ? EIO : 0;
+        return error;
     }
     m->commits_begun++;
     m->gate_closed = true;
@@ -197,12 +198,14 @@ int apfs_commit(struct apfs_mounted *m, bool barrier)
     }
     lck_mtx_unlock(m->core_lock);
 
+    if (rc != APFS_ERR_OK || atomic_load(&m->stopped))
+        error = EIO;
     lck_mtx_lock(m->gate_lock);
+    if (error != 0)
+        m->commit_failed = m->commits_begun;
     m->gate_closed = false;
     wakeup(&m->gate_closed);
     lck_mtx_unlock(m->gate_lock);
-    if (rc != APFS_ERR_OK || atomic_load(&m->stopped))
-        error = EIO;
     return error;
 }
 

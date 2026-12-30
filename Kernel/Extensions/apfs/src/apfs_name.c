@@ -28,6 +28,7 @@
 /* A position in a directory: "." and "..", and then those of the core. */
 #define DIR_DOTDOT 1ull
 #define DIR_ENTRIES 2ull
+#define NAME_MOVED 1 /* beside the errors of the core: a name leads to another file by now */
 
 /* ---- Finding ---- */
 
@@ -416,7 +417,9 @@ static void victim_end(struct victim *v)
         vnode_recycle(v->vp);
 }
 
-/* Whether the name still is the vnode's that the VFS found by it. With core_lock held. */
+/* Whether the name still is the vnode's that the VFS found by it. With core_lock held. It does not
+ * exist any more, or it is another file's by now: only the VFS can say whether the caller may do to
+ * that one what it wanted. */
 static int name_check(vnode_t dvp, const struct componentname *cnp, vnode_t vp)
 {
     struct apfs_drec record;
@@ -424,7 +427,7 @@ static int name_check(vnode_t dvp, const struct componentname *cnp, vnode_t vp)
 
     if (rc == APFS_ERR_NOTFOUND || (rc == APFS_ERR_OK && record.file_id != apfs_node_of(vp)->ino)) {
         cache_purge(vp);
-        return APFS_ERR_NOTFOUND;
+        return rc == APFS_ERR_OK ? NAME_MOVED : APFS_ERR_NOTFOUND;
     }
     return rc;
 }
@@ -456,6 +459,8 @@ static int name_remove(vnode_t dvp, struct componentname *cnp, vnode_t vp)
             victim_unnamed(&v, left);
             directory_changed(dvp, false);
         }
+        if (rc == NAME_MOVED)
+            rc = APFS_ERR_NOTFOUND; /* what the caller meant is gone */
         error = apfs_change_end(m, rc);
     }
     victim_end(&v);
@@ -504,10 +509,12 @@ static int target_check(const struct move *r)
             ? r->to_vp == NULLVP && !removed(apfs_node_of(r->to_dvp))
             : r->to_vp != NULLVP && record.file_id == apfs_node_of(r->to_vp)->ino)
         return APFS_ERR_OK;
-    /* It has another file, or none, since the caller's rights to it were checked. */
     if (r->to_vp != NULLVP)
         cache_purge(r->to_vp);
-    return rc == APFS_ERR_OK && (r->flags & APFS_RENAME_EXCL) ? APFS_ERR_EXIST : APFS_ERR_NOTFOUND;
+    if (rc == APFS_ERR_OK && (r->flags & APFS_RENAME_EXCL))
+        return APFS_ERR_EXIST;
+    /* It has another file, or none, since the caller's rights to it were checked. */
+    return removed(apfs_node_of(r->to_dvp)) ? APFS_ERR_NOTFOUND : NAME_MOVED;
 }
 
 static int move(const struct move *r)
@@ -557,7 +564,9 @@ static int move(const struct move *r)
             directory_changed(r->from_dvp, true);
             directory_changed(r->to_dvp, true);
         }
-        error = apfs_change_end(m, rc);
+        error = apfs_change_end(m, rc == NAME_MOVED ? APFS_ERR_OK : rc);
+        if (rc == NAME_MOVED)
+            error = ERECYCLE; /* the VFS looks both names up again */
         if (misnamed)
             error = EILSEQ;
     }

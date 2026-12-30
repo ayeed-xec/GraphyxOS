@@ -269,35 +269,62 @@ static int rights_forget(vnode_t vp, __unused void *arg)
     return VNODE_RETURNED;
 }
 
+static int mapping_look(vnode_t vp, void *arg)
+{
+    bool *found = arg;
+
+    *found |= vnode_isreg(vp) && ubc_is_mapped_writable(vp);
+    return *found ? VNODE_RETURNED_DONE : VNODE_RETURNED;
+}
+
 /*
- * From reading and writing to reading only. Files that are open for writing are in the way, unless
- * the caller forces them. The VFS has set the flag already, which would turn the last pages away.
+ * From reading and writing to reading only. Files that are open or mapped for writing are in the
+ * way, unless the caller forces them. The VFS has set the flag already, which would turn the last
+ * pages away.
  */
 static int downgrade(struct apfs_mounted *m, bool force)
 {
     mount_t mp = m->mp;
+    bool mapped = false;
     int error;
     int rc;
+    int closed;
 
+    atomic_store(&m->closing, true);
     vfs_clearflags(mp, MNT_RDONLY);
     (void)apfs_sync_all(m);
     apfs_worker_pause(m);
     error = vflush(mp, NULLVP, WRITECLOSE | (force ? FORCECLOSE : 0));
+    /* A mapping outlives the file that it was made through. */
+    if (error == 0 && !force) {
+        (void)vnode_iterate(mp, 0, mapping_look, &mapped);
+        error = mapped ? EBUSY : 0;
+    }
     if (error == 0)
         error = apfs_sync_all(m);
     if (error != 0 && !(force && atomic_load(&m->stopped))) {
         apfs_worker_resume(m);
         vfs_setflags(mp, MNT_RDONLY);
+        atomic_store(&m->closing, false);
         return error;
     }
     apfs_worker_stop(m);
     apfs_removed_reap(m);
+    /* Contents that have got their blocks are written, and no others get any. */
+    lck_mtx_lock(m->core_lock);
+    m->frozen = true;
+    lck_mtx_unlock(m->core_lock);
+    (void)apfs_commit(m, true);
     lck_mtx_lock(m->core_lock);
     vfs_setflags(mp, MNT_RDONLY);
-    rc = volume_close(m);
-    if (rc == APFS_ERR_OK || force)
-        rc = volume_open(m, false);
+    closed = volume_close(m);
+    /* In any case it can be read, as it is on the disk. */
+    rc = volume_open(m, false);
+    if (closed != APFS_ERR_OK && !force)
+        rc = closed;
+    m->frozen = false;
     lck_mtx_unlock(m->core_lock);
+    atomic_store(&m->closing, false);
     (void)vnode_iterate(mp, 0, rights_forget, NULL);
     return apfs_errno(rc);
 }

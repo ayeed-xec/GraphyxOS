@@ -66,6 +66,24 @@ access_times() {
 }
 access_times
 
+# What becomes of a compressed file whose resource fork somebody sets: ours is decompressed first
+# (read-write.md, 7). It judges nothing either.
+compressed_forks() {
+	local d=$dir/compressed name
+	mkdir "$d"
+	yes "a line that comes again and again" | head -c 200000 >"$d/plain" || true
+	for name in fork header; do ditto --hfsCompression "$d/plain" "$d/$name"; done
+	stat -f 'compressed: before: flags %Xf blocks %b' "$d/fork"
+	echo "compressed: set the fork: $(xattr -w com.apple.ResourceFork hello "$d/fork" 2>&1 || echo refused)"
+	echo "compressed: set the header: $(xattr -w com.apple.decmpfs hello "$d/header" 2>&1 || echo refused)"
+	for name in fork header; do
+		stat -f "compressed: $name: flags %Xf blocks %b size %z" "$d/$name"
+		cmp "$d/plain" "$d/$name" && echo "compressed: $name: the contents are the same"
+		echo "compressed: $name: attributes $(xattr "$d/$name" | tr '\n' ' ')"
+	done
+}
+compressed_forks || true
+
 bad=0
 seen=0
 for packed in "$images"/*.raw.gz; do

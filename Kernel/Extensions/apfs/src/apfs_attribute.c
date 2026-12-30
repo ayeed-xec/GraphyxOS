@@ -322,9 +322,12 @@ int apfs_vnop_getxattr(struct vnop_getxattr_args *ap)
         error = apfs_volume_readxattr(&m->volume, node->ino, ap->a_name, strlen(ap->a_name), offset,
                                       buffer, want, &got, &size);
         lck_mtx_unlock(m->core_lock);
+        if (error == APFS_ERR_NOTFOUND || (error == APFS_ERR_OK && got == 0)) {
+            /* It was removed, or became shorter, since its size was asked for. */
+            error = error == APFS_ERR_OK ? 0 : ENOATTR;
+            break;
+        }
         error = apfs_errno(error);
-        if (error == 0 && got == 0)
-            error = EIO;
         if (error == 0)
             error = uiomove((const char *)buffer, (int)got, ap->a_uio);
         offset += got;
@@ -340,6 +343,7 @@ struct attribute_list {
     char *names; /* NULL while the list is measured */
     size_t size;
     size_t used;
+    bool more; /* than there was when it was measured */
 };
 
 static int attribute_add(const char *name, uint32_t length, void *arg)
@@ -354,8 +358,10 @@ static int attribute_add(const char *name, uint32_t length, void *arg)
     if (attribute_hidden(l->vp, l->compressed, own, l->options) || xattr_protected(own))
         return 0;
     if (l->names != NULL) {
-        if (length + 1 > l->size - l->used)
-            return APFS_ERR_CORRUPT;
+        if (length + 1 > l->size - l->used) {
+            l->more = true;
+            return 1;
+        }
         memcpy(l->names + l->used, own, length + 1);
     }
     l->used += length + 1;
@@ -373,31 +379,39 @@ int apfs_vnop_listxattr(struct vnop_listxattr_args *ap)
     };
     int error;
 
-    lck_mtx_lock(m->core_lock);
-    error = apfs_volume_listxattr(&m->volume, node->ino, attribute_add, &l);
-    lck_mtx_unlock(m->core_lock);
-    if (error != APFS_ERR_OK)
-        return apfs_errno(error);
-    if (ap->a_uio == NULL) {
-        *ap->a_size = l.used;
-        return 0;
-    }
-    if (l.used == 0)
-        return 0;
-    if ((user_ssize_t)l.used > uio_resid(ap->a_uio))
-        return ERANGE;
-    l.size = l.used;
-    l.used = 0;
-    l.names = IOMallocZeroData(l.size);
-    if (l.names == NULL)
-        return ENOMEM;
-    lck_mtx_lock(m->core_lock);
-    error = apfs_volume_listxattr(&m->volume, node->ino, attribute_add, &l);
-    lck_mtx_unlock(m->core_lock);
-    error = apfs_errno(error);
-    if (error == 0)
-        error = uiomove(l.names, (int)l.used, ap->a_uio);
-    IOFreeData(l.names, l.size);
+    /* The names are measured and then collected, again when there are more by then. */
+    do {
+        l.names = NULL;
+        l.used = 0;
+        l.more = false;
+        lck_mtx_lock(m->core_lock);
+        error = apfs_volume_listxattr(&m->volume, node->ino, attribute_add, &l);
+        lck_mtx_unlock(m->core_lock);
+        if (error != APFS_ERR_OK)
+            return apfs_errno(error);
+        if (ap->a_uio == NULL) {
+            *ap->a_size = l.used;
+            return 0;
+        }
+        if (l.used == 0)
+            return 0;
+        if ((user_ssize_t)l.used > uio_resid(ap->a_uio))
+            return ERANGE;
+        l.size = l.used;
+        l.used = 0;
+        l.names = IOMallocZeroData(l.size);
+        if (l.names == NULL)
+            return ENOMEM;
+        lck_mtx_lock(m->core_lock);
+        error = apfs_volume_listxattr(&m->volume, node->ino, attribute_add, &l);
+        lck_mtx_unlock(m->core_lock);
+        if (!l.more) {
+            error = apfs_errno(error);
+            if (error == 0)
+                error = uiomove(l.names, (int)l.used, ap->a_uio);
+        }
+        IOFreeData(l.names, l.size);
+    } while (l.more);
     return error;
 }
 
@@ -463,6 +477,15 @@ int apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
     /* That one is where a link leads. */
     if (strcmp(ap->a_name, APFS_SYMLINK_XATTR) == 0)
         return EPERM;
+    /* What a compressed file is made of makes room for the caller's own, as in Apple's HFS. */
+    if (node->data != NULL &&
+        attribute_hidden(ap->a_vp, apfs_node_compressed(node), ap->a_name, 0)) {
+        lck_rw_lock_exclusive(node->data);
+        error = node->gone ? ENOENT : apfs_file_expand(node);
+        lck_rw_unlock_exclusive(node->data);
+        if (error != 0)
+            return error;
+    }
     if (strcmp(ap->a_name, XATTR_RESOURCEFORK_NAME) == 0) {
         if (!vnode_isreg(ap->a_vp))
             return EPERM;

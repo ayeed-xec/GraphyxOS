@@ -445,6 +445,28 @@ static void check_contents(void)
     check("and is gone", get_status(VOLUME "/contents"), -NOENT);
 }
 
+/* A write whose memory ends early takes no blocks for what it did not write. */
+static void check_bad_memory(void)
+{
+    const long fd = open_file(VOLUME "/sparse", O_RDWR | O_CREAT);
+    const long at =
+        trap(SYS_mmap, 0, 131072, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    long got;
+
+    check("a file that is all hole", trap(SYS_ftruncate, fd, 64 * MIB, 0, 0, 0, 0), 0);
+    fill((u8 *)at, 7, 0, 65536);
+    trap(SYS_munmap, at + 65536, 65536, 0, 0, 0, 0);
+    got = write_at(fd, (const void *)at, MIB, 0);
+    check("a write from memory that ends", got == 65536 || got == -FAULT, 1);
+    trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+    check("takes no blocks for the rest", st.blocks <= 65536 / 512, 1);
+    if (got > 0)
+        check("and has what was there", read_range(fd, 7, 0, (u64)got), 0);
+    trap(SYS_munmap, at, 65536, 0, 0, 0, 0);
+    close_file(fd);
+    check("that file goes", call1(SYS_unlink, VOLUME "/sparse"), 0);
+}
+
 static void check_space(void)
 {
     struct preallocation more = {4, 3, 0, 4 * MIB, 0}; /* F_ALLOCATEALL, F_PEOFPOSMODE */
@@ -481,6 +503,8 @@ static void check_space(void)
     more.length = 1ll << 40;
     check("F_PREALLOCATE of more than there is", control(fd, F_PREALLOCATE, &more), -NOSPC);
     close_file(fd);
+
+    check_bad_memory();
 
     /* Until the volume is full, and a little further. */
     fill(buffer, 6, 0, MIB);
@@ -673,7 +697,13 @@ static void check_attributes(void)
     check("shows as hidden", st.flags, UF_HIDDEN);
     check("it goes", trap(SYS_removexattr, P(name), P("com.apple.FinderInfo"), 0, 0, 0, 0), 0);
     get_status(name);
-    check("and so does that", st.flags, 0);
+    check("and it stays hidden (probes H.4)", st.flags, UF_HIDDEN);
+    trap(SYS_setxattr, P(name), P("com.apple.FinderInfo"), P(buffer), 32, 0, 0);
+    check("chflags nohidden", call2(SYS_chflags, name, 0), 0);
+    get_status(name);
+    check("shows it", st.flags, 0);
+    check("and clears what the Finder information said",
+          trap(SYS_getxattr, P(name), P("com.apple.FinderInfo"), P(buffer), 32, 0, 0), -NOATTR);
 
     fd = open_file(name, O_RDWR);
     write_range(fd, 20, 0, 1000, 1000);
@@ -883,6 +913,43 @@ static long in_one_file(int me)
     return wrong;
 }
 
+/* All of them put their own file in the place of the same one, which is never away. */
+static long replace_one(int me)
+{
+    char mine[64];
+    long wrong = 0;
+
+    path(mine, SHARED, "/mine ", (u64)me);
+    for (int i = 0; i < 200; i++) {
+        wrong += make_file(mine, 42, 3000) != 0;
+        wrong += call2(SYS_rename, mine, SHARED "/target") != 0;
+        wrong += check_file(SHARED "/target", 42, 3000) != 0;
+    }
+    return wrong;
+}
+
+/* One writes at the end, and the others send it to the disk and look for holes, of which it has
+ * none. */
+static long grow_and_look(int me)
+{
+    const long fd = open_file(SHARED "/grows", O_RDWR | O_CREAT);
+    long wrong = 0;
+
+    for (u64 i = 0; i < 300 && fd >= 0; i++) {
+        if (me == 0) {
+            wrong += write_range(fd, 43, i * 30000, (i + 1) * 30000, 30000) != 0;
+            continue;
+        }
+        if (me == 1)
+            wrong += trap(SYS_fsync, fd, 0, 0, 0, 0, 0) != 0;
+        trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
+        if (st.size != 0)
+            wrong += trap(SYS_lseek, fd, 0, SEEK_HOLE, 0, 0, 0) < st.size;
+    }
+    close_file(fd);
+    return fd < 0 ? fd : wrong;
+}
+
 static void check_together(void)
 {
     call2(SYS_mkdir, SHARED, (void *)0755);
@@ -892,6 +959,8 @@ static void check_together(void)
     check("four in one file", in_parallel(4, in_one_file), 0);
     check("which is whole", check_file(SHARED "/file", 41, 4000000), 0);
     check("six on the same names", in_parallel(6, on_the_same_names), 0);
+    check("four replace one file", in_parallel(4, replace_one), 0);
+    check("three look for holes in a file that grows", in_parallel(4, grow_and_look), 0);
 }
 
 /* ---- Speed ---- */
@@ -1165,6 +1234,7 @@ static void check_cut(void)
 static void check_mounts(void)
 {
     long fd;
+    long at;
 
     check("the volume is mounted read-only", mount_volume(MNT_RDONLY), 0);
     check("nothing can be made on it", open_file(VOLUME "/x", O_RDWR | O_CREAT), -ROFS);
@@ -1173,7 +1243,12 @@ static void check_mounts(void)
     fd = open_file(VOLUME "/x", O_RDWR);
     check("mount -u -r with a file open for writing", mount_volume(MNT_UPDATE | MNT_RDONLY), -BUSY);
     check("which goes on", write_range(fd, 1, 5000, 9000, 4000), 0);
+    at = trap(SYS_mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close_file(fd);
+    check("mount -u -r with a file mapped for writing", mount_volume(MNT_UPDATE | MNT_RDONLY),
+          -BUSY);
+    *(volatile u8 *)at = byte_of(1, 0);
+    trap(SYS_munmap, at, 4096, 0, 0, 0, 0);
     check("mount -u -r", mount_volume(MNT_UPDATE | MNT_RDONLY), 0);
     check("the file is there", check_file(VOLUME "/x", 1, 9000), 0);
     check("it cannot be written to", open_file(VOLUME "/x", O_RDWR), -ROFS);
