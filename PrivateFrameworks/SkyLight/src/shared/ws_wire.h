@@ -139,7 +139,7 @@ struct ws_message {
         struct {
             uint16_t version;
             ws_client_id client;
-            uint32_t epoch; // changes when the server restarts
+            uint32_t epoch;                    // changes when the server restarts
             uint8_t token[WS_WIRE_TOKEN_SIZE]; // of this connection: unguessable, and
                                                // what a later HELLO presents back
         } welcome;
