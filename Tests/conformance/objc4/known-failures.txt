@@ -8,38 +8,18 @@
 # The run fails when a test that is not here fails or runs in no configuration, and when
 # a test that `fails` passes. A test that is `not-run` has to build.
 
-# Foundation and CoreFoundation, which are later stages.
-02-concurrentcat                all    fails    it needs Foundation
-04-load-image-notification      all    fails    it needs Foundation
-05-load-image-notification2     all    fails    it needs Foundation
-06-ARCLayoutsWithoutWeak        all    fails    it needs Foundation
-ARCLayouts                      all    fails    it needs Foundation
-accessors                       all    fails    it needs Foundation
-applescriptobjc                 all    fails    it loads AppleScriptObjC.framework
-blocksAsImps                    all    fails    it needs Foundation
-cacheflush-constant             all    fails    it needs Foundation
-foreach                         all    fails    it needs Foundation
-initializeVersusWeak            all    fails    it needs Foundation
-literals                        all    fails    it needs Foundation
-nonpointerisa                   all    fails    it needs Foundation
-nscdtors                        all    fails    it needs Foundation
-nsexc                           all    fails    it needs Foundation
-osVersion                       all    fails    it needs Foundation
-preAttachedCategories           all    fails    it needs Foundation
-release-workaround              x86_64 fails    it needs Foundation
-rr-autorelease                  all    fails    it needs Foundation
-rr-autorelease-stacklogging     all    fails    it needs Foundation
-rr-nsautorelease                all    fails    it needs Foundation
-rr-sidetable                    x86_64 fails    it needs Foundation
-subscripting                    all    fails    it needs Foundation
-supported-inline-refcnt         all    fails    it needs Foundation
-swiftobject-no-custom-core      all    fails    it needs Foundation
-taggedNSPointers                all    fails    it needs Foundation
-unexpectedBuildOutput           all    fails    it needs Foundation
-uniquelyref                     all    fails    it needs Foundation
-unload                          all    fails    it needs Foundation
-unrealizedClassSafety           all    fails    it needs Foundation
-realizedClassGenerationCount    all    fails    it needs Foundation
+# What Foundation does not have yet (Docs/spec/Foundation.md names the phases).
+02-concurrentcat                all    fails    it needs key-value observing, which Foundation has not yet (F2)
+applescriptobjc                 all    fails    it needs NSBundle, which Foundation has not yet (F4), and AppleScriptObjC.framework
+initializeVersusWeak            all    fails    it needs key-value observing, which Foundation has not yet (F2)
+literals                        all    fails    it needs NSJSONSerialization, which Foundation has not yet (F4)
+osVersion                       all    fails    it needs NSProcessInfo, which Foundation has not yet (F6)
+rr-autorelease                  all    fails    it needs NSThread, which Foundation has not yet (F6)
+rr-autorelease-stacklogging     all    fails    it needs NSThread, which Foundation has not yet (F6)
+rr-nsautorelease                all    fails    it needs NSThread, which Foundation has not yet (F6)
+swiftobject-no-custom-core      all    fails    it needs the Swift runtime, a later stage
+unexpectedBuildOutput           all    fails    it needs NSFileManager, which Foundation has not yet (F4)
+realizedClassGenerationCount    all    fails    it needs NSFileManager, which Foundation has not yet (F4)
 
 # What is not in the published sources of Apple, or not in our toolchain.
 duplicatedClasses               all    fails    it loads WebKit.framework, which GRAPHYX does not have
