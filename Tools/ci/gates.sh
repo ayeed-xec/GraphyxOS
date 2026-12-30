@@ -418,9 +418,42 @@ build_userland() {
     }
     userland_cdhashes=()
     while read -r hash _; do
-        userland_cdhashes+=(--cdhash "$hash")
+        userland_cdhashes+=("$hash")
     done <"$userland/cdhashes"
     cp "$userland/root.img" "$boot_out/userland.img"
+
+    report=$("$FORGE" image -t "$arch-graphyx" launchd 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    launchd_root=${report##* Mach-O files, }
+    launchd_root=${launchd_root%/root.img}
+    [ -f "$launchd_root/root.img" ] || {
+        echo "error: forge image wrote no launchd image for $arch" >&2
+        exit 1
+    }
+    launchd_cdhashes=()
+    while read -r hash _; do
+        launchd_cdhashes+=("$hash")
+    done <"$launchd_root/cdhashes"
+    cp "$launchd_root/root.img" "$boot_out/launchd.img"
+}
+
+# tcsign refuses a list that names one cdhash twice, and the userland and
+# launchd images share dyld and the system libraries, so each hash both carry
+# is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
+trustcache_args() {
+    local hash
+    local -A seen=()
+    cdhash_args=()
+    for hash in "$@"; do
+        [ -n "$hash" ] || continue
+        [ -n "${seen[$hash]:-}" ] && continue
+        seen[$hash]=1
+        cdhash_args+=(--cdhash "$hash")
+    done
 }
 
 # Apple's tests of the Objective-C runtime (ADR-271), for Tests/boot/smoke-objc.sh:
@@ -449,7 +482,7 @@ build_objc_suite() {
     done
     while read -r hash _; do
         [ -z "${seen[$hash]:-}" ] || continue
-        userland_cdhashes+=(--cdhash "$hash")
+        userland_cdhashes+=("$hash")
     done <"$suite/cdhashes"
     cp "$suite/root.img" "$boot_out/objc-suite.img"
 }
@@ -555,10 +588,11 @@ FACTS
         sign_disk
         build_userland
         build_objc_suite
+        trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \
-            "${userland_cdhashes[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+        cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         printf '\001' | dd of="$tc_run/trustcache-tampered.img" bs=1 seek=84 conv=notrunc status=none
@@ -685,10 +719,11 @@ FACTS
         sign_disk
         build_userland
         build_objc_suite
+        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" --cdhash "$cdhash" \
-            --cdhash "$machipc_cdhash" --cdhash "$apfsroot_cdhash" --cdhash "$disk_cdhash" \
-            "${userland_cdhashes[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+        cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
         # Byte 84 is the first entry's hash type, 2 (SHA-256); 1 (SHA-1) is a

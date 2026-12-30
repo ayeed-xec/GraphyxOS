@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<dict>
+	<key>Label</key>
+	<string>org.graphyx.keys</string>
+	<key>Program</key>
+	<string>/bin/launchd-job</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/launchd-job</string>
+		<string>keys</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>LaunchOnlyOnce</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>GRAPH_TEST</key>
+		<string>merged</string>
+		<key>GRAPH_SECOND</key>
+		<string>two words</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>/private/tmp</string>
+	<key>RootDirectory</key>
+	<string>/</string>
+	<key>Umask</key>
+	<integer>23</integer>
+	<key>UserName</key>
+	<string>graphyx</string>
+	<key>GroupName</key>
+	<string>graphyx</string>
+	<key>InitGroups</key>
+	<true/>
+	<key>Nice</key>
+	<integer>5</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>20</integer>
+	</dict>
+	<key>HardResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>40</integer>
+	</dict>
+	<key>StandardInPath</key>
+	<string>/private/etc/launchd-stdin.txt</string>
+	<key>StandardOutPath</key>
+	<string>/private/tmp/keys.out</string>
+	<key>StandardErrorPath</key>
+	<string>/private/tmp/keys.err</string>
+</dict>
+</plist>

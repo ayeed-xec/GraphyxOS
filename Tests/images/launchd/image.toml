@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-launchd.sh: /sbin/launchd as process 1,
+# the launch daemons under /System/Library/LaunchDaemons, and the old test
+# init (Tests/images/userland/init.c) running as an ordinary job.
+volume     = "Launchd"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
+# program here names either.
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd"    = "launchd"
+"/bin/launchd-job" = "launchd-job"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/sbin/launchd-init" = "test-init"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+
+[directories]
+"/dev"               = "755"
+"/private/etc"       = "755"
+"/private/tmp"       = "1777"
+"/private/var/tmp"   = "1777"
+"/private/rootfs"    = "755"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+
+[files]
+"/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
+"/private/etc/passwd" = "launchd-job:gen/etc/passwd"
+"/private/etc/master.passwd" = "launchd-job:gen/etc/master.passwd"
+"/private/etc/group" = "launchd-job:gen/etc/group"
+"/private/etc/launchd-stdin.txt" = "launchd-job:gen/data/stdin.txt"

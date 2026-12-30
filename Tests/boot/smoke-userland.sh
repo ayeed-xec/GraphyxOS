@@ -83,11 +83,12 @@ for arch in "$@"; do
 	boot "$arch" \
 		'^BSD root: md0,' \
 		'^init: begin, process 1$' \
+		'^init: mount_tmpfs exited with 0$' \
 		'^hello: /bin/hello was started with 3 arguments$' \
 		'^init: hello exited with 0$' \
 		'^hello from GRAPHYX$' \
 		'^init: hello-cli exited with 0$' \
-		'^memory: 7 checks, 0 failed$' \
+		'^memory: 9 checks, 0 failed$' \
 		'^init: memory exited with 0$' \
 		'^threads: 16 checks, 0 failed$' \
 		'^init: threads exited with 0$' \
@@ -99,7 +100,6 @@ for arch in "$@"; do
 		'^init: processes exited with 0$' \
 		'^tmpfs: [0-9]+ checks, 0 failed$' \
 		'^init: tmpfs exited with 0$' \
-		'^init: mount_tmpfs exited with 0$' \
 		'^sh-ok$' \
 		'^init: sh exited with 0$' \
 		'^shell-edit: 8 checks, 0 failed$' \

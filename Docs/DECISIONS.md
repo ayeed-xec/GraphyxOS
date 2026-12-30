@@ -5341,6 +5341,123 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
 
+### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
+
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
+launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
+from about 2013, has no service domains, and its job execution depends on private Apple
+parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
+does not want to grow.
+
+- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
+  pages are a reference for behaviour only, next to public documentation and what macOS
+  does when observed. No code from it is copied into a file of ours. If code is ever
+  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
+  which file and why.
+- No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
+  macOS documents poorly is recorded by the read-only probe
+  `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
+  `pending-probe` until its results are back.
+- `libxpc` stays the only client library. The `launch_*`, `vproc_*` and
+  `os_transaction_*` calls a program needs are added to `Libraries/libxpc`, not to a new
+  library. launchd is the server side of `Libraries/libxpc/src/bootstrap_protocol.defs`,
+  generated from that same file by MIG; the protocol is never forked.
+- The daemon is split into a kernel-free core (state machines, plists, throttle and
+  calendar arithmetic, domains) and a thin platform shell (spawn, clock, ports, kqueue,
+  files), so the core runs under AddressSanitizer, UBSan, a fake clock and a fuzzer in
+  host tests.
+- No service name is special in code: boot steps are data. A missing kernel, libc or
+  libxpc capability is fixed in that component, never worked around in launchd.
+- Phases L0 to L6 each have their own branch `wp/launchd-<n>-<name>` and pull request;
+  the checklist is kept in `Docs/spec/launchd.md` so a new session continues from it.
+
+#### ADR-250, L1 addendum — job setup through `/usr/libexec/xpcproxy`
+
+**Accepted (2026-12-28).** launchd adds no posix_spawn attribute to xnu for
+RootDirectory, WorkingDirectory, resource limits, Nice or Umask. Every job
+starts as `/usr/libexec/xpcproxy`, which applies those steps and replaces
+itself with the job by `posix_spawn(POSIX_SPAWN_SETEXEC)`, keeping the pid.
+
+- Context: a job's spawn needs both kernel-carried state (process group,
+  signal defaults and mask, process type, resource coalition, registered
+  ports) and root-only process setup (root directory, working directory,
+  rlimits, nice, umask, stdio, groups, user). xnu already exposes the first
+  group through `spawn_private.h`. The second group is local setup that needs
+  root before the user is dropped.
+- Options compared:
+  1. Add one posix_spawn attribute per L1 key to xnu and libsyscall (the
+     original spec wording). Single-process spawn, but five new kernel structs,
+     exec-time validation, ABI additions and a kernel change for every L1 key.
+     Rejected.
+  2. Fork and apply the setup inside launchd itself. No descriptor protocol,
+     but launchd would carry `chroot` and rlimit changes in its own process
+     and could not drop privilege atomically before exec. Rejected.
+  3. Spawn a small root helper `/usr/libexec/xpcproxy` that applies the
+     root-only steps in order, drops root last and execs in place. Chosen; it
+     is also what macOS launchd does.
+- Decision: option 3. launchd creates one resource coalition in L1 (per-service
+  coalition in L5), passes it with `posix_spawnattr_setcoalition_np`, registers
+  the bootstrap port when launchd has one (`posix_spawnattr_set_registered_ports_np`;
+  the bootstrap namespace is L2), and sets PGID, signal defaults/mask, process
+  type and `POSIX_SPAWN_CLOEXEC_DEFAULT` on `/usr/libexec/xpcproxy`. The job
+  request travels on descriptor 3 (`JOBWIRE_FD`), the child end of a socketpair
+  marked close-on-exec by xpcproxy and read to EOF before any step. The wire
+  (`JOB1` frames, caps, step tags) is in `Docs/spec/launchd.md`.
+- Failure contract: xpcproxy applies RootDirectory, WorkingDirectory, hard
+  then soft limits, Nice, Umask, standard streams (root opens the log files),
+  groups, then user — root first, drop last — and on a failed step writes
+  `JOBFAIL <step> <errno>\n` on fd 3 and exits 127 without exec. On success fd 3
+  closes at exec, so launchd reads EOF (0 bytes). launchd therefore tells a
+  setup failure (non-empty record at reap) from the job's own exit (EOF); an
+  invalid record is REQUEST/EPROTO. A setup failure is delivered as
+  `EV_SPAWN_FAIL` with step and errno, logged as
+  `<label>: setup failed at <step>: <errno>`, and treated as a job that never
+  ran (pid/pgid cleared, run count undone, throttle or settle; remove if a
+  remove was pending). It is not a crash and does not raise the crash count.
+- Consequences: L1 keys need no xnu or libsyscall change; xpcproxy is a small
+  root-only program with no service logic, replaced in place so pids are
+  unchanged. Costs: one extra exec per start, a fixed fd 3 contract, and
+  `InitGroups`/user lookup happens inside RootDirectory because xpcproxy reads
+  the passwd/group files after `chroot`. xpcproxy never runs job code.
+- Riskiest assumption and how it is proved: that GRAPHYX xnu's
+  `POSIX_SPAWN_SETEXEC`, coalition and registered-ports attributes behave as
+  their headers state. Proved first by building xpcproxy and launchd for
+  x86_64 and arm64 and by `Tests/boot/smoke-launchd.sh` on both.
+- Rollback: return `posix_spawn_job` to direct spawn; L1 keys needing root
+  setup then fail loudly instead of silently running unconfigured.
+- Migration: L1 ships xpcproxy in the same commit as the spawn change; L2
+  reuses the registered bootstrap port without changing the wire; L4/L5 extend
+  the request and channel table in place.
+
+
+### ADR-251 — A server may compile against the kernel's header-only components
+
+**Accepted (2026-12-28, in the launchd L1 session).** A component in the
+`server` layer may declare a `kernel`-layer dependency only when it is
+header-only in ADR-182's sense: `kind = "data"`, no sources, no exported
+libraries, and an `install_list`. `Tools/forge/src/graph.rs`'s
+`header_dependency` now also admits `server`; code, libraries and every other
+kernel edge stay fenced.
+
+- **Context.** `/sbin/launchd` and `/usr/libexec/xpcproxy` are `server`-layer
+  executables. They include Mach and BSD user headers (`<mach/mach.h>`,
+  `<sys/coalition.h>`, `<sys/event.h>`, `<spawn_private.h>`) staged by the
+  kernel-layer header-only `xnu-headers` and `libsyscall-headers`, and forge
+  only searches declared dependencies' staged headers (ADR-96). ADR-182 and
+  ADR-190 opened this edge to `frameworks` and `commands`; without it launchd
+  cannot compile or link.
+- **Decision.** Extend the same kind-checked exception to `server`, with a
+  unit test beside the existing ones in `Tools/forge/src/graph.rs`.
+- **Why.** A header-only component has no object code to link; the fence
+  still stops servers from linking or calling kernel code.
+- **Trade-off.** The layer table gains one more narrow exception; a kernel
+  component with sources or libraries still needs a full architecture
+  decision.
+- **Rollback.** Revert the `header_dependency` change and its test in
+  `Tools/forge/src/graph.rs` and remove `xnu-headers` and
+  `libsyscall-headers` from the launchd and xpcproxy manifests.
+
 ### ADR-270 — libobjc: Apple's runtime in every process, as on macOS
 
 **Accepted.** `libobjc.A.dylib` is objc4-951.7, built from the sources and with the settings of
@@ -5455,6 +5572,88 @@ with CoreFoundation alone without objects, and changes the class of living ones.
 named `NSString` and so on would tell programs that methods exist which do not.
 
 *Not yet:* the public classes and `NSInvocation`, which are Foundation's stage.
+
+### ADR-273 — Components are built with `-Os` unless they say otherwise
+
+**Accepted (2026-12-29).**
+
+*The fault.* `forge` named no optimization level, so a component had one only if its manifest did.
+Forty-two did, all with `-Os`. The others were built with clang's default, `-O0`: libplatform,
+which has the memory and string functions and the locks of every program, libsystem_m,
+libcorecrypto, libcc_kext, ncurses, zlib, xz, the shell and most commands. The benchmark of the
+Objective-C runtime (`Tests/boot/bench-objc.sh`) showed it: `malloc` and `free` of 48 bytes took
+2117 instructions on arm64, and 976 with libplatform alone built with `-Os`.
+
+*Decision.* `-Os` is among the flags with which every compile for a Darwin target starts
+(`Tools/forge/src/flags.rs`). It is what Xcode's release configuration has. A manifest's flags come
+after it, so a component that needs another level names it and says why.
+
+*Alternatives considered.* `-Os` in each manifest leaves the next one to be forgotten. `-O2` for
+all is not what Apple's user space has, and makes larger code for libraries that every process
+maps.
+
+### ADR-274 — libplatform's memory functions are xnu's
+
+**Accepted (2026-12-29).**
+
+*The gap.* `memset`, `bzero`, `memcpy` and `memmove` of macOS are assembly for each processor. The
+published libplatform (375.120.2) has only the portable ones: `memset` calls `memmove` for each
+four bytes, which copies them one at a time. `malloc` clears what it gives out and takes back, so
+`malloc` and `free` cost more with every byte.
+
+*Decision.* xnu has these four functions for both processors under the same licence, and its tree
+is pinned. libplatform and its copy for dyld compile xnu's `osfmk/<arch>/bzero.s` and `bcopy.s` in
+place of `src/string/generic/bzero.c` and `memmove.c`. The files are not changed:
+`Manifests/libplatform/src/memory.s` includes them and gives them libplatform's names and the
+few macros they take from the kernel's own headers.
+
+- arm64 clears with `dc zva`, which xnu allows to programs (`SCTLR_DZE_ENABLED`), in blocks of 64
+  bytes, as on every processor that macOS runs on.
+- x86_64 copies overlapping memory with the direction flag set. A signal handler starts without it:
+  `sendsig` gives it `get_eflags_exportmask()`.
+
+*Alternatives considered.* Our own assembly would be one more thing to prove correct. The C
+functions with wider stores would still be a loop for every size.
+
+*Not yet:* `memset_pattern4`, `8` and `16`, `strlen`, `strcmp`, `memcmp` and the others are still
+the portable ones; xnu has some of these for arm64.
+
+### ADR-275 — a process group is made once
+
+**Accepted (2026-12-29).**
+
+*The gap.* In one of five boots the job control test saw a job that Ctrl-\ and Ctrl-C did not end.
+A shell and its new child both call `setpgid` for the child, since either may run first. xnu's
+`enterpgrp` looks the group up, makes it when there is none and enters it in the table, with no lock
+over the three, so there could be two groups with one number. The child is in one of them. The
+terminal may have the other, which is empty, and the signals of its keys go nowhere.
+
+*Decision.* `Manifests/xnu/patches/one-process-group-for-a-number` holds a mutex over `enterpgrp`,
+which `setpgid` and `setsid` alone call. The caller that comes second finds the group and has
+nothing to do.
+
+*Alternatives considered.* Looking the group up again when it is put into the table is not enough:
+until its first member is in, `pgrp_find` does not give it out. A lock for each process would let
+unrelated processes go on, but the work under it is short, and only a new job does it.
+
+### ADR-276 — a file goes when its last map does
+
+**Accepted (2026-12-29).**
+
+*The gap.* A file on tmpfs that had lost its name sometimes kept its node after the last program
+that mapped it had ended, until the volume was unmounted. xnu does not reclaim a vnode while it
+pages, so `vnode_put_from_pager` leaves it to the async cleaner thread. It put the vnode on that
+thread's list and woke the thread before it dropped its own iocount. A thread that ran at once took
+the vnode off the list, and by the time it had the vnode's lock the vnode was on the free list like
+any other. The thread passed over it, and nothing reclaimed it until the kernel needed a vnode.
+
+*Decision.* `Manifests/xnu/patches/reclaim-after-the-last-map` drops the iocount first, still under
+the vnode's lock, and puts the vnode on the thread's list only. The thread then finds an unused
+vnode that is marked for reclaim.
+
+*Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
+refers to it. The thread could put a vnode that is in use back on its list, and would then spin
+until it is free.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
