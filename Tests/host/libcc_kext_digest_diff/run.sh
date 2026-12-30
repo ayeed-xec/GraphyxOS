@@ -18,7 +18,7 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 CC_NO_ACCEL=1 "$dir/diff" >"$dir/oracle.bin"
 "$dir/diff" >"$dir/accel.bin"
 cmp "$dir/oracle.bin" "$dir/accel.bin"
-for feature in sha1 sha2 sha512 neon sha-ni avx2 zknh v; do
+for feature in sha1 sha2 sha512 neon sha-ni avx2 bmi2 zknh v; do
 	CC_CPU_DISABLE=$feature "$dir/diff" >"$dir/no-$feature.bin"
 	cmp "$dir/oracle.bin" "$dir/no-$feature.bin"
 done

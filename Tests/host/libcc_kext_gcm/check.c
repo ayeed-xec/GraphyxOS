@@ -11,10 +11,13 @@
  */
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccaes.h>
 #include <corecrypto/ccgcm.h>
 
 #include <stdio.h>
 #include <string.h>
+
+#include "../../../Kernel/libcc_kext/src/cpu/cc_cpu.h"
 
 static int failed;
 static int passed;
@@ -398,6 +401,301 @@ static void test_text_limit(void)
     expect_true("limit: nothing after them", ccgcm_update(enc, ctx, 1, in, out) != 0);
 }
 
+/*
+ * The fused AES-NI GCM kernel (src/arch/x86_64/gcm_ni.c) called by name, so
+ * whatever backend the dispatch picks, the kernel itself is held to the
+ * standard on any host with AES-NI, PCLMULQDQ and SSSE3. The oracle is built
+ * from SP 800-38D directly: counter blocks encrypted one at a time with the
+ * portable AES, and GHASH (Algorithm 1) in plain C.
+ */
+#if defined(__x86_64__) || defined(__i386__)
+int ccaes_ni_gcm_blocks(const struct ccaes_key *key, const uint64_t h[2], uint64_t y[2],
+                        unsigned char *counter, size_t nblocks, const void *in, void *out,
+                        int decrypt, unsigned char *keystream) __attribute__((weak));
+
+#define GNI_MAX_BLOCKS 40
+#define GNI_CHECKS 39
+static int gcm_ni_checks;
+static uint32_t gni_rng = 0x2545f491u;
+
+static unsigned char gni_byte(void)
+{
+    gni_rng ^= gni_rng << 13;
+    gni_rng ^= gni_rng >> 17;
+    gni_rng ^= gni_rng << 5;
+    return (unsigned char)(gni_rng >> 24);
+}
+
+static uint64_t gni_be64(const unsigned char *p)
+{
+    uint64_t v = 0;
+
+    for (size_t i = 0; i < 8; i++) {
+        v = (v << 8) | (uint64_t)p[i];
+    }
+    return v;
+}
+
+static void gni_counter(unsigned char blk[16], const unsigned char base[16], uint32_t c)
+{
+    memcpy(blk, base, 16);
+    blk[12] = (unsigned char)(c >> 24);
+    blk[13] = (unsigned char)(c >> 16);
+    blk[14] = (unsigned char)(c >> 8);
+    blk[15] = (unsigned char)c;
+}
+
+static uint32_t gni_counter_low(const unsigned char blk[16])
+{
+    return ((uint32_t)blk[12] << 24) | ((uint32_t)blk[13] << 16) | ((uint32_t)blk[14] << 8) |
+           (uint32_t)blk[15];
+}
+
+static void gni_ghash_mul(const unsigned char x[16], const unsigned char h[16],
+                          unsigned char out[16])
+{
+    unsigned char z[16] = {0};
+    unsigned char v[16];
+    memcpy(v, h, 16);
+    for (int i = 0; i < 128; i++) {
+        if (((x[i / 8] >> (7 - i % 8)) & 1) != 0) {
+            for (size_t j = 0; j < 16; j++) {
+                z[j] ^= v[j];
+            }
+        }
+        unsigned char lsb = (unsigned char)(v[15] & 1);
+        for (size_t j = 15; j > 0; j--) {
+            v[j] = (unsigned char)((v[j] >> 1) | (unsigned char)(v[j - 1] << 7));
+        }
+        v[0] = (unsigned char)(v[0] >> 1);
+        if (lsb != 0) {
+            v[0] ^= 0xe1;
+        }
+    }
+    memcpy(out, z, 16);
+}
+
+/* One direct call pattern: encrypt and decrypt nblocks whole blocks, with the
+ * input and output either separate or the same buffer (`inplace`), at a byte
+ * offset that breaks 16-byte alignment. Both directions must match the oracle
+ * in the data, the GHASH state, the counter and the last keystream block. */
+static void gni_call_case(const char *what, size_t key_len, size_t nblocks, size_t offset,
+                          int inplace, uint32_t c)
+{
+    struct ccaes_key key;
+    unsigned char raw[32], zero[16] = {0}, hblock[16], base[16], ybytes[16];
+    unsigned char pt[GNI_MAX_BLOCKS * 16], ct[GNI_MAX_BLOCKS * 16], want_y[16];
+    unsigned char ks[GNI_MAX_BLOCKS][16];
+    unsigned char win[GNI_MAX_BLOCKS * 16 + 16], wout[GNI_MAX_BLOCKS * 16 + 16];
+    unsigned char blk[16], got_ks[16], ctr[16];
+    uint64_t hw[2], yw[2], wy[2];
+    size_t len = nblocks * 16;
+    int ok = 1;
+
+    for (size_t i = 0; i < sizeof(raw); i++) {
+        raw[i] = gni_byte();
+    }
+    ccaes_expand_key(&key, key_len, raw);
+    ccaes_portable_impl()->encrypt_blocks(&key, 1, zero, hblock);
+    hw[0] = gni_be64(hblock);
+    hw[1] = gni_be64(hblock + 8);
+
+    for (size_t i = 0; i < 16; i++) {
+        base[i] = gni_byte();
+        ybytes[i] = gni_byte();
+    }
+    for (size_t i = 0; i < len; i++) {
+        pt[i] = gni_byte();
+    }
+
+    memcpy(want_y, ybytes, 16);
+    for (size_t b = 0; b < nblocks; b++) {
+        unsigned char x[16];
+
+        gni_counter(blk, base, c + 1u + (uint32_t)b);
+        ccaes_portable_impl()->encrypt_blocks(&key, 1, blk, ks[b]);
+        for (size_t j = 0; j < 16; j++) {
+            ct[b * 16 + j] = pt[b * 16 + j] ^ ks[b][j];
+            x[j] = want_y[j] ^ ct[b * 16 + j];
+        }
+        gni_ghash_mul(x, hblock, want_y);
+    }
+    wy[0] = gni_be64(want_y);
+    wy[1] = gni_be64(want_y + 8);
+
+    for (int decrypt = 0; decrypt <= 1; decrypt++) {
+        const unsigned char *in = decrypt != 0 ? ct : pt;
+        unsigned char *dst;
+
+        memcpy(win + offset, in, len);
+        if (inplace != 0) {
+            dst = win + offset;
+        }
+        else {
+            for (size_t i = 0; i < sizeof(wout); i++) {
+                wout[i] = 0xa5;
+            }
+            dst = wout + offset;
+        }
+        yw[0] = gni_be64(ybytes);
+        yw[1] = gni_be64(ybytes + 8);
+        gni_counter(ctr, base, c);
+        for (size_t i = 0; i < sizeof(got_ks); i++) {
+            got_ks[i] = 0x5a;
+        }
+        if (ccaes_ni_gcm_blocks(&key, hw, yw, ctr, nblocks, win + offset, dst, decrypt, got_ks) !=
+            0) {
+            ok = 0;
+        }
+        if (memcmp(dst, decrypt != 0 ? pt : ct, len) != 0) {
+            ok = 0;
+        }
+        if (yw[0] != wy[0] || yw[1] != wy[1]) {
+            ok = 0;
+        }
+        if (gni_counter_low(ctr) != c + (uint32_t)nblocks) {
+            ok = 0;
+        }
+        if (memcmp(got_ks, ks[nblocks - 1], 16) != 0) {
+            ok = 0;
+        }
+    }
+    gcm_ni_checks++;
+    expect_true(what, ok);
+}
+
+/* The kernel's two refusal conditions: fewer than eight blocks, and a run the
+ * low 32-bit counter field cannot hold. Both must return -1 and touch nothing. */
+static void gni_reject_cases(void)
+{
+    struct ccaes_key key;
+    unsigned char raw[16], zero[16] = {0}, hblock[16], base[16];
+    unsigned char ctr_low7[16], ctr_low7_want[16], ctr_over[16], ctr_over_want[16];
+    unsigned char in[8 * 16], buf[8 * 16], out[8 * 16], ks[16], ks_want[16];
+    uint64_t hw[2], yw[2], y0[2];
+    int ok = 1;
+
+    for (size_t i = 0; i < 16; i++) {
+        raw[i] = gni_byte();
+        base[i] = gni_byte();
+    }
+    for (size_t i = 0; i < sizeof(in); i++) {
+        in[i] = gni_byte();
+    }
+    ccaes_expand_key(&key, 16, raw);
+    ccaes_portable_impl()->encrypt_blocks(&key, 1, zero, hblock);
+    hw[0] = gni_be64(hblock);
+    hw[1] = gni_be64(hblock + 8);
+    y0[0] = 0x0123456789abcdefULL;
+    y0[1] = 0xfedcba9876543210ULL;
+    gni_counter(ctr_low7_want, base, 0u);
+    gni_counter(ctr_over_want, base, 0xffffffffu);
+    for (size_t i = 0; i < sizeof(out); i++) {
+        out[i] = 0x3c;
+    }
+    for (size_t i = 0; i < sizeof(ks); i++) {
+        ks_want[i] = 0x5a;
+    }
+
+    memcpy(ctr_low7, ctr_low7_want, 16);
+    memcpy(buf, in, sizeof(in));
+    memcpy(yw, y0, sizeof(yw));
+    memcpy(ks, ks_want, sizeof(ks));
+    ok = ccaes_ni_gcm_blocks(&key, hw, yw, ctr_low7, 7, buf, out, 0, ks) == -1;
+    ok &= memcmp(yw, y0, sizeof(yw)) == 0;
+    ok &= memcmp(buf, in, sizeof(in)) == 0;
+    ok &= memcmp(ctr_low7, ctr_low7_want, 16) == 0;
+    ok &= memcmp(ks, ks_want, sizeof(ks)) == 0;
+    for (size_t i = 0; i < sizeof(out); i++) {
+        ok &= out[i] == 0x3c;
+    }
+    gcm_ni_checks++;
+    expect_true("fused gcm kernel: fewer than 8 blocks refused", ok);
+
+    memcpy(ctr_over, ctr_over_want, 16);
+    memcpy(buf, in, sizeof(in));
+    memcpy(yw, y0, sizeof(yw));
+    ok = ccaes_ni_gcm_blocks(&key, hw, yw, ctr_over, 8, buf, out, 1, ks) == -1;
+    ok &= memcmp(yw, y0, sizeof(yw)) == 0;
+    ok &= memcmp(buf, in, sizeof(in)) == 0;
+    ok &= memcmp(ctr_over, ctr_over_want, 16) == 0;
+    gcm_ni_checks++;
+    expect_true("fused gcm kernel: counter overflow refused", ok);
+}
+
+/* In-place decryption through the mode, at a length past the fused kernel's
+ * threshold and not a multiple of eight blocks, and a tag that does not match. */
+static void gni_mode_inplace(void)
+{
+    const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
+    const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
+    unsigned char key[32], iv[12], pt[23 * 16], ct[23 * 16], buf[23 * 16];
+    unsigned char tag[CCGCM_TAG_SIZE], tag2[CCGCM_TAG_SIZE];
+    size_t len = sizeof(pt);
+    int ok;
+
+    for (size_t i = 0; i < sizeof(key); i++) {
+        key[i] = gni_byte();
+    }
+    for (size_t i = 0; i < sizeof(iv); i++) {
+        iv[i] = gni_byte();
+    }
+    for (size_t i = 0; i < len; i++) {
+        pt[i] = gni_byte();
+    }
+    ok = ccgcm_one_shot(enc, key, sizeof(key), iv, sizeof(iv), NULL, 0, pt, len, ct, tag,
+                        CCGCM_TAG_SIZE) == 0;
+    memcpy(buf, ct, len);
+    ok &= ccgcm_one_shot(dec, key, sizeof(key), iv, sizeof(iv), NULL, 0, buf, len, buf, tag2,
+                         CCGCM_TAG_SIZE) == 0;
+    ok &= memcmp(buf, pt, len) == 0;
+    ok &= cc_cmp_safe(CCGCM_TAG_SIZE, tag, tag2) == 0;
+    gcm_ni_checks++;
+    expect_true("in-place decrypt, 23 blocks: plaintext and tag", ok);
+
+    memcpy(buf, ct, len);
+    ok = ccgcm_one_shot(dec, key, sizeof(key), iv, sizeof(iv), NULL, 0, buf, len, buf, tag2,
+                        CCGCM_TAG_SIZE) == 0;
+    tag2[0] ^= 0x01;
+    ok &= cc_cmp_safe(CCGCM_TAG_SIZE, tag, tag2) != 0;
+    gcm_ni_checks++;
+    expect_true("in-place decrypt, 23 blocks: wrong tag refused", ok);
+}
+
+static void test_gcm_ni_kernel(void)
+{
+    static const size_t blocks[] = {8, 9, 15, 16, 23, 24, 31, 39};
+    char what[96];
+
+    if (ccaes_ni_gcm_blocks == NULL || !cc_cpu_has(CC_CPU_AES) || !cc_cpu_has(CC_CPU_CLMUL) ||
+        !cc_cpu_has(CC_CPU_SSSE3)) {
+        printf("libcc_kext_gcm: no AES-NI, PCLMULQDQ or SSSE3, fused GCM kernel cases skipped\n");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
+        size_t n = blocks[i];
+
+        snprintf(what, sizeof(what), "fused gcm kernel: %zu blocks, separate", n);
+        gni_call_case(what, 16, n, 0, 0, 0xffffff80u);
+        snprintf(what, sizeof(what), "fused gcm kernel: %zu blocks, in place", n);
+        gni_call_case(what, 16, n, 0, 1, 0xffffff80u);
+        snprintf(what, sizeof(what), "fused gcm kernel: %zu blocks, misaligned separate", n);
+        gni_call_case(what, 16, n, 5, 0, 0xffffff80u);
+        snprintf(what, sizeof(what), "fused gcm kernel: %zu blocks, misaligned in place", n);
+        gni_call_case(what, 16, n, 9, 1, 0xffffff80u);
+    }
+    gni_call_case("fused gcm kernel: 24-byte key, 17 blocks, in place", 24, 17, 3, 1, 0xffffff80u);
+    gni_call_case("fused gcm kernel: 32-byte key, 40 blocks, separate", 32, 40, 7, 0, 0xffffff80u);
+    gni_call_case("fused gcm kernel: counter ends at 2^32-1, 8 blocks", 16, 8, 0, 0, 0xfffffff7u);
+    gni_reject_cases();
+    gni_mode_inplace();
+    if (gcm_ni_checks != GNI_CHECKS) {
+        fprintf(stderr, "  expected %d fused kernel checks, ran %d\n", GNI_CHECKS, gcm_ni_checks);
+        failed++;
+    }
+}
+#endif
+
 int main(void)
 {
     /* SP 800-38D / GCM specification Appendix B test cases 1, 2, 3, 4, 5. */
@@ -439,11 +737,21 @@ int main(void)
     test_long_message();
     test_reset_without_key();
     test_text_limit();
-
     if (passed + failed != 70) {
         fprintf(stderr, "  expected 70 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);
+
+    /* Counted apart: not every host has the kernel, and the line above is the suite's. */
+#if defined(__x86_64__) || defined(__i386__)
+    const int before = failed;
+
+    test_gcm_ni_kernel();
+    if (gcm_ni_checks > 0) {
+        printf("libcc_kext_gcm: fused kernel: %d checks, %d failed\n", gcm_ni_checks,
+               failed - before);
+    }
+#endif
     return failed != 0;
 }
