@@ -578,8 +578,11 @@ static int tree_arm64(struct boot_tree *tree, int *virtboard)
     uint64_t cntfrq = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
     int debug_enabled = boot_args_have("debug=");
+    // Strict unless the boot arguments say otherwise, like a Mac before
+    // `csrutil authenticated-root disable`.
+    int unsealed_root = boot_args_have("authenticated-root=0");
     if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
-                        debug_enabled) != 0)
+                        debug_enabled, unsealed_root) != 0)
         return -1;
     // /chosen/memory-map: {physical address, length} as two 64-bit words
     // (DTMemoryMapRange); filled in once the arena is laid out.
