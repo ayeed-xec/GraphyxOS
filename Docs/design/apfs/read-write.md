@@ -13,7 +13,7 @@ not show or that we could not measure.
 ```
  vnode operations, pager, sync        Kernel/Extensions/apfs     knows xnu, not the format
  -----------------------------------------------------------------------------------------
- volume operations                    libapfs  fsw.c             create, link, rename, extents ...
+ volume operations                    libapfs  names.c, ...      create, link, rename, extents ...
  volume transaction                   libapfs  volume_txn.c      a volume's trees in a transaction
  container transaction, checkpoint    libapfs  txn.c             exists (P1)
  B-trees, object maps, space          libapfs                    exists (P1)
@@ -81,10 +81,13 @@ in their order: if the second is there, the first is.
   less. macOS closes one at 254 to 300 freed blocks (C.1); ours is larger because our
   commit has a fixed price of two barriers. The free queue's nodes set a second limit: the
   transaction also ends before the queue could outgrow its place in the checkpoint.
-- By time: 5 seconds after the first change. macOS took 1 to 22 s (C.1).
+- By time: 5 seconds after the first change. macOS took 1 to 22 s (C.1). While a file is mapped for
+  writing, its pages are looked at every 30 seconds: nothing says when a program writes to them.
 - For space: when an allocation finds nothing but the queue holds blocks, see section 6.
 
-A commit is done by the thread that asks for it, or by the container's own thread for time.
+A commit is done by the thread that asks for it, or by the container's own thread for time. A call
+that finds another commit under way waits for it and needs one of its own only if that one began
+before the call did, so many programs that sync at once share checkpoints.
 
 ### 3.3 The volume's part
 
@@ -99,27 +102,37 @@ superblock to block 0, as macOS does (C.3). The name we write there is `apfs.kex
 
 ## 4. Locks
 
-Outermost first:
+In the order in which they are taken:
 
 | Lock | Kind | Protects |
 |---|---|---|
-| `node.data` | read-write, one for each file | the size of the file and the map from offsets to blocks. Read: `read`, `pagein`, `pageout`, writing inside the file. Exclusive: a new size |
-| `container.gate` | read-write | the point of a commit. Held shared from the allocation of blocks until their contents are on the disk; a commit takes it exclusive |
-| `container.core` | mutex | everything in libapfs: the trees, the caches, the open transaction |
-| `mounted.nodes` | mutex, alone | the table of files in use |
+| `flush_lock` | mutex, one for each mount | one flush of the whole volume at a time |
+| `node.data` | read-write, one for each regular file | the size of the file, and what is reserved and dirty. Shared: `read`, writing inside the file. Exclusive: a new size, a hole |
+| the gate | a count of holders | the point of a commit. Held from the allocation of blocks until their contents are on the disk; a commit waits until nobody holds it |
+| `core_lock` | mutex | everything in libapfs: the trees, the caches, the open transaction |
+| `node.leaf` | mutex, one for each file | what is known of the inode in memory |
 
-- An operation on names takes only `container.core`. The tree is the truth about names, so there is
+`node_lock` (the table of files in use), `gate_lock` and `work_lock` are taken by themselves.
+
+- An operation on names takes only `core_lock`. The tree is the truth about names, so there is
   nothing else to lock, and two directories never have to be locked in an order. A rename checks
   for a loop under the same lock that changes the tree.
 - Two files' `node.data` are never held at once.
-- `core` is held for the time of an operation, which works in memory. A commit holds it too. What
-  this costs is measured in P4b, and it is the first thing to improve if it shows.
-- User memory is never touched under `gate` or `core`, because it may be a mapping of a file here,
-  whose page-in needs them.
-- The pager can run for a thread that holds `node.data` of the same file (writing copies from user
-  memory, and the copy may page). `node.data` is therefore released around the copy, or the
-  pages are brought in first; the pager takes it only shared, and never waits for an exclusive
-  holder that waits for pages.
+- **The pager never takes `node.data`.** It can run for a thread that holds it, and for a page that
+  such a thread waits for. A new size is therefore made in an order that is right for a pager at any
+  point: the size in memory, then the pages (`ubc_setsize`), then the tree. A hole that is being made
+  is noted under `node.leaf`, and pages in it are written nowhere.
+- User memory is never touched under the gate or `core_lock`: it may be a mapping of a file here,
+  whose page-in needs them. Nothing is asked of the pages, and no vnode is made or let go of there.
+- The name cache is changed under `core_lock`, so it never holds a name that the tree does not have.
+  That is safe because letting go of a directory takes none of these locks; a deleted one is
+  taken out of the tree by the container's own thread.
+- What waits in memory for a file (times, a mode) is written to the tree when the file goes out of
+  use, at a commit, or when the tree's record is changed anyway.
+- `core_lock` is held for the time of an operation, which works in memory, and by a commit for all of
+  its writes. An operation may have to allocate memory under it while the pageout thread waits
+  for it with a page of a file. The memory then comes from clean pages and the compressor, whose
+  threads never wait here.
 
 ## 5. When something fails
 
@@ -170,6 +183,9 @@ was deleted takes a new one at once.
   size; writing far past the end makes one between. Hole-filling is by blocks, not in the
   steps of 16 KiB that an arm64 Mac takes.
 - **Pages** come and go through `cluster_*` with `VNOP_BLOCKMAP`. A mapped file is the same pages.
+- **What is dirty** is remembered as ranges of the file, added after the pages are. A flush takes the
+  ranges, writes the pages in them and puts back what failed, so it never looks through a whole
+  file to find one page.
   A page of a hole that a mapping made dirty has no reservation; its blocks are taken when it
   is written, and if there are none, the pager reports the error to `msync` and `fsync`.
 - **Compressed files** are decompressed when they are opened for writing (I.4).
@@ -207,7 +223,9 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
    These mount read-only when asked to.
 3. Nothing is written by a mount (C.3), except to finish deletions.
 
-`mount -u` from read-only to read-write opens the writer; the other way commits and closes it.
+`mount -u` from read-only to read-write opens the writer; the other way commits and closes it, and
+gives `EBUSY` while a file is open for writing. The VFS remembers who may write to a vnode, so those
+answers are forgotten then.
 
 ## 11. Limits on hostile disks
 
@@ -244,5 +262,7 @@ files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
 - Fuzzing of records behind good checksums, through the operations that change them.
 - On macOS in CI: `fsck_apfs -n` and a mount of images that `newfs_apfs` made and images that the
   model run and our kernel wrote.
-- In the guest, on 1 and 4 processors: many threads on the same files and directories, a restart, a
-  power cut, and the speeds.
+- In the guest, on 1 and 4 processors: many processes on the same files and directories, a restart, a
+  power cut, and the speeds (`Tests/boot/smoke-apfs-write.sh`). Afterwards the volumes go through our
+  `fsck_apfs`, through `inspect.c`, and through Apple's `fsck_apfs` and mount
+  (`Tests/boot/apfswrite/macos.sh`), where the program of the guest checks the files again.
