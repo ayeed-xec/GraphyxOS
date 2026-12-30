@@ -5352,6 +5352,11 @@ them.
 - An operation on names takes one lock for the container. macOS works on several directories at once;
   ours gives that up for an order of locks that can be checked by reading, and a commit is the
   only long holder.
+- Before it goes on from a root on a disk, xnu on arm64 asks the file system whether it can vouch
+  for it. We have no seals yet (P10), so `apfs.kext` answers with the boot policy,
+  `CSR_ALLOW_UNAUTHENTICATED_ROOT`, as `csrutil authenticated-root disable` sets it on a Mac. The
+  loader hands that over in `/chosen/asmb` as `lp-sip1`: 0, unless the boot arguments have
+  `authenticated-root=0`.
 - When access times are written is not known of macOS. Ours are written when the last one is older
   than the last change of the file, or older than a day.
 - A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).

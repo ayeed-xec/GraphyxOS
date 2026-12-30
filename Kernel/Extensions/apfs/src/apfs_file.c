@@ -10,6 +10,7 @@
 
 #include <sys/buf.h>
 #include <sys/errno.h>
+#include <sys/csr.h>
 #include <sys/fcntl.h>
 #include <sys/fsctl.h>
 #include <sys/mman.h>
@@ -1390,7 +1391,9 @@ int apfs_vnop_ioctl(struct vnop_ioctl_args *ap)
         *(uint32_t *)(void *)ap->a_data = node->mounted->mount_time;
         return 0;
     case FSIOC_KERNEL_ROOTAUTH:
-        return ENOTSUP; /* no sealed volume is mounted yet */
+        /* No volume with a seal is mounted yet, so none can be vouched for. Whether the system
+         * starts from it all the same is for the boot policy to say. */
+        return csr_check(CSR_ALLOW_UNAUTHENTICATED_ROOT) == 0 ? 0 : ENOTSUP;
     default:
         return ENOTTY;
     }
