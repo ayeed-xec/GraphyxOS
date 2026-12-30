@@ -157,6 +157,11 @@ clang_version=$(xcrun clang --version 2>&1) || clang_version=unknown
 read -r clang_first <<<"$clang_version"
 swiftc_version=$(xcrun swiftc --version 2>/dev/null) || swiftc_version=unavailable
 read -r swiftc_first <<<"$swiftc_version"
+# swiftc has no -arch, so a Swift probe needs a whole target. The Mac's own compiler
+# names it (ARCH-VENDOR-SYSTEM, without a version); only the architecture is replaced.
+swift_platform=$(xcrun swiftc -print-target-info 2>/dev/null |
+    plutil -extract target.unversionedTriple raw -o - - 2>/dev/null) || swift_platform=""
+swift_platform=${swift_platform#*-}
 
 # Record facts only, never the host name, user name or serial number: the file
 # is committed to a public repository. uname -a would print the host name, so
@@ -212,7 +217,7 @@ for a in "${arches[@]}"; do
             compile=(clang -arch "$a" -fobjc-arc -framework Foundation -O1 -Wall -Wextra -Werror)
         elif [ -f "$ROOT/Tests/probes/$p/main.swift" ]; then
             src="Tests/probes/$p/main.swift"
-            compile=(swiftc -target "$a-apple-macosx26.0" -swift-version 5 -O -warnings-as-errors)
+            compile=(swiftc -target "$a-${swift_platform}26.0" -swift-version 5 -O -warnings-as-errors)
         fi
         if ! (cd "$ROOT" && xcrun "${compile[@]}" -o "$bin" "$src") >"$out/bin/$name.log" 2>&1; then
             echo "build-failed" >>"$results"
