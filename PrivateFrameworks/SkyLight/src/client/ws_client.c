@@ -1060,7 +1060,10 @@ static void restore_send_sets(struct ws_client *client)
 static void restore_send_orders(struct ws_client *client)
 {
     struct ws_op op;
-    for (size_t i = 0; i < client->sent_order_count; i++) {
+    // sent_order[0] is the front-most window (order_apply_sent inserts ABOVE 0 at 0), so
+    // the replay runs back to front: every ORDER ABOVE 0 lifts its window to the top, and
+    // the front-most one must be lifted last to come back where it was.
+    for (size_t i = client->sent_order_count; i-- > 0;) {
         ws_window_id id = client->sent_order[i];
         struct client_window *window = window_find(client, id);
         if (window == NULL || window->restore_failed || !window->sent_on_screen)

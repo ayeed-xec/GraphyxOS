@@ -13,8 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ws_server.h"
 #include "ws_scene.h"
+#include "ws_server.h"
 #include "ws_wire.h"
 
 static unsigned long checks;
@@ -44,8 +44,8 @@ struct fake_sent {
 struct fake_host {
     struct fake_sent sent[FAKE_QUEUED];
     size_t sent_count;
-    bool full;         // the next send reports WS_SEND_FULL
-    bool gone;         // the next send reports WS_SEND_GONE
+    bool full; // the next send reports WS_SEND_FULL
+    bool gone; // the next send reports WS_SEND_GONE
     size_t maps, unmaps;
     size_t begins, ends;
     uint32_t pixels[64 * 64];
@@ -137,17 +137,12 @@ static void fake_end(void *context, uint32_t display, uint64_t vsync_ns, const s
 }
 
 static const struct ws_server_host fake_host = {
-    NULL,
-    fake_send,
-    fake_map,
-    fake_unmap,
-    fake_begin,
-    fake_end,
+    NULL, fake_send, fake_map, fake_unmap, fake_begin, fake_end,
 };
 
 /* ---- the token callback: keyed by bytes, so tests can present or withhold ---- */
 
-static uint8_t token_secret[WS_WIRE_TOKEN_SIZE] = { 0x5A };
+static uint8_t token_secret[WS_WIRE_TOKEN_SIZE] = {0x5A};
 static bool token_allow = true;
 
 static void fake_token(void *context, uint32_t epoch, ws_client_id client, uint8_t *bytes)
@@ -389,8 +384,8 @@ static void t_hello(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = 0;
     CHECK(ws_server_connect(s, 9, &a) == WS_OK);
     uint8_t buf[FAKE_BUF];
@@ -435,8 +430,8 @@ static void t_windows(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     ws_client_id b = ready_client(s, 6);
     CHECK(a != 0 && b != 0);
@@ -503,8 +498,8 @@ static void t_commit_and_paint(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     host.sent_count = 0;
     struct ws_message create;
@@ -597,8 +592,8 @@ static void t_surfaces(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     host.sent_count = 0;
     struct ws_message create;
@@ -691,8 +686,8 @@ static void t_cursor(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     host.sent_count = 0;
     struct ws_message create;
@@ -773,8 +768,8 @@ static void t_input_routing(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     ws_client_id b = ready_client(s, 6);
     host.sent_count = 0;
@@ -880,8 +875,8 @@ static void t_disconnect_restore(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     uint8_t buf[FAKE_BUF];
     struct ws_message create;
@@ -968,8 +963,8 @@ static void t_backpressure(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     struct ws_message m;
     host.full = true;
@@ -1095,8 +1090,8 @@ static void t_alloc_failures(void)
     struct ws_server_config c = *fake_config();
     struct ws_server *s = ws_server_create(&c, &fake_host);
     CHECK(s != NULL);
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     ws_client_id b = ready_client(s, 6);
     CHECK(a != 0 && b != 0);
@@ -1111,8 +1106,8 @@ static void t_alloc_failures(void)
             alloc_budget = 0;
             continue; // create itself failed: allowed, the state has nothing in it
         }
-        if (ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                   0) != WS_OK) {
+        if (ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) !=
+            WS_OK) {
             ws_server_destroy(s);
             alloc_budget = 0;
             continue;
@@ -1137,8 +1132,8 @@ static void t_two_windows_picture(void)
     struct ws_server *s = ws_server_create(fake_config(), &fake_host);
     CHECK(s != NULL);
     host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1,
-                                 0) == WS_OK);
+    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
+          WS_OK);
     ws_client_id a = ready_client(s, 5);
     ws_client_id b = ready_client(s, 6);
     uint8_t buf[FAKE_BUF];
