@@ -14,7 +14,7 @@
 # host slowed, which can be half of them and defeat a median, and below the rare
 # boosted ones, which defeat a maximum.
 #
-# The speed compared is our own MiB/s, not the ratio to OpenSSL. Both sides run
+# The speed compared is our own, MiB or operations a second, not the ratio to OpenSSL. Both sides run
 # on the same machine within the same minute, so the ratio adds nothing but
 # OpenSSL's own variation. It is still required: a row without one was
 # not built and run as the floors (Tools/ci/bench-floor.sh) need it.
@@ -51,7 +51,7 @@ fi
 verdicts=$(jq -n --argjson limit "$limit" --argjson runs "${#old[@]}" '
 	def by_name($docs): $docs | map(reduce .results[] as $r ({}; .[$r.name] = $r));
 	def upper_quartile($runs; $k):
-	  $runs | map(.[$k].mib_per_second) | sort | .[(length - 1) * 3 / 4 | floor];
+	  $runs | map(.[$k] | .mib_per_second // .operations_per_second) | sort | .[(length - 1) * 3 / 4 | floor];
 	by_name([inputs]) as $all
 	| $all[:$runs] as $o
 	| $all[$runs:] as $n
@@ -87,7 +87,7 @@ if [ -n "$noref" ]; then
 fi
 [ "$rc" -eq 0 ] || exit "$rc"
 
-echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB/s:"
+echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB or operations a second:"
 jq -r '.[] | if .kind == "added" then "  \(.name): new, not compared"
 	else "  \(.name): \(.before) -> \(.after) (\(.change * 10 | round / 10)%)" end' <<<"$verdicts"
 
