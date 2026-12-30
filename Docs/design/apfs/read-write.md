@@ -268,3 +268,34 @@ files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
   power cut, and the speeds (`Tests/boot/smoke-apfs-write.sh`). Afterwards the volumes go through our
   `fsck_apfs`, through `inspect.c`, and through Apple's `fsck_apfs` and mount
   (`Tests/boot/apfswrite/macos.sh`), where the program of the guest checks the files again.
+
+## 14. How fast it is
+
+Measured on 2026-12-30 in the guest of `smoke-apfs-write.sh`: QEMU that emulates every
+instruction, on a busy server, with a disk image in its page cache. The numbers show how the
+costs grow and where one is out of line. They do not compare with the Mac's of probes N.
+
+| | x86_64, 4 processors | arm64, 1 processor |
+|---|---|---|
+| write 64 MiB in a row | 113 MiB/s | 215 MiB/s |
+| read it, not from the cache | 429 MiB/s | 371 MiB/s |
+| write 2000 blocks at random | 2447 a second | 1335 a second |
+| read 2000 blocks at random | 1135 a second | 1028 a second |
+| `fsync` of a changed block | 859 a second | 651 a second |
+| `F_FULLFSYNC` of a changed block | 84 a second | 67 a second |
+| make 6000 files of 1000 bytes, by quarters | 818, 792, 242, 762 a second | 924, 300, 899, 882 a second |
+| `sync` after that | 3.1 s | 6.0 s |
+| delete them, by quarters | 562, 566, 632, 698 a second | 751, 767, 792, 823 a second |
+
+A quarter in which the worker writes a checkpoint is slower. None gets slower with the number of
+files. The library alone, on the same server and with the volume in memory:
+
+| files on the volume | to make one | to mount | blocks read for that |
+|---|---|---|---|
+| 100 | 73 us | 0.2 ms | 78 |
+| 10,000 | 57 us | 3.3 ms | 1,031 |
+| 100,000 | 84 us | 36 ms | 10,041 |
+| 400,000 | 107 us | 132 ms | 41,851 |
+
+Mounting reads the whole file-system tree, as macOS does (D.2), so it takes a time that grows with
+the number of files, and on a real disk most of it is reading those blocks: 39 MiB for 100,000.
