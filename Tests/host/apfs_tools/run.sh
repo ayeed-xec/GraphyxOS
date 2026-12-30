@@ -104,6 +104,8 @@ expect "newfs without a device" 64 "newfs_apfs: missing argument" "$newfs"
 expect "newfs unknown option" 64 "newfs_apfs: unknown option '-Z'" "$newfs" -Z "$dir/empty.raw"
 expect "newfs block size" 64 "newfs_apfs: invalid value for '-b'" "$newfs" -b 5000 "$dir/empty.raw"
 expect "newfs role" 64 "newfs_apfs: invalid value for '-R'" "$newfs" -R Z "$dir/empty.raw"
+expect "newfs role in capitals" 64 "newfs_apfs: invalid value for '-R'" "$newfs" -R B "$dir/empty.raw"
+expect "newfs role we do not know" 69 "not supported" "$newfs" -R n "$dir/empty.raw"
 expect "newfs option" 64 "newfs_apfs: unrecognized option 'bogus'" "$newfs" -o bogus "$dir/empty.raw"
 expect "newfs quota" 64 "newfs_apfs: quota must be larger than reserve" \
 	"$newfs" -q 1048576 -r 4194304 "$dir/empty.raw"
@@ -145,12 +147,42 @@ fresh() { # fresh <name> <MiB> [option]...
 	result "$(basename "$image" .raw)" "$status"
 	made+=("$image")
 }
+number() { # number <image> <offset> <bytes>
+	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
+}
 for size in 1 2 3 4 5 8 127 128 129; do fresh "size$size" "$size"; done
 fresh named 64 -v "Næme 漢😀" -U 501 -G 20
 fresh sensitive 64 -e -v Exact
 fresh limits 64 -r 4194304 -q 8388608 -v Limits
 fresh sized 64 -s 16777216
-fresh data 64 -R D -v Data
+fresh data 64 -R d -v Data
+role_of() { # role_of <image>: of its volume superblock
+	local at
+	while IFS=: read -r at _; do
+		at=$((at - 32))
+		echo "role $(number "$1" $((at + 964)) 2), features $(number "$1" $((at + 40)) 8)"
+	done < <(LC_ALL=C grep -abo APSB "$1")
+}
+# What each letter means on a Mac (probes Q.4).
+while read -r letter role features; do
+	status=0
+	truncate_to "$dir/role-$role.raw" 64
+	"$newfs" -R "$letter" "$dir/role-$role.raw" && sound "$dir/role-$role.raw" || status=1
+	grep -q "role $role, features $features" <(role_of "$dir/role-$role.raw") || status=1
+	result "role $letter" "$status"
+done <<'ROLES'
+s 1 18
+r 4 2
+v 8 2
+b 16 2
+i 32 2
+d 64 2
+p 192 2
+h 320 2
+k 384 2
+S 448 2
+D 640 2
+ROLES
 fresh bare 64 -C
 for size in 8192 16384 65536; do fresh "blocks$size" 64 -b "$size"; done
 # The structures change with the size: CIBs of many, and then CABs above them. The files have holes.
@@ -161,10 +193,7 @@ for size in 5000 70000 9000000; do
 	result "large$size" "$status"
 done
 
-# The layout of the checkpoints that macOS chose (probes 1, B.7 and Q.1).
-number() { # number <image> <offset> <bytes>
-	od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '
-}
+# The layout of the checkpoints that macOS chose (probes 1, B.7, Q.1 and Q.4).
 geometry() { # geometry <MiB> <descriptor blocks> <data blocks> <volumes> <block size>
 	local image=$dir/geometry$1-$5.raw got
 	truncate_to "$image" "$1"
@@ -188,6 +217,17 @@ done <<'TABLE'
 64 8 52 1 8192
 64 8 52 1 16384
 64 8 52 1 65536
+128 8 124 1 8192
+512 8 304 1 8192
+2048 12 1268 4 8192
+5120 20 3148 10 8192
+256 8 52 1 16384
+2048 8 1072 4 16384
+5120 12 2720 10 16384
+512 8 52 1 65536
+2048 8 148 4 65536
+5120 8 988 10 65536
+20480 12 10292 40 65536
 TABLE
 
 # More volumes, until there is no place for one (one for each 512 MiB).

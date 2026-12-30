@@ -75,8 +75,9 @@ only when its section 6 checks pass in CI.
     on macOS 15.8.3, the 12 that were written on after the cut among them.
   - [ ] P2c The workload has attributes and container objects. Files, clones and snapshots join it
     with P4 to P6.
-- [ ] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
-  lost-checkpoint reporting.
+- [x] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
+  lost-checkpoint reporting. `Tests/host/apfs_tools` compares both with Apple's on macOS CI; the
+  differences are in probes Q.3.
 - [ ] P4 Read-write mount: files, directories, links, xattrs, sparse files, sync calls,
   unmount and remount. The mount reads every node of the file-system tree first, as macOS does
   (probes D.2, ADR-215).

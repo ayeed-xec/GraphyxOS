@@ -31,12 +31,13 @@
 #define FORMATTED_BY "newfs_apfs (GRAPHYX)"
 #define ROOT_MODE 0755
 
+/* What each letter gave on a Mac (probes Q.4): the case matters. */
 static const struct {
     char letter;
     uint16_t role;
 } roles[] = {
-    {'S', 0x1},  {'R', 0x4},  {'V', 0x8},   {'B', 0x10},  {'I', 0x20},
-    {'D', 0x40}, {'E', 0xc0}, {'H', 0x140}, {'T', 0x180}, {'C', 0x1c0},
+    {'s', 0x1},  {'r', 0x4},   {'v', 0x8},   {'b', 0x10},  {'i', 0x20},  {'d', 0x40},
+    {'p', 0xc0}, {'h', 0x140}, {'k', 0x180}, {'S', 0x1c0}, {'D', 0x280},
 };
 
 __attribute__((format(printf, 2, 3), noreturn)) static void fail(int code, const char *format, ...)
@@ -96,9 +97,12 @@ static uint32_t read_id(const char *s, int option)
 static uint16_t read_role(const char *s)
 {
     for (size_t i = 0; i < sizeof(roles) / sizeof(roles[0]); i++) {
-        if ((s[0] & ~0x20) == roles[i].letter && s[1] == '\0')
+        if (s[0] == roles[i].letter && s[1] == '\0')
             return roles[i].role;
     }
+    /* Apple's tool takes these, but made no volume with them alone. */
+    if (s[0] != '\0' && strchr("aenoux", s[0]) != NULL && s[1] == '\0')
+        fail(EX_UNAVAILABLE, "the role '%s' is not supported", s);
     fail(EX_USAGE, "invalid value for '-R'");
 }
 
