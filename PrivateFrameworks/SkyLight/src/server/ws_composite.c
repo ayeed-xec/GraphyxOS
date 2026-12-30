@@ -381,8 +381,7 @@ static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size
         blend_row_vector(to, from, count, alpha, fill);
 }
 
-static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
-                     bool plain)
+static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count, bool plain)
 {
     if (plain)
         copy_row_plain(to, from, count);
@@ -568,8 +567,8 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
     }
 
     if (status == WS_OK) {
-        struct canvas canvas = {target,        display,        scale, layers,
-                                background | FULL_ALPHA, plain_paths_requested != 0};
+        struct canvas canvas = {
+            target, display, scale, layers, background | FULL_ALPHA, plain_paths_requested != 0};
         size_t start = 0;
         while (start < plan.count) {
             size_t d = plan.pieces[start].damage;
