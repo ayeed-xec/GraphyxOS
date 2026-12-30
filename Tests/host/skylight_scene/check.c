@@ -1293,9 +1293,69 @@ static void test_alloc_failures(void)
     ws_scene_destroy(probe);
 }
 
+// A commit or a client exit touching many disjoint places keeps the damage
+// region bounded while it is collected, and still covers every changed place.
+static void test_damage_bounded(void)
+{
+    static const struct ws_rect big = {0, 0, 400, 300};
+    struct ws_scene *s = make_scene(1, big);
+    ws_client_id client = 3;
+    enum { ROWS = 64, COLS = 64 };
+    ws_window_id ids[ROWS + COLS];
+    struct ws_op ops[(ROWS + COLS) * 2];
+
+    for (int i = 0; i < ROWS + COLS; i++) {
+        ids[i] = 0;
+        CHECK(ws_scene_window_create(s, client, &ids[i]) == WS_OK);
+    }
+    for (int i = 0; i < ROWS; i++)
+        ops[i] = op_bounds(ids[i], R(0, i * 3, 400, 1));
+    for (int i = 0; i < COLS; i++)
+        ops[ROWS + i] = op_bounds(ids[ROWS + i], R(i * 3, 0, 1, 190));
+    ok(s, client, ops, ROWS + COLS);
+    CHECK(s->damage.count <= WS_DAMAGE_LIMIT);
+
+    for (int i = 0; i < ROWS + COLS; i++)
+        ops[i] = op_order(ids[i], WS_PLACE_ABOVE, 0);
+    ok(s, client, ops, ROWS + COLS);
+    CHECK(s->damage.count <= WS_DAMAGE_LIMIT);
+    struct ws_region r = take(s);
+    CHECK(r.count <= WS_DAMAGE_LIMIT);
+    for (int i = 0; i < ROWS; i++) {
+        CHECK(ws_region_contains(&r, 0, i * 3));
+        CHECK(ws_region_contains(&r, 399, i * 3));
+    }
+    for (int i = 0; i < COLS; i++) {
+        CHECK(ws_region_contains(&r, i * 3, 0));
+        CHECK(ws_region_contains(&r, i * 3, 189));
+    }
+    free_region(&r);
+
+    enum { GONE = 150 };
+    struct ws_op gops[GONE * 2];
+    for (int i = 0; i < GONE; i++) {
+        ws_window_id gid = 0;
+        CHECK(ws_scene_window_create(s, 2, &gid) == WS_OK);
+        gops[2 * i] = op_bounds(gid, R((i % 15) * 20, (i / 15) * 20, 5, 5));
+        gops[2 * i + 1] = op_order(gid, WS_PLACE_ABOVE, 0);
+    }
+    ok(s, 2, gops, GONE * 2);
+    reset_damage(s);
+    ws_scene_client_gone(s, 2);
+    CHECK(s->damage.count <= WS_DAMAGE_LIMIT);
+    CHECK(s->damage.count > 0);
+    struct ws_region g = take(s);
+    CHECK(g.count <= WS_DAMAGE_LIMIT);
+    for (int i = 0; i < GONE; i++)
+        CHECK(ws_region_contains(&g, (i % 15) * 20 + 2, (i / 15) * 20 + 2));
+    free_region(&g);
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
     test_numbers_and_epochs();
+    test_damage_bounded();
     test_restore();
     test_ordering_sequence();
     test_levels_and_order_rules();

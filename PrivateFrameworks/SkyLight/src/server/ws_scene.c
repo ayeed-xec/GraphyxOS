@@ -324,6 +324,8 @@ static enum ws_status damage_add_clipped(struct ws_scene *scene, struct ws_rect 
         enum ws_status status = ws_region_add(&scene->damage, common);
         if (status != WS_OK)
             return status;
+        if (scene->damage.count > WS_DAMAGE_LIMIT)
+            ws_region_simplify(&scene->damage, WS_DAMAGE_LIMIT);
     }
     return WS_OK;
 }
@@ -358,6 +360,8 @@ static enum ws_status damage_add_whole(struct ws_scene *scene, struct ws_rect bo
         enum ws_status status = ws_region_add(&scene->damage, piece);
         if (status != WS_OK)
             return status;
+        if (scene->damage.count > WS_DAMAGE_LIMIT)
+            ws_region_simplify(&scene->damage, WS_DAMAGE_LIMIT);
     }
     return WS_OK;
 }

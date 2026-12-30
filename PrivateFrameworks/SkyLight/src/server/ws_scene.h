@@ -99,7 +99,9 @@ size_t ws_scene_front_to_back(const struct ws_scene *scene, const struct ws_wind
 
 // Moves what must be drawn again, in global points, into `out` (replacing it), and starts a
 // fresh collection. On failure the damage stays and `out` is as it was. Damage covers at
-// least what changed and is never more than 64 rectangles. It lies within the displays,
+// least what changed and is never more than 64 rectangles; it is brought back to that
+// bound while it is collected, so no commit or client exit can grow it without limit. It
+// lies within the displays,
 // except that more than 64 are replaced by their bounds, which may take in places on none.
 // With WS_WINDOW_SHADOW, WS_SHADOW_MARGIN points around the bounds are dirty too whenever the
 // whole window is (order, bounds, level, alpha, flags, first or last contents, its end), but
