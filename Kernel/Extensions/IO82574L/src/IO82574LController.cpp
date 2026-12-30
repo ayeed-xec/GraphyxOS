@@ -53,11 +53,14 @@ void IO82574LController::delayMs(void *, uint32_t ms)
     IOSleep(ms);
 }
 
-/* What the CPU wrote is there for the card before it hears of it. */
+/*
+ * What the CPU wrote is there for the card before it hears of it, and what the CPU
+ * read of a buffer was read before the card gets the buffer back.
+ */
 void IO82574LController::publishMemory(void *)
 {
 #if defined(__arm64__)
-    __asm__ volatile("dmb oshst" ::: "memory");
+    __asm__ volatile("dmb osh" ::: "memory");
 #else
     __atomic_thread_fence(__ATOMIC_RELEASE);
 #endif
