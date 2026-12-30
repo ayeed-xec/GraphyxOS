@@ -38,18 +38,18 @@ Demand counts nodes of Apple's public documentation index by type. Supply counts
 
 | declaration | count |
 | --- | ---: |
-| class | 21 |
+| class | 25 |
 | protocol | 3 |
-| total | 24 |
+| total | 28 |
 
 ## Gap
 
 | kind | demand | supply | gap |
 | --- | ---: | ---: | ---: |
-| class | 637 | 21 | 616 |
+| class | 637 | 25 | 612 |
 | protocol | 142 | 3 | 139 |
 
 ## Supplied names
 
-class: NSArray NSAssertionHandler NSAutoreleasePool NSData NSDictionary NSEnumerator NSError NSException NSMutableArray NSMutableData NSMutableDictionary NSMutableOrderedSet NSMutableSet NSMutableString NSNull NSNumber NSObject NSOrderedSet NSSet NSString NSValue
+class: NSArray NSAssertionHandler NSAutoreleasePool NSCountedSet NSData NSDictionary NSEnumerator NSError NSException NSIndexPath NSIndexSet NSMutableArray NSMutableData NSMutableDictionary NSMutableIndexSet NSMutableOrderedSet NSMutableSet NSMutableString NSNull NSNumber NSObject NSOrderedSet NSSet NSString NSValue
 protocol: NSCopying NSFastEnumeration NSMutableCopying

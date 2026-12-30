@@ -816,6 +816,8 @@ neither, with a question in the probe `Tests/probes/foundation/collections` (R40
 | `NSData` and `NSMutableData`: the primitives and what CoreFoundation sends | CoreFoundation (measured) | `Manifests/CoreFoundation/src` |
 | `_NSInlineData`, `_NSZeroData`, `NSConcreteData`, `NSConcreteMutableData`, `_NSPlaceholderData` | Foundation (measured) | `Frameworks/Foundation/src` |
 | Creating data, Base64, searching in data | Foundation (assumed) | `Frameworks/Foundation/src` |
+| `NSIndexSet`, `NSIndexPath`, `NSCountedSet` | Foundation (measured) | `Frameworks/Foundation/src` |
+| `__NSCFError` | CoreFoundation (measured) | `Manifests/CoreFoundation/src/NSError.m` |
 | Methods of collections that take or give an `NSIndexSet` | Foundation (it has the class; CoreFoundation cannot name it) | `Frameworks/Foundation/src` |
 
 The public headers are Foundation's (ADR-312). CoreFoundation's sources keep to
@@ -846,6 +848,11 @@ send each other.
 | longer data, or bytes that are not copied | `NSConcreteData` | class, length, pointer, deallocator |
 | mutable data | `NSConcreteMutableData` | class, length, capacity, pointer |
 | data of a CF function | `__NSCFData` (measured) | `CFData` |
+| index sets | `NSIndexSet`, `NSMutableIndexSet` | sorted ranges, one of them in the object (ADR-499) |
+| index path of up to four small indexes | `NSIndexPath`, a tagged pointer (measured for one index) | in the pointer |
+| longer index path, or with larger indexes | `NSIndexPath` | class, length and the indexes in one block |
+| counted set | `NSCountedSet` | a mutable dictionary from object to count |
+| error of a CF function | `__NSCFError` (name measured) | `CFError` (ADR-500) |
 | `+alloc` | `__NSPlaceholderArray`, `__NSPlaceholderDictionary`, `__NSPlaceholderSet`, `__NSPlaceholderOrderedSet`, `_NSPlaceholderData` | one object each for the immutable and the mutable class |
 
 `__NSArrayI_Transfer`, `__NSFrozenArrayM` and the other frozen classes, `NSSharedKeySet` and
@@ -921,7 +928,9 @@ retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` r
 
 `objectForKey:nil` gives nil (measured). `removeLastObject` of an empty array does nothing
 (assumed; the documentation says that it raises `NSRangeException`, and request R40 asks). When an
-exception ends a mutating method the collection is as it was before.
+exception ends a mutating method the collection is as it was before. The methods that insert or
+replace objects at the indexes of an index set make several changes, and without memory for one of
+them those before it stay.
 
 ### Speed and memory
 
@@ -962,11 +971,31 @@ functions in brackets:
 | ordered set, remove first | 1,808 | 3,215 | 2,717 | 3,008 | 4,704 |
 | ordered set, enumerate | 111 | 198 | 29 | 10 | 10 |
 | ordered set, bytes | 0 | 32 | 400 | 36,928 | 46,055,488 |
+| index set, add | 771 | 930 | 464 | 190 | 184 |
+| index set, add first | 742 | 898 | 498 | 296 | 390 |
+| index set, remove first | 807 | 1,010 | 347 | 281 | 380 |
+| index set, look up | 8 | 77 | 82 | 144 | 244 |
+| index set, enumerate | 245 | 344 | 104 | 74 | 74 |
+| index set, copy | 761 | 769 | 128 | 5 | 4 |
+| index set, bytes | 64 | 64 | 224 | 16,448 | 19,021,888 |
+| index path, create | 991 | 935 | 170 | 5 | 2 |
+| index path, read | 8 | 132 | 76 | 74 | 74 |
+| index path, compare | 115 | 157 | 14 | 6 | 6 |
+| index path, bytes | 0 | 0 | 112 | 8,192 | 8,404,992 |
+| counted set, add | 2,813 | 5,098 | 2,550 | 4,326 | 2,902 |
+| counted set, look up | 8 | 956 | 911 | 1,188 | 641 |
+| counted set, enumerate | 131 | 369 | 104 | 104 | 127 |
+| counted set, copy | 4,105 | 5,483 | 774 | 290 | 303 |
+| counted set, bytes | 80 | 144 | 240 | 28,688 | 38,043,664 |
 | data, create | 453 (1,179) | 903 (1,186) | 911 (1,272) | 1,194 (1,616) | 372,208 (591,184) |
 | data, append | 1,071 (1,603) | 1,657 (1,733) | 258 (289) | 131 (133) | 122 (129) |
 | data, to Base64 | 1,707 | 2,727 | 288 | 16 | 14 |
 | data, from Base64 | 2,722 | 3,105 | 344 | 34 | 31 |
 | data, bytes | 0 (64) | 32 (64) | 32 (80) | 1,024 (1,280) | 1,015,840 (1,015,856) |
+
+In the index sets no two indexes are next to each other, so each has a range of its own. `malloc`
+can give a large block that it kept from before and that is larger than what was asked for: the
+ranges of a million such indexes need 16,000,000 bytes.
 
 The cost of an element does not grow with the number of elements, apart from the logarithm of a
 sort and the misses of a larger table, so nothing here is quadratic. The rows `bytes` are what
@@ -985,7 +1014,7 @@ half the instructions, and appending to it a seventh less. Reading one element t
 | `...UsingPredicate:` | F7 |
 | `...UsingDescriptors:` | F3 |
 | `addObserver:...`, `removeObserver:...` on collections, collection operators in key paths | F2 |
-| `initWithCoder:`, `encodeWithCoder:` | F5 |
+| `initWithCoder:`, `encodeWithCoder:`, and the methods of `NSCoder` for points, sizes and rectangles | F5 |
 | `differenceFrom...`, `...ApplyingDifference:`, `applyDifference:` | F1c |
 | `compressed...`, `decompress...` of data | when the system has a compression library |
 | `shuffledArray`, `shuffledArrayWithRandomSource:` (GameplayKit), OBEX headers (IOBluetooth), `section`, `row`, `item` and collection views (AppKit) | with those frameworks |

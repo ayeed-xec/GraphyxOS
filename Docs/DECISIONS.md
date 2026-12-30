@@ -7600,7 +7600,9 @@ wrong memory.
 
 **Accepted (2026-12-30), second change of F1b.** `NSIndexSet` holds sorted ranges that neither
 touch nor overlap, one of them in the object itself and more in a block of their own. A search
-is binary; a change moves the ranges behind it; `count` is stored. Indexes go from 0 to
+is binary and `count` is stored. The block has free room at both ends and a change moves the
+ranges on its shorter side, so a program that takes the first index off again and again, or adds
+them from the last to the first, does not move them all each time. Indexes go from 0 to
 `NSNotFound` - 1, and a range beyond raises `NSRangeException`.
 
 `NSIndexPath` with few small indexes is a tagged pointer that Foundation registers (ADR-296,

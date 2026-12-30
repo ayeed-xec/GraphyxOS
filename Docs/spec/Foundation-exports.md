@@ -3,8 +3,8 @@
 
 # Foundation exports
 
-Parity target for `Foundation.framework` on x86_64 and arm64 (F1a). The names
-below are the ones the F1a sources in `Frameworks/Foundation/src` define and
+Parity target for `Foundation.framework` on x86_64 and arm64. The names below
+are the ones the sources in `Frameworks/Foundation/src` define and
 export; `Manifests/Foundation/Foundation.tbd` lists the same names for the
 linker. `Tools/ci/foundation-exports.sh` fails when the two disagree, and also
 checks the built dylib when a build directory is given.
@@ -20,6 +20,10 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_NSUnionRange` `_NSIntersectionRange` `_NSEqualPoints` `_NSEqualSizes`
   `_NSEqualRects` `_NSIsEmptyRect` `_NSPointInRect` `_NSInsetRect` `_NSOffsetRect`
   `_NSIntegralRect` `_NSUnionRect` `_NSZeroPoint` `_NSZeroSize` `_NSZeroRect`
+  `_NSIntersectsRect` `_NSIntersectionRect` `_NSContainsRect` `_NSMouseInRect`
+  `_NSDivideRect` `_NSIntegralRectWithOptions` `_NSEdgeInsetsEqual` `_NSEdgeInsetsZero`
+  `_NSStringFromPoint` `_NSStringFromSize` `_NSStringFromRect` `_NSPointFromString`
+  `_NSSizeFromString` `_NSRectFromString`
   `_NSCocoaErrorDomain` `_NSPOSIXErrorDomain` `_NSOSStatusErrorDomain` `_NSMachErrorDomain`
   `_NSUnderlyingErrorKey` `_NSLocalizedDescriptionKey` `_NSLocalizedFailureReasonErrorKey`
   `_NSLocalizedRecoverySuggestionErrorKey` `_NSLocalizedRecoveryOptionsErrorKey`
@@ -37,3 +41,7 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_OBJC_CLASS_$_NSError` `_OBJC_METACLASS_$_NSError`
   `_OBJC_CLASS_$_NSAutoreleasePool` `_OBJC_METACLASS_$_NSAutoreleasePool`
   `_OBJC_CLASS_$_NSAssertionHandler` `_OBJC_METACLASS_$_NSAssertionHandler`
+  `_OBJC_CLASS_$_NSIndexSet` `_OBJC_METACLASS_$_NSIndexSet`
+  `_OBJC_CLASS_$_NSMutableIndexSet` `_OBJC_METACLASS_$_NSMutableIndexSet`
+  `_OBJC_CLASS_$_NSIndexPath` `_OBJC_METACLASS_$_NSIndexPath`
+  `_OBJC_CLASS_$_NSCountedSet` `_OBJC_METACLASS_$_NSCountedSet`
