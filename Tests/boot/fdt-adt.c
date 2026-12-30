@@ -398,6 +398,12 @@ int main(int argc, char **argv)
     check(n != NULL && prop_is_u32(n, "debug-enabled", 1), "/chosen debug-enabled is 1");
     check(n != NULL && prop_is_u32(n, "kernel-ctrr-to-be-enabled", 1),
           "/chosen kernel-ctrr-to-be-enabled is 1 (ml_unsafe_kernel_text)");
+    n = adt_path(tree, end, "machine-timeouts");
+    const uint64_t lock = 250000000000ull, masked = 35498666666ull; // picoseconds
+    check(n != NULL && prop_is_u64s(n, "lock", &lock, 1) &&
+              prop_is_u64s(n, "interrupt-masked", &masked, 1) &&
+              prop_is_u64s(n, "interrupt-masked-b", &masked, 1),
+          "/machine-timeouts has xnu's limits as times, not as ticks of 24 MHz (machine.c)");
 
     n = adt_path(tree, end, "cpus/cpu0");
     check(n != NULL && prop_is_string(n, "device_type", "cpu") &&

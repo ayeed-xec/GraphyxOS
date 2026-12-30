@@ -299,6 +299,35 @@ static int cpu_node(struct device_tree *dt, int cpus, const struct arm64_platfor
     return bad;
 }
 
+// xnu's own limits for a lock, a masked interrupt and a debugger's answer are counts of
+// timer ticks at the 24 MHz of Apple's machines. This board has another clock, at
+// which the same count is another time, so the tree gives the times (ADR-580). They
+// are in picoseconds, and xnu turns them into its ticks.
+static int machine_timeouts(struct device_tree *dt, int root)
+{
+    static const struct {
+        const char *name;
+        uint64_t ticks; // xnu's default, at 24 MHz
+    } limits[] = {
+        {"lock", 6000000},                   // osfmk/arm64/machine_routines.c
+        {"ticket-lock", 3000000},            //
+        {"lock-panic", 0xc00000},            // osfmk/arm/locks_arm.c
+        {"debug-ack", 240000},               // osfmk/arm/model_dep.c
+        {"interrupt-masked", 0xd0000},       // osfmk/arm/arm_init.c
+        {"interrupt-masked-b", 0xd0000},     // the same, read again after bsd_init
+        {"sshot-interrupt-masked", 0xf9999}, //
+        {"dtrace-spin-threshold", 12},       // osfmk/kern/locks.c
+    };
+    int node = dt_node(dt, root, "machine-timeouts");
+    int bad = 0;
+
+    if (node < 0)
+        return -1;
+    for (uint32_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++)
+        bad |= dt_u64(dt, node, limits[i].name, limits[i].ticks * 1000000 / 24);
+    return bad;
+}
+
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled)
 {
@@ -333,6 +362,7 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     for (uint32_t i = 0; i < p->cpu_count; i++)
         if (p->cpus[i].fault == ARM64_CPU_OK)
             bad |= cpu_node(dt, cpus, p, &p->cpus[i], id++, cntfrq);
+    bad |= machine_timeouts(dt, root);
 
     // /arm-io: ranges is {child base, parent base, size} in 64-bit words, and
     // pexpert takes the second as the SoC base (pe_identify_machine.c).
