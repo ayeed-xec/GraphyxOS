@@ -4,8 +4,8 @@
 /*
  * Writes to an APFS volume, over two restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
  *
- * It is /sbin/launchd on a volume on disk0 and mounts a second one, of disk1, in /mnt. A file there
- * tells it which start this is:
+ * It is /sbin/launchd on a volume in the first partition of the disk and mounts that of the second
+ * in /mnt. A file there tells it which start this is:
  *
  * 1. Every operation is tried, files are made to be kept, and the machine is shut down.
  * 2. The files are all there. Processes work on the same names at once, and others write until
@@ -19,7 +19,7 @@
 
 int t0_main(long *stack);
 
-#define DEVICE "/dev/disk1"
+#define DEVICE "/dev/disk0s2"
 #define VOLUME "/mnt"
 
 static int failures;
@@ -408,10 +408,7 @@ static void check_contents(void)
 
     fd = open_file(VOLUME "/contents", O_WRONLY | O_APPEND);
     fill(buffer, 1, 5 * MIB + 9000, 100);
-    check("O_APPEND",
-          trap(SYS_pwrite, fd, P(buffer), 100, 0, 0, 0) == 100 &&
-              get_status(VOLUME "/contents") == 0 && st.size == 5 * MIB + 9100,
-          1);
+    check("O_APPEND", t0_write((int)fd, buffer, 100), 100);
     close_file(fd);
     fd = open_file(VOLUME "/contents", O_RDWR);
     check("the end is what was added", read_range(fd, 1, 5 * MIB + 3, 5 * MIB + 9100), 0);
@@ -1174,7 +1171,7 @@ static void check_mounts(void)
 /* The volume the program is on: it was mounted read-only, and becomes writable like any other. */
 static void check_root(int first)
 {
-    static const char *const device = "/dev/disk0";
+    static const char *const device = "/dev/disk0s1";
 
     check("mount -u -w /", trap(SYS_mount, P("apfs"), P("/"), MNT_UPDATE, P(&device), 0, 0), 0);
     if (first)

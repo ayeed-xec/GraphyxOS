@@ -262,6 +262,13 @@ static struct apfs_mounted *mounted_new(mount_t mp, vnode_t device)
     return m;
 }
 
+/* The VFS remembers who may write to a vnode, and asks no more whether the mount allows it. */
+static int rights_forget(vnode_t vp, __unused void *arg)
+{
+    vnode_uncache_credentials(vp);
+    return VNODE_RETURNED;
+}
+
 /*
  * From reading and writing to reading only. Files that are open for writing are in the way, unless
  * the caller forces them. The VFS has set the flag already, which would turn the last pages away.
@@ -291,6 +298,7 @@ static int downgrade(struct apfs_mounted *m, bool force)
     if (rc == APFS_ERR_OK || force)
         rc = volume_open(m, false);
     lck_mtx_unlock(m->core_lock);
+    (void)vnode_iterate(mp, 0, rights_forget, NULL);
     return apfs_errno(rc);
 }
 
