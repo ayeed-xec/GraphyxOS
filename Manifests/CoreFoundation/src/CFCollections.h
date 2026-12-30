@@ -214,6 +214,7 @@ CF_INLINE id __CFAsObjectOf(CFTypeRef object, Class class)
 #pragma mark Reference counts
 
 extern CFTypeRef _CFNonObjCRetain(CFTypeRef cf);
+extern CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf);
 extern void _CFNonObjCRelease(CFTypeRef cf);
 extern Boolean _CFNonObjCEqual(CFTypeRef cf1, CFTypeRef cf2);
 extern CFTypeRef _CFTryRetain(CFTypeRef cf);
@@ -231,7 +232,7 @@ extern Boolean _CFIsDeallocating(CFTypeRef cf);
     }                                                                                              \
     -(NSUInteger)retainCount                                                                       \
     {                                                                                              \
-        return (NSUInteger)CFGetRetainCount((CFTypeRef)self);                                      \
+        return (NSUInteger)_CFNonObjCGetRetainCount((CFTypeRef)self);                              \
     }                                                                                              \
     -(BOOL)_tryRetain                                                                              \
     {                                                                                              \

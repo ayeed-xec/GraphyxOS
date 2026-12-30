@@ -22,6 +22,7 @@ extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *pool);
 
 extern CFTypeRef _CFNonObjCRetain(CFTypeRef cf);
+extern CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf);
 extern void _CFNonObjCRelease(CFTypeRef cf);
 extern Boolean _CFNonObjCEqual(CFTypeRef cf1, CFTypeRef cf2);
 extern CFHashCode _CFNonObjCHash(CFTypeRef cf);
@@ -118,7 +119,7 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
 
 - (NSUInteger)retainCount
 {
-    return (NSUInteger)CFGetRetainCount((CFTypeRef)self);
+    return (NSUInteger)_CFNonObjCGetRetainCount((CFTypeRef)self);
 }
 
 - (BOOL)_tryRetain
@@ -187,7 +188,7 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
     {                                                                                              \
         if (_objc_isTaggedPointer(self))                                                           \
             return (NSUInteger) - 1;                                                               \
-        return (NSUInteger)CFGetRetainCount((CFTypeRef)self);                                      \
+        return (NSUInteger)_CFNonObjCGetRetainCount((CFTypeRef)self);                              \
     }                                                                                              \
     -(BOOL)_tryRetain                                                                              \
     {                                                                                              \

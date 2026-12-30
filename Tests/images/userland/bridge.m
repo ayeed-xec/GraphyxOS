@@ -277,6 +277,13 @@ static void beside(void)
     Value *value = [Value of:1];
     id weak = nil;
 
+    /* The count of a program's own object, which has no CF header to read it from. */
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 1);
+    CFRetain((CFTypeRef)value);
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 2 && [value retainCount] == 2);
+    CFRelease((CFTypeRef)value);
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 1);
+
     /* A CF object has associated objects, and weak references that end with it. */
     objc_setAssociatedObject((id)array, &key, value, OBJC_ASSOCIATION_RETAIN);
     [value release];
