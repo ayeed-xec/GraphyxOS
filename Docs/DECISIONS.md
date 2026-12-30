@@ -6067,8 +6067,9 @@ would wrap; consumes counters c+1..c+n; returns y and the last block's keystream
 Per group of 8 blocks: the counters are loaded once and incremented in lane 3, each
 block is encrypted in registers with AESENC, XORed into the data and absorbed into
 an 8-term carry-less sum against the precomputed powers H..H^8, then reduced once
-with the GHASH reduction polynomial. Decrypt streams from the source ciphertext
-(`gsrc`), encrypt from the output, chosen once per call, not per block. Tail blocks
+with the GHASH reduction polynomial. The value
+hashed is the ciphertext, taken from the register that holds it and never read back from
+memory, so a call whose input and output are the same buffer is safe both ways. Tail blocks
 and the counter-wrap fallback use the existing single-block AES + `mul128` path.
 
 *Alternatives considered.* Four-bit or eight-bit GHASH tables (rejected already in
@@ -6088,15 +6089,12 @@ stack arrays and are wiped with `cc_clear`.
 *Decision.* All selection stays in `src/cpu/` and the `cc_cpu_has()` seam (ADR-67).
 The feature word is computed once (atomic double-check in
 `cc_cpu_features()`), from CPUID leaves and from XCR0: an AVX2/VAES/VPCLMUL bit is
-reported only when the OS has enabled the YMM state, and the new `CC_CPU_SHA512`
-(bit 22) only when AVX-512F, AVX-512VL and the ZMM state in XCR0 are all present
-and CPUID leaf 7 subleaf 1 EAX bit 0 is set. `cc_cpu_has()` tests one bit, so
+reported only when the OS has enabled the YMM state. `cc_cpu_has()` tests one bit, so
 callers test each bit separately (`cc_cpu_has` returns "any of").
 The GCM dispatcher requires VAES256 + VPCLMUL + AVX2 for the wide kernel, else
 AES + CLMUL + SSSE3 for the fused AES-NI kernel, else -1 (portable). The SHA-512
 dispatcher requires AVX2 and BMI2. Hosted builds keep the kill switches: `CC_NO_ACCEL=1`
-and `CC_CPU_DISABLE=<name>,...` with one name per facility; the x86 table gains
-`"sha512"`. The digest differential suite loops over the feature list (now including
+and `CC_CPU_DISABLE=<name>,...` with one name per facility. The digest differential suite loops over the feature list (now including
 `bmi2`).
 
 *Trade-off.* Probing once means `CC_CPU_DISABLE` must be set before the first
@@ -6119,10 +6117,8 @@ cycles/byte.
 shrink its cost: ROR64(x,8) in the schedule becomes one PSHUFB with a constant mask;
 the round loop is split so the first block runs its 80 rounds while the schedule is
 still being produced, then the second block's 80 rounds run from the finished table.
-The probe and kill name for the SHA-512 instructions (`CC_CPU_SHA512`, `"sha512"`)
-are wired, but no kernel is dispatched for it yet: this host cannot execute those
-instructions, so a kernel written from the manual could not be run once. The
-dispatch deliberately has no call to a non-existent kernel.
+There is no kernel for the SHA-512 instructions, and the probe does not report them: this
+host cannot execute them, so a kernel written from the manual could not be run once.
 
 *Result.* 4.60 → 4.29–4.57 TSC cycles/byte, ratio 0.84–0.86. The remaining gap is
 attributed to the compiler, not the algorithm: MSVC has no RORX and emits 3 `mov` +
@@ -6133,8 +6129,8 @@ installed. The CI floor 0.44 is far below the local ratio; CI runners with
 SHA512-ISA will be faster still on the OpenSSL side.
 
 *Deferred.* A `VSHA512RNDS2`/`VSHA512MSG1`/`VSHA512MSG2` kernel, to be written and
-tested on a host that has the instructions (Sapphire Rapids, Zen 4+, or Intel SDE),
-behind `CC_CPU_SHA512`.
+tested on a host that has the instructions, or under Intel SDE, with its own feature bit
+and kill name. The instructions are VEX-encoded and need the YMM state, not AVX-512.
 
 *Alternatives considered.* Interleaving two scalar blocks for ILP — 16 live state
 words do not fit the 16 general registers, so spills would cost more than the ILP
@@ -6201,7 +6197,9 @@ streaming against one-shot), `libcc_kext_chapoly_diff` (ChaCha20, Poly1305, AEAD
 splits, in-place, misaligned), `libcc_kext_digest_diff` (SHA-512 lengths, all
 features off), each run under `CC_NO_ACCEL=1` and `CC_CPU_DISABLE=<feature>` for
 each facility, now including `bmi2`. `Tests/host/libcc_kext_units.sh` lists the
-new `gcm_ni.c` unit, and `libcc_kext_arch/test.toml` expects 106 units per arch.
+new `gcm_ni.c` unit, and `libcc_kext_arch/test.toml` expects 105 units per arch.
+`Tests/host/libcc_kext_gcm` calls the fused kernel by name on x86, against counter blocks
+and a GHASH written from SP 800-38D.
 On this machine the same comparisons ran through a scratch MSVC driver: 12
 feature-off configurations (`vaes256`, `vaes`, `vpclmul`, `aes`, `clmul`, `ssse3`,
 `avx2`, combinations and `CC_NO_ACCEL=1`) produced identical digests for GCM,
@@ -6228,8 +6226,7 @@ is measured with the noise margin.
 
 Phases (each independently reviewable):
 1. GCM fused AES-NI kernel and dispatcher (`gcm_ni.c`, `aes_ni.c`) — tested locally.
-2. SHA-512 schedule/loop improvements and `CC_CPU_SHA512` detection with its kill
-   name — tested locally; clang/CI measurement open.
+2. SHA-512 schedule/loop improvements — tested locally; clang/CI measurement open.
 3. ChaCha20 SSSE3 four-block kernel and AVX2 emit loop — tested locally.
 4. SHA-512 instruction kernel on a host that has them — **next**, blocked on hardware.
 5. CI benchmark run and floor raises — **next**, needs CI.
