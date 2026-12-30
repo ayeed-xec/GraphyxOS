@@ -298,3 +298,6 @@ which packages must look again.
 
 | Date | Header | Change | Look again |
 |---|---|---|---|
+| 2026-12-30 | `shared/ws_wire.h` | version 2; `WS_WIRE_TOKEN_SIZE` 32; HELLO and WELCOME carry a connection token (ADR-401) | WS-9, WS-10, WS-11 |
+| 2026-12-30 | `server/ws_server.h` | `ws_server_config.token`; disconnect keeps numbers free, HELLO claims are checked (ADR-401, ADR-402, ADR-404); created-window budget per program | WS-10, WS-11, WS-24 |
+| 2026-12-30 | `client/ws_client.h` | the client keeps its last WELCOME token and presents it in every HELLO after the first | WS-9, WS-11 |
