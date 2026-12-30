@@ -219,6 +219,46 @@ static inline uint32_t blend_pixel(uint32_t under, uint32_t rb, uint32_t ag)
            add_pair(ag, scale_pair((under >> 8) & PAIR_MASK, rest)) << 8;
 }
 
+// The same scale and add over four pixels at once, with the eight 8-bit channels in
+// eight 16-bit lanes. A product of two bytes plus rounding stays below 0x10000, so no
+// lane carries into the next one.
+typedef uint16_t v8u16 __attribute__((vector_size(16)));
+typedef uint32_t v4u32 __attribute__((vector_size(16)));
+
+static inline v8u16 splat16(uint16_t v)
+{
+    return (v8u16){v, v, v, v, v, v, v, v};
+}
+
+static inline v8u16 as_u16(v4u32 v)
+{
+    v8u16 r;
+    memcpy(&r, &v, sizeof r);
+    return r;
+}
+
+static inline v4u32 as_u32(v8u16 v)
+{
+    v4u32 r;
+    memcpy(&r, &v, sizeof r);
+    return r;
+}
+
+static inline v8u16 scale16(v8u16 x, v8u16 by)
+{
+    v8u16 t = x * by + splat16(128);
+    return (t + (t >> 8)) >> 8;
+}
+
+static inline v8u16 sat16(v8u16 x)
+{
+#if defined(__clang__)
+    return __builtin_elementwise_min(x, splat16(255));
+#else
+    return (x | (splat16(0) - (x >> 8))) & splat16(255);
+#endif
+}
+
 // `fill` is FULL_ALPHA for a layer whose own alpha is ignored, else 0. The two loops are
 // one formula: with full layer alpha the first scaling changes nothing and is left out.
 static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
@@ -231,7 +271,29 @@ static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size
         }
         return;
     }
-    for (size_t i = 0; i < count; i++) {
+    v4u32 pair_mask = {PAIR_MASK, PAIR_MASK, PAIR_MASK, PAIR_MASK};
+    v4u32 fill_mask = {fill, fill, fill, fill};
+    v4u32 lim = {255u, 255u, 255u, 255u};
+    v8u16 alpha_v = splat16((uint16_t)alpha);
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        v4u32 s;
+        memcpy(&s, from + i, sizeof s);
+        s |= fill_mask;
+        v8u16 rb = scale16(as_u16(s & pair_mask), alpha_v);
+        v8u16 ag = scale16(as_u16((s >> 8) & pair_mask), alpha_v);
+        v4u32 rest = lim - (as_u32(ag) >> 16);
+        rest |= rest << 16;
+        v4u32 under;
+        memcpy(&under, to + i, sizeof under);
+        v8u16 scaled_rb = scale16(as_u16(under & pair_mask), as_u16(rest));
+        v8u16 scaled_ag = scale16(as_u16((under >> 8) & pair_mask), as_u16(rest));
+        v8u16 out_rb = sat16(rb + scaled_rb);
+        v8u16 out_ag = sat16(ag + scaled_ag);
+        v4u32 out = (as_u32(out_rb) & pair_mask) | ((as_u32(out_ag) & pair_mask) << 8);
+        memcpy(to + i, &out, sizeof out);
+    }
+    for (; i < count; i++) {
         uint32_t s = from[i] | fill;
         to[i] = blend_pixel(to[i], scale_pair(s & PAIR_MASK, alpha),
                             scale_pair((s >> 8) & PAIR_MASK, alpha));
@@ -239,12 +301,11 @@ static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size
 }
 
 // The unused alpha byte of an opaque image may hold anything, and the target's must be
-// full, so the copy is followed by a pass that finds the row in the nearest cache.
+// full, so the copy sets it on the way.
 static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
 {
-    memcpy(to, from, count * sizeof(*to));
     for (size_t i = 0; i < count; i++)
-        to[i] |= FULL_ALPHA;
+        to[i] = from[i] | FULL_ALPHA;
 }
 
 static void draw_row(uint32_t *to, const uint32_t *from, size_t count, const struct ws_layer *layer,
