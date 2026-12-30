@@ -28,12 +28,12 @@ build()
 	shift
 	flags=("$@" "${common[@]}" -DCC_USERSPACE=1 -I"$library/include" "${shims[@]}")
 	objects "$out/ours" "${ours[@]}"
-	flags=("$@" "${their_flags[@]}")
+	theirs_for "$@"
 	objects "$out/theirs" "${theirs[@]}"
-	"$@" "${interface_flags[@]}" -DCC_USERSPACE=1 -o "$out/interface" "$suite/interface.c" \
+	"$@" "${interface_flags[@]}" -DCC_USERSPACE=1 -o "$out/interface" "$suite/interface.c" "$suite/entropy.c" \
 		"$out"/ours/*.o "$out"/theirs/*.o "${interface_link[@]}"
-	"$@" "${interface_flags[@]}" -o "$out/fuzz" "$suite/fuzz.c" \
-		"$out"/ours/*.o "$out"/theirs/*.o -lpthread
+	"$@" "${interface_flags[@]}" -o "$out/fuzz" "$suite/fuzz.c" "$suite/entropy.c" \
+		"$out"/ours/*.o "$out"/theirs/*.o "${fuzz_link[@]}"
 }
 
 # programs <folder> <compiler and flags>: Apple's programs over the same library.

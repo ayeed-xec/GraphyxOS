@@ -70,8 +70,6 @@ struct ccrng_state *__real_ccrng(int *status);
 void *__wrap_malloc(size_t size);
 void __wrap_free(void *block);
 struct ccrng_state *__wrap_ccrng(int *status);
-int __real_getentropy(void *buffer, size_t size);
-int __wrap_getentropy(void *buffer, size_t size);
 
 static long blocks;     /* given out and not given back */
 static long until_fail; /* 1 makes the next malloc() fail, 0 none */
@@ -151,19 +149,6 @@ struct ccrng_state *__wrap_ccrng(int *status)
         return &broken;
     }
     return __real_ccrng(status);
-}
-
-/* LLVM's MSan does not know that getentropy() fills the buffer; Ubuntu's does. */
-int __wrap_getentropy(void *buffer, size_t size)
-{
-    int status = __real_getentropy(buffer, size);
-
-#if MARKED_BY_MSAN
-    if (status == 0) {
-        __msan_unpoison(buffer, size);
-    }
-#endif
-    return status;
 }
 
 /* Runs `attempt` with the first malloc() failing, then the second, until it has

@@ -61,12 +61,23 @@ paths=(-I"$library/include" -I"$dir/src/lib" -I"$dir/src/libcn" -I"$dir/include"
 common=(-std=gnu11 -D_GNU_SOURCE '-D__unused=__attribute__((unused))')
 # Ours is held to its own warnings elsewhere; theirs to errors here.
 # gen_std_crc_table.c shifts a signed 1 into the sign bit, and the table of modes
-# has one function for each kind that is not there. Three of their files
+# has one function for each kind that is not there (theirs_for). Three of their files
 # call memcpy() with no header for it, as Manifests/libcommonCrypto builds them.
-their_flags=("${common[@]}" -include string.h -w -fno-sanitize=shift-base,function -Werror=implicit-function-declaration
+their_flags=("${common[@]}" -include string.h -w -fno-sanitize=shift-base -Werror=implicit-function-declaration
 	-Werror=incompatible-pointer-types -Werror=int-conversion -Werror=vla "${paths[@]}")
 interface_flags=("${common[@]}" -Wall -Wextra -Wno-deprecated-declarations "${paths[@]}")
 interface_link=(-Wl,--wrap=malloc,--wrap=free,--wrap=ccrng,--wrap=getentropy -lpthread)
+fuzz_link=(-Wl,--wrap=getentropy -lpthread)
+
+# theirs_for <compiler and flags>: sets $flags for their files. Only clang has UBSan's
+# "function" check, and gcc refuses the name.
+theirs_for()
+{
+	flags=("$@" "${their_flags[@]}")
+	if "$1" -fno-sanitize=function -fsyntax-only -x c /dev/null 2>/dev/null; then
+		flags+=(-fno-sanitize=function)
+	fi
+}
 
 # objects <folder> <flags in $flags> <source>...: one object a source, a few at a time.
 objects()

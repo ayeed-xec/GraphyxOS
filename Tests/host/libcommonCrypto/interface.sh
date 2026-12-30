@@ -23,7 +23,7 @@ export host_cc=${compiler[0]}
 # shellcheck source=Tests/host/libcommonCrypto/library.sh
 . "$root/Tests/host/libcommonCrypto/library.sh"
 
-flags=("${compiler[@]}" "${their_flags[@]}")
+theirs_for "${compiler[@]}"
 objects "$dir/theirs" "${theirs[@]}"
 "${compiler[@]}" "${interface_flags[@]}" -o "$program" "$suite/interface.c" \
-	"$@" "$dir"/theirs/*.o "${interface_link[@]}"
+	"$suite/entropy.c" "$@" "$dir"/theirs/*.o "${interface_link[@]}"
