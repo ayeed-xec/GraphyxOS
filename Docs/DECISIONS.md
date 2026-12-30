@@ -7563,3 +7563,33 @@ Budgets (design doc, section Budgets): 24 surfaces and 96 MiB per program, 512 M
 server, map and unmap O(1). Riskiest assumption: that a kernel service in Kernel/Extensions
 following the vendored IOService families can enforce create-time limits without a copy path
 of its own; the QEMU probe list in Docs/design/WS21-IOSURFACE.md tests it first.
+
+### ADR-462 — Window server: the display is a service with providers; the boot framebuffer is the first provider, and IOGraphics is taken as a shape, not as code
+
+WS-22 needs the composed frame to reach glass without the compositor touching device memory,
+first over the boot framebuffer the loader describes in boot_args.Video, later over a real
+scanout device.
+
+Options. (a) Apple's published IOGraphics release as the display family. Compared against
+ADR-17 and our needs before writing our own, and the comparison is recorded in
+Docs/design/WS22-DISPLAY.md: what it gives is the family shape (a framebuffer nub per display,
+mode enumeration, scanout flip, a user client) and the power hooks; what it costs is IOKit's
+IOService/libkern machinery our kernel does not have in full and a user client speaking
+IOKit's wire format, not our Mach protocol — the server would still need our own path for
+surfaces (WS-21). Our needs are one boot display now, one virtio-gpu later, a mode list, and
+the ws_server.h begin/end contract. Verdict: the shape is taken, the code is not — it does
+not fit ADR-17's licence rule and imports half of IOKit for one scanout. (b) The framebuffer
+as plain memory from boot_args with no service: right for the loader's setup, wrong as the
+boundary the moment a second display exists. (c) A kernel framebuffer service with a provider
+interface: the boot framebuffer registered first (display 1), a virtio-gpu driver as another
+provider (display 2), modes and flip as the two calls, WS-21's surface mapping for the buffer.
+Chosen. The kernel-free core `ws_display.c` (suite `Tests/host/skylight_display`, 41 checks)
+proves the list, the begin/end contract and the pacer's target on the host first.
+
+Budgets: a 1710x1112 scale-2 frame is 15.2 MiB; the flip is a register write or page flip,
+never a copy, and the 8 ms compose budget is untouched. Boot tests: the existing
+Boot/run-xnu.sh and Boot/run-xnu-arm64.sh keep passing byte for byte; the display arrives in
+a separate Boot/run-xnu-video.sh (the same boot plus -device virtio-gpu-pci and the
+checksummed picture test). Riskiest assumption: that a virtio-gpu provider can map its DMA
+buffer into the same begin/end contract without a copy; the QEMU probe list in the design
+doc tests it first.
