@@ -113,6 +113,9 @@ extern malloc_zone_t **malloc_zones;
 
 static BOOL replace_malloc(void)
 {
+    /* The part runs more than once, and what is there now are the functions above. */
+    if (zone != NULL)
+        return YES;
     zone = malloc_zones[0];
     plain_zone = *zone;
     if (mach_vm_protect(mach_task_self(), (mach_vm_address_t)(uintptr_t)zone, sizeof(*zone), 0,
