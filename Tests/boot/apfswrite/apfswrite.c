@@ -13,6 +13,9 @@
  * 3. What was synced before that is there, what is there is whole, and nothing else is.
  *
  * It runs on Tests/boot/t0/start.S, prints a line per check and exits 42, or 44 if one failed.
+ *
+ * With ON_MACOS it is a program for a Mac that checks what is on the volume in the current folder:
+ * xnu's calls are the same there, so nothing else has to be told what the files hold.
  */
 
 #include "system.h"
@@ -20,7 +23,11 @@
 int t0_main(long *stack);
 
 #define DEVICE "/dev/disk0s2"
+#ifdef ON_MACOS
+#define VOLUME "."
+#else
 #define VOLUME "/mnt"
+#endif
 
 static int failures;
 static _Alignas(16384) u8 buffer[MIB + 16384];
@@ -658,6 +665,16 @@ static void check_attributes(void)
           1000);
     check("with its contents", (long long)differences(buffer, 22, 200000, 1000), 0);
 
+    for (int i = 0; i < 32; i++)
+        buffer[i] = i == 8 ? 0x40 : 0;
+    check("Finder information: invisible",
+          trap(SYS_setxattr, P(name), P("com.apple.FinderInfo"), P(buffer), 32, 0, 0), 0);
+    get_status(name);
+    check("shows as hidden", st.flags, UF_HIDDEN);
+    check("it goes", trap(SYS_removexattr, P(name), P("com.apple.FinderInfo"), 0, 0, 0, 0), 0);
+    get_status(name);
+    check("and so does that", st.flags, 0);
+
     fd = open_file(name, O_RDWR);
     write_range(fd, 20, 0, 1000, 1000);
     close_file(fd);
@@ -954,7 +971,9 @@ static void measure(void)
     }
     start = microseconds();
     trap(SYS_sync, 0, 0, 0, 0, 0, 0);
-    speed("sync after that", 1, " a second", start);
+    say("apfswrite: speed: sync after that: ");
+    say_number((long long)(microseconds() - start));
+    say(" us\n");
     for (u64 lot = 0; lot < 4; lot++) {
         start = microseconds();
         for (u64 i = lot * 1500; i < (lot + 1) * 1500; i++)
@@ -1198,6 +1217,21 @@ static int restart(void)
     return 44;
 }
 
+#ifdef ON_MACOS
+int t0_main(long *stack)
+{
+    (void)stack;
+    return 44;
+}
+
+int main(void)
+{
+    check_kept();
+    if (get_status(VOLUME "/started twice") == 0)
+        check_cut();
+    return finish() == 42 ? 0 : 1;
+}
+#else
 int t0_main(long *stack)
 {
     long started;
@@ -1253,3 +1287,4 @@ int t0_main(long *stack)
     check_cut();
     return restart();
 }
+#endif

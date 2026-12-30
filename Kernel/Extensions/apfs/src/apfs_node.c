@@ -107,6 +107,20 @@ static int info_read(struct apfs_node *node, struct apfs_file_info *info)
     return error;
 }
 
+/* Whether its Finder information says that nobody is to see it: macOS shows such a file with
+ * UF_HIDDEN, which the inode does not have (probes H.4). With core_lock. */
+static bool is_invisible(const struct apfs_node *node, const struct apfs_file_info *info)
+{
+    uint8_t finder[32];
+    size_t n = 0;
+
+    return (info->internal_flags & APFS_INODE_HAS_FINDER_INFO) != 0 &&
+           apfs_volume_getxattr(&node->mounted->volume, node->ino, XATTR_FINDERINFO_NAME,
+                                sizeof(XATTR_FINDERINFO_NAME) - 1, finder, sizeof(finder),
+                                &n) == APFS_ERR_OK &&
+           n == sizeof(finder) && (finder[8] & 0x40) != 0;
+}
+
 static int node_load(struct apfs_node *node)
 {
     struct apfs_mounted *m = node->mounted;
@@ -114,6 +128,8 @@ static int node_load(struct apfs_node *node)
 
     lck_mtx_lock(m->core_lock);
     error = info_read(node, &node->info);
+    if (error == APFS_ERR_OK)
+        node->invisible = is_invisible(node, &node->info);
     lck_mtx_unlock(m->core_lock);
     node->size = node->info.size;
     node->disk_size = node->info.size;
@@ -359,12 +375,15 @@ static void merge(struct apfs_file_change *into, const struct apfs_file_change *
 int apfs_node_refresh(struct apfs_node *node)
 {
     struct apfs_file_info info;
+    bool invisible;
     int error = info_read(node, &info);
 
     if (error != APFS_ERR_OK)
         return error;
+    invisible = is_invisible(node, &info);
     lck_mtx_lock(node->leaf);
     node->info = info;
+    node->invisible = invisible;
     overlay(&node->info, &node->pending);
     node->stale = false;
     lck_mtx_unlock(node->leaf);
@@ -393,6 +412,8 @@ void apfs_node_info(struct apfs_node *node, struct apfs_file_info *info)
     }
     lck_mtx_lock(node->leaf);
     *info = node->info;
+    if (node->invisible)
+        info->bsd_flags |= UF_HIDDEN;
     if (node->data != NULL) {
         info->size = node->size;
         info->allocated += node->reserved.bytes;

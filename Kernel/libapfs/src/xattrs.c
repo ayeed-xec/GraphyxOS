@@ -345,7 +345,7 @@ int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name
     if (fork)
         apfs_inode_flag(n, len != 0 ? INODE_FORK : 0, INODE_FORK | INODE_NO_FORK);
     else if (is_named(name, name_len, FINDER_INFO_NAME))
-        apfs_inode_flag(n, INODE_FINDER_INFO, 0);
+        apfs_inode_flag(n, APFS_INODE_HAS_FINDER_INFO, 0);
     else if (is_named(name, name_len, SECURITY_NAME))
         apfs_inode_flag(n, INODE_SECURITY, 0);
     inode_touched(n, time);
