@@ -64,20 +64,6 @@ static void attempt(const char *check, const char *name, NSString * (^body)(void
     }
 }
 
-static void leave_on_signal(int number)
-{
-    _exit(100 + number);
-}
-
-static void quiet_signals(void)
-{
-    static int const signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGFPE, SIGSYS};
-
-    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
-        signal(signals[i], leave_on_signal);
-    alarm(10);
-}
-
 static NSString *logged_text(int descriptor)
 {
     NSMutableData *const data = [NSMutableData data];
@@ -109,10 +95,8 @@ static void report_end(const char *check, const char *name, pid_t process, int d
         must(waitpid(process, &status, 0) == process, "waitpid");
         if ([logged length] != 0)
             probe_note(check, "case=%s logged=%s", name, text_of(logged));
-        if (WIFSIGNALED(status))
-            probe_note(check, "case=%s signal=%d", name, WTERMSIG(status));
-        else if (WEXITSTATUS(status) > 100)
-            probe_note(check, "case=%s signal=%d", name, WEXITSTATUS(status) - 100);
+        if (signal_of(status) != 0)
+            probe_note(check, "case=%s signal=%d", name, signal_of(status));
         else if (WEXITSTATUS(status) != 0)
             probe_note(check, "case=%s exit=%d", name, WEXITSTATUS(status));
     }
@@ -129,6 +113,7 @@ static UNUSED void child(const char *check, const char *name, NSString * (^body)
     must(process >= 0, "fork");
     if (process == 0) {
         quiet_signals();
+        alarm(10);
         dup2(ends[1], STDERR_FILENO);
         close(ends[0]);
         close(ends[1]);
@@ -183,6 +168,7 @@ static UNUSED int enter_isolated(int argc, char **argv)
     if (argc == 3) {
         chosen_case = argv[2];
         quiet_signals();
+        alarm(10);
         return 1;
     }
     probe_enter(argc, argv);

@@ -134,6 +134,7 @@ static inline void in_child(const char *check, const char *name, NSString * (^bo
     if (wanted != NULL) {
         if (strcmp(wanted, name) != 0)
             return;
+        quiet_signals();
         @autoreleasepool {
             @try {
                 probe_note(check, "case=%s %s", name, text(body()));
@@ -157,8 +158,8 @@ static inline void in_child(const char *check, const char *name, NSString * (^bo
     must(posix_spawn(&process, path, NULL, NULL, arguments, *_NSGetEnviron()) == 0, "spawn");
     must(unsetenv("PROBE_CHILD") == 0, "unsetenv");
     must(waitpid(process, &status, 0) == process, "waitpid");
-    if (WIFSIGNALED(status))
-        probe_note(check, "case=%s signal=%d", name, WTERMSIG(status));
+    if (signal_of(status) != 0)
+        probe_note(check, "case=%s signal=%d", name, signal_of(status));
 }
 
 #endif

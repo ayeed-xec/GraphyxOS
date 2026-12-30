@@ -244,7 +244,7 @@ static void redirects(void)
         @"space" : @"/e nd",
         @"latin" : @"/caf\u00e9",
         @"invalid" : @"http://[bad",
-        @"file" : @"file:///etc/hosts",
+        @"file" : @"file:///nonexistent-probe-file",
         @"data" : @"data:text/plain,hello",
         @"foreign-scheme" : @"probe:thing",
         @"javascript" : @"javascript:1",
@@ -1602,6 +1602,7 @@ int main(int argc, char **argv)
         there = [Server new];
         size_t const count = sizeof(groups) / sizeof(groups[0]);
         if (argc == 5) {
+            quiet_signals();
             classic = strcmp(argv[2], "classic") == 0;
             only_case = @(argv[4]);
             for (size_t i = 0; i < count; i++) {

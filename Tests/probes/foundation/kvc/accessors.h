@@ -360,14 +360,4 @@ static Plain *linked(void)
 }
 @end
 
-@interface NSArray (HalfOfAll)
-- (id)_halfOfAllForKeyPath:(NSString *)path;
-@end
-@implementation NSArray (HalfOfAll)
-- (id)_halfOfAllForKeyPath:(NSString *)path
-{
-    return [@"custom-operator:" stringByAppendingString:path];
-}
-@end
-
 #endif

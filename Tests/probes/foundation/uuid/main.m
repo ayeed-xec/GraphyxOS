@@ -53,13 +53,14 @@ static void child(const char *check, const char *name, NSString * (^body)(void))
     process = fork();
     must(process >= 0, "fork");
     if (process == 0) {
+        quiet_signals();
         alarm(10);
         attempt(check, name, body);
         _exit(0);
     }
     must(waitpid(process, &status, 0) == process, "waitpid");
-    if (WIFSIGNALED(status))
-        probe_note(check, "case=%s signal=%d", name, WTERMSIG(status));
+    if (signal_of(status) != 0)
+        probe_note(check, "case=%s signal=%d", name, signal_of(status));
 }
 
 static const char *image_of(Class class)

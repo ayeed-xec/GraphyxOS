@@ -427,6 +427,7 @@ static inline NSString *response_text(NSURLResponse *response)
 {
     (void)session;
     self.data = [NSMutableData dataWithContentsOfURL:location];
+    must([NSFileManager.defaultManager removeItemAtURL:location error:NULL], "remove download");
     self.response = task.response;
     [self
         add:[NSString stringWithFormat:@"downloaded(%lu name=%@)", (unsigned long)self.data.length,
@@ -576,13 +577,24 @@ static inline void in_child(const char *check, NSString *name)
                          (char *)(uintptr_t)check,
                          (char *)(uintptr_t)name.UTF8String,
                          NULL};
+    posix_spawn_file_actions_t actions;
     pid_t child;
-    int status = 0;
+    int status = 0, ends[2];
     fflush(stdout);
-    must(posix_spawn(&child, program, NULL, NULL, arguments, environ) == 0, "posix_spawn");
+    must(pipe(ends) == 0, "pipe");
+    must(posix_spawn_file_actions_init(&actions) == 0, "file actions");
+    must(posix_spawn_file_actions_adddup2(&actions, ends[1], STDERR_FILENO) == 0, "dup2");
+    must(posix_spawn_file_actions_addclose(&actions, ends[0]) == 0, "close");
+    must(posix_spawn_file_actions_addclose(&actions, ends[1]) == 0, "close");
+    must(posix_spawn(&child, program, &actions, NULL, arguments, environ) == 0, "posix_spawn");
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[1]);
+    NSFileHandle *reader = [[NSFileHandle alloc] initWithFileDescriptor:ends[0] closeOnDealloc:YES];
+    NSData *logged = [reader readDataToEndOfFile];
     must(waitpid(child, &status, 0) == child, "waitpid");
-    say(check, @"mode=%@ case=%@ child-signal=%d", mode(), name,
-        WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+    if (logged.length > 0)
+        say(check, @"mode=%@ case=%@ logged=%@", mode(), name, show(logged));
+    say(check, @"mode=%@ case=%@ child-signal=%d", mode(), name, signal_of(status));
 }
 
 static inline void play_tasks(const char *check, NSString *name, NSUInteger count, Tune tune,

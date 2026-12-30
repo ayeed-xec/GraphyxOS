@@ -144,6 +144,25 @@ static NSURLProtectionSpace *space(NSString *realm)
                                  authenticationMethod:NSURLAuthenticationMethodHTTPBasic];
 }
 
+@interface Closing : NSObject <NSURLSessionDelegate>
+@property(readonly) dispatch_semaphore_t closed;
+@end
+
+@implementation Closing
+- (instancetype)init
+{
+    self = [super init];
+    _closed = dispatch_semaphore_create(0);
+    return self;
+}
+- (void)URLSession:(NSURLSession *)session didBecomeInvalidWithError:(NSError *)error
+{
+    (void)session;
+    (void)error;
+    dispatch_semaphore_signal(_closed);
+}
+@end
+
 static void foundation_objects(void)
 {
     NSURLRequest *fixed = [NSURLRequest requestWithURL:address];
@@ -203,7 +222,10 @@ static void foundation_objects(void)
         archive(name, object);
     }
 
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
+    Closing *closing = [Closing new];
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration
+                                                          delegate:closing
+                                                     delegateQueue:nil];
     NSDictionary *tasks = @{
         @"data" : [session dataTaskWithURL:address],
         @"upload" : [session uploadTaskWithRequest:request() fromData:[NSData data]],
@@ -221,6 +243,9 @@ static void foundation_objects(void)
     say("session-configuration", @"same=%d fresh-each-time=%d",
         session.configuration == configuration, session.configuration != session.configuration);
     [session invalidateAndCancel];
+    must(dispatch_semaphore_wait(closing.closed,
+                                 dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0,
+         "session did not close");
 }
 
 static void equality(void)

@@ -567,12 +567,13 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/foundation/invocation`
 - Asks: `class`, `instance-methods` and `class-methods`; `signature` (every type encoding, good
   and malformed: count, frame length, return type, the exception text), `signature-index`,
-  `signature-equal`, `signature-description`, `signature-missing`; `return`,
-  `return-before-invoke` and `return-nil-target` (the bytes of each return type);
-  `arguments`, `argument-index-set`, `argument-index-get`, `argument-NULL`, `void-return`;
-  `retain`, `retain-block`, `retain-object`, `retain-target`, `retain-result` and
-  `retain-replace` (what `retainArguments` keeps); `invoke` (reuse, exceptions, wrong use);
-  `forward` (the order of the forwarding methods and what an unanswered message does).
+  `signature-equal`, `signature-description`, `signature-missing`, `signature-class`,
+  `signature-copy`, `signature-new` and `signature-shared`; `return`, `return-set`,
+  `return-before-invoke` and `return-nil-target` (the bytes of each return type); `arguments`,
+  `argument-index-set`, `argument-index-get`, `argument-NULL`, `void-return`; `retain`,
+  `retain-block`, `retain-object`, `retain-target`, `retain-result` and `retain-replace` (what
+  `retainArguments` keeps); `invoke` (reuse, exceptions, wrong use); `forward` (the order of the
+  forwarding methods and what an unanswered message does).
 - Run: `Tests/probes/run.sh foundation/invocation`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
 - State: open
@@ -620,13 +621,13 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
 - Spec: `Docs/spec/Foundation.md`
 - Probe: `Tests/probes/foundation/kvc`
-- Asks: `get-order`, `set-order` and `direct-ivars` (the search for accessors and instance
-  variables); `collection-get`, `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and
-  `mutable-ordered-set` (which proxy is made and which accessors it calls); `type-get`,
-  `type-set-...` and their `-ivar` forms (every scalar and struct type); `getter-form`, `self`,
-  `undefined-get`, `undefined-set`, `path-get`, `path-set` and `validate`; `operator-...`
-  (collection operators on arrays, sets, empty and nil values); `dictionary`, `array`, `set`
-  and `ordered-set`.
+- Asks: `class`, `instance-methods` and `class-methods`; `get-order`, `set-order` and
+  `direct-ivars` (the search for accessors and instance variables); `collection-get`,
+  `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set` (which
+  proxy is made and which accessors it calls); `type-get`, `type-set-...` and their `-ivar`
+  forms (every scalar and struct type); `getter-form`, `self`, `undefined-get`, `undefined-set`,
+  `path-get`, `path-set` and `validate`; `operator-...` (collection operators on arrays, sets,
+  empty and nil values); `dictionary`, `array`, `set` and `ordered-set`.
 - Run: `Tests/probes/run.sh foundation/kvc`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
 - State: open
@@ -635,12 +636,12 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
 - Spec: `Docs/spec/Foundation.md`
 - Probe: `Tests/probes/foundation/kvo`
-- Asks: `options` and `change` (every option set and the change dictionary); `setter-type`;
-  `automatic`, `manual`, `dependent` and `path`; `array`, `set`, `ordered-set` and
-  `collection-observer` (to-many changes); `register` (order, duplicates, contexts, removal
-  exceptions, nil arguments); `inside` (changes made in a callback); `class` (the generated
-  class); `lifetime`; `threads` (the calling thread, removal during a call, stress); `shared`
-  (NSKeyValueSharedObservers).
+- Asks: `instance-methods` and `class-methods`; `options` and `change` (every option set and the
+  change dictionary); `setter-type`; `automatic`, `manual`, `dependent` and `path`; `array`,
+  `set`, `ordered-set` and `collection-observer` (to-many changes); `register` (order,
+  duplicates, contexts, removal exceptions, nil arguments); `inside` (changes made in a
+  callback); `class` (the generated class); `lifetime`; `threads` (the calling thread, removal
+  during a call, stress); `shared` (NSKeyValueSharedObservers).
 - Run: `Tests/probes/run.sh foundation/kvo`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
 - State: open
@@ -663,9 +664,9 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: none yet; `Docs/spec/commoncrypto.md` covers the primitives below it.
 - Probe: `Tests/probes/security/keys`
 - Asks: `type`, `key`, `external`, `attribute`, `equal`, `support` (87 algorithms, seven key
-  pairs, five operations), `sign`, `sign-odd`, `verify`, `encrypt`, `encrypt-odd`,
-  `decrypt`, `exchange`, `create` (good and malformed key data), `random-key`,
-  `random-attribute`, `random-public`, `random-bytes`, `null`. The fixed keys are
+  pairs, five operations; `support-legend` explains the columns), `sign`, `sign-odd`, `verify`,
+  `encrypt`, `encrypt-odd`, `decrypt`, `exchange`, `create` (good and malformed key data),
+  `random-key`, `random-attribute`, `random-public`, `random-bytes`, `null`. The fixed keys are
   throwaway test vectors. No key is permanent and no keychain function is called.
 - State: open
 
@@ -710,8 +711,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/cfnetwork/bridge`
 - Asks: `object` and `type` (the concrete class and CF type of each object); `cf-type-id`,
   `cf-kind` and `cf-bridge` (whether a CF type answers as an NS class or the reverse); `copy`,
-  `cf-copy`, `equal` (equality and hash when one property differs); `archive`; `description`
-  (without addresses).
+  `cf-copy`, `copy-independent`, `host`, `session-configuration`, `equal` (equality and hash
+  when one property differs); `archive`; `description` (without addresses).
 - Run: `Tests/probes/run.sh cfnetwork/bridge`. It needs no password and no network.
 - State: open
 
@@ -720,12 +721,13 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/Foundation.md`
 - Probe: `Tests/probes/cfnetwork/objects`
 - Asks: `request`, `method` and `header-*` (defaults, names, bad names and values, merging);
-  `content-length`, `content-type`, `status-code`, `status-text`, `filename` and
-  `filename-url` (what a response makes of its headers); `cookie-parse`, `cookie-create`,
-  `cookie-request` and `storage-*` (attributes, dates, limits, domains, paths, order, policies);
-  `cache-*` (keys, the size limit, removal); `configuration` (defaults of the ephemeral and
-  the default configuration, never the contents of its stores); `message-*` (CFHTTPMessage
-  with whole, split and malformed input).
+  `content-length`, `content-type`, `status-code`, `status-text`, `filename` and `filename-url`
+  (what a response makes of its headers); `cookie-parse`, `cookie-create`, `cookie-request` and
+  `storage-*` (attributes, dates, limits, domains, paths, order, policies); `cache-*` (keys, the
+  size limit, removal); `configuration` (defaults of the ephemeral and the default
+  configuration, never the contents of its stores), `configuration-stores`; `response-keys`,
+  `response-lookup` and `plain-response`; `cookie-properties`, `cookie-header-key` and
+  `storage`; `message-*` (CFHTTPMessage with whole, split and malformed input).
 - Run: `Tests/probes/run.sh cfnetwork/objects`. It uses only stores it makes in memory and
   reads no shared cookie, cache or credential store.
 - State: open
@@ -735,16 +737,17 @@ windows they open themselves, take no picture and ask for no permission.
   authentication, WebSocket, errors).
 - Spec: `Docs/spec/Foundation.md`
 - Probe: `Tests/probes/cfnetwork/loading`
-- Asks, each for the classic loader (the default) and the modern one
-  (`usesClassicLoadingMode` off): `head` (request heads, reserved and invalid fields,
-  uploads); `connection` (reuse, stale connections, limits); `redirect`; `cookie`; `cache`
-  (freshness, revalidation, policies, statuses); `framing` (lengths, chunks, bad status lines
-  and headers, early responses, `Expect`, header sizes); `encoding`; `auth`; `error`
-  (timeouts, cancel, bad addresses); `resume`; `protocol` (`NSURLProtocol`); `websocket` and
-  `websocket-frame`; `tls-hello` and `tls-extension` (the first TLS message; no certificate,
-  no keychain); `delegate-order` and `delegate-queue`; `stream-request` and `stream-auth`
-  (`CFReadStream`); `language`. A modern line equal to the classic line is not printed;
-  `modern-same` counts them.
+- Asks, each for the classic loader (the default) and the modern one (`usesClassicLoadingMode`
+  off): `head` (request heads, reserved and invalid fields, uploads); `connection` (reuse, stale
+  connections, limits); `redirect`; `cookie`; `cache` (freshness, revalidation, policies,
+  statuses); `framing` (lengths, chunks, bad status lines and headers, early responses,
+  `Expect`, header sizes); `encoding`; `auth`; `error` (timeouts, cancel, bad addresses);
+  `resume`; `protocol` (`NSURLProtocol`); `websocket` and `websocket-frame`; `tls-hello` and
+  `tls-extension` (the first TLS message; no certificate, no keychain); `tls`; `delegate-order`,
+  `delegate-queue`, `delegate-completion`, `disposition`, `task`, `after-invalid`,
+  `protocol-calls` and `program`; `stream-request`, `stream-auth` and `stream-auth-apply`
+  (`CFReadStream`); `logged` in a line is what the program wrote to standard error; `language`.
+  A modern line equal to the classic line is not printed; `modern-same` counts them.
 - Run: `Tests/probes/run.sh cfnetwork/loading`. It takes about 70 seconds for each
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: open

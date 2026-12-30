@@ -97,6 +97,7 @@ static NSString *in_child(NSString * (^body)(void))
     process = fork();
     must(process >= 0, "fork");
     if (process == 0) {
+        quiet_signals();
         alarm(10);
         @autoreleasepool {
             const char *answer;
@@ -117,8 +118,8 @@ static NSString *in_child(NSString * (^body)(void))
     count = read(ends[0], text, sizeof(text) - 1);
     close(ends[0]);
     must(waitpid(process, &status, 0) == process, "waitpid");
-    if (WIFSIGNALED(status))
-        return [NSString stringWithFormat:@"signal %d", WTERMSIG(status)];
+    if (signal_of(status) != 0)
+        return [NSString stringWithFormat:@"signal %d", signal_of(status)];
     text[count > 0 ? count : 0] = '\0';
     return [NSString stringWithUTF8String:text];
 }
@@ -142,13 +143,14 @@ static void line_in_child(void (^body)(void))
     process = fork();
     must(process >= 0, "fork");
     if (process == 0) {
+        quiet_signals();
         alarm(10);
         body();
         _exit(0);
     }
     must(waitpid(process, &status, 0) == process, "waitpid");
-    if (WIFSIGNALED(status))
-        print_part(" signal=%d", WTERMSIG(status));
+    if (signal_of(status) != 0)
+        print_part(" signal=%d", signal_of(status));
     print_part("\n");
 }
 

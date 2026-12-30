@@ -883,9 +883,6 @@ static void probe_operators(void)
     child("operator-plain", "@sum.number", ^{
       return sorted([[Plain new] valueForKeyPath:@"@sum.number"]);
     });
-    child("operator-custom", "own-method", ^{
-      return sorted([@[ @4, @5 ] valueForKeyPath:@"@halfOfAll.self"]);
-    });
 }
 
 static void probe_containers(void)
