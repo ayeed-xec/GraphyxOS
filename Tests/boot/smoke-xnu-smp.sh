@@ -35,8 +35,7 @@ done
 
 # stress CPUS TAG: boot into /bin/stress. The log has to hold each pattern, in order.
 stress() {
-	local cpus=$1 out=$BUILD/$2 log cpu line want prev=0
-	local started=()
+	local cpus=$1 out=$BUILD/$2 log line want prev=0
 	bash "$ROOT/Boot/run-xnu.sh" \
 		--kernel "$collection" \
 		--ramdisk "$from/userland.img" \
@@ -53,11 +52,10 @@ stress() {
 	if grep -aE 'panic\(cpu' "$log" | grep -avF 'initproc failed to start' >&2; then
 		fail "$cpus processors: xnu panicked"
 	fi
-	for ((cpu = 1; cpu < cpus; cpu++)); do
-		started+=("^Started cpu $cpu ")
-	done
+	# hw.activecpu says that every processor runs. The kernel's "Started cpu" lines do not
+	# do for that: kprintf writes them past the console buffer that printf uses, so the
+	# output of another processor can land inside one. They are shown when a boot fails.
 	for want in "ACPIPlatform: $cpus processors\$" \
-		"${started[@]}" \
 		'^BSD root: md0,' \
 		"^stress: hw\\.ncpu=$cpus hw\\.activecpu=$cpus\$" \
 		'^stress: [0-9]+ checks, 0 failed$' \
@@ -65,6 +63,7 @@ stress() {
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'; do
 		line=$(grep -anE "$want" "$log" | head -n 1 | cut -d: -f1 || true)
 		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			grep -anEi 'cpu|processor' "$log" | tail -n 60 >&2 || true
 			fail "$cpus processors: the serial log lacks (or has out of order): $want"
 		fi
 		prev=$line
