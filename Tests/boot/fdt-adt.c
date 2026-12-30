@@ -183,7 +183,7 @@ static int refused_with(const uint8_t *dtb, long size, const char *from, const c
     struct arm64_platform p;
     int got = -100;
     if (patch(copy, size, from, to) == 0 && fdt_open(&fdt, copy, (uint64_t)size) == 0)
-        got = arm64_platform_from_fdt(&fdt, &p);
+        got = arm64_platform_from_fdt(&fdt, 0, &p);
     free(copy);
     return got == want;
 }
@@ -205,7 +205,7 @@ static int rtc_without_interrupt_refused(const uint8_t *dtb, long size)
         if (irq != NULL && names != NULL) {
             // A property is {FDT_PROP, len, nameoff} then its value.
             memcpy((uint8_t *)irq - 4, names - 4, 4);
-            got = arm64_platform_from_fdt(&fdt, &p);
+            got = arm64_platform_from_fdt(&fdt, 0, &p);
         }
     }
     free(copy);
@@ -214,10 +214,128 @@ static int rtc_without_interrupt_refused(const uint8_t *dtb, long size)
 
 static uint64_t storage[8192];
 
+// Reads a machine of `count` processors, on the one with affinity `boot`, and
+// checks the /cpus of its Apple tree: QEMU numbers 16 processors in a cluster.
+static void check_cpus(const uint8_t *dtb, long size, uint32_t count, uint32_t boot)
+{
+    struct fdt fdt;
+    static struct arm64_platform p;
+    uint8_t seed[ADT_SEED_LENGTH] = {0};
+    char what[128];
+
+    int ok = fdt_open(&fdt, dtb, (uint64_t)size) == 0 &&
+             arm64_platform_from_fdt(&fdt, 0x80000000u | boot, &p) == ARM64_FDT_OK &&
+             p.cpu_count == count && p.cpu_nodes == count && p.cpus[p.boot_cpu].mpidr == boot;
+    snprintf(what, sizeof(what), "%u CPUs: all are read, 0x%x is the running one", count, boot);
+    check(ok, what);
+    if (!ok)
+        return;
+
+    // The board leaves one out: the ones after it move up.
+    uint32_t gone = p.boot_cpu == 1 ? 0 : 1;
+    for (int pass = 0; pass < 2; pass++) {
+        struct device_tree dt;
+        dt_init(&dt, storage, sizeof(storage), 96);
+        int root = dt_root(&dt, "/");
+        int chosen = dt_node(&dt, root, "chosen");
+        ok = adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0) == 0;
+        uint32_t tree_size = dt_size(&dt), len = 0, id = 0;
+        uint8_t *tree = calloc(1, tree_size);
+        ok = ok && tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size;
+        for (uint32_t i = 0; ok && i < count; i++) {
+            if (pass == 1 && i == gone)
+                continue;
+            char path[16];
+            uint32_t mpidr = (i / 16) << 8 | i % 16;
+            snprintf(path, sizeof(path), "cpus/cpu%u", id);
+            const uint8_t *n = adt_path(tree, tree + tree_size, path);
+            const uint8_t *irqs = n == NULL ? NULL : adt_prop(n, "interrupts", &len);
+            ok = irqs != NULL && len == 12 && le32(irqs) == 1024 + 32 * id &&
+                 le32(irqs + 4) == 1024 + 32 * id + 23 && le32(irqs + 8) == 1024 + 32 * id + 1 &&
+                 prop_is_u32(n, "reg", mpidr) && prop_is_u32(n, "cpu-id", id) &&
+                 prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_CPU(id)) &&
+                 prop_is_string(n, "state", mpidr == boot ? "running" : "waiting");
+            id++;
+        }
+        snprintf(what, sizeof(what), "cpus/cpu%u", id);
+        ok = ok && adt_path(tree, tree + tree_size, what) == NULL;
+        free(tree);
+        snprintf(what, sizeof(what), "%u CPUs, 0x%x running%s: reg, cpu-id, state and interrupts",
+                 count, boot, pass == 1 ? ", one left out" : "");
+        check(ok, what);
+        p.cpus[gone].fault = ARM64_CPU_SILENT;
+    }
+}
+
+// The fault cpu@3 gets, and the machine's error, when `damage` changed its node.
+static int cpu3_fault(const uint8_t *dtb, long size,
+                      void (*damage)(uint8_t *, long, struct fdt *, int), uint64_t boot,
+                      int want_error, enum arm64_cpu_fault want)
+{
+    uint8_t *copy = malloc((size_t)size);
+    memcpy(copy, dtb, (size_t)size);
+    struct fdt fdt;
+    static struct arm64_platform p;
+    int ok = 0;
+    if (fdt_open(&fdt, copy, (uint64_t)size) == 0) {
+        damage(copy, size, &fdt, fdt_path(&fdt, "/cpus/cpu@3"));
+        ok = arm64_platform_from_fdt(&fdt, boot, &p) == want_error;
+        if (want_error == ARM64_FDT_OK)
+            for (uint32_t i = 0; i < p.cpu_count; i++)
+                ok = ok && p.cpus[i].fault == (i == 3 ? want : ARM64_CPU_OK);
+    }
+    free(copy);
+    return ok;
+}
+
+static uint8_t *cpu3_prop(struct fdt *fdt, int node, const char *name)
+{
+    uint32_t len = 0;
+    return (uint8_t *)(uintptr_t)fdt_prop(fdt, node, name, &len);
+}
+
+static void affinity_of_cpu1(uint8_t *blob, long size, struct fdt *fdt, int node)
+{
+    (void)blob;
+    (void)size;
+    cpu3_prop(fdt, node, "reg")[3] = 1;
+}
+
+static void affinity_in_cluster2(uint8_t *blob, long size, struct fdt *fdt, int node)
+{
+    (void)blob;
+    (void)size;
+    cpu3_prop(fdt, node, "reg")[2] = 2;
+}
+
+static void affinity_of_core19(uint8_t *blob, long size, struct fdt *fdt, int node)
+{
+    (void)blob;
+    (void)size;
+    cpu3_prop(fdt, node, "reg")[3] = 19;
+}
+
+static void starts_by_spinning(uint8_t *blob, long size, struct fdt *fdt, int node)
+{
+    (void)blob;
+    (void)size;
+    memcpy(cpu3_prop(fdt, node, "enable-method"), "spin", 4);
+}
+
+// Its device_type, "cpu", becomes its status: the name is that of a property
+// of /psci the loader does not read.
+static void has_a_status(uint8_t *blob, long size, struct fdt *fdt, int node)
+{
+    int psci = fdt_path(fdt, "/psci");
+    const uint8_t *suspend = cpu3_prop(fdt, psci, "cpu_suspend");
+    patch(blob, size, "cpu_suspend", "status\0\0\0\0");
+    memcpy(cpu3_prop(fdt, node, "device_type") - 4, suspend - 4, 4);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        fprintf(stderr, "usage: fdt-adt <virt.dtb> <virt-smp2.dtb>\n");
+    if (argc != 4) {
+        fprintf(stderr, "usage: fdt-adt <virt.dtb> <virt-smp8.dtb> <virt-smp18.dtb>\n");
         return 2;
     }
     long size = 0;
@@ -230,7 +348,7 @@ int main(int argc, char **argv)
     struct fdt fdt;
     check(fdt_open(&fdt, dtb, (uint64_t)size) == 0, "the QEMU virt DTB opens");
     struct arm64_platform p;
-    int err = arm64_platform_from_fdt(&fdt, &p);
+    int err = arm64_platform_from_fdt(&fdt, 0, &p);
     check(err == ARM64_FDT_OK, "the VIRTBOARD platform facts are all found");
     printf("platform: ram=0x%llx+0x%llx soc=0x%llx+0x%llx gicd=0x%llx+0x%llx gicr=0x%llx+0x%llx "
            "uart=0x%llx intid=%u rtc=0x%llx intid=%u pmu=%u mpidr=0x%x psci=%s seed=%u\n",
@@ -238,8 +356,8 @@ int main(int argc, char **argv)
            (unsigned long long)p.soc_base, (unsigned long long)p.soc_size,
            (unsigned long long)p.gicd, (unsigned long long)p.gicd_size, (unsigned long long)p.gicr,
            (unsigned long long)p.gicr_size, (unsigned long long)p.uart, p.uart_intid,
-           (unsigned long long)p.rtc, p.rtc_intid, p.pmu_intid, p.mpidr, p.psci_method,
-           p.fdt_seed_len);
+           (unsigned long long)p.rtc, p.rtc_intid, p.pmu_intid, (unsigned)p.cpus[0].mpidr,
+           p.psci_method, p.fdt_seed_len);
     // QEMU 8.2's virt memory map (design-arm64-board.md 2.8).
     check(p.ram_base == 0x40000000ull && p.ram_size == 0x80000000ull, "RAM at 0x40000000, 2 GiB");
     check(p.gicd == 0x08000000ull && p.gicd_size == 0x10000ull, "GICD at 0x08000000");
@@ -247,7 +365,8 @@ int main(int argc, char **argv)
     check(p.uart == 0x09000000ull && p.uart_intid == 33, "PL011 at 0x09000000, INTID 33");
     check(p.rtc == 0x09010000ull && p.rtc_intid == 34, "PL031 at 0x09010000, INTID 34");
     check(p.pmu_intid == 23, "the PMU is PPI 7, INTID 23");
-    check(p.mpidr == 0, "cpu@0 has MPIDR affinity 0");
+    check(p.cpu_count == 1 && p.cpus[0].mpidr == 0 && p.cpus[0].fault == ARM64_CPU_OK,
+          "cpu@0 has MPIDR affinity 0");
     check(strcmp(p.psci_method, "hvc") == 0, "PSCI goes through hvc without EL2");
     check(p.soc_base == 0x08000000ull && p.soc_size == 0x38000000ull,
           "the /arm-io window is 0x08000000 up to RAM");
@@ -286,11 +405,11 @@ int main(int argc, char **argv)
               prop_is_u32(n, "cpu-id", 0) && prop_is_u32(n, "timebase-frequency", 62500000u),
           "/cpus/cpu0 has device_type, state, reg, cpu-id and timebase-frequency");
     const uint8_t *irqs = n == NULL ? NULL : adt_prop(n, "interrupts", &len);
-    check(irqs != NULL && len == 12 && le32(irqs) == 0 && le32(irqs + 4) == 23 &&
-              le32(irqs + 8) == 1,
+    check(irqs != NULL && len == 12 && le32(irqs) == 1024 && le32(irqs + 4) == 1047 &&
+              le32(irqs + 8) == 1025,
           "/cpus/cpu0 has three interrupt specifiers <SGI 0> <PMU 23> <SGI 1> (AppleARMSMP)");
     check(n != NULL && prop_is_u32(n, "interrupt-parent", ADT_PHANDLE_GIC) &&
-              prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_CPU0),
+              prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_CPU(0)),
           "/cpus/cpu0 names the GIC as its interrupt parent");
 
     n = adt_path(tree, end, "arm-io");
@@ -387,15 +506,33 @@ int main(int argc, char **argv)
     check(rtc_without_interrupt_refused(dtb, size),
           "a pl031 node without interrupts: refused as NO_INTERRUPT, not read as SGI 0");
 
-    long smp_size = 0;
-    uint8_t *smp = read_file(argv[2], &smp_size);
-    struct fdt smp_fdt;
-    struct arm64_platform smp_p;
-    check(smp != NULL && fdt_open(&smp_fdt, smp, (uint64_t)smp_size) == 0 &&
-              fdt_child_count(&smp_fdt, fdt_path(&smp_fdt, "/cpus"), "cpu@") == 2 &&
-              arm64_platform_from_fdt(&smp_fdt, &smp_p) == ARM64_FDT_SMP,
-          "a two-CPU virt DTB: refused as SMP (the board boots one CPU)");
-    free(smp);
+    long size8 = 0, size18 = 0;
+    uint8_t *smp8 = read_file(argv[2], &size8), *smp18 = read_file(argv[3], &size18);
+    if (smp8 == NULL || smp18 == NULL) {
+        fprintf(stderr, "fdt-adt: cannot read %s or %s\n", argv[2], argv[3]);
+        return 2;
+    }
+    check_cpus(smp8, size8, 8, 0);
+    check_cpus(smp8, size8, 8, 5);
+    check_cpus(smp18, size18, 18, 0x101);
+    check(cpu3_fault(smp8, size8, affinity_of_cpu1, 0, ARM64_FDT_OK, ARM64_CPU_DUPLICATE),
+          "a second CPU with the same affinity is left out");
+    check(cpu3_fault(smp8, size8, affinity_in_cluster2, 0, ARM64_FDT_OK, ARM64_CPU_RANGE),
+          "a CPU in cluster 2 is left out");
+    check(cpu3_fault(smp8, size8, affinity_of_core19, 0, ARM64_FDT_OK, ARM64_CPU_RANGE),
+          "a CPU numbered 19 in its cluster is left out");
+    check(cpu3_fault(smp8, size8, starts_by_spinning, 0, ARM64_FDT_OK, ARM64_CPU_METHOD),
+          "a CPU that does not start through PSCI is left out");
+    check(cpu3_fault(smp8, size8, starts_by_spinning, 3, ARM64_FDT_OK, ARM64_CPU_OK),
+          "how the running CPU would start does not matter");
+    check(cpu3_fault(smp8, size8, has_a_status, 0, ARM64_FDT_OK, ARM64_CPU_STATUS),
+          "a CPU whose status is not okay is left out");
+    check(cpu3_fault(smp8, size8, affinity_in_cluster2, 3, ARM64_FDT_BOOT_CPU, ARM64_CPU_OK),
+          "a tree without the running CPU is refused");
+    check(cpu3_fault(smp8, size8, affinity_in_cluster2, 0x203, ARM64_FDT_BOOT_CPU, ARM64_CPU_OK),
+          "a running CPU the board has no place for is refused");
+    free(smp8);
+    free(smp18);
 
     printf("fdt-adt tests: %d passed, %d failed\n", passed, failed);
     free(dtb);
