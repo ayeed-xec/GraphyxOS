@@ -4,6 +4,8 @@
 #ifndef FOUNDATION_FOUNDATION_H
 #define FOUNDATION_FOUNDATION_H
 
+#include <CoreFoundation/CoreFoundation.h>
+
 #include <Foundation/NSArray.h>
 #include <Foundation/NSAssertionHandler.h>
 #include <Foundation/NSAutoreleasePool.h>
