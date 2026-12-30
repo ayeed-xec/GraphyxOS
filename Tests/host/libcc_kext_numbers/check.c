@@ -283,6 +283,9 @@ int main(void)
         int used = 0;
         char *rest = line;
 
+        if (line[0] == '#') {
+            continue;
+        }
         if (sscanf(rest, "%15s %zu%n", name, &n, &used) != 2) {
             fprintf(stderr, "bad line %s\n", line);
             return 1;

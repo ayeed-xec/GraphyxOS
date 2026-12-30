@@ -52,7 +52,7 @@ is:
 |---|---|---|
 | digest | `ccdigest_init/update/final`, `ccdigest`, `ccmd5_di`, `ccsha1_di`, `ccsha256_di`, `ccsha384_di`, `ccsha512_di`, `ccsha3_*_di` | done - KATs in `libcc_kext`, SHA-3 and the generic engine's sponge in `libcc_kext_sha3` |
 | RIPEMD-160 | `ccripemd160_di` | done - the specification's examples in `libcc_kext_ripemd` (no kernel caller; parity with Apple's `ccripemd`) |
-| curve25519 DH | `ccdh_gp_curve25519`, `ccdh_compute_shared_secret` | done - RFC 7748's exchange in `libcc_kext_dh`, with the small-order point refused |
+| curve25519 DH | `ccx25519_shared_secret` | done - RFC 7748's exchange in `libcc_kext_dh`, with the small-order point refused |
 | NIST P-256 | `ccec_p256_*`, `ccp256_keygen`, `ccp256_ecdh`, `ccp256_ecdsa_{sign,verify}` | done - `src/ecc/p256.c` in `libcc_kext_p256`: ECDH, ECDSA with the RFC 6979 nonce, and key derivation; no kernel caller yet |
 | KDFs | `ccnistkdf_ctr_hmac`, `ccansikdf_x963` | done - SP 800-108 counter mode and ANSI X9.63 in `libcc_kext_kdf` |
 | scrypt | `ccscrypt`, `ccscrypt_workspace_nbytes` | done - RFC 7914 in `libcc_kext_scrypt`, memory from the caller |

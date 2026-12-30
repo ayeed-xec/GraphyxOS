@@ -15,7 +15,7 @@
 #include <corecrypto/cccast.h>
 #include <corecrypto/ccchacha_compat.h>
 #include <corecrypto/ccctrdrbg.h>
-#include <corecrypto/ccdh.h>
+#include <corecrypto/cccurve25519.h>
 #include <corecrypto/ccentropy.h>
 #include <corecrypto/ccgcm.h>
 #include <corecrypto/ccglue.h>
@@ -760,26 +760,19 @@ static void check_backends_and_kdfs(void)
         ccansikdf_x963(ccsha256_di(), 0, NULL, 4, "info", 80, okm);
     }
 
-    /* The DH wrapper's rejections. */
+    /* The X25519 exchange and its rejections. */
     {
-        const struct ccdh_gp *gp = ccdh_gp_curve25519();
         unsigned char secret[32], priv[32];
         size_t n = sizeof(secret);
 
         memset(priv, 1, sizeof(priv));
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, secret) != 0) {
+        if (ccx25519_shared_secret(32, priv, 32, priv, &n, secret) != 0 || n != 32) {
             failures++;
         }
-        if (ccdh_compute_shared_secret(NULL, 32, priv, 32, priv, &n, secret) != -1) {
+        if (ccx25519_shared_secret(32, NULL, 32, priv, &n, secret) != -1) {
             failures++;
         }
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, NULL) != -1) {
-            failures++;
-        }
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, secret) == 0) {
-            /* X25519(p, p) is a valid exchange, so only the shapes above fail. */
-        }
-        if (ccdh_gp_public_key_nbytes(gp) != 32 || ccdh_gp_shared_secret_nbytes(gp) != 32) {
+        if (ccx25519_shared_secret(32, priv, 32, priv, &n, NULL) != -1) {
             failures++;
         }
     }

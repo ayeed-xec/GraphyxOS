@@ -162,7 +162,7 @@ crypto_functions_t cckeckext_crypto_functions(void)
             .ccpad_cts3_decrypt_fn = ccpad_cts3_decrypt_compat,
 
             /* rng */
-            .ccrng_fn = ccrng_get_fn,
+            .ccrng_fn = ccrng,
 
             /* rsa */
             .ccrsa_make_pub_fn = ccrsa_make_pub,

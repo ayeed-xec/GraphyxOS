@@ -654,7 +654,9 @@ static void op_ccrng_uniform(unsigned cls, size_t idx)
 {
     uint64_t bound = cls == 0 ? 1000u : bound_pool[idx % POOL_SIZE];
 
-    sink ^= (unsigned char)ccrng_uniform(&rng.base, bound);
+    uint64_t value;
+
+    sink ^= (unsigned char)(ccrng_uniform(&rng.base, bound, &value) ^ (int)value);
 }
 
 static void op_cck_der_decode(unsigned cls, size_t idx)
@@ -881,6 +883,7 @@ static void guard_cts3(void)
 static void guard_rng(void)
 {
     struct ct_rng r;
+    uint64_t value;
     int ok = 1;
     size_t i;
 
@@ -888,13 +891,14 @@ static void guard_rng(void)
     r.base.generate = ct_rng_generate;
     r.s = 0x0123456789abcdefull;
 
-    ok = ccrng_uniform(&r.base, 0) == 0 && ccrng_uniform(&r.base, 1) == 0;
+    ok = ccrng_uniform(&r.base, 0, &value) != 0 && value == 0;
+    ok &= ccrng_uniform(&r.base, 1, &value) == 0 && value == 0;
     for (i = 0; i < 1000; i++) {
-        if (ccrng_uniform(&r.base, 1000u) >= 1000u) {
+        if (ccrng_uniform(&r.base, 1000u, &value) != 0 || value >= 1000u) {
             ok = 0;
         }
     }
-    check(ok, "ccrng_uniform returns 0 for bound 0/1 and stays below its bound");
+    check(ok, "ccrng_uniform refuses bound 0, gives 0 for bound 1 and stays below its bound");
 }
 
 static void guard_der(void)

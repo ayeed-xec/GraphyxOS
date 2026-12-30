@@ -189,6 +189,9 @@ def integers(rng):
 def main():
     """Fixed cases first, then the random ones."""
     rng = random.Random(int(sys.argv[1]))
+    print("# SPDX-License-Identifier: BSD-2-Clause")
+    print("# Copyright (c) 2026 The GRAPHYX Authors")
+    print("# Written by cases.py", *sys.argv[1:3])
     # Carmichael numbers, strong pseudoprimes to the first bases, and a prime
     # p with 2^192 dividing p - 1 nearly: more twos than 64.
     for value in (561, 1105, 2047, 3215031751, 3825123056546413051,

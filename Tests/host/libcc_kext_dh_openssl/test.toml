@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Diffie-Hellman of Kernel/libcc_kext next to OpenSSL: the prime of RFC 3526
+# group 5 and its Montgomery constants, key pairs, public values as long as the
+# prime, and secrets without leading zeros, each side with the other's public
+# value, one of them picked so that its secret starts with a zero byte. Public values that
+# give the secret away, short room, keys that were never made and generators
+# that fail or are stuck are refused and write nothing.
+name = "libcc_kext_dh_openssl"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_dh_openssl: 1716 passed, 0 failed in every lane"
