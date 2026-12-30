@@ -520,14 +520,15 @@ static void change(NSMutableArray *array, struct model *model, uint32_t *seed)
 static void changing(void)
 {
     for (size_t k = 0; k < COUNT_OF(kinds); k++) {
+        if (!kinds[k].changes)
+            continue;
+
         struct model model = {.count = 0};
         uint32_t seed = 1234 + (uint32_t)k;
         NSAutoreleasePool *const outer = [[NSAutoreleasePool alloc] init];
         NSMutableArray *array;
         int wrong = 0;
 
-        if (!kinds[k].changes)
-            continue;
         array = (NSMutableArray *)kinds[k].make(NULL, 0);
         for (int i = 0; i < 4000 && wrong == 0; i++) {
             NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];

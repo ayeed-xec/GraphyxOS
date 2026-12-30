@@ -347,14 +347,15 @@ static void change(NSMutableOrderedSet *set, struct model *model, uint32_t *seed
 static void changing(void)
 {
     for (size_t k = 0; k < COUNT_OF(kinds); k++) {
+        if (!kinds[k].changes)
+            continue;
+
         NSAutoreleasePool *const outer = [[NSAutoreleasePool alloc] init];
         struct model model = {.count = 0};
         uint32_t seed = 77 + (uint32_t)k;
         NSMutableOrderedSet *set;
         int wrong = 0;
 
-        if (!kinds[k].changes)
-            continue;
         set = (NSMutableOrderedSet *)kinds[k].make(NULL, 0);
         for (int i = 0; i < 5000 && wrong == 0; i++) {
             NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];

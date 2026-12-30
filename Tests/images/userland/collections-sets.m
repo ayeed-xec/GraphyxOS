@@ -257,14 +257,15 @@ static void change(NSMutableSet *set, uint8_t *model, uint32_t *seed)
 static void changing(void)
 {
     for (size_t k = 0; k < COUNT_OF(kinds); k++) {
+        if (!kinds[k].changes)
+            continue;
+
         NSAutoreleasePool *const outer = [[NSAutoreleasePool alloc] init];
         uint8_t model[VALUES] = {0};
         uint32_t seed = 5 + (uint32_t)k;
         NSMutableSet *set;
         int wrong = 0;
 
-        if (!kinds[k].changes)
-            continue;
         set = (NSMutableSet *)kinds[k].make(NULL, 0);
         for (int i = 0; i < 5000 && wrong == 0; i++) {
             NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];

@@ -192,14 +192,15 @@ static void changing(void)
     for (size_t i = 0; i < sizeof(some); i++)
         some[i] = (uint8_t)(i * 7 + 1);
     for (size_t k = 0; k < COUNT_OF(kinds); k++) {
+        if (!kinds[k].changes)
+            continue;
+
         NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
         uint32_t seed = 21 + (uint32_t)k;
         NSUInteger length = 0;
         NSMutableData *data;
         int wrong = 0;
 
-        if (!kinds[k].changes)
-            continue;
         data = (NSMutableData *)kinds[k].make(some, 0);
         for (int i = 0; i < 4000 && wrong == 0; i++) {
             NSUInteger const at = random_below(&seed, (uint32_t)length + 1);

@@ -352,14 +352,15 @@ static void change(NSMutableDictionary *dictionary, id *model, uint32_t *seed)
 static void changing(void)
 {
     for (size_t k = 0; k < COUNT_OF(kinds); k++) {
+        if (!kinds[k].changes)
+            continue;
+
         NSAutoreleasePool *const outer = [[NSAutoreleasePool alloc] init];
         id model[KEYS] = {nil};
         uint32_t seed = 99 + (uint32_t)k;
         NSMutableDictionary *dictionary;
         int wrong = 0;
 
-        if (!kinds[k].changes)
-            continue;
         dictionary = (NSMutableDictionary *)kinds[k].make(NULL, NULL, 0);
         for (int i = 0; i < 6000 && wrong == 0; i++) {
             NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
