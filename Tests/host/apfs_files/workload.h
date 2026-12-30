@@ -613,7 +613,7 @@ static void work_setattr(struct workload *w)
     if ((c.set & APFS_SET_GROUP) != 0)
         n->group = c.group;
     if ((c.set & APFS_SET_FLAGS) != 0)
-        n->flags = c.bsd_flags & ~0x20u;
+        model_set_flags(w->m, node, c.bsd_flags & ~0x20u);
     if ((c.set & APFS_SET_CREATE_TIME) != 0)
         n->create_time = c.create_time;
     if ((c.set & APFS_SET_MOD_TIME) != 0)
@@ -643,6 +643,10 @@ static void work_xattr(struct workload *w)
         return;
     }
     fill(len);
+    if (which == 4 && len == 32 && rnd(3) == 0) {
+        memset(g_data, 0, len); /* only that nobody is to see it */
+        g_data[8] = 0x40;
+    }
     REPEAT(w, rc,
            apfs_volume_setxattr(&w->vol, w->m->node[node].ino, name, strlen(name), g_data, len,
                                 flags, w->time));

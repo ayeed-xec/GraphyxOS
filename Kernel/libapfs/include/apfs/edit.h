@@ -189,7 +189,8 @@ int apfs_volume_write(struct apfs_volume *vol, uint64_t ino, uint64_t offset, co
                       size_t len, uint64_t time, size_t *done);
 
 /* Turns a compressed file into a plain one, step by step. The caller sets the state to zero and
- * gives it back with each call. The file changes in the last step only. */
+ * gives it back with each call, until one succeeds and leaves `hidden` 0. A call does a few MiB at
+ * most. The file changes in the last step only. */
 struct apfs_expansion {
     uint64_t hidden; /* the inode that collects the contents */
     uint64_t done;

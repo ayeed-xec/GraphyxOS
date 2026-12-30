@@ -13,6 +13,7 @@
 #define DIRECTORY 4u
 #define FILE_KIND 8u
 #define SYMLINK 10u
+#define HIDDEN_FLAG 0x8000u
 #define KIND_OF(mode) ((uint32_t)(mode) >> 12)
 
 /* One that fits its record, some that do not, one that its value turns into another flag, and one
@@ -305,8 +306,23 @@ int model_set_attribute(struct model *m, int node, uint32_t which, const uint8_t
     a->len = len;
     a->value = must(realloc(a->value, (size_t)len + 1u));
     memcpy(a->value, value, len);
+    /* Finder information that says invisible sets the flag, for good (probes H.4). */
+    if (which == 4 && (value[8] & 0x40) != 0)
+        m->node[node].flags |= HIDDEN_FLAG;
     m->node[node].change_time = time;
     return APFS_ERR_OK;
+}
+
+void model_set_flags(struct model *m, int node, uint32_t flags)
+{
+    static const uint8_t zero[32];
+    struct model_attribute *a = &m->node[node].attribute[4];
+
+    m->node[node].flags = flags;
+    if ((flags & HIDDEN_FLAG) != 0 || !a->exists)
+        return;
+    a->value[8] &= (uint8_t)~0x40u;
+    a->exists = memcmp(a->value, zero, sizeof(zero)) != 0;
 }
 
 /* ---- digests ---- */
