@@ -699,7 +699,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `id` (install name and versions); `link` and `link-count` (every linked library of
   CFNetwork, Foundation and CoreServices with its kind: plain, weak, upward, delayed, re-export);
   `export`, `export-count` and `export-total` (each exported name, its language and whether a
-  public header names it); `tbd` and `tbd-only` (against the SDK); `class`, `class-protocols`
+  public header names it); `reexport` and `reexport-count` (each name of CFNetwork that Foundation
+  re-exports one by one, and the name it points to if that differs); `tbd` and `tbd-only` (against the SDK); `class`, `class-protocols`
   and `class-count` (each class, its superclass and size, public or private); `class-image`
   (which library owns `NSURL`, `NSStream`, `NSURLHandle` and others).
 - Run: `Tests/probes/run.sh cfnetwork/library`. It needs no password and no network.
