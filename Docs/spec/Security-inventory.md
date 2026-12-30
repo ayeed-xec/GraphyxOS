@@ -8,7 +8,8 @@ they serve. T is `Frameworks/Security/trust/trustd`, S is `Frameworks/Security/O
 numbers are those of the published source and were read there; none of it has been built.
 
 **These tables are a start, not the complete inventory.** They hold what two reviews and one reading
-found. The complete one is an entry condition of S4b, see [the last section](#not-read-in-full).
+found. Which part must be complete before which phase is in the
+[entry conditions](Security.md#rules-that-hold-for-every-path); see also [the last section](#not-read-in-full).
 
 ## Operations of trustd
 
@@ -45,17 +46,35 @@ would silently widen the trust (`trustd.c` 681).
 
 | Key | Type | Ours |
 |---|---|---|
+| Operation | unsigned integer, one of the two kept | required |
 | Certificates | array of data, not empty | required |
 | Policies | array of policies, not empty | required (optional on macOS, 689) |
 | VerifyDate | double, finite | required |
 | Anchors | array of data | optional |
-| AnchorsOnly | bool | required; no default |
-| Exceptions | array of dictionaries | optional |
+| AnchorsOnly | bool | required; no default. The published client sends it only when true: patched to send it always |
+| Exceptions | array of dictionaries, see [exceptions](#exceptions) | optional |
 | KeychainsAllowed | bool | must be false before S9 |
 | Responses (OCSP) | array of data | refused until S8 |
 | SCTs, TrustedLogs | arrays | refused until the CT decision |
 | AuditToken (evaluate for another process) | data | refused; no user of it here |
-| URLAttribution | integer | refused; nothing uses it |
+| URLAttribution | integer | refused; nothing uses it. The published client always sends it: patched out |
+
+The client patches are needed in both request functions of `SecTrust.c`: the synchronous one (1465, 1481) and the
+asynchronous one after it, which repeats the same code.
+
+## Exceptions
+
+An exception is an array of dictionaries, one per certificate. P: a stored value counts only for a recoverable
+failure (`SecPolicyServer.c` 2771 to 2785).
+
+| Form | Keys and types |
+|---|---|
+| With a digest, valid for that certificate | `SHA1Digest`, 20 bytes; the reset count, a number, optional; names of checks that are recoverable in `SecPolicyChecks.list`, value false |
+| Empty dictionary, not for the leaf | none |
+| Without a digest, only as the single element; applies to **every** certificate | only `TemporalValidity`, `ValidLeaf`, `ValidRoot`, `AnchorTrusted`, value false: what `SecTrustSetOptions` writes (`SecTrust.c` 2345 to 2355) |
+
+Everything else is an error, also the name of a fatal check. `SecTrustCopyExceptions` therefore leaves fatal
+failures out of what it returns; on macOS it copies them, and they have no effect.
 
 ## Policy options
 
@@ -79,11 +98,14 @@ trustd's decoder accepts exactly this table. A test sends each option with a val
 | `SSLHostname` | string, not empty | SSL, IPsec |
 | `EAPTrustedServerNames` | array of strings, not empty; the client turns one string into an array | EAP |
 | `KeyUsage` | number, or array of numbers, not empty | SSL, code signing |
-| `ExtendedKeyUsage` | data or string, or array of these, not empty | SSL, EAP, code signing, time stamping |
+| `ExtendedKeyUsage` | data or string, or a non-empty array of these. An **element** may be empty data: it means "the extension may be missing", and the SSL and code signing constructors add it | SSL, EAP, code signing, time stamping |
 | `KeySize` | dictionary, key type to positive number | SSL server |
 | `SignatureHashAlgorithms` | array of known digest names | SSL server |
 | `SystemTrustValidityPeriod`, `OtherTrustValidityPeriod` | array of pairs (date, positive number) | SSL server |
 | `LeafSPKISHA256`, `CAspkiSHA256` | array of 32-byte data, not empty | SSL server, from the program's own Info.plist |
+
+If the owner decides for no CT, `SystemTrustedCTRequired` moves to the next table and the SSL constructor stops
+setting it.
 
 Refused, with an error that names the option:
 
@@ -139,6 +161,14 @@ A setter that would have no effect at all is absent. One that works for some val
 | `SecTrustResetSettings` 3408, `SecTrustIncrementExceptionResetCount` 3348 | absent until stored settings exist |
 | Functions of `SecTrustStore.c` | absent until then |
 
+| Function (`SecPolicy.c`) | Published | Ours |
+|---|---|---|
+| `SecPolicySetProperties` 661 | Applies the good properties and returns `errSecParam` for a bad one; stores an EAP name given as a string. Changing an SSL client policy into a server one replaces the key usages only, so the server's rules for key size, hashes, dates and CT stay missing | Checks everything first and changes nothing on an error; a string becomes an array; a change between client and server builds the options again |
+| `SecPolicySetSSLHostname` 1814 | Returns true for a value that is no string | False for anything but a non-empty string, and nothing changes |
+| `SecPolicySetATSPinning` 1842 | Returns true whatever the dictionary holds, if the policy has a host name | False if a pin that applies to the host is malformed, and nothing changes |
+| `SecPolicySetSHA256Pins` 1692 | Returns nothing and stores any array | Has no way to report an error: a bad value is kept, so that trustd refuses the request. It is never dropped |
+| `SecPolicySetOptionsValue` 650 | Stores anything; removes the check of dates on request | Absent |
+
 ## Compiled-in certificates, keys and hashes
 
 The rule: none is in a built file unless this table says so. A search for the bytes covers **the framework,
@@ -154,6 +184,8 @@ trustd and every library linked into them**.
 | Test Apple root | S `SecPolicyCerts.h` line 36, included by `SecTrust.c` 33 | `SecAppleCorporateAnchors.c` 36 | include cut, function absent |
 | Another company's root | T `SecPolicyServer.c` 488 | the exception from expiry | cut in S4b with the exception |
 | Key hashes that a policy demands: factory, ITMS, GeoTrust, Entrust, SEP, two attestation roots, component, external EC | S `SecPolicy.c` 2147, 2207, 3684, 3766, 4281, 4488, 4497, 4770, 4911 | only policies that we do not build | cut with those policies |
+| Five old roots: Equifax, GTE, two Thawte, VeriSign | `OSX/libsecurity_keychain/lib/SecTrustSettingsCertificates.h` 42 to 258, and its copies in two other directories | `SecTrustSettings.cpp` | file not built |
+| Test private key and certificate | S `so_01_serverencryption.c` 20, 34 | the test itself | file not built |
 | Hashes of seven roots limited by date, and one for tests | T `SecPolicyServer.c` about 3470 to 3503 | `SecPVCCheckIssuerDateConstraints` | **kept**: can only refuse |
 | Issuer and nine serial numbers of false certificates | T `SecPolicyServer.c` 1000 to 1026 | `SecPolicyCheckBlackListedLeaf` | **kept**: can only refuse |
 
@@ -207,6 +239,7 @@ Each needs a patch before S4b links. A definition that returns nothing is not a 
 |---|---|---|---|
 | `SecPolicyCheckCT`, `SecPolicyCheckNonTlsCT` | `SecPolicyServer.c` 3736, 2441 | first call cut; second with its option, which is refused | No path is marked CT; a demand for CT is refused |
 | CT and extended validation code around 3626 to 3650 and 3739 | `SecPolicyServer.c` | kill switch and age conditions removed | The demand counts whatever the age of the data |
+| `SecAnchorCache…`, `SecAnchorPolicyPermittedAnchorRecords` | `SecCertificateSource.c` 388, 400, 561, 588, 594, 607, 636 to 692 | `SecAnchorCache.m` is built in S4b and reads our resource; its compiled-in and Apple anchors are cut. `SecTrustStoreServer.c` 797, `trustd.c` 555 and `trustd_spi.c` 85 are cut | None before S6: the resource has no roots |
 | `kSecUserAnchorSource` | `SecTrustServer.c` 259, 287; `SecPolicyServer.c` 1784, 1820, 2188, 2262, 2307, 3461 | uses cut | Exceptions that user anchors enjoy are gone: stricter |
 | `kSecLegacyAnchorSource`, `kSecLegacyCertificateSource` | `SecTrustServer.c` 241, 282; `SecPolicyServer.c` 1788, 1822, 2192, 2266, 2311, 3466 | uses cut | same |
 | `kSecCAIssuerSource` | `SecTrustServer.c` 262, 438, 450 | uses cut | No issuer is fetched |
@@ -218,24 +251,25 @@ Each needs a patch before S4b links. A definition that returns nothing is not a 
 
 ## Limits
 
-Start values, not measurements; S4c measures real chains and fixes them. Above the limit the request is an
-error before any certificate is parsed. Each limit has two tests: the largest allowed value and one more.
+Start values, not measurements; S4c measures real chains and fixes them. Above a limit the request is an error.
+"Before" means before any certificate is parsed; the others can be known only while or after parsing. Each
+limit has two tests: the largest allowed value and one more.
 
-| What | Start value |
-|---|---|
-| Whole request | 4 MiB |
-| One certificate | 64 KiB |
-| Certificates | 64 |
-| Anchors | 256 |
-| Policies | 8 |
-| Options in one policy; elements in one option | 64; 256 |
-| Exceptions | not more than certificates |
-| SCTs, OCSP responses | 0 until the phase that uses them, then 16 each |
-| Depth of a property list; nodes in it | 8; 4096 |
-| Names in one certificate; name constraints in one path | 1024; 1024 |
-| RSA modulus; exponent | what libcc_kext verifies; 32 bits |
-| Certificates in one path | 15 |
-| Paths tried | 100 |
+| What | Start value | Checked |
+|---|---|---|
+| Whole request | 4 MiB | before |
+| One certificate | 64 KiB | before |
+| Certificates | 64 | before |
+| Anchors | 256 | before |
+| Policies | 8 | before |
+| Options in one policy; elements in one option | 64; 256 | before |
+| Exceptions | 15, the longest path | before |
+| SCTs, OCSP responses | 0 until the phase that uses them, then 16 each | before |
+| Depth of a property list; nodes in it | 8; 4096 | before |
+| Names in one certificate; name constraints in one path | 1024; 1024 | while parsing; when the path is checked |
+| RSA modulus; exponent | what libcc_kext verifies; 32 bits | after parsing, before the signature |
+| Certificates in one path | 15 | while building |
+| Paths tried | 100 | while building |
 
 P: `MAX_CHAIN_LENGTH` (`SecTrustServer.c` 85) is defined and **used nowhere**. `MAX_NUM_CHAINS` is compared
 with `>` (1048) before a path is extended, and one extension can add many paths, so it is not a hard limit.
@@ -245,9 +279,9 @@ an error unless a path was accepted.
 ## Not read in full
 
 Before S4b starts, a complete inventory of each class of this page is made from the source and committed
-with the first patch: operations, request keys, options, constraint keys, setters, variants, flags,
-compiled-in data, open symbols, and every place where missing data or a failed call means "go on". Someone
-who did not make it checks it. Nobody has read these files completely yet:
+with the first patch; S2 and S4a need their part earlier. The classes: operations, request
+keys, options, constraint keys, exceptions, setters, variants, flags, compiled-in data, open symbols, and every
+place where missing data or a failed call means "go on". Someone who did not make it checks it. Nobody has read these files completely yet:
 
 | File | Lines |
 |---|---|

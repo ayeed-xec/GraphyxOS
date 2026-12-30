@@ -116,14 +116,21 @@ cases. These rules decide every case, also one that nobody has found yet.
 | | Rule | How it is enforced |
 |---|---|---|
 | a | **Positive lists.** trustd accepts listed operations, request keys, policy options (name and type) and constraint keys. Everything else is an error | One decoder with one table per list; a test sends every other name and every wrong type |
-| b | **A verdict comes from trustd, in this session.** Only an answer that this process received from trustd sets a result. Loaded data never does | One function in the client writes the result; a test forges each stored form |
+| b | **A verdict comes from trustd, in this session.** Only an answer that this process received from trustd can set a trusted result. The client by itself can set only a failure. Loaded data sets nothing | One function in the client writes a trusted result; a test forges each stored form |
 | c | **Something absent never removes a requirement.** A check that cannot run is an error: no data, no key, no digest, no memory, wrong type | The inventory lists every place where the source goes on after a failure; each has a test |
 | d | **No silent setter.** If we do not have the effect, the function is absent or returns a documented error | [Table of setters](Security-inventory.md#setters); a test per row |
 | e | **All compiled-in trust is on one list.** Every certificate, key and hash in the source, with what happens to it | [The list](Security-inventory.md#compiled-in-certificates-keys-and-hashes); a search for the bytes in every built file |
 
-**Entry condition of the engine (S4b):** a complete source inventory of each class, checked by a second person
-and committed with the patch. The [inventory page](Security-inventory.md) is its beginning and names the files
-that nobody has read in full.
+**Entry conditions.** Before a phase starts, the part of the source inventory that it needs is complete, checked
+by a second person and committed with the first patch:
+
+| Phase | Needs complete |
+|---|---|
+| S2 | Compiled-in certificates, keys and hashes, and the policy setters, for the files S2 builds |
+| S4a | The keys, types and values allowed in a root's constraint |
+| S4b | Every class, for every file of the engine and trustd |
+
+The [inventory page](Security-inventory.md) is the beginning and names the files that nobody has read in full.
 
 ## What our source needs
 
@@ -161,7 +168,7 @@ the first missing header, so the tracing, not this check, gives the complete lis
 | Shared | `Foundation/NSXPCConnection.h` | `ipc/securityd_client.h` | only for Objective-C clients of secd; cut |
 | Evaluator | `featureflags/featureflags.h` | six files, e.g. `SecTrustServer.c`, `SecPolicyServer.c` | patch each flag to its [listed value](Security-inventory.md#feature-flags) |
 | Evaluator | `dispatch/private.h` | `SecTrustServer.c` | the header is in `Libraries/libdispatch/private`; only the install path is missing |
-| Evaluator, trustd | `sqlite3.h` | `utilities/SecDb.h`, reached from `SecTrustServer.c` line 37 through `SecPinningDb.h`, and from `trustd.c` line 49; also `SecItemInternal.h`, `SecPinningDb.m`, `SecTrustStoreServer.c`, `SecOCSPCache.c`, `SecCAIssuerCache.c`, `SecRevocationDb.c` | cut before S4, see [without SQLite](#without-sqlite) |
+| Evaluator, trustd | `sqlite3.h` | `utilities/SecDb.h`, reached from `SecTrustServer.c` line 37 through `SecPinningDb.h`, and from `trustd.c` line 49; also `SecItemInternal.h`, `SecPinningDb.m`, `SecTrustStoreServer.c`, `SecOCSPCache.c`, `SecCAIssuerCache.c`, `SecRevocationDb.c` | cut before S4b, see [without SQLite](#without-sqlite) |
 | trustd | CFNetwork headers | `SecCAIssuerRequest.m`, `SecRevocationNetworking.m`, `TrustURLSessionCache.m` | S8 |
 | trustd | MobileAsset, MobileKeyBag, MobileGestalt | `OTATrustUtilities.m`, `OTAAutoAssetClient.m`, `trustdVariants.m` | Apple's update service: never built. The engine calls into the first file throughout; see [trust data](#trust-data) |
 | trustd | `Network/Network.h`, `CFHostPriv.h` | `md.m` | not built |
@@ -251,7 +258,7 @@ private headers named in `commoncrypto.md` (`ccec_priv.h`, `ccrsa_priv.h`, `ccz.
 |---|---|---|
 | none | certificate parsing, names, dates, policies as objects, digests, random bytes, keys that are not stored | these work alone |
 | **trustd** | `SecTrustEvaluateWithError` and everything that gives a trust result | those functions are absent |
-| trustdFileHelper | moving trust files to their protected place | not needed in S5; revisit with S6 |
+| trustdFileHelper | moving trust files to their protected place | not needed in S5a to S5c; revisit with S6 |
 | **secd** | data protection keychain, `SecItem*`, access groups | absent |
 | **securityd** | file keychains, `SecKeychain*`, the older keys' storage | absent |
 | authd, security agent | `Authorization*`, password windows | absent |
@@ -349,8 +356,10 @@ the bytes of each removed certificate.
 
 1. a distrust list of our own, with an owner and a way to deliver a change quickly;
 2. constraints per root (purposes, last accepted issue date), stored with the root and tested;
-3. a recorded decision on CT: either a log list of our own and the check enforced, or the check off and
-   named as a difference. It cannot be left to a missing date.
+3. a recorded decision on CT, one of two: a log list of our own and the check enforced; or no CT, and then the
+   SSL constructor no longer sets `SystemTrustedCTRequired` and trustd refuses that option like the other CT
+   options. Either way rule (c) holds: no request asks for a check that is not made. The second is named as a
+   difference from macOS.
 
 ### Checks that are off
 
@@ -360,7 +369,7 @@ Until the phase named, a chain that macOS would refuse for this reason is accept
 |---|---|---|
 | Revocation by OCSP, CRLite and Apple's "Valid" database | trustd's caches, network | S8, OCSP only |
 | Apple's lists of distrusted keys | update service | our own list in S6 |
-| Certificate Transparency for system anchors | log list | decision before S6; without system anchors it does not apply |
+| Certificate Transparency for system anchors | log list | decision before S6, see condition 3; without system anchors it does not apply |
 | Constraints on single system roots | root store | S6 |
 | Pinning rules for named hosts | pinning database | not planned |
 | Stored "never trust" settings | trust settings | absent with their functions |
@@ -463,7 +472,10 @@ date. The client encodes them and sends one request. trustd parses everything ag
 the client computed. It builds candidate paths, checks signatures and policies, and returns the chain,
 the result and the details. The client stores them in the trust object.
 
-If trustd cannot be reached or breaks off, the result is an error and never "trusted". P: the published server
+If trustd cannot be reached or breaks off, the result is an error and never "trusted". P: when trustd is not
+available, the published client returns success with an invalid result and the leaf as the chain, for a system
+that runs from a memory disk (`SecTrust.c` 1766 to 1783, and again in the asynchronous path). Ours returns the
+error in both. P: the published server
 answers an operation it does not know with an empty reply and no error, and the client reads a missing number
 as 0. Ours puts an error in the reply, and the client treats a missing field as an error too.
 
@@ -484,14 +496,10 @@ first is used nowhere, the second can be exceeded. Ours are [exact](Security-inv
 
 **Every signature is verified, or there is no trust.** P: if the key of an issuer cannot be created,
 `SecCertificatePathVCVerify` says "unknown" (`SecCertificateServer.c` 694 to 698) and the path is kept as a
-partial one, marked as anchored if its last certificate is an anchor. When nothing better is found it becomes
-the best path. `SecPathBuilderComputeDetails` (`SecTrustServer.c` 1207) then sets the result from the policy
-checks alone, and we found no check there that asks whether the signatures were verified; the score only orders
-the paths. What refuses such a chain today is a side effect: a key that cannot be created also counts as weak
-(`SecCertificate.c` 5802). That protection is gone with a policy that lacks `WeakKeySize`, with an exception
-for a weak key, or when creating the key fails once and works later, as when memory is short. S3 removes key
-types, so the case becomes more common here. Ours makes an unverified signature an error before the result is
-set, whatever the score, the policy and the exceptions. This was read, not run. Tests: an anchor and an
+partial one. The published engine refuses such a chain through its score (`SecTrustServer.c` 1015 to 1020, 1114
+and 1171; `SecCertificateServer.c` 814 to 861) and, in addition, the weak-key check. Neither is an explicit rule,
+so ours adds one: a signature that was not verified is an error before the result is set, whatever the score,
+the policy and the exceptions. S3 removes key types, so the case is more common here. Tests: an anchor and an
 intermediate with an unsupported key, each with a right and a wrong signature, with and without an exception.
 
 ### Stored results and exceptions
@@ -505,6 +513,13 @@ intermediate with an unsupported key, each with a right and a wrong signature, w
   trustd. Test: a forged "trusted" result with dates in the future, and one with a date far from the clock.
 - **Exceptions are not loaded** with the object. The program gives them again with `SecTrustSetExceptions`,
   which checks the leaf and the epoch; the loading path does neither. This is a difference from macOS.
+- **The asynchronous call must not lose them.** P: it copies the trust object through the same loading function
+  (`SecTrust.c` 1810, 1811, called at 1858). Ours has a separate internal copy that keeps the exceptions and
+  takes no data from outside. Test: the synchronous and the asynchronous call give the same result, chain and
+  details, with and without exceptions.
+- **Exceptions have a positive list** of [keys](Security-inventory.md#exceptions). P: a single dictionary without
+  a digest applies to every certificate of the chain (`SecPolicyServer.c` 2600 to 2613). trustd accepts that form
+  only for the four keys that `SecTrustSetOptions` writes.
 - **The epoch of exceptions.** P: macOS counts how often a user has reset all exceptions, and an exception
   from an earlier count is invalid. The client treats 0 as "never reset" (2218), and an unknown operation, a
   machine without files and a missing field all give 0. In ours trustd keeps the operation and answers 0
@@ -615,7 +630,8 @@ Trust handles only public data, so the rules below concern keys (S7).
   other operations that change state or start work ask for nothing: resetting all settings, flushing the OCSP
   cache, updating the Valid database, fetching assets and reporting analytics. None of them is
   [kept](Security-inventory.md#operations-of-trustd); one that comes back names its right. Only our signer
-  grants entitlements (ADR-381). trustd reads the caller's from the kernel through its audit token, never from the message.
+  grants entitlements (ADR-381). trustd reads the caller's from the kernel through its audit token,
+  never from the message.
 - If the entitlement cannot be read, the answer is "no".
 
 If the owner accepts trustd without a sandbox, all of these must hold, each with a test:
@@ -626,7 +642,8 @@ If the owner accepts trustd without a sandbox, all of these must hold, each with
 4. The job sets hard limits: no child processes, few open files, small files, bounded memory.
 5. No memory is writable and executable, and only code from the system image is loaded, as far as our kernel
    enforces this; what it does not enforce is written down.
-6. The fuzzing of S4c and S5a is finished and the limits of S5b are in place.
+6. Before S5c ships, and before trustd is in any released image: the fuzzing of S4c and S5a is finished and the
+   limits of S5b are in place. S5a and S5b themselves are built and tested without this condition.
 7. The missing sandbox is in the release notes, trustd logs it at each start, and the change is removed by
    the pull request that brings the sandbox.
 
@@ -679,7 +696,7 @@ compiled-in roots is part of the same question.
 | CommonCrypto Group C | S3 (public half), S7 (private half) | not started |
 | RSA with SHA-384 and SHA-512; 8192 bits | S3 | absent; request to the owner of libcc_kext |
 | Foundation F1b (`NSData`, `NSMutableData`, strings, collections) | S3: `SecKey.m` 1364 to 1371, `SecECKey.m` 266 to 280, `SecKeyAdaptors.m` 450 to 454 and 943 to 984 | F1b in work |
-| Foundation `NSData`, `NSArray`, `NSDictionary`, `NSSet`, their mutable forms, `NSHashTable`, fast enumeration | S4b: `policygraph.m`; S6: `SecAnchorCache.m` | arrays, dictionaries, sets and data in F1b; `NSHashTable` with weak references to be asked for |
+| Foundation `NSData`, `NSArray`, `NSDictionary`, `NSSet`, their mutable forms, `NSHashTable`, fast enumeration | S4b: `policygraph.m`, `SecAnchorCache.m` | arrays, dictionaries, sets and data in F1b; `NSHashTable` with weak references to be asked for |
 | launchd L2a, libxpc named services and audit token | S5a | in work; the token is absent |
 | CF-to-XPC conversion | S5a in trustd; **S5c in every program that evaluates trust**, so its faults and its speed count there too | absent |
 | Account `_trustd` and its directories in the image, `SecTask` with `csops_audittoken` | S5a | see [services](#services) |
@@ -694,10 +711,10 @@ One pull request each. No phase starts before what it needs is on main.
 | Phase | Content | Needs | Proves | Rollback |
 |---|---|---|---|---|
 | **S1** libDER | Vendored implementation, the five functions, 55 identifiers, strict lengths, fuzzer | nothing | The reader survives hostile input and agrees with the published headers | Revert; nothing links it |
-| **S2** Certificates | Framework with the certificate functions that need no key and no XPC, six kinds of [policy](Security-inventory.md#policies-without-the-basic-checks), no compiled-in certificate, `SecRandomCopyBytes`, error texts; export and missing lists | S1, a libcommonCrypto that builds, with digests and random | R76 line by line, except the lines that wait for S3 | Revert; the framework goes away |
+| **S2** Certificates | Framework with the certificate functions that need no key and no XPC, six kinds of [policy](Security-inventory.md#policies-without-the-basic-checks), no compiled-in certificate, `SecRandomCopyBytes`, error texts; export and missing lists | S1, a libcommonCrypto that builds, with digests and random, its [inventory](#rules-that-hold-for-every-path) | R76 line by line, except the lines that wait for S3 | Revert; the framework goes away |
 | **S3** Signatures | Public `SecKey` for the types below; the certificate functions that need a key | Group C public half, SHA-384/512 with RSA, Foundation F1b | R75 verify lines, the rest of R76, published vectors | Revert; S2 stands |
-| **S4a** Trust data | The resource, its digest and version, the loader with strict types and constraints; no roots in it | S2 | Missing, cut, damaged, unknown or badly constrained data is an error | Revert; nothing reads it |
-| **S4b** Engine | Path builder and policy checks as a library for host tests; every cut of the inventory; the rule on signatures | S3, S4a, Foundation, **the complete inventory** | Accepted chains of R77; refused ones by RFC 5280; no anchor unless given | Revert; nothing shipped uses it |
+| **S4a** Trust data | The resource, its digest and version, the loader with strict types and constraints; no roots in it | S2, its [inventory](#rules-that-hold-for-every-path) | Missing, cut, damaged, unknown or badly constrained data is an error | Revert; nothing reads it |
+| **S4b** Engine | Path builder and policy checks as a library for host tests; `SecAnchorCache.m`, reading our resource; every cut of the inventory; the rule on signatures | S3, S4a, Foundation, **the complete inventory** | Accepted chains of R77; refused ones by RFC 5280; no anchor unless given | Revert; nothing shipped uses it |
 | **S4c** Limits | Deadline, size and work limits measured on real chains; fuzzer | S4b | Worst inputs end in time; 24 hours without a finding | Revert; S4b stands, still not shipped |
 | **S5a** Protocol | The daemon: account, directories, job, CF-to-XPC conversion, positive lists, request decoder and its fuzzer | S4c, launchd L2a, libxpc, `SecTask`, question 5 | The protocol, driven by a test client on a booted system, both processors | Remove the job; no program uses it |
 | **S5b** Protection | Limits per caller, queue, crash record | S5a | Every row of [that table](#denial-of-service) | Revert; still no client |
@@ -740,7 +757,7 @@ macOS has them. All of this is on the missing list.
 | S5c | "Trusted" although the certificate is **revoked** | **Yes, this remains.** Only for anchors the program gave itself. A program that asks for revocation gets an error. In the release notes |
 | S5c | "Trusted" although Apple distrusts the key, the host is pinned on macOS, or CT is missing | **Yes, this remains**, for the same anchors: no distrust list, no pinning database, and `SystemTrustedCTRequired` does not apply because no anchor is a system one |
 | S5c | "I set it, so it works" | No: a setter without effect is [absent or an error](Security-inventory.md#setters) |
-| S6 | The same for public sites, and CT if the decision is "off" | **Yes, the largest gap.** The distrust list covers a bad authority, not a single stolen key. Whether S6 may ship before S8 is [question 10](#open-questions) |
+| S6 | The same for public sites, and CT if the decision is "no CT" | **Yes, the largest gap.** The distrust list covers a bad authority, not a single stolen key. Whether S6 may ship before S8 is [question 10](#open-questions) |
 | S6 | "Pinned hosts are safe" | **Yes, this remains**: no pinning database |
 | S6 | "A distrusted key is always refused" | On macOS it is not, for two reasons that ours removes. The anchor's own key is not checked. And a key on the gray list is a recoverable failure (`SecPolicyChecks.list` 91), so an exception stored earlier still gives "trusted"; ours makes it fatal, like the black list |
 | S3, S7 | "The key is stored" because it says `perm=true` | Question 4 (c); recommended: say `false` |
@@ -764,7 +781,7 @@ Expected values are measured, taken from a standard, or marked as an assumption.
 | Threads | One object on eight threads and one per thread, with TSan; trustd stopped in the middle of a request |
 | Protocol | Requests cut short, from a caller without the entitlement, with every operation, key and option that is not on its list, and every listed one with each wrong type; no policy, an empty policy, a policy without each basic option in turn; empty replies |
 | Limits | For each [limit](Security-inventory.md#limits) the largest allowed value and one more |
-| Forged state | A serialized trust object that claims "trusted", with each combination of dates; exceptions inside it; exceptions with a missing epoch |
+| Forged state | A serialized trust object that claims "trusted", with each combination of dates; exceptions inside it; exceptions with a missing epoch, an unlisted key, or no digest and another key; trustd not available, in both calls |
 | Unverified signatures | An issuer whose key type we do not support, as anchor and as intermediate; a digest or a key that cannot be made because memory is out |
 | Denial of service | One test per row of [that table](#denial-of-service) |
 | Trust data | Missing, cut, wrong digest, unknown version, one root without a constraint, with a wrong type, with an unknown key: each gives an error and never "trusted" |
@@ -841,7 +858,8 @@ If it fails, ADR-521 falls back to our own reader and nothing after S1 has been 
    than 128 bytes. Does macOS accept any of them, and if so, do we?
 10. **Public roots before revocation.** May S6 ship before S8? Recommended: only with the three conditions met
     and the gap in the release notes; otherwise S6 waits.
-11. **Certificate Transparency.** A log list of our own with someone to maintain it, or the check off?
+11. **Certificate Transparency.** A log list of our own with someone to maintain it, or no CT, with the option
+    removed from the SSL policy and refused by trustd?
 12. **Differences that refuse more than macOS.** Loaded trust objects lose result and exceptions;
     `SecTrustSetNetworkFetchAllowed(true)` and four options of `SecTrustSetOptions` return an error;
     unsupported name constraints are refused even when not critical; a policy without the basic checks is
