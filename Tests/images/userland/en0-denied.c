@@ -4,10 +4,11 @@
 /*
  * en0-denied: a program signed with no entitlements. Both the user client's
  * initWithTask and IONetworkStack::setProperties require the IONetworkStack
- * user-client entitlement (IONetworkStack.cpp:1106 and :963); a program without
- * it must be refused with kIOReturnNotPrivileged, and this test accepts the
- * refusal at either point. Together with en0 (which carries the entitlement)
- * this shows the check reads the caller's own signature.
+ * user-client entitlement, so this asks for both: the open is refused with
+ * kIOReturnBadArgument, which is all IOService tells about a client that did not
+ * initialise, and the command with kIOReturnNotPrivileged. Together with en0
+ * (which carries the entitlement) this shows the check reads the caller's own
+ * signature.
  *
  * The IOConnect calls are the mig client the manifest generates from xnu's
  * Kernel/xnu/osfmk/device/device.defs; this file carries no message layout of its own.
@@ -62,21 +63,19 @@ int main(void)
         return finish("en0-denied");
     }
 
+    /* initWithTask refuses the client, which IOService::newUserClient reports as a bad
+     * argument whatever the reason was. */
     kr = io_service_open_extended(service, mach_task_self(), 0, NDR_record, NULL, 0, &result,
                                   &connection);
     CHECK(kr == KERN_SUCCESS);
-    if (result != KERN_SUCCESS) {
-        /* initWithTask refused the connection for lack of the entitlement. */
-        CHECK(result == kIOReturnNotPrivileged);
-    }
-    else {
-        /* The open passed; the register-all command must still be refused. */
-        CHECK(connection != MACH_PORT_NULL);
-        kr = io_connect_set_properties(connection, kCommand,
-                                       (mach_msg_type_number_t)sizeof(kCommand), &result);
-        CHECK(kr == KERN_SUCCESS);
-        CHECK(result == kIOReturnNotPrivileged);
-    }
+    CHECK(result == kIOReturnBadArgument);
+    CHECK(connection == MACH_PORT_NULL);
+
+    /* The same command without a connection: the driver itself names the reason. */
+    kr = io_registry_entry_set_properties(service, kCommand,
+                                          (mach_msg_type_number_t)sizeof(kCommand), &result);
+    CHECK(kr == KERN_SUCCESS);
+    CHECK(result == kIOReturnNotPrivileged);
 
     return finish("en0-denied");
 }

@@ -100,7 +100,9 @@ before the command that names a network interface runs. `/bin/en0`
 (`Tests/images/userland/en0.c`) carries that entitlement and drives the user client through
 a client generated from xnu's `device.defs`; `/bin/en0-denied`
 (`Tests/images/userland/en0-denied.c`) is the same request without the entitlement and must
-be refused with `kIOReturnNotPrivileged` at open or at the command.
+be refused both times: the open with `kIOReturnBadArgument`, which is what
+`IOService::newUserClient` returns for any client whose `initWithTask` fails, and the command,
+sent to the service itself, with `kIOReturnNotPrivileged`.
 
 ## Tests
 
@@ -113,7 +115,4 @@ be refused with `kIOReturnNotPrivileged` at open or at the command.
   value kind, and refusing a plist the kernel would refuse (duplicate key, unknown element,
   unknown entity, truncated, over 16 KiB).
 - `Tests/boot/smoke-userland.sh` (boots with `--nic` on x86_64 and arm64): expects `/bin/en0`
-  to name the interface `en0` and `/bin/en0-denied` to be refused, 19 programs. **The boot
-  has not been proven yet**: the QEMU boot test has been written and wired into the image,
-  but it has not been run to completion, so the boot path and the end-to-end refusal are
-  unverified until a boot shows it.
+  to name the interface `en0` and `/bin/en0-denied` to be refused, 19 programs.

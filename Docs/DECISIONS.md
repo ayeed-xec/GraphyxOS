@@ -6407,7 +6407,6 @@ of parsed data per process for a check that runs once per user-client open.
 
 *Riskiest assumption first.* That a signed binary booted from the test image reaches
 `copyClientEntitlement` with the hash check holding and that a program without the
-entitlement is refused. `Tests/host/image4` proves the parser and refusals; the boot test
-(`Tests/boot/smoke-userland.sh`, `/bin/en0` and `/bin/en0-denied`) has **not been proven
-yet**: it is written and wired into the image but has not been booted to completion.
+entitlement is refused. `Tests/host/image4` proves the parser and refusals, and the
+boot test (`Tests/boot/smoke-userland.sh`, `/bin/en0` and `/bin/en0-denied`) the rest.
 

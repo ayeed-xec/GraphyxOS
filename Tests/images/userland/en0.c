@@ -5,7 +5,7 @@
  * en0: name the Ethernet interface en0 through the IONetworkStack user client (ADR-381).
  * The user client's open and its set-properties command both require the entitlement
  * com.apple.networking.ionetworkstack.user-client, which forge signs into this program
- * from en0.plist; a program without it is refused with kIOReturnNotPrivileged.
+ * from en0.plist; en0-denied.c shows how a program without it is refused.
  *
  * The IOConnect calls are the mig client the manifest generates from xnu's
  * Kernel/xnu/osfmk/device/device.defs; this file carries no message layout of its own.
