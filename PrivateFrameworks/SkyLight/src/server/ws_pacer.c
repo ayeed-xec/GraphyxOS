@@ -20,7 +20,7 @@ static uint64_t grid_after(uint64_t base, uint64_t refresh, uint64_t steps)
 enum ws_status ws_pacer_init(struct ws_pacer *pacer, uint64_t refresh_ns, uint64_t budget_ns,
                              uint64_t first_vsync_ns)
 {
-    if (refresh_ns == 0 || budget_ns >= refresh_ns)
+    if (refresh_ns == 0 || budget_ns == 0 || budget_ns >= refresh_ns)
         return WS_ERR_INVALID;
     pacer->refresh_ns = refresh_ns;
     pacer->budget_ns = budget_ns;

@@ -17,7 +17,7 @@ struct ws_pacer {
     uint64_t target_vsync;   // the refresh ws_pacer_damage promised; 0 when nothing waits
 };
 
-// WS_ERR_INVALID when refresh_ns is 0 or budget_ns is not less than refresh_ns.
+// WS_ERR_INVALID when refresh_ns is 0 or budget_ns is 0 or not less than refresh_ns.
 enum ws_status ws_pacer_init(struct ws_pacer *pacer, uint64_t refresh_ns, uint64_t budget_ns,
                              uint64_t first_vsync_ns);
 

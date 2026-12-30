@@ -157,6 +157,8 @@ static void test_init(void)
     CHECK(memcmp(&p, &saved, sizeof(p)) == 0);
     CHECK(ws_pacer_init(&p, 100, 100, 10) == WS_ERR_INVALID);
     CHECK(memcmp(&p, &saved, sizeof(p)) == 0);
+    CHECK(ws_pacer_init(&p, 100, 0, 10) == WS_ERR_INVALID);
+    CHECK(memcmp(&p, &saved, sizeof(p)) == 0);
     CHECK(ws_pacer_init(&p, 100, 101, 10) == WS_ERR_INVALID);
     CHECK(memcmp(&p, &saved, sizeof(p)) == 0);
     CHECK(ws_pacer_init(&p, 100, UINT64_MAX, 10) == WS_ERR_INVALID);
@@ -169,8 +171,8 @@ static void test_init(void)
     CHECK(p.composed_vsync == 0);
     CHECK(p.target_vsync == 0);
 
-    CHECK(ws_pacer_init(&p, 1, 0, 0) == WS_OK);
-    CHECK(p.refresh_ns == 1 && p.budget_ns == 0 && p.last_vsync_ns == 0);
+    CHECK(ws_pacer_init(&p, 2, 1, 0) == WS_OK);
+    CHECK(p.refresh_ns == 2 && p.budget_ns == 1 && p.last_vsync_ns == 0);
     CHECK(p.composed_vsync == 0 && p.target_vsync == 0);
 }
 
@@ -204,8 +206,8 @@ static void test_next_vsync(void)
     CHECK(ws_pacer_next_vsync(&p, last) == UINT64_MAX);
     CHECK(ws_pacer_next_vsync(&p, UINT64_MAX - 1) == UINT64_MAX);
 
-    make_pacer(&p, 1, 0, 0);
-    CHECK(ws_pacer_next_vsync(&p, 0) == 1);
+    make_pacer(&p, 2, 1, 0);
+    CHECK(ws_pacer_next_vsync(&p, 0) == 2);
     CHECK(ws_pacer_next_vsync(&p, UINT64_MAX - 1) == UINT64_MAX);
     CHECK(ws_pacer_next_vsync(&p, UINT64_MAX) == UINT64_MAX);
 
@@ -299,11 +301,12 @@ static void test_damage_basic(void)
     make_pacer(&p, 1000, 200, 10000);
     CHECK(ws_pacer_damage(&p, 10500) == 11000);
 
-    make_pacer(&p, 1000, 0, 1000);
+    // The smallest budget is 1 ns; 0 is refused (ws_pacer_init).
+    make_pacer(&p, 1000, 1, 1000);
     CHECK(ws_pacer_damage(&p, 900) == 1000);
-    make_pacer(&p, 1000, 0, 1000);
+    make_pacer(&p, 1000, 1, 1000);
     CHECK(ws_pacer_damage(&p, 999) == 1000);
-    make_pacer(&p, 1000, 0, 1000);
+    make_pacer(&p, 1000, 1, 1000);
     CHECK(ws_pacer_damage(&p, 1000) == 2000);
 
     make_pacer(&p, 100, 50, 100);
@@ -444,8 +447,8 @@ static void test_vsync(void)
     vsync(&p, UINT64_MAX);
     CHECK(p.last_vsync_ns == UINT64_MAX);
 
-    make_pacer(&p, 1, 0, 0);
-    CHECK(ws_pacer_damage(&p, 0) == 1);
+    make_pacer(&p, 2, 1, 0);
+    CHECK(ws_pacer_damage(&p, 0) == 2);
     vsync(&p, UINT64_MAX - 1);
     CHECK(p.target_vsync == UINT64_MAX);
     vsync(&p, UINT64_MAX);
@@ -508,14 +511,14 @@ static void test_begin(void)
     CHECK(p.composed_vsync == UINT64_MAX);
     CHECK(p.target_vsync == 0);
 
-    make_pacer(&p, 1000, 0, 1000);
+    make_pacer(&p, 1000, 1, 1000);
     CHECK(ws_pacer_damage(&p, 950) == 1000);
-    CHECK(ws_pacer_wake_time(&p) == 1000);
+    CHECK(ws_pacer_wake_time(&p) == 999);
     saved = p;
-    CHECK(ws_pacer_begin(&p, 999) == 0);
+    CHECK(ws_pacer_begin(&p, 998) == 0);
     CHECK(memcmp(&p, &saved, sizeof(p)) == 0);
-    CHECK(ws_pacer_begin(&p, 1000) == 2000);
-    CHECK(p.composed_vsync == 2000);
+    CHECK(ws_pacer_begin(&p, 999) == 1000);
+    CHECK(p.composed_vsync == 1000);
     CHECK(p.target_vsync == 0);
 
     make_pacer(&p, 100, 30, 30);
@@ -956,7 +959,7 @@ static void fz_bytes(const uint8_t *data, size_t size)
 
             saved = p;
             st = ws_pacer_init(&p, refresh, budget, first);
-            if (refresh == 0 || budget >= refresh) {
+            if (refresh == 0 || budget == 0 || budget >= refresh) {
                 FZ_REQUIRE(st == WS_ERR_INVALID);
                 FZ_REQUIRE(memcmp(&p, &saved, sizeof(p)) == 0);
             } else {
