@@ -133,7 +133,27 @@ CAST, RC2 and Blowfish), and Apple's own CCRegression programs.
 ### Answers only a Mac has
 
 Request R16 in `Tests/probes/REQUESTS.md` asks for the rows above that say
-pending-probe, and for the status codes of messages that end inside a block.
+pending-probe, and for the status codes of messages that end inside a block. Request R50
+asks about numbers, DH, EC and RSA. Until it has run, these are our own choice
+(`commoncrypto/publickey` run over our library; the third column has the check):
+
+| Subject | What we do (pending-probe) | Check |
+|---|---|---|
+| Division, remainder and power modulo zero | `kCCParamError`, result 0 | `divide-by-zero`, `modulo-zero`, `power-zero` |
+| Power with an even modulus | Computed | `power-even` |
+| Text of a number: empty, `-1a`, `+1a`, upper case, leading zeros | 0; negative; refused; read; read | `number-text` |
+| `CCBigNumCreateRandom` | At most `top` bits; NULL when `bottom` is above `top` | `number-random` |
+| DH public value and shared secret | The public value always 192 bytes | `dh-public`, `dh-peer` |
+| EC key components | Always the bytes of the field | `ec-components` |
+| Compact export of any key | Accepted, and it reads back | `ec-compact` |
+| RSA private exponent | Modulo lcm(p-1, q-1) | `rsa-exponent` |
+| `CCRSACryptorCrypt` with a larger buffer | Accepted, length set to the modulus | `rsa-crypt` |
+| `CCRSACryptorDecrypt` with a padding it does not know | `kCCSuccess` and no output, as published | `rsa-decrypt-padding` |
+| Import of SubjectPublicKeyInfo and PKCS #8 | The first is read, the second is not | `rsa-containers` |
+| Primes that do not make the modulus | Accepted, the modulus given is not looked at | `rsa-from-data` |
+| Exponents 3 and below, odd sizes, 512 bits | Refused with `kCCDecodeError` | `rsa-generate` |
+| DES checksum of part of a block, keys not of 8 bytes | Padded with zeros; 0 | `checksum` |
+| The library's version | 65535.0.0 | `library-version` |
 
 ## Public keys
 

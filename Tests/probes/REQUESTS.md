@@ -499,3 +499,17 @@ windows they open themselves, take no picture and ask for no permission.
   on x86_64; dragging the title bar of a frozen window; a real click on an inactive
   program's window; momentum after a flick; event taps and made-up input, which need a
   permission.
+
+### R50 commoncrypto/publickey: numbers, DH, EC and RSA of CommonCrypto where no published text answers
+- Needed by: `libcommonCrypto` Group C (ADR-350 to ADR-356).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/publickey`
+- Asks: `library-version`; `divide-by-zero`, `modulo-zero`, `power-even`, `power-zero`,
+  `power-one` (arithmetic with no answer, each in a child, since it may crash);
+  `number-text`, `number-random`; `dh-public`, `dh-peer`, `ec-components`, `ec-compact`
+  (whether leading zero bytes are kept, and which keys are refused); `rsa-exponent`,
+  `rsa-crypt`, `rsa-decrypt-padding`, `rsa-containers`, `rsa-from-data`, `rsa-generate`;
+  `checksum`. Keys are made for the run, and none is printed.
+- Run with R16, in one command, which writes only into a new folder and asks for no password:
+  `Tests/probes/run.sh commoncrypto/modes commoncrypto/publickey`
+- State: open
