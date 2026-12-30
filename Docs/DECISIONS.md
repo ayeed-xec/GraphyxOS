@@ -7593,3 +7593,33 @@ a separate Boot/run-xnu-video.sh (the same boot plus -device virtio-gpu-pci and 
 checksummed picture test). Riskiest assumption: that a virtio-gpu provider can map its DMA
 buffer into the same begin/end contract without a copy; the QEMU probe list in the design
 doc tests it first.
+
+### ADR-463 — Window server: input is our own xHCI driver over host-tested rings, with AppleUSBXHCI as the reference and IOHIDFamily not taken
+
+WS-23 needs a key press and a click to reach the router: a USB host controller drives the bus,
+a HID layer parses reports, and ws_hid.h (already built and suite-proven) turns them into
+router input. QEMU's qemu-xhci is an xHCI controller as Intel's public specification revision
+1.1 defines it.
+
+Options. (a) The vendored IOUSBFamily tree — including AppleUSBXHCI — as the driver we run.
+It is Apple's code under its own licence, vendored unmodified, but it stands on IOKit's
+IOService lifecycle and IOPCIFamily and targets Apple's controllers; our need is one QEMU
+controller now. Kept as the reference for register programming and ring layout, not as the
+driver. (b) Apple's published IOHIDFamily as the HID layer: the event-matching machinery is
+general, and general is not what this path needs — boot-protocol reports straight to the
+router, which ws_hid.h does in O(report) with a suite proving it. Not taken; the descriptor
+parser keeps report-descriptor support so a non-boot device still works. (c) Our own small
+xHCI driver, rings first: the command, event and transfer rings are plain memory structures
+(the specification's chapter 6), testable on the host with no controller; the register
+interface is a thin HAL above them; QEMU's controller is the first real target. Chosen.
+
+The kernel-free cores and their suites: `ws_xhci_ring.c`
+(`Tests/host/skylight_xhci`, 416 checks — the cycle-bit toggling at a link, the full ring
+refusing and changing nothing, drain-refill in order) and `ws_hid_desc.c`, the HID 1.11
+chapter 6 report-descriptor parser, bounded at WS_HIDDESC_MAX bytes and fuzzed
+(`Tests/host/skylight_hiddesc`). Budgets: a keyboard report is 8 bytes, a transfer ring of
+256 TRBs holds about 512 reports per endpoint, and the descriptor parser is O(descriptor
+bytes) bounded — a hostile descriptor cannot take longer. Riskiest assumption: that the ring
+cycle rules read from the public specification are enough to drive QEMU's controller without
+the vendored driver's corrections; the QEMU probe (boot with qemu-xhci and usb-kbd, scripted
+sendkey) tests it first, with AppleUSBXHCI as the reference to diff against.
