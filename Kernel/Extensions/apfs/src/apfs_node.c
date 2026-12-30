@@ -526,16 +526,23 @@ int apfs_node_settle(struct apfs_node *node)
     error = apfs_change_begin(m);
     if (error != 0)
         return error;
-    lck_mtx_lock(node->leaf);
-    change = node->pending;
-    memset(&node->pending, 0, sizeof(node->pending));
-    lck_mtx_unlock(node->leaf);
-    if (change.set != 0) {
-        do
-            rc = apfs_volume_setattr(&m->volume, node->ino, &change);
-        while (apfs_change_again(m, &rc));
-        apfs_node_stale(node);
-    }
+    do {
+        lck_mtx_lock(node->leaf);
+        change = node->pending;
+        memset(&node->pending, 0, sizeof(node->pending));
+        lck_mtx_unlock(node->leaf);
+        if (change.set == 0)
+            break;
+        rc = apfs_volume_setattr(&m->volume, node->ino, &change);
+        lck_mtx_lock(node->leaf);
+        if (rc == APFS_ERR_AGAIN) {
+            /* Others may change it before the next try, so this waits below what they do. */
+            merge(&change, &node->pending);
+            node->pending = change;
+        }
+        node->stale = true;
+        lck_mtx_unlock(node->leaf);
+    } while (apfs_change_again(m, &rc));
     return apfs_change_end(m, rc);
 }
 

@@ -188,7 +188,9 @@ was deleted takes a new one at once.
   file to find one page.
   A page of a hole that a mapping made dirty has no reservation; its blocks are taken when it
   is written, and if there are none, the pager reports the error to `msync` and `fsync`.
-- **Compressed files** are decompressed when they are opened for writing (I.4).
+- **Compressed files** are decompressed when they are opened for writing (I.4), a few MiB at a
+  time, so that others get at the volume in between. Setting one of the two attributes that such a
+  file is made of decompresses it as well, as Apple's published HFS does; `macos.sh` asks macOS.
 
 ## 8. What the calls promise
 
@@ -224,7 +226,7 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
 3. Nothing is written by a mount (C.3), except to finish deletions.
 
 `mount -u` from read-only to read-write opens the writer; the other way commits and closes it, and
-gives `EBUSY` while a file is open for writing. The VFS remembers who may write to a vnode, so those
+gives `EBUSY` while a file is open or mapped for writing. The VFS remembers who may write to a vnode, so those
 answers are forgotten then.
 
 ## 11. Limits on hostile disks

@@ -9,8 +9,8 @@
 #include <sys/param.h>
 
 #include <sys/buf.h>
-#include <sys/errno.h>
 #include <sys/csr.h>
+#include <sys/errno.h>
 #include <sys/fcntl.h>
 #include <sys/fsctl.h>
 #include <sys/mman.h>
@@ -28,6 +28,10 @@
 #define UNPACK_SIZE 262144
 /* With more pieces than this waiting, all of them are written. */
 #define DIRTY_PIECES 512u
+/* How often pages are sent again that were turned away, and the ms between while the mount changes.
+ */
+#define PUSH_ROUNDS 64u
+#define PUSH_SLEEP 10u
 
 /* ---- Compressed files ---- */
 
@@ -132,20 +136,24 @@ int apfs_file_expand(struct apfs_node *node)
 {
     struct apfs_expansion state = {0, 0};
     struct apfs_mounted *m = node->mounted;
-    int error;
+    int error = 0;
     int rc;
 
     if (!apfs_node_compressed(node))
         return 0;
-    error = apfs_change_begin(m);
-    if (error != 0)
-        return error;
-    do
-        rc = apfs_volume_expand(&m->volume, node->ino, &state, apfs_now());
-    while (apfs_change_again(m, &rc));
-    if (rc == APFS_ERR_OK)
-        rc = apfs_node_refresh(node);
-    return apfs_change_end(m, rc);
+    /* Part by part, with a turn for others after each. */
+    do {
+        error = apfs_change_begin(m);
+        if (error != 0)
+            return error; /* what there is of it goes with the next mount */
+        do
+            rc = apfs_volume_expand(&m->volume, node->ino, &state, apfs_now());
+        while (apfs_change_again(m, &rc));
+        if (rc == APFS_ERR_OK && state.hidden == 0)
+            rc = apfs_node_refresh(node);
+        error = apfs_change_end(m, rc);
+    } while (error == 0 && state.hidden != 0);
+    return error;
 }
 
 /* ---- What a file has and what it was promised ---- */
@@ -281,13 +289,63 @@ static void dirty_add(struct apfs_node *node, uint64_t start, uint64_t end)
     apfs_node_queue(node);
 }
 
-/* Sends the pages of a range that are dirty. The pager gives them their blocks. */
+/*
+ * Sends the pages of a range that are dirty. The pager gives them their blocks. Until it has seen
+ * all of them they count as on their way, for nothing else tells of them to somebody who waits.
+ */
 static void push_range(struct apfs_node *node, uint64_t start, uint64_t end)
 {
     lck_mtx_lock(node->leaf);
+    apfs_write_begin(node);
     apfs_ranges_remove(&node->dirty, start, end);
     lck_mtx_unlock(node->leaf);
     (void)ubc_msync(node->vp, (off_t)start, (off_t)end, NULL, UBC_PUSHDIRTY);
+    apfs_write_end(node, 0);
+}
+
+static void push_dirty(struct apfs_node *node)
+{
+    const uint64_t end = round_page_64(node->size);
+    uint64_t start = 0;
+    uint64_t to = 0;
+    bool more = true;
+
+    apfs_write_begin(node);
+    if (atomic_exchange(&node->all_dirty, false) || ubc_is_mapped_writable(node->vp)) {
+        push_range(node, 0, end);
+        more = false;
+    }
+    for (uint64_t at = 0; more; at = to) {
+        lck_mtx_lock(node->leaf);
+        more = apfs_ranges_next(&node->dirty, at, &start, &to);
+        lck_mtx_unlock(node->leaf);
+        if (more)
+            push_range(node, start, to);
+    }
+    apfs_write_end(node, 0);
+}
+
+/*
+ * The same, until all that was dirty is on the disk or has failed. Pages that came before those in
+ * front of them were turned away, and need another round, which gets further. So does one after
+ * `mount -u` is done with the flags of the mount.
+ */
+static int push_wait(struct apfs_node *node)
+{
+    for (unsigned round = 0; round < PUSH_ROUNDS; round++) {
+        const unsigned before = atomic_load(&node->turned_away);
+        int error;
+
+        push_dirty(node);
+        apfs_write_wait(node);
+        error = atomic_load(&node->write_error);
+        if (error != 0 || atomic_load(&node->turned_away) == before)
+            return error;
+        if (vfs_isrdonly(node->mounted->mp))
+            IOSleep(PUSH_SLEEP);
+    }
+    atomic_store(&node->write_error, EIO);
+    return EIO;
 }
 
 /* The size on the disk is that of the file once all of it is there. A write that failed, or a hole
@@ -319,30 +377,15 @@ static int size_settle(struct apfs_node *node)
 /* With `data` held, so that neither the size changes nor a hole is being made. */
 int apfs_file_push(struct apfs_node *node, bool wait)
 {
-    const uint64_t end = round_page_64(node->size);
-    uint64_t start = 0;
-    uint64_t to;
-    bool more;
     int error;
 
     if (node->size == 0 || apfs_node_compressed(node))
         return wait ? atomic_exchange(&node->write_error, 0) : 0;
-    if (atomic_exchange(&node->all_dirty, false) || ubc_is_mapped_writable(node->vp)) {
-        push_range(node, 0, end);
-    }
-    else {
-        for (uint64_t at = 0;; at = to) {
-            lck_mtx_lock(node->leaf);
-            more = apfs_ranges_next(&node->dirty, at, &start, &to);
-            lck_mtx_unlock(node->leaf);
-            if (!more)
-                break;
-            push_range(node, start, to);
-        }
-    }
-    if (!wait)
+    if (!wait) {
+        push_dirty(node);
         return 0;
-    apfs_write_wait(node);
+    }
+    (void)push_wait(node);
     error = atomic_exchange(&node->write_error, 0);
     return error != 0 ? error : size_settle(node);
 }
@@ -352,7 +395,7 @@ int apfs_file_push(struct apfs_node *node, bool wait)
  * gate. The file grows on the disk with them, but never over blocks that hold anything.
  */
 static int run_allocate(struct apfs_node *node, uint64_t at, uint64_t end, uint64_t size,
-                        uint64_t *got)
+                        uint64_t *got, struct apfs_ranges *added)
 {
     struct apfs_mounted *m = node->mounted;
     const uint64_t disk_end = apfs_block_up(m, node->disk_size);
@@ -383,8 +426,32 @@ static int run_allocate(struct apfs_node *node, uint64_t at, uint64_t end, uint6
     lck_mtx_unlock(node->leaf);
     if (reserved && !fresh)
         unreserve_locked(node, at, at + x.length); /* it had them after all */
+    if (fresh)
+        apfs_ranges_add(added, at, at + x.length);
     *got = x.length;
     return APFS_ERR_OK;
+}
+
+/*
+ * The cluster layer turned the pages away because `mount -u` was setting the flags of the mount.
+ * No commit may find the blocks they were for in the file, with whatever these held before. Inside
+ * the gate, so that none can come first. Without room for that the pages follow in the next round.
+ */
+static void run_undo(struct apfs_node *node, const struct apfs_ranges *added)
+{
+    struct apfs_mounted *m = node->mounted;
+    uint64_t from;
+    uint64_t to;
+
+    if (apfs_change_begin(m) != 0)
+        return;
+    for (uint64_t at = 0; apfs_ranges_next(added, at, &from, &to); at = to)
+        (void)apfs_volume_punch(&m->volume, node->ino, from, to - from);
+    lck_mtx_lock(node->leaf);
+    node->extent.length = 0;
+    node->stale = true;
+    lck_mtx_unlock(node->leaf);
+    (void)apfs_change_end(m, APFS_ERR_OK);
 }
 
 int apfs_vnop_pageout(struct vnop_pageout_args *ap)
@@ -399,15 +466,19 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
     uint64_t size;
     uint64_t end;
     bool wanted;
+    bool past;
     bool held;
+    struct apfs_ranges added;
     int error = 0;
 
+    apfs_ranges_init(&added);
     if (ap->a_pl == NULL || ap->a_size == 0 || !vnode_isreg(ap->a_vp))
         return EINVAL;
     lck_mtx_lock(node->leaf);
     size = node->size;
     end = MIN(asked, round_page_64(size));
-    wanted = start < size && !node->gone && m->writer != NULL;
+    past = start >= size || node->gone;
+    wanted = !past && m->writer != NULL;
     /* Its blocks are being given back. The pages wait until that is done. */
     held = wanted && node->hole_end > start && node->hole_start < end;
     if (wanted && !held)
@@ -418,30 +489,34 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
         end = start;
     limit = MIN(end, apfs_block_up(m, size));
     if (commit && end < asked)
-        ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset + (upl_offset_t)(end - start),
-                            (upl_size_t)(asked - end),
-                            UPL_ABORT_FREE_ON_EMPTY | (held ? 0 : UPL_ABORT_DUMP_PAGES));
+        ubc_upl_abort_range(
+            ap->a_pl, ap->a_pl_offset + (upl_offset_t)(end - start), (upl_size_t)(asked - end),
+            UPL_ABORT_FREE_ON_EMPTY | (held || (!wanted && !past) ? 0 : UPL_ABORT_DUMP_PAGES));
     if (held) {
         dirty_add(node, start, asked);
+        atomic_fetch_add(&node->turned_away, 1);
         error = EAGAIN;
     }
-    else if (!wanted && m->writer == NULL) {
+    else if (!wanted && !past) {
         error = EROFS;
     }
 
     while (at < end) {
         uint64_t upto = at;
         uint64_t whole;
+        bool refused = false;
         int rc = APFS_ERR_OK;
 
         apfs_gate_enter(m);
         lck_mtx_lock(m->core_lock);
         if (m->writer == NULL || atomic_load(&m->stopped))
             rc = APFS_ERR_IO;
+        else if (m->frozen || vfs_isrdonly(m->mp))
+            rc = APFS_ERR_EXIST; /* the pages would be turned away, and the blocks stay as is */
         while (rc == APFS_ERR_OK && upto < limit) {
             uint64_t got = 0;
 
-            rc = run_allocate(node, upto, limit, size, &got);
+            rc = run_allocate(node, upto, limit, size, &got, &added);
             upto += got;
         }
         if (apfs_change_end(m, APFS_ERR_OK) != 0 || atomic_load(&m->stopped))
@@ -453,8 +528,9 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
                 cluster_pageout(ap->a_vp, ap->a_pl, ap->a_pl_offset + (upl_offset_t)(at - start),
                                 (off_t)at, (int)(whole - at), (off_t)size, ap->a_flags);
 
+            refused = failed == EROFS;
             if (failed != 0)
-                error = failed;
+                error = !refused ? failed : error == 0 ? EAGAIN : error;
         }
         if (rc != APFS_ERR_OK && upto > whole) {
             /* Blocks of a part of the page are the file's already, and a commit comes first. */
@@ -462,9 +538,16 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
                 ap->a_vp, ap->a_pl, ap->a_pl_offset + (upl_offset_t)(whole - start), (off_t)whole,
                 PAGE_SIZE, (off_t)upto, ap->a_flags | UPL_NOCOMMIT | UPL_IOSYNC);
 
+            refused |= failed == EROFS;
             if (failed != 0)
-                error = failed;
+                error = failed != EROFS ? failed : error == 0 ? EAGAIN : error;
         }
+        if (refused) {
+            run_undo(node, &added);
+            dirty_add(node, at, end);
+            atomic_fetch_add(&node->turned_away, 1);
+        }
+        apfs_ranges_remove(&added, 0, UINT64_MAX);
         apfs_gate_leave(m);
         at = whole;
         if (rc == APFS_ERR_AGAIN)
@@ -476,8 +559,9 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
                                     (upl_size_t)(end - at), UPL_ABORT_FREE_ON_EMPTY);
             dirty_add(node, at, end);
             if (rc == APFS_ERR_EXIST) {
-                apfs_write_end(node, 0);
-                return EAGAIN;
+                atomic_fetch_add(&node->turned_away, 1);
+                error = error == 0 ? EAGAIN : error;
+                break;
             }
             error = apfs_errno(rc);
             break;
@@ -671,6 +755,8 @@ int apfs_vnop_open(struct vnop_open_args *ap)
 
     if (node->data == NULL)
         return 0;
+    if (writes && atomic_load(&node->mounted->closing))
+        return EROFS;
     /* Until the end of the file's removal, if one is under way. */
     lck_rw_lock_shared(node->data);
     if (node->gone)
@@ -787,9 +873,10 @@ static int page_zero(struct apfs_node *node, uint64_t from, uint64_t to)
 
 /*
  * What a file has behind its end can be anything, and becomes a part of it when it grows to an
- * offset. On the disk that part is clean before the size there can pass it.
+ * offset. On the disk that part is clean before the size there can pass it: a write brings the
+ * page along with the size, but `alone` the size goes first.
  */
-static int tail_clear(struct apfs_node *node, uint64_t to)
+static int tail_clear(struct apfs_node *node, uint64_t to, bool alone)
 {
     const uint64_t end = node->size;
     const uint64_t page_end = round_page_64(end);
@@ -798,9 +885,10 @@ static int tail_clear(struct apfs_node *node, uint64_t to)
     if (page_end == end)
         return 0;
     error = page_zero(node, end, page_end);
-    if (error == 0 && to > page_end) {
+    if (error == 0 && (alone || to > page_end)) {
         push_range(node, page_end - PAGE_SIZE, page_end);
-        apfs_write_wait(node); /* an error of it is for the next fsync */
+        apfs_write_wait(node);
+        error = atomic_load(&node->write_error); /* the next fsync tells of it as well */
     }
     return error;
 }
@@ -923,7 +1011,7 @@ static int write_prepare(struct apfs_node *node, uint64_t start, uint64_t end,
         error = blocks_behind(node, &behind);
         /* Those would become a part of the file without anybody having written them. */
         if (error == 0)
-            error = behind ? apfs_file_set_size(node, start) : tail_clear(node, start);
+            error = behind ? apfs_file_set_size(node, start) : tail_clear(node, start, false);
         if (error != 0)
             return error;
     }
@@ -939,6 +1027,17 @@ static int write_prepare(struct apfs_node *node, uint64_t start, uint64_t end,
         }
     }
     return reserve(node, from, MIN(round_page_64(end), block_end), added);
+}
+
+/* Gives back all that is in `added`, and empties it. */
+static void write_unpromise(struct apfs_node *node, struct apfs_ranges *added)
+{
+    uint64_t from;
+    uint64_t to;
+
+    for (uint64_t at = 0; apfs_ranges_next(added, at, &from, &to); at = to)
+        apfs_file_unreserve(node, from, to);
+    apfs_ranges_remove(added, 0, UINT64_MAX);
 }
 
 /* Sends whole spans that a sequential writer is done with, and all when there are many pieces. */
@@ -1012,8 +1111,14 @@ int apfs_vnop_write(struct vnop_write_args *ap)
     end = start + (uint64_t)asked;
     if (error == 0 && exclusive)
         error = apfs_file_expand(node);
-    if (error == 0 && exclusive)
+    if (error == 0 && exclusive) {
         error = write_prepare(node, start, end, &added);
+        if (error != 0) {
+            write_unpromise(node, &added);
+            if (node->size > before)
+                (void)apfs_file_set_size(node, before);
+        }
+    }
     if (error != 0) {
         if (exclusive)
             lck_rw_unlock_exclusive(node->data);
@@ -1054,21 +1159,19 @@ int apfs_vnop_write(struct vnop_write_args *ap)
         write_behind(node, offset, (uint64_t)uio_offset(uio));
     }
 
+    if (error != 0 && added.count != 0) {
+        /* What was promised and never written. The page of the old end was, if the file grew. */
+        if ((uint64_t)uio_offset(uio) > start)
+            apfs_ranges_remove(&added, trunc_page_64(start), round_page_64(uio_offset(uio)));
+        if (node->size > before)
+            apfs_ranges_remove(&added, trunc_page_64(before), round_page_64(before));
+        write_unpromise(node, &added);
+    }
     if (error != 0 && (ap->a_ioflag & IO_UNIT)) {
         if (node->size > before)
             (void)apfs_file_set_size(node, before);
         uio_setoffset(uio, (off_t)start);
         uio_setresid(uio, asked);
-    }
-    if (error != 0 && added.count != 0) {
-        /* What was promised and never written. */
-        const uint64_t reached =
-            MAX((uint64_t)round_page_64(uio_offset(uio)), (uint64_t)round_page_64(before));
-        uint64_t from;
-        uint64_t to;
-
-        for (uint64_t at = reached; apfs_ranges_next(&added, at, &from, &to); at = to)
-            apfs_file_unreserve(node, from, to);
     }
     apfs_ranges_remove(&added, 0, UINT64_MAX);
     if (uio_resid(uio) != asked) {
@@ -1143,7 +1246,7 @@ int apfs_file_set_size(struct apfs_node *node, uint64_t size)
     if (error != 0)
         return error;
     if (size > node->size) {
-        error = tail_clear(node, size);
+        error = tail_clear(node, size, true);
         /* Pages of the file that wait to be written keep the promise of their blocks. */
         if (error == 0)
             error = tree_truncate(node, size);
@@ -1315,7 +1418,7 @@ static int seek_run(struct apfs_node *node, off_t *offset, bool hole)
     else {
         /* What is only in memory gets its blocks, and then the tree tells everything. */
         if (node->mounted->writer != NULL)
-            (void)apfs_file_push(node, false);
+            error = push_wait(node);
         while (error == 0 && at < node->size) {
             struct apfs_extent extent;
 
@@ -1346,6 +1449,9 @@ int apfs_vnop_fsync(struct vnop_fsync_args *ap)
     lck_rw_lock_shared(node->data);
     error = apfs_file_push(node, ap->a_waitfor == MNT_WAIT);
     lck_rw_unlock_shared(node->data);
+    /* What was written before that may be in blocks that no checkpoint knows of. */
+    if (error == 0 && atomic_load(&node->mounted->stopped))
+        error = EIO;
     return error;
 }
 
