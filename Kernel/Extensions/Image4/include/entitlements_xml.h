@@ -42,6 +42,10 @@ struct entitlement_value {
     char text[ENTITLEMENTS_MAX_TEXT + 1]; /* decoded string value, NUL-terminated */
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* ENTITLEMENTS_OK when the blob is a well-formed entitlements dictionary,
  * ENTITLEMENTS_INVALID otherwise. */
 int entitlements_blob_parse(const void *blob, size_t blob_length);
@@ -57,5 +61,9 @@ int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
  * ENTITLEMENTS_INVALID on any malformed input. */
 int entitlements_string_equals(const void *blob, size_t blob_length, const char *name,
                                const char *value);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

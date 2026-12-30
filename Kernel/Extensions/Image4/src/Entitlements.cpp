@@ -13,34 +13,36 @@
 #include <libkern/c++/OSString.h>
 #include <sys/codesign.h>
 #include <sys/proc.h>
+#include <sys/proc_private.h>
 #include <sys/vnode.h>
 
 #include "../include/entitlements_xml.h"
-
-extern "C" void proc_lock(struct proc *);
-extern "C" void proc_unlock(struct proc *);
-extern "C" int cs_entitlements_blob_get_vnode(vnode_t vnode, off_t offset, void **out_start,
-                                              size_t *out_length);
 
 extern "C" kern_return_t image4_entitlement_copy(struct proc *proc, const char *name, void **value);
 extern "C" kern_return_t image4_entitlement_boolean(struct proc *proc, const char *name);
 extern "C" kern_return_t image4_entitlement_string(struct proc *proc, const char *name,
                                                    const char *value);
 
-/* Takes an iocount on the executable vnode; the caller drops it with vnode_put().
- * Reading p_textvp and taking the iocount under proc_lock keeps an exec on another
- * thread from releasing the vnode (and the blob it owns) while it is parsed. */
+/* The executable and where its program starts in it, with an iocount that the
+ * caller drops with vnode_put(). An exec in between could pair one program's
+ * vnode with another's offset, so the vnode has to be the same after it. */
 static vnode_t entitlement_vnode_get(struct proc *proc, off_t *offset)
 {
-    vnode_t vnode;
+    vnode_t vnode = proc_getexecutablevnode(proc);
+    vnode_t again;
 
-    proc_lock(proc);
-    vnode = proc->p_textvp;
-    *offset = proc->p_textoff;
-    if (vnode != NULL && vnode_get(vnode) != 0) {
-        vnode = NULL;
+    if (vnode == NULL) {
+        return NULL;
     }
-    proc_unlock(proc);
+    *offset = proc_getexecutableoffset(proc);
+    again = proc_getexecutablevnode(proc);
+    if (again != NULL) {
+        vnode_put(again);
+    }
+    if (again != vnode) {
+        vnode_put(vnode);
+        return NULL;
+    }
     return vnode;
 }
 
@@ -51,6 +53,7 @@ static kern_return_t entitlement_blob_get(struct proc *proc, const void **blob, 
 {
     off_t offset = 0;
     vnode_t vp;
+    struct cs_blob *signature;
     void *start = NULL;
     size_t count = 0;
 
@@ -58,7 +61,9 @@ static kern_return_t entitlement_blob_get(struct proc *proc, const void **blob, 
     if (vp == NULL) {
         return KERN_DENIED;
     }
-    if (cs_entitlements_blob_get_vnode(vp, offset, &start, &count) != 0 || start == NULL) {
+    signature = csvnode_get_blob(vp, offset);
+    if (signature == NULL || csblob_get_entitlements(signature, &start, &count) != 0 ||
+        start == NULL) {
         vnode_put(vp);
         return KERN_DENIED;
     }

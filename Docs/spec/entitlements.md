@@ -34,11 +34,13 @@ The kernel only reads.
    only if the code directory's hash for that slot matches the blob and the signature is
    valid. A missing slot, a hash the code directory does not cover, or a signature that did
    not verify is the same as no entitlement.
-2. `Image4` reads the blob with an iocount held on the executable vnode: it reads
-   `p_textvp`/`p_textoff` and takes the vnode reference under `proc_lock`, reads the blob
-   with `cs_entitlements_blob_get_vnode`, parses it, and drops the vnode with `vnode_put`
-   (`Kernel/Extensions/Image4/src/Entitlements.cpp`). Another thread's `exec` or exit cannot
-   free the blob while it is parsed.
+2. `Image4` reads the blob with an iocount held on the executable vnode. It takes the vnode
+   with `proc_getexecutablevnode` and its offset with `proc_getexecutableoffset`, and denies
+   when an `exec` replaced the vnode in between. `csvnode_get_blob` then finds the signature,
+   and `vnode_put` drops the vnode after the parse
+   (`Kernel/Extensions/Image4/src/Entitlements.cpp`), so another thread's `exec` or exit
+   cannot free the blob while it is parsed. These are the functions xnu exports to kernel
+   extensions for this.
 3. `image4_entitlement_copy`, `image4_entitlement_boolean` and `image4_entitlement_string`
    (`Kernel/Extensions/Image4/src/Entitlements.cpp`) look up the caller's fixed key over the
    bounded reader in `Kernel/Extensions/Image4/src/entitlements_xml.c`
@@ -51,8 +53,9 @@ The kernel only reads.
 
 ## Bounds on the blob
 
-The blob is untrusted input even after the signature, so the reader allocates nothing and
-denies on any error:
+The blob is untrusted input even after the signature, so the reader denies on any
+error. Its one allocation is a fixed 3 KiB for the key table and the key in hand, which is
+too much for a 16 KiB kernel stack; a failed allocation denies too:
 
 - blob over 16 KiB (including the 8-byte header): denied;
 - nesting over 16 levels, more than 256 keys or 1024 nodes: denied;

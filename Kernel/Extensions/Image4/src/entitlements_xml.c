@@ -2,13 +2,19 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 //
 // Bounds-checked reader for the XML entitlements blob (entitlements_xml.h).
-// Nothing is allocated: every limit is a hard refusal, and the key table that
-// refuses duplicate keys is a fixed open-addressed hash table, so a dictionary
-// of 256 keys parses in linear time.
+// Every limit is a hard refusal, and the key table that refuses duplicate keys
+// is a fixed open-addressed hash table, so a dictionary of 256 keys parses in
+// linear time. The one allocation is of a fixed size: the table and the key in
+// hand are 3 KiB, too much for a kernel stack of 16 KiB.
 
+#if defined(KERNEL)
+#include <IOKit/IOLib.h>
+#else
+#include <stdlib.h>
+#endif
 #include <string.h>
 
-#include "entitlements_xml.h"
+#include "../include/entitlements_xml.h"
 
 #define ENT_BLOB_MAGIC 0xfade7171u
 #define ENT_BLOB_HEADER 8u
@@ -37,6 +43,28 @@ struct limits {
     char key[ENTITLEMENTS_MAX_TEXT + 1];
     uint32_t seen[ENT_HASH_SLOTS];
 };
+
+#if defined(KERNEL)
+static struct limits *limits_new(void)
+{
+    return IOMallocType(struct limits);
+}
+
+static void limits_free(struct limits *limits)
+{
+    IOFreeType(limits, struct limits);
+}
+#else
+static struct limits *limits_new(void)
+{
+    return calloc(1, sizeof(struct limits));
+}
+
+static void limits_free(struct limits *limits)
+{
+    free(limits);
+}
+#endif
 
 struct lookup {
     const char *name;
@@ -737,19 +765,18 @@ static int skip_doctype(struct scan *s)
     return ENTITLEMENTS_INVALID;
 }
 
-static int parse_document(const char *xml, size_t length, struct lookup *lookup)
+static int parse_document(const char *xml, size_t length, struct limits *limits,
+                          struct lookup *lookup)
 {
     struct scan s = {xml, xml + length};
-    struct limits limits;
     char name[16];
     size_t name_length = 0;
     int self_close = 0;
     int wrapped = 0;
     int ok;
 
-    memset(&limits, 0, sizeof(limits));
-    limits.origin = xml;
-    limits.end = xml + length;
+    limits->origin = xml;
+    limits->end = xml + length;
     if (skip_space(&s) != ENTITLEMENTS_OK) {
         return ENTITLEMENTS_INVALID;
     }
@@ -774,7 +801,7 @@ static int parse_document(const char *xml, size_t length, struct lookup *lookup)
         }
         wrapped = 1;
     }
-    ok = parse_root(&s, &limits, lookup);
+    ok = parse_root(&s, limits, lookup);
     if (ok != ENTITLEMENTS_OK) {
         return ENTITLEMENTS_INVALID;
     }
@@ -792,8 +819,10 @@ static int parse_document(const char *xml, size_t length, struct lookup *lookup)
 static int parse_blob(const void *blob, size_t blob_length, struct lookup *lookup)
 {
     const uint8_t *bytes = (const uint8_t *)blob;
+    struct limits *limits;
     uint32_t magic;
     uint32_t total;
+    int result;
 
     if (bytes == NULL || blob_length < ENT_BLOB_HEADER || blob_length > ENTITLEMENTS_MAX_BLOB) {
         return ENTITLEMENTS_INVALID;
@@ -804,8 +833,14 @@ static int parse_blob(const void *blob, size_t blob_length, struct lookup *looku
         total > ENTITLEMENTS_MAX_BLOB) {
         return ENTITLEMENTS_INVALID;
     }
-    return parse_document((const char *)bytes + ENT_BLOB_HEADER, (size_t)total - ENT_BLOB_HEADER,
-                          lookup);
+    limits = limits_new();
+    if (limits == NULL) {
+        return ENTITLEMENTS_INVALID;
+    }
+    result = parse_document((const char *)bytes + ENT_BLOB_HEADER, (size_t)total - ENT_BLOB_HEADER,
+                            limits, lookup);
+    limits_free(limits);
+    return result;
 }
 
 int entitlements_blob_parse(const void *blob, size_t blob_length)

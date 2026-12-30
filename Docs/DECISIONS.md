@@ -5980,14 +5980,16 @@ went to an Image4 hook that returned nothing.
   that slot's hash. The image signs `/bin/en0` from `[entitlements]` in its `image.toml`.
 - At runtime nobody grants; the kernel only reads. A program's uid, root or
   `kIOClientPrivilegeAdministrator` does not substitute for the blob.
-- The checker is xnu: `cs_entitlements_blob_get_vnode` returns slot -5 only after the code
-  directory's hash for it matches the blob the signature verified. Image4 parses it with an
-  iocount held on the executable vnode (taken under `proc_lock`, dropped after parsing, so
-  an `exec` cannot free the blob mid-parse): `image4_entitlement_copy`,
+- The checker is xnu: `csblob_get_entitlements` returns slot -5 only after the code
+  directory's hash for it matches the blob the signature verified. Image4 takes the
+  executable's vnode with an iocount (`proc_getexecutablevnode`), finds the signature with
+  `csvnode_get_blob` and drops the vnode after the parse, so an `exec` cannot free the blob
+  mid-parse. All of them are functions xnu exports to kernel extensions:
+  `image4_entitlement_copy`,
   `image4_entitlement_boolean` and `image4_entitlement_string` in
   `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`, exposed as the
   AMFI copy, boolean and string query hooks.
-- The blob is untrusted input. The reader allocates nothing and refuses any error: blobs
+- The blob is untrusted input. The reader refuses any error: blobs
   over 16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes,
   duplicate keys, DTD internal subsets, unknown entities or elements, trailing bytes and
   wrong header lengths return `KERN_DENIED`. Valid plists are accepted (dict, array, string,
@@ -6004,7 +6006,8 @@ went to an Image4 hook that returned nothing.
 
 *Consequences.* A missing slot, a hash the code directory does not cover, or malformed XML is
 the same as no entitlement. A key a driver does not ask for is ignored. The parser runs in
-kernel context without allocation, so a hostile blob costs bounded stack and time.
+kernel context with one allocation of a fixed 3 KiB, so a hostile blob costs bounded stack,
+memory and time.
 
 *Alternatives considered.* libxml in the kernel: it allocates and takes unbounded input.
 Binary property lists: more decoders, no gain. Caching the parsed dictionary with the

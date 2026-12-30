@@ -585,6 +585,7 @@ FACTS
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
@@ -719,6 +720,7 @@ FACTS
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
         FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
             --kernel-framework "$kframework" \
