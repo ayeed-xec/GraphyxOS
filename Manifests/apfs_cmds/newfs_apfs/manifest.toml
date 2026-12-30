@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /sbin/newfs_apfs: makes an APFS container and its volumes. Apple publishes no source of it, so
+# it is ours, from the manual page of macOS and from what the tool writes
+# (Docs/design/apfs/probes.md).
+name    = "newfs_apfs"
+layer   = "commands"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Commands/apfs_cmds"
+sources = ["newfs_apfs/*.c", "common/*.c"]
+include_dirs = ["common"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libapfs_static",
+    "libSystem",
+]
