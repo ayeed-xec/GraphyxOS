@@ -470,13 +470,13 @@ static bool is(const Decimal *number, const struct value *expected)
 
 static Decimal random_number(void)
 {
-    Decimal number = {.exponent = below(256) - 128};
+    Decimal number = {.exponent = (int8_t)(below(256) - 128)};
     unsigned __int128 mantissa = (unsigned __int128)draw() << 64 | draw();
     unsigned __int128 ten = 1;
     int const size = below(129);
 
     if (below(2) != 0)
-        number.exponent = below(40) - 20;
+        number.exponent = (int8_t)(below(40) - 20);
     for (int i = below(39); i > 0; i--)
         ten *= 10;
     mantissa = size == 0 ? 0 : mantissa >> (128 - size);
@@ -501,7 +501,7 @@ static Decimal random_number(void)
         if (number.mantissa[i] != 0)
             number.length = (unsigned)(i + 1) & 15;
     }
-    number.negative = (unsigned)below(2) & (number.length != 0 || below(8) == 0);
+    number.negative = (unsigned)below(2) & (number.length != 0 || below(8) == 0) & 1;
     return number;
 }
 

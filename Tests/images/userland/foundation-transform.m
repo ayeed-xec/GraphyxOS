@@ -20,6 +20,23 @@
 }
 @end
 
+static int sets, scales;
+
+@interface WatchedTransform : NSAffineTransform
+@end
+@implementation WatchedTransform
+- (void)setTransformStruct:(NSAffineTransformStruct)transformStruct
+{
+    sets++;
+    [super setTransformStruct:transformStruct];
+}
+- (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY
+{
+    scales++;
+    [super scaleXBy:scaleX yBy:scaleY];
+}
+@end
+
 static NSAffineTransformStruct const ordinary = {2, 3, 5, 7, 11, 13};
 
 static NSAffineTransform *with(NSAffineTransformStruct numbers)
@@ -212,6 +229,25 @@ static void subclasses(void)
     CHECK([fixed transformPoint:NSMakePoint(1, 1)].x == 1);
 }
 
+static void messages(void)
+{
+    NSAffineTransform *const watched = [WatchedTransform transform];
+
+    CHECK(sets == 0);
+    [watched scaleBy:2];
+    [watched rotateByDegrees:90];
+    [watched translateXBy:1 yBy:1];
+    CHECK(sets == 0 && scales == 0);
+    [watched appendTransform:watched];
+    CHECK(sets == 1);
+    [watched prependTransform:watched];
+    CHECK(sets == 2);
+    [watched invert];
+    CHECK(sets == 3);
+    [[watched copy] release];
+    CHECK(sets == 4);
+}
+
 struct tally transform_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -223,6 +259,7 @@ struct tally transform_checks(void)
     applying();
     comparing();
     subclasses();
+    messages();
     [pool drain];
     return (struct tally){checks, failures};
 }

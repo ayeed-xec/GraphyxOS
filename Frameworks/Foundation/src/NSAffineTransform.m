@@ -39,6 +39,11 @@ static NSAffineTransformStruct Rotated(NSAffineTransformStruct by, CGFloat angle
     return Join((NSAffineTransformStruct){cosine, sine, -sine, cosine, 0, 0}, by);
 }
 
+static NSAffineTransformStruct Scaled(NSAffineTransformStruct by, CGFloat x, CGFloat y)
+{
+    return (NSAffineTransformStruct){by.m11 * x, by.m12 * x, by.m21 * y, by.m22 * y, by.tX, by.tY};
+}
+
 static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 {
     return transform != nil ? [transform transformStruct] : (NSAffineTransformStruct){0};
@@ -75,7 +80,7 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 {
     self = [self init];
     if (self != nil)
-        _transformStruct = StructOf(transform);
+        [self setTransformStruct:StructOf(transform)];
     return self;
 }
 
@@ -109,40 +114,39 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 
 - (void)scaleBy:(CGFloat)scale
 {
-    [self scaleXBy:scale yBy:scale];
+    _transformStruct = Scaled(_transformStruct, scale, scale);
 }
 
 - (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY
 {
-    _transformStruct.m11 *= scaleX;
-    _transformStruct.m12 *= scaleX;
-    _transformStruct.m21 *= scaleY;
-    _transformStruct.m22 *= scaleY;
+    _transformStruct = Scaled(_transformStruct, scaleX, scaleY);
 }
 
 - (void)invert
 {
     NSAffineTransformStruct const old = _transformStruct;
+    NSAffineTransformStruct inverse;
     CGFloat const determinant = SumOfProducts(old.m11, old.m22, -old.m12, old.m21);
 
     if (fabs(determinant) <= DBL_EPSILON)
         _NSRaise(NSGenericException, @"NSAffineTransform: Transform has no inverse");
-    _transformStruct.m11 = old.m22 / determinant;
-    _transformStruct.m12 = -old.m12 / determinant;
-    _transformStruct.m21 = -old.m21 / determinant;
-    _transformStruct.m22 = old.m11 / determinant;
-    _transformStruct.tX = SumOfProducts(old.m21, old.tY, -old.m22, old.tX) / determinant;
-    _transformStruct.tY = SumOfProducts(old.m12, old.tX, -old.m11, old.tY) / determinant;
+    inverse.m11 = old.m22 / determinant;
+    inverse.m12 = -old.m12 / determinant;
+    inverse.m21 = -old.m21 / determinant;
+    inverse.m22 = old.m11 / determinant;
+    inverse.tX = SumOfProducts(old.m21, old.tY, -old.m22, old.tX) / determinant;
+    inverse.tY = SumOfProducts(old.m12, old.tX, -old.m11, old.tY) / determinant;
+    [self setTransformStruct:inverse];
 }
 
 - (void)appendTransform:(NSAffineTransform *)transform
 {
-    _transformStruct = Join(_transformStruct, StructOf(transform));
+    [self setTransformStruct:Join(_transformStruct, StructOf(transform))];
 }
 
 - (void)prependTransform:(NSAffineTransform *)transform
 {
-    _transformStruct = Join(StructOf(transform), _transformStruct);
+    [self setTransformStruct:Join(StructOf(transform), _transformStruct)];
 }
 
 - (NSPoint)transformPoint:(NSPoint)aPoint
