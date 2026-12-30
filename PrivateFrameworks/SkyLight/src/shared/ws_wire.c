@@ -13,18 +13,19 @@
  * Header, 16 bytes:
  *   off size field
  *     0    4 magic (WS_WIRE_MAGIC, the bytes "WSV1")
- *     4    2 version (WS_WIRE_VERSION, 1)
+ *     4    2 version (WS_WIRE_VERSION, 2)
  *     6    2 type (enum ws_message_type)
  *     8    4 length of the whole message, header included
  *    12    4 serial
  *
  * Client messages:
  *
- * HELLO, type 1, 28 bytes:
+ * HELLO, type 1, 60 bytes:
  *    16    2 version_min
  *    18    2 version_max
  *    20    4 former_epoch
  *    24    4 former_client
+ *    28   32 former_token (all zero when former_epoch is 0)
  *
  * CREATE_WINDOW, type 2, 16 bytes: header alone.
  *
@@ -102,11 +103,12 @@
  *
  * Server messages:
  *
- * WELCOME, type 0x100, 28 bytes:
+ * WELCOME, type 0x100, 60 bytes:
  *    16    2 version
  *    18    2 reserved = 0
  *    20    4 client (ws_client_id)
  *    24    4 epoch
+ *    28   32 token
  *
  * REPLY, type 0x101, 24 bytes:
  *    16    4 status (enum ws_status)
@@ -176,7 +178,9 @@
  * an unknown event type, unknown modifier bits, an unknown reply status, a WELCOME
  * version other than 1, a HELLO with version_min above version_max, an ADD_SURFACE
  * with surface 0, any non-finite binary32 or binary64, a nonzero reserved or unused
- * byte, and any length other than the size above.
+ * byte, and any length other than the size above. A HELLO with former_epoch 0 and a
+ * former_token that is not all zero is refused, as is the reverse combination on the
+ * server's side of a WELCOME (ADR-401).
  */
 
 #define WS_OP_SIZE 40u
@@ -524,7 +528,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         uint16_t version_min;
         uint16_t version_max;
 
-        if (msg_len != 28u)
+        if (msg_len != 60u)
             return WS_ERR_INVALID;
         version_min = read_u16(p + 16);
         version_max = read_u16(p + 18);
@@ -534,6 +538,11 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         msg.u.hello.version_max = version_max;
         msg.u.hello.former_epoch = read_u32(p + 20);
         msg.u.hello.former_client = read_u32(p + 24);
+        memcpy(msg.u.hello.former_token, p + 28, WS_WIRE_TOKEN_SIZE);
+        // The pair goes together: no claim without a token, no token without a claim.
+        if ((msg.u.hello.former_epoch == 0) != all_zero(msg.u.hello.former_token,
+                                                        WS_WIRE_TOKEN_SIZE))
+            return WS_ERR_INVALID;
         break;
     }
     case WS_MSG_CREATE_WINDOW:
@@ -623,7 +632,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
             return WS_ERR_INVALID;
         break;
     case WS_MSG_WELCOME:
-        if (msg_len != 28u)
+        if (msg_len != 60u)
             return WS_ERR_INVALID;
         if (!all_zero(p + 18, 2))
             return WS_ERR_INVALID;
@@ -632,6 +641,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         msg.u.welcome.version = read_u16(p + 16);
         msg.u.welcome.client = read_u32(p + 20);
         msg.u.welcome.epoch = read_u32(p + 24);
+        memcpy(msg.u.welcome.token, p + 28, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_REPLY: {
         uint32_t status;
@@ -731,7 +741,11 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_HELLO:
         if (message->u.hello.version_min > message->u.hello.version_max)
             return 0;
-        len = 28u;
+        // The pair goes together: no claim without a token, no token without a claim.
+        if ((message->u.hello.former_epoch == 0) !=
+            all_zero(message->u.hello.former_token, WS_WIRE_TOKEN_SIZE))
+            return 0;
+        len = 60u;
         break;
     case WS_MSG_CREATE_WINDOW:
     case WS_MSG_LIST_DISPLAYS:
@@ -769,7 +783,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_WELCOME:
         if (message->u.welcome.version != WS_WIRE_VERSION)
             return 0;
-        len = 28u;
+        len = 60u;
         break;
     case WS_MSG_REPLY:
         if (message->u.reply.status > WS_ERR_OFFLINE)
@@ -819,6 +833,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u16(p + 18, message->u.hello.version_max);
         write_u32(p + 20, message->u.hello.former_epoch);
         write_u32(p + 24, message->u.hello.former_client);
+        memcpy(p + 28, message->u.hello.former_token, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_CREATE_WINDOW:
     case WS_MSG_LIST_DISPLAYS:
@@ -856,6 +871,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u16(p + 18, 0);
         write_u32(p + 20, message->u.welcome.client);
         write_u32(p + 24, message->u.welcome.epoch);
+        memcpy(p + 28, message->u.welcome.token, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_REPLY:
         write_u32(p + 16, message->u.reply.status);
