@@ -42,6 +42,12 @@ else
     "$out/fuzz"
 fi
 
+echo "skylight_scene: building and running the benchmark"
+bench_flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
+             -Wstrict-prototypes -Wmissing-prototypes)
+"$clang_bin" "${bench_flags[@]}" "${inc[@]}" "$here/bench.c" -o "$out/bench"
+"$out/bench"
+
 "$out/check-clang"
 if [ "$have_gcc14" -eq 1 ]; then
     "$out/check-gcc"

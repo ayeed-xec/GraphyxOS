@@ -291,11 +291,31 @@ from the times seen on macOS and from P6 and P7 of `archive/11-quality.md`.
 | Applying a commit of 100 changes with 500 windows | 1 ms |
 
 The last three are measured by the `skylight_composite` host suite on Apple M4, macOS 26.6.2,
-a 1710x1112 display at scale 2, median and worst of 100 runs: one opaque window over the
-display 1.4 / 2.6 ms; 30 windows half see-through, all damaged 7.8 / 9.6 ms (the median meets
-8 ms, the worst is over it); 100x20 points damaged 0.003 / 0.010 ms; 4096 crossing one-point
-lines 50.3 / 62.4 ms. The input, presentation and exit budgets wait for the joined server
-(WS-11).
+Apple clang 21.0.0, `-O2`, a 1710x1112 display at scale 2, median and worst of 100 runs:
+one opaque window over the display 0.9 / 2.2 ms; 30 windows half see-through, all damaged
+3.9 / 4.5 ms; 100x20 points damaged 0.001 / 0.009 ms; 4096 crossing one-point lines
+36.3 / 40.8 ms. The profile of the 30-window scene was 66 % `blend_row` and 34 % `copy_row`;
+`blend_row` now does four pixels at once in 16-bit lanes and `copy_row` sets the alpha byte
+in one pass. The input, presentation and exit budgets wait for the joined server (WS-11).
+
+The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
+M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):
+
+| Case | Before | After |
+|---|---|---|
+| Scene, 1024 windows on 3840x2160, set bounds off screen | 61.9 ms, 262,656 damage rects (1.0 s) | 0.11 ms, 0 rects |
+| Scene, order those 1024 windows in | 236.4 ms (4.1 s) | 0.35 ms |
+| Scene, client gone with 3000 windows | 4.8 ms, 3000 rects (16.2 s) | 0.32 ms, 1 rect |
+| Scene, drain visibility of 4096 windows | 8388 ms (11.7 s) | 0.016 ms |
+| Scene, one change beside 4096 windows | 5.58 ms median (21 ms) | 0.32 ms median |
+| Region, 28 adds inside one 40x40 rectangle | 115 rects, 0.0020 ms | 1 rect, under 0.0001 ms |
+| Router, window gone with 3900 queued events | 1.69 ms median | 0.010 ms median |
+| Compositor, 330 opaque points before 3766 see-through columns | 278.3 ms median (1.8 to 2.7 s) | 58.3 ms median |
+
+These times are reported by the benchmarks in `Tests/host/skylight_scene/bench.c`,
+`Tests/host/skylight_region/bench.c`, `Tests/host/skylight_router/bench.c` and
+`Tests/host/skylight_composite/bench.c`; the limits the suites check are counts of work, not
+times.
 
 ## Later
 

@@ -47,4 +47,10 @@ else
     "$out/fuzz"
 fi
 
+echo "skylight_region: building and running the benchmark"
+bench_flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
+             -Wstrict-prototypes -Wmissing-prototypes)
+clang "${bench_flags[@]}" "${inc[@]}" "$here/bench.c" "$server/ws_region.c" -o "$out/bench"
+"$out/bench"
+
 printf '%s\n' "$summary"

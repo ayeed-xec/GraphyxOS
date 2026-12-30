@@ -54,16 +54,20 @@ static void sort_times(double *a, size_t n)
     }
 }
 
-static void bench_scene(const char *name, const struct ws_image *target, struct ws_rect display,
-                        uint32_t scale, const struct ws_layer *layers, size_t layer_count,
-                        struct ws_rect *damage, size_t damage_count, uint32_t background,
-                        double goal_ms)
+static void bench_scene_runs(const char *name, const struct ws_image *target,
+                             struct ws_rect display, uint32_t scale,
+                             const struct ws_layer *layers, size_t layer_count,
+                             struct ws_rect *damage, size_t damage_count, uint32_t background,
+                             double goal_ms, unsigned runs)
 {
     struct ws_region region = {damage, damage_count, damage_count};
     double times[RUNS];
     bool failed = false;
-    for (unsigned i = 0; i < RUNS; i++) {
-        struct ws_composite_stats stats = {0, 0};
+    struct ws_composite_stats stats = {0, 0};
+    if (runs > RUNS)
+        runs = RUNS;
+    for (unsigned i = 0; i < runs; i++) {
+        stats = (struct ws_composite_stats){0, 0};
         double start = now_ms();
         enum ws_status status = ws_composite(target, display, scale, layers, layer_count,
                                              &region, background, &stats);
@@ -72,11 +76,22 @@ static void bench_scene(const char *name, const struct ws_image *target, struct 
             failed = true;
         times[i] = end - start;
     }
-    sort_times(times, RUNS);
-    double median = (times[RUNS / 2u - 1u] + times[RUNS / 2u]) / 2.0;
-    double worst = times[RUNS - 1u];
-    printf("bench %-42s median %8.3f ms  worst %8.3f ms  goal %.1f ms%s\n", name, median,
-           worst, goal_ms, failed ? "  (status error)" : "");
+    sort_times(times, runs);
+    double median = (times[runs / 2u - 1u] + times[runs / 2u]) / 2.0;
+    double worst = times[runs - 1u];
+    printf("bench %-42s median %8.3f ms  worst %8.3f ms  goal %.1f ms  "
+           "written %llu blended %llu%s\n",
+           name, median, worst, goal_ms, (unsigned long long)stats.pixels_written,
+           (unsigned long long)stats.pixels_blended, failed ? "  (status error)" : "");
+}
+
+static void bench_scene(const char *name, const struct ws_image *target, struct ws_rect display,
+                        uint32_t scale, const struct ws_layer *layers, size_t layer_count,
+                        struct ws_rect *damage, size_t damage_count, uint32_t background,
+                        double goal_ms)
+{
+    bench_scene_runs(name, target, display, scale, layers, layer_count, damage, damage_count,
+                     background, goal_ms, RUNS);
 }
 
 static struct ws_image make_image(uint32_t width, uint32_t height, uint32_t value)
@@ -185,6 +200,54 @@ static void bench_lines(const struct ws_image *target, struct ws_rect display)
     free(horizontal.pixels);
 }
 
+// The review's reproduction: 330 opaque 1x1-point windows in front of 3766 see-through
+// one-point columns over the whole display.
+static void bench_pieces(const struct ws_image *target, struct ws_rect display)
+{
+    enum { OPAQUE = 330, COLUMNS = 3766, COUNT = OPAQUE + COLUMNS };
+    struct ws_image point;
+    point.width = SCALE;
+    point.height = SCALE;
+    point.row_bytes = (size_t)SCALE * 4u;
+    point.pixels = xalloc(point.row_bytes * SCALE);
+    uint32_t *point_px = point.pixels;
+    for (unsigned i = 0; i < SCALE * SCALE; i++)
+        point_px[i] = 0xff111111u;
+    struct ws_image column;
+    column.width = SCALE;
+    column.height = (uint32_t)display.height * SCALE;
+    column.row_bytes = (size_t)SCALE * 4u;
+    column.pixels = xalloc(column.row_bytes * (size_t)column.height);
+    uint32_t *column_px = column.pixels;
+    for (uint32_t i = 0; i < column.width * column.height; i++)
+        column_px[i] = 0x80402010u;
+    struct ws_layer *layers = xalloc(COUNT * sizeof(*layers));
+    memset(layers, 0, COUNT * sizeof(*layers));
+    for (unsigned i = 0; i < OPAQUE; i++) {
+        struct ws_layer *layer = &layers[i];
+        layer->bounds = (struct ws_rect){
+            (int32_t)((i * 37u + 11u) % (unsigned)display.width),
+            (int32_t)((i * 53u + 17u) % (unsigned)display.height), 1, 1};
+        layer->image = point;
+        layer->alpha = 1.0f;
+        layer->opaque = true;
+    }
+    for (unsigned i = 0; i < COLUMNS; i++) {
+        struct ws_layer *layer = &layers[OPAQUE + i];
+        layer->bounds = (struct ws_rect){
+            (int32_t)((i * 7u) % (unsigned)display.width), display.y, 1, display.height};
+        layer->image = column;
+        layer->alpha = 0.5f;
+        layer->opaque = false;
+    }
+    struct ws_rect whole = display;
+    bench_scene_runs("330 opaque points, 3766 see-through columns", target, display, SCALE,
+                     layers, COUNT, &whole, 1, 0xff000000u, 8.0, 3u);
+    free(layers);
+    free(column.pixels);
+    free(point.pixels);
+}
+
 int main(void)
 {
     struct ws_rect display = {0, 0, DISPLAY_W, DISPLAY_H};
@@ -198,6 +261,7 @@ int main(void)
 
     bench_one_opaque(&target, display);
     bench_thirty(&target, display);
+    bench_pieces(&target, display);
     bench_lines(&target, display);
 
     free(target.pixels);
