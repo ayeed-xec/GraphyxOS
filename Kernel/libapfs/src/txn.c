@@ -65,7 +65,8 @@ struct apfs_writer {
     struct cp_list objs; /* the ephemeral objects of the newest checkpoint */
     struct apfs_txn *txn;
     uint32_t checkpoints;
-    int error; /* of the commit that failed: no more transactions */
+    int settled; /* the newest checkpoint is on disk for good, and no superblock is newer */
+    int error;   /* of the commit that failed: no more transactions */
 };
 
 static int host_read(const struct apfs_host *host, uint64_t paddr, uint32_t count, void *buf)
@@ -187,8 +188,8 @@ static int check_superblock(const struct apfs_writer *w)
         apfs_le64(sb + SB(nx_spaceman_oid)) != APFS_OID_SPACEMAN ||
         apfs_le64(sb + SB(nx_reaper_oid)) != APFS_OID_REAPER)
         return APFS_ERR_UNSUPPORTED;
-    /* One step back is always sound, more are not (probes D.3); and a checkpoint that could not
-       be read today may be readable tomorrow. */
+    /* One step back is always sound, more are not (probes D.3, check_ring); and a checkpoint that
+       could not be read today may be readable tomorrow. */
     if (w->nx.fallbacks > 1 || w->nx.unread)
         return APFS_ERR_UNSUPPORTED;
     return APFS_ERR_OK;
@@ -387,6 +388,41 @@ static int check_next_oid(const struct apfs_writer *w)
     return APFS_ERR_OK;
 }
 
+static int is_superblock(const uint8_t *b)
+{
+    return (apfs_le32(b + 24) & APFS_OBJ_TYPE_MASK) == APFS_TYPE_NX_SUPERBLOCK;
+}
+
+/* One step back is always sound, more are not (probes D.3). A superblock with a wrong checksum is
+   passed over in silence, since a power cut can have torn it, but only the one of the transaction
+   that comes next here. Any block in the ring that is newer still shows that this one had been
+   committed, and more after it. The maps count as well as the superblocks: the damage may be in
+   what tells a superblock apart, and the transaction id of its map is then all that is left. */
+static int check_ring(struct apfs_writer *w)
+{
+    uint8_t *buf = w->host->alloc(w->bs);
+    uint32_t i;
+    int rc = buf == NULL ? APFS_ERR_NOMEM : APFS_ERR_OK;
+
+    for (i = 0; i < w->nx.xp_desc_blocks && rc == APFS_ERR_OK; i++) {
+        int known;
+
+        rc = host_read(w->host, w->nx.xp_desc_base + i, 1, buf);
+        if (rc != APFS_ERR_OK)
+            break;
+        if (apfs_obj_verify(buf, w->bs) == APFS_ERR_OK)
+            known = is_superblock(buf) ||
+                    (apfs_le32(buf + 24) & APFS_OBJ_TYPE_MASK) == APFS_TYPE_CHECKPOINT_MAP;
+        else
+            known = is_superblock(buf) && apfs_le32(buf + SB(nx_magic)) == APFS_NX_MAGIC_DISK;
+        if (known && apfs_le64(buf + 16) > w->next_xid)
+            rc = APFS_ERR_UNSUPPORTED;
+    }
+    if (buf != NULL)
+        w->host->free(buf, w->bs);
+    return rc;
+}
+
 static int writer_load(struct apfs_writer *w)
 {
     int rc = apfs_nx_open(w->host, &w->nx);
@@ -408,6 +444,8 @@ static int writer_load(struct apfs_writer *w)
     w->next_xid = apfs_le64(w->sb + SB(nx_next_xid));
     w->data_next = apfs_le32(w->sb + SB(nx_xp_data_next));
     rc = check_next_oid(w);
+    if (rc == APFS_ERR_OK)
+        rc = check_ring(w);
     if (rc == APFS_ERR_OK)
         rc = data_ring_room(w);
     if (rc == APFS_ERR_OK)
@@ -683,6 +721,47 @@ static void queue_free(void *ctx, uint64_t oid, uint64_t paddr)
 
 /* ---- transactions ---- */
 
+/* Makes the checkpoint that was opened the one to go on from, before any block is used again.
+
+   Superblocks in the ring that are newer are cleared. A power cut tore them, or what they need is
+   damaged. The next commit uses their transaction id, their blocks and their place in the ring
+   again; if it was torn as well, what arrived of its superblock could make the old one whole, over
+   blocks that are no longer its own. Until they are cleared all that a torn one needs is still on
+   disk.
+
+   The barrier comes in any case. After a barrier that failed behind a superblock (ADR-212) the
+   disk may read that superblock back and lose it later. Then the checkpoint before it is the one
+   that counts, and its blocks must still be there. */
+static int settle(struct apfs_writer *w)
+{
+    uint8_t *buf;
+    uint32_t i;
+    int rc = APFS_ERR_OK;
+
+    if (w->settled)
+        return APFS_ERR_OK;
+    buf = w->host->alloc(w->bs);
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    for (i = 0; i < w->nx.xp_desc_blocks && rc == APFS_ERR_OK; i++) {
+        const uint64_t paddr = w->nx.xp_desc_base + i;
+
+        rc = host_read(w->host, paddr, 1, buf);
+        /* The checksum is in the first sector: without its header a superblock never gets whole. */
+        if (rc != APFS_ERR_OK || !is_superblock(buf) || apfs_le64(buf + 16) <= w->nx.xid)
+            continue;
+        apfs_zero(buf, w->bs);
+        rc = host_write(w->host, paddr, 1, buf);
+    }
+    if (rc == APFS_ERR_OK)
+        rc = host_barrier(w->host);
+    /* After a failed write or barrier nobody knows what the disk holds (ADR-212). */
+    w->error = rc;
+    w->settled = rc == APFS_ERR_OK;
+    w->host->free(buf, w->bs);
+    return rc;
+}
+
 int apfs_txn_begin(struct apfs_writer *w, struct apfs_txn **out)
 {
     struct apfs_txn *t;
@@ -695,6 +774,9 @@ int apfs_txn_begin(struct apfs_writer *w, struct apfs_txn **out)
         return APFS_ERR_INVAL;
     if (w->error != APFS_ERR_OK)
         return w->error;
+    rc = settle(w);
+    if (rc != APFS_ERR_OK)
+        return rc;
     t = w->host->alloc(sizeof(*t));
     if (t == NULL)
         return APFS_ERR_NOMEM;

@@ -24,6 +24,7 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -34,6 +35,7 @@ on:
       - "Tools/ci/run-host-suites.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
+      - "Tests/host/apfs_crash/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
       - "Boot/mkapfs/**"
@@ -55,6 +57,7 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -65,6 +68,7 @@ on:
       - "Tools/ci/run-host-suites.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
+      - "Tests/host/apfs_crash/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
       - "Boot/mkapfs/**"
@@ -149,7 +153,7 @@ jobs:
               libcc_kext_zp libcc_kext libcc_kext_aes_diff
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-              apfs_codec apfs_core mkapfs
+              apfs_codec apfs_core apfs_crash mkapfs
               libkeymgr_behaviour
             bench: "0"
             gates: "0"
@@ -192,8 +196,10 @@ jobs:
       - name: Show APFS fsck and mount results
         if: runner.os == 'macOS' && always()
         run: |
-          log=.scratch/ci-suites/apfs_core.log
-          if [ -f "$log" ]; then cat "$log"; fi
+          for suite in apfs_core apfs_crash; do
+            log=.scratch/ci-suites/$suite.log
+            if [ -f "$log" ]; then cat "$log"; fi
+          done
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
       # ASan and UBSan on every push in the Linux clang lane. The nightly

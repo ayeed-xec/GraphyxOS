@@ -398,6 +398,9 @@ ldflags = [
 ]
 
 [deps]
+# Bridge classes take Foundation's NSString/NSNumber as superclass at startup when
+# Foundation is linked (ADR-314); CoreFoundation has no link dependency on it.
+upward = []
 internal = [
     "CoreFoundation-headers",
     "ICU",

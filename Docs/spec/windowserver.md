@@ -224,7 +224,7 @@ None of these tests exists yet; the design's work packages make them.
 
 Asked, and not answered by the runs so far:
 
-- Every claim on 26.5 and natively on x86_64 (R14 to R21).
+- Every claim on 26.5 and natively on x86_64 (R18 to R25).
 - What starts the server, and what a program sees when the server dies. It may not be
   stopped on a Mac in use. Our restart is therefore our own design and claims nothing about
   macOS.

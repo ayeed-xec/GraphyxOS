@@ -914,7 +914,7 @@ struct log_dev {
     size_t n;
     size_t cap;
     uint64_t gen;
-    size_t barrier_at[4]; /* event index just past each barrier's writes */
+    size_t barrier_at[5]; /* event index just past each barrier's writes */
     size_t nbarriers;
 };
 
@@ -1016,7 +1016,7 @@ static int log_barrier(void *d)
 {
     struct log_dev *ld = d;
 
-    if (ld->nbarriers < 4)
+    if (ld->nbarriers < 5)
         ld->barrier_at[ld->nbarriers] = ld->n;
     ld->nbarriers++;
     ld->gen++;
@@ -1313,7 +1313,7 @@ static void test_barrier1_fails(const char *path)
      * write, so the checkpoint never takes effect. */
     memset(&fd, 0, sizeof(fd));
     fd.ld = &ld;
-    fd.fail_barrier_nth = 1;
+    fd.fail_barrier_nth = 2; /* the first settles the disk, this one is of the commit */
     host.dev = &fd;
     host.read_blocks = fail_read;
     host.write_blocks = fail_write;
@@ -1412,7 +1412,7 @@ static void test_barrier2_fails(const char *path)
     }
     memset(&fd, 0, sizeof(fd));
     fd.ld = &ld;
-    fd.fail_barrier_nth = 2; /* the second barrier (after the superblock) fails */
+    fd.fail_barrier_nth = 3; /* the barrier after the superblock fails */
     host.dev = &fd;
     host.read_blocks = fail_read;
     host.write_blocks = fail_write;
@@ -1617,7 +1617,7 @@ static void test_reorder_cuts(const char *path)
 
     /* Cut at each barrier: state after that barrier's predecessors, with all
      * later writes gone and older ones possibly reordered. */
-    for (b = 0; b < ld.nbarriers && b < 4; b++) {
+    for (b = 0; b < ld.nbarriers && b < 5; b++) {
         struct reorder_dev rd;
         struct apfs_host rhost;
         struct apfs_nx rnx;
@@ -2017,12 +2017,12 @@ int main(int argc, char **argv)
     CHECK(apfs_txn_free(t, 0, 1) != APFS_ERR_OK);
     CHECK(apfs_txn_alloc(NULL, 1, 0, &paddr) == APFS_ERR_INVAL);
     CHECK(apfs_txn_commit(NULL) == APFS_ERR_INVAL);
-    CHECK(dev.barrier_calls == 0);
+    CHECK(dev.barrier_calls == 1); /* the first transaction settled the disk */
     rc = apfs_txn_commit(t);
     CHECK(rc == APFS_ERR_OK);
     if (rc != APFS_ERR_OK)
         goto out;
-    CHECK(dev.barrier_calls >= 2);
+    CHECK(dev.barrier_calls == 3);
     CHECK(apfs_writer_stats(w, &st) == APFS_ERR_OK);
     CHECK(st.xid == base_xid + 1u);
     CHECK(st.next_xid == base_xid + 2u);

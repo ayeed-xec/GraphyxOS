@@ -212,6 +212,51 @@ boot() {
 		'^\[I\] launchd: org\.graphyx\.stubborn: started pid [0-9]+$' \
 		'^job: stubborn pid=[0-9]+ ignoring SIGTERM$'
 
+	# L2a: Mach bootstrap services. The echo service starts on its first
+	# message, survives 100 lookups, restarts with a queued message after it
+	# exits, refuses a check-in from a job that does not own it, answers
+	# malformed and short messages without dying, absorbs 10,000 malformed
+	# complex messages without growing its port count or memory, and restarts
+	# after its job dies holding the receive right.
+	expect_in_order "$log" '^mach-start: sent id=4101$'
+	expect_in_order "$log" \
+		'^mach-echo: got msg id=4101$' \
+		'^mach-queue: sent id=4101$' \
+		'^mach-queue: restart received queued message$'
+	expect_count "$log" '^mach-echo: got msg id=4101$' 2
+	expect_count "$log" '^mach-lookup: 100 lookups ok$' 1
+	expect_in_order "$log" '^mach-wrong: check-in refused: '
+	expect_in_order "$log" \
+		'^mach-bad: bootstrap replied -303$' \
+		'^mach-bad: bootstrap replied -304$' \
+		'^mach-bad: sent 10000 malformed complex messages$' \
+		'^mach-bad: launchd ports [0-9]+ -> [0-9]+$' \
+		'^mach-bad: launchd memory [0-9]+ -> [0-9]+$' \
+		'^mach-bad: launchd ports and memory stable$'
+	expect_in_order "$log" \
+		'^mach-die: died holding the port$' \
+		'^mach-die: restart got msg id=4101$' \
+		'^mach-die: client ok$'
+	# A registered port answers look-ups, and a service port with a second name
+	# returns to launchd with its queued message when the job exits.
+	expect_in_order "$log" \
+		'^mach-register: registered port answers$' \
+		'^mach-register: exiting with a message queued$' \
+		'^mach-register: restart got msg id=4101, names gone$'
+	expect_absent "$log" \
+		'^mach-echo: check-in failed' \
+		'^mach-echo: receive failed' \
+		'^mach-die: check-in failed' \
+		'^mach-die: receive failed' \
+		'^mach-wrong: check-in succeeded' \
+		'^mach-bad: launchd grew' \
+		'^mach-bad: task_for_pid failed' \
+		'^mach-bad: sentinel failed' \
+		'^mach-bad: malformed send [0-9]+ failed' \
+		'^mach-register: .*FAIL$' \
+		'^mach: timeout waiting' \
+		'^mach-lookup: lookup [0-9]+ failed$'
+
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
 	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut

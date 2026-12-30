@@ -277,6 +277,9 @@ done
 step "CoreFoundation exports match Docs/spec/CoreFoundation-exports.md on both targets"
 Tools/ci/exports.sh --build-dir "$ROOT/build"
 
+step "Foundation exports match Docs/spec/Foundation-exports.md and its link stub"
+Tools/ci/foundation-exports.sh --build-dir "$ROOT/build"
+
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
 bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
 
@@ -644,6 +647,7 @@ FACTS
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
         build_pthread
         build_apfs
@@ -769,6 +773,7 @@ FACTS
             --src Kernel/Extensions/Image4/src \
             --plist Kernel/Extensions/Image4/Info.plist \
             --include "$tc_run/key" --define TC_HAVE_BUILD_KEY=1 \
+            --private-first --cflag -Wframe-larger-than=2048 \
             --out "$image4_out"
         build_pthread
         build_apfs

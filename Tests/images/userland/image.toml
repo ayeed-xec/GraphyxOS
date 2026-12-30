@@ -56,7 +56,15 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/corefoundation" = "test-corefoundation"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
+"/bin/foundation-cf" = "test-foundation-cf"
+"/bin/foundation" = "test-foundation"
 "/bin/stress"     = "test-stress"
+"/bin/en0"        = "test-en0"
+"/bin/en0-denied" = "test-en0-denied"
+
+[entitlements]
+# The IONetworkStack user client that names an interface en0 (ADR-381).
+"/bin/en0" = "Tests/images/userland/en0/en0.plist"
 
 [directories]
 "/dev"             = "755"
@@ -76,6 +84,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
+"/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
 
 [files]
 # The terminfo database sh's line editing reads through libncurses (ADR-190).

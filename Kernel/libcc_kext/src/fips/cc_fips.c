@@ -743,18 +743,21 @@ int ccfips_post_gcm(void)
     uint8_t out[16], tag[16];
 
     failure = NULL;
-    if (ccgcm_one_shot(ccaes_gcm_encrypt_mode(), key, sizeof(key), iv, sizeof(iv), NULL, 0, plain,
-                       sizeof(plain), out, tag, sizeof(tag)) != 0) {
+    if (ccgcm_one_shot(ccaes_gcm_encrypt_mode(), sizeof(key), key, sizeof(iv), iv, 0, NULL,
+                       sizeof(plain), plain, out, sizeof(tag), tag) != 0) {
         return fail("gcm");
     }
     if (!matches_hex(out, want_ct_hex) || !matches_hex(tag, want_tag_hex)) {
         return fail("gcm");
     }
-    if (ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, sizeof(key), iv, sizeof(iv), NULL, 0, out,
-                       sizeof(out), plain, tag, sizeof(tag)) != 0) {
+    if (ccgcm_one_shot(ccaes_gcm_decrypt_mode(), sizeof(key), key, sizeof(iv), iv, 0, NULL,
+                       sizeof(out), out, plain, sizeof(tag), tag) != 0) {
         return fail("gcm");
     }
-    if (!matches_hex(tag, want_tag_hex)) {
+    /* The other half of decryption: one wrong bit is refused. */
+    tag[0] ^= 1;
+    if (ccgcm_one_shot(ccaes_gcm_decrypt_mode(), sizeof(key), key, sizeof(iv), iv, 0, NULL,
+                       sizeof(out), out, out, sizeof(tag), tag) == 0) {
         return fail("gcm");
     }
     for (size_t i = 0; i < sizeof(plain); i++) {

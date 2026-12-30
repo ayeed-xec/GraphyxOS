@@ -5,8 +5,13 @@
  * AES-XTS against the test vectors in IEEE 1619-2007 Annex B (XTS-AES-128 and
  * XTS-AES-256) and IEEE P1619/D16 Annex B (data units that are not a multiple
  * of 16 bytes), plus round trips at the block boundaries and in place.
+ *
+ * The mode itself counts in blocks, as its callers do (xnu's corecrypto_aesxts.c
+ * passes `ptlen / 16`); ccpad_xts_* takes bytes and steals. A vector of whole
+ * blocks goes through both.
  */
 
+#include <corecrypto/ccpad.h>
 #include <corecrypto/ccxts.h>
 
 #include <stdio.h>
@@ -68,6 +73,13 @@ static size_t from_hex(uint8_t *out, size_t cap, const char *hex)
     return n;
 }
 
+/* Two equal keys are reported and still work: callers ignore the error, and
+ * vector 1 of the standard has a data key and a tweak key of zero. */
+static int init_ok(int rc, const uint8_t *key, size_t key_len)
+{
+    return (rc != 0) == (memcmp(key, key + key_len, key_len) == 0);
+}
+
 static void vector(const char *name, const char *key_hex, const char *tweak_hex, const char *pt_hex,
                    const char *ct_hex)
 {
@@ -87,20 +99,34 @@ static void vector(const char *name, const char *key_hex, const char *tweak_hex,
     size_t m = from_hex(ct, sizeof(ct), ct_hex);
     size_t t = from_hex(raw_tweak, sizeof(raw_tweak), tweak_hex);
     int ok = raw != (size_t)-1 && n != (size_t)-1 && m == n && t == sizeof(raw_tweak) &&
-             raw % 2 == 0 && ccxts_init(enc, enc_ctx, raw / 2, key, key + raw / 2) == 0;
+             raw % 2 == 0 &&
+             init_ok(ccxts_init(enc, enc_ctx, raw / 2, key, key + raw / 2), key, raw / 2);
 
     memset(got, 0xa5, sizeof(got));
     memset(back, 0xa5, sizeof(back));
     if (ok != 0) {
-        ccxts_set_tweak(enc, tweak, raw_tweak);
-        ccxts_update(enc, enc_ctx, tweak, n, pt, got);
+        ccxts_set_tweak(enc, enc_ctx, tweak, raw_tweak);
+        ccpad_xts_encrypt(enc, enc_ctx, tweak, n, pt, got);
+        ok = memcmp(got, ct, n) == 0;
+    }
+    if (ok != 0 && n % CCAES_BLOCK_SIZE == 0) {
+        memset(got, 0xa5, sizeof(got));
+        ccxts_set_tweak(enc, enc_ctx, tweak, raw_tweak);
+        ccxts_update(enc, enc_ctx, tweak, n / CCAES_BLOCK_SIZE, pt, got);
         ok = memcmp(got, ct, n) == 0;
     }
     if (ok != 0) {
-        ok = ccxts_init(dec, dec_ctx, raw / 2, key, key + raw / 2) == 0;
+        ok = init_ok(ccxts_init(dec, dec_ctx, raw / 2, key, key + raw / 2), key, raw / 2);
     }
     if (ok != 0) {
-        ccxts_update(dec, dec_ctx, tweak, n, ct, back);
+        ccxts_set_tweak(dec, dec_ctx, tweak, raw_tweak);
+        ccpad_xts_decrypt(dec, dec_ctx, tweak, n, ct, back);
+        ok = memcmp(back, pt, n) == 0;
+    }
+    if (ok != 0 && n % CCAES_BLOCK_SIZE == 0) {
+        memset(back, 0xa5, sizeof(back));
+        ccxts_set_tweak(dec, dec_ctx, tweak, raw_tweak);
+        ccxts_update(dec, dec_ctx, tweak, n / CCAES_BLOCK_SIZE, ct, back);
         ok = memcmp(back, pt, n) == 0;
     }
     result(ok, name);
@@ -130,7 +156,6 @@ static void roundtrip(size_t key_len, size_t nbytes, int in_place)
     for (size_t i = 0; i < sizeof(raw_tweak); i++) {
         raw_tweak[i] = (uint8_t)(0x90u + (unsigned)i);
     }
-    ccxts_set_tweak(enc, tweak, raw_tweak);
     for (size_t i = 0; i < nbytes; i++) {
         in[i] = (uint8_t)i;
     }
@@ -141,17 +166,21 @@ static void roundtrip(size_t key_len, size_t nbytes, int in_place)
     }
     if (ok != 0 && in_place != 0) {
         memcpy(out, in, nbytes);
-        ccxts_update(enc, enc_ctx, tweak, nbytes, out, out);
+        ccxts_set_tweak(enc, enc_ctx, tweak, raw_tweak);
+        ccpad_xts_encrypt(enc, enc_ctx, tweak, nbytes, out, out);
         ok = memcmp(out, in, nbytes) != 0;
-        ccxts_update(dec, dec_ctx, tweak, nbytes, out, out);
+        ccxts_set_tweak(dec, dec_ctx, tweak, raw_tweak);
+        ccpad_xts_decrypt(dec, dec_ctx, tweak, nbytes, out, out);
         ok = ok != 0 && memcmp(out, in, nbytes) == 0;
     }
     else if (ok != 0) {
         memset(out, 0xa5, sizeof(out));
         memset(back, 0xa5, sizeof(back));
-        ccxts_update(enc, enc_ctx, tweak, nbytes, in, out);
+        ccxts_set_tweak(enc, enc_ctx, tweak, raw_tweak);
+        ccpad_xts_encrypt(enc, enc_ctx, tweak, nbytes, in, out);
         ok = memcmp(out, in, nbytes) != 0;
-        ccxts_update(dec, dec_ctx, tweak, nbytes, out, back);
+        ccxts_set_tweak(dec, dec_ctx, tweak, raw_tweak);
+        ccpad_xts_decrypt(dec, dec_ctx, tweak, nbytes, out, back);
         ok = ok != 0 && memcmp(back, in, nbytes) == 0;
     }
 
@@ -171,12 +200,15 @@ static void short_unit(size_t nbytes)
     uint8_t in[MAXBYTES];
     uint8_t out[MAXBYTES];
     char name[64];
-    int ok = ccxts_init(enc, ctx, 16, key, key + 16) == 0;
+    int ok;
+
+    key[0] = 1;
+    ok = ccxts_init(enc, ctx, 16, key, key + 16) == 0;
 
     memset(in, 0x11, sizeof(in));
     memset(out, 0x5a, sizeof(out));
     if (ok != 0) {
-        ccxts_update(enc, ctx, tweak, nbytes, in, out);
+        ccpad_xts_encrypt(enc, ctx, tweak, nbytes, in, out);
         ok = out[0] == 0x5a && out[sizeof(out) - 1] == 0x5a;
     }
     snprintf(name, sizeof(name), "short data unit %zu left untouched", nbytes);
@@ -279,6 +311,7 @@ int main(void)
         unsigned char key[64] = {0};
 
         ccxts_ctx_decl(ccxts_ctx_size(enc), ctx);
+        key[0] = 1;
         result(ccxts_init(enc, ctx, 8, key, key + 8) != 0, "key size 8 rejected");
         result(ccxts_init(enc, ctx, 20, key, key + 20) != 0, "key size 20 rejected");
         result(ccxts_init(enc, ctx, 0, key, key) != 0, "key size 0 rejected");

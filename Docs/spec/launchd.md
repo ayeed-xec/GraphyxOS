@@ -16,7 +16,7 @@ namespace, and it starts, watches, stops and reaps every service.
 - Anything about macOS runtime behaviour that the published sources and manual
   pages do not answer is `pending-probe` and names a check of
   `Tests/probes/launchd-probe.sh` (results come back from the user's Mac; see
-  `Tests/probes/REQUESTS.md` R10). The probe is read-only for the system: it
+  `Tests/probes/REQUESTS.md` R17). The probe is read-only for the system: it
   creates only labels `org.graphyx.probe.*` in the caller's own `gui/<uid>`
   domain, removes them and its temporary directory on exit, needs no sudo, and
   never prints the serial number, user name or app list.
@@ -30,7 +30,7 @@ namespace, and it starts, watches, stops and reaps every service.
 
 - [x] L0 design: this spec, ADR-250, state table, threat model, plist key
       table, probe script for the Mac.
-- [ ] L1 core and process 1: kernel-free core with host tests (state machine,
+- [x] L1 core and process 1: kernel-free core with host tests (state machine,
       plist, throttle, OOM, fuzzing, ASan/UBSan), `/sbin/launchd` as process 1
       on GRAPHYX: console, signals, reaping every orphan, `kern.initproc_spawned`,
       loading `/System/Library/LaunchDaemons` and `/Library/LaunchDaemons` with
@@ -38,12 +38,23 @@ namespace, and it starts, watches, stops and reaps every service.
       attributes and job wire (ADR-250), L1 keys below, the old test init runs
       as a job, `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` with
       both architectures booted in CI.
-- [ ] L2 Mach and XPC services: the bootstrap server for every routine in the
-      protocol file, `MachServices`, first-message start, `check_in` handover
-      and return on exit, `ResetAtClose`, `HideUntilCheckIn`, per-process and
-      privileged lookups, `xpc_main` for a named service, XPC service bundles
-      and their per-process domain, 10,000 start/stop cycles with no port leak
-      or lost notification.
+- [ ] L2a Mach and bootstrap services: the MIG server for every routine in the
+      protocol file, `MachServices` with service ports, first-message start,
+      `check_in` handover and return on exit with unread messages,
+      `ResetAtClose`, `HideUntilCheckIn`, privileged lookup, `register`,
+      `parent`, forged-notification defence, vproc queries from
+      `Docs/spec/vproc-priv.md`, host tests for every state/order/OOM and
+      sanitizers with gcc and clang, fuzzing, 10,000 start/stop cycles with no
+      leaked port, right, descriptor, process or memory and no lost message
+      (host loop; a smaller boot count if the emulator is slower), and
+      recorded costs of lookup, check-in and first-message start.
+      Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
+      part on the Mac.
+- [ ] L2b Mach and XPC services: `xpc_main` for a named service from libxpc,
+      XPC service bundles (`BundleProgram`) and their per-process bootstrap
+      domain, per-process lookup by target (L3 wires the per-pid domain),
+      and the boot test of libxpc's `XPC_ERROR_CONNECTION_INTERRUPTED` at a
+      service restart.
 - [ ] L3 domains and `launchctl`: `system`, `user/<uid>`, `gui/<uid>`,
       `pid/<pid>`, lookups to the parent, our own XPC control interface and
       `launchctl` commands (`bootstrap`, `bootout`, `enable`, `disable`,
@@ -110,7 +121,8 @@ Files in `Services/launchd/src`, one job each:
 | `domain.c` | domains, their owners, lookup to the parent, enabled/disabled overrides |
 | `service.c` | the service state machine and its transition table |
 | `plist.c` | bounded XML/binary property list parser and writer |
-| `endpoint.c` | Mach ports and `MachServices` handover (L2) |
+| `endpoint.h`, `endpoint.c` | kernel-free service names, owners and endpoint state; `MachServices` rules (L2a) |
+| `mach.c` | real Mach port functions, the bootstrap server loop and the generated MIG server (L2a) |
 | `spawn.c` | building the spawn request from the definition |
 | `jobwire.h`, `jobwire.c` | the job request wire between launchd and xpcproxy, and its failure record |
 | `xpcproxy.c` | `/usr/libexec/xpcproxy`: root-first job setup, then `POSIX_SPAWN_SETEXEC` |
@@ -245,6 +257,213 @@ and plist lines name the file or key; no line contains environment values or
 password data. `Tests/boot/smoke-launchd.sh` asserts these exact lines and
 levels.
 
+## Mach services and the bootstrap server (L2a)
+
+This section is the design of L2a (ADR-252 to ADR-256); L2b adds `xpc_main`,
+service bundles and per-process domains on top of it.
+
+### One loop, no second thread (ADR-252)
+
+Every Mach port launchd watches is registered with kqueue as
+`EVFILT_MACHPORT` and wakes the same serial loop as signals, children and
+timers. The bootstrap port, the notification port and every service port held
+by launchd are watched this way. No Mach receive or send blocks: `mach_msg`
+is called only after kqueue reports a message and always with a zero timeout,
+and a send that cannot complete immediately fails; its reply is dropped, every
+port right and out-of-line region the reply carried is destroyed, and the
+loop continues with the next event. One turn processes at most
+`BOOTSTRAP_TURN_BUDGET` (64) messages or 64 KiB of inline message data,
+whichever is reached first, then returns to kqueue so a flood cannot delay
+reaping or a timer. The MIG server is generated by `[[generate]]` steps in
+`Manifests/launchd/manifest.toml` that run `mig` on
+`Libraries/libxpc/src/bootstrap_protocol.defs` (server half only, `-user
+/dev/null`) and stage `bootstrap_protocol_types.h` into the build's `gen/`
+directory; launchd never keeps a copy of the file. Before dispatch the server
+checks the message size, that every port descriptor is one of the rights the
+routine expects, and that names are NUL-terminated within the 128-byte field
+and non-empty; every rejected request destroys the rights and out-of-line
+memory it carried and replies with the routine's error.
+
+### Ports and the kernel (ADR-253)
+
+When a job with `MachServices` loads, launchd creates one **service port** per
+name with `mach_port_construct(MPO_SERVICE_PORT | MPO_CONTEXT_AS_GUARD |
+MPO_STRICT | MPO_ENFORCE_REPLY_PORT_SEMANTICS)`, the name in
+`service_port_info`, and the endpoint id as guard context. It keeps the
+receive right plus a separate `MAKE_SEND` right (so the receive right moves
+out cleanly at check-in while launchd and senders keep a valid send right),
+and registers the receive right with `EVFILT_MACHPORT | EV_CLEAR` without
+receiving: when the event fires a message is queued and belongs to the
+service, so launchd starts the job once (or asks the service state machine
+for a start, which applies the throttle rules). launchd never reads that
+first message. The system bootstrap port is constructed the same way with the
+port domain (`XPC_DOMAIN_PORT`, 7) and installed with
+`task_set_special_port(TASK_BOOTSTRAP_PORT)`; jobs inherit it from launchd
+through the kernel's special-port inheritance.
+
+Before a check-in reply moves the receive right to the job, launchd arms
+`MACH_NOTIFY_PORT_DESTROYED` on the service port with
+`mach_port_request_notification` and its **notification port** (constructed
+with `MPO_NOTIFICATION_PORT | MPO_IMMOVABLE_RECEIVE | MPO_CONTEXT_AS_GUARD |
+MPO_STRICT`, using the endpoint's guard). The reply carries the receive right
+with `MACH_MSG_TYPE_MOVE_RECEIVE`. When the job (or any process holding the
+right) dies, xnu's port-destroyed path queues the receive right itself, with
+every unread message, as a `MACH_NOTIFY_PORT_DESTROYED` notification to
+launchd's notification port and re-guards it. launchd finds the endpoint
+from the notification port token (one notification port belongs to one
+service port), adopts the returned right under the same token, registers it
+with kqueue again, and if messages are queued asks the state machine to start the job again under the normal
+throttle. launchd keeps a send right of its own for every service port. That
+right holds the port's name in launchd's space while a job has the receive
+right, so the port always returns under the name it was made with; xnu panics
+when it does not (`ipc_right_copyout_recv_and_unlock_space`). When kqueue
+refuses to watch a returned port, launchd logs it and tries again on every turn
+of its loop. Senders never lose their send right: the port object stays alive
+and the same send right stays valid across check-in, death and return.
+
+The notification port is never sent to a job. Notifications are accepted only
+when they arrive on the notification port and their audit token is all zeros
+(the kernel's sender); anything else is destroyed and ignored, so a forged
+notification from a user process changes no state.
+
+### Endpoint state, death, check-in and message order (ADR-253)
+
+Each registered name has one endpoint owned by one job. State:
+
+| State | launchd holds receive right | job holds receive right | meaning |
+| --- | --- | --- | --- |
+| `held` | yes | no | watching for a message; may already have one queued |
+| `moved` | no | yes | job checked in; notification armed |
+| `returned` | yes | no (old child maybe unreaped) | port came back through the notification |
+| `gone` | - | - | job removed; entry erased |
+
+The endpoint also records `child_live` (whether the job's unreaped child
+exists) and `pending_start` (a message is waiting and the job should start).
+A new instance starts only when `held`/`returned`, `!child_live` and
+`pending_start` are all true; then `EV_MESSAGE` is delivered to the service
+state machine, which applies throttling. This yields every order:
+
+| Event order | Result |
+| --- | --- |
+| message while `held` | `pending_start`; start once if no child |
+| check-in while `moved` | second check-in: `BOOTSTRAP_SERVICE_ACTIVE` |
+| check-in while `held` | move to `moved`; clear `pending_start`; arm notification first |
+| child reaped, then port returned | stays `moved` until returned, then `returned`; start if messages queued |
+| port returned, then child reaped | `returned` waits for `child_live` to clear; then start if messages queued |
+| dies before check-in, messages queued | port never left launchd; `pending_start` remains; start after reap, under throttle |
+| dies before check-in, no message | no start |
+| message arrives while `moved` | belongs to the job; `pending_start` set so a queued message is not lost if the job dies before reading it |
+
+A removed job destroys its held send/receive rights (or, if the port is with
+the child, marks the endpoint `gone` so the returned right is destroyed on
+arrival without a restart).
+
+### Identity and ownership (ADR-254)
+
+The caller is the audit token in the received message trailer
+(`MACH_RCV_TRAILER_AUDIT`), never a payload field. A caller's pid is the pid
+in its audit token. `xpcproxy` `exec`s into the job without changing the pid,
+so the job process is matched against the pid of an **unreaped child of
+launchd** (`service.pid`, which persists until `waitpid`). Only that pid may
+check in, and only a name its own job declared; a different job, a child of
+the job (whose pid is not a launchd child), or a process that never was a
+launchd child gets `BOOTSTRAP_NOT_PRIVILEGED`. A job's own descendants may
+look up names and connect; they cannot check in or register a system name.
+When two jobs declare the same name, the first keeps it and the second is
+logged (`<label>: service <name> already registered by <label>`); the second
+job loads without that name and its check-in gets
+`BOOTSTRAP_NOT_PRIVILEGED`. Look-up resolves to the first endpoint.
+
+### Protocol results
+
+`bootstrap_protocol_server` dispatches the six routines. Unsupported message
+ids get `MIG_BAD_ID` as generated; malformed messages get `MIG_BAD_ARGUMENTS`
+or `KERN_INVALID_ARGUMENT` and change nothing.
+
+| Call | Result |
+| --- | --- |
+| `create_server` | not generated (id 400 is an empty slot in the server table, as the .defs skips it in L2a): the generated server replies `MIG_BAD_ID`; user domains are L3 |
+| `check_in(name, port)` | success (`0`) with a move-receive descriptor; `UNKNOWN_SERVICE` if there is no endpoint with that name; `NOT_PRIVILEGED` for a non-owner pid, a descendant of the job, or a process that is not an unreaped launchd child; `SERVICE_ACTIVE` if that job already checked in and holds the port; `NO_MEMORY` on allocation failure; `BAD_COUNT` if the message carries a port where none is expected or lacks the reply structure |
+| `register(name, port)` | root-registered alias, see below; `NOT_PRIVILEGED` unless the caller is a live unreaped launchd child (or launchd itself) running as uid 0; `SERVICE_ACTIVE` if the name exists; `KERN_INVALID_ARGUMENT` for an empty, non-NUL-terminated or over-long name; `NO_MEMORY` on allocation failure |
+| `look_up(name, flags, target)` | send right to the service; `UNKNOWN_SERVICE` if absent, hidden by `HideUntilCheckIn`, excluded by the privileged flag, or asked in a per-process domain that does not exist in L2a; `NO_MEMORY` if the port right or reply cannot be made |
+| `parent` | send right to the system bootstrap port for any caller that reached it; `NO_MEMORY` if the right cannot be copied; `NO_CHILDREN` only from pid 0/kernel callers which have no parent |
+| `swap_integer` | see vproc below; `KERN_INVALID_ARGUMENT` for keys or directions the spec does not define |
+| `switch_session` | always `BOOTSTRAP_NOT_PRIVILEGED` in L2a (sessions are L3); never success |
+
+`BOOTSTRAP_NO_MEMORY` is returned for every failed allocation and the state is
+unchanged (the allocation is made before any right moves or table entry is
+inserted).
+
+### Flags, names and look-up kinds (ADR-255)
+
+- `HideUntilCheckIn`: the name is absent from look-ups until the owner job
+  first checks it in; the owner can still check in by name. Once visible it
+  stays visible across restarts (pending-probe for macOS behaviour on restart).
+- `ResetAtClose`: follows `launchd.plist(5)`. When the job releases the
+  receive right (port-destroyed), launchd releases the old port and creates a
+  new service port under the same name, returns the endpoint to `held`, and
+  the next message starts the job again. Clients holding a send right to the
+  old port get a port-death notice. It does not send `SIGTERM`. Without the
+  key the returned receive right is adopted under the same endpoint.
+- Privileged look-up (`BOOTSTRAP_PRIVILEGED_SERVER`): only services whose job
+  runs as root (system uid 0, launchd root) answer; others are
+  `UNKNOWN_SERVICE`. An unflagged look-up sees both.
+- `register`: local alias added to the endpoint table for a privileged job;
+  it holds a copy of the supplied send right and is removed when the
+  registering job exits. `register` of a name that is in any job's
+  `MachServices` is `SERVICE_ACTIVE`.
+- Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
+  nonzero target): L3. In L2a any such look-up returns `UNKNOWN_SERVICE` and
+  never resolves a system name.
+- User/session domains (`user/<uid>`, `gui/<uid>`, `pid/<pid>`), per-user
+  look-up flags and `create_server`: L3. L2a has only the system domain;
+  `create_server` and the per-user flags return `NOT_PRIVILEGED` or
+  `UNKNOWN_SERVICE` as listed above, never success.
+
+### vproc: `swap_integer` and `switch_session` (ADR-256)
+
+`Docs/spec/vproc-priv.md` defines only `vproc_swap_integer(NULL,
+VPROC_GSK_IS_MANAGED, NULL, &out)` (query, key 5): launchd answers success
+with `out = 1` when the audit token's pid is a live unreaped child of
+launchd (a job it manages), and `out = 0` otherwise, changing no state.
+`inval` must be null/in-key zero for that query; setting another key, any
+defined mutation key (state, transactions, priority, ...), and
+`switch_session` are not implemented in L2a and return
+`KERN_INVALID_ARGUMENT` (mapped by `bootstrap_strerror` to a failure), never
+success without doing the work. `switch_session` returns
+`BOOTSTRAP_NOT_PRIVILEGED`. A future phase that implements a key replaces its
+error with the real action and its test.
+
+### Pending probes on the Mac
+
+Recorded in `Tests/probes/launchd-probe.sh`; not guessed:
+
+1. Whether a `HideUntilCheckIn` name becomes hidden again after the job
+   exits and launchd returns the port to `held`.
+2. Whether macOS 26.5 sends a port-death notice to old send-right holders
+   on `ResetAtClose` exactly as `launchd.plist(5)` describes (we implement
+   port-destroyed, recreate the name and release the old port).
+3. Whether `bootstrap_parent` on the system bootstrap returns the same port
+   on macOS 26.5 (we return a copy of the system bootstrap port).
+4. Whether a non-owner process that is a child of the job gets
+   `BOOTSTRAP_NOT_PRIVILEGED` or `BOOTSTRAP_UNKNOWN_SERVICE` from
+   `check_in`.
+5. Whether `bootstrap_look_up2` with a nonzero target pid and the per-pid
+   flag returns `BOOTSTRAP_UNKNOWN_SERVICE` or `BOOTSTRAP_NOT_PRIVILEGED` in
+   the system domain.
+6. The exact error `bootstrap_register` returns for a non-root caller
+   (`NOT_PRIVILEGED` vs. `UNKNOWN_SERVICE`).
+
+### What L2b adds on top
+
+`xpc_main` in libxpc creates an anonymous listener today; L2b makes it check
+in a named service from `XPC_SERVICE_NAME`/the job's `MachServices` entry
+through the routine above, loads XPC service bundles (`BundleProgram`,
+per-process domain lookup by target, `XPC_SERVICE_BUNDLE_ID`), and adds the
+service bundle's per-process bootstrap port. `launchd`'s L2a server already
+returns the right for that check-in and keeps the port working across
+restarts; the per-process domain and bundle lookup wait for L2b/L3.
+
 ## Service state machine
 
 States:
@@ -352,7 +571,7 @@ not.
 | `EnablePressuredExit` | boolean | L4 | idle exit with `xpc_activity` / pressured exit |
 | `LowPriorityIO` | boolean | L5 | `setiopolicy_np(IOPOL_THROTTLE)`; needs libsyscall support |
 | `LegacyTimers` | boolean | L4 | timer coalescing opt-out; no coalescing yet in L1 |
-| `MachServices` | dict of booleans or dicts | L2 | keys `ResetAtClose`, `HideUntilCheckIn`; first message starts job; first check-in takes the right |
+| `MachServices` | dict of booleans or dicts | L2a | keys `ResetAtClose`, `HideUntilCheckIn`; first message starts job; first check-in takes the right; `true` or an empty dict means defaults |
 | `Sockets` | dict of dicts/arrays | L4 | socket types, path/name/port keys; `launch_activate_socket` in libxpc |
 | `StartInterval` | integer seconds | L4 | missed intervals coalesce on wake |
 | `StartCalendarInterval` | dict or array of dicts | L4 | `Minute`, `Hour`, `Day`, `Weekday`, `Month`; DST, sleep, missed times |

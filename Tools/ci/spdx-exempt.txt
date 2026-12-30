@@ -108,6 +108,15 @@ Tests/images/launchd/plists/org.graphyx.badgroup.plist
 Tests/images/launchd/plists/org.graphyx.baduser.plist
 Tests/images/launchd/plists/org.graphyx.init.plist
 Tests/images/launchd/plists/org.graphyx.job.plist
+Tests/images/launchd/plists/org.graphyx.mach-bad.plist
+Tests/images/launchd/plists/org.graphyx.mach-die-client.plist
+Tests/images/launchd/plists/org.graphyx.mach-die.plist
+Tests/images/launchd/plists/org.graphyx.mach-lookup.plist
+Tests/images/launchd/plists/org.graphyx.mach-queue.plist
+Tests/images/launchd/plists/org.graphyx.mach-register.plist
+Tests/images/launchd/plists/org.graphyx.mach-start.plist
+Tests/images/launchd/plists/org.graphyx.mach-wrong.plist
+Tests/images/launchd/plists/org.graphyx.mach.plist
 Tests/images/launchd/plists/org.graphyx.throttle.plist
 Tests/images/launchd/plists/org.graphyx.crash.plist
 Tests/images/launchd/plists/org.graphyx.disabled.plist

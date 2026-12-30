@@ -403,6 +403,505 @@ static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *erro
     return 1;
 }
 
+static struct fake_port *port_lookup(struct fake_platform *f, bootstrap_port_t token)
+{
+    size_t idx;
+    struct fake_port *p;
+
+    if (token == 0) {
+        return NULL;
+    }
+    idx = (size_t)(token & 0xffffu) - 1;
+    if (idx >= FAKE_MAX_PORTS) {
+        return NULL;
+    }
+    p = &f->ports[idx];
+    if (!p->used || p->gen != (token >> 16)) {
+        return NULL;
+    }
+    return p;
+}
+
+static bootstrap_port_t port_token(struct fake_platform *f, const struct fake_port *p)
+{
+    size_t idx = (size_t)(p - f->ports);
+
+    return (p->gen << 16) | (uint32_t)(idx + 1);
+}
+
+static struct fake_port *port_alloc(struct fake_platform *f, enum fake_port_kind kind)
+{
+    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+        struct fake_port *p = &f->ports[i];
+
+        if (p->used) {
+            continue;
+        }
+        uint32_t gen = p->gen + 1;
+        if ((gen & 0xffffu) == 0) {
+            gen = 1;
+        }
+        memset(p, 0, sizeof(*p));
+        p->used = true;
+        p->kind = kind;
+        p->gen = gen;
+        return p;
+    }
+    return NULL;
+}
+
+static void port_free(struct fake_port *p)
+{
+    p->used = false;
+}
+
+static struct fake_port *port_root(struct fake_platform *f, const struct fake_port *p)
+{
+    if (p->kind == FAKE_PORT_SEND) {
+        return port_lookup(f, p->root);
+    }
+    return (struct fake_port *)p;
+}
+
+static struct fake_port *notify_of(struct fake_platform *f, const struct fake_port *root)
+{
+    return port_lookup(f, root->notify);
+}
+
+void fake_push_event(struct fake_platform *f, enum bootstrap_event_kind kind, bootstrap_port_t port,
+                     bool kernel)
+{
+    if (f->nevents >= FAKE_MAX_EVENTS) {
+        return;
+    }
+    f->events[f->nevents].kind = kind;
+    f->events[f->nevents].port = port;
+    f->events[f->nevents].kernel = kernel;
+    f->nevents++;
+}
+
+static void notify_root(struct fake_platform *f, struct fake_port *root,
+                        enum bootstrap_event_kind kind)
+{
+    struct fake_port *notify = notify_of(f, root);
+
+    if (notify != NULL && notify->kind == FAKE_PORT_NOTIFY) {
+        fake_push_event(f, kind, port_token(f, notify), true);
+    }
+}
+
+static void drop_send(struct fake_platform *f, struct fake_port *root)
+{
+    if (root == NULL) {
+        return;
+    }
+    if (root->ext_sends > 0) {
+        root->ext_sends--;
+    }
+    if (root->ext_sends != 0) {
+        return;
+    }
+    if (root->kind == FAKE_PORT_REGISTERED) {
+        if (root->armed_dead_name) {
+            root->armed_dead_name = false;
+            notify_root(f, root, BOOTSTRAP_EVENT_DEAD_NAME);
+        }
+        if (notify_of(f, root) != NULL) {
+            port_free(notify_of(f, root));
+            root->notify = 0;
+        }
+        port_free(root);
+    }
+    else if (root->kind == FAKE_PORT_SERVICE) {
+        if (root->armed_no_senders && root->moved) {
+            root->armed_no_senders = false;
+            notify_root(f, root, BOOTSTRAP_EVENT_NO_SENDERS);
+        }
+    }
+}
+
+static int fake_port_create(void *ctx, const char *name, uint64_t guard,
+                            bootstrap_port_t *service_port, bootstrap_port_t *notify_port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *svc = port_alloc(f, FAKE_PORT_SERVICE);
+    struct fake_port *notify;
+
+    if (svc == NULL) {
+        return ENOMEM;
+    }
+    notify = port_alloc(f, FAKE_PORT_NOTIFY);
+    if (notify == NULL) {
+        port_free(svc);
+        return ENOMEM;
+    }
+    copy_str(svc->name, sizeof(svc->name), name);
+    svc->guard = guard;
+    svc->notify = port_token(f, notify);
+    notify->guard = guard;
+    notify->root = port_token(f, svc);
+    *service_port = port_token(f, svc);
+    *notify_port = port_token(f, notify);
+    return 0;
+}
+
+static int fake_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *notify = port_alloc(f, FAKE_PORT_NOTIFY);
+
+    if (notify == NULL) {
+        return ENOMEM;
+    }
+    notify->guard = guard;
+    *notify_port = port_token(f, notify);
+    return 0;
+}
+
+static int fake_port_arm_check_in(void *ctx, bootstrap_port_t port, bool no_senders)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *svc = port_lookup(f, port);
+
+    if (svc == NULL || svc->kind != FAKE_PORT_SERVICE || svc->destroyed) {
+        return EINVAL;
+    }
+    svc->armed_destroyed = true;
+    svc->armed_no_senders = no_senders;
+    return 0;
+}
+
+static int fake_port_arm_dead_name(void *ctx, bootstrap_port_t send, bootstrap_port_t notify_port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, send);
+    struct fake_port *notify = port_lookup(f, notify_port);
+    struct fake_port *root;
+
+    if (p == NULL || notify == NULL || notify->kind != FAKE_PORT_NOTIFY) {
+        return EINVAL;
+    }
+    root = port_root(f, p);
+    if (root == NULL || root->kind != FAKE_PORT_REGISTERED) {
+        return EINVAL;
+    }
+    root->armed_dead_name = true;
+    root->notify = notify_port;
+    notify->root = p->kind == FAKE_PORT_SEND ? p->root : send;
+    return 0;
+}
+
+static int fake_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_send)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root;
+    struct fake_port *send;
+
+    if (p == NULL) {
+        return EINVAL;
+    }
+    root = port_root(f, p);
+    if (root == NULL || root->destroyed) {
+        return EINVAL;
+    }
+    send = port_alloc(f, FAKE_PORT_SEND);
+    if (send == NULL) {
+        return ENOMEM;
+    }
+    send->root = port_token(f, root);
+    root->ext_sends++;
+    *out_send = port_token(f, send);
+    return 0;
+}
+
+static void fake_port_release_send(void *ctx, bootstrap_port_t send)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, send);
+    struct fake_port *root;
+
+    if (p == NULL || p->kind != FAKE_PORT_SEND) {
+        if (send != 0) {
+            f->bad_releases++;
+        }
+        return;
+    }
+    root = port_root(f, p);
+    if (root == NULL || root->ext_sends == 0) {
+        f->bad_releases++;
+    }
+    port_free(p);
+    drop_send(f, root);
+}
+
+static void fake_port_release(void *ctx, bootstrap_port_t port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root;
+    struct fake_port *notify;
+
+    if (p == NULL) {
+        return;
+    }
+    if (p->kind == FAKE_PORT_SEND) {
+        fake_port_release_send(ctx, port);
+        return;
+    }
+    if (p->kind == FAKE_PORT_NOTIFY) {
+        root = port_lookup(f, p->root);
+        if (root != NULL && root->notify == port) {
+            root->notify = 0;
+        }
+        port_free(p);
+        return;
+    }
+    if (p->kind == FAKE_PORT_REGISTERED) {
+        drop_send(f, p);
+        return;
+    }
+    if (p->kind == FAKE_PORT_SERVICE) {
+        notify = notify_of(f, p);
+        if (notify != NULL) {
+            port_free(notify);
+        }
+        port_free(p);
+    }
+}
+
+static void fake_port_notify_release(void *ctx, bootstrap_port_t notify_port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, notify_port);
+    struct fake_port *root;
+
+    if (p == NULL || p->kind != FAKE_PORT_NOTIFY) {
+        return;
+    }
+    root = port_lookup(f, p->root);
+    if (root != NULL && root->notify == notify_port) {
+        root->notify = 0;
+        root->armed_dead_name = false;
+    }
+    port_free(p);
+}
+
+static int fake_port_has_messages(void *ctx, bootstrap_port_t port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root = p != NULL ? port_root(f, p) : NULL;
+
+    if (root == NULL || root->kind != FAKE_PORT_SERVICE) {
+        return 0;
+    }
+    return (int)root->messages;
+}
+
+static uint32_t fake_port_send_count(void *ctx, bootstrap_port_t port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root = p != NULL ? port_root(f, p) : NULL;
+
+    return root != NULL ? root->ext_sends : 0;
+}
+
+static int fake_port_service_name(void *ctx, bootstrap_port_t port, char *name, size_t cap)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root = p != NULL ? port_root(f, p) : NULL;
+
+    if (root == NULL || root->name[0] == '\0' || cap == 0) {
+        return ENOENT;
+    }
+    copy_str(name, cap, root->name);
+    return 0;
+}
+
+static int fake_next_bootstrap_event(void *ctx, struct bootstrap_event *event)
+{
+    struct fake_platform *f = ctx;
+
+    if (f->nevents == 0) {
+        return 0;
+    }
+    event->kind = f->events[0].kind;
+    event->port = f->events[0].port;
+    event->kernel = f->events[0].kernel;
+    memmove(&f->events[0], &f->events[1], (f->nevents - 1) * sizeof(f->events[0]));
+    f->nevents--;
+    return 1;
+}
+
+bootstrap_port_t fake_port_find(const struct fake_platform *f, const char *name)
+{
+    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+        const struct fake_port *p = &f->ports[i];
+
+        if (p->used && p->kind == FAKE_PORT_SERVICE && !p->destroyed &&
+            strcmp(p->name, name) == 0) {
+            return (p->gen << 16) | (uint32_t)(i + 1);
+        }
+    }
+    return 0;
+}
+
+bootstrap_port_t fake_send_message(struct fake_platform *f, bootstrap_port_t port)
+{
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root = p != NULL ? port_root(f, p) : NULL;
+
+    if (root == NULL || root->kind != FAKE_PORT_SERVICE || root->destroyed) {
+        return 0;
+    }
+    root->messages++;
+    if (!root->moved) {
+        fake_push_event(f, BOOTSTRAP_EVENT_MESSAGE, port_token(f, root), true);
+    }
+    return port;
+}
+
+void fake_kill_process(struct fake_platform *f, pid_t pid)
+{
+    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+        struct fake_port *p = &f->ports[i];
+
+        if (!p->used || p->kind != FAKE_PORT_SERVICE || !p->moved || p->holder_pid != pid) {
+            continue;
+        }
+        p->moved = false;
+        p->holder_pid = 0;
+        if (p->armed_destroyed) {
+            p->armed_destroyed = false;
+            p->armed_no_senders = false;
+            notify_root(f, p, BOOTSTRAP_EVENT_DESTROYED);
+        }
+    }
+}
+
+bootstrap_port_t fake_hold_send(struct fake_platform *f, bootstrap_port_t port)
+{
+    bootstrap_port_t send = 0;
+
+    if (fake_port_copy_send(f, port, &send) != 0) {
+        return 0;
+    }
+    return send;
+}
+
+void fake_release_send(struct fake_platform *f, bootstrap_port_t send)
+{
+    fake_port_release_send(f, send);
+}
+
+bootstrap_port_t fake_new_registered(struct fake_platform *f, const char *name)
+{
+    struct fake_port *p = port_alloc(f, FAKE_PORT_REGISTERED);
+
+    if (p == NULL) {
+        return 0;
+    }
+    copy_str(p->name, sizeof(p->name), name);
+    p->ext_sends = 1;
+    return port_token(f, p);
+}
+
+int fake_deliver_reply(struct fake_platform *f, struct endpoint_domain *d,
+                       const struct endpoint_reply *rep, pid_t pid, bool ok)
+{
+    if (rep->kind == ENDPOINT_REPLY_MOVE_RECEIVE) {
+        struct fake_port *svc = port_lookup(f, rep->port);
+
+        if (svc == NULL || svc->kind != FAKE_PORT_SERVICE) {
+            return EINVAL;
+        }
+        if (!ok) {
+            return endpoint_reply_failed(d, rep->port);
+        }
+        svc->moved = true;
+        svc->holder_pid = pid;
+        endpoint_reply_sent(d, rep->port);
+        return 0;
+    }
+    if (rep->kind == ENDPOINT_REPLY_SEND && !ok) {
+        fake_port_release_send(f, rep->port);
+    }
+    return 0;
+}
+
+void fake_forge_notification(struct fake_platform *f, bootstrap_port_t notify,
+                             enum bootstrap_event_kind kind)
+{
+    fake_push_event(f, kind, notify, false);
+}
+
+size_t fake_live_ports(const struct fake_platform *f)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+        if (f->ports[i].used) {
+            n++;
+        }
+    }
+    return n;
+}
+
+unsigned long fake_bad_releases(const struct fake_platform *f)
+{
+    return f->bad_releases;
+}
+
+uint32_t fake_port_messages(const struct fake_platform *f, bootstrap_port_t port)
+{
+    struct fake_port *p = port_lookup((struct fake_platform *)f, port);
+    struct fake_port *root = p != NULL ? port_root((struct fake_platform *)f, p) : NULL;
+
+    return root != NULL ? root->messages : 0;
+}
+
+size_t fake_event_count(const struct fake_platform *f)
+{
+    return f->nevents;
+}
+
+uint32_t fake_port_ext_sends(const struct fake_platform *f, bootstrap_port_t port)
+{
+    struct fake_port *p = port_lookup((struct fake_platform *)f, port);
+    struct fake_port *root = p != NULL ? port_root((struct fake_platform *)f, p) : NULL;
+
+    return root != NULL ? root->ext_sends : 0;
+}
+
+bool fake_port_is_moved(const struct fake_platform *f, bootstrap_port_t port)
+{
+    struct fake_port *p = port_lookup((struct fake_platform *)f, port);
+
+    return p != NULL && p->kind == FAKE_PORT_SERVICE && p->moved;
+}
+
+void fake_clear_events(struct fake_platform *f)
+{
+    f->nevents = 0;
+}
+
+void fake_take_messages(struct fake_platform *f, bootstrap_port_t port, uint32_t count)
+{
+    struct fake_port *p = port_lookup(f, port);
+    struct fake_port *root = p != NULL ? port_root(f, p) : NULL;
+
+    if (root == NULL || root->kind != FAKE_PORT_SERVICE) {
+        return;
+    }
+    if (count > root->messages) {
+        count = root->messages;
+    }
+    root->messages -= count;
+}
+
 void fake_platform_init(struct fake_platform *f)
 {
     memset(f, 0, sizeof(*f));
@@ -430,6 +929,18 @@ void fake_platform_init(struct fake_platform *f)
     f->p.sysctl_initproc_spawned = fake_sysctl_initproc;
     f->p.exit = fake_exit;
     f->p.environ = fake_environ;
+    f->p.bootstrap_port_create = fake_port_create;
+    f->p.bootstrap_port_notify_create = fake_port_notify_create;
+    f->p.bootstrap_port_arm_check_in = fake_port_arm_check_in;
+    f->p.bootstrap_port_arm_dead_name = fake_port_arm_dead_name;
+    f->p.bootstrap_port_copy_send = fake_port_copy_send;
+    f->p.bootstrap_port_release_send = fake_port_release_send;
+    f->p.bootstrap_port_release = fake_port_release;
+    f->p.bootstrap_port_notify_release = fake_port_notify_release;
+    f->p.bootstrap_port_has_messages = fake_port_has_messages;
+    f->p.bootstrap_port_send_count = fake_port_send_count;
+    f->p.bootstrap_port_service_name = fake_port_service_name;
+    f->p.next_bootstrap_event = fake_next_bootstrap_event;
     f->next_pid = 100;
 }
 

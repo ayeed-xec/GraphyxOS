@@ -10,4 +10,4 @@
 name = "libcc_kext_ctr"
 kind = "script"
 run = "bash run.sh"
-expect = "libcc_kext_ctr: 2715 passed, 0 failed (2715 streams)"
+expect = "libcc_kext_ctr: 2717 passed, 0 failed (2717 streams)"

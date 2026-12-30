@@ -8,6 +8,7 @@
  * nothing else. There are no locks and no blocking wait calls on the loop.
  */
 
+#include "endpoint.h"
 #include "launchd.h"
 #include "platform.h"
 
@@ -107,6 +108,11 @@ static void signal_job(struct runtime *rt, struct service *svc, int sig)
 static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
                               const struct event_arg *arg);
 
+static bool service_privileged(const struct service *svc)
+{
+    return !svc->def.user_set || svc->def.uid == 0;
+}
+
 static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 {
     struct spawn_request req;
@@ -141,6 +147,15 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
     a.pid = pid;
     (void)runtime_apply(rt, svc, EV_SPAWN_OK, &a);
+    if (svc->id != 0 && rt->endpoints != NULL && svc->pid == pid &&
+        (svc->state == STATE_RUNNING || svc->state == STATE_EXITING)) {
+        int r = endpoint_add_child(rt->endpoints, svc->id, pid, service_privileged(svc));
+
+        if (r != 0) {
+            log_message(&rt->log, LOG_ERROR, "%s: cannot track pid %d: %d", svc->def.label,
+                        (int)pid, r);
+        }
+    }
     if (svc->state != STATE_RUNNING && svc->state != STATE_EXITING) {
         /* Stopped or removed while spawning: do not leak the new process. */
         (void)rt->platform->kill_pid(rt->platform->ctx, pid, SIGKILL);
@@ -170,6 +185,9 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
     }
     if ((actions & ACT_FREE) != 0) {
         free_service_timers(rt, svc);
+        if (svc->id != 0 && rt->endpoints != NULL) {
+            endpoint_remove_owner(rt->endpoints, svc->id);
+        }
         domain_remove(&rt->system, &rt->mem, svc);
         return actions;
     }
@@ -221,6 +239,9 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         if (r < 0) {
             log_message(&rt->log, LOG_NOTE, "reap failed");
             return;
+        }
+        if (rt->endpoints != NULL) {
+            endpoint_drop_child(rt->endpoints, pid);
         }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
@@ -340,6 +361,9 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     rt->platform = platform;
     rt->mem = platform_alloc(platform);
     log_init(&rt->log, platform);
+    if (platform->bootstrap_set_log != NULL) {
+        platform->bootstrap_set_log(platform->ctx, &rt->log);
+    }
     domain_init_system(&rt->system);
     rt->load_paths = load_paths;
     rt->nload_paths = nload_paths;
@@ -350,6 +374,26 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
             if (error != 0) {
                 return error;
             }
+        }
+    }
+    rt->endpoints = endpoint_domain_create(platform);
+    if (rt->endpoints == NULL) {
+        return ENOMEM;
+    }
+    if (platform->bootstrap_attach != NULL) {
+        platform->bootstrap_attach(platform->ctx, rt->endpoints);
+    }
+    {
+        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
+                                     "com.apple.xpc.launchd.domain.system", false, false);
+
+        if (r != 0) {
+            int error = r == BOOTSTRAP_NO_MEMORY ? ENOMEM : r;
+
+            log_message(&rt->log, LOG_ERROR,
+                        "cannot create bootstrap port com.apple.xpc.launchd.domain.system: %d",
+                        error);
+            return error;
         }
     }
     return 0;
@@ -364,6 +408,43 @@ void runtime_free(struct runtime *rt)
         rt->mem.free(rt->mem.ctx, t);
     }
     domain_free(&rt->mem, &rt->system);
+    if (rt->platform->bootstrap_attach != NULL) {
+        rt->platform->bootstrap_attach(rt->platform->ctx, NULL);
+    }
+    endpoint_domain_destroy(rt->endpoints);
+    rt->endpoints = NULL;
+}
+
+static void load_endpoints(struct runtime *rt)
+{
+    struct service *s;
+
+    for (s = rt->system.services; s != NULL; s = s->next) {
+        const struct definition *def = &s->def;
+        bool privileged = service_privileged(s);
+
+        if (s->id != 0) {
+            continue;
+        }
+        s->id = ++rt->next_service_id;
+        for (size_t k = 0; k < def->nmach_services; k++) {
+            const struct mach_service_def *ms = &def->mach_services[k];
+            int r = endpoint_add_service(rt->endpoints, s->id, def->label, privileged, ms->name,
+                                         ms->hide_until_check_in, ms->reset_at_close);
+
+            if (r == BOOTSTRAP_SERVICE_ACTIVE) {
+                struct endpoint *existing = endpoint_find(rt->endpoints, ms->name);
+
+                log_message(&rt->log, LOG_ERROR, "%s: service %s already registered by %s",
+                            def->label, ms->name,
+                            existing != NULL ? existing->owner_label : "another job");
+            }
+            else if (r != 0) {
+                log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
+                            def->label, ms->name, r);
+            }
+        }
+    }
 }
 
 int runtime_load(struct runtime *rt)
@@ -375,6 +456,7 @@ int runtime_load(struct runtime *rt)
     for (i = 0; i < rt->nload_paths; i++) {
         total += domain_load_dir(rt->platform, &rt->log, &rt->system, rt->load_paths[i]);
     }
+    load_endpoints(rt);
     {
         struct service *s = rt->system.services;
 
@@ -442,6 +524,75 @@ static void retry_deferred(struct runtime *rt, uint64_t now_ms)
     }
 }
 
+#define BOOTSTRAP_TURN_BUDGET 64
+
+static struct service *find_service_by_id(struct runtime *rt, uint64_t id)
+{
+    for (struct service *s = rt->system.services; s != NULL; s = s->next) {
+        if (s->id == id) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
+static bool drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
+{
+    struct endpoint_action act;
+
+    for (unsigned n = 0; n < BOOTSTRAP_TURN_BUDGET; n++) {
+        struct service *svc;
+        struct event_arg a;
+
+        if (!endpoint_next_action(rt->endpoints, &act)) {
+            return false;
+        }
+        svc = find_service_by_id(rt, act.owner_id);
+        if (svc == NULL) {
+            continue;
+        }
+        memset(&a, 0, sizeof(a));
+        a.now_ms = now_ms;
+        (void)runtime_apply(rt, svc, act.kind == ENDPOINT_ACTION_STOP ? EV_STOP : EV_MESSAGE, &a);
+    }
+    return true;
+}
+
+static bool process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
+{
+    const struct platform *p = rt->platform;
+
+    if (p->next_bootstrap_event == NULL) {
+        return false;
+    }
+    for (unsigned n = 0; n < BOOTSTRAP_TURN_BUDGET; n++) {
+        struct bootstrap_event ev;
+        int r = p->next_bootstrap_event(p->ctx, &ev);
+
+        if (r <= 0) {
+            return drain_endpoint_actions(rt, now_ms);
+        }
+        if (ev.kind == BOOTSTRAP_EVENT_MESSAGE) {
+            endpoint_message_event(rt->endpoints, ev.port);
+        }
+        else {
+            int nr = endpoint_notification(rt->endpoints, ev.port, ev.kind, ev.kernel);
+
+            if (!ev.kernel) {
+                log_message(&rt->log, LOG_NOTE, "bootstrap: notification not from the kernel");
+            }
+            else if (nr == BOOTSTRAP_UNKNOWN_SERVICE) {
+                log_message(&rt->log, LOG_NOTE, "bootstrap: notification on an unknown port");
+            }
+            else if (nr != 0) {
+                log_message(&rt->log, LOG_ERROR, "bootstrap: cannot renew a service port: %d", nr);
+            }
+        }
+    }
+    (void)drain_endpoint_actions(rt, now_ms);
+    return true;
+}
+
 void runtime_turn(struct runtime *rt, int timeout_ms)
 {
     const struct platform *p = rt->platform;
@@ -449,11 +600,13 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     uint64_t deadline;
     uint32_t woken = 0;
     int wait_ms = timeout_ms;
+    bool more;
 
     handle_signals(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
+    more = process_bootstrap_events(rt, now_ms);
 
     deadline = next_deadline(rt);
     if (rt->shutting_down && !any_active(rt)) {
@@ -477,6 +630,9 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && any_deferred(rt)) {
         wait_ms = DEFERRED_RETRY_MS;
     }
+    if (more) {
+        wait_ms = 0;
+    }
     p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
                    wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
@@ -485,6 +641,9 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     }
     if ((woken & WAKE_CHILD) != 0) {
         reap_children(rt, now_ms);
+    }
+    if ((woken & WAKE_MESSAGE) != 0 || more) {
+        (void)process_bootstrap_events(rt, now_ms);
     }
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);

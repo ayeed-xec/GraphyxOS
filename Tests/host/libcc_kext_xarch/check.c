@@ -195,7 +195,7 @@ int main(int argc, char **argv)
                     return 1;
                 }
                 cccbc_set_iv(mode, iv, g_iv);
-                if (mode->crypt(mode, ctx, iv, sizes[s] / 16, g_in + a, g_out) != 0) {
+                if (mode->cbc(ctx, iv, sizes[s] / 16, g_in + a, g_out) != 0) {
                     return 1;
                 }
                 feed(g_out, sizes[s] & ~(size_t)15);
@@ -211,13 +211,11 @@ int main(int argc, char **argv)
         for (size_t s = 0; s < NSIZES; s++) {
             for (size_t a = 0; a < 16; a++) {
                 ccctr_ctx_decl(ccctr_context_size(mode), ctx);
-                ccctr_iv_decl(ccctr_iv_n(mode), iv);
 
-                if (ccctr_init(mode, ctx, 32, g_key) != 0) {
+                if (ccctr_init(mode, ctx, 32, g_key, g_iv) != 0) {
                     return 1;
                 }
-                ccctr_set_ctr(mode, iv, g_iv);
-                if (mode->crypt(mode, ctx, iv, sizes[s], g_in + a, g_out) != 0) {
+                if (mode->ctr(ctx, sizes[s], g_in + a, g_out) != 0) {
                     return 1;
                 }
                 feed(g_out, sizes[s]);
@@ -231,8 +229,8 @@ int main(int argc, char **argv)
         for (size_t a = 0; a < 16; a++) {
             unsigned char tag[16];
 
-            if (ccgcm_one_shot(ccaes_gcm_encrypt_mode(), g_key, 32, g_iv, 12, NULL, 0, g_in + a,
-                               sizes[s], g_out, tag, sizeof(tag)) != 0) {
+            if (ccgcm_one_shot(ccaes_gcm_encrypt_mode(), 32, g_key, 12, g_iv, 0, NULL, sizes[s],
+                               g_in + a, g_out, sizeof(tag), tag) != 0) {
                 return 1;
             }
             feed(g_out, sizes[s]);
@@ -267,8 +265,8 @@ int main(int argc, char **argv)
                 if (ccxts_init(mode, ctx, 16, g_key, g_key + 16) != 0) {
                     return 1;
                 }
-                ccxts_set_tweak(mode, tweak, g_iv);
-                ccxts_update(mode, ctx, tweak, sizes[s], g_in + a, g_out);
+                ccxts_set_tweak(mode, ctx, tweak, g_iv);
+                ccpad_xts_encrypt(mode, ctx, tweak, sizes[s], g_in + a, g_out);
                 feed(g_out, sizes[s]);
             }
         }

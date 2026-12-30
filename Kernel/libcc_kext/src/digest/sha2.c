@@ -238,11 +238,15 @@ void ccsha512_compress_portable(ccdigest_state_t state, size_t nblocks, const vo
         bc = ab_;                                                                                  \
     } while (0)
 
+/* ROR64(x, 8) is a rotate by one byte, so PSHUFB replaces the two shifts and
+ * the OR; ROR64(x, 1) and SHR 7 stay shifts because AVX2 has no 64-bit rotate. */
 SHA512_AVX2 static inline __m256i sha512_s0x(__m256i x)
 {
+    const __m256i rot8 = _mm256_setr_epi8(1, 2, 3, 4, 5, 6, 7, 0, 9, 10, 11, 12, 13, 14, 15, 8, 1,
+                                          2, 3, 4, 5, 6, 7, 0, 9, 10, 11, 12, 13, 14, 15, 8);
     const __m256i r =
         _mm256_xor_si256(_mm256_xor_si256(_mm256_srli_epi64(x, 1), _mm256_slli_epi64(x, 63)),
-                         _mm256_xor_si256(_mm256_srli_epi64(x, 8), _mm256_slli_epi64(x, 56)));
+                         _mm256_shuffle_epi8(x, rot8));
 
     return _mm256_xor_si256(r, _mm256_srli_epi64(x, 7));
 }
@@ -265,6 +269,18 @@ SHA512_AVX2 static inline __m256i sha512_next(__m256i x0, __m256i x1, __m256i x4
     return _mm256_add_epi64(_mm256_add_epi64(x0, w7),
                             _mm256_add_epi64(sha512_s0x(w15), sha512_s1x(x7)));
 }
+
+/* The eight rounds of block 0 for schedule word pair i: its words sit at
+ * slots 4j, 4j+1 (low 128-bit lane of the pair's ymm words). */
+#define SHA512_WK_BLOCK0(i)                                                                        \
+    SHA512_WK(a, b, c, d, e, f, g, hh, 2 * (i) + 0);                                               \
+    SHA512_WK(hh, a, b, c, d, e, f, g, 2 * (i) + 1);                                               \
+    SHA512_WK(g, hh, a, b, c, d, e, f, 2 * (i) + 4);                                               \
+    SHA512_WK(f, g, hh, a, b, c, d, e, 2 * (i) + 5);                                               \
+    SHA512_WK(e, f, g, hh, a, b, c, d, 2 * (i) + 8);                                               \
+    SHA512_WK(d, e, f, g, hh, a, b, c, 2 * (i) + 9);                                               \
+    SHA512_WK(c, d, e, f, g, hh, a, b, 2 * (i) + 12);                                              \
+    SHA512_WK(b, c, d, e, f, g, hh, a, 2 * (i) + 13)
 
 SHA512_AVX2 static inline void sha512_wk(uint64_t *wk, __m256i x, int word)
 {
@@ -307,37 +323,31 @@ SHA512_AVX2 static void sha512_compress_avx2(ccdigest_state_t state, size_t nblo
         g = h[6];
         hh = h[7];
         bc = b ^ c;
-        for (int i = 0; i < 80; i += 8) {
-            if (i < 64) {
-                x[0] = sha512_next(x[0], x[1], x[4], x[5], x[7]);
-                sha512_wk(wk, x[0], i + 16);
-                x[1] = sha512_next(x[1], x[2], x[5], x[6], x[0]);
-                sha512_wk(wk, x[1], i + 18);
-                x[2] = sha512_next(x[2], x[3], x[6], x[7], x[1]);
-                sha512_wk(wk, x[2], i + 20);
-                x[3] = sha512_next(x[3], x[4], x[7], x[0], x[2]);
-                sha512_wk(wk, x[3], i + 22);
-                {
-                    const __m256i t0 = x[0], t1 = x[1], t2 = x[2], t3 = x[3];
+        for (int i = 0; i < 64; i += 8) {
+            x[0] = sha512_next(x[0], x[1], x[4], x[5], x[7]);
+            sha512_wk(wk, x[0], i + 16);
+            x[1] = sha512_next(x[1], x[2], x[5], x[6], x[0]);
+            sha512_wk(wk, x[1], i + 18);
+            x[2] = sha512_next(x[2], x[3], x[6], x[7], x[1]);
+            sha512_wk(wk, x[2], i + 20);
+            x[3] = sha512_next(x[3], x[4], x[7], x[0], x[2]);
+            sha512_wk(wk, x[3], i + 22);
+            {
+                const __m256i t0 = x[0], t1 = x[1], t2 = x[2], t3 = x[3];
 
-                    x[0] = x[4];
-                    x[1] = x[5];
-                    x[2] = x[6];
-                    x[3] = x[7];
-                    x[4] = t0;
-                    x[5] = t1;
-                    x[6] = t2;
-                    x[7] = t3;
-                }
+                x[0] = x[4];
+                x[1] = x[5];
+                x[2] = x[6];
+                x[3] = x[7];
+                x[4] = t0;
+                x[5] = t1;
+                x[6] = t2;
+                x[7] = t3;
             }
-            SHA512_WK(a, b, c, d, e, f, g, hh, 2 * i + 0);
-            SHA512_WK(hh, a, b, c, d, e, f, g, 2 * i + 1);
-            SHA512_WK(g, hh, a, b, c, d, e, f, 2 * i + 4);
-            SHA512_WK(f, g, hh, a, b, c, d, e, 2 * i + 5);
-            SHA512_WK(e, f, g, hh, a, b, c, d, 2 * i + 8);
-            SHA512_WK(d, e, f, g, hh, a, b, c, 2 * i + 9);
-            SHA512_WK(c, d, e, f, g, hh, a, b, 2 * i + 12);
-            SHA512_WK(b, c, d, e, f, g, hh, a, 2 * i + 13);
+            SHA512_WK_BLOCK0(i);
+        }
+        for (int i = 64; i < 80; i += 8) {
+            SHA512_WK_BLOCK0(i);
         }
         a = (h[0] += a);
         b = (h[1] += b);

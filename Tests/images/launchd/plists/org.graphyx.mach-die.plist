@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.graphyx.mach-die</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/launchd-job</string>
+		<string>mach-die</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>com.graphyx.mach.die</key>
+		<true/>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

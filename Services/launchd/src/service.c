@@ -103,6 +103,7 @@ void definition_free(const struct alloc *mem, struct definition *def)
     mem->free(mem->ctx, def->stdin_path);
     mem->free(mem->ctx, def->stdout_path);
     mem->free(mem->ctx, def->stderr_path);
+    mem->free(mem->ctx, def->mach_services);
     memset(def, 0, sizeof(*def));
 }
 
@@ -140,7 +141,7 @@ static const struct key_phase known_keys[] = {
     {"ExitTimeOut", 1},
     {"AbandonProcessGroup", 1},
     {"LaunchOnlyOnce", 1},
-    {"MachServices", 2},
+    {"MachServices", 1},
     {"BonjourServices", 2},
     {"Sockets", 2},
     {"inetdCompatibility", 2},
@@ -366,6 +367,71 @@ static void env_key(const struct platform *platform, struct log *log, const stru
     (void)platform;
 }
 
+static void mach_services_key(struct log *log, const struct alloc *mem, const struct plist *dict,
+                              struct definition *def, bool *oom)
+{
+    const struct plist *v = plist_dict_get(dict, "MachServices");
+    size_t i;
+
+    if (v == NULL) {
+        return;
+    }
+    if (v->type != PLIST_DICT) {
+        log_message(log, LOG_NOTE, "%s: MachServices: not a dictionary; ignored", def->label);
+        return;
+    }
+    def->mach_services = mem->alloc(mem->ctx, (v->u.dict.count + 1) * sizeof(*def->mach_services));
+    if (def->mach_services == NULL) {
+        *oom = true;
+        log_message(log, LOG_NOTE, "%s: MachServices: out of memory; ignored", def->label);
+        return;
+    }
+    for (i = 0; i < v->u.dict.count; i++) {
+        const char *name = v->u.dict.keys[i];
+        const struct plist *val = v->u.dict.values[i];
+        size_t nlen = strlen(name);
+        struct mach_service_def *ms;
+
+        if (nlen == 0 || nlen >= sizeof(ms->name)) {
+            log_message(log, LOG_NOTE, "%s: MachServices: bad service name; ignored", def->label);
+            continue;
+        }
+        if (val->type != PLIST_BOOL && val->type != PLIST_DICT) {
+            log_message(log, LOG_NOTE, "%s: MachServices %s: not a boolean or dictionary; ignored",
+                        def->label, name);
+            continue;
+        }
+        if (val->type == PLIST_BOOL && !val->u.boolean) {
+            continue;
+        }
+        ms = &def->mach_services[def->nmach_services];
+        memset(ms, 0, sizeof(*ms));
+        memcpy(ms->name, name, nlen + 1);
+        if (val->type == PLIST_DICT) {
+            for (size_t k = 0; k < val->u.dict.count; k++) {
+                const char *key = val->u.dict.keys[k];
+                const struct plist *sub = val->u.dict.values[k];
+
+                if (strcmp(key, "HideUntilCheckIn") != 0 && strcmp(key, "ResetAtClose") != 0) {
+                    log_message(log, LOG_NOTE, "%s: MachServices %s: unknown key; ignored",
+                                def->label, key);
+                }
+                else if (sub->type != PLIST_BOOL) {
+                    log_message(log, LOG_NOTE, "%s: MachServices %s: %s is not a boolean; ignored",
+                                def->label, name, key);
+                }
+                else if (strcmp(key, "HideUntilCheckIn") == 0) {
+                    ms->hide_until_check_in = sub->u.boolean;
+                }
+                else {
+                    ms->reset_at_close = sub->u.boolean;
+                }
+            }
+        }
+        def->nmach_services++;
+    }
+}
+
 static bool process_type_parse(const char *s, enum process_type *out)
 {
     if (strcmp(s, "Standard") == 0)
@@ -583,6 +649,7 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     limits_key(log, plist, "SoftResourceLimits", false, def->limits);
     limits_key(log, plist, "HardResourceLimits", true, def->limits);
     env_key(platform, log, &mem, plist, def, &oom);
+    mach_services_key(log, &mem, plist, def, &oom);
 
     /* Keys known to the specification but not handled in this phase. */
     for (i = 0; i < sizeof(known_keys) / sizeof(known_keys[0]); i++) {

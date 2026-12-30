@@ -366,6 +366,55 @@ static void record_tagged(const char *sample, id object)
                class_image(cls));
 }
 
+static void probe_superclasses(void)
+{
+    static const char *const names[] = {
+        "NSString",
+        "NSMutableString",
+        "__NSCFString",
+        "__NSCFConstantString",
+        "NSTaggedPointerString",
+        "NSNumber",
+        "__NSCFNumber",
+        "__NSCFBoolean",
+        "NSConstantIntegerNumber",
+        "NSConstantFloatNumber",
+        "NSConstantDoubleNumber",
+        "NSConstantArray",
+        "NSConstantDictionary",
+        "NSValue",
+        "NSConcreteValue",
+        "NSException",
+        "NSNull",
+        "NSError",
+        "NSAutoreleasePool",
+        "NSAssertionHandler",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        Class cls = objc_lookUpClass(names[i]);
+        if (!cls) {
+            probe_note("superclass-missing", "class=%s found=no", names[i]);
+            continue;
+        }
+        Class super = class_getSuperclass(cls);
+        probe_note("superclass", "class=%s superclass=%s image=%s superclass-image=%s", names[i],
+                   super ? class_getName(super) : "nil", class_image(cls),
+                   super ? class_image(super) : "-");
+    }
+}
+
+static void probe_constant_objects(void)
+{
+    record_tagged("constant-integer-42", @42);
+    record_tagged("constant-double-2.5", @2.5);
+    record_tagged("constant-bool-yes", @YES);
+    record_tagged("constant-string", @"constant");
+    record_tagged("constant-array-empty", @[]);
+    record_tagged("constant-dict-empty", @{});
+    record_tagged("constant-array-one", @[ @1 ]);
+    record_tagged("constant-dict-one", @{@"k" : @1});
+}
+
 static void probe_framework_version(void)
 {
     int found = 0;
@@ -412,6 +461,8 @@ int main(int argc, char **argv)
     probe_enter(argc, argv);
     @autoreleasepool {
         probe_framework_version();
+        probe_superclasses();
+        probe_constant_objects();
         int total = objc_getClassList(NULL, 0);
         Class *classes =
             total > 0 ? (__unsafe_unretained Class *)calloc((size_t)total, sizeof(*classes)) : NULL;
