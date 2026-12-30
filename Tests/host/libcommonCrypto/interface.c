@@ -1051,6 +1051,192 @@ static void test_mac_and_kdf(void)
     CHECK(ccansikdf_x963(NULL, sizeof(key), key, 0, NULL, sizeof(out), out) != 0);
 }
 
+/* ---- cryptors ------------------------------------------------------------ */
+
+struct kind {
+    CCMode mode;
+    CCAlgorithm cipher;
+    size_t key_size;
+    CCPadding padding;
+};
+
+static const uint8_t cryptor_key[32] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
+static const uint8_t cryptor_iv[16] = {0x11, 0x22, 0x33};
+
+static CCCryptorRef cryptor_of(const struct kind *kind, CCOperation op)
+{
+    CCCryptorRef cryptor = NULL;
+
+    EACH(CCCryptorCreateWithMode(op, kind->mode, kind->cipher, kind->padding, cryptor_iv,
+                                 cryptor_key, kind->key_size, cryptor_iv, 16, 0, 0,
+                                 &cryptor) == kCCSuccess);
+    return cryptor;
+}
+
+/* `size` bytes through a cryptor in pieces of a pattern; 0 is all at once. */
+static CCCryptorStatus in_pieces(const struct kind *kind, CCOperation op, const uint8_t *in,
+                                 size_t size, size_t pattern, uint8_t *out, size_t *out_size)
+{
+    CCCryptorRef cryptor = cryptor_of(kind, op);
+    CCCryptorStatus rc = kCCSuccess;
+    size_t used = 0, made = 0, moved = 0;
+
+    for (size_t turn = 1; rc == kCCSuccess && used < size; turn++) {
+        size_t piece = pattern == 0 ? size : 1 + (pattern * turn * 7 + turn * turn) % (pattern + 3);
+
+        if (piece > size - used) {
+            piece = size - used;
+        }
+        rc = CCCryptorUpdate(cryptor, in + used, piece, out + made,
+                             CCCryptorGetOutputLength(cryptor, piece, false), &moved);
+        used += piece;
+        made += moved;
+    }
+    if (rc == kCCSuccess) {
+        rc = CCCryptorFinal(cryptor, out + made, 32, &moved);
+        made += moved;
+    }
+    CCCryptorRelease(cryptor);
+    *out_size = made;
+    return rc;
+}
+
+/* However the data comes, the bytes are those of one piece, and go back. */
+static void test_pieces(void)
+{
+    static const struct kind kinds[] = {
+        {kCCModeCBC, kCCAlgorithmAES, 32, ccNoPadding},
+        {kCCModeCBC, kCCAlgorithmAES, 16, ccPKCS7Padding},
+        {kCCModeCBC, kCCAlgorithmAES, 16, ccCBCCTS3},
+        {kCCModeECB, kCCAlgorithmAES, 16, ccPKCS7Padding},
+        {kCCModeCBC, kCCAlgorithmDES, 8, ccPKCS7Padding},
+        {kCCModeCBC, kCCAlgorithmDES, 8, ccCBCCTS3},
+        {kCCModeCTR, kCCAlgorithmAES, 16, ccNoPadding},
+        {kCCModeCFB, kCCAlgorithmAES, 16, ccNoPadding},
+        {kCCModeCFB8, kCCAlgorithmAES, 16, ccNoPadding},
+        {kCCModeOFB, kCCAlgorithmAES, 16, ccNoPadding},
+        {kCCModeRC4, kCCAlgorithmRC4, 16, ccNoPadding},
+    };
+    uint8_t plain[120], whole[160], parts[160], back[160];
+
+    for (size_t i = 0; i < sizeof(plain); i++) {
+        plain[i] = (uint8_t)(i * 37 + 5);
+    }
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        const struct kind *kind = &kinds[k];
+        const size_t block = kind->cipher == kCCAlgorithmDES ? 8 : 16;
+        const unsigned long before = failed;
+
+        for (size_t size = block; size <= sizeof(plain); size++) {
+            const bool blocks_only = kind->padding == ccNoPadding && kind->mode == kCCModeCBC;
+            size_t whole_size, parts_size, back_size;
+
+            if (blocks_only && size % block != 0) {
+                EACH(in_pieces(kind, kCCEncrypt, plain, size, 5, parts, &parts_size) ==
+                     kCCAlignmentError);
+                continue;
+            }
+            EACH(in_pieces(kind, kCCEncrypt, plain, size, 0, whole, &whole_size) == kCCSuccess);
+            EACH(whole_size ==
+                 (kind->padding == ccPKCS7Padding ? (size / block + 1) * block : size));
+            for (size_t pattern = 1; pattern < 45; pattern += 4) {
+                EACH(in_pieces(kind, kCCEncrypt, plain, size, pattern, parts, &parts_size) ==
+                     kCCSuccess);
+                EACH(parts_size == whole_size && memcmp(parts, whole, whole_size) == 0);
+                EACH(in_pieces(kind, kCCDecrypt, whole, whole_size, pattern, back, &back_size) ==
+                     kCCSuccess);
+                EACH(back_size == size && memcmp(back, plain, size) == 0);
+            }
+        }
+        CHECK(failed == before);
+    }
+}
+
+/* What a caller may ask for and no other program here does. */
+static void test_cryptor_limits(void)
+{
+    static const struct kind xts = {kCCModeXTS, kCCAlgorithmAES, 16, ccPKCS7Padding};
+    static const struct kind gcm = {kCCModeGCM, kCCAlgorithmAES, 16, ccNoPadding};
+    static const struct kind ccm = {kCCModeCCM, kCCAlgorithmAES, 16, ccNoPadding};
+    static const struct kind cts = {kCCModeCBC, kCCAlgorithmAES, 16, ccCBCCTS3};
+    static const struct kind cbc = {kCCModeCBC, kCCAlgorithmAES, 16, ccNoPadding};
+    const uint8_t plain[48] = "forty-eight bytes, which is three whole blocks";
+    uint8_t out[64], back[64], tag[16], long_nonce[17] = {0};
+    CCCryptorRef cryptor, other;
+    size_t moved = 0;
+
+    /* Both directions of one cryptor. */
+    cryptor = cryptor_of(&xts, kCCBoth);
+    CHECK(CCCryptorEncryptDataBlock(cryptor, cryptor_iv, plain, 47, out) == kCCSuccess);
+    CHECK(CCCryptorDecryptDataBlock(cryptor, cryptor_iv, out, 47, back) == kCCSuccess);
+    CHECK(memcmp(back, plain, 47) == 0);
+    CHECK(CCCryptorUpdate(cryptor, plain, 16, out, 64, &moved) == kCCParamError);
+    CHECK(CCCryptorFinal(cryptor, out, 64, &moved) == kCCSuccess && moved == 0);
+    CCCryptorRelease(cryptor);
+    cryptor = cryptor_of(&gcm, kCCBoth);
+    CHECK(CCCryptorGCMSetIV(cryptor, cryptor_iv, 12) == kCCSuccess);
+    CCCryptorRelease(cryptor);
+
+    /* No operation, no algorithm, no such pair of mode and padding. */
+    other = (CCCryptorRef)(uintptr_t)1;
+    CHECK(CCCryptorCreate(2, kCCAlgorithmAES, 0, cryptor_key, 16, NULL, &other) == kCCParamError);
+    CHECK(other == NULL);
+    CHECK(CCCryptorCreate(kCCEncrypt, 99, 0, cryptor_key, 16, NULL, &other) == kCCParamError);
+    CHECK(CCCryptorCreateWithMode(kCCEncrypt, kCCModeGCM, kCCAlgorithmDES, ccNoPadding, NULL,
+                                  cryptor_key, 8, NULL, 0, 0, 0, &other) == kCCUnimplemented);
+    CHECK(CCCryptorCreateWithMode(kCCEncrypt, kCCModeECB, kCCAlgorithmAES, ccCBCCTS3, NULL,
+                                  cryptor_key, 16, NULL, 0, 0, 0, &other) == kCCUnimplemented);
+
+    /* Less than a block has nothing to steal from. */
+    cryptor = cryptor_of(&cts, kCCEncrypt);
+    CHECK(CCCryptorUpdate(cryptor, plain, 15, out, 64, &moved) == kCCSuccess && moved == 0);
+    CHECK(CCCryptorFinal(cryptor, out, 64, &moved) == kCCAlignmentError && moved == 0);
+    CCCryptorRelease(cryptor);
+
+    /* GCM's calls are for GCM. */
+    cryptor = cryptor_of(&cbc, kCCEncrypt);
+    CHECK(CCCryptorGCMSetIV(cryptor, cryptor_iv, 12) == kCCParamError);
+    CHECK(CCCryptorGCMAddAAD(cryptor, plain, 16) == kCCParamError);
+    CHECK(CCCryptorGCMEncrypt(cryptor, plain, 16, out) == kCCParamError);
+    CHECK(CCCryptorGCMFinalize(cryptor, tag, 16) == kCCParamError);
+    CHECK(CCCryptorGCMReset(cryptor) == kCCParamError);
+    CCCryptorRelease(cryptor);
+
+    /* CCM's nonce and tag have 16 bytes each. */
+    cryptor = cryptor_of(&ccm, kCCEncrypt);
+    CHECK(CCCryptorGetParameter(cryptor, kCCParameterAuthTag, tag, &moved) == kCCParamError);
+    CHECK(CCCryptorAddParameter(cryptor, kCCParameterIV, long_nonce, 17) == kCCParamError);
+    CHECK(CCCryptorAddParameter(cryptor, kCCMacSize, NULL, 17) == kCCParamError);
+    CHECK(CCCryptorUpdate(cryptor, plain, 16, out, 64, &moved) == kCCCallSequenceError);
+    CHECK(CCCryptorAddParameter(cryptor, kCCMacSize, NULL, 16) == kCCSuccess);
+    CHECK(CCCryptorAddParameter(cryptor, kCCParameterIV, cryptor_iv, 12) == kCCSuccess);
+    CHECK(CCCryptorAddParameter(cryptor, kCCDataSize, NULL, 48) == kCCSuccess);
+    CHECK(CCCryptorAddParameter(cryptor, kCCParameterAuthData, plain, 16) == kCCSuccess);
+    CHECK(CCCryptorUpdate(cryptor, plain, 32, out, 64, &moved) == kCCSuccess);
+    CHECK(CCCryptorFinal(cryptor, out, 64, &moved) == kCCCallSequenceError);
+    CCCryptorRelease(cryptor);
+
+    /* A cryptor in the caller's own memory takes what another made. */
+    {
+        uint64_t memory[1024];
+        CCCryptorRef inside;
+
+        CHECK(CCCryptorCreateFromDataWithMode(kCCDecrypt, kCCModeGCM, kCCAlgorithmAES, ccNoPadding,
+                                              NULL, cryptor_key, 16, NULL, 0, 0, 0, memory,
+                                              sizeof(memory), &inside, NULL) == kCCSuccess);
+        cryptor = cryptor_of(&gcm, kCCEncrypt);
+        CHECK(CCCryptorGCMSetIV(cryptor, cryptor_iv, 12) == kCCSuccess);
+        CHECK(CCCryptorGCMSetIV(inside, cryptor_iv, 12) == kCCSuccess);
+        CHECK(CCCryptorGCMEncrypt(cryptor, plain, 48, out) == kCCSuccess);
+        CHECK(CCCryptorGCMFinalize(cryptor, tag, 16) == kCCSuccess);
+        CHECK(CCCryptorGCMDecrypt(inside, out, 48, back) == kCCSuccess);
+        CHECK(memcmp(back, plain, 48) == 0);
+        CHECK(CCCryptorGCMFinalize(inside, tag, 16) == kCCSuccess);
+        CCCryptorRelease(cryptor);
+        CCCryptorRelease(inside);
+    }
+}
+
 int main(void)
 {
 #if !defined(CC_USERSPACE)
@@ -1059,6 +1245,8 @@ int main(void)
 #endif
     test_checksum();
     test_stream();
+    test_pieces();
+    test_cryptor_limits();
     test_mac_and_kdf();
     test_digests();
     test_numbers();

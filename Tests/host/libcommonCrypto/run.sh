@@ -99,6 +99,7 @@ fi
 if sanitizes -fsanitize=memory; then
 	build memory "$sanitizer" -g -O1 -fsanitize=memory -fno-sanitize-recover=memory
 	start interface-memory "$dir/memory/interface"
+	start fuzz-memory "$dir/memory/fuzz" "${FUZZ_ROUNDS:-20000}" "${FUZZ_SEED:-2}"
 fi
 
 status=0

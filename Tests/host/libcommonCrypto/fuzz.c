@@ -6,6 +6,8 @@
  * to every reader of the public-key interface. Nothing may step past the end of
  * a file, which has a block of its own for ASan, and what is taken has to be
  * whole: a private key signs for its public one, a file written again is the same.
+ * Then cryptors of any kind get calls in any order, with the lengths the
+ * interface says are enough in blocks of exactly that size.
  *
  *   fuzz [rounds [seed]]
  */
@@ -18,6 +20,7 @@
 
 #include <CommonCrypto/CommonBigNum.h>
 #include <CommonCrypto/CommonCrypto.h>
+#include <CommonCrypto/CommonCryptorSPI.h>
 #include <CommonCrypto/CommonDigestSPI.h>
 #include <CommonCrypto/CommonECCryptor.h>
 #include <CommonCrypto/CommonRSACryptor.h>
@@ -27,6 +30,7 @@
 static uint64_t state;
 static unsigned long now;
 static unsigned long taken;
+static unsigned long called; /* on a cryptor */
 
 #define MUST(_c_)                                                                                  \
     do {                                                                                           \
@@ -200,6 +204,109 @@ static void number(const struct file *from, bool hex)
     free(file);
 }
 
+/* ---- cryptors ------------------------------------------------------------ */
+
+/* A block of exactly this size with bytes in it. */
+static uint8_t *block_of(size_t size)
+{
+    uint8_t *block = malloc(size == 0 ? 1 : size);
+
+    MUST(block != NULL);
+    for (size_t i = 0; i < size; i++) {
+        block[i] = (uint8_t)draw();
+    }
+    return block;
+}
+
+static void fuzz_cryptor(void)
+{
+    static const CCMode modes[] = {kCCModeECB, kCCModeCBC,  kCCModeCFB, kCCModeCTR, kCCModeOFB,
+                                   kCCModeRC4, kCCModeCFB8, kCCModeXTS, kCCModeGCM, kCCModeCCM};
+    static const size_t keys[] = {16, 24, 32, 8, 5, 40, 56, 0};
+    static const CCPadding paddings[] = {ccNoPadding, ccPKCS7Padding, ccCBCCTS3};
+    const CCMode mode = modes[below(10)];
+    const size_t key_size = keys[below(8)];
+    uint8_t *key = block_of(key_size), *tweak = block_of(key_size), *iv = block_of(16);
+    CCCryptorRef cryptor = NULL;
+    /* 4 is no operation, and 2 is none either. */
+    const CCCryptorStatus made = CCCryptorCreateWithMode(
+        (CCOperation)below(5), mode, below(3) == 0 ? (CCAlgorithm)below(8) : kCCAlgorithmAES,
+        paddings[below(3)], draw() % 2 == 0 ? iv : NULL, key, key_size, tweak, key_size, 0, 0,
+        &cryptor);
+
+    for (size_t calls = made == kCCSuccess ? 1 + below(8) : 0; calls != 0; calls--) {
+        const size_t size = below(3) == 0 ? below(200) : below(6) * 16;
+        const size_t room = below(4) == 0 ? below(size + 1) : size + below(33);
+        uint8_t *in = block_of(size), *out = block_of(room), *same = block_of(size);
+        size_t moved = 0;
+
+        called++;
+        switch (below(12)) {
+        case 0:
+        case 1:
+        case 2:
+            CCCryptorUpdate(cryptor, in, size, out, room, &moved);
+            break;
+        case 3:
+            CCCryptorFinal(cryptor, out, room, &moved);
+            break;
+        case 4: {
+            /* As much as it asks for has to be enough. */
+            const size_t needed = CCCryptorGetOutputLength(cryptor, size, draw() % 2 == 0);
+            uint8_t *enough;
+
+            MUST(needed <= size + 48);
+            enough = block_of(needed);
+            CCCryptorUpdate(cryptor, in, size, enough, needed, &moved);
+            free(enough);
+            break;
+        }
+        case 5:
+            CCCryptorReset(cryptor, draw() % 2 == 0 ? iv : NULL);
+            break;
+        case 6:
+            CCCryptorAddParameter(cryptor, (CCParameter)below(6), in, size);
+            break;
+        case 7: {
+            uint8_t *tag = block_of(16);
+
+            CCCryptorGetParameter(cryptor, kCCParameterAuthTag, tag, &moved);
+            free(tag);
+            break;
+        }
+        case 8:
+            CCCryptorEncryptDataBlock(cryptor, draw() % 2 == 0 ? iv : NULL, in, size, same);
+            break;
+        case 9:
+            CCCryptorDecryptDataBlock(cryptor, draw() % 2 == 0 ? iv : NULL, in, size, same);
+            break;
+        case 10:
+            if (mode == kCCModeGCM) {
+                CCCryptorGCMSetIV(cryptor, in, size);
+                CCCryptorGCMAddAAD(cryptor, in, size);
+                CCCryptorGCMEncrypt(cryptor, in, size, same);
+                CCCryptorGCMFinalize(cryptor, out, room);
+                CCCryptorGCMReset(cryptor);
+            }
+            break;
+        default:
+            if (mode != kCCModeXTS && mode != kCCModeGCM && mode != kCCModeCCM) {
+                uint8_t held[64];
+
+                CCCryptorGetIV(cryptor, held);
+            }
+            break;
+        }
+        free(in);
+        free(out);
+        free(same);
+    }
+    CCCryptorRelease(cryptor);
+    free(key);
+    free(tweak);
+    free(iv);
+}
+
 int main(int argc, char **argv)
 {
     const unsigned long rounds = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
@@ -261,10 +368,14 @@ int main(int argc, char **argv)
         ec_signature(&ec_sig[i], ec[i], digest);
         number(&digits, false);
         number(&hex_digits, true);
+        for (size_t each = 0; each < 20; each++) {
+            fuzz_cryptor();
+        }
     }
     for (size_t i = 0; i < 5; i++) {
         CCECCryptorRelease(ec[i]);
     }
-    printf("fuzz: %lu rounds, %lu of the changed inputs taken\n", rounds, taken);
+    printf("fuzz: %lu rounds, %lu of the changed inputs taken, %lu calls on cryptors\n", rounds,
+           taken, called);
     return 0;
 }

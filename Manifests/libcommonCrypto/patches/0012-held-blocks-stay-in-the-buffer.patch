@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# With ciphertext stealing two blocks are held back, which is all the buffer has. When
+# it was full, a further block was added to it before it was used, over the count of
+# what it holds and the pointers behind that. And data in pieces that left more than
+# was due was refused with kCCDecodeError. The held bytes are now made up to whole
+# blocks only if they are not that already, and those not due are kept.
+--- a/lib/CommonCryptor.c
++++ b/lib/CommonCryptor.c
+@@ -590,42 +590,22 @@
+     // printf("DataCount %d Processing %d Holding %d\n", dataCount, dataCountToProcess, dataCountToHold);
+     
+     if(dataCountToProcess > 0) {
+-    	if(cryptor->bufferPos == 0) {
+-        	// printf("CCCryptorUpdate checkpoint 0\n");
+-        	/* nothing to do yet */
+-    	} else if(cryptor->bufferPos < dataCountToProcess) {
+-        	// printf("CCCryptorUpdate checkpoint 1\n");
+-            movecnt = blocksize - (cryptor->bufferPos % blocksize);
+-            ccAddBuff(cryptor, dataIn, movecnt);
+-            dataIn += movecnt; dataInLength -= movecnt;
+-            
+-         	// printf("CCCryptorUpdate checkpoint 1.1 bufpos = %d\n", (int) cryptor->bufferPos);
+-           	if((retval = ccSimpleUpdate(cryptor, cryptor->buffptr, cryptor->bufferPos, &dataOut, dataOutAvailable, dataOutMoved)) != kCCSuccess) {
+-                return retval;
+-        	}
+-			// printf("CCCryptorUpdate checkpoint 1.2\n");
+-            
+-			dataCountToProcess -= cryptor->bufferPos;
+-        	cryptor->bufferPos = 0;
+-        } else if(cryptor->bufferPos == dataCountToProcess) {
+-        	// printf("CCCryptorUpdate checkpoint 2\n");
+-			if((retval = ccSimpleUpdate(cryptor, cryptor->buffptr, cryptor->bufferPos, &dataOut, dataOutAvailable, dataOutMoved)) != kCCSuccess) {
+-                return retval;
+-        	}
+-			dataCountToProcess -= cryptor->bufferPos;
+-        	cryptor->bufferPos = 0;
+-        } else /* (cryptor->bufferPos > dataCountToProcess) */ {
+-         	// printf("CCCryptorUpdate checkpoint 3\n");
+-       		if(dataCountToHold) {
+-            	// printf("CCCryptorUpdate bad calculation 1\n");
+-                return kCCDecodeError;
++        if(cryptor->bufferPos != 0) {
++            /* What is held goes first, made up to whole blocks if it is not to stay in part. */
++            size_t held = cryptor->bufferPos;
++            if(held < dataCountToProcess && (remainder = FULLBLOCKREMAINDER(held, blocksize)) != 0) {
++                movecnt = blocksize - remainder;
++                ccAddBuff(cryptor, dataIn, movecnt);
++                dataIn += movecnt; dataInLength -= movecnt;
++                held += movecnt;
+             }
+-			if((retval = ccSimpleUpdate(cryptor, cryptor->buffptr, dataCountToProcess, &dataOut, dataOutAvailable, dataOutMoved)) != kCCSuccess) {
++            movecnt = (held < dataCountToProcess) ? held: dataCountToProcess;
++            if((retval = ccSimpleUpdate(cryptor, cryptor->buffptr, movecnt, &dataOut, dataOutAvailable, dataOutMoved)) != kCCSuccess) {
+                 return retval;
+-        	}
+-            cryptor->bufferPos = (uint32_t) (reserve - dataCountToProcess);
+-            memmove(cryptor->buffptr, ((uint8_t *) cryptor->buffptr)+ dataCountToProcess, cryptor->bufferPos);
+-            return kCCSuccess;
++            }
++            cryptor->bufferPos = (uint32_t) (held - movecnt);
++            memmove(cryptor->buffptr, cryptor->buffptr + movecnt, cryptor->bufferPos);
++            dataCountToProcess -= movecnt;
+         }
+         
+         if(dataCountToProcess > 0) {
