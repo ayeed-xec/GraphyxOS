@@ -4,16 +4,23 @@
 #ifndef FOUNDATION_FOUNDATION_H
 #define FOUNDATION_FOUNDATION_H
 
+#include <Foundation/NSArray.h>
 #include <Foundation/NSAssertionHandler.h>
 #include <Foundation/NSAutoreleasePool.h>
+#include <Foundation/NSData.h>
+#include <Foundation/NSDictionary.h>
+#include <Foundation/NSEnumerator.h>
 #include <Foundation/NSError.h>
 #include <Foundation/NSException.h>
 #include <Foundation/NSGeometry.h>
+#include <Foundation/NSKeyValueCoding.h>
 #include <Foundation/NSNull.h>
 #include <Foundation/NSNumber.h>
 #include <Foundation/NSObjCRuntime.h>
 #include <Foundation/NSObject.h>
+#include <Foundation/NSOrderedSet.h>
 #include <Foundation/NSRange.h>
+#include <Foundation/NSSet.h>
 #include <Foundation/NSString.h>
 #include <Foundation/NSValue.h>
 
