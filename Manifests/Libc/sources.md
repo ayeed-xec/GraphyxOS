@@ -126,8 +126,10 @@ not ported:
 `Manifests/Libc/patches/series` (applied by `patchseries` to the build copy) holds:
 
 - `0001-assumes-includes.patch`
-- `0002-arc4random-corecrypto-api.patch`
 - `0003-debug-section-symbols-weak.patch`
+
+`gen/FreeBSD/arc4random.c` needs none: corecrypto's `ccrng()` and `ccrng_uniform()`
+have the form it calls (ADR-352).
 
 ## Per-file flags
 

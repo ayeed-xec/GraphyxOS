@@ -7288,6 +7288,7 @@ generator of its own and no state to reset. In the kernel `ccrng` is the kernel'
 `ccrng_uniform` takes the published shape: a status, and the number through a pointer. It
 returned 0 for a generator that failed, and after two draws it accepted a biased value; it
 now draws until a value is accepted, and reports a failure.
+Libc's `arc4random.c` calls both as published, and its patch is gone.
 
 Every call that needs randomness fails when it has none: key generation, encryption padding,
 PSS salts, and ECDSA signing. ECDSA nonces are RFC 6979's with fresh random bytes as the
