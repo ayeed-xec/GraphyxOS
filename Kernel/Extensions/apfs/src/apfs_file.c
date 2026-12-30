@@ -760,7 +760,7 @@ int apfs_vnop_open(struct vnop_open_args *ap)
     /* Until the end of the file's removal, if one is under way. */
     lck_rw_lock_shared(node->data);
     if (node->gone)
-        error = ENOENT;
+        error = EREDRIVEOPEN; /* its name may have another file by now: the VFS looks again */
     else
         atomic_store(&node->opened, true);
     lck_rw_unlock_shared(node->data);
