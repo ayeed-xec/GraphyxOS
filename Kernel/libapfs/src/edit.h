@@ -107,6 +107,7 @@ struct apfs_edit {
     uint64_t time;    /* of the last change */
     int changed;      /* since the last commit */
     int touched;      /* since the volume was attached */
+    int tails;        /* the caller clears what the last block of a file has behind the end */
     /* Room for an operation: one runs at a time, and the kernel's stack is small. */
     struct entry entry[3];
     struct inode inode[5];

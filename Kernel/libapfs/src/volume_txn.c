@@ -37,6 +37,7 @@ struct apfs_container {
     uint64_t run_limit; /* freed runs of one transaction */
     uint64_t reserved;
     int starved; /* a commit has to come even when nothing changed: it lets freed blocks go */
+    int tails;   /* see apfs_open_options */
     int error;
     char name[APFS_MODIFIED_NAMELEN];
 };
@@ -70,6 +71,7 @@ int apfs_container_open(struct apfs_host *device, const struct apfs_open_options
         return APFS_ERR_NOMEM;
     apfs_zero(c, sizeof(*c));
     c->device = device;
+    c->tails = o->clears_tails;
     for (i = 0; i + 1u < sizeof(c->name) && o->name[i] != '\0'; i++)
         c->name[i] = o->name[i];
     apfs_zero(&nx, sizeof(nx));
@@ -530,6 +532,7 @@ int apfs_volume_attach(struct apfs_container *c, uint64_t fs_oid, struct apfs_vo
     apfs_zero(e, sizeof(*e));
     apfs_zero(vol, sizeof(*vol));
     e->c = c;
+    e->tails = c->tails;
     e->vol = vol;
     e->sb = c->device->alloc(bs);
     e->val = c->device->alloc(bs);

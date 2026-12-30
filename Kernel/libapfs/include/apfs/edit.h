@@ -34,6 +34,9 @@ struct apfs_open_options {
     uint32_t cache_blocks; /* of the metadata cache, at least APFS_CACHE_BLOCKS_MIN */
     uint64_t before;       /* see apfs_writer_open_before */
     const char *name;      /* of the program, for the volumes' list of who changed them */
+    /* The caller has the contents of files in a cache of its own. Before a file grows it clears
+     * there what the last block has behind the end, and apfs_volume_truncate leaves it alone. */
+    int clears_tails;
 };
 
 int apfs_container_open(struct apfs_host *device, const struct apfs_open_options *options,
@@ -164,10 +167,13 @@ int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *n
  * the offset if need be. *out starts at the offset and can be shorter than asked for. *fresh says
  * that the blocks are new: the caller writes every one of them, before the next commit. With
  * `reserved` set the new blocks were set aside by apfs_volume_reserve and are taken off there.
- * The size of the file stays: apfs_volume_extend follows when the contents are written.
+ * The file grows to `size` as far as *out reaches, in the same operation. With 0 its size stays,
+ * and apfs_volume_extend can follow when the contents are written. A caller that goes past the
+ * end, and leaves blocks out that were allocated beforehand, makes a hole of them first with
+ * apfs_volume_truncate; apfs_volume_extent at the end of the file tells whether there are any.
  */
 int apfs_volume_allocate(struct apfs_volume *vol, uint64_t ino, uint64_t offset, uint64_t length,
-                         int reserved, struct apfs_extent *out, int *fresh);
+                         uint64_t size, int reserved, struct apfs_extent *out, int *fresh);
 /* The size becomes at least this. The blocks for it have to be there. */
 int apfs_volume_extend(struct apfs_volume *vol, uint64_t ino, uint64_t size);
 /* Sets the size. Longer: with a hole, also in place of blocks that were behind the end. What
