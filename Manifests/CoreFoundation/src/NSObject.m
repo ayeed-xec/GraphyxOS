@@ -1090,6 +1090,9 @@ static void _CFAttachFoundationSuperclass(const char *className, Class superclas
 #pragma clang diagnostic pop
 }
 
+/* CFCollections.m: what a `for (object in collection)` does when the collection changed. */
+CF_PRIVATE __attribute__((noreturn)) void __CFRaiseMutated(id collection);
+
 CF_PRIVATE void __CFInitializeObjC(void)
 {
     Class const stringClass = objc_lookUpClass("NSString");
@@ -1115,6 +1118,10 @@ CF_PRIVATE void __CFInitializeObjC(void)
     _SetCFRuntimeObjcClass((uintptr_t)[NSNull class], _kCFRuntimeIDCFNull);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFBoolean class], _kCFRuntimeIDCFBoolean);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFNumber class], _kCFRuntimeIDCFNumber);
+    _SetCFRuntimeObjcClass((uintptr_t)[__NSCFArray class], _kCFRuntimeIDCFArray);
+    _SetCFRuntimeObjcClass((uintptr_t)[__NSCFDictionary class], _kCFRuntimeIDCFDictionary);
+    _SetCFRuntimeObjcClass((uintptr_t)[__NSCFSet class], _kCFRuntimeIDCFSet);
+    _SetCFRuntimeObjcClass((uintptr_t)[__NSCFData class], _kCFRuntimeIDCFData);
     _objc_registerTaggedPointerClass(OBJC_TAG_NSString, [NSTaggedPointerString class]);
     _objc_registerTaggedPointerClass(OBJC_TAG_NSNumber, [__NSCFNumber class]);
 #if defined(__x86_64__)
@@ -1122,6 +1129,7 @@ CF_PRIVATE void __CFInitializeObjC(void)
 #else
     objc_setForwardHandler((void *)_CF_forwarding_prep_0, NULL);
 #endif
+    objc_setEnumerationMutationHandler(__CFRaiseMutated);
     __CFInitializeBlocks();
     __CFInitializeExceptions();
 }
