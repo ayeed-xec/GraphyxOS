@@ -46,8 +46,9 @@ static uint64_t least(uint64_t a, uint64_t b)
 }
 
 int apfs_volume_allocate(struct apfs_volume *vol, uint64_t ino, uint64_t offset, uint64_t length,
-                         int reserved, struct apfs_extent *out, int *fresh)
+                         uint64_t size, int reserved, struct apfs_extent *out, int *fresh)
 {
+    const struct need need_size = {.records = 1, .kind = NEED_REMOVE};
     struct need need = {.records = 4, .neighbours = 8, .kind = NEED_CONTENTS};
     struct apfs_extent hole = {0};
     struct stream s;
@@ -77,7 +78,14 @@ int apfs_volume_allocate(struct apfs_volume *vol, uint64_t ino, uint64_t offset,
         out->length = offset < end ? least(length, end - offset) : length;
         out->paddr = hole.paddr + (offset - hole.offset) / vol->block_size;
         *fresh = offset >= end;
-        return APFS_ERR_OK;
+        size = least(size, offset + out->length);
+        if (size <= s.size)
+            return APFS_ERR_OK;
+        rc = apfs_edit_begin(e, &need_size);
+        if (rc != APFS_ERR_OK)
+            return rc;
+        s.size = size;
+        return apfs_edit_end(e, file_store(e, n, &s), 0);
     }
     need.blocks = length / vol->block_size;
     need.reserved = reserved ? need.blocks : 0;
@@ -94,8 +102,12 @@ int apfs_volume_allocate(struct apfs_volume *vol, uint64_t ino, uint64_t offset,
                                   : apfs_stream_grow(e, &s, length, out);
     if (rc == APFS_ERR_OK && reserved)
         apfs_volume_unreserve(vol, out->length / vol->block_size);
-    if (rc == APFS_ERR_OK)
+    if (rc == APFS_ERR_OK) {
+        size = least(size, offset + out->length);
+        if (size > s.size)
+            s.size = size;
         rc = file_store(e, n, &s);
+    }
     *fresh = 1;
     return apfs_edit_end(e, rc, 0);
 }
@@ -166,7 +178,7 @@ static int truncate_step(struct apfs_edit *e, uint64_t ino, uint64_t size, uint6
     int rc = file_load(e, ino, n, &s);
 
     *done = 1;
-    if (rc == APFS_ERR_OK && size > s.size)
+    if (rc == APFS_ERR_OK && size > s.size && !e->tails)
         rc = clear_tail(e, &s);
     if (rc != APFS_ERR_OK)
         return rc;
@@ -398,10 +410,10 @@ int apfs_volume_write(struct apfs_volume *vol, uint64_t ino, uint64_t offset, co
         uint64_t n;
         int fresh;
 
-        rc = apfs_volume_allocate(vol, ino, first, want, 0, &x, &fresh);
+        rc = apfs_volume_allocate(vol, ino, first, want, 0, 0, &x, &fresh);
         while (rc == APFS_ERR_NOSPACE && want > vol->block_size) {
             want = up(e, want / 2u);
-            rc = apfs_volume_allocate(vol, ino, first, want, 0, &x, &fresh);
+            rc = apfs_volume_allocate(vol, ino, first, want, 0, 0, &x, &fresh);
         }
         if (rc != APFS_ERR_OK)
             break;

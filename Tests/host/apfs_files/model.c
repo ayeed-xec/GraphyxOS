@@ -567,6 +567,28 @@ static int check_entry(const uint8_t *name, uint32_t len, const struct apfs_drec
     return 0;
 }
 
+/* The first byte of a file that is not what the model has. */
+static uint64_t first_difference(const struct model_node *n, const struct apfs_volume *vol)
+{
+    uint8_t block[4096];
+    uint64_t at = 0;
+
+    while (at < n->size) {
+        size_t got = 0;
+        size_t i;
+
+        if (apfs_volume_read(vol, n->ino, at, block, sizeof(block), &got) != APFS_ERR_OK ||
+            got == 0)
+            break;
+        for (i = 0; i < got && at + i < n->size; i++) {
+            if (block[i] != n->data[at + i])
+                return at + i;
+        }
+        at += got;
+    }
+    return at;
+}
+
 void model_compare(const struct model *m, const struct apfs_volume *vol, char *text, size_t cap)
 {
     int i;
@@ -597,7 +619,8 @@ void model_compare(const struct model *m, const struct apfs_volume *vol, char *t
             snprintf(text, cap, "inode %llu: size %llu, not %llu", (unsigned long long)n->ino,
                      (unsigned long long)got.size, (unsigned long long)want.size);
         else if (want.contents != got.contents)
-            snprintf(text, cap, "inode %llu: contents", (unsigned long long)n->ino);
+            snprintf(text, cap, "inode %llu: contents at %llu of %llu", (unsigned long long)n->ino,
+                     (unsigned long long)first_difference(n, vol), (unsigned long long)n->size);
         else if (want.attributes != got.attributes)
             snprintf(text, cap, "inode %llu: attributes", (unsigned long long)n->ino);
     }
