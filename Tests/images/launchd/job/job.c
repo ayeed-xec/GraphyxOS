@@ -209,9 +209,14 @@ static void run_reader(void)
 
 static void run_orphan(const char *tag)
 {
+    pid_t parent = getpid();
     pid_t child = fork();
 
     if (child == 0) {
+        /* The parent exits once /tmp is mounted; launchd acts on that exit. */
+        while (getppid() == parent) {
+            usleep(10000);
+        }
         usleep(2000000);
         printf("orphan: survived tag=%s pid=%d\n", tag, (int)getpid());
         fflush(stdout);

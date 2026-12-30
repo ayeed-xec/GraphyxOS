@@ -218,11 +218,12 @@ boot() {
 	# malformed and short messages without dying, absorbs 10,000 malformed
 	# complex messages without growing its port count or memory, and restarts
 	# after its job dies holding the receive right.
+	expect_in_order "$log" '^mach-start: sent id=4101$'
 	expect_in_order "$log" \
-		'^mach-start: sent id=4101$' \
 		'^mach-echo: got msg id=4101$' \
 		'^mach-queue: sent id=4101$' \
-		'^mach-echo: got msg id=4101$'
+		'^mach-queue: restart received queued message$'
+	expect_count "$log" '^mach-echo: got msg id=4101$' 2
 	expect_count "$log" '^mach-lookup: 100 lookups ok$' 1
 	expect_in_order "$log" '^mach-wrong: check-in refused: '
 	expect_in_order "$log" \
@@ -254,7 +255,7 @@ boot() {
 		'^mach-bad: malformed send [0-9]+ failed' \
 		'^mach-register: .*FAIL$' \
 		'^mach: timeout waiting' \
-		'^mach-lookup: [0-9]+ lookups ok$'
+		'^mach-lookup: lookup [0-9]+ failed$'
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
