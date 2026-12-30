@@ -183,7 +183,11 @@ struct ws_message {
 size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t capacity);
 
 // Reads one whole message of exactly `length` bytes. For a COMMIT every op is checked
-// here, so that ws_wire_next_op cannot fail later. `out` is written only on WS_OK. The checks,
+// here, so that ws_wire_next_op cannot fail later. A COMMIT's op bytes (`commit.bytes`,
+// `commit.count` ops) point into `buffer`: they must stay private to the server and
+// unchanged until all its ops are read, and the reader must read until ws_wire_next_op
+// returns false and check that the number of ops read equals `commit.count` (a short read
+// is an error, not a commit with fewer ops). `out` is written only on WS_OK. The checks,
 // in this order:
 //   fewer than 16 bytes: WS_ERR_TRUNCATED; the magic: WS_ERR_INVALID; the version:
 //   WS_ERR_VERSION; a length field above WS_WIRE_MAX_MESSAGE: WS_ERR_LIMIT; above `length`:

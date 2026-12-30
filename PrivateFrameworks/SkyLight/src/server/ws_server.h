@@ -83,7 +83,10 @@ void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_
 // protocol (a second HELLO, anything before it, a server's message, serial 0, more than
 // WS_SERVER_OPEN_REQUESTS_MAX open requests), and the caller must disconnect it. A request is
 // open until `send` has taken all of its answer. Memory for the answer is taken before
-// anything is done, so a change is never made without its REPLY.
+// anything is done, so a change is never made without its REPLY. A COMMIT's bytes must be
+// private to the server and unchanged until all its ops are read (no other thread may see
+// or change that memory), and the server must read the ops to the end and check that the
+// number read equals the commit's count before it applies any of them.
 #define WS_SERVER_OPEN_REQUESTS_MAX 1024u
 // CREATE_WINDOW past this many in one connection is WS_ERR_LIMIT. RESTORE_WINDOW does not count.
 #define WS_SERVER_CREATED_WINDOWS_MAX 1048576u

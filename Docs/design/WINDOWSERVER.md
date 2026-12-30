@@ -208,6 +208,9 @@ fails cleanly.
   transport has room again: answers and notices in their order, then events.
 - **A commit that is refused** leaves the client's belief wrong, so the client half sends all it
   remembers. A correct client meets this only when memory or a limit runs out.
+- **A commit's bytes** are private to the server and unchanged until all its ops are read; the
+  reader reads to the end and checks that the ops read equal the commit's count before it
+  applies any of them (`ws_wire.h`, `ws_server.h`).
 
 ## Failure
 
