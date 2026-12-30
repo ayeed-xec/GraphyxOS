@@ -29,7 +29,7 @@
 #include <sys/event.h>
 #include <unistd.h>
 
-NDR_record_t NDR_record = { 0 };
+NDR_record_t NDR_record = {0};
 
 #define MK_MAX_PORTS 128
 #define MK_MAX_ENTRIES 1024
@@ -216,14 +216,13 @@ static void msg_destroy_rights(struct mk_msg *m)
         mach_msg_body_t *body = (mach_msg_body_t *)(void *)(head + 1);
         unsigned n = body->msgh_descriptor_count;
 
-        if (n > MK_MAX_DESCRIPTORS ||
-            m->size < sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) +
-                          n * sizeof(mach_msg_port_descriptor_t)) {
+        if (n > MK_MAX_DESCRIPTORS || m->size < sizeof(mach_msg_header_t) +
+                                                    sizeof(mach_msg_body_t) +
+                                                    n * sizeof(mach_msg_port_descriptor_t)) {
             n = 0;
         }
         for (unsigned i = 0; i < n; i++) {
-            mach_msg_port_descriptor_t *d =
-                (mach_msg_port_descriptor_t *)(void *)(body + 1) + i;
+            mach_msg_port_descriptor_t *d = (mach_msg_port_descriptor_t *)(void *)(body + 1) + i;
 
             if (d->type == MACH_MSG_PORT_DESCRIPTOR) {
                 destroy_right(lents, d->name, d->disposition);
@@ -248,7 +247,8 @@ static void enqueue(int port, unsigned char *bytes, size_t size, int kernel, uid
     m->pid = pid;
     if (p->qtail != NULL) {
         p->qtail->next = m;
-    } else {
+    }
+    else {
         p->qhead = m;
     }
     p->qtail = m;
@@ -550,8 +550,8 @@ kern_return_t mach_port_deallocate(mach_port_t task, mach_port_name_t name)
     return KERN_SUCCESS;
 }
 
-kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_name_t name,
-                                 mach_port_right_t right, int delta)
+kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_name_t name, mach_port_right_t right,
+                                 int delta)
 {
     struct mk_entry *e;
 
@@ -590,8 +590,8 @@ kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_name_t name,
     return KERN_SUCCESS;
 }
 
-kern_return_t mach_port_insert_right(mach_port_t task, mach_port_name_t name,
-                                     mach_port_t poly, mach_msg_type_name_t polyPoly)
+kern_return_t mach_port_insert_right(mach_port_t task, mach_port_name_t name, mach_port_t poly,
+                                     mach_msg_type_name_t polyPoly)
 {
     struct mk_entry *e;
 
@@ -677,8 +677,8 @@ static kern_return_t prev_send_once(int notify_port, mach_port_t *previous)
 
 kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t name,
                                              mach_msg_id_t msgid, boolean_t sync,
-                                             mach_port_name_t notify, mach_msg_type_name_t notifyPoly,
-                                             mach_port_t *previous)
+                                             mach_port_name_t notify,
+                                             mach_msg_type_name_t notifyPoly, mach_port_t *previous)
 {
     struct mk_entry *e;
     struct mk_entry *ne = NULL;
@@ -717,7 +717,8 @@ kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t 
         if (notify != MACH_PORT_NULL) {
             p->pd_armed = 1;
             p->pd_notify = nport;
-        } else {
+        }
+        else {
             p->pd_armed = 0;
         }
         return KERN_SUCCESS;
@@ -731,7 +732,8 @@ kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t 
         if (notify != MACH_PORT_NULL) {
             p->ns_armed = 1;
             p->ns_notify = nport;
-        } else {
+        }
+        else {
             p->ns_armed = 0;
         }
         return KERN_SUCCESS;
@@ -881,6 +883,17 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
                     return MACH_SEND_INVALID_DEST;
                 }
                 break;
+            case MACH_MSG_TYPE_COPY_SEND:
+            case MACH_MSG_TYPE_MAKE_SEND:
+                if (de->send == 0 && de->recv == 0) {
+                    return MACH_SEND_INVALID_DEST;
+                }
+                break;
+            case MACH_MSG_TYPE_MAKE_SEND_ONCE:
+                if (de->send == 0 && de->recv == 0) {
+                    return MACH_SEND_INVALID_DEST;
+                }
+                break;
             default:
                 return MACH_SEND_INVALID_TYPE;
             }
@@ -911,15 +924,33 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         int port = de->port;
         struct mk_entry *ce = tab_get(cents, &next_cname, port, 0);
 
-        if (descs[i].disposition == MACH_MSG_TYPE_MOVE_SEND) {
+        switch (descs[i].disposition) {
+        case MACH_MSG_TYPE_MOVE_SEND:
             de->send--;
             ce->send++;
-        } else if (descs[i].disposition == MACH_MSG_TYPE_MOVE_SEND_ONCE) {
+            descs[i].disposition = MACH_MSG_TYPE_MOVE_SEND;
+            break;
+        case MACH_MSG_TYPE_MOVE_SEND_ONCE:
             de->send_once--;
             ce->send_once++;
-        } else {
+            descs[i].disposition = MACH_MSG_TYPE_MOVE_SEND_ONCE;
+            break;
+        case MACH_MSG_TYPE_MOVE_RECEIVE:
             de->recv = 0;
             ce->recv = 1;
+            descs[i].disposition = MACH_MSG_TYPE_MOVE_RECEIVE;
+            break;
+        case MACH_MSG_TYPE_COPY_SEND:
+        case MACH_MSG_TYPE_MAKE_SEND:
+            ce->send++;
+            descs[i].disposition = MACH_MSG_TYPE_MOVE_SEND;
+            break;
+        case MACH_MSG_TYPE_MAKE_SEND_ONCE:
+            ce->send_once++;
+            descs[i].disposition = MACH_MSG_TYPE_MOVE_SEND_ONCE;
+            break;
+        default:
+            break;
         }
         descs[i].name = ce->name;
         prune(lents, de);
@@ -929,8 +960,7 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
 
 mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
-                           mach_port_t receive_name, mach_msg_timeout_t timeout,
-                           mach_port_t notify)
+                           mach_port_t receive_name, mach_msg_timeout_t timeout, mach_port_t notify)
 {
     (void)notify;
     (void)timeout;
@@ -973,8 +1003,7 @@ mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
         memcpy(msg, m->bytes, m->size);
         if (trailer_size != 0) {
             mach_msg_audit_trailer_t *tr =
-                (mach_msg_audit_trailer_t *)(void *)((unsigned char *)msg +
-                                                     round_msg(m->size));
+                (mach_msg_audit_trailer_t *)(void *)((unsigned char *)msg + round_msg(m->size));
 
             memset(tr, 0, sizeof(*tr));
             tr->msgh_trailer_type = MACH_MSG_TRAILER_FORMAT_0;
@@ -1361,21 +1390,26 @@ mach_msg_return_t mk_client_send(mach_port_name_t dest_client_send,
             case MACH_MSG_TYPE_MOVE_SEND:
                 src_e->send--;
                 dst_e->send++;
+                d->disposition = MACH_MSG_TYPE_MOVE_SEND;
                 break;
             case MACH_MSG_TYPE_MOVE_SEND_ONCE:
                 src_e->send_once--;
                 dst_e->send_once++;
+                d->disposition = MACH_MSG_TYPE_MOVE_SEND_ONCE;
                 break;
             case MACH_MSG_TYPE_MOVE_RECEIVE:
                 src_e->recv = 0;
                 dst_e->recv = 1;
+                d->disposition = MACH_MSG_TYPE_MOVE_RECEIVE;
                 break;
             case MACH_MSG_TYPE_COPY_SEND:
             case MACH_MSG_TYPE_MAKE_SEND:
                 dst_e->send++;
+                d->disposition = MACH_MSG_TYPE_MOVE_SEND;
                 break;
             case MACH_MSG_TYPE_MAKE_SEND_ONCE:
                 dst_e->send_once++;
+                d->disposition = MACH_MSG_TYPE_MOVE_SEND_ONCE;
                 break;
             default:
                 break;

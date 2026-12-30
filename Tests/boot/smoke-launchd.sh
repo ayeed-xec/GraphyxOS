@@ -215,8 +215,9 @@ boot() {
 	# L2a: Mach bootstrap services. The echo service starts on its first
 	# message, survives 100 lookups, restarts with a queued message after it
 	# exits, refuses a check-in from a job that does not own it, answers
-	# malformed and short messages without dying, and restarts after its job
-	# dies holding the receive right.
+	# malformed and short messages without dying, absorbs 10,000 malformed
+	# complex messages without growing its port count or memory, and restarts
+	# after its job dies holding the receive right.
 	expect_in_order "$log" \
 		'^mach-start: sent id=4101$' \
 		'^mach-echo: got msg id=4101$' \
@@ -226,7 +227,11 @@ boot() {
 	expect_in_order "$log" '^mach-wrong: check-in refused: '
 	expect_in_order "$log" \
 		'^mach-bad: bootstrap replied -303$' \
-		'^mach-bad: bootstrap replied -304$'
+		'^mach-bad: bootstrap replied -304$' \
+		'^mach-bad: sent 10000 malformed complex messages$' \
+		'^mach-bad: launchd ports [0-9]+ -> [0-9]+$' \
+		'^mach-bad: launchd memory [0-9]+ -> [0-9]+$' \
+		'^mach-bad: launchd ports and memory stable$'
 	expect_in_order "$log" \
 		'^mach-die: died holding the port$' \
 		'^mach-die: restart got msg id=4101$' \
@@ -237,6 +242,10 @@ boot() {
 		'^mach-die: check-in failed' \
 		'^mach-die: receive failed' \
 		'^mach-wrong: check-in succeeded' \
+		'^mach-bad: launchd grew' \
+		'^mach-bad: task_for_pid failed' \
+		'^mach-bad: sentinel failed' \
+		'^mach-bad: malformed send [0-9]+ failed' \
 		'^mach: timeout waiting' \
 		'^mach-lookup: [0-9]+ lookups ok$'
 

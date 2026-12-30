@@ -19,7 +19,9 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <mach/mach.h>
+#include <mach/mach_traps.h>
 #include <mach/mig_errors.h>
+#include <mach/task_info.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
@@ -492,6 +494,89 @@ static void mach_wrong_main(void)
     mark_done("mach-wrong");
 }
 
+static mach_msg_return_t mach_send_bad_complex(mach_port_t to, mach_msg_id_t id)
+{
+    struct {
+        mach_msg_header_t head;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t desc;
+    } m;
+
+    memset(&m, 0, sizeof(m));
+    m.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX;
+    m.head.msgh_size = (mach_msg_size_t)sizeof(m);
+    m.head.msgh_remote_port = to;
+    m.head.msgh_id = id;
+    m.body.msgh_descriptor_count = 1;
+    m.desc.name = bootstrap_port;
+    m.desc.disposition = MACH_MSG_TYPE_COPY_SEND;
+    m.desc.type = MACH_MSG_PORT_DESCRIPTOR;
+    return mach_msg(&m.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, m.head.msgh_size, 0, MACH_PORT_NULL,
+                    1000, MACH_PORT_NULL);
+}
+
+static int launchd_port_count(task_t task, unsigned *count)
+{
+    mach_port_name_array_t names = NULL;
+    mach_port_type_array_t types = NULL;
+    mach_msg_type_number_t namesCnt = 0;
+    mach_msg_type_number_t typesCnt = 0;
+    kern_return_t kr;
+
+    kr = mach_port_names(task, &names, &namesCnt, &types, &typesCnt);
+    if (kr != KERN_SUCCESS) {
+        return -1;
+    }
+    *count = (unsigned)namesCnt;
+    if (names != NULL && namesCnt > 0) {
+        (void)vm_deallocate(mach_task_self(), (vm_address_t)names, namesCnt * sizeof(*names));
+    }
+    if (types != NULL && typesCnt > 0) {
+        (void)vm_deallocate(mach_task_self(), (vm_address_t)types, typesCnt * sizeof(*types));
+    }
+    return 0;
+}
+
+static int launchd_resident_bytes(task_t task, uint64_t *bytes)
+{
+    task_basic_info_64_data_t info;
+    mach_msg_type_number_t count = TASK_BASIC_INFO_64_COUNT;
+    kern_return_t kr;
+
+    memset(&info, 0, sizeof(info));
+    kr = task_info(task, TASK_BASIC_INFO_64, (task_info_t)&info, &count);
+    if (kr != KERN_SUCCESS) {
+        return -1;
+    }
+    *bytes = (uint64_t)info.resident_size;
+    return 0;
+}
+
+static int mach_bad_stats(task_t task, unsigned *ports, uint64_t *bytes)
+{
+    return launchd_port_count(task, ports) == 0 && launchd_resident_bytes(task, bytes) == 0 ? 0
+                                                                                            : -1;
+}
+
+static int mach_wait_reply_code(mach_port_t reply, kern_return_t *code)
+{
+    unsigned char buf[64];
+    mach_msg_header_t *h = (mach_msg_header_t *)(void *)buf;
+    mach_msg_return_t mr;
+
+    memset(buf, 0, sizeof(buf));
+    mr = mach_msg(h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)sizeof(buf), reply, 10000,
+                  MACH_PORT_NULL);
+    if (mr != MACH_MSG_SUCCESS) {
+        return -1;
+    }
+    *code = 0;
+    if (h->msgh_size >= sizeof(mach_msg_header_t) + sizeof(kern_return_t)) {
+        memcpy(code, buf + h->msgh_size - sizeof(kern_return_t), sizeof(*code));
+    }
+    return 0;
+}
+
 static void mach_bad_main(void)
 {
     mach_port_t reply;
@@ -526,6 +611,75 @@ static void mach_bad_main(void)
     }
     mach_expect_reply("mach-bad", reply);
     (void)mach_port_destroy(mach_task_self(), reply);
+
+    {
+        task_t ltask = MACH_PORT_NULL;
+        unsigned ports_before = 0;
+        unsigned ports_after = 0;
+        uint64_t mem_before = 0;
+        uint64_t mem_after = 0;
+        kern_return_t code = 0;
+        int sent = 0;
+        int i;
+
+        kr = task_for_pid(mach_task_self(), 1, &ltask);
+        if (kr != KERN_SUCCESS) {
+            printf("mach-bad: task_for_pid failed: %d\n", (int)kr);
+            fflush(stdout);
+            _exit(1);
+        }
+        if (mach_bad_stats(ltask, &ports_before, &mem_before) != 0) {
+            printf("mach-bad: launchd stats failed\n");
+            fflush(stdout);
+            _exit(1);
+        }
+        for (i = 0; i < 10000; i++) {
+            mach_msg_return_t mr;
+
+            while (((mr = mach_send_bad_complex(bootstrap_port, (mach_msg_id_t)(900 + (i % 50)))) ==
+                    MACH_SEND_TIMEOUT) ||
+                   mr == MACH_SEND_NO_BUFFER) {
+                (void)usleep(1000);
+            }
+            if (mr != MACH_MSG_SUCCESS) {
+                printf("mach-bad: malformed send %d failed: %d\n", i, (int)mr);
+                fflush(stdout);
+                _exit(1);
+            }
+            sent++;
+        }
+        reply = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+            printf("mach-bad: no sentinel reply port\n");
+            fflush(stdout);
+            _exit(1);
+        }
+        kr = mach_send_raw(bootstrap_port, 999, 1, reply);
+        if (kr != KERN_SUCCESS || mach_wait_reply_code(reply, &code) != 0 || code == 0) {
+            printf("mach-bad: sentinel failed: %d\n", (int)kr);
+            fflush(stdout);
+            _exit(1);
+        }
+        (void)mach_port_destroy(mach_task_self(), reply);
+        if (mach_bad_stats(ltask, &ports_after, &mem_after) != 0) {
+            printf("mach-bad: launchd stats failed\n");
+            fflush(stdout);
+            _exit(1);
+        }
+        (void)mach_port_deallocate(mach_task_self(), ltask);
+        printf("mach-bad: sent %d malformed complex messages\n", sent);
+        printf("mach-bad: launchd ports %u -> %u\n", ports_before, ports_after);
+        printf("mach-bad: launchd memory %llu -> %llu\n", (unsigned long long)mem_before,
+               (unsigned long long)mem_after);
+        fflush(stdout);
+        if (ports_after > ports_before + 8 || mem_after > mem_before + 65536) {
+            printf("mach-bad: launchd grew; FAIL\n");
+            fflush(stdout);
+            _exit(1);
+        }
+        printf("mach-bad: launchd ports and memory stable\n");
+        fflush(stdout);
+    }
     mark_done("mach-bad");
 }
 

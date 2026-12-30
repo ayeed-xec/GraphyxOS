@@ -277,7 +277,8 @@ static void test_malformed_complex_bad_size(void)
     junk.head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
     junk.head.msgh_local_port = reply;
     junk.head.msgh_id = 403;
-    junk.head.msgh_size = (mach_msg_size_t)(sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) + 8);
+    junk.head.msgh_size =
+        (mach_msg_size_t)(sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) + 8);
     junk.body.msgh_descriptor_count = 1;
     junk.desc.name = junk.head.msgh_remote_port;
     junk.desc.type = MACH_MSG_PORT_DESCRIPTOR;
@@ -298,8 +299,7 @@ static void test_reply_send_failure_releases_rights(void)
     mach_port_name_t reply;
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.r", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.r", false, false), 0, "add service");
     base_rights = mk_launchd_right_count();
     reply = mk_client_reply_port();
     send_lookup(reply, "svc.r");
@@ -341,8 +341,7 @@ static void test_alias_keeps_service_reachable(void)
     size_t rsize = 0;
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.a", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.a", false, false), 0, "add service");
     check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
     reply = mk_client_reply_port();
     send_register(reply, "alias.a", mk_client_send_right_for_launchd_name(mk_service_recv_name(1)),
@@ -384,8 +383,7 @@ static void test_oversized_message_does_not_starve_drain(void)
     int before;
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.f", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.f", false, false), 0, "add service");
     base_rights = mk_launchd_right_count();
     reply = mk_client_reply_port();
     big = malloc(70000);
@@ -459,8 +457,7 @@ static void test_stranger_check_in_after_move(void)
     size_t rsize = 0;
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.b", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.b", false, false), 0, "add service");
     check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
     reply = mk_client_reply_port();
     send_check_in(reply, "svc.b", 200);
@@ -514,8 +511,7 @@ static void test_failed_check_in_reply_keeps_child_alive(void)
     struct endpoint_action acts[4];
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.d", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.d", false, false), 0, "add service");
     check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
     base_rights = mk_launchd_right_count();
     reply = mk_client_reply_port();
@@ -537,8 +533,7 @@ static void test_lookup_happy_path(void)
     size_t rsize = 0;
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.l", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.l", false, false), 0, "add service");
     base_rights = mk_launchd_right_count();
     reply = mk_client_reply_port();
     send_lookup(reply, "svc.l");
@@ -562,8 +557,7 @@ static void test_check_in_then_job_message(void)
     struct endpoint_action acts[4];
 
     start_launchd();
-    check_int(endpoint_add_service(dom, 7, "job", true, "svc.e", false, false), 0,
-              "add service");
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.e", false, false), 0, "add service");
     check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
     reply = mk_client_reply_port();
     send_check_in(reply, "svc.e", 200);
@@ -583,6 +577,76 @@ static void test_check_in_then_job_message(void)
     }
     wake((uint32_t)endpoint_find(dom, "svc.e")->port);
     check_int(take_actions(acts, 4), 0, "no start for a checked-in service");
+    stop_launchd();
+}
+
+/* Point 1/9: a deterministic fuzzer sends real complex messages with random
+ * ids, sizes, dispositions and descriptor counts through the bootstrap port.
+ * Under ASan/UBSan it must not read outside the buffer, crash or leak a
+ * right; every message is drained and the right count returns to baseline. */
+static void test_fuzz_malformed_complex_messages(void)
+{
+    static const mach_msg_type_name_t dispos[] = {
+        MACH_MSG_TYPE_COPY_SEND,      MACH_MSG_TYPE_MAKE_SEND,      MACH_MSG_TYPE_MOVE_SEND,
+        MACH_MSG_TYPE_MAKE_SEND_ONCE, MACH_MSG_TYPE_MOVE_SEND_ONCE,
+    };
+    uint32_t seed = 0x12345678u;
+    int base;
+    int i;
+
+    start_launchd();
+    base = mk_launchd_right_count();
+    {
+        mach_port_name_t reply = mk_client_reply_port();
+        mach_port_name_t svc = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+        unsigned char rbuf[512];
+        size_t rsize;
+
+        for (i = 0; i < 5000; i++) {
+            _Alignas(8) unsigned char buf[512];
+            mach_msg_header_t *h = (mach_msg_header_t *)buf;
+            size_t size;
+
+            seed = seed * 1664525u + 1013904223u;
+            size = 40 + (seed % (sizeof(buf) - 40));
+            size = (size + 3) & ~(size_t)3;
+            memset(buf, 0, size);
+            seed = seed * 1664525u + 1013904223u;
+            h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+            if (seed & 1) {
+                h->msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+            }
+            h->msgh_remote_port = svc;
+            h->msgh_local_port = reply;
+            seed = seed * 1664525u + 1013904223u;
+            h->msgh_id = (mach_msg_id_t)(seed % 420);
+            h->msgh_size = (mach_msg_size_t)size;
+            if (h->msgh_bits & MACH_MSGH_BITS_COMPLEX) {
+                mach_msg_body_t *body = (mach_msg_body_t *)(h + 1);
+                unsigned count;
+                unsigned d;
+
+                seed = seed * 1664525u + 1013904223u;
+                count = seed % 4;
+                body->msgh_descriptor_count = count;
+                for (d = 0; d < count && 40 + (d + 1) * 12 <= size; d++) {
+                    mach_msg_port_descriptor_t *pd = (mach_msg_port_descriptor_t *)(body + 1) + d;
+
+                    seed = seed * 1664525u + 1013904223u;
+                    pd->name = (seed & 1) ? reply : svc;
+                    pd->disposition = dispos[(seed >> 1) % 5];
+                    pd->type = MACH_MSG_PORT_DESCRIPTOR;
+                }
+            }
+            (void)mk_client_send(h->msgh_remote_port, reply, buf, size);
+            wake(boot_token);
+            drain_events();
+            while (mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize) == 0) {
+            }
+        }
+        mk_client_destroy_receive(reply);
+    }
+    check_int(mk_launchd_right_count(), base, "rights after complex fuzz");
     stop_launchd();
 }
 
@@ -630,6 +694,7 @@ int main(void)
     test_stranger_check_in_after_move();
     test_dead_name_reference_is_released();
     test_failed_check_in_reply_keeps_child_alive();
+    test_fuzz_malformed_complex_messages();
 
     endpoint_domain_destroy(dom);
 

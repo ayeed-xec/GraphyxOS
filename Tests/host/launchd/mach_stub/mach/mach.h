@@ -227,7 +227,7 @@ typedef struct {
 #define MACH_RCV_TRAILER_SENDER 0x2
 #define MACH_RCV_TRAILER_NONE 0
 
-#define round_msg(x) \
+#define round_msg(x)                                                                               \
     ((mach_msg_size_t)(((x) + sizeof(mach_msg_size_t) - 1) & ~(sizeof(mach_msg_size_t) - 1)))
 
 typedef struct {
@@ -321,16 +321,17 @@ kern_return_t mach_port_construct(mach_port_t task, mach_port_options_t *options
 kern_return_t mach_port_destruct(mach_port_t task, mach_port_name_t name, int srdelta,
                                  mach_port_context_t guard);
 kern_return_t mach_port_deallocate(mach_port_t task, mach_port_name_t name);
-kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_name_t name,
-                                 mach_port_right_t right, int delta);
-kern_return_t mach_port_insert_right(mach_port_t task, mach_port_name_t name,
-                                     mach_port_t poly, mach_msg_type_name_t polyPoly);
+kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_name_t name, mach_port_right_t right,
+                                 int delta);
+kern_return_t mach_port_insert_right(mach_port_t task, mach_port_name_t name, mach_port_t poly,
+                                     mach_msg_type_name_t polyPoly);
 kern_return_t mach_port_extract_right(mach_port_t task, mach_port_name_t name,
                                       mach_msg_type_name_t msgt_name, mach_port_t *poly,
                                       mach_msg_type_name_t *polyPoly);
 kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t name,
                                              mach_msg_id_t msgid, boolean_t sync,
-                                             mach_port_name_t notify, mach_msg_type_name_t notifyPoly,
+                                             mach_port_name_t notify,
+                                             mach_msg_type_name_t notifyPoly,
                                              mach_port_t *previous);
 kern_return_t mach_port_get_attributes(mach_port_t task, mach_port_name_t name, int flavor,
                                        mach_port_info_t info, mach_port_type_number_t *count);

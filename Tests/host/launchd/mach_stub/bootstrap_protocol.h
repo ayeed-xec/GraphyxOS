@@ -9,9 +9,9 @@
 #ifndef _bootstrap_protocol_user_
 #define _bootstrap_protocol_user_
 
-#include <stdint.h>
-#include <mach/mach.h>
 #include "bootstrap_protocol_types.h"
+#include <mach/mach.h>
+#include <stdint.h>
 
 typedef struct {
     mach_msg_header_t Head;

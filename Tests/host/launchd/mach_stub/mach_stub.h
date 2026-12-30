@@ -4,10 +4,10 @@
 #ifndef LAUNCHD_MACH_STUB_H
 #define LAUNCHD_MACH_STUB_H
 
+#include <mach/mach.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
-#include <mach/mach.h>
 
 void mk_reset(void);
 int mk_launchd_right_count(void);

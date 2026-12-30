@@ -25,14 +25,14 @@ struct kevent {
 int kevent(int kq, const struct kevent *changelist, int nchanges, struct kevent *eventlist,
            int nevents, const void *timeout);
 
-#define EV_SET(kevp, a, b, c, d, e, f) \
-    do {                               \
-        (kevp)->ident = (a);           \
-        (kevp)->filter = (b);          \
-        (kevp)->flags = (c);           \
-        (kevp)->fflags = (d);          \
-        (kevp)->data = (e);            \
-        (kevp)->udata = (f);           \
+#define EV_SET(kevp, a, b, c, d, e, f)                                                             \
+    do {                                                                                           \
+        (kevp)->ident = (a);                                                                       \
+        (kevp)->filter = (b);                                                                      \
+        (kevp)->flags = (c);                                                                       \
+        (kevp)->fflags = (d);                                                                      \
+        (kevp)->data = (e);                                                                        \
+        (kevp)->udata = (f);                                                                       \
     } while (0)
 
 #endif
