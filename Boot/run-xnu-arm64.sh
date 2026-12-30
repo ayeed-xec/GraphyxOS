@@ -11,14 +11,16 @@
 #                    over hvc, group 0 reaching non-secure EL1 as FIQ, and no
 #                    ACPI tables, so AAVMF publishes the FDT the loader turns
 #                    into the Apple device tree (Boot/loader/adt-arm64.c).
-#   -cpu max -accel tcg
-#                    a CPU with the 16K granule, BTI and PAN the board needs.
+#   -cpu max -accel tcg,thread=multi
+#                    a CPU with the 16K granule, BTI and PAN the board needs,
+#                    and a host thread for each: one for all hides races.
 #
 # QEMU before 8.2.7, and 9.0 before 9.0.3, reads the offset of LDAPUR and STLUR
 # as unsigned: programs run, and compute wrong results. It is refused here.
 #
 # Same options and outputs as run-xnu.sh, with --aavmf-dir in place of
-# --ovmf-dir. QEMU_ARGS adds QEMU options for debugging (-d int, -s).
+# --ovmf-dir. --dtb gives the firmware FILE as the machine's device tree, which
+# says what processors there are, whatever --smp made. QEMU_ARGS adds QEMU options for debugging (-d int, -s).
 set -euo pipefail
 set -C
 
@@ -30,10 +32,11 @@ NIC=0
 TRUSTCACHE=""
 OUT=""
 LOADER=""
+DTB=""
 # -noprogress: the machine has no framebuffer, and with a 0x0 display
 # pe_init.c's progress-indicator placement asserts (*delta >= 0) on DEVELOPMENT.
 # ml-timeout-global-scale: the DEVELOPMENT kernel panics when one interrupt takes
-# longer than Apple's hardware allows (13.6 ms); emulation on a busy host exceeds
+# longer than Apple's hardware allows (35.5 ms); emulation on a busy host exceeds
 # that, so the limits are stretched by the kernel's own factor, not turned off.
 BOOT_ARGS="debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20"
 CPU=max
@@ -47,7 +50,7 @@ usage() {
 	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
-	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
+	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
 	exit 2
 }
@@ -66,6 +69,7 @@ while [[ $# -gt 0 ]]; do
 	--cpu) CPU="$2" ;;
 	--mem) MEM="$2" ;;
 	--smp) SMP="$2" ;;
+	--dtb) DTB="$2" ;;
 	--timeout) TIMEOUT="$2" ;;
 	--until) UNTIL="$2" ;;
 	--aavmf-dir) AAVMF_DIR="$2" ;;
@@ -89,13 +93,6 @@ if ((release < 80207 || (release >= 90000 && release < 90003))); then
 		"use 8.2.7 or later (Tools/ci/Containerfile builds it)" >&2
 	exit 1
 fi
-# The VIRTBOARD board brings up the boot CPU only: the device tree carries one
-# cpu node, the GIC CPU interface is set up on that CPU alone and CPU_OFF is
-# not wired, so a second CPU would be left half started.
-[[ "$SMP" = 1 ]] || {
-	echo "run-xnu-arm64.sh: --smp $SMP: the VIRTBOARD board boots one CPU only (--smp 1)" >&2
-	exit 2
-}
 [[ -f "$KERNEL" ]] || {
 	echo "run-xnu-arm64.sh: no kernel at $KERNEL" >&2
 	exit 2
@@ -109,6 +106,14 @@ if [[ -n "$RAMDISK" ]]; then
 	*" rd="*) ;;
 	*) BOOT_ARGS="$BOOT_ARGS rd=md0" ;;
 	esac
+fi
+dtb_opt=()
+if [[ -n "$DTB" ]]; then
+	[[ -f "$DTB" ]] || {
+		echo "run-xnu-arm64.sh: no device tree at $DTB" >&2
+		exit 2
+	}
+	dtb_opt=(-dtb "$DTB")
 fi
 if [[ -n "$TRUSTCACHE" && ! -f "$TRUSTCACHE" ]]; then
 	echo "run-xnu-arm64.sh: no trust cache at $TRUSTCACHE" >&2
@@ -199,7 +204,7 @@ echo "run-xnu-arm64.sh: serial log $LOG"
 
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
-	-accel tcg \
+	-accel tcg,thread=multi \
 	-cpu "$CPU" \
 	-smp "$SMP" \
 	-m "$MEM" \
@@ -213,6 +218,7 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
 	-device virtio-blk-device,drive=hd0 \
 	-device virtio-rng-device \
+	"${dtb_opt[@]}" \
 	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" \
 	"${nic_opt[@]}" &
