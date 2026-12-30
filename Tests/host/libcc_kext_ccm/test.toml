@@ -9,4 +9,4 @@
 name = "libcc_kext_ccm"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_ccm: 62 passed, 0 failed"
+expect = "libcc_kext_ccm: 66 passed, 0 failed"

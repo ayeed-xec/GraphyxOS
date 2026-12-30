@@ -15,10 +15,11 @@
 #ifndef _CORECRYPTO_CCMODE_H_
 #define _CORECRYPTO_CCMODE_H_
 
-#include <corecrypto/ccaes.h>         /* ccmode_ecb, ccmode_cbc, ccmode_ctr */
+#include <corecrypto/ccaes.h>         /* the AES modes of SP 800-38A */
 #include <corecrypto/ccccm.h>         /* ccmode_ccm */
 #include <corecrypto/ccgcm.h>         /* ccmode_gcm, ccgcm_ctx */
 #include <corecrypto/ccmode_compat.h> /* the DES mode accessors, ccgcm_init_with_iv */
+#include <corecrypto/ccmode_impl.h>   /* the mode structures */
 #include <corecrypto/ccpad.h>         /* ccpad_cts3 */
 #include <corecrypto/ccwrap.h>        /* ccmode_kw */
 #include <corecrypto/ccxts.h>         /* ccmode_xts */
@@ -66,21 +67,15 @@ typedef cccbc_iv *cccbc_iv_t;
 #define ccecb_ctx_decl(_size_, _name_) cc_ctx_decl_vla(ccecb_ctx, (_size_), _name_)
 #define cccbc_ctx_n(_size_) cc_ctx_n(cccbc_ctx, (_size_))
 #define cccbc_ctx_decl(_size_, _name_) cc_ctx_decl_vla(cccbc_ctx, (_size_), _name_)
-/* CTR's context carries the key schedule plus one keystream block and the
- * position inside it, so it is its own structure rather than the CBC one. */
-#define ccctr_ctx_decl(_size_, _name_) cc_ctx_decl_vla(struct ccaes_ctr_ctx *, (_size_), _name_)
+#define cccfb_ctx_decl(_size_, _name_) cc_ctx_decl_vla(cccfb_ctx, (_size_), _name_)
+#define cccfb8_ctx_decl(_size_, _name_) cc_ctx_decl_vla(cccfb8_ctx, (_size_), _name_)
+#define ccctr_ctx_decl(_size_, _name_) cc_ctx_decl_vla(ccctr_ctx, (_size_), _name_)
+#define ccofb_ctx_decl(_size_, _name_) cc_ctx_decl_vla(ccofb_ctx, (_size_), _name_)
 #define cccbc_ctx_clear(_size_, _name_) cc_clear((_size_), (_name_))
 /* Apple's contract: `cccbc_iv_n` is the IV length in bytes, read from the mode
  * the caller already holds, and `cccbc_iv_decl` takes that length. */
 #define cccbc_iv_n(_mode_) ((_mode_)->block_size)
 #define cccbc_iv_decl(_size_, _name_) cc_ctx_decl_vla(cccbc_iv, (_size_), _name_)
-/* CTR sizes its context and its counter block through the mode, as ECB and CBC
- * do; Apple's callers name these three the same way. */
-#define ccctr_context_size(_mode_) ((_mode_)->size)
-#define ccctr_block_size(_mode_) ((_mode_)->block_size)
-#define ccctr_iv_n(_mode_) ((_mode_)->block_size)
-#define ccctr_iv_decl(_size_, _name_) cc_ctx_decl_vla(cccbc_iv, (_size_), _name_)
-
 /*
  * The size accessors callers put their allocations and the IV length through.
  * Each reads the field the mode structure already carries, so a mode's own
@@ -90,6 +85,14 @@ typedef cccbc_iv *cccbc_iv_t;
 #define ccecb_context_size(_mode_) ((_mode_)->size)
 #define cccbc_block_size(_mode_) ((_mode_)->block_size)
 #define cccbc_context_size(_mode_) ((_mode_)->size)
+#define cccfb_context_size(_mode_) ((_mode_)->size)
+#define cccfb_block_size(_mode_) ((_mode_)->block_size)
+#define cccfb8_context_size(_mode_) ((_mode_)->size)
+#define cccfb8_block_size(_mode_) ((_mode_)->block_size)
+#define ccctr_context_size(_mode_) ((_mode_)->size)
+#define ccctr_block_size(_mode_) ((_mode_)->block_size)
+#define ccofb_context_size(_mode_) ((_mode_)->size)
+#define ccofb_block_size(_mode_) ((_mode_)->block_size)
 #define cccbc_iv_clear(_size_, _name_) cc_clear((_size_), (_name_))
 
 #endif /* _CORECRYPTO_CCMODE_H_ */

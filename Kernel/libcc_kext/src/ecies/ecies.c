@@ -5,9 +5,8 @@
  * The P-256 ECIES. The KEM is our flat ccp256 API, the KDF is HKDF-SHA256
  * over Z (the 32-byte ECDH output) concatenated with the ephemeral public
  * key (so the key never depends on a replayable Z alone), and the DEM is
- * AES-128-GCM with a zero nonce and the MAC key fed as associated data —
- * the tags are never compared implicitly; ccgcm_finalize computes into the
- * composite and the decryptor constant-time-compares.
+ * AES-128-GCM with a zero nonce and the MAC key fed as associated data. A
+ * composite whose tag does not match leaves no plaintext behind.
  */
 
 #include <corecrypto/ccaes.h>
@@ -92,17 +91,10 @@ int ccecies_encrypt_gcm(const unsigned char pub[CCEC_P256_PUBKEY_NBYTES], struct
     }
 
     memcpy(out + plaintext_nbytes + CCECIES_TAG_NBYTES, eph_pub, CCECIES_EPHEM_NBYTES);
-    {
-        const struct ccmode_gcm *m = ccaes_gcm_encrypt_mode();
-        ccgcm_ctx_decl(m, ctx);
-
-        if (ccgcm_init(m, ctx, 16, kE) != 0 ||
-            ccgcm_set_iv(m, ctx, sizeof zero_nonce, zero_nonce) != 0 ||
-            ccgcm_aad(m, ctx, 16, kM) != 0 ||
-            ccgcm_update(m, ctx, plaintext_nbytes, plaintext, out) != 0 ||
-            ccgcm_finalize(m, ctx, CCECIES_TAG_NBYTES, out + plaintext_nbytes) != 0) {
-            goto out;
-        }
+    if (ccgcm_one_shot(ccaes_gcm_encrypt_mode(), sizeof kE, kE, sizeof zero_nonce, zero_nonce,
+                       sizeof kM, kM, plaintext_nbytes, plaintext, out, CCECIES_TAG_NBYTES,
+                       out + plaintext_nbytes) != 0) {
+        goto out;
     }
     rc = 0;
 
@@ -121,12 +113,11 @@ int ccecies_decrypt_gcm(const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
                         const void *ciphertext, size_t plaintext_nbytes, void *plaintext)
 {
     const unsigned char *in = ciphertext;
-    const unsigned char *tag = in + plaintext_nbytes;
     const unsigned char *ephem = in + plaintext_nbytes + CCECIES_TAG_NBYTES;
     unsigned char z[32];
     unsigned char kE[16];
     unsigned char kM[16];
-    unsigned char check[CCECIES_TAG_NBYTES];
+    unsigned char tag[CCECIES_TAG_NBYTES];
     int rc = -1;
 
     if (priv == NULL || ciphertext == NULL || plaintext == NULL ||
@@ -136,19 +127,9 @@ int ccecies_decrypt_gcm(const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
     if (ccp256_ecdh(z, ephem, priv) != 0 || derive_keys(z, ephem, salt, salt_nbytes, kE, kM) != 0) {
         goto out;
     }
-    {
-        const struct ccmode_gcm *m = ccaes_gcm_decrypt_mode();
-        ccgcm_ctx_decl(m, ctx);
-
-        if (ccgcm_init(m, ctx, 16, kE) != 0 ||
-            ccgcm_set_iv(m, ctx, sizeof zero_nonce, zero_nonce) != 0 ||
-            ccgcm_aad(m, ctx, 16, kM) != 0 ||
-            ccgcm_update(m, ctx, plaintext_nbytes, in, plaintext) != 0 ||
-            ccgcm_finalize(m, ctx, sizeof check, check) != 0) {
-            goto out;
-        }
-    }
-    if (cc_cmp_safe(CCECIES_TAG_NBYTES, check, tag) != 0) {
+    cc_memcpy(tag, in + plaintext_nbytes, sizeof tag);
+    if (ccgcm_one_shot(ccaes_gcm_decrypt_mode(), sizeof kE, kE, sizeof zero_nonce, zero_nonce,
+                       sizeof kM, kM, plaintext_nbytes, in, plaintext, sizeof tag, tag) != 0) {
         goto out;
     }
     rc = 0;
@@ -157,7 +138,6 @@ out:
     cc_clear(sizeof z, z);
     cc_clear(sizeof kE, kE);
     cc_clear(sizeof kM, kM);
-    cc_clear(sizeof check, check);
 
     return rc;
 }

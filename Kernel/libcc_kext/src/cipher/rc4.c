@@ -15,7 +15,8 @@ static int rc4_init(const struct ccrc4_info *info, struct ccrc4_ctx *ctx, size_t
     const uint8_t *k = key;
 
     (void)info;
-    if (key_len == 0 || key_len > 256) {
+    /* The schedule reads 256 bytes of a longer key. CommonCryptor.h allows 512. */
+    if (key_len == 0) {
         return -1;
     }
     for (int i = 0; i < 256; i++) {

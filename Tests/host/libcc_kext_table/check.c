@@ -147,8 +147,8 @@ static void check_des_cbc(void)
     const struct ccmode_cbc *dec = ccdes_cbc_decrypt_mode();
 
     CHECK(enc->init(enc, &ctx, sizeof(key), key) == 0);
-    enc->set_iv(enc, iv, iv0);
-    enc->crypt(enc, &ctx, iv, 2, plain, out);
+    cccbc_set_iv(enc, iv, iv0);
+    enc->cbc(&ctx, iv, 2, plain, out);
 
     memcpy(div, iv0, sizeof(div));
     ccdes_cbc_encrypt(&ctx, div, 2, plain, direct);
@@ -156,8 +156,8 @@ static void check_des_cbc(void)
     CHECK(memcmp(iv, div, sizeof(iv)) == 0);
 
     CHECK(dec->init(dec, &ctx, sizeof(key), key) == 0);
-    dec->set_iv(dec, iv, iv0);
-    dec->crypt(dec, &ctx, iv, 2, out, back);
+    cccbc_set_iv(dec, iv, iv0);
+    dec->cbc(&ctx, iv, 2, out, back);
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 }
 
@@ -192,43 +192,176 @@ static void check_tdes(void)
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 
     CHECK(cbc_enc->init(cbc_enc, &ctx, sizeof(key), key) == 0);
-    cbc_enc->set_iv(cbc_enc, iv, iv0);
-    cbc_enc->crypt(cbc_enc, &ctx, iv, 2, plain, out);
+    cccbc_set_iv(cbc_enc, iv, iv0);
+    cbc_enc->cbc(&ctx, iv, 2, plain, out);
     CHECK(cbc_dec->init(cbc_dec, &ctx, sizeof(key), key) == 0);
-    cbc_dec->set_iv(cbc_dec, iv, iv0);
-    cbc_dec->crypt(cbc_dec, &ctx, iv, 2, out, back);
+    cccbc_set_iv(cbc_dec, iv, iv0);
+    cbc_dec->cbc(&ctx, iv, 2, out, back);
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 
     CHECK(ecb_enc->init(ecb_enc, &ctx, CCDES_KEY_SIZE, plain) != 0);
+}
+
+/* A nonce buffer of the caller's 12 bytes, with bytes after it that no call may
+ * touch: esp_rijndael.c passes `unsigned char nonce[12]`. */
+struct guarded_nonce {
+    unsigned char iv[CCGCM_IV_SIZE];
+    unsigned char guard[8];
+};
+
+static const unsigned char gcm_key[16] = {0};
+static const unsigned char gcm_iv[CCGCM_IV_SIZE] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                                    0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b};
+
+static int guard_kept(const struct guarded_nonce *nonce)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(nonce->guard); i++) {
+        if (nonce->guard[i] != 0x5a) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* inc_iv is refused, writes nothing, and leaves no message to encrypt into. */
+static void refused(const struct ccmode_gcm *mode, struct ccgcm_ctx *ctx)
+{
+    struct guarded_nonce nonce, before;
+    unsigned char byte = 0;
+
+    memset(&nonce, 0x5a, sizeof(nonce));
+    before = nonce;
+    CHECK(ccgcm_inc_iv(mode, ctx, nonce.iv) != 0);
+    CHECK(memcmp(&nonce, &before, sizeof(nonce)) == 0);
+    CHECK(mode->gcm(ctx, 1, &byte, &byte) != 0);
 }
 
 static void check_gcm(void)
 {
     const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
     const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
-    const unsigned char key[16] = {0};
-    const unsigned char iv0[12] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
-                                   0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b};
-    unsigned char nonce[CCAES_BLOCK_SIZE];
-    unsigned char tag[CCGCM_TAG_SIZE];
+    const unsigned char next[CCGCM_IV_SIZE] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                                               0x06, 0x07, 0x08, 0x09, 0x0a, 0x0c};
+    const unsigned char text[20] = {1, 2, 3};
+    unsigned char out[20], want[20];
+    unsigned char tag[CCGCM_TAG_SIZE], want_tag[CCGCM_TAG_SIZE];
+    struct guarded_nonce nonce;
     struct ccgcm_ctx ctx;
-    size_t i;
-    int nonzero = 0;
 
     CHECK(enc != NULL);
     CHECK(dec != NULL);
     CHECK(enc != dec);
 
-    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(key), key, iv0) == 0);
-    CHECK(ccgcm_inc_iv(enc, &ctx, nonce) == 0);
-    CHECK(memcmp(nonce, iv0, 12) == 0);
-    CHECK(nonce[12] == 0 && nonce[13] == 0 && nonce[14] == 0 && nonce[15] == 2);
-
+    /* The message is the one set_iv would start under the IV handed out. */
+    memset(&nonce, 0x5a, sizeof(nonce));
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, gcm_iv) == 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(memcmp(nonce.iv, next, sizeof(next)) == 0);
+    CHECK(guard_kept(&nonce));
+    CHECK(enc->gcm(&ctx, sizeof(text), text, out) == 0);
     CHECK(enc->finalize(enc, &ctx, sizeof(tag), tag) == 0);
-    for (i = 0; i < sizeof(tag); i++) {
-        nonzero |= tag[i];
+    CHECK(ccgcm_one_shot(enc, sizeof(gcm_key), gcm_key, sizeof(next), next, 0, NULL, sizeof(text),
+                         text, want, sizeof(want_tag), want_tag) == 0);
+    CHECK(memcmp(out, want, sizeof(out)) == 0);
+    CHECK(memcmp(tag, want_tag, sizeof(tag)) == 0);
+}
+
+/* The last eight bytes are one big-endian number; the first four are fixed. */
+static void check_gcm_iv_carry(void)
+{
+    static const struct {
+        unsigned char iv[CCGCM_IV_SIZE];
+        unsigned char next[CCGCM_IV_SIZE];
+    } cases[] = {
+        {{1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0xff}, {1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 1, 0}},
+        {{1, 2, 3, 4, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff}, {1, 2, 3, 4, 0, 0, 0, 1, 0, 0, 0, 0}},
+        {{1, 2, 3, 4, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+         {1, 2, 3, 4, 0x80, 0, 0, 0, 0, 0, 0, 0}},
+        {{1, 2, 3, 4, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+         {1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0}},
+        {{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+         {0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0}},
+    };
+    const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
+    struct guarded_nonce nonce;
+    struct ccgcm_ctx ctx;
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(&nonce, 0x5a, sizeof(nonce));
+        CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, cases[i].iv) == 0);
+        CHECK(enc->reset(enc, &ctx) == 0);
+        CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+        CHECK(memcmp(nonce.iv, cases[i].next, sizeof(nonce.iv)) == 0);
+        CHECK(guard_kept(&nonce));
     }
-    CHECK(nonzero != 0);
+}
+
+/* When inc_iv must not hand out an IV, and when a message has none. */
+static void check_gcm_iv_refusals(void)
+{
+    const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
+    const unsigned char other_key[16] = {1};
+    const unsigned char first[CCGCM_IV_SIZE] = {9, 9, 9, 9, 0, 0, 0, 0, 0, 0, 0, 5};
+    unsigned char byte = 0, tag[CCGCM_TAG_SIZE];
+    struct guarded_nonce nonce;
+    struct ccgcm_ctx ctx;
+
+    memset(&nonce, 0x5a, sizeof(nonce));
+
+    /* No init_with_iv: a plain init, and an IV of the caller's own. */
+    CHECK(enc->init(enc, &ctx, sizeof(gcm_key), gcm_key) == 0);
+    refused(enc, &ctx);
+    CHECK(enc->set_iv(enc, &ctx, sizeof(gcm_iv), gcm_iv) == 0);
+    refused(enc, &ctx);
+
+    /* reset and finalize end the message, not the sequence. */
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, first) == 0);
+    CHECK(enc->reset(enc, &ctx) == 0);
+    CHECK(enc->aad(enc, &ctx, 1, &byte) != 0);
+    CHECK(enc->gcm(&ctx, 1, &byte, &byte) != 0);
+    CHECK(enc->finalize(enc, &ctx, sizeof(tag), tag) != 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(nonce.iv[11] == 6);
+    CHECK(enc->finalize(enc, &ctx, sizeof(tag), tag) == 0);
+    CHECK(enc->gcm(&ctx, 1, &byte, &byte) != 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(nonce.iv[11] == 7);
+
+    /* A set_iv that is refused changes nothing; one that is taken ends the
+     * sequence, since the two could meet on one IV. */
+    CHECK(enc->set_iv(enc, &ctx, 0, gcm_iv) != 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(nonce.iv[11] == 8);
+    CHECK(enc->set_iv(enc, &ctx, sizeof(gcm_iv), gcm_iv) == 0);
+    refused(enc, &ctx);
+
+    /* A new key starts its own sequence, or none. */
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, gcm_iv) == 0);
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(other_key), other_key, first) == 0);
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(memcmp(nonce.iv, first, 11) == 0 && nonce.iv[11] == 6);
+    CHECK(enc->init(enc, &ctx, sizeof(other_key), other_key) == 0);
+    refused(enc, &ctx);
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, first) == 0);
+    CHECK(ccgcm_init_with_iv(enc, &ctx, 15, gcm_key, first) != 0);
+    refused(enc, &ctx);
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, NULL) != 0);
+    refused(enc, &ctx);
+    CHECK(guard_kept(&nonce));
+
+    /* 2^64 - 1 IVs after the first one, the next would be the first again. The
+     * test moves the last IV on, as nobody can wait for it. */
+    CHECK(ccgcm_init_with_iv(enc, &ctx, sizeof(gcm_key), gcm_key, first) == 0);
+    ctx.iv[11] = 3;
+    CHECK(ccgcm_inc_iv(enc, &ctx, nonce.iv) == 0);
+    CHECK(nonce.iv[11] == 4);
+    refused(enc, &ctx);
+    refused(enc, &ctx);
+    CHECK(enc->reset(enc, &ctx) == 0);
+    refused(enc, &ctx);
 }
 
 int main(void)
@@ -238,6 +371,8 @@ int main(void)
     check_des_cbc();
     check_tdes();
     check_gcm();
+    check_gcm_iv_carry();
+    check_gcm_iv_refusals();
 
     printf("libcc_kext_table: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;

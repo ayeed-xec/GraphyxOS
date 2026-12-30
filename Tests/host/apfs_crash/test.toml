@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Power cuts of the APFS writer: every write lost, kept and torn between two barriers, cuts one
+# after the other, and Apple's fsck_apfs and mount on a sample of the disks.
+name   = "apfs_crash"
+kind   = "script"
+run    = "bash run.sh"
+expect = "apfs_crash: all checks passed"

@@ -5208,6 +5208,55 @@ unfinished writes lost or torn, and lets every read, write, barrier and allocati
 8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
 when their control mounts. This replaces the images with empty commits only of ADR-213.
 
+### ADR-215 — APFS power cuts: what the tests take for granted and what they demand
+
+**Accepted (2026-12-29).** `Tests/host/apfs_crash` cuts the power at every barrier of the writer
+(test plan, section 3).
+
+*The disk.* What was written before the last barrier is there. Of what came after it any part is,
+in any order, in sectors of 512 bytes; a sector that was being written can hold anything.
+
+*The demand.*
+
+- Every such disk holds one whole checkpoint: the last one whose commit returned or, once its
+  superblock was on the way, the next. There is no third state, and **no fallback**: a superblock
+  with a good checksum has everything below it, because the barrier comes first. A fallback after
+  a power cut would be a fault of the writer.
+- `inspect.c` decides that, with a parser of its own. Every block that the space manager calls
+  allocated is referred to exactly once, by a tree, an extent or a free queue, and all others are
+  free. It says the same of the fixtures that macOS made. The library's reader and writer then
+  have to open the same checkpoint and go on; the next cut starts from what the last one left.
+- A disk that ignores barriers is the control: there the inspection has to find the damage.
+- On macOS, `fsck_apfs -n` and a mount judge a sample of the cut disks, and of the same disks
+  after four more transactions.
+
+*What it found.*
+
+- A superblock that was torn could come back. After the cut the writer used its transaction id, its
+  blocks and its place in the ring again. If that commit's superblock was torn too, and brought
+  just the sectors that the first one had missed, the first was whole again, with a good checksum,
+  over blocks that now held something else. So the first transaction after an open clears every
+  superblock in the ring that is newer than the checkpoint, and waits for a barrier, before a
+  block is used again. A cut while it does so is harmless: what the torn one needs is still there.
+  This is our choice; what macOS does here is **unknown**.
+- That barrier comes even when there was nothing to clear. If the barrier behind a superblock
+  fails and the container is opened again (ADR-212), the disk may read the superblock back and
+  still lose it. The checkpoint before it is then the one that counts, so none of its blocks may be
+  used again before a barrier has worked. (Found in review, with the next one.)
+- A superblock with a wrong checksum is passed over without being counted, because a power cut can
+  tear one. With two or three of them damaged the writer went on from a checkpoint whose blocks
+  were in use again, though it promises to go back no more than one. It now refuses when any
+  superblock or map in the ring is newer than the next transaction: that one was begun, so the
+  one before it had been committed. All fixtures number their checkpoints without gaps.
+- The root of a tree kept an old node count when a longer value in place of another split a leaf
+  below a middle node: `wr_finish_root` did not look at the count when it decided whether the root
+  had to be written.
+
+*Open.* When a disk does not keep to barriers, the library opens most of the broken checkpoints,
+because it verifies the checkpoint's own objects and not the trees. macOS reads every node of the
+file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
+the mount (P4).
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
@@ -6690,6 +6739,380 @@ The functions that macOS exports are functions here and not only inline: a progr
 already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
 `NSIntersectionRect` and `NSStringFromRect`, are of F1b.
 
+### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
+
+**Accepted (2026-12-29).** Extends ADR-66 and ADR-67.
+
+*Context.* The CI floors in `Tests/host/libcc_kext_bench/floors.txt` only bound the
+slowest runs: AES-256-GCM 0.30, SHA-512 0.44, AES-256-ECB blockwise 0.57,
+ChaCha20-Poly1305 0.65, MD5 0.66, AES-128-ECB blockwise 0.73, SHA-256 / SHA-1 /
+AES-CBC 0.86–0.87 of OpenSSL. The target is 0.90 of OpenSSL on every row except MD5.
+
+*Measurement host.* 12th Gen Intel Core i9-12900H, TSC 2.918 GHz; features reported by
+CPUID: AES-NI, PCLMULQDQ, SSSE3, SHA-NI, AVX2, BMI2, VAES (256-bit),
+VPCLMULQDQ (256-bit); **no** AVX-512F/VL/BW and **no** SHA-512 instructions (leaf 7
+subleaf 1 EAX bit 0 is 0). Reference: OpenSSL 3.0.16 (`libcrypto-3.dll` shipped with
+Python 3.12). Method: the same kext sources built with MSVC `/arch:AVX2` (the repo's
+host suites need clang, which is not installed on this machine), 5 concurrent
+processes, median of 5, 65536-byte buffers, TSC cycles per byte and ratio to OpenSSL
+timed in the same process.
+
+| row | before | after | floor |
+| --- | --- | --- | --- |
+| AES-256-GCM (VAES256) | 1.466 | 1.490 | 0.30 |
+| AES-256-GCM (AES-NI + PCLMUL only) | 0.286 | 0.88–0.97 (noisy runs) | 0.30 |
+| ChaCha20-Poly1305 | 0.936 | 0.95–0.98 | 0.65 |
+| ChaCha20 | 0.883 | 0.89–0.93 | — |
+| SHA-512 | 0.838 | 0.84–0.86 | 0.44 |
+| SHA-256, SHA-1, AES-CBC, HMAC-SHA256 | 0.99–1.04 | 0.97–1.03 | 0.86–0.87 |
+| AES-128 / AES-256 ECB blockwise | 3.16 / 2.17 | 3.2 / 2.4 | 0.73 / 0.57 |
+| MD5 (excluded from the target) | 0.80 | 0.79 | 0.66 |
+
+*Decision.* Close the gaps in kernel code with the repository's existing shape: one
+translation unit per accelerated kernel under `src/arch/x86_64/`, target attributes on
+a `-Wall -Werror` C build, portable code unchanged as the oracle and the fallback.
+No hand-written assembly: it cannot be reviewed or tested on this machine.
+
+*Rejected:* perlasm/OpenSSL-style assembly (maintenance and licensing review cost);
+lifting OpenSSL or Apple code (forbidden by the project's rule); one monolithic
+"fast crypto" file (breaks the per-kernel feature gate of ADR-67).
+
+*Consequences.* Two rows remain under 0.90 on this host: SHA-512 (ADR-333) and
+ChaCha20 (0.89–0.93, ADR-334). Both have explained causes and follow-up work.
+
+### ADR-331 — AES-GCM: one fused pass over eight blocks with AES-NI and PCLMULQDQ
+
+**Accepted (2026-12-29).**
+
+*Context.* Without AVX-512 the only wide path was `aes_vaes.c`'s 256-bit VAES
+kernel; when VAES or VPCLMULQDQ is absent (or disabled) GCM fell to a separate
+AES counter pass and a GHASH pass, measured at 0.29 of OpenSSL on this host.
+
+*Decision.* New unit `Kernel/libcc_kext/src/arch/x86_64/gcm_ni.c`, exported as the
+internal weak symbol `ccaes_ni_gcm_blocks` beside `ccaes_vaes256_gcm_blocks`, called
+from `ni_gcm_blocks()` in `src/modes/aes_ni.c`. Contract, mirrored from the VAES
+kernel: returns -1 when the batch has fewer than 8 blocks or the 32-bit counter
+would wrap; consumes counters c+1..c+n; returns y and the last block's keystream.
+Per group of 8 blocks: the counters are loaded once and incremented in lane 3, each
+block is encrypted in registers with AESENC, XORed into the data and absorbed into
+an 8-term carry-less sum against the precomputed powers H..H^8, then reduced once
+with the GHASH reduction polynomial. The value
+hashed is the ciphertext, taken from the register that holds it and never read back from
+memory, so a call whose input and output are the same buffer is safe both ways. Tail blocks
+and the counter-wrap fallback use the existing single-block AES + `mul128` path.
+
+*Alternatives considered.* Four-bit or eight-bit GHASH tables (rejected already in
+ADR-66, and they index memory by secret-derived data); Karatsuba aggregation of the
+8 products (fewer multiplies, more temporaries; the schoolbook form measured
+0.62 TSC cycles/byte in isolation and keeps every step branch-free); a separate
+pass where GHASH runs ahead of AES (more memory traffic, no gain).
+
+*Consequences.* GCM stays at 1.48–1.50 with VAES256 on this host and reaches
+0.88–0.97 without it (previously 0.29). `h`, `y`, powers and round keys live in
+stack arrays and are wiped with `cc_clear`.
+
+### ADR-332 — One path selected from CPUID and XCR0; every path switchable off at run time
+
+**Accepted (2026-12-29).**
+
+*Decision.* All selection stays in `src/cpu/` and the `cc_cpu_has()` seam (ADR-67).
+The feature word is computed once (atomic double-check in
+`cc_cpu_features()`), from CPUID leaves and from XCR0: an AVX2/VAES/VPCLMUL bit is
+reported only when the OS has enabled the YMM state. `cc_cpu_has()` tests one bit, so
+callers test each bit separately (`cc_cpu_has` returns "any of").
+The GCM dispatcher requires VAES256 + VPCLMUL + AVX2 for the wide kernel, else
+AES + CLMUL + SSSE3 for the fused AES-NI kernel, else -1 (portable). The SHA-512
+dispatcher requires AVX2 and BMI2. Hosted builds keep the kill switches: `CC_NO_ACCEL=1`
+and `CC_CPU_DISABLE=<name>,...` with one name per facility. The digest differential suite loops over the feature list (now including
+`bmi2`).
+
+*Trade-off.* Probing once means `CC_CPU_DISABLE` must be set before the first
+crypto call — each test process sets it in its environment. The alternative
+(probing per call) would cost a CPUID on every small message.
+
+*Consequences.* Every new path is reachable and disableable on one machine; the
+run-time off switch is hosted-only and cannot be read by a kernel build.
+
+### ADR-333 — SHA-512: AVX2 message schedule improved; the SHA-512 instructions deferred
+
+**Accepted (2026-12-29).**
+
+*Context.* SHA-512 was 0.838 of OpenSSL. OpenSSL 3.0.16 on this host uses its
+hand-written AVX2 assembly (no SHA512-ISA on this CPU) at about 3.9–4.3 TSC
+cycles/byte.
+
+*Decision.* Keep the two-block AVX2 kernel in `src/digest/sha2.c` (target
+`avx2,bmi2`, message schedule in 128-bit lanes, W+K precomputed to stack), and
+shrink its cost: ROR64(x,8) in the schedule becomes one PSHUFB with a constant mask;
+the round loop is split so the first block runs its 80 rounds while the schedule is
+still being produced, then the second block's 80 rounds run from the finished table.
+There is no kernel for the SHA-512 instructions, and the probe does not report them: this
+host cannot execute them, so a kernel written from the manual could not be run once.
+
+*Result.* 4.60 → 4.29–4.57 TSC cycles/byte, ratio 0.84–0.86. The remaining gap is
+attributed to the compiler, not the algorithm: MSVC has no RORX and emits 3 `mov` +
+`ror` per Σ function (about 20 moves per round; 319 `mov` against 144 `ror` in the
+unrolled loop body). The target attribute carries `bmi2`, so clang (the CI compiler)
+should emit RORX and fewer moves — **unverified here**, because no clang is
+installed. The CI floor 0.44 is far below the local ratio; CI runners with
+SHA512-ISA will be faster still on the OpenSSL side.
+
+*Deferred.* A `VSHA512RNDS2`/`VSHA512MSG1`/`VSHA512MSG2` kernel, to be written and
+tested on a host that has the instructions, or under Intel SDE, with its own feature bit
+and kill name. The instructions are VEX-encoded and need the YMM state, not AVX-512.
+
+*Alternatives considered.* Interleaving two scalar blocks for ILP — 16 live state
+words do not fit the 16 general registers, so spills would cost more than the ILP
+gains; hand-written assembly; AVX-512 vectorised rounds (no AVX-512 on this host).
+
+### ADR-334 — ChaCha20: SSSE3 four-block kernel on named registers, AVX2 eight-block path
+
+**Accepted (2026-12-29).**
+
+*Decision.* `chacha20_blocks4` (`src/modes/chacha20.c`) is rewritten as an explicit
+SSSE3 target function: sixteen named `__m128i` state words, PSHUFB byte rotates for
+16 and 8, shift-or for 12 and 7, and the four output blocks transposed and written
+without a per-block branch. The AVX2 eight-block kernel keeps its vertical layout;
+its output loop hoists the `in != NULL` test out of the eight-block loop, so the
+copy-XOR path is straight-line. No table is indexed by key or data; the only lookup
+table holds the two fixed rotate masks.
+
+*Result.* ChaCha20-Poly1305 0.94 → 0.95–0.98, ChaCha20 0.88 → 0.89–0.93 (the 5-process
+median moves between runs; the eight-block kernel alone measures 0.97–1.00 TSC
+cycles/byte, and OpenSSL's is about 0.87). The remaining ~10% on ChaCha20 is the
+compiler's register allocation under 16-live-register pressure: MSVC's loop body has
+128 vector ALU instructions plus 16 mask loads and ~19 spills/reloads per double
+round. OpenSSL's hand-written AVX2 body has no spills. With AVX2 disabled the
+SSSE3 path drops to 0.5 of OpenSSL (OpenSSL still uses its own AVX2), which is the
+expected fallback cost; correctness is unaffected.
+
+*Rejected:* rotating lanes through a 4-register "row" layout (fewer live registers
+but 3 shuffle/undo pairs per half round and only 1–2 independent chains: latency
+bound).
+
+### ADR-335 — AES-ECB and AES-CBC: measured, nothing to change
+
+**Accepted (2026-12-29).** AES-128 / AES-256 ECB blockwise already measure 3.2×
+and 2.4× OpenSSL (per-call single-block path in `src/modes/aes_ni.c`), and
+AES-128-CBC stays at 0.99–1.00. Preloading the round keys into locals in the
+single-block path would save a few loads per call but is not on the critical path
+and would touch a hot, already-passing path for no measurable gain. Left unchanged.
+
+### ADR-336 — Vector registers in the kernel and secret hygiene
+
+**Accepted (2026-12-29).** The repository's rule is `src/cpu/probe.c`: a kernel
+build (`KERNEL` / `__KERNEL__`) compiles the probe but masks every feature out
+(`CC_CPU_ALLOWED 0u`), so no vector kernel is reachable from kernel context today;
+interrupt handlers therefore never see YMM/ZMM state changed by crypto. When the
+kernel decides to allow vector use in thread context it does so by changing that
+mask and must disable preemption for the call; the XCR0 check in the probe already
+guarantees the OS manages the YMM/ZMM state before any bit is reported. Hosted
+builds are unaffected. Secrets: no secret-dependent branch or table index in the
+new kernels — AES uses AESENC/AESDEC, GHASH uses PCLMULQDQ with fixed reduction
+constants, ChaCha20 uses fixed PSHUFB masks. Key material in stack arrays (GCM
+powers and round keys, the scalar ChaCha block buffer) is wiped with `cc_clear`.
+Register-held keystream words are not addressable from C without forcing them to
+the stack, which is what the array-based code did (and cost 40% of the speed);
+both kernels state this in a comment, and the register contents are exactly the
+bytes the call has just written to `out`.
+
+### ADR-337 — Differential testing: the portable code is the oracle
+
+**Accepted (2026-12-29).** Every fast path is compared with the portable path on
+random sizes, alignments, split updates and overlapping buffers. In-repo:
+`Tests/host/libcc_kext_aes_diff` (GCM one-shot, in-place, decrypt, unaligned
+offsets, lengths to ~8 KiB), `libcc_kext_gcm_stream` (every length 0..300 blocks,
+streaming against one-shot), `libcc_kext_chapoly_diff` (ChaCha20, Poly1305, AEAD,
+splits, in-place, misaligned), `libcc_kext_digest_diff` (SHA-512 lengths, all
+features off), each run under `CC_NO_ACCEL=1` and `CC_CPU_DISABLE=<feature>` for
+each facility, now including `bmi2`. `Tests/host/libcc_kext_units.sh` lists the
+new `gcm_ni.c` unit, and `libcc_kext_arch/test.toml` expects 105 units per arch.
+`Tests/host/libcc_kext_gcm` calls the fused kernel by name on x86, against counter blocks
+and a GHASH written from SP 800-38D.
+On this machine the same comparisons ran through a scratch MSVC driver: 12
+feature-off configurations (`vaes256`, `vaes`, `vpclmul`, `aes`, `clmul`, `ssse3`,
+`avx2`, combinations and `CC_NO_ACCEL=1`) produced identical digests for GCM,
+ChaCha20, Poly1305, AEAD, ECB and CBC, SHA-512 matched Python's hashlib at 313
+lengths, and the direct `ccaes_ni_gcm_blocks` contract (including the -1 returns)
+matched `ccaes_vaes256_gcm_blocks`. The clang-based host suites could not be run
+here: clang is not installed.
+
+### ADR-338 — Benchmark floors rise only from CI measurements
+
+**Accepted (2026-12-29).** `Tests/host/libcc_kext_bench/floors.txt` is unchanged by
+this work. Floors are raised only from `Tools/ci/bench-floor.sh` /
+`bench-compare.sh` runs on CI, with a margin for noise, never lowered, and never
+from this laptop: local medians moved by ±0.02–0.04 between runs (ChaCha20 0.89–0.93;
+AES-NI-only GCM 0.88–0.97), and this host's MSVC-built numbers do not represent the
+clang CI build. Expected effect on the next CI run: AES-256-GCM, ChaCha20-Poly1305,
+AES-NI-only GCM, SHA-512 and ChaCha20 ratios rise; the floors for GCM (0.30) and
+ChaCha20-Poly1305 (0.65) are the candidates to raise first, after the new median
+is measured with the noise margin.
+
+### ADR-339 — Delivery phases, the riskiest assumption, and rollback
+
+**Accepted (2026-12-29).**
+
+Phases (each independently reviewable):
+1. GCM fused AES-NI kernel and dispatcher (`gcm_ni.c`, `aes_ni.c`) — tested locally.
+2. SHA-512 schedule/loop improvements — tested locally; clang/CI measurement open.
+3. ChaCha20 SSSE3 four-block kernel and AVX2 emit loop — tested locally.
+4. SHA-512 instruction kernel on a host that has them — **next**, blocked on hardware.
+5. CI benchmark run and floor raises — **next**, needs CI.
+
+*Riskiest assumption.* That local MSVC ratios predict CI clang ratios. Evidence
+against a strict equivalence: MSVC lacks RORX (SHA-512) and allocates registers
+worse under 16-register pressure (ChaCha20); clang is expected to improve both,
+but this machine cannot prove it. Mitigation: the correctness tests are
+compiler-independent and must run on CI before any floor moves.
+
+*Rollback.* No public header, ABI or struct changed. Each kernel sits behind a
+`cc_cpu_has()` gate and a weak symbol, so disabling a feature (`CC_CPU_DISABLE`) or
+reverting one file plus one dispatch arm restores the previous behaviour; the
+portable path was never modified and remains the oracle.
+
+```mermaid
+flowchart LR
+  caller --> gcm[ccgcm / ccaes GCM]
+  caller --> chacha[ccchacha20 / ccchacha20poly1305]
+  caller --> digest[ccdigest SHA-512]
+  gcm --> cpu{cc_cpu_has}
+  chacha --> cpu
+  digest --> cpu
+  cpu -- VAES256+VPCLMUL+AVX2 --> vaes[aes_vaes.c]
+  cpu -- AES+CLMUL+SSSE3 --> ni[gcm_ni.c]
+  cpu -- AVX2+BMI2 --> sha2[sha2.c AVX2 rounds]
+  cpu -- SSSE3/AVX2 --> ch[chacha20.c]
+  cpu -- none / KERNEL build --> port[portable oracle]
+```
+
+### ADR-340 — libcommonCrypto on corecrypto: compatibility layer and phased groups
+
+**Accepted (2026-12-29).** It supersedes ADR-146's "blocked" verdict for the
+parts that can be built and records the parts that cannot.
+
+*Context.* `Libraries/libcommonCrypto/lib` includes 45 `<corecrypto/*.h>`
+headers. `Manifests/libcorecrypto` provides 87 headers, but the published
+CommonCrypto callers use private names (`ccwrap_priv.h`, `ccrsa_priv.h`,
+`ccz.h`, `ccec_priv.h`, `ccdh_gp.h`, `ccckg2.h`, `ccmode_factory.h`,
+`ccchacha20poly1305_priv.h`, `cc_absolute_time.h`) and several entry points
+missing from our corecrypto. A fresh scan also found signature collisions
+with our kernel API (`cccmac_init`, `cccmac_update`, `cccmac_final` and the
+CBC/CTR/XTS mode structs), which the 2026-12-22 list did not mention. None of
+the Apple corecrypto tree is used; public standards are the oracle (ADR-66).
+
+*Decision.*
+
+1. Add each compatibility header and function to `Kernel/libcc_kext` in
+   groups, under the existing corecrypto build. Algorithm text and constants
+   come from FIPS 180-4/197/186-4, NIST SP 800-38A/B/C/D, SP 800-56A,
+   SP 800-108, RFC 2104/3394/5649/5869/8018/8439/9380 and IEEE 1619.
+   `ccnistkdf_ctr_hmac_fixed` uses `HMAC(K, be32(i) || fixed)` with no
+   trailing `[L]`: Apple's 50 published `CommonNISTKDF.c` answers all match
+   that form and none match with the length appended, so the published
+   answers override the optional SP 800-108 length field.
+2. Where CommonCrypto's Apple-shaped API collides with our kernel API, add a
+   separate name or an adapter; do not break existing kernel entry points.
+   Building the dylib will need a reviewed patch to
+   `corecryptoSymmetricBridge.c` (and `CommonCMAC.c`) so the bridge uses our
+   mode/context layout.
+3. Do not invent results that no public document defines: `ccckg2` and the
+   EC key-diversification functions stay unimplemented and are listed with
+   what they block.
+4. Do not touch `src/arch`, SHA-512 or GCM; another session owns them. The
+   `ccgcm_set_iv_legacy` wrapper belongs to that session (it is one call to
+   the existing `ccgcm_set_iv`).
+5. Deliver in phases: Group A (this PR) adds private headers and the small
+   wrappers (SP 800-108 fixed input, PBKDF2 alias, CMAC one-shot alias,
+   key wrap `_withiv`, PKCS#7/XTS padding helpers, RC4-EAY, ChaCha20-Poly1305
+   private aliases, `cc_priv` error/load definitions) with host tests.
+   Group B adds the mode layout adapter and CFB/CFB8/OFB/CCM factory matrix.
+   Group C adds `ccz`, DH, EC, RSA and hash-to-curve, then the x86_64/arm64
+   dylib and the userland boot test.
+
+*Alternatives considered.* (a) Patching every CommonCrypto call site to our
+kernel API immediately: wide, hides missing semantics, and is not needed for
+the wrappers that are one-to-one. (b) Implementing Apple's mode struct layout
+inside the existing structs: would change the kernel API and touch GCM/AES,
+which another session owns. (c) Refusing the requested ECDSA/ECDH/RSA wrap
+because the whole library cannot link yet: rejected; the wrappers are useful
+and independently testable.
+
+*Consequences.* Group A can be verified with official vectors without the
+whole dylib. The dylib and `smoke-userland.sh` remain blocked until Group B
+and C land; `ccckg2` and key diversification remain blocked permanently until
+a public specification exists.
+
+*Riskiest assumption to prove first.* That the existing AES-ECB mode and
+expanded-key context provide the exact key-wrap behavior CommonCrypto
+expects. Group A tests RFC 3394 vectors against that path before any
+larger adapter work.
+
+### ADR-341 — CommonCrypto Group B: one definition of the mode structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It amends ADR-340: the bridge patch of its item 2 and the
+"mode layout adapter" of Group B are not needed, and its item 4 no longer holds, since the
+work it reserved is on the branch this one starts from.
+
+*Context.* `corecryptoSymmetricBridge.c` calls the members of `struct ccmode_cbc`,
+`ccmode_ctr`, `ccmode_xts`, `ccmode_gcm` and `ccmode_ccm` through macros of
+`<corecrypto/...>`, and its context sizes and IV handling fix what each member takes. xnu,
+which GRAPHYX does not edit, calls the same members through `g_crypto_funcs`. Our structures
+had their own shape. A survey of both sets of callers, and the review after it, found four
+places where ours was not only different from the bridge but wrong for the kernel:
+
+- `corecrypto_aesxts.c` passes a number of blocks (`ptlen / 16`) where our XTS took bytes,
+  so one sixteenth of each unit was encrypted and the rest left as it was;
+- `corecrypto_aes.c` and `gss_krb5_mech.c` pass a NULL IV and mean zero; our CBC start left
+  the chain as it found it;
+- `esp_input.c` relies on the GCM finish to report a tag that does not match; ours returned
+  success and left the comparison to the caller;
+- `esp_rijndael.c` resets the context before each packet, then has `ccgcm_inc_iv` make the
+  12-byte IV; ours refused after a reset, so AES-GCM could not send a packet. Behind that it
+  counted in the block counter and not in the IV, which would have repeated the IV and most
+  of the keystream in every packet, and wrote 16 bytes to the caller's 12.
+
+*Decision.* The structures of `<corecrypto/ccmode_impl.h>` take the shape the published
+callers use, for the kernel and userland alike, and our own users move to it. The bridge
+and xnu compile as published: no patch, no adapter and no second definition.
+
+- CFB, CFB8, OFB and CTR of every block cipher are one engine, `src/modes/block_modes.h`,
+  always inlined over a constant descriptor per cipher, so there is no indirect call per
+  block. CFB and OFB encrypt through the cipher's CBC and CFB decrypts through its ECB,
+  which for AES are the accelerated kernels; AES-CTR, XTS and GCM keep theirs.
+- A stream mode reports a block size of 1 and carries the rest of a keystream block, because
+  that is how `CommonCryptor.c` decides whether to buffer.
+- The counter is the last 64 bits of the block and wraps without a carry. SP 800-38A
+  leaves the width open; `CCRegression/CommonCrypto/CommonCryptoSymCTR.c` has a vector that
+  crosses 2^64. GCM keeps its 32-bit counter.
+- CCM is streaming, and checks at the end that the lengths declared in B0 were kept. A
+  message that broke them gets an error and a tag of length 0, never a wrong tag.
+- A GCM tag that does not match is `CCMODE_INTEGRITY_FAILURE`, compared in constant time.
+  The computed tag is still written, since `CCCryptorGCMFinal` hands it to its caller.
+- `ccgcm_init_with_iv` begins a sequence of IVs that belongs to the key and outlives reset
+  and finalize: 4 fixed bytes and a 64-bit counter (SP 800-38D 8.2.1; RFC 4106 for ESP).
+  `ccgcm_inc_iv` starts a message under the next one and refuses to come back to the first.
+  An accepted `set_iv` ends the sequence, since the two could meet on one IV.
+- Equal XTS keys are reported after the context is ready. `ccInitCryptor()` ignores that
+  error by name "so as not to break clients"; xnu passes it on.
+
+*Alternatives considered.* (b) Separate definitions for userland with an adapter: every call
+through one more pointer, a copied context, and two definitions that drift; the kernel
+faults would have stayed. (c) Patching the bridge to our shape: a patch to carry for each
+CommonCrypto release, and the same faults.
+
+*Consequences.* The kernel's NFS, IPsec and swap encryption now do what their callers mean;
+for IPsec's AES-GCM and AES-GMAC, `Tests/host/libcc_kext_esp_gcm` runs xnu's own
+`corecrypto_aes.c` in the order ESP calls it. No packet has been sent by a booted kernel.
+Data that an earlier GRAPHYX kernel swapped is not readable, which does not matter: swap
+does not outlive a boot. CAST, RC2, Blowfish and RC4 look up tables by secret bytes, as
+their definitions do, and are not constant time.
+
+*Riskiest assumption first.* That one shape serves the bridge and xnu. The bridge compiles
+unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-check for
+both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
+CCRegression programs over it.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
@@ -6761,3 +7184,59 @@ proof, and booting QEMU `e1000e` is the second.
 
 *Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
 checksum offload validation against real packets.
+
+### ADR-381 — Security: who grants an entitlement and who checks it
+
+IONetworkStack's user client, the one path that names an interface `en0`, is open only to a
+program carrying `com.apple.networking.ionetworkstack.user-client`
+(`Kernel/Extensions/IONetworkingFamily/IONetworkStack.cpp:935`). GRAPHYX had no way to put an
+entitlement in a signature or read one in the kernel: `IOUserClient::copyClientEntitlement`
+went to an Image4 hook that returned nothing.
+
+*Decision.*
+
+- Only the signing authority grants: `forge codesign --entitlements <plist>` embeds the plist
+  as a `CS_GenericBlob` in special slot -5 of the `SuperBlob`, and the code directory covers
+  that slot's hash. The image signs `/bin/en0` from `[entitlements]` in its `image.toml`.
+- At runtime nobody grants; the kernel only reads. A program's uid, root or
+  `kIOClientPrivilegeAdministrator` does not substitute for the blob.
+- The checker is xnu: `csblob_get_entitlements` returns slot -5 only after the code
+  directory's hash for it matches the blob the signature verified. Image4 takes the
+  executable's vnode with an iocount (`proc_getexecutablevnode`), finds the signature with
+  `csvnode_get_blob` and drops the vnode after the parse, so an `exec` cannot free the blob
+  mid-parse. All of them are functions xnu exports to kernel extensions:
+  `image4_entitlement_copy`,
+  `image4_entitlement_boolean` and `image4_entitlement_string` in
+  `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`, exposed as the
+  AMFI copy, boolean and string query hooks.
+- The blob is untrusted input. The reader refuses any error: blobs
+  over 16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes,
+  duplicate keys, DTD internal subsets, unknown entities or elements, trailing bytes and
+  wrong header lengths return `KERN_DENIED`. Valid plists are accepted (dict, array, string,
+  integer, real, date, data, true/false, self-closing empty elements, attributes, the
+  predefined and numeric entities including `&amp;`); only booleans and strings have a
+  value, other kinds are `ENTITLEMENT_KIND_OTHER` and do not deny the file. Duplicate keys
+  are found with a fixed hash table (linear). `forge` runs the same rules (`Tools/forge/src/
+  entitlements.rs`) and refuses to sign a plist the kernel would refuse.
+- The caller names a fixed key chosen by the driver, never a program-supplied one, and both
+  `IONetworkStackUserClient::initWithTask` and `IONetworkStack::setProperties` require the
+  same boolean before and after the connection opens.
+- The DER entitlements slot (7) is neither written by `forge` nor read by the reader; a
+  program carrying entitlements only there reads as having none.
+
+*Consequences.* A missing slot, a hash the code directory does not cover, or malformed XML is
+the same as no entitlement. A key a driver does not ask for is ignored. The parser runs in
+kernel context with one allocation of a fixed 3 KiB, so a hostile blob costs bounded stack,
+memory and time.
+
+*Alternatives considered.* libxml in the kernel: it allocates and takes unbounded input.
+Binary property lists: more decoders, no gain. Caching the parsed dictionary with the
+signature blob: rejected on measurements. One query costs 0.32 us of parse and 0.70 us of
+hash on the host `-O2` (2.8 us and 10 us under ASan and UBSan), while a cache beside
+`cs_blob` would need locking, invalidation when `exec` replaces the vnode, and up to 16 KiB
+of parsed data per process for a check that runs once per user-client open.
+
+*Riskiest assumption first.* That a signed binary booted from the test image reaches
+`copyClientEntitlement` with the hash check holding and that a program without the
+entitlement is refused. `Tests/host/image4` proves the parser and refusals, and the
+boot test (`Tests/boot/smoke-userland.sh`, `/bin/en0` and `/bin/en0-denied`) the rest.

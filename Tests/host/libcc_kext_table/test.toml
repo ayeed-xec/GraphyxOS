@@ -3,9 +3,9 @@
 
 # Table-facing accessors in Kernel/libcc_kext/src/table/modes_compat.c: the
 # eight DES/3DES mode accessors are non-NULL, distinct and agree with ccdes.c,
-# and ccgcm_init_with_iv/ccgcm_inc_iv drive the existing GCM mode. There is no
-# g_crypto_funcs table yet (21 struct fields remain); see src/table/README.md.
+# and ccgcm_init_with_iv/ccgcm_inc_iv make the IVs of a GCM sender: the next one
+# each time, 12 bytes, never one twice under a key, and refused otherwise.
 name   = "libcc_kext_table"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_table: 59 passed, 0 failed"
+expect = "libcc_kext_table: 144 passed, 0 failed"

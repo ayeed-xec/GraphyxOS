@@ -10,11 +10,18 @@
  *
  * The call shape follows the other corecrypto modes: `ccaes_xts_encrypt_mode()`
  * returns a `const struct ccmode_xts *`, and the `ccxts_*` macros drive it.
- * The raw key is a double key: `key_len` bytes of data key followed by the same
- * number of tweak key bytes. `key_len` itself may be 16, 24 or 32.
+ * Both keys are `key_len` bytes: 16, 24 or 32.
  *
- * IEEE 1619 requires a data unit of at least one 16-byte block. A length below
- * that is outside the standard, and `crypt` leaves the output untouched.
+ * `xts` works on whole blocks, `nblocks` of them, and moves the tweak on, so a
+ * data unit may be processed in several calls. A data unit that ends in a
+ * partial block goes through `ccpad_xts_encrypt()` and `ccpad_xts_decrypt()`
+ * in <corecrypto/ccpad.h>.
+ *
+ * Equal keys make `init` return CCERR_PARAMETER, as FIPS 140 implementation
+ * guidance C.I requires, after both schedules are in place. CommonCrypto's
+ * ccInitCryptor() (`CommonCryptor.c`) names that error as one it ignores "so as
+ * not to break clients", so data written with such a key has to stay readable; a
+ * caller that checks the result refuses it.
  */
 
 #ifndef _CORECRYPTO_CCXTS_H_
@@ -26,32 +33,25 @@ struct ccxts_ctx {
     struct ccaes_key data_key;
     struct ccaes_key tweak_key;
 };
-
-struct ccmode_xts {
-    size_t size; /* sizeof(struct ccxts_ctx) */
-    size_t block_size;
-    size_t key_size; /* data key length; the raw key is twice this */
-    size_t custom;
-    int (*init)(const struct ccmode_xts *mode, void *ctx, size_t key_len, const void *key1,
-                const void *key2);
-    int (*set_tweak)(const void *ctx, void *tweak, const void *raw);
-    void (*xts)(const void *ctx, const void *tweak, size_t nblocks, const void *in, void *out);
-};
+typedef struct ccxts_ctx ccxts_ctx;
 
 const struct ccmode_xts *ccaes_xts_encrypt_mode(void);
 const struct ccmode_xts *ccaes_xts_decrypt_mode(void);
 
-#define ccxts_ctx_size(mode) ((mode)->size)
-#define ccxts_tweak_size(mode) ((mode)->block_size)
+#define ccxts_context_size(mode) ((mode)->size)
+#define ccxts_block_size(mode) ((mode)->block_size)
+#define ccxts_tweak_size(mode) ((mode)->tweak_size)
 
-/* The context is fixed-size, so the declaration takes no run-time argument. */
+/* The context is fixed-size, so the declaration takes no run-time argument.
+ * The bridge asks for a tweak with the size of a context: the tweak is one
+ * block whatever number is given. */
 #define ccxts_ctx_decl(_size_, _name_) unsigned char _name_[sizeof(struct ccxts_ctx)] CC_ALIGNED(8)
 #define ccxts_tweak_decl(_size_, _name_) unsigned char _name_[CCAES_BLOCK_SIZE] CC_ALIGNED(8)
 
-#define ccxts_init(mode, ctx, key_len, key1, key2)                                                 \
-    ((mode)->init((mode), (ctx), (key_len), (key1), (key2)))
-#define ccxts_set_tweak(mode, tweak, raw) ((mode)->set_tweak((mode), (tweak), (raw)))
-#define ccxts_update(mode, ctx, tweak, nbytes, in, out)                                            \
-    ((mode)->xts((ctx), (tweak), (nbytes), (in), (out)))
+#define ccxts_init(mode, ctx, key_len, data_key, tweak_key)                                        \
+    ((mode)->init((mode), (ctx), (key_len), (data_key), (tweak_key)))
+#define ccxts_set_tweak(mode, ctx, tweak, iv) ((mode)->set_tweak((ctx), (tweak), (iv)))
+#define ccxts_update(mode, ctx, tweak, nblocks, in, out)                                           \
+    ((mode)->xts((ctx), (tweak), (nblocks), (in), (out)))
 
 #endif /* _CORECRYPTO_CCXTS_H_ */
