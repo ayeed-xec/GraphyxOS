@@ -218,5 +218,5 @@ published answers.
 ### Riskiest assumption to prove first
 
 That the existing AES-ECB mode and expanded-key context give the exact key
-wrap CommonCrypto expects. Group A tests RFC 3394 and RFC 5649 vectors against
+wrap CommonCrypto expects. Group A tests RFC 3394 vectors against
 that path before any adapter work is started.

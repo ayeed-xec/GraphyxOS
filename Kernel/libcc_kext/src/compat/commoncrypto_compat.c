@@ -21,8 +21,6 @@
 #include <corecrypto/ccrc4.h>
 #include <corecrypto/ccwrap_priv.h>
 
-#include <string.h>
-
 static void be32(unsigned char out[4], uint32_t value)
 {
     out[0] = (unsigned char)(value >> 24);
@@ -372,6 +370,7 @@ size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *mode, void *ctx, const void 
     memcpy(chain, iv, mode->block_size);
     if (mode->crypt(mode, ctx, chain, nbytes / mode->block_size, in, out) != 0) {
         cc_clear(sizeof(chain), chain);
+        cc_clear(nbytes, out);
         return 0;
     }
     cc_clear(sizeof(chain), chain);
@@ -424,6 +423,7 @@ size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t 
         return 0;
     }
     if (mode->ecb(ctx, nbytes / mode->block_size, in, out) != 0) {
+        cc_clear(nbytes, out);
         return 0;
     }
     pad = pkcs7_pad_len((const unsigned char *)out + nbytes - mode->block_size, mode->block_size);

@@ -5952,5 +5952,5 @@ a public specification exists.
 
 *Riskiest assumption to prove first.* That the existing AES-ECB mode and
 expanded-key context provide the exact key-wrap behavior CommonCrypto
-expects. Group A tests RFC 3394/5649 vectors against that path before any
+expects. Group A tests RFC 3394 vectors against that path before any
 larger adapter work.

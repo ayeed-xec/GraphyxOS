@@ -1090,6 +1090,10 @@ static void test_error_paths(void)
                ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 20, raw, out) == 0 &&
                ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 16, raw, out) == 0,
            "PKCS7 CBC decrypt rejects bad modes, arguments, lengths and callback failures");
+    memset(out, 0x5a, sizeof(out));
+    len = ccpad_pkcs7_decrypt(&cbc_fail, ctx, iv, 16, raw, out);
+    result(len == 0 && all_zero(out, 16) && out[16] == 0x5a,
+           "PKCS7 CBC decrypt wipes its output when the cipher fails");
 
     memset(out, 0x5a, sizeof(out));
     ccpad_pkcs7_ecb_encrypt(NULL, ctx, 16, raw, out);
@@ -1111,6 +1115,10 @@ static void test_error_paths(void)
                ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 20, raw, out) == 0 &&
                ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 16, raw, out) == 0,
            "PKCS7 ECB decrypt rejects bad modes, arguments, lengths and callback failures");
+    memset(out, 0x5a, sizeof(out));
+    len = ccpad_pkcs7_ecb_decrypt(&ecb_fail, ctx, 16, raw, out);
+    result(len == 0 && all_zero(out, 16) && out[16] == 0x5a,
+           "PKCS7 ECB decrypt wipes its output when the cipher fails");
 
     memset(out, 0x5a, sizeof(out));
     ccpad_xts_encrypt(NULL, ctx, tweak, 16, raw, out);
