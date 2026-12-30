@@ -38,9 +38,9 @@ links()
 }
 
 if ! links clang; then
-	skip "no OpenSSL 3 libcrypto (install libssl-dev or set OPENSSL_PREFIX)"
-	echo "$suite: SKIP"
-	exit 0
+	echo "$suite: SKIP: no OpenSSL 3 libcrypto (install libssl-dev or set OPENSSL_PREFIX)"
+	[ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" != 1 ] || exit 1
+	exit 77
 fi
 
 # build <program> <compiler> <flags>
