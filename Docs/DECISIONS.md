@@ -6070,15 +6070,102 @@ merge, so the two differ on a correct system.
 
 ### ADR-379 — arm64 SMP is designed here, implemented in the next PR
 
-**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
-DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
-`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
-for each registered CPU with the entry point and context id xnu passes, and
-logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
-its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
-`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
-x86_64. Implementation and the second pull request follow review of the
-x86_64 PR.
+**Superseded by ADR-570 (2026-12-30).** The sketch named classes that arm64 does not have,
+left a refused processor to the kext, which is too late, and missed that each processor
+enables its own group 1. `Docs/design/w2d/design-smp-arm64.md` section 1 lists the differences.
+
+### ADR-570 — arm64 SMP: the loader names the processors, xnu starts them, the board powers them
+
+**Accepted (2026-12-30).** xnu's `AppleARMSMP.cpp` and `ml_parse_cpu_topology` already hold the
+whole start for Apple's machines: they read `/cpus`, register every processor, bring up the
+boot processor and then the others. Ours supplies what Apple's closed parts do: the loader
+describes the processors (iBoot), `VirtBoardPMGR` powers them (the `IOPMGR`), and `GICv3`
+carries the interprocessor interrupts (the AIC). xnu's machine-independent code does not change.
+The design is `Docs/design/w2d/design-smp-arm64.md`.
+
+*Alternatives considered.* Starting processors from our platform expert: it would repeat
+`cpu_boot_thread` and race it.
+
+### ADR-571 — The device tree holds the MPIDR, and only processors xnu can hold
+
+**Accepted (2026-12-30).** `/cpus/cpuN` has the affinity bits in `reg`, which is no index, and N
+in `cpu-id`. The running one is the one whose `MPIDR_EL1` the loader reads. A processor is left
+out, with a line in the log, when Aff3 or Aff2 is not zero, Aff1 is above 1, Aff0 is above 15,
+the affinity is there already, or its `enable-method` is not `psci`. xnu only asserts these
+limits, and a RELEASE kernel would write past its arrays.
+
+*Alternatives considered.* The first `cpu@` as the boot processor: the FDT does not promise
+that. Aff0 above 15 with the range selector of `ICC_SGI1R_EL1`: optional in the GIC, and
+no machine here can test it.
+
+### ADR-572 — The loader starts each processor once before it names it
+
+**Accepted (2026-12-30).** This answers ADR-365 for arm64. xnu cannot leave out a processor it
+has counted: it panics when one does not come. On Apple's machines the tree has only
+processors that work. So the loader calls `CPU_ON` for each of the others with a stub that
+reports its exception level and calls `CPU_OFF`, waits two seconds in all for the report and for
+`AFFINITY_INFO` to say OFF, and leaves out the refused, the silent and those that do not start at
+EL1. Each is logged. The page of the stub stays reserved in memory xnu never uses, for one that
+wakes up late.
+
+What is not covered: a processor that answers the loader and fails under the kernel still
+ends in xnu's panic, which names it. ADR-365 stays open for x86_64, whose loader has no such
+call.
+
+*Alternatives considered.* Logging the refusal in `enableCPUCore`: xnu panics some seconds
+later. A state in the scheduler for a processor that failed: a large change to
+machine-independent code, for a case that Apple's machines do not have. Trusting the FDT:
+`CPU_ON` is allowed to refuse.
+
+### ADR-573 — VIRTBOARD has two clusters of 16
+
+**Accepted (2026-12-30).** The board header defines `HAS_CLUSTER`, and `MAX_CPU_CLUSTERS` is 2.
+Without it `start.s` compares only Aff0, and processor `0x100` would run on the stack of
+processor 0. QEMU's machine numbers 16 processors in a cluster, so two make the 32 of `MAX_CPUS`.
+
+*Alternatives considered.* Refusing Aff1 above 0: 16 processors would be the limit, on a
+kernel built for 32.
+
+### ADR-574 — A private interrupt has a number for each processor
+
+**Accepted (2026-12-30).** Every cpu node names the same SGIs, and `IOInterruptController` takes one
+handler for a vector; xnu panics when a second registration fails. The loader writes
+`1024 + 32 * cpu-id + INTID` for an INTID below 32, and `GICv3` keeps a bank of 32 vectors for each
+processor. Apple's controller also gives each processor's interprocessor interrupt its own number.
+
+*Alternatives considered.* `vectorCanBeShared` for private interrupts: the shared handler
+would call each registered source on every processor, and disabling one would count for all.
+
+### ADR-575 — Each processor enables group 1, and an acknowledge is a barrier
+
+**Accepted (2026-12-30).** `ICC_IGRPEN1_EL1` belongs to one processor. `GICv3` sets it on each from
+xnu's `CPU_BOOTED` event, which comes on the new processor before its first interrupt.
+`DSB SY` and `ISB` follow the read of `ICC_IAR1_EL1`: without them a handler can read memory before
+the interrupt is acknowledged, and an interprocessor interrupt sent in between is lost.
+
+*Alternatives considered.* A change to `pe_fiq.c`: group 1 is the driver's, and xnu needs no
+patch for it.
+
+### ADR-576 — A PSCI result is 32 bits
+
+**Accepted (2026-12-30).** `virtboard_psci` returns the signed 32-bit value of `W0`; as 64 bits a
+refusal was a large positive number. `VirtBoardPMGR` and `GICv3` take the MPIDR of a logical
+processor from a table filled at start, not from the registry, which has locks.
+
+### ADR-577 — Device interrupts stay on the boot processor on arm64
+
+**Accepted (2026-12-30).** SPIs and LPIs are routed to the boot processor, as ADR-370 has it for
+x86_64 and for the same reasons.
+
+### ADR-579 — arm64 runs the tests of ADR-378, and four of its own
+
+**Accepted (2026-12-30).** `Tests/boot/smoke-xnu-smp.sh` runs both architectures with the same
+programs and the same limits, and `Boot/run-xnu-arm64.sh` uses `thread=multi`. arm64 also
+boots a machine whose MPIDRs are neither dense nor in order, one with a processor PSCI
+refuses, one with a processor that is silent, and `cpus=2`.
+
+QEMU on an x86_64 host orders memory accesses more strongly than Arm does, so these tests do not
+show that no barrier is missing.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
