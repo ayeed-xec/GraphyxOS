@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+#ifndef PROBE_SECURITY_ALGORITHMS_H
+#define PROBE_SECURITY_ALGORITHMS_H
+
+#define EACH_ALGORITHM(X)                                                                          \
+    X(RSASignatureRaw)                                                                             \
+    X(RSASignatureDigestPKCS1v15Raw)                                                               \
+    X(RSASignatureDigestPKCS1v15SHA1)                                                              \
+    X(RSASignatureDigestPKCS1v15SHA224)                                                            \
+    X(RSASignatureDigestPKCS1v15SHA256)                                                            \
+    X(RSASignatureDigestPKCS1v15SHA384)                                                            \
+    X(RSASignatureDigestPKCS1v15SHA512)                                                            \
+    X(RSASignatureMessagePKCS1v15SHA1)                                                             \
+    X(RSASignatureMessagePKCS1v15SHA224)                                                           \
+    X(RSASignatureMessagePKCS1v15SHA256)                                                           \
+    X(RSASignatureMessagePKCS1v15SHA384)                                                           \
+    X(RSASignatureMessagePKCS1v15SHA512)                                                           \
+    X(RSASignatureDigestPSSSHA1)                                                                   \
+    X(RSASignatureDigestPSSSHA224)                                                                 \
+    X(RSASignatureDigestPSSSHA256)                                                                 \
+    X(RSASignatureDigestPSSSHA384)                                                                 \
+    X(RSASignatureDigestPSSSHA512)                                                                 \
+    X(RSASignatureMessagePSSSHA1)                                                                  \
+    X(RSASignatureMessagePSSSHA224)                                                                \
+    X(RSASignatureMessagePSSSHA256)                                                                \
+    X(RSASignatureMessagePSSSHA384)                                                                \
+    X(RSASignatureMessagePSSSHA512)                                                                \
+    X(ECDSASignatureDigestX962)                                                                    \
+    X(ECDSASignatureDigestX962SHA1)                                                                \
+    X(ECDSASignatureDigestX962SHA224)                                                              \
+    X(ECDSASignatureDigestX962SHA256)                                                              \
+    X(ECDSASignatureDigestX962SHA384)                                                              \
+    X(ECDSASignatureDigestX962SHA512)                                                              \
+    X(ECDSASignatureMessageX962SHA1)                                                               \
+    X(ECDSASignatureMessageX962SHA224)                                                             \
+    X(ECDSASignatureMessageX962SHA256)                                                             \
+    X(ECDSASignatureMessageX962SHA384)                                                             \
+    X(ECDSASignatureMessageX962SHA512)                                                             \
+    X(ECDSASignatureDigestRFC4754)                                                                 \
+    X(ECDSASignatureDigestRFC4754SHA1)                                                             \
+    X(ECDSASignatureDigestRFC4754SHA224)                                                           \
+    X(ECDSASignatureDigestRFC4754SHA256)                                                           \
+    X(ECDSASignatureDigestRFC4754SHA384)                                                           \
+    X(ECDSASignatureDigestRFC4754SHA512)                                                           \
+    X(ECDSASignatureMessageRFC4754SHA1)                                                            \
+    X(ECDSASignatureMessageRFC4754SHA224)                                                          \
+    X(ECDSASignatureMessageRFC4754SHA256)                                                          \
+    X(ECDSASignatureMessageRFC4754SHA384)                                                          \
+    X(ECDSASignatureMessageRFC4754SHA512)                                                          \
+    X(ECDSASignatureRFC4754)                                                                       \
+    X(RSAEncryptionRaw)                                                                            \
+    X(RSAEncryptionPKCS1)                                                                          \
+    X(RSAEncryptionOAEPSHA1)                                                                       \
+    X(RSAEncryptionOAEPSHA224)                                                                     \
+    X(RSAEncryptionOAEPSHA256)                                                                     \
+    X(RSAEncryptionOAEPSHA384)                                                                     \
+    X(RSAEncryptionOAEPSHA512)                                                                     \
+    X(RSAEncryptionOAEPSHA1AESGCM)                                                                 \
+    X(RSAEncryptionOAEPSHA224AESGCM)                                                               \
+    X(RSAEncryptionOAEPSHA256AESGCM)                                                               \
+    X(RSAEncryptionOAEPSHA384AESGCM)                                                               \
+    X(RSAEncryptionOAEPSHA512AESGCM)                                                               \
+    X(ECIESEncryptionStandardX963SHA1AESGCM)                                                       \
+    X(ECIESEncryptionStandardX963SHA224AESGCM)                                                     \
+    X(ECIESEncryptionStandardX963SHA256AESGCM)                                                     \
+    X(ECIESEncryptionStandardX963SHA384AESGCM)                                                     \
+    X(ECIESEncryptionStandardX963SHA512AESGCM)                                                     \
+    X(ECIESEncryptionCofactorX963SHA1AESGCM)                                                       \
+    X(ECIESEncryptionCofactorX963SHA224AESGCM)                                                     \
+    X(ECIESEncryptionCofactorX963SHA256AESGCM)                                                     \
+    X(ECIESEncryptionCofactorX963SHA384AESGCM)                                                     \
+    X(ECIESEncryptionCofactorX963SHA512AESGCM)                                                     \
+    X(ECIESEncryptionStandardVariableIVX963SHA224AESGCM)                                           \
+    X(ECIESEncryptionStandardVariableIVX963SHA256AESGCM)                                           \
+    X(ECIESEncryptionStandardVariableIVX963SHA384AESGCM)                                           \
+    X(ECIESEncryptionStandardVariableIVX963SHA512AESGCM)                                           \
+    X(ECIESEncryptionCofactorVariableIVX963SHA224AESGCM)                                           \
+    X(ECIESEncryptionCofactorVariableIVX963SHA256AESGCM)                                           \
+    X(ECIESEncryptionCofactorVariableIVX963SHA384AESGCM)                                           \
+    X(ECIESEncryptionCofactorVariableIVX963SHA512AESGCM)                                           \
+    X(ECDHKeyExchangeStandard)                                                                     \
+    X(ECDHKeyExchangeStandardX963SHA1)                                                             \
+    X(ECDHKeyExchangeStandardX963SHA224)                                                           \
+    X(ECDHKeyExchangeStandardX963SHA256)                                                           \
+    X(ECDHKeyExchangeStandardX963SHA384)                                                           \
+    X(ECDHKeyExchangeStandardX963SHA512)                                                           \
+    X(ECDHKeyExchangeCofactor)                                                                     \
+    X(ECDHKeyExchangeCofactorX963SHA1)                                                             \
+    X(ECDHKeyExchangeCofactorX963SHA224)                                                           \
+    X(ECDHKeyExchangeCofactorX963SHA256)                                                           \
+    X(ECDHKeyExchangeCofactorX963SHA384)                                                           \
+    X(ECDHKeyExchangeCofactorX963SHA512)
+
+#endif

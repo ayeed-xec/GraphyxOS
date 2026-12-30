@@ -1377,6 +1377,10 @@ no code at all.)
   since those sections ran under Rosetta; the library that defines each protocol; the
   limits of tagging; which classes decode without an allow-list entry; and CFNetwork's
   versions, exports, bridged types and linking. R8 and R9 are still open too.
+  Stage A5 adds R14 to R16, R60 to R69, R74 to R77 and R80 to R83, observed on
+  macOS 26.3 (25D125), not the 26.5 target, in
+  `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt` and
+  `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`.
 
 **Repository-wide**
 - GAP-60 Closed. The tree is now the section 3.2 layout (ADR-30): the imported desktop
