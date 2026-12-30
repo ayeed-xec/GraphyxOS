@@ -143,6 +143,11 @@ static unsigned char *CopyBytes(NSValue *value, size_t size, unsigned char room[
     return [self valueWithBytes:&rect objCType:@encode(NSRect)];
 }
 
++ (NSValue *)valueWithEdgeInsets:(NSEdgeInsets)insets
+{
+    return [self valueWithBytes:&insets objCType:@encode(NSEdgeInsets)];
+}
+
 + (NSValue *)valueWithRange:(NSRange)range
 {
     return [self valueWithBytes:&range objCType:@encode(NSRange)];
@@ -202,6 +207,14 @@ static unsigned char *CopyBytes(NSValue *value, size_t size, unsigned char room[
 
     [self getValue:&rect size:sizeof(rect)];
     return rect;
+}
+
+- (NSEdgeInsets)edgeInsetsValue
+{
+    NSEdgeInsets insets;
+
+    [self getValue:&insets size:sizeof(insets)];
+    return insets;
 }
 
 - (NSRange)rangeValue

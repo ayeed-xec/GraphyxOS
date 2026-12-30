@@ -142,6 +142,31 @@ typedef NS_OPTIONS(NSUInteger, NSSortOptions) {
 
 static const NSInteger NSNotFound = NSIntegerMax;
 
+/* Each argument once, whatever it does. */
+#if !defined(MIN)
+#define MIN(A, B)                                                                                  \
+    ({                                                                                             \
+        __typeof__(A) __min_a = (A);                                                               \
+        __typeof__(B) __min_b = (B);                                                               \
+        __min_a < __min_b ? __min_a : __min_b;                                                     \
+    })
+#endif
+#if !defined(MAX)
+#define MAX(A, B)                                                                                  \
+    ({                                                                                             \
+        __typeof__(A) __max_a = (A);                                                               \
+        __typeof__(B) __max_b = (B);                                                               \
+        __max_a < __max_b ? __max_b : __max_a;                                                     \
+    })
+#endif
+#if !defined(ABS)
+#define ABS(A)                                                                                     \
+    ({                                                                                             \
+        __typeof__(A) __abs_a = (A);                                                               \
+        __abs_a < 0 ? -__abs_a : __abs_a;                                                          \
+    })
+#endif
+
 typedef struct _NSZone NSZone;
 
 FOUNDATION_EXPORT void NSLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
