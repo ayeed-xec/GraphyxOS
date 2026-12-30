@@ -98,8 +98,11 @@ fi
 if [ "$arch" = x86_64 ]; then
 	cross=$(first -static "${CC_AARCH64:-aarch64-linux-gnu-gcc}")
 	qemu=${QEMU_AARCH64:-qemu-aarch64}
+	# Not plain max: QEMU 8.2.10 with 2048-bit SVE gives wrong AES from the portable
+	# code, at some addresses only. Nothing here uses SVE.
+	qemu_cpu=max,sve=off,sme=off
 	if [ -n "$cross" ] && command -v "$qemu" >/dev/null 2>&1; then
-		lane "arm64 under qemu" arm64 aarch64 "$cross" -O2 -static -- "$qemu" -cpu max
+		lane "arm64 under qemu" arm64 aarch64 "$cross" -O2 -static -- "$qemu" -cpu "$qemu_cpu"
 	else
 		skip "arm64: no cross compiler or qemu"
 	fi
