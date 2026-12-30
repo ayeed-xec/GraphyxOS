@@ -264,13 +264,13 @@ static void reexports(void)
     const struct mach_header_64 *header = macho_image(foundation_path, &slide);
     must(header != NULL, foundation_path);
     NSMutableArray *libraries = [NSMutableArray array];
-    macho_dylibs(header, ^(const char *kind, const char *name, uint32_t current,
-                           uint32_t compatibility) {
-      (void)current;
-      (void)compatibility;
-      if (strcmp(kind, "id") != 0)
-          [libraries addObject:@(name)];
-    });
+    macho_dylibs(header,
+                 ^(const char *kind, const char *name, uint32_t current, uint32_t compatibility) {
+                   (void)current;
+                   (void)compatibility;
+                   if (strcmp(kind, "id") != 0)
+                       [libraries addObject:@(name)];
+                 });
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     __block bool known = true;
     bool ok = macho_exports(
@@ -290,8 +290,7 @@ static void reexports(void)
         else
             say("reexport", @"image=Foundation from=CFNetwork name=%@ to=%@", name, names[name]);
     }
-    say("reexport-count", @"image=Foundation from=CFNetwork count=%lu",
-        (unsigned long)names.count);
+    say("reexport-count", @"image=Foundation from=CFNetwork count=%lu", (unsigned long)names.count);
 }
 
 static NSString *image_of(Class class)
