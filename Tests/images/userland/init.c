@@ -16,11 +16,11 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",       "hello-cli", "memory",        "threads",    "queues",
-    "images",      "processes", "tmpfs",         "sh",         "shell-edit",
-    "job-control", "sh-suite",  "locale",        "commands",   "corefoundation",
-    "objc",        "bridge",    "foundation-cf", "foundation", "en0",
-    "en0-denied",
+    "hello",       "hello-cli",   "memory",        "threads",    "queues",
+    "images",      "processes",   "tmpfs",         "sh",         "shell-edit",
+    "job-control", "sh-suite",    "locale",        "commands",   "corefoundation",
+    "objc",        "bridge",      "foundation-cf", "foundation", "en0",
+    "en0-denied",  "collections",
 };
 
 /* The word "stress" in the boot-args asks for that program instead of the others
