@@ -796,3 +796,139 @@ until there is a daemon to receive the message. Formatting is
 delegated to CoreFoundation (ADR-318, ADR-319). The exact stderr line format, time
 zone and fractional-second digits are open (ADR-319): the `foundation/nslog` probe
 records the line on macOS 26.5 before this spec fixes it.
+
+## F1b collections and data design
+
+The choices are ADR-329 and ADR-490 to ADR-501. F1b lands in two changes: collections, data
+and `NSError.userInfo` first; counted sets, index sets, index paths, the methods that take
+or give index sets, and the class of `CFError` second.
+
+Words used below: **measured** is a line of `Tests/probes/results` (macOS 26.3, arm64),
+**documented** is Apple's public documentation or published source, and **assumed** is
+neither, with a question in the probe `Tests/probes/foundation/collections` (R40).
+
+### Where the code is
+
+| Part | Library | Files |
+|---|---|---|
+| `NSArray`, `NSDictionary`, `NSSet`, `NSOrderedSet`, their mutable classes, `NSEnumerator`, and the hidden classes behind them | CoreFoundation (measured) | `Manifests/CoreFoundation/src` |
+| `NSData` and `NSMutableData`: the primitives and what CoreFoundation sends | CoreFoundation (measured) | `Manifests/CoreFoundation/src` |
+| `_NSInlineData`, `_NSZeroData`, `NSConcreteData`, `NSConcreteMutableData`, `_NSPlaceholderData` | Foundation (measured) | `Frameworks/Foundation/src` |
+| Creating data, Base64, searching in data | Foundation (assumed) | `Frameworks/Foundation/src` |
+| Methods of collections that take or give an `NSIndexSet` | Foundation (it has the class; CoreFoundation cannot name it) | `Frameworks/Foundation/src` |
+
+The public headers are Foundation's (ADR-312). CoreFoundation's sources keep to
+`CFBridgedClasses.h` (ADR-311), and `CFCollections.h` declares what its collection classes
+send each other.
+
+### Which class serves which object
+
+| Object | Class | Storage |
+|---|---|---|
+| empty array | `__NSArray0` (measured) | one object for the process |
+| array of one | `__NSSingleObjectArrayI` (measured) | class and object, 16 bytes |
+| array of more | `__NSArrayI` (measured) | class, count and the objects in one block |
+| mutable array | `__NSArrayM` (measured) | `CFArray`'s deque |
+| array of a CF function | `__NSCFArray` (measured) | `CFArray` |
+| empty dictionary | `__NSDictionary0` (measured) | one object for the process |
+| dictionary of one | `__NSSingleEntryDictionaryI` (measured) | class, key and object |
+| dictionary of more | `__NSDictionaryI` (measured) | `CFBasicHash` |
+| mutable dictionary | `__NSDictionaryM` (measured) | `CFBasicHash` |
+| dictionary of a CF function | `__NSCFDictionary` (measured) | `CFBasicHash` |
+| empty set | `__NSSetI` (assumed) | one object for the process |
+| set of one | `__NSSingleObjectSetI` (measured) | class and object |
+| set of more, mutable set, set of a CF function | `__NSSetI`, `__NSSetM`, `__NSCFSet` (measured) | `CFBasicHash` |
+| ordered set, mutable ordered set | `__NSOrderedSetI`, `__NSOrderedSetM` (names measured) | the objects in order, and above eight of them a table from object to index |
+| `-array` and `-set` of an ordered set | `__NSOrderedSetArrayProxy`, `__NSOrderedSetSetProxy` (names measured) | the ordered set itself |
+| empty data | `_NSZeroData` (measured) | one object for the process |
+| data of up to 64 KiB | `_NSInlineData` (assumed limit) | class, length and the bytes in one block |
+| longer data, or bytes that are not copied | `NSConcreteData` | class, length, pointer, deallocator |
+| mutable data | `NSConcreteMutableData` | class, length, capacity, pointer |
+| data of a CF function | `__NSCFData` (measured) | `CFData` |
+| `+alloc` | `__NSPlaceholderArray`, `__NSPlaceholderDictionary`, `__NSPlaceholderSet`, `__NSPlaceholderOrderedSet`, `_NSPlaceholderData` | one object each for the immutable and the mutable class |
+
+`__NSArrayI_Transfer`, `__NSFrozenArrayM` and the other frozen classes, `NSSharedKeySet` and
+`NSSubrangeData` are names that 26.3 has and that no measured public call gives. They are not
+built. `sharedKeySetForKeys:` and `dictionaryWithSharedKeySet:` are built without a class of
+their own: the documentation allows any object as the key set and only promises less memory.
+
+### Growth, hashing and mutation
+
+- An `__NSArrayM` grows as `CFArray` does: a deque of doubled capacity, so an insertion or a
+  removal moves the shorter side and one at either end moves nothing.
+- A dictionary and a set grow through `CFBasicHash`'s table of primes, at a load below 0.62
+  above the smallest sizes, and shrink again.
+- A key's hash is `CFHash`, equality `CFEqual`; both reach `-hash` and `-isEqual:` of an object.
+  An object is itself without a call.
+- The hash of an array, a dictionary and a set is its count (measured for 2, 1 and 1), so equal
+  collections of any class and of either library have equal hashes.
+- `setObject:forKey:` copies a key that is new and keeps the one that is there. The CF functions
+  retain the key, which is why CoreFoundation sends other selectors for them.
+- Every change counts up a word in the storage. Fast enumeration, the block methods and the
+  enumerators compare it, and raise `NSGenericException`, `*** Collection <class: address> was
+  mutated while being enumerated.` For a subclass of a program's own the count stands in for it.
+- An object leaves the storage before it is released, so its `-dealloc` finds the collection
+  whole.
+
+### Copies
+
+`-copy` of an immutable collection or data is the object itself (measured), of a mutable one a
+new immutable object of the class its count asks for (measured), and `-mutableCopy` always a new
+mutable one (measured). A subclass of a program's own gets a real copy: whether it changes is
+not known. The objects in a collection are never copied, unless `copyItems:` says so.
+
+### What CoreFoundation sends to a subclass
+
+A subclass with only the primitives below works with every CF function, because the public
+classes implement the rest on them. The table in `CFBridgedClasses.h` is the whole contract.
+
+| Class | Primitives |
+|---|---|
+| `NSArray` | `count`, `objectAtIndex:` |
+| `NSMutableArray` | and `insertObject:atIndex:`, `removeObjectAtIndex:`, `addObject:`, `removeLastObject`, `replaceObjectAtIndex:withObject:` |
+| `NSDictionary` | `count`, `objectForKey:`, `keyEnumerator` |
+| `NSMutableDictionary` | and `setObject:forKey:`, `removeObjectForKey:` |
+| `NSSet` | `count`, `member:`, `objectEnumerator` |
+| `NSMutableSet` | and `addObject:`, `removeObject:` |
+| `NSOrderedSet` | `count`, `objectAtIndex:`, `indexOfObject:` |
+| `NSMutableOrderedSet` | and `insertObject:atIndex:`, `removeObjectAtIndex:`, `replaceObjectAtIndex:withObject:` |
+| `NSData` | `length`, `bytes` |
+| `NSMutableData` | and `mutableBytes`, `setLength:` |
+
+A primitive that a subclass leaves out raises `NSInvalidArgumentException`.
+
+### Threads and ownership
+
+An immutable collection or data may be read from any number of threads, and so may a mutable
+one while no thread changes it: a read never writes, not even a cache. The shared empty objects
+and the placeholders are made once and ignore `retain` and `release`. All files are manual
+retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` run the block on
+`dispatch_apply`; the caller sees them end before the method returns.
+
+### Errors
+
+| Mistake | Exception | Text |
+|---|---|---|
+| `addObject:nil`, `insertObject:nil` | `NSInvalidArgumentException` | `*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil` (measured) |
+| index past the end | `NSRangeException` | `*** -[__NSArrayM objectAtIndex:]: index 5 beyond bounds [0 .. 1]` (measured), `... for empty array` when there is none (measured) |
+| nil in a list of objects | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithObjects:count:]: attempt to insert nil object from objects[0]` (assumed) |
+| nil object or key for a dictionary | `NSInvalidArgumentException` | `*** -[__NSDictionaryM setObject:forKey:]: object cannot be nil (key: k)`, `key cannot be nil` (assumed) |
+| a mutating message to an immutable CF object | `NSInternalInconsistencyException` | `-[__NSCFArray addObject:]: mutating method sent to immutable object` (assumed) |
+| a capacity or a count that no memory holds | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithCapacity:]: capacity (N) is ridiculous` (assumed) |
+| no memory | `NSMallocException` | `*** -[class selector]: no memory for N bytes` (assumed) |
+
+`objectForKey:nil` gives nil (measured). When an exception ends a mutating method the
+collection is as it was before.
+
+### Methods that wait
+
+| Methods | Phase |
+|---|---|
+| `...ContentsOfFile:`, `...ContentsOfURL:`, `writeTo...`, `pathsMatchingExtensions:`, the file attributes of `NSDictionary`, `descriptionInStringsFileFormat`, `initWithContentsOfMappedFile:` | F4 |
+| `...UsingPredicate:` | F7 |
+| `...UsingDescriptors:` | F3 |
+| `addObserver:...`, `removeObserver:...` on collections, collection operators in key paths | F2 |
+| `initWithCoder:`, `encodeWithCoder:` | F5 |
+| `differenceFrom...`, `...ApplyingDifference:`, `applyDifference:` | F1c |
+| `compressed...`, `decompress...` of data | when the system has a compression library |
+| `shuffledArray`, `shuffledArrayWithRandomSource:` (GameplayKit), OBEX headers (IOBluetooth), `section`, `row`, `item` and collection views (AppKit) | with those frameworks |
