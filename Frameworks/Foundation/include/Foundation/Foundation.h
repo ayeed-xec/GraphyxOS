@@ -15,6 +15,8 @@
 #include <Foundation/NSError.h>
 #include <Foundation/NSException.h>
 #include <Foundation/NSGeometry.h>
+#include <Foundation/NSIndexPath.h>
+#include <Foundation/NSIndexSet.h>
 #include <Foundation/NSKeyValueCoding.h>
 #include <Foundation/NSNull.h>
 #include <Foundation/NSNumber.h>

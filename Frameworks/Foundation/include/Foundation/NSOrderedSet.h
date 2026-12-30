@@ -12,7 +12,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSSet<ObjectType>, NSString;
+@class NSIndexSet, NSSet<ObjectType>, NSString;
 
 @interface NSOrderedSet<__covariant ObjectType>
     : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
@@ -131,6 +131,41 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NSMutableOrderedSet <ObjectType>(NSMutableOrderedSetCreation)
 + (instancetype)orderedSetWithCapacity:(NSUInteger)numItems;
+@end
+
+/* An index set beyond the count raises NSRangeException. */
+@interface NSOrderedSet <ObjectType>(NSIndexSets)
+- (NSArray<ObjectType> *)objectsAtIndexes:(NSIndexSet *)indexes;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)s
+                          options:(NSEnumerationOptions)opts
+                       usingBlock:(void(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx, BOOL *stop))
+                                      block API_AVAILABLE(macos(10.6));
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)s
+                             options:(NSEnumerationOptions)opts
+                         passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                          BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsPassingTest:
+    (BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts
+                                passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                                 BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)s
+                                  options:(NSEnumerationOptions)opts
+                              passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                               BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+@end
+
+/* An index in the set is where the object is when all are in. */
+@interface NSMutableOrderedSet <ObjectType>(NSIndexSets)
+- (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
+/* `idx` counts the objects that stay. */
+- (void)moveObjectsAtIndexes:(NSIndexSet *)indexes toIndex:(NSUInteger)idx;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -80,6 +80,19 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)setWithCapacity:(NSUInteger)numItems;
 @end
 
+/* A set that knows how often each object was added. An object leaves it with the last of its
+   removals. */
+@interface NSCountedSet<ObjectType> : NSMutableSet <ObjectType>
+- (instancetype)initWithCapacity:(NSUInteger)numItems NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithSet:(NSSet<ObjectType> *)set;
+
+- (NSUInteger)countForObject:(ObjectType)object;
+- (NSEnumerator<ObjectType> *)objectEnumerator;
+- (void)addObject:(ObjectType)object;
+- (void)removeObject:(ObjectType)object;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif

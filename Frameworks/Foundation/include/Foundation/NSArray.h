@@ -11,7 +11,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSData, NSString;
+@class NSData, NSIndexSet, NSString;
 
 typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
     NSBinarySearchingFirstEqual = 1UL << 8,
@@ -137,6 +137,39 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 
 @interface NSMutableArray <ObjectType>(NSMutableArrayCreation)
 + (instancetype)arrayWithCapacity:(NSUInteger)numItems;
+@end
+
+/* An index set beyond the count raises NSRangeException. */
+@interface NSArray <ObjectType>(NSIndexSets)
+- (NSArray<ObjectType> *)objectsAtIndexes:(NSIndexSet *)indexes;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)s
+                          options:(NSEnumerationOptions)opts
+                       usingBlock:(void(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx, BOOL *stop))
+                                      block API_AVAILABLE(macos(10.6));
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)s
+                             options:(NSEnumerationOptions)opts
+                         passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                          BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsPassingTest:
+    (BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx, BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts
+                                passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                                 BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)s
+                                  options:(NSEnumerationOptions)opts
+                              passingTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj, NSUInteger idx,
+                                                               BOOL *stop))predicate
+    API_AVAILABLE(macos(10.6));
+@end
+
+/* An index in the set is where the object is when all are in. */
+@interface NSMutableArray <ObjectType>(NSIndexSets)
+- (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
 @end
 
 NS_ASSUME_NONNULL_END
