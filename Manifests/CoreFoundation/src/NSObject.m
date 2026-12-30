@@ -1099,6 +1099,7 @@ CF_PRIVATE void __CFInitializeObjC(void)
     Class const stringClass = objc_lookUpClass("NSString");
     Class const mutableStringClass = objc_lookUpClass("NSMutableString");
     Class const numberClass = objc_lookUpClass("NSNumber");
+    Class const errorClass = objc_lookUpClass("NSError");
     /* On macOS an NSMutableString object is an __NSCFString (probe result
        `cluster kind=nsmutablestring class=__NSCFString`), and the mutable methods
        (appendString:, setString:) live on NSMutableString and call the
@@ -1110,6 +1111,8 @@ CF_PRIVATE void __CFInitializeObjC(void)
         _CFAttachFoundationSuperclass("NSTaggedPointerString", stringClass);
     if (numberClass != Nil)
         _CFAttachFoundationSuperclass("__NSCFNumber", numberClass);
+    if (errorClass != Nil)
+        _CFAttachFoundationSuperclass("__NSCFError", errorClass);
 
     uintptr_t const base = (uintptr_t)[__NSCFType class];
 
@@ -1123,6 +1126,7 @@ CF_PRIVATE void __CFInitializeObjC(void)
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFDictionary class], _kCFRuntimeIDCFDictionary);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFSet class], _kCFRuntimeIDCFSet);
     _SetCFRuntimeObjcClass((uintptr_t)[__NSCFData class], _kCFRuntimeIDCFData);
+    _SetCFRuntimeObjcClass((uintptr_t)[__NSCFError class], _kCFRuntimeIDCFError);
     _objc_registerTaggedPointerClass(OBJC_TAG_NSString, [NSTaggedPointerString class]);
     _objc_registerTaggedPointerClass(OBJC_TAG_NSNumber, [__NSCFNumber class]);
 #if defined(__x86_64__)

@@ -402,6 +402,11 @@ __attribute__((visibility("hidden")))
 @interface __NSCFData : NSMutableData
 @end
 
+/* NSError is its superclass when there is a Foundation (ADR-500). */
+__attribute__((visibility("hidden")))
+@interface __NSCFError : NSObject
+@end
+
 @interface NSStream : NSObject
 - (void)open;
 - (void)close;

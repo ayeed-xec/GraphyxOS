@@ -178,6 +178,11 @@ tool    = "forge"
 argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSDictionary.m", "$out"]
 
 [[generate]]
+outputs = ["NSError.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSError.m", "$out"]
+
+[[generate]]
 outputs = ["NSDictionaryStorage.inc"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSDictionaryStorage.inc", "$out"]
