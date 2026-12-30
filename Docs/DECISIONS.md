@@ -7506,3 +7506,34 @@ to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version 
 older end fails in words, with WS_ERR_VERSION, as the design requires.
 
 *Not yet.* Nothing.
+
+### ADR-460 — Window server: the transport is one Mach message per wire message, with identity and death from the kernel
+
+WS-20 needs the bytes of `ws_wire.c` to cross a process boundary without breaking any rule the
+host tests already hold the halves to: whole, in order, once; a full queue reports and nothing
+is lost; a stopped program cannot grow the server's memory; the sender's identity is the
+kernel's, never a message's word.
+
+Options. (a) A shared ring buffer per client with a semaphore. Fastest on the wire, but the
+kernel cannot stamp identity on a write into shared memory, so a lying client is only held
+back by our own discipline in the reader, and death needs a second channel — exactly the two
+things the design's Security section forbids trusting to ourselves. (b) XPC. Builds on the
+same mach messages, but adds its own serialization, lifetime rules and a dictionary model
+over bytes that already have a format; a copy and a second format to keep in step with the
+wire, for no rule gained. (c) One `mach_msg` per wire message, `MACH_PORT_QLIMIT_LARGE` for
+depth, the send-once right from HELLO for death, the trailer's audit token for identity.
+Chosen: every rule the host tests hold is kept by construction, the cost is one syscall per
+wire message, and a commit of 100 changes at 60 Hz is about 6,000 sends a second — measured
+against the budget in `Docs/design/WS20-MACH-TRANSPORT.md`, under 1.5 percent of a core.
+
+The kernel-free core `ws_transport.c` (suite `Tests/host/skylight_transport`) is the queue
+discipline and connection table the Mach code must use; the Mach half is a thin wrapper over
+it, tested on the machine (probe list in the design doc). Pixels are out of scope here:
+ADD_SURFACE carries a port to an IOSurface (WS-21), not bytes.
+
+*Riskiest assumption first.* That one message per wire message is inside the input budget.
+The number above is from the public mach_msg cost figures; the joined budget of the design
+re-measures it on the machine, and the fallback is (a) for event fan-out only, with the
+audit-token check moved to the one place shared memory is written.
+
+*Not yet.* The Mach half and the QEMU probe; the two-process test of WS-11 over it.

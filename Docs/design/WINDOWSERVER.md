@@ -20,7 +20,8 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_region.c` | written; suite `skylight_region` |
 | `ws_composite.c` | written; 60,000 random scenes match a slow reference; suite `skylight_composite` |
 | `ws_scene.c`, `ws_router.c`, `ws_pacer.c`, `ws_shadow.c`, `ws_hid.c`, `ws_wire.c` | written; a suite each under `Tests/host/skylight_*` |
-| `ws_client.c`, `ws_server.c`, the transport | not written (steps 2 and 3 of ADR-400) |
+| `ws_client.c`, `ws_server.c` | written; suites `skylight_client` (634 checks), `skylight_server` (172), `skylight_joined` (1287, restart at every message, picture equal to the reference) |
+| the transport | not written (the Mach transport of WS-20; the host tests join the halves through function calls) |
 
 GRAPHYX has launchd (`Services/launchd`) and libxpc (`Libraries/libxpc`). It has no IOSurface,
 no display driver, no HID driver, no Foundation and no CoreAnimation yet. So the server is
