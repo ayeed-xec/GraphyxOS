@@ -8055,9 +8055,14 @@ What happens until Foundation has them:
 *Consequence.* The order of work is Foundation F1b (collections), then the bridging tests of
 Swift. That work belongs to the Foundation branches; this one only says what is needed.
 
-*Alternatives considered.* An upward link to Foundation as in macOS's library: it would make
-every Swift program load Foundation. macOS delays that load, which our dyld and linkers were
-not checked for, and the public build does without it.
+*Alternatives considered.* A link to Foundation and CoreFoundation, as macOS's library has
+(probe R70, `link of=Core`). The public build does without it, and step 1 needs neither.
+
+*To settle again before the bridging tests.* CoreFoundation on macOS 26.3 links Foundation
+upward, so there a program that loads CoreFoundation has Foundation too, and Foundation F1b
+gives ours the same link. When it is on main, `libswiftCore` gets the links that macOS's has,
+or this decision says with a measurement why not. Whether macOS delays the load is not
+measured: the probe reads the name of each link, not that flag.
 
 ### ADR-557 — A missing system function is added to the library that owns it
 
