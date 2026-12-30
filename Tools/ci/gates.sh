@@ -394,11 +394,12 @@ build_disk() {
 }
 
 # The kernel's half of the pthread library, from a copy that takes the patch series
-# of Manifests/Pthread (ADR-205).
+# of Manifests/Pthread (ADR-205). The copy stays out of $boot_out: CI uploads that folder as
+# another user, who cannot read what mktemp -d makes.
 build_pthread() {
     local entry copy
     pthread_out=$boot_out/Pthread.kext
-    copy=$(mktemp -d "$boot_out/Pthread.src.XXXXXX")
+    copy=$(mktemp -d "$out_base/pthread.XXXXXX")
     cp -R Libraries/libpthread/kern "$copy/kern"
     while read -r entry; do
         case $entry in
