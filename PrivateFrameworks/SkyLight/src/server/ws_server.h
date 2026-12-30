@@ -49,6 +49,14 @@ struct ws_server_config {
     uint32_t background; // 0xFFRRGGBB, where no window is
     uint64_t budget_ns;  // see ws_pacer.h; for a display where it is more than half the
                          // refresh time, half of that is used
+    // Draws the connection token (ADR-401): 32 unguessable bytes for an epoch and a client
+    // number, the same bytes for the same pair across this server's restarts, so that a
+    // client can prove a number was given to it and a restarted server can check that
+    // without any memory of it. Services/WindowServer keys it with libcommonCrypto from the
+    // epoch file, which only the _windowserver user reads; a host test gives a plain
+    // function of the pair. NULL: ws_server_create fails with WS_ERR_INVALID.
+    void (*token)(void *context, uint32_t epoch, ws_client_id client,
+                  uint8_t out[WS_WIRE_TOKEN_SIZE]);
     struct ws_router_config router;
 };
 
@@ -69,10 +77,17 @@ enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_
 // client. Client numbers are not used again. A client may do nothing before its HELLO.
 enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_client_id *out);
 
-// The client is gone: its windows, surfaces, events, capture and focus go. When a HELLO names
-// a former client of this epoch, with the same pid, that is still here, the server does this
-// for that one by itself, and `send` is not called for it again; a call for a client that is
-// gone does nothing. When the active client goes or gives up being it, the client of the front
+// The HELLO's claim of a former connection is checked, never believed (ADR-401, ADR-402): a
+// claim on an earlier epoch stands when `token` gives exactly the former_token bytes for
+// that epoch and client number, a claim on this epoch when that client is still here with
+// the same pid and its WELCOME token. What stands, gives the old numbers back to
+// RESTORE_WINDOW; anything else is a new connection: new numbers, nothing restored.
+
+// The client is gone: its windows, surfaces, events, capture and focus go, and its numbers
+// are not handed out again in this epoch (ADR-402). When a HELLO names a former client of
+// this epoch, with the same pid and that client's WELCOME token, that is still here, the
+// server does this for that one by itself, and `send` is not called for it again; a call for
+// a client that is gone does nothing. When the active client goes or gives up being it, the client of the front
 // window on screen at level 0 that is not its own becomes active, or nobody. ACTIVATE with 0
 // from a client that is not active changes nothing. That is our choice; macOS's rule is not
 // known.

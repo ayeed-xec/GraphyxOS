@@ -8182,3 +8182,121 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-401 — Window server: a reconnecting client proves its last WELCOME, with a token the server can check after its own death
+
+Two holes in the design's Security section share one root: the server could not tell whether
+a HELLO that names a former connection names it truly. After a restart a client could claim
+another program's window numbers (hole 1); the words "take its numbers back" trusted the
+client's word.
+
+Options. (a) Believe the HELLO. Rejected: that is the hole. (b) Identify the program from the
+kernel's audit token alone, pid and start time. Right in principle and the design keeps it as
+the owner identity, but the transport that carries it (WS-20) is not built, a program that
+crashed and restarted has a new pid, so its old numbers would be lost, and a server restart
+must not cost programs their windows (claim 29). (c) A secret the server gave this very
+connection, presented back on return, checked against something that survives a crash.
+Chosen.
+
+The form of (c): the server draws no per-client secrets and stores none. Its WELCOME carries
+32 bytes that are a keyed function of the epoch and the client number, HMAC-SHA-256 under a
+key that lives in the epoch file, mode 0600, owner `_windowserver`. A HELLO that claims
+`former_epoch` and `former_client` presents the bytes; the server computes the same function
+for that pair and compares. It works identically for a claim on the current epoch (the client
+reconnected under the same server) and for a claim on an older one (the server itself
+restarted in between): in both cases the check needs no memory. The key survives the server's
+crash on disk; other programs cannot read it (owner and mode), cannot guess the bytes, and
+learn nothing from their own tokens, which are functions of their own pair. A wrong or zero
+token makes the HELLO a first contact: new numbers, nothing restored, nothing of the other
+program's touched. The wire carries the bytes since version 2 (`ws_wire.h`,
+`WS_WIRE_TOKEN_SIZE`); `ws_server_config` takes the function as `token`, so SkyLight keeps no
+crypto of its own and Services/WindowServer implements it with libcommonCrypto (WS-24). Host
+tests give a plain function of the pair.
+
+What is decided here is the check of a connection's identity. Who the program behind the
+connection is stays with the kernel's audit token (design, Security): the token proves the
+connection was greeted, the audit token says whose it is. A client that never had a WELCOME
+cannot claim anything, because a first HELLO has former_epoch 0 and all-zero token bytes, and
+any other combination must verify.
+
+*Riskiest assumption first.* That 32 keyed bytes are unguessable in practice and that the
+epoch file's mode is enough on a single-user desktop. Both are checked in WS-11's joined
+tests (a wrong token never restores) and reviewed again when WS-24 lands the real key
+handling.
+
+*Not yet.* The libcommonCrypto implementation and the key file's format, which come with
+WS-24; the transport-level audit-token identity, which comes with WS-20.
+
+### ADR-402 — Window server: window numbers are never reused within an epoch
+
+Hole 2 in one half: any reuse inside an epoch lets a program that keeps connecting collect
+numbers another program may still hold. The design's allocator had a free list.
+
+Options. (a) Free list with a per-connection limit only. Rejected: the limit slows one
+connection; a program may open as many as it likes over time. (b) Free list, but numbers of a
+dead connection are quarantined until the epoch ends. Rejected: quarantine is a free list
+that forgot to be one, and the epoch can last days. (c) A counter that only grows: every
+CREATE_WINDOW and every granted RESTORE takes the next number, none comes back, and the epoch
+gives 2^24 of them. Chosen.
+
+With (c) a number that belonged to a connection is that connection's or its restore's alone
+for the whole epoch, which is what ADR-401's check can then promise: presenting the token
+gives back exactly the numbers the client remembers, and nothing else can hold them. A client
+that exhausts its epoch's 2^24 gets WS_ERR_LIMIT; a server restart starts a new epoch and a
+fresh counter, which is the designed way numbers become many again. The budget of ADR-403
+sits on top of this and does not replace it.
+
+*Riskiest assumption first.* That 2^24 numbers in one epoch are enough. At 60 creations a
+second an epoch lasts four days; a program that truly churns windows at that rate for days is
+past every budget of ADR-403 first, and the design's restart test watches the counter.
+
+*Not yet.* Nothing.
+
+### ADR-403 — Window server: a program's created windows are budgeted over all its connections, not per connection
+
+Hole 2 in the other half: the per-connection limit of 1,048,576 created windows did not slow
+a program that reconnects, because every connection started with a full budget.
+
+Options. (a) A global budget for all programs together. Rejected: one heavy program starves
+the rest, which is exactly what the rules say must not happen. (b) A per-connection budget,
+smaller. Rejected again: reconnecting refills it. (c) The budget follows the program, counted
+over every connection it has made in this epoch, keyed by the audit token the transport
+gives. Chosen.
+
+The count never falls while the epoch lasts: creations accumulate, RESTORE of numbers the
+program already had does not count twice (the numbers exist; ADR-401 checked whose they are),
+and a disconnect returns nothing. A program that hits the budget gets WS_ERR_LIMIT and its
+state is otherwise unchanged; other programs are untouched. On the host, where the audit
+token does not exist yet, `pid` stands in for it; when WS-20 lands, the key becomes the audit
+token and the counts move with it, which is a behaviour change only for programs that lie
+about who they are, and none can.
+
+*Riskiest assumption first.* That counting per program over an epoch cannot be grown into a
+denial of service itself: the count is one integer per program, in a table of at most
+WS_SCENE_CLIENTS_MAX rows, and the check is a comparison.
+
+*Not yet.* Moving the key from `pid` to the audit token, with WS-20.
+
+### ADR-404 — Window server: what a disconnect takes, and what a HELLO gives back
+
+Reading the headers against the design found them saying different things about a
+disconnected client's windows: `ws_scene.h` and `ws_server.h` say its windows go, the design's
+failure table said it may "take its windows' numbers back" under the same epoch. Settled, and
+the table corrected.
+
+One rule everywhere: a disconnect (the transport died, the client misbehaved) removes that
+client's windows, surfaces, capture, focus and pending events. A HELLO afterwards is either a
+first contact (new numbers) or a claim. A claim on the current epoch stands only when that
+client number is still connected with the same pid and the same token — that is the takeover
+`ws_server_disconnect` already describes, and the old connection goes first. A claim on an
+older epoch stands only when ADR-401's token check passes, and then RESTORE_WINDOW may take
+those numbers, because ADR-402 kept them free. Nothing else ever hands out a number of a
+connection this epoch has seen.
+
+The doc fixes that came with this reading: the "What exists today" table in WINDOWSERVER.md
+(listed parts that were since written, and launchd and libxpc are on main now); STATUS.md
+named the branch the work grew from; the two Known-hole entries became the rules of ADR-401
+to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version is 2 and any
+older end fails in words, with WS_ERR_VERSION, as the design requires.
+
+*Not yet.* Nothing.

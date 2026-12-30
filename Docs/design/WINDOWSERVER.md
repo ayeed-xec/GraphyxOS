@@ -17,14 +17,15 @@ and a header disagree about a function, the header is right and this text has a 
 | Part | State |
 |---|---|
 | All headers named here | written; they compile |
-| `ws_region.c` | written; no test yet |
-| `ws_composite.c` | written; 60,000 random scenes match a slow reference; no test in the tree yet |
-| Everything else | not written |
+| `ws_region.c` | written; suite `skylight_region` |
+| `ws_composite.c` | written; 60,000 random scenes match a slow reference; suite `skylight_composite` |
+| `ws_scene.c`, `ws_router.c`, `ws_pacer.c`, `ws_shadow.c`, `ws_hid.c`, `ws_wire.c` | written; a suite each under `Tests/host/skylight_*` |
+| `ws_client.c`, `ws_server.c`, the transport | not written (steps 2 and 3 of ADR-400) |
 
-GRAPHYX has no launchd, no IOSurface, no display driver, no HID driver, no Foundation and no
-CoreAnimation yet. So the server is built from the inside out: everything that is logic is
-plain C that runs and is tested on any host, and the parts that need the machine are thin
-and come last.
+GRAPHYX has launchd (`Services/launchd`) and libxpc (`Libraries/libxpc`). It has no IOSurface,
+no display driver, no HID driver, no Foundation and no CoreAnimation yet. So the server is
+built from the inside out: everything that is logic is plain C that runs and is tested on any
+host, and the parts that need the machine are thin and come last.
 
 ## Goals
 
@@ -225,16 +226,17 @@ fails cleanly.
 |---|---|
 | A program dies or calls `exec` | its port dies; `ws_server_disconnect` removes its windows, surfaces, queue, capture and focus (claims 58, 59) |
 | It stops or hangs | nothing (claim 60) |
-| It sends nonsense | it is disconnected; nothing of the message is applied. It may connect again and, under the same epoch, take its windows' numbers back |
-| It asks for too much | WS_ERR_LIMIT: 4096 windows, 12288 surfaces, 1024 changes a commit, 1,048,576 windows made by one connection |
+| It sends nonsense | it is disconnected; nothing of the message is applied. It may connect again as a new connection: new numbers, nothing restored (its old numbers of this epoch are not handed out again, ADR-402). After the server itself restarted, its token gives its old numbers back |
+| It asks for too much | WS_ERR_LIMIT: 4096 windows, 12288 surfaces, 1024 changes a commit, 1,048,576 windows made by one program in an epoch, over all its connections (ADR-403) |
 | Memory runs out in the server | the request fails with WS_ERR_NO_MEMORY, whole; the scene stays as it was |
 | No free display buffer | the frame waits for the next refresh |
 | The server dies | see below |
 
 **Restart.** launchd starts a new server with another epoch. The epoch is in the top bits of
 window numbers, so a new number is never one a program still holds. Each client sees its
-connection die, connects again, takes back its numbers and surfaces (their memory lives on,
-claim 29), and sends all it remembers; `ws_client_connected` has the steps, and
+connection die, connects again, and presents the token its last WELCOME carried (ADR-401):
+with it the program takes back its numbers and surfaces (their memory lives on, claim 29),
+without it it starts over with new numbers; `ws_client_connected` has the steps, and
 `ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
 frame hangs. The restore takes as many commits as it needs, so a program with very many
 windows may show them in steps. Order between programs is by who comes back first, except that
@@ -250,10 +252,12 @@ at 1, and windows with a higher epoch are then not given back.
   its own beside it.
 - LIST_WINDOWS and QUERY_WINDOW give place, level and owner of any window, as macOS does. They
   give no title and no pixels: the protocol has no way to ask for them yet.
-- Known hole: after a restart a client may ask for any number of an earlier epoch. One that lies
-  can make another program lose windows, but gets none of its pixels or input.
-- Known hole: the server has 2^24 window numbers in an epoch. The limit for each connection slows
-  a program that wants to use them up; one that keeps connecting again still can.
+- A window number is never given to two connections in one epoch, and a number that belonged
+  to a connection of this epoch is never handed out again (ADR-402). After a restart a client
+  gets its old numbers back only with the token its WELCOME carried (ADR-401): one that lies
+  starts fresh, gets nothing of another program's, and loses nothing of its own.
+- A program can create WS_SERVER_CREATED_WINDOWS_MAX windows in an epoch, counted across its
+  connections; reconnecting does not refill the budget (ADR-403).
 - A keystroke goes to the active client alone. There are no event taps.
 - `ws_wire.c`, `ws_scene.c`, `ws_router.c`, `ws_hid.c` and `ws_server.c` each have a fuzzer.
 
