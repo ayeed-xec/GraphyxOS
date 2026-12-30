@@ -13,8 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 /* The way to a node in a tree: the index of the child to take at each level. */
 @interface NSIndexPath : NSObject <NSCopying>
 + (instancetype)indexPathWithIndex:(NSUInteger)index;
-+ (instancetype)indexPathWithIndexes:(const NSUInteger[_Nullable])indexes
-                              length:(NSUInteger)length;
++ (instancetype)indexPathWithIndexes:(const NSUInteger[_Nullable])indexes length:(NSUInteger)length;
 - (instancetype)initWithIndexes:(const NSUInteger[_Nullable])indexes
                          length:(NSUInteger)length NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithIndex:(NSUInteger)index;
