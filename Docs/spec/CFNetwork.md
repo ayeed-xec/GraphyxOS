@@ -9,7 +9,8 @@ phase F9 in [Foundation.md](Foundation.md)). Apple does not publish the current 
 design from public documents, RFCs and measurements. It covers HTTP/1.1, HTTP/2, HTTP/3, TLS, proxies,
 cookies, caches and hostile servers.
 
-**Status: proposed.** Nothing is built. The decisions are ADR-530 to ADR-539. Phases are N1 to N27.
+**Status: proposed.** Nothing is built. The decisions are ADR-530 to ADR-539. Phases are N1 to N29, some in
+parts.
 
 ## Sources
 
@@ -19,7 +20,7 @@ cookies, caches and hostile servers.
 | R81 | probe `Tests/probes/cfnetwork/bridge`: bridging, copying, equality |
 | R82 | probe `Tests/probes/cfnetwork/objects`: values without a connection |
 | R83 | probe `Tests/probes/cfnetwork/loading`: requests to a server of our own on 127.0.0.1 |
-| L1 | `dyld_info` run by hand on the same Mac: links of Network, `libnetwork`, `libboringssl`, `libquic`; the re-exports of Foundation. **Not in the results file**; the R80 probe has to be extended by it |
+| L1 | `dyld_info` run by hand on the same Mac: links of Network, `libnetwork`, `libboringssl`, `libquic`. **Not in the results file** |
 | H1 | headers of the macOS 26.5 SDK, read, not copied |
 | P1 | RFC 9110, 9111, 9112 (HTTP, caching, HTTP/1.1), 9113 and 7541 (HTTP/2, HPACK), 9114 and 9204 (HTTP/3, QPACK) |
 | P2 | RFC 9846 (TLS 1.3, July 2026; replaces RFC 8446 and RFC 5246), 9000, 9001 and 9002 (QUIC), 8305 (Happy Eyeballs), 9460 (HTTPS records), 7838 (Alt-Svc) |
@@ -49,9 +50,9 @@ a domain are in `NSURLErrorDomain`.
 5. Foundation links CFNetwork plainly (R80 `link image=Foundation`), and CoreServices re-exports the whole
    library (R80 `link image=CoreServices kind=reexport`).
 6. **Foundation re-exports 106 names of CFNetwork, one by one**: 60 `OBJC_` names and 46 constants such as
-   `NSHTTPCookieName` (L1). A program built with `-framework Foundation` binds
-   `Foundation/_OBJC_CLASS_$_NSURLSession` and has no load command for CFNetwork (L1). R80 looked only for
-   re-exported libraries and does not show this.
+   `NSHTTPCookieName`; the same names on both architectures, each under its own name (R80 `reexport`,
+   `reexport-count`). A small program built with `-framework Foundation` binds
+   `Foundation/_OBJC_CLASS_$_NSURLSession` and has no load command for CFNetwork (tried by hand).
 7. TLS and QUIC are not in CFNetwork's plain links. `Network.framework` and `/usr/lib/libnetwork.dylib`
    are one library (same UUID), which links `libboringssl.dylib` and `libquic.dylib` upward, and `libapple_nghttp2` plainly (L1). So the
    Mac keeps TLS, QUIC and HTTP/2 framing in separate libraries. Which of them a given load uses was not
@@ -139,6 +140,19 @@ plain C files without CoreFoundation, so that the same files run under a fuzzer 
 Work of one session runs on one serial dispatch queue; delegates are called on the program's
 `NSOperationQueue`. A connection belongs to one session's queue and is never touched from another.
 
+### Rules that hold for every path
+
+A list of known cases is never complete. These rules decide every case, also one that nobody has thought of. A
+phase that adds a path names the rule it falls under, and its review checks that first.
+
+| | Rule | How it is enforced |
+|---|---|---|
+| a | **Secure means three positive records.** A connection carries `https` data only when it has recorded: the certificate chain was received, the signature of the handshake was checked with that certificate's key, and Security gave a positive result (or the program accepted the challenge). Missing is the same as failed. A resumed connection carries the three records of the first one with their expiry | One structure, three fields that start as "no", one function that reads them before the first byte of a request. The same function for TCP, proxies, WebSocket and QUIC. A test leaves out each record in turn |
+| b | **One definition of origin**: scheme, host in lower case, port with the default filled in. One function compares it, for credentials, a `Cookie` field, bodies, other fields, tickets, connections and `Alt-Svc`. **One exception, by standard and measurement:** cookies in a store match host, path and `Secure`, not the port (RFC 6265 8.5; R83 `cookie other-host-other-port`) | No other code compares hosts. A test changes scheme, host and port one at a time for every user of the function |
+| c | **Every setting works, fails the task by name, or is absent**: on sessions, requests, tasks, streams, caches and in the proxy dictionary. A key or value we do not know fails | The [settings](#settings) table is also data in the code; a test walks the public headers |
+| d | **Every wait and every buffer has a limit of its own.** No limit relies on another one that a program or a default may set to days | The [limits](#limits) table; a test per row reaches the limit and one step more |
+| e | **Every body end is proven, or the body is an error**: the length was reached, the last chunk was read, HTTP/2 or HTTP/3 ended the stream, the compressed stream ended with its check. A body that ends with the connection is proven only by `close_notify` over TLS (RFC 9112 9.8). Over plain TCP the normal end of the connection is all there is: it is accepted, a reset is not, and the body is never cached | One function ends a body and takes the proof as its argument |
+
 ### How it links and loads (ADR-530)
 
 | Direction | Link | Since |
@@ -154,15 +168,19 @@ Work of one session runs on one serial dispatch queue; delegates are called on t
   `alias_lists`; there is no key for a symbol list (T: `Tools/forge/src/manifest.rs`). Apple's linker
   documents `-reexported_symbols_list` in `ld(1)`, and the tree builds that linker (`Tools/toolchain/ld64`).
   LLVM's linker declares the option and hides it from its help (`lld/MachO/Options.td`); treat it as absent.
-  N7 adds the key and links Foundation with ld64, as libdispatch is (T: its manifest). **This is the
-  riskiest build step and is tried first in N7.**
+  N7 adds the key and links Foundation with ld64, as libdispatch is (T: its manifest). ld64 refuses the option
+  together with `-exported_symbols_list` (ld64-957.1, `src/ld/Options.cpp` 3897 to 3901), so the forge rejects a
+  manifest with both, and the new key selects ld64 as upward links and `alias_lists` do (T: `ninja.rs` 205).
+  **This is the riskiest build step and is tried first in N7.**
 - `Foundation.tbd` lists the 106 names as Foundation's, because that is where programs bind them.
 - CoreFoundation finds three socket and three URL functions of CFNetwork with `dlopen` and `dlsym`
   (T: `CFUtilities.c` 527, `CFSocketStream.c` 118 to 177, `CFURLAccess.c` 53 to 56). The names are exported on
   the Mac (R80). They stay that way.
-- **A fault today:** without CFNetwork, `CFStreamCreatePairWithSocketToHost` logs and then calls a null
-  pointer (T: `CFSocketStream.c` 157 and 177; found by reading, not run). N3 supplies the function. Until
-  then the owner of CoreFoundation should return no streams.
+- **A fault today:** without CFNetwork, `CFStreamCreatePairWithSocket`,
+  `CFStreamCreatePairWithSocketToHost` and `CFStreamCreatePairWithPeerSocketSignature` log and then call a null
+  pointer (T: `CFSocketStream.c` 157 to 191; found by reading, not run). Supplying the function in N3 is not enough,
+  because `dlopen` can still fail. CoreFoundation needs a **permanent** check that returns no streams. It is a
+  patch of its own, by agreement with the owner of CoreFoundation, and N3 waits for it.
 - The commit that creates `Frameworks/CFNetwork` (N1) also changes `Tools/ci/layout.txt` and
   `Docs/DESIGN.md` 3.2 (ADR-313).
 
@@ -183,9 +201,25 @@ is N23. Until then a program can still ask for it:
 
 D is the general rule for **every** setting that asks for a part we do not have. The task ends with
 `NSURLErrorUnsupportedURL` (-1002) for a scheme, and with `NSURLErrorUnknown` (-1) for a setting. The
-error's description names the setting. Before N11 lands, one table in the code lists every property of the
-configuration as *works*, *fails the task* or *absent*, and a test walks through the public header and fails
-for a property that is not in the table.
+error's description names the setting.
+
+#### Settings
+
+N11 brings the complete table, one row per property. This is its shape; "fails" means the value named, the
+default always works.
+
+| Where | Works | Fails the task by name until its phase | Absent |
+|---|---|---|---|
+| Configuration | timeouts, cache policy, additional fields, connections per host, own cookie, cache and credential stores, `HTTPShouldSetCookies`, accept policy, `protocolClasses` (N14a) | `usesClassicLoadingMode` NO (N23), `connectionProxyDictionary` (below), TLS versions that leave no 1.3 (N18a, N28), `enablesEarlyData`, `requiresDNSSECValidation`, `waitsForConnectivity`; NO for cellular, expensive, constrained or ultra-constrained access, because we cannot tell what a network costs | background, shared container, launch events, `discretionary` |
+| `NSURLRequest` | URL, method, fields, body, body stream, timeout, cache policy, `HTTPShouldHandleCookies`, main document | the same four access limits set to NO, `requiresDNSSECValidation`, `attribution` other than developer, `allowsPersistentDNS`, `cookiePartitionIdentifier` | archiving (F5) |
+| Task | delegate, description, `progress` | `earliestBeginDate` until it works (F3) | resume data until N13 |
+| Values that H1 calls a hint | `networkServiceType`, `priority`, `prefersIncrementalDelivery`: kept and read back. They promise nothing, so nothing is pretended. Which other values qualify (`assumesHTTP3Capable`, `HTTPShouldUsePipelining`, the expected byte counts) is decided in N11 from the header's text; in doubt they fail | — | — |
+| Streams | what N3 and N5 list | — | any other property: setting it returns false |
+| Proxy dictionary | HTTP host, port, enable (N16); HTTPS (N18c); exception list and simple host names (N16) | SOCKS, PAC address or script, automatic discovery, and **any key or type we do not know**. Never a direct connection instead | — |
+| `NSURLCache` | memory capacity | — | disk, see [cache](#cache) |
+
+A test walks through the public headers of all these classes and through the key names in
+`CFProxySupport.h`, and fails for one that is not in the table.
 
 Constructors for things that do not exist are absent, not empty: `sharedHTTPCookieStorage`,
 `sharedURLCache`, `sharedCredentialStorage` and `backgroundSessionConfigurationWithIdentifier:` until
@@ -209,20 +243,26 @@ and exceptions instead of errors.
 | D5 | Bad or negative Content-Length | empty 200 | -1017 | 9112 6.3 |
 | D6 | Cut gzip, deflate or brotli body | delivered | -1015, after the data | 1952 2.3 |
 | D7 | Wrong gzip checksum | delivered | -1015, after the data | 1952 2.3 |
-| D8 | Head over 1 MiB or over 2,000 fields | accepted | -1103 | 9110 5.4 leaves the limit to us |
+| D8 | Head over 1 MiB, one line over 64 KiB, or over 2,000 fields | accepted; one line of 5 MB was (`header-size-5000000`) | -1103 | 9110 5.4 leaves the limit to us |
 | D9 | Expansion over 200 to 1 once 64 MiB are out | accepted up to the 20 MB tested | -1015 | none |
-| D10 | Refused password | classic 5 requests, modern unlimited | at most 5 requests per task for the same credential, then the 401 is delivered | none |
-| D11 | `Cookie` set by the program, other host | sent | dropped, as modern does | 9110 15.4 |
-| D12 | A public suffix as cookie domain | parsed | see [cookies](#cookies) | 6265 5.3 step 5 |
+| D10 | Refused password | classic 5 requests; modern 101, until the server accepted after 99 refusals. Whether modern would ever stop is unknown | at most 5 requests per task for the same credential, then the 401 is delivered | none |
+| D11 | `Cookie` field set by the program, other **origin** (rule b), so also https to http on one host | sent to another host or port | dropped, as modern does | 9110 15.4 |
+| D12 | Cookie with a domain attribute, no list of public suffixes | a foreign domain is refused by the store, a parent domain is not known | a domain that does not match is refused; every other cookie is kept for the exact host only, see [cookies](#cookies) | 6265 5.3 steps 5 and 6 |
 | D13 | Space before the colon, no colon, or NUL in a value (`framing header-space-colon`, `header-no-colon`, `header-nul`) | the line is dropped; NUL is kept | -1017 | 9112 5.1, 9110 5.5 |
+| D14 | Redirect from https to http | not measured | with a body to send again (307, 308): the task fails, -1022. Without one: followed, but only `Accept`, `Accept-Language` and `User-Agent` of the program's fields go along | 9110 15.4 |
+| D15 | Any transfer coding but one `chunked`: unknown, stacked (`gzip, chunked`), `chunked` not last or twice, `identity`, or any of them on HTTP/1.0 | accepted; the inner coding is not decoded (`chunked-gzip-list`, `chunked-identity`, `chunked-on-1.0`) | -1017 | 9112 6.1 calls the HTTP/1.0 case faulty; stacked codings are allowed by it, but we never ask for them |
+| D16 | Chunk extensions | refused, -1017 | the same. **Breaks a MUST of the RFC** in both | 9112 7.1.1 |
+| D17 | `__Host-` or `__Secure-` cookie that breaks its rules | accepted | refused, if the owner agrees (question 6) | none in RFC 6265 |
+| D18 | Body over 1 GiB for a completion handler | no limit known | -1103; downloads and delegates have no such limit | none |
+| D19 | Body that ends with the connection | not measured over TLS | https: -1005 without `close_notify`. Never cached, http too | 9112 9.8 |
 
-The limits in D8 to D10 are our choice, not measurements. D8 is above anything we know of, but a program
+The limits in D8, D9, D10 and D18 are our choice, not measurements. D8 is above anything we know of, but a program
 that works on a Mac could fail here. D3, D6 and D7 also hit old, careless servers. If the owner wants the
 Mac's behaviour, each row is one switch in one file and one test; D1 should stay in any case.
 
 Where classic is stricter than modern (length with chunked, chunk extensions) we copy classic. RFC 9112 7.1.1
-says a recipient MUST ignore unknown chunk extensions, so here both classic and we break the RFC. If servers
-that use them turn up, the modern behaviour is the way out. Folded lines are joined with one space, as
+says a recipient MUST ignore unknown chunk extensions, so here both classic and we break the RFC (D16, question
+12). The other way is to skip them within the line limit, as modern does. Folded lines are joined with one space, as
 classic does (R83 `framing header-fold`) and as RFC 9112 5.2 demands.
 
 ### HTTP/1.1 (N1, N5, N11)
@@ -237,6 +277,7 @@ classic does (R83 `framing header-fold`) and as RFC 9112 5.2 demands.
   `connection stale-get`, `stale-post`). At most 6 connections per host.
 - Requests that got no answer at all: three tries (R83 `framing nothing`), for safe methods only.
 - `gzip` and `deflate` go through `/usr/lib/libz.1.dylib`, which is in the tree. `br` needs N20.
+- A connection serves one origin only. HTTP/2 allows more (RFC 9113 9.1.1); we do not use that.
 - Address choice follows RFC 8305: both families, a short head start, the first that connects wins.
 
 ### TLS (ADR-533, ADR-534)
@@ -260,7 +301,7 @@ protocol itself.
 
 | Needed by TLS 1.3 | Present | Note |
 |---|---|---|
-| X25519 | yes | `cccurve25519.h`, with the check for an all-zero result |
+| X25519 | yes | `cccurve25519.h`. The check for an all-zero result, `ccx25519_verify_zero`, is a **separate call**: a rule for the binding |
 | P-256, P-384 (key exchange, ECDSA verify) | yes | `ccec.h`, `ccp384.h` |
 | AES-GCM 128 and 256 | yes | `ccgcm.h` |
 | ChaCha20-Poly1305 | yes | `ccchacha20poly1305.h` |
@@ -274,31 +315,51 @@ except through Security.
 
 **Rules for the binding (N17).**
 
-- picotls skips the certificate check when no callback is set (`lib/picotls.c` 3568 at the pinned commit). Our wrapper
-  refuses to start without one, and a test asserts it. The library is static, inside CFNetwork, with no
-  exported name, so nobody else can use it wrongly.
-- Only the core files are vendored: no minicrypto, cifra, micro-ecc, OpenSSL or mlkem-native. The list of
-  files and their licence headers is checked in N17.
+- picotls has two silent skips (`lib/picotls.c` at the pinned commit). With no certificate callback it accepts any
+  certificate (3568). If the callback returns success without setting the signature check, it accepts
+  the handshake **without checking who holds the key** (3707 to 3712), so a copied public certificate is enough.
+  Our wrapper therefore owns the callback, sets the signature check itself, records both results (rule a), and fails when the
+  handshake ends without both. It refuses to start without a trust function. The library is static, inside CFNetwork, with
+  no exported name.
+- Tests in N17 and again through the loader in N18a: a valid chain with a wrong signature; a valid chain signed with another
+  key; a trust function that sets nothing; no trust function.
+- `ccx25519_verify_zero` is called after every X25519 result, also inside X25519MLKEM768. Test: the points of low order.
+- `max_buffer_size` is set to 128 KiB. Its default 0 means unlimited (`picotls.h` 977 to 979, `picotls.c` 6212). Test: a
+  handshake message one byte longer, and one that announces 2^24.
+- `require_dhe_on_psk` is set (`picotls.h` 985 to 987), so a resumed connection has fresh keys.
+- Only the core files are vendored: no minicrypto, cifra, micro-ecc, OpenSSL or mlkem-native. picotls has **no
+  LICENSE file** at its root; the MIT text is in the file headers and the README says so. N17 checks the headers one by one.
 - Early data (0-RTT) is off. It can be replayed (RFC 9846), and no measured program asks for it.
-- Session tickets stay in memory, per session object, per host and port.
+- **Resumption.** A resumed handshake has no certificate, so Security is not asked again. A ticket is therefore kept
+  only from a connection with a positive result from Security, never after an exception by the program. It is bound to the session
+  object, the origin, the proxy, the TLS settings and the trust result, and it dies at the earliest of: its own
+  lifetime, the end of the certificate, and one hour after the evaluation. It stays in memory and is used once.
+- **Reusing a live connection** follows the same binding: same session object, origin, proxy and settings, and within one hour
+  of the evaluation. A connection accepted by an exception serves only the task that got the challenge.
+- **Closing.** We send `close_notify` before closing. If the server closes without one, a body with a proven end stands,
+  any other is -1005 and is not stored (D19, RFC 9112 9.8).
 - No certificate compression, no ECH at first. Both are visible in the first message, listed as differences.
 
-**Who decides on trust.** Security does: `SecTrust` with the SSL policy and the host name, phase **S5b** of
+**Who decides on trust.** Security does: `SecTrust` with the SSL policy and the host name, phase **S5c** of
 the Security design. Without an answer the connection fails. CFNetwork has no list of roots and no fallback.
 
-- S5b accepts only chains to anchors that the program gave. So `https` to **public sites needs S6** too.
-- Until N18, `https` fails with -1200 before a byte is sent. It never falls back to `http`.
+- S5c accepts only chains to anchors that the program gave. So `https` to **public sites needs S6** too.
+- Until N18a, `https` fails with -1200 before a byte is sent. It never falls back to `http`.
 - `kCFStreamPropertySocketSecurityLevel` exists in CoreFoundation already; setting it returns false until
-  N18.
+  N18b.
 - Revocation is Security's phase S8, which needs CFNetwork. The daemon of S8 uses N5 over `http` (that is how
   OCSP and CRL addresses usually look), so there is no circle at run time. trustd must not link CFNetwork before S8.
 - App Transport Security: a rule for programs with a bundle. A program without one may use `http` (R83 `program`, `head`).
-  Rules for other hosts were not measured and Apple's page was not readable for us; N18 measures them
-  first and until then blocks nothing, which the release notes say.
+  Rules for other hosts were not measured and Apple's page was not readable for us; N18d measures them
+  and brings them; until then nothing is blocked, which the release notes say.
 
-**TLS 1.2 (owner decision).** macOS offers it; picotls has no 1.2 handshake. Recommended: N18 speaks 1.3 only and fails with
+**HSTS** (RFC 6797): a server can ask that only `https` is used for its host. Whether `NSURLSession` on macOS obeys
+was not measured. Ours does **not** until N29: a stated difference if macOS does. A program that asks for `http` gets `http`.
+N29 needs a place to keep the hosts, so it comes with or after N24, or keeps them per session in memory.
+
+**TLS 1.2 (owner decision).** macOS offers it; picotls has no 1.2 handshake. Recommended: N18a speaks 1.3 only and fails with
 -1200 against older servers; a client for 1.2 with ECDHE and AEAD ciphers only is a later phase of its own
-(N18b), after counting which servers need it.
+(N28), after counting which servers need it.
 
 ### HTTP/2 (N19, ADR-535)
 
@@ -318,19 +379,21 @@ HTTP/2 is chosen by ALPN only, never over plain TCP.
 
 | Option | Licence | Version | Verdict |
 |---|---|---|---|
-| **ngtcp2 and nghttp3** | MIT | 1.27.1 (5fcdec94), 1.20.0 (e06a4e9d) | **Recommended.** The library needs no other library; its documentation names the same picotls commit |
+| **ngtcp2 and nghttp3** | MIT | 1.27.1 (5fcdec94), 1.20.0 (e06a4e9d) | **Recommended.** The library itself needs no other library. Its ready-made helper for picotls includes `picotls/openssl.h` (`crypto/picotls/picotls.c` 36), so **we write the helper** on libcorecrypto in N21 |
 | quiche | BSD-2-Clause | 0.30.2 | Rust and BoringSSL |
 | MsQuic | MIT | 2.6.5 | Large, own threads, own TLS |
 | lsquic | MIT | 4.14.0 | BoringSSL |
 | Our own | BSD-2-Clause | — | Loss recovery and congestion control again; no |
 
 HTTP/3 is last. A server is asked for it only after an `Alt-Svc` field (RFC 7838) or an HTTPS record (RFC
-9460), and TCP stays the fallback. H1 does not say in which loader HTTP/3 works; not measured.
+9460), and TCP stays the fallback. Neither is believed on its own: over `http` both are ignored; over `https` the
+certificate must be valid for the **original** host, whatever name the alternative has (RFC 7838 2.1), and
+QUIC goes through the same wrapper and the same three records (rule a). `Alt-Svc` is kept per origin, in memory, for at most 24 hours. H1 does not say in which loader HTTP/3 works; not measured.
 
-### Proxies (N16, N18, N27)
+### Proxies (N16, N18c, N27)
 
 - **Explicit** (`connectionProxyDictionary`): for `http` the request goes to the proxy with the full address
-  (N16). For `https`, `CONNECT` (N18).
+  (N16). For `https`, `CONNECT` (N18c). Every other kind fails, see [settings](#settings).
 - Answers to CONNECT (RFC 9112 6.3 rule 2, RFC 9110 9.3.6): only 2xx opens the tunnel, and length fields in it
   are ignored. Any other answer is **the proxy's**, not the site's. Its body, cookies and redirects are dropped
   and the task fails; 407 asks for a password for the proxy only.
@@ -346,8 +409,10 @@ HTTP/3 is last. A server is asked for it only after an `Alt-Svc` field (RFC 7838
 N8 has the cookie class and private stores in memory. The rules are RFC 6265 with the measured limits.
 
 - Cookies are sent and stored per host, not per port (R83 `other-host-other-port`), longest path first.
-- `__Host-` and `__Secure-` are not enforced, as on macOS. Enforcing them is stricter and breaks nobody we
-  know of, but it was measured as absent. Open question 6.
+- `__Host-` and `__Secure-`: macOS does not enforce them (R82 `host-prefix-insecure`). **Recommended: enforce** (D17,
+  question 6). It is stricter, and we know of no program that needs the opposite.
+- A cookie whose domain attribute does not match the host is **refused** (RFC 6265 5.3 step 6; R82 `storage-policy`
+  `wrong-domain=0`).
 - **Public suffixes (ADR-537, owner decision).** Without a list, a page on `a.co.uk` can set a cookie for all of
   `.co.uk`. The one list everybody uses is MPL-2.0, which our policy refuses.
 
@@ -356,7 +421,7 @@ N8 has the cookie class and private stores in memory. The rules are RFC 6265 wit
 | A. Ship the list | Against `Tools/ci/licence-policy.txt`; needs an exception by the owner |
 | B. Ask the DNS | No standard, slow, tells others what is visited |
 | C. Our own list from the registries' own pages | Permitted; much work, never complete |
-| **D. Keep a cookie for the exact host only, whenever its domain attribute is not the host itself** | **Recommended now.** Safe without a list. Logins shared between `www.` and `shop.` of one site break |
+| **D. While there is no list, keep every accepted cookie for the exact host only**, also when the domain attribute is the host itself | **Recommended now.** Safe without a list, because we cannot know whether the host is a public suffix. Logins shared between `www.` and `shop.` of one site break |
 | E. Refuse only one-label domains (`.com`) | Protects `.com`, not `.co.uk` or `.github.io`; false safety |
 
   D fails closed. It is a visible difference from macOS and is on the list. If the owner allows the MPL file as
@@ -367,8 +432,8 @@ N8 has the cookie class and private stores in memory. The rules are RFC 6265 wit
 
 ### Cache
 
-N10 is memory only. `initWithMemoryCapacity:diskCapacity:` keeps the disk capacity but `currentDiskUsage` stays 0,
-which is documented as a difference. A disk cache comes with N24.
+N10 is memory only. Until N24 `diskCapacity` **reads back 0**, whatever was asked for, and asking for more is
+logged once. So a program can see it, and nothing claims to be on disk.
 
 - What is stored and how long follows RFC 9111; the measured cases are the test list. Items over 5 % of the
   capacity are not kept (R82 `cache-size`).
@@ -378,7 +443,8 @@ which is documented as a difference. A disk cache comes with N24.
   only if its method allows that use, and an answer to HEAD has no content (RFC 9110 9.3.2).
 - Against poisoning: only complete, correctly framed responses are stored; the key includes the scheme; the
   fields named in `Vary` must match; an answer from a proxy to CONNECT, or from an `https` load with a trust
-  exception by the program, is never stored.
+  exception by the program, is never stored; nor is a body that ended with the connection.
+- A successful POST, PUT or DELETE removes the stored answers of its address (RFC 9111 4.4). This has a test of its own.
 
 ### Shared stores and background sessions (N24, N25)
 
@@ -405,6 +471,35 @@ fuzzing before merge, and limits on every size.
 
 Every check fails closed: no answer, a damaged state or a missing dependency is an error, never a success.
 
+#### Limits
+
+Every wait and buffer (rule d). The default resource timeout is 604,800 s (R82 `configuration`), so it protects nobody and
+no row leans on it.
+
+| Wait or buffer | Limit | Phase |
+|---|---|---|
+| Name look-up; TCP connect, all addresses together | 30 s; 60 s | N3, N4 |
+| From the request sent to the end of the response head | 300 s in total, on top of the timeout for silence | N5 |
+| Silence while reading or writing, streams | 60 s in N5; the request's timeout from N11 | N5, N11 |
+| TLS or QUIC handshake; answer to CONNECT | 60 s each | N17, N18c, N21 |
+| Sending blocked by an HTTP/2 or HTTP/3 window | at least 1 KiB of new window in every 60 s, else -1001 | N19, N22 |
+| `Expect: 100-continue` | 5 s, then the body is sent | N11 |
+| Closing, waiting for the peer | 5 s | N5, N18a |
+| Challenge or redirect waiting for the delegate | no limit: the program's own code, and the connection is closed after 60 s | N11, N12 |
+| Head and trailers; one line; fields | 1 MiB; 64 KiB; 2,000 | N1 |
+| Read ahead of a slow program, per task | 1 MiB, then reading stops | N5, N11 |
+| Body for a completion handler | 1 GiB decoded (D18) | N11 |
+| Body to a delegate or a file | none: nothing is kept | N11, N13 |
+| Body of a 401 or a redirect that is skipped | 1 MiB, then the connection is closed | N11, N12 |
+| Handshake message; tickets | 128 KiB; 4 per origin, 1,000 in all | N17 |
+| WebSocket message, all frames together | 1 MiB or `maximumMessageSize` | N15 |
+| `Alt-Svc` entries | 1,000 | N22 |
+
+"Dribbling" bodies pass as on macOS (R83 `timeout-dribble`): a download may be slow for days, but it holds one connection and
+no growing memory.
+
+#### Threats
+
 | Threat | Limit or rule | Phase | Test |
 |---|---|---|---|
 | Huge head | 1 MiB in total, 64 KiB for one line | N1 | one byte under and over |
@@ -413,30 +508,36 @@ Every check fails closed: no answer, a damaged state or a missing dependency is 
 | Chunk extensions | refused (-1017), line at most 4 KiB before that | N1 | R83 case; endless line |
 | Chunk size or length overflow | checked arithmetic; more than 16 hex digits is an error | N1 | 2^63, 2^64, 17 digits, sign, spaces |
 | Trailers | same limits as the head; never merged into it | N1 | `Content-Length` in a trailer |
-| Smuggling: length with chunked, two different lengths, D5, D13 | -1005 as classic for the first, else -1017; connection closed | N1 | one case each, then a second request must use a new connection |
+| Smuggling: length with chunked, two different lengths, D5, D13, D15 | -1005 as classic for the first, else -1017; connection closed | N1 | one case each, then a second request must use a new connection |
 | Response splitting by leftovers | bytes after a response close the connection | N5 | two answers to one request |
 | Request injection by a caller | CR, LF, NUL refused (D1) | N1, N7 | every byte 0 to 255 in each place |
 | Decompression bomb | D9, output in steps of 64 KiB, reading stops while the program is behind | N5 | 1 GB of zeros |
-| A response without end into a completion handler | bounded by memory only; documented; a program that fears it uses a delegate | N11 | memory failure gives an error |
+| A response without end into a completion handler | D18 | N11 | one byte under and over; memory failure gives an error |
 | Redirect loop | 20, then -1007 | N11 | R83 `loop` |
-| Credentials to another origin | `Authorization` dropped always, `Cookie` too (D11). Custom fields go on, as on macOS; the header says so | N11 | R83 `cross-host-302`, `cross-port-302`, https to http |
+| Credentials to another origin | rule b: `Authorization` dropped always, `Cookie` field at another origin (D11), D14 on a downgrade. Other fields and 307 or 308 bodies go to another `https` or same-scheme origin; fields as on macOS (R83 `cross-host-302`), bodies there as an assumption. The header says so | N11 | R83 `cross-host-302`, `cross-port-302`; https to http on one host with 302, 307 and 308, looking at every byte sent |
 | `file:` or another scheme by redirect | -1102, -1002 | N11 | R83 cases |
-| Referer from https to http | removed when we set it; one set by the program stays | N18 | one case |
+| Referer from https to http | never sent (D14) | N18a | one case |
 | Cookies for others | host check, ADR-537, 4096 bytes, 50 per host and 3,000 in all, oldest out first (RFC 6265 6.1) | N8 | flood, wrong domain, suffix |
 | Cache poisoning | rules above | N10 | cut body, bad `Vary`, POST |
 | Endless password questions | D10 | N12 | R83 `basic-refused-always` |
 | Digest: downgrade to Basic | Digest preferred whatever the order (measured); Basic over `http` only if the program answers | N6 | both orders |
-| Proxy answers for the site | rules above | N16, N18 | 200 with body, 302, 407, `Set-Cookie` |
-| Slow server | the timeouts of the request and the resource; a dribble passes the first and meets the second, as measured | N11 | R83 `timeout-*` |
-| Slow head | the resource timeout counts from the start | N5 | one byte per second |
+| Proxy answers for the site | rules above | N16, N18c | 200 with body, 302, 407, `Set-Cookie` |
+| Slow server | the [limits](#limits); a dribbled body passes, as measured | N5, N11 | R83 `timeout-*`; each wait in turn |
+| Slow head | 300 s in total | N5 | one byte per second, with a shorter limit set by the test |
 | HTTP/2 rapid reset | more than 100 resets by the server in 10 s: connection closed, no automatic retry on it | N19 | flood |
 | CONTINUATION, SETTINGS, PING floods | nghttp2's limits, set explicitly (RFC 9113 10.5) | N19 | one flood each |
 | HPACK bomb | table 4 KiB, list 1 MiB counted after decoding | N19 | one small frame that expands |
-| Zero or tiny windows | the resource timeout | N19 | server never opens the window |
+| Zero or tiny windows | 1 KiB per 60 s | N19, N22 | never opens; opens by one byte every second |
 | QPACK bomb, blocked streams | table 4 KiB, 16 blocked streams, list 1 MiB | N22 | as HPACK |
 | QUIC: forged packets, version downgrade, amplification | RFC 9000 6, 7.3, 21; ngtcp2 | N21 | changed packets; version list |
-| WebSocket frame too large | 1 MiB by default, checked before allocating; the 64-bit length is checked | N15 | 2^63, masked frame from a server |
-| Certificate chain too long | 64 KiB, 10 certificates, before Security sees it | N17 | one more |
+| WebSocket message too large | the sum of all frames, checked before allocating; the 64-bit length is checked | N15 | 2^63; many small frames; masked frame from a server |
+| Certificate chain or handshake message too long | 64 KiB, 10 certificates, before Security sees it; 128 KiB for a message | N17 | one more of each |
+| Copied certificate without its key | rule a | N17, N18a, N21 | the four tests of the binding, also over QUIC |
+| Old trust through a ticket or a live connection | the rules on resumption | N18a | exception, then a second task; ticket after expiry; other session, proxy or setting |
+| Body cut off over TLS | rule e, D19 | N18a | close with and without `close_notify`, for all three framings; the cut body is not in the cache |
+| False alternative by `Alt-Svc` or HTTPS record | certificate for the original host, ignored over http | N22 | wrong certificate; `Alt-Svc` over http; QUIC with a copied certificate |
+| Strange transfer codings | D15 | N1 | each form, with and without a length |
+| Setting that is not obeyed | rule c | N11, N16 | header walk; SOCKS only, PAC only, unknown key: no connection is opened |
 | Untrusted name in an error text | shown escaped | N11 | control characters in a reason phrase |
 
 The numbers are **proposals of ours**; those marked R83, RFC or "measured" are not. Phases may correct them
@@ -459,7 +560,7 @@ with a reason.
 |---|---|---|
 | `CFHTTPMessage.h` | 31 | N2; `CFHTTPMessageAddAuthentication` N6 |
 | `CFNetworkErrors.h` | 10 | N3 |
-| `CFSocketStream.h` | 33 | N3; TLS properties N18; SOCKS absent; Bonjour N26 |
+| `CFSocketStream.h` | 33 | N3; TLS properties N18b; SOCKS absent; Bonjour N26 |
 | `CFHost.h` | 14 | N4 |
 | `CFHTTPStream.h` | 13 | N5 |
 | `CFHTTPAuthentication.h` | 16 | N6 |
@@ -483,10 +584,11 @@ unless such a source appears**, so parity by name count stays near one third.
 |---|---|---|
 | Our code | BSD-2-Clause | all |
 | zlib, in the tree | Zlib | N5 |
-| picotls core | MIT, per file check in N17 | N17 |
+| picotls core | MIT in the file headers and README, no LICENSE file; checked per file | N17 |
 | nghttp2 1.72.0 | MIT | N19 |
 | brotli 1.2.1 (db24a98a), decoder only | MIT | N20 |
 | ngtcp2 1.27.1, nghttp3 1.20.0 | MIT | N21, N22 |
+| sfparse, a submodule of nghttp3 (`lib/sfparse`, 4b313cfd), with a pin of its own | MIT | N22 |
 
 All are on the allowed list in `Tools/ci/licence-policy.txt`. Each vendored tree gets a manifest, `PROVENANCE`, the pin and
 fingerprints in `Tools/ci/vendored-licenses.txt`. Versions were looked up on 30 and 31 December 2026 and are
@@ -510,11 +612,11 @@ and has another structure; not used.
 | An address on `en0` | any other machine | **nobody**: no DHCP, `network_cmds` and `configd` incomplete |
 | Foundation F1b: collections, data | N7 on | in work, not on main |
 | F2: notifications, key-value observing | N8 (its notification), N11 (`NSURLSessionTask`, progress) | not started |
-| F3: `NSDate` | N8, N10 | not started |
+| F3: `NSDate` | N8, N10, `earliestBeginDate` in N11 | not started |
 | F4: `NSURL`, files, streams | N7 on | not started |
 | F5: archiving | `NSSecureCoding` of requests and responses | not started; those methods are absent and listed until then |
 | F6: `NSOperationQueue`, `NSProgress`, `NSRunLoop` | N11 on | not started |
-| Security S3, S5b | N18 | design; S5b waits for launchd L2a, libxpc and a decision on the sandbox |
+| Security S3, S5c | N18a | design; S5c is the client and needs S4a to S4c, S5a (protocol) and S5b (limits), those launchd L2a, libxpc and a decision on the sandbox |
 | Security S6 | public sites | design; no source of roots chosen |
 | Security S7 | client certificates | design; absent until then |
 | launchd L2b, L3, audit token, sandbox, storage | N24, N25 | L2a in work; the last three nobody |
@@ -533,7 +635,7 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 |---|---|---|---|---|
 | **N1** HTTP/1 core | Static library: heads, fields, framing, limits; fuzzers; directory and layout entry | — | **yes**, after ADR-532 | everything public |
 | **N2** Messages | The framework, `CFHTTPMessage`, headers, list and gate | N1 | after N1 | loading |
-| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2 | after N2 | TLS, SOCKS (setting them returns false) |
+| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main | TLS, SOCKS (setting them returns false) |
 | **N4** Host look-up | `CFHost` | N3 | after N3 | reachability; names need a DNS daemon |
 | **N5** HTTP stream | `CFReadStreamCreateForHTTPRequest`, connection reuse; http only | N3 | after N3 | https: error |
 | **N6** Login, C part | `CFHTTPAuthentication`: Basic, Digest | N5 | after N5 | NTLM, Negotiate: reported as unsupported, as Bearer is on macOS |
@@ -541,33 +643,40 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 | **N8** Cookies | `NSHTTPCookie`, private `NSHTTPCookieStorage` | N7, F2, F3 | no | the shared store |
 | **N9** Credentials | `NSURLCredential`, `NSURLProtectionSpace`, `NSURLAuthenticationChallenge`, private store in memory | N7, F2 | no | shared and permanent storage; client identities |
 | **N10** Memory cache | `NSURLCache` | N7, F3 | no | disk, shared cache |
-| **N11** Sessions | `NSURLSession`, its configuration, data tasks, delegate and handlers, redirects, errors, timeouts | N5, N7, F2, F6 | no | https, http/2; the table of settings |
+| **N11** Sessions | `NSURLSession`, its configuration, data tasks, delegate and handlers, redirects, errors, timeouts, the table of settings | N5, N7, F2, F6 | no | https, http/2; `earliestBeginDate` fails by name until F3 is on main |
 | **N12** Sessions with state | Cookies, cache and login connected to the loader | N6, N8 to N11 | no | shared stores |
 | **N13** Up and down | Upload, download with resume, metrics | N12, F4 (files) | no | background |
-| **N14** Older doors | `NSURLProtocol`, `NSURLConnection`, `NSURLDownload`, `NSURLSessionStreamTask`; the URL functions CoreFoundation looks for; `NSURLHandle` in Foundation | N13 | no | — |
+| **N14a** Custom protocols | `NSURLProtocol` | N12 | no | — |
+| **N14b** Older loaders | `NSURLConnection`, `NSURLDownload` | N13, N14a | no | — |
+| **N14c** Raw and by URL | `NSURLSessionStreamTask`; the three URL functions CoreFoundation looks for; `NSURLHandle` in Foundation | N13 | no | TLS on a stream task until N18b |
 | **N15** WebSocket | `ws` tasks and messages | N12 | no | compression of messages, at first |
 | **N16** Explicit proxy | http through a named proxy, 407 | N12 | no | system settings, PAC |
 | **N17** TLS engine | picotls core, binding to libcorecrypto, wrapper, vectors, fuzzers; not reachable from any program | libcorecrypto | **yes**, after ADR-533 | certificates: the test supplies the check |
-| **N18** https | TLS in loader and streams, trust by Security, trust challenge, CONNECT, wss, ATS as measured | N12, N15, N16, N17, Security S3 and S5b | no | TLS 1.2, client certificates; public sites before S6 |
-| **N19** HTTP/2 | nghttp2, limits, ALPN | N18 | no | push, priorities by the program |
-| **N20** Brotli | `br` decoder | N18 | no | — |
-| **N21** QUIC | ngtcp2 on UDP sockets, keys from N17; host tests; not reachable | N17 | after N17 | HTTP/3 |
-| **N22** HTTP/3 | nghttp3, Alt-Svc | N19, N21 | no | HTTPS records before a DNS daemon |
+| **N18a** https | TLS in the loader, trust by Security, trust challenge, resumption, closing | N12, N17, Security S3 and S5c | no | TLS 1.2, client certificates; public sites before S6 |
+| **N18b** TLS on streams | The stream properties, `CFReadStream` over https, `wss`, stream tasks | N14c, N15, N18a | no | — |
+| **N18c** CONNECT | https through a named proxy | N16, N18a | no | — |
+| **N18d** ATS | Measurement, then the rules for programs with a bundle | N18a, a measurement on the Mac | no | — |
+| **N19** HTTP/2 | nghttp2, limits, ALPN | N18a | no | push, priorities by the program |
+| **N20** Brotli | `br` decoder | N18a | no | — |
+| **N21** QUIC | ngtcp2 on UDP sockets, **our own crypto helper** on libcorecrypto, the wrapper of N17; host tests; not reachable | N17 | after N17 | HTTP/3 |
+| **N22** HTTP/3 | nghttp3, sfparse, `Alt-Svc` with the check of the original host | N19, N21 | no | HTTPS records before a DNS daemon |
 | **N23** Modern loader | `usesClassicLoadingMode = NO` | N19, new measurements | no | — |
 | **N24** Shared stores | Agent, files, shared objects | own design; see above | no | permanent credentials before Security S9 |
 | **N25** Background sessions | The agent loads | N24 | no | — |
 | **N26** Bonjour | `NSNetService`, its browser, `CFNetServices`, `NSHost` | F2, F6, N7, the mDNSResponder daemon | no | — |
 | **N27** System proxies | `CFNetworkCopySystemProxySettings` and use of it | configd, SystemConfiguration.framework | no | PAC |
+| **N28** TLS 1.2 | A client for ECDHE with AEAD ciphers only, under rule a | N18a, question 3, a design of its own | no | everything older |
+| **N29** HSTS | RFC 6797 | N18a; N24 to keep it on disk; a measurement | no | a list shipped with the system |
 
-Going back is a revert of one pull request in each case. N7 and N18 are the two that change
-other parts: N7 Foundation's link, N18 what `https` means.
+Going back is a revert of one pull request in each case. N7 and N18a are the two that change
+other parts: N7 Foundation's link, N18a what `https` means.
 
 **N11 is the largest.** If it does not fit one review it is cut into N11a, sessions with completion
 handlers and errors, where a delegate that asks for redirects or data makes session creation fail visibly; and
 N11b, the delegate. Redirects are in N11a, because delivering a 302 as the answer would be wrong.
 
-**Shortest way to something useful:** N1, N2, N3, N5 give plain http for C programs without
-waiting for anyone. The shortest way to `https` runs through F1b, F2, F4, F6 and Security S3 and S5b; none is
+**Shortest way to something useful:** N1, N2, N3, N5 give plain http for C programs. They wait
+only for the small patch in CoreFoundation. The shortest way to `https` runs through F1b, F2, F3, F4, F6 and Security S3 and S5c; none is
 finished, so no date can be given.
 
 ### Could a phase mislead a program?
@@ -576,10 +685,12 @@ finished, so no date can be given.
 |---|---|---|
 | N3, N5 | "I asked for TLS and got a stream" | Setting it returns false, opening an https request fails |
 | N8 to N12 | "My cookies are kept" | There is no shared store to ask for; private ones are documented as memory |
-| N9 | "The password is stored for good" | A credential with permanent persistence is refused by the store: it stays unset, which reading back shows, and an error is logged. The method returns nothing, so there is no better place |
+| N9 | "The password is stored for good" | **Question 13.** Recommended: the store refuses a credential with permanent persistence; it stays unset, which reading back shows, and an error is logged |
 | N11 | "HTTP/3 or the modern loader is on" | The task fails with the name of the setting |
-| N18 before S8 | "The certificate is not revoked" | **Remains.** Security's own table names it; repeated in our release notes |
-| N18 without ATS | "http is blocked for my bundle" | **Remains** until measured; release notes |
+| N18a before S8 | "The certificate is not revoked" | **Remains.** Security's own table names it, with the missing distrust list and pinning; repeated in our release notes |
+| N18a before N18d | "http is blocked for my bundle" | **Remains** until measured; release notes |
+| before N29 | "This host is https only" | **Remains**; release notes |
+| N10 | "My cache is on disk" | `diskCapacity` reads back 0 |
 
 ## Tests
 
@@ -587,7 +698,7 @@ finished, so no date can be given.
 |---|---|---|
 | Hostile server | One C program on 127.0.0.1 that plays scripts byte by byte: the R83 cases, the threat table, cuts and pauses at every byte | host suites, image, Mac |
 | Comparison | One source, built against Apple's framework and ours, output compared line by line. R81 to R83 are that source. Each accepted difference is a line in a list; an unlisted one fails, and so does a listed one that no longer appears | by hand on a Mac: Apple's side is recorded once as a file; CI compares the image's output with that file |
-| Host suites | N1, N17, the HTTP/2 and QUIC glue, cookie and cache rules as far as they are plain C: `Tests/host/cfnetwork_*` with `run.sh` and `test.toml` | `corecrypto.yml` matrix: Linux x86_64 (clang, gcc), Linux arm64, macOS arm64. The new names must be added to `run-host-suites.sh` and to the `only` list of the Mac lane, or they silently do not run there |
+| Host suites | N1, N17, the HTTP/2 and QUIC glue, cookie and cache rules as far as they are plain C: `Tests/host/cfnetwork_*` with `run.sh` and `test.toml` | `corecrypto.yml` matrix: Linux x86_64 (clang, gcc), Linux arm64, macOS arm64. The new names must be added to `run-host-suites.sh` and to the `only` list of the Mac lane, and the paths of CFNetwork, picotls, nghttp2 and the others to **both** `paths` filters (push and pull request), or the workflow silently does not run. N1 does this first |
 | Fuzzing | libFuzzer with ASan and UBSan for **every** parser: head, chunks, fields, cookies, dates, authentication fields, cache fields, `Alt-Svc`, WebSocket frames, TLS messages, HTTP/2 and QUIC input. **24 hours without a finding before merge**, recorded; 60 s per push; nightly | as `apfs.yml` and its 60 s step do. A run without the libFuzzer runtime fails, it is not a skip |
 | Differential | N1 against a second, slow parser in Python written from the RFC's grammar | host suites |
 | TLS | RFC 8448 traces, Wycheproof-style edge cases of our own, a real server: `openssl s_server` from the CI image, as a test tool only | host suites on Linux |
@@ -644,27 +755,32 @@ Second: that picotls with our cryptography is complete enough for real servers. 
 
 Owner decisions:
 
-1. **Refuse what classic lets through** (D1 to D13)? Recommended: yes, all. At least D1.
+1. **Refuse what classic lets through** (D1 to D19)? Recommended: yes, all. At least D1.
 2. **TLS protocol**: picotls with our cryptography, or our own? Recommended: picotls, core files only.
 3. **TLS 1.2**: leave out at first? Recommended: yes, 1.3 only, and decide after counting servers.
 4. **Settings we cannot honour** (`usesClassicLoadingMode = NO` first of all): fail the task? Recommended:
    yes (option D).
 5. **Public suffixes**: exact host only, or an exception for the MPL list as separate data? Recommended:
    exact host now, and look at the exception, because shared logins matter to users.
-6. **`__Host-` and `__Secure-`**: copy macOS, or enforce? Recommended: enforce, as a listed difference.
-7. **Limits** in D8 to D10 and the threat table. Recommended: as proposed, correct with experience.
-8. **N18 before Security S6 and S8**: ship `https` that reaches only servers whose anchor the program supplies? Recommended: yes; it
-   is honest and lets N18 to N22 be tested.
+6. **`__Host-` and `__Secure-`**: copy macOS, or enforce? Recommended: enforce (D17).
+7. **Limits** in D8, D9, D10, D18 and the limits table, among them 1 GiB for a completion handler. Recommended: as proposed, correct with experience.
+8. **N18a before Security S6 and S8**: ship `https` that reaches only servers whose anchor the program supplies? Recommended: yes; it
+   is honest and lets N18a to N22 be tested.
 9. **FTP and network diagnostics**: leave out? Recommended: yes; both are old, and neither is measured.
 10. **POST and DELETE answers from the cache**: do not copy? Recommended: do not copy.
 11. **Who builds** the DNS daemon, address configuration and `configd`? Without them CFNetwork talks to itself. Recommended: a
-    network stage of its own, before N18.
+    network stage of its own, before N18a.
+12. **Chunk extensions** (D16): refuse as classic, or skip as the RFC demands and modern does? Recommended: skip them within the
+    line limit. It is the one row where following classic helps nobody; the table shows classic until you decide.
+13. **Permanent credentials** without a keychain: refuse visibly, or keep them for the session with a log line? Recommended:
+    refuse, because a password that seems saved and is not is a wrong promise.
 
 Still to measure, none needing a decision:
 
-12. Everything again on 26.5, and on an Intel Mac for x86_64.
-13. The symbol re-exports (L1) as part of R80, in Foundation and in CoreServices.
-14. Finished TLS connections, HTTP/2 and HTTP/3 with a server identity made without the keychain; ATS; proxies on 127.0.0.1.
-15. Whether a cookie store keeps a cookie for a public suffix, and with which list.
-16. Why the modern loader did not use the cache; whether it ends password repeats at all.
-17. Behaviour after `fork`.
+14. Everything again on 26.5, and on an Intel Mac for x86_64.
+15. The links of Network and `libnetwork` (L1) as a probe.
+16. Finished TLS connections, HTTP/2 and HTTP/3 with a server identity made without the keychain; ATS; proxies on 127.0.0.1.
+17. Whether a cookie store keeps a cookie for a public suffix, and with which list.
+18. Why the modern loader did not use the cache; whether it ends password repeats at all.
+19. Behaviour after `fork`.
+20. HSTS, https to http redirects, and 307 or 308 with a body to another host.
