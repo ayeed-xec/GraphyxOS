@@ -1123,6 +1123,7 @@ static struct platform platform = {
     .bootstrap_port_service_name = mach_port_service_name,
     .next_bootstrap_event = mach_next_bootstrap_event,
     .bootstrap_attach = mach_set_domain,
+    .bootstrap_set_log = mach_set_log,
     .exit = posix_exit,
     .environ = posix_environ,
 };

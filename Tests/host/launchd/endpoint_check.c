@@ -492,6 +492,7 @@ static void test_reset_at_close(void)
     struct endpoint_reply rep;
     struct endpoint_action acts[4];
     bootstrap_port_t client;
+    bootstrap_port_t old_port;
 
     env_init(&e);
     endpoint_add_service(e.d, 1, "a", true, "svc.reset", false, true);
@@ -501,16 +502,20 @@ static void test_reset_at_close(void)
     CHECK_INT(do_check_in(&e, "svc.reset", 60, 0, false, &rep), 0);
     CHECK_INT(fake_deliver_reply(&e.f, e.d, &rep, 60, true), 0);
     CHECK_INT(take_actions(&e, acts, 4), 0);
-    fake_release_send(&e.f, client);
+    old_port = ep->port;
+    /* The job lets go of the receive right: clients lose the old port and
+     * launchd makes the port again, with no STOP action. */
+    fake_kill_process(&e.f, 60);
     CHECK_INT(drain_events(&e), 1);
-    CHECK_INT(take_actions(&e, acts, 4), 1);
-    CHECK_INT(acts[0].kind, ENDPOINT_ACTION_STOP);
-    CHECK_INT(acts[0].owner_id, 1);
+    CHECK_INT(ep->state, ENDPOINT_HELD);
+    CHECK(ep->port != 0 && ep->port != old_port);
     CHECK_INT(take_actions(&e, acts, 4), 0);
-
+    CHECK_INT(do_check_in(&e, "svc.reset", 60, 0, false, &rep), 0);
+    CHECK_INT(rep.port, ep->port);
+    fake_release_send(&e.f, client);
     env_free(&e);
 
-    /* A service without ResetAtClose is not stopped. */
+    /* Without ResetAtClose the port is recycled under the same name. */
     env_init(&e);
     endpoint_add_service(e.d, 1, "a", true, "svc.keep", false, false);
     ep = endpoint_find(e.d, "svc.keep");
@@ -518,9 +523,12 @@ static void test_reset_at_close(void)
     client = fake_hold_send(&e.f, ep->port);
     CHECK_INT(do_check_in(&e, "svc.keep", 61, 0, false, &rep), 0);
     CHECK_INT(fake_deliver_reply(&e.f, e.d, &rep, 61, true), 0);
-    fake_release_send(&e.f, client);
-    CHECK_INT(drain_events(&e), 0);
+    old_port = ep->port;
+    fake_kill_process(&e.f, 61);
+    CHECK_INT(drain_events(&e), 1);
+    CHECK_INT(ep->port, old_port);
     CHECK_INT(take_actions(&e, acts, 4), 0);
+    fake_release_send(&e.f, client);
     env_free(&e);
 }
 

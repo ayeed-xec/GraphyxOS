@@ -17,6 +17,7 @@ struct endpoint_domain;
 int mach_init(int kq);
 void mach_shutdown(void);
 void mach_set_domain(void *ctx, struct endpoint_domain *domain);
+void mach_set_log(void *ctx, struct log *log);
 /* Handles an EVFILT_MACHPORT event; returns true when it consumed the event. */
 bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken);
 

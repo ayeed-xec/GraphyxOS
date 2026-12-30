@@ -501,6 +501,32 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
         ep->notification_armed = false;
         ep->checked_in_pid = 0;
         ep->stop_sent = false;
+        if (ep->reset_at_close) {
+            /*
+             * launchd.plist(5): ResetAtClose destroys the old port so
+             * clients holding send rights get a port-death notice, and
+             * makes a new port under the same name before any look-up is
+             * served. Queued messages belong to the destroyed port.
+             */
+            bootstrap_port_t port = 0;
+            bootstrap_port_t notify = 0;
+            int r;
+
+            d->p->bootstrap_port_release(d->p->ctx, ep->port);
+            ep->port = 0;
+            ep->notify_port = 0;
+            r = d->p->bootstrap_port_create(d->p->ctx, ep->name, endpoint_guard(ep), &port,
+                                            &notify);
+            if (r != 0) {
+                return map_platform_error(r);
+            }
+            ep->port = port;
+            ep->notify_port = notify;
+            ep->state = ENDPOINT_HELD;
+            ep->pending_start = false;
+            evaluate(ep);
+            return 0;
+        }
         messages = d->p->bootstrap_port_has_messages(d->p->ctx, ep->port);
         if (messages < 0) {
             messages = 0;
@@ -511,10 +537,6 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
         evaluate(ep);
         return 0;
     case BOOTSTRAP_EVENT_NO_SENDERS:
-        if (!ep->reset_at_close || ep->state != ENDPOINT_MOVED || ep->stop_sent) {
-            return 0;
-        }
-        ep->ready_stop = true;
         return 0;
     case BOOTSTRAP_EVENT_DEAD_NAME:
         if (!ep->registered) {
@@ -548,7 +570,6 @@ int endpoint_reply_failed(struct endpoint_domain *d, bootstrap_port_t port)
     ep->state = ENDPOINT_HELD;
     ep->checked_in_pid = 0;
     ep->pending_start = false;
-    ep->child_live = false;
     evaluate(ep);
     return 0;
 }
@@ -582,15 +603,15 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
     if (ep == NULL || ep->registered || ep->port == 0) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
-    if (ep->state == ENDPOINT_MOVED) {
-        return BOOTSTRAP_SERVICE_ACTIVE;
-    }
     child = find_child(d, req->pid);
     if (child == NULL || child->owner_id != ep->owner_id) {
         return BOOTSTRAP_NOT_PRIVILEGED;
     }
+    if (ep->state == ENDPOINT_MOVED) {
+        return BOOTSTRAP_SERVICE_ACTIVE;
+    }
     if (!ep->notification_armed) {
-        r = d->p->bootstrap_port_arm_check_in(d->p->ctx, ep->port, ep->reset_at_close);
+        r = d->p->bootstrap_port_arm_check_in(d->p->ctx, ep->port, false);
         if (r != 0) {
             return map_platform_error(r);
         }

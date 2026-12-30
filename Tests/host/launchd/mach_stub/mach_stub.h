@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#ifndef LAUNCHD_MACH_STUB_H
+#define LAUNCHD_MACH_STUB_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <mach/mach.h>
+
+void mk_reset(void);
+int mk_launchd_right_count(void);
+int mk_client_right_count(void);
+int mk_service_port_id(int index);
+mach_port_name_t mk_service_recv_name(int index);
+mach_port_name_t mk_service_send_name(int index);
+mach_port_name_t mk_client_send_right_for_launchd_name(mach_port_name_t launchd_name);
+mach_port_name_t mk_client_reply_port(void);
+kern_return_t mk_client_make_send(mach_port_name_t client_recv);
+kern_return_t mk_client_destroy_receive(mach_port_name_t client_recv);
+kern_return_t mk_client_dealloc(mach_port_name_t client_name);
+mach_msg_return_t mk_client_send(mach_port_name_t dest_client_send,
+                                 mach_port_name_t reply_client_recv, const void *msg, size_t size);
+mach_msg_return_t mk_client_recv(mach_port_name_t recv_client, void *buf, size_t cap,
+                                 size_t *out_size);
+void mk_set_client_identity(uid_t euid, pid_t pid);
+int mk_client_right_is_dead(mach_port_name_t client_name);
+int mk_launchd_name_is_dead(mach_port_name_t launchd_name);
+int mk_port_name_is_held(int port_id);
+void mk_drop_receive(int port_id);
+
+#endif

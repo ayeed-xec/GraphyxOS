@@ -168,6 +168,8 @@ struct platform {
     int (*next_bootstrap_event)(void *ctx, struct bootstrap_event *event);
     /* Binds the domain that owns the service ports; NULL on shutdown. */
     void (*bootstrap_attach)(void *ctx, struct endpoint_domain *domain);
+    /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
+    void (*bootstrap_set_log)(void *ctx, struct log *log);
 };
 
 static inline struct alloc platform_alloc(const struct platform *p)

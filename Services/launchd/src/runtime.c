@@ -361,6 +361,9 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     rt->platform = platform;
     rt->mem = platform_alloc(platform);
     log_init(&rt->log, platform);
+    if (platform->bootstrap_set_log != NULL) {
+        platform->bootstrap_set_log(platform->ctx, &rt->log);
+    }
     domain_init_system(&rt->system);
     rt->load_paths = load_paths;
     rt->nload_paths = nload_paths;

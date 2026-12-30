@@ -1,0 +1,638 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * Host tests that drive Services/launchd/src/mach.c through the in-memory
+ * Mach model in Tests/host/launchd/mach_stub. The model shares port names
+ * between launchd's receive and send rights and counts rights the way the
+ * kernel does, so leaked or double-released rights show up as a count that
+ * does not return to its baseline. Each check here pins one review finding.
+ */
+
+#include <errno.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/event.h>
+#include <sys/types.h>
+
+#include "bootstrap_protocol.h"
+#include "bootstrap_protocolServer.h"
+#include "endpoint.h"
+#include "launchd.h"
+#include "mach.h"
+#include "mach_stub.h"
+#include "platform.h"
+
+static int failures;
+static int checks;
+static int logs;
+static size_t log_max_line;
+
+static void check_int(long long got, long long want, const char *what)
+{
+    checks++;
+    if (got != want) {
+        failures++;
+        fprintf(stderr, "FAIL %s: got %lld want %lld\n", what, got, want);
+    }
+}
+
+static void check_true(bool got, const char *what)
+{
+    checks++;
+    if (!got) {
+        failures++;
+        fprintf(stderr, "FAIL %s\n", what);
+    }
+}
+
+static void *test_alloc(void *ctx, size_t size)
+{
+    (void)ctx;
+    return malloc(size);
+}
+
+static void *test_realloc(void *ctx, void *ptr, size_t size)
+{
+    (void)ctx;
+    return realloc(ptr, size);
+}
+
+static void test_free(void *ctx, void *ptr)
+{
+    (void)ctx;
+    free(ptr);
+}
+
+static void test_log_write(void *ctx, enum log_level level, const char *line, size_t length)
+{
+    (void)ctx;
+    (void)level;
+    (void)line;
+    logs++;
+    if (length > log_max_line) {
+        log_max_line = length;
+    }
+}
+
+static uint64_t test_clock(void *ctx)
+{
+    (void)ctx;
+    return 0; /* frozen: the rate limiter keeps its whole burst budget */
+}
+
+static struct platform pf;
+static struct endpoint_domain *dom;
+static struct log test_log;
+static uint32_t boot_token;
+static int base_rights;
+
+static void wake(uint32_t token)
+{
+    struct kevent ev;
+    uint32_t woken = 0;
+
+    EV_SET(&ev, 3, EVFILT_MACHPORT, 0, 0, 0, (void *)(uintptr_t)token);
+    mach_kqueue_event(&ev, &woken);
+}
+
+static void drain_events(void)
+{
+    struct bootstrap_event ev;
+
+    while (mach_next_bootstrap_event(NULL, &ev) > 0) {
+        if (ev.kind == BOOTSTRAP_EVENT_MESSAGE) {
+            (void)endpoint_message_event(dom, ev.port);
+        }
+        else {
+            (void)endpoint_notification(dom, ev.port, ev.kind, ev.kernel);
+        }
+    }
+}
+
+static void start_launchd(void)
+{
+    static const char *const bootstrap = "com.apple.xpc.launchd.domain.system";
+    bootstrap_port_t service = 0;
+    bootstrap_port_t notify = 0;
+
+    if (dom != NULL) {
+        endpoint_domain_destroy(dom);
+        dom = endpoint_domain_create(&pf);
+        check_true(dom != NULL, "endpoint_domain_create");
+    }
+    mk_reset();
+    logs = 0;
+    log_max_line = 0;
+    check_int(mach_init(3), 0, "mach_init");
+    mach_set_log(NULL, &test_log);
+    mach_set_domain(NULL, dom);
+    check_int(pf.bootstrap_port_create(pf.ctx, bootstrap, 1, &service, &notify), 0,
+              "bootstrap_port_create");
+    check_true(service != 0, "bootstrap service token");
+    check_true(notify != 0, "bootstrap notify token");
+    boot_token = service;
+    base_rights = mk_launchd_right_count();
+}
+
+static void stop_launchd(void)
+{
+    mach_shutdown();
+    check_int(mk_launchd_right_count(), 0, "right count after shutdown");
+}
+
+static int take_actions(struct endpoint_action *acts, int cap)
+{
+    int n = 0;
+
+    while (n < cap && endpoint_next_action(dom, &acts[n])) {
+        n++;
+    }
+    return n;
+}
+
+static mach_port_name_t send_lookup(mach_port_name_t reply, const char *name)
+{
+    __Request__look_up_t req;
+    mach_port_name_t dest;
+
+    memset(&req, 0, sizeof(req));
+    req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req.Head.msgh_remote_port = dest;
+    req.Head.msgh_local_port = reply;
+    req.Head.msgh_id = 403;
+    req.NDR = NDR_record;
+    snprintf(req.name, sizeof(req.name), "%s", name);
+    req.target = 0;
+    check_int(mk_client_send(dest, reply, &req, sizeof(req)), 0, "send look_up");
+    return dest;
+}
+
+static mach_port_name_t send_check_in(mach_port_name_t reply, const char *name, pid_t pid)
+{
+    __Request__check_in_t req;
+    mach_port_name_t dest;
+
+    memset(&req, 0, sizeof(req));
+    req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req.Head.msgh_remote_port = dest;
+    req.Head.msgh_local_port = reply;
+    req.Head.msgh_id = 401;
+    req.NDR = NDR_record;
+    snprintf(req.name, sizeof(req.name), "%s", name);
+    mk_set_client_identity(501, pid);
+    check_int(mk_client_send(dest, reply, &req, sizeof(req)), 0, "send check_in");
+    mk_set_client_identity(501, 4242);
+    return dest;
+}
+
+static mach_port_name_t send_register(mach_port_name_t reply, const char *name,
+                                      mach_port_name_t service_client_name, uid_t euid, pid_t pid)
+{
+    __Request__register_t req;
+    mach_port_name_t dest;
+
+    memset(&req, 0, sizeof(req));
+    req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
+                         MACH_MSGH_BITS_COMPLEX;
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req.Head.msgh_remote_port = dest;
+    req.Head.msgh_local_port = reply;
+    req.Head.msgh_id = 402;
+    req.Head.msgh_size = (mach_msg_size_t)sizeof(req);
+    req.msgh_body.msgh_descriptor_count = 1;
+    req.service.name = service_client_name;
+    req.service.type = MACH_MSG_PORT_DESCRIPTOR;
+    req.service.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    req.NDR = NDR_record;
+    snprintf(req.name, sizeof(req.name), "%s", name);
+    mk_set_client_identity(euid, pid);
+    check_int(mk_client_send(dest, reply, &req, sizeof(req)), 0, "send register");
+    mk_set_client_identity(501, 4242);
+    return dest;
+}
+
+/* Point 1: a complex message with a bad id must reply MIG_BAD_ID and drop
+ * every right it received without walking launchd's stack. */
+static void test_malformed_complex_bad_id(void)
+{
+    struct {
+        mach_msg_header_t head;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t desc;
+        char tail[64];
+    } junk;
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    reply = mk_client_reply_port();
+    memset(&junk, 0, sizeof(junk));
+    junk.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
+                          MACH_MSGH_BITS_COMPLEX;
+    junk.head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    junk.head.msgh_local_port = reply;
+    junk.head.msgh_id = 9999;
+    junk.head.msgh_size = (mach_msg_size_t)sizeof(junk);
+    junk.body.msgh_descriptor_count = 1;
+    junk.desc.name = junk.head.msgh_remote_port;
+    junk.desc.type = MACH_MSG_PORT_DESCRIPTOR;
+    junk.desc.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    check_int(mk_client_send(junk.head.msgh_remote_port, reply, &junk, sizeof(junk)), 0,
+              "send malformed complex");
+    wake(boot_token);
+
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv error reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, MIG_BAD_ID, "RetCode for bad id");
+    check_int(mk_launchd_right_count(), base_rights, "launchd rights after bad id");
+    stop_launchd();
+}
+
+/* Point 1 again: a complex message whose size does not match the routine. */
+static void test_malformed_complex_bad_size(void)
+{
+    struct {
+        mach_msg_header_t head;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t desc;
+        char tail[64];
+    } junk;
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    reply = mk_client_reply_port();
+    memset(&junk, 0, sizeof(junk));
+    junk.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
+                          MACH_MSGH_BITS_COMPLEX;
+    junk.head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    junk.head.msgh_local_port = reply;
+    junk.head.msgh_id = 403;
+    junk.head.msgh_size = (mach_msg_size_t)(sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) + 8);
+    junk.body.msgh_descriptor_count = 1;
+    junk.desc.name = junk.head.msgh_remote_port;
+    junk.desc.type = MACH_MSG_PORT_DESCRIPTOR;
+    junk.desc.disposition = MACH_MSG_TYPE_MOVE_SEND;
+    check_int(mk_client_send(junk.head.msgh_remote_port, reply, &junk, sizeof(junk)), 0,
+              "send short complex");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv short reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, MIG_BAD_ARGUMENTS, "RetCode for bad size");
+    check_int(mk_launchd_right_count(), base_rights, "launchd rights after bad size");
+    stop_launchd();
+}
+
+/* Point 2: a look_up whose reply cannot be sent must release the reply right
+ * and the carried send right; the counts return to baseline. */
+static void test_reply_send_failure_releases_rights(void)
+{
+    mach_port_name_t reply;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.r", false, false), 0,
+              "add service");
+    base_rights = mk_launchd_right_count();
+    reply = mk_client_reply_port();
+    send_lookup(reply, "svc.r");
+    mk_client_destroy_receive(reply);
+    wake(boot_token);
+    check_int(mk_launchd_right_count(), base_rights, "rights after failed reply");
+    stop_launchd();
+}
+
+/* Point 2b: the parent look-up reply carries a copied send right; when the
+ * reply fails that copy must be released too. */
+static void test_parent_reply_failure_releases_copy(void)
+{
+    mach_port_name_t reply;
+    __Request__parent_t req;
+
+    start_launchd();
+    reply = mk_client_reply_port();
+    memset(&req, 0, sizeof(req));
+    req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.Head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req.Head.msgh_local_port = reply;
+    req.Head.msgh_id = 404;
+    check_int(mk_client_send(req.Head.msgh_remote_port, reply, &req, sizeof(req)), 0,
+              "send parent");
+    mk_client_destroy_receive(reply);
+    wake(boot_token);
+    check_int(mk_launchd_right_count(), base_rights, "rights after failed parent reply");
+    stop_launchd();
+}
+
+/* Point 3: a register that aliases a service port must not clobber the
+ * kernel-name table; after the client destroys the moved port the
+ * port-destroyed notice still reaches the service and it can check in. */
+static void test_alias_keeps_service_reachable(void)
+{
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.a", false, false), 0,
+              "add service");
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    reply = mk_client_reply_port();
+    send_register(reply, "alias.a", mk_client_send_right_for_launchd_name(mk_service_recv_name(1)),
+                  0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
+    check_true(endpoint_find(dom, "svc.a") != NULL && endpoint_find(dom, "alias.a") != NULL,
+               "both names exist");
+
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.a", 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv check-in reply");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "check-in reply complex");
+    mk_client_destroy_receive(((__Reply__check_in_t *)rbuf)->service.name);
+
+    wake((uint32_t)endpoint_find(dom, "svc.a")->notify_port);
+    drain_events();
+
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.a", 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv second check-in");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "second check-in accepted");
+    stop_launchd();
+}
+
+/* Point 5: an oversized message is logged through the bounded log and the
+ * drain continues with the next queued message. */
+static void test_oversized_message_does_not_starve_drain(void)
+{
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    unsigned char *big;
+    int before;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.f", false, false), 0,
+              "add service");
+    base_rights = mk_launchd_right_count();
+    reply = mk_client_reply_port();
+    big = malloc(70000);
+    check_true(big != NULL, "alloc big message");
+    memset(big, 0, 70000);
+    {
+        mach_msg_header_t *h = (mach_msg_header_t *)big;
+
+        h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        h->msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+        h->msgh_local_port = reply;
+        h->msgh_id = 403;
+        h->msgh_size = 70000;
+    }
+    before = logs;
+    check_int(mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, 70000), 0,
+              "send oversized");
+    reply = mk_client_reply_port();
+    send_lookup(reply, "svc.f");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv look_up reply");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "queued look_up served");
+    check_true(logs > before, "oversized message logged");
+    check_true(log_max_line <= LOG_LINE_MAX, "log line bounded");
+    free(big);
+    stop_launchd();
+}
+
+/* Point 5b: a flood of oversized messages cannot flood the log. */
+static void test_oversized_flood_is_rate_limited(void)
+{
+    mach_port_name_t reply;
+    unsigned char *big;
+    int i;
+
+    start_launchd();
+    reply = mk_client_reply_port();
+    big = malloc(70000);
+    check_true(big != NULL, "alloc big message");
+    memset(big, 0, 70000);
+    {
+        mach_msg_header_t *h = (mach_msg_header_t *)big;
+
+        h->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        h->msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+        h->msgh_local_port = reply;
+        h->msgh_id = 403;
+        h->msgh_size = 70000;
+    }
+    for (i = 0; i < 150; i++) {
+        check_int(mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, 70000),
+                  0, "send oversized flood");
+    }
+    free(big);
+    for (i = 0; i < 8; i++) {
+        wake(boot_token);
+    }
+    check_true(logs >= 1, "flood logged at least once");
+    check_true(logs <= (int)LOG_BURST, "flood respects LOG_BURST");
+    check_int(mk_launchd_right_count(), base_rights, "rights after flood");
+    stop_launchd();
+}
+
+/* Point 6: a stranger's check-in on a moved port is NOT_PRIVILEGED, not
+ * SERVICE_ACTIVE. */
+static void test_stranger_check_in_after_move(void)
+{
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.b", false, false), 0,
+              "add service");
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.b", 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv first check-in");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "owner check-in");
+
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.b", 999);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv stranger reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, BOOTSTRAP_NOT_PRIVILEGED,
+              "stranger gets NOT_PRIVILEGED");
+    stop_launchd();
+}
+
+/* Point 7: a registered port that dies carries one extra reference in the
+ * dead-name notice; handling it must leave no reference behind. */
+static void test_dead_name_reference_is_released(void)
+{
+    mach_port_name_t reply;
+    mach_port_name_t owned;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    struct endpoint *reg;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    owned = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    reply = mk_client_reply_port();
+    send_register(reply, "reg.d", owned, 0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
+    reg = endpoint_find(dom, "reg.d");
+    check_true(reg != NULL, "registered endpoint exists");
+    base_rights = mk_launchd_right_count();
+    mk_client_destroy_receive(owned);
+    wake((uint32_t)reg->notify_port);
+    check_int(mk_launchd_right_count(), base_rights, "no leaked dead reference");
+    stop_launchd();
+}
+
+/* Point 8: a failed check-in reply must not mark the live child dead, which
+ * would cause an extra START. */
+static void test_failed_check_in_reply_keeps_child_alive(void)
+{
+    mach_port_name_t reply;
+    struct endpoint_action acts[4];
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.d", false, false), 0,
+              "add service");
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.d", 200);
+    mk_client_destroy_receive(reply);
+    wake(boot_token);
+    wake((uint32_t)endpoint_find(dom, "svc.d")->notify_port);
+    drain_events();
+    check_int(take_actions(acts, 4), 0, "no extra START after failed reply");
+    check_int(mk_launchd_right_count(), base_rights, "rights reclaimed");
+    stop_launchd();
+}
+
+/* The look_up happy path: the send right comes back and is handed back. */
+static void test_lookup_happy_path(void)
+{
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.l", false, false), 0,
+              "add service");
+    base_rights = mk_launchd_right_count();
+    reply = mk_client_reply_port();
+    send_lookup(reply, "svc.l");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv lookup reply");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "lookup reply complex");
+    check_int(((__Reply__look_up_t *)rbuf)->service.disposition, MACH_MSG_TYPE_MOVE_SEND,
+              "lookup returns a send right");
+    mk_client_dealloc(((__Reply__look_up_t *)rbuf)->service.name);
+    check_int(mk_launchd_right_count(), base_rights, "rights drained");
+    stop_launchd();
+}
+
+/* Check-in, then the job pings its own port; no extra start is raised. */
+static void test_check_in_then_job_message(void)
+{
+    mach_port_name_t reply;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    struct endpoint_action acts[4];
+
+    start_launchd();
+    check_int(endpoint_add_service(dom, 7, "job", true, "svc.e", false, false), 0,
+              "add service");
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    reply = mk_client_reply_port();
+    send_check_in(reply, "svc.e", 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv check-in");
+    check_true((((mach_msg_header_t *)rbuf)->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0,
+               "check-in ok");
+    {
+        __Reply__check_in_t *ci = (__Reply__check_in_t *)rbuf;
+        mach_msg_header_t ping;
+
+        memset(&ping, 0, sizeof(ping));
+        ping.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+        check_int(mk_client_make_send(ci->service.name), KERN_SUCCESS, "job send right");
+        check_int(mk_client_send(ci->service.name, 0, &ping, sizeof(ping)), 0,
+                  "job pings its own port");
+    }
+    wake((uint32_t)endpoint_find(dom, "svc.e")->port);
+    check_int(take_actions(acts, 4), 0, "no start for a checked-in service");
+    stop_launchd();
+}
+
+int main(void)
+{
+    memset(&pf, 0, sizeof(pf));
+    pf.ctx = NULL;
+    pf.alloc = test_alloc;
+    pf.realloc = test_realloc;
+    pf.free = test_free;
+    pf.log_write = test_log_write;
+    pf.clock_monotonic_ms = test_clock;
+    pf.bootstrap_port_create = mach_port_create;
+    pf.bootstrap_port_notify_create = mach_port_notify_create;
+    pf.bootstrap_port_arm_check_in = mach_port_arm_check_in;
+    pf.bootstrap_port_arm_dead_name = mach_port_arm_dead_name;
+    pf.bootstrap_port_copy_send = mach_port_copy_send;
+    pf.bootstrap_port_release_send = mach_port_release_send;
+    pf.bootstrap_port_release = mach_port_release;
+    pf.bootstrap_port_notify_release = mach_port_notify_release;
+    pf.bootstrap_port_has_messages = mach_port_has_messages;
+    pf.bootstrap_port_send_count = mach_port_send_count;
+    pf.bootstrap_port_service_name = mach_port_service_name;
+    pf.next_bootstrap_event = mach_next_bootstrap_event;
+    pf.bootstrap_attach = mach_set_domain;
+    pf.bootstrap_set_log = mach_set_log;
+    log_init(&test_log, &pf);
+
+    dom = endpoint_domain_create(&pf);
+    if (dom == NULL) {
+        fprintf(stderr, "FAIL endpoint_domain_create\n");
+        return 1;
+    }
+    mach_set_domain(NULL, dom);
+
+    test_lookup_happy_path();
+    test_check_in_then_job_message();
+    test_malformed_complex_bad_id();
+    test_malformed_complex_bad_size();
+    test_reply_send_failure_releases_rights();
+    test_parent_reply_failure_releases_copy();
+    test_alias_keeps_service_reachable();
+    test_oversized_message_does_not_starve_drain();
+    test_oversized_flood_is_rate_limited();
+    test_stranger_check_in_after_move();
+    test_dead_name_reference_is_released();
+    test_failed_check_in_reply_keeps_child_alive();
+
+    endpoint_domain_destroy(dom);
+
+    printf("mach: %d checks, %d failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}
