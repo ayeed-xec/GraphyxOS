@@ -7317,11 +7317,11 @@ gives the key away.
 ### ADR-354 — Elliptic curves: five curves, one generic engine, three fast ones
 
 *Decision.* `ccec_get_cp` knows P-192, P-224, P-256, P-384 and P-521. A context holds affine
-coordinates and the scalar as plain limbs. Key generation, ECDH, signing and verification go to
-the existing P-256, P-384 and P-521 code; P-192, P-224, blinding, compact keys, and
-hash-to-curve for P-384 and P-521 use the complete addition formulas of Renes, Costello and
-Batina over the engine of ADR-350. The generic engine runs on all five curves, so the tests
-use it as a second implementation of the fast ones.
+coordinates and the scalar as plain limbs. Key generation, ECDH, signing, verification and
+blinding go to the existing P-256, P-384 and P-521 code; P-192, P-224, compact keys and
+hash-to-curve use the complete addition formulas of Renes, Costello and Batina over the engine
+of ADR-350. The generic engine runs on all five curves, so the tests use it as a second
+implementation of the fast ones. Both take their nonces from one RFC 6979 generator.
 
 - Every public key is checked on import: coordinates below `p`, on the curve, not infinity.
   The curves have cofactor 1, so that is the whole check. A private key has to be in
@@ -7333,7 +7333,9 @@ use it as a second implementation of the fast ones.
 - A compact key is the x coordinate; its y is the smaller root (draft-jivsov-ecc-compact).
 - Hash-to-curve is RFC 9380's `P384_XMD:SHA-384` and `P521_XMD:SHA-512` construction with the
   hash the caller names. `CCH2C_P384_SHA512` pairs P-384 with SHA-512, which is not a suite of
-  the RFC: the generic construction is defined, but no published answer exists for it.
+  the RFC: the generic construction is defined, but no published answer exists for it. The
+  P-256 code this replaces branched on numbers derived from the message, which is a password
+  in SPAKE2+; the shared one does not.
 
 `CCECCryptorTwinDiversify*` stays out. `CommonECCryptor.h` does describe it completely
 (`s = (t mod (q - 1)) + 1`, `u P + v G`, `d u + v`), so the reason given in ADR-340, that no

@@ -2,10 +2,12 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * Hash to curve on NIST P-256: RFC 9380 section 8.2's suites
- * P256_XMD:SHA-256_SSWU_RO_ and P256_XMD:SHA-256_SSWU_NU_.
+ * Hash to curve on the NIST curves (RFC 9380): expand_message_xmd, the simplified
+ * SWU map and, in the uniform suites, the sum of two points.
  *
- * The three stages are exported separately because the standard's own test
+ * cch2c() gives the point as a key. The P-256 functions below it are the suites
+ * P256_XMD:SHA-256_SSWU_RO_ and P256_XMD:SHA-256_SSWU_NU_ of section 8.2 on
+ * bytes; the three stages are exported separately because the standard's own test
  * vectors print them separately (uniform bytes, field elements, the mapped
  * points and the sum), so a suite can say which stage is wrong. `u` and the
  * output point are big-endian; a point is SEC 1's uncompressed form,
@@ -16,8 +18,25 @@
 #define _CORECRYPTO_CCH2C_H_
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccec.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/* A curve and a digest. RFC 9380 section 8.3 and 8.4 pair P-384 with SHA-384 and
+   P-521 with SHA-512; P-384 with SHA-512 is CommonCrypto's, built the same way. */
+struct cch2c_info;
+extern const struct cch2c_info cch2c_p256_sha256_sswu_ro_info;
+extern const struct cch2c_info cch2c_p384_sha384_sswu_ro_info;
+extern const struct cch2c_info cch2c_p384_sha512_sswu_ro_info;
+extern const struct cch2c_info cch2c_p521_sha512_sswu_ro_info;
+
+/*
+ * The point of a message under a domain separation tag, which has to have a
+ * byte at least and is hashed first when it has more than 255 (section 5.3.3).
+ * The time shows the lengths only. CCERR_OK or an error.
+ */
+int cch2c(const struct cch2c_info *info, size_t dst_len, const void *dst, size_t msg_len,
+          const void *msg, ccec_pub_ctx_t key);
 
 #define CCH2C_P256_FIELD_NBYTES 32
 #define CCH2C_P256_POINT_NBYTES 65

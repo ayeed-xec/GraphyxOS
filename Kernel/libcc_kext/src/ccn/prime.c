@@ -120,11 +120,16 @@ int ccn_random_below(cc_size n, cc_unit *r, const cc_unit *bound, struct ccrng_s
        stuck. */
     for (int i = 0; i < RANDOM_TRIES; i++) {
         const int status = ccn_random_bits(bits, r, rng);
+        int good;
 
         if (status != CCERR_OK) {
             return status;
         }
-        if (ccn_zero(n, r) == 0 && ccn_cmp(n, r, bound) < 0) {
+        /* Turning a draw away says nothing about the one that is kept. */
+        good = ccn_zero(n, r) == 0;
+        good &= ccn_cmp(n, r, bound) < 0;
+        cc_declassify(sizeof(good), &good);
+        if (good) {
             return CCERR_OK;
         }
     }

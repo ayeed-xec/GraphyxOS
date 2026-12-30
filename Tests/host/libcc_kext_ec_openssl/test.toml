@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Keys, ECDSA and ECDH of Kernel/libcc_kext on P-192, P-224, P-256, P-384 and
+# P-521 next to OpenSSL: the curves' numbers, multiplication by small, large and
+# random scalars, signatures of digests of any length, each side reading the
+# other's, files, compact keys and secrets. The general engine and those of
+# P-256, P-384 and P-521 have to agree on every bit. Points off the curve,
+# numbers out of range, damaged DER, short room and generators that fail are
+# refused. Hash to curve against answers of h2c.py.
+name = "libcc_kext_ec_openssl"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_ec_openssl: 7144 passed, 0 failed in every lane"

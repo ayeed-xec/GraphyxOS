@@ -30,7 +30,7 @@
 #ifndef _CORECRYPTO_CCSAE_H_
 #define _CORECRYPTO_CCSAE_H_
 
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 
 #define CCSAE_P256_POINT_NBYTES CCEC_P256_POINT_NBYTES
 #define CCSAE_P256_SCALAR_NBYTES 32

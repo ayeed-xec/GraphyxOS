@@ -38,13 +38,13 @@
 #include <corecrypto/ccctrdrbg.h>
 #include <corecrypto/ccdigest.h>
 #include <corecrypto/ccdrbg.h>
-#include <corecrypto/ccec.h>
 #include <corecrypto/cced25519.h>
 #include <corecrypto/ccgcm.h>
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccmldsa.h>
 #include <corecrypto/ccmlkem.h>
 #include <corecrypto/ccmode_compat.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccrsa.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccxwing.h>

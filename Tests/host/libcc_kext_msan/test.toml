@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # MemorySanitizer taint lane over the secret inputs of libcc_kext DES/3DES,
-# RSA signing (CRT and direct, PKCS#1 v1.5 and PSS) and SRP-6a. Every secret
+# RSA signing (CRT and direct, PKCS#1 v1.5 and PSS), keys, ECDSA, ECDH and
+# blinding on five curves, hash to curve, Diffie-Hellman and SRP-6a. Every secret
 # byte is poisoned; a branch, table index or address derived from it aborts
 # the run. Where clang cannot link its MSan runtime the script prints a skip
 # line, and the corecrypto CI matrix sets LIBCC_REQUIRE_TOOLCHAIN=1 on Linux
@@ -10,5 +11,5 @@
 name = "libcc_kext_msan"
 kind = "script"
 run = "bash run.sh"
-expect = "libcc_kext_msan: 36 passed, 0 failed"
+expect = "libcc_kext_msan: 116 passed, 0 failed"
 timeout = 600

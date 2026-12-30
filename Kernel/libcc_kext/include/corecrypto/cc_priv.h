@@ -26,6 +26,7 @@
 #define CCERR_CALL_SEQUENCE -4
 #define CCERR_INTERNAL -5 /* no randomness, or a result that failed its own check */
 #define CCERR_MEMORY_ALLOC_FAIL -6
+#define CCERR_BUFFER_TOO_SMALL -7
 
 /* Big-endian load of four bytes, as used by CommonBigNum.c:290. */
 #define CC_LOAD32_BE(_v_, _p_)                                                                     \

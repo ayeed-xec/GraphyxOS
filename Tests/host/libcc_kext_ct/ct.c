@@ -26,6 +26,9 @@
 #include <corecrypto/ccaes.h>
 #include <corecrypto/cccmac.h>
 #include <corecrypto/ccdes.h>
+#include <corecrypto/ccdh_gp.h>
+#include <corecrypto/ccec_priv.h>
+#include <corecrypto/cch2c.h>
 #include <corecrypto/cck_der.h>
 #include <corecrypto/ccmode.h>
 #include <corecrypto/ccpad.h>
@@ -650,6 +653,128 @@ static int ct_rng_generate(struct ccrng_state *rng, size_t out_len, void *out)
 
 static struct ct_rng rng;
 
+/* Keys whose private number is fixed in class 0 and random in class 1. */
+#define EC_SIZES 5u
+static const size_t ec_bits[EC_SIZES] = {192, 224, 256, 384, 521};
+static size_t ec_cur;
+static uint8_t ec_scalar[66];
+
+static ccec_const_cp_t ec_key(unsigned cls, size_t idx, ccec_full_ctx_t key)
+{
+    ccec_const_cp_t cp = ccec_get_cp(ec_bits[ec_cur]);
+    const size_t bytes = ccec_cp_prime_size(cp);
+
+    fill_bytes(ec_scalar, sizeof ec_scalar,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    /* Under every order, whatever the bytes are. */
+    ec_scalar[0] = 0;
+    ec_scalar[1] &= 0x7f;
+    ccec_ctx_init(cp, ccec_ctx_public(key));
+    if (ccn_read_uint(ccec_cp_n(cp), ccec_ctx_k(key), bytes, ec_scalar) != 0) {
+        failed++;
+    }
+    return cp;
+}
+
+static uint8_t ec_public[EC_SIZES][1 + 2 * 66];
+static uint8_t ec_out[200];
+
+static void op_ec_sign(unsigned cls, size_t idx)
+{
+    static const uint8_t digest[32] = "one digest for both classes";
+    size_t len = sizeof ec_out;
+    ccec_full_ctx_decl_cp(ccec_cp_521(), key);
+
+    (void)ec_key(cls, idx, key);
+    if (ccec_sign(key, sizeof digest, digest, &len, ec_out, &rng.base) == 0) {
+        sink ^= ec_out[len - 1];
+    }
+}
+
+static void op_ec_secret(unsigned cls, size_t idx)
+{
+    size_t len = sizeof ec_out;
+    ccec_const_cp_t cp;
+    ccec_full_ctx_decl_cp(ccec_cp_521(), key);
+    ccec_pub_ctx_decl_cp(ccec_cp_521(), other);
+
+    cp = ec_key(cls, idx, key);
+    if (ccec_x963_import_pub(cp, 1 + 2 * ccec_cp_prime_size(cp), ec_public[ec_cur], other) == 0 &&
+        ccecdh_compute_shared_secret(key, other, &len, ec_out, &rng.base) == 0) {
+        sink ^= ec_out[0];
+    }
+}
+
+static const struct cch2c_info *const h2c_infos[EC_SIZES] = {
+    NULL,
+    NULL,
+    &cch2c_p256_sha256_sswu_ro_info,
+    &cch2c_p384_sha384_sswu_ro_info,
+    &cch2c_p521_sha512_sswu_ro_info,
+};
+
+static void op_h2c(unsigned cls, size_t idx)
+{
+    ccec_pub_ctx_decl_cp(ccec_cp_521(), key);
+
+    fill_bytes(ec_scalar, 32,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (cch2c(h2c_infos[ec_cur], 3, "tag", 32, ec_scalar, key) == 0) {
+        sink ^= (uint8_t)ccec_ctx_x(key)[0];
+    }
+}
+
+static void op_dh_secret(unsigned cls, size_t idx)
+{
+    ccdh_const_gp_t gp = ccdh_gp_rfc3526group05();
+    static const uint8_t four = 4;
+    uint8_t secret[192], bytes[32];
+    size_t len = sizeof secret;
+    ccdh_full_ctx_decl_gp(gp, key);
+    ccdh_pub_ctx_decl_gp(gp, other);
+
+    fill_bytes(bytes, sizeof bytes,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    if (ccdh_import_pub(gp, 1, &four, ccdh_ctx_public(key)) == 0 &&
+        ccdh_import_pub(gp, 1, &four, other) == 0 &&
+        ccn_read_uint(ccdh_gp_n(gp), ccdh_ctx_x(key), sizeof bytes, bytes) == 0 &&
+        ccdh_compute_shared_secret(key, other, &len, secret, &rng.base) == 0) {
+        sink ^= secret[0];
+    }
+}
+
+/* Both sides of a key agreement get the same secret, and a signature is good. */
+static void guard_public_key(void)
+{
+    int ok = 1;
+
+    for (ec_cur = 0; ec_cur < EC_SIZES; ec_cur++) {
+        ccec_const_cp_t cp = ccec_get_cp(ec_bits[ec_cur]);
+        uint8_t file[1 + 3 * 66], ours[66], theirs[66];
+        const uint8_t digest[32] = "one digest for both classes";
+        size_t len = sizeof ours;
+        bool valid = false;
+        ccec_full_ctx_decl_cp(ccec_cp_521(), other);
+        ccec_full_ctx_decl_cp(ccec_cp_521(), key);
+
+        ok &= ccec_generate_key(cp, ccrng(NULL), other) == 0;
+        ccec_x963_export(0, ec_public[ec_cur], other);
+        /* The number of class 0 with the point that belongs to it. */
+        (void)ec_key(0, 0, key);
+        ok &= ccec_generate_key(cp, ccrng(NULL), key) == 0;
+        ccec_x963_export(1, file, key);
+        ok &= ccec_x963_import_priv(cp, 1 + 3 * ccec_cp_prime_size(cp), file, key) == 0;
+        ok &= ccecdh_compute_shared_secret(key, ccec_ctx_public(other), &len, ours, NULL) == 0;
+        ok &= ccecdh_compute_shared_secret(other, ccec_ctx_public(key), &len, theirs, NULL) == 0;
+        ok &= memcmp(ours, theirs, len) == 0;
+        len = sizeof ec_out;
+        ok &= ccec_sign(key, sizeof digest, digest, &len, ec_out, ccrng(NULL)) == 0;
+        ok &= ccec_verify(ccec_ctx_public(key), sizeof digest, digest, len, ec_out, &valid) == 0;
+        ok &= valid;
+    }
+    check(ok, "ECDH and ECDSA on all five curves agree with themselves");
+}
+
 static void op_ccrng_uniform(unsigned cls, size_t idx)
 {
     uint64_t bound = cls == 0 ? 1000u : bound_pool[idx % POOL_SIZE];
@@ -994,6 +1119,12 @@ int main(void)
     guard_der();
     guard_rsa();
     guard_srp();
+    {
+        const uint8_t seed[48] = "keys of a timing test are no secrets";
+
+        check(ccrng_seed(sizeof seed, seed, 0, NULL, 0, NULL) == 0, "the generator takes a seed");
+    }
+    guard_public_key();
     if (failed != 0) {
         printf("libcc_kext_ct: %d passed, %d failed\n", passed, failed);
         return 1;
@@ -1031,6 +1162,19 @@ int main(void)
     measure_slow("srp_server_public", op_srp_server_public);
     measure_slow("srp_client_secret", op_srp_client_secret);
     measure_slow("srp_server_secret", op_srp_server_secret);
+    for (ec_cur = 0; ec_cur < EC_SIZES; ec_cur++) {
+        char name[24];
+
+        snprintf(name, sizeof name, "ecdsa_sign_p%zu", ec_bits[ec_cur]);
+        measure_slow(name, op_ec_sign);
+        snprintf(name, sizeof name, "ecdh_p%zu", ec_bits[ec_cur]);
+        measure_slow(name, op_ec_secret);
+        if (h2c_infos[ec_cur] != NULL) {
+            snprintf(name, sizeof name, "hash_to_p%zu", ec_bits[ec_cur]);
+            measure_slow(name, op_h2c);
+        }
+    }
+    measure_slow("dh_secret", op_dh_secret);
 
     printf("libcc_kext_ct: %d of %d entry points report a timing signal\n", leak_count,
            passed + failed);

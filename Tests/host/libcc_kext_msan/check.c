@@ -3,11 +3,11 @@
 
 /*
  * MemorySanitizer taint checks for the secret inputs of the libcc_kext DES,
- * RSA and SRP code.  Each secret is marked uninitialized with __msan_poison
- * before the call; any branch, table index or address computed from it makes
- * MSan abort the run.  The result is unpoisoned and compared with the same
- * operation on untainted bytes (or a published vector), so a constant-time
- * rewrite that no longer computes the answer fails here too.
+ * RSA, elliptic-curve, Diffie-Hellman and SRP code.  Each secret is marked uninitialized with
+ * __msan_poison before the call; any branch, table index or address computed from it makes MSan
+ * abort the run.  The result is unpoisoned and compared with the same operation on untainted bytes
+ * (or a published vector), so a constant-time rewrite that no longer computes the answer fails here
+ * too.
  */
 #include <sanitizer/msan_interface.h>
 #include <stdint.h>
@@ -16,6 +16,9 @@
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccdes.h>
+#include <corecrypto/ccdh_gp.h>
+#include <corecrypto/ccec_priv.h>
+#include <corecrypto/cch2c.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsrp.h>
@@ -389,12 +392,134 @@ static void test_srp(void)
     expect(memcmp(out, S, sizeof S) == 0, "SRP server secret with tainted b and v");
 }
 
+/* A generator whose bytes are all secret; ccrng itself seeds from the machine,
+   which MSan counts as known. */
+static int tainted_generate(struct ccrng_state *rng, size_t len, void *out)
+{
+    static uint8_t next = 1;
+    uint8_t *bytes = out;
+
+    (void)rng;
+    for (size_t i = 0; i < len; i++) {
+        bytes[i] = (uint8_t)(next * 167u + 13u);
+        next++;
+    }
+    __msan_poison(out, len);
+    return 0;
+}
+
+static struct ccrng_state tainted = {.generate = tainted_generate};
+
+static void test_curve(size_t bits)
+{
+    ccec_const_cp_t cp = ccec_get_cp(bits);
+    const cc_size n = ccec_cp_n(cp);
+    static const uint8_t digest[48] = "the digest of a message";
+    uint8_t file[1 + 3 * 66], secret[2][66], sig[200];
+    size_t len = sizeof sig, bytes = ccec_cp_prime_size(cp);
+    bool valid = false;
+    ccec_full_ctx_decl_cp(cp, a);
+    ccec_full_ctx_decl_cp(cp, b);
+    ccec_full_ctx_decl_cp(cp, blind);
+    ccec_full_ctx_decl_cp(cp, unblind);
+    ccec_pub_ctx_decl_cp(cp, hidden);
+
+    printf("P-%zu\n", bits);
+    expect(declassified(ccec_generate_key(cp, &tainted, a)) == 0, "EC key from tainted bytes");
+    expect(__msan_test_shadow(ccec_ctx_k(a), ccn_sizeof_n(n)) >= 0, "the EC key is tainted");
+    expect(declassified(ccec_generate_key(cp, &tainted, b)) == 0, "a second EC key");
+
+    expect(declassified(ccec_sign(a, sizeof digest, digest, &len, sig, &tainted)) == 0,
+           "ECDSA with a tainted key");
+    __msan_unpoison(&len, sizeof len);
+    __msan_unpoison(sig, sizeof sig);
+    __msan_unpoison(ccec_ctx_x(ccec_ctx_public(a)), 2 * ccn_sizeof_n(n));
+    __msan_unpoison(ccec_ctx_x(ccec_ctx_public(b)), 2 * ccn_sizeof_n(n));
+    expect(ccec_verify(ccec_ctx_public(a), sizeof digest, digest, len, sig, &valid) == 0 && valid,
+           "ECDSA signature by a tainted key");
+
+    for (int i = 0; i < 2; i++) {
+        len = bytes;
+        expect(declassified(ccecdh_compute_shared_secret(i ? b : a, ccec_ctx_public(i ? a : b),
+                                                         &len, secret[i], &tainted)) == 0,
+               "ECDH with a tainted key");
+        __msan_unpoison(secret[i], bytes);
+    }
+    expect(memcmp(secret[0], secret[1], bytes) == 0, "ECDH secret");
+
+    ccec_x963_export(1, file, a);
+    expect(declassified(ccec_x963_import_priv(cp, 1 + 3 * bytes, file, b)) == 0,
+           "EC import of a tainted key");
+
+    expect(declassified(ccec_generate_blinding_keys(cp, &tainted, blind, unblind)) == 0,
+           "EC blinding keys from tainted bytes");
+    expect(declassified(ccec_blind(&tainted, blind, ccec_ctx_public(a), hidden)) == 0,
+           "EC blinding");
+    __msan_unpoison(ccec_ctx_x(hidden), 2 * ccn_sizeof_n(n));
+    expect(declassified(ccec_unblind(&tainted, unblind, hidden, hidden)) == 0, "EC unblinding");
+    __msan_unpoison(ccec_ctx_x(hidden), 2 * ccn_sizeof_n(n));
+    expect(ccn_cmp(2 * n, ccec_ctx_x(hidden), ccec_ctx_x(ccec_ctx_public(a))) == 0,
+           "EC point after unblinding");
+}
+
+/* A password is hashed to a curve in SPAKE2+ and its like. */
+static void test_h2c(const struct cch2c_info *info, size_t bits)
+{
+    ccec_const_cp_t cp = ccec_get_cp(bits);
+    uint8_t password[] = "correct horse";
+    ccec_pub_ctx_decl_cp(cp, want);
+    ccec_pub_ctx_decl_cp(cp, got);
+
+    printf("hash to P-%zu\n", bits);
+    expect(cch2c(info, 3, "tag", sizeof password, password, want) == 0, "hash to curve");
+    __msan_poison(password, sizeof password);
+    expect(declassified(cch2c(info, 3, "tag", sizeof password, password, got)) == 0,
+           "hash to curve of a tainted password");
+    __msan_unpoison(ccec_ctx_x(got), 2 * ccn_sizeof_n(ccec_cp_n(cp)));
+    expect(ccn_cmp(2 * ccec_cp_n(cp), ccec_ctx_x(got), ccec_ctx_x(want)) == 0,
+           "point of a tainted password");
+}
+
+static void test_dh(void)
+{
+    ccdh_const_gp_t gp = ccdh_gp_rfc3526group05();
+    static uint8_t secret[2][192];
+    ccdh_full_ctx_decl_gp(gp, a);
+    ccdh_full_ctx_decl_gp(gp, b);
+
+    expect(declassified(ccdh_generate_key(gp, &tainted, a)) == 0 &&
+               declassified(ccdh_generate_key(gp, &tainted, b)) == 0,
+           "DH keys from tainted bytes");
+    __msan_unpoison(ccdh_ctx_y(ccdh_ctx_public(a)), sizeof secret[0]);
+    __msan_unpoison(ccdh_ctx_y(ccdh_ctx_public(b)), sizeof secret[0]);
+    for (int i = 0; i < 2; i++) {
+        size_t len = sizeof secret[0];
+
+        expect(declassified(ccdh_compute_shared_secret(i ? b : a, ccdh_ctx_public(i ? a : b), &len,
+                                                       secret[i], &tainted)) == 0,
+               "DH with a tainted key");
+        __msan_unpoison(&len, sizeof len);
+        __msan_unpoison(secret[i], sizeof secret[i]);
+        expect(len == sizeof secret[0], "DH secret length");
+    }
+    expect(memcmp(secret[0], secret[1], sizeof secret[0]) == 0, "DH secret");
+}
+
 int main(void)
 {
+    static const size_t bits[] = {192, 224, 256, 384, 521};
+
     test_des();
     test_rsa();
     test_rsa_decrypt();
     test_srp();
+    for (int i = 0; i < 5; i++) {
+        test_curve(bits[i]);
+    }
+    test_h2c(&cch2c_p256_sha256_sswu_ro_info, 256);
+    test_h2c(&cch2c_p384_sha384_sswu_ro_info, 384);
+    test_h2c(&cch2c_p521_sha512_sswu_ro_info, 521);
+    test_dh();
     printf("libcc_kext_msan: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }
