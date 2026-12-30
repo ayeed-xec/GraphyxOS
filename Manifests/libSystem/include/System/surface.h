@@ -31,6 +31,7 @@ void free(void *ptr);
 /* Strings and memory movement. */
 void *memcpy(void *dst, const void *src, size_t n);
 void *memmove(void *dst, const void *src, size_t n);
+void *memset(void *dst, int value, size_t n);
 size_t strlen(const char *s);
 char *strcpy(char *dst, const char *src);
 char *strncpy(char *dst, const char *src, size_t n);

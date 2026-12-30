@@ -55,6 +55,7 @@ static struct object constants[CONSTANTS], placeholder, standardHandler;
 static pthread_once_t constantsOnce = PTHREAD_ONCE_INIT;
 static pthread_once_t behaviorOnce = PTHREAD_ONCE_INIT;
 static pthread_key_t behaviorKey;
+static BOOL hasBehaviorKey;
 
 #pragma mark Values
 
@@ -109,15 +110,19 @@ static Decimal Parse(NSString *_Nullable string, id _Nullable locale)
     if (units == NULL)
         _NSRaise(NSMallocException, @"*** Out of memory for a text of %lu characters",
                  (unsigned long)length);
-    [string getCharacters:units range:NSMakeRange(0, length)];
-    [separator getCharacters:units + length range:NSMakeRange(0, separator_length)];
-    while (first < length &&
-           CFCharacterSetIsCharacterMember(
-               CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline), units[first]))
-        first++;
-    value = decimal_from_text(units + first, length - first, units + length, separator_length);
-    if (units != room)
-        free(units);
+    @try {
+        [string getCharacters:units range:NSMakeRange(0, length)];
+        [separator getCharacters:units + length range:NSMakeRange(0, separator_length)];
+        while (first < length &&
+               CFCharacterSetIsCharacterMember(
+                   CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline), units[first]))
+            first++;
+        value = decimal_from_text(units + first, length - first, units + length, separator_length);
+    }
+    @finally {
+        if (units != room)
+            free(units);
+    }
     return value;
 }
 
@@ -157,7 +162,7 @@ static unsigned UnsignedFrom(double value)
 
 static void MakeBehaviorKey(void)
 {
-    pthread_key_create(&behaviorKey, (void (*)(void *))CFRelease);
+    hasBehaviorKey = pthread_key_create(&behaviorKey, (void (*)(void *))CFRelease) == 0;
 }
 
 static struct rounding RoundingOf(id<NSDecimalNumberBehaviors> _Nullable behavior)
@@ -211,11 +216,8 @@ static void MakeConstants(void)
 
 static NSDecimalNumber *Create(Decimal value)
 {
-    NSDecimalNumber *number;
+    NSDecimalNumber *const number = _NSCreateInstance([NSDecimalNumber class]);
 
-    number = class_createInstance([NSDecimalNumber class], 0);
-    if (number == nil)
-        _NSRaise(NSMallocException, @"*** Out of memory for a decimal number");
     decimal_compact(&value);
     number->_decimal = Public(value);
     return number;
@@ -276,8 +278,9 @@ static NSDecimalNumber *Calculate(SEL selector, Operation *operation, NSDecimalN
 
 + (id)allocWithZone:(nullable NSZone *)zone
 {
+    (void)zone;
     if (self != [NSDecimalNumber class])
-        return [super allocWithZone:zone];
+        return _NSCreateInstance(self);
     pthread_once(&constantsOnce, MakeConstants);
     return (id)(void *)&placeholder;
 }
@@ -391,10 +394,11 @@ UNSIGNED_TYPES(MAKE_UNSIGNED)
 
 + (id<NSDecimalNumberBehaviors>)defaultBehavior
 {
-    id behavior;
+    id behavior = nil;
 
     pthread_once(&behaviorOnce, MakeBehaviorKey);
-    behavior = (id)pthread_getspecific(behaviorKey);
+    if (hasBehaviorKey)
+        behavior = (id)pthread_getspecific(behaviorKey);
     return behavior != nil ? [[behavior retain] autorelease]
                            : [NSDecimalNumberHandler defaultDecimalNumberHandler];
 }
@@ -408,6 +412,8 @@ UNSIGNED_TYPES(MAKE_UNSIGNED)
                  @"*** -[__NSDictionaryM setObject:forKey:]: object cannot be nil (key: "
                  @"NSDecimalNumberBehaviors)");
     pthread_once(&behaviorOnce, MakeBehaviorKey);
+    if (!hasBehaviorKey)
+        _NSRaise(NSMallocException, @"*** Out of memory for the behavior of a thread");
     old = (id)pthread_getspecific(behaviorKey);
     [(id)behavior retain];
     if (pthread_setspecific(behaviorKey, behavior) != 0) {
@@ -629,7 +635,7 @@ UNSIGNED_TYPES(MAKE_UNSIGNED)
 {
     _CFNumberContents const contents = {.type = kCFNumberFloat64Type, .real = [self doubleValue]};
 
-    return isnan(contents.real) ? 0 : _CFNumberContentsHash(&contents);
+    return _CFNumberContentsHash(&contents);
 }
 
 #pragma mark What CFNumber.c asks
@@ -776,6 +782,12 @@ UNSIGNED_TYPES(INIT_UNSIGNED)
 @end
 
 @implementation NSDecimalNumberHandler
+
++ (id)allocWithZone:(nullable NSZone *)zone
+{
+    (void)zone;
+    return _NSCreateInstance(self);
+}
 
 static pthread_once_t handlerOnce = PTHREAD_ONCE_INIT;
 

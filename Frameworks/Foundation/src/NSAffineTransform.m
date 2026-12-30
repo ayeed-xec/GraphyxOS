@@ -32,6 +32,13 @@ static NSAffineTransformStruct Join(NSAffineTransformStruct first, NSAffineTrans
     return result;
 }
 
+static NSAffineTransformStruct Rotated(NSAffineTransformStruct by, CGFloat angle)
+{
+    CGFloat const sine = sin(angle), cosine = cos(angle);
+
+    return Join((NSAffineTransformStruct){cosine, sine, -sine, cosine, 0, 0}, by);
+}
+
 static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 {
     return transform != nil ? [transform transformStruct] : (NSAffineTransformStruct){0};
@@ -39,9 +46,21 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 
 @implementation NSAffineTransform
 
++ (id)allocWithZone:(nullable NSZone *)zone
+{
+    (void)zone;
+    return _NSCreateInstance(self);
+}
+
 + (NSAffineTransform *)transform
 {
-    return [[[self alloc] init] autorelease];
+    NSAffineTransform *transform;
+
+    if (self != [NSAffineTransform class])
+        return [[[self alloc] init] autorelease];
+    transform = _NSCreateInstance(self);
+    transform->_transformStruct = unit;
+    return [transform autorelease];
 }
 
 - (instancetype)init
@@ -80,15 +99,12 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 
 - (void)rotateByDegrees:(CGFloat)angle
 {
-    [self rotateByRadians:angle * M_PI / 180];
+    _transformStruct = Rotated(_transformStruct, angle * M_PI / 180);
 }
 
 - (void)rotateByRadians:(CGFloat)angle
 {
-    CGFloat const sine = sin(angle), cosine = cos(angle);
-
-    _transformStruct =
-        Join((NSAffineTransformStruct){cosine, sine, -sine, cosine, 0, 0}, _transformStruct);
+    _transformStruct = Rotated(_transformStruct, angle);
 }
 
 - (void)scaleBy:(CGFloat)scale

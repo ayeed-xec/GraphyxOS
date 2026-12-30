@@ -14,6 +14,7 @@ typedef struct {
     CGFloat tX, tY;
 } NSAffineTransformStruct;
 
+NS_AVAILABLE_MAC(10.0)
 @interface NSAffineTransform : NSObject <NSCopying> {
   @private
     NSAffineTransformStruct _transformStruct;

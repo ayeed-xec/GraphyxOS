@@ -4,6 +4,7 @@
 #include "Decimal.h"
 #include "FoundationPrivate.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define VALUE(number) ((struct decimal_value *)(number))
@@ -113,29 +114,38 @@ BOOL _NSGetDecimalSeparator(id locale, CFTypeRef *separator)
     return YES;
 }
 
+enum { ROOM = DECIMAL_TEXT_LENGTH + 32 };
+
 static CFStringRef CreateText(const char *text, size_t length, CFStringRef separator)
 {
     const char *const point = separator != NULL ? memchr(text, '.', length) : NULL;
-    CFMutableStringRef result;
+    UniChar room[ROOM];
+    UniChar *units = room;
+    CFStringRef result;
+    size_t before, width, total;
 
     if (point == NULL)
         return CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)text, (CFIndex)length,
                                        kCFStringEncodingASCII, false);
-    result = CFStringCreateMutable(kCFAllocatorDefault, 0);
-    if (result == NULL)
+    before = (size_t)(point - text);
+    width = (size_t)CFStringGetLength(separator);
+    total = length - 1 + width;
+    if (total > ROOM)
+        units = calloc(total, sizeof(*units));
+    if (units == NULL)
         return NULL;
-    for (size_t i = 0; i < length; i++) {
-        UniChar const unit = (UniChar)text[i];
-
-        if (text + i != point) {
-            CFStringAppendCharacters(result, &unit, 1);
-            continue;
-        }
-        for (CFIndex at = CFStringGetLength(separator) - 1; at >= 0; at--) {
-            UniChar const part = CFStringGetCharacterAtIndex(separator, at);
-
-            CFStringAppendCharacters(result, &part, 1);
-        }
+    @try {
+        for (size_t i = 0; i < before; i++)
+            units[i] = (UniChar)text[i];
+        for (size_t i = 0; i < width; i++)
+            units[before + i] = CFStringGetCharacterAtIndex(separator, (CFIndex)(width - 1 - i));
+        for (size_t i = before + 1; i < length; i++)
+            units[width + i - 1] = (UniChar)text[i];
+        result = CFStringCreateWithCharacters(kCFAllocatorDefault, units, (CFIndex)total);
+    }
+    @finally {
+        if (units != room)
+            free(units);
     }
     return result;
 }

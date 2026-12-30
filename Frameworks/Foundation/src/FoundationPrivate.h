@@ -33,6 +33,8 @@ extern void _NSRaiseRange(NSString *receiver, SEL selector, NSRange range, NSUIn
 /* An initializer of a class cluster, sent to an object of a subclass that does not have it. */
 extern void _NSRaiseNotConcrete(id receiver, SEL selector) __attribute__((noreturn));
 
+extern id _NSCreateInstance(Class class) NS_RETURNS_RETAINED;
+
 extern BOOL _NSGetDecimalSeparator(id locale, CFTypeRef *separator);
 
 #pragma GCC visibility pop

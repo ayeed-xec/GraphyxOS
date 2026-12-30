@@ -63,14 +63,8 @@ static BOOL ParseUUID(NSString *string, uuid_t bytes)
 
 + (id)allocWithZone:(nullable NSZone *)zone
 {
-    id uuid;
-
-    if (self != [NSUUID class])
-        return [super allocWithZone:zone];
-    uuid = class_createInstance([__NSConcreteUUID class], 0);
-    if (uuid == nil)
-        _NSRaise(NSMallocException, @"*** Out of memory for a UUID");
-    return uuid;
+    (void)zone;
+    return _NSCreateInstance(self == [NSUUID class] ? [__NSConcreteUUID class] : self);
 }
 
 + (instancetype)UUID
@@ -182,19 +176,18 @@ static BOOL ParseUUID(NSString *string, uuid_t bytes)
 
 - (NSString *)UUIDString
 {
-    static const char digits[] = "0123456789ABCDEF";
-    char text[UUID_TEXT_LENGTH + 1];
-    char *next = text;
+    static const UInt8 digits[] = "0123456789ABCDEF";
+    static const UInt8 places[] = {0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34};
+    UInt8 text[UUID_TEXT_LENGTH];
     CFStringRef string;
 
     for (size_t i = 0; i < sizeof(_bytes); i++) {
-        if (HasHyphenAt((NSUInteger)(next - text)))
-            *next++ = '-';
-        *next++ = digits[_bytes[i] >> 4];
-        *next++ = digits[_bytes[i] & 15];
+        text[places[i]] = digits[_bytes[i] >> 4];
+        text[places[i] + 1] = digits[_bytes[i] & 15];
     }
-    *next = '\0';
-    string = CFStringCreateWithCString(kCFAllocatorDefault, text, kCFStringEncodingASCII);
+    text[8] = text[13] = text[18] = text[23] = '-';
+    string = CFStringCreateWithBytes(kCFAllocatorDefault, text, UUID_TEXT_LENGTH,
+                                     kCFStringEncodingASCII, false);
     if (string == NULL)
         _NSRaise(NSMallocException, @"*** Out of memory for the text of a UUID");
     return [(NSString *)string autorelease];

@@ -12,11 +12,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSDecimalNumber;
 
-FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberExactnessException;
-FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberOverflowException;
-FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberUnderflowException;
-FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberDivideByZeroException;
+FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberExactnessException NS_AVAILABLE_MAC(10.0);
+FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberOverflowException NS_AVAILABLE_MAC(10.0);
+FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberUnderflowException NS_AVAILABLE_MAC(10.0);
+FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberDivideByZeroException NS_AVAILABLE_MAC(10.0);
 
+NS_AVAILABLE_MAC(10.0)
 @protocol NSDecimalNumberBehaviors
 - (NSRoundingMode)roundingMode;
 - (short)scale;
@@ -26,6 +27,7 @@ FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberDivideByZeroException;
                                           rightOperand:(nullable NSDecimalNumber *)rightOperand;
 @end
 
+NS_AVAILABLE_MAC(10.0)
 @interface NSDecimalNumber : NSNumber {
   @private
     NSDecimal _decimal;
@@ -81,6 +83,7 @@ FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberDivideByZeroException;
 - (NSComparisonResult)compare:(NSNumber *)decimalNumber;
 @end
 
+NS_AVAILABLE_MAC(10.0)
 @interface NSDecimalNumberHandler : NSObject <NSDecimalNumberBehaviors> {
   @private
     short _scale;
@@ -106,7 +109,7 @@ FOUNDATION_EXPORT NSExceptionName const NSDecimalNumberDivideByZeroException;
 @end
 
 @interface NSNumber (NSDecimalNumberExtensions)
-@property(readonly) NSDecimal decimalValue;
+@property(readonly) NSDecimal decimalValue NS_AVAILABLE_MAC(10.0);
 @end
 
 NS_ASSUME_NONNULL_END

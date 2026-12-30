@@ -231,12 +231,19 @@ static struct parts load(const struct decimal_value *number)
 
 static void store(struct decimal_value *result, struct parts parts, bool compact)
 {
-    result->exponent = parts.exponent;
-    result->length = (unsigned)(bits(parts.mantissa) + 15) / 16;
+    result->exponent = (int8_t)parts.exponent;
+    result->length = ((unsigned)(bits(parts.mantissa) + 15) / 16) & 15;
     result->negative = parts.negative;
     result->compact = compact;
     result->reserved = 0;
     __builtin_memcpy(result->mantissa, &parts.mantissa, sizeof(parts.mantissa));
+}
+
+static void limit(struct decimal_value *number)
+{
+    if (number->length > DECIMAL_WORDS)
+        number->length = DECIMAL_WORDS;
+    number->reserved = 0;
 }
 
 static void store_like(struct decimal_value *result, struct parts parts,
@@ -245,7 +252,8 @@ static void store_like(struct decimal_value *result, struct parts parts,
     unsigned const length = number->length;
 
     store(result, parts, number->compact);
-    result->length = length;
+    result->length = length & 15;
+    limit(result);
 }
 
 static enum decimal_error store_nan(struct decimal_value *result, enum decimal_error error)
@@ -289,7 +297,7 @@ void decimal_copy(struct decimal_value *result, const struct decimal_value *numb
     size_t const length = number->length < DECIMAL_WORDS ? number->length : DECIMAL_WORDS;
 
     result->exponent = number->exponent;
-    result->length = (unsigned)length;
+    result->length = (unsigned)length & 15;
     result->negative = number->negative;
     result->compact = number->compact;
     result->reserved = 0;
@@ -300,6 +308,7 @@ void decimal_compact(struct decimal_value *number)
 {
     struct parts parts;
 
+    limit(number);
     if (number->compact || number->length == 0)
         return;
     parts = load(number);
@@ -307,10 +316,9 @@ void decimal_compact(struct decimal_value *number)
         parts = (struct parts){0};
     compact(&parts);
     __builtin_memcpy(number->mantissa, &parts.mantissa,
-                     (number->length < DECIMAL_WORDS ? number->length : DECIMAL_WORDS) *
-                         sizeof(number->mantissa[0]));
-    number->exponent = parts.exponent;
-    number->length = (unsigned)(bits(parts.mantissa) + 15) / 16;
+                     number->length * sizeof(number->mantissa[0]));
+    number->exponent = (int8_t)parts.exponent;
+    number->length = ((unsigned)(bits(parts.mantissa) + 15) / 16) & 15;
     number->negative = parts.negative;
     number->compact = parts.mantissa != 0;
 }
@@ -437,6 +445,8 @@ enum decimal_error decimal_normalize(struct decimal_value *left, struct decimal_
     enum decimal_error error;
     bool both;
 
+    limit(left);
+    limit(right);
     if (left->exponent == right->exponent)
         return DECIMAL_OK;
     error = normalize(&first, &second);
@@ -807,8 +817,13 @@ double decimal_to_double(const struct decimal_value *number)
 
     if (decimal_is_nan(number))
         return __builtin_nan("");
-    for (int word = (bits(parts.mantissa) - 1) / 16; word >= 0; word--)
-        value = value * 65536 + (uint16_t)(parts.mantissa >> (16 * word));
+    if (parts.mantissa <= UINT64_MAX) {
+        value = (double)(uint64_t)parts.mantissa;
+    }
+    else {
+        for (int word = (bits(parts.mantissa) - 1) / 16; word >= 0; word--)
+            value = value * 65536 + (uint16_t)(parts.mantissa >> (16 * word));
+    }
     for (int digit = 0; digit < parts.exponent; digit++)
         value *= 10;
     for (int digit = 0; digit > parts.exponent; digit--)
