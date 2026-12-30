@@ -2818,3 +2818,5 @@ the targets of each list. None of this has run on GRAPHYX yet: no root file syst
   `smoke-userland.sh` on 4: no check failed, and 4 processors did 3.7 to 4 times the work
   of one. *Not yet:* a processor that never answers (ADR-365), a restart and the disk on
   more than one processor, and arm64 (ADR-379).
+  A signal could leave the waiters of a read-write lock asleep for good; that is fixed in
+  `Pthread.kext` (ADR-205), and 24 boots on 4 processors had no thread left behind.

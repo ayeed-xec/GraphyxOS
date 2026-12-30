@@ -5341,6 +5341,44 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
 
+### ADR-205 — A read-write lock counts the waiters that signals interrupt
+
+**Accepted.** `pthread_rwlock_t` counts in the program, and the kernel wakes the threads that
+an unlock has counted. A signal can end a thread's wait at any time, and the thread then asks
+again. Apple's `kern_synch.c` miscounted such a thread in two ways, and either leaves a thread
+asleep that no one will wake. The program no longer knows of it, and every later thread queues
+behind it.
+
+- **The grant went to another.** An unlock that found the thread's wait already ended kept its
+  grant beside the lock. With no writer waiting, any reader could take it. If a writer had been
+  waiting when the interrupted reader first asked, the kernel did not let that reader join the
+  others either, and it slept. An interrupted writer's grant could reach no one: it was kept
+  under `KWQ_INTR_WRITE` (2) and looked for under `PTH_RW_TYPE_WRITE` (4).
+- **The thread was counted twice.** An unlock can come before the threads it counted, and then
+  notes how many are still on their way. A thread that came, was interrupted and came back
+  counted as two. The lock was granted while another thread was missing, and that one slept
+  when it came.
+
+Both were read from stopped machines. The first was a boot of `/bin/stress` on four processors,
+once in about 57: twelve threads slept on one lock, the first had asked while a writer waited,
+and the lock's record showed one interrupted reader's grant, already taken. In the second the
+record expected one more thread, and three were missing.
+
+`Manifests/Pthread/patches/0001-rwlock-counts-interrupted-waiters.patch` repairs both where the
+wait returns, under the lock's spin lock. A thread that was granted the lock takes it: the
+unlock has already written the grant in the thread's own wait record, and the waiters of a
+condition variable do the same in that file. A thread that leaves without a grant is expected
+again. The signal is still delivered as the call returns. Mutexes keep the old way: whichever
+thread takes a kept grant owns the mutex, and its unlock wakes the next one.
+
+`/bin/stress` now interrupts threads that wait for a read-write lock, and reports threads that
+stop for 30 seconds. Without the patch, or with its first half alone, it stopped on its first
+boot.
+
+*Alternatives considered.* Keeping the grant for a reader no later than the last one counted
+narrows the first race, but a late reader with an earlier number can still take it. Making the
+wait deaf to signals would hold up a handler for as long as the lock is held.
+
 ### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
 
 **Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
@@ -5821,6 +5859,9 @@ the host suite does not build it.
 `kern_support.c`, `kern_synch.c`). The only mutable global, `pthread_kern`, is
 assigned once by `pthread_kext_register` before any AP boots; per-process
 state and psynch tables use xnu's existing locks. No change.
+
+Later, four processors showed a race between a signal and an unlock in `kern_synch.c`. It is
+Apple's own, needs no second processor, and is fixed (ADR-205).
 
 ### ADR-374 — apfs: libapfs is serialised by the kext's core lock
 
