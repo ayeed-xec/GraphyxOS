@@ -67,10 +67,35 @@ if [ "$(uname -s)" != Darwin ] || [ ! -x /sbin/fsck_apfs ]; then
 	exit 77
 fi
 
+# hidden: how the invisible bit of the Finder information and UF_HIDDEN go together on macOS
+# (probes H.4), on the volume that this runs on.
+finder_info() { xattr -px com.apple.FinderInfo "$1" 2>/dev/null | tr -d ' \n' || true; }
+hidden() {
+	local d=$dir/hidden zeros=0000000000000000
+	local invisible=${zeros}4000000000000000$zeros$zeros visible=${zeros}0001000000000000$zeros$zeros
+	mkdir "$d"
+	touch "$d/info" "$d/flag" "$d/both" "$d/kept"
+	xattr -wx com.apple.FinderInfo "$invisible" "$d/info"
+	chflags hidden "$d/flag"
+	xattr -wx com.apple.FinderInfo "$invisible" "$d/both"
+	chflags nohidden "$d/both"
+	chflags hidden "$d/kept"
+	xattr -wx com.apple.FinderInfo "$visible" "$d/kept"
+	for name in info flag both kept; do
+		echo "hidden: $name: flags $(stat -f %Xf "$d/$name") finder info $(finder_info "$d/$name")"
+	done
+	xattr -d com.apple.FinderInfo "$d/info"
+	echo "hidden: info without it: flags $(stat -f %Xf "$d/info")"
+	touch "$d/info"
+	xattr -wx com.apple.FinderInfo "$invisible" "$d/info"
+	[ "$(stat -f %Xf "$d/info")" = 8000 ]
+}
+
 # has_tree <mount point> <listing>: every file, as the library says it wrote it.
 has_tree() { "$dir/files" compare "$2" "$1"; }
 
 bad=0
+hidden || bad=1
 for img in "$dir"/images/*.raw; do
 	judge "$img" || bad=1
 	"$dir/files" list "$img" "${img%.raw}.list"
