@@ -1228,6 +1228,9 @@ static void test_cryptor_limits(void)
 
 int main(void)
 {
+    /* LLVM's coverage runtime has asked for memory before. */
+    const long before = blocks;
+
 #if !defined(CC_USERSPACE)
     /* The kernel's build has no getentropy() to start from. */
     (void)ccrng_seed(48, "the coverage harness has the same entropy each run", 0, NULL, 0, NULL);
@@ -1242,7 +1245,7 @@ int main(void)
     test_dh();
     test_ec();
     test_rsa();
-    CHECK(blocks == 0);
+    CHECK(blocks == before);
     printf("interface: %lu passed, %lu failed\n", passed, failed);
     return failed != 0;
 }
