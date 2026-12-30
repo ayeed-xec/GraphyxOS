@@ -151,8 +151,8 @@ static uint32_t put_lapic(uint8_t *p, uint8_t id, uint8_t uid, uint32_t flags)
 {
     p[0] = 0;
     p[1] = 8;
-    p[2] = id;
-    p[3] = uid;
+    p[2] = uid;
+    p[3] = id;
     wr32(p + 4, flags);
     return 8;
 }
@@ -251,7 +251,7 @@ static int parse_fails(uint64_t rsdp_phys, int want_code)
 {
     struct acpi_platform p;
     memset(&p, 0xA5, sizeof(p));
-    int rc = acpi_parse(fake_map, rsdp_phys, &p);
+    int rc = acpi_parse(fake_map, rsdp_phys, 0, &p);
     if (rc != want_code) {
         printf("  rc %d, wanted %d\n", rc, want_code);
         return 0;
@@ -268,7 +268,7 @@ static void test_platform(void)
     struct acpi_platform p;
     struct built b = build_std(1, 244);
     memset(&p, 0, sizeof(p));
-    int rc = acpi_parse(fake_map, b.rsdp_phys, &p);
+    int rc = acpi_parse(fake_map, b.rsdp_phys, 0, &p);
     check(rc == ACPI_OK, "xsdt full parse succeeds");
     check(p.lapic_address == 0xFEE00000u && p.madt_flags == 3, "madt header fields");
     check(p.ncpus == 1 && p.cpus[0].apic_id == 0 && p.cpus[0].uid == 0 && !p.cpus[0].x2apic,
@@ -283,7 +283,7 @@ static void test_platform(void)
 
     b = build_std(0, 116);
     memset(&p, 0, sizeof(p));
-    rc = acpi_parse(fake_map, b.rsdp_phys, &p);
+    rc = acpi_parse(fake_map, b.rsdp_phys, 0, &p);
     check(rc == ACPI_OK && p.ncpus == 1, "rsdt v1 rsdp parses");
     check(p.century == 0x32 && p.irst == 0x0F && p.fadt_flags == 0xA5A5u && !p.reset_reg_present &&
               p.reset_value == 0,
@@ -309,7 +309,7 @@ static void test_platform(void)
         sum = (uint8_t)(sum + b.rsdp->data[i]);
     b.rsdp->data[32] = (uint8_t)(0u - sum);
     memset(&p, 0, sizeof(p));
-    rc = acpi_parse(fake_map, b.rsdp_phys, &p);
+    rc = acpi_parse(fake_map, b.rsdp_phys, 0, &p);
     check(rc == ACPI_OK && p.ncpus == 1, "xsdt preferred over rsdt");
 }
 
@@ -329,7 +329,7 @@ static void test_madt_entries(void)
     struct table *rsdp = add_rsdp(0x21000, 1, root->phys, root->phys);
     struct acpi_platform p;
     memset(&p, 0, sizeof(p));
-    int rc = acpi_parse(fake_map, 0x21000, &p);
+    int rc = acpi_parse(fake_map, 0x21000, 0, &p);
     check(rc == ACPI_OK && p.ncpus == 4, "disabled lapic not counted, x2apic counted");
     check(p.cpus[3].x2apic && p.cpus[3].apic_id == 0x100 && p.cpus[3].uid == 7,
           "x2apic recorded and flagged");
@@ -348,10 +348,158 @@ static void test_madt_entries(void)
     root = add_root(0x32000, 1, (uint64_t[]){madt->phys}, 1);
     rsdp = add_rsdp(0x21000, 1, root->phys, root->phys);
     memset(&p, 0, sizeof(p));
-    rc = acpi_parse(fake_map, 0x21000, &p);
+    rc = acpi_parse(fake_map, 0x21000, 0, &p);
     check(rc == ACPI_OK && p.ncpus == 3, "four lapics one disabled is three cpus");
     (void)rsdp;
     (void)root;
+}
+
+static int parse_madt_table(struct table *madt, uint32_t boot, struct acpi_platform *p)
+{
+    fix_checksum(madt);
+    struct table *root = add_root(0x32000, 1, (uint64_t[]){madt->phys}, 1);
+    add_rsdp(0x21000, 1, root->phys, root->phys);
+    memset(p, 0, sizeof(*p));
+    return acpi_parse(fake_map, 0x21000, boot, p);
+}
+
+static void test_madt_rules(void)
+{
+    struct acpi_platform p;
+    int rc;
+
+    /* Type 0 carries the ACPI processor id first and the local APIC id second. */
+    store_reset();
+    struct table *madt = make_madt(0x41000, 0xFEE00000u, 1u, 8);
+    uint8_t *e = madt->data + 44;
+    e += put_lapic(e, 2, 9, 1);
+    rc = parse_madt_table(madt, 2, &p);
+    check(rc == ACPI_OK && p.ncpus == 1 && p.cpus[0].apic_id == 2 && p.cpus[0].uid == 9,
+          "type 0 apic id and processor uid read in table order");
+
+    /* Duplicate APIC id: one processor, counted once. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 3 * 8);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 1, 1, 1);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && p.cpus_duplicate == 1,
+          "duplicate lapic id counted once");
+
+    /* Disabled lapic and x2APIC entries are counted as skipped. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 2 * 8 + 2 * 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 1, 1, 0);
+    e += put_x2apic(e, 0x101, 0, 1);
+    e += put_x2apic(e, 0x102, 1, 2);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && p.cpus_disabled == 2,
+          "disabled lapic and x2apic counted as skipped");
+
+    /* A type 0 entry with the broadcast id 255 names no processor; type 9 does. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 8 + 2 * 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0xff, 7, 1);
+    e += put_x2apic(e, 0xffffffffu, 1, 8);
+    e += put_x2apic(e, 0x100, 1, 7);
+    rc = parse_madt_table(madt, 0x100, &p);
+    check(rc == ACPI_OK && p.ncpus == 1, "broadcast ids name no processor");
+    check(p.cpus[0].x2apic && p.cpus[0].apic_id == 0x100 && p.cpus[0].uid == 7,
+          "x2apic entry of the boot processor read");
+
+    /* One APIC id in a type 0 and a type 9 entry is one processor. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 2 * 8 + 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 5, 5, 1);
+    e += put_x2apic(e, 5, 1, 5);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && p.cpus_duplicate == 1,
+          "one id in both types is one cpu");
+
+    /* Firmware that gives every processor UID 0 still has five of them. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 2 * 8 + 3 * 16);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 1);
+    e += put_lapic(e, 1, 0, 1);
+    e += put_x2apic(e, 300, 1, 0);
+    e += put_x2apic(e, 301, 1, 0);
+    e += put_x2apic(e, 302, 1, 0);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 5 && p.cpus[0].apic_id == 0 && p.cpus[1].apic_id == 1 &&
+              p.cpus[2].apic_id == 300 && p.cpus[4].apic_id == 302,
+          "a repeated uid does not merge processors");
+
+    /* The boot processor is first, wherever the table has it, */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 3 * 8);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 10, 1);
+    e += put_lapic(e, 1, 11, 1);
+    e += put_lapic(e, 2, 12, 1);
+    rc = parse_madt_table(madt, 2, &p);
+    check(rc == ACPI_OK && p.ncpus == 3 && p.boot_cpu_listed && p.cpus_duplicate == 0 &&
+              p.cpus[0].apic_id == 2 && p.cpus[0].uid == 12 && p.cpus[1].apic_id == 0 &&
+              p.cpus[2].apic_id == 1,
+          "boot processor listed last comes first");
+
+    /* and it is there when the table leaves it out or calls it disabled. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 3 * 8);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 10, 1);
+    e += put_lapic(e, 1, 11, 1);
+    e += put_lapic(e, 2, 12, 1);
+    rc = parse_madt_table(madt, 9, &p);
+    check(rc == ACPI_OK && p.ncpus == 4 && !p.boot_cpu_listed && p.cpus[0].apic_id == 9,
+          "boot processor added to a table without it");
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 2 * 8);
+    e = madt->data + 44;
+    e += put_lapic(e, 0, 0, 0);
+    e += put_lapic(e, 1, 1, 1);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 2 && !p.boot_cpu_listed && p.cpus[0].apic_id == 0,
+          "boot processor kept when its entry is disabled");
+
+    /* A full table keeps its place for the boot processor. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 70 * 8);
+    e = madt->data + 44;
+    for (int i = 0; i < 70; i++)
+        e += put_lapic(e, (uint8_t)i, (uint8_t)i, 1);
+    rc = parse_madt_table(madt, 69, &p);
+    check(rc == ACPI_OK && p.ncpus == 64 && p.cpus[0].apic_id == 69 && p.boot_cpu_listed &&
+              p.cpus_dropped == 6,
+          "boot processor kept above the cap");
+
+    /* 70 enabled entries: the first 64 are kept, the rest logged as dropped. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 70 * 8);
+    e = madt->data + 44;
+    for (int i = 0; i < 70; i++)
+        e += put_lapic(e, (uint8_t)i, (uint8_t)i, 1);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 64 && p.cpus_dropped == 6, "70 cpus capped at 64, 6 dropped");
+    check(p.cpus[0].apic_id == 0 && p.cpus[63].apic_id == 63, "capped list keeps the first 64");
+
+    /* A repeated id after the cap is a duplicate, not a drop. */
+    store_reset();
+    madt = make_madt(0x41000, 0xFEE00000u, 1u, 64 * 8 + 8);
+    e = madt->data + 44;
+    for (int i = 0; i < 64; i++)
+        e += put_lapic(e, (uint8_t)i, (uint8_t)i, 1);
+    e += put_lapic(e, 0, 0, 1);
+    rc = parse_madt_table(madt, 0, &p);
+    check(rc == ACPI_OK && p.ncpus == 64 && p.cpus_duplicate == 1 && p.cpus_dropped == 0,
+          "duplicate after the cap is a duplicate");
 }
 
 static void test_bad_tables(void)
@@ -570,6 +718,7 @@ int main(void)
 {
     test_platform();
     test_madt_entries();
+    test_madt_rules();
     test_bad_tables();
     test_cmos();
     printf("acpi-tables: %d passed, %d failed\n", checks - failures, failures);

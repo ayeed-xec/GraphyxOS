@@ -429,6 +429,16 @@ license    = "APSL-1.1"
 provenance = "Manifests/IOFireWireFamily/PROVENANCE"
 
 [[vendor]]
+name       = "ionetworkingfamily"
+path       = "Kernel/Extensions/IONetworkingFamily"
+upstream   = "https://github.com/apple-oss-distributions/IONetworkingFamily"
+tag        = "IONetworkingFamily-188"
+commit     = "bb910e2b458939f6b1f53c0fa6907f258b431ea4"
+tree       = "260787527188b4b361d69083cf26a44a7140b7f5"
+license    = "APSL-1.1 AND APSL-2.0"
+provenance = "Manifests/IONetworkingFamily/PROVENANCE"
+
+[[vendor]]
 name       = "iostoragefamily"
 path       = "Kernel/Extensions/IOStorageFamily"
 upstream   = "https://github.com/apple-oss-distributions/IOStorageFamily"
