@@ -292,6 +292,16 @@ static void mach_wait_marker(const char *tag, int seconds)
     fflush(stdout);
 }
 
+/* A reply port: xnu ends a process that sends launchd any other kind. */
+static mach_port_t mach_make_reply_port(void)
+{
+    mach_port_options_t options = {.flags = MPO_REPLY_PORT};
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t kr = mach_port_construct(mach_task_self(), &options, 0, &port);
+
+    return kr == KERN_SUCCESS ? port : MACH_PORT_NULL;
+}
+
 static kern_return_t mach_send_raw(mach_port_t to, mach_msg_id_t id, int complex, mach_port_t reply)
 {
     struct {
@@ -379,6 +389,8 @@ static void mach_echo_main(void)
     _exit(0);
 }
 
+/* Its first run exits without reading the message that started it; the message
+ * comes back to launchd with the receive right and starts the second run. */
 static void mach_die_main(void)
 {
     mach_port_t sp = MACH_PORT_NULL;
@@ -586,8 +598,8 @@ static void mach_bad_main(void)
     mach_port_t reply;
     kern_return_t kr;
 
-    reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+    reply = mach_make_reply_port();
+    if (reply == MACH_PORT_NULL) {
         printf("mach-bad: no reply port\n");
         fflush(stdout);
         _exit(1);
@@ -599,10 +611,10 @@ static void mach_bad_main(void)
         _exit(1);
     }
     mach_expect_reply("mach-bad", reply);
-    (void)mach_port_destroy(mach_task_self(), reply);
+    (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
 
-    reply = MACH_PORT_NULL;
-    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+    reply = mach_make_reply_port();
+    if (reply == MACH_PORT_NULL) {
         printf("mach-bad: no reply port\n");
         fflush(stdout);
         _exit(1);
@@ -614,7 +626,7 @@ static void mach_bad_main(void)
         _exit(1);
     }
     mach_expect_reply("mach-bad", reply);
-    (void)mach_port_destroy(mach_task_self(), reply);
+    (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
 
     {
         task_t ltask = MACH_PORT_NULL;
@@ -641,7 +653,7 @@ static void mach_bad_main(void)
             mach_msg_return_t mr;
 
             while (((mr = mach_send_bad_complex(bootstrap_port, (mach_msg_id_t)(900 + (i % 50)))) ==
-                    MACH_SEND_TIMEOUT) ||
+                    MACH_SEND_TIMED_OUT) ||
                    mr == MACH_SEND_NO_BUFFER) {
                 (void)usleep(1000);
             }
@@ -652,8 +664,8 @@ static void mach_bad_main(void)
             }
             sent++;
         }
-        reply = MACH_PORT_NULL;
-        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) {
+        reply = mach_make_reply_port();
+        if (reply == MACH_PORT_NULL) {
             printf("mach-bad: no sentinel reply port\n");
             fflush(stdout);
             _exit(1);
@@ -664,7 +676,7 @@ static void mach_bad_main(void)
             fflush(stdout);
             _exit(1);
         }
-        (void)mach_port_destroy(mach_task_self(), reply);
+        (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
         if (mach_bad_stats(ltask, &ports_after, &mem_after) != 0) {
             printf("mach-bad: launchd stats failed\n");
             fflush(stdout);
@@ -769,10 +781,8 @@ static void mach_register_main(void)
 static void mach_die_client_main(void)
 {
     mach_port_t sp = MACH_PORT_NULL;
-    kern_return_t kr;
+    kern_return_t kr = bootstrap_look_up(bootstrap_port, MACH_DIE_SERVICE, &sp);
 
-    mach_wait_marker("mach-die-1", 60);
-    kr = bootstrap_look_up(bootstrap_port, MACH_DIE_SERVICE, &sp);
     if (kr != KERN_SUCCESS) {
         printf("mach-die: client lookup failed: %s\n", bootstrap_strerror(kr));
         fflush(stdout);
