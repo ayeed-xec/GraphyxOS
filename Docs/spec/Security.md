@@ -20,7 +20,7 @@ Long tables are in [Security-inventory.md](Security-inventory.md).
 | Id | Source |
 |---|---|
 | D1 | `Frameworks/Security`: published Security-61901.120.67, APSL-2.0, pruned (ADR-17, 24, 42, 49, 161) |
-| D2 | `RESULTS_FILE`: probes R74 to R77 on macOS **26.3** (25D125), arm64 native and x86_64 under Rosetta |
+| D2 | `20261230T184848Z-Mac15,6-25D125-disk.txt`: probes R74 to R77 on macOS **26.3** (25D125), arm64 native and x86_64 under Rosetta |
 | D3 | Public headers of the 26.5 SDK, for names, documented behaviour and error numbers |
 | D4 | RFC 5280 (certificates and paths), RFC 6125 (host names), RFC 6960 (OCSP), RFC 8017 (RSA), RFC 5480 (EC keys), X.690 (DER) |
 | D5 | Security-58286.41.2, the last published release that contains the libDER implementation |
