@@ -69,6 +69,7 @@ struct ws_router {
     size_t client_count;
     size_t client_cap;
     uint32_t next_number;
+    uint32_t modifiers; // the state after the last input
     ws_client_id active;
     bool pointer_valid;
     double px;
@@ -529,6 +530,7 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
     refresh_bounds(router, front_to_back, count);
     uint64_t time_ns = input->time_ns;
     uint32_t modifiers = input->modifiers;
+    router->modifiers = modifiers;
 
     if (input->type == WS_INPUT_POINTER) {
         router->pointer_valid = true;
@@ -710,7 +712,7 @@ enum ws_status ws_router_scene_changed(struct ws_router *router, uint64_t time_n
     if (!reserve_ids(router, ids, n))
         return WS_ERR_NO_MEMORY;
     refresh_bounds(router, front_to_back, count);
-    hover_update(router, time_ns, 0, front_to_back, count);
+    hover_update(router, time_ns, router->modifiers, front_to_back, count);
     return WS_OK;
 }
 
@@ -724,6 +726,7 @@ enum ws_status ws_router_activate(struct ws_router *router, ws_client_id client,
     if (!reserve_ids(router, ids, 2))
         return WS_ERR_NO_MEMORY;
     struct ws_event ev = {0};
+    ev.modifiers = router->modifiers;
     ev.time_ns = time_ns;
     if (router->active != 0) {
         ev.type = WS_EVENT_APP_DEACTIVATED;

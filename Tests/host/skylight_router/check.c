@@ -1123,6 +1123,45 @@ static void test_press_full_queue_target(void)
     ws_router_destroy(r);
 }
 
+// EXITED, ENTERED and the APP_ events carry the modifiers of the last input, also when
+// they come from the scene changing or from ws_router_activate, where no input is at hand.
+static void test_router_remembers_modifiers(void)
+{
+    struct ws_router *r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    struct ws_target ts[2] = {{1, 1, R1, false}, {2, 2, R2, false}};
+    struct ws_target away[1] = {{1, 1, {500, 500, 10, 10}, false}};
+    struct ws_event ev[8];
+    struct ws_input in;
+    CHECK(ws_router_activate(r, 1, ms(1)) == WS_OK);
+    in = ptr(10, 10, 10, 10, ms(2));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    drain(r, 1, ev, 8);
+    in = mods(0x42, 0x3c, ms(3));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    int n = drain(r, 1, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_FLAGS_CHANGED && ev[0].modifiers == 0x42);
+    CHECK(ws_router_scene_changed(r, ms(4), away, 1) == WS_OK);
+    n = drain(r, 1, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].modifiers == 0x42);
+    CHECK(ws_router_scene_changed(r, ms(5), ts, 2) == WS_OK);
+    n = drain(r, 1, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_MOUSE_ENTERED && ev[0].modifiers == 0x42);
+    CHECK(ws_router_activate(r, 2, ms(6)) == WS_OK);
+    n = drain(r, 1, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_APP_DEACTIVATED && ev[0].modifiers == 0x42);
+    n = drain(r, 2, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_APP_ACTIVATED && ev[0].modifiers == 0x42);
+    // A later input's modifiers replace them.
+    in = mods(0, 0x3c, ms(7));
+    CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
+    drain(r, 2, ev, 8);
+    CHECK(ws_router_activate(r, 1, ms(8)) == WS_OK);
+    n = drain(r, 2, ev, 8);
+    CHECK(n == 1 && ev[0].type == WS_EVENT_APP_DEACTIVATED && ev[0].modifiers == 0);
+    ws_router_destroy(r);
+}
+
 int main(void)
 {
     test_click_counts();
@@ -1147,6 +1186,7 @@ int main(void)
     test_activate();
     test_defaults();
     test_press_full_queue_target();
+    test_router_remembers_modifiers();
     test_alloc_failures();
     printf("skylight_router: %d checks, 0 failed\n", checks);
     return 0;

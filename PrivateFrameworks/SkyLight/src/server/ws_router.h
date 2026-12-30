@@ -63,8 +63,8 @@ void ws_router_destroy(struct ws_router *router);
 //   - the first button down captures: its window is the one the hit test gives under the
 //     pointer, even when that window's ENTERED could not be queued (hover is then none),
 //     and the activation below is named after it; until every button is up, all pointer,
-//     button and scroll events go to that window, also outside its bounds, and moves are DRAGGED,
-//     with the button that began the capture. A down on no window captures "nothing", its
+//     button and scroll events go to that window, also outside its bounds, and moves are
+//     DRAGGED, with the button that began the capture. A down on no window captures "nothing", its
 //     drag and up go nowhere, and the active client stays. After the UP that ends a capture
 //     come the EXITED and ENTERED that are due, with its time;
 //   - window coordinates are the pointer minus the window's bounds in the list given; for a
@@ -83,6 +83,8 @@ void ws_router_destroy(struct ws_router *router);
 //     the client active at that moment, even if another one got the press;
 //   - scrolling goes to the pointer's window, active or not;
 //   - time_ns is the input's own. An event is numbered when it is made.
+//   - modifiers remembers the state after the last input; EXITED, ENTERED and APP_ events,
+//     including those made by ws_router_scene_changed and ws_router_activate, carry it.
 // Joining: a MOVED or DRAGGED replaces the client's newest queued event when that has
 // the same type, window, button and modifiers; it keeps the replaced event's number, has
 // the new time and place, and the sum of the deltas. Nothing else is ever joined, so

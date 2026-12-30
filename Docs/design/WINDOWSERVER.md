@@ -185,7 +185,8 @@ events wait in that client's queue until it takes them.
   keys are kept up to `queue_limit`. macOS was seen to keep presses (claim 44); for keys this
   is our choice.
 - The server sends key codes and modifiers. Characters are made in the client, for each event
-  from the modifiers of that moment (claim 45).
+  from the modifiers of that moment (claim 45). The router remembers the modifiers of the last
+  input, so EXITED, ENTERED and APP_ events made without an input carry them too.
 
 ## Messages
 
