@@ -7623,3 +7623,46 @@ bytes) bounded — a hostile descriptor cannot take longer. Riskiest assumption:
 cycle rules read from the public specification are enough to drive QEMU's controller without
 the vendored driver's corrections; the QEMU probe (boot with qemu-xhci and usb-kbd, scripted
 sendkey) tests it first, with AppleUSBXHCI as the reference to diff against.
+
+### ADR-464 — Window server: the service is a launchd job as _windowserver, its epoch in a one-byte /var/run file, and a crash loop is the programs' restore plus launchd's throttle
+
+WS-24 wraps the finished server in the system: the job that starts it, the user it runs as, the
+epoch file the design's Restart section pins, and the crash loop.
+
+Options. (a) A root daemon outside launchd with its own supervision: no — launchd exists, is
+suite-proven, and its throttle is exactly the crash-loop behaviour the design wants; a second
+supervisor would be a second way to be wrong. (b) The epoch in a kernel variable: the kernel
+part of the window server is a later step (WS-21's service is the first), and the epoch must
+exist before any of it; the design already says /var/run keeps it. (c) The job as _windowserver
+over launchd, the epoch as a one-byte file read, incremented, written and fsynced before the
+first HELLO is answered, a corrupt file reset to 1, and the crash loop covered by what already
+exists: the connection dies (the transport's notice), the client half maps it to "lost" so
+nothing hangs, the program reconnects on its own backoff and presents its token (ADR-401), and
+launchd's throttle bounds a repeated crash. Chosen.
+
+What the user may touch: its bootstrap receive right and the epoch file, nothing else — the
+scanout and the bus belong to the kernel services (WS-22, WS-23), so a compromised window
+server holds pixels and input but not the machine. Failure cases and the QEMU probe list
+(kill -9 under load, five kills into the throttle, an unwritable epoch file) are in
+Docs/design/WS24-SERVICES-WINDOWSERVER.md. No kernel-free core is needed: the parts are a
+job definition, a user, and a one-byte file, and each is exercised by the boot tests of the
+design's Done list.
+
+### ADR-465 — Window server: the compatibility surface is ordered by what real programs import, and a name without a census entry and a known behaviour is not added
+
+WS-25 fixes the SkyLight / CoreGraphics compatibility list before any shim is written. The
+design's own rule is kept and made testable: the list is ordered by what real programs import
+(window list, displays and modes, events, cursor, then the CG re-exports that map onto them),
+every entry carries its signature, its failure cases mapped to WS_ERR_* or empty results, the
+budget it must hold (a window list of 4096 is one bounded answer), and the source of its
+behaviour — header, spec, public documentation, or our own probe
+(Tests/probes/windowserver). A private SLS or CGS name without a census entry
+(Docs/spec/census) and a known behaviour is not added; a name alone is no specification.
+
+The alternatives — adding names as the shims discover them, or copying the full export table
+— are rejected in Docs/design/WS25-SKYLIGHT-EXPORTS.md: discovery-order gives programs a
+surface that moves under them, and the full table is mostly names whose behaviour nobody here
+knows. The kernel-free part is the list itself (data, in the spec and the census); the shims
+are transcription once WS-26's Foundation work starts. Riskiest assumption: that the census's
+import-frequency order is stable across the first real programs ported; the census reruns
+after each port and the list grows only through its rule.
