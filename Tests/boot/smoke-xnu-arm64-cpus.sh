@@ -55,7 +55,7 @@ boot() {
 	# The machine waits for the debugger, which lets all go but the third
 	# processor, 0x2. A Unix socket's path has to be short.
 	local socket
-	socket=$(mktemp -d)/gdb
+	socket=$(mktemp -d)/port
 	(
 		until [[ -S "$socket" ]]; do sleep 0.2; done
 		exec "$BUILD/gdb-hold" "$socket" 3
