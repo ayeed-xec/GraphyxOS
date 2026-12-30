@@ -397,14 +397,12 @@ inserted).
 - `HideUntilCheckIn`: the name is absent from look-ups until the owner job
   first checks it in; the owner can still check in by name. Once visible it
   stays visible across restarts (pending-probe for macOS behaviour on restart).
-- `ResetAtClose`: the endpoint counts the external send rights handed out by
-  look-ups (and the job's own check-in). When a `ResetAtClose` service has
-  been running and the last external send right is closed, launchd asks the
-  service state machine to stop the job (`SIGTERM`, then the normal exit
-  path) and returns the endpoint to `held`, so the next message starts a new
-  instance. In the kernel this is `MACH_NOTIFY_NO_SENDERS` on the service
-  port; the host model exposes the send-right count so the rule is testable.
-  The exact macOS trigger condition is pending-probe and not guessed.
+- `ResetAtClose`: follows `launchd.plist(5)`. When the job releases the
+  receive right (port-destroyed), launchd releases the old port and creates a
+  new service port under the same name, returns the endpoint to `held`, and
+  the next message starts the job again. Clients holding a send right to the
+  old port get a port-death notice. It does not send `SIGTERM`. Without the
+  key the returned receive right is adopted under the same endpoint.
 - Privileged look-up (`BOOTSTRAP_PRIVILEGED_SERVER`): only services whose job
   runs as root (system uid 0, launchd root) answer; others are
   `UNKNOWN_SERVICE`. An unflagged look-up sees both.
@@ -440,9 +438,9 @@ Recorded in `Tests/probes/launchd-probe.sh`; not guessed:
 
 1. Whether a `HideUntilCheckIn` name becomes hidden again after the job
    exits and launchd returns the port to `held`.
-2. Whether `ResetAtClose` causes launchd to SIGTERM the job when the last
-   send right of a look-up is deallocated (the kernel's no-senders
-   notification vs. launchd counting).
+2. Whether macOS 26.5 sends a port-death notice to old send-right holders
+   on `ResetAtClose` exactly as `launchd.plist(5)` describes (we implement
+   port-destroyed, recreate the name and release the old port).
 3. Whether `bootstrap_parent` on the system bootstrap returns the same port
    on macOS 26.5 (we return a copy of the system bootstrap port).
 4. Whether a non-owner process that is a child of the job gets
