@@ -147,8 +147,8 @@ static void check_des_cbc(void)
     const struct ccmode_cbc *dec = ccdes_cbc_decrypt_mode();
 
     CHECK(enc->init(enc, &ctx, sizeof(key), key) == 0);
-    enc->set_iv(enc, iv, iv0);
-    enc->crypt(enc, &ctx, iv, 2, plain, out);
+    cccbc_set_iv(enc, iv, iv0);
+    enc->cbc(&ctx, iv, 2, plain, out);
 
     memcpy(div, iv0, sizeof(div));
     ccdes_cbc_encrypt(&ctx, div, 2, plain, direct);
@@ -156,8 +156,8 @@ static void check_des_cbc(void)
     CHECK(memcmp(iv, div, sizeof(iv)) == 0);
 
     CHECK(dec->init(dec, &ctx, sizeof(key), key) == 0);
-    dec->set_iv(dec, iv, iv0);
-    dec->crypt(dec, &ctx, iv, 2, out, back);
+    cccbc_set_iv(dec, iv, iv0);
+    dec->cbc(&ctx, iv, 2, out, back);
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 }
 
@@ -192,11 +192,11 @@ static void check_tdes(void)
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 
     CHECK(cbc_enc->init(cbc_enc, &ctx, sizeof(key), key) == 0);
-    cbc_enc->set_iv(cbc_enc, iv, iv0);
-    cbc_enc->crypt(cbc_enc, &ctx, iv, 2, plain, out);
+    cccbc_set_iv(cbc_enc, iv, iv0);
+    cbc_enc->cbc(&ctx, iv, 2, plain, out);
     CHECK(cbc_dec->init(cbc_dec, &ctx, sizeof(key), key) == 0);
-    cbc_dec->set_iv(cbc_dec, iv, iv0);
-    cbc_dec->crypt(cbc_dec, &ctx, iv, 2, out, back);
+    cccbc_set_iv(cbc_dec, iv, iv0);
+    cbc_dec->cbc(&ctx, iv, 2, out, back);
     CHECK(memcmp(back, plain, sizeof(back)) == 0);
 
     CHECK(ecb_enc->init(ecb_enc, &ctx, CCDES_KEY_SIZE, plain) != 0);

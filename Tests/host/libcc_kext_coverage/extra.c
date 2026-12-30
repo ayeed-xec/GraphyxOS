@@ -733,20 +733,15 @@ static void check_backends_and_kdfs(void)
     {
         /* The context is the mode's own size: 32 was a key size, and a 32-byte
          * context for a 264-byte structure overflowed the stack frame. */
-        ccctr_ctx_decl(ccmode_ctr_ctx_size(ccaes_ctr_crypt_mode()), ctx);
-        unsigned char ctr[16];
+        ccctr_ctx_decl(ccctr_context_size(ccaes_ctr_crypt_mode()), ctx);
         const struct ccmode_ctr *c = ccaes_ctr_crypt_mode();
 
-        memset(ctr, 0, sizeof(ctr));
-        cccbc_init(c, ctx, sizeof(key), key);
-        ccctr_set_ctr(c, ctr, iv);
-        cccbc_update(c, ctx, ctr, 130, in, out);
-        cccbc_update(c, ctx, ctr, 70, in + 130, out + 130);
+        ccctr_init(c, ctx, sizeof(key), key, iv);
+        ccctr_update(c, ctx, 130, in, out);
+        ccctr_update(c, ctx, 70, in + 130, out + 130);
         /* A second context starting at the same counter decrypts the run. */
-        memset(ctr, 0, sizeof(ctr));
-        cccbc_init(c, ctx, sizeof(key), key);
-        ccctr_set_ctr(c, ctr, iv);
-        cccbc_update(c, ctx, ctr, 200, out, back);
+        ccctr_init(c, ctx, sizeof(key), key, iv);
+        ccctr_update(c, ctx, 200, out, back);
         /* Only the 200 bytes this run produced are compared: the rest of in[]
          * is never written here, so comparing sizeof(in) fails on the tail. */
         if (memcmp(back, in, 200) != 0) {
@@ -1334,8 +1329,8 @@ static void check_gcm_four_blocks(void)
         return;
     }
     {
-        int rc_enc = ccgcm_one_shot(enc, key, key_len, iv, iv_len, NULL, 0, pt, pt_len, out, tag,
-                                    sizeof(tag));
+        int rc_enc = ccgcm_one_shot(enc, key_len, key, iv_len, iv, 0, NULL, pt_len, pt, out,
+                                    sizeof(tag), tag);
 
         if (rc_enc != 0 || memcmp(out, ct, ct_len) != 0 ||
             memcmp(tag, want_tag, sizeof(tag)) != 0) {
@@ -1344,8 +1339,8 @@ static void check_gcm_four_blocks(void)
     }
     memset(out, 0, sizeof(out));
     {
-        int rc_dec = ccgcm_one_shot(dec, key, key_len, iv, iv_len, NULL, 0, ct, ct_len, out, tag,
-                                    sizeof(tag));
+        int rc_dec = ccgcm_one_shot(dec, key_len, key, iv_len, iv, 0, NULL, ct_len, ct, out,
+                                    sizeof(tag), tag);
 
         if (rc_dec != 0 || memcmp(out, pt, pt_len) != 0) {
             failures++;
@@ -1383,8 +1378,8 @@ static void check_gcm_partial_block(void)
         failures++;
         return;
     }
-    rc_enc = ccgcm_one_shot(enc, key, key_len, iv, iv_len, aad, aad_len, pt, pt_len, out, tag,
-                            sizeof(tag));
+    rc_enc = ccgcm_one_shot(enc, key_len, key, iv_len, iv, aad_len, aad, pt_len, pt, out,
+                            sizeof(tag), tag);
     if (rc_enc != 0 || memcmp(out, ct, ct_len) != 0 || memcmp(tag, want_tag, sizeof(tag)) != 0) {
         failures++;
     }
@@ -1558,8 +1553,8 @@ static void check_aead_rejection_guards(void)
 
     /* GCM: key length outside {16, 24, 32}, then the IV and AAD state
      * machine, then the finalize tag-size and pointer checks. */
-    if (genc->setkey(genc, &gctx, 15, key) != -1 || genc->setkey(genc, &gctx, 15, NULL) != -1 ||
-        genc->setkey(genc, &gctx, 32, key) != 0) {
+    if (genc->init(genc, &gctx, 15, key) != -1 || genc->init(genc, &gctx, 15, NULL) != -1 ||
+        genc->init(genc, &gctx, 32, key) != 0) {
         failures++;
     }
     if (genc->set_iv(genc, &gctx, 0, iv) != -1 || genc->set_iv(genc, &gctx, 12, NULL) != -1) {
@@ -1578,9 +1573,8 @@ static void check_aead_rejection_guards(void)
         genc->aad(genc, &gctx, 1, aad) != 0) { /* NULL with a length; AAD accumulates */
         failures++;
     }
-    if (genc->crypt(genc, &gctx, 16, NULL, out) != -1 ||
-        genc->crypt(genc, &gctx, 16, in, NULL) != -1 ||
-        genc->crypt(genc, &gctx, 16, in, out) != 0) {
+    if (genc->gcm(&gctx, 16, NULL, out) != -1 || genc->gcm(&gctx, 16, in, NULL) != -1 ||
+        genc->gcm(&gctx, 16, in, out) != 0) {
         failures++;
     }
     if (genc->aad(genc, &gctx, 1, aad) != -1) { /* AAD_DONE after crypt flush */
@@ -1590,8 +1584,8 @@ static void check_aead_rejection_guards(void)
         genc->finalize(genc, &gctx, 0, NULL) != 0) {
         failures++;
     }
-    if (ccgcm_one_shot_impl(genc, key, 15, iv, 12, NULL, 0, in, 16, out, tag, 16) != -1 ||
-        ccgcm_one_shot_impl(genc, key, 32, iv, 0, NULL, 0, in, 16, out, tag, 16) != -1) {
+    if (ccgcm_one_shot(genc, 15, key, 12, iv, 0, NULL, 16, in, out, 16, tag) != -1 ||
+        ccgcm_one_shot(genc, 32, key, 0, iv, 0, NULL, 16, in, out, 16, tag) != -1) {
         failures++;
     }
 

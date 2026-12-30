@@ -508,11 +508,11 @@ int main(void)
         ok(ccgcm_finalize(e, c1, 17, tag) != 0, "gcm: a 17-byte tag is refused");
         ok(ccgcm_finalize(e, c1, 16, NULL) != 0, "gcm: a missing tag destination is refused");
 
-        ok(ccgcm_one_shot_impl(e, kAes, 20, kNonce, 12, NULL, 0, NULL, 0, buf, tag, 16) != 0,
+        ok(ccgcm_one_shot(e, 20, kAes, 12, kNonce, 0, NULL, 0, NULL, buf, 16, tag) != 0,
            "gcm: one-shot with a 20-byte key is refused");
-        ok(ccgcm_one_shot_impl(e, kAes, 16, kNonce, 0, NULL, 0, NULL, 0, buf, tag, 16) != 0,
+        ok(ccgcm_one_shot(e, 16, kAes, 0, kNonce, 0, NULL, 0, NULL, buf, 16, tag) != 0,
            "gcm: one-shot with an empty IV is refused");
-        ok(ccgcm_one_shot_impl(e, kAes, 16, kNonce, 12, NULL, 0, NULL, 0, NULL, tag, 16) == 0,
+        ok(ccgcm_one_shot(e, 16, kAes, 12, kNonce, 0, NULL, 0, NULL, NULL, 16, tag) == 0,
            "gcm: one-shot with no plaintext produces a tag");
     }
 

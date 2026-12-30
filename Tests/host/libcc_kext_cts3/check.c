@@ -240,8 +240,10 @@ static void test_block_modes(void)
     memcpy(cb, iv, sizeof(cb));
     ok(cccbc_init(cbc, cctx, sizeof(key), key) == 0, "cbc: init");
     ok(cccbc_set_iv(cbc, cb, iv) == 0, "cbc: set iv");
-    ok(cccbc_set_iv(cbc, cb, NULL) == 0, "cbc: NULL iv keeps the chain");
-    ok(cbc->crypt(cbc, cctx, cb, 0, NULL, NULL) == 0, "cbc: zero blocks is a no-op");
+    /* xnu's aes_encrypt() passes the caller's NULL here and means zero. */
+    ok(cccbc_set_iv(cbc, cb, NULL) == 0 && memcmp(cb, zeros, 16) == 0, "cbc: NULL iv is zero");
+    memcpy(cb, iv, sizeof(cb));
+    ok(cbc->cbc(cctx, cb, 0, NULL, NULL) == 0, "cbc: zero blocks is a no-op");
     ok(cccbc_update(cbc, cctx, cb, 2, plain, cipher) == 0, "cbc: encrypt");
     memcpy(cb, iv, sizeof(cb));
     ok(cccbc_init(uncbc, cctx, sizeof(key), key) == 0, "cbc: init decrypt");
@@ -253,15 +255,15 @@ static void test_block_modes(void)
            memcmp(cipher, plain, sizeof(plain)) == 0,
        "cbc: decrypt in place");
 
-    ccmode_ctr_ctx_decl(ctr, tctx);
+    ccctr_ctx_decl(ccctr_context_size(ctr), tctx);
     /* Batch of two from 2^32-2: the low field would carry, so the scalar batch
      * has to run. The two counter blocks are AES(iv with low32 fffffffe/ffffffff). */
     memcpy(ctrbuf, iv, sizeof(ctrbuf));
     ctrbuf[12] = ctrbuf[13] = ctrbuf[14] = 0xff;
     ctrbuf[15] = 0xfe;
     memcpy(cb, ctrbuf, sizeof(cb));
-    ok(ccctr_init(ctr, tctx, sizeof(key), key) == 0, "ctr: init");
-    ok(ccctr_update(ctr, tctx, ctrbuf, 32, zeros, stream) == 0, "ctr: batch across the carry");
+    ok(ccctr_init(ctr, tctx, sizeof(key), key, ctrbuf) == 0, "ctr: init");
+    ok(ccctr_update(ctr, tctx, 32, zeros, stream) == 0, "ctr: batch across the carry");
     ccaes_encrypt_block(&expanded, cb, ks);
     ok(memcmp(stream, ks, 16) == 0, "ctr: block at 2^32-2");
     cb[15] = 0xff;
@@ -271,8 +273,8 @@ static void test_block_modes(void)
     /* 65 blocks: the batch is clamped at CTR_BATCH and resumes at block 64. */
     memcpy(ctrbuf, iv, sizeof(ctrbuf));
     memset(ctrbuf + 12, 0, 4);
-    ok(ccctr_update(ctr, tctx, ctrbuf, sizeof(stream), zeros, stream) == 0,
-       "ctr: sixty-five blocks");
+    ok(ccctr_setctr(ctr, tctx, ctrbuf) == 0, "ctr: set counter");
+    ok(ccctr_update(ctr, tctx, sizeof(stream), zeros, stream) == 0, "ctr: sixty-five blocks");
     memcpy(cb, iv, sizeof(cb));
     memset(cb + 12, 0, 4);
     ccaes_encrypt_block(&expanded, cb, ks);
@@ -282,13 +284,11 @@ static void test_block_modes(void)
     ok(memcmp(stream + 1024, ks, 16) == 0, "ctr: block 64");
 
     /* A call that stops after 7 bytes leaves keystream for the next one. */
-    ok(ccctr_init(ctr, tctx, sizeof(key), key) == 0, "ctr: init for resume");
-    memcpy(ctrbuf, iv, sizeof(ctrbuf));
-    ok(ccctr_update(ctr, tctx, ctrbuf, 7, plain, back) == 0, "ctr: first piece");
-    ok(ccctr_update(ctr, tctx, ctrbuf, 9, plain + 7, back + 7) == 0, "ctr: resumed piece");
-    ok(ccctr_init(ctr, tctx, sizeof(key), key) == 0, "ctr: init for one-shot");
-    memcpy(ctrbuf, iv, sizeof(ctrbuf));
-    ok(ccctr_update(ctr, tctx, ctrbuf, 16, plain, cipher) == 0, "ctr: one-shot");
+    ok(ccctr_init(ctr, tctx, sizeof(key), key, iv) == 0, "ctr: init for resume");
+    ok(ccctr_update(ctr, tctx, 7, plain, back) == 0, "ctr: first piece");
+    ok(ccctr_update(ctr, tctx, 9, plain + 7, back + 7) == 0, "ctr: resumed piece");
+    ok(ccctr_init(ctr, tctx, sizeof(key), key, iv) == 0, "ctr: init for one-shot");
+    ok(ccctr_update(ctr, tctx, 16, plain, cipher) == 0, "ctr: one-shot");
     ok(memcmp(back, cipher, 16) == 0, "ctr: resume matches one-shot");
 }
 

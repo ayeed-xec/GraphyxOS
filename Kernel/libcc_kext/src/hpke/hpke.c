@@ -271,32 +271,24 @@ static int aead_seal(uint8_t *ct, size_t pt_len, const uint8_t *key, const uint8
     if (pt_len == 0) {
         pt = NULL;
     }
-    return ccgcm_one_shot(ccaes_gcm_encrypt_mode(), key, CCHPKE_NK, nonce, CCHPKE_NN, aad, aad_len,
-                          pt, pt_len, ct, ct + pt_len, CCHPKE_NT);
+    return ccgcm_one_shot(ccaes_gcm_encrypt_mode(), CCHPKE_NK, key, CCHPKE_NN, nonce, aad_len, aad,
+                          pt_len, pt, ct, CCHPKE_NT, ct + pt_len);
 }
 
-/* Open() of section 6.1, with a constant-time tag comparison. */
+/* Open() of section 6.1; a tag that does not match leaves `pt` cleared. */
 static int aead_open(uint8_t *pt, size_t pt_len, const uint8_t *key, const uint8_t *nonce,
                      const void *aad, size_t aad_len, const uint8_t *ct)
 {
     uint8_t tag[CCHPKE_NT];
-    int rc;
 
     if (pt_len == 0) {
         pt = NULL;
     }
-    rc = ccgcm_one_shot(ccaes_gcm_decrypt_mode(), key, CCHPKE_NK, nonce, CCHPKE_NN, aad, aad_len,
-                        ct, pt_len, pt, tag, sizeof(tag));
-    if (rc != 0) {
-        return -1;
-    }
-    if (cc_cmp_safe(sizeof(tag), tag, ct + pt_len) != 0) {
-        if (pt_len != 0) {
-            cc_clear(pt_len, pt);
-        }
-        return -1;
-    }
-    return 0;
+    cc_memcpy(tag, ct + pt_len, sizeof(tag));
+    return ccgcm_one_shot(ccaes_gcm_decrypt_mode(), CCHPKE_NK, key, CCHPKE_NN, nonce, aad_len, aad,
+                          pt_len, ct, pt, sizeof(tag), tag) == 0
+               ? 0
+               : -1;
 }
 
 /* Both seal functions: one KEM secret, one key schedule, one AEAD call. */

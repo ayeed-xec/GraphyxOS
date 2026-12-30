@@ -9,10 +9,14 @@
  * A context is `struct ccgcm_ctx`: the AES key schedule, the GHASH subkey and
  * accumulator, the pre-counter J0, the working counter and the partial blocks
  * that streaming calls carry across. Encryption and decryption differ only in
- * which bytes GHASH sees, so each mode has its own `crypt` entry point.
+ * which bytes GHASH sees, so each mode has its own `gcm` entry point.
  *
- * `finalize` writes the computed tag in both directions; a decrypting caller
- * compares it with the received tag using `cc_cmp_safe`.
+ * `finalize` on encryption writes the tag. On decryption the caller passes the
+ * received tag in the same buffer: it is compared in constant time, and
+ * replaced by the computed one. The result is 0, or CCMODE_INTEGRITY_FAILURE
+ * when the two differ. The kernel's ESP input accepts a packet on that result
+ * alone (`bsd/netinet6/esp_input.c`), and CommonCrypto's deprecated
+ * `CCCryptorGCMFinal()` ignores it and hands the computed tag to its caller.
  */
 
 #ifndef _CORECRYPTO_CCGCM_H_
@@ -53,46 +57,36 @@ struct ccgcm_ctx {
 
 typedef struct ccgcm_ctx ccgcm_ctx;
 
-struct ccmode_gcm {
-    size_t size; /* sizeof this structure */
-    size_t block_size;
-    size_t key_size; /* the largest key it takes */
-    size_t custom;
-    int (*setkey)(const struct ccmode_gcm *mode, void *ctx, size_t key_len, const void *key);
-    int (*reset)(const struct ccmode_gcm *mode, void *ctx);
-    int (*set_iv)(const struct ccmode_gcm *mode, void *ctx, size_t iv_len, const void *iv);
-    int (*aad)(const struct ccmode_gcm *mode, void *ctx, size_t aad_len, const void *aad);
-    int (*crypt)(const struct ccmode_gcm *mode, void *ctx, size_t nbytes, const void *in,
-                 void *out);
-    int (*finalize)(const struct ccmode_gcm *mode, void *ctx, size_t tag_size, void *tag);
-};
-
 const struct ccmode_gcm *ccaes_gcm_encrypt_mode(void);
 const struct ccmode_gcm *ccaes_gcm_decrypt_mode(void);
 
-/* One-shot helper behind ccgcm_one_shot(); not normally called directly. */
-int ccgcm_one_shot_impl(const struct ccmode_gcm *mode, const void *key, size_t key_len,
-                        const void *iv, size_t iv_len, const void *aad, size_t aad_len,
-                        const void *in, size_t nbytes, void *out, void *tag, size_t tag_len);
-
+#define ccgcm_context_size(mode) ((mode)->size)
 #define ccgcm_ctx_size(mode) ((size_t)sizeof(struct ccgcm_ctx))
 #define ccgcm_ctx_decl(mode, name) unsigned char name[sizeof(struct ccgcm_ctx)] CC_ALIGNED(8)
 
-#define ccgcm_init(_m, _c, _kl, _k) ((_m)->setkey((_m), (_c), (_kl), (_k)))
+#define ccgcm_init(_m, _c, _kl, _k) ((_m)->init((_m), (_c), (_kl), (_k)))
 #define ccgcm_set_iv(_m, _c, _n, _iv) ((_m)->set_iv((_m), (_c), (_n), (_iv)))
 #define ccgcm_reset(_m, _c) ((_m)->reset((_m), (_c)))
 #define ccgcm_aad(_m, _c, _n, _p) ((_m)->aad((_m), (_c), (_n), (_p)))
-#define ccgcm_update(_m, _c, _n, _i, _o) ((_m)->crypt((_m), (_c), (_n), (_i), (_o)))
+#define ccgcm_update(_m, _c, _n, _i, _o) ((_m)->gcm((_c), (_n), (_i), (_o)))
 #define ccgcm_finalize(_m, _c, _n, _t) ((_m)->finalize((_m), (_c), (_n), (_t)))
 
 /*
- * setkey, set_iv, aad, crypt and finalize against a context on the stack.
- * With the decrypt mode `in` is ciphertext and `out` is plaintext; the tag is
- * still written to `tag`, so the caller decides whether it matches.
+ * `ccgcm_set_iv()` for the deprecated CommonCrypto calls that take an IV of no
+ * bytes. SP 800-38D section 5.2.1.1 does not allow one; GHASH of nothing is
+ * the zero block, and the published answers (CCRegression,
+ * CommonCryptoSymGCM.c) are the ones J0 = 0 gives. Two messages under one key
+ * then share a keystream, so new code has no use for this.
  */
-#define ccgcm_one_shot(mode, key, key_len, iv, iv_len, aad, aad_len, in, nbytes, out, tag,         \
-                       tag_len)                                                                    \
-    ccgcm_one_shot_impl((mode), (key), (key_len), (iv), (iv_len), (aad), (aad_len), (in),          \
-                        (nbytes), (out), (tag), (tag_len))
+int ccgcm_set_iv_legacy(const struct ccmode_gcm *mode, void *ctx, size_t iv_len, const void *iv);
+
+/*
+ * init, set_iv, aad, gcm and finalize against a context on the stack, wiped
+ * before the return. Encryption writes `tag`. Decryption only reads it, and
+ * when it does not match, clears `out` and returns CCMODE_INTEGRITY_FAILURE.
+ */
+int ccgcm_one_shot(const struct ccmode_gcm *mode, size_t key_len, const void *key, size_t iv_len,
+                   const void *iv, size_t aad_len, const void *aad, size_t nbytes, const void *in,
+                   void *out, size_t tag_len, void *tag);
 
 #endif /* _CORECRYPTO_CCGCM_H_ */

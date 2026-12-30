@@ -818,8 +818,9 @@ static void test_xts_and_rc4(void)
              "917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e");
     memset(tweak, 0, sizeof(tweak));
     memset(ct, 0, sizeof(ct));
-    result(ccxts_init(enc, xts, 16, key, key + 16) == 0 &&
-               ccxts_set_tweak(enc, tweak, raw_tweak) == 0,
+    /* The vector's two keys are equal, which init reports and callers ignore. */
+    result(ccxts_init(enc, xts, 16, key, key + 16) == CCERR_PARAMETER &&
+               ccxts_set_tweak(enc, xts, tweak, raw_tweak) == 0,
            "XTS context and tweak");
     ccpad_xts_encrypt(enc, xts, tweak, sizeof(pt), pt, ct);
     result(memcmp(ct, want, sizeof(want)) == 0, "ccpad_xts_encrypt IEEE 1619 vector 1");
@@ -840,10 +841,8 @@ static int fail_ecb_cb(const void *ctx, size_t nblocks, const void *in, void *ou
     return -1;
 }
 
-static int fail_cbc_cb(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
-                       size_t nblocks, const void *in, void *out)
+static int fail_cbc_cb(const void *ctx, void *iv, size_t nblocks, const void *in, void *out)
 {
-    (void)mode;
     (void)ctx;
     (void)iv;
     (void)nblocks;
@@ -852,8 +851,7 @@ static int fail_cbc_cb(const struct ccmode_cbc *mode, const void *ctx, const voi
     return -1;
 }
 
-static void noop_xts_cb(const void *ctx, const void *tweak, size_t nblocks, const void *in,
-                        void *out)
+static void noop_xts_cb(const void *ctx, void *tweak, size_t nblocks, const void *in, void *out)
 {
     (void)ctx;
     (void)tweak;
@@ -913,14 +911,14 @@ static void test_error_paths(void)
     ecb_big_block.ecb = fail_ecb_cb;
     memset(&cbc_fail, 0, sizeof(cbc_fail));
     cbc_fail.block_size = 16;
-    cbc_fail.crypt = fail_cbc_cb;
+    cbc_fail.cbc = fail_cbc_cb;
     memset(&cbc_null_crypt, 0, sizeof(cbc_null_crypt));
     cbc_null_crypt.block_size = 16;
     memset(&cbc_zero_block, 0, sizeof(cbc_zero_block));
-    cbc_zero_block.crypt = fail_cbc_cb;
+    cbc_zero_block.cbc = fail_cbc_cb;
     memset(&cbc_big_block, 0, sizeof(cbc_big_block));
     cbc_big_block.block_size = 32;
-    cbc_big_block.crypt = fail_cbc_cb;
+    cbc_big_block.cbc = fail_cbc_cb;
     memset(&xts_null, 0, sizeof(xts_null));
     xts_null.block_size = 16;
     memset(&xts_noop, 0, sizeof(xts_noop));

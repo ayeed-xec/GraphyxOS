@@ -3,9 +3,8 @@
 
 /*
  * Declarations the register_crypto.h table needs beyond the headers this
- * library already ships. ccaes.h, ccdes.h, ccgcm.h and ccrng.h are frozen;
- * the DES mode accessors and the two GCM helpers live here instead so no
- * existing header has to gain a declaration.
+ * library already ships: the Triple-DES accessors under the table's names and
+ * the two GCM helpers.
  */
 
 #ifndef _CORECRYPTO_CCMODE_COMPAT_H_
@@ -18,26 +17,12 @@ struct ccmode_ecb;
 struct ccmode_cbc;
 struct ccmode_gcm;
 
-/* Mode accessors, one per register_crypto.h cipher-mode field. */
-const struct ccmode_ecb *ccdes_ecb_encrypt_mode(void);
-const struct ccmode_ecb *ccdes_ecb_decrypt_mode(void);
-const struct ccmode_cbc *ccdes_cbc_encrypt_mode(void);
-const struct ccmode_cbc *ccdes_cbc_decrypt_mode(void);
+/* Triple DES under the names of its register_crypto.h fields; <corecrypto/ccdes.h>
+ * has the same modes as `ccdes3_*`. */
 const struct ccmode_ecb *cctdes_ecb_encrypt_mode(void);
 const struct ccmode_ecb *cctdes_ecb_decrypt_mode(void);
 const struct ccmode_cbc *cctdes_cbc_encrypt_mode(void);
 const struct ccmode_cbc *cctdes_cbc_decrypt_mode(void);
-
-/*
- * The Triple-DES CBC modes under the name the kernel's NFS GSS code asks for
- * (`bsd/nfs/gss/gss_krb5_mech.c:1118-1120`). The kernel defines both itself,
- * as lookups of `g_crypto_funcs->cctdes_cbc_encrypt`/`_decrypt`
- * (`bsd/nfs/gss/ccrypto.c:62-78`), and takes the prototypes from the
- * corecrypto headers. This library's own accessors are the `cctdes_cbc_*`
- * pair above and it defines neither of these names.
- */
-const struct ccmode_cbc *ccdes3_cbc_encrypt_mode(void);
-const struct ccmode_cbc *ccdes3_cbc_decrypt_mode(void);
 
 /*
  * Internal implementations behind the mode and digest names the kernel's

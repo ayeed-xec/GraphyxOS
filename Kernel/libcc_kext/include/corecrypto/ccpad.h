@@ -87,12 +87,15 @@ size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t 
                                const void *in, void *out);
 
 /*
- * XTS with ciphertext stealing over the last partial block (IEEE 1619-2007
- * section 5); `tweak` is the 16-byte tweak value prepared in the context.
+ * One whole XTS data unit of any length from 16 bytes up, with ciphertext
+ * stealing over a partial last block (IEEE 1619-2007 section 5.3.2). `tweak` is
+ * what `ccxts_set_tweak()` prepared, and is used up. The standard has no data
+ * unit below 16 bytes, and the return type no way to say so: `out` is then left
+ * as it was.
  */
-void ccpad_xts_encrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
+void ccpad_xts_encrypt(const struct ccmode_xts *mode, const void *ctx, void *tweak, size_t nbytes,
                        const void *in, void *out);
-void ccpad_xts_decrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
+void ccpad_xts_decrypt(const struct ccmode_xts *mode, const void *ctx, void *tweak, size_t nbytes,
                        const void *in, void *out);
 
 #endif /* _CORECRYPTO_CCPAD_H_ */

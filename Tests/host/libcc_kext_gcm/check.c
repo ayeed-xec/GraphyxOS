@@ -75,6 +75,16 @@ static size_t unhex(const char *text, unsigned char *out)
 
 #define MAXBYTES 128
 
+static int is_zero(const unsigned char *p, size_t len)
+{
+    unsigned char any = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        any |= p[i];
+    }
+    return any == 0;
+}
+
 /*
  * Encrypt and decrypt one vector with ccgcm_one_shot. `pt` and `ct` are hex,
  * so their lengths tell the two directions apart; the tag is checked both
@@ -98,16 +108,17 @@ static void test_case(const char *name, const char *key_hex, const char *iv_hex,
     char what[96];
 
     snprintf(what, sizeof(what), "%s: encrypt", name);
-    expect_true(what, ccgcm_one_shot(enc, key, key_len, iv, iv_len, aad, aad_len, pt, pt_len, out,
-                                     got_tag, CCGCM_TAG_SIZE) == 0);
+    expect_true(what, ccgcm_one_shot(enc, key_len, key, iv_len, iv, aad_len, aad, pt_len, pt, out,
+                                     CCGCM_TAG_SIZE, got_tag) == 0);
     expect(what, ct_hex, out, ct_len);
 
     snprintf(what, sizeof(what), "%s: encrypt tag", name);
     expect(what, tag_hex, got_tag, CCGCM_TAG_SIZE);
 
     snprintf(what, sizeof(what), "%s: decrypt", name);
-    expect_true(what, ccgcm_one_shot(dec, key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, out,
-                                     got_tag, CCGCM_TAG_SIZE) == 0);
+    unhex(tag_hex, got_tag);
+    expect_true(what, ccgcm_one_shot(dec, key_len, key, iv_len, iv, aad_len, aad, ct_len, ct, out,
+                                     CCGCM_TAG_SIZE, got_tag) == 0);
     expect(what, pt_hex, out, pt_len);
 
     snprintf(what, sizeof(what), "%s: decrypt tag", name);
@@ -187,12 +198,13 @@ static void test_truncated_tag(void)
     size_t iv_len = unhex(tc3_iv, iv);
     size_t pt_len = unhex(tc3_pt, pt);
 
-    expect_true("truncated: encrypt", ccgcm_one_shot(enc, key, key_len, iv, iv_len, NULL, 0, pt,
-                                                     pt_len, out, tag, 12) == 0);
+    expect_true("truncated: encrypt", ccgcm_one_shot(enc, key_len, key, iv_len, iv, 0, NULL, pt_len,
+                                                     pt, out, 12, tag) == 0);
     expect("truncated: 96-bit tag", "4d5c2af327cd64a62cf35abd", tag, 12);
 }
 
-/* Iterate the decryption tag against a received tag with cc_cmp_safe. */
+/* The mode compares the received tag itself, gives the computed one back in its
+ * place, and leaves no plaintext behind when they differ. */
 static void test_tag_rejection(void)
 {
     const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
@@ -210,23 +222,28 @@ static void test_tag_rejection(void)
 
     unhex("5bc94fbc3221a5db94fae95ae7121a47", want_tag);
 
-    ok = ccgcm_one_shot(dec, key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, plain, got_tag,
-                        CCGCM_TAG_SIZE);
-    expect_true("reject: decrypt succeeded", ok == 0);
-    expect_true("reject: genuine tag accepted",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) == 0);
+    memcpy(got_tag, want_tag, sizeof(got_tag));
+    ok = ccgcm_one_shot(dec, key_len, key, iv_len, iv, aad_len, aad, ct_len, ct, plain,
+                        CCGCM_TAG_SIZE, got_tag);
+    expect_true("reject: genuine tag accepted", ok == 0);
 
-    want_tag[0] ^= 0x01;
-    expect_true("reject: flipped tag bit refused",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) != 0);
-    want_tag[0] ^= 0x01;
+    memset(plain, 0x5a, sizeof(plain));
+    memcpy(got_tag, want_tag, sizeof(got_tag));
+    got_tag[0] ^= 0x01;
+    ok = ccgcm_one_shot(dec, key_len, key, iv_len, iv, aad_len, aad, ct_len, ct, plain,
+                        CCGCM_TAG_SIZE, got_tag);
+    expect_true("reject: flipped tag bit refused", ok == CCMODE_INTEGRITY_FAILURE);
+    expect_true("reject: no plaintext after a flipped tag bit", is_zero(plain, ct_len));
 
+    memset(plain, 0x5a, sizeof(plain));
+    memcpy(got_tag, want_tag, sizeof(got_tag));
     ct[0] ^= 0x01;
-    ok = ccgcm_one_shot(dec, key, key_len, iv, iv_len, aad, aad_len, ct, ct_len, plain, got_tag,
-                        CCGCM_TAG_SIZE);
-    expect_true("reject: flipped ciphertext decrypt completes", ok == 0);
-    expect_true("reject: flipped ciphertext bit refused",
-                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) != 0);
+    ok = ccgcm_one_shot(dec, key_len, key, iv_len, iv, aad_len, aad, ct_len, ct, plain,
+                        CCGCM_TAG_SIZE, got_tag);
+    expect_true("reject: flipped ciphertext bit refused", ok == CCMODE_INTEGRITY_FAILURE);
+    expect_true("reject: no plaintext after a flipped ciphertext bit", is_zero(plain, ct_len));
+    expect_true("reject: the caller's tag is not the genuine one",
+                cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) == 0);
 }
 
 /* Decryption through streaming calls: the partial keystream block left by one
@@ -260,6 +277,7 @@ static void test_streaming_decrypt(void)
         ok &= ccgcm_update(dec, ctx, chunks[i], ct + got, out + got) == 0;
         got += chunks[i];
     }
+    unhex("5bc94fbc3221a5db94fae95ae7121a47", tag);
     ok &= ccgcm_finalize(dec, ctx, CCGCM_TAG_SIZE, tag) == 0;
     expect_true("decrypt stream: calls succeeded", ok);
     expect("decrypt stream: plaintext",
@@ -336,8 +354,8 @@ static void test_long_message(void)
     }
     memset(in, 0, sizeof(in));
 
-    expect_true("long: encrypt", ccgcm_one_shot(enc, key, 16, iv, 12, aad, 16, in, sizeof(in), out,
-                                                tag, CCGCM_TAG_SIZE) == 0);
+    expect_true("long: encrypt", ccgcm_one_shot(enc, 16, key, 12, iv, 16, aad, sizeof(in), in, out,
+                                                CCGCM_TAG_SIZE, tag) == 0);
     expect("long: first eight ciphertext blocks",
            "936ca7ce661bf7544bd2618a36a37008b3261ae653edfdf6e621f12d1444a26c"
            "85a4dbf7f480b7e340f409e7c089d792cc9f14f00487367b2e4e72d2aa4c16e4"
@@ -358,9 +376,9 @@ static void test_long_message(void)
     expect("long: tag over the whole message", "a9f34cb15480c0d271e9321f70f675fe", tag,
            CCGCM_TAG_SIZE);
 
-    expect_true("long: one-shot decrypt",
-                ccgcm_one_shot(dec, key, 16, iv, 12, aad, 16, out, sizeof(out), back, tag2,
-                               CCGCM_TAG_SIZE) == 0);
+    memcpy(tag2, tag, sizeof(tag2));
+    expect_true("long: one-shot decrypt", ccgcm_one_shot(dec, 16, key, 12, iv, 16, aad, sizeof(out),
+                                                         out, back, CCGCM_TAG_SIZE, tag2) == 0);
     expect_true("long: round trip", memcmp(back, in, sizeof(in)) == 0);
     expect_true("long: one-shot tags agree", memcmp(tag, tag2, CCGCM_TAG_SIZE) == 0);
 
@@ -643,21 +661,22 @@ static void gni_mode_inplace(void)
     for (size_t i = 0; i < len; i++) {
         pt[i] = gni_byte();
     }
-    ok = ccgcm_one_shot(enc, key, sizeof(key), iv, sizeof(iv), NULL, 0, pt, len, ct, tag,
-                        CCGCM_TAG_SIZE) == 0;
+    ok = ccgcm_one_shot(enc, sizeof(key), key, sizeof(iv), iv, 0, NULL, len, pt, ct, CCGCM_TAG_SIZE,
+                        tag) == 0;
     memcpy(buf, ct, len);
-    ok &= ccgcm_one_shot(dec, key, sizeof(key), iv, sizeof(iv), NULL, 0, buf, len, buf, tag2,
-                         CCGCM_TAG_SIZE) == 0;
+    memcpy(tag2, tag, sizeof(tag2));
+    ok &= ccgcm_one_shot(dec, sizeof(key), key, sizeof(iv), iv, 0, NULL, len, buf, buf,
+                         CCGCM_TAG_SIZE, tag2) == 0;
     ok &= memcmp(buf, pt, len) == 0;
     ok &= cc_cmp_safe(CCGCM_TAG_SIZE, tag, tag2) == 0;
     gcm_ni_checks++;
     expect_true("in-place decrypt, 23 blocks: plaintext and tag", ok);
 
     memcpy(buf, ct, len);
-    ok = ccgcm_one_shot(dec, key, sizeof(key), iv, sizeof(iv), NULL, 0, buf, len, buf, tag2,
-                        CCGCM_TAG_SIZE) == 0;
     tag2[0] ^= 0x01;
-    ok &= cc_cmp_safe(CCGCM_TAG_SIZE, tag, tag2) != 0;
+    ok = ccgcm_one_shot(dec, sizeof(key), key, sizeof(iv), iv, 0, NULL, len, buf, buf,
+                        CCGCM_TAG_SIZE, tag2) == CCMODE_INTEGRITY_FAILURE;
+    ok &= is_zero(buf, len);
     gcm_ni_checks++;
     expect_true("in-place decrypt, 23 blocks: wrong tag refused", ok);
 }
@@ -737,8 +756,8 @@ int main(void)
     test_long_message();
     test_reset_without_key();
     test_text_limit();
-    if (passed + failed != 70) {
-        fprintf(stderr, "  expected 70 checks, ran %d\n", passed + failed);
+    if (passed + failed != 71) {
+        fprintf(stderr, "  expected 71 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);

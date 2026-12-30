@@ -5,7 +5,7 @@
  * Table-facing mode accessors that were not in the frozen headers.
  *
  * DES and Triple DES ECB/CBC are thin `ccmode_*` shims over ccdes.c. The two
- * GCM helpers are composed from the mode's own setkey and set_iv entry points,
+ * GCM helpers are composed from the mode's own init and set_iv entry points,
  * so the GCM implementation stays in gcm.c. Nothing here allocates; every mode
  * is a static object and every context is caller-owned.
  */
@@ -110,45 +110,27 @@ static int tdes_cbc_init(const struct ccmode_cbc *mode, void *ctx, size_t key_le
     return 0;
 }
 
-static int des_cbc_set_iv(const struct ccmode_cbc *mode, void *iv, const void *raw_iv)
+static int des_cbc_crypt(const void *ctx, void *iv, size_t nblocks, const void *in, void *out)
 {
-    (void)mode;
-    if (raw_iv == NULL) {
-        return 0;
-    }
-    memcpy(iv, raw_iv, CCDES_BLOCK_SIZE);
+    ccdes_cbc_encrypt((const struct ccdes_key *)ctx, iv, nblocks, in, out);
     return 0;
 }
 
-static int des_cbc_crypt(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
-                         size_t nblocks, const void *in, void *out)
+static int des_cbc_decrypt(const void *ctx, void *iv, size_t nblocks, const void *in, void *out)
 {
-    (void)mode;
-    ccdes_cbc_encrypt((const struct ccdes_key *)ctx, (void *)iv, nblocks, in, out);
+    ccdes_cbc_decrypt((const struct ccdes_key *)ctx, iv, nblocks, in, out);
     return 0;
 }
 
-static int des_cbc_decrypt(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
-                           size_t nblocks, const void *in, void *out)
+static int tdes_cbc_crypt(const void *ctx, void *iv, size_t nblocks, const void *in, void *out)
 {
-    (void)mode;
-    ccdes_cbc_decrypt((const struct ccdes_key *)ctx, (void *)iv, nblocks, in, out);
+    ccdes3_cbc_encrypt((const struct ccdes_key *)ctx, iv, nblocks, in, out);
     return 0;
 }
 
-static int tdes_cbc_crypt(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
-                          size_t nblocks, const void *in, void *out)
+static int tdes_cbc_decrypt(const void *ctx, void *iv, size_t nblocks, const void *in, void *out)
 {
-    (void)mode;
-    ccdes3_cbc_encrypt((const struct ccdes_key *)ctx, (void *)iv, nblocks, in, out);
-    return 0;
-}
-
-static int tdes_cbc_decrypt(const struct ccmode_cbc *mode, const void *ctx, const void *iv,
-                            size_t nblocks, const void *in, void *out)
-{
-    (void)mode;
-    ccdes3_cbc_decrypt((const struct ccdes_key *)ctx, (void *)iv, nblocks, in, out);
+    ccdes3_cbc_decrypt((const struct ccdes_key *)ctx, iv, nblocks, in, out);
     return 0;
 }
 
@@ -173,8 +155,7 @@ static const struct ccmode_cbc des_cbc_encrypt_mode = {
     .block_size = CCDES_BLOCK_SIZE,
     .key_size = CCDES_KEY_SIZE,
     .init = des_cbc_init,
-    .set_iv = des_cbc_set_iv,
-    .crypt = des_cbc_crypt,
+    .cbc = des_cbc_crypt,
 };
 
 static const struct ccmode_cbc des_cbc_decrypt_mode = {
@@ -182,8 +163,7 @@ static const struct ccmode_cbc des_cbc_decrypt_mode = {
     .block_size = CCDES_BLOCK_SIZE,
     .key_size = CCDES_KEY_SIZE,
     .init = des_cbc_init,
-    .set_iv = des_cbc_set_iv,
-    .crypt = des_cbc_decrypt,
+    .cbc = des_cbc_decrypt,
 };
 
 static const struct ccmode_ecb tdes_ecb_encrypt_mode = {
@@ -207,8 +187,7 @@ static const struct ccmode_cbc tdes_cbc_encrypt_mode = {
     .block_size = CCDES_BLOCK_SIZE,
     .key_size = CCDES3_KEY_SIZE,
     .init = tdes_cbc_init,
-    .set_iv = des_cbc_set_iv,
-    .crypt = tdes_cbc_crypt,
+    .cbc = tdes_cbc_crypt,
 };
 
 static const struct ccmode_cbc tdes_cbc_decrypt_mode = {
@@ -216,8 +195,7 @@ static const struct ccmode_cbc tdes_cbc_decrypt_mode = {
     .block_size = CCDES_BLOCK_SIZE,
     .key_size = CCDES3_KEY_SIZE,
     .init = tdes_cbc_init,
-    .set_iv = des_cbc_set_iv,
-    .crypt = tdes_cbc_decrypt,
+    .cbc = tdes_cbc_decrypt,
 };
 
 const struct ccmode_ecb *ccdes_ecb_encrypt_mode(void)
@@ -267,7 +245,7 @@ int ccgcm_init_with_iv(const struct ccmode_gcm *mode, void *ctx, size_t key_len,
 {
     int rc;
 
-    rc = mode->setkey(mode, ctx, key_len, key);
+    rc = mode->init(mode, ctx, key_len, key);
     if (rc != 0) {
         return rc;
     }

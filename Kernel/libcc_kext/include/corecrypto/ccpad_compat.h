@@ -13,16 +13,13 @@
  * Apple calls that the "cbc" mode even for CTS3: the key is already expanded
  * by `cccbc_init()` and the IV is a separate 16-byte block.  This tree has no
  * `cccbc_ctx`/`cccbc_iv` typedefs (its ccmode_cbc context is a plain
- * `struct ccaes_key`), so the two names are supplied here.  They alias the
- * layouts `ccpad_cts3_*` already uses, which keeps the bridge a memcpy and
- * leaves the frozen `ccpad.h` alone.
+ * `struct ccaes_key`), so the two names are supplied here.
  *
- * The compat entry points build a `struct ccpad_cts3_ctx` from the caller's
- * key and IV, call `ccpad_cts3_encrypt()`/`_decrypt()`, and copy the CBC
- * chaining value C_n (the last full ciphertext block) back to `*iv` so a
- * caller can chain segments.  For encryption C_n is in `out`, for decryption
- * it is in `in`.  They return `nbytes` on success and 0 on failure, matching
- * the table's size_t convention.
+ * The compat entry points work on the caller's key and IV in place, for any
+ * CBC mode of up to 16-byte blocks, and leave C_n, the encryption of the last
+ * plaintext block, in `*iv`. That is the block RFC 3962 section 5 chains the
+ * next message from; CS3 writes it next to last. They return `nbytes` on
+ * success and 0 on failure, matching the table's size_t convention.
  */
 
 #ifndef _CORECRYPTO_CCPAD_COMPAT_H_
@@ -37,7 +34,7 @@
  * The CBC context XNU and this library's CTS3 bridge pass by pointer. It is a
  * real tagged struct because XNU spells the same object both ways —
  * `struct cccbc_ctx` (libkern/crypto/aes.h, gss_krb5_mech.c) and `cccbc_ctx`
- * (this header, cts3_compat.c) — and when the typedef named another tag
+ * (this header, pad_cts3.c) — and when the typedef named another tag
  * (`struct ccaes_key`), `struct cccbc_ctx` became an undefined, incompatible
  * type and 21 kernel units stopped compiling (wave-2-t0-boot, Docs/STATUS.md).
  *
@@ -70,8 +67,9 @@ size_t ccpad_cts3_decrypt_compat(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_ke
  * `ccpad_cts3_encrypt_fn`/`ccpad_cts3_decrypt_fn` -- which the table fills with
  * the `_compat` pair above -- and takes the prototypes from this header: without
  * them `ccrypto.c` has definitions with no previous prototype and
- * `gss_krb5_mech.c` an undeclared identifier. This library defines neither
- * name, so the kernel's definitions are the only ones in its link.
+ * `gss_krb5_mech.c` an undeclared identifier. A kernel build of this library
+ * defines neither name, so the kernel's definitions are the only ones in its
+ * link; elsewhere, where CommonCrypto calls them, they are the `_compat` pair.
  */
 size_t ccpad_cts3_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key, cccbc_iv *iv,
                           size_t nbytes, const void *in, void *out);

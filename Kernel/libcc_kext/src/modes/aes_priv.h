@@ -17,6 +17,18 @@
 void ccaes_raw_encrypt_block(const struct ccaes_key *key, const void *in, void *out);
 void ccaes_raw_decrypt_block(const struct ccaes_key *key, const void *in, void *out);
 
+/* A mode's `init`: `ccaes_expand_key()`, with a refused length reported rather
+ * than fatal. */
+static inline int ccaes_mode_key(struct ccaes_key *key, size_t key_len, const void *raw)
+{
+    if (key_len != CCAES_KEY_SIZE_128 && key_len != CCAES_KEY_SIZE_192 &&
+        key_len != CCAES_KEY_SIZE_256) {
+        return CCERR_PARAMETER;
+    }
+    ccaes_expand_key(key, key_len, raw);
+    return CCERR_OK;
+}
+
 /*
  * SubWord of the key schedule. It starts as the bitsliced circuit, which is
  * both the oracle and what a CPU without AES instructions keeps; the one-time

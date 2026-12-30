@@ -335,7 +335,7 @@ void ccpad_pkcs7_encrypt(const struct ccmode_cbc *mode, void *ctx, const void *i
     size_t rem;
     unsigned char pad;
 
-    if (mode == NULL || mode->crypt == NULL || mode->block_size == 0 ||
+    if (mode == NULL || mode->cbc == NULL || mode->block_size == 0 ||
         mode->block_size > sizeof(chain) || ctx == NULL || iv == NULL || in == NULL ||
         out == NULL) {
         return;
@@ -347,11 +347,11 @@ void ccpad_pkcs7_encrypt(const struct ccmode_cbc *mode, void *ctx, const void *i
 
     memcpy(chain, iv, bs);
     if (full != 0) {
-        (void)mode->crypt(mode, ctx, chain, full / bs, in, out);
+        (void)mode->cbc(ctx, chain, full / bs, in, out);
     }
     memcpy(last, (const unsigned char *)in + full, rem);
     memset(last + rem, pad, bs - rem);
-    (void)mode->crypt(mode, ctx, chain, 1, last, (unsigned char *)out + full);
+    (void)mode->cbc(ctx, chain, 1, last, (unsigned char *)out + full);
     cc_clear(sizeof(chain), chain);
     cc_clear(sizeof(last), last);
 }
@@ -362,13 +362,13 @@ size_t ccpad_pkcs7_decrypt(const struct ccmode_cbc *mode, void *ctx, const void 
     unsigned char chain[CCPAD_CBC_IV_MAX];
     size_t pad;
 
-    if (mode == NULL || mode->crypt == NULL || mode->block_size == 0 ||
+    if (mode == NULL || mode->cbc == NULL || mode->block_size == 0 ||
         mode->block_size > sizeof(chain) || ctx == NULL || iv == NULL || in == NULL ||
         out == NULL || nbytes < mode->block_size || (nbytes % mode->block_size) != 0) {
         return 0;
     }
     memcpy(chain, iv, mode->block_size);
-    if (mode->crypt(mode, ctx, chain, nbytes / mode->block_size, in, out) != 0) {
+    if (mode->cbc(ctx, chain, nbytes / mode->block_size, in, out) != 0) {
         cc_clear(sizeof(chain), chain);
         cc_clear(nbytes, out);
         return 0;
@@ -432,25 +432,6 @@ size_t ccpad_pkcs7_ecb_decrypt(const struct ccmode_ecb *mode, void *ctx, size_t 
         return 0;
     }
     return nbytes - pad;
-}
-
-/* IEEE 1619-2007 section 5; the existing XTS context already does CTS. */
-void ccpad_xts_encrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
-                       const void *in, void *out)
-{
-    if (mode != NULL && mode->xts != NULL && ctx != NULL && tweak != NULL && in != NULL &&
-        out != NULL && nbytes >= mode->block_size) {
-        mode->xts(ctx, tweak, nbytes, in, out);
-    }
-}
-
-void ccpad_xts_decrypt(const struct ccmode_xts *mode, void *ctx, const void *tweak, size_t nbytes,
-                       const void *in, void *out)
-{
-    if (mode != NULL && mode->xts != NULL && ctx != NULL && tweak != NULL && in != NULL &&
-        out != NULL && nbytes >= mode->block_size) {
-        mode->xts(ctx, tweak, nbytes, in, out);
-    }
 }
 
 /* RFC 6229 RC4 through the caller's info-less two-function descriptor. */
