@@ -194,7 +194,7 @@ graphyx/
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   └── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
-│   └── adv_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
+│   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/
 ├── Applications/                 Finder, Dock, Terminal, System Settings equivalents
 ├── Manifests/<component>/        manifest.toml, PROVENANCE, patches/ and any source of

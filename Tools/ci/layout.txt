@@ -181,6 +181,7 @@ comp  Services/Libnotify
 comp  Services/mDNSResponder
 dir   Commands
 comp  Commands/adv_cmds
+comp  Commands/apfs_cmds
 comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
 comp  Commands/kext_tools
