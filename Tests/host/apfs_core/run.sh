@@ -12,52 +12,22 @@ dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/apfs_core.XXXXXX")}
 mkdir -p "$dir"
 dir=$(cd "$dir" && pwd)
 
-library="$root/Kernel/libapfs"
-units=()
-while IFS= read -r line; do units+=("$line"); done < <(find "$library/src" -name '*.c' | sort)
+suite=apfs_core
+. "$root/Tests/host/apfs_core/suite.sh"
 
 # build <program> <flag>...: a test program with the whole library.
 build() {
 	local program=$1
 	shift
-	clang -std=gnu11 "$@" -Wall -Wextra -Werror -Wshadow -Wconversion \
-		-I"$library/include" -o "$dir/$program" \
-		"${units[@]}" "$root/Tests/host/apfs_core/$program.c"
+	compile "$program" "$@" "$root/Tests/host/apfs_core/$program.c"
 }
 
-# Programs do not depend on each other, so they are built, and then run, at the same time.
-# together <name>... runs the function of each name, prints what they said in order, and fails
-# if one of them failed.
-together() {
-	local name pids=() names=() bad=0 i
-	for name in "$@"; do
-		"$name" >"$dir/$name.log" 2>&1 &
-		pids+=("$!")
-		names+=("$name")
-	done
-	for i in "${!pids[@]}"; do
-		if ! wait "${pids[$i]}"; then
-			bad=1
-			echo "apfs_core: ${names[$i]} failed" >&2
-		fi
-		cat "$dir/${names[$i]}.log"
-	done
-	return "$bad"
-}
-
-sanitize=(-O1 -g -fsanitize=address -fsanitize=undefined -fno-sanitize-recover=all)
 build_check() { build check; }
 build_btree() { build btree_write -O2; }
 build_spaceman() { build spaceman_model -O2; }
 build_checkpoint() { build txn_checkpoint -O2; }
 build_writer() { build txn_writer "${sanitize[@]}"; }
 build_change() { build volume_change "${sanitize[@]}"; }
-build_mkapfs() {
-	clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
-		-I"$library/include" -I"$library/src" \
-		-o "$dir/mkapfs" "$root/Boot/mkapfs"/*.c \
-		"$library/src/fletcher.c" "$library/src/hash.c" "$library/src/unicode_tables.c"
-}
 together build_check build_btree build_spaceman build_checkpoint build_writer build_change \
 	build_mkapfs
 
@@ -151,69 +121,6 @@ else
 	echo "apfs_core: SKIP cab checkpoint: filesystem keeps no holes"
 fi
 together "${tests[@]}"
-
-# judge <image>: Apple's fsck_apfs has nothing to say against it.
-judge() {
-	local img=$1 tag dev rc keep
-	tag=$(basename "$img" .raw)
-	if ! hdiutil attach -nomount -readonly -nobrowse \
-		-imagekey diskimage-class=CRawDiskImage "$img" >"$dir/$tag.devices" 2>&1; then
-		echo "apfs_core: hdiutil could not attach $tag: $(tr '\n' ' ' <"$dir/$tag.devices")"
-		return 1
-	fi
-	read -r dev _ <"$dir/$tag.devices"
-	rc=0
-	/sbin/fsck_apfs -n "$dev" >"$dir/$tag.fsck" 2>&1 || rc=$?
-	hdiutil detach "$dev" >/dev/null 2>&1 || true
-	echo "apfs_core: fsck_apfs -n $tag exit $rc"
-	while IFS= read -r line; do
-		echo "apfs_core: fsck_apfs -n $tag: $line"
-	done <"$dir/$tag.fsck"
-	# A fixture last mounted by a newer macOS and the default overallocation
-	# policy are not rejections; any other warning, error or invalid object is.
-	keep=$(grep -vE 'warning: (container has been mounted by APFS version|disabling overallocation repairs by default)' \
-		"$dir/$tag.fsck" || true)
-	if [ "$rc" -ne 0 ] || grep -qiE 'warning|error|invalid|orphan|could not' <<<"$keep"; then
-		echo "apfs_core: fsck_apfs rejected $tag"
-		return 1
-	fi
-}
-
-# mounted <image> <function> <argument>...: runs the function with the mount point of the first
-# volume first. Every volume gets a directory of its own: with one -mountpoint for a container of
-# several volumes any of them can be the one that shows. Returns 2 when macOS mounts none.
-mounted() {
-	local img=$1 check=$2 tag at line dev mnt="" disk="" rc=0
-	shift 2
-	tag=$(basename "$img" .raw)
-	at=$(mktemp -d "$dir/$tag.mnt.XXXXXX")
-	if ! hdiutil attach -readonly -nobrowse -mountrandom "$at" \
-		-imagekey diskimage-class=CRawDiskImage "$img" >"$dir/$tag.mount" 2>&1; then
-		echo "apfs_core: mount $tag: $(tr '\n' ' ' <"$dir/$tag.mount")"
-		return 2
-	fi
-	# A line has a device, its type and, after the last tab, where it is mounted.
-	while IFS= read -r line; do
-		read -r dev _ <<<"$line"
-		[ -n "$disk" ] || disk=$dev
-		case "$dev:${line##*$'\t'}" in
-		/dev/disk*s1:/*) [ -n "$mnt" ] || mnt=${line##*$'\t'} ;;
-		esac
-	done <"$dir/$tag.mount"
-	if [ -z "$mnt" ]; then
-		echo "apfs_core: mount $tag: the first volume is not mounted"
-		rc=1
-	else
-		"$check" "$mnt" "$@" || rc=1
-	fi
-	if [ "$rc" -ne 0 ]; then
-		tr '\t' ' ' <"$dir/$tag.mount"
-		if [ -n "$mnt" ]; then ls -la "$mnt"; fi
-	fi
-	hdiutil detach "$disk" >/dev/null 2>&1 || true
-	echo "apfs_core: mount $tag: attached, contents exit $rc"
-	return "$rc"
-}
 
 # has_files <mount point> <file> <attributes>: the file's text, and what volume_change left.
 has_files() {
