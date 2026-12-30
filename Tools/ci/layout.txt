@@ -173,6 +173,7 @@ comp  Frameworks/Security
 dir   PrivateFrameworks
 dir   Services
 comp  Services/configd
+comp  Services/launchd
 comp  Services/Libnotify
 comp  Services/mDNSResponder
 dir   Commands

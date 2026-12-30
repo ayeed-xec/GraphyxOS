@@ -243,6 +243,7 @@ jobs:
             Tests/boot/smoke-disk.sh
             Tests/boot/smoke-network.sh
             Tests/boot/smoke-userland.sh
+            Tests/boot/smoke-launchd.sh
             Tests/boot/smoke-objc.sh
             Tests/boot/smoke-arm64.sh
             Tests/boot/smoke-xnu-arm64.sh
