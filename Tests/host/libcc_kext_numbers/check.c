@@ -8,6 +8,7 @@
  */
 
 #include "../../../Kernel/libcc_kext/src/ccn/ccn_priv.h"
+#include "numbers.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@
 #define MAX_NUMBERS 6
 #define LINE_BYTES 65536
 
-static char text[MAX_NUMBERS][LINE_BYTES / 4];
+static char text[MAX_NUMBERS][NUMBER_BYTES];
 static unsigned long passed;
 static unsigned long failed;
 
@@ -269,6 +270,7 @@ static int modular(const char *name, cc_size n)
 int main(void)
 {
     static char line[LINE_BYTES];
+    unsigned refused;
     static const uint8_t seed[48] = "a fixed seed, so that a failure can be repeated";
 
     if (ccrng_seed(sizeof(seed), seed, 0, NULL, 0, NULL) != 0) {
@@ -292,9 +294,26 @@ int main(void)
                 rest += used;
             }
         }
-        if (!modular(name, n)) {
+        if (name[0] == 'z') {
+            if (integer_case(name, text)) {
+                passed++;
+            }
+            else {
+                failed++;
+                fprintf(stderr, "FAIL %s", line);
+            }
+        }
+        else if (!modular(name, n)) {
             plain(name, n);
         }
+    }
+    refused = integer_refusals(ccrng_get());
+    if (refused == 0) {
+        passed++;
+    }
+    else {
+        failed++;
+        fprintf(stderr, "FAIL %u of the refusals\n", refused);
     }
     printf("numbers: %lu passed, %lu failed\n", passed, failed);
     return failed != 0 || passed == 0;

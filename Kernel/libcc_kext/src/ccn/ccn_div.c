@@ -55,6 +55,21 @@ void ccn_shr1_masked(cc_size n, cc_unit *s, cc_unit top, cc_unit mask)
     }
 }
 
+size_t ccn_trailing_zeros(cc_size n, const cc_unit *s)
+{
+    size_t zeros = 0;
+    cc_unit seen = 0;
+
+    for (cc_size i = 0; i < n; i++) {
+        const cc_unit here = ccn_mask_nonzero(s[i]) & ~seen;
+        const size_t at = 64 * i + (size_t)__builtin_ctzll(s[i] | (cc_unit)1 << 63);
+
+        zeros |= at & here;
+        seen |= here;
+    }
+    return zeros;
+}
+
 /* floor((2^128 - 1) / d) - 2^64 for a d with its top bit set. */
 static cc_unit reciprocal(cc_unit d)
 {

@@ -132,22 +132,6 @@ int ccn_random_below(cc_size n, cc_unit *r, const cc_unit *bound, struct ccrng_s
     return CCERR_INTERNAL;
 }
 
-/* The number of zero bits below the lowest one set in s, which is not 0. */
-static size_t trailing_zeros(cc_size n, const cc_unit *s)
-{
-    size_t zeros = 0;
-    cc_unit seen = 0;
-
-    for (cc_size i = 0; i < n; i++) {
-        const cc_unit here = ccn_mask_nonzero(s[i]) & ~seen;
-        const size_t at = 64 * i + (size_t)__builtin_ctzll(s[i] | (cc_unit)1 << 63);
-
-        zeros |= at & here;
-        seen |= here;
-    }
-    return zeros;
-}
-
 /* s >>= shift, with all the work of every shift there could be. */
 static void shift_right(cc_size n, cc_unit *s, size_t shift)
 {
@@ -184,7 +168,7 @@ static size_t rounds_begin(cczp_const_t zp, cc_unit *ws)
     (void)ccn_sub(n, ROUND_MINUS_ONE(ws, n), cczp_prime(zp), ROUND_ONE(ws, n));
     ccn_set(n, odd, cczp_prime(zp));
     odd[0] ^= 1;
-    twos = trailing_zeros(n, odd);
+    twos = ccn_trailing_zeros(n, odd);
     shift_right(n, odd, twos);
     return twos;
 }

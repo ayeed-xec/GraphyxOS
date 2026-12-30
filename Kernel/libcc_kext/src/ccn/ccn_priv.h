@@ -47,6 +47,9 @@ cc_unit ccn_sub_masked(cc_size n, cc_unit *a, const cc_unit *b, cc_unit mask);
 /* s >>= 1 with `top` coming in, where the mask says so. */
 void ccn_shr1_masked(cc_size n, cc_unit *s, cc_unit top, cc_unit mask);
 
+/* The number of zero bits below the lowest one set in s, which is not 0. */
+size_t ccn_trailing_zeros(cc_size n, const cc_unit *s);
+
 /* r[0..n) += a * b, returning the limb that belongs at r[n]. */
 cc_unit ccn_addmul1(cc_size n, cc_unit *r, const cc_unit *a, cc_unit b);
 

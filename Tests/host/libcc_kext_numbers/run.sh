@@ -31,7 +31,7 @@ build()
 	"$cc" -std=gnu11 -Wall -Wextra -Werror "$@" -I"$library/include" -o "$out" \
 		"${units[@]}" "$library"/src/modes/aes_{core,dispatch,ni}.c \
 		"$library/src/mac/hmac.c" "$library/src/misc/cc_misc.c" \
-		"$library/src/cpu/probe.c" "$suite/check.c"
+		"$library/src/cpu/probe.c" "$suite/check.c" "$suite/integers.c"
 }
 
 skip()

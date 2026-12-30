@@ -134,6 +134,58 @@ def primality(rng):
             emit("prime", (candidate.bit_length() + 63) // 64, candidate, int(is_prime(candidate)))
 
 
+def signed(rng, limbs):
+    """A number of either sign, sometimes 0."""
+    return 0 if rng.randrange(12) == 0 else rng.choice((1, -1)) * number(rng, rng.randrange(1, limbs))
+
+
+def digits(value, radix):
+    """The number in a radix, as ccz writes it."""
+    text = ""
+    rest = abs(value)
+    while rest or not text:
+        text = "0123456789abcdefghijklmnopqrstuvwxyz"[rest % radix] + text
+        rest //= radix
+    return "-" * (value < 0) + text
+
+
+def integers(rng):
+    """ccz: any size, either sign."""
+    a, b, m = signed(rng, 12), signed(rng, 12), signed(rng, 7)
+    word = rng.choice((0, 1, 2**31 - 1, 2**31, 2**32 - 1, rng.getrandbits(32)))
+    shift = rng.randrange(300)
+    emit("zadd", 0, a, b, 0, a + b)
+    emit("zsub", 0, a, b, 0, a - b)
+    emit("zmul", 0, a, b, 0, a * b)
+    emit("zaddi", 0, a, 0, word, a + word)
+    emit("zsubi", 0, a, 0, word, a - word)
+    emit("zmuli", 0, a, 0, word, a * word)
+    emit("zlsl", 0, a, 0, shift, a << shift)
+    emit("zlsr", 0, a, 0, shift, (1 if a >= 0 else -1) * (abs(a) >> shift))
+    emit("zcmp", 0, a, b, 0, (a > b) - (a < b))
+    emit("zcmp", 0, a, a, 0, 0)
+    emit("zcmpi", 0, m, 0, word, (m > word) - (m < word))
+    if b:
+        sign = 1 if (a >= 0) == (b > 0) else -1
+        quotient = sign * (abs(a) // abs(b))
+        emit("zquo", 0, a, b, 0, quotient)
+        emit("zrem", 0, a, b, 0, a - quotient * b)
+    for value in (a, b, m):
+        bits = abs(value).bit_length()
+        size = 1
+        while not -(1 << 8 * size - 1) <= value < 1 << 8 * size - 1:
+            size += 1
+        twos = (value & -value).bit_length() - 1 if value else 0
+        print("zsize 0", format(value, "x"), 0, 0, format(bits << 64 | twos << 32 | size, "x"))
+        radix = rng.choice((2, 3, 8, 10, 10, 10, 16, 16, 16, 36, rng.randrange(2, 37)))
+        print("zradix 0", format(value, "x"), 0, format(radix, "x"), digits(value, radix))
+    if m > 0:
+        emit("zmod", 0, a, m, 0, a % m)
+        emit("zmulmod", 0, a, b, m, a * b % m)
+        e = rng.getrandbits(rng.randrange(1, 90))
+        emit("zexpmod", 0, a, e, m, pow(a, e, m))
+
+
 def main():
     """Fixed cases first, then the random ones."""
     rng = random.Random(int(sys.argv[1]))
@@ -153,6 +205,7 @@ def main():
     for _ in range(int(sys.argv[2])):
         arithmetic(rng)
         modular(rng)
+        integers(rng)
         if rng.randrange(8) == 0:
             primality(rng)
 
