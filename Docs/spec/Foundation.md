@@ -849,6 +849,7 @@ O22, requests R60 to R63); 26.5 and a native x86_64 Mac are not measured.
 | File in `Frameworks/Foundation/src` | What it holds |
 |---|---|
 | `Decimal.c`, `Decimal.h` | the arithmetic, in plain C without any system type of Foundation |
+| `Allocation.m` | makes an object or raises `NSMallocException` |
 | `NSDecimal.m` | the exported C functions and the text with a locale |
 | `NSDecimalNumber.m` | the number, its placeholder, the handler, `decimalValue` of `NSNumber` |
 | `NSUUID.m` | `NSUUID` and the hidden class `__NSConcreteUUID` that `+alloc` gives |
@@ -925,12 +926,16 @@ Meant:
     the same time can get different ones.
 12. Clang's constant numbers do not exist here. On macOS `[@(1.0 / 3) decimalValue]` of such a
     constant follows the rule of `numberWithDouble:`; here it follows that of `NSNumber`.
+13. A decimal separator that is also an exponent mark or a sign ("e", "E", "-", "+", "e-") is read
+    as the separator wherever one may stand. macOS reads the mark: with the separator "e",
+    "6045e072" is 6045e72 there and 6045.072 here, and with "-", "1-5" is 1 there and 1.5 here.
 
 Copied although they look like mistakes, for the owner to know: the two readings of a double,
-the wrapped exponent of doubles near 1e-110, the low 64 bits in `longLongValue`, a
-quotient too small to hold that reads as NaN without an error, 0 to a negative power as NaN
-without an error, separators of several characters printed backwards, and zero matrices for nil
-transforms.
+the wrapped exponent of doubles near 1e-110, the low 64 bits in `longLongValue`, a quotient too
+small to hold that reads as NaN without an error, 0 to a negative power as NaN without an error,
+1 divided by 1e91 and 10 to the power -100 as NaN with `NSCalculationUnderflow` although both
+numbers can be written, separators of several characters printed backwards, and zero matrices
+for nil transforms.
 
 ### Missing
 
@@ -946,6 +951,9 @@ transforms.
   and against measured values, under ASan and UBSan, on Linux and on a Mac.
 - `foundation-uuid.m`, `foundation-decimal.m` and `foundation-transform.m` in
   `Tests/images/userland` run in the image on both processors.
+- `Tools/ci/run-host-suites.sh` runs that suite on Linux with clang and gcc and on a Mac.
+- `Tests/host/foundation_values/memory.m` makes each allocation of F1c fail in turn, uses up the
+  `pthread` keys, and counts blocks for leaks.
 - `Tests/host/foundation_values/run.sh` compares with Apple's Foundation on a Mac, line by line:
   the four probes, random values, the image checks, threads. `exceptions.txt` names each difference allowed.
   `run.sh speed` measures both. The usage is `run.sh [compare|speed] [arm64|x86_64]...`;

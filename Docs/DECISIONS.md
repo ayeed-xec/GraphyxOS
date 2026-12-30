@@ -7395,8 +7395,10 @@ the same test on GRAPHYX is the proof.
 reading and writing of decimals. It knows no Foundation type: its `struct decimal_value` has the
 layout of `NSDecimal`, and `NSDecimal.m` and `NSDecimalNumber.m` pass values through. Mantissas are
 computed in `unsigned __int128`; a product of two takes two such halves. Division by a power of
-ten multiplies by a stored reciprocal. The file calls only `memcpy` and `memmove`, as
-`Tools/ci/check-arch.sh` asks of every C file of a framework; the digits of a double for
+ten multiplies by a stored reciprocal. The file names only `memcpy` and `memmove`. A
+compiler also makes `memset` out of a structure set to zero (seen for x86_64 at `-O0`, and for
+riscv64), so `memset` stands beside them in `System/surface.h` and in the stub of
+`Tools/ci/check-arch.sh`, as `__sincos_stret` does for the same reason; the digits of a double for
 `-[NSNumber decimalValue]` come from `snprintf` in `NSDecimalNumber.m`.
 
 *Consequences.* The same file is tested on Linux and on a Mac under sanitizers, as
@@ -7404,7 +7406,9 @@ ten multiplies by a stored reciprocal. The file calls only `memcpy` and `memmove
 
 *Alternatives considered.* Arithmetic on the 16-bit words themselves: it needs no wide type, but
 it is several times more steps for each operation, and every target has `__int128`. The decimal
-floating point of IEEE 754: it has 34 digits and other rounding, so no result would match.
+floating point of IEEE 754: it has 34 digits and other rounding, so no result would match. Writing
+the source so that no compiler makes a `memset`: C has no way to promise it, and the next compiler
+could undo it.
 
 ### ADR-546 — Foundation: decimals follow macOS, except where it wraps or traps
 
@@ -7432,8 +7436,10 @@ difference to explain.
 **Accepted (December 2026).** C leaves a conversion from a real number to an integer that cannot
 hold it undefined, and macOS gives different results on arm64 and x86_64. As in ADR-322, both
 targets give the arm64 result, written out: the nearest limit, and 0 for NaN. `boolValue` is
-true for everything but 0. This covers the conversions and the hash of `NSDecimalNumber` and the
-hash of `NSAffineTransform`.
+true for everything but 0. This covers the conversions of `NSDecimalNumber` and the hash of
+`NSAffineTransform`. The hash of an `NSDecimalNumber` is CoreFoundation's hash of its double, NaN
+included, because equal numbers must have equal hashes; for NaN it is 0 on arm64 and 2^63 on
+x86_64, as on macOS.
 
 The products of `NSAffineTransform` were measured to round once on arm64 and twice on x86_64.
 The source turns contraction off and calls `fma` on arm64.
@@ -7448,7 +7454,8 @@ Mac in the last bit. Leaving contraction to the compiler: its choice changes wit
 
 **Accepted (December 2026).** The fields of `NSDecimal` are public, so a program can write a length
 of 9 to 15, words past the length, or reserved bits. A length above 8 counts as 8, words past the
-length count as absent, and results have neither. A `NULL` pointer is outside the contract, which
+length count as absent, and every result has a length of at most 8 and reserved bits of zero;
+`NSDecimalCompact` and `NSDecimalNormalize` put this right in their operands too. A `NULL` pointer is outside the contract, which
 the headers state with `NS_ASSUME_NONNULL_BEGIN`, and faults. Assumed, not measured.
 
 *Consequences.* No value of the 20 bytes makes a function read or write outside them. The fuzz run
@@ -7467,7 +7474,10 @@ change values that macOS accepts. Checking for `NULL`: there is no result to ret
 - `+setDefaultBehavior:` keeps the behavior in a `pthread` key, retained, and released when the
   thread ends. macOS keeps it per thread as well (measured).
 - `+[NSUUID UUID]` and `-init` take 16 bytes from `arc4random_buf` and set version 4 and variant 1.
-- An allocation that fails raises `NSMallocException` before an object exists.
+- An allocation that fails raises `NSMallocException` before an object exists. `+allocWithZone:`
+  of the four classes makes the object itself, because that of `NSObject` ends the program.
+  Without a free `pthread` key the default behavior is the standard handler and setting another
+  raises `NSMallocException`.
 
 *Consequences.* No locks in any method. The thread dictionary, which macOS uses for the behavior,
 is not needed before `NSThread` exists.
