@@ -440,75 +440,46 @@ static void mistakes(void)
     NSMutableData *const mutable = [[data mutableCopy] autorelease];
     static uint8_t buffer[8];
     id const nothing = nil;
-    struct raise const rows[] = {
-        /* The names are documented and the texts assumed. */
-        {"NSRangeException: *** -[_NSInlineData subdataWithRange:]: range {2, 2} exceeds data "
-         "length 3",
-         ^{
-             (void)[data subdataWithRange:NSMakeRange(2, 2)];
-}
-}
-, {"NSRangeException: *** -[_NSInlineData getBytes:range:]: range {1, 18446744073709551615} "
-   "exceeds data length 3",
-   ^{
-       [data getBytes:buffer range:NSMakeRange(1, NSUIntegerMax)];
-}
-}
-, {"NSRangeException: *** -[NSConcreteMutableData replaceBytesInRange:withBytes:]: range {4, "
-   "1} exceeds data length 3",
-   ^{
-       [mutable replaceBytesInRange:NSMakeRange(4, 1) withBytes:buffer];
-}
-}
-, {"NSRangeException: *** -[NSConcreteMutableData resetBytesInRange:]: range {4, 1} exceeds "
-   "data length 3",
-   ^{
-       [mutable resetBytesInRange:NSMakeRange(4, 1)];
-}
-}
-, {"NSRangeException: *** -[NSConcreteMutableData replaceBytesInRange:withBytes:length:]: "
-   "range {2, 2} exceeds data length 3",
-   ^{
-       [mutable replaceBytesInRange:NSMakeRange(2, 2) withBytes:buffer length:1];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSConcreteMutableData setLength:]: absurd length: "
-   "18446744073709551615, maximum size: 9223372036854775807 bytes",
-   ^{
-       [mutable setLength:NSUIntegerMax];
-}
-}
-, {"NSMallocException: *** -[NSConcreteMutableData setLength:]: no memory for "
-   "9223372036854775807 bytes",
-   ^{
-       [mutable setLength:LONG_MAX];
-}
-}
-, {"NSInvalidArgumentException: *** -[_NSPlaceholderData "
-   "initWithBase64EncodedString:options:]: nil string argument",
-   ^{
-       (void)[[NSData alloc] initWithBase64EncodedString:nothing options:0];
-}
-}
-, {"NSInvalidArgumentException: *** -[_NSInlineData rangeOfData:options:range:]: nil "
-   "argument",
-   ^{
-       (void)[data rangeOfData:nothing options:0 range:NSMakeRange(0, 3)];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSData bytes]: method only defined for abstract class. "
-   " Define -[ProbeBareData bytes]!",
-   ^{
-       (void)[[[[ProbeBareData alloc] init] autorelease] bytes];
-}
-}
-,
-}
-;
-
-CHECK(raises_all(rows, COUNT_OF(rows)));
-CHECK([mutable isEqual:data] && ![data isEqual:nothing] && ![data isEqualToData:nothing]);
-CHECK([[NSData dataWithData:nothing] length] == 0);
+    /* The names are documented and the texts assumed. */
+    CHECK_RAISES(
+        "NSRangeException: *** -[_NSInlineData subdataWithRange:]: range {2, 2} exceeds data "
+        "length 3",
+        (void)[data subdataWithRange:NSMakeRange(2, 2)]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[_NSInlineData getBytes:range:]: range {1, 18446744073709551615} "
+        "exceeds data length 3",
+        [data getBytes:buffer range:NSMakeRange(1, NSUIntegerMax)]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[NSConcreteMutableData replaceBytesInRange:withBytes:]: range {4, "
+        "1} exceeds data length 3",
+        [mutable replaceBytesInRange:NSMakeRange(4, 1) withBytes:buffer]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[NSConcreteMutableData resetBytesInRange:]: range {4, 1} exceeds "
+        "data length 3",
+        [mutable resetBytesInRange:NSMakeRange(4, 1)]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[NSConcreteMutableData replaceBytesInRange:withBytes:length:]: "
+        "range {2, 2} exceeds data length 3",
+        [mutable replaceBytesInRange:NSMakeRange(2, 2) withBytes:buffer length:1]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSConcreteMutableData setLength:]: absurd length: "
+        "18446744073709551615, maximum size: 9223372036854775807 bytes",
+        [mutable setLength:NSUIntegerMax]);
+    CHECK_RAISES("NSMallocException: *** -[NSConcreteMutableData setLength:]: no memory for "
+                 "9223372036854775807 bytes",
+                 [mutable setLength:LONG_MAX]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[_NSPlaceholderData "
+                 "initWithBase64EncodedString:options:]: nil string argument",
+                 (void)[[NSData alloc] initWithBase64EncodedString:nothing options:0]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[_NSInlineData rangeOfData:options:range:]: nil "
+                 "argument",
+                 (void)[data rangeOfData:nothing options:0 range:NSMakeRange(0, 3)]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSData bytes]: method only defined for abstract class. "
+        " Define -[ProbeBareData bytes]!",
+        (void)[[[[ProbeBareData alloc] init] autorelease] bytes]);
+    CHECK([mutable isEqual:data] && ![data isEqual:nothing] && ![data isEqualToData:nothing]);
+    CHECK([[NSData dataWithData:nothing] length] == 0);
 }
 
 struct tally data_checks(void)

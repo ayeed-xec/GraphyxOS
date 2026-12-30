@@ -631,133 +631,89 @@ static void mistakes(void)
     id const hole[] = {@"a", nil};
     id const *const holes = hole;
     id const nothing = nil;
-    struct raise const rows[] = {/* Measured. */
-                                 {"NSRangeException: *** -[__NSArray0 objectAtIndex:]: index 0 "
-                                  "beyond bounds for empty array",
-                                  ^{
-                                      (void)[none objectAtIndex:0];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM replaceObjectAtIndex:withObject:]: index 5 beyond "
-   "bounds [0 .. 1]",
-   ^{
-       [mutable replaceObjectAtIndex:5 withObject:@"x"];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSArrayM insertObject:atIndex:]: object cannot be nil", ^{
-       [mutable addObject:nothing];
-}
-}
-,
+    /* Measured. */
+    CHECK_RAISES("NSRangeException: *** -[__NSArray0 objectAtIndex:]: index 0 "
+                 "beyond bounds for empty array",
+                 (void)[none objectAtIndex:0]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayM replaceObjectAtIndex:withObject:]: index 5 beyond "
+        "bounds [0 .. 1]",
+        [mutable replaceObjectAtIndex:5 withObject:@"x"]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSArrayM insertObject:atIndex:]: object cannot be nil",
+        [mutable addObject:nothing]);
     /* The rest of the texts is assumed; the names of the exceptions are documented. */
-    {"NSRangeException: *** -[__NSSingleObjectArrayI objectAtIndex:]: index 1 beyond bounds "
-     "[0 .. 0]",
-     ^{
-         (void)[one objectAtIndex:1];
-}
-}
-, {"NSRangeException: *** -[__NSArrayI objectAtIndexedSubscript:]: index 2 beyond bounds "
-   "[0 .. 1]",
-   ^{
-       (void)two[2];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM objectAtIndexedSubscript:]: index "
-   "18446744073709551615 beyond bounds [0 .. 1]",
-   ^{
-       (void)mutable[NSUIntegerMax];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM insertObject:atIndex:]: index 3 beyond bounds "
-   "[0 .. 1]",
-   ^{
-       [mutable insertObject:@"x" atIndex:3];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM setObject:atIndexedSubscript:]: index 3 beyond bounds "
-   "[0 .. 1]",
-   ^{
-       mutable[3] = @"x";
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSArrayM replaceObjectAtIndex:withObject:]: object "
-   "cannot be nil",
-   ^{
-       [mutable replaceObjectAtIndex:0 withObject:nothing];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM removeObjectAtIndex:]: index 2 beyond bounds [0 .. 1]", ^{
-       [mutable removeObjectAtIndex:2];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM exchangeObjectAtIndex:withObjectAtIndex:]: index 2 "
-   "beyond bounds [0 .. 1]",
-   ^{
-       [mutable exchangeObjectAtIndex:0 withObjectAtIndex:2];
-}
-}
-, {"NSRangeException: *** -[__NSArrayM removeObjectsInRange:]: range {1, 2} extends beyond "
-   "bounds [0 .. 1]",
-   ^{
-       [mutable removeObjectsInRange:NSMakeRange(1, 2)];
-}
-}
-, {"NSRangeException: *** -[__NSArrayI subarrayWithRange:]: range {1, 18446744073709551615} "
-   "extends beyond bounds [0 .. 1]",
-   ^{
-       (void)[two subarrayWithRange:NSMakeRange(1, NSUIntegerMax)];
-}
-}
-, {"NSRangeException: *** -[__NSArray0 indexOfObject:inRange:]: range {0, 1} extends beyond "
-   "bounds for empty array",
-   ^{
-       (void)[none indexOfObject:@"a" inRange:NSMakeRange(0, 1)];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSPlaceholderArray initWithObjects:count:]: attempt "
-   "to insert nil object from objects[1]",
-   ^{
-       (void)[NSArray arrayWithObjects:holes count:2];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSArrayI enumerateObjectsWithOptions:usingBlock:]: block "
-   "cannot "
-   "be nil",
-   ^{
-       [two enumerateObjectsUsingBlock:nothing];
-}
-}
-, {"NSGenericException: *** Collection <__NSArrayM: %p> was mutated while being enumerated.", ^{
-       for (id each in [[mutable mutableCopy] autorelease])
-           [NSException raise:NSGenericException
-                       format:@"*** Collection <__NSArrayM: %p> was mutated while being "
-                              @"enumerated.",
-                              each];
-}
-}
-, {"NSInternalInconsistencyException: -[__NSCFArray addObject:]: mutating method sent to "
-   "immutable object",
-   ^{
-       [(NSMutableArray *)of_cf((id const[]){@"a"}, 1) addObject:@"b"];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSArray objectAtIndex:]: method only defined for "
-   "abstract class.  Define -[ProbeBareArray objectAtIndex:]!",
-   ^{
-       (void)[[[[objc_getClass("ProbeBareArray") alloc] init] autorelease] objectAtIndex:0];
-}
-}
-,
-}
-;
-
-CHECK(raises_all(rows, COUNT_OF(rows)));
-/* Nothing of that changed the array, and an empty one has no last object to remove. */
-CHECK([mutable isEqual:two]);
-CHECK([[NSMutableArray array] count] == 0);
-[[NSMutableArray array] removeLastObject];
-CHECK([[one description] isEqualToString:@"(\n    a\n)"]);
-CHECK(![one isEqual:@"a"] && ![one isEqual:nothing] && ![one isEqualToArray:nothing]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSSingleObjectArrayI objectAtIndex:]: index 1 beyond bounds "
+        "[0 .. 0]",
+        (void)[one objectAtIndex:1]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayI objectAtIndexedSubscript:]: index 2 beyond bounds "
+        "[0 .. 1]",
+        (void)two[2]);
+    CHECK_RAISES("NSRangeException: *** -[__NSArrayM objectAtIndexedSubscript:]: index "
+                 "18446744073709551615 beyond bounds [0 .. 1]",
+                 (void)mutable[NSUIntegerMax]);
+    CHECK_RAISES("NSRangeException: *** -[__NSArrayM insertObject:atIndex:]: index 3 beyond bounds "
+                 "[0 .. 1]",
+                 [mutable insertObject:@"x" atIndex:3]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayM setObject:atIndexedSubscript:]: index 3 beyond bounds "
+        "[0 .. 1]",
+        mutable[3] = @"x");
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSArrayM replaceObjectAtIndex:withObject:]: object "
+        "cannot be nil",
+        [mutable replaceObjectAtIndex:0 withObject:nothing]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayM removeObjectAtIndex:]: index 2 beyond bounds [0 .. 1]",
+        [mutable removeObjectAtIndex:2]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayM exchangeObjectAtIndex:withObjectAtIndex:]: index 2 "
+        "beyond bounds [0 .. 1]",
+        [mutable exchangeObjectAtIndex:0 withObjectAtIndex:2]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayM removeObjectsInRange:]: range {1, 2} extends beyond "
+        "bounds [0 .. 1]",
+        [mutable removeObjectsInRange:NSMakeRange(1, 2)]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArrayI subarrayWithRange:]: range {1, 18446744073709551615} "
+        "extends beyond bounds [0 .. 1]",
+        (void)[two subarrayWithRange:NSMakeRange(1, NSUIntegerMax)]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSArray0 indexOfObject:inRange:]: range {0, 1} extends beyond "
+        "bounds for empty array",
+        (void)[none indexOfObject:@"a" inRange:NSMakeRange(0, 1)]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSPlaceholderArray initWithObjects:count:]: attempt "
+        "to insert nil object from objects[1]",
+        (void)[NSArray arrayWithObjects:holes count:2]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSArrayI "
+                 "enumerateObjectsWithOptions:usingBlock:]: block "
+                 "cannot "
+                 "be nil",
+                 [two enumerateObjectsUsingBlock:nothing]);
+    CHECK_RAISES(
+        "NSGenericException: *** Collection <__NSArrayM: %p> was mutated while being enumerated.",
+        for (id each in [[mutable mutableCopy] autorelease])
+            [NSException raise:NSGenericException
+                        format:@"*** Collection <__NSArrayM: %p> was mutated while being "
+                               @"enumerated.",
+                               each]);
+    CHECK_RAISES(
+        "NSInternalInconsistencyException: -[__NSCFArray addObject:]: mutating method sent to "
+        "immutable object",
+        [(NSMutableArray *)of_cf((id const[]){@"a"}, 1) addObject:@"b"]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSArray objectAtIndex:]: method only defined for "
+        "abstract class.  Define -[ProbeBareArray objectAtIndex:]!",
+        (void)[[[[objc_getClass("ProbeBareArray") alloc] init] autorelease] objectAtIndex:0]);
+    /* Nothing of that changed the array, and an empty one has no last object to remove. */
+    CHECK([mutable isEqual:two]);
+    CHECK([[NSMutableArray array] count] == 0);
+    [[NSMutableArray array] removeLastObject];
+    CHECK([[one description] isEqualToString:@"(\n    a\n)"]);
+    CHECK(![one isEqual:@"a"] && ![one isEqual:nothing] && ![one isEqualToArray:nothing]);
 }
 
 @interface ProbeBareArray : NSArray

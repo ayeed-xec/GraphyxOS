@@ -300,70 +300,52 @@ static void creating(void)
     NSMutableSet *const mutable = [NSMutableSet setWithObjects:objects count:3];
     id const nothing = nil, hole[] = {@"a", nil};
     id const *const holes = hole;
-    struct raise const rows[] = {
-        /* The names are documented and the texts assumed. */
-        {"NSInvalidArgumentException: *** -[__NSSetM addObject:]: object cannot be nil", ^{
-             [mutable addObject:nothing];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSSetM removeObject:]: object cannot be nil", ^{
-       [mutable removeObject:nothing];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSPlaceholderSet initWithObjects:count:]: attempt to "
-   "insert nil object from objects[1]",
-   ^{
-       (void)[NSSet setWithObjects:holes count:2];
-}
-}
-, {"NSInternalInconsistencyException: -[__NSCFSet addObject:]: mutating method sent to "
-   "immutable object",
-   ^{
-       [(NSMutableSet *)of_cf((id const[]){@"a"}, 1) addObject:@"b"];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSSet member:]: method only defined for abstract "
-   "class.  Define -[ProbeBareSet member:]!",
-   ^{
-       (void)[[[[ProbeBareSet alloc] init] autorelease] member:@"a"];
-}
-}
-, {"NSGenericException: *** Collection <__NSSetM: %p> was mutated while being enumerated.", ^{
-       for (id each in mutable)[mutable removeObject:each];
-}
-}
-, {"NSGenericException: *** Collection <__NSSetM: %p> was mutated while being enumerated.", ^{
-       [mutable enumerateObjectsUsingBlock:^(id each, BOOL *stop) {
-         (void)stop;
-         [mutable addObject:[each stringByAppendingString:@"x"]];
-       }];
-}
-}
-,
-}
-;
 
-/* Measured: the empty one is not, and its class is assumed. */
-CHECK(strcmp(object_getClassName([NSSet setWithObject:@"a"]), "__NSSingleObjectSetI") == 0);
-CHECK(strcmp(object_getClassName(mutable), "__NSSetM") == 0);
-CHECK(strcmp(object_getClassName(of_cf(objects, 1)), "__NSCFSet") == 0);
-CHECK(strcmp(object_getClassName(with_objects(objects, 3)), "__NSSetI") == 0);
-CHECK([NSSet set] == [NSSet set] && [[NSSet alloc] init] == [NSSet set]);
-CHECK([[[NSMutableSet set] copy] autorelease] == [NSSet set]);
-CHECK([[NSSet setWithObjects:@"a", @"b", @"a", nil] count] == 2);
-CHECK([[[[NSSet alloc] initWithObjects:@"a", @"b", nil] autorelease] count] == 2);
-CHECK(holds([NSSet setWithSet:mutable], objects, 3));
-CHECK(holds([NSMutableSet setWithArray:@[ @"a", @"b", @"c" ]], objects, 3));
-CHECK([[NSMutableSet setWithCapacity:100] count] == 0);
-CHECK(object_getClass([ProbeSet setWithSet:mutable]) == [ProbeSet class]);
-CHECK(object_getClass([ProbeMutableSet setWithObject:@"a"]) == [ProbeMutableSet class]);
-CHECK(class_getSuperclass([NSMutableSet class]) == [NSSet class]);
-
-CHECK(raises_all(rows, COUNT_OF(rows)));
-/* Measured. */
-CHECK(same_text([[NSSet setWithObject:@"x"] description], @"{(\n    x\n)}"));
-CHECK(same_text([[NSSet set] descriptionWithLocale:nil], @"{(\n)}"));
-CHECK(![[NSSet set] isEqual:@[]] && ![[NSSet set] isEqual:nothing]);
+    /* Measured: the empty one is not, and its class is assumed. */
+    CHECK(strcmp(object_getClassName([NSSet setWithObject:@"a"]), "__NSSingleObjectSetI") == 0);
+    CHECK(strcmp(object_getClassName(mutable), "__NSSetM") == 0);
+    CHECK(strcmp(object_getClassName(of_cf(objects, 1)), "__NSCFSet") == 0);
+    CHECK(strcmp(object_getClassName(with_objects(objects, 3)), "__NSSetI") == 0);
+    CHECK([NSSet set] == [NSSet set] && [[NSSet alloc] init] == [NSSet set]);
+    CHECK([[[NSMutableSet set] copy] autorelease] == [NSSet set]);
+    CHECK([[NSSet setWithObjects:@"a", @"b", @"a", nil] count] == 2);
+    CHECK([[[[NSSet alloc] initWithObjects:@"a", @"b", nil] autorelease] count] == 2);
+    CHECK(holds([NSSet setWithSet:mutable], objects, 3));
+    CHECK(holds([NSMutableSet setWithArray:@[ @"a", @"b", @"c" ]], objects, 3));
+    CHECK([[NSMutableSet setWithCapacity:100] count] == 0);
+    CHECK(object_getClass([ProbeSet setWithSet:mutable]) == [ProbeSet class]);
+    CHECK(object_getClass([ProbeMutableSet setWithObject:@"a"]) == [ProbeMutableSet class]);
+    CHECK(class_getSuperclass([NSMutableSet class]) == [NSSet class]);
+    /* The names are documented and the texts assumed. */
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSSetM addObject:]: object cannot be nil",
+                 [mutable addObject:nothing]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSSetM removeObject:]: object cannot be nil",
+                 [mutable removeObject:nothing]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSPlaceholderSet initWithObjects:count:]: attempt to "
+        "insert nil object from objects[1]",
+        (void)[NSSet setWithObjects:holes count:2]);
+    CHECK_RAISES(
+        "NSInternalInconsistencyException: -[__NSCFSet addObject:]: mutating method sent to "
+        "immutable object",
+        [(NSMutableSet *)of_cf((id const[]){@"a"}, 1) addObject:@"b"]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSSet member:]: method only defined for abstract "
+        "class.  Define -[ProbeBareSet member:]!",
+        (void)[[[[ProbeBareSet alloc] init] autorelease] member:@"a"]);
+    CHECK_RAISES(
+        "NSGenericException: *** Collection <__NSSetM: %p> was mutated while being enumerated.",
+        for (id each in mutable)[mutable removeObject:each]);
+    CHECK_RAISES(
+        "NSGenericException: *** Collection <__NSSetM: %p> was mutated while being enumerated.",
+        [mutable enumerateObjectsUsingBlock:^(id each, BOOL *stop) {
+          (void)stop;
+          [mutable addObject:[each stringByAppendingString:@"x"]];
+        }]);
+    /* Measured. */
+    CHECK(same_text([[NSSet setWithObject:@"x"] description], @"{(\n    x\n)}"));
+    CHECK(same_text([[NSSet set] descriptionWithLocale:nil], @"{(\n)}"));
+    CHECK(![[NSSet set] isEqual:@[]] && ![[NSSet set] isEqual:nothing]);
 }
 
 static void releasing(void)

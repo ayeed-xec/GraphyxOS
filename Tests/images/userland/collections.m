@@ -12,6 +12,7 @@
 
 _Atomic long living;
 void (^on_dealloc)(Item *item);
+void (^on_equal)(Item *item);
 
 @implementation Item
 
@@ -48,7 +49,12 @@ void (^on_dealloc)(Item *item);
 
 - (BOOL)isEqual:(id)other
 {
-    return [other isKindOfClass:[Item class]] && ((Item *)other)->_value == _value;
+    /* What it calls may let go of both. */
+    BOOL const equal = [other isKindOfClass:[Item class]] && ((Item *)other)->_value == _value;
+
+    if (on_equal != nil)
+        on_equal(self);
+    return equal;
 }
 
 /* Many values with one hash, so that a table has chains. */
@@ -500,18 +506,14 @@ static NSString *without_addresses(NSString *text)
     return result;
 }
 
-int raises_all(const struct raise *rows, size_t count)
+int raises(const char *want, void (^body)(void))
 {
-    int wrong = 0;
+    NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+    int const right =
+        same_text(without_addresses(raised(body)), [NSString stringWithUTF8String:want]);
 
-    for (size_t i = 0; i < count; i++) {
-        NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
-
-        wrong += !same_text(without_addresses(raised(rows[i].body)),
-                            [NSString stringWithUTF8String:rows[i].want]);
-        [pool drain];
-    }
-    return wrong == 0;
+    [pool drain];
+    return right;
 }
 
 NSComparisonResult (^by_value(void))(id, id)
@@ -521,30 +523,72 @@ NSComparisonResult (^by_value(void))(id, id)
     } copy] autorelease];
 }
 
-int main(void)
-{
-    static const struct {
-        const char *name;
-        struct tally (*run)(void);
-    } parts[] = {{"arrays", array_checks}, {"dictionaries", dictionary_checks},
-                 {"sets", set_checks},     {"ordered sets", ordered_checks},
-                 {"data", data_checks},    {"bridge", bridge_checks},
-                 {"memory", memory_checks}};
+static const struct {
+    const char *name;
+    struct tally (*run)(void);
+} parts[] = {{"arrays", array_checks},       {"dictionaries", dictionary_checks},
+             {"sets", set_checks},           {"ordered sets", ordered_checks},
+             {"data", data_checks},          {"bridge", bridge_checks},
+             {"callbacks", callback_checks}, {"memory", memory_checks}};
 
+static void run(size_t i)
+{
+    NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+    struct tally const part = parts[i].run();
+
+    checks += part.checks;
+    failures += part.failures;
+    [pool drain];
+    /* Every object that a part made is gone. */
+    CHECK(living == 0);
+    if (living != 0)
+        printf("%s: %ld objects are left\n", parts[i].name, (long)living);
+    living = 0;
+}
+
+/* The blocks that malloc() has given out: the storage of a collection is no object to count. */
+static long blocks_in_use(void)
+{
+    malloc_statistics_t statistics;
+
+    malloc_zone_statistics(NULL, &statistics);
+    return (long)statistics.blocks_in_use;
+}
+
+int main(int argc, char **argv)
+{
+    /* malloc() overwrites what is freed, so that whoever still reads it finds no object there. */
+    char *const environment[] = {"MallocScribble=1", NULL};
+    int status;
+
+    (void)argc;
     setvbuf(stdout, NULL, _IOLBF, 0);
     for (size_t i = 0; i < COUNT_OF(parts); i++) {
-        NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
-        struct tally const part = parts[i].run();
+        int const before = checks;
 
-        checks += part.checks;
-        failures += part.failures;
-        [pool drain];
-        printf("collections: %s: %d checks\n", parts[i].name, part.checks);
-        /* Every object that a part made is gone. */
-        CHECK(living == 0);
-        if (living != 0)
-            printf("%s: %ld objects are left\n", parts[i].name, (long)living);
-        living = 0;
+        run(i);
+        printf("collections: %s: %d checks\n", parts[i].name, checks - before);
     }
-    return finish("collections");
+    if (getenv("MallocScribble") != NULL) {
+        /* The first time also fills the caches of the runtime. */
+        for (size_t i = 0; i < COUNT_OF(parts); i++) {
+            long const before = blocks_in_use();
+            long left;
+
+            run(i);
+            left = blocks_in_use() - before;
+            CHECK(left <= 0);
+            if (left > 0)
+                printf("%s: %ld blocks of memory are left\n", parts[i].name, left);
+        }
+        return finish("collections, freed memory overwritten");
+    }
+    status = finish("collections");
+    if (status == 0) {
+        fflush(stdout);
+        execve(argv[0], argv, environment);
+        printf("collections: execve: %s\n", strerror(errno));
+        status = 1;
+    }
+    return status;
 }

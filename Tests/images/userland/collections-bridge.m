@@ -475,6 +475,31 @@ static void other_values(void)
     CHECK([(NSArray *)plain count] == 3);
     CFArrayAppendArray(changed, plain, CFRangeMake(0, 3));
     CHECK(CFArrayGetCount(changed) == 3);
+
+    /* No method may send a message to one of the numbers. */
+    NSArray *const three = @[ @"a", @"b", @"c" ];
+    NSMutableArray *const mutable = (NSMutableArray *)changed;
+    CFMutableArrayRef const again = (CFMutableArrayRef)[(NSArray *)plain mutableCopy];
+
+    CHECK([(NSArray *)plain isEqual:(NSArray *)changed]);
+    CHECK([(NSArray *)plain isEqualToArray:(NSArray *)changed]);
+    CHECK(CFEqual(plain, changed) && CFEqual(changed, plain));
+    CHECK(![three isEqual:(NSArray *)plain] && ![three isEqualToArray:(NSArray *)plain]);
+    CHECK(![(NSArray *)plain isEqual:three] && ![(NSArray *)plain isEqualToArray:three]);
+    CHECK(!CFEqual(plain, three) && !CFEqual(three, plain));
+    CHECK(![(NSArray *)plain isEqual:[[three mutableCopy] autorelease]]);
+    CHECK(![[[three mutableCopy] autorelease] isEqual:(NSArray *)plain]);
+    CHECK(![(NSArray *)plain isEqual:(id) @"x"] && ![(NSArray *)plain isEqual:(id)nil]);
+    CHECK([[@[ (NSArray *)plain ] description] length] > 0);
+    CHECK([(NSArray *)plain indexOfObject:(id)(uintptr_t)2] == 2);
+    CHECK([(NSArray *)plain indexOfObject:(id)(uintptr_t)3
+                                  inRange:NSMakeRange(1, 2)] == NSNotFound);
+    CHECK(CFArrayGetCount(again) == 3 && CFArrayGetValueAtIndex(again, 2) == (void *)2);
+    [(NSMutableArray *)again removeObject:(id)(uintptr_t)1];
+    CHECK(CFArrayGetCount(again) == 2 && CFArrayGetValueAtIndex(again, 1) == (void *)2);
+    [mutable removeObject:(id)(uintptr_t)2 inRange:NSMakeRange(0, 2)];
+    CHECK(CFArrayGetCount(changed) == 3);
+    CFRelease(again);
     CFRelease(changed);
     CFRelease(copy);
     CFRelease(plain);

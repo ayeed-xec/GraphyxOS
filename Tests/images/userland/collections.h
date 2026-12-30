@@ -22,6 +22,8 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <Foundation/Foundation.h>
+#include <errno.h>
+#include <malloc/malloc.h>
 #include <objc/runtime.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -47,6 +49,7 @@ struct tally set_checks(void);
 struct tally ordered_checks(void);
 struct tally data_checks(void);
 struct tally bridge_checks(void);
+struct tally callback_checks(void);
 struct tally memory_checks(void);
 
 #define COUNT_OF(list) (sizeof(list) / sizeof((list)[0]))
@@ -61,8 +64,9 @@ struct tally memory_checks(void);
 @end
 
 extern _Atomic long living;
-/* What the last comparison, hash or -dealloc of an Item is to do besides. */
+/* What -dealloc and -isEqual: of an Item do besides. */
 extern void (^on_dealloc)(Item *item);
+extern void (^on_equal)(Item *item);
 
 /* Classes of a program's own, each with only what its public class asks for. */
 @interface ProbeArray : NSArray {
@@ -131,12 +135,14 @@ NSString *raised(void (^body)(void));
 /* Whether the two are equal; it prints them when they are not. */
 int same_text(NSString *got, NSString *want);
 
-/* A table row: what the block raises. A %p in the text stands for any address. */
-struct raise {
-    const char *want;
-    void (^body)(void);
-};
-int raises_all(const struct raise *rows, size_t count);
+/* Whether the block raises this. A %p in the text stands for any address. */
+int raises(const char *want, void (^body)(void));
+
+/* A check that the code raises `want`. */
+#define CHECK_RAISES(want, ...)                                                                    \
+    CHECK(raises(want, ^{                                                                          \
+      __VA_ARGS__;                                                                                 \
+    }))
 
 NSComparisonResult (^by_value(void))(id, id);
 

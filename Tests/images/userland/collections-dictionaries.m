@@ -476,76 +476,47 @@ static void mistakes(void)
     NSMutableDictionary *const mutable = [[two mutableCopy] autorelease];
     id const nothing = nil, hole[] = {@"a", nil}, full[] = {@"a", @"b"};
     id const *const holes = hole, *const fulls = full;
-    struct raise const rows[] = {
-        /* The names are documented and the texts assumed. */
-        {"NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKey:]: object cannot be "
-         "nil (key: k)",
-         ^{
-             [mutable setObject:nothing forKey:@"k"];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKey:]: key cannot be nil", ^{
-       [mutable setObject:@"o" forKey:nothing];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKeyedSubscript:]: key "
-   "cannot be nil",
-   ^{
-       mutable[(id _Nonnull)nothing] = @"o";
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSDictionaryM removeObjectForKey:]: key cannot be "
-   "nil",
-   ^{
-       [mutable removeObjectForKey:nothing];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSPlaceholderDictionary "
-   "initWithObjects:forKeys:count:]: attempt to insert nil object from objects[1]",
-   ^{
-       (void)[NSDictionary dictionaryWithObjects:holes forKeys:fulls count:2];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSPlaceholderDictionary "
-   "initWithObjects:forKeys:count:]: attempt to insert nil key from keys[1]",
-   ^{
-       (void)[NSDictionary dictionaryWithObjects:fulls forKeys:holes count:2];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSDictionary initWithObjects:forKeys:]: "
-   "count of objects (1) differs from count of keys (2)",
-   ^{
-       (void)[NSDictionary dictionaryWithObjects:@[ @"1" ] forKeys:@[ @"a", @"b" ]];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSDictionaryI "
-   "enumerateKeysAndObjectsWithOptions:usingBlock:]: "
-   "block cannot be nil",
-   ^{
-       [two enumerateKeysAndObjectsUsingBlock:nothing];
-}
-}
-, {"NSInternalInconsistencyException: -[__NSCFDictionary setObject:forKey:]: mutating method "
-   "sent to immutable object",
-   ^{
-       [(NSMutableDictionary *)of_cf((id const[]){@"a"}, (id const[]){@"1"}, 1) setObject:@"x"
-                                                                                   forKey:@"a"];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSDictionary count]: method only defined for abstract "
-   "class.  Define -[ProbeBareDictionary count]!",
-   ^{
-       (void)[[[[ProbeBareDictionary alloc] init] autorelease] count];
-}
-}
-,
-}
-;
-
-CHECK(raises_all(rows, COUNT_OF(rows)));
-CHECK([mutable isEqual:two]);
-[mutable removeObjectForKey:@"missing"];
-CHECK([mutable isEqual:two] && ![two isEqual:@"a"] && ![two isEqual:nothing]);
+    /* The names are documented and the texts assumed. */
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKey:]: object cannot be "
+        "nil (key: k)",
+        [mutable setObject:nothing forKey:@"k"]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKey:]: key cannot be nil",
+        [mutable setObject:@"o" forKey:nothing]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSDictionaryM setObject:forKeyedSubscript:]: key "
+        "cannot be nil",
+        mutable[(id _Nonnull)nothing] = @"o");
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSDictionaryM removeObjectForKey:]: key cannot be "
+        "nil",
+        [mutable removeObjectForKey:nothing]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSPlaceholderDictionary "
+                 "initWithObjects:forKeys:count:]: attempt to insert nil object from objects[1]",
+                 (void)[NSDictionary dictionaryWithObjects:holes forKeys:fulls count:2]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSPlaceholderDictionary "
+                 "initWithObjects:forKeys:count:]: attempt to insert nil key from keys[1]",
+                 (void)[NSDictionary dictionaryWithObjects:fulls forKeys:holes count:2]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[NSDictionary initWithObjects:forKeys:]: "
+                 "count of objects (1) differs from count of keys (2)",
+                 (void)[NSDictionary dictionaryWithObjects:@[ @"1" ] forKeys:@[ @"a", @"b" ]]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[__NSDictionaryI "
+                 "enumerateKeysAndObjectsWithOptions:usingBlock:]: "
+                 "block cannot be nil",
+                 [two enumerateKeysAndObjectsUsingBlock:nothing]);
+    CHECK_RAISES(
+        "NSInternalInconsistencyException: -[__NSCFDictionary setObject:forKey:]: mutating method "
+        "sent to immutable object",
+        [(NSMutableDictionary *)of_cf((id const[]){@"a"}, (id const[]){@"1"}, 1) setObject:@"x"
+                                                                                    forKey:@"a"]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSDictionary count]: method only defined for abstract "
+        "class.  Define -[ProbeBareDictionary count]!",
+        (void)[[[[ProbeBareDictionary alloc] init] autorelease] count]);
+    CHECK([mutable isEqual:two]);
+    [mutable removeObjectForKey:@"missing"];
+    CHECK([mutable isEqual:two] && ![two isEqual:@"a"] && ![two isEqual:nothing]);
 }
 
 static void during_enumeration(void)

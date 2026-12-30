@@ -131,6 +131,7 @@ for arch in "$@"; do
 		'^en0-denied: [0-9]+ checks, 0 failed$' \
 		'^init: en0-denied exited with 0$' \
 		'^collections: [0-9]+ checks, 0 failed$' \
+		'^collections, freed memory overwritten: [0-9]+ checks, 0 failed$' \
 		'^init: collections exited with 0$' \
 		'^init: 0 of 22 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'

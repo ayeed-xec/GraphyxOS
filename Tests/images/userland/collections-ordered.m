@@ -398,80 +398,62 @@ static void creating(void)
     NSMutableOrderedSet *const mutable = [NSMutableOrderedSet orderedSetWithArray:twice];
     NSOrderedSet *const set = [NSOrderedSet orderedSetWithArray:twice];
     id const nothing = nil;
-    struct raise const rows[] = {
-        /* The names are documented and the texts assumed. */
-        {"NSRangeException: *** -[__NSOrderedSetI objectAtIndex:]: index 3 beyond bounds [0 .. 2]",
-         ^{
-             (void)[set objectAtIndex:3];
-}
-}
-, {"NSRangeException: *** -[__NSOrderedSetM insertObject:atIndex:]: index 4 beyond bounds "
-   "[0 .. 2]",
-   ^{
-       [mutable insertObject:@"x" atIndex:4];
-}
-}
-, {"NSInvalidArgumentException: *** -[__NSOrderedSetM insertObject:atIndex:]: object cannot "
-   "be nil",
-   ^{
-       [mutable insertObject:nothing atIndex:0];
-}
-}
-, {"NSRangeException: *** -[__NSOrderedSetM removeObjectAtIndex:]: index 3 beyond bounds "
-   "[0 .. 2]",
-   ^{
-       [mutable removeObjectAtIndex:3];
-}
-}
-, {"NSInvalidArgumentException: *** -[NSOrderedSet count]: method only defined for abstract "
-   "class.  Define -[ProbeBareOrderedSet count]!",
-   ^{
-       (void)[[[[ProbeBareOrderedSet alloc] init] autorelease] count];
-}
-}
-, {"NSGenericException: *** Collection <__NSOrderedSetM: %p> was mutated while being "
-   "enumerated.",
-   ^{
-       for (id each in mutable)[mutable removeObject:each];
-}
-}
-,
-}
-;
 
-CHECK(holds(set, objects, 3) && holds(mutable, objects, 3));
-CHECK(raises_all(rows, COUNT_OF(rows)));
-CHECK(strcmp(object_getClassName(set), "__NSOrderedSetI") == 0);
-CHECK(strcmp(object_getClassName(mutable), "__NSOrderedSetM") == 0);
-CHECK(holds([NSOrderedSet orderedSetWithObjects:@"a", @"b", @"c", nil], objects, 3));
-CHECK(holds([[[NSOrderedSet alloc] initWithObjects:@"a", nil] autorelease], objects, 1));
-CHECK(holds([NSOrderedSet orderedSetWithObject:@"a"], objects, 1));
-CHECK(holds([[[NSMutableOrderedSet alloc] initWithObject:@"a"] autorelease], objects, 1));
-CHECK(holds([NSOrderedSet orderedSetWithOrderedSet:set], objects, 3));
-CHECK(holds([NSOrderedSet orderedSetWithOrderedSet:set range:NSMakeRange(1, 2) copyItems:NO],
-            objects + 1, 2));
-CHECK(holds([NSOrderedSet orderedSetWithArray:twice range:NSMakeRange(0, 3) copyItems:NO], objects,
-            2));
-CHECK(holds([[[NSOrderedSet alloc] initWithArray:twice range:NSMakeRange(1, 1)
-                                       copyItems:YES] autorelease],
-            objects + 1, 1));
-CHECK([[NSOrderedSet orderedSetWithSet:[NSSet setWithArray:twice]] count] == 3);
-CHECK([[NSOrderedSet orderedSetWithSet:[NSSet setWithArray:twice] copyItems:YES] count] == 3);
-CHECK([[[[NSOrderedSet alloc] initWithSet:[NSSet set]] autorelease] count] == 0);
-CHECK([[NSMutableOrderedSet orderedSetWithCapacity:9] count] == 0);
-CHECK([[NSOrderedSet orderedSet] count] == 0);
-CHECK([[[set copy] autorelease] isEqual:set] && ![set isEqual:@[]] && ![set isEqual:nothing]);
-CHECK(object_getClass([ProbeOrderedSet orderedSetWithArray:twice]) == [ProbeOrderedSet class]);
-CHECK(object_getClass([ProbeMutableOrderedSet orderedSetWithArray:twice]) ==
-      [ProbeMutableOrderedSet class]);
-CHECK([set indexOfObject:@"b"
-            inSortedRange:NSMakeRange(0, 3)
-                  options:NSBinarySearchingFirstEqual
-          usingComparator:^NSComparisonResult(id one, id two) {
-            return [(NSString *)one compare:two];
-          }] == 1);
-/* Assumed. */
-CHECK(same_text([set description], @"{(\n    a,\n    b,\n    c\n)}"));
+    CHECK(holds(set, objects, 3) && holds(mutable, objects, 3));
+    /* The names are documented and the texts assumed. */
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSOrderedSetI objectAtIndex:]: index 3 beyond bounds [0 .. 2]",
+        (void)[set objectAtIndex:3]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSOrderedSetM insertObject:atIndex:]: index 4 beyond bounds "
+        "[0 .. 2]",
+        [mutable insertObject:@"x" atIndex:4]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[__NSOrderedSetM insertObject:atIndex:]: object cannot "
+        "be nil",
+        [mutable insertObject:nothing atIndex:0]);
+    CHECK_RAISES(
+        "NSRangeException: *** -[__NSOrderedSetM removeObjectAtIndex:]: index 3 beyond bounds "
+        "[0 .. 2]",
+        [mutable removeObjectAtIndex:3]);
+    CHECK_RAISES(
+        "NSInvalidArgumentException: *** -[NSOrderedSet count]: method only defined for abstract "
+        "class.  Define -[ProbeBareOrderedSet count]!",
+        (void)[[[[ProbeBareOrderedSet alloc] init] autorelease] count]);
+    CHECK_RAISES("NSGenericException: *** Collection <__NSOrderedSetM: %p> was mutated while being "
+                 "enumerated.",
+                 for (id each in mutable)[mutable removeObject:each]);
+    CHECK(strcmp(object_getClassName(set), "__NSOrderedSetI") == 0);
+    CHECK(strcmp(object_getClassName(mutable), "__NSOrderedSetM") == 0);
+    CHECK(holds([NSOrderedSet orderedSetWithObjects:@"a", @"b", @"c", nil], objects, 3));
+    CHECK(holds([[[NSOrderedSet alloc] initWithObjects:@"a", nil] autorelease], objects, 1));
+    CHECK(holds([NSOrderedSet orderedSetWithObject:@"a"], objects, 1));
+    CHECK(holds([[[NSMutableOrderedSet alloc] initWithObject:@"a"] autorelease], objects, 1));
+    CHECK(holds([NSOrderedSet orderedSetWithOrderedSet:set], objects, 3));
+    CHECK(holds([NSOrderedSet orderedSetWithOrderedSet:set range:NSMakeRange(1, 2) copyItems:NO],
+                objects + 1, 2));
+    CHECK(holds([NSOrderedSet orderedSetWithArray:twice range:NSMakeRange(0, 3) copyItems:NO],
+                objects, 2));
+    CHECK(holds([[[NSOrderedSet alloc] initWithArray:twice range:NSMakeRange(1, 1)
+                                           copyItems:YES] autorelease],
+                objects + 1, 1));
+    CHECK([[NSOrderedSet orderedSetWithSet:[NSSet setWithArray:twice]] count] == 3);
+    CHECK([[NSOrderedSet orderedSetWithSet:[NSSet setWithArray:twice] copyItems:YES] count] == 3);
+    CHECK([[[[NSOrderedSet alloc] initWithSet:[NSSet set]] autorelease] count] == 0);
+    CHECK([[NSMutableOrderedSet orderedSetWithCapacity:9] count] == 0);
+    CHECK([[NSOrderedSet orderedSet] count] == 0);
+    CHECK([[[set copy] autorelease] isEqual:set] && ![set isEqual:@[]] && ![set isEqual:nothing]);
+    CHECK(object_getClass([ProbeOrderedSet orderedSetWithArray:twice]) == [ProbeOrderedSet class]);
+    CHECK(object_getClass([ProbeMutableOrderedSet orderedSetWithArray:twice]) ==
+          [ProbeMutableOrderedSet class]);
+    CHECK([set indexOfObject:@"b"
+                inSortedRange:NSMakeRange(0, 3)
+                      options:NSBinarySearchingFirstEqual
+              usingComparator:^NSComparisonResult(id one, id two) {
+                return [(NSString *)one compare:two];
+              }] == 1);
+    /* Assumed. */
+    CHECK(same_text([set description], @"{(\n    a,\n    b,\n    c\n)}"));
 }
 
 static void releasing(void)
