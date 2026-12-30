@@ -1074,7 +1074,8 @@ int apfs_txn_delete_object(struct apfs_txn *t, uint64_t oid)
     return rc;
 }
 
-int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint32_t *index)
+int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint64_t takes,
+                        uint32_t *index)
 {
     struct apfs_writer *w;
     struct apfs_sm_counts c;
@@ -1105,7 +1106,9 @@ int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint
     if (used > blocks || blocks - used > c.content_free ||
         reserve > c.content_free - (blocks - used))
         return APFS_ERR_NOSPACE;
-    apfs_spaceman_set_volume_reserve(w->sm, blocks + reserve, used);
+    /* What the volume has counts as taken from its reserve first. */
+    apfs_spaceman_set_volume_reserve(w->sm, blocks + reserve,
+                                     used + (takes < reserve ? takes : reserve));
     apfs_put_le64(t->sb + SB(nx_fs_oid) + 8u * i, oid);
     *index = i;
     return APFS_ERR_OK;

@@ -25,7 +25,6 @@ struct apfs_spaceman;
 #define APFS_SM_FLOOR_DIV 64u
 /* A pool block freed in transaction F is reusable from F + 2. */
 #define APFS_SM_POOL_HOLD 2u
-#define APFS_SM_LEAF_RECORDS 142u
 #define APFS_SM_QUEUE_NODES_MAX 512u
 #define APFS_SM_CLEAN_BITMAPS 256u
 

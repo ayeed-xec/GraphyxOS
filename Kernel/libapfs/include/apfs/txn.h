@@ -87,10 +87,11 @@ int apfs_txn_set_object(struct apfs_txn *t, uint64_t oid, uint32_t size, const v
 int apfs_txn_delete_object(struct apfs_txn *t, uint64_t oid);
 
 /* Enters a volume, whose superblock is the virtual object oid, in the container superblock, and
- * sets blocks aside that no other volume may have. *index is the place that it got. Fails with
- * APFS_ERR_OVERFLOW when every place is taken, and with APFS_ERR_NOSPACE when the blocks that are
- * free do not cover all that is set aside. */
-int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint32_t *index);
+ * sets blocks aside that no other volume may have; the volume itself takes some at once. *index is
+ * the place that it got. Fails with APFS_ERR_OVERFLOW when every place is taken, and with
+ * APFS_ERR_NOSPACE when the blocks that are free do not cover all that is set aside. */
+int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint64_t takes,
+                        uint32_t *index);
 
 /* The store for the nodes of physical trees, such as those of object maps. Valid until the
  * transaction ends. */

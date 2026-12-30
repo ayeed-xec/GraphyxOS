@@ -269,6 +269,7 @@ int apfs_sm_geometry(uint32_t block_size, uint64_t blocks, struct apfs_sm_geom *
     uint64_t s;
     uint64_t gib;
     uint64_t records;
+    uint64_t per_leaf;
     uint64_t bytes;
     uint64_t sm_bytes;
 
@@ -310,8 +311,9 @@ int apfs_sm_geometry(uint32_t block_size, uint64_t blocks, struct apfs_sm_geom *
     geom->pool_blocks = pool;
     geom->pool_bitmap_blocks = (uint32_t)s;
     geom->pool_bitmap_slots = (uint32_t)s * APFS_SM_POOL_BITMAP_SLOTS;
-    geom->pool_node_limit = queue_nodes(pool, (uint64_t)APFS_SM_LEAF_RECORDS * 8u);
-    geom->main_node_limit = queue_nodes(blocks, (uint64_t)APFS_SM_LEAF_RECORDS * records);
+    per_leaf = queue_node_records(block_size - 56u - 40u); /* 142 for blocks of 4096 bytes */
+    geom->pool_node_limit = queue_nodes(pool, per_leaf * 8u);
+    geom->main_node_limit = queue_nodes(blocks, per_leaf * records);
     geom->sm_bytes = (uint32_t)sm_bytes;
     return APFS_ERR_OK;
 }

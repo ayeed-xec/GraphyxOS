@@ -151,9 +151,10 @@ static const struct geom_row g_rows[] = {
     {"7TiB", 4096, 1879048192ull, 57344, 456, 0, 173400, 6, 153, 512, 8192},
     {"8TiB", 4096, 2147483648ull, 65536, 521, 2, 198177, 7, 175, 512, 4096},
     {"16TiB", 4096, 4294967296ull, 131072, 1041, 3, 396348, 13, 349, 512, 4096},
-    /* The space manager object occupies one block when the fields fit. */
-    {"16MiB/8K", 8192, 16384ull, 1, 1, 0, 6, 1, 1, 4, 8192},
-    {"1GiB/64K", 65536, 16384ull, 1, 1, 0, 6, 1, 1, 8, 65536},
+    /* Other block sizes, from probes Q.1. A larger node has more records of a queue. */
+    {"64MiB/8K", 8192, 8192ull, 1, 1, 0, 6, 1, 1, 1, 8192},
+    {"64MiB/16K", 16384, 4096ull, 1, 1, 0, 6, 1, 1, 1, 16384},
+    {"64MiB/64K", 65536, 1024ull, 1, 1, 0, 6, 1, 1, 1, 65536},
 };
 
 static void test_geometry(void)

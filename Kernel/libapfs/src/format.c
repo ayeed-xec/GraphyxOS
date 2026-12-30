@@ -6,9 +6,10 @@
 
 #include "mem.h"
 
-#define CHECKPOINTS 4u              /* that the two rings have room for */
-#define VOLUME_TREES 8u             /* structures of a volume that a checkpoint may have to hold */
-#define VOLUME_NODES 8u             /* the most blocks of one of them */
+#define CHECKPOINTS 4u       /* that the two rings have room for */
+#define VOLUME_TREES 8u      /* structures of a volume that a checkpoint may have to hold */
+#define NEW_VOLUME_BLOCKS 5u /* the object map, its tree, and the three trees of the volume */
+#define VOLUME_NODES 8u      /* the most blocks of one of them */
 #define VOLUME_BYTES (512ull << 20) /* one volume for each */
 #define SMALLEST_BYTES (1ull << 20)
 
@@ -217,8 +218,7 @@ static void put_superblock(uint8_t *b, uint32_t bs, const struct apfs_volume_opt
                                                          : APFS_INCOMPAT_CASE_INSENSITIVE);
     apfs_put_le64(b + V(apfs_fs_reserve_block_count), o->reserve);
     apfs_put_le64(b + V(apfs_fs_quota_block_count), o->quota);
-    /* The object map, its tree, and the three trees of the volume. */
-    apfs_put_le64(b + V(apfs_fs_alloc_count), 5u);
+    apfs_put_le64(b + V(apfs_fs_alloc_count), NEW_VOLUME_BLOCKS);
     apfs_copy(b + V(apfs_meta_crypto), no_protection, sizeof(no_protection));
     apfs_put_le32(b + V(apfs_root_tree_type), APFS_OBJ_VIRTUAL | APFS_TYPE_BTREE);
     apfs_put_le32(b + V(apfs_extentref_tree_type), APFS_OBJ_PHYSICAL | APFS_TYPE_BTREE);
@@ -265,7 +265,7 @@ int apfs_volume_create(struct apfs_txn *t, const struct apfs_volume_options *o, 
     apfs_zero(&v, sizeof(v));
     rc = apfs_txn_new_oid(t, &oid);
     if (rc == APFS_ERR_OK)
-        rc = apfs_txn_add_volume(t, oid, o->reserve, index);
+        rc = apfs_txn_add_volume(t, oid, o->reserve, NEW_VOLUME_BLOCKS, index);
     if (rc == APFS_ERR_OK)
         rc = make_trees(t, host, bs, o, &v);
     if (rc == APFS_ERR_OK) {
