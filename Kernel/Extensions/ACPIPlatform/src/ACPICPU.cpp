@@ -13,6 +13,7 @@
 extern "C" kern_return_t ml_processor_register(cpu_id_t cpu_id, uint32_t lapic_id,
                                                processor_t *processor_out, boolean_t boot_cpu,
                                                boolean_t start);
+extern "C" boolean_t ml_set_interrupts_enabled(boolean_t enable);
 
 #define super IOCPU
 OSDefineMetaClassAndStructors(ACPICPU, IOCPU);
@@ -70,14 +71,24 @@ void ACPICPU::initCPU(bool boot)
     IOLog("ACPICPU: cpu %u apic %u up\n", (unsigned)getCPUNumber(), _apicID);
 }
 
+/*
+ * xnu calls these on every processor it has started (kdp parking during a
+ * panic, and cpu_halt on shutdown). A started processor is already running
+ * xnu, so stopping it in place with interrupts off is all the platform has
+ * to do; there is no firmware call to unplug a CPU on x86.
+ */
 void ACPICPU::quiesceCPU(void)
 {
-    panic("ACPICPU: CPU sleep is unsupported");
+    ml_set_interrupts_enabled(FALSE);
+    for (;;)
+        __asm__ volatile("cli; hlt" ::: "memory");
 }
 
 void ACPICPU::haltCPU(void)
 {
-    panic("ACPICPU: CPU sleep is unsupported");
+    ml_set_interrupts_enabled(FALSE);
+    for (;;)
+        __asm__ volatile("cli; hlt" ::: "memory");
 }
 
 kern_return_t ACPICPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
