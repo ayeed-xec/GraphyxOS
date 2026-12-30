@@ -114,11 +114,13 @@ static bool messages_equal(const struct ws_message *a, const struct ws_message *
         return a->u.hello.version_min == b->u.hello.version_min &&
                a->u.hello.version_max == b->u.hello.version_max &&
                a->u.hello.former_epoch == b->u.hello.former_epoch &&
-               a->u.hello.former_client == b->u.hello.former_client;
+               a->u.hello.former_client == b->u.hello.former_client &&
+               memcmp(a->u.hello.former_token, b->u.hello.former_token, WS_WIRE_TOKEN_SIZE) == 0;
     case WS_MSG_WELCOME:
         return a->u.welcome.version == b->u.welcome.version &&
                a->u.welcome.client == b->u.welcome.client &&
-               a->u.welcome.epoch == b->u.welcome.epoch;
+               a->u.welcome.epoch == b->u.welcome.epoch &&
+               memcmp(a->u.welcome.token, b->u.welcome.token, WS_WIRE_TOKEN_SIZE) == 0;
     case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
@@ -221,6 +223,8 @@ static void make_header_only(struct ws_message *m, uint16_t type, uint32_t seria
 
 static void make_messages(struct ws_message *m)
 {
+    unsigned i;
+
     memset(m, 0, sizeof(*m) * 21u);
     m[0].type = WS_MSG_HELLO;
     m[0].serial = 0x10203040;
@@ -228,6 +232,8 @@ static void make_messages(struct ws_message *m)
     m[0].u.hello.version_max = 9;
     m[0].u.hello.former_epoch = 0x11223344;
     m[0].u.hello.former_client = 0x55667788;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m[0].u.hello.former_token[i] = (uint8_t)(0x10 + i);
 
     make_header_only(&m[1], WS_MSG_CREATE_WINDOW, 0x10203041);
 
@@ -277,6 +283,8 @@ static void make_messages(struct ws_message *m)
     m[11].u.welcome.version = WS_WIRE_VERSION;
     m[11].u.welcome.client = 0x809;
     m[11].u.welcome.epoch = 0x90A;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m[11].u.welcome.token[i] = (uint8_t)(0xE0 + i);
 
     m[12].type = WS_MSG_REPLY;
     m[12].serial = 0x1020304C;
@@ -355,22 +363,25 @@ static void make_messages(struct ws_message *m)
 
 static void test_hand_bytes(void)
 {
-    // HELLO, 28 bytes, written by hand from the table in ws_wire.c.
-    static const uint8_t hello_bytes[28] = {
+    // HELLO, 60 bytes, written by hand from the table in ws_wire.c.
+    static const uint8_t hello_bytes[60] = {
         0x57, 0x53, 0x56, 0x31, //  0 magic "WSV1"
-        0x01, 0x00,             //  4 version 1
+        0x02, 0x00,             //  4 version 2
         0x01, 0x00,             //  6 type HELLO
-        0x1c, 0x00, 0x00, 0x00, //  8 length 28
+        0x3c, 0x00, 0x00, 0x00, //  8 length 60
         0x44, 0x33, 0x22, 0x11, // 12 serial 0x11223344
         0x01, 0x00,             // 16 version_min 1
         0x03, 0x00,             // 18 version_max 3
         0xd4, 0xc3, 0xb2, 0xa1, // 20 former_epoch 0xA1B2C3D4
-        0x88, 0x77, 0x66, 0x55  // 24 former_client 0x55667788
+        0x88, 0x77, 0x66, 0x55, // 24 former_client 0x55667788
+        0xe1, 0xe2, 0xe3, 0xe4, // 28 former_token, 32 bytes
+        0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2,
+        0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff, 0x00
     };
     // COMMIT of two changes: SET_BOUNDS and SET_SURFACE, 100 bytes.
     static const uint8_t commit_bytes[100] = {
         0x57, 0x53, 0x56, 0x31, //   0 magic
-        0x01, 0x00,             //   4 version 1
+        0x02, 0x00,             //   4 version 2
         0x04, 0x00,             //   6 type COMMIT
         0x64, 0x00, 0x00, 0x00, //   8 length 100
         0xef, 0xbe, 0xad, 0xde, //  12 serial 0xDEADBEEF
@@ -405,6 +416,7 @@ static void test_hand_bytes(void)
     uint8_t buf[128];
     size_t len;
     size_t off;
+    size_t i;
 
     memset(&m, 0, sizeof(m));
     m.type = WS_MSG_HELLO;
@@ -413,6 +425,8 @@ static void test_hand_bytes(void)
     m.u.hello.version_max = 3;
     m.u.hello.former_epoch = 0xA1B2C3D4;
     m.u.hello.former_client = 0x55667788;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m.u.hello.former_token[i] = 0xE1 + (uint8_t)i;
     len = ws_wire_encode(&m, buf, sizeof(buf));
     CHECK(len == sizeof(hello_bytes));
     CHECK(memcmp(buf, hello_bytes, sizeof(hello_bytes)) == 0);
@@ -541,14 +555,14 @@ static void test_roundtrip_all_types(void)
     m[15].u.visibility.visible = 0;
     roundtrip_message(&m[15]);
 
-    // Header version is 1 for every message.
+    // Header version is 2 for every message.
     make_messages(m);
-    CHECK(ws_wire_encode(&m[0], buf, sizeof(buf)) == 28);
-    CHECK(buf[4] == 1 && buf[5] == 0);
-    CHECK(ws_wire_encode(&m[11], buf, sizeof(buf)) == 28);
-    CHECK(buf[4] == 1 && buf[5] == 0);
+    CHECK(ws_wire_encode(&m[0], buf, sizeof(buf)) == 60);
+    CHECK(buf[4] == 2 && buf[5] == 0);
+    CHECK(ws_wire_encode(&m[11], buf, sizeof(buf)) == 60);
+    CHECK(buf[4] == 2 && buf[5] == 0);
     CHECK(ws_wire_encode(&m[12], buf, sizeof(buf)) == 24);
-    CHECK(buf[4] == 1 && buf[5] == 0);
+    CHECK(buf[4] == 2 && buf[5] == 0);
     // Serial order and serial 0 are not checked by the wire.
     memset(&out, 0, sizeof(out));
     CHECK(ws_wire_decode(buf, 24, &out) == WS_OK);
@@ -806,13 +820,23 @@ static void test_unused_bytes(void)
     m.u.welcome.version = WS_WIRE_VERSION;
     m.u.welcome.client = 2;
     m.u.welcome.epoch = 3;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m.u.welcome.token[i] = (uint8_t)(0xA0 + i);
     len = ws_wire_encode(&m, buf, sizeof(buf));
-    CHECK(len == 28);
+    CHECK(len == 60);
     CHECK(buf[18] == 0 && buf[19] == 0);
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        CHECK(buf[28 + i] == 0xA0 + i);
     for (off = 18; off < 20; off++) {
         memcpy(copy, buf, len);
         copy[off] = 1;
         expect_invalid(copy, len);
+    }
+    // A WELCOME's token is opaque bytes: every value decodes, nothing is canonical.
+    for (off = 28; off < 60; off++) {
+        memcpy(copy, buf, len);
+        copy[off] ^= 0x01;
+        CHECK(ws_wire_decode(copy, len, &m) == WS_OK);
     }
 
     memset(&m, 0, sizeof(m));
@@ -969,10 +993,12 @@ static void test_limits(void)
 
 static void test_header_checks(void)
 {
-    static const uint8_t hello_bytes[28] = {
-        0x57, 0x53, 0x56, 0x31, 0x01, 0x00, 0x01, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x44, 0x33,
-        0x22, 0x11, 0x01, 0x00, 0x03, 0x00, 0xd4, 0xc3, 0xb2, 0xa1, 0x88, 0x77, 0x66, 0x55};
-    uint8_t buf[32];
+    static const uint8_t hello_bytes[60] = {
+        0x57, 0x53, 0x56, 0x31, 0x02, 0x00, 0x01, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x44, 0x33,
+        0x22, 0x11, 0x01, 0x00, 0x03, 0x00, 0xd4, 0xc3, 0xb2, 0xa1, 0x88, 0x77, 0x66, 0x55,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32};
+    uint8_t buf[80];
     size_t i;
 
     for (i = 0; i < 16; i++) {
@@ -981,25 +1007,36 @@ static void test_header_checks(void)
     }
     expect_status(hello_bytes, 15, WS_ERR_TRUNCATED);
 
-    memcpy(buf, hello_bytes, 28);
+    memcpy(buf, hello_bytes, 60);
     buf[0] ^= 1;
-    expect_invalid(buf, 28);
+    expect_invalid(buf, 60);
 
-    memcpy(buf, hello_bytes, 28);
-    t_put_u16(buf + 4, 2);
-    expect_status(buf, 28, WS_ERR_VERSION);
+    memcpy(buf, hello_bytes, 60);
+    t_put_u16(buf + 4, 3);
+    expect_status(buf, 60, WS_ERR_VERSION);
+    t_put_u16(buf + 4, 1);
+    expect_status(buf, 60, WS_ERR_VERSION);
     t_put_u16(buf + 4, 0);
-    expect_status(buf, 28, WS_ERR_VERSION);
+    expect_status(buf, 60, WS_ERR_VERSION);
 
     // Magic before version, version before limit, limit before truncated.
-    memcpy(buf, hello_bytes, 28);
+    memcpy(buf, hello_bytes, 60);
     buf[0] ^= 1;
-    t_put_u16(buf + 4, 2);
-    expect_invalid(buf, 28);
-    memcpy(buf, hello_bytes, 28);
-    t_put_u16(buf + 4, 2);
+    t_put_u16(buf + 4, 3);
+    expect_invalid(buf, 60);
+    memcpy(buf, hello_bytes, 60);
+    t_put_u16(buf + 4, 3);
     t_put_u32(buf + 8, 70000);
-    expect_status(buf, 28, WS_ERR_VERSION);
+    expect_status(buf, 60, WS_ERR_VERSION);
+
+    // The token and former_epoch go together, and the check sees the whole 60 bytes.
+    memcpy(buf, hello_bytes, 60);
+    memset(buf + 20, 0, 4); // former_epoch 0, token still set
+    expect_invalid(buf, 60);
+    memcpy(buf, hello_bytes, 60);
+    memset(buf + 28, 0, 32); // former_epoch set, token all zero
+    expect_invalid(buf, 60);
+    CHECK(ws_wire_decode(hello_bytes, 60, &(struct ws_message){0}) == WS_OK);
 
     put_header(buf, WS_MSG_CREATE_WINDOW, 70000, 1);
     expect_status(buf, 16, WS_ERR_LIMIT);
@@ -1040,8 +1077,8 @@ static void test_rejections(void)
             WS_MSG_WELCOME,        WS_MSG_REPLY,          WS_MSG_WINDOW_INFO,
             WS_MSG_EVENT,          WS_MSG_VISIBILITY,     WS_MSG_SURFACE_RELEASED,
             WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO};
-        static const uint32_t sizes[] = {28, 20, 20, 20,  32, 20, 20, 20, 36,
-                                         28, 24, 60, 100, 24, 24, 32, 44};
+        static const uint32_t sizes[] = {60, 20, 20, 20,  32, 20, 20, 20, 36,
+                                         60, 24, 60, 100, 24, 24, 32, 44};
         static const uint16_t header_only[] = {WS_MSG_CREATE_WINDOW, WS_MSG_LIST_DISPLAYS,
                                                WS_MSG_DISPLAYS_CHANGED};
 
@@ -1085,29 +1122,31 @@ static void test_rejections(void)
     m.u.hello.version_max = 3;
     len = ws_wire_encode(&m, buf, sizeof(buf));
     CHECK(len == 0);
-    put_header(buf, WS_MSG_HELLO, 28, 1);
-    memset(buf + 16, 0, 12);
+    put_header(buf, WS_MSG_HELLO, 60, 1);
+    memset(buf + 16, 0, 44);
     t_put_u16(buf + 16, 4);
     t_put_u16(buf + 18, 3);
-    expect_invalid(buf, 28);
+    expect_invalid(buf, 60);
     // min == max and min == max == 0 are valid on the wire.
     t_put_u16(buf + 16, 0);
     t_put_u16(buf + 18, 0);
-    expect_status(buf, 28, WS_OK);
+    expect_status(buf, 60, WS_OK);
 
-    // WELCOME version other than 1.
+    // WELCOME version other than 2.
     memset(&m, 0, sizeof(m));
     m.type = WS_MSG_WELCOME;
-    m.u.welcome.version = 2;
+    m.u.welcome.version = 1;
     m.u.welcome.client = 1;
     m.u.welcome.epoch = 1;
     CHECK(ws_wire_encode(&m, buf, sizeof(buf)) == 0);
-    put_header(buf, WS_MSG_WELCOME, 28, 1);
-    memset(buf + 16, 0, 12);
-    t_put_u16(buf + 16, 2);
-    expect_invalid(buf, 28);
+    put_header(buf, WS_MSG_WELCOME, 60, 1);
+    memset(buf + 16, 0, 44);
+    t_put_u16(buf + 16, 1);
+    expect_invalid(buf, 60);
     t_put_u16(buf + 16, 0);
-    expect_invalid(buf, 28);
+    expect_invalid(buf, 60);
+    t_put_u16(buf + 16, 2);
+    expect_status(buf, 60, WS_OK);
 
     // REPLY status enumeration.
     memset(&m, 0, sizeof(m));
@@ -1506,7 +1545,7 @@ static void test_writer_failures(void)
 
     // Count field and header written by end/begin.
     CHECK(buf[0] == 0x57 && buf[1] == 0x53 && buf[2] == 0x56 && buf[3] == 0x31);
-    CHECK(buf[4] == 1 && buf[5] == 0);
+    CHECK(buf[4] == 2 && buf[5] == 0);
     CHECK(buf[6] == 4 && buf[7] == 0);
     CHECK(buf[8] == 60 && buf[9] == 0 && buf[10] == 0 && buf[11] == 0);
     CHECK(buf[12] == 1 && buf[13] == 0 && buf[14] == 0 && buf[15] == 0);
@@ -1515,6 +1554,61 @@ static void test_writer_failures(void)
     CHECK(buf[22] == 0 && buf[23] == 0);
     for (i = 20 + 12; i < 60; i++)
         CHECK(buf[i] == 0);
+}
+
+// ADR-401/403: the token rides in HELLO and WELCOME. Former_epoch 0 forces an all-zero
+// token both ways; any token bytes decode on their own; encode writes what it is given.
+static void test_connection_token(void)
+{
+    struct ws_message m;
+    struct ws_message out;
+    uint8_t buf[128];
+    size_t len;
+    size_t i;
+
+    memset(&m, 0, sizeof(m));
+    m.type = WS_MSG_HELLO;
+    m.serial = 9;
+    m.u.hello.version_min = 2;
+    m.u.hello.version_max = 2;
+    // First contact: former_epoch 0, token all zero, and it round trips.
+    len = ws_wire_encode(&m, buf, sizeof(buf));
+    CHECK(len == 60);
+    CHECK(ws_wire_decode(buf, len, &out) == WS_OK);
+    CHECK(messages_equal(&m, &out));
+    // former_epoch 0 with any token byte set is invalid, in encode and in decode.
+    m.u.hello.former_token[0] = 1;
+    CHECK(ws_wire_encode(&m, buf, sizeof(buf)) == 0);
+    m.u.hello.former_epoch = 77;
+    len = ws_wire_encode(&m, buf, sizeof(buf));
+    CHECK(len == 60);
+    CHECK(ws_wire_decode(buf, len, &out) == WS_OK);
+    CHECK(out.u.hello.former_epoch == 77);
+    CHECK(out.u.hello.former_token[0] == 1);
+    // Every single flipped token byte still decodes; the value is opaque.
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++) {
+        uint8_t save = buf[28 + i];
+
+        buf[28 + i] = (uint8_t)(save ^ 0x80);
+        CHECK(ws_wire_decode(buf, len, &out) == WS_OK);
+        CHECK(out.u.hello.former_token[i] == (uint8_t)(save ^ 0x80));
+        buf[28 + i] = save;
+    }
+    // A WELCOME with a token round trips the same way, and version must be 2.
+    memset(&m, 0, sizeof(m));
+    m.type = WS_MSG_WELCOME;
+    m.serial = 10;
+    m.u.welcome.version = WS_WIRE_VERSION;
+    m.u.welcome.client = 3;
+    m.u.welcome.epoch = 4;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m.u.welcome.token[i] = (uint8_t)i;
+    len = ws_wire_encode(&m, buf, sizeof(buf));
+    CHECK(len == 60);
+    CHECK(ws_wire_decode(buf, len, &out) == WS_OK);
+    CHECK(messages_equal(&m, &out));
+    m.u.welcome.version = 1;
+    CHECK(ws_wire_encode(&m, buf, sizeof(buf)) == 0);
 }
 
 int main(void)
@@ -1526,6 +1620,7 @@ int main(void)
     test_unused_bytes();
     test_limits();
     test_header_checks();
+    test_connection_token();
     test_rejections();
     test_writer_failures();
     printf("skylight_wire: %lu checks, %lu failed\n", checks, failed);

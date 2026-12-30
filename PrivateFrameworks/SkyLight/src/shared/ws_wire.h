@@ -12,9 +12,11 @@
 // compared as (int32_t)(a - b). The serial of a request comes back in its reply; it is 0 in
 // a message the server sends by itself.
 //
-// HELLO, WELCOME and the REPLY to a HELLO always have version 1 in the header and never
-// change their layout, so that any two ends can agree or fail in words. A HELLO with no
-// version in common gets REPLY WS_ERR_VERSION, and the connection is of no further use.
+// HELLO, WELCOME and the REPLY to a HELLO carry their layout in the header's version
+// field, so that any two ends can agree or fail in words. Version 2 added the connection
+// token (ADR-401, ADR-403); a v1 end fails against a v2 end with REPLY WS_ERR_VERSION,
+// never with strange bytes. A HELLO with no version in common gets REPLY WS_ERR_VERSION,
+// and the connection is of no further use.
 
 #ifndef WS_WIRE_H
 #define WS_WIRE_H
@@ -22,7 +24,8 @@
 #include "ws_types.h"
 
 #define WS_WIRE_MAGIC 0x31565357u // the bytes "WSV1"
-#define WS_WIRE_VERSION 1u
+#define WS_WIRE_VERSION 2u
+#define WS_WIRE_TOKEN_SIZE 32u
 #define WS_WIRE_HEADER_SIZE 16u
 #define WS_WIRE_MAX_MESSAGE 65536u
 #define WS_WIRE_MAX_OPS 1024u
@@ -126,11 +129,19 @@ struct ws_message {
             ws_client_id former_client; // its number then, or 0. When former_epoch is the
                                         // server's own and it still has that client, with
                                         // the same pid, that one is disconnected first
+            uint8_t former_token[WS_WIRE_TOKEN_SIZE]; // the token of that WELCOME, all
+                                                      // zero when former_epoch is 0: the
+                                                      // proof that the client that asks is
+                                                      // the one the server greeted then
+                                                      // (ADR-401); the server checks it
+                                                      // against what it would have given
         } hello;
         struct {
             uint16_t version;
             ws_client_id client;
             uint32_t epoch; // changes when the server restarts
+            uint8_t token[WS_WIRE_TOKEN_SIZE]; // of this connection: unguessable, and
+                                               // what a later HELLO presents back
         } welcome;
         struct {
             ws_window_id window;
