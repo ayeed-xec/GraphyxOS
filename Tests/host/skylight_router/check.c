@@ -54,6 +54,16 @@ void *ws_test_realloc(void *ptr, size_t size)
     return realloc(ptr, size);
 }
 
+// The hooked router object calls ws_test_work(1) for each step it takes over queue items.
+static unsigned long long router_work;
+
+void ws_test_work(unsigned long n);
+
+void ws_test_work(unsigned long n)
+{
+    router_work += n;
+}
+
 static const struct ws_rect R1 = {0, 0, 100, 100};
 static const struct ws_rect R2 = {200, 0, 100, 100};
 static const struct ws_rect R3 = {400, 0, 100, 100};
@@ -582,6 +592,61 @@ static void test_window_gone_queue(void)
     ws_router_destroy(r);
 }
 
+// Removing a gone window walks its client's queue a bounded number of times, not once per
+// queued event.
+static void test_window_gone_work(void)
+{
+    enum { PAIRS = 1200 };
+    struct ws_router *r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    struct ws_target ts[1] = {{1, 1, R1, false}};
+    struct ws_event ev[8];
+    struct ws_input in;
+    CHECK(ws_router_activate(r, 1, 1) == WS_OK);
+    in = ptr(10, 10, 10, 10, 1000);
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    drain(r, 1, ev, 8);
+    for (int i = 0; i < PAIRS; i++) {
+        in = ptr(500, 500, 490, 490, ms(10 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+        in = ptr(10, 10, -490, -490, ms(11 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    }
+    // Each round leaves an EXITED, an ENTERED and a MOVED for window 1 queued.
+    size_t pending = ws_router_pending(r, 1);
+    CHECK(pending == (size_t)PAIRS * 3);
+    router_work = 0;
+    ws_router_window_gone(r, 1);
+    // Only the first EXITED stays: its ENTERED was taken by the client.
+    CHECK(ws_router_pending(r, 1) == 1);
+    CHECK(ws_router_next(r, 1, &ev[0]));
+    CHECK(ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].window == 1);
+    CHECK(router_work <= (unsigned long long)pending * 16);
+    ws_router_destroy(r);
+
+    // With no memory for the number set, the same result through the in-place scan.
+    r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    CHECK(ws_router_activate(r, 1, 1) == WS_OK);
+    in = ptr(10, 10, 10, 10, 1000);
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    drain(r, 1, ev, 8);
+    for (int i = 0; i < 200; i++) {
+        in = ptr(500, 500, 490, 490, ms(10 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+        in = ptr(10, 10, -490, -490, ms(11 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    }
+    alloc_calls = 0;
+    alloc_fail_at = 1;
+    ws_router_window_gone(r, 1);
+    alloc_fail_at = 0;
+    CHECK(ws_router_pending(r, 1) == 1);
+    CHECK(ws_router_next(r, 1, &ev[0]));
+    CHECK(ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].window == 1);
+    ws_router_destroy(r);
+}
+
 static void test_client_gone_capture(void)
 {
     struct ws_target ts[1] = {{1, 1, R1, false}};
@@ -1019,6 +1084,7 @@ int main(void)
     test_scroll_inactive();
     test_window_gone_capture();
     test_window_gone_queue();
+    test_window_gone_work();
     test_client_gone_capture();
     test_ignores_mouse();
     test_full_queue();

@@ -25,17 +25,21 @@ clang_bin="${CLANG:-clang}"
 
 "$clang_bin" "${warn[@]}" "${san[@]}" "${rename[@]}" "${inc[@]}" \
     -c "$srv/ws_router.c" -o "$out/ws_router.o"
+"$clang_bin" "${warn[@]}" "${san[@]}" "${rename[@]}" "${inc[@]}" \
+    '-DWS_WORK(n)=ws_test_work(n)' -c "$srv/ws_router.c" -o "$out/ws_router_hooked.o"
 "$clang_bin" "${warn[@]}" "${san[@]}" "${inc[@]}" \
     -c "$here/check.c" -o "$out/check.o"
-"$clang_bin" "${san[@]}" "$out/check.o" "$out/ws_router.o" -o "$out/check-clang"
+"$clang_bin" "${san[@]}" "$out/check.o" "$out/ws_router_hooked.o" -o "$out/check-clang"
 
 have_gcc14=0
 if command -v gcc-14 >/dev/null 2>&1; then
     have_gcc14=1
     gcc-14 "${warn[@]}" "${san[@]}" "${rename[@]}" "${inc[@]}" \
         -c "$srv/ws_router.c" -o "$out/ws_router-gcc.o"
+    gcc-14 "${warn[@]}" "${san[@]}" "${rename[@]}" "${inc[@]}" \
+        '-DWS_WORK(n)=ws_test_work(n)' -c "$srv/ws_router.c" -o "$out/ws_router-gcc-hooked.o"
     gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -c "$here/check.c" -o "$out/check-gcc.o"
-    gcc-14 "${san[@]}" "$out/check-gcc.o" "$out/ws_router-gcc.o" -o "$out/check-gcc"
+    gcc-14 "${san[@]}" "$out/check-gcc.o" "$out/ws_router-gcc-hooked.o" -o "$out/check-gcc"
 else
     echo "skylight_router: PARTIAL SKIP gcc-14: not installed"
 fi

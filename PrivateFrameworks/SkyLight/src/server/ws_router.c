@@ -7,6 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef WS_WORK
+#define WS_WORK(n) ((void)(n))
+#else
+void ws_test_work(unsigned long n);
+#endif
+
 #define DEFAULT_DOUBLE_CLICK_NS UINT64_C(500000000)
 #define DEFAULT_CLICK_SLOP 4.0
 #define DEFAULT_QUEUE_LIMIT 4096u
@@ -179,9 +185,45 @@ static void q_remove_at(struct queue *q, size_t idx)
 static bool q_holds_number(const struct queue *q, uint32_t number, uint16_t type)
 {
     for (size_t i = 0; i < q->count; i++) {
+        WS_WORK(1);
         const struct ws_event *ev = &q->items[(q->head + i) % q->cap].ev;
         if (ev->number == number && ev->type == type)
             return true;
+    }
+    return false;
+}
+
+// Key for a queued DOWN or ENTERED event: its type and number. Numbers are never 0.
+static uint64_t pair_key(uint16_t type, uint32_t number)
+{
+    uint64_t tag = type == WS_EVENT_MOUSE_ENTERED ? 2u : 1u;
+    return (tag << 32) | number;
+}
+
+static size_t pair_set_slot(uint64_t key, size_t mask)
+{
+    return (size_t)((key * UINT64_C(11400714819323198485)) >> 32) & mask;
+}
+
+static void pair_set_insert(uint64_t *set, size_t mask, uint64_t key)
+{
+    size_t at = pair_set_slot(key, mask);
+    while (set[at] != 0) {
+        WS_WORK(1);
+        at = (at + 1) & mask;
+    }
+    WS_WORK(1);
+    set[at] = key;
+}
+
+static bool pair_set_holds(const uint64_t *set, size_t mask, uint64_t key)
+{
+    size_t at = pair_set_slot(key, mask);
+    while (set[at] != 0) {
+        WS_WORK(1);
+        if (set[at] == key)
+            return true;
+        at = (at + 1) & mask;
     }
     return false;
 }
@@ -759,7 +801,63 @@ void ws_router_window_gone(struct ws_router *router, ws_window_id window)
         if (c->key_window == window)
             c->key_window = 0;
         struct queue *q = &c->q;
-        // Back to front: a DOWN or ENTERED still queued settles its UP or EXITED.
+        if (q->count == 0)
+            continue;
+        size_t set_cap = 16;
+        while (set_cap < q->count * 2 && set_cap <= SIZE_MAX / 2)
+            set_cap *= 2;
+        uint64_t *set = malloc(set_cap * sizeof(*set));
+        if (set != NULL) {
+            // One pass each way: collect the numbers of queued DOWN and ENTERED events,
+            // then keep or drop each item in place. A DOWN or ENTERED still queued settles
+            // its UP or EXITED; the pair always precedes it, so the collected set alone
+            // decides, and the queue is written once.
+            memset(set, 0, set_cap * sizeof(*set));
+            for (size_t i = 0; i < q->count; i++) {
+                const struct ws_event *ev = &q->items[(q->head + i) % q->cap].ev;
+                if (ev->type == WS_EVENT_MOUSE_DOWN || ev->type == WS_EVENT_MOUSE_ENTERED)
+                    pair_set_insert(set, set_cap - 1, pair_key(ev->type, ev->number));
+            }
+            size_t keep = 0;
+            for (size_t i = 0; i < q->count; i++) {
+                struct qitem item = q->items[(q->head + i) % q->cap];
+                WS_WORK(1);
+                bool remove = false;
+                if (item.ev.window == window) {
+                    switch (item.ev.type) {
+                    case WS_EVENT_MOUSE_ENTERED:
+                        remove = true;
+                        break;
+                    case WS_EVENT_MOUSE_EXITED:
+                        remove = pair_set_holds(set, set_cap - 1,
+                                                pair_key(WS_EVENT_MOUSE_ENTERED, item.pair_no));
+                        break;
+                    case WS_EVENT_MOUSE_UP:
+                        remove = pair_set_holds(set, set_cap - 1,
+                                                pair_key(WS_EVENT_MOUSE_DOWN, item.pair_no));
+                        break;
+                    default:
+                        remove = true;
+                        break;
+                    }
+                }
+                if (!remove) {
+                    if (keep != i)
+                        q->items[(q->head + keep) % q->cap] = item;
+                    keep++;
+                    continue;
+                }
+                if (item.ev.type == WS_EVENT_MOUSE_ENTERED && router->hover.rsv &&
+                    router->hover.entered_no == item.ev.number && q->reserved > 0) {
+                    q->reserved--;
+                    router->hover.rsv = false;
+                }
+            }
+            q->count = keep;
+            free(set);
+            continue;
+        }
+        // No memory for the set: the same decision, back to front, in place.
         for (size_t idx = q->count; idx > 0; idx--) {
             size_t i = idx - 1;
             struct qitem *item = &q->items[(q->head + i) % q->cap];

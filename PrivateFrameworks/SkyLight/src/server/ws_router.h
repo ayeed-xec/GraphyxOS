@@ -121,7 +121,9 @@ uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client);
 // client has taken still gets its UP, with this window's number, when the button goes up. No
 // EXITED is made. When it was the key window there is none.
 // The client is gone: everything of it is forgotten and nothing is made. When it was active,
-// nobody is.
+// nobody is. Each affected queue is walked a constant number of times, with a temporary set
+// of queued DOWN and ENTERED numbers; without memory for it the same decision is made in
+// place, taking time in proportion to the square of the queue.
 void ws_router_window_gone(struct ws_router *router, ws_window_id window);
 void ws_router_client_gone(struct ws_router *router, ws_client_id client);
 
