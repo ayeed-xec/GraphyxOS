@@ -6601,15 +6601,19 @@ work it reserved is on the branch this one starts from.
 `ccmode_ctr`, `ccmode_xts`, `ccmode_gcm` and `ccmode_ccm` through macros of
 `<corecrypto/...>`, and its context sizes and IV handling fix what each member takes. xnu,
 which GRAPHYX does not edit, calls the same members through `g_crypto_funcs`. Our structures
-had their own shape. A survey of both sets of callers found three places where that shape
-was not only different from the bridge but wrong for the kernel:
+had their own shape. A survey of both sets of callers, and the review after it, found four
+places where ours was not only different from the bridge but wrong for the kernel:
 
 - `corecrypto_aesxts.c` passes a number of blocks (`ptlen / 16`) where our XTS took bytes,
   so one sixteenth of each unit was encrypted and the rest left as it was;
 - `corecrypto_aes.c` and `gss_krb5_mech.c` pass a NULL IV and mean zero; our CBC start left
   the chain as it found it;
 - `esp_input.c` relies on the GCM finish to report a tag that does not match; ours returned
-  success and left the comparison to the caller.
+  success and left the comparison to the caller;
+- `esp_rijndael.c` resets the context before each packet, then has `ccgcm_inc_iv` make the
+  12-byte IV; ours refused after a reset, so AES-GCM could not send a packet. Behind that it
+  counted in the block counter and not in the IV, which would have repeated the IV and most
+  of the keystream in every packet, and wrote 16 bytes to the caller's 12.
 
 *Decision.* The structures of `<corecrypto/ccmode_impl.h>` take the shape the published
 callers use, for the kernel and userland alike, and our own users move to it. The bridge
@@ -6628,15 +6632,21 @@ and xnu compile as published: no patch, no adapter and no second definition.
   message that broke them gets an error and a tag of length 0, never a wrong tag.
 - A GCM tag that does not match is `CCMODE_INTEGRITY_FAILURE`, compared in constant time.
   The computed tag is still written, since `CCCryptorGCMFinal` hands it to its caller.
+- `ccgcm_init_with_iv` begins a sequence of IVs that belongs to the key and outlives reset
+  and finalize: 4 fixed bytes and a 64-bit counter (SP 800-38D 8.2.1; RFC 4106 for ESP).
+  `ccgcm_inc_iv` starts a message under the next one and refuses to come back to the first.
+  An accepted `set_iv` ends the sequence, since the two could meet on one IV.
 - Equal XTS keys are reported after the context is ready. `ccInitCryptor()` ignores that
   error by name "so as not to break clients"; xnu passes it on.
 
 *Alternatives considered.* (b) Separate definitions for userland with an adapter: every call
-through one more pointer, a copied context, and two definitions that drift; the three kernel
+through one more pointer, a copied context, and two definitions that drift; the kernel
 faults would have stayed. (c) Patching the bridge to our shape: a patch to carry for each
 CommonCrypto release, and the same faults.
 
-*Consequences.* The kernel's NFS, IPsec and swap encryption now do what their callers mean.
+*Consequences.* The kernel's NFS, IPsec and swap encryption now do what their callers mean;
+for IPsec's AES-GCM and AES-GMAC, `Tests/host/libcc_kext_esp_gcm` runs xnu's own
+`corecrypto_aes.c` in the order ESP calls it. No packet has been sent by a booted kernel.
 Data that an earlier GRAPHYX kernel swapped is not readable, which does not matter: swap
 does not outlive a boot. CAST, RC2, Blowfish and RC4 look up tables by secret bytes, as
 their definitions do, and are not constant time.

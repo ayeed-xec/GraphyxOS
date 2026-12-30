@@ -36,14 +36,25 @@ const struct ccmode_cbc *cckeckext_aes_cbc_encrypt_mode(void);
 const struct ccmode_cbc *cckeckext_aes_cbc_decrypt_mode(void);
 
 /*
- * GCM helpers shaped like Apple's: init_with_iv sets the key and a 96-bit IV
- * in one call, inc_iv advances the rightmost 32 bits of the counter block and
- * copies the new block to `iv`. Contexts are caller-owned and fixed size.
+ * GCM with the IVs made here, for a sender that must never repeat one: the
+ * deterministic construction of SP 800-38D section 8.2.1, a fixed field of 4
+ * bytes and a 64-bit big-endian counter. xnu's IPsec is the caller
+ * (`bsd/netinet6/esp_rijndael.c`): the fixed field is the salt of RFC 4106, the
+ * counter goes into the packet, and each packet is
+ *
+ *     reset, inc_iv, aad, gcm, finalize
+ *
+ * so the sequence belongs to the key and outlives reset and finalize. What ends
+ * it is a new init, or a set_iv that is accepted: section 8.2 allows one
+ * construction for a key, and an IV from outside could be one of the sequence.
  */
-/* Sets the key and a 96-bit IV in one call; -1 for a key length AES rejects. */
+/* Sets the key and starts a message under the 12 bytes at `iv`, which are also
+ * the first IV of the sequence. An error for a key length AES rejects. */
 int ccgcm_init_with_iv(const struct ccmode_gcm *mode, void *ctx, size_t key_len, const void *key,
                        const void *iv);
-/* Adds one to the counter's low 32 bits and copies the new block to `iv`. */
+/* Starts a message under the next IV, one more than the last, and writes its
+ * CCGCM_IV_SIZE bytes to `iv`. An error, with `iv` untouched and no message
+ * started, when there is no sequence or when it has come back to its first IV. */
 int ccgcm_inc_iv(const struct ccmode_gcm *mode, void *ctx, void *iv);
 
 #endif /* _CORECRYPTO_CCMODE_COMPAT_H_ */

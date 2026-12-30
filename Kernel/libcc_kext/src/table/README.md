@@ -52,14 +52,17 @@ five-field subset each test needs, and the real proof is the kernel link.
 ## Notes
 
 - GCM context is caller-owned; `ccgcm_init_with_iv` is `setkey` + 96-bit
-  `set_iv`, and `ccgcm_inc_iv` increments the rightmost 32 bits of the counter
-  block and copies the new block into the caller's 16-byte buffer.
+  `set_iv`, and begins a sequence of IVs. `ccgcm_inc_iv` starts a message under
+  the next one: it adds one to the last 8 bytes, keeps the first 4, and writes
+  12 bytes to the caller. The sequence outlives `reset` and `finalize`, and an
+  IV is never handed out twice under one key (SP 800-38D 8.2.1, RFC 4106).
 - DES/3DES `cbc` modes take the IV buffer the caller supplies; our
   `ccmode_cbc` declares it `const void *`, so the shim casts it back to the
   `void *` that `ccdes_cbc_*` (correctly) advances.
 - Test: `Tests/host/libcc_kext_table` asserts the 8 accessors are non-NULL,
   pairwise distinct, correctly sized, and agree with `ccdes.c`; it also drives
-  both GCM helpers.
+  both GCM helpers. `Tests/host/libcc_kext_esp_gcm` drives them through xnu's
+  own `corecrypto_aes.c` in the order IPsec does.
 - The table itself is `src/table/g_crypto_funcs.c`, behind
   `cckeckext_crypto_functions()` in `<corecrypto/cckext.h>`: XNU keeps the
   symbol and fills it with `register_crypto_functions()`, so the provider hands

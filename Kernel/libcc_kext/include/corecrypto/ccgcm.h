@@ -8,7 +8,8 @@
  *
  * A context is `struct ccgcm_ctx`: the AES key schedule, the GHASH subkey and
  * accumulator, the pre-counter J0, the working counter and the partial blocks
- * that streaming calls carry across. Encryption and decryption differ only in
+ * that streaming calls carry across, and the IV sequence of
+ * `ccgcm_init_with_iv()`, which outlives a message. Encryption and decryption differ only in
  * which bytes GHASH sees, so each mode has its own `gcm` entry point.
  *
  * `finalize` on encryption writes the tag. On decryption the caller passes the
@@ -27,6 +28,9 @@
 
 #define CCGCM_TAG_SIZE 16
 #define CCGCM_IV_SIZE 12
+/* The leading bytes of an IV that ccgcm_inc_iv() leaves alone: SP 800-38D
+ * section 8.2.1's fixed field, which for ESP is the salt of RFC 4106. */
+#define CCGCM_IV_FIXED 4
 /* NIST SP 800-38D fixes the GCM IV at 96 bits. */
 #define CCGCM_IV_NBYTES 12
 /* A GCM tag and its working block are one AES block; IOHibernatePrivate.h
@@ -37,6 +41,7 @@
 #define CCGCM_KEY_SET 0x1u
 #define CCGCM_IV_SET 0x2u
 #define CCGCM_AAD_DONE 0x4u
+#define CCGCM_IV_COUNTS 0x8u /* iv and iv_first hold a sequence for ccgcm_inc_iv */
 
 struct ccgcm_ctx {
     struct ccaes_key key;
@@ -52,6 +57,8 @@ struct ccgcm_ctx {
     size_t aad_used;
     size_t text_used;
     size_t counter_used;
+    unsigned char iv[CCGCM_IV_SIZE];                        /* the last one of the sequence */
+    unsigned char iv_first[CCGCM_IV_SIZE - CCGCM_IV_FIXED]; /* where its counter began */
     unsigned flags;
 };
 

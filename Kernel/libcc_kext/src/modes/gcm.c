@@ -119,8 +119,9 @@ int ccgcm_set_iv_legacy(const struct ccmode_gcm *mode, void *vctx, size_t iv_len
     ctx->text_used = 0;
     ctx->aad_bits = 0;
     ctx->text_bits = 0;
-    ctx->flags |= CCGCM_IV_SET;
-    ctx->flags &= ~CCGCM_AAD_DONE;
+    /* An IV from outside ends the sequence of ccgcm_inc_iv(), which could
+     * otherwise come to the same one. */
+    ctx->flags = CCGCM_KEY_SET | CCGCM_IV_SET;
     return 0;
 }
 
@@ -478,7 +479,8 @@ static int gcm_reset(const struct ccmode_gcm *mode, void *vctx)
         return -1;
     }
     /* H and the AES key schedule belong to the key; the IV, AAD and text
-       state belong to the message, and a new message starts without them. */
+       state belong to the message, and a new message starts without them.
+       The IV sequence belongs to the key: forgetting it would repeat IVs. */
     memset(ctx->y, 0, sizeof(ctx->y));
     memset(ctx->j0, 0, sizeof(ctx->j0));
     memset(ctx->counter, 0, sizeof(ctx->counter));
@@ -490,7 +492,7 @@ static int gcm_reset(const struct ccmode_gcm *mode, void *vctx)
     ctx->aad_used = 0;
     ctx->text_used = 0;
     ctx->counter_used = 0;
-    ctx->flags &= (unsigned)CCGCM_KEY_SET;
+    ctx->flags &= CCGCM_KEY_SET | CCGCM_IV_COUNTS;
     return 0;
 }
 
