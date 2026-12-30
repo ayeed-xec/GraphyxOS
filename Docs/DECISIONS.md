@@ -5341,6 +5341,44 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
 
+### ADR-205 — A read-write lock counts the waiters that signals interrupt
+
+**Accepted.** `pthread_rwlock_t` counts in the program, and the kernel wakes the threads that
+an unlock has counted. A signal can end a thread's wait at any time, and the thread then asks
+again. Apple's `kern_synch.c` miscounted such a thread in two ways, and either leaves a thread
+asleep that no one will wake. The program no longer knows of it, and every later thread queues
+behind it.
+
+- **The grant went to another.** An unlock that found the thread's wait already ended kept its
+  grant beside the lock. With no writer waiting, any reader could take it. If a writer had been
+  waiting when the interrupted reader first asked, the kernel did not let that reader join the
+  others either, and it slept. An interrupted writer's grant could reach no one: it was kept
+  under `KWQ_INTR_WRITE` (2) and looked for under `PTH_RW_TYPE_WRITE` (4).
+- **The thread was counted twice.** An unlock can come before the threads it counted, and then
+  notes how many are still on their way. A thread that came, was interrupted and came back
+  counted as two. The lock was granted while another thread was missing, and that one slept
+  when it came.
+
+Both were read from stopped machines. The first was a boot of `/bin/stress` on four processors,
+once in about 57: twelve threads slept on one lock, the first had asked while a writer waited,
+and the lock's record showed one interrupted reader's grant, already taken. In the second the
+record expected one more thread, and three were missing.
+
+`Manifests/Pthread/patches/0001-rwlock-counts-interrupted-waiters.patch` repairs both where the
+wait returns, under the lock's spin lock. A thread that was granted the lock takes it: the
+unlock has already written the grant in the thread's own wait record, and the waiters of a
+condition variable do the same in that file. A thread that leaves without a grant is expected
+again. The signal is still delivered as the call returns. Mutexes keep the old way: whichever
+thread takes a kept grant owns the mutex, and its unlock wakes the next one.
+
+`/bin/stress` now interrupts threads that wait for a read-write lock, and reports threads that
+stop for 30 seconds. Without the patch, or with its first half alone, it stopped on its first
+boot.
+
+*Alternatives considered.* Keeping the grant for a reader no later than the last one counted
+narrows the first race, but a late reader with an earlier number can still take it. Making the
+wait deaf to signals would hold up a handler for as long as the lock is held.
+
 ### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
 
 **Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
@@ -5654,6 +5692,240 @@ vnode that is marked for reclaim.
 *Alternatives considered.* tmpfs could give the node back in its `inactive`, but the vnode still
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
+
+### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
+
+**Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
+bring-up: `intel_startCPU` (`osfmk/i386/mp.c:428`), the real-mode trampoline
+`slave_pstart`/`pstart` (`osfmk/x86_64/start.s:264`, `:141`), per-CPU data
+(`osfmk/i386/mp_desc.c:543`), the AP path `do_init_slave` (`i386_init.c:1119`)
+and LAPIC/timer setup. The platform reaches it only through
+`ml_processor_register` (`machine_routines.c:595`), called twice per CPU:
+`start=false` to register, `start=true` from `startPhase2` to boot.
+`IOCPU::startCPU` is called only through `PE_cpu_start_from_kext`
+(`iokit/Kernel/IOCPU.cpp:106`), which x86_64 does not use; `ACPICPU::startCPU`
+therefore stays `KERN_NOT_SUPPORTED` on x86_64. The platform's duties are the
+MADT CPU set, the nubs, `initCPUInterruptController`, the
+order of `startPhase2`, and logging a refused start instead of panicking.
+x86_64 only; arm64 is ADR-379.
+
+*Alternatives considered.* Starting APs from `ACPICPU::startCPU` duplicates
+xnu's trampoline and INIT-SIPI logic and races `intel_startCPU`; a kext-side
+liveness probe (ADR-365) is the fallback, not the first choice.
+
+### ADR-361 — xnu and the platform driver read the same processors from the MADT
+
+**Accepted (2026-12-29).** xnu sizes its per-CPU storage from
+`acpi_count_enabled_logical_processors()` before any driver runs, and ACPIPlatform
+registers processors from its own reading of the table (`acpi_tables.c`). More
+registered than counted would overrun that storage, so both apply the rules of
+ADR-362 to ADR-364. The xnu side is the patch series `x86-smp-madt-parity`; the
+vendored xnu stays as it is.
+
+*Alternatives considered.* Passing the count from the driver to xnu: xnu counts
+before any driver starts. One shared parser: the driver cannot be called that early.
+
+### ADR-362 — An APIC id is a processor: MADT types 0 and 9
+
+**Accepted (2026-12-29).** Type 0 (local APIC, 8 bytes, 8-bit id) and type 9 (local
+x2APIC, 16 bytes, 32-bit id) entries both count when bit 0 of their flags is set. The
+APIC id names the processor: an id that is repeated, in either type, is one. The
+broadcast ids, 255 in type 0 and 0xffffffff in type 9, name none (ACPI 6.5, 5.2.12.2
+and 5.2.12.12). The driver logs how many entries were disabled, repeated or over the
+limit, and `Tests/host/acpi-tables` covers each rule.
+
+*Alternatives considered.* Matching a type 9 entry to a type 0 entry by ACPI UID.
+Firmware repeats the UID, zero most often, and the match then merges processors that
+are different: a table with five lost two, the boot processor among them.
+
+### ADR-363 — At most 64 processors, and the boot processor is always one
+
+**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and so is the width of its
+`cpumask_t`. Both readers start their list with the processor that is running, from
+CPUID leaf 0xb, or leaf 1 where there is none, and add the table's others up to 64.
+So the boot processor counts when the table lists it last, above the limit, as
+disabled or not at all, and xnu and the driver agree in each case.
+
+*Alternatives considered.* Raising `MAX_CPUS`, which changes `cpumask_t` and the
+commpage for machines we do not have. Adding the boot processor afterwards, which
+xnu's own count then did not include.
+
+### ADR-364 — A bad or missing MADT boots the boot processor only
+
+**Accepted (2026-12-29).** When a table cannot be mapped, has a wrong checksum or a
+malformed entry, or there is no MADT, the driver logs the reason and registers the
+boot processor. xnu's counter gives 1 for a missing or malformed MADT. Without the
+MADT there are no I/O APICs either, so only devices that send messages interrupt.
+Without an RSDP there is no platform, as before.
+
+*Alternatives considered.* A panic: a defect in the firmware would then be a machine
+that does not start.
+
+### ADR-365 — A processor that never answers
+
+**Proposed (2026-12-29), not built.** `intel_startCPU()` waits ten seconds for a
+processor it has started, and then halts the machine. Our target is to log it and go
+on without it. That needs a state for a processor that failed to start in the
+scheduler, which has dense processor ids, checks in
+`check_all_cpus_are_done_starting()` that each registered one is online, and asserts
+on `pcs_managed_cores`; or a test of each processor by the platform driver before it
+registers it. Either is a pull request of its own, with a boot argument that keeps
+one processor silent to test it. Until then xnu's behaviour stands.
+
+*Alternatives considered.* Returning a failure from `intel_startCPU()` alone: the
+scheduler then panics a moment later, for the same processor.
+
+### ADR-366 — A processor that xnu refuses to start is logged
+
+**Accepted (2026-12-29).** `ml_processor_register()` returns `KERN_FAILURE` for a
+processor above the limit of the `cpus=` boot argument. `startPhase2()` logs it and
+goes on to the next, where it used to panic. It is called for each registered
+processor, because xnu completes its set-up in the call for the last.
+
+### ADR-367 — Processors start in xnu's order, before its data is read-only
+
+**Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
+either stops a machine with more than one processor.
+
+- The boot processor is started first: xnu's idle threads and the wait for the
+  others assume that it is booted. The driver starts it, then the others by APIC id,
+  the order in which `cpu_topology_sort()` numbers them.
+- `processor_init()` writes `processor_count` and `processor_array`, which are
+  read-only after `machine_lockdown()`. On x86 the driver registers processors from
+  IOKit matching, which runs beside the thread that locks down; xnu waits there for
+  the number of processors, which `initCPUInterruptController()` announces, and not
+  for their registration. The patch series `x86-lockdown-after-processors` makes
+  `machine_lockdown()` wait until the last one is registered and started. If a
+  processor's driver does not start, the platform driver says every ten seconds how
+  many are missing.
+
+*Alternatives considered.* Announcing the number later, in the driver alone. It was
+tried: xnu refuses to start a processor before it has the number, and when the
+number comes just before the first start, the waiting thread still locks down first.
+Leaving the data writable, which gives up a protection.
+
+### ADR-368 — Interprocessor interrupts and TLB shootdown are xnu's
+
+**Accepted (2026-12-29).** `lapic_send_ipi()`, `mp_rendezvous()` and the pmap's TLB
+flush are used as they are. `/bin/stress` maps, checks and unmaps memory from 12
+threads of one address space, and sends signals from thread to thread, on up to 8
+processors.
+
+### ADR-369 — Timers and the clock on every processor
+
+**Accepted (2026-12-29).** Each processor sets up its own local APIC timer in
+`do_init_slave()`. The time base is the loader's (ADR-82). `/bin/stress` keeps the
+latest `mach_absolute_time()` that any thread has read, and fails when another
+thread then reads an earlier one.
+
+### ADR-370 — Device interrupts go to the boot processor
+
+**Accepted (2026-12-29).** Messages from PCI devices are addressed to the boot
+processor's local APIC (`ACPIPlatformExpert::callPlatformFunction`), so their handlers
+run there. Requests come from any processor; ADR-374 to ADR-376 are the review of the
+file systems and the disk driver for that.
+
+*Not tested:* the disk under load on more than one processor. `/bin/stress` reads the
+root, a RAM disk, and writes tmpfs.
+
+### ADR-371 — Stopping a machine with more than one processor
+
+**Accepted (2026-12-29).** A panic stops the other processors through xnu's
+`mp_kdp_enter()`, unchanged. `ACPICPU::haltCPU` and `quiesceCPU` stop the processor
+they run on with interrupts off, where they used to panic. A restart uses the FADT
+reset register, which resets every processor. Halt still returns an error, because
+turning the machine off needs AML (GAP-47).
+
+*Tested:* each smoke ends in the panic of a finished process 1, on whichever
+processor it ran. *Not tested:* a restart on more than one processor.
+
+### ADR-372 — Image4: the trust cache table is published atomically under a lock
+
+**Accepted (2026-12-29).** `Image4Support.c` appends to `loaded_caches[]` /
+`validated_caches[]` and increments `cache_count` with no lock, while every
+exec on any CPU queries the table. Two concurrent loads could take the same
+slot, and a reader could see the count before the slot was filled. Fix: a
+`lck_mtx` serialises writers (duplicate check, capacity check, fill, publish);
+the count is stored with release and read with acquire (`tc_published_count`)
+by `tc_find`, `tc_query` and the UUID lookup. Slots are immutable once
+published, so readers need no lock.
+
+*Not tested:* two loads at once. `Image4Support.c` needs the kernel's headers, so
+the host suite does not build it.
+
+### ADR-373 — Pthread: audited, no single-CPU assumption found
+
+**Accepted (2026-12-29).** Reviewed `Libraries/libpthread/kern` (`kern_init.c`,
+`kern_support.c`, `kern_synch.c`). The only mutable global, `pthread_kern`, is
+assigned once by `pthread_kext_register` before any AP boots; per-process
+state and psynch tables use xnu's existing locks. No change.
+
+Later, four processors showed a race between a signal and an unlock in `kern_synch.c`. It is
+Apple's own, needs no second processor, and is fixed (ADR-205).
+
+### ADR-374 — apfs: libapfs is serialised by the kext's core lock
+
+**Accepted (2026-12-29).** `Kernel/libapfs`'s block cache (`fs.c`, `block_get`)
+is an unlocked LRU and is not safe for concurrent callers. The kext takes
+`m->core_lock` around every call into libapfs (`apfs_vnops.c:55`, `:129`,
+`:146`, also the readdir and xattr paths), so no second CPU enters the core
+concurrently. The contract is recorded here; no code change is needed for
+SMP, and the block cache stays private to the kext.
+
+### ADR-375 — tmpfs: per-node rw locks cover the shared state
+
+**Accepted (2026-12-29).** Reviewed `Kernel/Extensions/tmpfs/src`. Nodes,
+leaves and attributes are under the node rw lock/leaf lock pair; the only
+file-scope pointer, `tmpfs_lock_group`, is written once at mount time before
+the mount is published. No single-CPU-only state found; no change.
+
+### ADR-376 — IONVMeFamily: submission and completion are gated; timer and IRQ on the workloop
+
+**Accepted (2026-12-29).** `readWrite` enters `_gate->runAction(takeGated)`
+(`IONVMeController.cpp:390`) and every request slot is taken inside
+`takeGated`; the doorbell is rung in the same gate action;
+`interruptOccurred`, `timerFired` and `drain()` run on the single work loop
+thread, so they do not run beside a gate action. Requests are owned by the
+caller between `takeRequest` and `submit`, never shared. No change found.
+
+### ADR-377 — ECAMHostBridge: config cycles are stateless; the bridge owns no mutable state
+
+**Accepted (2026-12-29).** `ECAMHostBridge::configRead8/16/32` and
+`configWrite*` are aligned MMIO accesses at an offset computed from the
+bus/device/function, with no shared software state, and `IOPCIFamily`
+serialises config cycles per bridge. The map is `kIOMapInhibitCache`. No
+change found.
+
+### ADR-378 — Tests on 1, 2, 4 and 8 processors
+
+**Accepted (2026-12-29).** `Boot/run-xnu.sh` runs QEMU with `-accel tcg,thread=multi`:
+one emulator thread for all processors hides races. `Tests/boot/smoke-xnu.sh` boots T0
+on 1 and 4. `Tests/boot/smoke-xnu-smp.sh` boots `/bin/stress` on 1, 2, 4 and 8, then
+on 4 again 20 times, 3 in CI, and then all the programs of `smoke-userland.sh` on 4.
+It fails on a panic, a processor that did not start, or a wrong `hw.ncpu` or
+`hw.activecpu`, and it does not try again.
+
+`/bin/stress` runs locks, memory, pipes, signals, fork and exec, files and the clock
+in 12 threads. The data under its locks is not atomic, so a lock that does not
+exclude shows. It then gives one thread, and as many as there are processors, the same
+work, and prints how much more was done in the time, the best of three. On 4
+processors that has to be 1.25 times or more when the host has as many: it is 2.5 to
+3.6 on an idle host and was 1.46 on one that was compiling.
+
+*Alternatives considered.* Counting signals sent and handled: signals that are pending
+merge, so the two differ on a correct system.
+
+### ADR-379 — arm64 SMP is designed here, implemented in the next PR
+
+**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
+DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
+`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
+for each registered CPU with the entry point and context id xnu passes, and
+logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
+its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
+`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
+x86_64. Implementation and the second pull request follow review of the
+x86_64 PR.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 

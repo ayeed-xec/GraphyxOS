@@ -213,6 +213,7 @@ echo "run-xnu.sh: serial log $LOG"
 
 timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-machine q35 \
+	-accel tcg,thread=multi \
 	-global ICH9-LPC.disable_s3=1 \
 	-cpu "$CPU" \
 	-smp "$SMP" \
