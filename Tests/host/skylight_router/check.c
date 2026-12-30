@@ -1162,6 +1162,42 @@ static void test_router_remembers_modifiers(void)
     ws_router_destroy(r);
 }
 
+// A click whose DOWN was dropped is never seen by the client, so it does not count towards
+// a double click: the next real click within the double-click time is click 1.
+static void test_dropped_click_does_not_count(void)
+{
+    struct ws_router_config cfg = {0, 0, 4};
+    struct ws_router *r = ws_router_create(&cfg);
+    CHECK(r != NULL);
+    struct ws_target ts[1] = {{1, 1, R1, false}};
+    struct ws_event ev[8];
+    struct ws_input in;
+    CHECK(ws_router_activate(r, 1, ms(1)) == WS_OK);
+    in = ptr(10, 10, 10, 10, ms(2));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    drain(r, 1, ev, 8);
+    for (int i = 0; i < 8; i++) {
+        in = key(1, 0x30, ms(3 + (uint64_t)i));
+        in.repeat = 1;
+        CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    }
+    CHECK(ws_router_pending(r, 1) >= 2);
+    in = btn(0, 1, ms(20));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    in = btn(0, 0, ms(30));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    drain(r, 1, ev, 8);
+    in = btn(0, 1, ms(40));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    in = btn(0, 0, ms(50));
+    CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
+    int n = drain(r, 1, ev, 8);
+    CHECK(n == 2);
+    CHECK(ev[0].type == WS_EVENT_MOUSE_DOWN && ev[0].click_count == 1);
+    CHECK(ev[1].type == WS_EVENT_MOUSE_UP && ev[1].click_count == 1);
+    ws_router_destroy(r);
+}
+
 int main(void)
 {
     test_click_counts();
@@ -1187,6 +1223,7 @@ int main(void)
     test_defaults();
     test_press_full_queue_target();
     test_router_remembers_modifiers();
+    test_dropped_click_does_not_count();
     test_alloc_failures();
     printf("skylight_router: %d checks, 0 failed\n", checks);
     return 0;

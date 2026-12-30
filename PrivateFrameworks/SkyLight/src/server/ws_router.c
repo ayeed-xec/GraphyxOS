@@ -634,12 +634,16 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
             ev.click_count = count_up;
             deliver(router, st->client, &ev, DELIVER_CONVERT, st->down_no);
         }
-        st->has_last = true;
-        st->last_window = st->window;
-        st->last_time = st->down_time;
-        st->last_count = count_up;
-        st->last_x = st->down_x;
-        st->last_y = st->down_y;
+        // Only a click the client was told about (its DOWN was queued) counts towards the
+        // next double click.
+        st->has_last = st->sent;
+        if (st->sent) {
+            st->last_window = st->window;
+            st->last_time = st->down_time;
+            st->last_count = count_up;
+            st->last_x = st->down_x;
+            st->last_y = st->down_y;
+        }
         end_down(router, b);
         if (router->held == 0) {
             router->capture_window = 0;

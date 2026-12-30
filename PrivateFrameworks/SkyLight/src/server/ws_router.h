@@ -71,7 +71,8 @@ void ws_router_destroy(struct ws_router *router);
 //     window that is not in the list, minus its last known ones;
 //   - a down on a window whose client is not the active one first makes it active: the
 //     old client gets APP_DEACTIVATED, the new one APP_ACTIVATED, then the down;
-//   - click_count is 1, or one more than the last down's when button and window are the
+//   - click_count is 1, or one more than the last click the client was sent (a click whose
+//     DOWN was dropped is not counted) when button and window are the
 //     same, time - last down is from 0 to double_click_ns, and it is not strayed. It stops at
 //     65535. Strayed means more than click_slop in a straight line, in global points, from
 //     the down: window places will not do, for a dragged window follows the pointer. An up
