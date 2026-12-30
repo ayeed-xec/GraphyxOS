@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Foundation.framework public headers (F1a). Apple's framework keeps them flat in
+# Headers/, so <Foundation/NSString.h> resolves through the framework directory.
+#
+# flags  owner  to  from
+* - System/Library/Frameworks/Foundation.framework/Headers include/Foundation/*.h

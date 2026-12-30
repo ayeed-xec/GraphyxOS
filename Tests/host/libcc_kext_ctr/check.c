@@ -4,11 +4,13 @@
 /*
  * AES-CTR against a per-block oracle. A counter mode is correct only when the
  * keystream for byte i is the encryption of ctr + i / 16, so every case here is
- * compared with one call to `ccaes_encrypt_block` per counter and a 128-bit
- * big-endian increment in this file. That oracle is independent of the batched
- * loops under test: a batch that builds every group from one base, or that
- * advances a counter once per group instead of once per block, agrees with the
- * oracle for the first group and diverges on the second.
+ * compared with one call to `ccaes_encrypt_block` per counter and a big-endian
+ * increment of the last eight bytes in this file. The counter is 64 bits wide
+ * because CommonCrypto's is: Apple's published CommonCryptoSymCTR.c has the
+ * vector (test_rollover here), and macOS answers the same. That oracle is independent of the
+ * batched loops under test: a batch that builds every group from one base, or that advances a
+ * counter once per group instead of once per block, agrees with the oracle for the first group and
+ * diverges on the second.
  *
  * The cases are the ones a batching bug hides behind: lengths from one block to
  * a whole batch and past it, partial tails, every streaming split of a long
@@ -62,14 +64,14 @@ static void expect_same(const char *what, const unsigned char *want, const unsig
 
 static void ref_advance(unsigned char ctr[16])
 {
-    for (int i = 15; i >= 0; i--) {
+    for (int i = 15; i >= 8; i--) {
         if (++ctr[i] != 0) {
             return;
         }
     }
 }
 
-/* The oracle: one AES block per counter, 128-bit big-endian increment. */
+/* The oracle: one AES block per counter, 64-bit big-endian increment. */
 static void ref_ctr(const unsigned char *raw, size_t key_len, const unsigned char ctr0[16],
                     size_t nbytes, const unsigned char *in, unsigned char *out)
 {
@@ -109,8 +111,7 @@ static void test_vector(const char *what, const char *key_hex, const char *ctr_h
     size_t key_len = strlen(key_hex) / 2;
     size_t len = strlen(pt_hex) / 2;
     struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-    ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-    ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr_iv);
+    ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
     for (size_t i = 0; i < key_len; i++) {
         unsigned v = 0;
@@ -137,15 +138,13 @@ static void test_vector(const char *what, const char *key_hex, const char *ctr_h
         want[i] = (unsigned char)v;
     }
 
-    (void)ccctr_init(&ccmode, ctx, key_len, key);
-    ccctr_set_ctr(&ccmode, ctr_iv, ctr);
-    (void)ccctr_update(&ccmode, ctx, ctr_iv, len, pt, got);
+    (void)ccctr_init(&ccmode, ctx, key_len, key, ctr);
+    (void)ccctr_update(&ccmode, ctx, len, pt, got);
     expect_same(what, want, got, len);
 
     /* Decrypting the ciphertext with the same counter start is CTR's inverse. */
-    (void)ccctr_init(&ccmode, ctx, key_len, key);
-    ccctr_set_ctr(&ccmode, ctr_iv, ctr);
-    (void)ccctr_update(&ccmode, ctx, ctr_iv, len, want, got);
+    (void)ccctr_init(&ccmode, ctx, key_len, key, ctr);
+    (void)ccctr_update(&ccmode, ctx, len, want, got);
     expect_same(what, pt, got, len);
 }
 
@@ -174,6 +173,16 @@ static void test_sp800_38a(void)
                 "f443e3ca4d62b59aca84e990cacaf5c5");
 }
 
+/* CommonCryptoSymCTR.c in Apple's published CCRegression: a counter block of
+ * all ones, where the 64-bit counter wraps after one block. */
+static void test_rollover(void)
+{
+    test_vector("CCRegression CTR roll over", "000102030405060708090a0b0c0d0e0f",
+                "ffffffffffffffffffffffffffffffff",
+                "0000000000000000000000000000000000000000000000000000000000000000",
+                "3c441f32ce07822364d7a2990e50bb1325d4e948bd5e1296afc0bf87095a7248");
+}
+
 /* One call over 1..MAX_BLOCKS blocks, against the oracle. */
 static void test_lengths(void)
 {
@@ -192,13 +201,11 @@ static void test_lengths(void)
         for (size_t blocks = 1; blocks <= MAX_BLOCKS; blocks++) {
             size_t len = 16 * blocks;
             struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-            ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-            ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+            ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
             ref_ctr(key, key_lens[k], ctr0, len, in, want);
-            (void)ccctr_init(&ccmode, ctx, key_lens[k], key);
-            ccctr_set_ctr(&ccmode, ctr, ctr0);
-            (void)ccctr_update(&ccmode, ctx, ctr, len, in, got);
+            (void)ccctr_init(&ccmode, ctx, key_lens[k], key, ctr0);
+            (void)ccctr_update(&ccmode, ctx, len, in, got);
             snprintf(what, sizeof(what), "%zu-byte key, %zu blocks", key_lens[k], blocks);
             expect_same(what, want, got, len);
         }
@@ -226,13 +233,11 @@ static void test_tails(void)
             for (size_t tail = 1; tail < 16; tail++) {
                 size_t len = 16 * block_set[b] + tail;
                 struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-                ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-                ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+                ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
                 ref_ctr(key, key_lens[k], ctr0, len, in, want);
-                (void)ccctr_init(&ccmode, ctx, key_lens[k], key);
-                ccctr_set_ctr(&ccmode, ctr, ctr0);
-                (void)ccctr_update(&ccmode, ctx, ctr, len, in, got);
+                (void)ccctr_init(&ccmode, ctx, key_lens[k], key, ctr0);
+                (void)ccctr_update(&ccmode, ctx, len, in, got);
                 snprintf(what, sizeof(what), "%zu-byte key, %zu blocks + %zu bytes", key_lens[k],
                          block_set[b], tail);
                 expect_same(what, want, got, len);
@@ -241,8 +246,8 @@ static void test_tails(void)
     }
 }
 
-/* Counter values that wrap inside the low 32-bit field (the vector batch),
- * inside the low 64-bit field and inside the whole 128-bit block. */
+/* Counter values that carry out of the low 32-bit field (the vector batch), and
+ * that wrap the 64-bit counter with the eight bytes above it left alone. */
 static void test_counter_wrap(void)
 {
     static const char *starts[] = {
@@ -272,21 +277,19 @@ static void test_counter_wrap(void)
         for (size_t b = 0; b < sizeof(block_set) / sizeof(block_set[0]); b++) {
             size_t len = 16 * block_set[b];
             struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-            ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-            ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+            ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
             ref_ctr(key, sizeof(key), ctr0, len, in, want);
-            (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-            ccctr_set_ctr(&ccmode, ctr, ctr0);
-            (void)ccctr_update(&ccmode, ctx, ctr, len, in, got);
+            (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+            (void)ccctr_update(&ccmode, ctx, len, in, got);
             snprintf(what, sizeof(what), "counter %s, %zu blocks", starts[s], block_set[b]);
             expect_same(what, want, got, len);
         }
     }
 }
 
-/* The caller's counter block must end up at ctr + blocks after a call that ends
- * on a block boundary. */
+/* After a call that ends on a block boundary the counter must stand at
+ * ctr + blocks: the next block shows where it is. */
 static void test_counter_advance(void)
 {
     static const char *starts[] = {"000000000000000000000000fffffff8",
@@ -297,6 +300,7 @@ static void test_counter_advance(void)
     unsigned char got[MAX_BYTES];
     unsigned char ctr0[16];
     unsigned char want[16];
+    unsigned char next[16];
     char what[96];
 
     fill(key, sizeof(key), 9);
@@ -310,18 +314,18 @@ static void test_counter_advance(void)
         }
         for (size_t blocks = 1; blocks <= MAX_BLOCKS; blocks++) {
             struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-            ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-            ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+            ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
-            memcpy(want, ctr0, sizeof(want));
+            memcpy(next, ctr0, sizeof(next));
             for (size_t i = 0; i < blocks; i++) {
-                ref_advance(want);
+                ref_advance(next);
             }
-            (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-            ccctr_set_ctr(&ccmode, ctr, ctr0);
-            (void)ccctr_update(&ccmode, ctx, ctr, 16 * blocks, in, got);
+            ref_ctr(key, sizeof(key), next, 16, in, want);
+            (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+            (void)ccctr_update(&ccmode, ctx, 16 * blocks, in, got);
+            (void)ccctr_update(&ccmode, ctx, 16, in, got);
             snprintf(what, sizeof(what), "counter %s advanced over %zu blocks", starts[s], blocks);
-            expect_same(what, want, ctr, 16);
+            expect_same(what, want, got, 16);
         }
     }
 }
@@ -344,13 +348,11 @@ static void test_streaming_splits(void)
     ref_ctr(key, sizeof(key), ctr0, len, in, want);
     for (size_t split = 0; split <= len; split++) {
         struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-        ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-        ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+        ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
-        (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-        ccctr_set_ctr(&ccmode, ctr, ctr0);
-        (void)ccctr_update(&ccmode, ctx, ctr, split, in, got);
-        (void)ccctr_update(&ccmode, ctx, ctr, len - split, in + split, got + split);
+        (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+        (void)ccctr_update(&ccmode, ctx, split, in, got);
+        (void)ccctr_update(&ccmode, ctx, len - split, in + split, got + split);
         snprintf(what, sizeof(what), "two calls split at byte %zu", split);
         expect_same(what, want, got, len);
     }
@@ -362,14 +364,12 @@ static void test_streaming_splits(void)
         };
         for (size_t c = 0; c < sizeof(cuts) / sizeof(cuts[0]); c++) {
             struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-            ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-            ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+            ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
             size_t at = 0;
 
-            (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-            ccctr_set_ctr(&ccmode, ctr, ctr0);
+            (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
             for (size_t part = 0; part < 3; part++) {
-                (void)ccctr_update(&ccmode, ctx, ctr, cuts[c][part], in + at, got + at);
+                (void)ccctr_update(&ccmode, ctx, cuts[c][part], in + at, got + at);
                 at += cuts[c][part];
             }
             snprintf(what, sizeof(what), "three calls %zu/%zu/%zu", cuts[c][0], cuts[c][1],
@@ -396,8 +396,7 @@ static void test_multi_batch(void)
     for (size_t b = 0; b < sizeof(block_set) / sizeof(block_set[0]); b++) {
         size_t len = 16 * block_set[b];
         struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-        ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-        ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+        ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
         if (len > sizeof(in)) {
             fprintf(stderr, "  buffer too small for %zu blocks\n", block_set[b]);
@@ -405,9 +404,8 @@ static void test_multi_batch(void)
             continue;
         }
         ref_ctr(key, sizeof(key), ctr0, len, in, want);
-        (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-        ccctr_set_ctr(&ccmode, ctr, ctr0);
-        (void)ccctr_update(&ccmode, ctx, ctr, len, in, got);
+        (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+        (void)ccctr_update(&ccmode, ctx, len, in, got);
         snprintf(what, sizeof(what), "one call, %zu blocks", block_set[b]);
         expect_same(what, want, got, len);
     }
@@ -430,14 +428,12 @@ static void test_in_place(void)
     for (size_t b = 0; b < sizeof(block_set) / sizeof(block_set[0]); b++) {
         size_t len = 16 * block_set[b];
         struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-        ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-        ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+        ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
         memcpy(got, in, len);
         ref_ctr(key, sizeof(key), ctr0, len, in, want);
-        (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-        ccctr_set_ctr(&ccmode, ctr, ctr0);
-        (void)ccctr_update(&ccmode, ctx, ctr, len, got, got);
+        (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+        (void)ccctr_update(&ccmode, ctx, len, got, got);
         snprintf(what, sizeof(what), "in place, %zu blocks", block_set[b]);
         expect_same(what, want, got, len);
     }
@@ -504,29 +500,25 @@ static void test_commoncrypto(void)
             }
             {
                 struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-                ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-                ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+                ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
-                (void)ccctr_init(&ccmode, ctx, key_lens[k], key);
-                ccctr_set_ctr(&ccmode, ctr, ctr0);
+                (void)ccctr_init(&ccmode, ctx, key_lens[k], key, ctr0);
                 /* Two calls split mid-message, the way CommonCrypto was fed. */
-                (void)ccctr_update(&ccmode, ctx, ctr, len / 2, big, got);
-                (void)ccctr_update(&ccmode, ctx, ctr, len - len / 2, big + len / 2, got + len / 2);
+                (void)ccctr_update(&ccmode, ctx, len / 2, big, got);
+                (void)ccctr_update(&ccmode, ctx, len - len / 2, big + len / 2, got + len / 2);
             }
             snprintf(what, sizeof(what), "CommonCrypto, %zu-byte key, %zu bytes", key_lens[k], len);
             expect_same(what, want, got, len);
         }
     }
-    /* A counter that carries out of the low 32-bit field partway through, and
-     * one that walks to the end of the low 64-bit field and stops there.
-     * CommonCrypto advances the low 64-bit field only: on a message that would
-     * carry into the upper half it wraps to zero instead, which AES of the
-     * carried counter shows up as a different block. The 128-bit carry is
-     * therefore checked against the oracle in test_counter_wrap, not here. */
+    /* A counter that carries out of the low 32-bit field partway through, one
+     * that walks to the end of the low 64-bit field and stops there, and one
+     * that wraps it. */
     {
         static const char *starts[] = {"000000000000000000000000fffffff8",
+                                       "0000000000000000fffffffffffffff8",
                                        "0000000000000000fffffffffffffff8"};
-        static const size_t blocks[] = {32, 8};
+        static const size_t blocks[] = {32, 8, 32};
         for (size_t s = 0; s < sizeof(starts) / sizeof(starts[0]); s++) {
             int ok = 0;
             size_t len = 16 * blocks[s];
@@ -545,12 +537,10 @@ static void test_commoncrypto(void)
             }
             {
                 struct ccmode_ctr ccmode = *ccaes_ctr_crypt_mode();
-                ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(&ccmode), ctx);
-                ccmode_ctr_iv_decl(ccmode_ctr_iv_size(&ccmode), ctr);
+                ccctr_ctx_decl(ccctr_context_size(&ccmode), ctx);
 
-                (void)ccctr_init(&ccmode, ctx, sizeof(key), key);
-                ccctr_set_ctr(&ccmode, ctr, ctr0);
-                (void)ccctr_update(&ccmode, ctx, ctr, len, in, got);
+                (void)ccctr_init(&ccmode, ctx, sizeof(key), key, ctr0);
+                (void)ccctr_update(&ccmode, ctx, len, in, got);
             }
             snprintf(what, sizeof(what), "CommonCrypto, counter %s", starts[s]);
             expect_same(what, want, got, len);
@@ -562,6 +552,7 @@ static void test_commoncrypto(void)
 int main(void)
 {
     test_sp800_38a();
+    test_rollover();
     test_lengths();
     test_tails();
     test_counter_wrap();

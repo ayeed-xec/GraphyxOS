@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: xnu counts only MADT type 0 entries, so an x2APIC machine (type 9), a
+#      repeated entry, a boot processor that is not listed and a table above
+#      MAX_CPUS give a count that differs from the set ACPIPlatform registers
+#      (ADR-361). The per-CPU storage is then for the wrong number.
+# fate: delete when xnu reads type 9 entries and applies the same rules.
+--- a/osfmk/i386/acpi.c
++++ b/osfmk/i386/acpi.c
+@@ -32,6 +32,7 @@
+ #include <i386/misc_protos.h>
+ #include <i386/mp.h>
+ #include <i386/cpu_data.h>
++#include <i386/cpuid.h>
+ #if CONFIG_MTRR
+ #include <i386/mtrr.h>
+ #endif
+@@ -703,55 +704,105 @@
+ 	return NULL;
+ }
+ 
++static uint32_t
++madt_read32(const uint8_t *p)
++{
++	uint32_t value;
++
++	__builtin_memcpy(&value, p, sizeof(value));
++	return value;
++}
++
++/* The APIC id of the processor this runs on, all 32 bits of it. */
++static uint32_t
++boot_apic_id(void)
++{
++	uint32_t reg[4];
++
++	do_cpuid(0, reg);
++	if (reg[eax] >= 0xb) {
++		do_cpuid(0xb, reg);
++		if (reg[ebx] != 0) {
++			return reg[edx];
++		}
++	}
++	do_cpuid(1, reg);
++	return reg[ebx] >> 24;
++}
++
++static void
++madt_add_cpu(uint32_t *ids, uint32_t *count, uint32_t apic_id)
++{
++	for (uint32_t i = 0; i < *count; i++) {
++		if (ids[i] == apic_id) {
++			return;
++		}
++	}
++	if (*count < MAX_CPUS) {
++		ids[(*count)++] = apic_id;
++	}
++}
++
+ /*
+- * Returns the count of enabled logical processors present in the ACPI
+- * MADT, or 0 if the MADT could not be located.
++ * Returns the number of logical processors: the one that is running, and every
++ * other that the ACPI MADT lists as enabled, by APIC id, up to MAX_CPUS. It sizes
++ * the per-CPU storage, so it must be the number the platform driver registers;
++ * ACPIPlatform reads the table by the same rules (acpi_tables.c). A table that is
++ * missing or malformed leaves the boot processor alone.
+  */
+ uint32_t
+ acpi_count_enabled_logical_processors(void)
+ {
+ 	MULTIPLE_APIC_TABLE *madtp;
+-	void *end_ptr;
+-	APIC_HEADER *next_apic_entryp;
+-	uint32_t enabled_cpu_count = 0;
++	uint32_t ids[MAX_CPUS];
++	uint32_t count = 1;
+ 	uint64_t rsdp_physaddr;
+ 
+ 	rsdp_physaddr = efi_get_rsdp_physaddr();
+ 	if (__improbable(rsdp_physaddr == 0)) {
+ 		DBG("acpi_count_enabled_logical_processors: Could not get RSDP physaddr from EFI.\n");
+-		return 0;
++		return 1;
+ 	}
+ 
+ 	madtp = (MULTIPLE_APIC_TABLE *)acpi_find_table(rsdp_physaddr, ACPI_SIG_MADT);
+ 
+-	if (__improbable(madtp == NULL)) {
++	if (__improbable(madtp == NULL || madtp->Length < sizeof(MULTIPLE_APIC_TABLE))) {
+ 		DBG("acpi_count_enabled_logical_processors: Could not find the MADT.\n");
+-		return 0;
++		return 1;
+ 	}
+ 
+-	end_ptr = (void *)((uintptr_t)madtp + madtp->Length);
+-	next_apic_entryp = (APIC_HEADER *)((uintptr_t)madtp + sizeof(MULTIPLE_APIC_TABLE));
+-
+-	while ((void *)next_apic_entryp < end_ptr) {
+-		switch (next_apic_entryp->Type) {
+-		case APIC_PROCESSOR:
+-		{
+-			MADT_PROCESSOR_APIC *madt_procp = (MADT_PROCESSOR_APIC *)next_apic_entryp;
+-			if (madt_procp->ProcessorEnabled) {
+-				enabled_cpu_count++;
+-			}
++	const uint8_t *entry = (const uint8_t *)madtp + sizeof(MULTIPLE_APIC_TABLE);
++	size_t left = madtp->Length - sizeof(MULTIPLE_APIC_TABLE);
+ 
+-			break;
++	ids[0] = boot_apic_id();
++	while (left != 0) {
++		if (left < 2 || entry[1] < 2 || entry[1] > left) {
++			return 1;
+ 		}
++		const uint8_t type = entry[0];
++		const uint8_t length = entry[1];
+ 
+-		default:
+-			DBG("Ignoring MADT entry type 0x%x length 0x%x\n", next_apic_entryp->Type,
+-			    next_apic_entryp->Length);
+-			break;
++		if (type == APIC_PROCESSOR) {
++			if (length < 8) {
++				return 1;
++			}
++			/* 255 is the broadcast id: the processor is in an x2APIC entry. */
++			if ((madt_read32(entry + 4) & 1) && entry[3] != 0xff) {
++				madt_add_cpu(ids, &count, entry[3]);
++			}
++		} else if (type == 9) { /* processor local x2APIC */
++			if (length < 16) {
++				return 1;
++			}
++			if ((madt_read32(entry + 8) & 1) && madt_read32(entry + 4) != 0xffffffff) {
++				madt_add_cpu(ids, &count, madt_read32(entry + 4));
++			}
++		} else if (type == APIC_IO && length < 12) {
++			return 1;
+ 		}
+-
+-		next_apic_entryp = (APIC_HEADER *)((uintptr_t)next_apic_entryp + next_apic_entryp->Length);
++		entry += length;
++		left -= length;
+ 	}
+ 
+-	return enabled_cpu_count;
++	return count;
+ }

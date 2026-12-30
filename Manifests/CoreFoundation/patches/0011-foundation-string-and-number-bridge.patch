@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+Subject: [PATCH] CoreFoundation: string bridge dispatch and exported helpers for Foundation
+
+Foundation's NSString cluster needs CFString's Objective-C dispatch points for
+substring/copy/mutableCopy, a query for a string's mutability, and the non-ObjC
+hash and equality helpers for its base class. Export them for Foundation (ADR-314).
+
+diff --git a/Sources/CoreFoundation/CFRuntime.c b/Sources/CoreFoundation/CFRuntime.c
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -950,7 +950,7 @@ CFTypeRef CFMakeUncollectable(CFTypeRef cf) {
+     return cf;
+ }
+ 
+-Boolean _CFNonObjCEqual(CFTypeRef cf1, CFTypeRef cf2) {
++CF_EXPORT Boolean _CFNonObjCEqual(CFTypeRef cf1, CFTypeRef cf2) {
+     //cf1 is guaranteed to be non-NULL and non-ObjC, cf2 is unknown
+     if (cf1 == cf2) return true;
+     if (NULL == cf2) { CRSetCrashLogMessage("*** CFEqual() called with NULL second argument ***"); HALT; }
+@@ -982,7 +982,7 @@ Boolean CFEqual(CFTypeRef cf1, CFTypeRef cf2) {
+     return false;
+ }
+ 
+-CFHashCode _CFNonObjCHash(CFTypeRef cf) {
++CF_EXPORT CFHashCode _CFNonObjCHash(CFTypeRef cf) {
+     __CFGenericAssertIsCF(cf);
+     CFHashCode (*hash)(CFTypeRef cf) = __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->hash;
+     if (NULL != hash) {
+diff --git a/Sources/CoreFoundation/CFString.c b/Sources/CoreFoundation/CFString.c
+--- a/Sources/CoreFoundation/CFString.c
++++ b/Sources/CoreFoundation/CFString.c
+@@ -255,6 +255,9 @@ CF_INLINE Boolean __CFStrHasContentsAllocator(CFStringRef str)      {return __CF
+ /* The following set of functions and macros need to be updated on change to the bit configuration
+ */
+ CF_INLINE Boolean __CFStrIsMutable(CFStringRef str)                 {return __CFRuntimeGetFlag(str, __kCFIsMutable);}
++
++/* Asked by Foundation's NSString cluster and the bridged __NSCFString (ADR-314). */
++CF_EXPORT Boolean _CFStringIsMutable(CFStringRef str)               {return __CFStrIsMutable(str);}
+ CF_INLINE Boolean __CFStrIsUnicode(CFStringRef str)                 {return __CFRuntimeGetFlag(str, __kCFIsUnicode);}
+ CF_INLINE Boolean __CFStrIsEightBit(CFStringRef str)                {return !__CFRuntimeGetFlag(str, __kCFIsUnicode);}
+ CF_INLINE Boolean __CFStrHasNullByte(CFStringRef str)               {return __CFRuntimeGetFlag(str, __kCFHasNullByte);}
+@@ -1729,7 +1732,7 @@ CFStringRef  CFStringCreateWithFormat(CFAllocatorRef alloc, CFDictionaryRef form
+ 
+ CFStringRef CFStringCreateWithSubstring(CFAllocatorRef alloc, CFStringRef str, CFRange range) {
+     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (CFSwiftRef)str, NSString._createSubstringWithRange, range);
+-//      CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef , (NSString *)str, _createSubstringWithRange:NSMakeRange(range.location, range.length));
++    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, _createSubstringWithRange:NSMakeRange(range.location, range.length));
+ 
+     __CFAssertIsString(str);
+     __CFAssertRangeIsInStringBounds(str, range.location, range.length);
+@@ -1799,7 +1802,7 @@ CF_PRIVATE CFStringRef _CFNonObjCStringCreateCopy(CFAllocatorRef alloc, CFString
+ 
+ CFStringRef CFStringCreateCopy(CFAllocatorRef alloc, CFStringRef str) {
+     CF_SWIFT_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (CFSwiftRef)str, NSString.copy);
+-//  CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, copy);
++    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFStringRef, (NSString *)str, copy);
+ 
+     return _CFNonObjCStringCreateCopy(alloc, str);
+ }
+@@ -2077,7 +2080,7 @@ CFMutableStringRef CFStringCreateMutable(CFAllocatorRef alloc, CFIndex maxLength
+ CFMutableStringRef  CFStringCreateMutableCopy(CFAllocatorRef alloc, CFIndex maxLength, CFStringRef string) {
+     CFMutableStringRef newString;
+ 
+-    //  CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFMutableStringRef, (NSString *)string, mutableCopy);
++    CF_OBJC_FUNCDISPATCHV(_kCFRuntimeIDCFString, CFMutableStringRef, (NSString *)string, mutableCopy);
+ 
+     __CFAssertIsString(string);
+ 

@@ -97,10 +97,7 @@ outputs = ["dispatch_compat.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/libdispatch/include/dispatch_compat.h", "$out"]
 
-[[generate]]
-outputs = ["Foundation/NSString.h"]
-tool    = "forge"
-argv    = ["stage", "$tree/Manifests/libdispatch/include/Foundation/NSString.h", "$out"]
+# Foundation's real headers come from the Foundation-headers component (F1a).
 
 # The client callouts end the program when an exception leaves client code, and
 # name the routine that does so in their unwind entries.
@@ -161,6 +158,7 @@ internal = [
     "dyld-headers",
     "libdispatch-headers",
     "objc4-headers",
+    "Foundation-headers",
     "libunwind-headers",
     "AppleFeatures",
     "libplatform",

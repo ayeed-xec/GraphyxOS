@@ -2,12 +2,11 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * AES-CCM against SP 800-38C Appendix C examples 1 and 2 (tag lengths 4
- * and 6, nonce lengths 7 and 8), then round trips over every payload length
- * 0..40 with tag 16 and a 13-byte nonce, in-place operation, and a tag
- * rejection that must leave no plaintext.
+ * AES-CCM against the four examples in SP 800-38C Appendix C, then round trips over every payload
+ * length 0..40 with tag 16 and a 13-byte nonce, in-place operation, and a tag rejection that must
+ * leave no plaintext.
  *
- * The two example values were cross-checked against Python's `cryptography`
+ * The example values were cross-checked against Python's `cryptography`
  * AESCCM before being written here.
  */
 
@@ -96,6 +95,34 @@ static void test_examples(void)
     ok("C.2 tamper rejected", ccm_decrypt(16, key, nonce, 8, aad, 16, out, 16, back, 6) != 0);
 }
 
+/* C.3 has a payload that is not whole blocks, and C.4 the second form of the
+ * AAD length: 0xfffe and four bytes. */
+static void test_long_examples(void)
+{
+    static unsigned char aad[65536];
+    unsigned char key[16], nonce[13], plain[32], out[MAXBYTES], back[MAXBYTES];
+
+    for (size_t i = 0; i < sizeof(aad); i++) {
+        aad[i] = (unsigned char)i;
+    }
+    for (size_t i = 0; i < sizeof(plain); i++) {
+        plain[i] = (unsigned char)(0x20 + i);
+    }
+    unhex("404142434445464748494a4b4c4d4e4f", key);
+    unhex("101112131415161718191a1b1c", nonce);
+
+    ok("C.3 encrypt", ccm_encrypt(16, key, nonce, 12, aad, 20, plain, 24, out, 8) == 0);
+    expect("C.3 ciphertext", "e3b201a9f5b71a7a9b1ceaeccd97e70b6176aad9a4428aa5484392fbc1b09951",
+           out, 32);
+    ok("C.4 encrypt", ccm_encrypt(16, key, nonce, 13, aad, sizeof(aad), plain, 32, out, 14) == 0);
+    expect("C.4 ciphertext",
+           "69915dad1e84c6376a68c2967e4dab615ae0fd1faec44cc484828529463ccf72"
+           "b4ac6bec93e8598e7f0dadbcea5b",
+           out, 46);
+    ok("C.4 decrypt", ccm_decrypt(16, key, nonce, 13, aad, sizeof(aad), out, 32, back, 14) == 0 &&
+                          memcmp(back, plain, 32) == 0);
+}
+
 static void test_round_trips(void)
 {
     unsigned char key[32], nonce[13], aad[32], plain[64], out[80], back[64];
@@ -143,8 +170,9 @@ static void test_rejections(void)
 
 /*
  * A 13-byte nonce means L = 2, so the message length field holds at most
- * 2^16-1 bytes. One byte more must be refused before anything is written,
- * and the same limit applies to the AAD length.
+ * 2^16-1 bytes. One byte more must be refused before anything is written. The
+ * AAD has its own length encoding (A.2.2) and is not limited by the nonce:
+ * example 4 of the standard has a 13-byte nonce and 65536 bytes of AAD.
  */
 static void test_length_limit(void)
 {
@@ -156,19 +184,13 @@ static void test_length_limit(void)
     memset(out, 0x5a, sizeof(out));
     ok("nbytes over the L=2 limit rejected",
        ccm_encrypt(16, key, nonce, sizeof(nonce), NULL, 0, data, 65536, out, 16) != 0);
-    ok("aad_len over the L=2 limit rejected",
-       ccm_encrypt(16, key, nonce, sizeof(nonce), data, 65536, data, 1, out, 16) != 0);
-#if SIZE_MAX > 0xffffffffu
-    ok("aad_len of 2^32 rejected with an 8-byte length field",
-       ccm_encrypt(16, key, nonce, 7, data, (size_t)1 << 32, data, 1, out, 16) != 0);
-#else
-    ok("aad_len of 2^32 cannot be expressed here", 1);
-#endif
+    ok("nothing written for a refused length", out[0] == 0x5a && out[65535] == 0x5a);
 }
 
 int main(void)
 {
     test_examples();
+    test_long_examples();
     test_round_trips();
     test_rejections();
     test_length_limit();

@@ -5208,6 +5208,55 @@ unfinished writes lost or torn, and lets every read, write, barrier and allocati
 8 TiB. On macOS CI `fsck_apfs -n` judges those images and untouched controls, and they are mounted
 when their control mounts. This replaces the images with empty commits only of ADR-213.
 
+### ADR-215 — APFS power cuts: what the tests take for granted and what they demand
+
+**Accepted (2026-12-29).** `Tests/host/apfs_crash` cuts the power at every barrier of the writer
+(test plan, section 3).
+
+*The disk.* What was written before the last barrier is there. Of what came after it any part is,
+in any order, in sectors of 512 bytes; a sector that was being written can hold anything.
+
+*The demand.*
+
+- Every such disk holds one whole checkpoint: the last one whose commit returned or, once its
+  superblock was on the way, the next. There is no third state, and **no fallback**: a superblock
+  with a good checksum has everything below it, because the barrier comes first. A fallback after
+  a power cut would be a fault of the writer.
+- `inspect.c` decides that, with a parser of its own. Every block that the space manager calls
+  allocated is referred to exactly once, by a tree, an extent or a free queue, and all others are
+  free. It says the same of the fixtures that macOS made. The library's reader and writer then
+  have to open the same checkpoint and go on; the next cut starts from what the last one left.
+- A disk that ignores barriers is the control: there the inspection has to find the damage.
+- On macOS, `fsck_apfs -n` and a mount judge a sample of the cut disks, and of the same disks
+  after four more transactions.
+
+*What it found.*
+
+- A superblock that was torn could come back. After the cut the writer used its transaction id, its
+  blocks and its place in the ring again. If that commit's superblock was torn too, and brought
+  just the sectors that the first one had missed, the first was whole again, with a good checksum,
+  over blocks that now held something else. So the first transaction after an open clears every
+  superblock in the ring that is newer than the checkpoint, and waits for a barrier, before a
+  block is used again. A cut while it does so is harmless: what the torn one needs is still there.
+  This is our choice; what macOS does here is **unknown**.
+- That barrier comes even when there was nothing to clear. If the barrier behind a superblock
+  fails and the container is opened again (ADR-212), the disk may read the superblock back and
+  still lose it. The checkpoint before it is then the one that counts, so none of its blocks may be
+  used again before a barrier has worked. (Found in review, with the next one.)
+- A superblock with a wrong checksum is passed over without being counted, because a power cut can
+  tear one. With two or three of them damaged the writer went on from a checkpoint whose blocks
+  were in use again, though it promises to go back no more than one. It now refuses when any
+  superblock or map in the ring is newer than the next transaction: that one was begun, so the
+  one before it had been committed. All fixtures number their checkpoints without gaps.
+- The root of a tree kept an old node count when a longer value in place of another split a leaf
+  below a middle node: `wr_finish_root` did not look at the count when it decided whether the root
+  had to be written.
+
+*Open.* When a disk does not keep to barriers, the library opens most of the broken checkpoints,
+because it verifies the checkpoint's own objects and not the trees. macOS reads every node of the
+file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
+the mount (P4).
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
@@ -5340,6 +5389,44 @@ before. `suspends()` in `Tests/images/userland/processes.c` fails without the pa
 *Alternatives considered.* Restoring the mask when no signal came repairs the next child, but
 `sigsuspend()` would still return early. A loop in the shell cannot repair the mask that the
 kernel keeps for the next `fork()`.
+
+### ADR-205 — A read-write lock counts the waiters that signals interrupt
+
+**Accepted.** `pthread_rwlock_t` counts in the program, and the kernel wakes the threads that
+an unlock has counted. A signal can end a thread's wait at any time, and the thread then asks
+again. Apple's `kern_synch.c` miscounted such a thread in two ways, and either leaves a thread
+asleep that no one will wake. The program no longer knows of it, and every later thread queues
+behind it.
+
+- **The grant went to another.** An unlock that found the thread's wait already ended kept its
+  grant beside the lock. With no writer waiting, any reader could take it. If a writer had been
+  waiting when the interrupted reader first asked, the kernel did not let that reader join the
+  others either, and it slept. An interrupted writer's grant could reach no one: it was kept
+  under `KWQ_INTR_WRITE` (2) and looked for under `PTH_RW_TYPE_WRITE` (4).
+- **The thread was counted twice.** An unlock can come before the threads it counted, and then
+  notes how many are still on their way. A thread that came, was interrupted and came back
+  counted as two. The lock was granted while another thread was missing, and that one slept
+  when it came.
+
+Both were read from stopped machines. The first was a boot of `/bin/stress` on four processors,
+once in about 57: twelve threads slept on one lock, the first had asked while a writer waited,
+and the lock's record showed one interrupted reader's grant, already taken. In the second the
+record expected one more thread, and three were missing.
+
+`Manifests/Pthread/patches/0001-rwlock-counts-interrupted-waiters.patch` repairs both where the
+wait returns, under the lock's spin lock. A thread that was granted the lock takes it: the
+unlock has already written the grant in the thread's own wait record, and the waiters of a
+condition variable do the same in that file. A thread that leaves without a grant is expected
+again. The signal is still delivered as the call returns. Mutexes keep the old way: whichever
+thread takes a kept grant owns the mutex, and its unlock wakes the next one.
+
+`/bin/stress` now interrupts threads that wait for a read-write lock, and reports threads that
+stop for 30 seconds. Without the patch, or with its first half alone, it stopped on its first
+boot.
+
+*Alternatives considered.* Keeping the grant for a reader no later than the last one counted
+narrows the first race, but a late reader with an earlier number can still take it. Making the
+wait deaf to signals would hold up a handler for as long as the lock is held.
 
 ### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
 
@@ -5759,6 +5846,240 @@ vnode that is marked for reclaim.
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
 
+### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
+
+**Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
+bring-up: `intel_startCPU` (`osfmk/i386/mp.c:428`), the real-mode trampoline
+`slave_pstart`/`pstart` (`osfmk/x86_64/start.s:264`, `:141`), per-CPU data
+(`osfmk/i386/mp_desc.c:543`), the AP path `do_init_slave` (`i386_init.c:1119`)
+and LAPIC/timer setup. The platform reaches it only through
+`ml_processor_register` (`machine_routines.c:595`), called twice per CPU:
+`start=false` to register, `start=true` from `startPhase2` to boot.
+`IOCPU::startCPU` is called only through `PE_cpu_start_from_kext`
+(`iokit/Kernel/IOCPU.cpp:106`), which x86_64 does not use; `ACPICPU::startCPU`
+therefore stays `KERN_NOT_SUPPORTED` on x86_64. The platform's duties are the
+MADT CPU set, the nubs, `initCPUInterruptController`, the
+order of `startPhase2`, and logging a refused start instead of panicking.
+x86_64 only; arm64 is ADR-379.
+
+*Alternatives considered.* Starting APs from `ACPICPU::startCPU` duplicates
+xnu's trampoline and INIT-SIPI logic and races `intel_startCPU`; a kext-side
+liveness probe (ADR-365) is the fallback, not the first choice.
+
+### ADR-361 — xnu and the platform driver read the same processors from the MADT
+
+**Accepted (2026-12-29).** xnu sizes its per-CPU storage from
+`acpi_count_enabled_logical_processors()` before any driver runs, and ACPIPlatform
+registers processors from its own reading of the table (`acpi_tables.c`). More
+registered than counted would overrun that storage, so both apply the rules of
+ADR-362 to ADR-364. The xnu side is the patch series `x86-smp-madt-parity`; the
+vendored xnu stays as it is.
+
+*Alternatives considered.* Passing the count from the driver to xnu: xnu counts
+before any driver starts. One shared parser: the driver cannot be called that early.
+
+### ADR-362 — An APIC id is a processor: MADT types 0 and 9
+
+**Accepted (2026-12-29).** Type 0 (local APIC, 8 bytes, 8-bit id) and type 9 (local
+x2APIC, 16 bytes, 32-bit id) entries both count when bit 0 of their flags is set. The
+APIC id names the processor: an id that is repeated, in either type, is one. The
+broadcast ids, 255 in type 0 and 0xffffffff in type 9, name none (ACPI 6.5, 5.2.12.2
+and 5.2.12.12). The driver logs how many entries were disabled, repeated or over the
+limit, and `Tests/host/acpi-tables` covers each rule.
+
+*Alternatives considered.* Matching a type 9 entry to a type 0 entry by ACPI UID.
+Firmware repeats the UID, zero most often, and the match then merges processors that
+are different: a table with five lost two, the boot processor among them.
+
+### ADR-363 — At most 64 processors, and the boot processor is always one
+
+**Accepted (2026-12-29).** xnu's `MAX_CPUS` is 64 and so is the width of its
+`cpumask_t`. Both readers start their list with the processor that is running, from
+CPUID leaf 0xb, or leaf 1 where there is none, and add the table's others up to 64.
+So the boot processor counts when the table lists it last, above the limit, as
+disabled or not at all, and xnu and the driver agree in each case.
+
+*Alternatives considered.* Raising `MAX_CPUS`, which changes `cpumask_t` and the
+commpage for machines we do not have. Adding the boot processor afterwards, which
+xnu's own count then did not include.
+
+### ADR-364 — A bad or missing MADT boots the boot processor only
+
+**Accepted (2026-12-29).** When a table cannot be mapped, has a wrong checksum or a
+malformed entry, or there is no MADT, the driver logs the reason and registers the
+boot processor. xnu's counter gives 1 for a missing or malformed MADT. Without the
+MADT there are no I/O APICs either, so only devices that send messages interrupt.
+Without an RSDP there is no platform, as before.
+
+*Alternatives considered.* A panic: a defect in the firmware would then be a machine
+that does not start.
+
+### ADR-365 — A processor that never answers
+
+**Proposed (2026-12-29), not built.** `intel_startCPU()` waits ten seconds for a
+processor it has started, and then halts the machine. Our target is to log it and go
+on without it. That needs a state for a processor that failed to start in the
+scheduler, which has dense processor ids, checks in
+`check_all_cpus_are_done_starting()` that each registered one is online, and asserts
+on `pcs_managed_cores`; or a test of each processor by the platform driver before it
+registers it. Either is a pull request of its own, with a boot argument that keeps
+one processor silent to test it. Until then xnu's behaviour stands.
+
+*Alternatives considered.* Returning a failure from `intel_startCPU()` alone: the
+scheduler then panics a moment later, for the same processor.
+
+### ADR-366 — A processor that xnu refuses to start is logged
+
+**Accepted (2026-12-29).** `ml_processor_register()` returns `KERN_FAILURE` for a
+processor above the limit of the `cpus=` boot argument. `startPhase2()` logs it and
+goes on to the next, where it used to panic. It is called for each registered
+processor, because xnu completes its set-up in the call for the last.
+
+### ADR-367 — Processors start in xnu's order, before its data is read-only
+
+**Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
+either stops a machine with more than one processor.
+
+- The boot processor is started first: xnu's idle threads and the wait for the
+  others assume that it is booted. The driver starts it, then the others by APIC id,
+  the order in which `cpu_topology_sort()` numbers them.
+- `processor_init()` writes `processor_count` and `processor_array`, which are
+  read-only after `machine_lockdown()`. On x86 the driver registers processors from
+  IOKit matching, which runs beside the thread that locks down; xnu waits there for
+  the number of processors, which `initCPUInterruptController()` announces, and not
+  for their registration. The patch series `x86-lockdown-after-processors` makes
+  `machine_lockdown()` wait until the last one is registered and started. If a
+  processor's driver does not start, the platform driver says every ten seconds how
+  many are missing.
+
+*Alternatives considered.* Announcing the number later, in the driver alone. It was
+tried: xnu refuses to start a processor before it has the number, and when the
+number comes just before the first start, the waiting thread still locks down first.
+Leaving the data writable, which gives up a protection.
+
+### ADR-368 — Interprocessor interrupts and TLB shootdown are xnu's
+
+**Accepted (2026-12-29).** `lapic_send_ipi()`, `mp_rendezvous()` and the pmap's TLB
+flush are used as they are. `/bin/stress` maps, checks and unmaps memory from 12
+threads of one address space, and sends signals from thread to thread, on up to 8
+processors.
+
+### ADR-369 — Timers and the clock on every processor
+
+**Accepted (2026-12-29).** Each processor sets up its own local APIC timer in
+`do_init_slave()`. The time base is the loader's (ADR-82). `/bin/stress` keeps the
+latest `mach_absolute_time()` that any thread has read, and fails when another
+thread then reads an earlier one.
+
+### ADR-370 — Device interrupts go to the boot processor
+
+**Accepted (2026-12-29).** Messages from PCI devices are addressed to the boot
+processor's local APIC (`ACPIPlatformExpert::callPlatformFunction`), so their handlers
+run there. Requests come from any processor; ADR-374 to ADR-376 are the review of the
+file systems and the disk driver for that.
+
+*Not tested:* the disk under load on more than one processor. `/bin/stress` reads the
+root, a RAM disk, and writes tmpfs.
+
+### ADR-371 — Stopping a machine with more than one processor
+
+**Accepted (2026-12-29).** A panic stops the other processors through xnu's
+`mp_kdp_enter()`, unchanged. `ACPICPU::haltCPU` and `quiesceCPU` stop the processor
+they run on with interrupts off, where they used to panic. A restart uses the FADT
+reset register, which resets every processor. Halt still returns an error, because
+turning the machine off needs AML (GAP-47).
+
+*Tested:* each smoke ends in the panic of a finished process 1, on whichever
+processor it ran. *Not tested:* a restart on more than one processor.
+
+### ADR-372 — Image4: the trust cache table is published atomically under a lock
+
+**Accepted (2026-12-29).** `Image4Support.c` appends to `loaded_caches[]` /
+`validated_caches[]` and increments `cache_count` with no lock, while every
+exec on any CPU queries the table. Two concurrent loads could take the same
+slot, and a reader could see the count before the slot was filled. Fix: a
+`lck_mtx` serialises writers (duplicate check, capacity check, fill, publish);
+the count is stored with release and read with acquire (`tc_published_count`)
+by `tc_find`, `tc_query` and the UUID lookup. Slots are immutable once
+published, so readers need no lock.
+
+*Not tested:* two loads at once. `Image4Support.c` needs the kernel's headers, so
+the host suite does not build it.
+
+### ADR-373 — Pthread: audited, no single-CPU assumption found
+
+**Accepted (2026-12-29).** Reviewed `Libraries/libpthread/kern` (`kern_init.c`,
+`kern_support.c`, `kern_synch.c`). The only mutable global, `pthread_kern`, is
+assigned once by `pthread_kext_register` before any AP boots; per-process
+state and psynch tables use xnu's existing locks. No change.
+
+Later, four processors showed a race between a signal and an unlock in `kern_synch.c`. It is
+Apple's own, needs no second processor, and is fixed (ADR-205).
+
+### ADR-374 — apfs: libapfs is serialised by the kext's core lock
+
+**Accepted (2026-12-29).** `Kernel/libapfs`'s block cache (`fs.c`, `block_get`)
+is an unlocked LRU and is not safe for concurrent callers. The kext takes
+`m->core_lock` around every call into libapfs (`apfs_vnops.c:55`, `:129`,
+`:146`, also the readdir and xattr paths), so no second CPU enters the core
+concurrently. The contract is recorded here; no code change is needed for
+SMP, and the block cache stays private to the kext.
+
+### ADR-375 — tmpfs: per-node rw locks cover the shared state
+
+**Accepted (2026-12-29).** Reviewed `Kernel/Extensions/tmpfs/src`. Nodes,
+leaves and attributes are under the node rw lock/leaf lock pair; the only
+file-scope pointer, `tmpfs_lock_group`, is written once at mount time before
+the mount is published. No single-CPU-only state found; no change.
+
+### ADR-376 — IONVMeFamily: submission and completion are gated; timer and IRQ on the workloop
+
+**Accepted (2026-12-29).** `readWrite` enters `_gate->runAction(takeGated)`
+(`IONVMeController.cpp:390`) and every request slot is taken inside
+`takeGated`; the doorbell is rung in the same gate action;
+`interruptOccurred`, `timerFired` and `drain()` run on the single work loop
+thread, so they do not run beside a gate action. Requests are owned by the
+caller between `takeRequest` and `submit`, never shared. No change found.
+
+### ADR-377 — ECAMHostBridge: config cycles are stateless; the bridge owns no mutable state
+
+**Accepted (2026-12-29).** `ECAMHostBridge::configRead8/16/32` and
+`configWrite*` are aligned MMIO accesses at an offset computed from the
+bus/device/function, with no shared software state, and `IOPCIFamily`
+serialises config cycles per bridge. The map is `kIOMapInhibitCache`. No
+change found.
+
+### ADR-378 — Tests on 1, 2, 4 and 8 processors
+
+**Accepted (2026-12-29).** `Boot/run-xnu.sh` runs QEMU with `-accel tcg,thread=multi`:
+one emulator thread for all processors hides races. `Tests/boot/smoke-xnu.sh` boots T0
+on 1 and 4. `Tests/boot/smoke-xnu-smp.sh` boots `/bin/stress` on 1, 2, 4 and 8, then
+on 4 again 20 times, 3 in CI, and then all the programs of `smoke-userland.sh` on 4.
+It fails on a panic, a processor that did not start, or a wrong `hw.ncpu` or
+`hw.activecpu`, and it does not try again.
+
+`/bin/stress` runs locks, memory, pipes, signals, fork and exec, files and the clock
+in 12 threads. The data under its locks is not atomic, so a lock that does not
+exclude shows. It then gives one thread, and as many as there are processors, the same
+work, and prints how much more was done in the time, the best of three. On 4
+processors that has to be 1.25 times or more when the host has as many: it is 2.5 to
+3.6 on an idle host and was 1.46 on one that was compiling.
+
+*Alternatives considered.* Counting signals sent and handled: signals that are pending
+merge, so the two differ on a correct system.
+
+### ADR-379 — arm64 SMP is designed here, implemented in the next PR
+
+**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
+DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
+`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
+for each registered CPU with the entry point and context id xnu passes, and
+logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
+its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
+`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
+x86_64. Implementation and the second pull request follow review of the
+x86_64 PR.
+
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
 **Accepted, changed 2026-12-29.** The library image recorded by
@@ -6114,6 +6435,788 @@ every other (ADR-290).
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
 
+### ADR-314 — Bridged CoreFoundation classes take Foundation's public superclass at startup
+
+**Accepted, changed 2026-12-29.** CoreFoundation keeps the definitions of the concrete
+`__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
+`NSValue` and the other public cluster roots. On a process linked to Foundation,
+`__NSCFString` inherits `NSMutableString`, `__NSCFConstantString` inherits
+`__NSCFString`, `NSTaggedPointerString` inherits `NSString`, `__NSCFNumber` inherits
+`NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
+`[cfString isKindOfClass:[NSString class]]`, `[cfMutable isKindOfClass:[NSMutableString
+class]]` and `[cfNumber isKindOfClass:[NSNumber class]]` are true as on macOS. The
+macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
+(`Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`) is why
+`__NSCFString` sits under `NSMutableString` and not `NSString`: a mutable string is an
+`__NSCFString`, and `NSMutableString`'s `appendString:` and `setString:` call
+`replaceCharactersInRange:withString:`, which `__NSCFString` implements
+(`Manifests/CoreFoundation/src/NSObject.m`). Because `NSMutableString` inherits
+`NSString`, every `__NSCFString` is also an `NSString`. There is one copy of every
+class; no living object changes class, and no objc4 structure is written by hand.
+
+The classes are compiled with `NSObject` (libobjc, ADR-292) as superclass, never a
+weak Foundation class. In `__CFInitializeObjC`, before `_SetCFRuntimeObjcClass` maps the
+type IDs to classes and before any CF object exists, CoreFoundation looks up
+`NSString`, `NSMutableString` and `NSNumber` with `objc_lookUpClass()`. If they are
+present it calls `class_setSuperclass()` on `__NSCFString` (`NSMutableString`, or
+`NSString` if no `NSMutableString` is present) and `NSTaggedPointerString` (`NSString`)
+and on `__NSCFNumber` (`NSNumber`), the same public runtime call `__CFInitializeBlocks()`
+already uses to put `NSBlock` above libclosure's block classes
+(`Manifests/CoreFoundation/src/NSBlock.m`). `__NSCFConstantString` inherits
+`__NSCFString` and `__NSCFBoolean` inherits `__NSCFNumber`, so both follow. No class
+symbol from Foundation is referenced: the `isKindOfClass:` tests in the bridged classes
+use `objc_lookUpClass("NSString")` and `objc_lookUpClass("NSNumber")`, and
+`Manifests/CoreFoundation` has no upward dependency on Foundation.
+
+With Foundation linked, dyld maps Foundation's classes before initializers run, so
+`__CFInitializeObjC` finds `NSMutableString`, `NSString` and `NSNumber` and attaches them
+before user code runs; the resulting hierarchy is macOS's. With CoreFoundation alone, all lookups return
+`Nil`, no class is changed, and `__NSCFString`, `__NSCFConstantString`,
+`NSTaggedPointerString`, `__NSCFNumber` and `__NSCFBoolean` exist as `NSObject`
+subclasses that implement their own lifecycle, equality, hash and description methods;
+CoreFoundation's type table points at those classes and CF objects work through the
+Objective-C runtime without Foundation. The earlier weak-superclass design failed
+here because objc4's `missingWeakSuperclass()` ignores a class whose weak superclass is
+nil and calls `addRemappedClass(cls, nil)` (`Libraries/objc4/runtime/objc-runtime-new.mm`:
+3028), so the class disappeared while CoreFoundation's type table still named it.
+
+Foundation must be linked at launch. Loading Foundation with `dlopen` after a
+CoreFoundation-only process has started does not change the superclass: no existing
+class is rewritten later. `Tests/images/userland/foundation` (linked to Foundation) and
+`Tests/images/userland/foundation-cf` (linked to CoreFoundation only) prove both cases
+on x86_64 and arm64.
+
+The exact direct superclass of `__NSCFBoolean` (directly `NSNumber` or through
+`__NSCFNumber`) is not in the 26.3 results. F1a uses `__NSCFNumber`; the
+`foundation/classes` probe now records `class_getSuperclass()` for each bridged class
+and F1b corrects the chain if 26.5 differs. `NSString` and `NSNumber` themselves keep
+`NSObject` (libobjc) as superclass.
+
+*Alternatives considered.* Weak-import superclass declarations with no upward link
+(the first ADR-314 text): fails in a CoreFoundation-only process because objc4 disables
+classes with a missing weak superclass, and even when Foundation is linked the weak
+resolution happens at load time before any startup hook. Creating the classes with
+`objc_allocateClassPair()` at startup: needs hidden template classes or manually
+installed IMPs, adds classes to the image that macOS does not have, and still cannot
+change a class when Foundation is loaded later. Owning `NSString` and `NSNumber` in
+CoreFoundation: contradicts the class images measured on macOS (ADR-290). Registering
+the `__NSCF*` classes in Foundation: CoreFoundation must create CF strings before
+Foundation exists. Changing the superclass after startup once objects exist: races
+with other threads and changes living objects. A hard upward link without a lookup:
+dyld would fail to launch a CoreFoundation-only program.
+
+### ADR-315 — Constant objects follow clang's constant-object ABI
+
+**Accepted (2026-12-29).** Constant objects emitted by the compiler into a program are
+part of the binary interface, not values Foundation may lay out differently.
+
+- A constant string (`@"..."`) is a 32-byte constant with fields `isa` (0), `flags`
+  (8, 32 bit), `bytes` pointer (16) and length in UTF-8 bytes (24, 32 bit), from
+  clang's `-fconstant-cfstrings` layout (`clang/lib/CodeGen/CGObjC.cpp`,
+  `CodeGen::ConstantStringLayout::getByteSize` in llvm-project `llvmorg-21.1.6`, the
+  version `Tools/toolchain/llvm/manifest.toml` pins; the same constants are asserted in
+  `Manifests/CoreFoundation/src/CFString.c`). Its class is `__NSCFConstantString` in
+  CoreFoundation. The old `{ isa; const char *str; unsigned int length; }` layout, which
+  clang emits with `-fno-constant-cfstrings` and gives to `NSConstantString`, is not
+  built: nothing here is compiled with that flag, and a program that is does not link.
+- Constant integer, float and double numbers on macOS are `NSConstantIntegerNumber`,
+  `NSConstantFloatNumber` and `NSConstantDoubleNumber` in Foundation (measured in
+  `foundation/values`,
+  `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`). F1a does not
+  build them: the pinned `llvmorg-21.1.6` clang in this tree emits no constant
+  numbers, so no compiler here can produce their objects and their layout is not
+  measured. They stay out of F1a headers, sources and exports until a Mac
+  measurement records the layout; `@42` and `@2.5` in a GRAPHYX-compiled program
+  compile to `+[NSNumber numberWithInt:]` and `+[NSNumber numberWithDouble:]`.
+- A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
+  CoreFoundation; their layouts and classes are built in F1b with the collection
+  clusters, from the same clang file.
+
+*Open point:* the pinned `llvmorg-21.1.6` clang emits only constant strings; constant
+numbers, arrays and dictionaries are emitted by Apple's compiler on macOS. The
+`foundation/values` probe records the class and the first four words of `@42`, `@2.5`,
+a constant array and a constant dictionary on macOS; the `NSConstant*Number` classes
+wait for that measurement.
+
+*Alternatives considered.* Standard Objective-C objects with normal ivars and a
+runtime call for each literal: cannot represent objects the compiler emits as static
+read-only data, and Apple's binaries carry the class name and layout. A private
+representation inside Foundation: mismatches the class name and memory a Mac binary
+reads directly.
+
+### ADR-316 — F1a class ownership and files
+
+**Accepted (2026-12-29).** The 13 CoreFoundation-owned F1 classes stay under
+`Manifests/CoreFoundation` and are not written again in Foundation; the 20
+Foundation-owned F1 classes are built in `Frameworks/Foundation/src` (source root
+`Frameworks/Foundation`). For F1a:
+
+| Library | Classes | Source |
+|---|---|---|
+| libobjc | `NSObject` | `Libraries/objc4/runtime/NSObject.mm` |
+| CoreFoundation | `NSException`, `NSNull`, `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber`, `__NSCFBoolean` | `Manifests/CoreFoundation/src/NSObject.m`, `NSException.m`, `CFBridgedClasses.h` |
+| Foundation | `NSString`, `NSMutableString`, `NSNumber`, `NSValue`, `NSConcreteValue`, `NSError`, `NSAutoreleasePool`, `NSAssertionHandler` | `Frameworks/Foundation/src/` |
+
+`NSException` and `NSNull` are extended in place; their implementations in
+`Manifests/CoreFoundation/src/NSObject.m` and `NSException.m` are the only ones.
+`NSObject` stays in libobjc; CoreFoundation adds its category and Foundation adds its
+own categories and protocols (`NSCopying`, `NSMutableCopying`), never a second
+`NSObject`. Foundation's `NSValue` is the superclass of `NSNumber`; its concrete
+subclass for non-number values is `NSConcreteValue`.
+
+### ADR-317 — Tagged pointers: CoreFoundation registers the classes, with safe limits
+
+**Accepted (2026-12-29).** The objc4 runtime keeps one table of tagged-pointer classes
+(ADR-270). CoreFoundation registers its number, string and date classes there;
+Foundation registers `NSIndexPath` in F1b and no others. The 26.3 results (`20261229T085920Z`, `tagged sample=...` lines) show
+runtime small integers (`__NSCFNumber`), short ASCII strings (`NSTaggedPointerString`)
+and dates (`__NSTaggedDate`) tagged; constant numbers, booleans, doubles, large
+integers, long strings and non-ASCII strings are not tagged. F1a limits are
+conservative and chosen below the smallest range macOS 26.3 was measured *not* to
+tag: tagged strings are ASCII, at most 7 bytes (one UTF-8 byte each), tagged numbers
+are small signed integers in 40 bits; everything else is a normal object (dates are
+not built in F1a). The exact macOS limits remain an open point and are probed by
+`foundation/values`; the limits may only grow when the probe shows macOS tags more.
+No Foundation code may assume a pointer is untagged without checking
+`_objc_isTaggedPointer`.
+
+### ADR-318 — NSString is a cluster whose only required primitives are length and characterAtIndex:
+
+**Accepted (2026-12-29).** `NSString`'s instance methods are implemented on top of
+`-length` and `-characterAtIndex:` (UTF-16 code units). A subclass that implements
+only those two methods inherits every other operation, including the private methods
+CoreFoundation messages through its bridge; ADR-321 has the whole list. CoreFoundation's own `__NSCFString`
+overrides the primitives with its C storage. `NSMutableString` adds the mutation
+primitives with the same rule; a primitives-only mutable subclass works everywhere.
+`NSNumber` subclasses implement `-objCType` and `-getValue:`; all conversions,
+descriptions and comparisons are derived from them. `NSValue` subclasses implement
+`-getValue:` and `-objCType`. Encodings other than UTF-16 storage go through
+CoreFoundation's conversion (`CFStringCreateWithBytes`, `CFStringGetBytes`) — there is
+no second encoding table in Foundation — and `initWithFormat:` calls the formatter of
+CoreFoundation, with `-description` for `%@`.
+
+### ADR-319 — NSLog writes one line per call to stderr
+
+**Accepted, changed 2026-12-29.** `NSLog` writes one line per call to standard error.
+It does not send the message to the system log yet: there is no log daemon to receive it.
+When there is one, sending is best-effort and never fails the call. The Foundation function name, signature and format
+behaviour match macOS: `%@` uses `-description`, `%p` prints pointers, and positional
+arguments (`%1$@`) work because formatting is delegated to CoreFoundation (ADR-318).
+`NSLogv` takes a `va_list`. `NSAutoreleasePool` pushes and pops through libobjc's pool
+entry points, so ARC and manual retain/release share one pool stack.
+
+*Open point (exact line format).* The earlier text fixed the line as UTC with
+milliseconds (`YYYY-MM-DD HH:MM:SS.mmm name[pid] ...`), which was a guess: the current
+implementation writes local time with microseconds and a time-zone offset, and no Mac
+measurement records the real line yet. The format, time zone and fractional-second
+digits stay open until the `foundation/nslog` probe records the exact stderr line on
+macOS 26.5. Do not change the implementation on a guess, and do not cite a format here
+as settled before that result exists.
+
+### ADR-320 — F1a errors and exceptions extend the CoreFoundation classes
+
+**Accepted (2026-12-29).** `NSException` and `NSNull` keep their CoreFoundation
+implementations and add Foundation's public methods in the same files. `NSException`
+gets `name`, `reason`, `userInfo`, `+raise:format:`, `+raise:format:arguments:`,
+`-raise`, `-initWithName:reason:userInfo:`, `+exceptionWithName:reason:userInfo:`,
+`+name`/`+reason`/`+userInfo` accessors; `NSRangeException`,
+`NSInvalidArgumentException`, `NSInternalInconsistencyException`,
+`NSMallocException`, `NSObjectInaccessibleException` and `NSGenericException` are
+string constants, not classes. `NSError` stores
+domain, code and userInfo itself and has no private subclass; `NSCocoaErrorDomain`, `NSPOSIXErrorDomain`, `NSOSStatusErrorDomain`,
+`NSMachErrorDomain`, `NSUnderlyingErrorKey`, `NSLocalizedDescriptionKey`,
+`NSLocalizedFailureReasonErrorKey`, `NSFilePathErrorKey` and the other public
+`NSErrorUserInfoKey` values are exported with Apple's string values. The probe's
+expected exception names and reasons (e.g. `NSRangeException`, `*** -[__NSArray0
+objectAtIndex:]: index 0 beyond bounds for empty array`) are produced by the class
+that detects the error, not by Foundation's exception class. `NSError` hashes and
+descriptions compare by domain, code and userInfo as measured in `foundation/values`.
+
+### ADR-321 — What CoreFoundation sends to a string or a number that is not its own
+
+**Accepted (2026-12-29).** A CF function that gets a tagged pointer or an object of a
+program's subclass sends it a message (`CF_OBJC_FUNCDISPATCHV`). Every selector in
+`CFString.c`, `CFStringEncodings.c` and `CFNumber.c` is on every class that can
+receive it. For strings these are:
+
+| To | Selectors |
+|---|---|
+| `NSString` | `length`, `characterAtIndex:`, `getCharacters:range:`, `copy`, `mutableCopy`, `getLineStart:end:contentsEnd:forRange:`, `getParagraphStart:end:contentsEnd:forRange:`, `_createSubstringWithRange:`, `_encodingCantBeStoredInEightBitCFString`, `_fastCStringContents:`, `_fastCharacterContents`, `_getCString:maxLength:encoding:`, `_smallestEncodingInCFStringEncoding`, `_fastestEncodingInCFStringEncoding`, `_cfTypeID` |
+| `NSMutableString` | `insertString:atIndex:`, `deleteCharactersInRange:`, `replaceCharactersInRange:withString:`, `setString:`, `appendString:`, `appendCharacters:length:`, `_cfAppendCString:length:`, `replaceOccurrencesOfString:withString:options:range:`, `_cfPad:length:padIndex:`, `_cfTrim:`, `_cfTrimWS`, `_cfLowercase:`, `_cfUppercase:`, `_cfCapitalize:`, `_cfNormalize:` |
+| `NSNumber` | `boolValue`, `_cfNumberType`, `_getValue:forType:`, `compare:`, `_reverseCompare:`, `_cfTypeID` |
+
+`Tests/images/userland/foundation-bridge.m` and `foundation-numbers.m` call each of the
+CF functions with a tagged object and with a subclass, and compare the answer with that
+for a CF object of the same value.
+
+The published CoreFoundation has faults that only such objects meet, or that only
+Foundation brings to light. `0012-foundation-strings-and-numbers.patch` corrects them and
+says what each one was. Two of its changes are for a call that has different meanings
+on the two sides: a case-insensitive search is literal in CoreFoundation unless
+`kCFCompareNonliteral` is given, and not literal in Foundation unless `NSLiteralSearch`
+is; `CFStringFindAndReplace` now says which of them it wants.
+
+Foundation uses a few functions of CoreFoundation that are not public: whether a
+CFString is mutable, the making and reading of tagged objects, and the arithmetic of
+numbers. `ForFoundationOnly.h` declares them, as it does those of the published source.
+
+*Alternatives considered.* To leave the private selectors out until a program needs
+them: each is an abort in a public CF function.
+
+### ADR-322 — A number keeps its value and its type, and is compared by value
+
+**Accepted (2026-12-29).** An `NSNumber` holds an integer or a real, and the type that it
+was made with.
+
+- *Storage.* An unsigned number has the next longer signed type, as CFNumber has no
+  unsigned ones: `unsigned char` is a `short`, `unsigned short` an `int`, `unsigned int` a
+  `long long`. An `unsigned long long` is a `long long` if it fits, and CFNumber's 128-bit
+  integer with the `objCType` `Q` if not. A tagged number has its type above its 40 bits
+  of value. *Assumed:* the types of unsigned numbers. The 26.3 result has only literals,
+  which are constant objects there.
+- *Comparing.* Two integers are compared as 128-bit integers, two reals as reals, and an
+  integer with a real without rounding either, so 2^53 + 1 is not equal to 2^53 as a
+  double. Infinities, NaN and the two zeros are in the order of the published
+  `CFNumberCompare`. `isEqual:`, `compare:`, `CFEqual` and `CFNumberCompare` agree for
+  tagged, heap, boolean and subclass numbers, in both directions.
+- *Hash.* It is that of the nearest double, so equal numbers have equal hashes. This gives
+  the measured hashes of 42, -1, 2.5 and `YES`.
+- *Conversions.* `boolValue` is whether the value is not zero. A real outside an integer
+  type goes to the nearest limit, and NaN to 0, on both processors; C leaves both open and
+  the two processors differ.
+- *Text.* `%0.7g` for a float and `%0.16g` for a double, which Apple documents for
+  `-descriptionWithLocale:`.
+
+*Alternatives considered.* The hash of an integer's own bits: 5 and 5.0 would be equal
+with different hashes. A class for unsigned numbers: a CFNumber function would not know it.
+
+### ADR-323 — An initializer of a class cluster raises for a subclass without it
+
+**Accepted (2026-12-29).** `NSString`, `NSNumber` and `NSValue` have no place for a value,
+and Apple documents that a subclass has storage of its own. Their initializers make one of
+the concrete classes when they are sent to `+[NSString alloc]` and the like. Sent to an
+object of a subclass:
+
+- An initializer of `NSString` with text calls `initWithCharactersNoCopy:length:freeWhenDone:`
+  with the characters. A subclass that has this one method has all the others.
+- `-init` gives the object back.
+- Any other raises `NSInvalidArgumentException`. Before, the text was dropped and the
+  caller got an empty object.
+
+A nil argument, a range outside the string and memory that runs out raise as well. No
+method gives an empty string in place of a result that it could not make.
+
+*Assumed:* that macOS raises here, and the wording. `Tests/probes/foundation/f1a` asks.
+
+### ADR-324 — String methods work on the string they are sent to, not on a copy
+
+**Accepted (2026-12-29).** Every method of `NSString` made an immutable CFString of the
+receiver first. Now a method opens a view on the stack: a CFString is used as it is, a
+tagged string gives its at most 7 characters, and only an object of a subclass has its
+characters read, once. A view lives no longer than the method and is not kept with the
+object, so there is nothing to invalidate when the string changes and nothing for two
+threads to share.
+
+`replaceOccurrencesOfString:withString:options:range:` finds the matches in the text as it
+was, and then writes the result once. The time grows with the length of the text and not
+with the number of matches times the length.
+
+### ADR-325 — The size of a value comes from its encoding, or the value is refused
+
+**Accepted (2026-12-29).** `Frameworks/Foundation/src/TypeEncoding.c` reads the encodings that
+clang writes, with alignment and padding, arrays, unions, nested structs, blocks and
+qualifiers. `NSGetSizeAndAlignment` and `NSValue` use it. It reads the text once, stops at
+128 levels and checks every sum and product.
+
+A wrong size reads behind the caller's variable or loses a part of it, so an encoding that
+does not tell the size raises `NSInvalidArgumentException`:
+
+- *A struct with a bit-field, by value.* `{s=b3}` is all that clang writes for both
+  `char x : 3` and `int x : 3`, and those structs have 1 and 4 bytes. Behind a pointer the
+  same encoding is read and accepted.
+- *A type that was not complete*, `{name}`, by value.
+- Text that is not an encoding, or more than one type.
+
+A packed struct has the encoding of an ordinary one. Nothing can detect that.
+
+`-getValue:size:` raises if the size is not that of the type. The reader is plain C:
+`Tests/host/foundation_encoding` runs it under ASan and UBSan with random types and damaged
+text.
+
+*Alternatives considered.* To guess `int` for a bit-field: it is the usual type, and
+silently wrong for the others.
+
+### ADR-326 — NSError takes its texts from CFError, and NSLog needs no memory for a long line
+
+**Accepted (2026-12-29).** `CFError.c` says that NSError calls its functions for the
+descriptions; now it does. A key of a program's own is no longer left out of
+`-description`, and POSIX and Mach codes have their texts. `userInfo` is documented never to be
+nil: without one it is an empty CFDictionary, which becomes an NSDictionary when F1b has the
+class.
+
+`NSLog` writes from a buffer on the stack while it has the lock of the file, prints a lone
+surrogate as a question mark and the rest of the line after it, and has the thread's number
+(`pthread_threadid_np`) where it had a pointer. The other parts of the line stay open
+(ADR-319).
+
+The handler of `NSAssertionHandler` belongs to its thread and is released when the thread
+ends.
+
+The other way does not work yet: an error that `CFErrorCreate` made has the class
+`__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
+It needs a bridged class like that of the strings, and is an open point of F1b, as is the
+bridge of the collections in its `userInfo`.
+
+A failed assertion logs its place, and the reason of the exception is the program's text
+alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
+
+`errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
+not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
+
+### ADR-327 — Foundation loaded after the program has started
+
+**Proposed (2026-12-29), not built.** The owner reviews this first.
+
+*The problem.* ADR-314 puts `NSMutableString`, `NSString` and `NSNumber` above
+CoreFoundation's classes in `__CFInitializeObjC`, and only if Foundation is in the process by
+then. A program that links CoreFoundation and gets Foundation later, with `dlopen` or
+through a plug-in, keeps strings that are not `NSString` objects: `-hasPrefix:` on one of
+them is an unknown selector.
+
+*What stays.* `NSString`, `NSMutableString`, `NSNumber` and `NSValue` are Foundation's, as
+the Mac results say. CoreFoundation does not name them.
+
+*Proposal.*
+
+1. The part of `__CFInitializeObjC` that sets the superclasses becomes a function of its
+   own, declared in `ForFoundationOnly.h`. It takes the classes from its caller and may be
+   called again: a class that has its superclass is skipped.
+2. `__CFInitializeObjC` calls it as now, for a program that has Foundation from the start.
+3. Foundation has one initializer, which calls it with its own classes. dyld runs the
+   initializers of CoreFoundation first, as Foundation depends on it, and those of Foundation
+   before `dlopen` returns.
+
+*Why threads that use CF strings meanwhile are safe.*
+
+- `class_setSuperclass` holds libobjc's runtime lock for the change of the class and its
+  metaclass, realizes the new superclass before, and flushes the method caches after
+  (`setSuperclass` in `objc-runtime-new.mm`). A method lookup that misses the cache needs the
+  same lock, so it sees the class before the change or after it. A cached miss from before
+  is among what is flushed.
+- `isKindOfClass:` reads the superclass without a lock. It is one aligned word, and the new
+  superclass is complete and ends at `NSObject` too. The answer is that of before or of after.
+- No object changes. The public classes add no instance variables to `NSObject`, so the
+  size and layout of an instance stay the same; the initializer checks this with
+  `class_getInstanceSize` and leaves the classes alone if it is not so.
+- The concrete classes have methods of their own for everything they answer without
+  Foundation, retain and release among them. A superclass adds selectors and replaces none
+  that a CF object used before.
+- A thread can know Foundation's classes only from the one that loaded it, after `dlopen`
+  returned and so after the change.
+- Two threads that load Foundation at once: dyld runs an initializer once and has the other
+  wait.
+
+*What has to be shown before it is accepted.* The word is written with an ordinary store in
+objc4, so the argument about `isKindOfClass:` rests on the processors and not on the
+language. `class_setSuperclass` is also deprecated. A test has to load Foundation while
+other threads send messages to strings, numbers and booleans, on arm64 with more than one
+processor, and the time of `dlopen` has to be measured.
+
+*Not proposed.* The classes in CoreFoundation: rejected, see above. New classes for objects made
+after the load: two kinds of string in a process, and the old ones would still not be
+`NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
+Foundation.
+
+### ADR-328 — NSRect is CGRect
+
+**Accepted (2026-12-29).** On 64-bit macOS `NSPoint`, `NSSize` and `NSRect` are other names
+for `CGPoint`, `CGSize` and `CGRect`, which Apple documents. The name of a struct is in its
+type encoding, so with structs of our own an `NSValue` from a program built for macOS,
+`{CGRect={CGPoint=dd}{CGSize=dd}}`, was not a rectangle here.
+
+`CoreFoundation/CFCGTypes.h` has the three structs and `CGFloat`, as on macOS. The published
+tree does not have that header, so `0013-geometry-types.patch` adds one of our own.
+`CoreGraphics.h` still defines them too, for the hosts that build it without CoreFoundation;
+one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
+
+The functions that macOS exports are functions here and not only inline: a program that is
+already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
+`NSIntersectionRect` and `NSStringFromRect`, are of F1b.
+
+### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
+
+**Accepted (2026-12-29).** Extends ADR-66 and ADR-67.
+
+*Context.* The CI floors in `Tests/host/libcc_kext_bench/floors.txt` only bound the
+slowest runs: AES-256-GCM 0.30, SHA-512 0.44, AES-256-ECB blockwise 0.57,
+ChaCha20-Poly1305 0.65, MD5 0.66, AES-128-ECB blockwise 0.73, SHA-256 / SHA-1 /
+AES-CBC 0.86–0.87 of OpenSSL. The target is 0.90 of OpenSSL on every row except MD5.
+
+*Measurement host.* 12th Gen Intel Core i9-12900H, TSC 2.918 GHz; features reported by
+CPUID: AES-NI, PCLMULQDQ, SSSE3, SHA-NI, AVX2, BMI2, VAES (256-bit),
+VPCLMULQDQ (256-bit); **no** AVX-512F/VL/BW and **no** SHA-512 instructions (leaf 7
+subleaf 1 EAX bit 0 is 0). Reference: OpenSSL 3.0.16 (`libcrypto-3.dll` shipped with
+Python 3.12). Method: the same kext sources built with MSVC `/arch:AVX2` (the repo's
+host suites need clang, which is not installed on this machine), 5 concurrent
+processes, median of 5, 65536-byte buffers, TSC cycles per byte and ratio to OpenSSL
+timed in the same process.
+
+| row | before | after | floor |
+| --- | --- | --- | --- |
+| AES-256-GCM (VAES256) | 1.466 | 1.490 | 0.30 |
+| AES-256-GCM (AES-NI + PCLMUL only) | 0.286 | 0.88–0.97 (noisy runs) | 0.30 |
+| ChaCha20-Poly1305 | 0.936 | 0.95–0.98 | 0.65 |
+| ChaCha20 | 0.883 | 0.89–0.93 | — |
+| SHA-512 | 0.838 | 0.84–0.86 | 0.44 |
+| SHA-256, SHA-1, AES-CBC, HMAC-SHA256 | 0.99–1.04 | 0.97–1.03 | 0.86–0.87 |
+| AES-128 / AES-256 ECB blockwise | 3.16 / 2.17 | 3.2 / 2.4 | 0.73 / 0.57 |
+| MD5 (excluded from the target) | 0.80 | 0.79 | 0.66 |
+
+*Decision.* Close the gaps in kernel code with the repository's existing shape: one
+translation unit per accelerated kernel under `src/arch/x86_64/`, target attributes on
+a `-Wall -Werror` C build, portable code unchanged as the oracle and the fallback.
+No hand-written assembly: it cannot be reviewed or tested on this machine.
+
+*Rejected:* perlasm/OpenSSL-style assembly (maintenance and licensing review cost);
+lifting OpenSSL or Apple code (forbidden by the project's rule); one monolithic
+"fast crypto" file (breaks the per-kernel feature gate of ADR-67).
+
+*Consequences.* Two rows remain under 0.90 on this host: SHA-512 (ADR-333) and
+ChaCha20 (0.89–0.93, ADR-334). Both have explained causes and follow-up work.
+
+### ADR-331 — AES-GCM: one fused pass over eight blocks with AES-NI and PCLMULQDQ
+
+**Accepted (2026-12-29).**
+
+*Context.* Without AVX-512 the only wide path was `aes_vaes.c`'s 256-bit VAES
+kernel; when VAES or VPCLMULQDQ is absent (or disabled) GCM fell to a separate
+AES counter pass and a GHASH pass, measured at 0.29 of OpenSSL on this host.
+
+*Decision.* New unit `Kernel/libcc_kext/src/arch/x86_64/gcm_ni.c`, exported as the
+internal weak symbol `ccaes_ni_gcm_blocks` beside `ccaes_vaes256_gcm_blocks`, called
+from `ni_gcm_blocks()` in `src/modes/aes_ni.c`. Contract, mirrored from the VAES
+kernel: returns -1 when the batch has fewer than 8 blocks or the 32-bit counter
+would wrap; consumes counters c+1..c+n; returns y and the last block's keystream.
+Per group of 8 blocks: the counters are loaded once and incremented in lane 3, each
+block is encrypted in registers with AESENC, XORed into the data and absorbed into
+an 8-term carry-less sum against the precomputed powers H..H^8, then reduced once
+with the GHASH reduction polynomial. The value
+hashed is the ciphertext, taken from the register that holds it and never read back from
+memory, so a call whose input and output are the same buffer is safe both ways. Tail blocks
+and the counter-wrap fallback use the existing single-block AES + `mul128` path.
+
+*Alternatives considered.* Four-bit or eight-bit GHASH tables (rejected already in
+ADR-66, and they index memory by secret-derived data); Karatsuba aggregation of the
+8 products (fewer multiplies, more temporaries; the schoolbook form measured
+0.62 TSC cycles/byte in isolation and keeps every step branch-free); a separate
+pass where GHASH runs ahead of AES (more memory traffic, no gain).
+
+*Consequences.* GCM stays at 1.48–1.50 with VAES256 on this host and reaches
+0.88–0.97 without it (previously 0.29). `h`, `y`, powers and round keys live in
+stack arrays and are wiped with `cc_clear`.
+
+### ADR-332 — One path selected from CPUID and XCR0; every path switchable off at run time
+
+**Accepted (2026-12-29).**
+
+*Decision.* All selection stays in `src/cpu/` and the `cc_cpu_has()` seam (ADR-67).
+The feature word is computed once (atomic double-check in
+`cc_cpu_features()`), from CPUID leaves and from XCR0: an AVX2/VAES/VPCLMUL bit is
+reported only when the OS has enabled the YMM state. `cc_cpu_has()` tests one bit, so
+callers test each bit separately (`cc_cpu_has` returns "any of").
+The GCM dispatcher requires VAES256 + VPCLMUL + AVX2 for the wide kernel, else
+AES + CLMUL + SSSE3 for the fused AES-NI kernel, else -1 (portable). The SHA-512
+dispatcher requires AVX2 and BMI2. Hosted builds keep the kill switches: `CC_NO_ACCEL=1`
+and `CC_CPU_DISABLE=<name>,...` with one name per facility. The digest differential suite loops over the feature list (now including
+`bmi2`).
+
+*Trade-off.* Probing once means `CC_CPU_DISABLE` must be set before the first
+crypto call — each test process sets it in its environment. The alternative
+(probing per call) would cost a CPUID on every small message.
+
+*Consequences.* Every new path is reachable and disableable on one machine; the
+run-time off switch is hosted-only and cannot be read by a kernel build.
+
+### ADR-333 — SHA-512: AVX2 message schedule improved; the SHA-512 instructions deferred
+
+**Accepted (2026-12-29).**
+
+*Context.* SHA-512 was 0.838 of OpenSSL. OpenSSL 3.0.16 on this host uses its
+hand-written AVX2 assembly (no SHA512-ISA on this CPU) at about 3.9–4.3 TSC
+cycles/byte.
+
+*Decision.* Keep the two-block AVX2 kernel in `src/digest/sha2.c` (target
+`avx2,bmi2`, message schedule in 128-bit lanes, W+K precomputed to stack), and
+shrink its cost: ROR64(x,8) in the schedule becomes one PSHUFB with a constant mask;
+the round loop is split so the first block runs its 80 rounds while the schedule is
+still being produced, then the second block's 80 rounds run from the finished table.
+There is no kernel for the SHA-512 instructions, and the probe does not report them: this
+host cannot execute them, so a kernel written from the manual could not be run once.
+
+*Result.* 4.60 → 4.29–4.57 TSC cycles/byte, ratio 0.84–0.86. The remaining gap is
+attributed to the compiler, not the algorithm: MSVC has no RORX and emits 3 `mov` +
+`ror` per Σ function (about 20 moves per round; 319 `mov` against 144 `ror` in the
+unrolled loop body). The target attribute carries `bmi2`, so clang (the CI compiler)
+should emit RORX and fewer moves — **unverified here**, because no clang is
+installed. The CI floor 0.44 is far below the local ratio; CI runners with
+SHA512-ISA will be faster still on the OpenSSL side.
+
+*Deferred.* A `VSHA512RNDS2`/`VSHA512MSG1`/`VSHA512MSG2` kernel, to be written and
+tested on a host that has the instructions, or under Intel SDE, with its own feature bit
+and kill name. The instructions are VEX-encoded and need the YMM state, not AVX-512.
+
+*Alternatives considered.* Interleaving two scalar blocks for ILP — 16 live state
+words do not fit the 16 general registers, so spills would cost more than the ILP
+gains; hand-written assembly; AVX-512 vectorised rounds (no AVX-512 on this host).
+
+### ADR-334 — ChaCha20: SSSE3 four-block kernel on named registers, AVX2 eight-block path
+
+**Accepted (2026-12-29).**
+
+*Decision.* `chacha20_blocks4` (`src/modes/chacha20.c`) is rewritten as an explicit
+SSSE3 target function: sixteen named `__m128i` state words, PSHUFB byte rotates for
+16 and 8, shift-or for 12 and 7, and the four output blocks transposed and written
+without a per-block branch. The AVX2 eight-block kernel keeps its vertical layout;
+its output loop hoists the `in != NULL` test out of the eight-block loop, so the
+copy-XOR path is straight-line. No table is indexed by key or data; the only lookup
+table holds the two fixed rotate masks.
+
+*Result.* ChaCha20-Poly1305 0.94 → 0.95–0.98, ChaCha20 0.88 → 0.89–0.93 (the 5-process
+median moves between runs; the eight-block kernel alone measures 0.97–1.00 TSC
+cycles/byte, and OpenSSL's is about 0.87). The remaining ~10% on ChaCha20 is the
+compiler's register allocation under 16-live-register pressure: MSVC's loop body has
+128 vector ALU instructions plus 16 mask loads and ~19 spills/reloads per double
+round. OpenSSL's hand-written AVX2 body has no spills. With AVX2 disabled the
+SSSE3 path drops to 0.5 of OpenSSL (OpenSSL still uses its own AVX2), which is the
+expected fallback cost; correctness is unaffected.
+
+*Rejected:* rotating lanes through a 4-register "row" layout (fewer live registers
+but 3 shuffle/undo pairs per half round and only 1–2 independent chains: latency
+bound).
+
+### ADR-335 — AES-ECB and AES-CBC: measured, nothing to change
+
+**Accepted (2026-12-29).** AES-128 / AES-256 ECB blockwise already measure 3.2×
+and 2.4× OpenSSL (per-call single-block path in `src/modes/aes_ni.c`), and
+AES-128-CBC stays at 0.99–1.00. Preloading the round keys into locals in the
+single-block path would save a few loads per call but is not on the critical path
+and would touch a hot, already-passing path for no measurable gain. Left unchanged.
+
+### ADR-336 — Vector registers in the kernel and secret hygiene
+
+**Accepted (2026-12-29).** The repository's rule is `src/cpu/probe.c`: a kernel
+build (`KERNEL` / `__KERNEL__`) compiles the probe but masks every feature out
+(`CC_CPU_ALLOWED 0u`), so no vector kernel is reachable from kernel context today;
+interrupt handlers therefore never see YMM/ZMM state changed by crypto. When the
+kernel decides to allow vector use in thread context it does so by changing that
+mask and must disable preemption for the call; the XCR0 check in the probe already
+guarantees the OS manages the YMM/ZMM state before any bit is reported. Hosted
+builds are unaffected. Secrets: no secret-dependent branch or table index in the
+new kernels — AES uses AESENC/AESDEC, GHASH uses PCLMULQDQ with fixed reduction
+constants, ChaCha20 uses fixed PSHUFB masks. Key material in stack arrays (GCM
+powers and round keys, the scalar ChaCha block buffer) is wiped with `cc_clear`.
+Register-held keystream words are not addressable from C without forcing them to
+the stack, which is what the array-based code did (and cost 40% of the speed);
+both kernels state this in a comment, and the register contents are exactly the
+bytes the call has just written to `out`.
+
+### ADR-337 — Differential testing: the portable code is the oracle
+
+**Accepted (2026-12-29).** Every fast path is compared with the portable path on
+random sizes, alignments, split updates and overlapping buffers. In-repo:
+`Tests/host/libcc_kext_aes_diff` (GCM one-shot, in-place, decrypt, unaligned
+offsets, lengths to ~8 KiB), `libcc_kext_gcm_stream` (every length 0..300 blocks,
+streaming against one-shot), `libcc_kext_chapoly_diff` (ChaCha20, Poly1305, AEAD,
+splits, in-place, misaligned), `libcc_kext_digest_diff` (SHA-512 lengths, all
+features off), each run under `CC_NO_ACCEL=1` and `CC_CPU_DISABLE=<feature>` for
+each facility, now including `bmi2`. `Tests/host/libcc_kext_units.sh` lists the
+new `gcm_ni.c` unit, and `libcc_kext_arch/test.toml` expects 105 units per arch.
+`Tests/host/libcc_kext_gcm` calls the fused kernel by name on x86, against counter blocks
+and a GHASH written from SP 800-38D.
+On this machine the same comparisons ran through a scratch MSVC driver: 12
+feature-off configurations (`vaes256`, `vaes`, `vpclmul`, `aes`, `clmul`, `ssse3`,
+`avx2`, combinations and `CC_NO_ACCEL=1`) produced identical digests for GCM,
+ChaCha20, Poly1305, AEAD, ECB and CBC, SHA-512 matched Python's hashlib at 313
+lengths, and the direct `ccaes_ni_gcm_blocks` contract (including the -1 returns)
+matched `ccaes_vaes256_gcm_blocks`. The clang-based host suites could not be run
+here: clang is not installed.
+
+### ADR-338 — Benchmark floors rise only from CI measurements
+
+**Accepted (2026-12-29).** `Tests/host/libcc_kext_bench/floors.txt` is unchanged by
+this work. Floors are raised only from `Tools/ci/bench-floor.sh` /
+`bench-compare.sh` runs on CI, with a margin for noise, never lowered, and never
+from this laptop: local medians moved by ±0.02–0.04 between runs (ChaCha20 0.89–0.93;
+AES-NI-only GCM 0.88–0.97), and this host's MSVC-built numbers do not represent the
+clang CI build. Expected effect on the next CI run: AES-256-GCM, ChaCha20-Poly1305,
+AES-NI-only GCM, SHA-512 and ChaCha20 ratios rise; the floors for GCM (0.30) and
+ChaCha20-Poly1305 (0.65) are the candidates to raise first, after the new median
+is measured with the noise margin.
+
+### ADR-339 — Delivery phases, the riskiest assumption, and rollback
+
+**Accepted (2026-12-29).**
+
+Phases (each independently reviewable):
+1. GCM fused AES-NI kernel and dispatcher (`gcm_ni.c`, `aes_ni.c`) — tested locally.
+2. SHA-512 schedule/loop improvements — tested locally; clang/CI measurement open.
+3. ChaCha20 SSSE3 four-block kernel and AVX2 emit loop — tested locally.
+4. SHA-512 instruction kernel on a host that has them — **next**, blocked on hardware.
+5. CI benchmark run and floor raises — **next**, needs CI.
+
+*Riskiest assumption.* That local MSVC ratios predict CI clang ratios. Evidence
+against a strict equivalence: MSVC lacks RORX (SHA-512) and allocates registers
+worse under 16-register pressure (ChaCha20); clang is expected to improve both,
+but this machine cannot prove it. Mitigation: the correctness tests are
+compiler-independent and must run on CI before any floor moves.
+
+*Rollback.* No public header, ABI or struct changed. Each kernel sits behind a
+`cc_cpu_has()` gate and a weak symbol, so disabling a feature (`CC_CPU_DISABLE`) or
+reverting one file plus one dispatch arm restores the previous behaviour; the
+portable path was never modified and remains the oracle.
+
+```mermaid
+flowchart LR
+  caller --> gcm[ccgcm / ccaes GCM]
+  caller --> chacha[ccchacha20 / ccchacha20poly1305]
+  caller --> digest[ccdigest SHA-512]
+  gcm --> cpu{cc_cpu_has}
+  chacha --> cpu
+  digest --> cpu
+  cpu -- VAES256+VPCLMUL+AVX2 --> vaes[aes_vaes.c]
+  cpu -- AES+CLMUL+SSSE3 --> ni[gcm_ni.c]
+  cpu -- AVX2+BMI2 --> sha2[sha2.c AVX2 rounds]
+  cpu -- SSSE3/AVX2 --> ch[chacha20.c]
+  cpu -- none / KERNEL build --> port[portable oracle]
+```
+
+### ADR-340 — libcommonCrypto on corecrypto: compatibility layer and phased groups
+
+**Accepted (2026-12-29).** It supersedes ADR-146's "blocked" verdict for the
+parts that can be built and records the parts that cannot.
+
+*Context.* `Libraries/libcommonCrypto/lib` includes 45 `<corecrypto/*.h>`
+headers. `Manifests/libcorecrypto` provides 87 headers, but the published
+CommonCrypto callers use private names (`ccwrap_priv.h`, `ccrsa_priv.h`,
+`ccz.h`, `ccec_priv.h`, `ccdh_gp.h`, `ccckg2.h`, `ccmode_factory.h`,
+`ccchacha20poly1305_priv.h`, `cc_absolute_time.h`) and several entry points
+missing from our corecrypto. A fresh scan also found signature collisions
+with our kernel API (`cccmac_init`, `cccmac_update`, `cccmac_final` and the
+CBC/CTR/XTS mode structs), which the 2026-12-22 list did not mention. None of
+the Apple corecrypto tree is used; public standards are the oracle (ADR-66).
+
+*Decision.*
+
+1. Add each compatibility header and function to `Kernel/libcc_kext` in
+   groups, under the existing corecrypto build. Algorithm text and constants
+   come from FIPS 180-4/197/186-4, NIST SP 800-38A/B/C/D, SP 800-56A,
+   SP 800-108, RFC 2104/3394/5649/5869/8018/8439/9380 and IEEE 1619.
+   `ccnistkdf_ctr_hmac_fixed` uses `HMAC(K, be32(i) || fixed)` with no
+   trailing `[L]`: Apple's 50 published `CommonNISTKDF.c` answers all match
+   that form and none match with the length appended, so the published
+   answers override the optional SP 800-108 length field.
+2. Where CommonCrypto's Apple-shaped API collides with our kernel API, add a
+   separate name or an adapter; do not break existing kernel entry points.
+   Building the dylib will need a reviewed patch to
+   `corecryptoSymmetricBridge.c` (and `CommonCMAC.c`) so the bridge uses our
+   mode/context layout.
+3. Do not invent results that no public document defines: `ccckg2` and the
+   EC key-diversification functions stay unimplemented and are listed with
+   what they block.
+4. Do not touch `src/arch`, SHA-512 or GCM; another session owns them. The
+   `ccgcm_set_iv_legacy` wrapper belongs to that session (it is one call to
+   the existing `ccgcm_set_iv`).
+5. Deliver in phases: Group A (this PR) adds private headers and the small
+   wrappers (SP 800-108 fixed input, PBKDF2 alias, CMAC one-shot alias,
+   key wrap `_withiv`, PKCS#7/XTS padding helpers, RC4-EAY, ChaCha20-Poly1305
+   private aliases, `cc_priv` error/load definitions) with host tests.
+   Group B adds the mode layout adapter and CFB/CFB8/OFB/CCM factory matrix.
+   Group C adds `ccz`, DH, EC, RSA and hash-to-curve, then the x86_64/arm64
+   dylib and the userland boot test.
+
+*Alternatives considered.* (a) Patching every CommonCrypto call site to our
+kernel API immediately: wide, hides missing semantics, and is not needed for
+the wrappers that are one-to-one. (b) Implementing Apple's mode struct layout
+inside the existing structs: would change the kernel API and touch GCM/AES,
+which another session owns. (c) Refusing the requested ECDSA/ECDH/RSA wrap
+because the whole library cannot link yet: rejected; the wrappers are useful
+and independently testable.
+
+*Consequences.* Group A can be verified with official vectors without the
+whole dylib. The dylib and `smoke-userland.sh` remain blocked until Group B
+and C land; `ccckg2` and key diversification remain blocked permanently until
+a public specification exists.
+
+*Riskiest assumption to prove first.* That the existing AES-ECB mode and
+expanded-key context provide the exact key-wrap behavior CommonCrypto
+expects. Group A tests RFC 3394 vectors against that path before any
+larger adapter work.
+
+### ADR-341 — CommonCrypto Group B: one definition of the mode structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It amends ADR-340: the bridge patch of its item 2 and the
+"mode layout adapter" of Group B are not needed, and its item 4 no longer holds, since the
+work it reserved is on the branch this one starts from.
+
+*Context.* `corecryptoSymmetricBridge.c` calls the members of `struct ccmode_cbc`,
+`ccmode_ctr`, `ccmode_xts`, `ccmode_gcm` and `ccmode_ccm` through macros of
+`<corecrypto/...>`, and its context sizes and IV handling fix what each member takes. xnu,
+which GRAPHYX does not edit, calls the same members through `g_crypto_funcs`. Our structures
+had their own shape. A survey of both sets of callers, and the review after it, found four
+places where ours was not only different from the bridge but wrong for the kernel:
+
+- `corecrypto_aesxts.c` passes a number of blocks (`ptlen / 16`) where our XTS took bytes,
+  so one sixteenth of each unit was encrypted and the rest left as it was;
+- `corecrypto_aes.c` and `gss_krb5_mech.c` pass a NULL IV and mean zero; our CBC start left
+  the chain as it found it;
+- `esp_input.c` relies on the GCM finish to report a tag that does not match; ours returned
+  success and left the comparison to the caller;
+- `esp_rijndael.c` resets the context before each packet, then has `ccgcm_inc_iv` make the
+  12-byte IV; ours refused after a reset, so AES-GCM could not send a packet. Behind that it
+  counted in the block counter and not in the IV, which would have repeated the IV and most
+  of the keystream in every packet, and wrote 16 bytes to the caller's 12.
+
+*Decision.* The structures of `<corecrypto/ccmode_impl.h>` take the shape the published
+callers use, for the kernel and userland alike, and our own users move to it. The bridge
+and xnu compile as published: no patch, no adapter and no second definition.
+
+- CFB, CFB8, OFB and CTR of every block cipher are one engine, `src/modes/block_modes.h`,
+  always inlined over a constant descriptor per cipher, so there is no indirect call per
+  block. CFB and OFB encrypt through the cipher's CBC and CFB decrypts through its ECB,
+  which for AES are the accelerated kernels; AES-CTR, XTS and GCM keep theirs.
+- A stream mode reports a block size of 1 and carries the rest of a keystream block, because
+  that is how `CommonCryptor.c` decides whether to buffer.
+- The counter is the last 64 bits of the block and wraps without a carry. SP 800-38A
+  leaves the width open; `CCRegression/CommonCrypto/CommonCryptoSymCTR.c` has a vector that
+  crosses 2^64. GCM keeps its 32-bit counter.
+- CCM is streaming, and checks at the end that the lengths declared in B0 were kept. A
+  message that broke them gets an error and a tag of length 0, never a wrong tag.
+- A GCM tag that does not match is `CCMODE_INTEGRITY_FAILURE`, compared in constant time.
+  The computed tag is still written, since `CCCryptorGCMFinal` hands it to its caller.
+- `ccgcm_init_with_iv` begins a sequence of IVs that belongs to the key and outlives reset
+  and finalize: 4 fixed bytes and a 64-bit counter (SP 800-38D 8.2.1; RFC 4106 for ESP).
+  `ccgcm_inc_iv` starts a message under the next one and refuses to come back to the first.
+  An accepted `set_iv` ends the sequence, since the two could meet on one IV.
+- Equal XTS keys are reported after the context is ready. `ccInitCryptor()` ignores that
+  error by name "so as not to break clients"; xnu passes it on.
+
+*Alternatives considered.* (b) Separate definitions for userland with an adapter: every call
+through one more pointer, a copied context, and two definitions that drift; the kernel
+faults would have stayed. (c) Patching the bridge to our shape: a patch to carry for each
+CommonCrypto release, and the same faults.
+
+*Consequences.* The kernel's NFS, IPsec and swap encryption now do what their callers mean;
+for IPsec's AES-GCM and AES-GMAC, `Tests/host/libcc_kext_esp_gcm` runs xnu's own
+`corecrypto_aes.c` in the order ESP calls it. No packet has been sent by a booted kernel.
+Data that an earlier GRAPHYX kernel swapped is not readable, which does not matter: swap
+does not outlive a boot. CAST, RC2, Blowfish and RC4 look up tables by secret bytes, as
+their definitions do, and are not constant time.
+
+*Riskiest assumption first.* That one shape serves the bridge and xnu. The bridge compiles
+unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-check for
+both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
+CCRegression programs over it.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
@@ -6185,3 +7288,59 @@ proof, and booting QEMU `e1000e` is the second.
 
 *Not yet (part 2).* The name `en0` and the entitlement it takes, ping, TCP, UDP, the 100 MB transfer test and measured speed; PF on x86_64;
 checksum offload validation against real packets.
+
+### ADR-381 — Security: who grants an entitlement and who checks it
+
+IONetworkStack's user client, the one path that names an interface `en0`, is open only to a
+program carrying `com.apple.networking.ionetworkstack.user-client`
+(`Kernel/Extensions/IONetworkingFamily/IONetworkStack.cpp:935`). GRAPHYX had no way to put an
+entitlement in a signature or read one in the kernel: `IOUserClient::copyClientEntitlement`
+went to an Image4 hook that returned nothing.
+
+*Decision.*
+
+- Only the signing authority grants: `forge codesign --entitlements <plist>` embeds the plist
+  as a `CS_GenericBlob` in special slot -5 of the `SuperBlob`, and the code directory covers
+  that slot's hash. The image signs `/bin/en0` from `[entitlements]` in its `image.toml`.
+- At runtime nobody grants; the kernel only reads. A program's uid, root or
+  `kIOClientPrivilegeAdministrator` does not substitute for the blob.
+- The checker is xnu: `csblob_get_entitlements` returns slot -5 only after the code
+  directory's hash for it matches the blob the signature verified. Image4 takes the
+  executable's vnode with an iocount (`proc_getexecutablevnode`), finds the signature with
+  `csvnode_get_blob` and drops the vnode after the parse, so an `exec` cannot free the blob
+  mid-parse. All of them are functions xnu exports to kernel extensions:
+  `image4_entitlement_copy`,
+  `image4_entitlement_boolean` and `image4_entitlement_string` in
+  `Kernel/Extensions/Image4/src/Entitlements.cpp` over `entitlements_xml.c`, exposed as the
+  AMFI copy, boolean and string query hooks.
+- The blob is untrusted input. The reader refuses any error: blobs
+  over 16 KiB, nesting over 16, more than 256 keys or 1024 nodes, text over 1024 bytes,
+  duplicate keys, DTD internal subsets, unknown entities or elements, trailing bytes and
+  wrong header lengths return `KERN_DENIED`. Valid plists are accepted (dict, array, string,
+  integer, real, date, data, true/false, self-closing empty elements, attributes, the
+  predefined and numeric entities including `&amp;`); only booleans and strings have a
+  value, other kinds are `ENTITLEMENT_KIND_OTHER` and do not deny the file. Duplicate keys
+  are found with a fixed hash table (linear). `forge` runs the same rules (`Tools/forge/src/
+  entitlements.rs`) and refuses to sign a plist the kernel would refuse.
+- The caller names a fixed key chosen by the driver, never a program-supplied one, and both
+  `IONetworkStackUserClient::initWithTask` and `IONetworkStack::setProperties` require the
+  same boolean before and after the connection opens.
+- The DER entitlements slot (7) is neither written by `forge` nor read by the reader; a
+  program carrying entitlements only there reads as having none.
+
+*Consequences.* A missing slot, a hash the code directory does not cover, or malformed XML is
+the same as no entitlement. A key a driver does not ask for is ignored. The parser runs in
+kernel context with one allocation of a fixed 3 KiB, so a hostile blob costs bounded stack,
+memory and time.
+
+*Alternatives considered.* libxml in the kernel: it allocates and takes unbounded input.
+Binary property lists: more decoders, no gain. Caching the parsed dictionary with the
+signature blob: rejected on measurements. One query costs 0.32 us of parse and 0.70 us of
+hash on the host `-O2` (2.8 us and 10 us under ASan and UBSan), while a cache beside
+`cs_blob` would need locking, invalidation when `exec` replaces the vnode, and up to 16 KiB
+of parsed data per process for a check that runs once per user-client open.
+
+*Riskiest assumption first.* That a signed binary booted from the test image reaches
+`copyClientEntitlement` with the hash check holding and that a program without the
+entitlement is refused. `Tests/host/image4` proves the parser and refusals, and the
+boot test (`Tests/boot/smoke-userland.sh`, `/bin/en0` and `/bin/en0-denied`) the rest.

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Every cipher and mode of CommonCrypto's symmetric table on Kernel/libcc_kext,
+# through Apple's published corecryptoSymmetricBridge.c as it is: published
+# vectors, the answers of PyCryptodome and OpenSSL for 7009 messages in
+# answers.h, and Apple's own CCRegression programs over the published
+# CommonCryptor.c. Accelerated and portable, with ASan, UBSan and MSan, and as
+# arm64 under qemu where the cross compiler is installed.
+name = "libcc_kext_symmetric"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_symmetric: bridge 641 passed, regression 71929 passed, 0 failed"

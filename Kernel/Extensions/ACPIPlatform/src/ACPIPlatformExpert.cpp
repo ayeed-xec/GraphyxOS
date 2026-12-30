@@ -120,24 +120,32 @@ bool ACPIPlatformExpert::start(IOService *provider)
         IOLog("ACPIPlatform: no ACPI RSDP in /efi/configuration-table\n");
         return false;
     }
-    err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, &_acpi);
+    _bootAPICID = bspAPICID();
+    err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, _bootAPICID, &_acpi);
     if (err != ACPI_OK) {
-        IOLog("ACPIPlatform: ACPI tables unreadable (%d)\n", err);
-        return false;
+        /* xnu counts one processor for such a table too (ADR-364). */
+        IOLog("ACPIPlatform: ACPI tables unreadable (%d); using the boot processor only\n", err);
+        _acpi.cpus[0].apic_id = _bootAPICID;
+        _acpi.ncpus = 1;
     }
-    IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
-          "century=%u\n",
-          (unsigned long long)rsdp, (unsigned)_acpi.rsdp_rev, _acpi.ncpus, _acpi.nioapics,
-          _acpi.irst, (unsigned)_acpi.century);
-    IOLog("ACPIPlatform: %u CPUs (MADT type 0 enabled)\n", _acpi.ncpus);
+    else {
+        IOLog("ACPIPlatform: RSDP 0x%llx rev %u, MADT cpus=%u ioapics=%u, FADT boot_arch=0x%x "
+              "century=%u\n",
+              (unsigned long long)rsdp, (unsigned)_acpi.rsdp_rev, _acpi.ncpus, _acpi.nioapics,
+              _acpi.irst, (unsigned)_acpi.century);
+        if (_acpi.cpus_disabled || _acpi.cpus_duplicate || _acpi.cpus_dropped)
+            IOLog("ACPIPlatform: MADT entries skipped: %u disabled, %u duplicate, %u over %u\n",
+                  _acpi.cpus_disabled, _acpi.cpus_duplicate, _acpi.cpus_dropped,
+                  (unsigned)ACPI_MAX_CPUS);
+    }
+
+    if (err == ACPI_OK && !_acpi.boot_cpu_listed)
+        IOLog("ACPIPlatform: the MADT does not list the boot processor, APIC id %u\n", _bootAPICID);
+    IOLog("ACPIPlatform: %u processors\n", _acpi.ncpus);
 
     if (_acpi.madt_flags & 1) {
         port_write8(0x21, 0xff);
         port_write8(0xa1, 0xff);
-    }
-    if (_acpi.ncpus == 0) {
-        IOLog("ACPIPlatform: MADT lists no enabled CPUs\n");
-        return false;
     }
 
     _cpuLock = IOLockAlloc();
@@ -263,9 +271,6 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
-    uint32_t bsp = _bootAPICID = bspAPICID();
-    bool found = false;
-
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
 
@@ -279,18 +284,8 @@ bool ACPIPlatformExpert::configure(IOService *provider)
     if (!super::configure(provider))
         return false;
 
-    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
-        if (_acpi.cpus[i].apic_id == bsp) {
-            publishCPUNub(&_acpi.cpus[i], true);
-            found = true;
-        }
-    }
-    if (!found)
-        IOLog("ACPIPlatform: BSP APIC ID %u is not in the MADT\n", bsp);
-    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
-        if (_acpi.cpus[i].apic_id != bsp)
-            publishCPUNub(&_acpi.cpus[i], false);
-    }
+    for (uint32_t i = 0; i < _acpi.ncpus; i++)
+        publishCPUNub(&_acpi.cpus[i], i == 0);
     publishRTCNub();
     return true;
 }
@@ -341,6 +336,10 @@ void ACPIPlatformExpert::cpuRegistered(ACPICPU *cpu)
         startPhase2();
 }
 
+/*
+ * Start every processor: the one xnu runs on first, which it requires, and the
+ * others by APIC id, the order in which xnu numbers them.
+ */
 void ACPIPlatformExpert::startPhase2(void)
 {
     ACPICPU *list[ACPI_MAX_CPUS];
@@ -357,8 +356,8 @@ void ACPIPlatformExpert::startPhase2(void)
         if (!cpu)
             continue;
         uint32_t j = n;
-        while (j > 0 && !cpu->isBootCPU() &&
-               (list[j - 1]->isBootCPU() || list[j - 1]->apicID() > cpu->apicID())) {
+        while (j > 0 && !list[j - 1]->isBootCPU() &&
+               (cpu->isBootCPU() || list[j - 1]->apicID() > cpu->apicID())) {
             list[j] = list[j - 1];
             j--;
         }
@@ -367,10 +366,9 @@ void ACPIPlatformExpert::startPhase2(void)
     }
     for (uint32_t i = 0; i < n; i++) {
         kern_return_t kr = list[i]->startPhase2();
-        if (kr != KERN_SUCCESS) {
-            IOLog("ACPIPlatform: CPU apic %u failed to start (%d)\n", list[i]->apicID(), kr);
-            panic("ACPIPlatform: CPU %u failed to start", list[i]->apicID());
-        }
+        if (kr != KERN_SUCCESS)
+            IOLog("ACPIPlatform: CPU apic %u failed to start (%d): continuing without it\n",
+                  list[i]->apicID(), kr);
     }
 }
 

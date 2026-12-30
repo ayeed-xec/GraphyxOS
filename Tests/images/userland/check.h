@@ -9,12 +9,13 @@
 static int checks;
 static int failures;
 
-#define CHECK(condition)                                                                           \
+/* The condition may have commas outside parentheses, as a message with several arguments has. */
+#define CHECK(...)                                                                                 \
     do {                                                                                           \
         checks++;                                                                                  \
-        if (!(condition)) {                                                                        \
+        if (!(__VA_ARGS__)) {                                                                      \
             failures++;                                                                            \
-            printf("%s:%d: failed: %s\n", __FILE_NAME__, __LINE__, #condition);                    \
+            printf("%s:%d: failed: %s\n", __FILE_NAME__, __LINE__, #__VA_ARGS__);                  \
         }                                                                                          \
     } while (0)
 

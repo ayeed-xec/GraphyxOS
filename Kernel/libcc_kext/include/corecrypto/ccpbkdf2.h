@@ -26,4 +26,8 @@
 int ccpbkdf2(const struct ccdigest_info *di, size_t password_len, const void *password,
              size_t salt_len, const void *salt, unsigned iterations, size_t dk_len, void *dk);
 
+/* The name CommonCrypto's CommonKeyDerivation.c calls (RFC 8018 section 5.2). */
+int ccpbkdf2_hmac(const struct ccdigest_info *di, size_t password_len, const void *password,
+                  size_t salt_len, const void *salt, unsigned rounds, size_t dk_len, void *dk);
+
 #endif /* _CORECRYPTO_CCPBKDF2_H_ */

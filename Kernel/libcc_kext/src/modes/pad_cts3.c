@@ -8,9 +8,8 @@
  * first d bytes of C_{n-1}; decryption recovers C_{n-1} from the stolen tail
  * and D(C_n) before undoing the rest of the chain.
  *
- * Every block is handed to the caller's CBC mode one at a time with a local
- * chain, and the two final blocks are copied out of the input before anything
- * is written over them, so `in == out` is safe.
+ * The two final blocks are copied out of the input before anything is written
+ * over them, so `in == out` is safe.
  */
 
 #include <corecrypto/ccmem.h>
@@ -32,145 +31,144 @@ int ccpad_cts3_init(const struct ccmode_cbc *mode, struct ccpad_cts3_ctx *ctx, s
     return 0;
 }
 
-int cckpad_cts3_encrypt(const struct ccmode_cbc *mode, void *ctx, size_t nbytes, const void *in,
-                        size_t out_size, void *out)
+/* One whole message; `iv` moves on to C_n. The caller has checked that there is
+ * at least one block and that a block fits the scratch buffers. */
+static void cts3_encrypt(const struct ccmode_cbc *mode, const void *key, unsigned char *iv,
+                         size_t nbytes, const unsigned char *src, unsigned char *dst)
 {
-    struct ccpad_cts3_ctx *state = (struct ccpad_cts3_ctx *)ctx;
-    const unsigned char *src = (const unsigned char *)in;
-    unsigned char *dst = (unsigned char *)out;
-    unsigned char chain[CCAES_BLOCK_SIZE];
-    unsigned char blk[CCAES_BLOCK_SIZE];
+    const size_t bs = mode->block_size;
+    const size_t n = (nbytes + bs - 1) / bs;
+    const size_t rem = nbytes - (n - 1) * bs;
+    unsigned char last[CCAES_BLOCK_SIZE] = {0};
     unsigned char cn1[CCAES_BLOCK_SIZE];
-    unsigned char cn[CCAES_BLOCK_SIZE];
-    size_t n;
-    size_t rem;
-    size_t i;
-
-    if (mode == NULL || ctx == NULL || mode->block_size != CCAES_BLOCK_SIZE) {
-        return -1;
-    }
-    if (nbytes < CCAES_BLOCK_SIZE || out_size < nbytes) {
-        return -1;
-    }
-
-    n = (nbytes + CCAES_BLOCK_SIZE - 1) / CCAES_BLOCK_SIZE;
-    rem = nbytes - (n - 1) * CCAES_BLOCK_SIZE;
-    memcpy(chain, state->iv, sizeof(chain));
 
     if (n == 1) {
-        mode->crypt(mode, &state->key, chain, 1, src, dst);
-        cc_clear(sizeof(chain), chain);
-        return 0;
+        mode->cbc(key, iv, 1, src, dst);
+        return;
     }
 
     /* C_1 .. C_{n-2} are ordinary CBC blocks. */
-    for (i = 0; i < n - 2; i++) {
-        mode->crypt(mode, &state->key, chain, 1, src + i * CCAES_BLOCK_SIZE,
-                    dst + i * CCAES_BLOCK_SIZE);
-    }
+    mode->cbc(key, iv, n - 2, src, dst);
+    src += (n - 2) * bs;
+    dst += (n - 2) * bs;
 
     /* P_{n-1} is complete; P_n is rem bytes, zero-padded to a full block. */
-    memcpy(blk, src + (n - 2) * CCAES_BLOCK_SIZE, sizeof(blk));
-    mode->crypt(mode, &state->key, chain, 1, blk, cn1);
-
-    memset(blk, 0, sizeof(blk));
-    memcpy(blk, src + (n - 1) * CCAES_BLOCK_SIZE, rem);
-    mode->crypt(mode, &state->key, chain, 1, blk, cn);
+    memcpy(last, src + bs, rem);
+    mode->cbc(key, iv, 1, src, cn1);
+    mode->cbc(key, iv, 1, last, last);
 
     /* CS3 order: C_n, then the first rem bytes of C_{n-1}. */
-    memcpy(dst + (n - 2) * CCAES_BLOCK_SIZE, cn, sizeof(cn));
-    memcpy(dst + (n - 1) * CCAES_BLOCK_SIZE, cn1, rem);
-
-    cc_clear(sizeof(blk), blk);
+    memcpy(dst, last, bs);
+    memcpy(dst + bs, cn1, rem);
+    cc_clear(sizeof(last), last);
     cc_clear(sizeof(cn1), cn1);
-    cc_clear(sizeof(cn), cn);
-    cc_clear(sizeof(chain), chain);
+}
+
+static void cts3_decrypt(const struct ccmode_cbc *mode, const void *key, unsigned char *iv,
+                         size_t nbytes, const unsigned char *src, unsigned char *dst)
+{
+    const size_t bs = mode->block_size;
+    const size_t n = (nbytes + bs - 1) / bs;
+    const size_t rem = nbytes - (n - 1) * bs;
+    unsigned char zero[CCAES_BLOCK_SIZE] = {0};
+    unsigned char cn[CCAES_BLOCK_SIZE];
+    unsigned char cn1[CCAES_BLOCK_SIZE];
+    unsigned char last[CCAES_BLOCK_SIZE];
+
+    if (n == 1) {
+        mode->cbc(key, iv, 1, src, dst);
+        return;
+    }
+
+    /* P_1 .. P_{n-2} come from the leading ciphertext blocks. */
+    mode->cbc(key, iv, n - 2, src, dst);
+    src += (n - 2) * bs;
+    dst += (n - 2) * bs;
+
+    /* D(C_n) = P_n xor C_{n-1}, and the padding of P_n is zero, so the tail of
+     * D(C_n) is the part of C_{n-1} that was not sent. */
+    memcpy(cn, src, bs);
+    mode->cbc(key, zero, 1, cn, last);
+    memcpy(cn1, src + bs, rem);
+    memcpy(cn1 + rem, last + rem, bs - rem);
+
+    mode->cbc(key, iv, 1, cn1, dst);
+    for (size_t i = 0; i < rem; i++) {
+        dst[bs + i] = (unsigned char)(last[i] ^ cn1[i]);
+    }
+    memcpy(iv, cn, bs);
+    cc_clear(sizeof(cn1), cn1);
+    cc_clear(sizeof(last), last);
+}
+
+static int cts3_mode_ok(const struct ccmode_cbc *mode)
+{
+    return mode != NULL && mode->block_size != 0 && mode->block_size <= CCAES_BLOCK_SIZE;
+}
+
+int cckpad_cts3_encrypt(const struct ccmode_cbc *mode, void *ctx, size_t nbytes, const void *in,
+                        size_t out_size, void *out)
+{
+    const struct ccpad_cts3_ctx *state = (const struct ccpad_cts3_ctx *)ctx;
+    unsigned char iv[CCAES_BLOCK_SIZE];
+
+    if (!cts3_mode_ok(mode) || ctx == NULL || nbytes < mode->block_size || out_size < nbytes) {
+        return -1;
+    }
+    memcpy(iv, state->iv, sizeof(iv));
+    cts3_encrypt(mode, &state->key, iv, nbytes, (const unsigned char *)in, (unsigned char *)out);
     return 0;
 }
 
 int cckpad_cts3_decrypt(const struct ccmode_cbc *mode, void *ctx, size_t nbytes, const void *in,
                         size_t out_size, void *out)
 {
-    struct ccpad_cts3_ctx *state = (struct ccpad_cts3_ctx *)ctx;
-    const unsigned char *src = (const unsigned char *)in;
-    unsigned char *dst = (unsigned char *)out;
-    unsigned char chain[CCAES_BLOCK_SIZE];
-    unsigned char blk[CCAES_BLOCK_SIZE];
-    unsigned char cn1[CCAES_BLOCK_SIZE];
-    unsigned char cn[CCAES_BLOCK_SIZE];
-    unsigned char tmp[CCAES_BLOCK_SIZE];
-    size_t n;
-    size_t rem;
-    size_t i;
+    const struct ccpad_cts3_ctx *state = (const struct ccpad_cts3_ctx *)ctx;
+    unsigned char iv[CCAES_BLOCK_SIZE];
 
-    if (mode == NULL || ctx == NULL || mode->block_size != CCAES_BLOCK_SIZE) {
+    if (!cts3_mode_ok(mode) || ctx == NULL || nbytes < mode->block_size || out_size < nbytes) {
         return -1;
     }
-    if (nbytes < CCAES_BLOCK_SIZE || out_size < nbytes) {
-        return -1;
-    }
-
-    n = (nbytes + CCAES_BLOCK_SIZE - 1) / CCAES_BLOCK_SIZE;
-    rem = nbytes - (n - 1) * CCAES_BLOCK_SIZE;
-    memcpy(chain, state->iv, sizeof(chain));
-
-    if (n == 1) {
-        mode->crypt(mode, &state->key, chain, 1, src, dst);
-        cc_clear(sizeof(chain), chain);
-        return 0;
-    }
-
-    /* P_1 .. P_{n-2} come from the leading ciphertext blocks. */
-    for (i = 0; i < n - 2; i++) {
-        mode->crypt(mode, &state->key, chain, 1, src + i * CCAES_BLOCK_SIZE,
-                    dst + i * CCAES_BLOCK_SIZE);
-    }
-
-    if (rem == CCAES_BLOCK_SIZE) {
-        /*
-         * Two complete blocks were swapped: the stream ends C_n, C_{n-1}.
-         * Decrypt C_{n-1} first with the running chain, then C_n with C_{n-1}.
-         */
-        memcpy(cn, src + (n - 2) * CCAES_BLOCK_SIZE, sizeof(cn));
-        memcpy(cn1, src + (n - 1) * CCAES_BLOCK_SIZE, sizeof(cn1));
-
-        mode->crypt(mode, &state->key, chain, 1, cn1, blk);
-        memcpy(dst + (n - 2) * CCAES_BLOCK_SIZE, blk, sizeof(blk));
-
-        mode->crypt(mode, &state->key, chain, 1, cn, blk);
-        memcpy(dst + (n - 1) * CCAES_BLOCK_SIZE, blk, sizeof(blk));
-    }
-    else {
-        unsigned char zero[CCAES_BLOCK_SIZE];
-
-        memset(zero, 0, sizeof(zero));
-        memcpy(cn, src + (n - 2) * CCAES_BLOCK_SIZE, sizeof(cn));
-
-        /* D(C_n) = P_n xor C_{n-1}, and P_n's padding is zero, so its tail
-         * is the missing tail of C_{n-1}; the stolen bytes are its head. */
-        mode->crypt(mode, &state->key, zero, 1, cn, tmp);
-        memcpy(cn1, src + (n - 1) * CCAES_BLOCK_SIZE, rem);
-        memcpy(cn1 + rem, tmp + rem, CCAES_BLOCK_SIZE - rem);
-
-        mode->crypt(mode, &state->key, chain, 1, cn1, blk);
-        memcpy(dst + (n - 2) * CCAES_BLOCK_SIZE, blk, sizeof(blk));
-
-        /* P_n = D(C_n) xor C_{n-1}; its padding bytes are zero, so only the
-         * first rem bytes are part of the plaintext. */
-        for (i = 0; i < rem; i++) {
-            dst[(n - 1) * CCAES_BLOCK_SIZE + i] = (unsigned char)(tmp[i] ^ cn1[i]);
-        }
-
-        cc_clear(sizeof(zero), zero);
-        cc_clear(sizeof(tmp), tmp);
-    }
-
-    cc_clear(sizeof(blk), blk);
-    cc_clear(sizeof(cn1), cn1);
-    cc_clear(sizeof(cn), cn);
-    cc_clear(sizeof(chain), chain);
+    memcpy(iv, state->iv, sizeof(iv));
+    cts3_decrypt(mode, &state->key, iv, nbytes, (const unsigned char *)in, (unsigned char *)out);
     return 0;
 }
+
+size_t ccpad_cts3_encrypt_compat(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key, cccbc_iv *iv,
+                                 size_t nbytes, const void *in, void *out)
+{
+    if (!cts3_mode_ok(cbc) || cbc_key == NULL || iv == NULL || in == NULL || out == NULL ||
+        nbytes < cbc->block_size) {
+        return 0;
+    }
+    cts3_encrypt(cbc, cbc_key, *iv, nbytes, (const unsigned char *)in, (unsigned char *)out);
+    return nbytes;
+}
+
+size_t ccpad_cts3_decrypt_compat(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key, cccbc_iv *iv,
+                                 size_t nbytes, const void *in, void *out)
+{
+    if (!cts3_mode_ok(cbc) || cbc_key == NULL || iv == NULL || in == NULL || out == NULL ||
+        nbytes < cbc->block_size) {
+        return 0;
+    }
+    cts3_decrypt(cbc, cbc_key, *iv, nbytes, (const unsigned char *)in, (unsigned char *)out);
+    return nbytes;
+}
+
+#if !defined(KERNEL) && !defined(__KERNEL__)
+size_t ccpad_cts3_encrypt(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key, cccbc_iv *iv,
+                          size_t nbytes, const void *in, void *out)
+{
+    return ccpad_cts3_encrypt_compat(cbc, cbc_key, iv, nbytes, in, out);
+}
+
+size_t ccpad_cts3_decrypt(const struct ccmode_cbc *cbc, cccbc_ctx *cbc_key, cccbc_iv *iv,
+                          size_t nbytes, const void *in, void *out)
+{
+    return ccpad_cts3_decrypt_compat(cbc, cbc_key, iv, nbytes, in, out);
+}
+#endif
 
 ccpad_cts3_encrypt_fn_t ccpad_cts3_encrypt_fn(void)
 {

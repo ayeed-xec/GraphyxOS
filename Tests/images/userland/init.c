@@ -11,14 +11,40 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",          "hello-cli", "memory",     "threads",     "queues",   "images", "processes",
-    "tmpfs",          "sh",        "shell-edit", "job-control", "sh-suite", "locale", "commands",
-    "corefoundation", "objc",      "bridge",
+    "hello",       "hello-cli", "memory",        "threads",    "queues",
+    "images",      "processes", "tmpfs",         "sh",         "shell-edit",
+    "job-control", "sh-suite",  "locale",        "commands",   "corefoundation",
+    "objc",        "bridge",    "foundation-cf", "foundation", "en0",
+    "en0-denied",
 };
+
+/* The word "stress" in the boot-args asks for that program instead of the others
+ * (Tests/boot/smoke-xnu-smp.sh). */
+static int stress_requested(void)
+{
+    char args[1024];
+    size_t size = sizeof(args);
+
+    if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 || size == 0)
+        return 0;
+    args[size < sizeof(args) ? size : sizeof(args) - 1] = '\0';
+    for (const char *p = args; *p != '\0';) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        const char *start = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t')
+            p++;
+        size_t length = (size_t)(p - start);
+        if (length == strlen("stress") && memcmp(start, "stress", length) == 0)
+            return 1;
+    }
+    return 0;
+}
 
 /* Descriptors 0 to 2. A program that had the console as the terminal of its session
  * takes it away from everyone else when it ends, so each program gets it anew. */
@@ -53,34 +79,24 @@ static int run(const char *path, const char *name, char *const argv[])
     return status != 0;
 }
 
-static int console_init(void)
-{
-    int fd;
-
-    fd = open("/dev/console", O_RDWR | O_NOCTTY);
-    if (fd < 0)
-        return -1;
-    if (fd != STDOUT_FILENO && dup2(fd, STDOUT_FILENO) < 0)
-        return -1;
-    if (fd != STDERR_FILENO && dup2(fd, STDERR_FILENO) < 0)
-        return -1;
-    if (fd > STDERR_FILENO)
-        close(fd);
-    return 0;
-}
-
 int main(void)
 {
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
+    static char *const stress_arguments[] = {"stress", NULL};
+    const int stress = stress_requested();
+    const size_t count = stress ? 1 : sizeof(programs) / sizeof(programs[0]);
 
     if (!open_console())
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
-    failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
-    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+    if (stress)
+        failed += run("/bin/stress", "stress", stress_arguments);
+    else
+        failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
+    for (size_t i = 0; !stress && i < count; i++) {
         char path[64];
         char *const arguments[] = {path, "one", "two", NULL};
         int shell = strcmp(programs[i], "sh") == 0;
@@ -88,7 +104,7 @@ int main(void)
         snprintf(path, sizeof(path), "/bin/%s", programs[i]);
         failed += run(path, programs[i], shell ? sh_arguments : arguments);
     }
-    printf("init: %d of %zu programs failed\n", failed, sizeof(programs) / sizeof(programs[0]));
+    printf("init: %d of %zu programs failed\n", failed, count);
     fflush(stdout);
     return failed == 0 ? 42 : 44;
 }

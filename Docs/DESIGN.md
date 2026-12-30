@@ -184,11 +184,12 @@ graphyx/
 │   ├── libxpc/                   clean-room XPC library, ours (Docs/spec/libxpc.md)
 │   ├── ICU/                      Apple's ICU: libicucore and its data, vendored (Manifests/ICU)
 ├── Frameworks/                   → /System/Library/Frameworks
-│   ├── AppKit/                   Objective-C (Foundation and CFNetwork join it when written)
+│   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
+│   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers and IOKitUser-headers
-│                                 stage their framework headers)
+│                                 (CoreFoundation-headers, Foundation-headers and
+│                                 IOKitUser-headers stage their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   └── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes

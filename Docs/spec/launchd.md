@@ -16,7 +16,7 @@ namespace, and it starts, watches, stops and reaps every service.
 - Anything about macOS runtime behaviour that the published sources and manual
   pages do not answer is `pending-probe` and names a check of
   `Tests/probes/launchd-probe.sh` (results come back from the user's Mac; see
-  `Tests/probes/REQUESTS.md` R14). The probe is read-only for the system: it
+  `Tests/probes/REQUESTS.md` R17). The probe is read-only for the system: it
   creates only labels `org.graphyx.probe.*` in the caller's own `gui/<uid>`
   domain, removes them and its temporary directory on exit, needs no sudo, and
   never prints the serial number, user name or app list.

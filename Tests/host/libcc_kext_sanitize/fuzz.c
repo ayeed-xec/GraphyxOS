@@ -335,26 +335,26 @@ static void aes_suite(void)
         size_t klen = aes_key_len(rnd(3));
         size_t nbytes = rnd(301);
         const struct ccmode_ctr *cm = ccaes_ctr_crypt_mode();
-        unsigned char ctx[sizeof(struct ccaes_ctr_ctx)];
-        unsigned char ctr1[16], ctr2[16];
+        size_t split = nbytes / 3;
+        ccctr_ctx_decl(ccctr_context_size(cm), ctx);
 
         fill(key, klen);
         fill(iv, 16);
         fill(in, nbytes);
 
-        memcpy(ctr1, iv, 16);
-        memcpy(ctr2, iv, 16);
-        ccctr_init(cm, ctx, klen, key);
-        ok("aes-ctr encrypt", ccctr_update(cm, ctx, ctr1, nbytes, in, out) == 0);
-        ccctr_init(cm, ctx, klen, key);
-        ok("aes-ctr decrypt", ccctr_update(cm, ctx, ctr2, nbytes, out, back) == 0);
-        ok("aes-ctr round trip", memcmp(in, back, nbytes) == 0 && memcmp(ctr1, ctr2, 16) == 0);
+        ccctr_init(cm, ctx, klen, key, iv);
+        ok("aes-ctr encrypt", ccctr_update(cm, ctx, nbytes, in, out) == 0);
+        ccctr_init(cm, ctx, klen, key, iv);
+        ok("aes-ctr decrypt",
+           ccctr_update(cm, ctx, split, out, back) == 0 &&
+               ccctr_update(cm, ctx, nbytes - split, out + split, back + split) == 0);
+        ok("aes-ctr round trip", memcmp(in, back, nbytes) == 0);
     }
 }
 
 static void xts_suite(void)
 {
-    unsigned char key[64], tweak[16], in[MAXBUF], out[MAXBUF], back[MAXBUF];
+    unsigned char key[64], tweak[16], chain[16], in[MAXBUF], out[MAXBUF], back[MAXBUF];
 
     for (int iter = 0; iter < MODE_ITERS; iter++) {
         size_t klen = aes_key_len(rnd(3));
@@ -369,8 +369,10 @@ static void xts_suite(void)
 
         ok("xts init enc", ccxts_init(em, ectx, klen, key, key + klen) == 0);
         ok("xts init dec", ccxts_init(dm, dctx, klen, key, key + klen) == 0);
-        ccxts_update(em, ectx, tweak, nbytes, in, out);
-        ccxts_update(dm, dctx, tweak, nbytes, out, back);
+        memcpy(chain, tweak, 16);
+        ccpad_xts_encrypt(em, ectx, chain, nbytes, in, out);
+        memcpy(chain, tweak, 16);
+        ccpad_xts_decrypt(dm, dctx, chain, nbytes, out, back);
         ok("xts round trip", memcmp(in, back, nbytes) == 0);
     }
 }
@@ -471,6 +473,7 @@ static void gcm_suite(void)
         ok("gcm dec iv", ccgcm_set_iv(dm, dctx, iv_len, iv) == 0);
         ok("gcm dec aad", ccgcm_aad(dm, dctx, aad_len, aad) == 0);
         ok("gcm dec crypt", ccgcm_update(dm, dctx, nbytes, out, back) == 0);
+        memcpy(tag2, tag, 16);
         ok("gcm dec final", ccgcm_finalize(dm, dctx, 16, tag2) == 0);
         ok("gcm round trip", memcmp(in, back, nbytes) == 0 && cc_cmp_safe(16, tag, tag2) == 0);
 
@@ -485,7 +488,9 @@ static void gcm_suite(void)
         ok("gcm dec iv (tamper)", ccgcm_set_iv(dm, dctx, iv_len, iv) == 0);
         ok("gcm dec aad (tamper)", ccgcm_aad(dm, dctx, aad_len, aad) == 0);
         ok("gcm dec crypt (tamper)", ccgcm_update(dm, dctx, nbytes, out, back) == 0);
-        ok("gcm dec final (tamper)", ccgcm_finalize(dm, dctx, 16, tag2) == 0);
+        memcpy(tag2, tag, 16);
+        ok("gcm dec final (tamper)",
+           ccgcm_finalize(dm, dctx, 16, tag2) == CCMODE_INTEGRITY_FAILURE);
         ok("gcm tamper rejected", cc_cmp_safe(16, tag, tag2) != 0);
     }
 }
@@ -640,6 +645,7 @@ static void alignment_suite(void)
                                         ccgcm_aad(em, ectx, 7, in) == 0 &&
                                         ccgcm_update(em, ectx, nbytes, in, out) == 0 &&
                                         ccgcm_finalize(em, ectx, 16, tag) == 0);
+            memcpy(tag2, tag, 16);
             ok("unaligned gcm dec", ccgcm_init(dm, dctx, klen, key) == 0 &&
                                         ccgcm_set_iv(dm, dctx, 12, iv) == 0 &&
                                         ccgcm_aad(dm, dctx, 7, in) == 0 &&

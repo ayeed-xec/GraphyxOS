@@ -12,6 +12,7 @@
 #include <corecrypto/ccdigest.h>
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccmd5.h>
+#include <corecrypto/ccmode.h>
 #include <corecrypto/ccsha.h>
 
 #include <stdio.h>
@@ -530,10 +531,9 @@ static void check_aes(void)
         const struct ccmode_ctr *ctr = ccaes_ctr_crypt_mode();
         ccmode_cbc_ctx_decl(ccmode_cbc_ctx_size(cbc), ctx);
         ccmode_cbc_ctx_decl(ccmode_cbc_ctx_size(cbc_dec), dctx);
-        ccmode_ctr_ctx_decl(ccmode_ctr_ctx_size(ctr), tctx);
+        ccctr_ctx_decl(ccctr_context_size(ctr), tctx);
         ccmode_cbc_iv_decl(ccmode_cbc_iv_size(cbc), ivbuf);
         unsigned char out2[64];
-        unsigned char counter[16];
 
         cccbc_init(cbc, ctx, sizeof(cbc_key), cbc_key);
         cccbc_set_iv(cbc, ivbuf, iv);
@@ -556,11 +556,8 @@ static void check_aes(void)
             failed++;
         }
 
-        memset(counter, 0, sizeof(counter));
-        counter[15] = 1;
-        ccctr_init(ctr, tctx, sizeof(cbc_key), cbc_key);
-        ccctr_set_ctr(ctr, counter, ctr0);
-        ccctr_update(ctr, tctx, counter, sizeof(input), input, out2);
+        ccctr_init(ctr, tctx, sizeof(cbc_key), cbc_key, ctr0);
+        ccctr_update(ctr, tctx, sizeof(input), input, out2);
         if (memcmp(out2, ctr_want, sizeof(ctr_want)) == 0) {
             passed++;
         }

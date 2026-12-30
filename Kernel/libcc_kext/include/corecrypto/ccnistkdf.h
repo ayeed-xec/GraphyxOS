@@ -23,4 +23,14 @@ int ccnistkdf_ctr_hmac(const struct ccdigest_info *hmac_di, size_t prf_key_nbyte
                        const void *prf_key, size_t label_nbytes, const void *label,
                        size_t context_nbytes, const void *context, size_t key_nbytes, void *key);
 
+/*
+ * SP 800-108 section 5.1 fixed-input-data variant: the caller builds the
+ * complete fixed input (`label || 0x00 || context` per CommonKeyDerivationSPI)
+ * and this hashes `[i]_4 || fixed_input`, with no length trailer appended
+ * (Apple's CommonNISTKDF.c answers only match without it).
+ */
+int ccnistkdf_ctr_hmac_fixed(const struct ccdigest_info *hmac_di, size_t prf_key_nbytes,
+                             const void *prf_key, size_t fixed_nbytes, const void *fixed,
+                             size_t key_nbytes, void *key);
+
 #endif /* _CORECRYPTO_CCNISTKDF_H_ */

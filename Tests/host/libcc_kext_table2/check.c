@@ -438,7 +438,7 @@ static void test_rsa(void)
 /*
  * The CBC context type must survive being written both ways XNU spells it in
  * one translation unit: `struct cccbc_ctx` (libkern/crypto/aes.h,
- * gss_krb5_mech.c) and `cccbc_ctx` (ccpad_compat.h, cts3_compat.c). When the
+ * gss_krb5_mech.c) and `cccbc_ctx` (ccpad_compat.h, pad_cts3.c). When the
  * typedef named another tag (`struct ccaes_key`), the two spellings were
  * different types and 21 kernel units stopped compiling (wave-2-t0-boot,
  * Docs/STATUS.md). The declaration macro must also yield a context at least
