@@ -66,7 +66,19 @@ struct canvas {
     uint32_t scale;
     const struct ws_layer *layers;
     uint32_t background;
+    bool plain;
 };
+
+// The host test composes scenes twice, once forced onto the plain kernels, to prove the
+// vector kernels paint byte-identical pixels. Not in the header on purpose: callers go
+// through ws_composite(). Not thread-safe, like the test that uses it.
+static int plain_paths_requested;
+
+void ws_composite_force_plain(int enable);
+void ws_composite_force_plain(int enable)
+{
+    plain_paths_requested = enable ? 1 : 0;
+}
 
 static uint32_t alpha_byte(float alpha)
 {
@@ -219,6 +231,40 @@ static inline uint32_t blend_pixel(uint32_t under, uint32_t rb, uint32_t ag)
            add_pair(ag, scale_pair((under >> 8) & PAIR_MASK, rest)) << 8;
 }
 
+// The plain kernels are the reference and the fallback, always compiled: a composition
+// can be forced onto them, and the host test requires the vector kernels to paint
+// byte-identical pixels. A run shorter than one vector also takes the plain road, where
+// the vector constants would cost more than they save.
+
+static void blend_row_plain(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                            uint32_t alpha, uint32_t fill)
+{
+    if (alpha == 255) {
+        for (size_t i = 0; i < count; i++) {
+            uint32_t s = from[i] | fill;
+            to[i] = blend_pixel(to[i], s & PAIR_MASK, (s >> 8) & PAIR_MASK);
+        }
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint32_t s = from[i] | fill;
+        to[i] = blend_pixel(to[i], scale_pair(s & PAIR_MASK, alpha),
+                            scale_pair((s >> 8) & PAIR_MASK, alpha));
+    }
+}
+
+static void copy_row_plain(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        to[i] = from[i] | FULL_ALPHA;
+}
+
+static void fill_row_plain(uint32_t *to, uint32_t value, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        to[i] = value;
+}
+
 // The same scale and add over four pixels at once, with the eight 8-bit channels in
 // eight 16-bit lanes. A product of two bytes plus rounding stays below 0x10000, so no
 // lane carries into the next one.
@@ -259,16 +305,14 @@ static inline v8u16 sat16(v8u16 x)
 #endif
 }
 
-// `fill` is FULL_ALPHA for a layer whose own alpha is ignored, else 0. The two loops are
-// one formula: with full layer alpha the first scaling changes nothing and is left out.
-static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
-                      uint32_t alpha, uint32_t fill)
+// `fill` is FULL_ALPHA for a layer whose own alpha is ignored, else 0. With full layer
+// alpha the first scaling changes nothing, and the vector loop leaves it in: scaling by
+// 255 is the identity for every byte, so one body serves both.
+static void blend_row_vector(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                             uint32_t alpha, uint32_t fill)
 {
-    if (alpha == 255) {
-        for (size_t i = 0; i < count; i++) {
-            uint32_t s = from[i] | fill;
-            to[i] = blend_pixel(to[i], s & PAIR_MASK, (s >> 8) & PAIR_MASK);
-        }
+    if (count < 4) {
+        blend_row_plain(to, from, count, alpha, fill);
         return;
     }
     v4u32 pair_mask = {PAIR_MASK, PAIR_MASK, PAIR_MASK, PAIR_MASK};
@@ -293,28 +337,77 @@ static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size
         v4u32 out = (as_u32(out_rb) & pair_mask) | ((as_u32(out_ag) & pair_mask) << 8);
         memcpy(to + i, &out, sizeof out);
     }
-    for (; i < count; i++) {
-        uint32_t s = from[i] | fill;
-        to[i] = blend_pixel(to[i], scale_pair(s & PAIR_MASK, alpha),
-                            scale_pair((s >> 8) & PAIR_MASK, alpha));
-    }
+    blend_row_plain(to + i, from + i, count - i, alpha, fill);
 }
 
 // The unused alpha byte of an opaque image may hold anything, and the target's must be
 // full, so the copy sets it on the way.
-static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
+static void copy_row_vector(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
 {
-    for (size_t i = 0; i < count; i++)
-        to[i] = from[i] | FULL_ALPHA;
+    if (count < 4) {
+        copy_row_plain(to, from, count);
+        return;
+    }
+    const v4u32 full = {FULL_ALPHA, FULL_ALPHA, FULL_ALPHA, FULL_ALPHA};
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        v4u32 s;
+        memcpy(&s, from + i, sizeof s);
+        s |= full;
+        memcpy(to + i, &s, sizeof s);
+    }
+    copy_row_plain(to + i, from + i, count - i);
 }
 
-static void draw_row(uint32_t *to, const uint32_t *from, size_t count, const struct ws_layer *layer,
-                     bool blend)
+static void fill_row_vector(uint32_t *to, uint32_t value, size_t count)
+{
+    if (count < 4) {
+        fill_row_plain(to, value, count);
+        return;
+    }
+    const v4u32 value_v = {value, value, value, value};
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        memcpy(to + i, &value_v, sizeof value_v);
+    fill_row_plain(to + i, value, count - i);
+}
+
+static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                      uint32_t alpha, uint32_t fill, bool plain)
+{
+    if (plain)
+        blend_row_plain(to, from, count, alpha, fill);
+    else
+        blend_row_vector(to, from, count, alpha, fill);
+}
+
+static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                     bool plain)
+{
+    if (plain)
+        copy_row_plain(to, from, count);
+    else
+        copy_row_vector(to, from, count);
+}
+
+static void fill_row(uint32_t *to, uint32_t value, size_t count, bool plain)
+{
+    if (plain)
+        fill_row_plain(to, value, count);
+    else
+        fill_row_vector(to, value, count);
+}
+
+// One row of a piece, with the layer's alpha and fill already worked out: computing them
+// here once per span, not once per row, matters when a span is one 2-pixel line repeated
+// over two thousand rows.
+static void draw_pixels(uint32_t *to, const uint32_t *from, size_t count, uint32_t alpha,
+                        uint32_t fill, bool blend, bool plain)
 {
     if (blend)
-        blend_row(to, from, count, alpha_byte(layer->alpha), layer->opaque ? FULL_ALPHA : 0);
+        blend_row(to, from, count, alpha, fill, plain);
     else
-        copy_row(to, from, count);
+        copy_row(to, from, count, plain);
 }
 
 // Which source pixel each target pixel takes, stepped without a division per pixel:
@@ -348,7 +441,8 @@ static inline void sampler_next(struct sampler *s)
 }
 
 static void draw_stretched_row(uint32_t *to, const uint32_t *from, size_t count,
-                               struct sampler columns, const struct ws_layer *layer, bool blend)
+                               struct sampler columns, uint32_t alpha, uint32_t fill, bool blend,
+                               bool plain)
 {
     uint32_t gathered[GATHER_PIXELS];
     while (count > 0) {
@@ -357,7 +451,7 @@ static void draw_stretched_row(uint32_t *to, const uint32_t *from, size_t count,
             gathered[i] = from[columns.at];
             sampler_next(&columns);
         }
-        draw_row(to, gathered, n, layer, blend);
+        draw_pixels(to, gathered, n, alpha, fill, blend, plain);
         to += n;
         count -= n;
     }
@@ -374,8 +468,7 @@ static void fill_span(const struct canvas *canvas, struct span span)
 {
     for (uint32_t y = 0; y < span.height; y++) {
         uint32_t *to = target_row(canvas->target, span.left, span.top + y);
-        for (uint32_t x = 0; x < span.width; x++)
-            to[x] = canvas->background;
+        fill_row(to, canvas->background, span.width, canvas->plain);
     }
 }
 
@@ -393,19 +486,22 @@ static void draw_span(const struct canvas *canvas, struct span span, const struc
     struct sampler columns = sampler_start((uint64_t)dx, image->width, drawn_width);
     struct sampler rows = sampler_start((uint64_t)dy, image->height, drawn_height);
     uint64_t last_row = UINT64_MAX;
+    // Once for the whole span, not once per row: the kernels take numbers, not layers.
+    uint32_t alpha = alpha_byte(layer->alpha);
+    uint32_t fill = layer->opaque ? FULL_ALPHA : 0;
 
     for (uint32_t y = 0; y < span.height; y++, sampler_next(&rows)) {
         uint32_t *to = target_row(canvas->target, span.left, span.top + y);
         const uint32_t *from = (const uint32_t *)(const void *)((const char *)image->pixels +
                                                                 (size_t)rows.at * image->row_bytes);
         if (!stretched)
-            draw_row(to, from + dx, span.width, layer, blend);
+            draw_pixels(to, from + dx, span.width, alpha, fill, blend, canvas->plain);
         else if (!blend && rows.at == last_row)
             // An enlarged image repeats rows, and the one above is already complete.
             memcpy(to, target_row(canvas->target, span.left, span.top + y - 1),
                    span.width * sizeof(*to));
         else
-            draw_stretched_row(to, from, span.width, columns, layer, blend);
+            draw_stretched_row(to, from, span.width, columns, alpha, fill, blend, canvas->plain);
         last_row = rows.at;
     }
 }
@@ -472,7 +568,8 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
     }
 
     if (status == WS_OK) {
-        struct canvas canvas = {target, display, scale, layers, background | FULL_ALPHA};
+        struct canvas canvas = {target,        display,        scale, layers,
+                                background | FULL_ALPHA, plain_paths_requested != 0};
         size_t start = 0;
         while (start < plan.count) {
             size_t d = plan.pieces[start].damage;

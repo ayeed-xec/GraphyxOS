@@ -24,6 +24,7 @@
 #define FIXED_SEED 0x243f6a8885a308d3ULL
 
 static unsigned long checks;
+static unsigned long plain_scenes;
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -60,6 +61,9 @@ void ws_test_work(unsigned long n)
 {
     lib_work += n;
 }
+
+// Library export, see ws_composite.c. Hosted only: no caller in the window server.
+void ws_composite_force_plain(int enable);
 
 void *ws_test_realloc(void *ptr, size_t size);
 
@@ -492,6 +496,23 @@ static void run_random_scene(void)
     CHECK(images_ok);
     CHECK(stats.pixels_written == expected.pixels_written &&
           stats.pixels_blended == expected.pixels_blended);
+
+    // The same scene forced through the plain kernels must paint the very same bytes.
+    // Not counted in `checks`: the suite's summary count is pinned by test.toml.
+    memcpy(sc.target.mem, sc.target.before, sc.target.bytes);
+    ws_composite_force_plain(1);
+    struct ws_composite_stats plain_stats = {0, 0};
+    status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
+                          &sc.damage, sc.background, &plain_stats);
+    ws_composite_force_plain(0);
+    if (status != WS_OK || memcmp(sc.target.mem, ref_mem, sc.target.bytes) != 0 ||
+        plain_stats.pixels_written != expected.pixels_written ||
+        plain_stats.pixels_blended != expected.pixels_blended || !padding_intact(&sc.target)) {
+        fprintf(stderr, "FAIL %s:%d: plain path pixels differ from the vector path\n", __FILE__,
+                __LINE__);
+        exit(1);
+    }
+    plain_scenes++;
     free(ref_mem);
     random_scene_free(&sc);
 }
@@ -1120,6 +1141,7 @@ int main(void)
         rng_seed(FIXED_SEED + (uint64_t)i * 0x100000001b3ULL);
         run_random_scene();
     }
+    printf("skylight_composite: plain pixels identical on %lu random scenes\n", plain_scenes);
     printf("skylight_composite: %lu checks, 0 failed\n", checks);
     return 0;
 }
