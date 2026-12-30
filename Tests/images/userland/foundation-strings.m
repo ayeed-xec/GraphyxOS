@@ -141,10 +141,7 @@ static const struct text {
     const char *utf8;
     CFStringRef constant;
 } texts[] = {
-#define TEXT(string)                                                                               \
-    {                                                                                              \
-        u##string, string, CFSTR(string)                                                           \
-    }
+#define TEXT(string) {u##string, string, CFSTR(string)}
     TEXT(""),
     TEXT("a"),
     TEXT("b"),
