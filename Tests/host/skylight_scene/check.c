@@ -1480,12 +1480,82 @@ static void test_visibility_drain_work(void)
     ws_scene_destroy(s);
 }
 
+// A commit on a scene full of one client's windows costs work in proportion to
+// n log n, not n squared: the shown list holds window indices and is merge sorted,
+// and window numbers are found through the id table.
+static void test_commit_work(void)
+{
+    static const struct ws_rect big = {0, 0, 200, 200};
+    enum { N = 4096 };
+    static ws_window_id ids[N];
+    static struct ws_op ops[N];
+    struct ws_scene *s = make_scene(1, big);
+    for (int i = 0; i < N; i++) {
+        ids[i] = 0;
+        CHECK(ws_scene_window_create(s, 1, &ids[i]) == WS_OK);
+        ops[i] = op_bounds(ids[i], R((i % 64) * 3, (i / 64) * 3, 1, 1));
+    }
+    ok(s, 1, ops, N);
+    for (int i = 0; i < N; i++)
+        ops[i] = op_order(ids[i], WS_PLACE_ABOVE, 0);
+    ok(s, 1, ops, N);
+    uint32_t x = 12345;
+    for (int i = 0; i < N; i++) {
+        x = x * 1664525u + 1013904223u;
+        ops[i] = op_level(ids[i], (int32_t)(x >> 16));
+    }
+    ok(s, 1, ops, N);
+    ws_window_id other = new_window(s, 2, R(50, 50, 5, 5));
+    reset_damage(s);
+
+    // Another client's single change rebuilds the shown order for all 4096 windows.
+    scene_work = 0;
+    ok1(s, 2, op_level(other, 7));
+    unsigned long long work = scene_work;
+    CHECK(work > 0);
+    CHECK(work <= (unsigned long long)N * 64);
+
+    // The shown order is highest level first and keeps order among equal levels.
+    static const struct ws_window *front[N + 1];
+    size_t count = ws_scene_front_to_back(s, front, N + 1);
+    CHECK(count == (size_t)N + 1);
+    for (size_t i = 1; i < count; i++)
+        CHECK(front[i - 1]->level >= front[i]->level);
+
+    // A failed allocation during that rebuild leaves the scene as it was.
+    struct ws_op one = op_level(other, 7);
+    alloc_calls = 0;
+    alloc_fail_at = ~0UL;
+    ok1(s, 2, one);
+    unsigned long total = alloc_calls;
+    CHECK(total > 0);
+    bool saw_failure = false;
+    for (unsigned long k = 0; k < total; k++) {
+        struct ws_scene snap = *s;
+        size_t failed = 999;
+        alloc_calls = 0;
+        alloc_fail_at = k;
+        enum ws_status st = ws_scene_apply(s, 2, &one, 1, &failed);
+        alloc_fail_at = ~0UL;
+        if (st == WS_ERR_NO_MEMORY) {
+            saw_failure = true;
+            CHECK(failed == 0);
+            CHECK(same_scene(&snap, s));
+        } else {
+            CHECK(st == WS_OK);
+        }
+    }
+    CHECK(saw_failure);
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
     test_numbers_and_epochs();
     test_damage_bounded();
     test_offscreen_damage();
     test_visibility_drain_work();
+    test_commit_work();
     test_restore();
     test_ordering_sequence();
     test_levels_and_order_rules();

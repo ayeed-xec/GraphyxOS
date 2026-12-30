@@ -85,8 +85,10 @@ at most one surface. "On screen" (ordered in) and "visible" (some of it is uncov
 display) are two states (claims 17, 18).
 
 - **Order.** One list, front to back, holds the remembered places of the windows that are
-  ordered in. What is shown is that list sorted by level with a stable sort. A level change
-  does not touch the list, which gives claim 9 with no special case.
+  ordered in. What is shown is that list sorted by level with a stable merge sort, held as
+  window indices, and a table maps each window number to its index, so a commit on n windows
+  costs n log n and never n squared. A level change does not touch the list, which gives
+  claim 9 with no special case.
 - **Levels** are not limited (claim 12). The pointer is not a window and is drawn over all.
 - **Groups.** The server knows no child windows. AppKit moves a group with several changes in
   one commit, and all of a commit is seen at once (claim 10).

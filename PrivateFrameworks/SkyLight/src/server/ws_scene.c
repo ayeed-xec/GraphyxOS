@@ -52,7 +52,7 @@ struct ws_scene {
     ws_window_id *order;      // remembered places, front to back
     size_t order_count;
     size_t order_capacity;
-    ws_window_id *shown;      // `order` sorted by level, highest first
+    size_t *shown;            // indices in `windows` for `order`, sorted by level, highest first
     size_t shown_capacity;
     size_t *by_id;            // window indices by ascending id, for off-screen reports
     size_t by_id_capacity;
@@ -254,10 +254,11 @@ static bool scene_clone(const struct ws_scene *src, struct ws_scene *dst)
         memcpy(dst->order, src->order, bytes);
         dst->order_count = src->order_count;
         dst->order_capacity = src->order_count;
-        dst->shown = malloc(src->order_count * sizeof(*dst->shown));
+        size_t shown_bytes = src->order_count * sizeof(*dst->shown);
+        dst->shown = malloc(shown_bytes);
         if (dst->shown == NULL)
             goto fail;
-        memcpy(dst->shown, src->shown, bytes);
+        memcpy(dst->shown, src->shown, shown_bytes);
         dst->shown_capacity = src->order_count;
     }
     if (ws_region_copy(&dst->damage, &src->damage) != WS_OK)
@@ -327,7 +328,7 @@ static bool reserve_shown(struct ws_scene *scene, size_t need)
             return false;
         capacity *= 2;
     }
-    ws_window_id *shown = realloc(scene->shown, capacity * sizeof(*scene->shown));
+    size_t *shown = realloc(scene->shown, capacity * sizeof(*scene->shown));
     if (shown == NULL)
         return false;
     scene->shown = shown;
@@ -443,27 +444,13 @@ static bool rebuild_shown(struct ws_scene *scene)
     if (work == NULL)
         return false;
     for (size_t i = 0; i < scene->order_count; i++) {
-        work[i] = find_index(scene, scene->order[i]);
-        if (work[i] == SIZE_MAX) {
+        scene->shown[i] = find_index(scene, scene->order[i]);
+        if (scene->shown[i] == SIZE_MAX) {
             free(work);
             return false;
         }
     }
-    for (size_t i = 1; i < scene->order_count; i++) {
-        size_t current = work[i];
-        int32_t level = scene->windows[current].window.level;
-        size_t j = i;
-        while (j > 0) {
-            WS_WORK(1);
-            if (scene->windows[work[j - 1]].window.level >= level)
-                break;
-            work[j] = work[j - 1];
-            j--;
-        }
-        work[j] = current;
-    }
-    for (size_t i = 0; i < scene->order_count; i++)
-        scene->shown[i] = scene->windows[work[i]].window.id;
+    index_before_merge(scene, scene->shown, work, 0, scene->order_count, true);
     for (size_t i = 0; i < scene->window_count; i++)
         scene->by_id[i] = i;
     index_before_merge(scene, scene->by_id, work, 0, scene->window_count, false);
@@ -495,21 +482,22 @@ static void rebuild_shown_slow(struct ws_scene *scene)
         return;
     if (scene->shown_capacity < scene->order_count)
         return;
-    memcpy(scene->shown, scene->order, scene->order_count * sizeof(*scene->shown));
+    for (size_t i = 0; i < scene->order_count; i++)
+        scene->shown[i] = find_index(scene, scene->order[i]);
     for (size_t i = 1; i < scene->order_count; i++) {
-        ws_window_id id = scene->shown[i];
-        size_t wi = find_index(scene, id);
-        int32_t level = wi == SIZE_MAX ? 0 : scene->windows[wi].window.level;
+        size_t current = scene->shown[i];
+        int32_t level = current == SIZE_MAX ? 0 : scene->windows[current].window.level;
         size_t j = i;
         while (j > 0) {
-            size_t pi = find_index(scene, scene->shown[j - 1]);
-            int32_t previous = pi == SIZE_MAX ? 0 : scene->windows[pi].window.level;
-            if (previous >= level)
+            size_t previous = scene->shown[j - 1];
+            int32_t previous_level = previous == SIZE_MAX ? 0
+                                                          : scene->windows[previous].window.level;
+            if (previous_level >= level)
                 break;
-            scene->shown[j] = scene->shown[j - 1];
+            scene->shown[j] = previous;
             j--;
         }
-        scene->shown[j] = id;
+        scene->shown[j] = current;
     }
 }
 
@@ -611,8 +599,8 @@ static bool compute_visibility(const struct ws_scene *scene,
     }
     bool stopped = false;
     for (size_t k = 0; k < scene->order_count; k++) {
-        size_t wi = find_index(scene, scene->shown[k]);
-        if (wi == SIZE_MAX) {
+        size_t wi = scene->shown[k];
+        if (wi >= scene->window_count) {
             ws_region_free(&uncovered);
             return false;
         }
@@ -1352,8 +1340,8 @@ size_t ws_scene_front_to_back(const struct ws_scene *scene, const struct ws_wind
     for (size_t i = 0; i < scene->order_count && i < capacity; i++) {
         if (out == NULL)
             break;
-        size_t wi = find_index(scene, scene->shown[i]);
-        out[i] = wi == SIZE_MAX ? NULL : &scene->windows[wi].window;
+        size_t wi = scene->shown[i];
+        out[i] = wi >= scene->window_count ? NULL : &scene->windows[wi].window;
     }
     return scene->order_count;
 }
@@ -1392,11 +1380,11 @@ bool ws_scene_next_visibility(struct ws_scene *scene, ws_window_id *window, bool
     if (scene == NULL)
         return false;
     while (scene->vis_cursor < scene->order_count) {
-        ws_window_id id = scene->shown[scene->vis_cursor++];
+        size_t wi = scene->shown[scene->vis_cursor++];
         WS_WORK(1);
-        size_t wi = find_index(scene, id);
-        if (wi == SIZE_MAX)
+        if (wi >= scene->window_count)
             continue;
+        ws_window_id id = scene->windows[wi].window.id;
         struct scene_window *entry = &scene->windows[wi];
         if (entry->reported != entry->window.visible) {
             entry->reported = entry->window.visible;
