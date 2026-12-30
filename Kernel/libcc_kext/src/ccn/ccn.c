@@ -125,7 +125,10 @@ void ccn_swap(cc_size n, cc_unit *r)
 
 void ccn_clear(cc_size n, cc_unit *r)
 {
-    cc_clear(n * sizeof(cc_unit), r);
+    /* As in ccn_set(). */
+    if (n != 0) {
+        cc_clear(n * sizeof(cc_unit), r);
+    }
 }
 
 int ccn_read_uint(cc_size n, cc_unit *r, size_t data_size, const uint8_t *data)
@@ -133,7 +136,9 @@ int ccn_read_uint(cc_size n, cc_unit *r, size_t data_size, const uint8_t *data)
     if (data_size > n * sizeof(cc_unit)) {
         return -1;
     }
-    cc_memset(r, 0, n * sizeof(cc_unit));
+    if (n != 0) {
+        cc_memset(r, 0, n * sizeof(cc_unit));
+    }
     for (size_t i = 0; i < data_size; i++) {
         size_t j = data_size - 1 - i; /* byte position from the least significant end */
         size_t limb = j / sizeof(cc_unit);

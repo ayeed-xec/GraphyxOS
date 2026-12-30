@@ -16,8 +16,8 @@ for the failures of the self-tests.
 ```
 $ bash Tests/host/libcc_kext_coverage/run.sh
 ...
-libcc_kext_coverage: 7673 branches after named exclusions; reached 7529 (98%, floor 98%); taken 6421 (83%, ratchet 83% — may only be raised, ADR-68)
-libcc_kext_coverage: 64417 lines after named exclusions, 684 unexecuted (98%; raw 97% of 65481)
+libcc_kext_coverage: 7685 branches after named exclusions; reached 7577 (98%, floor 98%); taken 6514 (84%, ratchet 84% — may only be raised, ADR-68)
+libcc_kext_coverage: 64440 lines after named exclusions, 618 unexecuted (99%; raw 97% of 65504)
 libcc_kext_coverage: every floor held
 ```
 
@@ -28,7 +28,7 @@ source tree and nothing is deleted.
 ## What it guards
 
 `COVERAGE_MIN` (default 98, percent of branches reached), `COVERAGE_MIN_TAKEN`
-(default 83, percent taken both ways) and `COVERAGE_MIN_LINES` (default 95, percent
+(default 84, percent taken both ways) and `COVERAGE_MIN_LINES` (default 95, percent
 of lines) are regression floors: if
 a change stops exercising code the run fails and prints the real numbers. They
 are not targets to game, and coverage is not a correctness proof - the
