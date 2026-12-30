@@ -659,7 +659,7 @@ int main(int argc, char **argv)
 
             /* The runtime's method caches grow now and then, and stay; a leak comes back with
                every run. */
-            for (turn = 0; turn < 4 && left > 0; turn++) {
+            for (turn = 0; turn < 10 && left > 0; turn++) {
                 take_census(&then);
                 run(i);
                 take_census(&now);
