@@ -728,7 +728,7 @@ struct wr_node {
 
 struct wr_frame {
     struct wr_node node;
-    struct wr_node left; /* the neighbour it merged with, whose keys are still in use */
+    struct wr_node near; /* the neighbour that records moved from or to: its keys are in use */
     uint32_t pos;        /* the entry that the operation follows */
     int dirty;
 };
@@ -1242,7 +1242,7 @@ static int wr_merge_left(struct wr_state *s, const struct apfs_btree *tree, uint
 {
     struct wr_frame *f = &s->path[idx];
     struct wr_frame *p = &s->path[idx - 1u];
-    struct wr_node *l = &f->left;
+    struct wr_node *l = &f->near;
     const uint16_t level = f->node.level;
     struct wr_ent *both;
     uint32_t total;
@@ -1281,6 +1281,59 @@ static int wr_merge_left(struct wr_state *s, const struct apfs_btree *tree, uint
     return err;
 }
 
+/*
+ * Moves the last records of a node that is too full to its right neighbour, as few as do. macOS
+ * does this before it makes a new node, which gets the last record alone: without it every record
+ * that goes into a full node would leave another node with a single one behind.
+ */
+static int wr_shift_right(struct wr_state *s, const struct apfs_btree *tree, uint32_t idx)
+{
+    struct wr_frame *f = &s->path[idx];
+    struct wr_frame *p = &s->path[idx - 1u];
+    struct wr_node *r = &f->near;
+    struct wr_ent *entry = &p->node.e[p->pos + 1u];
+    const uint16_t level = f->node.level;
+    const uint32_t n = f->node.n;
+    struct wr_ent *both;
+    struct wr_ent ent;
+    uint32_t total;
+    uint32_t toc = 0;
+    uint32_t keep;
+    uint32_t i;
+    int err = wr_load(s, tree, entry->oid, 0, level, r);
+
+    if (err != APFS_ERR_OK)
+        return err;
+    if (r->oid == f->node.oid || r->n == 0)
+        return APFS_ERR_CORRUPT;
+    total = n + r->n;
+    both = tree->host->alloc((size_t)total * sizeof(*both));
+    if (both == NULL)
+        return APFS_ERR_NOMEM;
+    for (i = 0; i < total; i++)
+        both[i] = i < n ? f->node.e[i] : r->e[i - n];
+    for (keep = n - 1u; keep > 0; keep--) {
+        if (!wr_node_fits(tree, level, 0, &both[keep], total - keep, &toc)) {
+            keep = 0;
+            break;
+        }
+        if (wr_node_fits(tree, level, 0, both, keep, &toc))
+            break;
+    }
+    if (keep > 0) {
+        ent = (struct wr_ent){both[keep].key, both[keep].klen, NULL, 8, r->oid, 0};
+        (void)wr_node_fits(tree, level, 0, &both[keep], total - keep, &toc);
+        err = wr_make(s, tree, level, 0, &both[keep], total - keep, toc, &ent.oid, r->paddr);
+        if (err == APFS_ERR_OK) {
+            *entry = ent;
+            p->dirty = 1;
+            f->node.n = keep;
+        }
+    }
+    tree->host->free(both, (size_t)total * sizeof(*both));
+    return err;
+}
+
 /* Builds what became of a changed node below the root and enters it in its parent. */
 static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uint32_t idx)
 {
@@ -1306,6 +1359,12 @@ static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uin
 
         err = wr_merge_left(s, tree, idx, &merged);
         if (err != APFS_ERR_OK || merged)
+            return err;
+    }
+    if (!s->del && p->pos + 1u < p->node.n &&
+        !wr_node_fits(tree, level, 0, f->node.e, f->node.n, &toc)) {
+        err = wr_shift_right(s, tree, idx);
+        if (err != APFS_ERR_OK)
             return err;
     }
     at[0] = f->node.n;
@@ -1609,7 +1668,7 @@ static int wr_run(struct apfs_btree *tree, const struct apfs_btree_txn *txn, apf
     }
     for (i = 0; i <= BTREE_MAX_LEVEL; i++) {
         wr_node_free(tree, &s->path[i].node);
-        wr_node_free(tree, &s->path[i].left);
+        wr_node_free(tree, &s->path[i].near);
     }
     wr_node_free(tree, &s->top);
     host->free(s, sizeof(*s));

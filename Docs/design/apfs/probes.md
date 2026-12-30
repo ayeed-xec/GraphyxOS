@@ -833,6 +833,11 @@ compare the leaves. Repeated: 1500 files, 93 splits. Confidence: high.
   records.
 - So full leaves alternate with ones that are filling up: 87, 11, 87, 52, 87, 14 …
   A leaf with one record is normal and must be accepted.
+- The next record that goes into a full leaf does not make another leaf: the last record
+  moves to the right neighbour while that has room. Worked out, not seen one by one: only
+  this rule gives both the row 87, 11, 87, 52, 87, 14 and the node counts of E.3. A model
+  of it with 1,500 names in random order gives 87, 28, 87, 37, 87, 21 and a mean of 63 per
+  leaf; a new leaf each time gives a mean below 6, and halves give no full leaves.
 - When the root splits, the root keeps its object id and both halves get new ones.
 
 ### E.2 Merges

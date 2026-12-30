@@ -1035,6 +1035,71 @@ static void test_split_middle(void)
     disk_free(&h.d);
 }
 
+/* What does not fit goes to the right neighbour first, and only then to a new node. */
+static void test_split_neighbour(void)
+{
+    struct harness h;
+    uint8_t v[16];
+    uint8_t buf[BLOCK];
+    uint8_t k0[16];
+    uint64_t right;
+    uint32_t n;
+    uint32_t i;
+    int rc;
+
+    memset(v, 0x44, sizeof(v));
+    CHECK(make_tree(&h, &g_configs[0], 900) == APFS_ERR_OK, "make fixed tree");
+    for (i = 0; i < 111; i++) {
+        put64(v, i * 1000);
+        rc = do_insert(&h, i * 1000, v, 16, 0, 0);
+        CHECK(rc == APFS_ERR_OK, "insert rc %d", rc);
+    }
+    /* The first makes the right leaf, the second fits the left one, which is no root now. From
+     * there one record goes over each time, until both are full. The last one belongs into the
+     * right leaf, which has no neighbour. */
+    for (i = 1; i <= 114; i++) {
+        const uint32_t want = i == 1 ? 1u : i == 114 ? 112u : i - 1u;
+
+        put64(v, i);
+        rc = do_insert(&h, i, v, 16, 0, 0);
+        CHECK(rc == APFS_ERR_OK, "insert %u rc %d", i, rc);
+        rc = read_block(&h, h.tree.root_paddr, buf);
+        CHECK(rc == APFS_ERR_OK && apfs_le32(buf + 36) == (i <= 113 ? 2u : 3u),
+              "%u children after %u", apfs_le32(buf + 36), i);
+        raw_fixed_key(buf, 16, 1, k0);
+        right = raw_child(&h, buf, 1, 1);
+        CHECK(raw_read(&h, right, right, 0, 0, &n) == APFS_ERR_OK && n == want,
+              "right leaf has %u after %u", n, i);
+        rc = read_block(&h, right, buf);
+        raw_fixed_key(buf, 16, 0, v);
+        CHECK(rc == APFS_ERR_OK && memcmp(k0, v, 16) == 0, "the parent has the first key");
+    }
+    g_pass++;
+    disk_free(&h.d);
+}
+
+/* Records in any order fill the leaves to about two thirds, as they do on macOS. */
+static void test_fill(void)
+{
+    struct harness h;
+    uint8_t v[16];
+    uint32_t i;
+
+    memset(v, 0x55, sizeof(v));
+    CHECK(make_tree(&h, &g_configs[0], 900) == APFS_ERR_OK, "make fixed tree");
+    for (i = 0; i < 5000; i++) {
+        const uint64_t k = (i * 2654435761ull) & 0xffffffffu;
+
+        put64(v, k);
+        CHECK(do_insert(&h, k, v, 16, 0, 0) == APFS_ERR_OK, "insert %u", i);
+        disk_checkpoint(&h.d);
+    }
+    CHECK(h.tree.node_count < 5000 / 112 * 2, "%llu nodes for 5000 records",
+          (unsigned long long)h.tree.node_count);
+    g_pass++;
+    disk_free(&h.d);
+}
+
 static void test_virtual_root(void)
 {
     struct harness h;
@@ -1770,6 +1835,8 @@ int main(int argc, char **argv)
     test_empty_root();
     test_split_shape();
     test_split_middle();
+    test_split_neighbour();
+    test_fill();
     test_virtual_root();
     test_ghosts();
     test_errors_and_rollback();
