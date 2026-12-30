@@ -703,11 +703,15 @@ static enum ws_status apply_surface(struct ws_scene *scene, struct scene_window 
     bool size_changed = old_width != new_width || old_height != new_height;
     enum ws_status status;
     if (!old_has || !new_has || size_changed) {
-        bool shadow = old_has != new_has && (window->flags & WS_WINDOW_SHADOW) != 0;
-        status = damage_add_whole(scene, window->bounds, shadow);
+        if (!window->on_screen)
+            status = WS_OK;
+        else {
+            bool shadow = old_has != new_has && (window->flags & WS_WINDOW_SHADOW) != 0;
+            status = damage_add_whole(scene, window->bounds, shadow);
+        }
         if (status != WS_OK)
             return status;
-    } else if (damage.width > 0 && damage.height > 0 &&
+    } else if (window->on_screen && damage.width > 0 && damage.height > 0 &&
                !ws_rect_empty(window->bounds)) {
         int64_t bounds_w = window->bounds.width;
         int64_t bounds_h = window->bounds.height;
@@ -862,13 +866,15 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
             struct ws_rect old = entry->window.bounds;
             if (bounds.x != old.x || bounds.y != old.y || bounds.width != old.width ||
                 bounds.height != old.height) {
-                bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                status = damage_add_whole(&tmp, old, shadow);
-                if (status != WS_OK)
-                    goto done;
-                status = damage_add_whole(&tmp, bounds, shadow);
-                if (status != WS_OK)
-                    goto done;
+                if (entry->window.on_screen) {
+                    bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
+                    status = damage_add_whole(&tmp, old, shadow);
+                    if (status != WS_OK)
+                        goto done;
+                    status = damage_add_whole(&tmp, bounds, shadow);
+                    if (status != WS_OK)
+                        goto done;
+                }
                 entry->window.bounds = bounds;
             }
             break;
@@ -876,10 +882,12 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
         case WS_OP_SET_LEVEL: {
             if (entry->window.level != op->u.level) {
                 entry->window.level = op->u.level;
-                bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                status = damage_add_whole(&tmp, entry->window.bounds, shadow);
-                if (status != WS_OK)
-                    goto done;
+                if (entry->window.on_screen) {
+                    bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
+                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    if (status != WS_OK)
+                        goto done;
+                }
             }
             break;
         }
@@ -905,10 +913,12 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
                 alpha = 1.0f;
             if (alpha != entry->window.alpha) {
                 entry->window.alpha = alpha;
-                bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                status = damage_add_whole(&tmp, entry->window.bounds, shadow);
-                if (status != WS_OK)
-                    goto done;
+                if (entry->window.on_screen) {
+                    bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
+                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    if (status != WS_OK)
+                        goto done;
+                }
             }
             break;
         }
@@ -922,9 +932,11 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
                 bool shadow = ((entry->window.flags | op->u.flags) &
                                WS_WINDOW_SHADOW) != 0;
                 entry->window.flags = op->u.flags;
-                status = damage_add_whole(&tmp, entry->window.bounds, shadow);
-                if (status != WS_OK)
-                    goto done;
+                if (entry->window.on_screen) {
+                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    if (status != WS_OK)
+                        goto done;
+                }
             }
             break;
         }
@@ -943,11 +955,12 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client,
             bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
             uint32_t surface = entry->window.surface;
             ws_window_id id = entry->window.id;
-            status = damage_add_whole(&tmp, bounds, shadow);
-            if (status != WS_OK)
-                goto done;
-            if (entry->window.on_screen)
+            if (entry->window.on_screen) {
+                status = damage_add_whole(&tmp, bounds, shadow);
+                if (status != WS_OK)
+                    goto done;
                 order_remove_at(&tmp, order_position(&tmp, id));
+            }
             size_t last = tmp.window_count - 1;
             if (wi != last)
                 tmp.windows[wi] = tmp.windows[last];
@@ -1025,12 +1038,13 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client)
     for (size_t i = 0; i < scene->window_count; i++) {
         struct ws_window *window = &scene->windows[i].window;
         if (window->client == client) {
-            if (window->on_screen)
+            if (window->on_screen) {
                 order_remove_at(scene, order_position(scene, window->id));
-            bool shadow = (window->flags & WS_WINDOW_SHADOW) != 0;
-            if (damage_add_whole(scene, window->bounds, shadow) != WS_OK) {
-                scene->damage_all = true;
-                ws_region_clear(&scene->damage);
+                bool shadow = (window->flags & WS_WINDOW_SHADOW) != 0;
+                if (damage_add_whole(scene, window->bounds, shadow) != WS_OK) {
+                    scene->damage_all = true;
+                    ws_region_clear(&scene->damage);
+                }
             }
             continue;
         }

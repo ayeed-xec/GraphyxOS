@@ -92,8 +92,11 @@ display) are two states (claims 17, 18).
   one commit, and all of a commit is seen at once (claim 10).
 - **Commits.** All changes of one commit happen, or none does. The caller learns which was
   at fault.
-- **Damage** is collected as rectangles. More than 64 are replaced by their bounds, because
-  drawing a little too much is cheaper than a long list.
+- **Damage** is collected as rectangles. More than 64 are replaced by their bounds as soon as
+  they are collected, because drawing a little too much is cheaper than a long list and no
+  commit may grow it without limit. Only a window that is on screen at that op makes damage: a
+  change or a destroy of an off-screen window is silent, and ordering one in dirties what it
+  shows then.
 - **Cover.** A window is covered only by windows that say they are opaque, have opacity 1 and
   have contents. A wrong "covered" would freeze a visible window, so when cover gets too complex
   to follow (more than 1024 pieces) windows further back cover nothing.

@@ -103,6 +103,8 @@ size_t ws_scene_front_to_back(const struct ws_scene *scene, const struct ws_wind
 // bound while it is collected, so no commit or client exit can grow it without limit. It
 // lies within the displays,
 // except that more than 64 are replaced by their bounds, which may take in places on none.
+// Only a window that is on screen at the op makes damage; a change or a destroy of one that
+// is not ordered in is silent, and ordering one in dirties what it shows then.
 // With WS_WINDOW_SHADOW, WS_SHADOW_MARGIN points around the bounds are dirty too whenever the
 // whole window is (order, bounds, level, alpha, flags, first or last contents, its end), but
 // not for damage inside its contents. The grown rectangle may fail ws_rect_valid: cut it to

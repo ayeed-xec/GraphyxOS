@@ -313,19 +313,23 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             }
             struct ws_rect nb = op->u.bounds;
             if (memcmp(&nb, &w->bounds, sizeof nb) != 0) {
-                bool shadow = (w->flags & WS_WINDOW_SHADOW) != 0;
-                need_whole(m, w->bounds, shadow);
-                need_whole(m, nb, shadow);
+                if (w->on_screen) {
+                    bool shadow = (w->flags & WS_WINDOW_SHADOW) != 0;
+                    need_whole(m, w->bounds, shadow);
+                    need_whole(m, nb, shadow);
+                }
                 w->bounds = nb;
             }
             break;
         }
         case WS_OP_SET_LEVEL:
             if (op->u.level != w->level) {
-                if ((w->flags & WS_WINDOW_SHADOW) != 0)
-                    need_whole(m, w->bounds, true);
-                else
-                    need_whole(m, w->bounds, false);
+                if (w->on_screen) {
+                    if ((w->flags & WS_WINDOW_SHADOW) != 0)
+                        need_whole(m, w->bounds, true);
+                    else
+                        need_whole(m, w->bounds, false);
+                }
                 w->level = op->u.level;
             }
             break;
@@ -341,7 +345,8 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             if (a < 0.0f)
                 a = 0.0f;
             if (a != w->alpha) {
-                need_whole(m, w->bounds, (w->flags & WS_WINDOW_SHADOW) != 0);
+                if (w->on_screen)
+                    need_whole(m, w->bounds, (w->flags & WS_WINDOW_SHADOW) != 0);
                 w->alpha = a;
             }
             break;
@@ -354,7 +359,8 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             }
             if (op->u.flags != w->flags) {
                 bool shadow = ((w->flags | op->u.flags) & WS_WINDOW_SHADOW) != 0;
-                need_whole(m, w->bounds, shadow);
+                if (w->on_screen)
+                    need_whole(m, w->bounds, shadow);
                 w->flags = op->u.flags;
             }
             break;
@@ -471,9 +477,10 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
                 break;
             if (!old_has || !new_has || size_changed) {
                 bool shadow = old_has != new_has && (w->flags & WS_WINDOW_SHADOW) != 0;
-                need_whole(m, w->bounds, shadow);
-            } else if (dmg.width > 0 && dmg.height > 0 && w->bounds.width > 0 &&
-                       w->bounds.height > 0) {
+                if (w->on_screen)
+                    need_whole(m, w->bounds, shadow);
+            } else if (w->on_screen && dmg.width > 0 && dmg.height > 0 &&
+                       w->bounds.width > 0 && w->bounds.height > 0) {
                 int64_t bw = w->bounds.width, bh = w->bounds.height;
                 int64_t x0 = (int64_t)dmg.x * bw / width;
                 int64_t x1 = ((int64_t)dmg.x + dmg.width) * bw + width - 1;
@@ -497,7 +504,8 @@ static bool model_ops(struct model *m, ws_client_id client, const struct ws_op *
             break;
         }
         case WS_OP_DESTROY: {
-            need_whole(m, w->bounds, (w->flags & WS_WINDOW_SHADOW) != 0);
+            if (w->on_screen)
+                need_whole(m, w->bounds, (w->flags & WS_WINDOW_SHADOW) != 0);
             uint32_t gone_surface = w->surface;
             if (w->on_screen) {
                 int pos = opos(m, w->id);
@@ -531,8 +539,8 @@ static void model_gone(struct model *m, ws_client_id client)
             i++;
             continue;
         }
-        need_whole(m, m->w[i].bounds, (m->w[i].flags & WS_WINDOW_SHADOW) != 0);
         if (m->w[i].on_screen) {
+            need_whole(m, m->w[i].bounds, (m->w[i].flags & WS_WINDOW_SHADOW) != 0);
             int pos = opos(m, m->w[i].id);
             memmove(&m->order[pos], &m->order[pos + 1],
                     (m->no - (size_t)pos - 1) * sizeof m->order[0]);

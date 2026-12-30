@@ -212,12 +212,17 @@ static void expect_damage(struct ws_scene *s, struct ws_rect want)
     free_region(&r);
 }
 
-static void no_damage(struct ws_scene *s)
+static void no_damage_at(struct ws_scene *s, int line)
 {
     struct ws_region r = take(s);
+    if (r.count != 0)
+        fprintf(stderr, "no_damage at %d: %zu rects, first %d,%d,%d,%d, all=%d\n", line,
+                r.count, r.rects[0].x, r.rects[0].y, r.rects[0].width, r.rects[0].height,
+                (int)s->damage_all);
     CHECK(r.count == 0);
     free_region(&r);
 }
+#define no_damage(s) no_damage_at((s), __LINE__)
 
 static void expect_order(struct ws_scene *s, const ws_window_id *want, size_t n)
 {
@@ -1352,10 +1357,81 @@ static void test_damage_bounded(void)
     ws_scene_destroy(s);
 }
 
+// A window that is not on screen makes no damage, and one that is ordered in or out
+// during a commit follows the on-screen state at each op.
+static void test_offscreen_damage(void)
+{
+    struct ws_scene *s = make_scene(1, D2);
+    ws_client_id cl = 1;
+    ws_window_id a = 0, b = 0;
+    reset_damage(s);
+    CHECK(ws_scene_window_create(s, cl, &a) == WS_OK);
+    struct ws_op off[7] = {op_bounds(a, R(10, 10, 20, 20)), op_level(a, 3),
+                           op_alpha(a, 0.5f), op_flags(a, WS_WINDOW_OPAQUE),
+                           op_surface(a, 1, 4, 4, R(0, 0, 4, 4)), op_level(a, 2),
+                           op_bounds(a, R(12, 12, 5, 5))};
+    ok(s, cl, off, 7);
+    no_damage(s);
+    ok1(s, cl, op_destroy(a));
+    no_damage(s);
+
+    CHECK(ws_scene_window_create(s, cl, &b) == WS_OK);
+    struct ws_op on[2] = {op_bounds(b, R(10, 10, 20, 20)), op_order(b, WS_PLACE_ABOVE, 0)};
+    ok(s, cl, on, 2);
+    expect_damage(s, R(10, 10, 20, 20));
+
+    // On screen: bounds and alpha changes dirty it; ORDER OUT dirties its place and
+    // the changes after it in the same commit are silent.
+    struct ws_op leave[4] = {op_bounds(b, R(40, 40, 10, 10)), op_alpha(b, 0.25f),
+                             op_order(b, WS_PLACE_OUT, 0), op_bounds(b, R(50, 50, 10, 10))};
+    ok(s, cl, leave, 4);
+    struct ws_region r = take(s);
+    CHECK(ws_region_contains(&r, 10, 10));
+    CHECK(ws_region_contains(&r, 29, 29));
+    CHECK(ws_region_contains(&r, 45, 45));
+    CHECK(!ws_region_contains(&r, 55, 55));
+    free_region(&r);
+
+    // Off screen bounds change is silent, ordering in dirties the bounds it has
+    // then, and the change after that is on screen again.
+    struct ws_op back[3] = {op_bounds(b, R(70, 70, 10, 10)), op_order(b, WS_PLACE_ABOVE, 0),
+                            op_bounds(b, R(80, 80, 10, 10))};
+    ok(s, cl, back, 3);
+    r = take(s);
+    CHECK(!ws_region_contains(&r, 50, 50));
+    CHECK(ws_region_contains(&r, 70, 70));
+    CHECK(ws_region_contains(&r, 75, 75));
+    CHECK(ws_region_contains(&r, 85, 85));
+    CHECK(!ws_region_contains(&r, 85, 75));
+    CHECK(!ws_region_contains(&r, 75, 85));
+    free_region(&r);
+
+    ok1(s, cl, op_destroy(b));
+    r = take(s);
+    CHECK(ws_region_contains(&r, 85, 85));
+    free_region(&r);
+
+    // A client that exits dirties only its on-screen windows.
+    ws_window_id c = 0, d = 0;
+    CHECK(ws_scene_window_create(s, 2, &c) == WS_OK);
+    CHECK(ws_scene_window_create(s, 2, &d) == WS_OK);
+    struct ws_op two[3] = {op_bounds(c, R(100, 20, 10, 10)), op_bounds(d, R(100, 60, 10, 10)),
+                           op_order(d, WS_PLACE_ABOVE, 0)};
+    ok(s, 2, two, 3);
+    reset_damage(s);
+    ws_scene_client_gone(s, 2);
+    r = take(s);
+    CHECK(!ws_region_contains(&r, 105, 25));
+    CHECK(ws_region_contains(&r, 105, 65));
+    free_region(&r);
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
     test_numbers_and_epochs();
     test_damage_bounded();
+    test_offscreen_damage();
     test_restore();
     test_ordering_sequence();
     test_levels_and_order_rules();
