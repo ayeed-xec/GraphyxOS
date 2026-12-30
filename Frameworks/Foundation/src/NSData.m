@@ -202,9 +202,13 @@ static NSConcreteMutableData *createMutableData(id receiver, SEL selector, NSUIn
 
 - (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b
 {
-    self = [self initWithBytes:bytes length:length];
-    if (b)
-        free(bytes);
+    @try {
+        self = [self initWithBytes:bytes length:length];
+    }
+    @finally {
+        if (b)
+            free(bytes);
+    }
     return self;
 }
 
@@ -212,9 +216,13 @@ static NSConcreteMutableData *createMutableData(id receiver, SEL selector, NSUIn
                              length:(NSUInteger)length
                         deallocator:(nullable void (^)(void *bytes, NSUInteger length))deallocator
 {
-    self = [self initWithBytes:bytes length:length];
-    if (deallocator != NULL)
-        deallocator(bytes, length);
+    @try {
+        self = [self initWithBytes:bytes length:length];
+    }
+    @finally {
+        if (deallocator != NULL)
+            deallocator(bytes, length);
+    }
     return self;
 }
 
@@ -240,7 +248,8 @@ static NSConcreteMutableData *createMutableData(id receiver, SEL selector, NSUIn
 - (nullable instancetype)initWithCapacity:(NSUInteger)capacity
 {
     checkLength(self, _cmd, capacity);
-    return [self init];
+    /* Not self: a subclass may have an -init that calls this. */
+    return [super init];
 }
 
 - (nullable instancetype)initWithLength:(NSUInteger)length
@@ -361,9 +370,14 @@ static id createNoCopy(id self, SEL selector, void *bytes, NSUInteger length, De
             free(bytes);
         raiseNoMemory(self, selector, sizeof(void *));
     }
+    data->_deallocator = [done copy];
+    if (done != nil && data->_deallocator == nil) {
+        [data release];
+        done(bytes, length);
+        raiseNoMemory(self, selector, sizeof(void *));
+    }
     data->_bytes = bytes;
     data->_length = length;
-    data->_deallocator = [done copy];
     return data;
 }
 
