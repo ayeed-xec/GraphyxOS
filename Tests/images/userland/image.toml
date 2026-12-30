@@ -53,6 +53,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/sh-suite"   = "test-sh-suite"
 "/bin/locale"     = "test-locale"
 "/bin/commands"   = "test-commands"
+"/bin/commoncrypto" = "test-commoncrypto"
 "/bin/corefoundation" = "test-corefoundation"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
