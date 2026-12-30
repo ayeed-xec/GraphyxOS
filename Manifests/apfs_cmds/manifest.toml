@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# Two of the commands of APFS: each is a component of its own, in the folders beside this.
 name    = "apfs_cmds"
 layer   = "commands"
 license = "BSD-2-Clause"
-state   = "working"
+state   = "incomplete"
 kind    = "executable"
 sources = []
