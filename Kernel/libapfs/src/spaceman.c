@@ -1387,9 +1387,11 @@ static int find_first(struct apfs_spaceman *sm, uint64_t from, uint64_t count, u
     return APFS_ERR_NOSPACE;
 }
 
-/* The longest free run in the chunk with the most free blocks. */
-static int find_longest(struct apfs_spaceman *sm, uint64_t count, uint64_t *paddr)
+/* The longest free run in the chunk with the most free blocks, if it has at least *count of them;
+ *count becomes its length. */
+static int find_longest(struct apfs_spaceman *sm, uint64_t *count, uint64_t *paddr)
 {
+    const uint64_t least = *count;
     uint32_t most = 0;
     uint64_t pos = 0;
     uint64_t best = 0;
@@ -1401,7 +1403,7 @@ static int find_longest(struct apfs_spaceman *sm, uint64_t count, uint64_t *padd
         if (sm->chunks[i].free > sm->chunks[most].free)
             most = (uint32_t)i;
     }
-    if (sm->chunks[most].free < count)
+    if (sm->chunks[most].free < least)
         return APFS_ERR_NOSPACE;
     rc = chunk_load(sm, most);
     if (rc != APFS_ERR_OK)
@@ -1417,12 +1419,25 @@ static int find_longest(struct apfs_spaceman *sm, uint64_t count, uint64_t *padd
         }
         pos = end;
     }
-    return best >= count ? APFS_ERR_OK : APFS_ERR_NOSPACE;
+    *count = best;
+    return best >= least ? APFS_ERR_OK : APFS_ERR_NOSPACE;
+}
+
+static int take_run(struct apfs_spaceman *sm, uint64_t start, uint64_t count)
+{
+    const int rc = run_touch(sm, start, count);
+
+    if (rc != APFS_ERR_OK)
+        return rc;
+    run_allocate(sm, start, count);
+    sm->cursor = start + count < sm->g.blocks ? start + count : sm->content_start;
+    return APFS_ERR_OK;
 }
 
 int apfs_spaceman_alloc(struct apfs_spaceman *sm, uint64_t count, int data, uint64_t *paddr)
 {
     uint64_t start = 0;
+    uint64_t longest = count;
     int rc;
 
     if (sm == NULL || paddr == NULL || !sm->in_txn || count == 0)
@@ -1431,17 +1446,102 @@ int apfs_spaceman_alloc(struct apfs_spaceman *sm, uint64_t count, int data, uint
         return APFS_ERR_NOSPACE;
     rc = find_first(sm, sm->cursor, count, &start);
     if (rc == APFS_ERR_NOSPACE)
-        rc = find_longest(sm, count, &start);
+        rc = find_longest(sm, &longest, &start);
     if (rc == APFS_ERR_NOSPACE)
         rc = find_first(sm, sm->content_start, count, &start);
     if (rc == APFS_ERR_OK)
-        rc = run_touch(sm, start, count);
-    if (rc != APFS_ERR_OK)
-        return rc;
-    run_allocate(sm, start, count);
-    sm->cursor = start + count < sm->g.blocks ? start + count : sm->content_start;
-    *paddr = start;
-    return APFS_ERR_OK;
+        rc = take_run(sm, start, count);
+    if (rc == APFS_ERR_OK)
+        *paddr = start;
+    return rc;
+}
+
+/* How many blocks are free from here on, up to the most that are wanted and the chunk's end. */
+static int free_from(struct apfs_spaceman *sm, uint64_t paddr, uint64_t most, uint64_t *count)
+{
+    uint32_t ci;
+    uint32_t off;
+    uint32_t n;
+    int rc;
+
+    *count = 0;
+    if (paddr < sm->content_start || paddr >= sm->g.blocks)
+        return APFS_ERR_OK;
+    if (most > sm->g.blocks - paddr)
+        most = sm->g.blocks - paddr;
+    n = run_part(sm, paddr, most, &ci, &off);
+    if (sm->chunks[ci].free == 0)
+        return APFS_ERR_OK;
+    rc = chunk_load(sm, ci);
+    if (rc == APFS_ERR_OK)
+        *count = bits_find(sm->chunks[ci].bitmap, off, (uint64_t)off + n, 1) - off;
+    return rc;
+}
+
+int apfs_spaceman_alloc_some(struct apfs_spaceman *sm, uint64_t most, uint64_t near,
+                             uint64_t *paddr, uint64_t *count)
+{
+    uint64_t start = near;
+    uint64_t n = 0;
+    int rc = APFS_ERR_OK;
+
+    if (sm == NULL || paddr == NULL || count == NULL || !sm->in_txn || most == 0)
+        return APFS_ERR_INVAL;
+    if (sm->free_blocks == 0)
+        return APFS_ERR_NOSPACE;
+    if (near != 0)
+        rc = free_from(sm, near, most, &n);
+    if (rc == APFS_ERR_OK && n == 0) {
+        n = most;
+        rc = most > sm->free_blocks ? APFS_ERR_NOSPACE : find_first(sm, sm->cursor, most, &start);
+        if (rc == APFS_ERR_NOSPACE && most <= sm->free_blocks)
+            rc = find_first(sm, sm->content_start, most, &start);
+        if (rc == APFS_ERR_NOSPACE) {
+            n = 1;
+            rc = find_longest(sm, &n, &start);
+            n = n < most ? n : most;
+        }
+    }
+    if (rc == APFS_ERR_OK)
+        rc = take_run(sm, start, n);
+    if (rc == APFS_ERR_OK) {
+        *paddr = start;
+        *count = n;
+    }
+    return rc;
+}
+
+int apfs_spaceman_release(struct apfs_spaceman *sm, uint64_t blocks)
+{
+    int rc = APFS_ERR_OK;
+
+    if (sm == NULL || !sm->in_txn)
+        return APFS_ERR_INVAL;
+    while (rc == APFS_ERR_OK && sm->free_blocks < blocks && sm->mainq.first < sm->mainq.n &&
+           sm->mainq.g[sm->mainq.first].xid + 2u <= sm->txn_xid)
+        rc = release_main_oldest(sm);
+    return rc;
+}
+
+void apfs_spaceman_runs(const struct apfs_spaceman *sm, uint64_t *freed, uint64_t *limit)
+{
+    const struct sm_queue *q = &sm->mainq;
+    const uint32_t nodes = apfs_le16(sm->obj + 264);
+    uint64_t lo = 1;
+    uint64_t hi = (uint64_t)nodes * sm->g.block_size / SM_QUEUE_RECORD + 1u;
+
+    *freed = 0;
+    if (sm->in_txn && q->n > q->first && q->g[q->n - 1u].xid == sm->txn_xid)
+        *freed = q->g[q->n - 1u].runs;
+    while (hi - lo > 1u) {
+        const uint64_t mid = lo + (hi - lo) / 2u;
+
+        if (apfs_sm_queue_tree_nodes(sm->g.block_size, mid) <= nodes)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    *limit = lo;
 }
 
 int apfs_spaceman_free(struct apfs_spaceman *sm, uint64_t paddr, uint64_t count)

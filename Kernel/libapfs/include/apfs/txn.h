@@ -52,9 +52,14 @@ struct apfs_writer_stats {
 };
 
 int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out);
+/* The same from a checkpoint older than this transaction, 0 for the newest: see
+ * apfs_nx_open_before. The rule of one step back holds. */
+int apfs_writer_open_before(struct apfs_host *host, uint64_t before, struct apfs_writer **out);
 /* Aborts the open transaction, if there is one. */
 void apfs_writer_close(struct apfs_writer *w);
 int apfs_writer_stats(const struct apfs_writer *w, struct apfs_writer_stats *out);
+/* The newest checkpoint: this writer's own after its first commit. */
+const struct apfs_nx *apfs_writer_nx(const struct apfs_writer *w);
 struct apfs_spaceman *apfs_writer_spaceman(struct apfs_writer *w);
 struct apfs_omap *apfs_writer_omap(struct apfs_writer *w);
 
@@ -71,6 +76,9 @@ int apfs_txn_error(const struct apfs_txn *t);
 
 /* Allocates count adjacent blocks: for file content when data is set, else for metadata. */
 int apfs_txn_alloc(struct apfs_txn *t, uint64_t count, int data, uint64_t *paddr);
+/* The same for file content, up to `most` blocks: see apfs_spaceman_alloc_some. */
+int apfs_txn_alloc_some(struct apfs_txn *t, uint64_t most, uint64_t near, uint64_t *paddr,
+                        uint64_t *count);
 /* Frees blocks when the transaction commits. They stay as they are for the checkpoints before. */
 int apfs_txn_free(struct apfs_txn *t, uint64_t paddr, uint64_t count);
 /* Writes blocks that this transaction allocated; any other address is refused. */

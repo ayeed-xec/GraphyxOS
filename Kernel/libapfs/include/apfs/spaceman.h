@@ -75,6 +75,18 @@ void apfs_spaceman_abort(struct apfs_spaceman *sm);
  * moving position comes first (probes.md B.4); past the end of the container it
  * moves to the longest hole of the chunk with the most free blocks. */
 int apfs_spaceman_alloc(struct apfs_spaceman *sm, uint64_t count, int data, uint64_t *paddr);
+/* Allocates up to `most` adjacent blocks for file content, for a caller that can do with less: at
+ * `near` when blocks are free there and it is not 0, else a run of the full length, else the
+ * longest hole of the chunk with the most free blocks. */
+int apfs_spaceman_alloc_some(struct apfs_spaceman *sm, uint64_t most, uint64_t near,
+                             uint64_t *paddr, uint64_t *count);
+/* Gives back main-queue entries before they are due, the oldest first, until this many blocks are
+ * free or none is left that may go. Those freed in the transaction before or in the open one
+ * stay: the newest two checkpoints can refer to them (ADR-219). */
+int apfs_spaceman_release(struct apfs_spaceman *sm, uint64_t blocks);
+/* The runs that the open transaction has freed, and how many runs the main queue can hold in the
+ * tree nodes that it may have. */
+void apfs_spaceman_runs(const struct apfs_spaceman *sm, uint64_t *freed, uint64_t *limit);
 /* Frees content blocks into the main queue under the open xid. Their bitmap
  * bits stay set until the xid is released. */
 int apfs_spaceman_free(struct apfs_spaceman *sm, uint64_t paddr, uint64_t count);

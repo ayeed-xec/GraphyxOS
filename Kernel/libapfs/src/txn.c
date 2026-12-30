@@ -13,6 +13,7 @@
 #define MAP_ENTRIES (offsetof(struct apfs_checkpoint_map_phys, cpm_count) + 4u)
 #define MAP_ENTRY_SIZE sizeof(struct apfs_checkpoint_mapping)
 #define MAX_OBJECT_BYTES (1u << 20)
+#define SECTOR 512u
 /* nx_reaper_phys: its list and the state of an interrupted run. */
 #define REAPER_HEAD 48u
 #define REAPER_TAIL 56u
@@ -431,9 +432,9 @@ static int check_ring(struct apfs_writer *w)
     return rc;
 }
 
-static int writer_load(struct apfs_writer *w)
+static int writer_load(struct apfs_writer *w, uint64_t before)
 {
-    int rc = apfs_nx_open(w->host, &w->nx);
+    int rc = apfs_nx_open_before(w->host, before, &w->nx);
 
     if (rc != APFS_ERR_OK)
         return rc;
@@ -476,6 +477,11 @@ static int writer_load(struct apfs_writer *w)
 
 int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out)
 {
+    return apfs_writer_open_before(host, 0, out);
+}
+
+int apfs_writer_open_before(struct apfs_host *host, uint64_t before, struct apfs_writer **out)
+{
     struct apfs_writer *w;
     int rc;
 
@@ -493,7 +499,7 @@ int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out)
         return APFS_ERR_NOMEM;
     apfs_zero(w, sizeof(*w));
     w->host = host;
-    rc = writer_load(w);
+    rc = writer_load(w, before);
     if (rc != APFS_ERR_OK) {
         apfs_writer_close(w);
         return rc;
@@ -534,6 +540,11 @@ int apfs_writer_stats(const struct apfs_writer *w, struct apfs_writer_stats *out
     out->data_next = w->data_next;
     out->checkpoints = w->checkpoints;
     return APFS_ERR_OK;
+}
+
+const struct apfs_nx *apfs_writer_nx(const struct apfs_writer *w)
+{
+    return w == NULL ? NULL : &w->nx;
 }
 
 struct apfs_spaceman *apfs_writer_spaceman(struct apfs_writer *w)
@@ -665,18 +676,34 @@ int apfs_container_create(struct apfs_host *host, const struct apfs_container_op
     return APFS_ERR_OK;
 }
 
+/* A power cut can tear a block between two sectors, and a container whose block 0 has a wrong
+   checksum does not open. So a sound block 0 changes in its first sector alone, where everything
+   that a checkpoint moves is; behind it are volumes past the fortieth, counters and settings, which
+   readers take from the ring. */
 int apfs_writer_write_block0(struct apfs_writer *w)
 {
+    uint8_t *b;
     int rc;
 
     if (w == NULL || w->txn != NULL)
         return APFS_ERR_INVAL;
     if (w->error != APFS_ERR_OK)
         return w->error;
-    rc = host_write(w->host, 0, 1, w->sb);
-    if (rc == APFS_ERR_OK)
-        rc = host_barrier(w->host);
-    w->error = rc; /* nobody knows what is there now (ADR-212) */
+    b = w->host->alloc(w->bs);
+    if (b == NULL)
+        return APFS_ERR_NOMEM;
+    rc = host_read(w->host, 0, 1, b);
+    if (rc == APFS_ERR_OK) {
+        const int sound = apfs_obj_verify(b, w->bs) == APFS_ERR_OK && is_superblock(b);
+
+        apfs_copy(b, w->sb, sound ? SECTOR : w->bs);
+        seal(b, w->bs);
+        rc = host_write(w->host, 0, 1, b);
+        if (rc == APFS_ERR_OK)
+            rc = host_barrier(w->host);
+        w->error = rc; /* nobody knows what is there now (ADR-212) */
+    }
+    w->host->free(b, w->bs);
     return rc;
 }
 
@@ -708,6 +735,8 @@ static void phys_free(void *ctx, uint64_t oid, uint64_t paddr)
     (void)oid;
     if (rc != APFS_ERR_OK)
         txn_fail(t, rc);
+    else if (t->w->host->forget != NULL)
+        t->w->host->forget(t->w->host->dev, paddr, 1);
 }
 
 static int phys_owns(void *ctx, uint64_t paddr)
@@ -989,6 +1018,14 @@ int apfs_txn_alloc(struct apfs_txn *t, uint64_t count, int data, uint64_t *paddr
     if (txn_check(t) != APFS_ERR_OK || paddr == NULL)
         return APFS_ERR_INVAL;
     return apfs_spaceman_alloc(t->w->sm, count, data, paddr);
+}
+
+int apfs_txn_alloc_some(struct apfs_txn *t, uint64_t most, uint64_t near, uint64_t *paddr,
+                        uint64_t *count)
+{
+    if (txn_check(t) != APFS_ERR_OK)
+        return APFS_ERR_INVAL;
+    return apfs_spaceman_alloc_some(t->w->sm, most, near, paddr, count);
 }
 
 int apfs_txn_free(struct apfs_txn *t, uint64_t paddr, uint64_t count)
