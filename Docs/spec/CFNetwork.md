@@ -27,7 +27,8 @@ parts.
 | P3 | RFC 6265 (cookies), 7616 and 7617 (Digest, Basic), 6455 and 7692 (WebSocket), 1950 to 1952 (zlib, deflate, gzip), 7932 (brotli) |
 | T | this tree at a9107d37, by file |
 
-R80 to R83 are one file, `RESULTS_FILE`: **macOS 26.3 (25D125)**, arm64, and x86_64 **under
+R80 to R83 are one file,
+`Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`: **macOS 26.3 (25D125)**, arm64, and x86_64 **under
 Rosetta**. The target is 26.5. Every measured statement here holds for 26.3 only until the probes run
 again, and says nothing about an Intel Mac.
 
@@ -150,7 +151,7 @@ phase that adds a path names the rule it falls under, and its review checks that
 | a | **Secure means three positive records.** A connection carries `https` data only when it has recorded: the certificate chain was received, the signature of the handshake was checked with that certificate's key, and Security gave a positive result (or the program accepted the challenge). Missing is the same as failed. A resumed connection carries the three records of the first one with their expiry | One structure, three fields that start as "no", one function that reads them before the first byte of a request. The same function for TCP, proxies, WebSocket and QUIC. A test leaves out each record in turn |
 | b | **One definition of origin**: scheme, host in lower case, port with the default filled in. One function compares it, for credentials, a `Cookie` field, bodies, other fields, tickets, connections and `Alt-Svc`. **One exception, by standard and measurement:** cookies in a store match host, path and `Secure`, not the port (RFC 6265 8.5; R83 `cookie other-host-other-port`) | No other code compares hosts. A test changes scheme, host and port one at a time for every user of the function |
 | c | **Every setting works, fails the task by name, or is absent**: on sessions, requests, tasks, streams, caches and in the proxy dictionary. A key or value we do not know fails | The [settings](#settings) table is also data in the code; a test walks the public headers |
-| d | **Every wait and every buffer has a limit of its own.** No limit relies on another one that a program or a default may set to days | The [limits](#limits) table; a test per row reaches the limit and one step more |
+| d | **Every wait and every buffer has a limit of its own.** No limit relies on another one that a default may set to days. **One exception:** a longer timeout for requests that the program chose itself is obeyed | The [limits](#limits) table; a test per row reaches the limit and one step more |
 | e | **Every body end is proven, or the body is an error**: the length was reached, the last chunk was read, HTTP/2 or HTTP/3 ended the stream, the compressed stream ended with its check. A body that ends with the connection is proven only by `close_notify` over TLS (RFC 9112 9.8). Over plain TCP the normal end of the connection is all there is: it is accepted, a reset is not, and the body is never cached | One function ends a body and takes the proof as its argument |
 
 ### How it links and loads (ADR-530)
@@ -180,7 +181,8 @@ phase that adds a path names the rule it falls under, and its review checks that
   `CFStreamCreatePairWithSocketToHost` and `CFStreamCreatePairWithPeerSocketSignature` log and then call a null
   pointer (T: `CFSocketStream.c` 157 to 191; found by reading, not run). Supplying the function in N3 is not enough,
   because `dlopen` can still fail. CoreFoundation needs a **permanent** check that returns no streams. It is a
-  patch of its own, by agreement with the owner of CoreFoundation, and N3 waits for it.
+  patch of its own, by agreement with the owner of CoreFoundation, and N3 to N6 wait for it. It has no phase number
+  and nobody to do it yet (question 14).
 - The commit that creates `Frameworks/CFNetwork` (N1) also changes `Tools/ci/layout.txt` and
   `Docs/DESIGN.md` 3.2 (ADR-313).
 
@@ -210,7 +212,7 @@ default always works.
 
 | Where | Works | Fails the task by name until its phase | Absent |
 |---|---|---|---|
-| Configuration | timeouts, cache policy, additional fields, connections per host, own cookie, cache and credential stores, `HTTPShouldSetCookies`, accept policy, `protocolClasses` (N14a) | `usesClassicLoadingMode` NO (N23), `connectionProxyDictionary` (below), TLS versions that leave no 1.3 (N18a, N28), `enablesEarlyData`, `requiresDNSSECValidation`, `waitsForConnectivity`; NO for cellular, expensive, constrained or ultra-constrained access, because we cannot tell what a network costs | background, shared container, launch events, `discretionary` |
+| Configuration | timeouts, cache policy, additional fields, connections per host, own cookie, cache and credential stores, `HTTPShouldSetCookies`, accept policy, `protocolClasses` (N14a) | `usesClassicLoadingMode` NO (N23), `connectionProxyDictionary` (below), TLS versions that leave no 1.3 (N18a, N28), `enablesEarlyData`, `requiresDNSSECValidation`, `waitsForConnectivity` YES; NO for cellular, expensive, constrained or ultra-constrained access, because we cannot tell what a network costs | background, shared container, launch events, `discretionary` |
 | `NSURLRequest` | URL, method, fields, body, body stream, timeout, cache policy, `HTTPShouldHandleCookies`, main document | the same four access limits set to NO, `requiresDNSSECValidation`, `attribution` other than developer, `allowsPersistentDNS`, `cookiePartitionIdentifier` | archiving (F5) |
 | Task | delegate, description, `progress` | `earliestBeginDate` until it works (F3) | resume data until N13 |
 | Values that H1 calls a hint | `networkServiceType`, `priority`, `prefersIncrementalDelivery`: kept and read back. They promise nothing, so nothing is pretended. Which other values qualify (`assumesHTTP3Capable`, `HTTPShouldUsePipelining`, the expected byte counts) is decided in N11 from the header's text; in doubt they fail | — | — |
@@ -249,12 +251,16 @@ and exceptions instead of errors.
 | D11 | `Cookie` field set by the program, other **origin** (rule b), so also https to http on one host | sent to another host or port | dropped, as modern does | 9110 15.4 |
 | D12 | Cookie with a domain attribute, no list of public suffixes | a foreign domain is refused by the store, a parent domain is not known | a domain that does not match is refused; every other cookie is kept for the exact host only, see [cookies](#cookies) | 6265 5.3 steps 5 and 6 |
 | D13 | Space before the colon, no colon, or NUL in a value (`framing header-space-colon`, `header-no-colon`, `header-nul`) | the line is dropped; NUL is kept | -1017 | 9112 5.1, 9110 5.5 |
-| D14 | Redirect from https to http | not measured | with a body to send again (307, 308): the task fails, -1022. Without one: followed, but only `Accept`, `Accept-Language` and `User-Agent` of the program's fields go along | 9110 15.4 |
+| D14 | Redirect from https to http | not measured | **any redirect that would resend a body** fails the task, -1011: 307 and 308, and 301 and 302 for every method but POST (R83 `301-PUT`, `302-PUT`). Without a body to resend: followed, but only `Accept`, `Accept-Language` and `User-Agent` of the program's fields go along | 9110 15.4 |
 | D15 | Any transfer coding but one `chunked`: unknown, stacked (`gzip, chunked`), `chunked` not last or twice, `identity`, or any of them on HTTP/1.0 | accepted; the inner coding is not decoded (`chunked-gzip-list`, `chunked-identity`, `chunked-on-1.0`) | -1017 | 9112 6.1 calls the HTTP/1.0 case faulty; stacked codings are allowed by it, but we never ask for them |
 | D16 | Chunk extensions | refused, -1017 | the same. **Breaks a MUST of the RFC** in both | 9112 7.1.1 |
 | D17 | `__Host-` or `__Secure-` cookie that breaks its rules | accepted | refused, if the owner agrees (question 6) | none in RFC 6265 |
 | D18 | Body over 1 GiB for a completion handler | no limit known | -1103; downloads and delegates have no such limit | none |
 | D19 | Body that ends with the connection | not measured over TLS | https: -1005 without `close_notify`. Never cached, http too | 9112 9.8 |
+
+D14 comes with `https` (N18a). Its code is `NSURLErrorBadServerResponse` (-1011), and the description names the redirect rule.
+Not -1022: that code names App Transport Security, which comes only with N18d, and a program or its user would look for
+a setting that does not govern this. Not -1200: the TLS connection was good.
 
 The limits in D8, D9, D10 and D18 are our choice, not measurements. D8 is above anything we know of, but a program
 that works on a Mac could fail here. D3, D6 and D7 also hit old, careless servers. If the owner wants the
@@ -335,7 +341,12 @@ except through Security.
   object, the origin, the proxy, the TLS settings and the trust result, and it dies at the earliest of: its own
   lifetime, the end of the certificate, and one hour after the evaluation. It stays in memory and is used once.
 - **Reusing a live connection** follows the same binding: same session object, origin, proxy and settings, and within one hour
-  of the evaluation. A connection accepted by an exception serves only the task that got the challenge.
+  of the evaluation. The hour limits **new** reuse: after it no further request starts on the connection. A running
+  download, stream or WebSocket is not cut.
+- **An exception by the program** serves only the task that got the challenge. If the connection was closed while the
+  delegate decided (see [limits](#limits)), the acceptance also holds for that task on a new connection, when the origin
+  is the same and the server sends exactly the same chain, byte for byte. The signature check runs again on the new
+  connection (rule a). Any other chain is a new challenge.
 - **Closing.** We send `close_notify` before closing. If the server closes without one, a body with a proven end stands,
   any other is -1005 and is not stored (D19, RFC 9112 9.8).
 - No certificate compression, no ECH at first. Both are visible in the first message, listed as differences.
@@ -444,7 +455,9 @@ logged once. So a program can see it, and nothing claims to be on disk.
 - Against poisoning: only complete, correctly framed responses are stored; the key includes the scheme; the
   fields named in `Vary` must match; an answer from a proxy to CONNECT, or from an `https` load with a trust
   exception by the program, is never stored; nor is a body that ended with the connection.
-- A successful POST, PUT or DELETE removes the stored answers of its address (RFC 9111 4.4). This has a test of its own.
+- A 2xx or 3xx answer to **any method that is not known to be safe** removes the stored answers of its address (RFC 9111
+  4.4): POST, PUT, DELETE, PATCH and every method we do not know. Safe are GET, HEAD, OPTIONS and TRACE. An error
+  answer removes nothing. Tested with each of these methods, an invented one, and a 2xx, 3xx, 4xx and 5xx answer.
 
 ### Shared stores and background sessions (N24, N25)
 
@@ -479,13 +492,15 @@ no row leans on it.
 | Wait or buffer | Limit | Phase |
 |---|---|---|
 | Name look-up; TCP connect, all addresses together | 30 s; 60 s | N3, N4 |
-| From the request sent to the end of the response head | 300 s in total, on top of the timeout for silence | N5 |
+| From the request sent to the end of the response head | 300 s in total, or the request's timeout if the program set a longer one (from N11), else -1001. It runs beside the timeout for silence. The default is 60 s, so any value over 300 s is the program's own choice | N5, N11 |
 | Silence while reading or writing, streams | 60 s in N5; the request's timeout from N11 | N5, N11 |
 | TLS or QUIC handshake; answer to CONNECT | 60 s each | N17, N18c, N21 |
 | Sending blocked by an HTTP/2 or HTTP/3 window | at least 1 KiB of new window in every 60 s, else -1001 | N19, N22 |
 | `Expect: 100-continue` | 5 s, then the body is sent | N11 |
 | Closing, waiting for the peer | 5 s | N5, N18a |
-| Challenge or redirect waiting for the delegate | no limit: the program's own code, and the connection is closed after 60 s | N11, N12 |
+| Challenge or redirect waiting for the delegate | no limit: the program's own code. The connection is closed after 60 s; a later answer opens a new one, and an accepted certificate holds there under the rule for exceptions in the TLS part | N11, N12; certificates N18a |
+| Unused kept-alive connection | closed after 60 s without a request | N5, N11, N19, N22 |
+| Number of unused kept-alive connections | 6 per origin and 64 per session (per process for streams); the one unused longest is closed first | N5, N11, N19, N22 |
 | Head and trailers; one line; fields | 1 MiB; 64 KiB; 2,000 | N1 |
 | Read ahead of a slow program, per task | 1 MiB, then reading stops | N5, N11 |
 | Body for a completion handler | 1 GiB decoded (D18) | N11 |
@@ -514,16 +529,18 @@ no growing memory.
 | Decompression bomb | D9, output in steps of 64 KiB, reading stops while the program is behind | N5 | 1 GB of zeros |
 | A response without end into a completion handler | D18 | N11 | one byte under and over; memory failure gives an error |
 | Redirect loop | 20, then -1007 | N11 | R83 `loop` |
-| Credentials to another origin | rule b: `Authorization` dropped always, `Cookie` field at another origin (D11), D14 on a downgrade. Other fields and 307 or 308 bodies go to another `https` or same-scheme origin; fields as on macOS (R83 `cross-host-302`), bodies there as an assumption. The header says so | N11 | R83 `cross-host-302`, `cross-port-302`; https to http on one host with 302, 307 and 308, looking at every byte sent |
+| Credentials to another origin | rule b: `Authorization` dropped always, `Cookie` field at another origin (D11). Other fields and a body that is sent again go to another `https` or same-scheme origin; fields as on macOS (R83 `cross-host-302`), bodies there as an assumption. The header says so | N11 | R83 `cross-host-302`, `cross-port-302`; 302 PUT, 307 and 308 to another origin |
+| Body or fields in the clear after a redirect from https to http | D14 | N18a | on one host: 302 GET, 302 PUT, 307 and 308 POST, looking at every byte sent |
 | `file:` or another scheme by redirect | -1102, -1002 | N11 | R83 cases |
 | Referer from https to http | never sent (D14) | N18a | one case |
 | Cookies for others | host check, ADR-537, 4096 bytes, 50 per host and 3,000 in all, oldest out first (RFC 6265 6.1) | N8 | flood, wrong domain, suffix |
-| Cache poisoning | rules above | N10 | cut body, bad `Vary`, POST |
+| Cache poisoning | rules above | N10 | cut body, bad `Vary`, POST, PATCH, an unknown method |
 | Endless password questions | D10 | N12 | R83 `basic-refused-always` |
 | Digest: downgrade to Basic | Digest preferred whatever the order (measured); Basic over `http` only if the program answers | N6 | both orders |
 | Proxy answers for the site | rules above | N16, N18c | 200 with body, 302, 407, `Set-Cookie` |
 | Slow server | the [limits](#limits); a dribbled body passes, as measured | N5, N11 | R83 `timeout-*`; each wait in turn |
-| Slow head | 300 s in total | N5 | one byte per second, with a shorter limit set by the test |
+| Slow head | 300 s in total, or the program's longer timeout | N5, N11 | one byte per second, with a shorter limit set by the test; a longer timeout set by the program is obeyed |
+| Many or old idle connections | the two limits on unused connections | N5, N11 | one origin more, one connection more, one second more |
 | HTTP/2 rapid reset | more than 100 resets by the server in 10 s: connection closed, no automatic retry on it | N19 | flood |
 | CONTINUATION, SETTINGS, PING floods | nghttp2's limits, set explicitly (RFC 9113 10.5) | N19 | one flood each |
 | HPACK bomb | table 4 KiB, list 1 MiB counted after decoding | N19 | one small frame that expands |
@@ -533,7 +550,7 @@ no growing memory.
 | WebSocket message too large | the sum of all frames, checked before allocating; the 64-bit length is checked | N15 | 2^63; many small frames; masked frame from a server |
 | Certificate chain or handshake message too long | 64 KiB, 10 certificates, before Security sees it; 128 KiB for a message | N17 | one more of each |
 | Copied certificate without its key | rule a | N17, N18a, N21 | the four tests of the binding, also over QUIC |
-| Old trust through a ticket or a live connection | the rules on resumption | N18a | exception, then a second task; ticket after expiry; other session, proxy or setting |
+| Old trust through a ticket or a live connection | the rules on resumption | N18a | exception, then a second task; ticket after expiry; other session, proxy or setting; answer to the challenge after 61 s with the same chain, another chain, another origin, and the same chain without its key; a download that runs past the hour |
 | Body cut off over TLS | rule e, D19 | N18a | close with and without `close_notify`, for all three framings; the cut body is not in the cache |
 | False alternative by `Alt-Svc` or HTTPS record | certificate for the original host, ignored over http | N22 | wrong certificate; `Alt-Svc` over http; QUIC with a copied certificate |
 | Strange transfer codings | D15 | N1 | each form, with and without a length |
@@ -635,7 +652,7 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 |---|---|---|---|---|
 | **N1** HTTP/1 core | Static library: heads, fields, framing, limits; fuzzers; directory and layout entry | — | **yes**, after ADR-532 | everything public |
 | **N2** Messages | The framework, `CFHTTPMessage`, headers, list and gate | N1 | after N1 | loading |
-| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main | TLS, SOCKS (setting them returns false) |
+| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main and has no owner (question 14) | TLS, SOCKS (setting them returns false) |
 | **N4** Host look-up | `CFHost` | N3 | after N3 | reachability; names need a DNS daemon |
 | **N5** HTTP stream | `CFReadStreamCreateForHTTPRequest`, connection reuse; http only | N3 | after N3 | https: error |
 | **N6** Login, C part | `CFHTTPAuthentication`: Basic, Digest | N5 | after N5 | NTLM, Negotiate: reported as unsupported, as Bearer is on macOS |
@@ -755,11 +772,12 @@ Second: that picotls with our cryptography is complete enough for real servers. 
 
 Owner decisions:
 
-1. **Refuse what classic lets through** (D1 to D19)? Recommended: yes, all. At least D1.
+1. **Refuse what classic lets through** (D1 to D19)? Recommended: yes, all but D16, which is question 12. At least D1.
 2. **TLS protocol**: picotls with our cryptography, or our own? Recommended: picotls, core files only.
 3. **TLS 1.2**: leave out at first? Recommended: yes, 1.3 only, and decide after counting servers.
-4. **Settings we cannot honour** (`usesClassicLoadingMode = NO` first of all): fail the task? Recommended:
-   yes (option D).
+4. **Settings we cannot honour** fail the task? Recommended: yes (option D). This is not only
+   `usesClassicLoadingMode = NO`. `waitsForConnectivity = YES`, and cellular, expensive or constrained access set to NO,
+   also fail **every** task of such a session or request, and ordinary programs may well set them.
 5. **Public suffixes**: exact host only, or an exception for the MPL list as separate data? Recommended:
    exact host now, and look at the exception, because shared logins matter to users.
 6. **`__Host-` and `__Secure-`**: copy macOS, or enforce? Recommended: enforce (D17).
@@ -774,13 +792,16 @@ Owner decisions:
     line limit. It is the one row where following classic helps nobody; the table shows classic until you decide.
 13. **Permanent credentials** without a keychain: refuse visibly, or keep them for the session with a log line? Recommended:
     refuse, because a password that seems saved and is not is a wrong promise.
+14. **The CoreFoundation patch** (the permanent check for a missing CFNetwork): it has no phase number and no owner, and N3 to
+    N6 wait for it. Who does it, and under which number? Recommended: a small pull request of its own by the owner of
+    CoreFoundation, before N3.
 
 Still to measure, none needing a decision:
 
-14. Everything again on 26.5, and on an Intel Mac for x86_64.
-15. The links of Network and `libnetwork` (L1) as a probe.
-16. Finished TLS connections, HTTP/2 and HTTP/3 with a server identity made without the keychain; ATS; proxies on 127.0.0.1.
-17. Whether a cookie store keeps a cookie for a public suffix, and with which list.
-18. Why the modern loader did not use the cache; whether it ends password repeats at all.
-19. Behaviour after `fork`.
-20. HSTS, https to http redirects, and 307 or 308 with a body to another host.
+15. Everything again on 26.5, and on an Intel Mac for x86_64.
+16. The links of Network and `libnetwork` (L1) as a probe.
+17. Finished TLS connections, HTTP/2 and HTTP/3 with a server identity made without the keychain; ATS; proxies on 127.0.0.1.
+18. Whether a cookie store keeps a cookie for a public suffix, and with which list.
+19. Why the modern loader did not use the cache; whether it ends password repeats at all.
+20. Behaviour after `fork`.
+21. HSTS, https to http redirects, and any redirect that resends a body to another host (302 PUT, 307, 308).
