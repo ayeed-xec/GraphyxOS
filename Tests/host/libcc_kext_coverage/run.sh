@@ -147,6 +147,24 @@ while IFS= read -r line; do ssrc+=("$line"); done < <(find "$root/Tests/host/$s"
 	fi
 done
 
+# The symmetric suite's own half goes through CommonCrypto's published bridge,
+# which wants CommonCrypto's headers; the bridge itself is not measured.
+s=libcc_kext_symmetric
+mkdir -p "$dir/include/CommonCrypto"
+for header in "$root"/Libraries/libcommonCrypto/include/*.h; do
+	link="$dir/include/CommonCrypto/$(basename "$header")"
+	[ -e "$link" ] || ln -s "$header" "$link"
+done
+"$cover_cc" -std=gnu11 -w -I"$library/include" -I"$root/Libraries/libcommonCrypto/lib" \
+	-I"$dir/include" '-D__unused=__attribute__((unused))' --coverage \
+	-o "$dir/bin/$s" "$root/Tests/host/$s/bridge.c" \
+	"$root/Libraries/libcommonCrypto/lib/corecryptoSymmetricBridge.c" "${objs[@]}" -lm
+if ! "$dir/bin/$s" >"$dir/bin/$s.log" 2>&1; then
+	echo "libcc_kext_coverage: suite $s failed" >&2
+	cat "$dir/bin/$s.log" >&2
+	exit 1
+fi
+
 # Functions no suite reaches, called here so their branches are measured.
 "${cc[@]}" -o "$dir/bin/extra" "$root/Tests/host/libcc_kext_coverage/extra.c" "${objs[@]}" -lm
 if ! "$dir/bin/extra" >"$dir/bin/extra.log" 2>&1; then
