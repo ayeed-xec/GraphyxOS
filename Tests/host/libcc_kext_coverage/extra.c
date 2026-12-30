@@ -41,10 +41,10 @@ void ccsha256_compress_shani(uint32_t state[8], size_t nblocks, const void *data
 #endif
 void ccsha256_compress_portable(uint32_t state[8], size_t nblocks, const void *data);
 #include <corecrypto/ccrc4.h>
-#include <corecrypto/ccrsa_pub.h>
-#include <corecrypto/ccrsa_sign.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsha2.h>
+
+#include "../libcc_kext_rsa/keys.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -146,45 +146,42 @@ static void check_des_ecb(void)
 /* The RSA public-key parsers must reject malformed or oversized input. */
 static void check_rsa_negative(void)
 {
-    union {
-        long long align;
-        unsigned char raw[16384];
-    } ctx;
-    struct ccrsa_pub_ctx *pubk = (struct ccrsa_pub_ctx *)ctx.raw;
+    static struct rsa_public key;
+    struct rsa_public *pubk = &key;
     static const unsigned char garbage[] = {0x30, 0x82, 0xff, 0xff, 0x00};
     static const unsigned char zero_mod[4] = {0, 0, 0, 0};
     static const unsigned char mod[3] = {0xc5, 0x1f, 0x6d};
     static const unsigned char exp[3] = {0x01, 0x00, 0x01};
     static unsigned char big[CCRSA_MAX_MODULUS_BYTES + 1];
 
-    if (ccrsa_make_pub(pubk, garbage, 0) == 0) {
+    if (rsa_public_import(pubk, garbage, 0) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub(pubk, garbage, sizeof garbage) == 0) {
+    if (rsa_public_import(pubk, garbage, sizeof garbage) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(NULL, 3, exp, 3, mod) == 0) {
+    if (rsa_public_init(NULL, 3, exp, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, NULL, 3, mod) == 0) {
+    if (rsa_public_init(pubk, 3, NULL, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, 3, NULL) == 0) {
+    if (rsa_public_init(pubk, 3, exp, 3, NULL) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 0, exp, 3, mod) == 0) {
+    if (rsa_public_init(pubk, 0, exp, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, 0, mod) == 0) {
+    if (rsa_public_init(pubk, 3, exp, 0, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, CCRSA_MAX_MODULUS_BYTES + 1, big) == 0) {
+    if (rsa_public_init(pubk, 3, exp, CCRSA_MAX_MODULUS_BYTES + 1, big) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, CCRSA_MAX_EXPONENT_BYTES + 1, big, 3, mod) == 0) {
+    if (rsa_public_init(pubk, sizeof big, big, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, sizeof zero_mod, zero_mod) == 0) {
+    if (rsa_public_init(pubk, 3, exp, sizeof zero_mod, zero_mod) == 0) {
         failures++;
     }
 }
@@ -1659,85 +1656,50 @@ static void check_drbg_limit_guards(void)
  * context, and sign/verify calls whose lengths or digest do not match. */
 static void check_rsa_guards(void)
 {
-    struct ccrsa_priv_key priv_key;
-    struct ccrsa_priv_ctx priv_ctx;
-    struct ccrsa_pub_ctx pub_ctx;
+    struct rsa_numbers priv_key;
+    static struct rsa_private priv_ctx;
+    static struct rsa_public pub_ctx;
     unsigned char blob[512] = {0};
 
     memset(&priv_key, 0, sizeof(priv_key));
-    if (ccrsa_priv_ctx_init(NULL, &priv_key) != -1 || ccrsa_priv_ctx_init(&priv_ctx, NULL) != -1 ||
-        ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* modulus_bits == 0 */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no modulus */
         failures++;
     }
-    priv_key.modulus_bits = 2048;
     priv_key.modulus = blob;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* modulus_len != (bits+7)/8 */
-        failures++;
-    }
     priv_key.modulus_len = 256;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* no exponent */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no exponent */
         failures++;
     }
     priv_key.exponent = blob;
     priv_key.exponent_len = 3;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* no d */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no d */
         failures++;
     }
     priv_key.d = blob;
     priv_key.d_len = 300; /* longer than the modulus */
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) {
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) {
         failures++;
     }
     priv_key.d_len = 256;
-    priv_key.p = blob; /* CRT present but only partly: refuse */
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) {
+    priv_key.p = blob; /* one prime */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) {
         failures++;
     }
     priv_key.q = blob;
-    priv_key.dp = blob;
-    priv_key.dq = blob;
-    priv_key.qinv = blob;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* p_len == 0 */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no length */
         failures++;
     }
 
-    memset(&priv_ctx, 0, sizeof(priv_ctx));
-    if (ccrsa_sign_pkcs1v15(NULL, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccmd5_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccsha256_di(), blob, 255, blob) != -1) {
-        failures++;
-    }
-    if (ccrsa_sign_pss(NULL, ccsha256_di(), blob, blob, 32, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccmd5_di(), blob, blob, 32, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 33, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, NULL, 32, 256, blob) != -1) {
-        failures++;
-    }
-    priv_ctx.modulus_bits = 512; /* em_len 64 < hlen + salt_len + 2 */
-    priv_ctx.modulus_len = 64;
-    if (ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 32, 64, blob) != -1) {
-        failures++;
-    }
-
-    memset(&pub_ctx, 0, sizeof(pub_ctx));
-    if (ccrsa_verify_pkcs1v15(NULL, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, NULL, blob, 256, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_verify_pss(NULL, ccsha256_di(), blob, 32, 256, blob) != -1 ||
-        ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 256, blob) != -1) {
-        failures++;
-    }
-    pub_ctx.modulus_bits = 1024;
-    pub_ctx.modulus_len = 200; /* inconsistent with the bit count */
-    if (ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 200, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, ccsha256_di(), blob, 200, blob) != -1) {
-        failures++;
-    }
-    pub_ctx.modulus_bits = 512;
-    pub_ctx.modulus_len = 64;
-    memset(blob, 0x7f, 64); /* small modulus so a signature can reach it */
-    if (ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 64, blob) != -1) {
+    memset(&priv_ctx, 0, sizeof(priv_ctx)); /* a key of no limbs */
+    if (ccrsa_sign_pkcs1v15(NULL, NULL, 32, blob, &(size_t){256}, blob) == 0 ||
+        rsa_sign_pkcs1(&priv_ctx, ccsha256_di(), blob, 256, blob) == 0 ||
+        ccrsa_sign_pss(NULL, ccsha256_di(), ccsha256_di(), 0, NULL, 32, blob, &(size_t){256},
+                       blob) == 0 ||
+        rsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 32, 256, blob) == 0 ||
+        ccrsa_verify_pkcs1v15(rsa_public_key(&pub_ctx), CC_DIGEST_OID_SHA256, 32, blob, 256, blob,
+                              NULL) == 0 ||
+        rsa_verify_pkcs1(&pub_ctx, ccsha256_di(), blob, 256, blob) == 0 ||
+        rsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 256, blob) != -1) {
         failures++;
     }
 }

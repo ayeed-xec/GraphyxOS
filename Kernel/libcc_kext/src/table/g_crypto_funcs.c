@@ -32,7 +32,6 @@
 #include <corecrypto/ccpad_compat.h>
 #include <corecrypto/ccrand.h>
 #include <corecrypto/ccrsa.h>
-#include <corecrypto/ccrsa_pub.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccxts.h>
 #include <corecrypto/cryptodispatch.h>
@@ -102,70 +101,6 @@ static void gcf_des_key_set_odd_parity(void *key, unsigned long length)
     cckeckext_des_key_set_odd_parity(key, (size_t)length);
 }
 
-/* ---- RSA ---------------------------------------------------------------- */
-
-/*
- * XNU names the digest by its DER OID (CC_DIGEST_OID_*); the library verifies
- * with a `struct ccdigest_info`. The map below holds exactly the digests
- * ccrsa_verify_pkcs1v15 accepts, SHA-1 and SHA-256. Any other OID is a
- * verification failure, never a guess.
- */
-struct gcf_oid {
-    const unsigned char *oid;
-    const struct ccdigest_info *(*di)(void);
-};
-
-static const struct gcf_oid gcf_oids[] = {
-    {CC_DIGEST_OID_SHA1, cckeckext_sha1_di},
-    {CC_DIGEST_OID_SHA256, ccsha256_di},
-};
-
-static bool gcf_oid_eq(const unsigned char *a, const unsigned char *b)
-{
-    size_t i = 0;
-
-    while (a[i] != 0 && a[i] == b[i])
-        i++;
-    return a[i] == b[i];
-}
-
-static const struct ccdigest_info *gcf_di_for_oid(const uint8_t *oid)
-{
-    size_t i;
-
-    if (oid == NULL)
-        return NULL;
-    for (i = 0; i < sizeof(gcf_oids) / sizeof(gcf_oids[0]); i++) {
-        if (gcf_oid_eq(oid, gcf_oids[i].oid))
-            return gcf_oids[i].di();
-    }
-    return NULL;
-}
-
-static int gcf_rsa_verify_pkcs1v15(ccrsa_pub_ctx_t key, const uint8_t *oid, size_t digest_len,
-                                   const uint8_t *digest, size_t sig_len, const uint8_t *sig,
-                                   bool *valid)
-{
-    const struct ccdigest_info *di = gcf_di_for_oid(oid);
-    int rc;
-
-    if (di == NULL || digest_len != di->output_size) {
-        if (valid != NULL)
-            *valid = false;
-        return -1;
-    }
-    rc = ccrsa_verify_pkcs1v15(key, di, digest, sig_len, sig);
-    if (valid != NULL)
-        *valid = (rc == 0);
-    return rc;
-}
-
-static int gcf_rsa_make_pub(ccrsa_pub_ctx_t pubk, size_t exp_nbytes, const uint8_t *exp,
-                            size_t mod_nbytes, const uint8_t *mod)
-{
-    return ccrsa_make_pub_exp_mod(pubk, exp_nbytes, exp, mod_nbytes, mod);
-}
-
 /* ---- the table ---------------------------------------------------------- */
 
 static struct crypto_functions g_cckext_crypto;
@@ -230,8 +165,8 @@ crypto_functions_t cckeckext_crypto_functions(void)
             .ccrng_fn = ccrng_get_fn,
 
             /* rsa */
-            .ccrsa_make_pub_fn = gcf_rsa_make_pub,
-            .ccrsa_verify_pkcs1v15_fn = gcf_rsa_verify_pkcs1v15,
+            .ccrsa_make_pub_fn = ccrsa_make_pub,
+            .ccrsa_verify_pkcs1v15_fn = ccrsa_verify_pkcs1v15,
 
             /* random */
             .random_generate_fn = random_generate,

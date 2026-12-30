@@ -16,20 +16,8 @@ work="$dir/work"
 mkdir -p "$work"
 
 library="$root/Kernel/libcc_kext"
-units=(
-	"$library/src/rsa/bn.c"
-	"$library/src/rsa/rsa.c"
-	"$library/src/rsa/rsa_sign.c"
-	"$library/src/digest/ccdigest.c"
-	"$library/src/digest/sha1.c"
-	"$library/src/digest/sha1_shani.c"
-	"$library/src/digest/sha2.c"
-	"$library/src/digest/sha2_shani.c"
-	"$library/src/misc/cc_misc.c"
-	"$library/src/cpu/probe.c"
-)
-. "$root/Tests/host/libcc_kext_units.sh"
-while IFS= read -r line; do units+=("$line"); done < <(cc_accel_units "$library")
+units=()
+while IFS= read -r line; do units+=("$line"); done < <(find "$library/src" -name '*.c' | sort)
 
 # The PSS cross checks below drive `openssl pkeyutl -rawin`, which only
 # OpenSSL 3 understands; macOS ships LibreSSL under that name, so look for a

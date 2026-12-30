@@ -132,22 +132,9 @@ int ccn_random_below(cc_size n, cc_unit *r, const cc_unit *bound, struct ccrng_s
     return CCERR_INTERNAL;
 }
 
-/* s >>= shift, with all the work of every shift there could be. */
-static void shift_right(cc_size n, cc_unit *s, size_t shift)
+size_t ccprime_rounds(size_t bits)
 {
-    for (unsigned bit = 0; ((size_t)1 << bit) < 64 * n; bit++) {
-        const cc_unit mask = 0 - (cc_unit)((shift >> bit) & 1);
-        const cc_size limbs = ((size_t)1 << bit) / 64;
-        const unsigned bits = (unsigned)(((size_t)1 << bit) % 64);
-
-        for (cc_size i = 0; i < n; i++) {
-            const cc_unit low = i + limbs < n ? s[i + limbs] : 0;
-            const cc_unit over = i + limbs + 1 < n ? s[i + limbs + 1] : 0;
-            const cc_unit moved = (low >> bits) | ((over << 1) << (63 - bits));
-
-            s[i] ^= (s[i] ^ moved) & mask;
-        }
-    }
+    return bits >= 1345 ? 4 : bits >= 476 ? 5 : bits >= 347 ? 7 : 40;
 }
 
 /* What the rounds share: n limbs each of 1 and p - 1 in Montgomery form, and
@@ -169,7 +156,7 @@ static size_t rounds_begin(cczp_const_t zp, cc_unit *ws)
     ccn_set(n, odd, cczp_prime(zp));
     odd[0] ^= 1;
     twos = ccn_trailing_zeros(n, odd);
-    shift_right(n, odd, twos);
+    ccn_shr(n, odd, twos);
     return twos;
 }
 

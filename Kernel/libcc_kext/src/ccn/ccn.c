@@ -21,18 +21,19 @@ cc_size ccn_n(cc_size n, const cc_unit *s)
     return n;
 }
 
+/* Two limbs, so that a carry or a borrow is a limb of the result. The overflow
+   builtins would do, but MemorySanitizer cannot follow a secret through them. */
+typedef unsigned __int128 wide;
+
 cc_unit ccn_add(cc_size n, cc_unit *r, const cc_unit *a, const cc_unit *b)
 {
     cc_unit carry = 0;
 
     for (cc_size i = 0; i < n; i++) {
-        cc_unit sum;
-        cc_unit total;
-        unsigned c1 = __builtin_add_overflow(a[i], b[i], &sum);
-        unsigned c2 = __builtin_add_overflow(sum, carry, &total);
+        const wide sum = (wide)a[i] + b[i] + carry;
 
-        r[i] = total;
-        carry = (cc_unit)(c1 | c2);
+        r[i] = (cc_unit)sum;
+        carry = (cc_unit)(sum >> 64);
     }
     return carry;
 }
@@ -42,13 +43,10 @@ cc_unit ccn_sub(cc_size n, cc_unit *r, const cc_unit *a, const cc_unit *b)
     cc_unit borrow = 0;
 
     for (cc_size i = 0; i < n; i++) {
-        cc_unit diff;
-        cc_unit total;
-        unsigned b1 = __builtin_sub_overflow(a[i], b[i], &diff);
-        unsigned b2 = __builtin_sub_overflow(diff, borrow, &total);
+        const wide diff = (wide)a[i] - b[i] - borrow;
 
-        r[i] = total;
-        borrow = (cc_unit)(b1 | b2);
+        r[i] = (cc_unit)diff;
+        borrow = 0 - (cc_unit)(diff >> 64);
     }
     return borrow;
 }
@@ -62,13 +60,10 @@ int ccn_cmpn(cc_size n, const cc_unit *a, cc_size m, const cc_unit *b)
     for (cc_size i = 0; i < top; i++) {
         const cc_unit av = i < n ? a[i] : 0;
         const cc_unit bv = i < m ? b[i] : 0;
-        cc_unit diff;
-        cc_unit total;
-        unsigned b1 = __builtin_sub_overflow(av, bv, &diff);
-        unsigned b2 = __builtin_sub_overflow(diff, less, &total);
+        const wide diff = (wide)av - bv - less;
 
-        less = (cc_unit)(b1 | b2);
-        differ |= diff;
+        less = 0 - (cc_unit)(diff >> 64);
+        differ |= av ^ bv;
     }
     differ = (differ | (0 - differ)) >> (8 * sizeof(cc_unit) - 1);
     return (int)differ - 2 * (int)less;

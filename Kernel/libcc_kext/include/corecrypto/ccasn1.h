@@ -33,6 +33,9 @@
 /* 1.3.14.3.2.26 */
 #define CCASN1_OID_SHA1 "\x06\x05\x2b\x0e\x03\x02\x1a"
 #define CCASN1_OID_SHA1_LEN 7
+/* 2.16.840.1.101.3.4.2.4 */
+#define CCASN1_OID_SHA224 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x04"
+#define CCASN1_OID_SHA224_LEN 11
 /* 2.16.840.1.101.3.4.2.1 */
 #define CCASN1_OID_SHA256 "\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01"
 #define CCASN1_OID_SHA256_LEN 11

@@ -30,10 +30,11 @@
 #include <corecrypto/ccmode.h>
 #include <corecrypto/ccpad.h>
 #include <corecrypto/ccrand.h>
-#include <corecrypto/ccrsa_sign.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsrp.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 /* Calls per input class in one module's measurement. */
 #define SAMPLES_PER_CLASS 100000u
@@ -194,8 +195,8 @@ static size_t der_fixed_len;
 
 static uint8_t des_in[8];
 
-static struct ccrsa_priv_ctx rsa_crt;
-static struct ccrsa_priv_ctx rsa_direct;
+static struct rsa_private rsa_crt;
+static struct rsa_private rsa_direct;
 static uint8_t rsa_digest[32];
 static uint8_t rsa_sig[CCRSA_MAX_MODULUS_BYTES];
 
@@ -278,21 +279,6 @@ static const char *const rsa_q_hex =
     "8c1f23c74b0a3bcd5d2c939e1b8501991c1ce091e073d3fdb5dd6e1c7cb703f8"
     "3005ac196c2f06087b97a4d6b22a41b7063e797430e1ca0d0ceb7d9f6cd991e5"
     "5be2bebb2a889b24666f1b8b01ae9bc42f9193cfe306feb920d7ffd550c5262f";
-static const char *const rsa_dp_hex =
-    "30db07d2d7a83dcca1c26d25e9a725848fa7ae40c4229d775800e0e30a2c8e4f"
-    "0f26a4a6134c5620a670b4430590c6aded74bc1c91f3b2fe00ef83626acc7317"
-    "87af16980d5c6e7ae36de62429a616c40292ddc2f0a36ddada6cbc6d0115c0d4"
-    "9b46c6ae001b7028b7f13ab8782de29f20c54bf9368f9344f8c3dbedd3c593c1";
-static const char *const rsa_dq_hex =
-    "6db1e8caad395a5a2cac934d097283a2d80c9c3d0d5e101a494e8d3684176f57"
-    "519b6c8b7ba7a87a58a369ce816194640aa1befd8dd991e862107a4b22e59fb8"
-    "9a305331e7c47c0c8eb710c669e71397672ce8543957df9ee5b68d9495f9f048"
-    "6136cc5364f0e741e4061b68022a787b05f7452aca233f44aa84ccada4845d7b";
-static const char *const rsa_qinv_hex =
-    "b661eae70dcee473c165a2d7ba3dbb155095ad9de3aead6e70d3c43ed31fa872"
-    "90ffc20de36ab99241408d592298ed5dccd809e0c96ba81ba43b08dfca2be31f"
-    "187441307e8403adbeaaf50728fee779aba46989c3e9e5ea9a9fc9502d690db4"
-    "3e40506fc570a3678b8d88a0b0880ebd46421327edbf9307cb63a6b3e49867d3";
 static const char *const rsa_digest_hex =
     "36f4bf079ffbe7db89c8ac963ab7111b2ea65c7156e6280075c9076719edd64d";
 static const char *const rsa_sig_hex =
@@ -425,8 +411,8 @@ static void init_slow_pools(void)
 {
     const struct ccdigest_info *di = &ccsha1_ltc_di;
     uint8_t modulus[256], exponent[3], d[256];
-    uint8_t p[128], q[128], dp[128], dq[128], qinv[128];
-    struct ccrsa_priv_key key;
+    uint8_t p[128], q[128];
+    struct rsa_numbers key;
     size_t i;
 
     from_hex(rsa_modulus_hex, modulus, sizeof modulus);
@@ -434,11 +420,7 @@ static void init_slow_pools(void)
     from_hex(rsa_d_hex, d, sizeof d);
     from_hex(rsa_p_hex, p, sizeof p);
     from_hex(rsa_q_hex, q, sizeof q);
-    from_hex(rsa_dp_hex, dp, sizeof dp);
-    from_hex(rsa_dq_hex, dq, sizeof dq);
-    from_hex(rsa_qinv_hex, qinv, sizeof qinv);
     memset(&key, 0, sizeof key);
-    key.modulus_bits = 2048;
     key.modulus = modulus;
     key.modulus_len = sizeof modulus;
     key.exponent = exponent;
@@ -449,16 +431,10 @@ static void init_slow_pools(void)
     key.p_len = sizeof p;
     key.q = q;
     key.q_len = sizeof q;
-    key.dp = dp;
-    key.dp_len = sizeof dp;
-    key.dq = dq;
-    key.dq_len = sizeof dq;
-    key.qinv = qinv;
-    key.qinv_len = sizeof qinv;
-    (void)ccrsa_priv_ctx_init(&rsa_crt, &key);
-    key.p = key.q = key.dp = key.dq = key.qinv = NULL;
-    key.p_len = key.q_len = key.dp_len = key.dq_len = key.qinv_len = 0;
-    (void)ccrsa_priv_ctx_init(&rsa_direct, &key);
+    (void)rsa_private_init(&rsa_crt, &key);
+    key.p = key.q = NULL;
+    key.p_len = key.q_len = 0;
+    (void)rsa_private_init(&rsa_direct, &key);
 
     srp_gp = &ccsrp_group_1024;
     for (i = 0; i < sizeof srp_x_fixed; i++) {
@@ -574,7 +550,7 @@ static void op_rsa_sign_crt(unsigned cls, size_t idx)
 {
     fill_bytes(rsa_digest, sizeof rsa_digest,
                cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
-    if (ccrsa_sign_pkcs1v15(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
+    if (rsa_sign_pkcs1(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
         sink ^= rsa_sig[0];
     }
 }
@@ -583,7 +559,7 @@ static void op_rsa_sign_direct(unsigned cls, size_t idx)
 {
     fill_bytes(rsa_digest, sizeof rsa_digest,
                cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
-    if (ccrsa_sign_pkcs1v15(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
+    if (rsa_sign_pkcs1(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0) {
         sink ^= rsa_sig[0];
     }
 }
@@ -947,9 +923,9 @@ static void guard_rsa(void)
 
     from_hex(rsa_digest_hex, rsa_digest, sizeof rsa_digest);
     from_hex(rsa_sig_hex, want, sizeof want);
-    ok = ccrsa_sign_pkcs1v15(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
+    ok = rsa_sign_pkcs1(&rsa_crt, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
          memcmp(rsa_sig, want, sizeof want) == 0;
-    ok = ok && ccrsa_sign_pkcs1v15(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
+    ok = ok && rsa_sign_pkcs1(&rsa_direct, ccsha256_di(), rsa_digest, 256, rsa_sig) == 0 &&
          memcmp(rsa_sig, want, sizeof want) == 0;
     check(ok, "RSA PKCS#1 v1.5 CRT and direct signatures match the OpenSSL vector");
 }

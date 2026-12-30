@@ -10,5 +10,5 @@
 name = "libcc_kext_msan"
 kind = "script"
 run = "bash run.sh"
-expect = "libcc_kext_msan: 29 passed, 0 failed"
+expect = "libcc_kext_msan: 36 passed, 0 failed"
 timeout = 600

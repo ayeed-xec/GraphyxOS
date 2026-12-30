@@ -70,6 +70,23 @@ size_t ccn_trailing_zeros(cc_size n, const cc_unit *s)
     return zeros;
 }
 
+void ccn_shr(cc_size n, cc_unit *s, size_t shift)
+{
+    for (unsigned bit = 0; ((size_t)1 << bit) < 64 * n; bit++) {
+        const cc_unit mask = 0 - (cc_unit)((shift >> bit) & 1);
+        const cc_size limbs = ((size_t)1 << bit) / 64;
+        const unsigned bits = (unsigned)(((size_t)1 << bit) % 64);
+
+        for (cc_size i = 0; i < n; i++) {
+            const cc_unit low = i + limbs < n ? s[i + limbs] : 0;
+            const cc_unit over = i + limbs + 1 < n ? s[i + limbs + 1] : 0;
+            const cc_unit moved = (low >> bits) | ((over << 1) << (63 - bits));
+
+            s[i] ^= (s[i] ^ moved) & mask;
+        }
+    }
+}
+
 /* floor((2^128 - 1) / d) - 2^64 for a d with its top bit set. */
 static cc_unit reciprocal(cc_unit d)
 {
@@ -262,8 +279,10 @@ int ccn_invmod(cc_size n, cc_unit *r, const cc_unit *a, const cc_unit *m, cc_uni
     cc_unit *ub = ws + 3 * n;
     cc_unit *va = ws + 4 * n; /* v = vb m - va a */
     cc_unit *vb = ws + 5 * n;
+    cc_unit odd_one = (a[0] | m[0]) & 1;
 
-    if (((a[0] | m[0]) & 1) == 0) {
+    cc_declassify(sizeof(odd_one), &odd_one);
+    if (odd_one == 0) {
         return CCERR_PARAMETER;
     }
     ccn_set(n, u, a);
@@ -328,6 +347,7 @@ int ccn_invmod(cc_size n, cc_unit *r, const cc_unit *a, const cc_unit *m, cc_uni
         for (cc_size i = 0; i < n; i++) {
             rest |= (u[i] | v[i]) ^ (cc_unit)(i == 0);
         }
+        cc_declassify(sizeof(rest), &rest);
         if (rest != 0) {
             return CCERR_PARAMETER;
         }

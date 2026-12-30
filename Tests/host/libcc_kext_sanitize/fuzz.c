@@ -30,11 +30,12 @@
 #include <corecrypto/ccmd5.h>
 #include <corecrypto/ccpad.h>
 #include <corecrypto/ccpbkdf2.h>
-#include <corecrypto/ccrsa.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccsha3.h>
 #include <corecrypto/ccwrap.h>
 #include <corecrypto/ccxts.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -885,26 +886,25 @@ static void rsa_suite(void)
 {
     uint8_t modulus[128], exponent[3] = {0x01, 0x00, 0x01};
     uint8_t sig[256], digest[32];
-    struct ccrsa_pub_ctx ctx;
+    struct rsa_public ctx;
     const struct ccdigest_info *di = ccsha256_di();
 
     fill(modulus, sizeof(modulus));
     modulus[0] |= 0x80;
     modulus[sizeof(modulus) - 1] |= 0x01;
-    ok("rsa pub init", ccrsa_pub_ctx_init(&ctx, 1024, modulus, exponent, sizeof(exponent)) == 0);
+    ok("rsa pub init", rsa_public_init(&ctx, sizeof(exponent), exponent, 128, modulus) == 0);
 
     for (int iter = 0; iter < SIG_ITERS; iter++) {
         size_t sig_len = rnd(sizeof(sig) + 1);
 
         fill(sig, sig_len);
         fill(digest, sizeof(digest));
-        ok("rsa random signature rejected",
-           ccrsa_verify_pkcs1v15(&ctx, di, digest, sig_len, sig) != 0);
+        ok("rsa random signature rejected", rsa_verify_pkcs1(&ctx, di, digest, sig_len, sig) != 0);
     }
 
     /* A wrong digest size must fail closed. */
     fill(sig, 128);
-    ok("rsa wrong digest rejected", ccrsa_verify_pkcs1v15(&ctx, di, digest, 128, sig) != 0);
+    ok("rsa wrong digest rejected", rsa_verify_pkcs1(&ctx, di, digest, 128, sig) != 0);
 }
 
 static void ed25519_suite(void)

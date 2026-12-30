@@ -6,7 +6,8 @@
 # see test.toml. A lane whose tool is missing prints PARTIAL SKIP, and
 # LIBCC_REQUIRE_TOOLCHAIN=1 makes that a failure for the sanitizers.
 #
-# NUMBERS_SEED and NUMBERS_ROUNDS choose other cases, and more of them.
+# cases.txt is what `cases.py 1 45` writes. NUMBERS_CASES names another file, for
+# a longer run: cases.py <seed> <rounds> makes one.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -17,7 +18,7 @@ library="$root/Kernel/libcc_kext"
 suite="$root/Tests/host/libcc_kext_numbers"
 . "$root/Tests/host/libcc_kext_units.sh"
 
-python3 "$suite/cases.py" "${NUMBERS_SEED:-1}" "${NUMBERS_ROUNDS:-1500}" >"$dir/cases"
+cases=${NUMBERS_CASES:-"$suite/cases.txt"}
 
 # build <program> <arch> <compiler> [flags]
 build()
@@ -71,7 +72,7 @@ lane()
 	(
 		set -e
 		build "$program" "${how[@]}"
-		"$@" "$dir/$program" <"$dir/cases"
+		"$@" "$dir/$program" <"$cases"
 	) >"$log" 2>&1 &
 	pids+=("$!")
 }

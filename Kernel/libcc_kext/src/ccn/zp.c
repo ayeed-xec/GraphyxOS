@@ -18,14 +18,21 @@ int cczp_init_ws(cczp_t zp, cc_unit *ws)
     cc_unit *p = cczp_prime_writable(zp);
     cc_unit *square = ws;
     cc_unit above = 0;
+    cc_unit unusable;
 
     for (cc_size i = 1; i < n; i++) {
         above |= p[i];
     }
-    if (n == 0 || (p[0] & 1) == 0 || (ccn_mask_zero(above) & ccn_mask_zero(p[0] ^ 1)) != 0) {
+    if (n == 0) {
+        return CCERR_PARAMETER;
+    }
+    unusable = (~p[0] & 1) | (ccn_mask_zero(above) & ccn_mask_zero(p[0] ^ 1));
+    cc_declassify(sizeof(unusable), &unusable);
+    if (unusable != 0) {
         return CCERR_PARAMETER;
     }
     zp->bitlen = ccn_bitlen(n, p);
+    cc_declassify(sizeof(zp->bitlen), &zp->bitlen);
     zp->n0 = 0 - ccn_inv64(p[0]);
     zp->reserved = 0;
 

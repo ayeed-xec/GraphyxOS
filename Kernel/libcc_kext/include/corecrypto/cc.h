@@ -87,6 +87,11 @@
 #define CC_SPTR(_sn_, _n_) _n_
 #endif
 
+/* A parameter an interface asks for and a function does not need. */
+#ifndef CC_UNUSED
+#define CC_UNUSED __attribute__((unused))
+#endif
+
 /* An enum whose constants keep the width of _type_: a name, then the constants.
  * XNU's register_crypto.h declares crypto_digest_alg_t this way. */
 #ifndef __enum_decl

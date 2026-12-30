@@ -20,6 +20,26 @@
 #include <corecrypto/ccrand.h>
 #include <corecrypto/cczp.h>
 
+/*
+ * What anyone may know although it was computed from a secret: that a key is
+ * usable, how long a prime is. MemorySanitizer follows secrets through the
+ * library (Tests/host/libcc_kext_msan) and stops at a branch on one; this is
+ * how the code says that a branch is meant. It does nothing in other builds.
+ */
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define cc_declassify(_len_, _p_) __msan_unpoison((_p_), (_len_))
+#endif
+#endif
+#ifndef cc_declassify
+#define cc_declassify(_len_, _p_) ((void)(_p_))
+#endif
+
+/* Working space of a length known only when it runs, so that a short key does
+   not take the stack of a long one. */
+#define ccn_ws_decl(_n_, _name_) cc_ctx_decl_vla(cc_unit, ccn_sizeof_n(_n_), _name_)
+
 /* All ones when v is not zero, and when it is. */
 static inline cc_unit ccn_mask_nonzero(cc_unit v)
 {
@@ -49,6 +69,9 @@ void ccn_shr1_masked(cc_size n, cc_unit *s, cc_unit top, cc_unit mask);
 
 /* The number of zero bits below the lowest one set in s, which is not 0. */
 size_t ccn_trailing_zeros(cc_size n, const cc_unit *s);
+
+/* s >>= shift, with the work of every shift there could be. */
+void ccn_shr(cc_size n, cc_unit *s, size_t shift);
 
 /* r[0..n) += a * b, returning the limb that belongs at r[n]. */
 cc_unit ccn_addmul1(cc_size n, cc_unit *r, const cc_unit *a, cc_unit b);
@@ -137,6 +160,11 @@ int ccprime_miller_rabin(cczp_const_t zp, size_t rounds, struct ccrng_state *rng
 /* The same with the first primes as bases, at most fourteen of them, which
    settles every number below 3.3e24. */
 int ccprime_fixed_bases(cczp_const_t zp, size_t bases, cc_unit *ws);
+
+/* Rounds for a random candidate of this many bits: the chance that a composite
+   passes is below 2^-128 (Damgard, Landrock and Pomerance, 1993, and FIPS 186-5
+   table B.1). */
+size_t ccprime_rounds(size_t bits);
 
 /* 0 when a small prime divides p, and p is not that prime. */
 int ccprime_trial_division(cc_size n, const cc_unit *p);

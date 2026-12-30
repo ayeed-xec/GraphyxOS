@@ -126,7 +126,7 @@ suites=(
 	libcc_kext_rc2 libcc_kext_rc4 libcc_kext_rsa_pub libcc_kext_glue
 	libcc_kext_aes_diff libcc_kext_chapoly_diff libcc_kext_digest_diff
 	libcc_kext_ec_diff libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-	libcc_kext_commoncrypto_compat
+	libcc_kext_commoncrypto_compat libcc_kext_numbers
 )
 # The timing (`libcc_kext_ct`) and throughput (`libcc_kext_bench`) suites are
 # deliberately absent: they run hundreds of thousands of timed calls and would
@@ -140,7 +140,10 @@ for s in "${suites[@]}"; do
 	ssrc=()
 while IFS= read -r line; do ssrc+=("$line"); done < <(find "$root/Tests/host/$s" -maxdepth 1 -name '*.c' | sort)
 	"${cc[@]}" -o "$dir/bin/$s" "${ssrc[@]}" "${objs[@]}" -lm
-	if ! "$dir/bin/$s" >"$dir/bin/$s.log" 2>&1; then
+	# the numbers suite reads its cases, the others read nothing
+	input=/dev/null
+	[ "$s" != libcc_kext_numbers ] || input="$root/Tests/host/$s/cases.txt"
+	if ! "$dir/bin/$s" <"$input" >"$dir/bin/$s.log" 2>&1; then
 		echo "libcc_kext_coverage: suite $s failed" >&2
 		cat "$dir/bin/$s.log" >&2
 		exit 1

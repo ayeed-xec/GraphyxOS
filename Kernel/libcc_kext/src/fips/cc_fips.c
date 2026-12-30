@@ -1070,8 +1070,9 @@ int ccfips_post_ed25519(void)
 int ccfips_post_rsa_verify(void)
 {
     /* NIST ACVP RSA-SigVer-FIPS186-5: 2048-bit, SHA2-256, PKCS#1 v1.5. */
-    struct ccrsa_pub_ctx ctx;
+    ccrsa_pub_ctx_decl(256, ctx);
     uint8_t digest[32];
+    bool valid;
 
     failure = NULL;
     if (decode_hex(rsa_n, fips_in, 256) != 0 || decode_hex(rsa_sig, fips_out, 256) != 0 ||
@@ -1079,14 +1080,17 @@ int ccfips_post_rsa_verify(void)
         return fail("rsa_verify");
     }
     ccdigest(ccsha256_di(), 128, fips_aux + 8, digest);
-    if (ccrsa_pub_ctx_init(&ctx, 2048, fips_in, fips_aux, 4) != 0) {
+    ccrsa_ctx_n(ctx) = ccn_nof(2048);
+    if (ccrsa_make_pub(ctx, 4, fips_aux, 256, fips_in) != 0) {
         return fail("rsa_verify");
     }
-    if (ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, 256, fips_out) != 0) {
+    if (ccrsa_verify_pkcs1v15(ctx, CC_DIGEST_OID_SHA256, 32, digest, 256, fips_out, &valid) != 0 ||
+        !valid) {
         return fail("rsa_verify");
     }
     digest[0] ^= 1;
-    if (ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, 256, fips_out) == 0) {
+    if (ccrsa_verify_pkcs1v15(ctx, CC_DIGEST_OID_SHA256, 32, digest, 256, fips_out, &valid) == 0 ||
+        valid) {
         return fail("rsa_verify");
     }
     return 0;

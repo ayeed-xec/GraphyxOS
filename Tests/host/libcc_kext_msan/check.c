@@ -16,10 +16,11 @@
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccdes.h>
-#include <corecrypto/ccrsa_sign.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsrp.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 static int passed;
 static int failed;
@@ -140,19 +141,6 @@ static const char rsa_q_hex[] = "d933030f4291e9d462d5eac61d2fa1006065a1c304e78c2
                                 "8c1f23c74b0a3bcd5d2c939e1b8501991c1ce091e073d3fdb5dd6e1c7cb703f8"
                                 "3005ac196c2f06087b97a4d6b22a41b7063e797430e1ca0d0ceb7d9f6cd991e5"
                                 "5be2bebb2a889b24666f1b8b01ae9bc42f9193cfe306feb920d7ffd550c5262f";
-static const char rsa_dp_hex[] = "30db07d2d7a83dcca1c26d25e9a725848fa7ae40c4229d775800e0e30a2c8e4f"
-                                 "0f26a4a6134c5620a670b4430590c6aded74bc1c91f3b2fe00ef83626acc7317"
-                                 "87af16980d5c6e7ae36de62429a616c40292ddc2f0a36ddada6cbc6d0115c0d4"
-                                 "9b46c6ae001b7028b7f13ab8782de29f20c54bf9368f9344f8c3dbedd3c593c1";
-static const char rsa_dq_hex[] = "6db1e8caad395a5a2cac934d097283a2d80c9c3d0d5e101a494e8d3684176f57"
-                                 "519b6c8b7ba7a87a58a369ce816194640aa1befd8dd991e862107a4b22e59fb8"
-                                 "9a305331e7c47c0c8eb710c669e71397672ce8543957df9ee5b68d9495f9f048"
-                                 "6136cc5364f0e741e4061b68022a787b05f7452aca233f44aa84ccada4845d7b";
-static const char rsa_qinv_hex[] =
-    "b661eae70dcee473c165a2d7ba3dbb155095ad9de3aead6e70d3c43ed31fa872"
-    "90ffc20de36ab99241408d592298ed5dccd809e0c96ba81ba43b08dfca2be31f"
-    "187441307e8403adbeaaf50728fee779aba46989c3e9e5ea9a9fc9502d690db4"
-    "3e40506fc570a3678b8d88a0b0880ebd46421327edbf9307cb63a6b3e49867d3";
 static const char rsa_digest_hex[] =
     "36f4bf079ffbe7db89c8ac963ab7111b2ea65c7156e6280075c9076719edd64d";
 static const char rsa_sig_hex[] =
@@ -228,24 +216,20 @@ static void test_rsa(void)
 {
     const struct ccdigest_info *di = ccsha256_di();
     uint8_t modulus[256], exponent[3], d[256];
-    uint8_t p[128], q[128], dp[128], dq[128], qinv[128];
+    uint8_t p[128], q[128];
     uint8_t digest[32], salt[32], want[256], ref[256], sig[256], sig2[256];
-    struct ccrsa_priv_key key;
-    struct ccrsa_priv_ctx crt, direct;
+    struct rsa_numbers key;
+    struct rsa_private crt, direct;
 
     unhex(rsa_modulus_hex, modulus, sizeof modulus);
     unhex(rsa_exponent_hex, exponent, sizeof exponent);
     unhex(rsa_d_hex, d, sizeof d);
     unhex(rsa_p_hex, p, sizeof p);
     unhex(rsa_q_hex, q, sizeof q);
-    unhex(rsa_dp_hex, dp, sizeof dp);
-    unhex(rsa_dq_hex, dq, sizeof dq);
-    unhex(rsa_qinv_hex, qinv, sizeof qinv);
     unhex(rsa_digest_hex, digest, sizeof digest);
     unhex(rsa_sig_hex, want, sizeof want);
     memset(salt, 0x5a, sizeof salt);
     memset(&key, 0, sizeof key);
-    key.modulus_bits = 2048;
     key.modulus = modulus;
     key.modulus_len = sizeof modulus;
     key.exponent = exponent;
@@ -256,55 +240,95 @@ static void test_rsa(void)
     key.p_len = sizeof p;
     key.q = q;
     key.q_len = sizeof q;
-    key.dp = dp;
-    key.dp_len = sizeof dp;
-    key.dq = dq;
-    key.dq_len = sizeof dq;
-    key.qinv = qinv;
-    key.qinv_len = sizeof qinv;
 
-    expect(ccrsa_priv_ctx_init(&crt, &key) == 0, "RSA CRT context init");
-    expect(ccrsa_sign_pkcs1v15(&crt, di, digest, 256, ref) == 0 &&
-               memcmp(ref, want, sizeof want) == 0,
+    expect(rsa_private_init(&crt, &key) == 0, "RSA CRT context init");
+    expect(rsa_sign_pkcs1(&crt, di, digest, 256, ref) == 0 && memcmp(ref, want, sizeof want) == 0,
            "RSA PKCS#1 v1.5 signature matches the OpenSSL vector");
-    expect(ccrsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig2) == 0,
+    expect(rsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig2) == 0,
            "RSA PSS reference signature");
 
     __msan_poison(d, sizeof d);
     __msan_poison(p, sizeof p);
     __msan_poison(q, sizeof q);
-    __msan_poison(dp, sizeof dp);
-    __msan_poison(dq, sizeof dq);
-    __msan_poison(qinv, sizeof qinv);
-    expect(ccrsa_priv_ctx_init(&crt, &key) == 0, "RSA CRT context init with tainted key");
-    expect(declassified(ccrsa_sign_pkcs1v15(&crt, di, digest, 256, sig)) == 0,
+    expect(rsa_private_init(&crt, &key) == 0, "RSA CRT context init with tainted key");
+    expect(declassified(rsa_sign_pkcs1(&crt, di, digest, 256, sig)) == 0,
            "RSA PKCS#1 v1.5 sign with tainted CRT key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, want, sizeof want) == 0, "RSA PKCS#1 v1.5 result with tainted CRT key");
-    expect(declassified(ccrsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig)) == 0,
+    expect(declassified(rsa_sign_pss(&crt, di, digest, salt, sizeof salt, 256, sig)) == 0,
            "RSA PSS sign with tainted CRT key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, sig2, sizeof sig) == 0, "RSA PSS result with tainted CRT key");
 
-    key.p = key.q = key.dp = key.dq = key.qinv = NULL;
-    key.p_len = key.q_len = key.dp_len = key.dq_len = key.qinv_len = 0;
+    key.p = key.q = NULL;
+    key.p_len = key.q_len = 0;
     unhex(rsa_d_hex, d, sizeof d);
-    expect(ccrsa_priv_ctx_init(&direct, &key) == 0, "RSA direct context init");
-    expect(ccrsa_sign_pkcs1v15(&direct, di, digest, 256, ref) == 0 &&
+    expect(rsa_private_init(&direct, &key) == 0, "RSA direct context init");
+    expect(rsa_sign_pkcs1(&direct, di, digest, 256, ref) == 0 &&
                memcmp(ref, want, sizeof want) == 0,
            "RSA direct signature matches the OpenSSL vector");
-    expect(ccrsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig2) == 0,
+    expect(rsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig2) == 0,
            "RSA direct PSS reference signature");
     __msan_poison(d, sizeof d);
-    expect(ccrsa_priv_ctx_init(&direct, &key) == 0, "RSA direct context init with tainted key");
-    expect(declassified(ccrsa_sign_pkcs1v15(&direct, di, digest, 256, sig)) == 0,
+    expect(rsa_private_init(&direct, &key) == 0, "RSA direct context init with tainted key");
+    expect(declassified(rsa_sign_pkcs1(&direct, di, digest, 256, sig)) == 0,
            "RSA PKCS#1 v1.5 sign with tainted direct key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, want, sizeof want) == 0, "RSA PKCS#1 v1.5 result with tainted direct key");
-    expect(declassified(ccrsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig)) == 0,
+    expect(declassified(rsa_sign_pss(&direct, di, digest, salt, sizeof salt, 256, sig)) == 0,
            "RSA PSS sign with tainted direct key");
     __msan_unpoison(sig, sizeof sig);
     expect(memcmp(sig, sig2, sizeof sig) == 0, "RSA PSS result with tainted direct key");
+}
+
+/* Decryption with a tainted key: what it finds in the block may show only in
+   its one answer. */
+static void test_rsa_decrypt(void)
+{
+    const struct ccdigest_info *di = ccsha256_di();
+    static const uint8_t message[] = "a message";
+    static const uint8_t bytes[] = "random enough, and none of them zero";
+    struct rsa_salt rng = rsa_fixed_salt(bytes, sizeof bytes - 1);
+    uint8_t exponent[3], p[128], q[128];
+    uint8_t good[2][256], out[256];
+    struct rsa_numbers key;
+    static struct rsa_private pair;
+    ccrsa_full_ctx_t fk = rsa_private_key(&pair);
+
+    unhex(rsa_exponent_hex, exponent, sizeof exponent);
+    unhex(rsa_p_hex, p, sizeof p);
+    unhex(rsa_q_hex, q, sizeof q);
+    memset(&key, 0, sizeof key);
+    key.exponent = exponent;
+    key.exponent_len = sizeof exponent;
+    key.p = p;
+    key.p_len = sizeof p;
+    key.q = q;
+    key.q_len = sizeof q;
+    __msan_poison(p, sizeof p);
+    __msan_poison(q, sizeof q);
+    expect(rsa_private_init(&pair, &key) == 0, "RSA key from tainted primes");
+    for (int oaep = 0; oaep < 2; oaep++) {
+        size_t len = sizeof good[0];
+        int rc = oaep ? ccrsa_encrypt_oaep(ccrsa_ctx_public(fk), di, &rng.state, &len, good[1],
+                                           sizeof message, message, 0, NULL)
+                      : ccrsa_encrypt_eme_pkcs1v15(ccrsa_ctx_public(fk), &rng.state, &len, good[0],
+                                                   sizeof message, message);
+
+        expect(rc == 0, "RSA encrypt for a tainted key");
+        for (int damaged = 0; damaged < 2; damaged++) {
+            good[oaep][200] ^= (uint8_t)damaged;
+            len = sizeof out;
+            rc = oaep ? ccrsa_decrypt_oaep(fk, di, &len, out, 256, good[1], 0, NULL)
+                      : ccrsa_decrypt_eme_pkcs1v15(fk, &len, out, 256, good[0]);
+            __msan_unpoison(&len, sizeof len);
+            __msan_unpoison(out, sizeof out);
+            expect(damaged ? rc != 0 && len == sizeof out
+                           : rc == 0 && len == sizeof message &&
+                                 memcmp(out, message, sizeof message) == 0,
+                   "RSA decrypt with a tainted key");
+        }
+    }
 }
 
 static void test_srp(void)
@@ -369,6 +393,7 @@ int main(void)
 {
     test_des();
     test_rsa();
+    test_rsa_decrypt();
     test_srp();
     printf("libcc_kext_msan: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
