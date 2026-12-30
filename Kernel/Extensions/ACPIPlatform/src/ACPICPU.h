@@ -9,6 +9,11 @@ typedef void (*ipi_handler_t)(void);
 
 class ACPIPlatformExpert;
 
+/* xnu's: once for each processor without `start`, and then again to start each. */
+extern "C" kern_return_t ml_processor_register(cpu_id_t cpu_id, uint32_t lapic_id,
+                                               processor_t *processor_out, boolean_t boot_cpu,
+                                               boolean_t start);
+
 class ACPICPU : public IOCPU {
     OSDeclareDefaultStructors(ACPICPU);
 

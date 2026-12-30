@@ -5938,7 +5938,7 @@ processor, because xnu completes its set-up in the call for the last.
 ### ADR-367 — Processors start in xnu's order, before its data is read-only
 
 **Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
-either stops a machine with more than one processor.
+either stops a machine with more than one processor. A third gives programs wrong numbers.
 
 - The boot processor is started first: xnu's idle threads and the wait for the
   others assume that it is booted. The driver starts it, then the others by APIC id,
@@ -5951,6 +5951,10 @@ either stops a machine with more than one processor.
   `machine_lockdown()` wait until the last one is registered and started. If a
   processor's driver does not start, the platform driver says every ten seconds how
   many are missing.
+- The platform driver registers all processors before it announces their number: xnu then
+  writes how many are registered into the commpage. While each processor's driver
+  registered its own, the commpage said 1 and libdispatch used memory behind its heap on
+  every other processor (corrected 2026-12-30).
 
 *Alternatives considered.* Announcing the number later, in the driver alone. It was
 tried: xnu refuses to start a processor before it has the number, and when the
