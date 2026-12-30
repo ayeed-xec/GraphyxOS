@@ -35,7 +35,10 @@ struct ws_client; // opaque
 struct ws_client *ws_client_create(const struct ws_client_host *host);
 void ws_client_destroy(struct ws_client *client);
 
-// The transport has a connection, the first or a later one: sends HELLO. What follows WELCOME
+// The transport has a connection, the first or a later one: sends HELLO. The client keeps
+// the token its last WELCOME carried and presents it with former_epoch and former_client in
+// every HELLO after the first (ADR-401); its first HELLO has former_epoch 0 and an all-zero
+// token. What follows WELCOME
 // when there is something from before, in this order:
 //   1. RESTORE_WINDOW for each window and ADD_SURFACE for each surface, never more than 256
 //      without an answer. A window that is refused is forgotten and given as a WINDOW_INFO
