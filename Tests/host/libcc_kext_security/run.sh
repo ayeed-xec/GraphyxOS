@@ -43,7 +43,7 @@ framework CommonNumerics Libraries/libcommonCrypto/include/Private
 framework utilities $security/OSX/utilities
 framework objc Libraries/objc4/runtime
 
-flags=(-target arm64-apple-macosx26.0 -fsyntax-only -ferror-limit=0 -fno-caret-diagnostics
+flags=(-target arm64-graphyx-macosx26.0 -fsyntax-only -ferror-limit=0 -fno-caret-diagnostics
 	-fblocks -nostdlibinc -Wno-everything -Werror=incompatible-pointer-types
 	-Werror=int-conversion -Werror=implicit-function-declaration -Werror=return-type
 	-Werror=excess-initializers -Werror=incompatible-function-pointer-types
