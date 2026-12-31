@@ -17,6 +17,7 @@ export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 export ASAN_OPTIONS=detect_leaks=0
 
 flags=(-O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fno-objc-arc
+	-I"$root/Manifests/libSystem/include"
 	-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -fblocks)
 # Trace search: compared with Apple's result record by record.
 xcrun clang "${flags[@]}" -I"$src" "$here/main.m" "$src/NSCollectionDifferenceCore.c" \
