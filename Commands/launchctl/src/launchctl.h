@@ -103,6 +103,7 @@ struct source {
     bool optional;  /* not an error when it is not there */
     bool root_only; /* a directory of the system: its lists are root's */
     bool as_user;   /* read with the rights of user, by root */
+    bool for_user;  /* read by the caller; the lists may be user's too */
     uid_t user;
 };
 
@@ -141,6 +142,8 @@ int command_submit(struct context *c, int argc, char **argv);
 /* These return an exit status. */
 int print_description(struct context *c, const char *title, const struct value *dictionary);
 int print_disabled_services(struct context *c, const struct value *services);
+/* Says why settings of the domain's file do not count, when the reply has a reason. */
+void print_state_problem(struct context *c, const char *domain, const struct value *reply);
 int print_service_list(struct context *c, const struct value *services);
 int print_service_legacy(struct context *c, const struct value *service);
 /* All limits, or the one with the name. */

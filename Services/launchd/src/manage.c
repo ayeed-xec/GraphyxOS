@@ -100,8 +100,8 @@ void manage_service_changed(struct runtime *rt, struct service *svc, enum event 
     else if (svc->pid > 0 && svc->set_up) {
         finish_all(rt, svc->waiters, SERVICE_RUNS, svc->starts, 0, svc->pid);
     }
-    if (svc->state == STATE_LOADED || svc->state == STATE_DISABLED) {
-        /* Somebody stopped or disabled it meanwhile. */
+    if (event == EV_STOP || svc->state == STATE_LOADED || svc->state == STATE_DISABLED) {
+        /* Somebody stopped or disabled it meanwhile, though KeepAlive may start it again. */
         finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, ECANCELED, 0);
     }
 }
@@ -199,13 +199,7 @@ struct service *manage_find_service(struct runtime *rt, const struct target *tar
 
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
 {
-    struct domain *domain;
-
-    if (scope == 0) {
-        return &rt->system;
-    }
-    domain = find_scope(rt, scope);
-    return domain != NULL && !domain->ended ? domain : NULL;
+    return scope == 0 ? &rt->system : find_scope(rt, scope);
 }
 
 void manage_target_of(const struct domain *domain, struct target *target)
@@ -333,8 +327,8 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
         return ESHUTDOWN;
     }
     if (rt->domains_by_scope.count >= DOMAINS_MAX) {
-        log_message(&rt->log, LOG_ERROR, "there are %u domains of users; no more for now",
-                    DOMAINS_MAX);
+        log_message_for(&rt->log, uid, LOG_ERROR, "there are %u domains of users; no more for now",
+                        DOMAINS_MAX);
         return ENOSPC;
     }
     if (p->domain_port_create == NULL) {
@@ -352,7 +346,7 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
     (void)target_format(&target, name);
     error = p->domain_port_create(p->ctx, name, domain->scope, &domain->port);
     if (error != 0) {
-        log_message(&rt->log, LOG_ERROR, "%s: no bootstrap port: %d", name, error);
+        log_message_for(&rt->log, uid, LOG_ERROR, "%s: no bootstrap port: %d", name, error);
         rt->mem.free(rt->mem.ctx, domain);
         return error == ENOMEM ? ENOMEM : EAGAIN;
     }
@@ -365,7 +359,7 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
     rt->next_scope = domain->scope;
     map_insert(&rt->domains_by_uid, &rt->mem, &domain->by_uid, uid);
     map_insert(&rt->domains_by_scope, &rt->mem, &domain->by_scope, domain->scope);
-    log_message(&rt->log, LOG_INFO, "%s: domain made", name);
+    log_message_for(&rt->log, uid, LOG_INFO, "%s: domain made", name);
     *made = domain;
     return 0;
 }
@@ -534,7 +528,7 @@ void manage_apply_override(struct runtime *rt, struct service *svc)
     }
 }
 
-int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
+static int load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
                 size_t length, bool force, struct service **out, const char **why)
 {
     struct service *svc = NULL;
@@ -603,6 +597,17 @@ int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *
     return 0;
 }
 
+int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
+                size_t length, bool force, struct service **out, const char **why)
+{
+    const bool of_user = domain->kind == DOMAIN_USER || domain->kind == DOMAIN_GUI;
+    uid_t before = log_about(&rt->log, of_user ? domain->owner.uid : rt->log.subject);
+    int error = load(rt, domain, bytes, length, force, out, why);
+
+    (void)log_about(&rt->log, before);
+    return error;
+}
+
 int manage_remove(struct runtime *rt, struct service *svc, struct service_waiter *waiter)
 {
     if (svc->domain->kind == DOMAIN_PID) {
@@ -635,7 +640,15 @@ int manage_start(struct runtime *rt, struct service *svc, bool kill_first,
         return EALREADY;
     }
     if (svc->state == STATE_EXITING || (running && kill_first)) {
+        if (svc->def.launch_only_once) {
+            /* No process comes after this one, so it is not ended for one. */
+            return EALREADY;
+        }
         timeout_ms += exit_wait_ms(svc);
+    }
+    if (running && kill_first) {
+        /* Before this caller waits, as the stop ends the wait of all others. */
+        (void)runtime_event(rt, svc, EV_STOP, NULL);
     }
     if (waiter != NULL) {
         waiter->after = running && !kill_first ? svc->starts - 1 : svc->starts;
@@ -645,9 +658,6 @@ int manage_start(struct runtime *rt, struct service *svc, bool kill_first,
         /* A start now would become another one after this process ends. */
         manage_service_changed(rt, svc, EV_START, 0, svc->pid, svc->starts);
         return 0;
-    }
-    if (running) {
-        (void)runtime_event(rt, svc, EV_STOP, NULL);
     }
     (void)runtime_event(rt, svc, EV_START, NULL);
     return 0;

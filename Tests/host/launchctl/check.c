@@ -320,6 +320,10 @@ static struct value *limit(const char *name, uint64_t soft, uint64_t hard)
 
 static bool cut;
 
+/* What launchd says about the file of the domain. */
+static const char *state_problem;
+static int state_problem_error;
+
 /* What launchd says when all is well. */
 static struct value *answer_all(int nth, const struct value *request)
 {
@@ -342,6 +346,12 @@ static struct value *answer_all(int nth, const struct value *request)
         value_add_bool(dictionary, "com.example.\"on\"", false);
         value_add(reply, "services", dictionary);
         dictionary = NULL;
+        if (state_problem != NULL) {
+            value_add_string(reply, "problem", state_problem);
+        }
+        if (state_problem_error != 0) {
+            value_add_int64(reply, "problem_error", state_problem_error);
+        }
     }
     else if (strcmp(op, "limit") == 0) {
         value_add(list, NULL, limit("cpu", UINT64_MAX, INT64_MAX));
@@ -554,6 +564,16 @@ static void test_printing(void)
     CHECK(run("print-disabled", "gui/501", NULL) == 0);
     CHECK(strcmp(fake.out, "disabled services = {\n\t\"com.example.off\" => disabled\n"
                            "\t\"com.example.\\\"on\\\"\" => enabled\n}\n") == 0);
+    CHECK(fake.err[0] == '\0');
+    state_problem = "it is too large";
+    CHECK(run("print-disabled", "gui/501", NULL) == 0 && printed("com.example.off") &&
+          said("gui/501: some saved settings do not count: it is too large\n"));
+    state_problem = "it could not be read";
+    state_problem_error = EIO;
+    CHECK(run("print-disabled", "gui/501", NULL) == 0 &&
+          said("do not count: it could not be read: Input/output error"));
+    state_problem = NULL;
+    state_problem_error = 0;
     CHECK(run("blame", "gui/501/a", NULL) == 0 && printed("loaded\\nwith RunAtLoad\n"));
     CHECK(run("list", NULL) == 0);
     CHECK(strcmp(fake.out, "PID\tStatus\tLabel\n12\t0\tcom.example.a\n-\t78\tcom.example.b\n"

@@ -305,8 +305,8 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
 }
 
-static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
-                              const struct event_arg *arg)
+static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event event,
+                            const struct event_arg *arg)
 {
     pid_t pid = svc->pid;
     uint64_t starts = svc->starts;
@@ -340,6 +340,16 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
     }
     sync_service(rt, svc);
     manage_service_changed(rt, svc, event, arg->error, pid, starts);
+    return actions;
+}
+
+static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
+                              const struct event_arg *arg)
+{
+    uid_t before = log_about(&rt->log, usage_owner(svc));
+    uint32_t actions = apply_event(rt, svc, event, arg);
+
+    (void)log_about(&rt->log, before);
     return actions;
 }
 
@@ -436,8 +446,9 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
             if (rt->platform->spawn_failure(rt->platform->ctx, pid, &failure) > 0) {
                 svc = find_pid(rt, pid);
                 if (svc == NULL) {
-                    log_message(&rt->log, LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
-                                (int)pid, failure.step, failure.error);
+                    log_message_for(&rt->log, LOG_NOBODY, LOG_NOTE,
+                                    "setup failed for pid %d (no job) at %s: %d", (int)pid,
+                                    failure.step, failure.error);
                     continue;
                 }
                 a.error = failure.error;
@@ -449,7 +460,7 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         }
         svc = find_pid(rt, pid);
         if (svc == NULL) {
-            log_message(&rt->log, LOG_NOTE, "reaped pid %d (no job)", (int)pid);
+            log_message_for(&rt->log, LOG_NOBODY, LOG_NOTE, "reaped pid %d (no job)", (int)pid);
             continue;
         }
         if (WIFEXITED(status)) {

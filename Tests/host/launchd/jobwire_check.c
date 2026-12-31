@@ -2,7 +2,10 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "check.h"
+#include "environment.h"
+#include "fake_platform.h"
 #include "jobwire.h"
+#include "launchd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -777,8 +780,167 @@ static void test_write_deadline(void)
     close(sv[1]);
 }
 
+/* A text of so many bytes that begins with start. */
+static char *long_text(const struct alloc *mem, const char *start, size_t length)
+{
+    char *text = mem->alloc(mem->ctx, length + 1);
+
+    if (text == NULL) {
+        abort();
+    }
+    memset(text, 'x', length);
+    memcpy(text, start, strlen(start));
+    text[length] = '\0';
+    return text;
+}
+
+/* Lets the text at *slot grow to at most max, for as long as the definition is taken. */
+static void grow(const struct alloc *mem, const struct definition *def, char **slot,
+                 const char *start, size_t max)
+{
+    size_t taken = strlen(start);
+    size_t refused = max + 1;
+
+    while (refused - taken > 1) {
+        size_t middle = taken + (refused - taken) / 2;
+
+        *slot = long_text(mem, start, middle);
+        if (environment_leaves_room(def)) {
+            taken = middle;
+        }
+        else {
+            refused = middle;
+        }
+        mem->free(mem->ctx, *slot);
+    }
+    *slot = long_text(mem, start, taken);
+}
+
+/* Adds texts to a list of the definition until one more is not taken. */
+static void fill(const struct alloc *mem, const struct definition *def, char **list, size_t *count,
+                 size_t max_count, size_t max_length)
+{
+    while (*count < max_count) {
+        size_t at = (*count)++;
+        char start[32];
+
+        snprintf(start, sizeof(start), "/%zu=", at);
+        grow(mem, def, &list[at], start, max_length);
+        if (!environment_leaves_room(def)) {
+            /* Not even one without a value. */
+            (*count)--;
+            mem->free(mem->ctx, list[at]);
+            list[at] = NULL;
+            return;
+        }
+    }
+}
+
+/*
+ * The largest definition and the most variables that launchd takes, sent as posix.c sends
+ * them. many: as many strings as there can be, else as long ones.
+ */
+static void test_largest(bool many)
+{
+    static const char *const starts[] = {"/program", "/working", "/root", "/in", "/out", "/err"};
+    struct fake_platform f;
+    struct domain domain;
+    struct service service;
+    struct definition *def = &service.def;
+    struct spawn_request req;
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    struct alloc mem;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t nvariables = many ? ENVIRONMENT_VARIABLES_MAX : 4;
+    size_t count = 0;
+    char *value;
+
+    fake_platform_init(&f);
+    mem = platform_alloc(&f.p);
+    domain_init_system(&domain);
+    memset(&service, 0, sizeof(service));
+    service.domain = &domain;
+    memset(def->label, 'l', sizeof(def->label) - 1);
+
+    /* The variables of the domain, until not one byte more goes in. */
+    value = long_text(&mem, "", JOBWIRE_MAX_STRING);
+    for (size_t i = 0; i < nvariables; i++) {
+        size_t most = (ENVIRONMENT_TOTAL_MAX - domain.environment.bytes) / (nvariables - i);
+        char name[32];
+        size_t around = (size_t)snprintf(name, sizeof(name), "D%zu", i) + 2;
+
+        if (most > JOBWIRE_MAX_STRING + 1) {
+            most = JOBWIRE_MAX_STRING + 1;
+        }
+        value[most - around] = '\0';
+        CHECK_INT(environment_set(&domain.environment, &mem, name, value), 0);
+        value[most - around] = 'x';
+    }
+    mem.free(mem.ctx, value);
+    CHECK_INT(domain.environment.bytes, ENVIRONMENT_TOTAL_MAX);
+
+    def->argv = mem.alloc(mem.ctx, MAX_ARGV * sizeof(char *));
+    def->envp = mem.alloc(mem.ctx, (MAX_ENV + 1) * sizeof(char *));
+    memset(def->argv, 0, MAX_ARGV * sizeof(char *));
+    memset(def->envp, 0, (MAX_ENV + 1) * sizeof(char *));
+    {
+        char **const paths[] = {&def->program,    &def->working_directory, &def->root_directory,
+                                &def->stdin_path, &def->stdout_path,       &def->stderr_path};
+        const size_t share =
+            JOBWIRE_DEFINITION_BYTES / (MAX_ARGV + MAX_ENV) - 2 * JOBWIRE_STRING_BYTES;
+
+        for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+            *paths[i] = long_text(&mem, starts[i], strlen(starts[i]));
+        }
+        fill(&mem, def, def->argv, &def->nargv, MAX_ARGV - 1, many ? share : MAX_STRING - 1);
+        fill(&mem, def, def->envp, &def->nenvp, MAX_ENV, many ? share : MAX_STRING - 1);
+    }
+    CHECK(environment_leaves_room(def));
+    CHECK(!many || (def->nargv == MAX_ARGV - 1 && def->nenvp == MAX_ENV));
+
+    CHECK_INT(spawn_request_build(&f.p, &service, &req), 0);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = req.program;
+    spec.argv = (const char *const *)req.argv;
+    spec.envp = (const char *const *)req.envp;
+    spec.working_directory = req.working_directory;
+    spec.root_directory = req.root_directory;
+    spec.stdin_path = req.stdin_path;
+    spec.stdout_path = req.stdout_path;
+    spec.stderr_path = req.stderr_path;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes != NULL) {
+        CHECK(length <= JOBWIRE_MAX_BYTES && length > JOBWIRE_MAX_BYTES / 100 * 90);
+        CHECK_INT(jobwire_decode(&test_mem, bytes, length, &out), 0);
+        while (out.envp != NULL && out.envp[count] != NULL) {
+            CHECK(strcmp(out.envp[count], req.envp[count]) == 0);
+            count++;
+        }
+        CHECK(req.envp[count] == NULL && count > nvariables + def->nenvp);
+        /* xnu counts a pointer and a NUL for each. */
+        for (length = 0; count-- > 0;) {
+            length += strlen(req.envp[count]) + 1 + sizeof(char *);
+        }
+        for (size_t i = 0; i < def->nargv; i++) {
+            length += strlen(def->argv[i]) + 1 + sizeof(char *);
+        }
+        CHECK(length < JOBWIRE_MAX_BYTES);
+        jobwire_spec_free(&test_mem, &out);
+        free(bytes);
+    }
+    spawn_request_free(&mem, &req);
+    definition_free(&mem, def);
+    domain_free(&mem, &domain);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_jobwire_tests(void)
 {
+    test_largest(false);
+    test_largest(true);
     test_roundtrip();
     test_rejections();
     test_bundle_roundtrip();

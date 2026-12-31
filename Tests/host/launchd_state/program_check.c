@@ -348,7 +348,7 @@ static void test_odd_files(void)
 
     snprintf(damaged, sizeof(damaged), "%s.damaged", path);
     CHECK_INT(put("disabled.7.plist", "target"), 0);
-    for (int kind = 0; kind < 6; kind++) {
+    for (int kind = 0; kind < 5; kind++) {
         mode_t type = S_IFREG;
 
         CHECK_INT(unlink(path), 0);
@@ -363,13 +363,10 @@ static void test_odd_files(void)
             CHECK_INT(mkfifo(path, 0644), 0);
             break;
         case 2:
-            CHECK_INT(link(path_of("disabled.7.plist"), path), 0);
-            break;
-        case 3:
             CHECK_INT(put(NAME, "x"), 0);
             CHECK_INT(chmod(path, 0664), 0);
             break;
-        case 4:
+        case 3:
             type = S_IFDIR;
             CHECK_INT(mkdir(path, 0755), 0);
             break;
@@ -403,7 +400,21 @@ static void test_odd_files(void)
     CHECK(has(NAME, "good"));
 }
 
-static size_t leftovers(void)
+/* A link that somebody made does not take the file away. */
+static void test_links(void)
+{
+    char other[1200];
+
+    snprintf(other, sizeof(other), "%s/../link", directory);
+    CHECK_INT(put(NAME, "linked"), 0);
+    CHECK_INT(link(path_of(NAME), other), 0);
+    CHECK(has(NAME, "linked"));
+    CHECK_INT(put(NAME, "next"), 0);
+    CHECK(has(NAME, "next"));
+    CHECK_INT(unlink(other), 0);
+}
+
+static size_t count_names(const char *part)
 {
     DIR *entries = opendir(directory);
     const struct dirent *entry;
@@ -413,10 +424,56 @@ static size_t leftovers(void)
         abort();
     }
     while ((entry = readdir(entries)) != NULL) {
-        count += strstr(entry->d_name, ".new-") != NULL;
+        count += strstr(entry->d_name, part) != NULL;
     }
     closedir(entries);
     return count;
+}
+
+static size_t leftovers(void)
+{
+    return count_names(".new-");
+}
+
+/* What has the second name already does not stop a write. */
+static void test_second_name(void)
+{
+    char damaged[1200];
+    char inside[1300];
+
+    snprintf(damaged, sizeof(damaged), "%s", path_of(NAME ".damaged"));
+    snprintf(inside, sizeof(inside), "%s/file", damaged);
+    for (int kind = 0; kind < 5; kind++) {
+        size_t moved = count_names(".damaged-");
+
+        CHECK_INT(put(NAME, "bad"), 0);
+        switch (kind) {
+        case 0:
+            CHECK_INT(mkdir(damaged, 0755), 0);
+            break;
+        case 1:
+            CHECK_INT(mkdir(damaged, 0755), 0);
+            CHECK_INT(mkdir(inside, 0755), 0);
+            break;
+        case 2:
+            CHECK_INT(symlink("nowhere", damaged), 0);
+            break;
+        case 3:
+            CHECK_INT(mkfifo(damaged, 0644), 0);
+            break;
+        default:
+            /* The bad one is a directory, and the second name is that of a file. */
+            CHECK_INT(rename(path_of(NAME), damaged), 0);
+            CHECK_INT(mkdir(path_of(NAME), 0755), 0);
+            break;
+        }
+        CHECK_INT(run_write(NAME, "good", 4, 4, true), 0);
+        CHECK(has(NAME, "good"));
+        CHECK_INT(mode_of(damaged) & S_IFMT, kind == 4 ? S_IFDIR : S_IFREG);
+        CHECK_INT(count_names(".damaged-"), moved + (kind < 2 || kind == 4));
+        CHECK_INT(leftovers(), 0);
+        CHECK_INT(kind == 4 ? rmdir(damaged) : unlink(damaged), 0);
+    }
 }
 
 static void test_killed(void)
@@ -506,6 +563,8 @@ void run_program_tests(const char *program_path, const char *parent)
     test_input();
     test_big();
     test_odd_files();
+    test_links();
+    test_second_name();
     test_killed();
     test_exit_status();
     test_two_writers();

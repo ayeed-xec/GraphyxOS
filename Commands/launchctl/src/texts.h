@@ -98,6 +98,8 @@
 #define TEXT_UNLIMITED "unlimited"
 #define TEXT_DISABLED_OPEN "disabled services = {\n"
 #define TEXT_DISABLED "disabled"
+#define TEXT_STATE_PROBLEM TEXT_PROGRAM "%s: some saved settings do not count: %s\n"
+#define TEXT_STATE_PROBLEM_ERROR TEXT_PROGRAM "%s: some saved settings do not count: %s: %s\n"
 #define TEXT_ENABLED "enabled"
 #define TEXT_TOO_DEEP "(nested too deeply)"
 #define TEXT_OTHER_TYPE "(a value of another type)"

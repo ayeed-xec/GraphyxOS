@@ -14,7 +14,7 @@
 #include "launchd.h"
 
 #define USER_DEFINITION_BYTES_MAX (16u * 1024u * 1024u)
-/* What one start sends to xpcproxy has to fit in JOBWIRE_MAX_BYTES. */
+/* The strings of a start have a limit of their own (environment.h); this holds the rest too. */
 #define JOB_DEFINITION_BYTES_MAX (1024u * 1024u)
 #define USER_NAMES_MAX 4096u
 #define USER_DESCRIPTORS_MAX 256u /* of sockets */
@@ -40,6 +40,8 @@ struct usage {
 };
 
 /* The usage of a user, or NULL when nothing runs or is loaded for the user. */
+/* The user whose job it is, 0 for the system. */
+uid_t usage_owner(const struct service *svc);
 struct usage *usage_find(const struct runtime *rt, uid_t uid);
 /*
  * Counts a service for the user from now on. 0, ENOMEM, or ENOSPC with *why when the

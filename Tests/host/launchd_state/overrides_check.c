@@ -66,6 +66,8 @@ struct lines {
     struct platform platform;
     struct log log;
     int count;
+    int errors; /* of them at the level of errors */
+    char last[LOG_LINE_MAX + 1];
     bool unprintable;
     uint64_t now;
 };
@@ -74,8 +76,10 @@ static void line_write(void *ctx, enum log_level level, const char *line, size_t
 {
     struct lines *lines = ctx;
 
-    (void)level;
     lines->count++;
+    lines->errors += level == LOG_ERROR;
+    memcpy(lines->last, line, length);
+    lines->last[length] = '\0';
     for (size_t i = 0; i < length; i++) {
         lines->unprintable |= line[i] < ' ' || line[i] > '~';
     }
@@ -114,6 +118,18 @@ static void load_error(struct overrides *set, int error)
     lines_init(&lines);
     overrides_loaded(set, &lines.log, NULL, 0, error);
     CHECK_INT(lines.count, error != ENOENT);
+    CHECK_INT(lines.errors, lines.count);
+}
+
+/* What is wrong with the file, and an error that is not 0 when it could not be read. */
+static void check_problem(const struct overrides *set, const char *part, int want)
+{
+    int error = -1;
+    const char *problem = overrides_problem(set, &error);
+
+    CHECK((problem == NULL) == (part == NULL));
+    CHECK(problem == NULL || part == NULL || strstr(problem, part) != NULL);
+    CHECK_INT(error, want);
 }
 
 struct listing {
@@ -206,6 +222,64 @@ static void write_once(struct overrides *set, const struct alloc *mem, bool want
 
 /* ---- the file ---- */
 
+/* The log and overrides_problem say the same, and the log says which file. */
+static void test_problems(void)
+{
+    static const struct {
+        int error;
+        const char *text;
+        const char *part;
+        bool stays; /* the file is there, but nothing brings its labels back */
+    } cases[] = {
+        {ENOENT, NULL, NULL, false},
+        {0, HEAD "<dict><key>a</key><true/></dict>" TAIL, NULL, false},
+        {EPERM, NULL, "it is no regular file", true},
+        {EFBIG, NULL, "it is too large", true},
+        {0, "", "empty input", true},
+        {0, HEAD "<array/>" TAIL, "it is no dictionary", true},
+        {0, HEAD "<dict><key>a</key><integer>1</integer></dict>" TAIL, "entries", true},
+        {EIO, NULL, "could not be read", false},
+        {ELOOP, NULL, "could not be read", false},
+        {ETIMEDOUT, NULL, "could not be read", false},
+    };
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0; i < 2 * sizeof(cases) / sizeof(cases[0]); i++) {
+        struct overrides *set = overrides_create(&mem, i % 2 == 0, 501);
+        const char *text = cases[i / 2].text;
+        const char *part = cases[i / 2].part;
+        int error = cases[i / 2].error;
+        int unread = cases[i / 2].stays || part == NULL ? 0 : error;
+        struct lines lines;
+        char start[80];
+        char name[64];
+
+        lines_init(&lines);
+        check_problem(set, NULL, 0);
+        overrides_loaded(set, &lines.log, (const unsigned char *)text,
+                         text != NULL ? strlen(text) : 0, error);
+        check_problem(set, part, unread);
+        CHECK_INT(lines.count, part != NULL);
+        CHECK_INT(lines.errors, part != NULL);
+        overrides_file_name(set, name);
+        snprintf(start, sizeof(start), "launchd: %s: ", name);
+        CHECK(part == NULL || strncmp(lines.last, start, strlen(start)) == 0);
+        if (unread != 0) {
+            snprintf(start, sizeof(start), "error %d;", error);
+            CHECK(strstr(lines.last, start) != NULL);
+            /* The next try can work. */
+            CHECK_INT(load(set, HEAD "<dict/>" TAIL), 0);
+            check_problem(set, NULL, 0);
+        }
+        CHECK_INT(overrides_set(set, "b", false, NULL), 0);
+        write_once(set, &mem, cases[i / 2].stays, 0);
+        check_problem(set, cases[i / 2].stays ? part : NULL, 0);
+        overrides_destroy(set);
+    }
+    CHECK_INT(memory.live, 0);
+}
+
 static void test_names(void)
 {
     struct memory memory = {0};
@@ -266,7 +340,8 @@ static void test_load(void)
     CHECK_INT(load(set, "rubbish"), 0);
     CHECK_INT(count_labels(set), 3);
     CHECK_INT(overrides_set(set, "B", true, NULL), 0);
-    text = write_start(set, &mem, false);
+    /* The entries of no use are only in the old file. */
+    text = write_start(set, &mem, true);
     CHECK(strstr(text, "<dict>\n"
                        "    <key>B</key>\n    <false/>\n"
                        "    <key>a</key>\n    <false/>\n"
@@ -945,6 +1020,7 @@ static void test_fuzz(void)
 
 void run_overrides_tests(void)
 {
+    test_problems();
     test_names();
     test_load();
     test_damaged();

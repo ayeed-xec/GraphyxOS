@@ -154,6 +154,7 @@ static int command_print_disabled(struct context *c, int argc, char **argv)
     }
     services = value_get_typed(reply, "services", VALUE_DICTIONARY);
     status = services != NULL ? print_disabled_services(c, services) : bad_reply(c);
+    print_state_problem(c, argv[0], reply);
     return finish(c, reply, NULL, status);
 }
 

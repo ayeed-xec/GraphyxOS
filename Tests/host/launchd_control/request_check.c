@@ -182,6 +182,15 @@ static void test_descriptions(void)
         "op", "s", "print", "target", "s", "pid/77");
     ASK(501, 0, "{version:1u error:0 services:{a:false z:true}}", "op", "s", "print-disabled",
         "target", "s", "system");
+    overrides_break(manage_overrides(&w.rt, &w.system), "it is too large", 0);
+    ASK(501, 0, "{version:1u error:0 services:{a:false z:true} problem:\"it is too large\"}", "op",
+        "s", "print-disabled", "target", "s", "system");
+    overrides_break(manage_overrides(&w.rt, &w.system), "it could not be read", 5);
+    ASK(501, 0,
+        "{version:1u error:0 services:{a:false z:true} problem:\"it could not be read\" "
+        "problem_error:5}",
+        "op", "s", "print-disabled", "target", "s", "system");
+    overrides_break(manage_overrides(&w.rt, &w.system), NULL, 0);
     ASK(501, 0, "{version:1u error:0 because:\"(not started)\"}", "op", "s", "blame", "target", "s",
         "system/b");
     ASK(0, 0, "{version:1u error:0 " SYSTEM_LIST "}", "op", "s", "list");
@@ -609,6 +618,8 @@ static void test_short_targets(void)
     ASK(501, 2, OK, "op", "s", "start", "label", "s", "u", "target", "s", "user/501");
     w.gui.ended = true;
     ASK_ERROR(501, 2, MANAGE_NO_DOMAIN, "op", "s", "list");
+    /* The port of an ended domain that is not the caller's shows nothing about it. */
+    ASK(502, 2, "{version:1u error:0 " SYSTEM_LIST "}", "op", "s", "list");
     ASK_ERROR(0, 99, MANAGE_NO_DOMAIN, "op", "s", "list");
     world_end(&w);
 }

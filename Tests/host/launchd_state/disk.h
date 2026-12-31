@@ -19,10 +19,10 @@
 #define DISK_NAMES 32
 #define DISK_BYTES 64
 #define DISK_CHUNKS 10
-#define DISK_CHANGES 6
+#define DISK_CHANGES 8
 #define DISK_FDS 4
 #define DISK_DIRECTORY 1000
-#define DISK_SNAPSHOTS 128
+#define DISK_SNAPSHOTS 640
 #define DISK_OWNER 0
 #define NO_NODE (-1)
 
@@ -74,6 +74,7 @@ struct disk {
     bool ordered;
     bool no_medium; /* sync_medium is not supported and sync is enough */
     bool no_links;
+    const char *busy; /* no rename of or to this name works, as for a mount point */
     struct {
         bool used;
         int node;
@@ -89,6 +90,7 @@ struct disk {
     bool done_also; /* does it and then says it failed */
     int error;
     enum disk_call failed; /* the kind of the last call that failed */
+    unsigned failed_kinds; /* those of all */
     bool no_memory;
     int more; /* what stat says beyond the true size */
     int bad_calls;

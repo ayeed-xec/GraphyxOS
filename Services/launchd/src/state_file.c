@@ -53,8 +53,9 @@ static bool name_valid(const char *name)
 {
     size_t length = strlen(name);
 
-    return length != 0 && length + strlen(NEW_MARK) + DIGITS < NAME_BYTES && name[0] != '.' &&
-           strchr(name, '/') == NULL;
+    /* The longest name made of it is that of rename_damaged. */
+    return length != 0 && length + strlen(DAMAGED_MARK "-") + DIGITS < NAME_BYTES &&
+           name[0] != '.' && strchr(name, '/') == NULL;
 }
 
 /* Who can write in the directory can put any file under the name. */
@@ -140,7 +141,9 @@ static int leftovers_remove(const struct state_files *files, int directory, cons
     return kept == LEFTOVERS_MAX ? last : 0;
 }
 
-static int new_name(const struct state_files *files, const char *name, char out[NAME_BYTES])
+/* name, mark and random digits. */
+static int random_name(const struct state_files *files, const char *name, const char *mark,
+                       char out[NAME_BYTES])
 {
     unsigned char bits[DIGITS / 2];
     size_t length;
@@ -150,7 +153,7 @@ static int new_name(const struct state_files *files, const char *name, char out[
     if (error != 0) {
         return error;
     }
-    length = (size_t)snprintf(out, NAME_BYTES, "%s" NEW_MARK, name);
+    length = (size_t)snprintf(out, NAME_BYTES, "%s%s", name, mark);
     for (size_t i = 0; i < sizeof(bits); i++) {
         length += (size_t)snprintf(out + length, NAME_BYTES - length, "%02x", bits[i]);
     }
@@ -167,6 +170,11 @@ static void forget(const struct state_files *files, int directory, const char *n
 
 /* ---- reading ---- */
 
+/*
+ * The owner and mode of the directory and of the file say who can change them. The number
+ * of links says nothing: link(2) needs no right on the file, and a crash can keep both
+ * names of a rename.
+ */
 static int open_checked(const struct state_files *files, int directory, const char *name,
                         size_t cap, int *fd, struct stat *st)
 {
@@ -237,19 +245,6 @@ int state_file_read(const struct state_files *files, int directory, const char *
     if (error != 0) {
         return error;
     }
-    if (st.st_nlink != 1) {
-        /* A crash can keep both names of a rename. The other one is ours then. */
-        files->close(files->ctx, fd);
-        (void)leftovers_remove(files, directory, name);
-        error = open_checked(files, directory, name, cap, &fd, &st);
-        if (error != 0) {
-            return error;
-        }
-        if (st.st_nlink != 1) {
-            files->close(files->ctx, fd);
-            return EPERM;
-        }
-    }
     buffer = files->allocate(files->ctx, (size_t)st.st_size + 1);
     error = buffer == NULL ? ENOMEM : read_all(files, fd, buffer, (size_t)st.st_size);
     files->close(files->ctx, fd);
@@ -294,7 +289,7 @@ static int new_file(const struct state_files *files, int directory, const char *
     int error = EEXIST;
 
     for (int i = 0; i < TRIES && error == EEXIST; i++) {
-        error = new_name(files, name, out);
+        error = random_name(files, name, NEW_MARK, out);
         if (error == 0) {
             UNINTERRUPTED(error, files->open(files->ctx, directory, out,
                                              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC |
@@ -314,45 +309,63 @@ static int new_file(const struct state_files *files, int directory, const char *
 }
 
 /*
+ * Renames from to the name of the damaged file. An older one goes in the same step. A
+ * directory there, or anything there when from is a directory, is no older one and cannot
+ * be replaced: it moves to a name of its own first.
+ */
+static int rename_damaged(const struct state_files *files, int directory, const char *name,
+                          const char *from)
+{
+    char damaged[NAME_BYTES];
+    char moved[NAME_BYTES];
+    int error;
+
+    snprintf(damaged, sizeof(damaged), "%s" DAMAGED_MARK, name);
+    UNINTERRUPTED(error, files->rename(files->ctx, directory, from, damaged));
+    if (error == EISDIR || error == ENOTDIR || error == ENOTEMPTY || error == EEXIST) {
+        error = random_name(files, name, DAMAGED_MARK "-", moved);
+        if (error == 0) {
+            UNINTERRUPTED(error, files->rename(files->ctx, directory, damaged, moved));
+        }
+        if (error == 0) {
+            UNINTERRUPTED(error, files->rename(files->ctx, directory, from, damaged));
+        }
+    }
+    return error;
+}
+
+/*
  * Gives the damaged file its second name, which is on the disk before the first one
- * is taken away. An older "<name>.damaged" goes in the same step.
+ * is taken away. When no way to keep it works, the save goes on without: what launchctl
+ * was asked for counts more than a file that nobody can use. Fails only when the sync does,
+ * as the one after the save could then return 0 and be wrong.
  */
 static int keep_damaged(const struct state_files *files, int directory, const char *name)
 {
-    char damaged[NAME_BYTES];
     char link[NAME_BYTES];
     int error = EEXIST;
 
-    snprintf(damaged, sizeof(damaged), "%s" DAMAGED_MARK, name);
     for (int i = 0; i < TRIES && error == EEXIST; i++) {
-        error = new_name(files, name, link);
+        error = random_name(files, name, NEW_MARK, link);
         if (error == 0) {
             UNINTERRUPTED(error, files->link(files->ctx, directory, name, link));
         }
     }
-    switch (error) {
-    case 0:
-        UNINTERRUPTED(error, files->rename(files->ctx, directory, link, damaged));
+    if (error == ENOENT) {
+        return 0;
+    }
+    if (error == 0) {
+        error = rename_damaged(files, directory, name, link);
         /* rename(2) does nothing when both are one file, after an earlier try. */
         forget(files, directory, link);
-        break;
-    case ENOENT:
-        return 0;
-    case EPERM:
-    case EMLINK:
-    case ENOSYS:
-#if ENOTSUP != EOPNOTSUPP
-    case ENOTSUP:
-#endif
-    case EOPNOTSUPP:
-        /* A directory, or a file system without links. After a crash here the name can be
-         * missing, which means what the damaged file means: an empty set. */
-        UNINTERRUPTED(error, files->rename(files->ctx, directory, name, damaged));
-        break;
-    default:
-        break;
     }
-    return error != 0 ? error : state_file_sync(files, directory);
+    if (error != 0) {
+        /* A directory, a file system without links, or a disk without room for one. After a
+         * crash here the name can be missing, which means what the damaged file means: an
+         * empty set. */
+        (void)rename_damaged(files, directory, name, name);
+    }
+    return state_file_sync(files, directory);
 }
 
 int state_file_write(const struct state_files *files, int directory, const char *name,

@@ -631,9 +631,10 @@ static pid_t make_noise(void)
     return pid;
 }
 
-static void bootstrap_crowd(void)
+/* bootstrap or bootout: many jobs for each launchctl, as starting it is what takes long. */
+static void command_crowd(char *command)
 {
-    char *arguments[3 + 64 + 1] = {"launchctl", "bootstrap", "system"};
+    char *arguments[3 + 64 + 1] = {"launchctl", command, "system"};
     char paths[64][64];
     char name[32];
     char keys[256];
@@ -663,7 +664,7 @@ static void bootstrap_crowd(void)
         arguments[3 + n] = NULL;
         status = read_and_reap(spawn_piped(LAUNCHCTL, arguments, environ, &from), from, printed,
                                sizeof(printed));
-        check(status == 0, "bootstrap of the crowd: %#x [%.300s]", (unsigned)status, printed);
+        check(status == 0, "%s of the crowd: %#x [%.300s]", command, (unsigned)status, printed);
     }
 }
 
@@ -706,7 +707,7 @@ static void test_crowd(void)
         int floods = runs("flood", NULL, NULL);
 
         begin = now_us();
-        bootstrap_crowd();
+        command_crowd("bootstrap");
         say("times: %d jobs with timers and paths loaded in %llu ms", CROWD,
             (now_us() - begin) / 1000);
         load("noise", "exit",
@@ -729,12 +730,8 @@ static void test_crowd(void)
               errno);
         unload("noise");
         unload("flood");
-        for (int i = 0; i < CROWD; i++) {
-            char name[32];
-
-            snprintf(name, sizeof(name), "crowd%d", i);
-            unload(name);
-        }
+        command_crowd("bootout");
+        mark_done(round == 0 ? "demand-crowd-1" : "demand-crowd-2");
         /* The first round fills the caches of malloc and of the maps. */
         for (int tries = 0; tries < WAIT_SECONDS && !stable; tries++) {
             check(task_usage(launchd, &ports[round], &memory[round]) == 0,
@@ -764,13 +761,18 @@ int main(int argc, char **argv)
     }
     /* A user's jobs write there too. */
     check(mkdir(PLACE, 0755) == 0 && chmod(PLACE, 01777) == 0, "cannot make " PLACE ": %d", errno);
+    /* Each marker shows whoever waits for the end that the test still goes on. */
     test_sockets();
+    mark_done("demand-sockets");
     test_paths();
     test_queue();
+    mark_done("demand-paths");
     test_interval();
     test_activities();
     test_calendar();
+    mark_done("demand-timers");
     test_keep_alive();
+    mark_done("demand-keep-alive");
     test_crowd();
     mark_done("demand");
     check(launchctl("kickstart system/org.graphyx.leave") == 0,

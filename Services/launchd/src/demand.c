@@ -8,6 +8,7 @@
  */
 
 #include "demand.h"
+#include "hash.h"
 
 #include "manage.h"
 #include "platform.h"
@@ -568,7 +569,7 @@ bool demand_ready(const struct service *svc)
 static struct named_job *find_named(const struct demand_engine *engine, uint64_t scope,
                                     const char *label)
 {
-    struct map_node *node = map_first(&engine->names, map_hash_string(scope, label));
+    struct map_node *node = map_first(&engine->names, hash_string(scope, label));
 
     while (node != NULL) {
         struct named_job *job = MAP_ENTRY(node, struct named_job, by_name);
@@ -625,8 +626,7 @@ static int name_job(struct runtime *rt, struct demand *d, const struct condition
         job->scope = domain->scope;
         memcpy(job->label, def->name, size);
         job->enabled = job_enabled(domain_find(domain, def->name));
-        map_insert(&engine->names, &rt->mem, &job->by_name,
-                   map_hash_string(domain->scope, def->name));
+        map_insert(&engine->names, &rt->mem, &job->by_name, hash_string(domain->scope, def->name));
     }
     d->nothers++;
     other->job = job;

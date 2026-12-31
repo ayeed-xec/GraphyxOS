@@ -780,6 +780,8 @@ static int run_print_disabled(struct request *r)
     struct override_list list = {.w = &r->out};
     const struct domain *domain = find_domain(r);
     const struct overrides *set;
+    const char *problem;
+    int error = 0;
 
     if (domain == NULL) {
         return MANAGE_NO_DOMAIN;
@@ -792,6 +794,13 @@ static int run_print_disabled(struct request *r)
     control_close(&r->out);
     if (list.truncated) {
         control_put_bool(&r->out, "truncated", true);
+    }
+    problem = set != NULL ? overrides_problem(set, &error) : NULL;
+    if (problem != NULL) {
+        control_put_string(&r->out, "problem", problem);
+        if (error != 0) {
+            control_put_int64(&r->out, "problem_error", error);
+        }
     }
     return 0;
 }
@@ -840,6 +849,9 @@ static int run_environment(struct request *r)
         error = control_get_string(&r->view, "value", value, size - used) == 0
                     ? environment_set(env, mem, name, value)
                     : fail(r, EINVAL, "\"value\" has to be a string");
+        if (error == E2BIG) {
+            r->reason = "a job of the domain could not start with it";
+        }
     }
     else if (r->op == OP_UNSETENV) {
         error = environment_unset(env, mem, name);
@@ -1250,12 +1262,17 @@ static int short_target(struct request *r)
     if (domain == NULL) {
         return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
     }
+    /* Whose it is comes first: only its user hears that a domain has ended. */
     manage_target_of(domain, &r->target);
     r->target.label[0] = '\0';
     if ((r->target.kind == DOMAIN_USER || r->target.kind == DOMAIN_GUI) && r->in->euid != 0 &&
         r->in->euid != r->target.uid) {
         memset(&r->target, 0, sizeof(r->target));
         r->target.kind = DOMAIN_SYSTEM;
+        return 0;
+    }
+    if (domain->ended) {
+        return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
     }
     return 0;
 }
@@ -1374,6 +1391,7 @@ void control_handle(struct control *control, const struct control_request *reque
     struct request r;
     struct small small;
     struct alloc mem;
+    uid_t before;
     int error;
 
     memset(&r, 0, sizeof(r));
@@ -1396,7 +1414,9 @@ void control_handle(struct control *control, const struct control_request *reque
     }
     mem = entry->large ? r.rt->mem : small_memory(&small);
     begin(&r.out, &mem, 0);
+    before = log_about(&r.rt->log, request->euid);
     error = entry->run(&r);
+    (void)log_about(&r.rt->log, before);
     if (error == ANSWERED_LATER) {
         control_writer_dispose(&r.out);
         return;

@@ -175,6 +175,7 @@ static int begin(struct disk *disk, enum disk_call call, bool *act)
     }
     if (fail) {
         disk->failed = call;
+        disk->failed_kinds |= 1u << call;
     }
     *act = !fail || disk->done_also;
     return fail ? disk->error : 0;
@@ -396,11 +397,28 @@ static int fake_link(void *ctx, int directory, const char *from, const char *to)
     if (disk->no_links) {
         return ENOTSUP;
     }
+    if (node != NO_NODE && S_ISDIR(disk->nodes[node].mode)) {
+        return EPERM;
+    }
     if (node == NO_NODE || disk_find(disk, to) != NO_NODE) {
         return node == NO_NODE ? ENOENT : EEXIST;
     }
     name_change(disk, to, node, ++disk->changes);
     return finish(disk, error);
+}
+
+/* A directory replaces only an empty one, and nothing else replaces a directory. */
+static int replace_error(const struct disk *disk, int node, int old)
+{
+    bool directory = S_ISDIR(disk->nodes[node].mode);
+
+    if (old == NO_NODE || old == node) {
+        return 0;
+    }
+    if (!S_ISDIR(disk->nodes[old].mode)) {
+        return directory ? ENOTDIR : 0;
+    }
+    return !directory ? EISDIR : disk->nodes[old].size != 0 ? ENOTEMPTY : 0;
 }
 
 static int fake_rename(void *ctx, int directory, const char *from, const char *to)
@@ -418,6 +436,12 @@ static int fake_rename(void *ctx, int directory, const char *from, const char *t
     }
     if (node == NO_NODE) {
         return ENOENT;
+    }
+    if (disk->busy != NULL && (strcmp(from, disk->busy) == 0 || strcmp(to, disk->busy) == 0)) {
+        return EBUSY;
+    }
+    if (replace_error(disk, node, disk_find(disk, to)) != 0) {
+        return replace_error(disk, node, disk_find(disk, to));
     }
     if (disk_find(disk, to) != node) {
         disk->changes++;

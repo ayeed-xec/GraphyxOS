@@ -224,6 +224,26 @@ static mach_port_name_t send_register(mach_port_name_t reply, const char *name,
     return dest;
 }
 
+static size_t request_size(mach_msg_id_t id)
+{
+    switch (id) {
+    case 401:
+        return sizeof(__Request__check_in_t);
+    case 403:
+        return sizeof(__Request__look_up_t);
+    case 404:
+        return sizeof(__Request__parent_t);
+    case 405:
+        return sizeof(__Request__swap_integer_t);
+    case 406:
+        return sizeof(__Request__switch_session_t);
+    case 407:
+        return sizeof(__Request__look_up_bundle_t);
+    default:
+        return sizeof(mach_msg_header_t);
+    }
+}
+
 /* A complex message with a bad id must reply MIG_BAD_ID and drop
  * every right it received without walking launchd's stack. */
 static void test_malformed_complex_bad_id(void)
@@ -815,6 +835,31 @@ static void test_registered_name_is_served(void)
     stop_launchd();
 }
 
+/* A right that launchd could not send on is refused before anybody can look it up. */
+static void test_immovable_right_is_refused(void)
+{
+    mach_port_name_t owned;
+    int code = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    for (int i = 0; i < 20; i++) {
+        owned = mk_client_port(MK_IMMOVABLE);
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        check_int(register_port("reg.i", owned, 200), KERN_INVALID_RIGHT, "register refused");
+        check_int(look_up("reg.i", &code), 0, "the name does not exist");
+        check_int(code, BOOTSTRAP_UNKNOWN_SERVICE, "look-up of the refused name");
+        mk_client_destroy_receive(owned);
+    }
+    check_int(mk_guards(), 0, "the kernel had no reason to end launchd");
+    check_int(mk_launchd_right_count(), base_rights, "refused rights released");
+    owned = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    check_int(register_port("reg.i", owned, 200), KERN_SUCCESS, "the name is free");
+    stop_launchd();
+}
+
 /* A job registers a second name for its own service port. launchd's send right
  * for the service has to outlive the alias: it keeps the port's name, and xnu
  * panics when a service port returns to launchd under another one. */
@@ -1142,6 +1187,84 @@ static void test_check_in_then_job_message(void)
     stop_launchd();
 }
 
+/*
+ * A reply right that is no send-once right gets no answer: it can name any port that the
+ * client has a send right to, a kernel object too, and launchd would call that in its own name.
+ */
+static void test_reply_right_is_send_once(void)
+{
+    static const mach_msg_id_t ids[] = {9999, 401, 403, 404, 405, 406, 407, CONTROL_MESSAGE_ID};
+    static const mach_msg_type_name_t rights[] = {MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND};
+    static const enum mk_kind kinds[] = {MK_QUEUE, MK_KERNEL_OBJECT, MK_TIMER};
+    union {
+        mach_msg_header_t head;
+        __Request__look_up_bundle_t largest;
+    } req;
+    mach_port_name_t dest;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        mach_port_name_t port = mk_client_port(kinds[k]);
+        const int before = mk_launchd_right_count();
+
+        check_int(mk_client_make_send(port), KERN_SUCCESS, "a send right to the reply port");
+        for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+            for (size_t r = 0; r < sizeof(rights) / sizeof(rights[0]); r++) {
+                memset(&req, 0, sizeof(req));
+                req.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, rights[r]);
+                req.head.msgh_remote_port = dest;
+                req.head.msgh_local_port = port;
+                req.head.msgh_id = ids[i];
+                req.head.msgh_size = (mach_msg_size_t)request_size(ids[i]);
+                check_int(mk_client_send(dest, port, &req, request_size(ids[i])), 0, "send");
+                wake(boot_token);
+                check_int(mk_client_recv(port, rbuf, sizeof(rbuf), &rsize) != 0, 1,
+                          "a send right gets no answer");
+            }
+        }
+        check_int(mk_guards(), 0, "guards");
+        check_int(mk_kernel_calls(), 0, "calls of kernel objects");
+        check_int(mk_launchd_right_count(), before, "rights after refused replies");
+        mk_client_destroy_receive(port);
+    }
+    stop_launchd();
+}
+
+/* A timer port gives a send-once right too, so the answer itself must not raise the guard. */
+static void test_reply_to_timer_port(void)
+{
+    static const mach_msg_id_t ids[] = {9999, 401, 403, 404, 405, 406, 407};
+    union {
+        mach_msg_header_t head;
+        __Request__look_up_bundle_t largest;
+    } req;
+    mach_port_name_t dest;
+    mach_port_name_t port;
+    int before;
+
+    start_launchd();
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    port = mk_client_port(MK_TIMER);
+    before = mk_launchd_right_count();
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+        memset(&req, 0, sizeof(req));
+        req.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        req.head.msgh_remote_port = dest;
+        req.head.msgh_local_port = port;
+        req.head.msgh_id = ids[i];
+        req.head.msgh_size = (mach_msg_size_t)request_size(ids[i]);
+        check_int(mk_client_send(dest, port, &req, request_size(ids[i])), 0, "send");
+        wake(boot_token);
+    }
+    check_int(mk_guards(), 0, "guards");
+    mk_client_destroy_receive(port);
+    check_int(mk_launchd_right_count(), before, "rights after answers to a timer port");
+    stop_launchd();
+}
+
 /* A deterministic fuzzer sends real complex messages with random
  * ids, sizes, dispositions and descriptor counts through the bootstrap port.
  * Under ASan/UBSan it must not read outside the buffer, crash or leak a
@@ -1446,6 +1569,7 @@ int main(void)
     test_activate_reply();
     test_activate_reply_failure();
     test_registered_name_is_served();
+    test_immovable_right_is_refused();
     test_alias_keeps_service_reachable();
     test_full_reply_queue_releases_right();
     test_unwatched_service_is_refused();
@@ -1457,6 +1581,8 @@ int main(void)
     test_failed_check_in_reply_keeps_child_alive();
     test_clock_changes();
     test_descriptor_ports();
+    test_reply_right_is_send_once();
+    test_reply_to_timer_port();
     test_fuzz_malformed_complex_messages();
 
     endpoint_domain_destroy(dom);

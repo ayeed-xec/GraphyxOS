@@ -399,9 +399,14 @@ boot() {
 		"^control: kickstart -k replaced [0-9]+ by [0-9]+, with the domain's variable\$" \
 		'^control: a setting is on the disk, and one that cannot be is said to be lost$' \
 		"^control: the variables of a user's job reach no program of root\$" \
+		'^control: an agent gets no more processes than a user may have$' \
+		'^control: a set-up that is killed is a failure$' \
 		'^control: every command answers$' \
 		'^control: an ordinary user changes its own domains and no others$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
+		'^control: launchd sends nothing to a port that came as a send right$' \
+		'^control: launchd outlives clients that name a semaphore or a timer$' \
+		'^control: a right that cannot be sent on is refused$' \
 		'^control: times: launchctl print system [0-9]+ us$' \
 		'^control: a domain ends with its agents$' \
 		'^job: stopper running shutdown -h now$'

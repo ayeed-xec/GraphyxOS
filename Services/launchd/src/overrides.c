@@ -15,6 +15,7 @@
 
 #include "overrides.h"
 
+#include "hash.h"
 #include "launchd.h"
 #include "map.h"
 #include "target.h"
@@ -59,6 +60,8 @@ struct overrides {
     uint64_t write_made; /* the running write has the changes up to this one */
     struct waiters next_write;
     struct waiters this_write;
+    const char *problem; /* why labels of the file do not count, or NULL */
+    int problem_error;
 };
 
 static void waiters_add(struct waiters *queue, struct override_waiter *waiter)
@@ -137,15 +140,9 @@ void overrides_destroy(struct overrides *set)
     mem.free(mem.ctx, set);
 }
 
-/* The address of the set keeps users from preparing labels with equal hashes. */
-static uint64_t label_hash(const struct overrides *set, const char *label)
-{
-    return map_hash_string((uint64_t)(uintptr_t)set, label);
-}
-
 static struct entry *find(const struct overrides *set, const char *label)
 {
-    struct map_node *node = map_first(&set->by_label, label_hash(set, label));
+    struct map_node *node = map_first(&set->by_label, hash_string(0, label));
 
     for (; node != NULL; node = map_next(node)) {
         struct entry *entry = MAP_ENTRY(node, struct entry, node);
@@ -185,7 +182,7 @@ static int add(struct overrides *set, const char *label, bool disabled, uint64_t
     memcpy(entry->label, label, length + 1);
     entry->disabled = disabled;
     entry->changed = changed;
-    map_insert(&set->by_label, &set->mem, &entry->node, label_hash(set, label));
+    map_insert(&set->by_label, &set->mem, &entry->node, hash_string(0, label));
     entry->next = set->entries;
     set->entries = entry;
     set->sorted = false;
@@ -259,11 +256,19 @@ static void forget_file(struct overrides *set)
     }
 }
 
+/* Whose lines in the log are about the set: 0 for the system. */
+static uid_t log_uid(const struct overrides *set)
+{
+    return set->system ? 0 : set->owner;
+}
+
 /* False, with nothing taken, when memory runs out. */
 static bool take_file(struct overrides *set, struct log *log, const char *name,
                       const struct plist *file)
 {
-    size_t left_out = 0;
+    const uid_t uid = log_uid(set);
+    size_t no_room = 0;
+    size_t no_use = 0;
 
     for (size_t i = 0; i < file->u.dict.count; i++) {
         const char *label = file->u.dict.keys[i];
@@ -272,10 +277,14 @@ static bool take_file(struct overrides *set, struct log *log, const char *name,
 
         if (!target_label_valid(label)) {
             /* The label is not printed: it can hold anything. */
-            log_message(log, LOG_ERROR, "%s: entry %zu has no valid label, ignored", name, i + 1);
+            log_message_for(log, uid, LOG_ERROR, "%s: entry %zu has no valid label, ignored", name,
+                            i + 1);
+            no_use++;
         }
         else if (value->type != PLIST_BOOL) {
-            log_message(log, LOG_ERROR, "%s: the value of %s is no boolean, ignored", name, label);
+            log_message_for(log, uid, LOG_ERROR, "%s: the value of %s is no boolean, ignored", name,
+                            label);
+            no_use++;
         }
         else if (find(set, label) == NULL) {
             /* A label that is there was set before the file was read, and that is newer. */
@@ -285,12 +294,17 @@ static bool take_file(struct overrides *set, struct log *log, const char *name,
             forget_file(set);
             return false;
         }
-        left_out += error != 0;
+        no_room += error != 0;
     }
-    if (left_out != 0) {
+    if (no_room != 0) {
+        log_message_for(log, uid, LOG_ERROR,
+                        "%s: no room for %zu labels, the next write keeps the old file", name,
+                        no_room);
+    }
+    if (no_room != 0 || no_use != 0) {
         set->set_aside = true;
-        log_message(log, LOG_ERROR, "%s: no room for %zu labels, the next write keeps the old file",
-                    name, left_out);
+        set->problem =
+            no_room != 0 ? "it has more labels than fit" : "it has entries that are of no use";
     }
     return true;
 }
@@ -298,11 +312,26 @@ static bool take_file(struct overrides *set, struct log *log, const char *name,
 /* It could not be read this time. It may be a good one, so no write may take its place. */
 static void not_read(struct overrides *set, struct log *log, const char *name, int error)
 {
-    log_message(log, LOG_ERROR,
-                "%s: not read (error %d), its labels count for nothing until the next change", name,
-                error);
+    log_message_for(log, log_uid(set), LOG_ERROR,
+                    "%s: cannot be read: error %d; what it disables is not disabled, and the next "
+                    "change reads it again",
+                    name, error);
+    set->problem = "it could not be read";
+    set->problem_error = error;
     set->wanted = false;
     waiters_answer(waiters_take(&set->next_write), error);
+}
+
+/* It is there and no set. The next write takes its place and keeps it under another name. */
+static void not_usable(struct overrides *set, struct log *log, const char *name, const char *why)
+{
+    log_message_for(log, log_uid(set), LOG_ERROR,
+                    "%s: cannot be used: %s; what it disables is not disabled, and the next change "
+                    "keeps it as %s.damaged",
+                    name, why, name);
+    set->loaded = true;
+    set->set_aside = true;
+    set->problem = why;
 }
 
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
@@ -310,47 +339,55 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
 {
     const char *why = NULL;
     struct plist *file = NULL;
+    bool taken;
     char name[64];
 
     if (set->loaded) {
         return;
     }
     overrides_file_name(set, name);
-    if (error != 0 && error != ENOENT && error != EPERM && error != EFBIG) {
+    set->problem = NULL;
+    set->problem_error = 0;
+    switch (error) {
+    case 0:
+        break;
+    case ENOENT:
+        set->loaded = true;
+        return;
+    case EPERM:
+        not_usable(set, log, name,
+                   "it is no regular file, or others than root can write it or its directory");
+        return;
+    case EFBIG:
+        not_usable(set, log, name, "it is too large");
+        return;
+    default:
         not_read(set, log, name, error);
         return;
     }
-    if (error == 0) {
-        file = plist_parse(&set->mem, bytes, length, &why);
-        if (file == NULL && why == plist_no_memory) {
-            not_read(set, log, name, ENOMEM);
-            return;
-        }
+    file = plist_parse(&set->mem, bytes, length, &why);
+    if (file == NULL && why == plist_no_memory) {
+        not_read(set, log, name, ENOMEM);
+        return;
     }
-    if (file != NULL && file->type == PLIST_DICT) {
-        bool taken = take_file(set, log, name, file);
-
+    if (file == NULL || file->type != PLIST_DICT) {
+        not_usable(set, log, name, file != NULL ? "it is no dictionary" : why);
         plist_free(&set->mem, file);
-        if (!taken) {
-            not_read(set, log, name, ENOMEM);
-            return;
-        }
-        set->loaded = true;
+        return;
+    }
+    taken = take_file(set, log, name, file);
+    plist_free(&set->mem, file);
+    if (!taken) {
+        not_read(set, log, name, ENOMEM);
         return;
     }
     set->loaded = true;
-    if (error == ENOENT) {
-        return;
-    }
-    if (error != 0) {
-        set->set_aside = true;
-        log_message(log, LOG_ERROR, "%s cannot be used (error %d), no label is set", name, error);
-        return;
-    }
-    set->set_aside = true;
-    log_message(log, LOG_ERROR, "%s cannot be used (%s), no label is set", name,
-                file != NULL ? "no dictionary" : why);
-    plist_free(&set->mem, file);
+}
+
+const char *overrides_problem(const struct overrides *set, int *error)
+{
+    *error = set->problem_error;
+    return set->problem;
 }
 
 bool overrides_were_read(const struct overrides *set)
