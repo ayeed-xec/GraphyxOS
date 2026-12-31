@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOSurface.kext: pixels that processes and drivers share (Docs/design/IOSURFACE.md, ADR-660).
+# Kernel/kext.sh builds it in the gates' xnu step; forge does not build kexts, so state stays
+# incomplete and sources empty, as for xnu (ADR-69).
+name    = "IOSurface"
+layer   = "kernel"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "kext"
+sources = []
