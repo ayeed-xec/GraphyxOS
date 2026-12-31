@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Every reader of keys, signatures and padded blocks in Kernel/libcc_kext on
+# changed input under ASan and UBSan: DER elements, ECDSA signatures, SEC 1 and
+# X9.63 keys, session keys of RFC 6637, PKCS #1, PSS and OAEP blocks, RSA files.
+# What a reader takes is written again and has to be the same bytes.
+name = "libcc_kext_keys_fuzz"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_keys_fuzz: every reading was the one encoding"
+timeout = 900

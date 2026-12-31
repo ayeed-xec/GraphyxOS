@@ -762,24 +762,27 @@ instruction counts and regressions, never as Mac-equivalent times.
 
 ## F1a root design
 
-The settled choices for F1a are recorded as ADR-314 to ADR-328; ADR-327 is a proposal. The concrete points:
+The settled choices for F1a are recorded as ADR-314 to ADR-328. The concrete points:
 
 ### Superclasses and the CoreFoundation bridge
 
-CoreFoundation defines `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber` and
-`__NSCFBoolean`; Foundation defines `NSString`, `NSMutableString`, `NSNumber`. The
-bridged CoreFoundation classes are compiled with `NSObject` (libobjc) as superclass;
-when Foundation is linked, `__CFInitializeObjC` finds `NSMutableString`, `NSString` and
-`NSNumber` with `objc_lookUpClass()` and attaches them with `class_setSuperclass()`
-before any object exists (`__NSCFString : NSMutableString`, `__NSCFConstantString :
+CoreFoundation defines `__NSCFString`, `__NSCFConstantString`, `__NSCFNumber`,
+`__NSCFBoolean` and `__NSCFError`; Foundation defines `NSString`, `NSMutableString`,
+`NSNumber` and `NSError`. CoreFoundation links Foundation upward and names these classes as
+the superclasses of its own (`__NSCFString : NSMutableString`, `__NSCFConstantString :
 __NSCFString`, `NSTaggedPointerString : NSString`, `__NSCFNumber : NSNumber`,
-`__NSCFBoolean : __NSCFNumber`), so the hierarchy is macOS's. CoreFoundation references no Foundation class symbol and has no upward
-dependency on Foundation; with CoreFoundation alone the bridged classes stay
-`NSObject` subclasses and their lifecycle methods CoreFoundation implements directly.
-Foundation must be linked at launch; `dlopen` after startup does not change the
-superclass. No class has a second copy and no living object changes class. The exact
-`__NSCFBoolean` superclass is an open point until the `foundation/classes` probe
-reports `class_getSuperclass()`.
+`__NSCFBoolean : __NSCFNumber`, `__NSCFError : NSError`), so dyld binds them and nothing is
+changed at run time (ADR-327). Every process with CoreFoundation has Foundation: measured on
+macOS 26.3 (arm64) with a C program that links CoreFoundation alone, where Foundation is loaded
+before `main`, a string is `__NSCFString NSMutableString NSString NSObject`, a number
+`__NSCFNumber NSNumber NSValue NSObject`, and they answer `hasPrefix:` and `stringValue`
+(`Tests/probes/results/20261231-25D125-typed.txt`; R84 asks the same on 26.5).
+
+dyld runs CoreFoundation's initializers, and those of a program that links it alone, before
+Foundation's. What Foundation needs before its first use is therefore done by `+initialize`,
+not by an initializer of the library.
+
+The superclass of `__NSCFBoolean` is an assumption until R84 answers.
 
 ### Constant objects
 
@@ -827,14 +830,17 @@ the process and thread numbers in brackets, and the message. The same on 26.5 is
 ### What the Mac answered to the assumptions of F1a
 
 Request R15 asked for the values that the F1a programs mark as assumed. On macOS 26.3
-(O13) these differ from the code on `main`; not every marked value has been compared
-yet. A change of its own has to correct them after the same run on 26.5:
+(O13) these were not what F1a had, and the code and its tests now have the Mac's. The same run
+on 26.5 has to confirm them. Not every marked value has been compared yet.
 
-| Question | macOS 26.3 | F1a |
+| Question | macOS 26.3 | F1a had |
 |---|---|---|
 | `[string hasPrefix:@""]` (`string-empty`) | NO | YES |
 | `[value isEqual:number]`, both holding the int 5 (`value-equal`) | YES; the reverse is NO | NO both ways |
 | Two bytes of UTF-16 without a mark, `NSUnicodeStringEncoding` (`mark case=utf16-none`) | read as big-endian | read in the order of the machine |
+
+`hasSuffix:@""` is now NO too, which is assumed: `CFStringHasSuffix` in the published source says
+so. R15 asks it since.
 
 ## F1c values
 

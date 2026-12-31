@@ -202,17 +202,43 @@ static void data(CFIndex n)
     free(bytes);
 }
 
+static int run(const char *path, char *const arguments[], char *const environment[])
+{
+    pid_t child;
+    int status = 0;
+
+    return posix_spawn(&child, path, NULL, NULL, arguments, environment) == 0 &&
+           waitpid(child, &status, 0) == child && status == 0;
+}
+
+/* A program that uses CoreFoundation alone, from posix_spawn() until it has ended. */
+static void launch(void)
+{
+    /* Static, because a block cannot take an array with it. */
+    static char path[] = "/bin/start", tell[] = "tell";
+    static char *const arguments[] = {path, NULL}, *const telling[] = {path, tell, NULL};
+    static char *const environment[] = {NULL};
+
+    /* The first one also reads the files. */
+    if (!run(path, telling, environment)) {
+        printf("speed: failed: %s\n", path);
+        return;
+    }
+    speed("cf", "launch", 1000, 1, ^{
+      run(path, arguments, environment);
+    });
+}
+
 int main(void)
 {
     char path[] = "/bin/objects";
     char *const arguments[] = {path, NULL}, *const environment[] = {NULL};
-    pid_t child;
-    int status = 0;
 
     for (int fd = 0; fd <= 2; fd++)
         close(fd);
     open("/dev/console", O_RDWR), dup(0), dup(0);
     printf("speed: begin\n");
+    launch();
     make_keys();
     for (int i = 0; i < SIZES; i++) {
         arrays(sizes[i]);
@@ -220,9 +246,7 @@ int main(void)
         sets(sizes[i]);
         data(sizes[i]);
     }
-    if (access(path, X_OK) == 0 &&
-        (posix_spawn(&child, path, NULL, NULL, arguments, environment) != 0 ||
-         waitpid(child, &status, 0) != child || status != 0))
+    if (access(path, X_OK) == 0 && !run(path, arguments, environment))
         printf("speed: failed: %s\n", path);
     printf("speed: end\n");
     return 42;

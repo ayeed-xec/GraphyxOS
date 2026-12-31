@@ -240,12 +240,11 @@ static unsigned char *CopyBytes(NSValue *value, size_t size, unsigned char room[
 
 #pragma mark Comparing
 
-/* A number is equal to numbers only, and says so itself. */
+/* A number with the same type and bytes is equal too, although to the number this is not. */
 - (BOOL)isEqual:(nullable id)object
 {
-    return object == self ||
-           (object != nil && [object isKindOfClass:[NSValue class]] &&
-            ![object isKindOfClass:[NSNumber class]] && [self isEqualToValue:(NSValue *)object]);
+    return object == self || (object != nil && [object isKindOfClass:[NSValue class]] &&
+                              [self isEqualToValue:(NSValue *)object]);
 }
 
 - (BOOL)isEqualToValue:(NSValue *)value

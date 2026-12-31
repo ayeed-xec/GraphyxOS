@@ -115,4 +115,8 @@ void ecdsa_nonce_init(struct ecdsa_nonce *nonce, const struct ccdigest_info *di,
                       const uint8_t *k, const uint8_t *e, const uint8_t *hedge);
 void ecdsa_nonce_next(struct ecdsa_nonce *nonce, size_t bits, uint8_t *out);
 
+/* A full key from its private number, of the curve's size. Of one that is not in
+   range nothing stays in the key. */
+int ccec_set_priv(ccec_const_cp_t cp, const uint8_t *number, ccec_full_ctx_t key);
+
 #endif /* LIBCC_KEXT_ECC_CURVE_H */

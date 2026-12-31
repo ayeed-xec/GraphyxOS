@@ -53,7 +53,7 @@ build()
 		cc_accel_units "$library"
 	)
 	"$@" -std=gnu11 -Wall -Wextra -Werror -Wshadow -I"$library/include" -o "$out" "${units[@]}" \
-		"$library"/src/modes/aes_{core,dispatch,ni}.c "$library/src/mac/hmac.c" \
+		"$library"/src/modes/{aes_core,aes_dispatch,aes_ni,kw}.c "$library/src/mac/hmac.c" \
 		"$library/src/misc/cc_misc.c" "$library/src/cpu/probe.c" \
 		"$root/Tests/host/$suite/check.c" "${openssl[@]}"
 }

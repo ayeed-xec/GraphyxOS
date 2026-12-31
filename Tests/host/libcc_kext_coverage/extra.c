@@ -8,6 +8,7 @@
  * on a broken implementation.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccaes.h>
 #include <corecrypto/ccansikdf.h>
 #include <corecrypto/ccasn1.h>
@@ -869,7 +870,7 @@ static void check_chacha_paths(void)
         struct ccchacha20_ctx unset;
 
         memset(&unset, 0, sizeof(unset));
-        if (ccchacha20_crypt(&unset, 16, buf, out) != -1) {
+        if (ccchacha20_crypt(&unset, 16, buf, out) != CCERR_CALL_SEQUENCE) {
             failures++;
         }
     }
@@ -945,8 +946,9 @@ static void check_rand_and_zp_guards(void)
     }
 
     if (field_init(NULL, m4, sizeof(m4)) != -1 || field_init(&zp, m4, 0) != -1 ||
-        field_init(&zp, m_even, sizeof(m_even)) != -1 ||
-        field_init(&zp, m_one, sizeof(m_one)) != -1 || field_init(&zp, big, sizeof(big)) != -1) {
+        field_init(&zp, m_even, sizeof(m_even)) != CCERR_PARAMETER ||
+        field_init(&zp, m_one, sizeof(m_one)) != CCERR_PARAMETER ||
+        field_init(&zp, big, sizeof(big)) != -1) {
         failures++;
     }
     if (field_init(&zp, m4, sizeof(m4)) != 0) {
@@ -1546,14 +1548,16 @@ static void check_aead_rejection_guards(void)
 
     /* GCM: key length outside {16, 24, 32}, then the IV and AAD state
      * machine, then the finalize tag-size and pointer checks. */
-    if (genc->init(genc, &gctx, 15, key) != -1 || genc->init(genc, &gctx, 15, NULL) != -1 ||
+    if (genc->init(genc, &gctx, 15, key) != CCERR_PARAMETER ||
+        genc->init(genc, &gctx, 15, NULL) != CCERR_PARAMETER ||
         genc->init(genc, &gctx, 32, key) != 0) {
         failures++;
     }
-    if (genc->set_iv(genc, &gctx, 0, iv) != -1 || genc->set_iv(genc, &gctx, 12, NULL) != -1) {
+    if (genc->set_iv(genc, &gctx, 0, iv) != CCERR_PARAMETER ||
+        genc->set_iv(genc, &gctx, 12, NULL) != CCERR_PARAMETER) {
         failures++;
     }
-    if (genc->aad(genc, &gctx, 16, aad) != -1) { /* IV not set yet */
+    if (genc->aad(genc, &gctx, 16, aad) != CCERR_CALL_SEQUENCE) { /* IV not set yet */
         failures++;
     }
     if (genc->set_iv(genc, &gctx, 20, iv) != 0) { /* IV not a whole block: GHASH path */
@@ -1562,48 +1566,55 @@ static void check_aead_rejection_guards(void)
     if (genc->set_iv(genc, &gctx, 32, iv) != 0) { /* two whole blocks: rem == 0 path */
         failures++;
     }
-    if (genc->aad(genc, &gctx, 16, NULL) != -1 || genc->aad(genc, &gctx, 16, aad) != 0 ||
+    if (genc->aad(genc, &gctx, 16, NULL) != CCERR_PARAMETER ||
+        genc->aad(genc, &gctx, 16, aad) != 0 ||
         genc->aad(genc, &gctx, 1, aad) != 0) { /* NULL with a length; AAD accumulates */
         failures++;
     }
-    if (genc->gcm(&gctx, 16, NULL, out) != -1 || genc->gcm(&gctx, 16, in, NULL) != -1 ||
-        genc->gcm(&gctx, 16, in, out) != 0) {
+    if (genc->gcm(&gctx, 16, NULL, out) != CCERR_PARAMETER ||
+        genc->gcm(&gctx, 16, in, NULL) != CCERR_PARAMETER || genc->gcm(&gctx, 16, in, out) != 0) {
         failures++;
     }
-    if (genc->aad(genc, &gctx, 1, aad) != -1) { /* AAD_DONE after crypt flush */
+    if (genc->aad(genc, &gctx, 1, aad) != CCERR_CALL_SEQUENCE) { /* AAD_DONE after crypt flush */
         failures++;
     }
-    if (genc->finalize(genc, &gctx, 17, tag) != -1 || genc->finalize(genc, &gctx, 16, NULL) != -1 ||
+    if (genc->finalize(genc, &gctx, 17, tag) != CCERR_PARAMETER ||
+        genc->finalize(genc, &gctx, 16, NULL) != CCERR_PARAMETER ||
         genc->finalize(genc, &gctx, 0, NULL) != 0) {
         failures++;
     }
-    if (ccgcm_one_shot(genc, 15, key, 12, iv, 0, NULL, 16, in, out, 16, tag) != -1 ||
-        ccgcm_one_shot(genc, 32, key, 0, iv, 0, NULL, 16, in, out, 16, tag) != -1) {
+    if (ccgcm_one_shot(genc, 15, key, 12, iv, 0, NULL, 16, in, out, 16, tag) != CCERR_PARAMETER ||
+        ccgcm_one_shot(genc, 32, key, 0, iv, 0, NULL, 16, in, out, 16, tag) != CCERR_PARAMETER) {
         failures++;
     }
 
     /* ChaCha20-Poly1305: key length, nonce pointer, crypt/finalize ordering
      * and the one-shot wrapper checks. */
-    if (cenc->setkey(cenc, NULL, 32, key) != -1 || cenc->setkey(cenc, &cctx, 31, key) != -1 ||
+    if (cenc->setkey(cenc, NULL, 32, key) != CCERR_PARAMETER ||
+        cenc->setkey(cenc, &cctx, 31, key) != CCERR_PARAMETER ||
         cenc->setkey(cenc, &cctx, 32, key) != 0) {
         failures++;
     }
-    if (cenc->set_iv(cenc, &cctx, NULL) != -1 || cenc->set_iv(cenc, &cctx, nonce) != 0) {
+    if (cenc->set_iv(cenc, &cctx, NULL) != CCERR_PARAMETER ||
+        cenc->set_iv(cenc, &cctx, nonce) != 0) {
         failures++;
     }
-    if (cenc->crypt(cenc, &cctx, 16, NULL, out) != -1) {
+    if (cenc->crypt(cenc, &cctx, 16, NULL, out) != CCERR_PARAMETER) {
         failures++;
     }
-    if (cenc->finalize(cenc, &cctx, 8, tag) != -1 || cenc->finalize(cenc, &cctx, 16, NULL) != -1 ||
+    if (cenc->finalize(cenc, &cctx, 8, tag) != CCERR_PARAMETER ||
+        cenc->finalize(cenc, &cctx, 16, NULL) != CCERR_PARAMETER ||
         cenc->finalize(cenc, &cctx, 16, tag) != 0) {
         failures++;
     }
     if (cenc->setkey(cenc, &cctx, 32, key) != 0 ||
-        cenc->crypt(cenc, &cctx, 16, in, out) != -1) { /* crypt before the nonce */
+        cenc->crypt(cenc, &cctx, 16, in, out) != CCERR_CALL_SEQUENCE) { /* crypt before the nonce */
         failures++;
     }
-    if (ccchacha20poly1305_one_shot(cenc, key, 31, nonce, NULL, 0, in, 16, out, tag, 16) != -1 ||
-        ccchacha20poly1305_one_shot(cenc, key, 32, nonce, NULL, 0, in, 16, out, NULL, 16) != -1) {
+    if (ccchacha20poly1305_one_shot(cenc, key, 31, nonce, NULL, 0, in, 16, out, tag, 16) !=
+            CCERR_PARAMETER ||
+        ccchacha20poly1305_one_shot(cenc, key, 32, nonce, NULL, 0, in, 16, out, NULL, 16) !=
+            CCERR_PARAMETER) {
         failures++;
     }
 }

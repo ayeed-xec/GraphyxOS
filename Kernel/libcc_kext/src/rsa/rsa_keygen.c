@@ -2,7 +2,8 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * RSA key pairs (FIPS 186-5 A.1.3, random probable primes).
+ * RSA key pairs (FIPS 186-5 A.1.3, random probable primes, and the same way for
+ * the lengths it leaves out: below 1024 bits, and odd ones).
  *
  * A candidate is thrown away as soon as something is found against it, and the
  * time shows how many there were and why; of the primes that stay it shows
@@ -46,8 +47,8 @@ static int far_apart(cc_size n, const cc_unit *p, const cc_unit *q, size_t bits,
     return ccn_bitlen(n, difference) > bits - 100 + 1;
 }
 
-/* A prime p of so many bits with gcd(p - 1, e) = 1, away from `other` when that is
-   given. */
+/* A prime p of so many bits with gcd(p - 1, e) = 1, away from `other`, which is
+   as long, if there is one. */
 #define PRIME_WS(_n_) (cczp_nof_n(_n_) + CCPRIME_TEST_WS(_n_))
 static int random_prime(size_t bits, size_t candidates, cc_unit *p, const cc_unit *other,
                         cc_size ne, const cc_unit *e, struct ccrng_state *rng,
@@ -109,7 +110,7 @@ static int random_prime(size_t bits, size_t candidates, cc_unit *p, const cc_uni
 static int try_out(ccrsa_full_ctx_t fk, struct ccrng_state *rng)
 {
     const cc_size n = ccrsa_ctx_n(fk);
-    cc_unit x[CCZP_MAX_N];
+    ccn_ws_decl(n, x);
     int status = ccn_random_below(n, x, ccrsa_ctx_m(fk), rng);
 
     if (status == CCERR_OK) {
@@ -122,11 +123,11 @@ static int try_out(ccrsa_full_ctx_t fk, struct ccrng_state *rng)
 int ccrsa_generate_fips186_key(size_t nbits, ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e,
                                struct ccrng_state *rng, struct ccrng_state *rng_test)
 {
-    /* Of an odd size p gets the bit more, and is then far from q as it is. */
-    const size_t q_bits = nbits / 2;
-    const size_t p_bits = nbits - q_bits;
+    /* An odd length has its odd bit in p. Then p is far above q anyway. */
+    const size_t bits_q = nbits / 2;
+    const size_t bits_p = nbits - bits_q;
     const cc_size n = ccn_nof(nbits);
-    const cc_size np = ccn_nof(p_bits);
+    const cc_size np = ccn_nof(bits_p);
     cc_unit eu[4]; /* 256 bits */
     size_t e_bits;
     int status;
@@ -156,17 +157,17 @@ int ccrsa_generate_fips186_key(size_t nbits, ccrsa_full_ctx_t fk, size_t e_nbyte
         ccn_seti(h, p, 0);
         ccn_seti(h, q, 0);
         do {
-            status = random_prime(p_bits, p_bits * CANDIDATES_PER_BIT_P, p, NULL, 4, eu, rng,
+            status = random_prime(bits_p, bits_p * CANDIDATES_PER_BIT_P, p, NULL, 4, eu, rng,
                                   rng_test, scratch);
             if (status == CCERR_OK) {
-                status = random_prime(q_bits, q_bits * CANDIDATES_PER_BIT_Q, q,
-                                      p_bits == q_bits ? p : NULL, 4, eu, rng, rng_test, scratch);
+                status = random_prime(bits_q, bits_q * CANDIDATES_PER_BIT_Q, q,
+                                      bits_p == bits_q ? p : NULL, 4, eu, rng, rng_test, scratch);
             }
             if (status == CCERR_OK) {
                 status = ccrsa_set_priv(fk, h, p, q, 4, eu, 0, NULL, 0, NULL);
             }
             /* A d of half the length or less happens once in 2^(nbits / 2). */
-        } while (status == CCERR_OK && ccn_bitlen(ccrsa_ctx_n(fk), ccrsa_ctx_d(fk)) <= q_bits);
+        } while (status == CCERR_OK && ccn_bitlen(ccrsa_ctx_n(fk), ccrsa_ctx_d(fk)) <= bits_q);
         if (status == CCERR_OK) {
             status = try_out(fk, rng_test);
         }

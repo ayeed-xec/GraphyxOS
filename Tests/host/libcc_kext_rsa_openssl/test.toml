@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# RSA of Kernel/libcc_kext next to OpenSSL, for twenty-four new keys of 512 to 4096
-# bits: key files byte for byte, keys from their primes and from n, e and d,
-# PKCS #1 v1.5, PSS and OAEP with five digests, each side reading what the other
-# wrote. Damaged files, signatures and ciphertexts, faults in the private
-# operation, wrong lengths and a generator that fails are refused, and refused
-# decryptions write nothing. Accelerated, portable, and with ASan and UBSan.
+# RSA of Kernel/libcc_kext next to OpenSSL, for twenty-three new keys of 512 to
+# 4096 bits and five in keys.h of 4097 to 8192, odd lengths among them: key files
+# byte for byte, keys from their primes and from n, e and d, PKCS #1 v1.5, PSS and
+# OAEP with five digests, each side reading what the other wrote. Damaged files,
+# signatures and ciphertexts, faults in the private operation, wrong lengths and a
+# generator that fails are refused, and refused decryptions write nothing.
+# Accelerated, portable, and with ASan and UBSan.
 name = "libcc_kext_rsa_openssl"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_rsa_openssl: 29274 passed, 0 failed in every lane"
+expect = "libcc_kext_rsa_openssl: 39486 passed, 0 failed in every lane"

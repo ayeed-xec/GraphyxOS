@@ -96,4 +96,9 @@ typedef cccbc_iv *cccbc_iv_t;
 #define ccofb_block_size(_mode_) ((_mode_)->block_size)
 #define cccbc_iv_clear(_size_, _name_) cc_clear((_size_), (_name_))
 
+/* Key, IV, any number of blocks: a NULL iv is one of zeros. Returns 0, or what
+   the mode says of a key it does not take, and then writes nothing. */
+int cccbc_one_shot(const struct ccmode_cbc *mode, size_t key_len, const void *key, const void *iv,
+                   size_t nblocks, const void *in, void *out);
+
 #endif /* _CORECRYPTO_CCMODE_H_ */
