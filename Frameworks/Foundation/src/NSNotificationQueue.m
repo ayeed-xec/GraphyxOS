@@ -73,7 +73,8 @@ static void ProbeCallout(CFRunLoopObserverRef observer, CFRunLoopActivity activi
     (void)info;
 }
 
-static void QueueObserverCallout(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+static void QueueObserverCallout(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
+                                 void *info)
 {
     (void)observer;
     NSNotificationQueue *const queue = (NSNotificationQueue *)info;
@@ -88,8 +89,8 @@ static void QueueObserverCallout(CFRunLoopObserverRef observer, CFRunLoopActivit
 static Boolean ModeIsCommon(CFRunLoopRef runLoop, CFStringRef mode)
 {
     CFRunLoopObserverContext context = {0, NULL, NULL, NULL, NULL};
-    CFRunLoopObserverRef const probe =
-        CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeSources, true, 0, ProbeCallout, &context);
+    CFRunLoopObserverRef const probe = CFRunLoopObserverCreate(
+        kCFAllocatorDefault, kCFRunLoopBeforeSources, true, 0, ProbeCallout, &context);
     if (probe == NULL)
         return false;
     CFRunLoopAddObserver(runLoop, probe, kCFRunLoopCommonModes);
@@ -117,7 +118,8 @@ static CFArrayRef CreateModeArray(NSArray *modes)
     CFIndex const count = (modes == nil) ? 0 : (CFIndex)[modes count];
     if (count == 0)
         return NULL;
-    CFMutableArrayRef const result = CFArrayCreateMutable(kCFAllocatorDefault, count, &kCFTypeArrayCallBacks);
+    CFMutableArrayRef const result =
+        CFArrayCreateMutable(kCFAllocatorDefault, count, &kCFTypeArrayCallBacks);
     if (result == NULL)
         return NULL;
     for (id each in modes) {
@@ -136,7 +138,8 @@ static CFArrayRef CreateModeArray(NSArray *modes)
     return result;
 }
 
-static BOOL EntryAllowsMode(NSNotificationQueueEntry *entry, CFRunLoopRef runLoop, CFStringRef current)
+static BOOL EntryAllowsMode(NSNotificationQueueEntry *entry, CFRunLoopRef runLoop,
+                            CFStringRef current)
 {
     if (current == NULL)
         return NO;
@@ -159,7 +162,8 @@ static unsigned KnownCoalescingMask(NSUInteger mask)
     return (unsigned)(mask & (NSNotificationCoalescingOnName | NSNotificationCoalescingOnSender));
 }
 
-static BOOL EntryMatchesNotification(NSNotificationQueueEntry *entry, NSNotification *notification, unsigned mask)
+static BOOL EntryMatchesNotification(NSNotificationQueueEntry *entry, NSNotification *notification,
+                                     unsigned mask)
 {
     if ((mask & NSNotificationCoalescingOnName) != 0 &&
         ![[entry->_notification name] isEqual:[notification name]])
@@ -222,7 +226,8 @@ static void CreateDefaultQueueKey(void)
         pthread_mutex_init(&_lock, &attributes);
         pthread_mutexattr_destroy(&attributes);
         if (_asapList == nil || _idleList == nil || _schedules == nil)
-            _NSRaise(NSMallocException, @"*** -[NSNotificationQueue initWithNotificationCenter:]: no memory");
+            _NSRaise(NSMallocException,
+                     @"*** -[NSNotificationQueue initWithNotificationCenter:]: no memory");
     }
     return self;
 }
@@ -276,7 +281,8 @@ static void CreateDefaultQueueKey(void)
     if (observer == NULL) {
         CFRunLoopActivity const activity = idle ? kCFRunLoopBeforeWaiting : kCFRunLoopBeforeSources;
         CFRunLoopObserverContext const context = {0, self, QueueRetain, QueueRelease, NULL};
-        observer = CFRunLoopObserverCreate(kCFAllocatorDefault, activity, true, 0, QueueObserverCallout, &context);
+        observer = CFRunLoopObserverCreate(kCFAllocatorDefault, activity, true, 0,
+                                           QueueObserverCallout, &context);
         *registered = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
         if (observer == NULL || *registered == NULL) {
             if (observer != NULL)
@@ -285,7 +291,8 @@ static void CreateDefaultQueueKey(void)
                 CFRelease(*registered);
                 *registered = NULL;
             }
-            _NSRaise(NSMallocException, @"*** -[NSNotificationQueue enqueueNotification:]: no memory");
+            _NSRaise(NSMallocException,
+                     @"*** -[NSNotificationQueue enqueueNotification:]: no memory");
         }
         if (idle)
             schedule->_idleObserver = observer;
@@ -315,8 +322,9 @@ static void CreateDefaultQueueKey(void)
         if (schedule->_idleObserver != NULL) {
             CFIndex const count = CFArrayGetCount(schedule->_idleModes);
             for (CFIndex i = 0; i < count; i++)
-                CFRunLoopRemoveObserver(schedule->_runLoop, schedule->_idleObserver,
-                                        (CFStringRef)CFArrayGetValueAtIndex(schedule->_idleModes, i));
+                CFRunLoopRemoveObserver(
+                    schedule->_runLoop, schedule->_idleObserver,
+                    (CFStringRef)CFArrayGetValueAtIndex(schedule->_idleModes, i));
             schedule->_idleObserver = NULL;
             CFRelease(schedule->_idleModes);
             schedule->_idleModes = NULL;
@@ -324,8 +332,9 @@ static void CreateDefaultQueueKey(void)
         if (schedule->_asapObserver != NULL) {
             CFIndex const count = CFArrayGetCount(schedule->_asapModes);
             for (CFIndex i = 0; i < count; i++)
-                CFRunLoopRemoveObserver(schedule->_runLoop, schedule->_asapObserver,
-                                        (CFStringRef)CFArrayGetValueAtIndex(schedule->_asapModes, i));
+                CFRunLoopRemoveObserver(
+                    schedule->_runLoop, schedule->_asapObserver,
+                    (CFStringRef)CFArrayGetValueAtIndex(schedule->_asapModes, i));
             schedule->_asapObserver = NULL;
             CFRelease(schedule->_asapModes);
             schedule->_asapModes = NULL;
@@ -383,7 +392,9 @@ static void CreateDefaultQueueKey(void)
 }
 
 /* Removes the waiting notifications that match, except `keep`. The lock is held. */
-- (void)removeMatchesLocked:(NSNotification *)notification mask:(unsigned)mask except:(NSNotificationQueueEntry *)keep
+- (void)removeMatchesLocked:(NSNotification *)notification
+                       mask:(unsigned)mask
+                     except:(NSNotificationQueueEntry *)keep
 {
     NSMutableArray *const lists[2] = {_asapList, _idleList};
     for (int l = 0; l < 2; l++) {
@@ -405,7 +416,9 @@ static void CreateDefaultQueueKey(void)
     if (mask != 0) {
         /* A notification posted soon replaces waiting idle matches; otherwise the oldest match
            stays, the new notification and the newer matches are dropped. */
-        NSNotificationQueueEntry *keep = [self firstMatchLocked:notification mask:mask inList:_asapList];
+        NSNotificationQueueEntry *keep = [self firstMatchLocked:notification
+                                                           mask:mask
+                                                         inList:_asapList];
         if (keep == nil && idle)
             keep = [self firstMatchLocked:notification mask:mask inList:_idleList];
         if (keep != nil) {
@@ -457,8 +470,12 @@ static void CreateDefaultQueueKey(void)
     CFArrayRef const modeArray = CreateModeArray(modes);
     [self lock];
     @try {
-        [self enqueueLocked:notification modes:modeArray idle:(postingStyle == NSPostWhenIdle) mask:mask];
-    } @catch (NSException *exception) {
+        [self enqueueLocked:notification
+                      modes:modeArray
+                       idle:(postingStyle == NSPostWhenIdle)
+                       mask:mask];
+    }
+    @catch (NSException *exception) {
         [self unlock];
         if (modeArray != NULL)
             CFRelease(modeArray);

@@ -999,8 +999,8 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     if (data == NULL)
         abort();
     parse_top_type(&ps, &data->ret, true);
-    data->oneway = data->ret.code == 'v' && data->ret.nmods > 0 &&
-                   strchr(data->ret.mods, 'V') != NULL;
+    data->oneway =
+        data->ret.code == 'v' && data->ret.nmods > 0 && strchr(data->ret.mods, 'V') != NULL;
     while (*ps.p != '\0') {
         while (is_digit(*ps.p) || (*ps.p == '+' && is_digit(ps.p[1]))) {
             if (*ps.p == '+')
@@ -1091,8 +1091,7 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     if (object == nil || ![object isKindOfClass:[NSMethodSignature class]])
         return NO;
     const NSMethodSignature *const other = object;
-    if (!types_equal(&_data->ret, &other->_data->ret) ||
-        _data->count != other->_data->count)
+    if (!types_equal(&_data->ret, &other->_data->ret) || _data->count != other->_data->count)
         return NO;
     for (size_t i = 0; i < _data->count; i++) {
         if (!types_equal(&_data->args[i], &other->_data->args[i]))
@@ -1128,10 +1127,10 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
    the value uses), for scalars. */
 - (void)_appendType:(const struct sig_type *)type
               place:(struct sig_place)place
-        memoryOffset:(size_t)memoryOffset
+       memoryOffset:(size_t)memoryOffset
               frame:(long)frameOffset
              indent:(size_t)indent
-              to:(NSMutableString *)text
+                 to:(NSMutableString *)text
 {
     NSString *const pad = [@"" stringByPaddingToLength:indent withString:@" " startingAtIndex:0];
 
@@ -1192,13 +1191,12 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
                 break;
             }
         }
-        [text appendFormat:@"%@modifiers {%@}\n", pad,
-                           [modifiers componentsJoinedByString:@", "]];
+        [text appendFormat:@"%@modifiers {%@}\n", pad, [modifiers componentsJoinedByString:@", "]];
     }
-    [text appendFormat:@"%@frame {offset = %ld, offset adjust = 0, size = %ld, size adjust = %ld}\n",
-                       pad, place.offset, place.size, place.adjust];
-    [text appendFormat:@"%@memory {offset = %zu, size = %zu}\n", pad, memoryOffset,
-                       type->size];
+    [text
+        appendFormat:@"%@frame {offset = %ld, offset adjust = 0, size = %ld, size adjust = %ld}\n",
+                     pad, place.offset, place.size, place.adjust];
+    [text appendFormat:@"%@memory {offset = %zu, size = %zu}\n", pad, memoryOffset, type->size];
     if (type->class_name != NULL)
         [text appendFormat:@"%@    class '%s'\n", pad, type->class_name];
 
@@ -1224,10 +1222,10 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
             child.on_stack = false;
             [self _appendType:field
                         place:child
-                  memoryOffset:memoryOffset + type->field_offsets[i]
-                          frame:frameOffset
-                        indent:indent + 4
-                            to:text];
+                 memoryOffset:memoryOffset + type->field_offsets[i]
+                        frame:frameOffset
+                       indent:indent + 4
+                           to:text];
         }
     }
 }
@@ -1243,12 +1241,7 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     [text appendFormat:@"    is special struct return? %@\n", special ? @"YES" : @"NO"];
 
     [text appendString:@"    return value: -------- -------- -------- --------\n"];
-    [self _appendType:&_data->ret
-                place:_data->ret_place
-          memoryOffset:0
-                frame:0
-               indent:8
-                   to:text];
+    [self _appendType:&_data->ret place:_data->ret_place memoryOffset:0 frame:0 indent:8 to:text];
     int gpr = 0;
     int fpr = 0;
     size_t stack = 0;
@@ -1256,12 +1249,7 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
         struct sig_place const place = place_argument(&_data->args[i], &gpr, &fpr, &stack);
         [text appendFormat:@"    argument %lu: -------- -------- -------- --------\n",
                            (unsigned long)i];
-        [self _appendType:&_data->args[i]
-                    place:place
-              memoryOffset:0
-                    frame:0
-                   indent:8
-                       to:text];
+        [self _appendType:&_data->args[i] place:place memoryOffset:0 frame:0 indent:8 to:text];
     }
     return text;
 }
