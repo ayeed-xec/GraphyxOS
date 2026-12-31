@@ -819,8 +819,9 @@ static void test_activities(void)
     for (int i = 0; i < 3; i++) {
         ASK_ERROR(501, 0, 0, SET, "unsupported", "u", UINT64_MAX);
     }
-    CHECK_INT(w.f.nlogs, 5);
+    CHECK_INT(w.f.nlogs, 6);
     CHECK_INT(fake_log_count_with(&w.f, "activity due: RequireScreenSleep: not supported"), 1);
+    CHECK_INT(fake_log_count_with(&w.f, "activity due: Priority: not supported"), 1);
     world_end(&w);
 }
 
