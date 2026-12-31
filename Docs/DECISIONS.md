@@ -5859,6 +5859,66 @@ changes no state. Every other `swap_integer` key or direction and every
 performing the action. A later phase that implements a key replaces that error
 with the action and its test.
 
+### ADR-257 — A client's private services live in a domain keyed by pid and pid version
+
+**Accepted.** The first look-up of a bundled XPC service creates a domain for the calling
+process. Its key is the pid and the pid version of the kernel's audit token, so a pid that is
+used again never reaches the domain of the process before it. launchd watches the client with a
+process event on a kqueue of its own; the domain, its names and its services end with the client.
+Only the client itself can look a private name up. A privileged look-up never sees private names.
+
+*Alternatives.* A bootstrap port for each client would make the port the key, but a port can be
+sent to another process and then the domain with it. Waiting for the client's rights to die says
+when it dropped a right, not when it ended.
+
+### ADR-258 — launchd opens no file for a client; xpcproxy checks the bundle
+
+**Accepted.** libxpc in the client finds the bundle and names its path. launchd notes the path and
+passes it to `xpcproxy`, which takes on the client's rights, checks that the bundle belongs to the
+client's program or to a framework of the system, and reads the `Info.plist`. A wrong path or name
+costs the client its own service and nobody else anything.
+
+What was checked is executed by path, because xnu starts programs by path only. So the check covers
+every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
+may be able to rename one. A bundle in a directory that any user can write is refused.
+A client that changed its ids may be a set-user-ID or set-group-ID program that a user linked into
+a bundle of their own, so for it everything has to belong to root.
+
+xpcproxy runs with the client's rights, so the client's user can stop it, and it then keeps the
+descriptor with which it reports to launchd. No more than 16 programs of one user are being set up at
+a time; the next ones wait, and only for that user. A deadline would also end a job that rightly
+waits for a FIFO.
+
+*Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
+every user, into process 1. Believing what the client says about the bundle would let any program
+run the service of another one, with whatever rights that service has later.
+
+### ADR-259 — One instance for each client; keys that need other domains are refused
+
+**Accepted.** `ServiceType` `Application` is supported. `User` and `System` name one instance for
+many clients. Running one for each client instead would break what such a service promises, so the
+bundle is refused with a log line until the domain for it exists.
+
+### ADR-260 — An XPC service may start five times in one ThrottleInterval
+
+**Accepted.** A job of a property list starts once in `ThrottleInterval`, as `launchd.plist(5)`
+says. An XPC service crashes because of what one client sent, and that client's next message should
+not wait ten seconds, so the first five starts in an interval are immediate. The number is ours;
+the probe R26 measures what macOS does.
+
+### ADR-261 — `xpc_main` finds its name in XPC_SERVICE_NAME and never runs unnamed
+
+**Accepted.** launchd sets `XPC_SERVICE_NAME` for every job. `xpc_main` checks that name in and
+aborts with a message when there is none or launchd refuses it. An anonymous listener, which it
+made before, can never have a peer: the program would run for ever and serve nobody.
+
+### ADR-262 — launchd's indexes and timers live inside the objects
+
+**Accepted.** With a domain for each client there can be thousands of names, and process 1 may not
+walk them for each event. Names, ports, processes and services are in hash tables and deadlines in
+a pairing heap, all with their nodes inside the objects. Entering one allocates nothing and cannot
+fail; a table that cannot grow has longer chains until it can.
+
 ### ADR-273 — Components are built with `-Os` unless they say otherwise
 
 **Accepted (2026-12-29).**
@@ -9122,3 +9182,80 @@ Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Int
 *Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
 the device can read a buffer half drawn. *Alternative considered.* The names of
 `IOMobileFramebuffer`: private, and only known from disassembly.
+
+### ADR-620 — A vendored file without a licence notice needs a licence file or a review
+
+**Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the
+prohibited ones. It says nothing about a file that has none, and a file without a grant may
+not be safe to copy. `Tools/ci/check-licence-notices.sh` closes that gap in about three
+seconds, over every tree of VENDORS that is in the repository:
+
+- *Notice.* A source file without a licence notice is accepted when its tree has a licence
+  file at the root. In the 19 trees without one, a line of `Tools/ci/licence-notices.txt`
+  must name the file, or its directory and the number of such files.
+- *A licence file further down* covers nothing by itself. A line says that it was read and
+  which directory it covers.
+- *Wording.* A file that calls itself confidential, proprietary or an unpublished work, or
+  that limits its use to an agreement, needs a reviewed line even under a licence file and
+  even beside a notice. The line pins the file's sha256.
+- *Old and new notice in one file.* NeXT's sentence "The NEXTSTEP Software License Agreement
+  specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
+  owns what NeXT owned and published the file under the later notice.
+- A line pins what was read: the licence file, or the files it accepts, by sha256. A file
+  that is added, changed or removed fails the gate. Only a `licence` line lets files be
+  added, below the directory that its licence file covers.
+- A source file is known by its extension, in either case, or by `#!` when it has none.
+- *CMU and OSF.* Twenty files of xnu's build say "The CMU software License Agreement
+  specifies the terms and conditions for use and redistribution", and
+  `osfmk/conf/copyright.osf` is a notice of the OSF Research Institute for research and
+  internal use. xnu has Apple's licence at its root, CMU's later free grant is in
+  `osfmk/conf/copyright.cmu`, and the owner decided to keep xnu as Apple publishes it. Each
+  of the files has a reviewed line.
+- *Baseline.* 1,183 files without a notice were in 16 of those trees before the gate. The
+  owner decided to keep them, with Apple's own publication of the projects and their use in
+  other products as the reason. `Tools/ci/licence-baseline.txt` names each of them by tree.
+  That is a decision and not a finding: most are probably covered by the licence of their
+  project, and nothing in them says so. The baseline does not cover wording.
+
+A notice is recognised by the words that grant something. A copyright line, "All rights
+reserved" and the name of a licence in `VENDORS` are not a grant.
+
+*Risk.* The words are a list, and a notice in other words is reported although it is good;
+that costs a review, not a mistake. Limiting words that are not on the list are missed, and
+so is a sentence that denies a licence it names. Archives are not unpacked. A root licence file covers files that say "All rights
+reserved" and nothing else, because Apple put it there for the project; what such a file is
+used for is still a decision of its own.
+
+*Alternative considered.* The number of files without a notice for each tree. It is one line
+a tree, and nobody would read the files.
+
+### ADR-621 — 159 files with terms we cannot meet are removed
+
+**Accepted.** The first run of the licence notice gate found 109 files whose own text limits
+their use. They and the files that came with them, 159 in all, are pruned.
+
+- *FEE, 150 files* (`Security/OSX/libsecurity_cryptkit/lib` and its copy
+  `OSX/include/security_cryptkit`). Use is subject to a signed evaluation agreement, and the
+  README puts the accompanying files under it as well. Four files in each directory carry the
+  APSL notice and stay: `CryptKitDER` and `HmacSha1Legacy`.
+- *Seven profiles* in the tests of `si-27-cms-parse`: "Apple Confidential Profile. Do not
+  distribute." When that test runs here, it gets samples of our own.
+- *`adv_cmds/cap_mkdb/cap_mkdb.c`*: its licence is a reference to the NEXTSTEP Software
+  License Agreement. FreeBSD has the command, if it is needed.
+- *`xnu/tools/lldbmacros/sysregdoc/AArch64-esr_el1.xml`*: a text of Arm, to be passed on only
+  under an agreement with Arm. The debugger macros install it, so a patch takes it out, and
+  `decode_sysreg` says that it has no description of the register.
+
+The CSP of Security (`libsecurity_apple_csp`) uses FEE only where `CRYPTKIT_CSP_ENABLE` is
+defined: `AppleCSP`, `MacContext`, `deriveKey`, `miscAlgFactory`, the `FEE*` files and
+`cryptkitcsp` were read for it, and `libsecurity_sd_cspdl` and `libsecurity_apple_cspdl` have
+their use inside `#if 0`. A later build leaves the switch off. That has a cost: ECDSA and ECDH
+of the CSP are inside the switch as well, so a build of the CSP has to take them from
+corecrypto's public interface or do without. The history of the repository still holds the
+files.
+
+`OSX/libsecurity_comcryption` was looked at and stays. The README of the CSP lists Apple
+Secure Compression among the algorithms that are not published, but its files are here and
+`comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
+`OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
+not compile by themselves.

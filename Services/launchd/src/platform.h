@@ -20,6 +20,7 @@ enum wake {
     WAKE_TIMER = 1u << 2,
     WAKE_SOCKET = 1u << 3,
     WAKE_MESSAGE = 1u << 4,
+    WAKE_CLIENT = 1u << 5, /* a watched client ended */
 };
 
 /* A bootstrap port handle. 0 is none. The backend owns the real right. */
@@ -55,6 +56,13 @@ struct dir_entry {
 };
 
 struct endpoint_domain;
+
+/* Why xpcproxy could not start a job. */
+struct spawn_failure {
+    const char *step; /* a static name */
+    int error;
+    char reason[80]; /* empty when there is none */
+};
 
 struct platform {
     void *ctx;
@@ -109,11 +117,16 @@ struct platform {
 
     /*
      * Called for every reaped pid before the exit is delivered. Returns 1
-     * when xpcproxy reported a setup failure before exec, with the step name
-     * and errno in *step and *error; 0 when the job itself ran (or the pid is
-     * unknown). Closes the job's setup channel either way.
+     * and fills in *failure when xpcproxy reported a setup failure before exec;
+     * 0 when the job itself ran (or the pid is unknown). Closes the job's setup
+     * channel either way.
      */
-    int (*spawn_failure)(void *ctx, pid_t pid, const char **step, int *error);
+    int (*spawn_failure)(void *ctx, pid_t pid, struct spawn_failure *failure);
+    /*
+     * Gives a job whose program runs now (1), once for each start, or none (0). A
+     * job that ends first may never come. NULL: a job counts as set up at once.
+     */
+    int (*next_set_up)(void *ctx, pid_t *pid);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */
@@ -168,6 +181,18 @@ struct platform {
     int (*next_bootstrap_event)(void *ctx, struct bootstrap_event *event);
     /* Binds the domain that owns the service ports; NULL on shutdown. */
     void (*bootstrap_attach)(void *ctx, struct endpoint_domain *domain);
+    /*
+     * Watches a client that is no child of launchd until it exits or calls
+     * exec, and fills in groups, ngroups and changed_ids. Returns ESRCH, and watches
+     * nothing, unless the process with client->pid has client->pid_version
+     * after the watch was set. next_client_end gives the pid of one watched
+     * client that ended (1), or none (0); its watch is gone with it.
+     */
+    int (*client_watch)(void *ctx, struct client *client);
+    void (*client_unwatch)(void *ctx, pid_t pid);
+    int (*next_client_end)(void *ctx, pid_t *pid);
+    /* How many processes the kernel lets one user have; 0 when it does not say. */
+    unsigned (*user_process_limit)(void *ctx);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

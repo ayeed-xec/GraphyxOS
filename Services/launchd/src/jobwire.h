@@ -21,6 +21,7 @@
 #define JOBWIRE_MAX_STRING 65536u
 #define JOBWIRE_MAX_ARGS 256u
 #define JOBWIRE_MAX_ENV 512u
+#define JOBWIRE_MAX_GROUPS 16u
 #define JOBWIRE_FAIL_PREFIX "JOBFAIL "
 
 struct jobwire_alloc {
@@ -65,6 +66,19 @@ struct jobwire_spec {
     uint32_t gid;
     bool init_groups;
     const char *user_name;
+    /* The exact supplementary groups; with groups_set, init_groups is not used. */
+    bool groups_set;
+    const uint32_t *groups;
+    size_t ngroups;
+    /*
+     * An XPC service (Docs/spec/launchd.md, "Checks of xpcproxy"): the bundle
+     * and the service's name instead of program and argv, the audit token of
+     * the client it runs for, and whether that client changed its ids.
+     */
+    const char *bundle_path;
+    const char *service_name;
+    uint32_t client_token[8];
+    bool client_changed_ids;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
@@ -86,6 +100,8 @@ enum jobwire_step {
     JOBWIRE_STEP_STDERR,
     JOBWIRE_STEP_GROUPS,
     JOBWIRE_STEP_USER,
+    JOBWIRE_STEP_BUNDLE,  /* the bundle was refused */
+    JOBWIRE_STEP_SESSION, /* the audit session */
     JOBWIRE_STEP_EXEC,
 };
 
@@ -113,10 +129,17 @@ int jobwire_write_all(int fd, const unsigned char *bytes, size_t length);
  */
 int jobwire_write_deadline(int fd, const unsigned char *bytes, size_t length, int timeout_ms);
 
-/* The failure record is one line: "JOBFAIL <step> <errno>\n". Both return 0
- * on success; format returns the length or -1, parse returns 0 or -1. */
-int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity);
+#define JOBWIRE_REASON_MAX 80   /* with the NUL; a longer reason is cut */
+#define JOBWIRE_FAILURE_MAX 128 /* the longest record, with a NUL */
+
+/*
+ * The failure record is one line, "JOBFAIL <step> <errno>[ <reason>]\n", the
+ * reason in printable ASCII. reason may be NULL. Returns the length or -1.
+ */
+int jobwire_format_failure(enum jobwire_step step, int error, const char *reason, char *buffer,
+                           size_t capacity);
+/* Returns 0 or -1; reason is empty when the record has none. */
 int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
-                          int *error);
+                          int *error, char reason[JOBWIRE_REASON_MAX]);
 
 #endif

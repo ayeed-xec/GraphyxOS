@@ -14,6 +14,9 @@
   osfmk/corecrypto and osfmk/arm64/corecrypto included: their notice is
   Apple's Internal Use License, which forbids redistribution (ADR-12, ADR-161).
   Kernel/libcc_kext is our own implementation of what the kernel calls
+* Pruned (ADR-621): tools/lldbmacros/sysregdoc/AArch64-esr_el1.xml, a text of Arm that may be
+  passed on only under an agreement with Arm. The patch
+  lldbmacros-without-arm-register-text takes it out of the debugger macros
 * License: APSL-2.0 (APPLE_LICENSE; the files that carry another licence
   header are fingerprinted in Tools/ci/vendored-licenses.txt)
 * Local patches: Manifests/xnu/patches (the series is applied by patchseries to the

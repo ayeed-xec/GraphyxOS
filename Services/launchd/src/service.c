@@ -12,6 +12,7 @@
 #include "platform.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 static const char *state_names[] = {
@@ -104,6 +105,7 @@ void definition_free(const struct alloc *mem, struct definition *def)
     mem->free(mem->ctx, def->stdout_path);
     mem->free(mem->ctx, def->stderr_path);
     mem->free(mem->ctx, def->mach_services);
+    mem->free(mem->ctx, def->bundle_path);
     memset(def, 0, sizeof(*def));
 }
 
@@ -717,12 +719,12 @@ void service_init(struct service *service, struct definition *def)
 
 static bool disabled_now(const struct service *svc)
 {
-    return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override;
+    return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override || svc->refused;
 }
 
 static bool wanted(const struct service *svc)
 {
-    return svc->pending_start || svc->def.keep_alive || svc->keep_alive_demand;
+    return svc->pending_start || svc->demand || svc->def.keep_alive || svc->keep_alive_demand;
 }
 
 static uint32_t enter_waiting(struct service *svc, struct log *log)
@@ -739,11 +741,37 @@ static uint32_t settle_idle(struct service *svc)
 {
     svc->state = disabled_now(svc) ? STATE_DISABLED : STATE_LOADED;
     svc->pending_start = false;
+    svc->demand = false;
     svc->spawn_deferred = false;
     svc->killed_by_us = false;
     svc->stop_requested = false;
     svc->ignore_logged = false;
     return ACT_CANCEL_TIMERS;
+}
+
+/*
+ * When the job may start again. One with a burst counts its starts since the
+ * first of them: they are free until the burst is used up, and the next one
+ * waits until ThrottleInterval has passed since that first one.
+ */
+static uint64_t next_start_ms(const struct service *svc)
+{
+    if (svc->def.start_burst <= 1) {
+        return svc->last_start_ms + svc->def.throttle_ms;
+    }
+    return svc->burst_starts < svc->def.start_burst ? 0
+                                                    : svc->burst_start_ms + svc->def.throttle_ms;
+}
+
+static void count_start(struct service *svc, uint64_t now_ms)
+{
+    if (!svc->started || now_ms >= svc->burst_start_ms + svc->def.throttle_ms) {
+        svc->burst_start_ms = now_ms;
+        svc->burst_starts = 0;
+    }
+    if (svc->burst_starts < UINT_MAX) {
+        svc->burst_starts++;
+    }
 }
 
 static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct log *log)
@@ -756,8 +784,8 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     if (!wanted(svc)) {
         return settle_idle(svc);
     }
-    deadline = svc->last_start_ms + svc->def.throttle_ms;
-    if (now_ms >= deadline || svc->def.throttle_ms == 0) {
+    deadline = next_start_ms(svc);
+    if (!svc->started || now_ms >= deadline) {
         return enter_waiting(svc, log);
     }
     svc->state = STATE_THROTTLED;
@@ -771,8 +799,12 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
 static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bool remove_after,
                              struct log *log)
 {
+    count_start(svc, now_ms);
     svc->pid = pid;
+    svc->set_up = false;
     svc->pgid = pid;
+    svc->started = true;
+    svc->demand = false;
     svc->last_start_ms = now_ms;
     svc->run_started_ms = now_ms;
     svc->killed_by_us = false;
@@ -805,6 +837,16 @@ static uint32_t handle_spawn_ok(struct service *svc, const struct event_arg *arg
     return ACT_NONE;
 }
 
+/*
+ * What may be there again the next time; every other error of a bundle is an
+ * answer. EPIPE: something ended xpcproxy before it looked at the bundle.
+ */
+static bool is_shortage(int error)
+{
+    return error == ENOMEM || error == EAGAIN || error == EMFILE || error == ENFILE ||
+           error == EPIPE;
+}
+
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool async = svc->state == STATE_RUNNING || svc->state == STATE_EXITING;
@@ -815,11 +857,20 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
         return ACT_NONE;
     }
     if (arg->spawn_step != NULL) {
-        log_message(log, LOG_ERROR, "%s: setup failed at %s: %d", svc->def.label, arg->spawn_step,
-                    arg->error);
+        bool explained = arg->spawn_reason != NULL && arg->spawn_reason[0] != '\0';
+        /* Nobody wants the job any more, or the client of the service has ended. */
+        bool late = (was_exiting && svc->remove_requested) ||
+                    (svc->def.bundle_path != NULL && arg->error == ESRCH);
+
+        log_message(log, late ? LOG_INFO : LOG_ERROR, "%s: setup failed at %s: %d%s%s%s",
+                    svc->def.label, arg->spawn_step, arg->error, explained ? " (" : "",
+                    explained ? arg->spawn_reason : "", explained ? ")" : "");
     }
     else {
         log_message(log, LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);
+    }
+    if (svc->def.bundle_path != NULL && arg->spawn_step != NULL && !is_shortage(arg->error)) {
+        svc->refused = true;
     }
     if (async) {
         bool remove = was_exiting && svc->remove_requested;
@@ -849,7 +900,10 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
 
         svc->state = STATE_THROTTLED;
         svc->throttle_deadline_ms = deadline;
+        svc->started = true;
         svc->last_start_ms = arg->now_ms;
+        svc->burst_start_ms = arg->now_ms;
+        svc->burst_starts = svc->def.start_burst;
         svc->ignore_logged = false;
         return ACT_ARM_THROTTLE | ACT_CANCEL_TIMERS;
     }
@@ -982,21 +1036,41 @@ static uint32_t handle_remove(struct service *svc, const struct event_arg *arg, 
     return ACT_NONE;
 }
 
-static uint32_t handle_demand(struct service *svc, enum event event, struct log *log)
+/*
+ * Something waits for the job: a message on one of its ports, a connection, a
+ * changed path, a due timer. The first start is immediate; a later one obeys
+ * ThrottleInterval, so a job that dies before it takes the message cannot make
+ * launchd spin. What stays true until the job runs is remembered as demand, so
+ * that a failed spawn or a disabled job does not lose it.
+ */
+static uint32_t handle_demand(struct service *svc, enum event event, const struct event_arg *arg,
+                              struct log *log)
 {
+    bool lasting = event != EV_TIMER;
+
+    if (svc->spent) {
+        set_ignored(svc, event, log);
+        return ACT_NONE;
+    }
     switch (svc->state) {
     case STATE_LOADED:
-        return enter_waiting(svc, log);
+        svc->pending_start = true;
+        svc->demand = lasting;
+        return start_or_throttle(svc, arg->now_ms, log);
     case STATE_WAITING:
+    case STATE_SPAWNING:
+        svc->demand = svc->demand || lasting;
         svc->pending_start = true;
         return ACT_NONE;
-    case STATE_SPAWNING:
     case STATE_RUNNING:
     case STATE_EXITING:
     case STATE_THROTTLED:
         svc->pending_start = true;
         return ACT_NONE;
     case STATE_DISABLED:
+        svc->demand = svc->demand || lasting;
+        set_ignored(svc, event, log);
+        return ACT_NONE;
     case STATE_REMOVED:
         set_ignored(svc, event, log);
         return ACT_NONE;
@@ -1061,6 +1135,8 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                             svc->def.label);
                 svc->killed_by_us = true;
             }
+            /* The kill is final; what is left to do comes with the exit. */
+            svc->exit_deadline_ms = 0;
             svc->ignore_logged = false;
             return ACT_SIGKILL;
         }
@@ -1083,15 +1159,10 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         set_ignored(svc, event, log);
         return ACT_NONE;
     case EV_MESSAGE:
-        if (svc->state == STATE_DISABLED || svc->state == STATE_REMOVED) {
-            set_ignored(svc, event, log);
-            return ACT_NONE;
-        }
-        return handle_demand(svc, event, log);
     case EV_SOCKET:
     case EV_TIMER:
     case EV_PATH:
-        return handle_demand(svc, event, log);
+        return handle_demand(svc, event, arg, log);
     case EV_KEEPALIVE: {
         bool on = arg->retry;
 
@@ -1123,15 +1194,19 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         return ACT_NONE;
     }
     case EV_JOB_ENABLE:
-        if (svc->state == STATE_DISABLED) {
+        if (svc->state == STATE_DISABLED && !svc->refused) {
             svc->disabled_flag = false;
             svc->disabled_by_override = false;
             svc->def.disabled = false;
             svc->ignore_logged = false;
-            if (svc->def.run_at_load) {
-                return enter_waiting(svc, log);
-            }
             svc->state = STATE_LOADED;
+            if (svc->spent) {
+                return ACT_NONE;
+            }
+            if (svc->def.run_at_load || svc->demand) {
+                svc->pending_start = true;
+                return start_or_throttle(svc, arg->now_ms, log);
+            }
             return ACT_NONE;
         }
         if (svc->state == STATE_LOADED || svc->state == STATE_WAITING) {

@@ -15,6 +15,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "map.h"
+#include "timer.h"
+
 #define LABEL_MAX 256
 #define MAX_ARGV 256
 #define MAX_ENV 256
@@ -27,6 +30,12 @@
 #define MAX_PLIST_FILES 512
 #define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_THROTTLE_MS 10000u
+#define XPC_SERVICE_START_BURST 5u
+#define BUNDLE_PATH_MAX 1024
+#define CLIENT_GROUPS_MAX 16
+#define CLIENT_SERVICES_MAX 64u
+#define USER_PRIVATE_SERVICES_MAX 1024u
+#define ROOT_PRIVATE_SERVICES_MAX 8192u
 #define DEFAULT_EXIT_TIMEOUT_MS 20000u
 #define MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
 
@@ -199,6 +208,20 @@ struct definition {
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;
     size_t nmach_services;
+    unsigned start_burst; /* starts in one ThrottleInterval; 0 is 1 */
+    char *bundle_path;    /* an XPC service: its bundle, and no program or argv */
+};
+
+/* The process a private domain belongs to, as the kernel described it. */
+struct client {
+    uint32_t token[8]; /* the audit token */
+    pid_t pid;
+    uint32_t pid_version;
+    uid_t uid; /* effective */
+    gid_t gid;
+    gid_t groups[CLIENT_GROUPS_MAX];
+    size_t ngroups;
+    bool changed_ids; /* its ids are not those it was executed with */
 };
 
 struct spawn_request {
@@ -215,8 +238,13 @@ struct spawn_request {
     gid_t gid;
     bool init_groups;
     const char *user_name;
-    const gid_t *groups;
+    const gid_t *groups; /* with groups_set: exactly these */
     size_t ngroups;
+    bool groups_set;
+    const char *bundle_path; /* an XPC service, with the next two */
+    const char *service_name;
+    const uint32_t *client_token;
+    bool client_changed_ids;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
@@ -242,16 +270,39 @@ enum action {
     ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
 };
 
+struct service;
+
+/* Services in the order in which they came. */
+struct start_queue {
+    struct service *first;
+    struct service *last;
+};
+
 struct service {
-    struct service *next;
+    struct service *next; /* its domain's list, in load order */
+    struct service *previous;
+    struct map_node by_label;  /* in its domain */
+    struct map_node by_id;     /* in the runtime */
+    struct map_node by_pid;    /* in the runtime while a process runs */
+    pid_t indexed_pid;         /* the pid by_pid is entered under, or 0 */
+    struct timer timer;        /* the deadline of the current state */
+    struct start_queue *queue; /* it waits here for its start, or NULL */
+    struct service *queue_next;
+    struct service *queue_previous;
+    struct usage *usage; /* of the user it runs for (usage.h), or NULL */
+    bool counted_set_up; /* there */
     struct definition def;
     enum state state;
-    uint64_t id; /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
+    struct domain *domain;
+    bool refused; /* an XPC service whose bundle xpcproxy turned down */
+    uint64_t id;  /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
 
     pid_t pid;
     pid_t pgid;
     pid_t dead_pgid; /* group to kill after the job exited (ACT_KILL_GROUP) */
     uint64_t last_start_ms;
+    uint64_t burst_start_ms; /* the first of burst_starts, with def.start_burst over 1 */
+    unsigned burst_starts;
     uint64_t last_exit_ms;
     uint64_t run_started_ms;
     uint64_t exit_deadline_ms;
@@ -261,8 +312,12 @@ struct service {
     unsigned runs;
     unsigned crashes;
 
+    bool started;              /* last_start_ms holds the time of a start */
     bool pending_start;        /* a start is wanted once the current run ends */
+    bool demand;               /* a message, socket or path waits for a started job */
     bool spawn_deferred;       /* waiting for a spawn channel to become free */
+    bool user_deferred;        /* waiting for the other starts of its user */
+    bool set_up;               /* its process runs the program, no longer xpcproxy */
     bool stop_requested;       /* exiting because of stop */
     bool remove_requested;     /* exiting because of remove */
     bool disabled_by_override; /* L3; the flag exists from L1 */
@@ -283,6 +338,7 @@ struct event_arg {
     int signal;
     int error;
     const char *spawn_step;
+    const char *spawn_reason; /* NULL or empty: none */
     bool retry;
 };
 
@@ -344,8 +400,16 @@ struct domain {
         pid_t pid;
     } owner;
     struct service *services;
+    struct service *last;
+    struct map labels;
     size_t count;
     unsigned generation;
+
+    /* DOMAIN_PID only. */
+    uint64_t scope; /* the scope of its names (endpoint.h); 0 for the system */
+    struct client client;
+    struct map_node by_client; /* by pid, until the client has ended */
+    bool ended;                /* the last service that is reaped frees it */
 };
 
 struct platform_ext;
@@ -353,6 +417,8 @@ struct platform_ext;
 void domain_init_system(struct domain *domain);
 void domain_free(const struct alloc *mem, struct domain *domain);
 struct service *domain_find(struct domain *domain, const char *label);
+/* Appends a service whose label the domain does not have yet. Cannot fail. */
+void domain_add(struct domain *domain, const struct alloc *mem, struct service *service);
 /* Unlinks service from its domain and frees it. */
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
@@ -365,14 +431,6 @@ int domain_load_dir(const struct platform *platform, struct log *log, struct dom
 
 /* ---- runtime (runtime.c) ---- */
 
-struct timer {
-    struct timer *next;
-    struct service *service;
-    uint64_t deadline_ms;
-    enum event event;
-    bool armed;
-};
-
 struct runtime {
     const struct platform *platform;
     struct alloc mem;
@@ -380,7 +438,14 @@ struct runtime {
     struct domain system;
     struct endpoint_domain *endpoints;
     uint64_t next_service_id;
-    struct timer *timers;
+    struct map services_by_id;
+    struct map services_by_pid;
+    struct map clients; /* private domains whose client runs, by its pid */
+    struct map usages;  /* struct usage, by uid */
+    uint64_t next_scope;
+    struct timer_heap timers;
+    struct start_queue deferred;       /* starts that wait for a free descriptor or process */
+    struct start_queue deferred_users; /* the same of ordinary users; root's go first */
     bool shutting_down;
     unsigned loop_turns;
 
@@ -401,7 +466,5 @@ void runtime_run(struct runtime *rt, unsigned long max_turns);
 /* Injects an event into a service by label, for tests and the control link. */
 uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
                        const struct event_arg *arg);
-/* Sets the timers the service's state asks for. */
-void runtime_sync_timers(struct runtime *rt, struct service *service);
 
 #endif
