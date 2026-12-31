@@ -4,7 +4,9 @@
 #
 # The long run of fuzz.c with libFuzzer, ASan and UBSan that ADR-521 asks for before
 # libDER is merged. FUZZ_SECONDS sets the time (default 30), FUZZ_JOBS the processes
-# (default 1). Findings and the corpus stay in BUILD_DIR.
+# (default 1). Folders given as arguments are more seeds, such as the corpus of an
+# earlier run, so that a long run can be made of parts. Findings and the corpus stay in
+# BUILD_DIR.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -23,7 +25,7 @@ clang "${common[@]}" -O1 -fblocks -fsanitize=fuzzer,address,undefined -fno-sanit
 jobs=()
 for ((i = 1; i <= ${FUZZ_JOBS:-1}; i++)); do
 	"$dir/fuzz" -max_total_time="${FUZZ_SECONDS:-30}" -max_len=4096 -timeout=10 -reload=30 \
-		-print_final_stats=1 -artifact_prefix="$dir/" "$dir/corpus" "$dir/seeds" \
+		-print_final_stats=1 -artifact_prefix="$dir/" "$dir/corpus" "$dir/seeds" "$@" \
 		>"$dir/job-$i.log" 2>&1 &
 	jobs+=($!)
 done
