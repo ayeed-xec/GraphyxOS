@@ -43,7 +43,8 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
   `__xpc_type_string`, `__xpc_type_uint64`, `__xpc_type_uuid`,
   `_bootstrap_check_in`, `_bootstrap_look_up`, `_bootstrap_look_up2`,
   `_bootstrap_parent`, `_bootstrap_register`, `_bootstrap_register2`,
-  `_bootstrap_strerror`, `_launch_activate_socket`, `_vproc_swap_integer`,
+  `_bootstrap_strerror`, `_launch_activate_socket`, `_reboot3`,
+  `_vproc_swap_integer`,
   `_xpc_array_append_value`,
   `_xpc_array_apply`, `_xpc_array_create`, `_xpc_array_create_empty`,
   `_xpc_array_get_array`, `_xpc_array_get_bool`, `_xpc_array_get_count`,
@@ -112,9 +113,9 @@ XPC activities (`<xpc/activity.h>`), both targets:
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 654 of them, in these families (the survey counts
+dylib does not export 653 of them, in these families (the survey counts
 below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
-since, as are `__vprocmgr_detach_from_console` and `_launch_activate_socket`):
+since, as are `__vprocmgr_detach_from_console`, `_launch_activate_socket` and `_reboot3`):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:
@@ -134,7 +135,7 @@ since, as are `__vprocmgr_detach_from_console` and `_launch_activate_socket`):
   `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
   `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
   entries): launchd's own ABI, not the XPC API. The bootstrap calls,
-  `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets), `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
+  `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets), `reboot3` (the same, Shutdown), `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
   (`Docs/spec/libxpc.md`, Bootstrap).
 - 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions, of which the 22
   constants and 7 functions that Apple documents are exported since ADR-426.
