@@ -379,6 +379,7 @@ boot() {
 		'^xpc-exec: exec: a new domain with service [0-9]+, and [0-9]+ ended$'
 	expect_in_order "$log" \
 		'^xpc-hand: XPC_SERVICE_NAME of a job is its label$' \
+		'^xpc-hand: a forked child has its own name for the bootstrap port$' \
 		'^xpc-hand: xpc_main without a name: aborted after \[.+\]$' \
 		'^xpc-hand: xpc_main with the name of others: aborted after \[.+\]$'
 
