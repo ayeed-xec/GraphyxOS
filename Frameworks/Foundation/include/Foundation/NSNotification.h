@@ -29,6 +29,31 @@ typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
 - (instancetype)init;
 @end
 
+@class NSOperationQueue;
+
+/* Posts notifications to observers registered by selector or by block. Thread safe: callbacks
+   run without the center's lock held, and an observer may be added or removed from a callback. */
+@interface NSNotificationCenter : NSObject
+@property(class, readonly, strong) NSNotificationCenter *defaultCenter;
+- (void)addObserver:(id)observer
+           selector:(SEL)aSelector
+               name:(nullable NSNotificationName)aName
+             object:(nullable id)anObject;
+- (id<NSObject>)addObserverForName:(nullable NSNotificationName)name
+                            object:(nullable id)obj
+                             queue:(nullable NSOperationQueue *)queue
+                        usingBlock:(void (^)(NSNotification *notification))block;
+- (void)postNotification:(NSNotification *)notification;
+- (void)postNotificationName:(NSNotificationName)aName object:(nullable id)anObject;
+- (void)postNotificationName:(NSNotificationName)aName
+                      object:(nullable id)anObject
+                    userInfo:(nullable NSDictionary *)aUserInfo;
+- (void)removeObserver:(id)observer;
+- (void)removeObserver:(id)observer
+                  name:(nullable NSNotificationName)aName
+                object:(nullable id)anObject;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif

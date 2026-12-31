@@ -6,4 +6,4 @@ name    = "foundation_notification"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 120
-expect  = "foundation_notification: 30 cases, 0 failed"
+expect  = "foundation_notification: 61 cases, 0 failed"

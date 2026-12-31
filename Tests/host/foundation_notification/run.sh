@@ -19,12 +19,22 @@ common=(-arch "$(uname -m)" -O1 -w -fobjc-arc -fblocks -fobjc-exceptions -fexcep
     -Wno-objc-designated-initializers -c "$root/Frameworks/Foundation/src/NSNotification.m" -o "$out/ours.o"
 "$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" "$out/ours.o" -o "$out/ours"
 
+"$compiler" "${common[@]}" "$here/center.m" -o "$out/center_apple"
+"$compiler" "${common[@]}" -fno-objc-arc -Wno-objc-designated-initializers -fobjc-weak -D OURS -include "$here/ours.h" \
+    -I "$here" -c "$root/Frameworks/Foundation/src/NSNotificationCenter.m" -o "$out/center_ours.o"
+"$compiler" "${common[@]}" -fobjc-weak -D OURS -I "$here" "$here/center.m" "$out/ours.o" \
+    "$out/center_ours.o" -o "$out/center_ours"
+
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"
-if diff -u "$out/apple.txt" "$out/ours.txt" > "$out/diff.txt"; then
-    echo "foundation_notification: $(wc -l < "$out/apple.txt" | tr -d ' ') cases, 0 failed"
+"$out/center_apple" > "$out/center_apple.txt"
+"$out/center_ours" > "$out/center_ours.txt"
+if diff -u "$out/apple.txt" "$out/ours.txt" > "$out/diff.txt" &&
+   diff -u "$out/center_apple.txt" "$out/center_ours.txt" > "$out/center_diff.txt"; then
+    total=$(( $(wc -l < "$out/apple.txt") + $(wc -l < "$out/center_apple.txt") ))
+    echo "foundation_notification: $total cases, 0 failed"
 else
-    head -40 "$out/diff.txt"
+    head -40 "$out/diff.txt" "$out/center_diff.txt" 2>/dev/null
     echo "foundation_notification: differences found"
     exit 1
 fi

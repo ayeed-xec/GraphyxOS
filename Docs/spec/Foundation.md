@@ -1271,11 +1271,26 @@ macOS's text.
 
 F2 is in progress on `wp/foundation-2-runtime`. Done so far: `NSNotification` (abstract class
 and its concrete `NSConcreteNotification`) in `Frameworks/Foundation/src/NSNotification.m`,
-compared with Apple's Foundation in one process by `Tests/host/foundation_notification`
-(30 cases from R66, 0 failed on macOS 26.3). Names are copied and userInfo/object retained;
+and `NSNotificationCenter` (selector and block observers) in
+`Frameworks/Foundation/src/NSNotification.m` and `NSNotificationCenter.m`, compared with
+Apple's Foundation in one process by `Tests/host/foundation_notification` (61 cases from R66,
+0 failed on macOS 26.3). Names are copied and userInfo/object retained;
 object equality is pointer identity, userInfo is compared with `-isEqual:`, the hash is the
 name's hash, `-copy` returns the same object, description is `Class address {name = ...}`.
-Open in F2: `NSNotificationCenter`, `NSNotificationQueue`, `NSMethodSignature`, `NSInvocation`
-and message forwarding, `NSProxy`, `NSProtocolChecker`, key-value coding, key-value observing
-with shared observers, `NSUndoManager`.
+Center behaviour measured and matched (R66): registration order delivery; snapshot at post
+start, so an observer added during a post is first called by the next post; removal during a
+post takes effect before the removed observer is reached; object matching is pointer identity
+and nil is a wildcard; name matching is `-isEqual:`; a duplicated registration is called
+twice and removing by name and object removes all matches; a deallocated observer is skipped
+through zeroing weak storage (`-fobjc-weak` in `Manifests/Foundation/manifest.toml`); an
+observer is retained during its call and released after; an exception from an observer
+propagates and stops delivery; the recursive lock is not held during callbacks. Differences
+from macOS 26.3 (deliberate): the center is not toll-free bridged to `CFNotificationCenter`
+(vendored CoreFoundation has the header but no implementation), so description is
+`<NSNotificationCenter: 0x...>`; posting on a non-nil `NSOperationQueue` raises
+`NSGenericException` until F6 provides the queue; the block token's class is a plain-named
+Foundation class.
+Open in F2: `NSNotificationQueue`, `NSMethodSignature`, `NSInvocation` and message
+forwarding, `NSProxy`, `NSProtocolChecker`, key-value coding, key-value observing with
+shared observers, `NSUndoManager`.
 

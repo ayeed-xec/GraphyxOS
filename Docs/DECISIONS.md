@@ -9901,3 +9901,28 @@ proves the 30 R66 notification cases against Apple in one process.
 *Alternatives considered.* Building only `NSConcreteNotification` with a private base:
 `+[notificationWithName:object:]` on a subclass would then return the wrong class.
 
+### ADR-714 — Foundation: NSNotificationCenter keeps observer records in order, snapshots at post and uses zeroing weak observers
+
+**Accepted (December 2026).**
+
+- A center holds an array of records in registration order, each with the name (copied, nil
+  wildcard), the object (unretained, pointer identity, nil wildcard), the selector and a
+  zeroing weak reference to the observer; block registrations hold a token that the center
+  retains and that knows the center weakly.
+- `postNotification:` copies the matching records under a recursive pthread mutex, releases
+  the lock and walks the snapshot; before each call it checks under the lock that the record
+  is still registered and loads the observer weakly, so removal during a post skips the
+  removed observer and a deallocated observer is skipped and purged. Callbacks run without
+  the lock, so a callback may add, remove or post recursively.
+- Registering with a queue raises until `NSOperationQueue` exists (F6); observers registered
+  without a queue run on the posting thread.
+- Zeroing weak storage needs `-fobjc-weak` in the Foundation manifest, since Foundation is
+  compiled without ARC.
+
+*Consequences.* 31 center cases from R66 match Apple in one process
+(`Tests/host/foundation_notification`). The center is not a toll-free bridge to
+`CFNotificationCenter` (not implemented in vendored CoreFoundation).
+
+*Alternatives considered.* Strong observer references plus removal in `NSObject` dealloc:
+would retain observers and change lifetime; Apple does not retain observers.
+

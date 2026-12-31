@@ -9,6 +9,7 @@
 
 #define NSNotification OurNSNotification
 #define NSConcreteNotification OurNSConcreteNotification
+#define NSNotificationCenter OurNSNotificationCenter
 #define FOUNDATION_PRIVATE_H 1
 #import "../../../Frameworks/Foundation/include/Foundation/NSNotification.h"
 
