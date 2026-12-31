@@ -152,15 +152,14 @@ static enum ws_send_result machine_send(void *context, ws_client_id client, cons
     }
     if (peer->room > 0)
         peer->room--;
-    if (M.mail_count == M.mail_capacity) {
+    struct mail letter = {.client = client};
+    if (peer->wire == NULL && M.mail_count == M.mail_capacity) {
         M.mail_capacity = M.mail_capacity == 0 ? 256 : M.mail_capacity * 2;
         M.mail = __real_realloc(M.mail, M.mail_capacity * sizeof *M.mail);
         if (M.mail == NULL)
             abort();
     }
-    struct mail *mail = &M.mail[M.mail_count];
-    memset(mail, 0, sizeof *mail);
-    mail->client = client;
+    struct mail *mail = &letter;
     enum ws_status status = ws_wire_decode(bytes, length, &mail->message);
     if (status == WS_ERR_VERSION && length == 24) { // the REPLY to a HELLO of another version
         uint8_t copy[24];
@@ -179,7 +178,10 @@ static enum ws_send_result machine_send(void *context, ws_client_id client, cons
         else if (mail->message.u.event.type == WS_EVENT_APP_DEACTIVATED && M.active == client)
             M.active = 0;
     }
-    M.mail_count++;
+    if (peer->wire != NULL)
+        peer->wire(peer->wire_context, bytes, length);
+    else
+        M.mail[M.mail_count++] = letter;
     return WS_SEND_OK;
 }
 
@@ -241,10 +243,14 @@ static bool machine_map(void *context, ws_client_id client, const struct ws_surf
     if (size > M.map_limit)
         return false;
     struct held_surface *held = &M.surfaces[M.surface_count];
-    held->memory = __real_malloc(size + 4); // exactly what the surface holds, with the offset
-    if (held->memory == NULL)
-        return false;
-    memset(held->memory, 0x5a, size + 4);
+    held->shared = M.offered != NULL;
+    held->memory = M.offered;
+    if (!held->shared) {
+        held->memory = __real_malloc(size + 4); // exactly what it holds, with the offset
+        if (held->memory == NULL)
+            return false;
+        memset(held->memory, 0x5a, size + 4);
+    }
     held->client = client;
     held->info = *info;
     M.surface_count++;
@@ -262,7 +268,8 @@ static void machine_unmap(void *context, ws_client_id client, uint32_t surface)
     CHECK(held != NULL);
     if (held == NULL)
         return;
-    free(held->memory);
+    if (!held->shared)
+        free(held->memory);
     *held = M.surfaces[--M.surface_count];
 }
 
@@ -322,7 +329,8 @@ static bool machine_begin(void *context, uint32_t id, struct ws_image *out, uint
         return false;
     }
     // Not always the oldest one, so that ages differ; never the one on the glass.
-    uint32_t at = d->last == 0 ? 0 : (d->last - 1 + 1 + (uint32_t)(d->begun % 5 == 3)) % BUFFERS;
+    uint32_t skip = d->begun % 5 == 3 && !M.buffers_in_turn ? 1 : 0;
+    uint32_t at = d->last == 0 ? 0 : (d->last + skip) % BUFFERS;
     struct buffer *buffer = &d->buffers[at];
     d->begun++;
     if (M.forget_buffers)
@@ -653,6 +661,22 @@ void machine_stop(void)
     memset(&M, 0, sizeof M);
 }
 
+void machine_restart(void)
+{
+    struct ws_display displays[WS_DISPLAYS_MAX];
+    size_t count = M.display_count;
+    uint32_t epoch = M.epoch + 1;
+    uint64_t now = M.now;
+    for (size_t i = 0; i < count; i++)
+        displays[i] = M.displays[i].display;
+    machine_stop();
+    machine_start(epoch);
+    M.now = now;
+    machine_displays(displays, count, WS_OK);
+    for (size_t i = 0; i < count; i++)
+        M.displays[i].next = now + M.displays[i].period;
+}
+
 struct peer *peer_connect(uint32_t pid)
 {
     ws_client_id id = 0;
@@ -713,6 +737,37 @@ enum ws_status ask_raw(struct peer *peer, const struct ws_message *message)
     free(bytes);
     if (status == WS_OK)
         peer->requests++;
+    return status;
+}
+
+static void pending_commit(const struct peer *peer, const struct ws_message *message)
+{
+    struct pending *pending = pending_add(peer);
+    pending->ops = __real_malloc((message->u.commit.count + 1) * sizeof *pending->ops);
+    if (pending->ops == NULL)
+        abort();
+    size_t offset = 0;
+    while (ws_wire_next_op(message, &offset, &pending->ops[pending->count]))
+        pending->count++;
+}
+
+enum ws_status peer_submit(struct peer *peer, const void *bytes, size_t length, void *memory)
+{
+    struct ws_message message;
+    CHECK(ws_wire_decode(bytes, length, &message) == WS_OK);
+    peer->serial = message.serial;
+    if (message.type == WS_MSG_COMMIT) {
+        pending_commit(peer, &message);
+    }
+    else if (message.type == WS_MSG_SET_CURSOR) {
+        struct pending *pending = pending_add(peer);
+        pending->is_cursor = true;
+        pending->cursor = message.u.cursor;
+    }
+    M.offered = memory;
+    enum ws_status status = ws_server_receive(M.server, peer->id, bytes, length, M.now);
+    M.offered = NULL;
+    peer->requests += status == WS_OK;
     return status;
 }
 

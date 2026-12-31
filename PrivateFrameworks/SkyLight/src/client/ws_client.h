@@ -49,13 +49,14 @@ void ws_client_destroy(struct ws_client *client);
 //      back without contents, and is given as a REPLY notice.
 //   2. When all of these are answered, as many commits as WS_WIRE_MAX_OPS needs: every SET that
 //      differs from a new window's state, surfaces with full damage, then the windows on screen
-//      back to front, each with ORDER ABOVE 0.
+//      back to front, each with ORDER ABOVE 0. A window that is off the screen and was on it
+//      gets ORDER ABOVE 0 and OUT in one commit, so that its bounds are told as before.
 //   3. SET_KEY_WINDOW and SET_CURSOR as they last were, unless none and the arrow: that is so
 //      too when the key window was refused or destroyed, or the cursor's surface was refused.
-//      Then ACTIVATE with 1 when the last ws_client_activate that has no answer asked for it or,
-//      without one, when the last activation event given out was APP_ACTIVATED. After
-//      ws_client_activate(false) while the client is not READY no ACTIVATE is sent, and an
-//      APP_DEACTIVATED is given out if the last one was APP_ACTIVATED. Neither event is ever
+//      Then ACTIVATE with 1 when the last ws_client_activate asked for it, unless it was refused
+//      or an activation event came after its answer; then, when the last such event given out
+//      was APP_ACTIVATED. When that ws_client_activate asked to stop, no ACTIVATE is sent, and an
+//      APP_DEACTIVATED is given out if the last event was APP_ACTIVATED. Neither event is ever
 //      given out twice in a row.
 //   4. READY, with a DISPLAYS_CHANGED notice.
 // Changes made until then are part of the restore.

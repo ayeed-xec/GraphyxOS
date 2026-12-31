@@ -847,6 +847,17 @@ static void t_activity(void)
     CHECK(!S.told_active);
     stand_answer_all();
     CHECK(sent_count_of(WS_MSG_ACTIVATE) == 0);
+    // The answer came, but the event that follows it was lost.
+    for (int on = 1; on >= 0; on--) {
+        CHECK(ws_client_activate(S.client, on == 1) == WS_OK);
+        struct ws_message yes = {.type = WS_MSG_REPLY, .serial = stand_sent(0)->serial};
+        CHECK(stand_give(&yes) == WS_OK);
+        restart();
+        stand_answer_all();
+        program_read();
+        CHECK(S.active == (on == 1) && S.told_active == S.active);
+        CHECK(sent_count_of(WS_MSG_ACTIVATE) == (size_t)on);
+    }
     // An ask without an answer is asked again, and an old one is not (finding 33).
     CHECK(ws_client_activate(S.client, true) == WS_OK);
     restart();
@@ -857,6 +868,15 @@ static void t_activity(void)
     stand_answer_all();
     program_read();
     CHECK(!S.active && !S.told_active);
+    // Asked, told, and taken away again: the old wish is no reason to ask.
+    CHECK(ws_client_activate(S.client, true) == WS_OK);
+    stand_answer_all();
+    S.active = false;
+    CHECK(stand_event((struct ws_event){.type = WS_EVENT_APP_DEACTIVATED, .time_ns = 4}) == WS_OK);
+    restart();
+    stand_answer_all();
+    program_read();
+    CHECK(!S.active && !S.told_active && sent_count_of(WS_MSG_ACTIVATE) == 0);
     // The server refuses it after a restart: the program is told that it is over.
     CHECK(ws_client_activate(S.client, true) == WS_OK);
     stand_answer_all();
@@ -1037,8 +1057,9 @@ static void t_restore(void)
     stand_answer(WS_OK);
     CHECK(S.sent_count == 10 && ws_client_state(S.client) == WS_CLIENT_READY);
     CHECK(program_told(WS_MSG_DISPLAYS_CHANGED, NULL));
-    // 3 bounds, 3 contents, level, alpha, flags, 2 orders. `plain` needs nothing.
-    CHECK(stand_sent(0)->u.commit.count == 11);
+    // 3 bounds, 3 contents, level, alpha, flags, 2 orders, and in and out for the one that was
+    // shown before. `plain` needs nothing.
+    CHECK(stand_sent(0)->u.commit.count == 13);
     settled_check();
     CHECK(S.scene.count == 4 && S.scene.order[0] == window[1] && S.scene.order[1] == window[0]);
     CHECK(ws_client_window(S.client, plain)->client == S.number);

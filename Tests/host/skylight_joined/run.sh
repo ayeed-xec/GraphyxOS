@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# WS-11: both halves joined in one process. The client's bytes go into the server, the
-# server's bytes into the client; a reference compositor drawn from the ws_composite.h
-# formula alone checks the picture; the server is restarted at every message of the script;
-# a benchmark prints its measured round time. Sanitizers on.
+# WS-11: both halves joined, two programs and the real server (programs.c, with the machine of
+# skylight_server). The server dies, or a connection breaks, before each message of a script.
+# Address and undefined sanitizers, with clang and, where it is installed, gcc-14; then the
+# budgets of Docs/design/WINDOWSERVER.md, without sanitizers.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,22 +14,54 @@ src="$root/PrivateFrameworks/SkyLight/src"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 
-inc=(-I "$src" -I "$src/server" -I "$src/client" -I "$src/shared")
-warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
-	-Wstrict-prototypes -Wmissing-prototypes)
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+machine="$here/../skylight_server"
+inc=(-I "$src/client" -I "$src/server" -I "$src/shared" -I "$machine" -I "$here")
+warn=(-std=c11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
+    -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
+san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
+# machine.c needs the allocations to go through testing.c.
+wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
+library=("$here/programs.c" "$machine/machine.c" "$machine/testing.c"
+    "$src/client/ws_client.c" "$src/shared/ws_wire.c")
+for part in server screen scene router pacer region composite shadow; do
+    library+=("$src/server/ws_$part.c")
+done
 
-core=("$src/server/ws_server.c"
-	"$src/server/ws_scene.c"
-	"$src/server/ws_router.c"
-	"$src/server/ws_pacer.c"
-	"$src/server/ws_region.c"
-	"$src/server/ws_composite.c"
-	"$src/server/ws_shadow.c"
-	"$src/client/ws_client.c"
-	"$src/shared/ws_wire.c")
+build() { # <compiler> <output> <source> <flags>...
+    local compiler="$1" output="$2" source="$3"
+    shift 3
+    "$compiler" "${warn[@]}" "$@" "${inc[@]}" "$source" "${library[@]}" "${wrap[@]}" -lm \
+        -o "$out/$output"
+}
 
-clang -o "$out/check" "${warn[@]}" "${san[@]}" "${inc[@]}" "$here/check.c" "${core[@]}" -lpthread
+check_with() { # <compiler>
+    build "$1" "check-$1" "$here/check.c" "${san[@]}"
+    "$out/check-$1"
+}
 
-# Quiet runs print the picture probes and the bench line; the expect line is last.
-"$out/check"
+# The parts do not depend on each other and run at the same time.
+parts=()
+start() { # <name> <command>...
+    local name="$1"
+    shift
+    ("$@") >"$out/$name.log" 2>&1 &
+    parts+=("$name:$!")
+}
+if command -v gcc-14 >/dev/null 2>&1; then
+    start gnu check_with gcc-14
+else
+    echo "skylight_joined: PARTIAL SKIP gcc-14: not installed"
+fi
+start clang check_with clang
+
+status=0
+for part in "${parts[@]}"; do
+    wait "${part##*:}" || status=1
+    cat "$out/${part%%:*}.log"
+done
+[ "$status" -eq 0 ] || exit "$status"
+
+# Alone, so that nothing takes the processor from it.
+build clang bench "$here/bench.c" -O2
+"$out/bench"
+grep -h '^skylight_joined: .* checks' "$out/clang.log"

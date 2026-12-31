@@ -21,6 +21,7 @@ struct scene_window {
     ws_window_id id;
     struct ws_window_info info;
     uint32_t surface;
+    bool was_shown; // on screen, now or before
 };
 
 struct scene {

@@ -28,8 +28,8 @@
 #define OPEN_REMOVE_MAX 900u
 // The windows a server lets one program have.
 #define WINDOWS_MAX 4096u
-// Commits of the client half. One send_base takes at most half of them: five SETs and one ORDER,
-// or one DESTROY, for each window are 24 commits.
+// Commits of the client half. One send_base takes at most half of them: five SETs and two ORDERs,
+// or one DESTROY, for each window are 28 commits.
 #define OWN_COMMITS_MAX 64u
 
 enum { BASE, BELIEF, STATES };
@@ -67,6 +67,7 @@ struct record {
 
 struct window_state {
     bool exists;
+    bool was_shown; // on screen, now or before: only then a server tells others its bounds
     struct ws_window_info info;
     uint32_t surface;
     struct ws_link place; // in the client's `order` of this state, when on screen
@@ -400,6 +401,7 @@ static void state_order(struct ws_client *c, struct window *window, int which, u
     state->info.on_screen = place != WS_PLACE_OUT;
     if (place == WS_PLACE_OUT)
         return;
+    state->was_shown = true;
     // Beside another client's window, or one that has gone, is beside all.
     struct window *anchor = ws_table_find(&c->windows, relative);
     struct ws_link *list = &c->order[which];
@@ -582,8 +584,11 @@ static enum ws_status receive_event(struct ws_client *c, const struct ws_message
     }
     if (hold != NULL)
         ws_list_append(&c->holds, &hold->link);
-    if (event->type == WS_EVENT_APP_ACTIVATED || event->type == WS_EVENT_APP_DEACTIVATED)
+    if (event->type == WS_EVENT_APP_ACTIVATED || event->type == WS_EVENT_APP_DEACTIVATED) {
         c->server_active = event->type == WS_EVENT_APP_ACTIVATED;
+        if (!c->activity_wish.under_way && !c->activity_wish.due)
+            c->activity = ACTIVITY_NO_WISH;
+    }
     c->last_event = *event;
     if (event->type >= WS_EVENT_MOUSE_DOWN && event->type <= WS_EVENT_SCROLL) {
         for (struct ws_link *at = c->holds.next; at != &c->holds; at = at->next) {
@@ -693,11 +698,18 @@ static void base_put_window(struct base_writer *base, struct window *window, boo
         window->own_serial = base_put(base, &op);
         surface_flight(c, state->surface);
     }
-    if (!restored && info->on_screen == 0) {
-        op.kind = WS_OP_ORDER;
-        memset(&op.u, 0, sizeof op.u);
+    if (info->on_screen != 0 || (restored && !state->was_shown))
+        return; // it gets its place with the others, or never had one
+    op.kind = WS_OP_ORDER;
+    memset(&op.u, 0, sizeof op.u);
+    if (state->was_shown) { // in and out in one commit: it counts as shown, and nobody sees it
+        if (base->own != NULL && base->count + 2 > WS_WIRE_MAX_OPS)
+            base_flush(base);
+        op.u.order.place = WS_PLACE_ABOVE;
         base_put(base, &op);
+        op.u.order.place = WS_PLACE_OUT;
     }
+    base_put(base, &op);
 }
 
 // Makes the server's windows what BASE says. `restored`: the server has them as new. Returns the
@@ -823,6 +835,8 @@ static void restore_continue(struct ws_client *c)
     if (c->activity == ACTIVITY_NO_WISH && told_active(c))
         c->activity = ACTIVITY_ON;
     c->activity_wish.due = c->activity == ACTIVITY_ON;
+    if (c->activity == ACTIVITY_OFF) // the program was told, and a new server knows no other
+        c->activity = ACTIVITY_NO_WISH;
     notice_post(c, &c->displays_changed);
 }
 
@@ -1121,7 +1135,8 @@ static void answer_wish(struct ws_client *c, struct wish *wish, const struct ws_
     // After a restore the program still believes that it is active.
     if (!accepted && !c->server_active && !wish->due)
         deactivate(c);
-    if (!wish->due)
+    // One that was accepted stands until the event that comes of it: that may still be lost.
+    if (!wish->due && (!accepted || told_active(c) == (c->activity == ACTIVITY_ON)))
         c->activity = ACTIVITY_NO_WISH;
 }
 
@@ -1364,9 +1379,6 @@ void ws_client_lost(struct ws_client *client)
     windows_lost(client);
     surfaces_lost(client);
     input_lost(client);
-    if (!client->activity_wish.under_way && !client->activity_wish.due &&
-        client->state == WS_CLIENT_READY)
-        client->activity = ACTIVITY_NO_WISH; // that one was answered
     if (client->activity == ACTIVITY_OFF)
         deactivate(client); // as nobody else will say it
     struct wish *const wishes[] = {&client->key_wish, &client->cursor_wish, &client->activity_wish};

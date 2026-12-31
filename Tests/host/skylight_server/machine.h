@@ -34,6 +34,7 @@ struct held_surface {
     ws_client_id client;
     struct ws_surface_info info;
     uint8_t *memory;
+    bool shared; // the memory is the client's (peer_submit)
 };
 
 struct buffer {
@@ -73,6 +74,9 @@ struct peer {
     bool dead; // its next message is answered with WS_SEND_GONE
     bool told; // it was, so nothing more may come
     bool full; // it was told FULL, so nothing may come before writable
+    // When there is one, what the server sends goes here and not to the mailbox.
+    void (*wire)(void *context, const void *bytes, size_t length);
+    void *wire_context;
 };
 
 // A COMMIT or SET_CURSOR whose REPLY has not come: what it does if it is accepted.
@@ -104,10 +108,12 @@ struct machine {
     bool map_refuse;
     unsigned map_offset; // added to the address given
     bool map_null;
+    uint8_t *offered; // the memory that comes with the ADD_SURFACE being received
     struct machine_display displays[WS_DISPLAYS_MAX];
     size_t display_count;
     unsigned buffers_busy; // begin_frame says no this many times
     bool forget_buffers;   // age 0 always
+    bool buffers_in_turn;  // as a real display has them
     struct peer peers[PEERS_MAX];
     size_t peer_count;
     struct pending pending[1100];
@@ -126,6 +132,7 @@ extern struct machine M;
 
 void machine_start(uint32_t epoch); // one display, 1, of 64 by 48 at 60 Hz
 void machine_stop(void);            // nothing may be left mapped
+void machine_restart(void);         // the server dies; a new one with the next epoch, no peers
 void machine_config(struct ws_server_config *config, struct ws_server_host *host);
 void machine_displays(const struct ws_display *displays, size_t count, enum ws_status expected);
 enum ws_status machine_displays_try(const struct ws_display *displays, size_t count);
@@ -141,6 +148,8 @@ void peer_disconnect(struct peer *peer);
 // answer, or a message of type 0 when none came.
 struct ws_message ask(struct peer *peer, struct ws_message message);
 enum ws_status ask_status(struct peer *peer, struct ws_message message); // of the REPLY
+// A message as it is. `memory` comes with an ADD_SURFACE and is used as it is, not copied.
+enum ws_status peer_submit(struct peer *peer, const void *bytes, size_t length, void *memory);
 enum ws_status ask_raw(struct peer *peer, const struct ws_message *message);
 struct ws_message answer_take(const struct peer *peer, uint32_t serial);
 struct ws_message request(uint16_t type);

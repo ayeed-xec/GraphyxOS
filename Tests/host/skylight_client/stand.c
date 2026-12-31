@@ -69,6 +69,7 @@ static void scene_order(struct scene *scene, struct scene_window *window, uint32
     window->info.on_screen = place != WS_PLACE_OUT;
     if (place == WS_PLACE_OUT)
         return;
+    window->was_shown = true;
     size_t at = order_place(scene, relative);
     if (at == scene->order_count) // 0, or not one of these windows
         at = place == WS_PLACE_ABOVE ? 0 : scene->order_count;
@@ -124,7 +125,7 @@ bool scene_same(const struct scene *a, const struct scene *b)
         // Most often they lie at the same place.
         const struct scene_window *other =
             b->windows[i].id == one->id ? &b->windows[i] : scene_find(b, one->id);
-        if (other == NULL || one->surface != other->surface ||
+        if (other == NULL || one->surface != other->surface || one->was_shown != other->was_shown ||
             memcmp(&one->info.bounds, &other->info.bounds, sizeof one->info.bounds) != 0 ||
             one->info.level != other->info.level || one->info.alpha != other->info.alpha ||
             one->info.flags != other->info.flags || one->info.on_screen != other->info.on_screen)
