@@ -126,6 +126,7 @@ Tests/images/launchd/plists/org.graphyx.throttle.plist
 Tests/images/launchd/plists/org.graphyx.crash.plist
 Tests/images/launchd/plists/org.graphyx.disabled.plist
 Tests/images/launchd/plists/org.graphyx.keys.plist
+Tests/images/launchd/plists/org.graphyx.leave.plist
 Tests/images/launchd/plists/org.graphyx.once.plist
 Tests/images/launchd/plists/org.graphyx.orphan-abandon.plist
 Tests/images/launchd/plists/org.graphyx.orphan.plist
