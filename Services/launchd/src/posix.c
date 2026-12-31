@@ -21,6 +21,7 @@
 #include "mach.h"
 #include "map.h"
 #include "platform.h"
+#include "state_file.h"
 #include "state_program.h"
 
 #include <dirent.h>
