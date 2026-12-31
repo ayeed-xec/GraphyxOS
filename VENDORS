@@ -271,6 +271,20 @@ tree       = "92955856e3839b84533d0eae804ec3ba427a7bf7"
 license    = "APSL-2.0"
 provenance = "Manifests/kext_tools/PROVENANCE"
 
+# libDER, which the certificate code of Security.framework reads with, from the last
+# release of Security that published it (ADR-521).
+[[vendor]]
+name       = "libder"
+path       = "Libraries/libDER"
+subdirs    = ["OSX/libsecurity_keychain/libDER/libDER"]
+upstream   = "https://github.com/apple-oss-distributions/Security"
+tag        = "Security-58286.41.2"
+commit     = "2dec6616ea2306b8f9d6bbd4c371060a4390d235"
+tree       = "303039683c7c4ca57bcfa490839984bf137af225"
+license    = "APSL-2.0"
+provenance = "Manifests/libDER/PROVENANCE"
+patches    = "Manifests/libDER/patches"
+
 [[vendor]]
 name       = "security"
 path       = "Frameworks/Security"
