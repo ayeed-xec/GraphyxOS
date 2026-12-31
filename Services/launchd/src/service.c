@@ -1054,6 +1054,10 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
         set_ignored(svc, EV_EXIT, log);
         return ACT_NONE;
     }
+    if (svc->condition_asked) {
+        /* What is known of its paths is from before it ended (demand.c asks again). */
+        svc->condition_holds = false;
+    }
     if (arg->signal != 0) {
         log_message(log, LOG_NOTE, "%s: exited on signal %d", svc->def.label, arg->signal);
     }

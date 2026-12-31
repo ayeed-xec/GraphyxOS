@@ -853,6 +853,17 @@ static void hear(struct files *f, const unsigned char *bytes, size_t length)
         heard->length = length - WATCH_WIRE_STATE_BYTES;
         heard->fill = heard->length != 0 ? bytes[WATCH_WIRE_STATE_BYTES] : 0;
         break;
+    case WATCH_WIRE_LOOKED:
+        /* Also when it is what was said before. */
+        CHECK(length == WATCH_WIRE_STATE_BYTES);
+        heard->looked++;
+        heard->looked_there = bytes[WATCH_WIRE_HEADER] != 0;
+        heard->absences +=
+            bytes[WATCH_WIRE_HEADER] == 0 && (heard->count == 0 || heard->stamp[0] != 0);
+        memcpy(heard->stamp, bytes + WATCH_WIRE_HEADER, WATCH_STAMP_BYTES);
+        heard->has_content = false;
+        heard->length = 0;
+        break;
     case WATCH_WIRE_FORGOTTEN:
         heard->forgotten++;
         break;
@@ -997,6 +1008,14 @@ int files_forget(struct files *f, uint32_t id)
     unsigned char message[WATCH_WIRE_HEADER];
 
     watch_wire_header(message, sizeof(message), WATCH_WIRE_FORGET, id);
+    return watch_paths_take(f->paths, message, sizeof(message));
+}
+
+int files_look(struct files *f, uint32_t id)
+{
+    unsigned char message[WATCH_WIRE_HEADER];
+
+    watch_wire_header(message, sizeof(message), WATCH_WIRE_LOOK, id);
     return watch_paths_take(f->paths, message, sizeof(message));
 }
 

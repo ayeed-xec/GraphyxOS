@@ -425,6 +425,27 @@ static void test_lifecycle(void)
     CHECK(svc.state == STATE_THROTTLED);
     CHECK_INT(service_next_deadline(&svc), 105000);
 
+    /*
+     * A condition of paths is known as it was before the job ended, and the job may have
+     * changed it: it is no reason for a start until the engine says so again. Other
+     * conditions stay what they are.
+     */
+    for (int asked = 0; asked < 2; asked++) {
+        setup_state(&svc, &def, STATE_RUNNING, 1000);
+        svc.condition_holds = true;
+        svc.condition_asked = asked != 0;
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = 100000;
+        actions = service_event(&svc, EV_EXIT, &arg, &log);
+        CHECK_INT((actions & ACT_SPAWN) != 0, !asked);
+        CHECK_INT(svc.state, asked ? STATE_LOADED : STATE_WAITING);
+        CHECK_INT(svc.condition_holds, !asked);
+        arg.holds = true;
+        actions = service_event(&svc, EV_KEEPALIVE, &arg, &log);
+        CHECK_INT((actions & ACT_SPAWN) != 0, asked);
+        CHECK_INT(svc.state, STATE_WAITING);
+    }
+
     /* Spawn fail: retried when wanted, otherwise back to loaded. */
     base_def(&def);
     setup_state(&svc, &def, STATE_WAITING, 1000);

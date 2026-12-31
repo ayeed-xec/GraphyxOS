@@ -40,6 +40,15 @@
 #define WATCH_ID_MAX UINT32_MAX
 #endif
 
+/* Of a watch whose owner called watch_look and has no answer yet. */
+enum watch_look {
+    LOOK_NONE = 0,
+    LOOK_FIRST,  /* the first state that a program says is the answer */
+    LOOK_UNSENT, /* in the list of the watcher */
+    LOOK_SENT,
+    LOOK_AGAIN, /* sent, and asked for once more since: that answer is not one */
+};
+
 struct watcher {
     struct map_node by_uid;
     struct map_node by_channel;
@@ -52,6 +61,8 @@ struct watcher {
     struct watch *first;
     struct watch **end;
     struct watch *unsent;
+    struct watch *looks; /* LOOK_UNSENT, in the order they were asked for */
+    struct watch **looks_end;
     struct map by_id;
     size_t count;
     uint32_t last_id;
@@ -133,6 +144,16 @@ static void run_end(struct runtime *rt, struct watcher *w)
     w->out_from = 0;
     w->out_to = 0;
     w->unsent = NULL;
+    /* The next program looks at all of them when it starts, which is later than any request. */
+    w->looks = NULL;
+    w->looks_end = &w->looks;
+    for (struct watch *watch = w->first; watch != NULL; watch = watch->next) {
+        if (watch->look != LOOK_NONE) {
+            watch->look = LOOK_FIRST;
+            watch->next_look = NULL;
+            watch->link_look = NULL;
+        }
+    }
 }
 
 static void retry_later(struct runtime *rt, struct watcher *w, const char *why, uint64_t now_ms)
@@ -157,6 +178,28 @@ static void run_failed(struct runtime *rt, struct watcher *w, const char *why, u
     retry_later(rt, w, why, now_ms);
 }
 
+static void look_link(struct watcher *w, struct watch *watch)
+{
+    watch->look = LOOK_UNSENT;
+    watch->next_look = NULL;
+    watch->link_look = w->looks_end;
+    *w->looks_end = watch;
+    w->looks_end = &watch->next_look;
+}
+
+static void look_unlink(struct watcher *w, struct watch *watch)
+{
+    *watch->link_look = watch->next_look;
+    if (watch->next_look != NULL) {
+        watch->next_look->link_look = watch->link_look;
+    }
+    else {
+        w->looks_end = watch->link_look;
+    }
+    watch->next_look = NULL;
+    watch->link_look = NULL;
+}
+
 /* Moves requests to the buffer; they are in no other queue, so many paths need no memory. */
 static void out_fill(struct watcher *w)
 {
@@ -179,6 +222,14 @@ static void out_fill(struct watcher *w)
             memcpy(to + WATCH_WIRE_HEADER + 4, watch->path, length);
             w->out_to += size;
             w->unsent = watch->next;
+        }
+        else if (w->looks != NULL) {
+            struct watch *watch = w->looks;
+
+            watch_wire_header(to, WATCH_WIRE_HEADER, WATCH_WIRE_LOOK, watch->id);
+            w->out_to += WATCH_WIRE_HEADER;
+            look_unlink(w, watch);
+            watch->look = LOOK_SENT;
         }
         else {
             return;
@@ -257,6 +308,7 @@ static struct watcher *watcher_make(struct runtime *rt, uid_t uid)
     w->uid = uid;
     w->channel = -1;
     w->end = &w->first;
+    w->looks_end = &w->looks;
     w->next = all->first;
     w->link = &all->first;
     if (w->next != NULL) {
@@ -416,6 +468,9 @@ void watch_remove(struct runtime *rt, struct watch *watch)
     if (w->unsent == watch) {
         w->unsent = watch->next;
     }
+    if (watch->look == LOOK_UNSENT) {
+        look_unlink(w, watch);
+    }
     *watch->link = watch->next;
     if (watch->next != NULL) {
         watch->next->link = watch->link;
@@ -437,10 +492,37 @@ void watch_remove(struct runtime *rt, struct watch *watch)
     }
 }
 
+void watch_look(struct runtime *rt, struct watch *watch)
+{
+    struct watcher *w = watch->watcher;
+
+    if (w == NULL || (watch->kind != WATCH_EXISTS && watch->kind != WATCH_NOT_EMPTY)) {
+        return;
+    }
+    switch ((enum watch_look)watch->look) {
+    case LOOK_NONE:
+        if (w->channel < 0 || (w->unsent != NULL && watch->id >= w->unsent->id)) {
+            /* The program has not heard of the path: what it says first is later than now. */
+            watch->look = LOOK_FIRST;
+            return;
+        }
+        look_link(w, watch);
+        run_send(rt, w, clock_of(rt));
+        return;
+    case LOOK_SENT:
+        watch->look = LOOK_AGAIN;
+        return;
+    case LOOK_FIRST:
+    case LOOK_UNSENT:
+    case LOOK_AGAIN:
+        return;
+    }
+}
+
 /* ---- what the program says; NULL, or what is wrong with it ---- */
 
 static const char *take_state(struct runtime *rt, struct watcher *w, const unsigned char *bytes,
-                              size_t length)
+                              size_t length, bool looked)
 {
     static const unsigned char absent[WATCH_STAMP_BYTES];
     static const unsigned char there[WATCH_STAMP_BYTES] = {1};
@@ -465,7 +547,23 @@ static const char *take_state(struct runtime *rt, struct watcher *w, const unsig
             return "a wrong stamp";
         }
     }
-    if (watch->known && memcmp(watch->stamp, stamp, WATCH_STAMP_BYTES) == 0) {
+    if (looked) {
+        if (watch->look == LOOK_AGAIN) {
+            look_link(w, watch); /* sent by the caller */
+        }
+        else if (watch->look == LOOK_SENT) {
+            watch->look = LOOK_NONE;
+            state.fresh = true;
+        }
+        else {
+            return "an answer without a request";
+        }
+    }
+    else if (watch->look == LOOK_FIRST) {
+        watch->look = LOOK_NONE;
+        state.fresh = true;
+    }
+    if (!state.fresh && watch->known && memcmp(watch->stamp, stamp, WATCH_STAMP_BYTES) == 0) {
         return NULL;
     }
     state.first = !watch->known;
@@ -485,6 +583,9 @@ static const char *take_header(struct watcher *w, uint64_t now_ms)
     case WATCH_WIRE_STATE:
         right = length == WATCH_WIRE_STATE_BYTES - 4;
         break;
+    case WATCH_WIRE_LOOKED:
+        /* Each one has its request, which take_state looks for: they are no flood. */
+        return length == WATCH_WIRE_STATE_BYTES - 4 ? NULL : "a malformed message";
     case WATCH_WIRE_CONTENT:
         right = length >= WATCH_WIRE_STATE_BYTES - 4 &&
                 length <= WATCH_WIRE_STATE_BYTES - 4 + WATCH_WIRE_CONTENT_MAX;
@@ -614,18 +715,18 @@ static const char *take(struct runtime *rt, struct watcher *w, const unsigned ch
         if (type == WATCH_WIRE_NOTE) {
             take_note(rt, w);
         }
-        else if (type == WATCH_WIRE_STATE) {
-            wrong = take_state(rt, w, NULL, 0);
+        else if (type == WATCH_WIRE_STATE || type == WATCH_WIRE_LOOKED) {
+            wrong = take_state(rt, w, NULL, 0, type == WATCH_WIRE_LOOKED);
         }
         else if (length == 0) {
-            wrong = take_state(rt, w, (const unsigned char *)"", 0);
+            wrong = take_state(rt, w, (const unsigned char *)"", 0, false);
         }
         else if (w->content != NULL) {
             unsigned char *content = w->content;
 
             /* The owner may end the run, which frees what the watcher has. */
             w->content = NULL;
-            wrong = take_state(rt, w, content, length);
+            wrong = take_state(rt, w, content, length, false);
             rt->mem.free(rt->mem.ctx, content);
         }
         if (w->run == run) {

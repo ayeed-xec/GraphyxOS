@@ -69,6 +69,8 @@ static void both(uint32_t seed)
     for (int round = 0; round < 14 && failures == wrong; round++) {
         struct files_truth truths[OWNERS];
         size_t changes[OWNERS];
+        size_t fresh[OWNERS];
+        bool asked[OWNERS] = {false};
         uint32_t kill = next_random(&files->seed) % 3;
 
         for (uint32_t i = 0; i < OWNERS; i++) {
@@ -85,9 +87,22 @@ static void both(uint32_t seed)
         for (uint32_t i = 0; i < OWNERS; i++) {
             truths[i] = files_truth(files, owners[i].path);
             changes[i] = owners[i].changes;
+            fresh[i] = owners[i].fresh;
         }
         files->change_one_in = round % 4 == 3 ? 0 : 20 + next_random(&files->seed) % 400;
         run(next_random(&files->seed) % 400);
+        /* Some want to know what their path is now, at any moment and any number of times. */
+        for (uint32_t n = next_random(&files->seed) % 12; n != 0; n--) {
+            uint32_t i = next_random(&files->seed) % OWNERS;
+
+            if (owners[i].watch.kind == WATCH_EXISTS || owners[i].watch.kind == WATCH_NOT_EMPTY) {
+                watch_look(&side_runtime, &owners[i].watch);
+                asked[i] = true;
+            }
+            if (n % 3 == 0) {
+                run(next_random(&files->seed) % 60);
+            }
+        }
         if (kill != 0 && side_program() != NULL) {
             if (kill == 1) {
                 fake_helper_ends(&side_platform, side_program(), 9);
@@ -114,9 +129,15 @@ static void both(uint32_t seed)
             CHECK(files_right(files, o->watch.kind, o->path, &heard));
             if (o->watch.kind == WATCH_EXISTS || o->watch.kind == WATCH_NOT_EMPTY) {
                 CHECK(o->holds == (o->stamp[0] != 0));
+                /* Each got its answer, whatever became of the program. */
+                CHECK(!asked[i] || o->fresh > fresh[i]);
+                CHECK_INT(o->watch.look, 0);
             }
-            else if (memcmp(&now, &truths[i], sizeof(now)) != 0) {
-                CHECK(o->changes > changes[i]);
+            else {
+                CHECK_INT(o->fresh, 0);
+                if (memcmp(&now, &truths[i], sizeof(now)) != 0) {
+                    CHECK(o->changes > changes[i]);
+                }
             }
             if (round % 4 == 3) {
                 CHECK_INT(o->changes, changes[i]);

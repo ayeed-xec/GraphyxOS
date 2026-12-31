@@ -633,6 +633,64 @@ static void test_memory(void)
     }
 }
 
+/* launchd asks what a path is now. */
+static void test_asked(void)
+{
+    unsigned char message[WATCH_WIRE_HEADER + 1] = {0};
+    struct files *f = start(FINE, 64);
+    int wait_ms = 0;
+
+    CHECK_INT(files_ask(f, 1, WATCH_NOT_EMPTY, "/a/b"), 0);
+    CHECK_INT(files_ask(f, 2, WATCH_EXISTS, "/a/x"), 0);
+    CHECK_INT(files_ask(f, 3, WATCH_CHANGE, "/a"), 0);
+    CHECK_INT(news(f, 1), 1);
+    CHECK(is_there(f, 1) && !is_there(f, 2));
+    /* The answer comes when nothing is new, and is no news. */
+    CHECK_INT(files_look(f, 1), 0);
+    CHECK_INT(files_look(f, 1), 0);
+    CHECK_INT(news(f, 1), 0);
+    CHECK(f->heard[1].looked == 1 && f->heard[1].looked_there);
+    CHECK_INT(news(f, 1), 0);
+    CHECK_INT(f->heard[1].looked, 1);
+    /* It has what a change made of the path, which is then not said once more. */
+    CHECK_INT(files_remove(f, "/a/b/c"), 0);
+    CHECK_INT(files_make(f, "/a/x", REGULAR, NULL), 0);
+    CHECK_INT(files_look(f, 1), 0);
+    CHECK_INT(files_look(f, 2), 0);
+    CHECK_INT(files_run(f, 1), 0);
+    CHECK(f->heard[1].looked == 2 && !f->heard[1].looked_there);
+    CHECK(f->heard[2].looked == 1 && f->heard[2].looked_there);
+    CHECK_INT(news(f, 1) + news(f, 2), 0);
+    CHECK(!is_there(f, 1) && is_there(f, 2));
+    /* It does not wait until the path is left alone. */
+    f->between = name_always;
+    CHECK_INT(files_look(f, 1), 0);
+    CHECK_INT(files_run(f, 1), 0);
+    CHECK_INT(f->heard[1].looked, 3);
+    f->between = NULL;
+    CHECK_INT(files_run(f, 4000), 0);
+    /* What a look found before the request came is not the answer. */
+    CHECK_INT(files_ask(f, 4, WATCH_EXISTS, "/a/y"), 0);
+    CHECK_INT(watch_paths_turn(f->paths, &wait_ms), 0);
+    CHECK_INT(wait_ms, 0);
+    CHECK_INT(f->heard[4].count, 0);
+    CHECK_INT(files_make(f, "/a/y", REGULAR, NULL), 0);
+    CHECK_INT(files_look(f, 4), 0);
+    CHECK_INT(files_run(f, 1), 0);
+    CHECK(f->heard[4].looked == 1 && f->heard[4].looked_there);
+    CHECK_INT(news(f, 4), 0);
+    /* Only for a path that it has, of a kind that is there or not, and with nothing more. */
+    CHECK_INT(files_look(f, 9), EPROTO);
+    files_restart(f);
+    CHECK_INT(files_ask(f, 3, WATCH_CHANGE, "/a"), 0);
+    CHECK_INT(files_look(f, 3), EPROTO);
+    files_restart(f);
+    CHECK_INT(files_ask(f, 1, WATCH_EXISTS, "/a"), 0);
+    watch_wire_header(message, sizeof(message), WATCH_WIRE_LOOK, 1);
+    CHECK_INT(watch_paths_take(f->paths, message, sizeof(message)), EPROTO);
+    files_free(f);
+}
+
 static void hear_nothing(struct files *f, const unsigned char *bytes, size_t length)
 {
     (void)f;
@@ -709,5 +767,6 @@ void run_paths_tests(void)
     test_faults();
     test_each_step();
     test_memory();
+    test_asked();
     test_requests();
 }

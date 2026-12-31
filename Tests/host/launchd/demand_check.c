@@ -161,6 +161,36 @@ void watch_remove(struct runtime *r, struct watch *watch)
     }
 }
 
+static bool looks_wait; /* the watcher is slow: answer_looks() is called by the test */
+
+void watch_look(struct runtime *r, struct watch *watch)
+{
+    (void)r;
+    CHECK(watch->id != 0);
+    CHECK(watch->kind == WATCH_EXISTS || watch->kind == WATCH_NOT_EMPTY);
+    watch->look = 1;
+}
+
+/* The watcher has looked again and found what it said last. */
+static void answer_looks(void)
+{
+    struct watch_state state;
+
+    memset(&state, 0, sizeof(state));
+    state.fresh = true;
+    for (size_t i = 0; i < nwatches; i++) {
+        /* The first word of a path is its answer, too. */
+        if (watches[i]->look != 0 && watches[i]->known) {
+            struct watch *watch = watches[i];
+
+            watch->look = 0;
+            state.holds = watch->stamp[0] != 0;
+            watch->changed(&rt, watch, &state);
+            i = (size_t)-1; /* it may have removed any */
+        }
+    }
+}
+
 bool watch_ready(struct runtime *r, int channel, uint64_t now_ms)
 {
     (void)r;
@@ -341,7 +371,10 @@ static void close_world(void)
 
 static void settle(void)
 {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 6; i++) {
+        if (!looks_wait) {
+            answer_looks();
+        }
         runtime_turn(&rt, 0);
     }
 }
@@ -411,7 +444,10 @@ static void say(const char *path, enum watch_kind kind, bool holds)
     for (size_t i = 0; i < nwatches; i++) {
         if (watches[i]->kind == kind && strcmp(watches[i]->path, path) == 0) {
             state.first = !watches[i]->known;
+            state.fresh = watches[i]->look != 0 && !looks_wait;
+            watches[i]->look = state.fresh ? 0 : watches[i]->look;
             watches[i]->known = true;
+            watches[i]->stamp[0] = holds;
             watches[i]->changed(&rt, watches[i], &state);
         }
     }
@@ -1162,30 +1198,76 @@ static void test_queue(void)
     pass(20000);
     CHECK_INT(svc->runs, 2);
     CHECK_INT(svc->state, STATE_LOADED);
-    /* Empty again before the throttle ends. */
+    /*
+     * It did, and the watcher has not seen that yet: what it said is of the time before. The
+     * job ran for longer than its throttle, so nothing else holds back a start.
+     */
+    looks_wait = true;
     say("/q", WATCH_NOT_EMPTY, true);
     settle();
     CHECK_INT(svc->runs, 3);
+    pass(20000);
+    end(svc);
+    pass(20000);
+    CHECK_INT(svc->runs, 3);
+    CHECK_INT(svc->state, STATE_LOADED);
+    /* Nor is what it says before it has the question. */
+    say("/q", WATCH_NOT_EMPTY, false);
+    say("/q", WATCH_NOT_EMPTY, true);
+    pass(20000);
+    CHECK_INT(svc->runs, 3);
+    say("/q", WATCH_NOT_EMPTY, false);
+    answer_looks();
+    pass(20000);
+    CHECK_INT(svc->runs, 3);
+    /* The same when it left something: that is known when the watcher has looked. */
+    say("/q", WATCH_NOT_EMPTY, true);
+    settle();
+    CHECK_INT(svc->runs, 4);
+    pass(20000);
+    end(svc);
+    pass(20000);
+    CHECK_INT(svc->runs, 4);
+    answer_looks();
+    settle();
+    CHECK_INT(svc->runs, 5);
+    /* An answer is asked for after each exit, and the one before that is not it. */
+    end(svc);
+    answer_looks();
+    settle();
+    CHECK_INT(svc->state, STATE_THROTTLED);
+    pass(10000);
+    CHECK_INT(svc->runs, 6);
+    say("/q", WATCH_NOT_EMPTY, false);
+    looks_wait = false;
+    end(svc);
+    pass(20000);
+    CHECK_INT(svc->runs, 6);
+    CHECK_INT(svc->state, STATE_LOADED);
+    /* Empty again before the throttle ends. */
+    say("/q", WATCH_NOT_EMPTY, true);
+    settle();
+    CHECK_INT(svc->runs, 7);
     end(svc);
     CHECK_INT(svc->state, STATE_THROTTLED);
     say("/q", WATCH_NOT_EMPTY, false);
     settle();
     CHECK_INT(svc->state, STATE_LOADED);
     pass(20000);
-    CHECK_INT(svc->runs, 3);
+    CHECK_INT(svc->runs, 7);
     /* Full and empty within one turn is nothing. */
     say("/q", WATCH_NOT_EMPTY, true);
     say("/q", WATCH_NOT_EMPTY, false);
     settle();
-    CHECK_INT(svc->runs, 3);
+    CHECK_INT(svc->runs, 7);
     /* While it is disabled. */
     event(svc, EV_JOB_DISABLE);
     say("/q", WATCH_NOT_EMPTY, true);
     settle();
-    CHECK_INT(svc->runs, 3);
+    CHECK_INT(svc->runs, 7);
     event(svc, EV_JOB_ENABLE);
     settle();
-    CHECK_INT(svc->runs, 4);
+    CHECK_INT(svc->runs, 8);
     /* While it is on its way out. */
     event(svc, EV_REMOVE);
     say("/q", WATCH_NOT_EMPTY, false);
@@ -2081,6 +2163,9 @@ static void hear(void)
             }
         }
         watch->known = true;
+        watch->stamp[0] = state.holds;
+        state.fresh = watch->look != 0;
+        watch->look = 0;
         watch->changed(&rt, watch, &state);
     }
     for (int i = 0; i < JOBS; i++) {
@@ -2098,6 +2183,9 @@ static void tell(int p, enum watch_kind kind, bool holds)
     for (size_t i = 0; i < nwatches; i++) {
         if (watches[i]->known && watches[i]->kind == kind &&
             strcmp(watches[i]->path, path_names[p]) == 0) {
+            watches[i]->stamp[0] = holds;
+            state.fresh = watches[i]->look != 0;
+            watches[i]->look = 0;
             watches[i]->changed(&rt, watches[i], &state);
         }
     }

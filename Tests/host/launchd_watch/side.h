@@ -18,6 +18,7 @@ struct owner {
     char path[32];
     size_t firsts;
     size_t changes;
+    size_t fresh;
     bool holds;
     bool has_content;
     size_t length;

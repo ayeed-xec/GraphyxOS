@@ -383,6 +383,7 @@ struct service {
     bool spent;                  /* LaunchOnlyOnce and it has run */
     bool keep_alive_demand;      /* its last exit was one that KeepAlive names */
     bool condition_holds;        /* a path, a queue or a job that keeps it alive (demand.h) */
+    bool condition_asked;        /* it has paths, which are looked at anew after each exit */
     bool sockets_deferred;       /* its start waits for its sockets */
     struct demand *conditions;   /* these three belong to the files with their names */
     struct service_sockets *sockets;

@@ -9,10 +9,13 @@
  *
  *   to the program     WATCH_WIRE_WATCH      kind, then the path without a NUL
  *                      WATCH_WIRE_FORGET
+ *                      WATCH_WIRE_LOOK       of WATCH_EXISTS and WATCH_NOT_EMPTY: look now
  *   from the program   WATCH_WIRE_STATE      stamp
  *                      WATCH_WIRE_CONTENT    stamp, then the bytes of the file
  *                      WATCH_WIRE_FORGOTTEN  the answer to forget: no more comes for the id
  *                      WATCH_WIRE_NOTE       an enum watch_note, for the log
+ *                      WATCH_WIRE_LOOKED     stamp: the answer to look, from a look that
+ *                                            began after the request came
  *
  * A stamp of zeros says that nothing is there. WATCH_EXISTS and WATCH_NOT_EMPTY have only
  * that one and another one, whose first byte is 1. WATCH_CONTENT is answered with CONTENT
@@ -38,6 +41,8 @@ enum watch_wire_type {
     WATCH_WIRE_CONTENT = 4,
     WATCH_WIRE_FORGOTTEN = 5,
     WATCH_WIRE_NOTE = 6,
+    WATCH_WIRE_LOOK = 7,
+    WATCH_WIRE_LOOKED = 8,
 };
 
 enum watch_note {

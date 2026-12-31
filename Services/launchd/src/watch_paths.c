@@ -68,6 +68,7 @@ struct request {
     uint32_t fresh_ms; /* one more change now would leave the same times; until then */
     bool poll;         /* no event tells of all changes */
 
+    bool asked; /* launchd waits for what a look finds that begins after its request */
     bool waits; /* news are held back since then */
     uint64_t waits_since_ms;
     bool said;
@@ -764,12 +765,11 @@ static void look(struct watch_paths *all, struct request *r)
 
 /* ---- what is said ---- */
 
-static int say(struct watch_paths *all, struct request *r)
+static int say(struct watch_paths *all, struct request *r, enum watch_wire_type type)
 {
     size_t size = WATCH_WIRE_STATE_BYTES + r->length;
 
-    watch_wire_header(all->bytes, (uint32_t)size,
-                      r->has_content ? WATCH_WIRE_CONTENT : WATCH_WIRE_STATE, r->id);
+    watch_wire_header(all->bytes, (uint32_t)size, type, r->id);
     memcpy(all->bytes + WATCH_WIRE_HEADER, r->stamp, WATCH_STAMP_BYTES);
     if (r->length != 0) {
         memcpy(all->bytes + WATCH_WIRE_STATE_BYTES, r->content, r->length);
@@ -788,6 +788,15 @@ static int conclude(struct watch_paths *all, struct request *r, uint64_t now_ms)
     const bool unsteady = r->fired || r->unsteady;
     int error = 0;
 
+    if (r->asked) {
+        /* Whether the path is there has no halves: launchd does not wait for a steady look. */
+        r->asked = false;
+        error = say(all, r, WATCH_WIRE_LOOKED);
+        if (error != 0) {
+            found_drop(all, r);
+            return error;
+        }
+    }
     if (r->poll) {
         look_by(all, r, now_ms + WATCH_POLL_MS);
     }
@@ -810,7 +819,7 @@ static int conclude(struct watch_paths *all, struct request *r, uint64_t now_ms)
     }
     r->waits = false;
     if (!r->said || memcmp(r->stamp, r->said_stamp, sizeof(r->stamp)) != 0) {
-        error = say(all, r);
+        error = say(all, r, r->has_content ? WATCH_WIRE_CONTENT : WATCH_WIRE_STATE);
     }
     found_drop(all, r);
     return error;
@@ -926,6 +935,14 @@ static int message_take(struct watch_paths *all, uint32_t type, uint32_t id,
         return request_add(all, id, body, length);
     }
     r = request_find(all, id);
+    if (type == WATCH_WIRE_LOOK && length == 0 && r != NULL &&
+        (r->kind == WATCH_EXISTS || r->kind == WATCH_NOT_EMPTY)) {
+        /* What a look found before now is not what is asked for. */
+        found_drop(all, r);
+        r->asked = true;
+        look_by(all, r, all->ops->clock_ms(all->ops->ctx));
+        return 0;
+    }
     if (type != WATCH_WIRE_FORGET || length != 0 || r == NULL) {
         return EPROTO;
     }
