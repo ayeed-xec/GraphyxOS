@@ -838,6 +838,11 @@ int main(int argc, char **argv)
         pid_t pgrp = getpgrp();
 
         if (sid == self && pgrp == self) {
+            struct rlimit files = {0, 0};
+
+            /* What launchd was started with, not what it takes for itself. */
+            (void)getrlimit(RLIMIT_NOFILE, &files);
+            printf("job: session nofile=%llu\n", (unsigned long long)files.rlim_cur);
             printf("job: session sid=self pgrp=self\n");
             fflush(stdout);
             return 0;

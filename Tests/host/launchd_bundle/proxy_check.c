@@ -863,6 +863,18 @@ static void test_replaced_program(void)
     run(&spec, &result);
     FAILS(&result, JOBWIRE_STEP_BUNDLE, EACCES);
 
+    /* A set-group-ID program: the client is the user, with a group that is not theirs. */
+    make_request(&spec, &app);
+    spec.client_changed_ids = true;
+    spec.gid = CLIENT_GID + 1;
+    CHECK_INT(chown(model->client_program, 0, CLIENT_GID + 1), 0);
+    CHECK_INT(chmod(model->client_program, 02755), 0);
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_BUNDLE, EACCES);
+    as_root_client(&spec);
+    CHECK_INT(chown(model->client_program, 0, 0), 0);
+    CHECK_INT(chmod(model->client_program, 04755), 0);
+
     snprintf(mine, sizeof(mine), "%s/mine", app.top);
     make_file(mine, "", 0, 0755, CLIENT_UID);
     strcpy(swap->old, model->client_program);

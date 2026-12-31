@@ -122,6 +122,11 @@ struct platform {
      * channel either way.
      */
     int (*spawn_failure)(void *ctx, pid_t pid, struct spawn_failure *failure);
+    /*
+     * Gives a job whose program runs now (1), once for each start, or none (0). A
+     * job that ends first may never come. NULL: a job counts as set up at once.
+     */
+    int (*next_set_up)(void *ctx, pid_t *pid);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */

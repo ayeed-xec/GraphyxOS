@@ -269,6 +269,7 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     memset(c, 0, sizeof(*c));
     c->pid = f->next_pid++;
     f->last_pid = c->pid;
+    c->set_up_due = true;
     *pid = c->pid;
     f->channels_open++;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
@@ -322,6 +323,22 @@ struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid)
         }
     }
     return NULL;
+}
+
+static int fake_next_set_up(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+
+    for (size_t i = 0; i < f->nchildren && !f->hold_set_up; i++) {
+        struct fake_child *c = &f->children[i];
+
+        if (c->set_up_due && !c->reaped && c->setup_step == NULL) {
+            c->set_up_due = false;
+            *pid = c->pid;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int fake_kill_pid(void *ctx, pid_t pid, int sig)
@@ -1108,6 +1125,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.ignore_signal = fake_ignore_signal;
     f->p.spawn_job = fake_spawn;
     f->p.spawn_failure = fake_spawn_failure;
+    f->p.next_set_up = fake_next_set_up;
     f->p.kill_pid = fake_kill_pid;
     f->p.kill_group = fake_kill_group;
     f->p.reap = fake_reap;

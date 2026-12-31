@@ -83,6 +83,7 @@ struct fake_child {
     bool killed;            /* got SIGKILL */
     const char *setup_step; /* xpcproxy reported a failure with setup_error */
     int setup_error;
+    bool set_up_due; /* next_set_up has not given it yet */
 };
 
 /* A process that is a client, and launchd's watch on its pid. */
@@ -143,6 +144,7 @@ struct fake_platform {
     int channel_limit;
     int channels_open;
     bool release_channels_on_wait;
+    bool hold_set_up; /* no job is set up until this is cleared */
     int ignored_signals[8];
     size_t nignored_signals;
     bool sigchld_ignored;

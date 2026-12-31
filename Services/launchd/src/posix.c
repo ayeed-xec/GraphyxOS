@@ -542,6 +542,9 @@ struct job_channel {
     int fd;    /* -1 once it is closed */
     bool watching_write;
     bool failed;
+    bool set_up; /* the program runs; in the queue until next_set_up took it */
+    struct job_channel *set_up_next;
+    struct job_channel **set_up_link;
     struct spawn_failure failure;
     unsigned char buffer[JOBWIRE_FAILURE_MAX];
     size_t length;
@@ -555,6 +558,8 @@ _Static_assert(sizeof(((struct spawn_failure *)0)->reason) == JOBWIRE_REASON_MAX
 
 static struct map channels_by_fd;
 static struct map channels_by_pid;
+static struct job_channel *set_up_first;
+static struct job_channel **set_up_end = &set_up_first;
 static uint64_t jobs_coalition;
 static bool jobs_coalition_ready;
 
@@ -599,6 +604,15 @@ static void channel_close(struct job_channel *ch)
 static void channel_free(struct job_channel *ch)
 {
     channel_close(ch);
+    if (ch->set_up) {
+        *ch->set_up_link = ch->set_up_next;
+        if (ch->set_up_next != NULL) {
+            ch->set_up_next->set_up_link = ch->set_up_link;
+        }
+        else {
+            set_up_end = ch->set_up_link;
+        }
+    }
     if (ch->pid != 0) {
         map_remove(&channels_by_pid, &ch->by_pid);
     }
@@ -631,11 +645,26 @@ static void channel_finish(struct job_channel *ch)
         channel_fail(ch, JOBWIRE_STEP_REQUEST, EPIPE, "");
     }
     else {
-        channel_free(ch);
+        channel_close(ch);
+        ch->set_up = true;
+        ch->set_up_next = NULL;
+        ch->set_up_link = set_up_end;
+        *set_up_end = ch;
+        set_up_end = &ch->set_up_next;
     }
 }
 
-/* These two can free the channel. */
+static int posix_next_set_up(void *ctx, pid_t *pid)
+{
+    (void)ctx;
+    if (set_up_first == NULL) {
+        return 0;
+    }
+    *pid = set_up_first->pid;
+    channel_free(set_up_first);
+    return 1;
+}
+
 static void channel_read(struct job_channel *ch)
 {
     for (;;) {
@@ -753,6 +782,28 @@ static int channel_open(int fd, unsigned char *out, size_t out_length, struct jo
     return 0;
 }
 
+/*
+ * Each start holds a descriptor of launchd until its program runs, and a user can hold it for
+ * ever. This is room for the starts of hundreds of users (USER_SET_UPS_MAX in usage.h), where
+ * the kernel's 256 are those of 16. A job must not notice: it gets what launchd had.
+ */
+#define LAUNCHD_DESCRIPTORS 10240
+
+static rlim_t job_descriptors;
+static bool descriptors_raised;
+
+static void raise_descriptors(void)
+{
+    struct rlimit r;
+
+    if (getrlimit(RLIMIT_NOFILE, &r) != 0 || r.rlim_cur >= LAUNCHD_DESCRIPTORS) {
+        return;
+    }
+    job_descriptors = r.rlim_cur;
+    r.rlim_cur = r.rlim_max < LAUNCHD_DESCRIPTORS ? r.rlim_max : LAUNCHD_DESCRIPTORS;
+    descriptors_raised = setrlimit(RLIMIT_NOFILE, &r) == 0;
+}
+
 static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     posix_spawn_file_actions_t fa;
@@ -805,6 +856,16 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         spec.limits[i].soft = req->limits[i].soft;
         spec.limits[i].have_hard = req->limits[i].have_hard;
         spec.limits[i].hard = req->limits[i].hard;
+    }
+    if (descriptors_raised && !req->limits[LIMIT_NOFILE].have_soft) {
+        const struct jobwire_limit *hard = &spec.limits[LIMIT_NOFILE];
+
+        /* What launchd itself has now is not for its jobs. */
+        spec.limits[LIMIT_NOFILE].have_soft = true;
+        spec.limits[LIMIT_NOFILE].soft = (int64_t)job_descriptors;
+        if (hard->have_hard && hard->hard >= 0 && hard->hard < (int64_t)job_descriptors) {
+            spec.limits[LIMIT_NOFILE].soft = hard->hard;
+        }
     }
     spec.nice_set = req->nice_set;
     spec.nice_value = req->nice_value;
@@ -1137,6 +1198,7 @@ static struct platform platform = {
     .ignore_signal = posix_ignore_signal,
     .spawn_job = posix_spawn_job,
     .spawn_failure = posix_spawn_failure,
+    .next_set_up = posix_next_set_up,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
     .reap = posix_reap,
@@ -1166,8 +1228,11 @@ static struct platform platform = {
 
 const struct platform *posix_platform(void)
 {
-    if (state.kq < 0 && posix_init() != 0) {
-        return NULL;
+    if (state.kq < 0) {
+        if (posix_init() != 0) {
+            return NULL;
+        }
+        raise_descriptors();
     }
     return &platform;
 }

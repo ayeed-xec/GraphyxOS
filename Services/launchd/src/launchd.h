@@ -270,16 +270,27 @@ enum action {
     ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
 };
 
+struct service;
+
+/* Services in the order in which they came. */
+struct start_queue {
+    struct service *first;
+    struct service *last;
+};
+
 struct service {
     struct service *next; /* its domain's list, in load order */
     struct service *previous;
-    struct map_node by_label; /* in its domain */
-    struct map_node by_id;    /* in the runtime */
-    struct map_node by_pid;   /* in the runtime while a process runs */
-    pid_t indexed_pid;        /* the pid by_pid is entered under, or 0 */
-    struct timer timer;       /* the deadline of the current state */
-    struct service *deferred_next;
-    struct service **deferred_link; /* what points here; NULL when not deferred */
+    struct map_node by_label;  /* in its domain */
+    struct map_node by_id;     /* in the runtime */
+    struct map_node by_pid;    /* in the runtime while a process runs */
+    pid_t indexed_pid;         /* the pid by_pid is entered under, or 0 */
+    struct timer timer;        /* the deadline of the current state */
+    struct start_queue *queue; /* it waits here for its start, or NULL */
+    struct service *queue_next;
+    struct service *queue_previous;
+    struct usage *usage; /* of the user it runs for (usage.h), or NULL */
+    bool counted_set_up; /* there */
     struct definition def;
     enum state state;
     struct domain *domain;
@@ -305,6 +316,8 @@ struct service {
     bool pending_start;        /* a start is wanted once the current run ends */
     bool demand;               /* a message, socket or path waits for a started job */
     bool spawn_deferred;       /* waiting for a spawn channel to become free */
+    bool user_deferred;        /* waiting for the other starts of its user */
+    bool set_up;               /* its process runs the program, no longer xpcproxy */
     bool stop_requested;       /* exiting because of stop */
     bool remove_requested;     /* exiting because of remove */
     bool disabled_by_override; /* L3; the flag exists from L1 */
@@ -427,12 +440,12 @@ struct runtime {
     uint64_t next_service_id;
     struct map services_by_id;
     struct map services_by_pid;
-    struct map clients;        /* private domains whose client runs, by its pid */
-    struct map private_counts; /* struct private_count (process.c), by uid */
+    struct map clients; /* private domains whose client runs, by its pid */
+    struct map usages;  /* struct usage, by uid */
     uint64_t next_scope;
     struct timer_heap timers;
-    struct service *deferred; /* starts that wait for a free descriptor or process */
-    struct service **deferred_end;
+    struct start_queue deferred;       /* starts that wait for a free descriptor or process */
+    struct start_queue deferred_users; /* the same of ordinary users; root's go first */
     bool shutting_down;
     unsigned loop_turns;
 

@@ -226,7 +226,14 @@ reserved before spawning so a process is never started without one and then
 killed. When the platform still returns `EMFILE`, `ENFILE` or `EAGAIN` from
 `spawn_job` (fds exhausted), launchd leaves the job waiting without blocking
 and retries it on each event-loop wake, and at least once a second because
-the slot may come back without one, until it starts. At close and at
+the slot may come back without one, until it starts. The jobs of the system and of
+root go before those of users.
+
+xpcproxy belongs to the user of its job before it runs the program, so that user can
+stop it, and then it holds its channel for ever. launchd therefore sets up at most 16
+processes of one user at a time, who wait in a queue of that user, and has room for
+10,240 descriptors, which its jobs do not inherit. There is no deadline: what a user
+holds up is their own. At close and at
 reap launchd reads the channel to EOF: a non-empty record is a setup failure,
 delivered as `spawn_fail(step, errno)` and never as an exit; a record that
 does not parse is failure at step `request` with `EPROTO`; a channel with no
@@ -542,9 +549,11 @@ then, with `openat` and `O_NOFOLLOW` for each component:
    the client's main bundle, the owner of the client's program: who can change that
    program needs no service to act for the client. When the client changed its ids
    since it was executed (`P_SUGID`), its program proves nothing: a user can link a
-   set-user-ID program of root into a bundle of their own. The owner is then root or the
-   client's uid.
-   Every directory above, from `/` on, belongs to root, to the client or to that owner,
+   set-user-ID or set-group-ID program of root into a bundle of their own. With a
+   set-group-ID program that user even is the client, by uid, and has a group that is not
+   theirs, which the service would get too. Only root is a good owner then.
+   Every directory above, from `/` on, belongs to root, to the client or to that owner (only
+   to root when the client changed its ids),
    and is not writable by others, nor by a group except `admin` (80), unless it is sticky.
    Whoever can rename one of them could replace the bundle between the check and the
    start, and later the libraries that the service loads by path.

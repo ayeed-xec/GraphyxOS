@@ -17,7 +17,7 @@ cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
 core=("$src/map.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
-	"$src/runtime.c" "$src/process.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c")
+	"$src/runtime.c" "$src/process.c" "$src/usage.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"
