@@ -220,6 +220,8 @@ static const char *program_line(void)
 {
     const char *line = next_line();
 
+    if (line && strstr(line, "panic(cpu "))
+        fail(line);
     return line ? strstr(line, "display: ") : NULL;
 }
 
@@ -234,6 +236,8 @@ static bool look_until_next(const struct look *looks, unsigned count, struct scr
         const char *line = next_line();
 
         if (line) {
+            if (strstr(line, "panic(cpu "))
+                fail(line);
             if (strstr(line, "display: next"))
                 break;
             continue;

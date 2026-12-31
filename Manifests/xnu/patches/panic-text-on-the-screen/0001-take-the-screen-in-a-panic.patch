@@ -8,7 +8,6 @@
 #      begins (ADR-615). A serial console keeps the text, as before.
 # fate: delete when Apple's xnu gives the screen back in a panic by itself.
 --- a/osfmk/console/video_console.c
---- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
 @@ -148,6 +148,11 @@
  static uint32_t gc_buffer_rows;
@@ -16,7 +15,7 @@
  
 +/* The screen shows a panic: one processor, no allocator, no scroll-back. */
 +static boolean_t gc_panicked;
-+/* The text went to the serial port for as long as the screen is paused. */
++/* The console was the screen's when it was paused. */
 +static boolean_t gc_paused_text;
 +
  
@@ -40,7 +39,7 @@
  		return;
  	}
  
-@@ -2779,6 +2784,38 @@
+@@ -2779,6 +2784,39 @@
  	simple_unlock(&vc_progress_lock);
  }
  
@@ -54,10 +53,11 @@
 +	if (gc_panicked || !gc_initialized || !vinfo.v_depth || !vinfo.v_baseaddr) {
 +		return;
 +	}
-+	if (gc_paused_text) {
++	if (console_is_serial()) {
++		if (!gc_paused_text) {
++			return;
++		}
 +		(void)switch_to_video_console();
-+	} else if (console_is_serial()) {
-+		return;
 +	}
 +
 +	VCPUTC_LOCK_INIT();
@@ -79,7 +79,7 @@
  static void
  vc_initialize(__unused struct vc_info * vinfo_p)
  {
-@@ -2942,6 +2979,10 @@
+@@ -2942,6 +2980,10 @@
  		break;
  
  	case kPEAcquireScreen:
@@ -90,11 +90,11 @@
  		if (gc_acquired) {
  			break;
  		}
-@@ -2972,12 +3013,17 @@
+@@ -2972,12 +3014,17 @@
  		break;
  
  	case kPEDisableScreen:
-+		/* The caller switches to the serial console next. */
++		/* On Intel the caller switches to the serial console next. */
 +		if (!console_is_serial()) {
 +			gc_paused_text = TRUE;
 +		}

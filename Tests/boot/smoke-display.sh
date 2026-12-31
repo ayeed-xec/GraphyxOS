@@ -39,9 +39,24 @@ LOOK=$(mktemp -d "$BUILD/look.XXXXXX")/look
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld \
 	-I "$ROOT/Kernel/xnu/osfmk/console" -o "$LOOK" "$ROOT/Tests/boot/display/look.c"
 
+# pointer TRACE: shown, moved and hidden again, in this order, at the places that
+# Tests/images/display/display.c gives.
+pointer() {
+	local line step=0 shown='x 301, y 207, update, res 0x[1-9a-f]' hidden='update, res 0x0$'
+	while IFS= read -r line; do
+		line=${line%$'\r'}
+		case $step in
+		0) [[ ! $line =~ $shown ]] || step=1 ;;
+		1) [[ $line != *"x 643, y 411, move"* ]] || step=2 ;;
+		2) [[ ! $line =~ $hidden ]] || step=3 ;;
+		esac
+	done <"$1"
+	[[ $step = 3 ]]
+}
+
 # boot ARCH PLAN: one machine, looked at while it runs.
 boot() {
-	local arch=$1 plan=$2 collection run timeout args device from file look status=0 runner looker
+	local arch=$1 plan=$2 collection run timeout args device from file look status=0 runner looker trace=
 	local out=$BUILD/display-$arch-$plan socket=$SOCKETS/$arch-$plan machine=()
 	case $arch in
 	x86_64)
@@ -67,7 +82,8 @@ boot() {
 	for file in "$collection" "$from/display.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
 	done
-	QEMU_ARGS="-device $device -qmp unix:$socket,server=on,wait=off" \
+	[[ $plan != modes ]] || trace="-trace virtio_gpu_update_cursor"
+	QEMU_ARGS="-device $device $trace -qmp unix:$socket,server=on,wait=off" \
 		bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
 		--ramdisk "$from/display.img" \
@@ -95,6 +111,8 @@ boot() {
 	wait "$runner" || true
 	[[ $status = 0 ]] || tail -n 3 "$BUILD/display-$arch-$plan.txt" >&2
 	[[ $status = 0 ]] || fail "$arch: $plan: the screen is not what it must be ($out/serial.log)"
+	[[ $plan != modes ]] || pointer "$BUILD/display-$arch-$plan.txt" ||
+		fail "$arch: the pointer is not where the program put it ($BUILD/display-$arch-$plan.txt)"
 	echo "smoke-display: $arch: $plan: ok"
 }
 

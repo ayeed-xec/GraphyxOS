@@ -36,15 +36,20 @@
 
 /* The methods of the family's server connection (IOFramebufferUserClient.cpp). */
 enum {
+    kCreateSharedCursor = 0,
     kGetPixelInformation = 1,
     kGetCurrentDisplayMode = 2,
     kSetDisplayMode = 4,
     kGetInformationForDisplayMode = 5,
     kGetDisplayModeCount = 6,
     kGetDisplayModes = 7,
+    kSetNewCursor = 10,
+    kSetCursorVisible = 12,
+    kSetCursorPosition = 13,
+    kAcknowledgeNotification = 14,
 };
 
-#define PICTURE_SECONDS 6
+#define PICTURE_SECONDS 4
 #define MAX_MODES 64
 
 struct picture {
@@ -251,6 +256,23 @@ static int first_picture(struct picture *picture)
     return 1;
 }
 
+/* Whoever hears of sleep and wake answers with the number of the message. An answer
+ * without one made the kernel read before the numbers it was given. */
+static void acknowledgements(void)
+{
+    const uint64_t in[6] = {0};
+    mach_port_t port;
+
+    CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS);
+    CHECK(mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) ==
+          KERN_SUCCESS);
+    CHECK(io_connect_set_notification_port(server, IOGRAPHICSTYPES_REV, port, 0) == KERN_SUCCESS);
+    CHECK(call(server, kAcknowledgeNotification, in, 0, NULL, NULL, NULL, NULL) ==
+          kIOReturnBadArgument);
+    CHECK(call(server, kAcknowledgeNotification, in, 6, NULL, NULL, NULL, NULL) ==
+          kIOReturnBadArgument);
+}
+
 /* One mode, the firmware's. */
 static void single(void)
 {
@@ -394,18 +416,21 @@ static void refusals(struct swap *swap)
 /* Two pictures in turn, as fast as they go: the host sees one or the other. */
 static void swap_quickly(struct swap *swap)
 {
+    const struct IOFBSwapRect all = {0, 0, swap->info.width, swap->info.height};
     const uint64_t from = microseconds();
     uint64_t now;
-    uint32_t count = 0, buffer = 1;
+    uint32_t count = 0, buffer = 2;
     int good = 1;
 
-    draw(&swap->buffers[1], 6, NULL);
+    /* Buffer 1 is on the screen here, and nobody draws in what is shown. */
     draw(&swap->buffers[2], 7, NULL);
-    good = flip(swap, 1, NULL, 0) && flip(swap, 2, NULL, 0);
+    good = flip(swap, 2, &all, 1);
+    draw(&swap->buffers[1], 6, NULL);
+    good = good && flip(swap, 1, &all, 1);
     printf("display: either 6 7 %u %u\n", swap->info.width, swap->info.height);
     fflush(stdout);
     do {
-        good = good && flip(swap, buffer, NULL, 0);
+        good = good && flip(swap, buffer, &all, 1);
         buffer = 3 - buffer;
         count++;
         now = microseconds();
@@ -470,6 +495,72 @@ static void swapping(const struct picture *picture)
     show(picture, 8);
 }
 
+/* The pointer. The memory shared with the family starts like this, and ends with
+ * the sizes, the hot spots and the images (IOFramebufferShared.h, StdFBShmem_t). */
+struct pointer_memory {
+    int32_t lock, frame;
+    char hidden, obscured, shield, shielded;
+    IOGBounds saved, shield_at;
+    IOGPoint at;
+    IOGBounds now, before, screen;
+    int32_t version, size;
+};
+
+#define POINTER_MEMORY 100
+#define POINTER_VERSION 3
+#define POINTER_SIZE 32
+
+static kern_return_t pointer_call(uint32_t method, uint64_t a, uint64_t b, uint64_t c,
+                                  uint32_t count)
+{
+    const uint64_t in[3] = {a, b, c};
+
+    return call(server, method, in, count, NULL, NULL, NULL, NULL);
+}
+
+/* The host draws the pointer, so it is on no screenshot. The script reads in QEMU's
+ * trace what the device was told: smoke-display.sh has these places too. */
+static void pointer(void)
+{
+    const uint32_t image = POINTER_SIZE * POINTER_SIZE * 4;
+    volatile struct pointer_memory *memory;
+    struct picture shared;
+    IOGPoint *hot_spot;
+    uint32_t *pixels;
+
+    CHECK(pointer_call(kCreateSharedCursor, POINTER_VERSION | 1 << 16, POINTER_SIZE, POINTER_SIZE,
+                       3) == KERN_SUCCESS);
+    CHECK(map(server, POINTER_MEMORY, 0, &shared) == KERN_SUCCESS);
+    if (failures)
+        return;
+    memory = (volatile struct pointer_memory *)(void *)shared.base;
+    CHECK(memory->version == POINTER_VERSION);
+    CHECK((uint32_t)memory->size > 2 * image && (uint32_t)memory->size <= shared.size);
+    if (failures)
+        return;
+    /* One image, and room for what is under it. */
+    pixels = (uint32_t *)(void *)(shared.base + memory->size - 2 * image);
+    hot_spot = (IOGPoint *)(void *)pixels - 4;
+    hot_spot->x = 2;
+    hot_spot->y = 3;
+    for (uint32_t i = 0; i < POINTER_SIZE * POINTER_SIZE; i++)
+        pixels[i] = 0xff000000 | pattern_pixel(20, i % POINTER_SIZE, i / POINTER_SIZE);
+    CHECK(pointer_call(kSetNewCursor, 0, 0, 0, 3) == KERN_SUCCESS);
+    CHECK(pointer_call(kSetCursorPosition, 301, 207, 0, 3) == KERN_SUCCESS);
+    memory->hidden = 0;
+    CHECK(pointer_call(kSetCursorVisible, 1, 0, 0, 1) == KERN_SUCCESS);
+    usleep(200000);
+    CHECK(pointer_call(kSetCursorPosition, 643, 411, 0, 3) == KERN_SUCCESS);
+    usleep(200000);
+    /* Outside of the screen there is no place for it. */
+    CHECK(pointer_call(kSetCursorPosition, 5000, 411, 0, 3) == kIOReturnBadArgument);
+    memory->hidden = 1;
+    CHECK(pointer_call(kSetCursorVisible, 0, 0, 0, 1) == KERN_SUCCESS);
+    CHECK(pointer_call(kSetNewCursor, 0, 99, 0, 3) != KERN_SUCCESS);
+    CHECK(io_connect_unmap_memory_from_task(server, POINTER_MEMORY, mach_task_self(),
+                                            (uintptr_t)shared.base) == KERN_SUCCESS);
+}
+
 static uint32_t find_mode(const uint32_t *modes, const IODisplayModeInformation *infos,
                           uint32_t count, uint32_t width, uint32_t height)
 {
@@ -480,15 +571,19 @@ static uint32_t find_mode(const uint32_t *modes, const IODisplayModeInformation 
     return 0;
 }
 
-static void change(struct picture *picture, uint32_t mode, uint32_t width, uint32_t height)
+/* A mapping is found by the framebuffer of now, so it goes before the change. One
+ * that stays is still memory of the old mode, and never of anybody else. */
+static void change(struct picture *picture, uint32_t mode, uint32_t width, uint32_t height,
+                   int keep)
 {
     uint32_t now = 0;
 
+    if (!keep)
+        close_picture(picture);
     CHECK(set_mode(mode) == KERN_SUCCESS);
     CHECK(current_mode(&now) && now == mode);
-    /* The memory of the old mode is ours for as long as it is mapped. */
-    draw(picture, 12, NULL);
-    close_picture(picture);
+    if (keep)
+        draw(picture, 12, NULL);
     CHECK(open_picture(picture));
     CHECK(picture->width == width && picture->height == height);
 }
@@ -504,7 +599,9 @@ static void modes(void)
         return;
     count = list_modes(list, infos);
     CHECK(count > 4);
+    acknowledgements();
     swapping(&picture);
+    pointer();
 
     /* A mode change while another connection has the screen. */
     CHECK(swap_open(&swap));
@@ -515,7 +612,7 @@ static void modes(void)
     CHECK(find_mode(list, infos, count, 800, 600) != 0);
     if (failures)
         return;
-    change(&picture, find_mode(list, infos, count, 1920, 1080), 1920, 1080);
+    change(&picture, find_mode(list, infos, count, 1920, 1080), 1920, 1080, 1);
     draw(&picture, 14, NULL);
     show(&picture, 14);
     CHECK(present(&swap, 1, generation, 1, NULL, 0) == kIOReturnNotReady);
@@ -527,14 +624,14 @@ static void modes(void)
     show(&swap.buffers[2], 15);
     CHECK(io_service_close(swap.connection) == KERN_SUCCESS);
 
-    change(&picture, find_mode(list, infos, count, 800, 600), 800, 600);
+    change(&picture, find_mode(list, infos, count, 800, 600), 800, 600, 0);
     draw(&picture, 16, NULL);
     show(&picture, 16);
     /* Back and forth: nothing is left behind that the next change trips over. */
     for (int i = 0; i < 20 && !failures; i++) {
         const uint32_t *size = (const uint32_t[2][2]){{1920, 1080}, {800, 600}}[i % 2];
 
-        change(&picture, find_mode(list, infos, count, size[0], size[1]), size[0], size[1]);
+        change(&picture, find_mode(list, infos, count, size[0], size[1]), size[0], size[1], 0);
     }
     draw(&picture, 17, NULL);
     show(&picture, 17);
@@ -552,6 +649,7 @@ static void speed(void)
 {
     static struct swap swap;
     static uint64_t times[200];
+    const struct IOFBSwapRect all = {0, 0, 1920, 1080};
     uint32_t list[MAX_MODES], count, mode;
     IODisplayModeInformation infos[MAX_MODES];
     struct picture picture;
@@ -564,7 +662,7 @@ static void speed(void)
     CHECK(mode != 0);
     if (failures)
         return;
-    change(&picture, mode, 1920, 1080);
+    change(&picture, mode, 1920, 1080, 0);
     CHECK(swap_open(&swap));
     for (uint32_t i = 0; i < kIOFBSwapMaxBuffers && !failures; i++) {
         draw(&swap.buffers[i], i, NULL);
@@ -572,7 +670,7 @@ static void speed(void)
     }
     for (uint32_t i = 0; i < 200 && !failures; i++) {
         from = microseconds();
-        CHECK(flip(&swap, i % kIOFBSwapMaxBuffers, NULL, 0));
+        CHECK(flip(&swap, i % kIOFBSwapMaxBuffers, &all, 1));
         times[i] = microseconds() - from;
     }
     qsort(times, 200, sizeof(times[0]), compare);

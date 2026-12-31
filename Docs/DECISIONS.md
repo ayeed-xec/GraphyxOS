@@ -8409,12 +8409,14 @@ the display of the machines that run us now.
   `Tests/host/virtio_gpu` runs it against a hostile device.
 - **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
   are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
-  wrong length marks the device as failed; the driver then resets it once and builds the state
-  again. If that fails too, the display stays off and the machine runs on.
+  wrong length marks the device as failed; the driver then resets it and builds the state
+  again, at most once in ten seconds. A second failure in that time, or a reset that fails,
+  turns the display off, and the machine runs on.
 - Every command has a deadline. A device that disappears answers with ones and is let go.
 - One command buffer belongs to the device until its answer is there, also when the driver has
   given up on it: memory is only used again after a reset.
-- The modes are the display's preferred size, then the usual sizes below it. The driver makes
+- The modes are the display's preferred size, then the usual sizes that fit in it or in
+  1920 x 1200: a larger one costs memory that no display asked for. The driver makes
   the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
 
 ### ADR-615 — Who owns the screen, and how a panic is read
@@ -8439,6 +8441,11 @@ the display of the machines that run us now.
   interrupts and no other processors, so it waits by reading the ring, with a limit, and does
   nothing when the device is silent.
 - With a serial console (`serial=3`) the text goes there and the screen is left alone.
+- While the family changes a mode, the kernel's text is paused. On Intel xnu also switches to
+  the serial console for that time. On arm64 it tried to, and wrote the new screen into the
+  boot state. Both are read-only there once the kernel is up, so the first `IOFramebuffer`
+  made the kernel fault. Another patch leaves both alone: a paused screen draws nothing, and
+  the screen of now has a variable of its own.
 
 ### ADR-616 — Buffers for the window server are a user client of ours
 
@@ -8457,6 +8464,9 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
 - The framebuffer of Apple's server connection is RAM here, too. The family maps every
   framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
   a PCI device stays write-combined, and a program asks for that when it maps it.
+- IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
+  framebuffer before it changes the mode; one that does not keeps the old memory until its
+  connection closes. It never sees memory that is used for something else.
 - One connection at a time, for a process with the right to be an administrator. When it closes
   or its process dies, the console's buffer is shown again.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
