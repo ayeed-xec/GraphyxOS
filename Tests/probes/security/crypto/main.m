@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
+#include <CommonCrypto/CommonCrypto.h>
 #include <dlfcn.h>
 
 #include "../keys/vectors.h"
@@ -334,6 +335,83 @@ static void probe_long_keys(void)
     }
 }
 
+// CommonCrypto's GCM calls are not in the SDK's headers.
+typedef CCCryptorStatus (*gcm_data_function)(CCCryptorRef, const void *, size_t);
+typedef CCCryptorStatus (*gcm_text_function)(CCCryptorRef, const void *, size_t, void *);
+typedef CCCryptorStatus (*gcm_final_function)(CCCryptorRef, void *, size_t *);
+
+static CCCryptorRef gcm_cryptor(CCOperation operation)
+{
+    static const unsigned char key[16] = "a probe's key 16";
+    CCMode const mode_gcm = 11;
+    CCCryptorRef cryptor = NULL;
+    CCCryptorStatus const status =
+        CCCryptorCreateWithMode(operation, mode_gcm, kCCAlgorithmAES, ccNoPadding, NULL, key,
+                                sizeof(key), NULL, 0, 0, 0, &cryptor);
+    if (status != kCCSuccess) {
+        probe_note("setup", "gcm status=%d", status);
+        exit(1);
+    }
+    return cryptor;
+}
+
+// The old call for the tag: which lengths it refuses, and what it writes then.
+static void probe_gcm_calls(void)
+{
+    gcm_data_function const set_iv = (gcm_data_function)dlsym(RTLD_DEFAULT, "CCCryptorGCMSetIV");
+    gcm_data_function const add_aad = (gcm_data_function)dlsym(RTLD_DEFAULT, "CCCryptorGCMAddAAD");
+    gcm_text_function const encrypt_text =
+        (gcm_text_function)dlsym(RTLD_DEFAULT, "CCCryptorGCMEncrypt");
+    gcm_text_function const decrypt_text =
+        (gcm_text_function)dlsym(RTLD_DEFAULT, "CCCryptorGCMDecrypt");
+    gcm_final_function const final = (gcm_final_function)dlsym(RTLD_DEFAULT, "CCCryptorGCMFinal");
+    BOOL const all = set_iv != NULL && add_aad != NULL && encrypt_text != NULL &&
+                     decrypt_text != NULL && final != NULL;
+    probe_note("gcm-names", "all=%d", all);
+    if (!all)
+        return;
+    static const unsigned char iv[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    static const unsigned char plain[20] = "twenty bytes of text";
+    size_t const lengths[] = {0, 3, 15, 16, 17, 20, 32};
+    unsigned char out[20];
+    unsigned char tag[64];
+    for (CCOperation operation = kCCEncrypt; operation <= kCCDecrypt; operation++) {
+        for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+            CCCryptorRef const cryptor = gcm_cryptor(operation);
+            CCCryptorStatus const iv_status = set_iv(cryptor, iv, sizeof(iv));
+            CCCryptorStatus const text_status =
+                (operation == kCCEncrypt ? encrypt_text : decrypt_text)(cryptor, plain,
+                                                                        sizeof(plain), out);
+            size_t length = lengths[i];
+            memset(tag, 0xa5, sizeof(tag));
+            CCCryptorStatus const status = final(cryptor, tag, &length);
+            probe_note("gcm-final",
+                       "operation=%s length=%zu iv=%d text=%d status=%d length-after=%zu buffer=%s",
+                       operation == kCCEncrypt ? "encrypt" : "decrypt", lengths[i], iv_status,
+                       text_status, status, length,
+                       text(hex([NSData dataWithBytes:tag length:sizeof(tag)])));
+            CCCryptorRelease(cryptor);
+        }
+    }
+
+    CCCryptorRef cryptor = gcm_cryptor(kCCEncrypt);
+    probe_note("gcm-order", "case=aad-before-iv status=%d", add_aad(cryptor, iv, sizeof(iv)));
+    CCCryptorRelease(cryptor);
+    cryptor = gcm_cryptor(kCCEncrypt);
+    probe_note("gcm-order", "case=text-before-iv status=%d",
+               encrypt_text(cryptor, plain, sizeof(plain), out));
+    CCCryptorRelease(cryptor);
+    cryptor = gcm_cryptor(kCCEncrypt);
+    size_t length = 16;
+    probe_note("gcm-order", "case=tag-before-iv status=%d", final(cryptor, tag, &length));
+    CCCryptorRelease(cryptor);
+    cryptor = gcm_cryptor(kCCEncrypt);
+    (void)set_iv(cryptor, iv, sizeof(iv));
+    (void)encrypt_text(cryptor, plain, sizeof(plain), out);
+    probe_note("gcm-order", "case=aad-after-text status=%d", add_aad(cryptor, iv, sizeof(iv)));
+    CCCryptorRelease(cryptor);
+}
+
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
@@ -344,6 +422,7 @@ int main(int argc, char **argv)
             probe_digest_lengths();
             probe_implicit_rejection();
             probe_session_keys();
+            probe_gcm_calls();
         }
         probe_sec1();
         probe_long_keys();

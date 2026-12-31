@@ -988,3 +988,12 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `long-key` and `long-sign` (4097 and 8192 bits), `long-random` (five sizes up to 8208; this
   part may take some minutes).
 - State: open
+
+### R154 security/crypto: what CommonCrypto's old GCM calls answer to a wrong length or order
+- Needed by: CommonCrypto.
+- Spec: `Docs/spec/commoncrypto.md`, ADR-647.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `gcm-final` (`CCCryptorGCMFinal` with seven tag lengths from 0 to 32, both directions: the
+  result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
+  associated data after the text).
+- State: open
