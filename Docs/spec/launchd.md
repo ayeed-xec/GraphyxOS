@@ -886,6 +886,17 @@ each allocation.
   and the smoke runs until `signal 15: stopping jobs`. The stubborn job's
   SIGKILL after `ExitTimeOut` and launchd's `shutdown complete` stay host
   tests until `launchctl` can stop a job (L3).
+- XPC services (L2b), in the same boot: a client in a bundle reaches its service, with
+  the client's ids, a new audit session and an environment of its own; two clients have
+  two instances; a crash, an exit and a service that dies at its start interrupt the
+  connection once each and lose no message; no name, pid or path of another client leads
+  to its service; five bad bundles are refused, each for its own reason; `exec` and exit
+  of the client end its services; a name that is also a system service stays apart; and
+  200 clients one after the other leave launchd with the ports and memory it had.
+- Recorded for L2b, x86_64 in QEMU without hardware help on a 4-processor cloud machine:
+  look-up 2.9 ms, first message with the start of its service 1.8 s (two `exec`s), round
+  trip 2.5 ms. In the host suite, 20 against 1000 services: look-up 0.34 and 0.36 us;
+  look-up of a bundle and its name 0.9 and 1.1 us.
 - The old `Tests/images/userland` test init becomes a job that launchd starts
   and `Tests/boot/smoke-userland.sh` keeps every check. The L1 image does not
   carry the userland `/bin` programs, so each of the old init's execs fails
