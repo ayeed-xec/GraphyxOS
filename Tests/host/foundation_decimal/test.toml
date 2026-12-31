@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name   = "foundation_decimal"
+kind   = "script"
+run    = "bash run.sh"
+timeout = 300
+expect = "foundation_decimal: 100000 rounds, 0 failed"

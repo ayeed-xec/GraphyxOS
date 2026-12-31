@@ -2,9 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 /*
  * Clean-room <math.h>: the C17 mathematics interface (ISO/IEC 9899:2018
- * 7.12), restated in the Libc component so Libc's own sources compile before
- * libsystem_m is built. No implementation lives here; the functions are
- * exported by libsystem_m.
+ * 7.12) and the XSI additions of POSIX, restated in the Libc component so Libc's own sources
+ * compile before libsystem_m is built. No implementation lives here; the functions are exported by
+ * libsystem_m.
  */
 
 #ifndef _MATH_H_
@@ -328,6 +328,32 @@ double __exp10(double);
 float __exp10f(float);
 int __math_errhandling(void);
 long double exp10l(long double);
+
+/* The XSI constants and functions of POSIX.1. A program that asks for strict
+ * ANSI C or an older POSIX does not see these names. */
+#if __DARWIN_C_LEVEL >= 199506L
+#define M_E 2.71828182845904523536
+#define M_LOG2E 1.44269504088896340736
+#define M_LOG10E 0.434294481903251827651
+#define M_LN2 0.693147180559945309417
+#define M_LN10 2.30258509299404568402
+#define M_PI 3.14159265358979323846
+#define M_PI_2 1.57079632679489661923
+#define M_PI_4 0.785398163397448309616
+#define M_1_PI 0.318309886183790671538
+#define M_2_PI 0.636619772367581343076
+#define M_2_SQRTPI 1.12837916709551257390
+#define M_SQRT2 1.41421356237309504880
+#define M_SQRT1_2 0.707106781186547524401
+
+double j0(double);
+double j1(double);
+double jn(int, double);
+double y0(double);
+double y1(double);
+double yn(int, double);
+double scalb(double, double);
+#endif
 
 /* Error handling modes (C99 7.12.1); Darwin reports both modes. */
 #define MATH_ERRNO 1

@@ -36,6 +36,9 @@ struct tally string_bridge_checks(void);
 struct tally number_checks(void);
 struct tally value_checks(void);
 struct tally error_checks(void);
+struct tally uuid_checks(void);
+struct tally decimal_checks(void);
+struct tally transform_checks(void);
 
 /* A string class of a program's own, with the two methods that NSString asks for. */
 @interface ProbeString : NSString {

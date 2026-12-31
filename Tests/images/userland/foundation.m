@@ -403,8 +403,9 @@ int main(void)
         CHECK([formatted isKindOfClass:[NSString class]]);
     }
 
-    struct tally (*const parts[])(void) = {string_checks, string_bridge_checks, number_checks,
-                                           value_checks, error_checks};
+    struct tally (*const parts[])(void) = {string_checks,  string_bridge_checks, number_checks,
+                                           value_checks,   error_checks,         uuid_checks,
+                                           decimal_checks, transform_checks};
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
         struct tally const part = parts[i]();
 

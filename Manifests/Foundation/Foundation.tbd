@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# What a program links against: the F1a exports of Foundation.framework.
+# What a program links against: the exports of Foundation.framework.
 # Docs/spec/Foundation-exports.md is the matching list; Tools/ci/foundation-exports.sh
 # checks that this stub and the spec agree (and the built library when one exists).
 --- !tapi-tbd
@@ -37,5 +37,15 @@ exports:
       _OBJC_CLASS_$_NSError, _OBJC_METACLASS_$_NSError,
       _OBJC_CLASS_$_NSAutoreleasePool, _OBJC_METACLASS_$_NSAutoreleasePool,
       _OBJC_CLASS_$_NSAssertionHandler, _OBJC_METACLASS_$_NSAssertionHandler,
+      _NSDecimalAdd, _NSDecimalCompact, _NSDecimalCompare, _NSDecimalCopy,
+      _NSDecimalDivide, _NSDecimalMultiply, _NSDecimalMultiplyByPowerOf10,
+      _NSDecimalNormalize, _NSDecimalPower, _NSDecimalRound, _NSDecimalString,
+      _NSDecimalSubtract, _NSDecimalNumberExactnessException,
+      _NSDecimalNumberOverflowException, _NSDecimalNumberUnderflowException,
+      _NSDecimalNumberDivideByZeroException,
+      _OBJC_CLASS_$_NSUUID, _OBJC_METACLASS_$_NSUUID,
+      _OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber,
+      _OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler,
+      _OBJC_CLASS_$_NSAffineTransform, _OBJC_METACLASS_$_NSAffineTransform,
     ]
 ...
