@@ -57,7 +57,7 @@ pointer() {
 # boot ARCH PLAN: one machine, looked at while it runs.
 boot() {
 	local arch=$1 plan=$2 collection run timeout args device from file look status=0 runner looker trace=
-	local out=$BUILD/display-$arch-$plan socket=$SOCKETS/$arch-$plan machine=()
+	local out=$BUILD/display-$arch-$plan socket=$SOCKETS/$arch-$plan machine=() last=()
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
@@ -65,6 +65,7 @@ boot() {
 		timeout=400
 		args="debug=0x4e -v keepsyms=1"
 		device=VGA
+		last=("Kernel version:" "System shutdown begun: NO")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -72,6 +73,7 @@ boot() {
 		timeout=600
 		args="debug=0x14e -v keepsyms=1 -noprogress ml-timeout-global-scale=20"
 		device=ramfb
+		last=("Panicked task " "Stackshot Succeeded")
 		machine=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
@@ -96,7 +98,8 @@ boot() {
 	look=(pictures "$socket" "$out/serial.log" "$BUILD/display-$arch-$plan.ppm" "$timeout")
 	if [[ $plan = panic ]]; then
 		look[0]=text
-		look+=("panic(cpu " "initproc exited" "Kernel version:")
+		# The first lines have moved off the screen by the end of the report.
+		look+=("${last[@]}")
 	fi
 	"$LOOK" "${look[@]}" &
 	looker=$!

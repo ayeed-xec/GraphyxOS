@@ -93,9 +93,10 @@ int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_
  * Where arm64's memory window ends (ADR-613). The kernel takes all of
  * [physBase, physBase + memSize) above its own data as free memory, whatever
  * the firmware's map says of it. A framebuffer the firmware made in that memory
- * is still being shown, so the window ends below it, on a 16 KiB kernel page.
- * floor is the end of what the kernel already uses; framebuffer 0 means none.
+ * is still being shown, and the panic region must outlive the kernel (ADR-615),
+ * so the window ends below each of them, on a 16 KiB kernel page. floor is the
+ * end of what the kernel already uses; kept 0 means that there is nothing.
  */
-uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t framebuffer);
+uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t kept);
 
 #endif

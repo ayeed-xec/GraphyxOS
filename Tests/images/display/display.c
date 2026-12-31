@@ -683,6 +683,25 @@ static void speed(void)
     printf("display: filling one: %llu us\n", (microseconds() - from) / 20);
 }
 
+/* The machine ends with process 1, while another process still has the display, as
+ * a window server would. If process 1 had it, its end would give it back first. */
+static void panic_under_a_picture(void)
+{
+    struct picture picture;
+    int ready[2];
+    char byte = 0;
+
+    CHECK(pipe(ready) == 0);
+    if (fork() == 0) {
+        service = MACH_PORT_NULL;
+        if (find_display() && first_picture(&picture))
+            (void)!write(ready[1], &byte, 1);
+        for (;;)
+            pause();
+    }
+    CHECK(read(ready[0], &byte, 1) == 1);
+}
+
 static int open_console(void)
 {
     for (int fd = 0; fd <= 2; fd++)
@@ -712,10 +731,7 @@ int main(void)
             speed();
         }
         else if (strncmp(plan, "panic", 5) == 0) {
-            struct picture picture;
-
-            /* The kernel's text comes back when process 1 ends. */
-            (void)first_picture(&picture);
+            panic_under_a_picture();
             return 1;
         }
         else {

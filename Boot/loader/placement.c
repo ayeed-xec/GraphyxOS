@@ -95,9 +95,9 @@ int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_
     return 0;
 }
 
-uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t framebuffer)
+uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t kept)
 {
-    if (framebuffer < floor || framebuffer >= top)
+    if (kept < floor || kept >= top)
         return top;
-    return framebuffer & ~0x3fffull;
+    return kept & ~0x3fffull;
 }

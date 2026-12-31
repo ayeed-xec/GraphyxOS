@@ -8440,6 +8440,12 @@ the display of the machines that run us now.
   screen; once the text is complete it sends the buffer again. In a panic there are no
   interrupts and no other processors, so it waits by reading the ring, with a limit, and does
   nothing when the device is silent.
+- **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
+  sets aside: `/pram` and `/chosen/embedded-panic-log-size`. Our loader set none aside, so the
+  report failed an assertion of xnu's, which is a panic again, five times, and the reason
+  moved off the screen and was hard to find in the serial log. The loader now takes 512 KiB
+  from the firmware, clears it, and ends the kernel's memory below it, as it does for a
+  framebuffer in RAM.
 - With a serial console (`serial=3`) the text goes there and the screen is left alone.
 - While the family changes a mode, the kernel's text is paused. On Intel xnu also switches to
   the serial console for that time. On arm64 it tried to, and wrote the new screen into the

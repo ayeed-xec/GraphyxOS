@@ -10,7 +10,8 @@
  *       by byte. Ends well at "display: done" when all were seen and nothing failed.
  *
  *   look text <QMP socket> <serial log> <screenshot> <seconds> <text>...
- *       waits until the screen has all of the texts, in the kernel's own font.
+ *       waits for picture 1 of display.c, and then until the screen has all of the
+ *       texts instead, in the kernel's own font.
  *
  * Either way it ends the machine. The screenshot is written again for every look; the last one
  * stays.
@@ -366,7 +367,18 @@ static int texts(char **wanted, int count)
 {
     struct screen screen = {0};
     char *text = NULL;
+    bool drawn = false;
 
+    for (; seconds() < deadline && !drawn; rest(100)) {
+        if (take(&screen)) {
+            const struct look first = {
+                .picture = 1, .width = screen.width, .height = screen.height};
+
+            drawn = differences(&screen, &first) == 0;
+        }
+    }
+    if (!drawn)
+        fail("no program had its picture on the screen");
     for (; seconds() < deadline; rest(500)) {
         int found = 0;
 

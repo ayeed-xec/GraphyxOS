@@ -576,6 +576,11 @@ static void test_memory_window(void)
     check("window: no framebuffer", memory_window_end(0x80000000, 0x50000000, 0) == 0x80000000);
     check("window: ends below a framebuffer in RAM",
           memory_window_end(0x80000000, 0x50000000, 0x7c001000) == 0x7c000000);
+    check("window: ends below the lower of two",
+          memory_window_end(memory_window_end(0x80000000, 0x50000000, 0x7c001000), 0x50000000,
+                            0x7bf00000) == 0x7bf00000 &&
+              memory_window_end(memory_window_end(0x80000000, 0x50000000, 0x7c001000), 0x50000000,
+                                0x7f000000) == 0x7c000000);
     check("window: a framebuffer of a device is not RAM",
           memory_window_end(0x80000000, 0x50000000, 0x10000000) == 0x80000000 &&
               memory_window_end(0x80000000, 0x50000000, 0x80000000) == 0x80000000);
