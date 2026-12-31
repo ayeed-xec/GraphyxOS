@@ -146,7 +146,8 @@ jobs:
             skip: >-
               skylight_client skylight_composite skylight_hid skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene
-              skylight_server skylight_shadow skylight_transport skylight_wire
+              skylight_server skylight_shadow skylight_swap skylight_transport
+              skylight_wire
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang
