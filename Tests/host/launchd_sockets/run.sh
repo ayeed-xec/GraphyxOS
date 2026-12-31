@@ -51,7 +51,7 @@ check()
 	shift
 	mkdir "$dir/$name"
 	"$cc" "${warnings[@]}" "$@" -I"$src" -o "$dir/$name/launchd_sockets" \
-		"$src/launchd_sockets.c" "$src/sockets_wire.c"
+		"$src/launchd_sockets.c" "$src/sockets_wire.c" "$here/inspected.c"
 	"$cc" "${warnings[@]}" -o "$dir/$name/helper_echo" "$here/helper_echo.c"
 	"$cc" "${warnings[@]}" "$@" -I"$here/include" -I"$src" -I"$fake" -I"$here" \
 		-DHELPER_DIRECTORY="\"$dir/$name/\"" -o "$dir/check-$name" "${files[@]}"

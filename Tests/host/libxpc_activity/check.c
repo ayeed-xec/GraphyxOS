@@ -170,7 +170,7 @@ static void finish(void)
     EVENTUALLY(side_waiting() == 0);
     EVENTUALLY(blocks_live() == 0);
     EVENTUALLY(dispatch_live() == 0);
-    failures += side_end();
+    __atomic_add_fetch(&failures, side_end(), __ATOMIC_RELAXED);
 }
 
 static xpc_object_t criteria_of(int64_t interval, int64_t delay)
@@ -861,6 +861,8 @@ static void test_threads(void)
 
 int main(void)
 {
+    int failed;
+
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_repeating();
     test_continue();
@@ -878,6 +880,9 @@ int main(void)
     test_fork();
     test_at_once();
     test_threads();
-    printf("libxpc_activity: %d checks, %d failed\n", checks, failures);
-    return failures != 0;
+    /* The thread that asks launchd for activities may still be on its way out. */
+    failed = __atomic_load_n(&failures, __ATOMIC_RELAXED);
+    printf("libxpc_activity: %d checks, %d failed\n", __atomic_load_n(&checks, __ATOMIC_RELAXED),
+           failed);
+    return failed != 0;
 }
