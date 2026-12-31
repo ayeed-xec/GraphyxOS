@@ -264,7 +264,7 @@ files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
 - Fuzzing of records behind good checksums, through the operations that change them.
 - On macOS in CI: `fsck_apfs -n` and a mount of images that `newfs_apfs` made and images that the
   model run and our kernel wrote.
-- In the guest, on 1 and 4 processors: many processes on the same files and directories, a restart, a
+- In the guest, on 4 processors: many processes on the same files and directories, a restart, a
   power cut, and the speeds (`Tests/boot/smoke-apfs-write.sh`). Afterwards the volumes go through our
   `fsck_apfs`, through `inspect.c`, and through Apple's `fsck_apfs` and mount
   (`Tests/boot/apfswrite/macos.sh`), where the program of the guest checks the files again.

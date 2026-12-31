@@ -73,7 +73,7 @@ boot() {
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
 		timeout=1200
-		machine=(--cpu cortex-a710)
+		machine=(--smp 4 --cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
