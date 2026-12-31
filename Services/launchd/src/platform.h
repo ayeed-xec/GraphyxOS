@@ -59,6 +59,7 @@ struct dir_entry {
 
 struct endpoint_domain;
 struct control_request;
+struct exit_reason;
 
 /* One run of the program that reads or writes a file with enabled and disabled labels. */
 struct state_request {
@@ -293,6 +294,32 @@ struct platform {
     void (*control_attach)(void *ctx,
                            void (*handle)(void *handler, const struct control_request *request),
                            void *handler);
+    /*
+     * L5. Any of these may be NULL: the machine does not have it.
+     *
+     * proc_terminate(3): SIGKILL for a process that is tracked and clean, else SIGTERM. The
+     * kernel looks and sends in one step, so a job that becomes busy in between is not killed.
+     */
+    int (*process_end)(void *ctx, pid_t pid, int *sig);
+    /* PROC_DIRTY_* of a process that is not reaped yet. */
+    int (*process_dirty)(void *ctx, pid_t pid, uint32_t *flags);
+    /* What the kernel knew of the end of the child that reap gave last. */
+    int (*exit_reason)(void *ctx, pid_t pid, struct exit_reason *reason);
+    /*
+     * Every process but the kernel's and launchd itself, up to cap; *count can be more than
+     * that. ENOTSUP when the kernel does not say.
+     */
+    int (*process_list)(void *ctx, pid_t *pids, size_t cap, size_t *count);
+    int (*coalition_create)(void *ctx, uint64_t *id);
+    /* No process can be started in it any more. EALREADY when that was so. */
+    int (*coalition_close)(void *ctx, uint64_t id);
+    /* EBUSY while a process is in it. */
+    int (*coalition_reap)(void *ctx, uint64_t id);
+    /*
+     * reboot(2). Does not return when it works. With `quick` the kernel does not write or
+     * unmount: only for disks that hang.
+     */
+    int (*machine_end)(void *ctx, bool halt, bool quick);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

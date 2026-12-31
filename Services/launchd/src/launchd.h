@@ -16,10 +16,14 @@
 #include <sys/types.h>
 
 #include "alloc.h"
+#include "coalition.h"
 #include "environment.h"
+#include "exits.h"
 #include "map.h"
+#include "shutdown.h"
 #include "target.h"
 #include "timer.h"
+#include "transaction.h"
 
 #define MAX_ARGV 256
 #define MAX_ENV 256
@@ -92,6 +96,8 @@ enum timer_event {
     TIMER_WATCH,
     TIMER_SOCKETS,
     TIMER_ACTIVITY,
+    TIMER_SHUTDOWN,
+    TIMER_COALITION,
 };
 
 /* Why a job was started. */
@@ -232,8 +238,11 @@ struct definition {
     bool keep_alive_crash_set; /* KeepAlive has Crashed, */
     bool keep_alive_crash;     /* and this is its value */
     struct demand_def *demand; /* what else starts it (demand.h), or NULL */
-    unsigned start_burst;      /* starts in one ThrottleInterval; 0 is 1 */
-    char *bundle_path;         /* an XPC service: its bundle, and no program or argv */
+    struct transaction_def transactions;
+    bool low_priority_io;
+    bool low_priority_background_io;
+    unsigned start_burst; /* starts in one ThrottleInterval; 0 is 1 */
+    char *bundle_path;    /* an XPC service: its bundle, and no program or argv */
 };
 
 /* The process a private domain belongs to, as the kernel described it. */
@@ -278,8 +287,12 @@ struct spawn_request {
     bool nice_set;
     int nice_value;
     enum process_type process_type;
-    bool new_session; /* POSIX_SPAWN_SETSID: own session and process group */
-    bool new_pgroup;  /* POSIX_SPAWN_SETPGROUP: never together with new_session */
+    uint32_t track_flags; /* PROC_DIRTY_*; 0: not tracked */
+    bool low_priority_io;
+    bool low_priority_background_io;
+    uint64_t coalition; /* 0: that of launchd */
+    bool new_session;   /* POSIX_SPAWN_SETSID: own session and process group */
+    bool new_pgroup;    /* POSIX_SPAWN_SETPGROUP: never together with new_session */
 };
 
 /* ---- services (service.c) ---- */
@@ -347,6 +360,8 @@ struct service {
     enum start_reason because; /* of the last start */
     struct service_waiter *waiters;
     unsigned crashes;
+    uint64_t coalition; /* of the present run; 0: none */
+    struct exits exits;
 
     bool started;                /* last_start_ms holds the time of a start */
     bool pending_start;          /* a start is wanted once the current run ends */
@@ -537,6 +552,8 @@ struct runtime {
     struct activity_engine *activities;
     uint64_t asleep_ms; /* how long the machine has slept since its start */
     bool shutting_down;
+    struct shutdown shutdown;
+    struct coalitions coalitions;
     unsigned loop_turns;
 
     /* Load directories, in the order they are read. Data, not code. */

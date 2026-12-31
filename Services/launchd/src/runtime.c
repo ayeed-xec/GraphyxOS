@@ -348,6 +348,14 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
             activity_timer(rt, t, now_ms);
             continue;
         }
+        if (t->event == TIMER_SHUTDOWN) {
+            shutdown_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_COALITION) {
+            coalition_timer(rt, t, now_ms);
+            continue;
+        }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         (void)runtime_apply(rt, MAP_ENTRY(t, struct service, timer), (enum event)t->event, &a);

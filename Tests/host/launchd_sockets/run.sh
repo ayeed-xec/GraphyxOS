@@ -24,7 +24,7 @@ xpc="$root/Libraries/libxpc"
 files=()
 for name in map timer plist log service domain runtime process usage spawn jobwire endpoint \
 	target access environment overrides manage store control control_wire calendar watch \
-	activity sockets sockets_wire helper; do
+	activity sockets sockets_wire helper shutdown transaction coalition exits; do
 	files+=("$src/$name.c")
 done
 files+=("$fake/fake_platform.c")

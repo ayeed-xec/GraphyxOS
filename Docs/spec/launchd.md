@@ -1197,6 +1197,110 @@ sockets.
 What sleep does, and a changed clock, cannot be asked without disturbing the Mac: these follow the
 man page.
 
+## Clean exit and shutdown (L5)
+
+Process 1 stays one loop that never waits. All that can hang (writing, unmounting) is done by a
+program or, as the very last step, by the kernel. The numbers below are ours.
+
+### Shutdown (ADR-430)
+
+`shutdown.c` is a state machine without kernel calls. It begins with the request `reboot` of the
+control protocol (`launchctl reboot`, and `reboot3` for `shutdown`, `reboot` and `halt`), which only root
+may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
+
+| State | What happens | It ends when | At its deadline |
+| --- | --- | --- | --- |
+| `users` | the jobs of all domains but `system` are asked to end | none has a process | SIGKILL to those left, 25 s |
+| `services` | the same for `system` | none has a process | SIGKILL to those left, 35 s |
+| `rest` | SIGTERM to every process that is no job's, after 3 s SIGKILL | none is left | goes on, 7 s |
+| `disks` | `launchd_unmount` writes and unmounts | it exits | it is killed, the disks count as hanging, 20 s |
+| `kernel` | `reboot(2)` | never, when it works | tried again after 1 s; the third time without writing |
+| `stayed` | only the log: the kernel refused | never | none |
+
+- All states together have 90 s. A state gets what is left of them when that is less than its own
+  deadline. A state whose condition holds at its start takes no time.
+- SIGKILL is not the end of a process that hangs in the kernel. So each state goes on after its
+  deadline and logs by name what is left.
+- `ExitTimeOut` of a job holds as ever, but never longer than its state. One without a limit
+  (`ExitTimeOut` 0) gets the state's.
+- Every job is asked at once, not one after the other: there is no order between services in a
+  property list, and a wait for each would add up. `users` comes before `services`, so that a user's
+  jobs can still save through a system service.
+- A message or a connection to a service that has ended starts nothing. Its ports stay, so a client
+  waits or gives up, and is asked to end itself.
+- A second request changes nothing and is answered `EALREADY`. Losing power is quicker for one who cannot
+  wait.
+- The answer to the request is sent when it has begun, before any job is asked. Who asked is ended with
+  the rest.
+- SIGTERM and SIGINT to process 1 stop the jobs in the same way, but end after `services` and call
+  nothing: xnu sends SIGTERM to process 1 when some process has called `reboot(2)` itself.
+- `userspace`, `logout` and `apps` of `launchctl reboot` are `ENOTSUP`.
+
+### The disks (ADR-431)
+
+`/usr/libexec/launchd_unmount` runs as root and has descriptor 3 to launchd, like the other helpers. It
+calls `sync(2)`, then unmounts everything but `/` and `devfs`, the newest first, twice when the first pass
+left something (one mount can hold another), and then once with `MNT_FORCE`. It says for each path that
+needed force or stayed what the error was. At last it makes `/` read-only (`MNT_UPDATE|MNT_RDONLY`) when
+that is a disk that can be written, and calls `sync` again. The kernel does the rest in `reboot(2)`.
+
+When it does not come back, a disk hangs, and `reboot(2)` would hang in the same place. Then the
+kernel is called with `RB_QUICK|RB_NOSYNC`, and the log says that data may be lost and on which path the
+program was.
+
+### Transactions (ADR-432)
+
+A job with `EnableTransactions` or `EnablePressuredExit` says when it is busy. The kernel keeps that for each
+process (`proc_track_dirty`, `proc_set_dirty`), so it costs no message, holds for a process that crashes,
+and cannot be claimed for somebody else.
+
+- xpcproxy turns the tracking on before it becomes the program, so there is no moment without it.
+- `xpc_transaction_begin` and `_end`, `os_transaction_create` and the messages that `libxpc` has given to a
+  handler and that are not answered count in one number in the process. The kernel hears of the first and
+  of the last.
+- launchd ends such a job with `proc_terminate`: SIGKILL when it is clean, else SIGTERM. The kernel looks and
+  sends in one step. A job that says for ever that it is busy gets SIGKILL after `ExitTimeOut`, like any.
+- After SIGTERM the kernel kills a busy one as soon as it is clean. A job that has more to do then has
+  to hold a transaction for it.
+- `EnablePressuredExit` lets the kernel end a clean one when memory is short. launchd sees an exit by
+  SIGKILL that is no crash, and the next demand starts the job.
+- `TimeOut` with one of the two keys: `libxpc` ends the process after that many seconds without a
+  transaction. The process does it itself, as only it can look and leave in one step; launchd has every
+  port, so nothing sent meanwhile is lost. Without `TimeOut` nothing ends for being idle (pending-probe
+  R105).
+- Without the two keys nothing changes: SIGTERM, then `ExitTimeOut`.
+
+### Coalitions (ADR-433)
+
+Each run of a job gets a resource coalition of its own. It is made before the spawn, and xpcproxy and all
+its children are in it. After the job's process has ended, launchd closes the coalition; when the last
+process has left it, launchd gives it back. The children of a job that are left are killed by process group as
+before (`AbandonProcessGroup` keeps them), so the coalition of such a job can stay for long. launchd looks
+at the ones that are left after 1 s, then 2, up to 60 s, 16 at a time.
+
+Without support or memory the job runs in launchd's coalition, and the log says so once.
+
+### What is kept of an exit (ADR-433)
+
+The last 4 exits of a job: pid, status or signal, the kernel's reason (`OS_REASON_*` and its code), how
+long it ran, whether launchd had asked for it and whether `ExitTimeOut` was over. A crash is a signal that a
+fault raises (`SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV`, `SIGSYS`) and that launchd did not
+ask for. The reason is read before the process is reaped. `print` shows the last one and the number of runs and
+crashes; `blame` stays the reason of the start.
+
+`LowPriorityIO` sets `IOPOL_TYPE_DISK` to `IOPOL_THROTTLE` for the process in xpcproxy;
+`LowPriorityBackgroundIO` only for the background.
+
+### Files of L5
+
+| File | Holds |
+| --- | --- |
+| `shutdown.h`, `shutdown.c` | the states |
+| `launchd_unmount.c` | the program that writes and unmounts |
+| `transaction.h`, `transaction.c` | the keys, and how such a job is ended |
+| `coalition.h`, `coalition.c` | coalitions, also the ones that wait for their last process |
+| `exits.h`, `exits.c` | the last exits of a job |
+
 ## Service state machine
 
 States:
