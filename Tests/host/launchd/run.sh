@@ -3,10 +3,10 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Services/launchd: property lists, definitions, the state machine, domains and
-# the runtime against a fake platform, and the Mach layer against a model of
-# Mach ports. Each is built twice into a fresh directory under
-# .scratch/launchd/, once with AddressSanitizer and UndefinedBehaviorSanitizer
-# and once optimised without them.
+# the runtime against a fake platform, the Mach layer against a model of Mach
+# ports, and the set-up of a job in src/posix.c against a model of kqueues. Each
+# is built twice into a fresh directory under .scratch/launchd/, once with
+# AddressSanitizer and UndefinedBehaviorSanitizer and once optimised without them.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -44,6 +44,18 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
 	-I"$here/mach_stub" -I"$src" -idirafter "$root/Manifests/Libc/include" \
 	-o "$dir/mach-opt" "${mach[@]}"
 "$dir/mach-opt" >/dev/null
+
+# The set-up of a job, src/posix.c, against the model of kqueues in setup_check.c.
+setup=("$src/posix.c" "$src/map.c" "$src/jobwire.c" "$src/state_file.c"
+	"$here/posix_stub/unused.c" "$here/setup_check.c")
+"$cc" -std=gnu11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Wshadow \
+	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	-fno-omit-frame-pointer -I"$here/posix_stub" -I"$src" -I"$here" \
+	-o "$dir/setup-asan" "${setup[@]}"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/setup-asan"
+"$cc" -std=gnu11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -Wshadow \
+	-I"$here/posix_stub" -I"$src" -I"$here" -o "$dir/setup-opt" "${setup[@]}"
+"$dir/setup-opt" >/dev/null
 
 "$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-I"$src" -I"$here" -I"$here/../launchd_control" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"

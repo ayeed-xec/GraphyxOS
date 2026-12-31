@@ -15,6 +15,7 @@
  * drop last:
  *   RootDirectory, WorkingDirectory, resource limits, Nice, Umask, standard
  *   streams, groups, user, then exec.
+ * A job of a user's domain takes on its account at once, right after the hard limits.
  * A failed step writes "JOBFAIL <step> <errno>\n" to the descriptor and exits
  * without running the job. On a successful exec the descriptor is still
  * close-on-exec, so launchd sees EOF and no record: the exit status launchd
@@ -129,46 +130,62 @@ static int limit_resource(int key)
     }
 }
 
-static void apply_limits(int fd, const struct jobwire_spec *spec)
+static rlim_t limit_value(int64_t value)
+{
+    return value < 0 ? RLIM_INFINITY : (rlim_t)value;
+}
+
+/* What is to be changed, with the values it has now. */
+static int current_limit(int fd, int key, struct rlimit *limit)
+{
+    int resource = limit_resource(key);
+
+    if (resource < 0) {
+        report_failure(fd, JOBWIRE_STEP_LIMITS, EINVAL);
+    }
+    if (getrlimit(resource, limit) != 0) {
+        report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
+    }
+    return resource;
+}
+
+static void apply_hard_limits(int fd, const struct jobwire_spec *spec)
 {
     int i;
 
     for (i = 0; i < JOBWIRE_LIMIT_COUNT; i++) {
-        const struct jobwire_limit *limit = &spec->limits[i];
+        struct rlimit limit;
         int resource;
-        struct rlimit current;
-        struct rlimit wanted;
 
-        if (!limit->have_soft && !limit->have_hard) {
+        if (!spec->limits[i].have_hard) {
             continue;
         }
-        resource = limit_resource(i);
-        if (resource < 0) {
-            report_failure(fd, JOBWIRE_STEP_LIMITS, EINVAL);
+        resource = current_limit(fd, i, &limit);
+        limit.rlim_max = limit_value(spec->limits[i].hard);
+        if (limit.rlim_cur > limit.rlim_max) {
+            limit.rlim_cur = limit.rlim_max;
         }
-        if (limit->have_hard) {
-            rlim_t hard = limit->hard < 0 ? RLIM_INFINITY : (rlim_t)limit->hard;
-
-            if (getrlimit(resource, &current) != 0) {
-                report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
-            }
-            wanted.rlim_max = hard;
-            wanted.rlim_cur = current.rlim_cur <= hard ? current.rlim_cur : hard;
-            if (setrlimit(resource, &wanted) != 0) {
-                report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
-            }
+        if (setrlimit(resource, &limit) != 0) {
+            report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
         }
-        if (limit->have_soft) {
-            rlim_t soft = limit->soft < 0 ? RLIM_INFINITY : (rlim_t)limit->soft;
+    }
+}
 
-            if (getrlimit(resource, &current) != 0) {
-                report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
-            }
-            wanted = current;
-            wanted.rlim_cur = soft;
-            if (setrlimit(resource, &wanted) != 0) {
-                report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
-            }
+static void apply_soft_limits(int fd, const struct jobwire_spec *spec)
+{
+    int i;
+
+    for (i = 0; i < JOBWIRE_LIMIT_COUNT; i++) {
+        struct rlimit limit;
+        int resource;
+
+        if (!spec->limits[i].have_soft) {
+            continue;
+        }
+        resource = current_limit(fd, i, &limit);
+        limit.rlim_cur = limit_value(spec->limits[i].soft);
+        if (setrlimit(resource, &limit) != 0) {
+            report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
         }
     }
 }
@@ -569,6 +586,10 @@ static const char *const *become_user(int fd, const struct jobwire_spec *spec)
     if (setgid(gid) != 0 || initgroups(name, gid) != 0) {
         report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
     }
+    /* The name is the whole session's, and only root sets it. launchd gave the job its own. */
+    if (setlogin(name) != 0) {
+        report_failure(fd, JOBWIRE_STEP_USER, errno);
+    }
     if (setuid((uid_t)spec->uid) != 0) {
         report_failure(fd, JOBWIRE_STEP_USER, errno);
     }
@@ -701,11 +722,14 @@ int main(int argc, char **argv)
     }
     if (spec.for_user) {
         /*
-         * The hard limits are launchd's own, and only root can raise one. After them
-         * nothing that the user named is opened or entered with the rights of root.
+         * The hard limits are launchd's own, and only root can raise one. The user may have
+         * written the soft ones: the kernel gives them no more than it gives the user, which
+         * is less than root for NumberOfProcesses. After this nothing that the user named is
+         * opened or entered with the rights of root.
          */
-        apply_limits(JOBWIRE_FD, &spec);
+        apply_hard_limits(JOBWIRE_FD, &spec);
         spec.envp = become_user(JOBWIRE_FD, &spec);
+        apply_soft_limits(JOBWIRE_FD, &spec);
     }
     if (spec.root_directory != NULL) {
         if (chroot(spec.root_directory) != 0) {
@@ -724,7 +748,8 @@ int main(int argc, char **argv)
         report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
     }
     if (!spec.for_user) {
-        apply_limits(JOBWIRE_FD, &spec);
+        apply_hard_limits(JOBWIRE_FD, &spec);
+        apply_soft_limits(JOBWIRE_FD, &spec);
     }
     if (spec.nice_set) {
         errno = 0;

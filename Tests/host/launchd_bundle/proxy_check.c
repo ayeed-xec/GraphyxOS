@@ -4,7 +4,8 @@
 /*
  * src/xpcproxy.c as a process of root, with real users, groups and files. Only
  * what Linux does not have is a model: the client behind an audit token, audit
- * sessions, and posix_spawn with POSIX_SPAWN_SETEXEC.
+ * sessions, posix_spawn with POSIX_SPAWN_SETEXEC, the login name of a session, and
+ * the limit of processes, which xnu cuts to another number for root than for a user.
  */
 
 #include "bundle.h"
@@ -22,8 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -38,6 +41,8 @@ int xpcproxy_main(int argc, char **argv);
 #define OTHER_UID 43999
 #define NAME "com.example.worker"
 #define TREE_PATH_MAX 512
+#define ROOT_PROCESSES 4000 /* kern.maxproc */
+#define USER_PROCESSES 2666 /* kern.maxprocperuid */
 
 /* Shared with the process that runs xpcproxy. */
 /* Moments at which another process can act. */
@@ -65,6 +70,9 @@ struct model {
     unsigned inherited;
     int leaked;                 /* a descriptor that is not closed on exec, or -1 */
     struct rename swaps[SWAPS]; /* by another process, at each of these moments */
+    struct rlimit processes;
+    int login_error;
+    char login[64];
 };
 
 static struct model *model;
@@ -151,6 +159,46 @@ au_asid_t audit_session_join(mach_port_name_t port)
     }
     model->sessions_joined++;
     return CLIENT_SESSION;
+}
+
+int getrlimit(__rlimit_resource_t resource, struct rlimit *limit)
+{
+    if (resource == RLIMIT_NPROC && model != NULL) {
+        *limit = model->processes;
+        return 0;
+    }
+    return (int)syscall(SYS_prlimit64, 0, resource, NULL, limit);
+}
+
+/* As dosetrlimit of xnu. */
+int setrlimit(__rlimit_resource_t resource, const struct rlimit *limit)
+{
+    rlim_t most = geteuid() == 0 ? ROOT_PROCESSES : USER_PROCESSES;
+
+    if (resource != RLIMIT_NPROC || model == NULL) {
+        return (int)syscall(SYS_prlimit64, 0, resource, limit, NULL);
+    }
+    if (limit->rlim_cur > limit->rlim_max) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (limit->rlim_max > model->processes.rlim_max && geteuid() != 0) {
+        errno = EPERM;
+        return -1;
+    }
+    model->processes.rlim_cur = limit->rlim_cur < most ? limit->rlim_cur : most;
+    model->processes.rlim_max = limit->rlim_max < most ? limit->rlim_max : most;
+    return 0;
+}
+
+int setlogin(const char *name)
+{
+    if (geteuid() != 0 || model->login_error != 0) {
+        errno = geteuid() != 0 ? EPERM : model->login_error;
+        return -1;
+    }
+    snprintf(model->login, sizeof(model->login), "%s", name);
+    return 0;
 }
 
 int posix_spawnattr_init(posix_spawnattr_t *attr)
@@ -255,6 +303,9 @@ static void run(const struct jobwire_spec *request, struct result *result)
         (void)close(fd);
     }
     model->leaked = -1;
+    model->login[0] = '\0';
+    model->processes.rlim_cur = USER_PROCESSES; /* what launchd starts with */
+    model->processes.rlim_max = ROOT_PROCESSES;
     CHECK_INT(jobwire_encode(&wire_mem, &spec, &bytes, &length), 0);
     CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv), 0);
     fflush(stdout);
@@ -809,6 +860,7 @@ static void test_jobs(void)
     CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
     CHECK_INT(model->inherited, 0);
     CHECK_INT(model->sessions_made, 0);
+    CHECK_INT(model->login[0], '\0'); /* nobody logged in */
 
     /* groups_set comes before init_groups. */
     spec.groups_set = true;
@@ -885,6 +937,12 @@ static void test_user_jobs(void)
     CHECK(reported(&result, "env HOME=/mine")); /* the job's own word comes first */
     CHECK_INT(count_of(&result, "env HOME="), 1);
 
+    CHECK(strcmp(model->login, account->pw_name) == 0);
+    model->login_error = EINVAL;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_USER, EINVAL);
+    model->login_error = 0;
+
     /* A directory and a file of root. */
     snprintf(closed, sizeof(closed), "%s/closed", directory);
     snprintf(secret, sizeof(secret), "%s/secret", directory);
@@ -914,6 +972,72 @@ static void test_user_jobs(void)
     spec.uid = CLIENT_UID;
     run(&spec, &result);
     FAILS(&result, JOBWIRE_STEP_USER, ENOENT);
+}
+
+static void set_processes(struct jobwire_spec *spec, int64_t soft, int64_t hard)
+{
+    struct jobwire_limit *limit = &spec->limits[JOBWIRE_LIMIT_NPROC];
+
+    limit->have_soft = soft != 0;
+    limit->soft = soft;
+    limit->have_hard = hard != 0;
+    limit->hard = hard;
+}
+
+/* The hard limit is what root says, and the user may have written the soft one. */
+static void test_limits(void)
+{
+    static const char *const envp[] = {NULL};
+    const char *argv[] = {"worker", NULL};
+    char program[TREE_PATH_MAX];
+    struct jobwire_spec spec;
+    struct result result;
+
+    if (getpwuid(1) == NULL) {
+        printf("launchd_bundle: PARTIAL SKIP: no account with uid 1\n");
+        return;
+    }
+    memset(model, 0, sizeof(*model));
+    snprintf(program, sizeof(program), "%s/limitjob", directory);
+    copy_service(program, 0);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = program;
+    spec.argv = argv;
+    spec.envp = envp;
+    spec.for_user = true;
+    spec.user_set = true;
+    spec.uid = 1;
+    /* More than a user may have is what a user may have, and the job runs. */
+    set_processes(&spec, ROOT_PROCESSES - 100, 0);
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_cur, USER_PROCESSES);
+    set_processes(&spec, ROOT_PROCESSES - 100, ROOT_PROCESSES - 50);
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_cur, USER_PROCESSES);
+    set_processes(&spec, 50, 100);
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_cur, 50);
+    CHECK_INT(model->processes.rlim_max, 100);
+    set_processes(&spec, 101, 100);
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_LIMITS, EINVAL);
+    /* Only root can raise a hard limit, and this one is root's. */
+    set_processes(&spec, 0, ROOT_PROCESSES - 50);
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, ROOT_PROCESSES - 50);
+
+    /* Root wrote the property list of a job of the system, whatever its user. */
+    spec.for_user = false;
+    spec.group_set = true;
+    spec.gid = CLIENT_GID;
+    set_processes(&spec, ROOT_PROCESSES - 100, 0);
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_cur, ROOT_PROCESSES - 100);
 }
 
 static void as_root_client(struct jobwire_spec *spec)
@@ -1016,4 +1140,5 @@ void run_proxy_tests(const char *top, const char *program)
     test_shortage_and_exec();
     test_jobs();
     test_user_jobs();
+    test_limits();
 }

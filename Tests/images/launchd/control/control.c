@@ -6,6 +6,7 @@
  *   control         the job: every command, an ordinary user's rights, hostile clients
  *   agent           the program of the agents in /System/Library/LaunchAgents
  *   report <name>   writes its limit of open files into a marker
+ *   processes       writes its limit of processes into a marker
  *   as, hostile     goes on as an ordinary user: launchctl, or a bad client of launchd
  * It measures launchd, so the last of the clients of the XPC services starts it, with
  * launchctl kickstart.
@@ -22,6 +23,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -33,6 +35,8 @@
 #define AGENTS "/System/Library/LaunchAgents/"
 #define SYSTEM_NAME "com.graphyx.mach.echo"
 #define LOUD_DIRECTORY "/private/var/db/loud"
+#define MADE_PLIST "/private/var/db/made.plist"
+#define SET_UP_FIFO "/private/var/db/fifo"
 #define DISABLED "/private/var/db/com.apple.xpc.launchd/disabled.1001.plist"
 
 /* What launchctl exits with: launchd's number (Docs/spec/launchd.md). */
@@ -127,6 +131,7 @@ static void run_agent(void)
     char text[256];
     const char *home = getenv("HOME");
     const char *variable = getenv("CONTROL_VARIABLE");
+    const char *login = getlogin();
     mach_port_t own = MACH_PORT_NULL;
     mach_port_t system = MACH_PORT_NULL;
     char *set[] = {"launchctl", "setenv", "CONTROL_VARIABLE", "set", NULL};
@@ -137,11 +142,12 @@ static void run_agent(void)
     /* From inside of the domain a short command is about the domain. */
     status =
         read_and_reap(spawn_piped(LAUNCHCTL, set, environ, &from), from, output, sizeof(output));
-    snprintf(text, sizeof(text), "uid=%u gid=%u home=%s own=%d system=%d variable=%s setenv=%d",
-             (unsigned)getuid(), (unsigned)getgid(), home != NULL ? home : "(unset)",
-             (int)bootstrap_look_up(bootstrap_port, AGENT_PORT, &own),
-             (int)bootstrap_look_up(bootstrap_port, SYSTEM_NAME, &system),
-             variable != NULL ? variable : "(unset)", status);
+    snprintf(
+        text, sizeof(text), "uid=%u gid=%u login=%s home=%s own=%d system=%d variable=%s setenv=%d",
+        (unsigned)getuid(), (unsigned)getgid(), login != NULL ? login : "(unset)",
+        home != NULL ? home : "(unset)", (int)bootstrap_look_up(bootstrap_port, AGENT_PORT, &own),
+        (int)bootstrap_look_up(bootstrap_port, SYSTEM_NAME, &system),
+        variable != NULL ? variable : "(unset)", status);
     snprintf(marker, sizeof(marker), "agent-%d", (int)getpid());
     mark_done_with(marker, text);
     for (;;) {
@@ -158,8 +164,10 @@ static void check_agent(pid_t pid, const char *variable)
     snprintf(marker, sizeof(marker), "agent-%d", (int)pid);
     wait_marker(marker);
     check(marker_read(marker, text, sizeof(text)) == 0, "no text in %s", marker);
-    snprintf(want, sizeof(want),
-             "uid=1001 gid=1001 home=/private/tmp own=0 system=0 variable=%s setenv=0", variable);
+    snprintf(
+        want, sizeof(want),
+        "uid=1001 gid=1001 login=graphyx home=/private/tmp own=0 system=0 variable=%s setenv=0",
+        variable);
     check(strcmp(text, want) == 0, "the agent says [%s], not [%s]", text, want);
 }
 
@@ -172,6 +180,16 @@ static void run_report(const char *name)
     snprintf(text, sizeof(text), "%llu/%llu", (unsigned long long)limit.rlim_cur,
              (unsigned long long)limit.rlim_max);
     mark_done_with(name, text);
+}
+
+static void run_processes(void)
+{
+    struct rlimit limit = {0, 0};
+    char text[64];
+
+    (void)getrlimit(RLIMIT_NPROC, &limit);
+    snprintf(text, sizeof(text), "%llu", (unsigned long long)limit.rlim_cur);
+    mark_done_with("processes", text);
 }
 
 /* ---- every command ---- */
@@ -192,6 +210,76 @@ static void test_loud(void)
     check(st.st_uid == USER, "the variables of a user's job reached a program of uid %u",
           (unsigned)st.st_uid);
     say("the variables of a user's job reach no program of root");
+}
+
+/* Loads an agent with these keys. /private/var/db has to be there. */
+static void load_agent(const char *name, const char *argument, const char *keys)
+{
+    FILE *file = fopen(MADE_PLIST, "w");
+
+    check(file != NULL, "cannot make " MADE_PLIST ": %d", errno);
+    fprintf(file,
+            "<plist version=\"1.0\"><dict><key>Label</key><string>" AGENT ".%s</string>"
+            "<key>ProgramArguments</key><array><string>/bin/launchd-control</string>"
+            "<string>%s</string></array>%s</dict></plist>\n",
+            name, argument, keys);
+    check(fclose(file) == 0 && chmod(MADE_PLIST, 0644) == 0, "cannot write " MADE_PLIST);
+    expect(0, 0, "bootstrap " GUI " " MADE_PLIST, NULL);
+}
+
+/* A user's property list asks for as many processes as root may have. */
+static void test_process_limit(void)
+{
+    struct rlimit limit = {0, 0};
+    char keys[256];
+    char text[64];
+    char want[64];
+    int most = 0;
+    size_t size = sizeof(most);
+
+    check(getrlimit(RLIMIT_NPROC, &limit) == 0 &&
+              sysctlbyname("kern.maxprocperuid", &most, &size, NULL, 0) == 0,
+          "no limit of processes: %d", errno);
+    check(limit.rlim_max > (rlim_t)most, "root may have no more processes than a user");
+    snprintf(keys, sizeof(keys),
+             "<key>SoftResourceLimits</key><dict><key>NumberOfProcesses</key>"
+             "<integer>%llu</integer></dict>",
+             (unsigned long long)limit.rlim_max);
+    load_agent("processes", "processes", keys);
+    expect(0, 0, "kickstart " GUI "/" AGENT ".processes", NULL);
+    wait_marker("processes");
+    snprintf(want, sizeof(want), "%d", most);
+    check(marker_read("processes", text, sizeof(text)) == 0 && strcmp(text, want) == 0,
+          "an agent may have [%s] processes, not %s", text, want);
+    say("an agent gets no more processes than a user may have");
+}
+
+/* xpcproxy waits for a writer that never comes, and is killed. */
+static void test_killed_set_up(void)
+{
+    char *arguments[] = {"launchctl", "kickstart", "-p", GUI "/" AGENT ".fifo", NULL};
+    char text[1024];
+    const char *at = NULL;
+    long proxy = 0;
+    int from = -1;
+    int status;
+    pid_t pid;
+
+    check(mkfifo(SET_UP_FIFO, 0644) == 0, "mkfifo: %d", errno);
+    load_agent("fifo", "processes", "<key>StandardInPath</key><string>" SET_UP_FIFO "</string>");
+    pid = spawn_piped(LAUNCHCTL, arguments, environ, &from);
+    for (int tries = 0; tries < WAIT_SECONDS * 10 && proxy == 0; tries++) {
+        usleep(100000);
+        expect(0, 0, "print " GUI "/" AGENT ".fifo", "state");
+        at = strstr(printed, "\tpid = ");
+        proxy = at != NULL ? strtol(at + strlen("\tpid = "), NULL, 10) : 0;
+    }
+    check(proxy > 1, "no process is set up: [%s]", printed);
+    check(kill((pid_t)proxy, SIGKILL) == 0, "cannot kill %ld: %d", proxy, errno);
+    status = read_and_reap(pid, from, text, sizeof(text));
+    check(WIFEXITED(status) && WEXITSTATUS(status) == EPIPE,
+          "kickstart of a job whose set-up was killed: %#x [%.400s]", (unsigned)status, text);
+    say("a set-up that is killed is a failure");
 }
 
 static void test_state(void)
@@ -256,6 +344,8 @@ static void test_commands(void)
 
     test_state();
     test_loud();
+    test_process_limit();
+    test_killed_set_up();
     expect(0, SERVICE_DISABLED, "kickstart " GUI "/" AGENT, NULL);
     expect(USER, 0, "print-disabled user/1001", "\"" AGENT "\" => disabled");
     expect(USER, 0, "enable user/1001/" AGENT, NULL);
@@ -551,6 +641,10 @@ int main(int argc, char **argv)
     }
     if (argc > 2 && strcmp(argv[1], "report") == 0) {
         run_report(argv[2]);
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "processes") == 0) {
+        run_processes();
         return 0;
     }
     if (argc > 3 && strcmp(argv[1], "as") == 0) {
