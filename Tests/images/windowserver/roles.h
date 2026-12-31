@@ -44,6 +44,10 @@ struct role {
 
 struct role role_take(bool is_server);
 
+// "Everything is drawn, and what comes now is compared." It answers when it will not end a server
+// any more; one whose time to die has not come by then dies first.
+#define TROUBLE_OVER_ID 0x54530003
+
 // ---- to the server's control port: what is not the protocol's ----
 
 #define CONTROL_ID 0x54530002
@@ -85,8 +89,8 @@ int server_main(void);
 int programs_main(void); // plays the script once
 int latency_main(void);
 int hostile_main(void);
-int facts_main(void);   // what the transport takes the kernel to do
-int victim_main(void);  // sends to a kernel object, and must be ended for it
+int facts_main(void);  // what the transport takes the kernel to do
+int victim_main(void); // sends to a kernel object, and must be ended for it
 uint32_t names_count(void);
 uint64_t footprint(void);
 // Waits until there is a message for a port or a port set, which stays there.

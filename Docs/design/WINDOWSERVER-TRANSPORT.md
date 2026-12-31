@@ -67,9 +67,10 @@ rule covers every right and every byte of memory in it, known to us or not.
 | In CONNECT: a dead right, one to a port the server receives on, one it has already, or one that is no plain message queue | refused, nothing is ever sent to it |
 
 The last line is not a formality. A task that sends an ordinary message to a kernel object, or
-in some cases to a timer, is ended by the kernel with a guard exception **[K]**. So the type of the
-port is asked for (`mach_port_kobject`) before anything is sent to it. A program asks the same of the
-right in an ACCEPT.
+in some cases to a timer, is ended by the kernel with a guard exception when it says that it means a
+queue (`MACH64_SEND_MQ_CALL`, which `mach_msg` adds on macOS) **[K]**. So the type of the port is
+asked for (`mach_port_kobject`) before anything is sent to it. A program asks the same of the right
+in an ACCEPT.
 
 ## Sending
 
@@ -139,5 +140,23 @@ change with it.
   rights, so each test ends by proving that none is left.
 - `Tests/images/windowserver`: the script of `skylight_joined` with the server and the programs in
   processes of a booted GRAPHYX. It is run with each side killed, compares pictures, counts ports and
-  memory before and after, and prints the times. It also checks the points marked **[K]**, so that a
+  memory before and after, and prints the times. Each server's death is over before the end is
+  compared: the programs tell process 1 that they are there. It also checks the points marked **[K]**, so that a
   new xnu that differs is found there and not in the field.
+
+## Measured
+
+2026-12-31, `Tests/boot/smoke-windowserver.sh`, xnu's DEVELOPMENT kernel in QEMU without hardware
+virtualization, one processor, both checked as above (64 servers ended, 16 pairs of programs ended).
+An emulator is many times slower than a machine, so these are for comparison with later runs. There is
+no measurement on hardware yet, and none beside macOS.
+
+| Median (99 %) | x86_64 | arm64 |
+|---|---|---|
+| a request until its reply | 1.8 ms (3.1) | 1.5 ms (3.3) |
+| input until the program has it | 1.7 ms (3.8) | 1.0 ms (2.8) |
+| a commit until PRESENTED, at 60 Hz | 16.4 ms (23.1) | 15.9 ms (25.2) |
+| a new connection until it is READY | 9.1 ms (23.8) | 4.8 ms (9.4) |
+| the server's memory before and after 20 scripts | 388, 388 KiB | 1232, 1264 KiB |
+
+After every script the server has the rights it had before, to the last one.

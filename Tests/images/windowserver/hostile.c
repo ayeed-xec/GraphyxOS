@@ -251,11 +251,10 @@ static void messages(void)
             memory->header.msgh_size = sizeof *memory;
             memory->body.msgh_descriptor_count = 3;
             for (int k = 0; k < 3; k++)
-                memory->memory[k] =
-                    (mach_msg_ool_descriptor_t){.address = huge,
-                                                .size = 60000,
-                                                .copy = MACH_MSG_VIRTUAL_COPY,
-                                                .type = MACH_MSG_OOL_DESCRIPTOR};
+                memory->memory[k] = (mach_msg_ool_descriptor_t){.address = huge,
+                                                                .size = 60000,
+                                                                .copy = MACH_MSG_VIRTUAL_COPY,
+                                                                .type = MACH_MSG_OOL_DESCRIPTOR};
             break;
         }
         case 6: { // many rights
@@ -356,7 +355,9 @@ int victim_main(void)
                                  .msgh_size = sizeof message,
                                  .msgh_remote_port = mach_task_self(),
                                  .msgh_id = WS_PORT_MESSAGE_ID};
-    send(&message, 0);
+    // mach_msg() says so too when libdispatch hands on activities, and else MACH64_SEND_ANY.
+    mach_msg2(&message, MACH64_SEND_MSG | MACH64_SEND_TIMEOUT | MACH64_SEND_MQ_CALL, message,
+              sizeof message, 0, MACH_PORT_NULL, 0, 0);
     return 0; // it must not come here
 }
 

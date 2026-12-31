@@ -9635,11 +9635,13 @@ them. The boot test proves it.
 
 ### ADR-651 — Window server transport: a port from a client is asked for its type before it is used
 
-**Accepted.** The kernel ends a task that sends a plain message to a kernel object: `mach_msg` says
-that it means a message queue, and the difference is a fatal guard exception
-(`ipc_validate_kmsg_dest_from_user`, `kGUARD_EXC_INVALID_OPTIONS`). A client that puts its own task
-port in the CONNECT would so kill the window server with one message, and again after every restart.
-A timer's port is such a case too for a process with enhanced security, also by a send-once right.
+**Accepted.** The kernel ends a task that says it sends to a message queue and sends to a kernel
+object (`MACH64_SEND_MQ_CALL`, `ipc_validate_kmsg_dest_from_user`, a fatal
+`kGUARD_EXC_INVALID_OPTIONS`). `mach_msg` says so where libdispatch hands on activities, as on macOS.
+Ours does not yet, so `mach_msg` turns the check off (`MACH64_SEND_ANY`), and the server would instead
+call a kernel object that a client chose. Neither may happen. A client that puts its own task port in
+the CONNECT would so kill the window server with one message, and again after every restart. A timer's
+port is such a case too for a process with enhanced security, also by a send-once right.
 
 Options. (a) `MACH64_SEND_ANY`, which turns the check off. Rejected: it exists on macOS alone, and a
 server that calls kernel objects for its clients is the confusion the check is there for. (b) A

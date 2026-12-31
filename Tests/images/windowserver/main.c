@@ -26,9 +26,12 @@ static struct {
     pid_t server;             // 0: none runs
     bool wanted;
     bool kill_expected;
+    bool trouble;     // a server is still to be ended
+    mach_port_t over; // who waits for the end of that
     uint32_t epoch;
     uint32_t die_at;
-    uint32_t servers; // that were started
+    bool die_in_script; // at die_at, or when the script is over
+    uint32_t servers;   // that were started
 } L;
 
 // ---- ports ----
@@ -66,10 +69,9 @@ static void check_in(mach_msg_header_t *message)
             continue;
         mach_port_t previous = MACH_PORT_NULL;
         CHECK(L.here[i]);
-        CHECK(mach_port_request_notification(mach_task_self(), L.ports[i],
-                                             MACH_NOTIFY_PORT_DESTROYED, 0, L.notices,
-                                             MACH_MSG_TYPE_MAKE_SEND_ONCE,
-                                             &previous) == KERN_SUCCESS);
+        CHECK(mach_port_request_notification(
+                  mach_task_self(), L.ports[i], MACH_NOTIFY_PORT_DESTROYED, 0, L.notices,
+                  MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous) == KERN_SUCCESS);
         L.here[i] = false;
     }
     L.die_at = is_server ? 0 : L.die_at;
@@ -79,6 +81,25 @@ static void check_in(mach_msg_header_t *message)
 }
 
 static void server_start(void);
+
+static void trouble_answer(void)
+{
+    if (L.over == MACH_PORT_NULL || L.server == 0)
+        return;
+    if (L.trouble) {
+        if (L.die_in_script)
+            kill(L.server, SIGKILL);
+        return;
+    }
+    mach_msg_header_t answer = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0),
+                                .msgh_size = sizeof answer,
+                                .msgh_remote_port = L.over,
+                                .msgh_id = TROUBLE_OVER_ID};
+    if (mach_msg(&answer, MACH_SEND_MSG, sizeof answer, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL) !=
+        MACH_MSG_SUCCESS)
+        mach_msg_destroy(&answer);
+    L.over = MACH_PORT_NULL;
+}
 
 // Does what came, for so long or until something came.
 static void pump(uint32_t milliseconds)
@@ -93,6 +114,10 @@ static void pump(uint32_t milliseconds)
                  MACH_PORT_NULL) == MACH_MSG_SUCCESS) {
         if (m.header.msgh_id == CHECK_IN_ID) {
             check_in(&m.header);
+        }
+        else if (m.header.msgh_id == TROUBLE_OVER_ID) {
+            L.over = m.header.msgh_remote_port;
+            m.header.msgh_remote_port = MACH_PORT_NULL;
         }
         else if (m.header.msgh_id == MACH_NOTIFY_PORT_DESTROYED) {
             for (int i = 0; i < PORTS; i++) {
@@ -111,9 +136,12 @@ static void pump(uint32_t milliseconds)
         CHECK(killed ? L.kill_expected : WIFEXITED(status) && WEXITSTATUS(status) == 0);
         if (!killed && !WIFEXITED(status))
             printf("windowserver: the server was ended by signal %d\n", WTERMSIG(status));
+        if (killed && L.die_in_script)
+            L.trouble = false;
     }
     if (L.wanted && L.server == 0 && L.here[SERVICE] && L.here[CONTROL])
         server_start();
+    trouble_answer();
 }
 
 // ---- processes ----
@@ -280,26 +308,34 @@ int main(void)
         while (L.server != 0 || !L.here[SERVICE] || !L.here[CONTROL])
             pump(5);
         L.die_at = 1 + i * turns / DEATHS;
+        L.epoch = 0; // nobody is left from before; there are 127
+        L.trouble = L.die_in_script = true;
         const uint32_t servers = L.servers;
         const unsigned long failed = failures;
         L.wanted = true;
         play_check();
-        CHECK(L.servers == servers + 2);
+        CHECK(L.servers == servers + 2 && !L.trouble);
+        L.die_in_script = false;
         if (failures != failed)
-            printf("windowserver: with a server that died at turn %u\n",
-                   1 + i * turns / DEATHS);
+            printf("windowserver: with a server that died at turn %u\n", 1 + i * turns / DEATHS);
     }
     said("the server dies in the script", start);
 
     // At any moment, also within a frame or a message, and more than once.
     start = ms();
     for (int i = 0; i < KILLS; i++) {
+        L.trouble = true;
         pid_t programs = child_start(programs_main);
+        uint32_t servers = 0;
         for (int k = 0; k < 3; k++) {
             pump_for(5 + roll(200));
+            servers = L.servers;
             if (L.server != 0)
                 kill(L.server, SIGKILL);
         }
+        while (L.servers == servers)
+            pump(1);
+        L.trouble = false;
         CHECK(child_wait(programs, 120000) == 0);
     }
     said("the server is killed under load", start);

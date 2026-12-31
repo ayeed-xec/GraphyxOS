@@ -12,6 +12,15 @@
 #define A (&P[0])
 #define B (&P[1])
 
+static struct ws_message reply(struct program *p, uint16_t type, uint32_t value)
+{
+    uint32_t serial = 0;
+    struct ws_message answer = {0};
+    CHECK(ws_client_request(p->client, type, value, &serial) == WS_OK);
+    UNTIL(ws_client_take_reply(p->client, serial, &answer) || answer.type != 0);
+    return answer;
+}
+
 // The server's word for each of a program's windows, against the program's.
 static void belief_check(struct program *p)
 {
@@ -19,11 +28,7 @@ static void belief_check(struct program *p)
         const struct ws_window_info *belief = ws_client_window(p->client, p->windows[i]);
         if (belief == NULL)
             continue;
-        uint32_t serial;
-        struct ws_message answer = {0};
-        CHECK(ws_client_request(p->client, WS_MSG_QUERY_WINDOW, belief->window, &serial) == WS_OK);
-        carry();
-        CHECK(ws_client_take_reply(p->client, serial, &answer));
+        const struct ws_message answer = reply(p, WS_MSG_QUERY_WINDOW, belief->window);
         CHECK(answer.type == WS_MSG_WINDOW_INFO);
         const struct ws_window_info *info = &answer.u.info;
         CHECK(info->client == belief->client);
@@ -115,11 +120,7 @@ uint64_t script_play(void)
     belief_check(A);
     belief_check(B);
     CHECK(A->downs == 0 && B->downs == 0 && B->entered == 0);
-    uint32_t serial;
-    struct ws_message answer = {0};
-    CHECK(ws_client_request(A->client, WS_MSG_LIST_WINDOWS, 1, &serial) == WS_OK);
-    carry();
-    CHECK(ws_client_take_reply(A->client, serial, &answer) && answer.u.reply.value == 5);
+    CHECK(reply(A, WS_MSG_LIST_WINDOWS, 1).u.reply.value == 5);
     // Every surface that no window shows is free again.
     for (size_t i = 0; i < 2; i++) {
         size_t in_use = 0;

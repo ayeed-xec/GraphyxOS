@@ -104,6 +104,20 @@ void memory_free(void *memory)
 
 void trouble_over(void)
 {
+    mach_port_t launchd = MACH_PORT_NULL;
+    CHECK(task_get_bootstrap_port(mach_task_self(), &launchd) == KERN_SUCCESS);
+    struct {
+        mach_msg_header_t header;
+        mach_msg_max_trailer_t trailer;
+    } m = {.header = {.msgh_bits =
+                          MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
+                      .msgh_size = sizeof m.header,
+                      .msgh_remote_port = launchd,
+                      .msgh_local_port = mig_get_reply_port(),
+                      .msgh_id = TROUBLE_OVER_ID}};
+    CHECK(mach_msg(&m.header, MACH_SEND_MSG | MACH_RCV_MSG, sizeof m.header, sizeof m,
+                   m.header.msgh_local_port, 0, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+    UNTIL(all_ready() && all_ended() && P[0].active && !P[1].active);
 }
 
 bool server_idle(void)
@@ -201,9 +215,9 @@ int latency_main(void)
 
     for (size_t i = 0; i < SAMPLES; i++) {
         uint64_t start = ws_port_now();
-        CHECK(control_send(role.control, (struct control){.kind = CONTROL_BUTTON,
-                                                          .down = i % 2 == 0,
-                                                          .time_ns = start}));
+        CHECK(control_send(
+            role.control,
+            (struct control){.kind = CONTROL_BUTTON, .down = i % 2 == 0, .time_ns = start}));
         do
             CHECK(notice_wait(WS_MSG_EVENT, &message));
         while (message.type == WS_MSG_EVENT && message.u.event.type != WS_EVENT_MOUSE_DOWN &&

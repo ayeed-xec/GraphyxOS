@@ -34,14 +34,14 @@ struct role role_take(bool is_server)
     } m = {0};
     if (task_get_bootstrap_port(self, &launchd) != KERN_SUCCESS)
         abort();
-    m.question = (struct check_in){
-        .header = {.msgh_bits =
-                       MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
-                   .msgh_size = sizeof m.question,
-                   .msgh_remote_port = launchd,
-                   .msgh_local_port = reply,
-                   .msgh_id = CHECK_IN_ID},
-        .is_server = is_server};
+    m.question =
+        (struct check_in){.header = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND,
+                                                                 MACH_MSG_TYPE_MAKE_SEND_ONCE),
+                                     .msgh_size = sizeof m.question,
+                                     .msgh_remote_port = launchd,
+                                     .msgh_local_port = reply,
+                                     .msgh_id = CHECK_IN_ID},
+                          .is_server = is_server};
     if (mach_msg(&m.question.header, MACH_SEND_MSG | MACH_RCV_MSG, sizeof m.question, sizeof m,
                  reply, 0, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
         abort();
