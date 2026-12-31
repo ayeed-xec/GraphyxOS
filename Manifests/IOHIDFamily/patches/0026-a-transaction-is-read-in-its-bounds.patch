@@ -5,7 +5,7 @@
 #      not taken.
 --- a/IOHIDFamily/IOHIDDevice.cpp
 +++ b/IOHIDFamily/IOHIDDevice.cpp
-@@ -1875,12 +1875,13 @@
+@@ -1857,12 +1857,13 @@
      size_t     index = 0;
      uint8_t    *data = (uint8_t*)elementData;
      IOMemoryDescriptor *elementDesc = getMemoryWithCurrentElementValues();
@@ -20,7 +20,7 @@
          volatile IOHIDElementValueHeader *headerPtr = (volatile IOHIDElementValueHeader *)(data + dataOffset);
          uint32_t dataLength = headerPtr->length;
          IOHIDElementPrivate *element = GetElement(headerPtr->cookie);
-@@ -1923,6 +1924,11 @@
+@@ -1905,6 +1906,11 @@
          uint32_t dataLength;
          uint32_t cookie;
  

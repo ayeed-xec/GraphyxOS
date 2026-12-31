@@ -229,7 +229,8 @@ static void lamps(mach_port_t resource)
     unmake(&device);
 }
 
-/* The time to make a keyboard with this many collections, each for something else. */
+/* The time until a device with this many collections, each for something else, is made and its
+   driver has started. */
 static uint64_t collections_time(mach_port_t resource, uint32_t product, uint32_t count)
 {
     static uint8_t descriptor[1 << 16];
@@ -254,6 +255,7 @@ static uint64_t collections_time(mach_port_t resource, uint32_t product, uint32_
     CHECK(open_connection(resource, 0, &device.maker) == KERN_SUCCESS);
     from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     CHECK(create(&device, product, descriptor, size) == KERN_SUCCESS);
+    CHECK(find_events(product, 1200) != MACH_PORT_NULL);
     took = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from;
     unmake(&device);
     return took;
@@ -266,7 +268,7 @@ static void many_collections(mach_port_t resource)
 
     printf("input: a device of 680 collections takes %llu us, of 10880 %llu us\n", some / 1000,
            many / 1000);
-    CHECK(many < 64 * some);
+    CHECK(many < 32 * some); /* sixteen times the collections, and not 256 times the work */
 }
 
 int hostile_clients(mach_port_t resource)

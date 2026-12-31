@@ -9694,9 +9694,10 @@ change what a descriptor can do to the kernel by patch:
   then a report could go round in the elements for ever (patch 0019).
 - A scaled value is computed without an overflow, and the data of a key are as long as a key and
   not as its array (patches 0020 and 0021).
-- The pairs of usages of a device are found in one pass (patch 0023). Each collection was
-  compared with all before it: a device with 10,880 collections took 103 s to make in QEMU and
-  takes 2.3 s now.
+- The pairs of usages of a device are found in one pass, by the device and by the driver of its
+  events (patch 0023). Each collection was compared with all before it: a device with 10,880
+  collections took 103 s to make in QEMU. With the device's half alone its driver still kept a
+  processor busy for 14 s; with both, device and driver are there after 1.6 s.
 - A game pad without a button that the driver knows has an empty list and not none. 34 bytes
   stopped the kernel (patch 0027).
 
