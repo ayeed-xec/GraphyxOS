@@ -578,6 +578,23 @@ the main queue and calls the handler once for each new peer, on the main queue, 
 refuses the check-in, the program was not started as a service: one line on standard
 error, then `abort`.
 
+### Pending probes on the Mac (R26)
+
+`Tests/probes/launchd-probe.sh` asks a Mac about these; until its results are merged
+each statement is ours and `pending-probe`:
+
+| Statement | Check |
+| --- | --- |
+| five starts in one `ThrottleInterval` without waiting | `xpc-restart` |
+| SIGTERM, then SIGKILL after `ExitTimeOut`, when the client ends | `xpc-exit` |
+| who sees a private name: no flag, `BOOTSTRAP_PER_PID_SERVICE`, another pid | `xpc-lookup` |
+| a service does not see its siblings | `xpc-sibling` |
+| `xpc_main` outside a service: one line, then `abort` | `xpc-main` |
+| environment, working directory, session and process group | `xpc-info` |
+| audit session with and without `JoinExistingSession` | `xpc-session` |
+| an unknown key does not stop the service | `xpc-key` |
+| the name is `CFBundleIdentifier` | `xpc-identifier` |
+
 ## Service state machine
 
 States:
