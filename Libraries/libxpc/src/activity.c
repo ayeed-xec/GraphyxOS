@@ -14,6 +14,7 @@
 #include <xpc/private.h>
 
 #include "internal.h"
+#include "transaction.h"
 
 #define CONTROL_VERSION 1u
 #define PAUSE_MIN_MS 10u
@@ -527,6 +528,10 @@ bool xpc_activity_set_state(xpc_activity_t activity, xpc_activity_state_t state)
     if (r != NULL) {
         release(all, r);
     }
+    if (state != XPC_ACTIVITY_STATE_CONTINUE) {
+        /* Last: the process may end with it, and launchd knows by now. */
+        xpc_message_let_go(object);
+    }
     return true;
 }
 
@@ -563,6 +568,8 @@ static void run(void *context)
         (void)report(r->identifier, XPC_ACTIVITY_STATE_DEFER);
     }
     else {
+        /* Until it is done or put off, also when the handler has returned. */
+        xpc_message_hold(object);
         r->handler(object);
         /* A handler that said nothing else has done its work. */
         if (xpc_activity_get_state(object) == XPC_ACTIVITY_STATE_RUN) {
@@ -571,6 +578,7 @@ static void run(void *context)
         xpc_release(object);
     }
     release(all, r);
+    xpc_transaction_end();
 }
 
 /* The registration of an activity that launchd gave, with a reference, or NULL. */
@@ -594,6 +602,8 @@ static void give_out(struct activities *all, const char *identifier)
 {
     struct registration *r = take(all, identifier);
 
+    /* An activity that has begun is work; run() ends this one. */
+    xpc_transaction_begin();
     /* launchd gives the same one again until it has this, in case its answer was lost. */
     if (report(identifier, XPC_ACTIVITY_STATE_RUN) == 0 && r != NULL && call_later(all, r, run)) {
         return;
@@ -602,6 +612,7 @@ static void give_out(struct activities *all, const char *identifier)
         release(all, r);
     }
     (void)report(identifier, XPC_ACTIVITY_STATE_DEFER);
+    xpc_transaction_end();
 }
 
 /* Whether the thread may end: nothing was registered since it saw `accepted`. */

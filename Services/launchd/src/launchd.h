@@ -288,6 +288,7 @@ struct spawn_request {
     int nice_value;
     enum process_type process_type;
     uint32_t track_flags; /* PROC_DIRTY_*; 0: not tracked */
+    uint32_t idle_s;      /* with track_flags: TimeOut, or 0 */
     bool low_priority_io;
     bool low_priority_background_io;
     uint64_t coalition; /* 0: the one that jobs share */

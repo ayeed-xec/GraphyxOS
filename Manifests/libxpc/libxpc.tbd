@@ -36,6 +36,7 @@ exports:
                        __xpc_type_uuid, _bootstrap_check_in, _bootstrap_look_up,
                        _bootstrap_look_up2, _bootstrap_parent, _bootstrap_register,
                        _bootstrap_register2, _bootstrap_strerror, _launch_activate_socket,
+                       _os_transaction_copy_description, _os_transaction_create,
                        _reboot3, _vproc_swap_integer,
                        _xpc_array_append_value, _xpc_array_apply, _xpc_array_create,
                        _xpc_array_create_empty, _xpc_array_get_array, _xpc_array_get_bool,
@@ -79,6 +80,7 @@ exports:
                        _xpc_pipe_routine, _xpc_release,
                        _xpc_retain, _xpc_string_create, _xpc_string_create_with_format,
                        _xpc_string_create_with_format_and_arguments, _xpc_string_get_length,
-                       _xpc_string_get_string_ptr, _xpc_type_get_name, _xpc_uint64_create,
+                       _xpc_string_get_string_ptr, _xpc_transaction_begin,
+                       _xpc_transaction_end, _xpc_transaction_exit_clean, _xpc_type_get_name, _xpc_uint64_create,
                        _xpc_uint64_get_value, _xpc_uuid_create, _xpc_uuid_get_bytes ]
 ...

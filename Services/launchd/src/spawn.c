@@ -125,6 +125,7 @@ int spawn_request_build(const struct platform *platform, const struct service *s
     req->nice_value = def->nice_value;
     req->process_type = def->process_type;
     req->track_flags = transaction_track_flags(&def->transactions);
+    req->idle_s = def->transactions.idle_s;
     req->low_priority_io = def->low_priority_io;
     req->low_priority_background_io = def->low_priority_background_io;
     req->coalition = service->coalition;

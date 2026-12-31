@@ -40,7 +40,7 @@ enum jobwire_tag {
     TAG_FOR_USER = 20,
     TAG_LOW_IO = 21,
     TAG_LOW_BACKGROUND_IO = 22,
-    TAG_START_STOPPED = 23,
+    TAG_TRANSACTIONS = 23,
 };
 
 #define CLIENT_TOKEN_WORDS (sizeof(((struct jobwire_spec *)0)->client_token) / sizeof(uint32_t))
@@ -312,8 +312,10 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     if (error == 0) {
         error = put_flag(&b, TAG_LOW_BACKGROUND_IO, spec->low_priority_background_io);
     }
-    if (error == 0) {
-        error = put_flag(&b, TAG_START_STOPPED, spec->start_stopped);
+    if (error == 0 && spec->track_flags != 0) {
+        const uint32_t values[] = {spec->track_flags, spec->idle_s};
+
+        error = put_u32_array(&b, TAG_TRANSACTIONS, values, 2);
     }
     if (error == 0 && spec->groups_set) {
         error = put_u32_array(&b, TAG_GROUPS, spec->groups, spec->ngroups);
@@ -488,8 +490,13 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
         return set_flag(payload, length, &spec->low_priority_io);
     case TAG_LOW_BACKGROUND_IO:
         return set_flag(payload, length, &spec->low_priority_background_io);
-    case TAG_START_STOPPED:
-        return set_flag(payload, length, &spec->start_stopped);
+    case TAG_TRANSACTIONS:
+        if (length != 8 || spec->track_flags != 0 || get_u32(payload) == 0) {
+            return EPROTO;
+        }
+        spec->track_flags = get_u32(payload);
+        spec->idle_s = get_u32(payload + 4);
+        return 0;
     case TAG_NICE:
         if (length != 4 || spec->nice_set) {
             return EPROTO;

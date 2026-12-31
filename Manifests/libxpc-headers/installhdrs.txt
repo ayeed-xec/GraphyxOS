@@ -8,4 +8,5 @@
 * - usr/include/xpc/base.h include/xpc/base.h
 * - usr/include/xpc/connection.h include/xpc/connection.h
 * - usr/include/xpc/endpoint.h include/xpc/endpoint.h
+* - usr/include/xpc/transaction.h include/xpc/transaction.h
 * - usr/include/xpc/xpc.h include/xpc/xpc.h

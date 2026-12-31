@@ -7,6 +7,7 @@
  * library with the names of the functions below, which also lose answers and count pauses.
  */
 
+#include "busy.h"
 #include "internal.h"
 #include "model.h"
 #include "side.h"
@@ -170,6 +171,7 @@ static void finish(void)
     EVENTUALLY(side_waiting() == 0);
     EVENTUALLY(blocks_live() == 0);
     EVENTUALLY(dispatch_live() == 0);
+    EVENTUALLY(busy() == 0);
     __atomic_add_fetch(&failures, side_end(), __ATOMIC_RELAXED);
 }
 
@@ -202,6 +204,7 @@ static void test_repeating(void)
       CHECK_INT(xpc_dictionary_get_int64(copy, XPC_ACTIVITY_INTERVAL), 3600);
       CHECK(!xpc_activity_should_defer(activity));
       CHECK_INT(state_of("hourly"), XPC_ACTIVITY_STATE_RUN);
+      CHECK(busy() > 0);
       xpc_release(copy);
       left(s);
     });
@@ -211,6 +214,7 @@ static void test_repeating(void)
     at = side_look("hourly");
     CHECK(at.interval_ms == 3600000 && at.delay_ms == 1800000 && at.grace_ms == 1800000 &&
           at.repeating);
+    CHECK_INT(busy(), 0); /* waiting is no work */
     side_pass(3599);
     CHECK_INT(calls(s), 0);
     for (int i = 1; i <= 3; i++) {
@@ -259,11 +263,14 @@ static void test_continue(void)
     EVENTUALLY(__atomic_load_n(k, __ATOMIC_ACQUIRE) != NULL);
     side_pass(1000);
     CHECK_INT(state_of("long"), XPC_ACTIVITY_STATE_CONTINUE);
+    /* It goes on after its handler: the process may not be ended as an idle one. */
+    EVENTUALLY(busy() == 1);
     CHECK_INT(xpc_activity_get_state(kept), XPC_ACTIVITY_STATE_CONTINUE);
     copy = xpc_activity_copy_criteria(kept);
     CHECK_INT(xpc_dictionary_get_int64(copy, XPC_ACTIVITY_DELAY), 5);
     xpc_release(copy);
     CHECK(xpc_activity_set_state(kept, XPC_ACTIVITY_STATE_DONE));
+    CHECK_INT(busy(), 0);
     CHECK(!xpc_activity_set_state(kept, XPC_ACTIVITY_STATE_DEFER));
     CHECK_INT(xpc_activity_get_state(kept), XPC_ACTIVITY_STATE_DONE);
     CHECK_INT(state_of("long"), -ENOENT);

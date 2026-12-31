@@ -29,6 +29,9 @@ cp "$root/Manifests/Libc/include/servers/bootstrap.h" "$dir/include/servers/"
 cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
 cp "$root/Manifests/liblaunch-headers/include/"vproc*.h "$dir/include/"
 cp "$root/Manifests/libsystem_darwin/include/os/transaction_private.h" "$dir/include/os/"
+mkdir -p "$dir/include/sys"
+cp "$root/Manifests/liblaunch-headers/include/"{vproc,vproc_priv,reboot2}.h "$dir/include/"
+cp "$root/Tests/host/shutdown_cmds/include/sys/reboot.h" "$dir/include/sys/"
 
 warnings=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE)
 includes=(-I"$here/include" -I"$model/include" -I"$dir/include" -I"$libxpc/src"

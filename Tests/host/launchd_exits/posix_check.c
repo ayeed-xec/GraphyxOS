@@ -62,9 +62,6 @@ static struct model {
     posix_spawnattr_t attr;
     int proxy; /* the end of xpcproxy */
 
-    int track_error;
-    pid_t tracked;
-    uint32_t track_flags;
     pid_t continued;
 
     pid_t processes[64];
@@ -257,14 +254,6 @@ int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize
     n = n < room ? n : room;
     memcpy(buffer, m.processes, n * sizeof(pid_t));
     return (int)(n * sizeof(pid_t));
-}
-
-int proc_track_dirty(pid_t pid, uint32_t flags)
-{
-    called('t');
-    m.tracked = pid;
-    m.track_flags = flags;
-    return m.track_error;
 }
 
 int proc_get_dirty(pid_t pid, uint32_t *flags)
@@ -495,7 +484,7 @@ static void test_spawn(void)
     CHECK(m.attr.coalition_set && m.attr.coalition == 40);
     CHECK_INT(m.attr.coalition_type, COALITION_TYPE_RESOURCE);
     read_request(&spec);
-    CHECK(!spec.start_stopped && !spec.low_priority_io && !spec.low_priority_background_io);
+    CHECK(spec.track_flags == 0 && !spec.low_priority_io && !spec.low_priority_background_io);
     free_request(&spec);
     CHECK_INT(p->next_set_up(p->ctx, &up), 0);
     close_proxy();
@@ -506,7 +495,7 @@ static void test_spawn(void)
     req.low_priority_io = true;
     CHECK_INT(p->spawn_job(p->ctx, &req, &pid), 0);
     read_request(&spec);
-    CHECK(!spec.start_stopped && spec.low_priority_io && !spec.low_priority_background_io);
+    CHECK(spec.track_flags == 0 && spec.low_priority_io && !spec.low_priority_background_io);
     free_request(&spec);
     close_proxy();
     CHECK_INT(p->next_set_up(p->ctx, &up), 1);
@@ -514,7 +503,7 @@ static void test_spawn(void)
     req.low_priority_background_io = true;
     CHECK_INT(p->spawn_job(p->ctx, &req, &pid), 0);
     read_request(&spec);
-    CHECK(!spec.start_stopped && !spec.low_priority_io && spec.low_priority_background_io);
+    CHECK(spec.track_flags == 0 && !spec.low_priority_io && spec.low_priority_background_io);
     free_request(&spec);
     close_proxy();
     CHECK_INT(p->next_set_up(p->ctx, &up), 1);
@@ -522,56 +511,26 @@ static void test_spawn(void)
     forget_calls();
 }
 
-static void test_tracking(void)
+/* xpcproxy tells libxpc in the program; launchd itself has nothing more to do. */
+static void test_transactions(void)
 {
-    static const int errors[] = {0, EINVAL, ESRCH, EBUSY};
     struct spawn_request req = request();
     struct jobwire_spec spec;
-    struct spawn_failure failure;
-    char report[JOBWIRE_FAILURE_MAX];
     pid_t pid = 0;
     pid_t up = 0;
-    int length;
 
     req.coalition = 40;
     req.track_flags = 3;
-    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
-        m.track_error = errors[i];
-        m.lines = 0;
-        CHECK_INT(p->spawn_job(p->ctx, &req, &pid), 0);
-        read_request(&spec);
-        CHECK(spec.start_stopped);
-        free_request(&spec);
-        CHECK(calls_were("s"));
-        close_proxy();
-        /* It goes on whatever the tracking said, and not before. */
-        CHECK(calls_were("tc"));
-        CHECK_INT(m.tracked, pid);
-        CHECK_INT(m.track_flags, 3);
-        CHECK_INT(m.continued, pid);
-        CHECK_INT(m.lines, errors[i] == EINVAL);
-        CHECK_INT(p->next_set_up(p->ctx, &up), 1);
-        CHECK_INT(up, pid);
-    }
-    CHECK(strstr(m.logged, "not tracked") != NULL);
-    m.track_error = 0;
-
-    /* xpcproxy failed: there is no program to track. */
+    req.idle_s = 45;
     CHECK_INT(p->spawn_job(p->ctx, &req, &pid), 0);
-    length = jobwire_format_failure(JOBWIRE_STEP_IO, EPERM, NULL, report, sizeof(report));
-    CHECK_INT(write(m.proxy, report, (size_t)length), length);
+    read_request(&spec);
+    CHECK_INT(spec.track_flags, 3);
+    CHECK_INT(spec.idle_s, 45);
+    free_request(&spec);
     close_proxy();
     CHECK(calls_were("s"));
-    CHECK_INT(p->next_set_up(p->ctx, &up), 0);
-    CHECK_INT(p->spawn_failure(p->ctx, pid, &failure), 1);
-    CHECK(strcmp(failure.step, "io") == 0 && failure.error == EPERM);
-
-    /* Reaped before launchd saw that it ran: its pid is not its own any more. */
-    CHECK_INT(p->spawn_job(p->ctx, &req, &pid), 0);
-    (void)close(m.proxy);
-    CHECK_INT(p->spawn_failure(p->ctx, pid, &failure), 0);
-    CHECK(calls_were("s"));
-    CHECK_INT(p->next_set_up(p->ctx, &up), 0);
+    CHECK_INT(p->next_set_up(p->ctx, &up), 1);
+    CHECK_INT(up, pid);
 }
 
 static void test_shared_coalition(void)
@@ -825,7 +784,7 @@ void run_posix_tests(void)
 
     in_child(test_no_coalitions);
     test_spawn();
-    test_tracking();
+    test_transactions();
     test_shared_coalition();
     test_reap();
     test_process_list();

@@ -475,11 +475,10 @@ static void test_bundle_no_memory(void)
 /* Each has a frame of its own that says yes, once. */
 static void test_flags(void)
 {
-    enum { FIRST = 21, COUNT = 3 };
+    enum { FIRST = 21, COUNT = 2, UNKNOWN = 24 };
     static const size_t offsets[COUNT] = {
         offsetof(struct jobwire_spec, low_priority_io),
         offsetof(struct jobwire_spec, low_priority_background_io),
-        offsetof(struct jobwire_spec, start_stopped),
     };
     struct jobwire_spec spec;
     struct jobwire_spec out;
@@ -519,15 +518,63 @@ static void test_flags(void)
         CHECK_INT(decode_with(bytes, length, tag, "", 0), EPROTO);
         CHECK_INT(decode_with(bytes, length, tag, "\1\1", 2), EPROTO);
     }
-    CHECK_INT(decode_with(bytes, length, FIRST + COUNT, "\1", 1), EPROTO);
+    CHECK_INT(decode_with(bytes, length, UNKNOWN, "\1", 1), EPROTO);
     free(bytes);
     bytes = NULL;
     spec.low_priority_io = true;
     spec.low_priority_background_io = true;
-    spec.start_stopped = true;
     CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
     for (unsigned char tag = FIRST; bytes != NULL && tag < FIRST + COUNT; tag++) {
         CHECK_INT(decode_with(bytes, length, tag, "\1", 1), EPROTO);
+    }
+    free(bytes);
+}
+
+/* What the kernel and libxpc are told: both numbers, or no frame. */
+static void test_transactions(void)
+{
+    enum { TAG = 23 };
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t size;
+
+    for (int bundle = 0; bundle < 2; bundle++) {
+        if (bundle != 0) {
+            make_bundle_spec(&spec);
+        }
+        else {
+            make_spec(&spec);
+        }
+        spec.track_flags = 0x80000003u;
+        spec.idle_s = UINT32_MAX;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK_INT(out.track_flags, 0x80000003u);
+        CHECK_INT(out.idle_s, UINT32_MAX);
+        jobwire_spec_free(&test_mem, &out);
+        /* Without transactions nobody can say when it is idle. */
+        spec.track_flags = 0;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK(out.track_flags == 0 && out.idle_s == 0);
+        jobwire_spec_free(&test_mem, &out);
+    }
+
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes == NULL) {
+        return;
+    }
+    CHECK(find_frame(bytes, length, TAG, &size) == length);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), 0);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\0\0\0\0\0", 8), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0", 7), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0\0", 9), EPROTO);
+    free(bytes);
+    bytes = NULL;
+    spec.track_flags = 1;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes != NULL) {
+        CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), EPROTO);
     }
     free(bytes);
 }
@@ -678,7 +725,8 @@ static void test_fuzz(void)
     fuzz_request(&spec);
     spec.low_priority_io = true;
     spec.low_priority_background_io = true;
-    spec.start_stopped = true;
+    spec.track_flags = 3;
+    spec.idle_s = 60;
     fuzz_request(&spec);
     make_bundle_spec(&spec);
     fuzz_request(&spec);
@@ -738,6 +786,7 @@ void run_jobwire_tests(void)
     test_bundle_decode_rejections();
     test_bundle_no_memory();
     test_flags();
+    test_transactions();
     test_failure_record();
     test_write_deadline();
     test_pipe();

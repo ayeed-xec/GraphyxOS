@@ -49,9 +49,6 @@
 #ifndef POSIX_SPAWN_SETEXEC
 #define POSIX_SPAWN_SETEXEC 0x0040
 #endif
-#ifndef POSIX_SPAWN_START_SUSPENDED
-#define POSIX_SPAWN_START_SUSPENDED 0x0080
-#endif
 
 /* The words of an audit token, as set_security_token of xnu fills them. */
 #define TOKEN_AUDIT_USER 0
@@ -626,6 +623,35 @@ static void apply_io_policy(int fd, const struct jobwire_spec *spec)
     }
 }
 
+/*
+ * The kernel makes a new entry for the process at the exec and does not take over that it was
+ * tracked (forkproc of xnu). So libxpc turns that on, before any code of the program runs, and
+ * has to be told (Libraries/libxpc/src/transaction.h). Until then the process is as good as not
+ * tracked, and SIGTERM ends it. This is set last: nothing in a property list gets around it.
+ */
+static const char *const *with_transactions(int fd, const struct jobwire_spec *spec,
+                                            const char *const *envp)
+{
+    struct program_environment env = {NULL, 0};
+    char value[64];
+    size_t n = 0;
+
+    while (envp[n] != NULL) {
+        n++;
+    }
+    env.entries = calloc(n + 2, sizeof(*env.entries));
+    if (env.entries == NULL) {
+        report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
+    }
+    for (size_t i = 0; i < n; i++) {
+        set_variable(&env, envp[i]);
+    }
+    (void)snprintf(value, sizeof(value), "%d:%u:%u", (int)getpid(), (unsigned)spec->track_flags,
+                   (unsigned)spec->idle_s);
+    set_value(fd, &env, "XPC_TRANSACTIONS", value);
+    return env.entries;
+}
+
 static void __attribute__((noreturn)) run_program(int fd, const struct jobwire_spec *spec,
                                                   const char *program, const char *const *argv,
                                                   const char *const *envp, bool only_stdio)
@@ -638,8 +664,8 @@ static void __attribute__((noreturn)) run_program(int fd, const struct jobwire_s
     int i;
 
     apply_io_policy(fd, spec);
-    if (spec->start_stopped) {
-        flags |= POSIX_SPAWN_START_SUSPENDED;
+    if (spec->track_flags != 0) {
+        envp = with_transactions(fd, spec, envp);
     }
     r = posix_spawnattr_init(&attr);
     if (r == 0 && only_stdio) {

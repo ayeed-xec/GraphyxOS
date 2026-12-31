@@ -1269,9 +1269,13 @@ A job with `EnableTransactions` or `EnablePressuredExit` says when it is busy. T
 process (`proc_track_dirty`, `proc_set_dirty`), so it costs no message, holds for a process that crashes,
 and cannot be claimed for somebody else.
 
-- The kernel makes a new entry for the process at the exec and forgets that it was tracked. So xpcproxy
-  starts the program stopped; launchd sees the channel close, turns the tracking on and continues it.
-  Not one instruction of the program runs without it.
+- The kernel makes a new entry for the process at the exec and forgets that it was tracked. So `libxpc`
+  turns the tracking on when it is initialised, which is before any code of the program. xpcproxy tells it
+  in the environment: `XPC_TRANSACTIONS=<pid>:<PROC_DIRTY flags>:<idle seconds>`. That is ours, not
+  Apple's. `libxpc` believes it only for its own pid and in no set-uid program, and removes it. A process
+  that has not got so far is ended by SIGTERM, like a job without the keys.
+- The property lists of Apple's notifyd and configd have these keys, and their published sources never say
+  that they are busy. They look clean and can be killed at any time. L6 decides this for each of them.
 - `xpc_transaction_begin` and `_end`, `os_transaction_create` and the messages that `libxpc` has given to a
   handler and that are not answered count in one number in the process. The kernel hears of the first and
   of the last.

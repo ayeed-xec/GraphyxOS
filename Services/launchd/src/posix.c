@@ -592,9 +592,8 @@ static int spawn_proc_type(enum process_type type)
 struct job_channel {
     struct map_node by_fd; /* while fd is open */
     struct map_node by_pid;
-    pid_t pid;            /* 0 until it is spawned */
-    uint32_t track_flags; /* not 0: the program is stopped until it is tracked */
-    int fd;               /* -1 once it is closed */
+    pid_t pid; /* 0 until it is spawned */
+    int fd;    /* -1 once it is closed */
     bool watching_write;
     bool failed;
     bool set_up; /* the program runs; in the queue until next_set_up took it */
@@ -688,28 +687,6 @@ static void channel_fail(struct job_channel *ch, enum jobwire_step step, int err
     channel_close(ch);
 }
 
-/*
- * The kernel makes a new entry for the process at the exec and does not take over that it was
- * tracked (forkproc of xnu), so xpcproxy cannot turn that on for the program. It starts the program
- * stopped instead, and nothing of it has run before this. Without tracking the job runs like one
- * that did not ask for it, which loses nothing: it is ended with SIGTERM.
- */
-static void track_and_continue(const struct job_channel *ch)
-{
-    int error;
-
-    if (ch->track_flags == 0) {
-        return;
-    }
-    error = proc_track_dirty(ch->pid, ch->track_flags);
-    /* ESRCH and EBUSY: it has ended, or was told to. */
-    if (error != 0 && error != ESRCH && error != EBUSY && state.log != NULL) {
-        log_message(state.log, LOG_ERROR, "pid %d: its transactions are not tracked: %d",
-                    (int)ch->pid, error);
-    }
-    (void)kill(ch->pid, SIGCONT);
-}
-
 /* The other end is closed: the program runs, or the process reported why not. */
 static void channel_finish(struct job_channel *ch)
 {
@@ -727,7 +704,6 @@ static void channel_finish(struct job_channel *ch)
     }
     else {
         channel_close(ch);
-        track_and_continue(ch);
         ch->set_up = true;
         ch->set_up_next = NULL;
         ch->set_up_link = set_up_end;
@@ -962,7 +938,8 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     spec.nice_value = req->nice_value;
     spec.low_priority_io = req->low_priority_io;
     spec.low_priority_background_io = req->low_priority_background_io;
-    spec.start_stopped = req->track_flags != 0;
+    spec.track_flags = req->track_flags;
+    spec.idle_s = req->idle_s;
 
     if (coalition == 0) {
         r = shared_coalition(&coalition);
@@ -1091,7 +1068,6 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         return r;
     }
     channel->pid = *pid;
-    channel->track_flags = req->track_flags;
     map_insert(&channels_by_pid, &channel_mem, &channel->by_pid, (uint64_t)*pid);
     channel_write(channel);
     return 0;
@@ -1261,8 +1237,6 @@ static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failu
 
     (void)ctx;
     if (ch != NULL && ch->fd >= 0) {
-        /* It is reaped: the pid may be another process's by now. */
-        ch->track_flags = 0;
         channel_read(ch);
     }
     if (ch == NULL) {

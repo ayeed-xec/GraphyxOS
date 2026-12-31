@@ -226,6 +226,7 @@ struct result {
     char reason[JOBWIRE_REASON_MAX];
     int status;
     char report[16384]; /* what service.c wrote */
+    pid_t pid;
 };
 
 static void *plain_alloc(void *ctx, size_t size)
@@ -289,6 +290,7 @@ static void run(const struct jobwire_spec *request, struct result *result)
         }
         _exit(xpcproxy_main(1, NULL));
     }
+    result->pid = pid;
     (void)close(sv[1]);
     CHECK_INT(jobwire_write_all(sv[0], bytes, length), 0);
     (void)shutdown(sv[0], SHUT_WR);
@@ -859,12 +861,13 @@ static void test_jobs(void)
     FAILS(&result, JOBWIRE_STEP_EXEC, ENOENT);
 }
 
-/* What is asked for the program and not for xpcproxy: its reads and writes, and a stop. */
+/* What is asked for the program and not for xpcproxy: its reads and writes, and transactions. */
 static void test_before_the_program(void)
 {
-    static const char *const envp[] = {NULL};
+    static const char *const envp[] = {"A=1", "XPC_TRANSACTIONS=1:2:3", NULL};
     const char *argv[] = {"worker", NULL};
     char program[TREE_PATH_MAX];
+    char line[64];
     struct jobwire_spec spec;
     struct result result;
 
@@ -876,12 +879,18 @@ static void test_before_the_program(void)
     spec.envp = envp;
     spec.user_set = true;
     spec.uid = CLIENT_UID;
-    spec.start_stopped = true;
+    spec.track_flags = 3;
+    spec.idle_s = UINT32_MAX;
     run(&spec, &result);
     RUNS(&result);
-    CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_START_SUSPENDED);
+    CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
     CHECK_INT(model->policies, 0);
-    spec.start_stopped = false;
+    /* For its own pid, and over what the property list says. */
+    snprintf(line, sizeof(line), "env XPC_TRANSACTIONS=%d:3:4294967295", (int)result.pid);
+    CHECK(reported(&result, line));
+    CHECK_INT(count_of(&result, "env XPC_TRANSACTIONS="), 1);
+    CHECK(reported(&result, "env A=1"));
+    spec.track_flags = 0;
 
     for (unsigned set = 1; set <= 3; set++) {
         model->policies = 0;

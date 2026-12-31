@@ -53,7 +53,8 @@ build() {
 		"$compiler" "${warnings[@]}" "$@" -I"$launchd" -I"$fake" -c -o "$object" "$file"
 		objects+=("$object")
 	done
-	for file in "$libxpc"/src/*.c "$model"/{mach,dispatch,dyld,launchd}.c "$here/check.c"; do
+	for file in "$libxpc"/src/*.c "$model"/{mach,dispatch,dyld,launchd}.c "$here/"{check,busy}.c; do
+		[ "$file" != "$libxpc/src/transaction.c" ] || continue
 		object=$dir/$name-xpc-$(basename "$file" .c).o
 		names=()
 		case $file in

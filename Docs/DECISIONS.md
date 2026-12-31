@@ -9099,7 +9099,10 @@ the disk of `/` are made read-only and not forced away: process 1 may have files
 **Accepted.** xnu tracks for each process whether it is busy and has `proc_terminate`, which looks and sends
 the signal in one step. A count in launchd would need a message for each change and would be late:
 a job could be killed right after it had said that it was busy. The tracking does not outlive an exec, so
-launchd turns it on while the program is still stopped before its first instruction.
+`libxpc` turns it on in its initialiser, before any code of the program runs.
+
+*Alternative.* The program can start stopped until launchd has turned the tracking on. That costs each
+start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
 
 ### ADR-433 — Each run of a job has a resource coalition, and its exit is read before it is reaped
 

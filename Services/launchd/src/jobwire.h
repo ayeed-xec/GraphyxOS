@@ -93,11 +93,8 @@ struct jobwire_spec {
     int32_t nice_value;
     bool low_priority_io;
     bool low_priority_background_io;
-    /*
-     * The program is stopped before its first instruction, until launchd continues it: the
-     * kernel forgets at an exec that a process is tracked, so launchd turns that on after it.
-     */
-    bool start_stopped;
+    uint32_t track_flags; /* PROC_DIRTY_*; 0: not tracked, and idle_s means nothing */
+    uint32_t idle_s;      /* 0: it does not end for being idle */
 };
 
 /* The step reported in a failure record, in setup order. */
