@@ -2,98 +2,119 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * CoreFoundation without Foundation in the process (ADR-314): the bridged classes are
- * NSObject subclasses from libobjc and work through CoreFoundation and messaging.
- * The Foundation program checks the other side, where they take NSString and NSNumber
- * as superclasses at startup.
+ * A program that links CoreFoundation alone, without -lobjc. CoreFoundation links Foundation upward
+ * and gives out libobjc's names, so the program has both (ADR-327). The classes of a string and a
+ * number, -hasPrefix: and -stringValue were measured in such a program on macOS 26.3 (arm64).
  */
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <mach-o/dyld.h>
 #include <objc/NSObject.h>
 #include <objc/runtime.h>
 #include <string.h>
 
 #include "check.h"
 
-static BOOL isClassNamed(id object, const char *name)
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
+/* What Foundation adds, sent without its headers. */
+@interface NSObject (Foundation)
+- (BOOL)hasPrefix:(CFStringRef)prefix;
+- (CFStringRef)stringValue;
+- (int)intValue;
+- (CFStringRef)domain;
+- (CFStringRef)stringByAppendingString:(CFStringRef)other;
++ (CFStringRef)stringWithUTF8String:(const char *)text;
++ (id)indexPathWithIndex:(NSUInteger)index;
+- (NSUInteger)length;
+@end
+
+/* The object's class and those above it, with a space between the names. */
+static BOOL isOfClasses(CFTypeRef object, const char *want)
 {
-    return strcmp(class_getName(object_getClass(object)), name) == 0;
+    char names[256] = "";
+
+    for (Class cls = object_getClass((id)object); cls != Nil; cls = class_getSuperclass(cls)) {
+        if (names[0] != '\0')
+            strlcat(names, " ", sizeof(names));
+        strlcat(names, class_getName(cls), sizeof(names));
+    }
+    if (strcmp(names, want) == 0)
+        return YES;
+    printf("foundation-cf: got %s\n", names);
+    return NO;
+}
+
+#define STRING "NSMutableString NSString NSObject"
+#define NUMBER "__NSCFNumber NSNumber NSValue NSObject"
+
+/* What a program does with strings, numbers and errors that CoreFoundation made. */
+static void objects(void)
+{
+    CFStringRef const string =
+        CFStringCreateWithCString(NULL, "a string of CoreFoundation", kCFStringEncodingUTF8);
+    CFMutableStringRef const mutable = CFStringCreateMutableCopy(NULL, 0, string);
+    CFStringRef const small = [objc_getClass("NSString") stringWithUTF8String:"small"];
+    int const integer = 42;
+    double const real = 1.5;
+    CFNumberRef const number = CFNumberCreate(NULL, kCFNumberIntType, &integer);
+    CFNumberRef const fraction = CFNumberCreate(NULL, kCFNumberDoubleType, &real);
+    CFErrorRef const error = CFErrorCreate(NULL, kCFErrorDomainPOSIX, 2, NULL);
+
+    CHECK(isOfClasses(string, "__NSCFString " STRING));
+    CHECK([(id)string hasPrefix:CFSTR("a str")]);
+    CHECK(![(id)string hasPrefix:CFSTR("b")]);
+    CHECK(isOfClasses(mutable, "__NSCFString " STRING));
+    CHECK(isOfClasses(CFSTR("constant"), "__NSCFConstantString __NSCFString " STRING));
+    CHECK(isOfClasses(small, "NSTaggedPointerString NSString NSObject"));
+    CHECK(CFEqual([(id)small stringByAppendingString:CFSTR("er")], CFSTR("smaller")));
+    CHECK([(id)string isKindOfClass:objc_getClass("NSString")]);
+
+    CHECK(isOfClasses(number, NUMBER));
+    CHECK(isOfClasses(fraction, NUMBER));
+    CHECK(CFEqual([(id)number stringValue], CFSTR("42")));
+    CHECK([(id)fraction intValue] == 1);
+    CHECK(isOfClasses(kCFBooleanTrue, "__NSCFBoolean " NUMBER));
+    CHECK([(id)kCFBooleanTrue intValue] == 1);
+
+    CHECK(isOfClasses(error, "__NSCFError NSError NSObject"));
+    CHECK(CFEqual([(id)error domain], kCFErrorDomainPOSIX));
+    CHECK(isOfClasses(kCFNull, "NSNull NSObject"));
+
+    /* A path of one small index is in the pointer, whose class Foundation tells libobjc. */
+    CHECK([[objc_getClass("NSIndexPath") indexPathWithIndex:7] length] == 1);
+
+    CFRelease(error);
+    CFRelease(fraction);
+    CFRelease(number);
+    CFRelease(mutable);
+    CFRelease(string);
+}
+
+/* dyld runs this before the initializers of a library that is only linked upward. */
+__attribute__((constructor)) static void early(void)
+{
+    void *const pool = objc_autoreleasePoolPush();
+
+    objects();
+    objc_autoreleasePoolPop(pool);
+}
+
+static BOOL isLoaded(const char *path)
+{
+    for (uint32_t i = 0; i < _dyld_image_count(); i++)
+        if (strcmp(_dyld_get_image_name(i), path) == 0)
+            return YES;
+    return NO;
 }
 
 int main(void)
 {
-    /* Foundation is absent from this program's process. */
-    CHECK(objc_lookUpClass("NSString") == Nil);
-    CHECK(objc_lookUpClass("NSMutableString") == Nil);
-    CHECK(objc_lookUpClass("NSNumber") == Nil);
-    CHECK(objc_lookUpClass("NSValue") == Nil);
+    void *const pool = objc_autoreleasePoolPush();
 
-    Class const root = objc_lookUpClass("NSObject");
-    CHECK(root != Nil);
-
-    CFStringRef string = CFStringCreateWithCString(kCFAllocatorDefault, "corefoundation-only",
-                                                   kCFStringEncodingUTF8);
-    CHECK(string != NULL);
-    if (string != NULL) {
-        CHECK(isClassNamed((id)string, "__NSCFString"));
-        CHECK(class_getSuperclass(object_getClass((id)string)) == root);
-        CHECK([(NSObject *)(void *)string isKindOfClass:[NSObject class]]);
-        CHECK([(NSObject *)(void *)string retain] == (NSObject *)(void *)string);
-        CHECK(CFStringGetLength(string) == (CFIndex)strlen("corefoundation-only"));
-        CHECK(CFStringCompare(string, CFSTR("corefoundation-only"), 0) == kCFCompareEqualTo);
-        [(NSObject *)(void *)string release];
-    }
-
-    CFStringRef constant = CFSTR("constant");
-    CHECK(isClassNamed((id)constant, "__NSCFConstantString"));
-    CHECK(class_getSuperclass(object_getClass((id)constant)) == objc_getClass("__NSCFString"));
-    CHECK([(NSObject *)(void *)constant isKindOfClass:[NSObject class]]);
-    CHECK(CFStringGetLength(constant) == 8);
-
-    CFStringRef kept =
-        CFStringCreateWithCString(kCFAllocatorDefault, "retained", kCFStringEncodingUTF8);
-    CHECK(kept != NULL);
-    if (kept != NULL) {
-        CHECK(CFRetain(kept) == kept);
-        CFRelease(kept);
-        CHECK(CFStringGetLength(kept) == 8);
-        CFRelease(kept);
-    }
-
-    CFMutableStringRef mutable = CFStringCreateMutable(kCFAllocatorDefault, 0);
-    CHECK(mutable != NULL);
-    if (mutable != NULL) {
-        CHECK(isClassNamed((id) mutable, "__NSCFString"));
-        CHECK(class_getSuperclass(object_getClass((id) mutable)) == root);
-        CFStringAppendCString(mutable, "hello world", kCFStringEncodingUTF8);
-        CHECK(CFStringGetLength(mutable) == 11);
-        CHECK(CFStringHasPrefix(mutable, CFSTR("hello")));
-        CFRelease(mutable);
-    }
-
-    int value = 42;
-    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
-    CHECK(number != NULL);
-    if (number != NULL) {
-        int output = 0;
-        CHECK(isClassNamed((id)number, "__NSCFNumber"));
-        CHECK(class_getSuperclass(object_getClass((id)number)) == root);
-        CHECK([(NSObject *)(void *)number isKindOfClass:[NSObject class]]);
-        CHECK(CFNumberGetValue(number, kCFNumberIntType, &output));
-        CHECK(output == 42);
-        [(NSObject *)(void *)number release];
-    }
-
-    CHECK(isClassNamed((id)kCFBooleanTrue, "__NSCFBoolean"));
-    CHECK(class_getSuperclass(object_getClass((id)kCFBooleanTrue)) ==
-          objc_getClass("__NSCFNumber"));
-    CHECK([(NSObject *)(void *)kCFBooleanTrue isKindOfClass:[NSObject class]]);
-    CHECK(CFBooleanGetValue(kCFBooleanTrue));
-    CFRetain(kCFBooleanTrue);
-    CFRelease(kCFBooleanTrue);
-
-    CHECK(isClassNamed((id)kCFNull, "NSNull"));
-    CHECK(class_getSuperclass(object_getClass((id)kCFNull)) == root);
-
+    CHECK(isLoaded("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"));
+    objects();
+    objc_autoreleasePoolPop(pool);
     return finish("foundation-cf");
 }

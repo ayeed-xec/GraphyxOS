@@ -284,10 +284,10 @@ static void beside(void)
     CFRelease((CFTypeRef)value);
     CHECK(CFGetRetainCount((CFTypeRef)value) == 1);
 
-    /* An error without a Foundation, whose NSError would be the superclass. */
+    /* An error is an NSError, which is Foundation's (ADR-327). */
     CFErrorRef const error = CFErrorCreate(NULL, CFSTR("Domain"), 3, NULL);
     CHECK(strcmp(object_getClassName((id)error), "__NSCFError") == 0);
-    CHECK(class_getSuperclass(object_getClass((id)error)) == [NSObject class]);
+    CHECK(strcmp(class_getName(class_getSuperclass(object_getClass((id)error))), "NSError") == 0);
     CHECK([(id)error isEqual:(id)error] && [(id)error hash] == CFHash(error));
     CHECK([(id)error retainCount] == 1);
     CFRelease(error);

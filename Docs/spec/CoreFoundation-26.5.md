@@ -8,8 +8,9 @@ arm64: the same public API, binary interface and behaviour, from the
 swift-corelibs-foundation 6.4.4 base (ADR-174) built in Darwin mode (ADR-175)
 against GRAPHYX's own headers and libraries.
 
-Status: **runs on GRAPHYX**, on x86_64 and arm64. The framework loads
-`libicucore.A.dylib`, `libobjc.A.dylib` and `libSystem.B.dylib` and nothing in it is unresolved.
+Status: **runs on GRAPHYX**, on x86_64 and arm64. As on macOS, the framework
+links `libicucore.A.dylib` and `libSystem.B.dylib`, re-exports `libobjc.A.dylib` and links
+Foundation upward (ADR-327). Nothing in it is unresolved.
 Parity counts are at the top of `Docs/spec/CoreFoundation-exports.md`.
 
 ## Source and build

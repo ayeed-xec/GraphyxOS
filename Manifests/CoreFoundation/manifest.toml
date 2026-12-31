@@ -108,6 +108,8 @@ sources = [
 include_dirs = ["include", "internalInclude"]
 private_headers = true
 
+# As on macOS: a program that links CoreFoundation alone can use the runtime.
+reexports             = ["objc4"]
 current_version       = "150.0.0"
 compatibility_version = "150.0.0"
 install_name          = "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
@@ -464,9 +466,9 @@ ldflags = [
 ]
 
 [deps]
-# Bridge classes take Foundation's NSString/NSNumber as superclass at startup when
-# Foundation is linked (ADR-314); CoreFoundation has no link dependency on it.
-upward = []
+# As on macOS: NSString, NSNumber and NSError, the superclasses of CoreFoundation's own
+# classes, are Foundation's (ADR-327).
+upward = ["Foundation"]
 internal = [
     "CoreFoundation-headers",
     "ICU",

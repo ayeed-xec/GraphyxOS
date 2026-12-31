@@ -3857,7 +3857,10 @@ re-exports it.
 
 `libSystem.B.dylib` is built from `Libraries/libSystem` (`init.c`,
 `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356, with the `System` umbrella.
+current version 1356. It is the umbrella that its members name, and names none itself
+(corrected 2026-12-31): Apple's `Libsystem.xcconfig` passes no `-umbrella`, and ld64 refuses to
+link anything directly with a library that has one. ld64.lld does not check, so this showed only
+when CoreFoundation was linked with ld64 (ADR-327).
 
 - **Decision.** `forge` reads `requiredlibs` and `optionallibs` itself (a Rust
   port of xcodescripts/linker_arguments.sh) and generates the
@@ -3912,7 +3915,7 @@ identity are `pending-probe` (libxpc has no published source; R8 of
 
 `libSystem.B.dylib` is built from the pinned `Libraries/libSystem`
 (`init.c`, `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356.0.0, compatibility version 1.0.0, umbrella `System`
+current version 1356.0.0, compatibility version 1.0.0
 (ADR-157).
 
 - **Decision.** `forge` reads the component's `requiredlibs` and `optionallibs`
@@ -6657,14 +6660,13 @@ every other (ADR-290).
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
 
-### ADR-314 — Bridged CoreFoundation classes take Foundation's public superclass at startup
+### ADR-314 — The concrete string and number classes are CoreFoundation's, the public ones Foundation's
 
-**Accepted, changed 2026-12-29.** CoreFoundation keeps the definitions of the concrete
-`__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
-`NSValue` and the other public cluster roots. On a process linked to Foundation,
-`__NSCFString` inherits `NSMutableString`, `__NSCFConstantString` inherits
-`__NSCFString`, `NSTaggedPointerString` inherits `NSString`, `__NSCFNumber` inherits
-`NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
+**Accepted, changed 2026-12-29 and 2026-12-31.** CoreFoundation keeps the definitions of the
+concrete `__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
+`NSValue` and the other public cluster roots. `__NSCFString` inherits `NSMutableString`,
+`__NSCFConstantString` inherits `__NSCFString`, `NSTaggedPointerString` inherits `NSString`,
+`__NSCFNumber` inherits `NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
 `[cfString isKindOfClass:[NSString class]]`, `[cfMutable isKindOfClass:[NSMutableString
 class]]` and `[cfNumber isKindOfClass:[NSNumber class]]` are true as on macOS. The
 macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
@@ -6672,60 +6674,21 @@ macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
 `__NSCFString` sits under `NSMutableString` and not `NSString`: a mutable string is an
 `__NSCFString`, and `NSMutableString`'s `appendString:` and `setString:` call
 `replaceCharactersInRange:withString:`, which `__NSCFString` implements
-(`Manifests/CoreFoundation/src/NSObject.m`). Because `NSMutableString` inherits
-`NSString`, every `__NSCFString` is also an `NSString`. There is one copy of every
-class; no living object changes class, and no objc4 structure is written by hand.
+(`Manifests/CoreFoundation/src/NSObject.m`). There is one copy of every class; no living
+object changes class, and no objc4 structure is written by hand.
 
-The classes are compiled with `NSObject` (libobjc, ADR-292) as superclass, never a
-weak Foundation class. In `__CFInitializeObjC`, before `_SetCFRuntimeObjcClass` maps the
-type IDs to classes and before any CF object exists, CoreFoundation looks up
-`NSString`, `NSMutableString` and `NSNumber` with `objc_lookUpClass()`. If they are
-present it calls `class_setSuperclass()` on `__NSCFString` (`NSMutableString`, or
-`NSString` if no `NSMutableString` is present) and `NSTaggedPointerString` (`NSString`)
-and on `__NSCFNumber` (`NSNumber`), the same public runtime call `__CFInitializeBlocks()`
-already uses to put `NSBlock` above libclosure's block classes
-(`Manifests/CoreFoundation/src/NSBlock.m`). `__NSCFConstantString` inherits
-`__NSCFString` and `__NSCFBoolean` inherits `__NSCFNumber`, so both follow. No class
-symbol from Foundation is referenced: the `isKindOfClass:` tests in the bridged classes
-use `objc_lookUpClass("NSString")` and `objc_lookUpClass("NSNumber")`, and
-`Manifests/CoreFoundation` has no upward dependency on Foundation.
+**The way they are joined is superseded by ADR-327.** Until 2026-12-31 the classes were compiled
+under `NSObject`, and `__CFInitializeObjC` looked Foundation's up by name and called
+`class_setSuperclass()`. That design was made for a process with CoreFoundation and no
+Foundation, which macOS does not have.
 
-With Foundation linked, dyld maps Foundation's classes before initializers run, so
-`__CFInitializeObjC` finds `NSMutableString`, `NSString` and `NSNumber` and attaches them
-before user code runs; the resulting hierarchy is macOS's. With CoreFoundation alone, all lookups return
-`Nil`, no class is changed, and `__NSCFString`, `__NSCFConstantString`,
-`NSTaggedPointerString`, `__NSCFNumber` and `__NSCFBoolean` exist as `NSObject`
-subclasses that implement their own lifecycle, equality, hash and description methods;
-CoreFoundation's type table points at those classes and CF objects work through the
-Objective-C runtime without Foundation. The earlier weak-superclass design failed
-here because objc4's `missingWeakSuperclass()` ignores a class whose weak superclass is
-nil and calls `addRemappedClass(cls, nil)` (`Libraries/objc4/runtime/objc-runtime-new.mm`:
-3028), so the class disappeared while CoreFoundation's type table still named it.
+The direct superclass of `__NSCFBoolean` (`NSNumber` or `__NSCFNumber`) is not measured; R84
+asks. `NSString` and `NSNumber` themselves keep `NSObject` (libobjc) as superclass.
 
-Foundation must be linked at launch. Loading Foundation with `dlopen` after a
-CoreFoundation-only process has started does not change the superclass: no existing
-class is rewritten later. `Tests/images/userland/foundation` (linked to Foundation) and
-`Tests/images/userland/foundation-cf` (linked to CoreFoundation only) prove both cases
-on x86_64 and arm64.
-
-The exact direct superclass of `__NSCFBoolean` (directly `NSNumber` or through
-`__NSCFNumber`) is not in the 26.3 results. F1a uses `__NSCFNumber`; the
-`foundation/classes` probe now records `class_getSuperclass()` for each bridged class
-and F1b corrects the chain if 26.5 differs. `NSString` and `NSNumber` themselves keep
-`NSObject` (libobjc) as superclass.
-
-*Alternatives considered.* Weak-import superclass declarations with no upward link
-(the first ADR-314 text): fails in a CoreFoundation-only process because objc4 disables
-classes with a missing weak superclass, and even when Foundation is linked the weak
-resolution happens at load time before any startup hook. Creating the classes with
-`objc_allocateClassPair()` at startup: needs hidden template classes or manually
-installed IMPs, adds classes to the image that macOS does not have, and still cannot
-change a class when Foundation is loaded later. Owning `NSString` and `NSNumber` in
-CoreFoundation: contradicts the class images measured on macOS (ADR-290). Registering
-the `__NSCF*` classes in Foundation: CoreFoundation must create CF strings before
-Foundation exists. Changing the superclass after startup once objects exist: races
-with other threads and changes living objects. A hard upward link without a lookup:
-dyld would fail to launch a CoreFoundation-only program.
+*Alternatives considered.* Owning `NSString` and `NSNumber` in CoreFoundation: contradicts the
+class images measured on macOS (ADR-290). Registering the `__NSCF*` classes in Foundation:
+CoreFoundation must create CF strings before Foundation's initializers. Superclasses that are
+weak imports: objc4 disables a class whose weak superclass is missing.
 
 ### ADR-315 — Constant objects follow clang's constant-object ABI
 
@@ -6994,59 +6957,58 @@ alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
 `errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
 not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
 
-### ADR-327 — Foundation loaded after the program has started
+### ADR-327 — CoreFoundation links Foundation upward
 
-**Proposed (2026-12-29), not built.** The owner reviews this first.
+**Accepted (2026-12-31).** It replaces the proposal of 2026-12-29 to set the superclasses again
+when Foundation is loaded later, and the start-up code of ADR-314.
 
-*The problem.* ADR-314 puts `NSMutableString`, `NSString` and `NSNumber` above
-CoreFoundation's classes in `__CFInitializeObjC`, and only if Foundation is in the process by
-then. A program that links CoreFoundation and gets Foundation later, with `dlopen` or
-through a plug-in, keeps strings that are not `NSString` objects: `-hasPrefix:` on one of
-them is an unknown selector.
+*Measured* on macOS 26.3 (25D125), arm64 (`Tests/probes/results/20261231-25D125-typed.txt`).
+CoreFoundation links `Foundation` upward and re-exports `libobjc`. In a C program that links
+CoreFoundation alone, Foundation is loaded before `main`, a string is `__NSCFString
+NSMutableString NSString NSObject`, a number is `__NSCFNumber NSNumber NSValue NSObject`, and they
+answer `hasPrefix:` and `stringValue`. A later `dlopen` of Foundation changes nothing. So the
+case that the proposal was for does not exist: there is no process with CoreFoundation and
+without Foundation.
 
-*What stays.* `NSString`, `NSMutableString`, `NSNumber` and `NSValue` are Foundation's, as
-the Mac results say. CoreFoundation does not name them.
+*Decision.*
 
-*Proposal.*
+1. The manifest of CoreFoundation has `upward = ["Foundation"]` and `reexports = ["objc4"]`.
+   ld64 links it against Foundation's `.tbd` file (ADR-133).
+2. `__NSCFString`, `NSTaggedPointerString`, `__NSCFNumber` and `__NSCFError` name their
+   superclasses in the source. dyld binds them before any code runs, and libobjc realizes the
+   superclass, in whichever library it is, before the class. The lookups by name and
+   `class_setSuperclass()` are gone, and the class data that libobjc reads is never written.
+3. The other upward and weak links that the Mac shows (`CoreServicesInternal`, `liboah`,
+   `libfakelink`, `SoftLinking`) are private libraries that GRAPHYX does not have. Nothing
+   needs them, so there are no empty libraries with their names.
 
-1. The part of `__CFInitializeObjC` that sets the superclasses becomes a function of its
-   own, declared in `ForFoundationOnly.h`. It takes the classes from its caller and may be
-   called again: a class that has its superclass is skipped.
-2. `__CFInitializeObjC` calls it as now, for a program that has Foundation from the start.
-3. Foundation has one initializer, which calls it with its own classes. dyld runs the
-   initializers of CoreFoundation first, as Foundation depends on it, and those of Foundation
-   before `dlopen` returns.
+*Order of the initializers.* dyld follows an upward link last, so CoreFoundation's run before
+Foundation's; and in a program that links CoreFoundation alone, the program's own run before
+Foundation's too. An object may be made, and sent a message, in any of them. Foundation had one
+initializer, which told libobjc the class of an index path in a pointer; it is in
+`+[NSIndexPath initialize]` now, which libobjc runs before the first such path can exist.
+Foundation must not get an initializer that its classes depend on.
 
-*Why threads that use CF strings meanwhile are safe.*
+*Tests.* `Tests/images/userland/foundation-cf` links CoreFoundation alone, without libobjc, and
+checks the classes and messages in an initializer of its own and again in `main`. It used to
+check that Foundation was absent and that the superclass was `NSObject`: that expectation was
+our design and not macOS, and the measurement shows that it was wrong.
 
-- `class_setSuperclass` holds libobjc's runtime lock for the change of the class and its
-  metaclass, realizes the new superclass before, and flushes the method caches after
-  (`setSuperclass` in `objc-runtime-new.mm`). A method lookup that misses the cache needs the
-  same lock, so it sees the class before the change or after it. A cached miss from before
-  is among what is flushed.
-- `isKindOfClass:` reads the superclass without a lock. It is one aligned word, and the new
-  superclass is complete and ends at `NSObject` too. The answer is that of before or of after.
-- No object changes. The public classes add no instance variables to `NSObject`, so the
-  size and layout of an instance stay the same; the initializer checks this with
-  `class_getInstanceSize` and leaves the classes alone if it is not so.
-- The concrete classes have methods of their own for everything they answer without
-  Foundation, retain and release among them. A superclass adds selectors and replaces none
-  that a CF object used before.
-- A thread can know Foundation's classes only from the one that loaded it, after `dlopen`
-  returned and so after the change.
-- Two threads that load Foundation at once: dyld runs an initializer once and has the other
-  wait.
+*Cost.* Every program with CoreFoundation now loads Foundation too. `Tests/images/collections-speed`
+starts a program that makes one string, and counts the instructions from `posix_spawn` until it has
+ended, in the kernel and in user space (there is no shared cache here; macOS has both libraries in
+it):
 
-*What has to be shown before it is accepted.* The word is written with an ordinary store in
-objc4, so the argument about `isKindOfClass:` rests on the processors and not on the
-language. `class_setSuperclass` is also deprecated. A test has to load Foundation while
-other threads send messages to strings, numbers and booleans, on arm64 with more than one
-processor, and the time of `dlopen` has to be measured.
+| | arm64 before | arm64 now | x86_64 before | x86_64 now |
+|---|---|---|---|---|
+| Instructions | 72,014,291 | 74,586,714 (+3.6 %) | 82,663,413 | 85,691,869 (+3.7 %) |
+| Libraries | 36 | 37 | 36 | 37 |
+| Memory of the process (footprint), bytes | 2,113,856 | 2,130,240 | 1,040,384 | 1,064,960 |
+| Resident memory, bytes | 6,209,536 | 6,291,456 | 3,272,704 | 3,354,624 |
 
-*Not proposed.* The classes in CoreFoundation: rejected, see above. New classes for objects made
-after the load: two kinds of string in a process, and the old ones would still not be
-`NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
-Foundation.
+*Alternatives considered.* The proposal of 2026-12-29 (an initializer in Foundation that sets the
+superclasses): right only while CoreFoundation has no link to Foundation, changes classes that
+other threads use, and rests on a deprecated function.
 
 ### ADR-328 — NSRect is CGRect
 
@@ -7086,7 +7048,7 @@ Which library holds each method, as against each class, is not measured. R40 ask
 moves changes no program, since a message does not name a library.
 
 *Alternatives considered.* All methods in a Foundation category: the CF functions send
-twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+twenty of them, also before Foundation's initializers have run. The
 classes in Foundation: contradicts the measurement, and a binary built for macOS binds
 `_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
@@ -8000,14 +7962,13 @@ Foundation reads them. A longer path holds its indexes in the object.
 ### ADR-500 — A CFError is an NSError
 
 **Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
-CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
-`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
-as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's and
+the superclass, as with strings and numbers (ADR-327). It implements `domain`,
 `code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
 own functions; the rest comes from `NSError`.
 
-*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
-class, and a program without Foundation has no `NSError`.
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: `__NSCFError` is a measured name,
+and CoreFoundation's functions read the fields of a `CFError`.
 
 ### ADR-501 — The text of a collection is the old property list form
 
