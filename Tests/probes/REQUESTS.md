@@ -859,3 +859,16 @@ windows they open themselves, take no picture and ask for no permission.
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R84 foundation/linked: what a program has that links CoreFoundation alone
+- Needed by: CoreFoundation's upward link to Foundation and the superclasses of its classes.
+- Spec: `Docs/spec/Foundation.md` (superclasses and the CoreFoundation bridge), ADR-327.
+- Probe: `Tests/probes/foundation/linked`
+- Asks: `foundation` (whether Foundation is there, in an initializer and in `main`); `object`
+  (the class and superclasses of a string, a number, a Boolean, an error, a null, an array and a
+  date that CoreFoundation makes); `message` (`hasPrefix:`, and `hasPrefix:` and `hasSuffix:`
+  with an empty string); `link` (each library CoreFoundation links, and how).
+- Run: `Tests/probes/run.sh foundation/linked`. It needs no password.
+- State: the string, the number and the links are observed in
+  `results/20261231-25D125-typed.txt`, macOS 26.3 (25D125), arm64. Open: the rest, the same on
+  26.5, and every x86_64 claim.
