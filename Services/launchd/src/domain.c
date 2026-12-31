@@ -35,45 +35,60 @@ void domain_init_system(struct domain *domain)
 
 struct service *domain_find(struct domain *domain, const char *label)
 {
-    struct service *s;
+    struct map_node *node = map_first(&domain->labels, map_hash_string(0, label));
 
-    for (s = domain->services; s != NULL; s = s->next) {
+    while (node != NULL) {
+        struct service *s = MAP_ENTRY(node, struct service, by_label);
+
         if (strcmp(s->def.label, label) == 0) {
             return s;
         }
+        node = map_next(node);
     }
     return NULL;
 }
 
+void domain_add(struct domain *domain, const struct alloc *mem, struct service *service)
+{
+    service->next = NULL;
+    service->previous = domain->last;
+    if (domain->last != NULL) {
+        domain->last->next = service;
+    }
+    else {
+        domain->services = service;
+    }
+    domain->last = service;
+    domain->count++;
+    map_insert(&domain->labels, mem, &service->by_label, map_hash_string(0, service->def.label));
+}
+
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service)
 {
-    struct service **link = &domain->services;
-
-    while (*link != NULL) {
-        if (*link == service) {
-            *link = service->next;
-            domain->count--;
-            definition_free(mem, &service->def);
-            mem->free(mem->ctx, service);
-            return;
-        }
-        link = &(*link)->next;
+    if (service->previous != NULL) {
+        service->previous->next = service->next;
     }
+    else {
+        domain->services = service->next;
+    }
+    if (service->next != NULL) {
+        service->next->previous = service->previous;
+    }
+    else {
+        domain->last = service->previous;
+    }
+    domain->count--;
+    map_remove(&domain->labels, &service->by_label);
+    definition_free(mem, &service->def);
+    mem->free(mem->ctx, service);
 }
 
 void domain_free(const struct alloc *mem, struct domain *domain)
 {
-    struct service *s = domain->services;
-
-    while (s != NULL) {
-        struct service *next = s->next;
-
-        definition_free(mem, &s->def);
-        mem->free(mem->ctx, s);
-        s = next;
+    while (domain->services != NULL) {
+        domain_remove(domain, mem, domain->services);
     }
-    domain->services = NULL;
-    domain->count = 0;
+    map_free(&domain->labels, mem);
 }
 
 static bool ends_with_plist(const char *name)
@@ -228,19 +243,7 @@ static struct service *load_one(const struct platform *platform, struct log *log
         return NULL;
     }
     service_init(svc, &def);
-    svc->next = NULL;
-    if (domain->services == NULL) {
-        domain->services = svc;
-    }
-    else {
-        struct service *tail = domain->services;
-
-        while (tail->next != NULL) {
-            tail = tail->next;
-        }
-        tail->next = svc;
-    }
-    domain->count++;
+    domain_add(domain, &mem, svc);
     return svc;
 }
 

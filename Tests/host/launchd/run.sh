@@ -16,11 +16,11 @@ dir=$(mktemp -d "$root/.scratch/launchd/run.XXXXXX")
 cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
-core=("$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
+core=("$src/map.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
 	"$src/runtime.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
-	"$here/jobwire_check.c" "$here/endpoint_check.c")
+	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c")
 
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
@@ -29,7 +29,7 @@ tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/check-asan"
 
 # The Mach layer, src/mach.c, against the in-memory Mach model in mach_stub/.
-mach=("$src/mach.c" "$src/endpoint.c" "$src/log.c" "$here/mach_stub/mach_stub.c"
+mach=("$src/mach.c" "$src/map.c" "$src/endpoint.c" "$src/log.c" "$here/mach_stub/mach_stub.c"
 	"$here/mach_stub/bootstrap_protocolServer.c" "$here/mach_check.c")
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

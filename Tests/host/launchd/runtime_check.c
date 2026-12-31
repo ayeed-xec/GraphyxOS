@@ -319,7 +319,7 @@ static void test_domain_load(void)
         CHECK_INT(b->crashes, 1);
         deadline = b->throttle_deadline_ms;
         CHECK_INT(deadline, b->last_start_ms + 5000);
-        CHECK_INT(rt.timers != NULL, 1);
+        CHECK(rt.timers.first != NULL);
         f.now_ms = deadline;
         runtime_turn(&rt, 0);
         CHECK(b->state == STATE_RUNNING);
@@ -409,6 +409,11 @@ static void test_exit_timeout_and_signals(void)
     CHECK(fake_kill_count(&f, SIGKILL, false) >= 1);
     CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
     CHECK(fake_log_count_with(&f, "did not exit on SIGTERM; sending SIGKILL") == 1);
+    /* A process that is slow to die costs no turns: one kill, then wait. */
+    f.nkills = 0;
+    runtime_turn(&rt, -1);
+    CHECK_INT(f.nkills, 0);
+    CHECK_INT(f.last_wait_ms, -1);
     fake_exit_child(&f, pid, WSTATUS_SIGNAL(SIGKILL));
     runtime_turn(&rt, 0);
     CHECK(e->state == STATE_LOADED);

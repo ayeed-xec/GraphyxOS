@@ -1085,6 +1085,8 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                             svc->def.label);
                 svc->killed_by_us = true;
             }
+            /* The kill is final; what is left to do comes with the exit. */
+            svc->exit_deadline_ms = 0;
             svc->ignore_logged = false;
             return ACT_SIGKILL;
         }

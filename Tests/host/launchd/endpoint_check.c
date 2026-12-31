@@ -202,7 +202,7 @@ static void test_duplicate_name_first_keeps(void)
     CHECK_INT(endpoint_add_service(e.d, 1, "first", true, "dup", false, false), 0);
     CHECK_INT(endpoint_add_service(e.d, 2, "second", true, "dup", false, false),
               BOOTSTRAP_SERVICE_ACTIVE);
-    CHECK(strcmp(endpoint_find(e.d, "dup")->owner_label, "first") == 0);
+    CHECK(strcmp(endpoint_find(e.d, "dup")->owner->label, "first") == 0);
     CHECK_INT(endpoint_count(e.d), 1);
     endpoint_remove_owner(e.d, 1);
     CHECK_INT(endpoint_add_service(e.d, 2, "second", true, "dup", false, false), 0);
@@ -703,10 +703,12 @@ static void test_cycle_leak(void)
     struct endpoint_action act;
     pid_t pid = 1000;
     long live_start;
+    long live_empty;
     size_t ports_start;
     int i;
 
     env_init(&e);
+    live_empty = e.f.live;
     CHECK_INT(endpoint_add_service(e.d, 1, "cyc", true, "svc.cycle", false, false), 0);
     ep = endpoint_find(e.d, "svc.cycle");
     live_start = e.f.live;
@@ -740,12 +742,12 @@ static void test_cycle_leak(void)
         pid++;
     }
     CHECK_INT(i, 10000);
-    CHECK_INT(e.f.live, live_start + 1); /* the children array */
+    CHECK_INT(e.f.live, live_start);
     CHECK_INT(fake_live_ports(&e.f), ports_start);
     CHECK_INT(fake_event_count(&e.f), 0);
     endpoint_remove_owner(e.d, 1);
     CHECK_INT(endpoint_count(e.d), 0);
-    CHECK_INT(e.f.live, live_start);
+    CHECK_INT(e.f.live, live_empty);
     CHECK_INT(fake_live_ports(&e.f), 0);
     env_free(&e);
     CHECK_INT(e.f.live, 0);
@@ -894,6 +896,82 @@ static void test_cost(void)
     env_free(&e);
 }
 
+/* The time to find, start and reap one service among count. */
+static double cost_among(int count)
+{
+    static struct env e;
+    struct endpoint_action act;
+    double best = 1e18;
+    char name[ENDPOINT_NAME_MAX];
+
+    env_init(&e);
+    for (int i = 1; i <= count; i++) {
+        snprintf(name, sizeof(name), "svc.many.%d", i);
+        endpoint_add_service(e.d, (uint64_t)i, "many", true, name, false, false);
+    }
+    for (int round = 0; round < 7; round++) {
+        double t0 = now_ns();
+
+        for (int i = 0; i < 500; i++) {
+            int k = 1 + i * 7919 % count;
+
+            snprintf(name, sizeof(name), "svc.many.%d", k);
+            endpoint_message_event(e.d, endpoint_find(e.d, name)->port);
+            CHECK(endpoint_next_action(e.d, &act));
+            CHECK_INT(act.owner_id, k);
+            endpoint_add_child(e.d, (uint64_t)k, 5000, true);
+            endpoint_drop_child(e.d, 5000);
+            CHECK(endpoint_next_action(e.d, &act));
+        }
+        t0 = (now_ns() - t0) / 500;
+        best = t0 < best ? t0 : best;
+    }
+    env_free(&e);
+    return best;
+}
+
+/* What one event costs must not depend on how many services there are. */
+static void test_cost_does_not_grow(void)
+{
+    double few = cost_among(20);
+    double many = cost_among(1000);
+
+    printf("endpoint cost: %.0f ns among 20 services, %.0f ns among 1000\n", few, many);
+    CHECK(many < few * 12);
+}
+
+/* Equal names in two scopes are two services, and each job sees only its own. */
+static void test_scopes(void)
+{
+    struct env e;
+    struct endpoint_reply rep;
+
+    env_init(&e);
+    CHECK_INT(endpoint_add_service(e.d, 1, "sys", true, "same", false, false), 0);
+    CHECK_INT(endpoint_add_owner(e.d, 2, "mine", 77), 0);
+    CHECK_INT(endpoint_add_service(e.d, 2, "mine", false, "same", false, false), 0);
+    CHECK_INT(endpoint_add_service(e.d, 2, "mine", false, "same", false, false),
+              BOOTSTRAP_SERVICE_ACTIVE);
+    CHECK_INT(endpoint_add_service(e.d, 2, "mine", false, "own", false, false), 0);
+    CHECK(endpoint_find(e.d, "same")->owner->id == 1);
+    CHECK(endpoint_find_in(e.d, 77, "same")->owner->id == 2);
+    CHECK(endpoint_find(e.d, "own") == NULL);
+    CHECK(endpoint_find_in(e.d, 78, "own") == NULL);
+    endpoint_add_child(e.d, 1, 10, true);
+    endpoint_add_child(e.d, 2, 20, false);
+    CHECK_INT(do_check_in(&e, "same", 20, 501, false, &rep), 0);
+    CHECK_INT(rep.port, endpoint_find_in(e.d, 77, "same")->port);
+    CHECK_INT(fake_deliver_reply(&e.f, e.d, &rep, 20, true), 0);
+    CHECK_INT(endpoint_find(e.d, "same")->state, ENDPOINT_HELD);
+    CHECK(do_check_in(&e, "own", 10, 0, false, &rep) != 0);
+    CHECK(do_look_up(&e, "own", 0, 0, &rep) != 0);
+    endpoint_remove_owner(e.d, 2);
+    CHECK(endpoint_find_in(e.d, 77, "same") == NULL);
+    CHECK(endpoint_find(e.d, "same") != NULL);
+    env_free(&e);
+    CHECK_INT(e.f.live, 0);
+}
+
 void run_endpoint_tests(void)
 {
     test_first_message_starts_once();
@@ -913,4 +991,6 @@ void run_endpoint_tests(void)
     test_cycle_leak();
     test_fuzz();
     test_cost();
+    test_cost_does_not_grow();
+    test_scopes();
 }

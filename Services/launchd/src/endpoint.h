@@ -48,30 +48,40 @@ enum endpoint_state {
     ENDPOINT_RETURNED /* the notification brought the right back */
 };
 
+/* Who a name belongs to: one service, and the process it runs now. */
+struct endpoint_owner {
+    struct map_node by_id;
+    struct map_node by_pid; /* while pid is not 0 */
+    uint64_t id;
+    uint64_t scope; /* the namespace its names are in; 0 is the system's */
+    pid_t pid;      /* its live process, or 0 */
+    bool privileged;
+    struct endpoint *endpoints;
+    char label[LABEL_MAX];
+};
+
 struct endpoint {
     char name[ENDPOINT_NAME_MAX];
-    char owner_label[LABEL_MAX];
-    uint64_t owner_id;
-    struct endpoint *next;
+    struct endpoint_owner *owner;
+    struct endpoint *owner_next;
+    struct endpoint **owner_link;
+    struct map_node by_name;
+    struct map_node by_port; /* while port is not 0 */
+    struct map_node by_notify;
+    struct endpoint *ready_next;
+    struct endpoint **ready_link; /* NULL when it is not in the ready queue */
 
     bool privileged;
     bool hide_until_check_in;
     bool reset_at_close;
     bool registered;
     bool visible;
-    bool child_live;
     bool pending_start;
-    bool start_delivered;
     bool notification_armed;
-    bool ready_start;
-    bool ready_stop;
-    bool stop_sent;
 
     enum endpoint_state state;
     bootstrap_port_t port;
     bootstrap_port_t notify_port;
-    pid_t child_pid;
-    pid_t checked_in_pid;
 };
 
 struct endpoint_domain;
@@ -116,13 +126,11 @@ struct endpoint_reply {
 enum endpoint_action_kind {
     ENDPOINT_ACTION_NONE,
     ENDPOINT_ACTION_START,
-    ENDPOINT_ACTION_STOP,
 };
 
 struct endpoint_action {
     enum endpoint_action_kind kind;
     uint64_t owner_id;
-    pid_t pid;
     char label[LABEL_MAX];
     bootstrap_port_t port;
 };
@@ -130,6 +138,13 @@ struct endpoint_action {
 struct endpoint_domain *endpoint_domain_create(const struct platform *p);
 void endpoint_domain_destroy(struct endpoint_domain *d);
 
+/*
+ * Creates the owner of names in a scope. The calls below create one in the
+ * system's scope for an id they do not know. It lives until
+ * endpoint_remove_owner.
+ */
+int endpoint_add_owner(struct endpoint_domain *d, uint64_t owner_id, const char *label,
+                       uint64_t scope);
 int endpoint_add_service(struct endpoint_domain *d, uint64_t owner_id, const char *owner_label,
                          bool privileged, const char *name, bool hide, bool reset);
 int endpoint_add_child(struct endpoint_domain *d, uint64_t owner_id, pid_t pid, bool privileged);
@@ -145,7 +160,9 @@ void endpoint_reply_sent(struct endpoint_domain *d, bootstrap_port_t port);
 int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *req,
                      struct endpoint_reply *rep);
 bool endpoint_next_action(struct endpoint_domain *d, struct endpoint_action *out);
+/* A name in the system's scope, and in any scope. */
 struct endpoint *endpoint_find(struct endpoint_domain *d, const char *name);
+struct endpoint *endpoint_find_in(struct endpoint_domain *d, uint64_t scope, const char *name);
 size_t endpoint_count(const struct endpoint_domain *d);
 
 #endif

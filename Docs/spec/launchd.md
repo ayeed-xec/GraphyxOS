@@ -492,7 +492,7 @@ here so L1 implements the same table and later phases fill only actions.
 | `spawn_fail(err)` | ignore | throttled if retry else loaded | throttled if retry else loaded | clear pid, undo run count, throttle if retry else loaded (from `exiting`: removed if remove was pending, else throttle/settle) | same as `running` | ignore | ignore | ignore |
 | `exit(status, sig)` | ignore | ignore | ignore | cleanup: kill leftover group unless `AbandonProcessGroup`; then rule below | finalize stop/remove | ignore | ignore | ignore |
 | `stop` | loaded | loaded (cancel pending) | loaded (cancel pending) | exiting (SIGTERM, arm `ExitTimeOut`) | exiting (keep) | loaded (cancel timer) | ignore | ignore |
-| `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned) | ignore | ignore | ignore |
+| `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned, once; no deadline after it) | ignore | ignore | ignore |
 | `throttle_expired` | ignore | ignore | ignore | ignore | ignore | waiting if enabled and wanted else loaded | ignore | ignore |
 | `check_in(port)` (L2) | ignore | ignore | ignore | running (hand port, arm idle) | ignore | ignore | ignore | ignore |
 | `message` (L2) | waiting if never started or past `ThrottleInterval`, else throttled; ignore after `LaunchOnlyOnce` has run | waiting (coalesce) | waiting (pending) | running (pending) | pending | throttled (pending) | remember the demand | ignore |

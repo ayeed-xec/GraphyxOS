@@ -20,7 +20,7 @@
 #define FAKE_MAX_CHILDREN 512
 #define FAKE_MAX_SIGNALS 32
 #define FAKE_MAX_ENV 16
-#define FAKE_MAX_PORTS 512
+#define FAKE_MAX_PORTS 2048
 #define FAKE_MAX_EVENTS 256
 
 enum fake_port_kind {
@@ -106,6 +106,7 @@ struct fake_platform {
 
     long alloc_calls;
     long fail_at;
+    bool fail_sticky; /* every allocation from fail_at on fails */
     long live;
     long failed_allocs;
     unsigned long bad_releases;

@@ -483,6 +483,7 @@ void run_plist_tests(void)
 
 int main(void)
 {
+    run_map_tests();
     run_plist_tests();
     run_definition_tests();
     run_state_tests();

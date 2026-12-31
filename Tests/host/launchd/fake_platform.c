@@ -15,7 +15,8 @@ static void *fake_alloc(void *ctx, size_t size)
     void *p;
 
     f->alloc_calls++;
-    if (f->fail_at > 0 && f->alloc_calls == f->fail_at) {
+    if (f->fail_at > 0 &&
+        (f->alloc_calls == f->fail_at || (f->fail_sticky && f->alloc_calls > f->fail_at))) {
         f->failed_allocs++;
         return NULL;
     }
@@ -32,7 +33,8 @@ static void *fake_realloc(void *ctx, void *ptr, size_t size)
     void *p;
 
     f->alloc_calls++;
-    if (f->fail_at > 0 && f->alloc_calls == f->fail_at) {
+    if (f->fail_at > 0 &&
+        (f->alloc_calls == f->fail_at || (f->fail_sticky && f->alloc_calls > f->fail_at))) {
         f->failed_allocs++;
         return NULL;
     }

@@ -15,6 +15,9 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "map.h"
+#include "timer.h"
+
 #define LABEL_MAX 256
 #define MAX_ARGV 256
 #define MAX_ENV 256
@@ -243,7 +246,15 @@ enum action {
 };
 
 struct service {
-    struct service *next;
+    struct service *next; /* its domain's list, in load order */
+    struct service *previous;
+    struct map_node by_label; /* in its domain */
+    struct map_node by_id;    /* in the runtime */
+    struct map_node by_pid;   /* in the runtime while a process runs */
+    pid_t indexed_pid;        /* the pid by_pid is entered under, or 0 */
+    struct timer timer;       /* the deadline of the current state */
+    struct service *deferred_next;
+    struct service **deferred_link; /* what points here; NULL when not deferred */
     struct definition def;
     enum state state;
     uint64_t id; /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
@@ -346,6 +357,8 @@ struct domain {
         pid_t pid;
     } owner;
     struct service *services;
+    struct service *last;
+    struct map labels;
     size_t count;
     unsigned generation;
 };
@@ -355,6 +368,8 @@ struct platform_ext;
 void domain_init_system(struct domain *domain);
 void domain_free(const struct alloc *mem, struct domain *domain);
 struct service *domain_find(struct domain *domain, const char *label);
+/* Appends a service whose label the domain does not have yet. Cannot fail. */
+void domain_add(struct domain *domain, const struct alloc *mem, struct service *service);
 /* Unlinks service from its domain and frees it. */
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
@@ -367,14 +382,6 @@ int domain_load_dir(const struct platform *platform, struct log *log, struct dom
 
 /* ---- runtime (runtime.c) ---- */
 
-struct timer {
-    struct timer *next;
-    struct service *service;
-    uint64_t deadline_ms;
-    enum event event;
-    bool armed;
-};
-
 struct runtime {
     const struct platform *platform;
     struct alloc mem;
@@ -382,7 +389,11 @@ struct runtime {
     struct domain system;
     struct endpoint_domain *endpoints;
     uint64_t next_service_id;
-    struct timer *timers;
+    struct map services_by_id;
+    struct map services_by_pid;
+    struct timer_heap timers;
+    struct service *deferred; /* starts that wait for a free descriptor or process */
+    struct service **deferred_end;
     bool shutting_down;
     unsigned loop_turns;
 
@@ -403,7 +414,5 @@ void runtime_run(struct runtime *rt, unsigned long max_turns);
 /* Injects an event into a service by label, for tests and the control link. */
 uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
                        const struct event_arg *arg);
-/* Sets the timers the service's state asks for. */
-void runtime_sync_timers(struct runtime *rt, struct service *service);
 
 #endif
