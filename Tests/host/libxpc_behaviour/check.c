@@ -72,13 +72,16 @@ static void nap(void)
 }
 
 /* Events a handler has seen, retained, and the task each belongs to. Boxes stay
- * until the case ends, since a last event may still be on its way. */
+ * until the case ends, since a last event may still be on its way. A case that
+ * looks at events makes fewer than a box holds; what does not fit is not kept. */
+#define BOX_EVENTS 1024
+
 struct box {
     struct box *next;
-    int tasks[1024];
+    int tasks[BOX_EVENTS];
     pthread_mutex_t lock;
     pthread_cond_t changed;
-    xpc_object_t events[1024];
+    xpc_object_t events[BOX_EVENTS];
     int count;
 };
 
@@ -101,8 +104,10 @@ static struct box *box_create(void)
 static void box_put(struct box *box, xpc_object_t event)
 {
     pthread_mutex_lock(&box->lock);
-    box->tasks[box->count] = task_current();
-    box->events[box->count++] = xpc_retain(event);
+    if (box->count < BOX_EVENTS) {
+        box->tasks[box->count] = task_current();
+        box->events[box->count++] = xpc_retain(event);
+    }
     pthread_cond_broadcast(&box->changed);
     pthread_mutex_unlock(&box->lock);
 }
