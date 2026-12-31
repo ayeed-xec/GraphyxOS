@@ -8,14 +8,18 @@
  * nothing else. There are no locks and no blocking wait calls on the loop.
  */
 
+#include "activity.h"
 #include "control.h"
+#include "demand.h"
 #include "endpoint.h"
 #include "launchd.h"
 #include "manage.h"
 #include "platform.h"
 #include "process.h"
+#include "sockets.h"
 #include "store.h"
 #include "usage.h"
+#include "watch.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -104,12 +108,17 @@ static void sync_service(struct runtime *rt, struct service *svc)
         set_queue(svc, NULL);
     }
     else {
-        set_queue(svc, svc->user_deferred ? &svc->usage->waiting : &rt->deferred);
+        set_queue(svc, svc->sockets_deferred ? &rt->for_sockets
+                       : svc->user_deferred  ? &svc->usage->waiting
+                                             : &rt->deferred);
     }
     if (svc->usage != NULL) {
         usage_update(svc);
         wake_user(rt, svc->usage);
     }
+    sockets_service_changed(rt, svc);
+    activity_service_changed(rt, svc);
+    demand_service_changed(rt, svc);
 }
 
 static void free_service(struct runtime *rt, struct service *svc)
@@ -118,6 +127,9 @@ static void free_service(struct runtime *rt, struct service *svc)
     struct usage *usage = svc->usage;
 
     manage_service_gone(rt, svc);
+    demand_unload(rt, svc);
+    sockets_close(rt, svc);
+    activity_service_gone(rt, svc);
     timer_disarm(&rt->timers, &svc->timer);
     set_queue(svc, NULL);
     if (usage != NULL) {
@@ -167,6 +179,11 @@ static void signal_job(struct runtime *rt, struct service *svc, int sig)
     }
 }
 
+struct service *runtime_service_of_pid(struct runtime *rt, pid_t pid)
+{
+    return find_pid(rt, pid);
+}
+
 static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
                               const struct event_arg *arg);
 
@@ -194,6 +211,12 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 
     memset(&a, 0, sizeof(a));
     a.now_ms = now_ms;
+    if (svc->state == STATE_WAITING && !sockets_ready(svc)) {
+        svc->spawn_deferred = true;
+        svc->sockets_deferred = true;
+        return;
+    }
+    svc->sockets_deferred = false;
     if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_turn(rt, svc)) {
         svc->spawn_deferred = true;
         svc->user_deferred = true;
@@ -303,6 +326,22 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
             store_timeout(rt);
             continue;
         }
+        if (t->event == TIMER_DEMAND) {
+            demand_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_WATCH) {
+            watch_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_SOCKETS) {
+            sockets_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_ACTIVITY) {
+            activity_timer(rt, t, now_ms);
+            continue;
+        }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         (void)runtime_apply(rt, MAP_ENTRY(t, struct service, timer), (enum event)t->event, &a);
@@ -339,6 +378,9 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         }
         if (rt->endpoints != NULL) {
             endpoint_drop_child(rt->endpoints, pid);
+        }
+        if (watch_reaped(rt, pid, now_ms) || sockets_reaped(rt, pid, now_ms)) {
+            continue;
         }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
@@ -420,6 +462,8 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
                 rt->shutting_down = true;
                 log_message(&rt->log, LOG_NOTE, "signal %d: stopping jobs", sig);
                 stop_all(rt, now_ms);
+                watch_stop(rt);
+                sockets_stop(rt);
             }
         }
         else if (sig == SIGCHLD) {
@@ -469,6 +513,10 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
                 return error;
             }
         }
+    }
+    if (platform->clock_continuous_ms != NULL) {
+        rt->asleep_ms = platform->clock_continuous_ms(platform->ctx) -
+                        platform->clock_monotonic_ms(platform->ctx);
     }
     rt->endpoints = endpoint_domain_create(platform);
     if (rt->endpoints == NULL || store_init(rt) != 0) {
@@ -527,6 +575,15 @@ void runtime_free(struct runtime *rt)
     control_destroy(rt->control);
     rt->control = NULL;
     free_user_services(rt);
+    for (struct service *s = rt->system.services; s != NULL; s = s->next) {
+        demand_unload(rt, s);
+        sockets_close(rt, s);
+        activity_service_gone(rt, s);
+    }
+    demand_free(rt);
+    sockets_free(rt);
+    watch_free(rt);
+    activity_free(rt);
     manage_free(rt);
     store_free(rt);
     map_free(&rt->clients, &rt->mem);
@@ -543,7 +600,7 @@ void runtime_free(struct runtime *rt)
     rt->endpoints = NULL;
 }
 
-int runtime_register(struct runtime *rt, struct service *svc)
+int runtime_register(struct runtime *rt, struct service *svc, const char **why)
 {
     const struct definition *def = &svc->def;
     bool privileged = service_privileged(svc);
@@ -557,6 +614,7 @@ int runtime_register(struct runtime *rt, struct service *svc)
         r = endpoint_add_owner(rt->endpoints, svc->id, def->label, svc->domain->scope);
         if (r != 0) {
             log_message(&rt->log, LOG_ERROR, "%s: cannot register its names (%d)", def->label, r);
+            *why = "out of memory";
             return ENOMEM;
         }
     }
@@ -576,11 +634,27 @@ int runtime_register(struct runtime *rt, struct service *svc)
             log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
                         def->label, ms->name, r);
             if (r == BOOTSTRAP_NO_MEMORY) {
+                *why = "out of memory";
                 error = ENOMEM;
             }
         }
     }
+    if (error == 0) {
+        error = demand_load(rt, svc, why);
+        if (error != 0) {
+            log_message(&rt->log, LOG_ERROR, "%s: cannot wait for what starts it: %s", def->label,
+                        *why);
+        }
+    }
     return error;
+}
+
+void runtime_sockets_ready(struct runtime *rt, struct service *svc)
+{
+    if (svc->sockets_deferred) {
+        svc->sockets_deferred = false;
+        sync_service(rt, svc); /* retry_deferred starts it */
+    }
 }
 
 void runtime_start_loaded(struct runtime *rt, struct service *svc)
@@ -610,7 +684,9 @@ int runtime_load(struct runtime *rt)
     for (struct service *s = rt->system.services; s != NULL; s = s->next) {
         if (s->id == 0) {
             manage_apply_override(rt, s);
-            (void)runtime_register(rt, s);
+            const char *why = NULL;
+
+            (void)runtime_register(rt, s, &why);
         }
     }
     for (struct service *s = rt->system.services; s != NULL; s = s->next) {
@@ -648,7 +724,8 @@ static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 
         svc->spawn_deferred = false;
         do_spawn(rt, svc, now_ms);
-        if (svc->state == STATE_WAITING && svc->spawn_deferred && !svc->user_deferred) {
+        if (svc->state == STATE_WAITING && svc->spawn_deferred && !svc->user_deferred &&
+            !svc->sockets_deferred) {
             return;
         }
         sync_service(rt, svc);
@@ -719,6 +796,64 @@ static bool process_bootstrap_events(struct runtime *rt, uint64_t now_ms)
     return true;
 }
 
+#define HELPER_TURN_BUDGET 64
+
+/* What the helpers say, sockets with something to read, mounts and the clock. */
+static bool process_demand(struct runtime *rt, uint64_t now_ms)
+{
+    const struct platform *p = rt->platform;
+    bool more = false;
+    unsigned n;
+
+    if (rt->shutting_down) {
+        return false;
+    }
+    if (p->clock_changed != NULL && p->clock_changed(p->ctx)) {
+        if (p->clock_continuous_ms != NULL) {
+            uint64_t asleep = p->clock_continuous_ms(p->ctx) - p->clock_monotonic_ms(p->ctx);
+
+            /* Read one after the other, the two differ by a little without any sleep. */
+            if (asleep > rt->asleep_ms + 1) {
+                rt->asleep_ms = asleep;
+                activity_clock_changed(rt);
+            }
+        }
+        demand_clock_changed(rt, now_ms);
+    }
+    if (p->mounted != NULL && p->mounted(p->ctx)) {
+        sockets_mounted(rt);
+        demand_mounted(rt, now_ms);
+    }
+    for (n = 0; p->next_helper_ready != NULL && n < HELPER_TURN_BUDGET; n++) {
+        int channel = -1;
+
+        if (p->next_helper_ready(p->ctx, &channel) <= 0) {
+            break;
+        }
+        if (!watch_ready(rt, channel, now_ms)) {
+            (void)sockets_helper_ready(rt, channel, now_ms);
+        }
+    }
+    more = n == HELPER_TURN_BUDGET;
+    for (n = 0; p->next_socket_ready != NULL && n < HELPER_TURN_BUDGET; n++) {
+        struct service *svc;
+        struct event_arg a;
+        uint64_t id = 0;
+
+        if (p->next_socket_ready(p->ctx, &id) <= 0) {
+            break;
+        }
+        svc = find_service_by_id(rt, id);
+        if (svc != NULL) {
+            memset(&a, 0, sizeof(a));
+            a.now_ms = now_ms;
+            (void)runtime_apply(rt, svc, EV_SOCKET, &a);
+        }
+    }
+    more = more || n == HELPER_TURN_BUDGET;
+    return demand_turn(rt, now_ms) || more;
+}
+
 void runtime_turn(struct runtime *rt, int timeout_ms)
 {
     const struct platform *p = rt->platform;
@@ -733,6 +868,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     more_ends = rt->clients.count != 0 && process_client_ends(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
+    more_ends = process_demand(rt, now_ms) || more_ends;
     retry_deferred(rt, now_ms);
     more = process_bootstrap_events(rt, now_ms);
     store_turn(rt);
@@ -763,7 +899,8 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
         wait_ms = 0;
     }
     p->wait_events(p->ctx,
-                   WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE | WAKE_CLIENT,
+                   WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE |
+                       WAKE_CLIENT | WAKE_HELPER | WAKE_DEMAND,
                    wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
     if ((woken & WAKE_SIGNAL) != 0) {

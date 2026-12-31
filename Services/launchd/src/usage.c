@@ -3,6 +3,8 @@
 
 #include "usage.h"
 
+#include "demand.h"
+
 #include "platform.h"
 
 #include <errno.h>
@@ -37,7 +39,7 @@ static size_t service_bytes(const struct service *svc)
            text_bytes(def->root_directory) + text_bytes(def->user_name) +
            text_bytes(def->stdin_path) + text_bytes(def->stdout_path) +
            text_bytes(def->stderr_path) + text_bytes(def->bundle_path) +
-           def->nmach_services * sizeof(*def->mach_services);
+           def->nmach_services * sizeof(*def->mach_services) + demand_def_bytes(def->demand);
 }
 
 int usage_add(struct runtime *rt, struct service *svc, uid_t uid, const char **why)
@@ -47,7 +49,9 @@ int usage_add(struct runtime *rt, struct service *svc, uid_t uid, const char **w
     size_t names = svc->def.nmach_services;
 
     if (uid != 0) {
-        if (bytes - names * sizeof(*svc->def.mach_services) > JOB_DEFINITION_BYTES_MAX) {
+        /* What launchd keeps for itself is not in the request to xpcproxy. */
+        if (bytes - names * sizeof(*svc->def.mach_services) - demand_def_bytes(svc->def.demand) >
+            JOB_DEFINITION_BYTES_MAX) {
             *why = "the job is too large to start";
             return ENOSPC;
         }

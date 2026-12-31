@@ -569,9 +569,8 @@ int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *
     else {
         manage_apply_override(rt, svc);
     }
-    error = runtime_register(rt, svc);
+    error = runtime_register(rt, svc, why);
     if (error != 0) {
-        *why = "out of memory";
         (void)runtime_event(rt, svc, EV_REMOVE, NULL);
         return error;
     }

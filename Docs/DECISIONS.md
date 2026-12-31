@@ -9027,3 +9027,47 @@ root, so the kernel's own limits do not stop a user from filling the process tab
 descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
 refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
 refused, as waiting would not help it.
+
+### ADR-420 — One engine turns every start condition into the events of the state table
+
+**Accepted.** `demand.c` holds the conditions of a job and reports moments and levels
+(Docs/spec/launchd.md, "Starting on demand"). It starts nothing, so the throttle, the limits of a
+user, `Disabled` and the shutdown hold for every kind of start, and several conditions at once are
+one start. A key that cannot be honoured is logged as unsupported and never silently accepted.
+
+### ADR-421 — Deadlines of jobs run on uptime, `StartInterval` on continuous time
+
+**Accepted.** A time-out that went on in sleep would kill a job that had no time to end. An interval
+is a grid from the load, and a firing that falls into sleep is missed, as `launchd.plist(5)` says.
+Calendar times are looked at again at least once an hour and when the kernel says that the clock
+was changed.
+
+### ADR-422 — launchd computes local time from the TZif bytes itself
+
+**Accepted.** `localtime` reads files, which process 1 must not wait for, and says nothing about
+gaps and hours that come twice. `calendar.c` reads the rules of the zone (RFC 9636) from bytes that
+the watcher delivers. An entry with an hour that does not exist is due right after the gap, and one
+in an hour that comes twice is due once, so a daily job runs once on every day.
+
+### ADR-423 — A program with the user's rights watches paths
+
+**Accepted.** `launchd_watch` runs once for each uid that has watched paths. Opening a path as root in
+process 1 could wait for a dead disk and would tell a user about files that the user may not see. It
+reports what a path is, not that something happened, so nothing is lost when it is started again.
+
+### ADR-424 — A program makes the sockets, and jobs ask for them as fileports
+
+**Accepted.** `launchd_sockets` resolves names and binds with the rights of the domain's owner.
+launchd keeps the descriptors as long as the job is loaded. `launch_activate_socket` asks over the
+bootstrap port and gets fileports; the audit token says which job asks. Handing them down at the
+spawn would make xpcproxy and the job carry descriptors they did not ask for.
+
+### ADR-426 — launchd keeps the time of XPC activities, and clients ask for the next one
+
+**Accepted.** A client waits with a request that launchd answers when an activity is due. launchd
+never sends to a port that a client chose, so one that does not read holds up nothing.
+
+### ADR-427 — launchd raises its own descriptor limit and jobs keep the old one
+
+**Accepted.** Sockets of all jobs stay open in launchd, more than its soft limit of 256. The limits
+from before are what `launchctl limit` shows and what every process that launchd starts gets.

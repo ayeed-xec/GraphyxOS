@@ -17,6 +17,7 @@
 /* What one start sends to xpcproxy has to fit in JOBWIRE_MAX_BYTES. */
 #define JOB_DEFINITION_BYTES_MAX (1024u * 1024u)
 #define USER_NAMES_MAX 4096u
+#define USER_DESCRIPTORS_MAX 256u /* of sockets */
 #define USER_PROCESSES_MAX 1024u
 /* A user can stop xpcproxy or let it wait for a file. Then it keeps its channel. */
 #define USER_SET_UPS_MAX 16u
@@ -30,6 +31,9 @@ struct usage {
     size_t names;
     size_t processes;
     size_t set_ups;
+    size_t watches;             /* counted by watch.c, */
+    size_t descriptors;         /* sockets.c */
+    size_t activities;          /* and activity.c */
     struct start_queue waiting; /* until one of its processes ends or is set up */
     struct service *next;       /* the one of them whose turn it is, in the runtime's queue */
     bool services_logged;

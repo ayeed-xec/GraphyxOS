@@ -301,6 +301,9 @@ static void test_matrix(void)
             arg.status = 1;
             arg.error = 5;
             arg.retry = false;
+            if (event == EV_KEEPALIVE) {
+                svc.because = REASON_KEEP_ALIVE; /* the condition was the only reason */
+            }
             if (event == EV_EXIT && state == STATE_EXITING) {
                 arg.status = 0;
             }
@@ -413,7 +416,7 @@ static void test_lifecycle(void)
     setup_state(&svc, &def, STATE_THROTTLED, 100000);
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = 100000;
-    arg.retry = true;
+    arg.holds = true;
     actions = service_event(&svc, EV_KEEPALIVE, &arg, &log);
     CHECK((actions & ACT_SPAWN) == 0);
     CHECK(svc.state == STATE_THROTTLED);

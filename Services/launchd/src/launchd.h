@@ -88,6 +88,10 @@ enum event {
 enum timer_event {
     TIMER_WAITER = EV_COUNT + 1, /* a service_waiter (manage.h) */
     TIMER_STORE,                 /* the program that reads or writes a file (store.h) */
+    TIMER_DEMAND,                /* these four are of the files with the same names */
+    TIMER_WATCH,
+    TIMER_SOCKETS,
+    TIMER_ACTIVITY,
 };
 
 /* Why a job was started. */
@@ -225,8 +229,11 @@ struct definition {
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;
     size_t nmach_services;
-    unsigned start_burst; /* starts in one ThrottleInterval; 0 is 1 */
-    char *bundle_path;    /* an XPC service: its bundle, and no program or argv */
+    bool keep_alive_crash_set; /* KeepAlive has Crashed, */
+    bool keep_alive_crash;     /* and this is its value */
+    struct demand_def *demand; /* what else starts it (demand.h), or NULL */
+    unsigned start_burst;      /* starts in one ThrottleInterval; 0 is 1 */
+    char *bundle_path;         /* an XPC service: its bundle, and no program or argv */
 };
 
 /* The process a private domain belongs to, as the kernel described it. */
@@ -354,7 +361,12 @@ struct service {
     bool disabled_flag;        /* Disabled set while running/spawning */
     bool killed_by_us;         /* SIGKILL sent after ExitTimeOut */
     bool spent;                /* LaunchOnlyOnce and it has run */
-    bool keep_alive_demand;    /* L4 dictionary conditions */
+    bool keep_alive_demand;    /* its last exit was one that KeepAlive names */
+    bool condition_holds;      /* a path, a queue or a job that keeps it alive (demand.h) */
+    bool sockets_deferred;     /* its start waits for its sockets */
+    struct demand *conditions; /* these three belong to the files with their names */
+    struct service_sockets *sockets;
+    struct service_activities *activities;
 
     enum event ignore_event;
     enum state ignore_state;
@@ -371,6 +383,7 @@ struct event_arg {
     const char *spawn_step;
     const char *spawn_reason; /* NULL or empty: none */
     bool retry;
+    bool holds; /* of EV_KEEPALIVE */
 };
 
 /* ---- logging (log.c) ---- */
@@ -421,6 +434,13 @@ void spawn_request_free(const struct alloc *mem, struct spawn_request *req);
 /* ---- domains (domain.c) ---- */
 
 struct saved_set;
+struct demand;
+struct demand_engine;
+struct service_sockets;
+struct service_activities;
+struct watchers;
+struct socket_engine;
+struct activity_engine;
 
 struct domain {
     enum domain_kind kind;
@@ -504,7 +524,13 @@ struct runtime {
     struct store store;
     struct limit job_limits[LIMIT_COUNT]; /* launchctl limit; for jobs, never for launchd */
     struct timer_heap timers;
-    struct start_queue deferred; /* starts that wait for a free descriptor or process */
+    struct start_queue deferred;    /* starts that wait for a free descriptor or process */
+    struct start_queue for_sockets; /* starts that wait for the sockets of their job */
+    struct demand_engine *demand;   /* each of these four is NULL until it is needed */
+    struct watchers *watchers;
+    struct socket_engine *sockets;
+    struct activity_engine *activities;
+    uint64_t asleep_ms; /* how long the machine has slept since its start */
     bool shutting_down;
     unsigned loop_turns;
 
@@ -526,10 +552,13 @@ void runtime_run(struct runtime *rt, unsigned long max_turns);
 uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
                        const struct event_arg *arg);
 /*
- * Gives a service that was just added to its domain an id and registers its names.
- * Fails only when the namespace of a user's domain has no room for it.
+ * Gives a service that was just added to its domain an id, registers its names and starts to
+ * look at what it waits for. Fails, with *why, when that needs more than there is.
  */
-int runtime_register(struct runtime *rt, struct service *service);
+int runtime_register(struct runtime *rt, struct service *service, const char **why);
+/* The first attempt to make the sockets of the service is over: it may start. */
+void runtime_sockets_ready(struct runtime *rt, struct service *service);
+struct service *runtime_service_of_pid(struct runtime *rt, pid_t pid);
 /* Starts it when RunAtLoad or KeepAlive says so. */
 void runtime_start_loaded(struct runtime *rt, struct service *service);
 
