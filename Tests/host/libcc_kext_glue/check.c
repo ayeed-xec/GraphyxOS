@@ -33,9 +33,14 @@ static size_t alloc_size;
 
 static void *test_alloc(size_t size)
 {
+    void *block = malloc(size);
+
     alloc_calls++;
     alloc_size = size;
-    return calloc(1, size);
+    if (block != NULL) {
+        memset(block, 0xa5, size); /* as used memory comes back */
+    }
+    return block;
 }
 
 static char console[64];

@@ -75,7 +75,7 @@ CFHashCode CFHashBytes(UInt8 *bytes, CFIndex length);
 void _CFNumberGetContents(CFTypeRef number, _CFNumberContents *contents);
 Boolean _CFNumberContentsAreReal(const _CFNumberContents *contents);
 CFHashCode _CFNumberContentsHash(const _CFNumberContents *contents);
-id _NSCreateInstance(Class name);
+id _NSCreateInstance(Class name, SEL selector);
 BOOL _NSGetDecimalSeparator(id locale, CFTypeRef *separator);
 void _NSRaise(NSString *name, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3)
     __attribute__((noreturn));

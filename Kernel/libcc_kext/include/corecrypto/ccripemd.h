@@ -1,16 +1,14 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-/* RIPEMD-160 (Dobbertin, Bosselaers, Preneel 1996), the digest Apple's
- * corecrypto exposes as `ccripemd160_di`. Nothing in the kernel calls it
- * today; it is here so a caller that names the descriptor finds it rather
- * than a missing symbol. */
+/* RIPEMD-160 (Dobbertin, Bosselaers, Preneel 1996), which
+ * CommonCrypto calls by the name of its descriptor (ccGlobals.c). */
 
 #ifndef _CORECRYPTO_CCRIPEMD_H_
 #define _CORECRYPTO_CCRIPEMD_H_
 
 #include <corecrypto/ccdigest.h>
 
-const struct ccdigest_info *ccripemd160_di(void);
+extern const struct ccdigest_info ccrmd160_di;
 
 #endif /* _CORECRYPTO_CCRIPEMD_H_ */

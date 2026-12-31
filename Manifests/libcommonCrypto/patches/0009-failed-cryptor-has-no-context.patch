@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A cryptor that could not be made was taken apart by fields nobody had written: an
+# unknown algorithm was enough to free, and call through, what the block held before.
+# It starts as zeros, and only the contexts it has are wiped and freed.
+--- a/lib/CommonCryptor.c
++++ b/lib/CommonCryptor.c
+@@ -295,22 +295,11 @@
+ 
+ static inline void ccClearCryptor(CCCryptor *ref) {
+     cc_clear(sizeof(ref->buffptr), ref->buffptr);
+-    CCOperation op = ref->op;
+-    
+-    // This will clear both sides of the context/mode pairs for now.
+-    if(ref->mode == kCCModeXTS || ref->mode == kCCModeECB || ref->mode == kCCModeCBC) op = kCCBoth;
+-    switch(op) {
+-        case kCCEncrypt:
+-        case kCCDecrypt:
+-            cc_clear(ref->modeDesc->mode_get_ctx_size(ref->symMode[ref->op]), ref->ctx[ref->op].data);
+-            free(ref->ctx[ref->op].data);
+-            break;
+-        case kCCBoth:
+-            for(int i = 0; i<2; i++) {
+-                cc_clear(ref->modeDesc->mode_get_ctx_size(ref->symMode[i]), ref->ctx[i].data);
+-                free(ref->ctx[i].data);
+-            }
+-            break;
++    // A direction that was not set up, or not reached, has no context.
++    for(int i = 0; i<CC_DIRECTIONS; i++) {
++        if(ref->ctx[i].data == NULL) continue;
++        cc_clear(ref->modeDesc->mode_get_ctx_size(ref->symMode[i]), ref->ctx[i].data);
++        free(ref->ctx[i].data);
+     }
+     cc_clear(CCCRYPTOR_SIZE, ref);
+ }
+@@ -491,7 +480,7 @@
+         goto out;
+     }
+ 	
+-    cryptor->compat = NULL;
++    memset(cryptor, 0, sizeof(*cryptor));
+     
+     if((retval = ccSetupCryptor(cryptor, alg, mode, op, padding)) != kCCSuccess) {
+         goto out;

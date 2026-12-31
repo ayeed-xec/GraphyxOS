@@ -10,6 +10,7 @@
  */
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccdigest.h>
 #include <corecrypto/ccmd2.h>
 
@@ -31,11 +32,17 @@ static const unsigned char md2_s[256] = {
     26,  219, 153, 141, 51,  159, 17,  131, 20,
 };
 
+/* CommonDigest.c saves a context by hand: 16 bytes at the start of the state
+   and 16 at offset 48. So the state is the 48 bytes of RFC 1319, of which only
+   the first 16 last from block to block, and the checksum after them. */
+#define MD2_CHECKSUM 48
+#define MD2_STATE_SIZE 64
+
 static void md2_compress(ccdigest_state_t state, size_t nblocks, const void *data)
 {
     const unsigned char *p = data;
     unsigned char *chain = (unsigned char *)state;
-    unsigned char *checksum = chain + 16;
+    unsigned char *checksum = chain + MD2_CHECKSUM;
 
     while (nblocks-- > 0) {
         unsigned char x[48];
@@ -74,7 +81,7 @@ static void md2_compress(ccdigest_state_t state, size_t nblocks, const void *dat
 }
 
 /* The initial state and checksum are both zero. */
-static const unsigned char md2_iv[32] = {0};
+static const unsigned char md2_iv[MD2_STATE_SIZE] = {0};
 
 static void md2_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsigned char *out)
 {
@@ -91,21 +98,18 @@ static void md2_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, unsign
      * padding block is processed first, then the checksum it produced is
      * appended as a final block (RFC 1319 steps 1-3). */
     ccdigest_update(di, ctx, padlen, pad);
-    cc_memcpy(checksum, state + 16, sizeof(checksum));
+    cc_memcpy(checksum, state + MD2_CHECKSUM, sizeof(checksum));
     ccdigest_update(di, ctx, sizeof(checksum), checksum);
     cc_memcpy(out, state, 16);
 }
 
-const struct ccdigest_info *ccmd2_di(void)
-{
-    static const struct ccdigest_info di = {
-        .output_size = 16,
-        .state_size = 32,
-        .block_size = 16,
-        .compress = md2_compress,
-        .final = md2_final,
-        .initial_state = md2_iv,
-    };
-
-    return &di;
-}
+const struct ccdigest_info ccmd2_di = {
+    .output_size = 16,
+    .state_size = MD2_STATE_SIZE,
+    .block_size = 16,
+    .oid_size = CCASN1_OID_MD2_LEN,
+    .oid = (const unsigned char *)CCASN1_OID_MD2,
+    .compress = md2_compress,
+    .final = md2_final,
+    .initial_state = md2_iv,
+};

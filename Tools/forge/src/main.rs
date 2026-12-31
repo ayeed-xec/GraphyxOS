@@ -1262,10 +1262,13 @@ fn stub_lib(arch: &str, from: &str, to: &std::path::Path) -> Result<(), String> 
     std::fs::rename(&temp, to).map_err(|e| failed(to, e))
 }
 
+/// What a part of the sysroot can hold, and so what `forge sdk` merges.
+const SDK_ROOTS: [&str; 2] = ["usr", "System"];
+
 /// Merges each component's part of `build/<target>/sysroot/` into
-/// `sysroot/usr/`: the headers and libraries the build staged, at the paths
-/// dependents saw them, as the one tree an SDK (S03) is made from. Builds
-/// never read the merged tree.
+/// `sysroot/usr/` and `sysroot/System/`: the headers, libraries and frameworks
+/// the build staged, at the paths dependents saw them, as the one tree an SDK
+/// (S03) is made from. Builds never read the merged tree.
 fn sdk(
     tree: &std::path::Path,
     manifests: &BTreeMap<String, manifest::Manifest>,
@@ -1286,73 +1289,41 @@ fn sdk_in(
             "error: E-SCHEMA: unknown target '{target}' (S01 target table)"
         ));
     }
-    if manifests.contains_key("usr") {
-        return Err(String::from(
-            "error: E-SCHEMA: a component named usr stages into sysroot/usr/, where forge sdk merges every component",
+    if let Some(name) = SDK_ROOTS.iter().find(|r| manifests.contains_key(**r)) {
+        return Err(format!(
+            "error: E-SCHEMA: a component named {name} stages into sysroot/{name}/, where forge sdk merges every component",
         ));
     }
     let sysroot = build.join(target).join(flags::SYSROOT);
     // A fresh tree each run, swapped in at the end, so a header gone from
     // the staged parts is gone from the SDK too. The tree it replaces is
     // renamed aside, not deleted (AGENTS.md): each run leaves one
-    // `.usr-<run>` under the generated build/. No component can stage into
-    // these (`usr` is refused above, and a component name never starts with
-    // a dot).
-    let usr = sysroot.join("usr");
+    // `.usr-<run>` and one `.System-<run>` under the generated build/. No
+    // component can stage into these (both names are refused above, and a
+    // component name never starts with a dot).
     let run = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let run = format!("{}-{run}", std::process::id());
-    let fresh = sysroot.join(format!(".usr-merge-{run}"));
     let mut merged: BTreeMap<String, &str> = BTreeMap::new();
-    for name in manifests.keys() {
-        let part = sysroot.join(name).join("usr");
-        if !part.is_dir() {
-            continue;
-        }
-        let mut files = Vec::new();
-        collect_files(&part, &part, &mut files)?;
-        for rel in files {
-            if let Some(&other) = merged.get(&rel) {
-                // Two components that build one source directory (source_root)
-                // export the same files; the copy already merged is this one.
-                if manifests[other].source_dir() == manifests[name].source_dir()
-                    && std::fs::read(fresh.join(&rel)).ok() == std::fs::read(part.join(&rel)).ok()
-                {
-                    continue;
-                }
-                return Err(format!(
-                    "error: E-SCHEMA: {other} and {name} both stage usr/{rel}"
-                ));
-            }
-            let dst = fresh.join(&rel);
-            if let Some(parent) = dst.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("error: create {}: {e}", parent.display()))?;
-            }
-            let src = part.join(&rel);
-            let is_link = std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink());
-            if is_link {
-                let target = std::fs::read_link(&src)
-                    .map_err(|e| format!("error: read link {}: {e}", src.display()))?;
-                std::os::unix::fs::symlink(&target, &dst)
-                    .map_err(|e| format!("error: link {}: {e}", dst.display()))?;
-            } else {
-                std::fs::copy(&src, &dst)
-                    .map_err(|e| format!("error: install {}: {e}", src.display()))?;
-            }
-            merged.insert(rel, name);
-        }
+    for root in SDK_ROOTS {
+        let fresh = sysroot.join(format!(".{root}-merge-{run}"));
+        merge_parts(&sysroot, root, &fresh, manifests, &mut merged)?;
     }
-    std::fs::create_dir_all(&fresh)
-        .map_err(|e| format!("error: create {}: {e}", fresh.display()))?;
-    if usr.exists() {
-        let old = sysroot.join(format!(".usr-{run}"));
-        std::fs::rename(&usr, &old)
-            .map_err(|e| format!("error: move {} aside: {e}", usr.display()))?;
+    for root in SDK_ROOTS {
+        let (fresh, whole) = (
+            sysroot.join(format!(".{root}-merge-{run}")),
+            sysroot.join(root),
+        );
+        if whole.exists() {
+            let old = sysroot.join(format!(".{root}-{run}"));
+            std::fs::rename(&whole, &old)
+                .map_err(|e| format!("error: move {} aside: {e}", whole.display()))?;
+        }
+        std::fs::rename(&fresh, &whole)
+            .map_err(|e| format!("error: install {}: {e}", whole.display()))?;
     }
-    std::fs::rename(&fresh, &usr).map_err(|e| format!("error: install {}: {e}", usr.display()))?;
     // The Apple-shaped presentation of the same tree: framework bundles with
     // Versions/A, module maps and Info.plists, and the SDKSettings a
     // compiler's -isysroot reads. Both views live in one sysroot, so nothing
@@ -1372,8 +1343,11 @@ fn sdk_in(
     }
     std::os::unix::fs::symlink(&sysroot, &sdk_dir)
         .map_err(|e| format!("error: link {}: {e}", sdk_dir.display()))?;
-    let headers = merged.keys().filter(|r| r.starts_with("include/")).count();
-    let libs = merged.keys().filter(|r| r.starts_with("lib/")).count();
+    let headers = merged
+        .keys()
+        .filter(|r| r.starts_with("usr/include/"))
+        .count();
+    let libs = merged.keys().filter(|r| r.starts_with("usr/lib/")).count();
     println!(
         "sdk: {headers} headers and {libs} libraries in {}; {} framework bundle{}; \
          {seam} libSystem symbols; {}",
@@ -1383,6 +1357,108 @@ fn sdk_in(
         sdk_dir.display()
     );
     Ok(())
+}
+
+/// Copies the `root` directory of every component's part to `fresh`. `merged`
+/// says which component each file came from.
+fn merge_parts<'a>(
+    sysroot: &std::path::Path,
+    root: &str,
+    fresh: &std::path::Path,
+    manifests: &'a BTreeMap<String, manifest::Manifest>,
+    merged: &mut BTreeMap<String, &'a str>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(fresh)
+        .map_err(|e| format!("error: create {}: {e}", fresh.display()))?;
+    let mut staged = Vec::new();
+    let mut links = BTreeMap::new();
+    for name in manifests.keys() {
+        let part = sysroot.join(name).join(root);
+        if !part.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_files(&part, &part, &mut files)?;
+        for rel in files {
+            let src = part.join(&rel);
+            if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink()) {
+                let target = std::fs::read_link(&src)
+                    .map_err(|e| format!("error: read link {}: {e}", src.display()))?;
+                links.insert(rel.clone(), target);
+            }
+            staged.push((name, src, rel));
+        }
+    }
+    for (name, src, rel) in staged {
+        let rel = through_links(&rel, &links)?;
+        let whole = format!("{root}/{rel}");
+        let dst = fresh.join(&rel);
+        if let Some(&other) = merged.get(&whole) {
+            // Two components that build one source directory (source_root)
+            // export the same files; the copy already merged is this one.
+            if manifests[other].source_dir() == manifests[name].source_dir()
+                && std::fs::read(&dst).ok() == std::fs::read(&src).ok()
+            {
+                continue;
+            }
+            return Err(format!(
+                "error: E-SCHEMA: {other} and {name} both stage {whole}"
+            ));
+        }
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("error: create {}: {e}", parent.display()))?;
+        }
+        if let Some(target) = links.get(&rel) {
+            std::os::unix::fs::symlink(target, &dst)
+                .map_err(|e| format!("error: link {}: {e}", dst.display()))?;
+        } else {
+            std::fs::copy(&src, &dst)
+                .map_err(|e| format!("error: install {}: {e}", src.display()))?;
+        }
+        merged.insert(whole, name);
+    }
+    Ok(())
+}
+
+/// The path of a file when a directory above it is a link in another part. A
+/// framework's library stages `X.framework/Headers` as a link into its version,
+/// and the headers stage files below that name, so they belong in the version.
+fn through_links(
+    rel: &str,
+    links: &BTreeMap<String, std::path::PathBuf>,
+) -> Result<String, String> {
+    use std::path::{Component, Path, PathBuf};
+    let mut path = PathBuf::from(rel);
+    // As many links as macOS follows in one path (MAXSYMLINKS).
+    for _ in 0..32 {
+        let link = path.ancestors().skip(1).find_map(|dir| {
+            let target = links.get(dir.to_str()?)?;
+            Some((dir.to_path_buf(), target))
+        });
+        let Some((dir, target)) = link else {
+            return Ok(path.to_string_lossy().into_owned());
+        };
+        let rest = path.strip_prefix(&dir).unwrap_or(Path::new(""));
+        let mut whole = dir.parent().unwrap_or(Path::new("")).to_path_buf();
+        for part in target.components().chain(rest.components()) {
+            match part {
+                Component::Normal(name) => whole.push(name),
+                Component::CurDir => {}
+                Component::ParentDir if whole.pop() => {}
+                _ => {
+                    return Err(format!(
+                        "error: E-SCHEMA: {rel} goes through {}, a link out of the SDK",
+                        dir.display()
+                    ))
+                }
+            }
+        }
+        path = whole;
+    }
+    Err(format!(
+        "error: E-SCHEMA: {rel} goes through a loop of links"
+    ))
 }
 
 fn collect_files(
@@ -1498,6 +1574,7 @@ mod tests {
             ("libdispatch/usr/include/dispatch/d.h", "d"),
             ("libdispatch/usr/lib/libdispatch.dylib", "lib"),
             ("xnu/usr/include/sys/x.h", "x"),
+            ("xnu/System/Library/Frameworks/K.framework/Headers/k.h", "k"),
         ] {
             let path = sysroot.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1512,6 +1589,7 @@ mod tests {
             read("usr/include/dispatch/d.h"),
             read("usr/lib/libdispatch.dylib"),
             read("usr/include/sys/x.h"),
+            read("System/Library/Frameworks/K.framework/Headers/k.h"),
         );
         std::fs::remove_file(sysroot.join("xnu/usr/include/sys/x.h")).unwrap();
         let rerun = sdk_in(&build, &m, "x86_64-graphyx");
@@ -1540,13 +1618,46 @@ mod tests {
         );
         assert_eq!(
             found,
-            (Some("d".into()), Some("lib".into()), Some("x".into()))
+            (
+                Some("d".into()),
+                Some("lib".into()),
+                Some("x".into()),
+                Some("k".into())
+            )
         );
         let err = clash.expect_err("two parts stage usr/include/sys/x.h");
         assert!(
             err.contains("E-SCHEMA") && err.contains("usr/include/sys/x.h"),
             "{err}"
         );
+    }
+
+    /// The files of one part go into the directory that a link of another part
+    /// names, and not beside it.
+    #[test]
+    fn sdk_follows_the_links_of_a_framework() {
+        let links = BTreeMap::from([
+            (
+                String::from("F.framework/Headers"),
+                "Versions/Current/Headers".into(),
+            ),
+            (String::from("F.framework/Versions/Current"), "A".into()),
+            (String::from("loop"), "loop".into()),
+            (String::from("out"), "../../else".into()),
+        ]);
+        for (path, whole) in [
+            (
+                "F.framework/Headers/f.h",
+                "F.framework/Versions/A/Headers/f.h",
+            ),
+            ("F.framework/Headers", "F.framework/Headers"),
+            ("F.framework/Versions/A/F", "F.framework/Versions/A/F"),
+            ("G.framework/Headers/g.h", "G.framework/Headers/g.h"),
+        ] {
+            assert_eq!(through_links(path, &links).as_deref(), Ok(whole));
+        }
+        through_links("loop/x", &links).expect_err("a loop");
+        through_links("out/x", &links).expect_err("a link out of the SDK");
     }
 
     /// `forge stage` rewrites a copy only when the bytes differ, which is what

@@ -28,7 +28,7 @@ static void text_hex(const unsigned char *in, size_t len, char *out)
 
 static void vector(const char *name, const char *msg, const char *want)
 {
-    const struct ccdigest_info *di = ccmd2_di();
+    const struct ccdigest_info *di = &ccmd2_di;
     unsigned char digest[16];
     char text[33];
 
@@ -46,7 +46,7 @@ static void vector(const char *name, const char *msg, const char *want)
 
 static void split(const char *name, const char *msg, const char *want)
 {
-    const struct ccdigest_info *di = ccmd2_di();
+    const struct ccdigest_info *di = &ccmd2_di;
     ccdigest_di_decl(di, ctx);
     unsigned char digest[16];
     char text[33];

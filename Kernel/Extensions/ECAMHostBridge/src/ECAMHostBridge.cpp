@@ -127,6 +127,17 @@ IOPCIAddressSpace ECAMHostBridge::getBridgeSpace(void)
     return space;
 }
 
+/*
+ * A write to configuration space is complete before the driver goes on: what it
+ * does next may be to the memory of the device that the write turned on or off.
+ */
+static inline void complete(void)
+{
+#if defined(__arm64__)
+    __builtin_arm_dsb(15);
+#endif
+}
+
 /* NULL for a bus of another bridge, which no device answers for. */
 volatile uint8_t *ECAMHostBridge::registerAddress(IOPCIAddressSpace space, UInt8 offset) const
 {
@@ -152,6 +163,7 @@ void ECAMHostBridge::configWrite32(IOPCIAddressSpace space, UInt8 offset, UInt32
 
     if (at)
         *(volatile UInt32 *)at = data;
+    complete();
 }
 
 UInt16 ECAMHostBridge::configRead16(IOPCIAddressSpace space, UInt8 offset)
@@ -167,6 +179,7 @@ void ECAMHostBridge::configWrite16(IOPCIAddressSpace space, UInt8 offset, UInt16
 
     if (at)
         *(volatile UInt16 *)at = data;
+    complete();
 }
 
 UInt8 ECAMHostBridge::configRead8(IOPCIAddressSpace space, UInt8 offset)
@@ -182,6 +195,7 @@ void ECAMHostBridge::configWrite8(IOPCIAddressSpace space, UInt8 offset, UInt8 d
 
     if (at)
         *at = data;
+    complete();
 }
 
 extern "C" kern_return_t ECAMHostBridge_start(struct kmod_info *, void *);

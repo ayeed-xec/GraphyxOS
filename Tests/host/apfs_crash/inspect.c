@@ -103,15 +103,19 @@ __attribute__((format(printf, 2, 3))) static int wrong(struct inspector *s, cons
     return 0;
 }
 
-static void digest(struct inspector *s, const uint8_t *p, size_t n)
+static uint64_t mix(uint64_t h, const uint8_t *p, size_t n)
 {
-    uint64_t h = s->out->digest;
-
     for (; n >= 8; n -= 8, p += 8)
         h = ((h ^ get64(p)) * 0x9e3779b97f4a7c15u) ^ h >> 29;
     for (; n > 0; n--, p++)
         h = ((h ^ *p) * 0x9e3779b97f4a7c15u) ^ h >> 29;
-    s->out->digest = h;
+    return h;
+}
+
+static void digest(struct inspector *s, const uint8_t *p, size_t n)
+{
+    s->out->digest = mix(s->out->digest, p, n);
+    s->out->metadata = mix(s->out->metadata, p, n);
 }
 
 static int bit(const uint8_t *bits, uint64_t i)
@@ -426,7 +430,7 @@ static int fs_record(struct inspector *s, const struct tree *t, const uint8_t *k
                 return wrong(s, "object %llu: block %llu is not in the extent-reference tree",
                              (unsigned long long)id, (unsigned long long)i);
         }
-        digest(s, s->image + paddr * BLOCK, bytes);
+        s->out->digest = mix(s->out->digest, s->image + paddr * BLOCK, bytes);
     }
     return 1;
 }

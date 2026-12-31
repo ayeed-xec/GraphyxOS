@@ -20,6 +20,7 @@
 
 #include <corecrypto/cccmac.h>
 #include <corecrypto/ccmem.h>
+#include <corecrypto/ccmode_compat.h>
 
 #include "../modes/aes_priv.h"
 
@@ -67,9 +68,14 @@ static void chain(struct cccmac_ctx *ctx)
     ctx->used = 0;
 }
 
-int cccmac_init(struct cccmac_ctx *ctx, size_t key_len, const void *key)
+int cccmac_init(const struct ccmode_cbc *cbc, struct cccmac_ctx *ctx, size_t key_len,
+                const void *key)
 {
     memset(ctx, 0, sizeof(*ctx));
+    if (cbc == NULL || cbc->block_size != CCCMAC_BLOCK_SIZE) {
+        return -1;
+    }
+    ctx->cbc = cbc;
     return make_subkeys(ctx, key_len, key);
 }
 
@@ -103,6 +109,7 @@ void cccmac_update(struct cccmac_ctx *ctx, size_t len, const void *data)
 
 void cccmac_final(struct cccmac_ctx *ctx, void *tag)
 {
+    const struct ccmode_cbc *cbc;
     unsigned char out[CCCMAC_BLOCK_SIZE];
 
     if (ctx->used == CCCMAC_BLOCK_SIZE) {
@@ -121,15 +128,30 @@ void cccmac_final(struct cccmac_ctx *ctx, void *tag)
         ctx->buf[i] = (unsigned char)(ctx->buf[i] ^ ctx->x[i]);
     }
     ccaes_encrypt_block(&ctx->key, ctx->buf, out);
+    cbc = ctx->cbc;
     cc_clear(sizeof(*ctx), ctx);
+    ctx->cbc = cbc;
     memcpy(tag, out, sizeof(out));
     cc_clear(sizeof(out), out);
+}
+
+int cccmac_final_generate(struct cccmac_ctx *ctx, size_t tag_len, void *tag)
+{
+    unsigned char whole[CCCMAC_TAG_SIZE];
+
+    if (tag_len == 0 || tag_len > sizeof(whole)) {
+        return -1;
+    }
+    cccmac_final(ctx, whole);
+    memcpy(tag, whole, tag_len);
+    cc_clear(sizeof(whole), whole);
+    return 0;
 }
 
 int cccmac_one_shot(size_t key_len, const void *key, size_t len, const void *data, void *tag)
 {
     struct cccmac_ctx ctx;
-    int err = cccmac_init(&ctx, key_len, key);
+    int err = cccmac_init(cckeckext_aes_cbc_encrypt_mode(), &ctx, key_len, key);
 
     if (err != 0) {
         return err;

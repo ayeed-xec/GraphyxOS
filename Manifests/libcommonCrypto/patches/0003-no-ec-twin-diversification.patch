@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CCECCryptorTwinDiversifyKey() and CCECCryptorTwinDiversifyEntropySize() need
+# ccec_diversify_*() of corecrypto, which has no public specification
+# (Docs/spec/commoncrypto.md). They are left out, so that a program that wants
+# them fails to bind instead of getting something else.
+--- a/lib/CommonECCryptor.c
++++ b/lib/CommonECCryptor.c
+@@ -495,61 +495,6 @@
+     return retval;
+ }
+ 
+-size_t
+-CCECCryptorTwinDiversifyEntropySize(CCECCryptorRef key)
+-{
+-    ccec_const_cp_t cp = ccec_ctx_cp(key->ecKey.public);
+-    return ccec_diversify_min_entropy_len(cp) * 2;
+-}
+-
+-CCCryptorStatus
+-CCECCryptorTwinDiversifyKey(CCECKeyType keyType, CCECCryptorRef inKey,
+-                            void *entropy, size_t entropyLen,
+-                            CCECCryptorRef *outKey)
+-{
+-    CCECCryptor *cryptor = NULL;
+-
+-    ccec_const_cp_t cp = ccec_ctx_cp(inKey->ecKey.public);
+-    struct ccrng_state *masking_rng = ccDRBGGetRngState();
+-
+-    if (keyType != ccECKeyPublic && keyType != ccECKeyPrivate) {
+-        return kCCParamError;
+-    }
+-
+-    cryptor = ccMallocECCryptor(inKey->key_nbits, keyType);
+-    if (cryptor == NULL) {
+-        return kCCMemoryFailure;
+-    }
+-
+-    int rv;
+-    if (keyType == ccECKeyPublic) {
+-        rv = ccec_diversify_pub_twin(cp, inKey->ecKey.public, entropyLen, entropy, masking_rng, cryptor->ecKey.public);
+-    } else {
+-        cc_unit *k = ccec_ctx_k(inKey->ecKey.private);
+-        rv = ccec_diversify_priv_twin(cp, k, entropyLen, entropy, masking_rng, cryptor->ecKey.private);
+-    }
+-
+-    if (rv) {
+-        *outKey = NULL;
+-
+-        if (cryptor) {
+-            ccECCryptorFree(cryptor);
+-        }
+-
+-        if (rv == CCERR_PARAMETER) {
+-            return kCCParamError;
+-        }
+-
+-        return kCCInvalidKey;
+-    }
+-
+-    cryptor->key_nbits = inKey->key_nbits;
+-    cryptor->keyType = keyType;
+-    *outKey = cryptor;
+-
+-    return kCCSuccess;
+-}
+-
+ CCECCryptorRef CCECCryptorH2C(CCH2CParams h2c_params, size_t dst_nbytes, const void *dst, size_t data_nbytes, const void *data) {
+     CCECCryptorRef pk = NULL;
+     const struct cch2c_info *h2c_info;

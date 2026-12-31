@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A public key has no private part in its memory, and signing, decrypting, key
+# agreement and the export of a private key read past its end when they were
+# given one. They now refuse it as a wrong parameter.
+--- a/lib/CommonECCryptor.c
++++ b/lib/CommonECCryptor.c
+@@ -376,6 +376,7 @@
+     CC_DEBUG_LOG("Entering\n");
+     if(key == NULL) return kCCParamError;
+     if(keyPackage == NULL) return kCCParamError;
++    if(keyType == ccECKeyPrivate && key->keyType != ccECKeyPrivate) return kCCParamError;
+     
+     switch(format) {
+         case kCCImportKeyBinary: {
+@@ -428,6 +429,7 @@
+     
+     // CC_DEBUG_LOG("Entering\n");
+     if(privateKey == NULL || hashToSign == NULL || signedData == NULL || signedDataLen == NULL) return kCCParamError;
++    if(privateKey->keyType == ccECKeyPublic) return kCCParamError;
+     
+     struct ccrng_state *therng = ccDRBGGetRngState();
+     
+@@ -488,6 +490,7 @@
+     
+     CC_DEBUG_LOG("Entering\n");
+     if(privateKey == NULL || publicKey == NULL) return kCCParamError;
++    if(privateKey->keyType == ccECKeyPublic) return kCCParamError;
+     if(out == NULL) return kCCParamError;
+     
+     if(ccecdh_compute_shared_secret(privateKey->ecKey.private, publicKey->ecKey.public,
+--- a/lib/CommonRSACryptor.c
++++ b/lib/CommonRSACryptor.c
+@@ -303,6 +303,7 @@
+     
+     CC_DEBUG_LOG("Entering\n");
+     if(!privateKey || !cipherText || !plainText || !plainTextLen) return kCCParamError;
++    if(privateKey->keyType != ccRSAKeyPrivate) return kCCParamError;
+     
+     switch (padding) {
+         case ccPKCS1Padding:
+@@ -598,7 +599,7 @@
+ {    
+     CC_DEBUG_LOG("Entering\n");
+     const struct ccdigest_info *di = validate_sign_verify_params(privateKey, padding, hashToSign, digestType, signedData, signedData);
+-    if(di==NULL) return kCCParamError;
++    if(di==NULL || privateKey->keyType!=ccRSAKeyPrivate) return kCCParamError;
+ 
+     int rc;
+     if(padding==ccPKCS1Padding)

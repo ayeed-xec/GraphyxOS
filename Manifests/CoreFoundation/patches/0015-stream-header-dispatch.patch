@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# On macOS CoreFoundation.h brings <dispatch/dispatch.h> with it. The published header asks for a
+# macro that only the library's own prefix header sets, so a program did not get it.
+--- a/Sources/CoreFoundation/include/CFStream.h
++++ b/Sources/CoreFoundation/include/CFStream.h
+@@ -18,9 +18,7 @@
+ #include "CFSocket.h"
+ #include "CFError.h"
+ 
+-#if __HAS_DISPATCH__
+ #include <dispatch/dispatch.h>
+-#endif
+ 
+ CF_IMPLICIT_BRIDGING_ENABLED
+ CF_EXTERN_C_BEGIN

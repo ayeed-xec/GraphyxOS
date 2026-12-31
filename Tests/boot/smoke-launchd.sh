@@ -25,6 +25,8 @@
 #   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
+#
+# BOOT_CPUS (1 without it) is the number of processors.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -87,7 +89,7 @@ expect_at_least() {
 
 boot() {
 	local arch=$1 collection run timeout
-	local machine=()
+	local machine=(--smp "${BOOT_CPUS:-1}")
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
@@ -98,7 +100,7 @@ boot() {
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
 		timeout=1200
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac

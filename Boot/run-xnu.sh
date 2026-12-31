@@ -211,9 +211,13 @@ cp "$OVMF_VARS" "$OUT/OVMF_VARS.fd"
 echo "run-xnu.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu.sh: serial log $LOG"
 
+# One host thread for each processor. -icount, which counts instructions, refuses to have them.
+accel=tcg
+[[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
+
 timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-machine q35 \
-	-accel tcg,thread=multi \
+	-accel "$accel" \
 	-global ICH9-LPC.disable_s3=1 \
 	-cpu "$CPU" \
 	-smp "$SMP" \

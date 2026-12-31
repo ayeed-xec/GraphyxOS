@@ -42,6 +42,9 @@ static inline int ccrng_generate(struct ccrng_state *rng, size_t out_len, void *
  */
 struct ccrng_state *ccrng_get(void);
 
+/* The same with a status: *error, unless NULL, is 0, or -1 without an instance. */
+struct ccrng_state *ccrng(int *error);
+
 /*
  * Seeds (or reseeds) the singleton from caller-supplied entropy. The entropy
  * input must be at least 32 bytes (the AES-256 key size); `nonce` and
@@ -53,11 +56,10 @@ int ccrng_reseed(size_t entropy_len, const void *entropy, size_t additional_len,
                  const void *additional);
 
 /*
- * A uniformly distributed value in [0, bound) with no modulo bias: draws just
- * enough bytes to cover the range, masks off the excess high bits, and rejects
- * values at or above `bound`, drawing again. `bound` of 0 or 1 returns 0. If
- * the instance fails to produce bytes, returns 0.
+ * A uniformly distributed value in [0, bound): draws again until a value falls
+ * where no result is favoured. A bound of 1 needs no bytes. An error, which a
+ * bound of 0 is too, leaves 0 in *rand.
  */
-uint64_t ccrng_uniform(struct ccrng_state *rng, uint64_t bound);
+int ccrng_uniform(struct ccrng_state *rng, uint64_t bound, uint64_t *rand);
 
 #endif /* _CORECRYPTO_CCRAND_H_ */

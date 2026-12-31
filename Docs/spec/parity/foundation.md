@@ -3,9 +3,9 @@
 
 # Parity: Foundation
 
-Generation: 27.x index snapshot 2026-12-10
+Generation: 27.x index snapshot 2026-12-30
 
-Demand counts nodes of Apple's public documentation index by type. Supply counts the `@interface` and `@protocol` declarations in our headers under `Frameworks/<framework>/include` and `upstream`. Names and counts only.
+Demand counts nodes of Apple's public documentation index by type. Supply counts the `@interface` and `@protocol` declarations in our headers under the component's `include/` and in the pristine seed its manifest names. Names and counts only.
 
 ## Demand
 
@@ -18,12 +18,12 @@ Demand counts nodes of Apple's public documentation index by type. Supply counts
 | struct | 1122 |
 | enum | 701 |
 | typealias | 629 |
-| article | 78 |
+| article | 84 |
 | associatedtype | 20 |
 | case | 3552 |
 | collection | 482 |
 | func | 394 |
-| groupMarker | 9279 |
+| groupMarker | 9281 |
 | init | 2078 |
 | macro | 258 |
 | module | 2 |
@@ -32,24 +32,24 @@ Demand counts nodes of Apple's public documentation index by type. Supply counts
 | subscript | 142 |
 | symbol | 108 |
 | var | 2606 |
-| total | 51494 |
+| total | 51502 |
 
 ## Supply
 
 | declaration | count |
 | --- | ---: |
-| class | 0 |
-| protocol | 0 |
-| total | 0 |
+| class | 25 |
+| protocol | 3 |
+| total | 28 |
 
 ## Gap
 
 | kind | demand | supply | gap |
 | --- | ---: | ---: | ---: |
-| class | 637 | 0 | 637 |
-| protocol | 142 | 0 | 142 |
+| class | 637 | 25 | 612 |
+| protocol | 142 | 3 | 139 |
 
 ## Supplied names
 
-class: 
-protocol: 
+class: NSArray NSAssertionHandler NSAutoreleasePool NSCountedSet NSData NSDictionary NSEnumerator NSError NSException NSIndexPath NSIndexSet NSMutableArray NSMutableData NSMutableDictionary NSMutableIndexSet NSMutableOrderedSet NSMutableSet NSMutableString NSNull NSNumber NSObject NSOrderedSet NSSet NSString NSValue
+protocol: NSCopying NSFastEnumeration NSMutableCopying

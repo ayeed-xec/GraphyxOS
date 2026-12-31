@@ -155,6 +155,22 @@ bool ACPIPlatformExpert::start(IOService *provider)
         IOLog("ACPIPlatform: out of memory\n");
         return false;
     }
+
+    /*
+     * xnu wants all processors registered before it starts any (ml_processor_register), and the
+     * controller below tells it that their number is final. The commpage takes it at that moment,
+     * and libdispatch has a heap for each processor that the commpage counts.
+     */
+    for (uint32_t i = 0; i < _acpi.ncpus; i++) {
+        processor_t processor;
+        kern_return_t kr =
+            ml_processor_register(NULL, _acpi.cpus[i].apic_id, &processor, i == 0, FALSE);
+
+        if (kr != KERN_SUCCESS) {
+            IOLog("ACPIPlatform: CPU apic %u register failed (%d)\n", _acpi.cpus[i].apic_id, kr);
+            return false;
+        }
+    }
     if (_cpuIC->initCPUInterruptController((int)_acpi.ncpus) != kIOReturnSuccess) {
         IOLog("ACPIPlatform: CPU interrupt controller init failed\n");
         return false;

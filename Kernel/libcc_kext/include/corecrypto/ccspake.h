@@ -21,7 +21,7 @@
 #ifndef _CORECRYPTO_CCSPAKE_H_
 #define _CORECRYPTO_CCSPAKE_H_
 
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 
 #define CCSPAKE_P256_POINT_NBYTES CCEC_P256_POINT_NBYTES
 #define CCSPAKE_P256_SCALAR_NBYTES 32

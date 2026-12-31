@@ -6,6 +6,7 @@
  * permitted anywhere a new digest could be chosen.
  */
 
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccmd5.h>
 #include <corecrypto/ccmem.h>
 
@@ -170,6 +171,8 @@ const struct ccdigest_info *ccmd5_di(void)
         .output_size = 16,
         .state_size = 16,
         .block_size = 64,
+        .oid_size = CCASN1_OID_MD5_LEN,
+        .oid = (const unsigned char *)CCASN1_OID_MD5,
         .compress = md5_compress,
         .final = md5_final,
         .initial_state = md5_iv,

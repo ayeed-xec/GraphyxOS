@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Memory that held a private value went back to malloc() as it was: the
+# exponent in CCDHRelease(), the plaintext in CCRSACryptorCrypt() and the key
+# schedule of a CMAC that was given up before its end. A Diffie-Hellman key also
+# starts as zeros, which the shared secret refuses, not as what was there before.
+--- a/lib/CommonDH.c
++++ b/lib/CommonDH.c
+@@ -50,6 +50,7 @@
+     gp = ccdh_gp_rfc3526group05();
+     size_t retSize = ccdh_full_ctx_size(ccdh_ccn_size(gp));
+     require((retval = malloc(retSize)) != NULL, error);
++    cc_clear(retSize, retval);
+ 
+     ccdh_ctx_init(gp, ccdh_ctx_public(retval));
+     return (CCDHRef)retval;
+@@ -63,7 +64,13 @@
+ CCDHRelease(CCDHRef ref)
+ {
+     CC_DEBUG_LOG("Entering\n");
+-    free((CCDH)ref);
++    CCDH keyref = (CCDH)ref;
++
++    if (keyref == NULL) {
++        return;
++    }
++    cc_clear(ccdh_full_ctx_size(ccdh_ccn_size(ccdh_ctx_gp(keyref))), keyref);
++    free(keyref);
+ }
+ 
+ int
+--- a/lib/CommonRSACryptor.c
++++ b/lib/CommonRSACryptor.c
+@@ -330,6 +330,7 @@
+     CCCryptorStatus retval;
+ 
+     cc_unit *buf = NULL;
++    size_t bufSize = 0;
+     size_t len = *outLen;
+     *outLen = 0;
+ 
+@@ -339,7 +340,8 @@
+     __Require_Action(inLen == keysizeBytes && len >= keysizeBytes, out, retval = kCCMemoryFailure);
+ 
+     cc_size n = ccrsa_ctx_n(rsaKey->fk);
+-    buf = malloc(ccn_sizeof_n(n));
++    bufSize = ccn_sizeof_n(n);
++    buf = malloc(bufSize);
+     __Require_Action(buf != NULL, out, retval = kCCMemoryFailure);
+     __Require_Action(ccn_read_uint(n, buf, inLen, in) == CCERR_OK, out, retval = kCCParamError);
+ 
+@@ -360,6 +362,7 @@
+     *outLen = keysizeBytes;
+ 
+ out:
++    if (buf) cc_clear(bufSize, buf);
+     free(buf);
+     return retval;
+ }
+--- a/lib/CommonCMAC.c
++++ b/lib/CommonCMAC.c
+@@ -83,6 +83,7 @@
+ 
+ void CCAESCmacDestroy(CCCmacContextPtr ctx) {
+     if(ctx) {
++        cc_clear(cccmac_ctx_size(ccaes_cbc_encrypt_mode()), ctx->ctxptr);
+         free(ctx->ctxptr);
+         free(ctx);
+     }

@@ -260,6 +260,21 @@ static const uint8_t *btree_cached(const struct apfs_btree *tree, uint64_t paddr
     return NULL;
 }
 
+/* A node in the memory of the host's cache, valid until the next call on the host. */
+static int btree_borrow(const struct apfs_btree *tree, uint64_t paddr, const uint8_t **node)
+{
+    int rc = tree->host->borrow(tree->host->dev, paddr, node);
+
+    if (rc == APFS_ERR_OK && tree->max_xid != 0 && apfs_le64(*node + 16) > tree->max_xid)
+        rc = APFS_ERR_CORRUPT;
+    return rc;
+}
+
+static int can_borrow(const struct apfs_btree *tree)
+{
+    return tree->host->borrow != NULL && tree->node_size == tree->block_size;
+}
+
 static int btree_read(const struct apfs_btree *tree, uint64_t paddr, uint64_t oid, uint8_t *buf)
 {
     struct apfs_btree_cache *c = tree->cache;
@@ -270,6 +285,12 @@ static int btree_read(const struct apfs_btree *tree, uint64_t paddr, uint64_t oi
 
     if (paddr == 0 || paddr > UINT64_MAX / tree->block_size)
         return APFS_ERR_BOUNDS;
+    if (can_borrow(tree)) {
+        rc = btree_borrow(tree, paddr, &hit);
+        if (rc == APFS_ERR_OK)
+            apfs_copy(buf, hit, tree->node_size);
+        return rc;
+    }
     hit = btree_cached(tree, paddr, oid);
     if (hit != NULL) {
         apfs_copy(buf, hit, tree->node_size);
@@ -417,7 +438,8 @@ int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t roo
 int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const void *target,
                        uint32_t target_len, struct apfs_btree_match *m)
 {
-    uint8_t *buf;
+    const int borrow = tree != NULL && tree->host != NULL && can_borrow(tree);
+    uint8_t *buf = NULL;
     const uint8_t *node;
     uint64_t paddr;
     uint64_t oid;
@@ -441,9 +463,11 @@ int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const 
         return APFS_ERR_INVAL;
     if ((m->key != NULL && m->key_cap == 0) || (m->val != NULL && m->val_cap == 0))
         return APFS_ERR_INVAL;
-    buf = tree->host->alloc(tree->node_size);
-    if (buf == NULL)
-        return APFS_ERR_NOMEM;
+    if (!borrow) {
+        buf = tree->host->alloc(tree->node_size);
+        if (buf == NULL)
+            return APFS_ERR_NOMEM;
+    }
     paddr = tree->root_paddr;
     oid = paddr;
     level = tree->root_level;
@@ -452,8 +476,16 @@ int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const 
     err = APFS_ERR_NOTFOUND;
     for (;;) {
         node = NULL;
-        if (paddr != 0 && paddr <= UINT64_MAX / tree->block_size)
+        if (borrow) {
+            err = paddr == 0 || paddr > UINT64_MAX / tree->block_size
+                      ? APFS_ERR_BOUNDS
+                      : btree_borrow(tree, paddr, &node);
+            if (err != APFS_ERR_OK)
+                break;
+        }
+        else if (paddr != 0 && paddr <= UINT64_MAX / tree->block_size) {
             node = btree_cached(tree, paddr, is_root ? tree->root_oid : oid);
+        }
         if (node == NULL) {
             err = btree_read(tree, paddr, is_root ? tree->root_oid : oid, buf);
             if (err != APFS_ERR_OK)
@@ -532,7 +564,8 @@ int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const 
             break;
         }
     }
-    tree->host->free(buf, tree->node_size);
+    if (buf != NULL)
+        tree->host->free(buf, tree->node_size);
     return err;
 }
 
@@ -649,6 +682,24 @@ int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *
     return apfs_btree_walk_from(tree, NULL, NULL, 0, cb, arg);
 }
 
+int apfs_btree_node_walk(const struct apfs_btree *tree, const uint8_t *node, uint64_t oid,
+                         apfs_btree_walk_cb cb, void *arg)
+{
+    struct apfs_btree_entry e;
+    struct node_view v;
+    uint32_t i;
+    int rc = node_setup(tree, node, oid, oid == tree->root_oid, 0, 0, &v);
+
+    if (rc == APFS_ERR_OK && tree->max_xid != 0 && apfs_le64(node + 16) > tree->max_xid)
+        rc = APFS_ERR_CORRUPT;
+    for (i = 0; rc == APFS_ERR_OK && i < v.nkeys; i++) {
+        rc = node_entry(tree, &v, i, &e.key, &e.key_len, &e.val, &e.val_len);
+        if (rc == APFS_ERR_OK && v.level == 0)
+            rc = cb(&e, arg);
+    }
+    return rc;
+}
+
 /* ---- copy-on-write updates ---- */
 
 #define WR_BTOFF_INVALID 0xffffu
@@ -677,7 +728,7 @@ struct wr_node {
 
 struct wr_frame {
     struct wr_node node;
-    struct wr_node left; /* the neighbour it merged with, whose keys are still in use */
+    struct wr_node near; /* the neighbour that records moved from or to: its keys are in use */
     uint32_t pos;        /* the entry that the operation follows */
     int dirty;
 };
@@ -743,7 +794,9 @@ static int wr_node_fits(const struct apfs_btree *tree, uint16_t level, int is_ro
         uint32_t klen = tree->key_size;
         uint32_t vlen = level > 0 ? 8u : tree->val_size;
         uint32_t room = end - BTREE_HDR_SIZE;
-        uint32_t toc_bytes = wr_round8(room / (4u + klen + vlen)) * 4u;
+        /* The table is as long as a node without a tree's description could need, in whole
+           8 bytes, as macOS has it with every block size (probes Q.4). */
+        uint32_t toc_bytes = ((tree->node_size - BTREE_HDR_SIZE) / (4u + klen + vlen) * 4u) & ~7u;
         /* Ghosts take less room than the table expects, so its length is a limit of its own. */
         if (toc_bytes > room || n > toc_bytes / 4u)
             return 0;
@@ -1189,7 +1242,7 @@ static int wr_merge_left(struct wr_state *s, const struct apfs_btree *tree, uint
 {
     struct wr_frame *f = &s->path[idx];
     struct wr_frame *p = &s->path[idx - 1u];
-    struct wr_node *l = &f->left;
+    struct wr_node *l = &f->near;
     const uint16_t level = f->node.level;
     struct wr_ent *both;
     uint32_t total;
@@ -1228,6 +1281,59 @@ static int wr_merge_left(struct wr_state *s, const struct apfs_btree *tree, uint
     return err;
 }
 
+/*
+ * Moves the last records of a node that is too full to its right neighbour, as few as do. macOS
+ * does this before it makes a new node, which gets the last record alone: without it every record
+ * that goes into a full node would leave another node with a single one behind.
+ */
+static int wr_shift_right(struct wr_state *s, const struct apfs_btree *tree, uint32_t idx)
+{
+    struct wr_frame *f = &s->path[idx];
+    struct wr_frame *p = &s->path[idx - 1u];
+    struct wr_node *r = &f->near;
+    struct wr_ent *entry = &p->node.e[p->pos + 1u];
+    const uint16_t level = f->node.level;
+    const uint32_t n = f->node.n;
+    struct wr_ent *both;
+    struct wr_ent ent;
+    uint32_t total;
+    uint32_t toc = 0;
+    uint32_t keep;
+    uint32_t i;
+    int err = wr_load(s, tree, entry->oid, 0, level, r);
+
+    if (err != APFS_ERR_OK)
+        return err;
+    if (r->oid == f->node.oid || r->n == 0)
+        return APFS_ERR_CORRUPT;
+    total = n + r->n;
+    both = tree->host->alloc((size_t)total * sizeof(*both));
+    if (both == NULL)
+        return APFS_ERR_NOMEM;
+    for (i = 0; i < total; i++)
+        both[i] = i < n ? f->node.e[i] : r->e[i - n];
+    for (keep = n - 1u; keep > 0; keep--) {
+        if (!wr_node_fits(tree, level, 0, &both[keep], total - keep, &toc)) {
+            keep = 0;
+            break;
+        }
+        if (wr_node_fits(tree, level, 0, both, keep, &toc))
+            break;
+    }
+    if (keep > 0) {
+        ent = (struct wr_ent){both[keep].key, both[keep].klen, NULL, 8, r->oid, 0};
+        (void)wr_node_fits(tree, level, 0, &both[keep], total - keep, &toc);
+        err = wr_make(s, tree, level, 0, &both[keep], total - keep, toc, &ent.oid, r->paddr);
+        if (err == APFS_ERR_OK) {
+            *entry = ent;
+            p->dirty = 1;
+            f->node.n = keep;
+        }
+    }
+    tree->host->free(both, (size_t)total * sizeof(*both));
+    return err;
+}
+
 /* Builds what became of a changed node below the root and enters it in its parent. */
 static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uint32_t idx)
 {
@@ -1253,6 +1359,12 @@ static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uin
 
         err = wr_merge_left(s, tree, idx, &merged);
         if (err != APFS_ERR_OK || merged)
+            return err;
+    }
+    if (!s->del && p->pos + 1u < p->node.n &&
+        !wr_node_fits(tree, level, 0, f->node.e, f->node.n, &toc)) {
+        err = wr_shift_right(s, tree, idx);
+        if (err != APFS_ERR_OK)
             return err;
     }
     at[0] = f->node.n;
@@ -1556,7 +1668,7 @@ static int wr_run(struct apfs_btree *tree, const struct apfs_btree_txn *txn, apf
     }
     for (i = 0; i <= BTREE_MAX_LEVEL; i++) {
         wr_node_free(tree, &s->path[i].node);
-        wr_node_free(tree, &s->path[i].left);
+        wr_node_free(tree, &s->path[i].near);
     }
     wr_node_free(tree, &s->top);
     host->free(s, sizeof(*s));

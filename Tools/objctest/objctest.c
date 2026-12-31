@@ -391,16 +391,17 @@ static size_t set_variables(struct variable *v, const struct configuration *c, c
     size_t n = 0, compile = 0;
     char *no_memory;
     /*
-     * LLVM 20 and later has three warnings that Apple's compiler does not give for these sources:
+     * LLVM 20 and later has four warnings that Apple's compiler does not give for these sources:
      * for a messenger cast to the type of a method, which is how one calls it, for the enumerations
-     * of <objc/runtime.h> in C++, and for plain pointers in the inline functions of its headers.
+     * of <objc/runtime.h> in C++, for plain pointers in the inline functions of its headers, and
+     * for an object that is only set, without ARC.
      */
     char *flags = print(
         "-I%s -W -Wall -Wno-deprecated-volatile -Wno-undef-prefix -Wno-unknown-warning-option "
         "-Wno-objc-load-method -Wno-objc-weak-compat -Wno-arc-bridge-casts-disallowed-in-nonarc "
         "-Wno-missing-field-initializers -Wshorten-64-to-32 -Qunused-arguments "
         "-Wno-cast-function-type-mismatch -Wno-elaborated-enum-base "
-        "-Wno-unsafe-buffer-usage "
+        "-Wno-unsafe-buffer-usage -Wno-unused-but-set-variable "
         "-fno-caret-diagnostics -nostdlib -lSystem -Wl,-no_adhoc_codesign -Os "
         "--target=%s-graphyx-macosx "
         "-mmacosx-version-min=26.5 -fuse-ld=lld -isysroot %s -isystem %s",

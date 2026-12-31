@@ -60,6 +60,7 @@ struct e82574_model {
     uint32_t regs[0x20000 / 4];
     uint16_t eeprom[MODEL_EEPROM_WORDS];
     uint32_t pending_icr;
+    uint32_t posted_icr; /* a write on its way: PCI delivers it before the next read */
     uint32_t ims;
     uint32_t eerd;
     struct model_map maps[MODEL_MAX_MAP];

@@ -11,6 +11,7 @@
 #
 # XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The root,
 # disk.img, and trustcache.img, which lists the program (ADR-165), are beside them.
+# BOOT_CPUS (1 without it) is the number of processors.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -29,9 +30,10 @@ fail() {
 }
 
 # boot ARCH START UNTIL PATTERN...: the serial log has to hold each pattern, in order.
+# An empty UNTIL is a machine that has to restart by itself, which ends QEMU.
 boot() {
 	local arch=$1 start=$2 until=$3 collection run timeout
-	local machine=()
+	local machine=(--smp "${BOOT_CPUS:-1}")
 	shift 3
 	case $arch in
 	x86_64)
@@ -43,16 +45,17 @@ boot() {
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
 		timeout=600
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
-	local from out=$BUILD/disk-$arch-$start file
+	local from out=$BUILD/disk-$arch-$start file end=""
 	from=$(dirname "$collection")
 	for file in "$collection" "$from/disk.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
 	done
-	bash "$ROOT/Boot/$run" \
+	[[ -n "$until" ]] || end="-action shutdown=poweroff"
+	QEMU_ARGS=$end bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
 		--ramdisk "$from/disk.img" \
 		--trustcache "$from/trustcache.img" \
@@ -60,7 +63,9 @@ boot() {
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \
-		--until "$until"
+		--until "$until" | tee "$out.run"
+	[[ -n "$until" ]] || grep -qF '(qemu status 0)' "$out.run" ||
+		fail "$arch, $start start: the machine did not restart"
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	grep -aE '^disk: (.*FAILED|.*/s$)' "$out/serial.txt" || true
 	local prev=0 line want
@@ -85,7 +90,7 @@ for arch in "$@"; do
 		'^disk: all checks passed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 	"$BUILD/image" check "$BUILD/$arch.raw"
-	boot "$arch" second 'MACH Reboot' \
+	boot "$arch" second '' \
 		'^disk: begin$' \
 		'^disk: a later start, the disk has its mark$' \
 		'^disk: all checks passed$' \
