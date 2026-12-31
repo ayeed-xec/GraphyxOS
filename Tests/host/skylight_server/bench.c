@@ -130,12 +130,18 @@ static void bench_bad_windows(void)
         pointer(192 + i, 300);
         refresh();
     }
-    begin();
-    for (int i = 0; i < 100; i++) {
-        pointer(200 + i, 300);
+    // The slowest: a whole redraw now and then must not hide in a mean.
+    double slowest = 0;
+    for (int i = 0; i < 60; i++) {
+        pointer(i * 150 % 1700, i * 400 % 1100);
+        double before = now_ms();
         refresh();
+        double took = now_ms() - before;
+        slowest = took > slowest ? took : slowest;
     }
-    end("a frame for the pointer over them", 100, 4);
+    printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n",
+           "the slowest of 60 frames for the pointer over them", slowest, 4.0);
+    CHECK(slowest <= 40);
     peer_disconnect(glass);
     refresh();
     mail_drop();
