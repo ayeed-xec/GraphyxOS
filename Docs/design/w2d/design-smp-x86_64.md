@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 The GRAPHYX Authors -->
 
-# W2d design: x86_64 SMP (and the arm64 design that follows)
+# W2d design: x86_64 SMP
 
 ADR-360 to ADR-379. This document is the design; the ADRs record the decisions.
 
@@ -183,31 +183,10 @@ processors go together, because both sides have to count the same. One processor
 with or without them.
 arm64 is the next pull request (section 9).
 
-## 9. arm64 design (design only; second PR)
+## 9. arm64
 
-- **CPU discovery**: loader reads the device tree `/cpus/cpu@N` nodes
-  (`reg` = MPIDR, `enable-method = "psci"`), writes the count and MPIDR list
-  into boot args; the DT is passed to xnu as today. Loader and
-  `Boot/run-xnu-arm64.sh` stop refusing `--smp > 1`.
-- **Start**: PSCI `CPU_ON` (SMC conduit from DT `/psci/method`) takes
-  (target MPIDR, entry point physical address, context id). The platform
-  supplies `ACPICPU::startCPU(start_paddr, arg_paddr)` -> `psci_cpu_on`;
-  xnu's arm64 code passes the resume address and per-CPU context id. On
-  `PSCI_DENIED`/`PSCI_INVALID_PARAMS`/timeout, log and exclude the CPU like
-  the x86 path (ADR-365), never panic.
-- **Interrupts**: each AP initialises its GICv3 redistributor (GICR_WAKER
-  wake, `ICC_SRE_EL1`, `ICC_PMR_EL1`, `ICC_IGRPEN1_EL1`), affinity routing
-  (ARE) is enabled on the boot CPU before any AP starts; IPIs use GICv3
-  SGI (INTID 0..15) with `ICC_SGI1R_EL1`; TLB shootdown reuses xnu's arm64
-  IPI; the generic timer PPI is enabled per CPU from its `CNTFRQ`/`CNTV*`
-  registers.
-- **Time**: `CNTVCT_EL0` is architecturally synchronized on real hardware,
-  not under TCG without `-accel tcg,thread=multi`; keep xnu's per-CPU offset
-  path and test monotonicity across CPUs.
-- **Data flow**: loader DT -> `VirtualBoardPlatform` parses `/cpus` and
-  `/psci` -> publishes nubs -> xnu registers/starts via PSCI -> per-CPU
-  GICv3/timer init -> `PE_cpu_machine_init`. Validation: the same
-  `hw.ncpu` matrix and stress program on arm64.
+`design-smp-arm64.md` (ADR-570 to ADR-579). The sketch that stood here did not match what
+xnu does on arm64; section 1 of that document lists where.
 
 ## 10. ADR index
 
@@ -217,4 +196,4 @@ ADR-366 `cpus=`/limits. ADR-367 order of the start and the lock-down. ADR-368
 IPI/TLB. ADR-369 timers/time. ADR-370 disk interrupts. ADR-371 panic/halt/
 restart. ADR-372 Image4. ADR-373 Pthread. ADR-374 apfs. ADR-375 tmpfs.
 ADR-376 IONVMeFamily. ADR-377 ECAMHostBridge. ADR-378 tests and TCG
-multi-thread. ADR-379 arm64 design deferred.
+multi-thread. ADR-379 arm64, superseded by ADR-570.

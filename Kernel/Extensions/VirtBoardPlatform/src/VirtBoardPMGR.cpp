@@ -17,6 +17,11 @@ bool VirtBoardPMGR::start(IOService *provider)
         IOLog("VirtBoardPMGR: /arm-io/psci names no hvc or smc method\n");
         return false;
     }
+    for (unsigned int cpu = 0; cpu < VIRTBOARD_MAX_CPUS; cpu++) {
+        uint32_t index;
+
+        _known[cpu] = virtboard_cpu(cpu, &_mpidr[cpu], &index);
+    }
     IOLog("VirtBoardPMGR: PSCI over %s\n", _conduit == VIRTBOARD_CONDUIT_HVC ? "hvc" : "smc");
     registerService();
     return true;
@@ -24,17 +29,20 @@ bool VirtBoardPMGR::start(IOService *provider)
 
 void VirtBoardPMGR::enableCPUCore(unsigned int cpu_id, uint64_t entry_pa)
 {
-    uint64_t mpidr;
-    int64_t ret;
+    int32_t ret;
 
-    if (!virtboard_cpu_phys_id(cpu_id, &mpidr)) {
+    if (cpu_id >= VIRTBOARD_MAX_CPUS || !_known[cpu_id]) {
         IOLog("VirtBoardPMGR: no CPU node for logical CPU %u\n", cpu_id);
         return;
     }
-    ret = virtboard_psci(_conduit, PSCI_CPU_ON_64, mpidr, entry_pa, 0);
+    // What xnu wrote for the new CPU is in memory before the CPU runs.
+    __builtin_arm_dsb(15);
+    ret = virtboard_psci(_conduit, PSCI_CPU_ON_64, _mpidr[cpu_id], entry_pa, 0);
+    // The loader has seen this CPU start (ADR-572). xnu gives it some seconds
+    // more and then panics; this line says why.
     if (ret != 0)
-        IOLog("VirtBoardPMGR: PSCI CPU_ON 0x%llx at 0x%llx returned %lld\n",
-              (unsigned long long)mpidr, (unsigned long long)entry_pa, (long long)ret);
+        IOLog("VirtBoardPMGR: PSCI CPU_ON 0x%llx at 0x%llx returned %d\n",
+              (unsigned long long)_mpidr[cpu_id], (unsigned long long)entry_pa, ret);
 }
 
 void VirtBoardPMGR::disableCPUCore(unsigned int cpu_id)

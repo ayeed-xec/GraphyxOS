@@ -41,7 +41,7 @@ static void publish(void)
 #endif
 }
 
-/* What comes after the phase bit is read after it. */
+/* What was read before this was read before anything that comes after it. */
 static void observe(void)
 {
 #if defined(__aarch64__)
@@ -183,7 +183,7 @@ bool nvme_queue_reap(struct nvme_queue *q, struct nvme_completion *completion)
 
     if ((status & 1) != q->phase)
         return false;
-    observe();
+    observe(); /* the entry after its phase bit */
     completion->result = entry->result;
     completion->reserved = 0;
     completion->sq_head = entry->sq_head;
@@ -199,6 +199,7 @@ bool nvme_queue_reap(struct nvme_queue *q, struct nvme_completion *completion)
 
 void nvme_queue_reaped(struct nvme_queue *q)
 {
+    observe(); /* the entries before the controller may write there again */
     q->host->write32(q->host->context, q->cq_doorbell, q->cq_head);
 }
 

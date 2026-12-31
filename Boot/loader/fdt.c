@@ -318,24 +318,21 @@ int fdt_child(const struct fdt *fdt, int node, const char *prefix)
     return walk(fdt, visit_child, &ctx);
 }
 
-struct count_ctx {
+struct next_ctx {
     struct child_ctx child;
-    uint32_t count;
+    int after;
 };
 
-static int visit_count(const struct fdt *fdt, int node, int parent, int depth, void *vctx)
+static int visit_next(const struct fdt *fdt, int node, int parent, int depth, void *vctx)
 {
-    struct count_ctx *ctx = vctx;
-    if (visit_child(fdt, node, parent, depth, &ctx->child))
-        ctx->count++;
-    return 0; // keep walking: every child is counted
+    struct next_ctx *ctx = vctx;
+    return node > ctx->after && visit_child(fdt, node, parent, depth, &ctx->child);
 }
 
-uint32_t fdt_child_count(const struct fdt *fdt, int node, const char *prefix)
+int fdt_next_child(const struct fdt *fdt, int node, int after, const char *prefix)
 {
-    struct count_ctx ctx = {.child = {.parent = node, .prefix = prefix}, .count = 0};
-    (void)walk(fdt, visit_count, &ctx);
-    return ctx.count;
+    struct next_ctx ctx = {.child = {.parent = node, .prefix = prefix}, .after = after};
+    return walk(fdt, visit_next, &ctx);
 }
 
 struct parent_ctx {

@@ -9,7 +9,7 @@
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
-# USERLAND_CPUS (1 without it) is the number of x86_64 processors.
+# BOOT_CPUS (1 without it) is the number of processors.
 # XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The image,
 # userland.img, and trustcache.img, which lists every Mach-O file in it (ADR-165),
 # are beside them.
@@ -33,7 +33,7 @@ fail() {
 # boot ARCH PATTERN...: the serial log has to hold each pattern, in order.
 boot() {
 	local arch=$1 collection run timeout
-	local machine=()
+	local machine=(--smp "${BOOT_CPUS:-1}")
 	shift
 	case $arch in
 	x86_64)
@@ -41,7 +41,6 @@ boot() {
 		run="run-xnu.sh"
 		# CI takes 600 s, most of it in the shell's tests.
 		timeout=1800
-		machine=(--smp "${USERLAND_CPUS:-1}")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -49,7 +48,7 @@ boot() {
 		timeout=900
 		# QEMU's "max" has 52-bit virtual addresses, which XNU asserts
 		# against in vm_sanitize.c; smoke-xnu-arm64.sh still boots on it.
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac

@@ -242,8 +242,12 @@ jobs:
             Tests/boot/smoke-apfs.sh
             Tests/boot/smoke-disk.sh
             Tests/boot/smoke-network.sh
+            for smoke in apfs disk network launchd; do
+              BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
+            done
             Tests/boot/smoke-userland.sh
             SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
+            Tests/boot/smoke-xnu-arm64-cpus.sh
             Tests/boot/smoke-launchd.sh
             Tests/boot/smoke-objc.sh
             Tests/boot/smoke-arm64.sh

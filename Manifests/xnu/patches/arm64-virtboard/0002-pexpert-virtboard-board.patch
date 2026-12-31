@@ -3,11 +3,12 @@
 # why: the VIRTBOARD board header and board_config.h block: VMAPPLE's GICv3,
 #      PL011 and 16K-page settings without Apple's paravirtual CTRR and PAC
 #      hypercalls, Apple pointer authentication or SME, plus NO_CPU_OVRD (no
-#      Apple CPU override register under QEMU). No XNU_MONITOR (no PPL).
+#      Apple CPU override register under QEMU) and HAS_CLUSTER, for an MPIDR
+#      with Aff1 set (ADR-573). No XNU_MONITOR (no PPL).
 # fate: permanent while VIRTBOARD is a board.
 --- /dev/null
 +++ b/pexpert/pexpert/arm64/VIRTBOARD.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,97 @@
 +/*
 + * Copyright (c) 2019 Apple Inc. All rights reserved.
 + * Copyright (c) 2026 The GRAPHYX Authors (VIRTBOARD changes).
@@ -54,6 +55,8 @@
 +
 +#define VIRTBOARD                    1
 +#define APPLEVIRTUALPLATFORM      1
++
++#define HAS_CLUSTER               1       /* start.s compares Aff1 of the MPIDR too */
 +
 +#define HAS_GIC_V3                1
 +#define HAS_ARM_FEAT_SSBS2        1
@@ -114,7 +117,7 @@
 +
 +#define MAX_L2_CLINE                   7
 +#define MAX_CPUS                       32 /* limited by CPU copy window size and cpu checkin mask */
-+#define MAX_CPU_CLUSTERS               1
++#define MAX_CPU_CLUSTERS               2  /* of 16 each, as QEMU numbers them */
 +
 +#define USE_APPLEARMSMP                1
 +
