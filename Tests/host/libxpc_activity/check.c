@@ -425,6 +425,44 @@ static void test_again(void)
     finish();
 }
 
+/* The handler of a new registration waits for the old one, also when that has said DONE. */
+static void test_replaced(void)
+{
+    __block struct seen seen = {0};
+    struct seen *s = &seen;
+    xpc_object_t criteria = criteria_of(0, 0);
+
+    side_begin();
+    xpc_activity_register("two", criteria, ^(xpc_activity_t activity) {
+      note(s, activity);
+      CHECK(xpc_activity_set_state(activity, XPC_ACTIVITY_STATE_DONE));
+      xpc_activity_register("two", criteria, ^(xpc_activity_t next) {
+        note(s, next);
+        left(s);
+      });
+      usleep(100000);
+      CHECK_INT(calls(s), 1);
+      left(s);
+    });
+    EVENTUALLY(calls(s) == 2 && state_of("two") == -ENOENT);
+    EVENTUALLY(blocks_live() == 0);
+    /* And one that is unregistered while its handler works. */
+    xpc_activity_register("two", criteria, ^(xpc_activity_t activity) {
+      note(s, activity);
+      xpc_activity_unregister("two");
+      xpc_activity_register("two", criteria, ^(xpc_activity_t next) {
+        note(s, next);
+        left(s);
+      });
+      usleep(100000);
+      CHECK_INT(calls(s), 3);
+      left(s);
+    });
+    EVENTUALLY(calls(s) == 4 && state_of("two") == -ENOENT);
+    xpc_release(criteria);
+    finish();
+}
+
 static void test_shutdown(void)
 {
     __block struct seen seen = {0};
@@ -538,17 +576,18 @@ static void test_wrong(void)
 static void test_nobody(void)
 {
     __block struct seen seen = {0};
+    __block struct seen other = {0};
     struct seen *s = &seen;
+    struct seen *o = &other;
     xpc_object_t criteria = criteria_of(0, 1000);
     xpc_object_t now = criteria_of(0, 0);
-    xpc_activity_handler_t handler = ^(xpc_activity_t activity) {
-      note(s, activity);
-      left(s);
-    };
     unsigned before;
 
     side_begin();
-    xpc_activity_register("a", criteria, handler);
+    xpc_activity_register("a", criteria, ^(xpc_activity_t activity) {
+      note(s, activity);
+      left(s);
+    });
     EVENTUALLY(side_waiting() == 1);
     __atomic_store_n(&cut, true, __ATOMIC_RELAXED);
     /* Its answer goes to a thread that finds nobody afterwards. */
@@ -557,8 +596,13 @@ static void test_nobody(void)
     EVENTUALLY(__atomic_load_n(&pauses, __ATOMIC_RELAXED) >= before + 20);
     usleep(20000);
     __atomic_store_n(&cut, false, __ATOMIC_RELAXED);
-    xpc_activity_register("b", now, handler);
-    EVENTUALLY(state_of("b") == -ENOENT && calls(s) >= 1);
+    /* Both are due, and may run at the same time. */
+    xpc_activity_register("b", now, ^(xpc_activity_t activity) {
+      note(o, activity);
+      left(o);
+    });
+    EVENTUALLY(state_of("b") == -ENOENT && calls(o) == 1);
+    EVENTUALLY(state_of("a") == -ENOENT && calls(s) == 1);
     xpc_activity_unregister("a");
     xpc_release(criteria);
     xpc_release(now);
@@ -876,6 +920,7 @@ int main(void)
     test_defer();
     test_check_in();
     test_again();
+    test_replaced();
     test_shutdown();
     test_lost();
     test_wrong();
