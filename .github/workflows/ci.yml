@@ -242,6 +242,7 @@ jobs:
             Tests/boot/smoke-apfs.sh
             Tests/boot/smoke-disk.sh
             Tests/boot/smoke-network.sh
+            Tests/boot/smoke-display.sh
             Tests/boot/smoke-userland.sh
             SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
             Tests/boot/smoke-launchd.sh

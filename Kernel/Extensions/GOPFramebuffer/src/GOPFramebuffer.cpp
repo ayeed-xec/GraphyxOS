@@ -227,3 +227,17 @@ IOReturn GOPFramebuffer::callPlatformFunction(const OSSymbol *name, bool wait, v
         getPlatform()->setConsoleInfo(NULL, kPEAcquireScreen);
     return kIOReturnSuccess;
 }
+
+/* What Kernel/kext.sh names in the module's kmod_info. */
+extern "C" kern_return_t GOPFramebuffer_start(struct kmod_info *, void *);
+extern "C" kern_return_t GOPFramebuffer_stop(struct kmod_info *, void *);
+
+extern "C" kern_return_t GOPFramebuffer_start(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}
+
+extern "C" kern_return_t GOPFramebuffer_stop(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}

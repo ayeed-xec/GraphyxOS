@@ -8446,13 +8446,17 @@ the display of the machines that run us now.
 another one. `IOFramebufferSwap.h` in our support component defines the missing part: a third
 type of connection to an `IOFramebuffer`, beside Apple's server and shared types.
 
-- `getInfo` gives the size, the row length, the pixel format, the number of buffers, whether a
-  swap can tear, and a generation that changes with every mode.
+- `getInfo` gives the size, the row length, the pixel format, the number of buffers, the one on
+  the screen, and a generation that changes with every mode.
 - Memory type *n* is buffer *n*. The client maps it cached: the device reads through the caches.
 - `present(buffer, generation, rectangles)` sends the changed rectangles of a buffer that is not
   on the screen, then shows it, and answers through a port when the device has done both, with
   the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
-  buffer that is on the screen is refused.
+  buffer that is on the screen is refused. The first time a buffer is presented all of it is
+  sent, whatever the rectangles say, because the device has none of it yet.
+- The framebuffer of Apple's server connection is RAM here, too. The family maps every
+  framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
+  a PCI device stays write-combined, and a program asks for that when it maps it.
 - One connection at a time, for a process with the right to be an administrator. When it closes
   or its process dies, the console's buffer is shown again.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's

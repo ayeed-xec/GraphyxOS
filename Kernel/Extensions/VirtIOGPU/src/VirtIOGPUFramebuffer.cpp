@@ -1192,3 +1192,17 @@ IOReturn VirtIOGPUFramebuffer::callPlatformFunction(const OSSymbol *name, bool w
         panicShow();
     return kIOReturnSuccess;
 }
+
+/* What Kernel/kext.sh names in the module's kmod_info. */
+extern "C" kern_return_t VirtIOGPU_start(struct kmod_info *, void *);
+extern "C" kern_return_t VirtIOGPU_stop(struct kmod_info *, void *);
+
+extern "C" kern_return_t VirtIOGPU_start(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}
+
+extern "C" kern_return_t VirtIOGPU_stop(struct kmod_info *, void *)
+{
+    return KERN_SUCCESS;
+}
