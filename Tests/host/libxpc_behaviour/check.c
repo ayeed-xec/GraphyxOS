@@ -639,6 +639,39 @@ static struct xpc_serialized wire(xpc_object_t message, uint64_t id, uint16_t fl
     return serialized;
 }
 
+/* The kernel gives a receiver whole pages, so only the payload may be in them. */
+static void test_payload_pages(void)
+{
+    size_t page = (size_t)getpagesize();
+
+    for (size_t size = 1; size < 200000; size = size * 3 + 1) {
+        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+        void *bytes = calloc(1, size);
+        struct xpc_serialized out;
+        bool clean = true;
+
+        xpc_dictionary_set_data(message, "d", bytes, size);
+        /* What malloc gives next was not empty. */
+        for (int i = 0; i < 8; i++) {
+            void *dirt = malloc(size * 2);
+
+            memset(dirt, 0xa5, size * 2);
+            free(dirt);
+        }
+        out = wire(message, 0, 0);
+        if (out.length > 4096) {
+            check((uintptr_t)out.data % page == 0, "a large payload begins its page");
+            for (size_t at = out.length; at % page != 0; at++) {
+                clean = clean && out.data[at] == 0;
+            }
+            check(clean, "nothing else is in its last page");
+        }
+        xpc_serialized_dispose(&out);
+        free(bytes);
+        xpc_release(message);
+    }
+}
+
 static void test_hijack(void)
 {
     struct service *service = service_start(true);
@@ -2230,6 +2263,7 @@ static const struct {
     {"client_dies", test_client_dies},
     {"requests_both_ways", test_requests_both_ways},
     {"forward", test_forward},
+    {"payload_pages", test_payload_pages},
     {"hijack", test_hijack},
     {"exec", test_exec},
     {"malformed", test_malformed},
