@@ -17,7 +17,7 @@ static struct ws_message reply(struct program *p, uint16_t type, uint32_t value)
     uint32_t serial = 0;
     struct ws_message answer = {0};
     CHECK(ws_client_request(p->client, type, value, &serial) == WS_OK);
-    UNTIL(ws_client_take_reply(p->client, serial, &answer) || answer.type != 0);
+    UNTIL(ws_client_take_reply(p->client, serial, &answer));
     return answer;
 }
 
