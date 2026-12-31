@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// The window server (Docs/design/WINDOWSERVER.md): SkyLight's server half with the machine's
+// displays. launchd holds the port of the service, so what programs send while there is no server
+// waits for the next one. All that survives of a server is its epoch file.
+//
+//   WindowServer [directory of the epoch file]
+
+#include <servers/bootstrap.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "epoch.h"
+#include "seal.h"
+#include "ws_port_displays.h"
+
+#define SERVICE "org.graphyx.windowserver"
+#define DIRECTORY "/private/var/run/windowserver"
+#define BACKGROUND 0xFF204060u // until a program draws a desktop
+
+_Static_assert(SEAL_SIZE == WS_WIRE_TOKEN_SIZE, "a seal is a token");
+
+static struct epoch epoch;
+
+// `context` is the displays', as every callback's.
+static void seal_with_epoch(void *context, const uint8_t *bytes, size_t length,
+                            uint8_t out[WS_WIRE_TOKEN_SIZE])
+{
+    (void)context;
+    seal(epoch.key, bytes, length, out);
+}
+
+static _Noreturn void give_up(const char *why)
+{
+    fprintf(stderr, "WindowServer: %s\n", why);
+    exit(EXIT_FAILURE); // launchd starts another one
+}
+
+int main(int count, char **arguments)
+{
+    const char *directory = count > 1 ? arguments[1] : DIRECTORY;
+    mach_port_t service = MACH_PORT_NULL;
+    if (bootstrap_check_in(bootstrap_port, SERVICE, &service) != KERN_SUCCESS)
+        give_up("launchd does not give it the port of " SERVICE);
+    // On disk before the first program hears of it.
+    if (!epoch_next(directory, WS_EPOCH_MAX, &epoch))
+        fprintf(stderr,
+                "WindowServer: %s: the epoch cannot be saved: windows will not outlive "
+                "this server\n",
+                directory);
+    struct ws_port_displays *displays = ws_port_displays_create();
+    if (displays == NULL)
+        give_up("no IOKit, or no memory");
+    const struct ws_port_server_config config = {
+        .server = {.epoch = epoch.number, .background = BACKGROUND, .seal = seal_with_epoch},
+        .service = service,
+    };
+    const struct ws_port_server_host host = ws_port_displays_host(displays);
+    struct ws_port_server *server = ws_port_server_create(&config, &host);
+    if (server == NULL || !ws_port_displays_start(displays, server))
+        give_up("no memory");
+    fprintf(stderr, "WindowServer: epoch %u, %zu displays\n", epoch.number,
+            ws_port_displays_count(displays));
+    for (;;) {
+        ws_port_server_turn(server, true);
+        ws_port_displays_settle(displays);
+    }
+}
