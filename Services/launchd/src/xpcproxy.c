@@ -495,12 +495,12 @@ static int join_client_session(const struct jobwire_spec *spec)
 
 #define ACCOUNT_VARIABLES 4
 
-struct environment {
+struct program_environment {
     const char **entries; /* then NULL */
     size_t count;
 };
 
-static void set_variable(struct environment *env, const char *entry)
+static void set_variable(struct program_environment *env, const char *entry)
 {
     size_t n = strcspn(entry, "=") + 1;
     size_t i;
@@ -514,7 +514,7 @@ static void set_variable(struct environment *env, const char *entry)
     env->entries[env->count++] = entry;
 }
 
-static void set_value(int fd, struct environment *env, const char *name, const char *value)
+static void set_value(int fd, struct program_environment *env, const char *name, const char *value)
 {
     char *entry;
 
@@ -524,7 +524,7 @@ static void set_value(int fd, struct environment *env, const char *name, const c
     set_variable(env, entry);
 }
 
-static void set_account(int fd, struct environment *env, const struct passwd *account)
+static void set_account(int fd, struct program_environment *env, const struct passwd *account)
 {
     set_value(fd, env, "HOME", account->pw_dir);
     set_value(fd, env, "USER", account->pw_name);
@@ -539,7 +539,7 @@ static void set_account(int fd, struct environment *env, const struct passwd *ac
  */
 static const char *const *become_user(int fd, const struct jobwire_spec *spec)
 {
-    struct environment env = {NULL, 0};
+    struct program_environment env = {NULL, 0};
     const struct passwd *account;
     char *name;
     gid_t gid;
@@ -582,7 +582,7 @@ static const char *const *become_user(int fd, const struct jobwire_spec *spec)
 static const char *const *build_environment(int fd, const struct jobwire_spec *spec,
                                             const struct bundle *bundle)
 {
-    struct environment env = {NULL, 0};
+    struct program_environment env = {NULL, 0};
     const struct passwd *account;
     size_t nbase = 0;
     size_t i;
