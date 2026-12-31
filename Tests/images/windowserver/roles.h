@@ -101,6 +101,8 @@ int victim_main(void); // sends to a kernel object, and must be ended for it
 // The programs of the script, each with its connection, and nothing sent to the control port.
 void programs_connect(void);
 mach_port_t programs_control(void);
+// How they find the service: a send right to keep, or null. When this is NULL they ask process 1.
+extern mach_port_t (*service_find)(void);
 // A server's `seal`. Not a secret: what the tokens are worth is the epoch file's to test.
 void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32]);
 uint32_t names_count(void);

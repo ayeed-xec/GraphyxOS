@@ -14,6 +14,7 @@
 #include "ws_port_client.h"
 #include "ws_port_message.h"
 
+mach_port_t (*service_find)(void);
 static struct role role;
 static struct ws_port_client *clients[PROGRAMS];
 static struct state last;
@@ -22,6 +23,8 @@ static struct state last;
 static mach_port_t find_service(void *context)
 {
     (void)context;
+    if (service_find != NULL)
+        return service_find();
     if (mach_port_mod_refs(mach_task_self(), role.service, MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS)
         return MACH_PORT_NULL;
     return role.service;
@@ -38,7 +41,7 @@ static struct ws_port_client *client_new(void)
 
 void programs_connect(void)
 {
-    if (role.service == MACH_PORT_NULL)
+    if (role.service == MACH_PORT_NULL && service_find == NULL)
         role = role_take(false);
     for (size_t i = 0; i < PROGRAMS; i++) {
         clients[i] = client_new();
