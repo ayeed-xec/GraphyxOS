@@ -253,6 +253,7 @@ static void said(const char *what, uint64_t since)
 static void server_end(void)
 {
     L.wanted = false;
+    L.kill_expected = false; // the kernel, too, kills a program that does what it must not
     CHECK(control_send(L.ports[CONTROL], (struct control){.kind = CONTROL_END}));
     for (int i = 0; i < 2000 && (L.server != 0 || !L.here[SERVICE] || !L.here[CONTROL]); i++)
         pump(5);

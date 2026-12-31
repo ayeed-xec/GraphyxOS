@@ -49,6 +49,8 @@ int display_server_main(void)
 {
     const mach_port_t self = mach_task_self();
     const struct role role = role_take(true);
+    // The first message to a driver makes the system's libraries take rights of their own.
+    ws_port_displays_destroy(ws_port_displays_create());
     names_count();
     const uint32_t before = names_count();
     S.displays = ws_port_displays_create();
