@@ -143,6 +143,9 @@ boot() {
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
+	# The stopper ends a test that stands still, and names what never ended.
+	expect_absent "$log" '^job: stopper still waits for '
+
 	# Boot, the old init job and the simple argument job. The old init's userland
 	# programs are not in this image, however many it lists, so each exec fails
 	# and the old init exits 44; launchd starts it and reports that exit status.
@@ -420,8 +423,7 @@ boot() {
 		'CPU halted$'
 	expect_absent "$log" "${shutdown_faults[@]}" \
 		'job: stopper kill\(1, SIGTERM\) did not fail with EPERM' \
-		'job: stopper has no ' \
-		'job: stopper timeout'
+		'job: stopper has no '
 	local down last
 	down=$(grep -an 'launchd: shutdown: services$' "$log" | cut -d: -f1)
 	last=$(grep -anE 'launchd: .*: started pid [0-9]+$' "$log" | tail -n 1 | cut -d: -f1)

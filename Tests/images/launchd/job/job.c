@@ -229,8 +229,10 @@ static void run_stopper(void)
     };
     char boot_arguments[1024] = "";
     size_t size = sizeof(boot_arguments) - 1;
-    int tries, i;
-    int missing = 1;
+    const int count = (int)(sizeof(wait_for) / sizeof(wait_for[0]));
+    int missing = count;
+    int quiet = 0;
+    int i;
 
     if (sysctlbyname("kern.bootargs", boot_arguments, &size, NULL, 0) == 0 &&
         strstr(boot_arguments, "launchd-restarts=1") != NULL) {
@@ -238,22 +240,29 @@ static void run_stopper(void)
         return;
     }
 
-    /* The clients of the XPC services take most of this time in the emulator. */
-    for (tries = 0; tries < 9000 && !marker_exists("xpc-failed"); tries++) {
+    /* A slow machine may take long for the whole. But when no part has ended for ten minutes,
+     * the test stands still: say which parts are missing, and end the machine all the same. */
+    while (missing != 0 && quiet < 6000 && !marker_exists("xpc-failed")) {
+        int before = missing;
+
         missing = 0;
-        for (i = 0; i < (int)(sizeof(wait_for) / sizeof(wait_for[0])); i++) {
+        for (i = 0; i < count; i++) {
+            missing += marker_exists(wait_for[i]) ? 0 : 1;
+        }
+        quiet = missing < before ? 0 : quiet + 1;
+        if (missing != 0) {
+            usleep(100000);
+        }
+    }
+    if (missing != 0 && !marker_exists("xpc-failed")) {
+        for (i = 0; i < count; i++) {
             if (!marker_exists(wait_for[i])) {
-                missing = 1;
+                printf("job: stopper still waits for %s\n", wait_for[i]);
             }
         }
-        if (!missing) {
-            break;
-        }
-        usleep(100000);
-    }
-    if (missing && !marker_exists("xpc-failed")) {
-        printf("job: stopper timeout\n");
         fflush(stdout);
+        execl("/sbin/shutdown", "shutdown", "-h", "now", NULL);
+        printf("job: stopper has no shutdown: %d\n", errno);
     }
     else {
         sleep(3);
