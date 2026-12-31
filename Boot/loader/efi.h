@@ -285,6 +285,12 @@ struct efi_graphics_output_protocol {
     struct efi_graphics_output_mode *mode;
 };
 
+// UEFI 2.10, 12.9.2: the EDID the firmware uses for the display.
+struct efi_edid_active_protocol {
+    uint32_t size_of_edid;
+    uint8_t *edid;
+};
+
 // UEFI 2.10, 37.5: EFI_RNG_PROTOCOL. A null algorithm asks for the firmware's
 // default generator.
 struct efi_rng_protocol {
@@ -317,5 +323,9 @@ static const uint8_t EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID[16] = {
 
 static const uint8_t EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID[16] = {
     0xde, 0xa9, 0x42, 0x90, 0xdc, 0x23, 0x38, 0x4a, 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a};
+
+// bd8c1056-9f36-44ec-92a8-a6337f817986
+static const uint8_t EFI_EDID_ACTIVE_PROTOCOL_GUID[16] = {
+    0x56, 0x10, 0x8c, 0xbd, 0x36, 0x9f, 0xec, 0x44, 0x92, 0xa8, 0xa6, 0x33, 0x7f, 0x81, 0x79, 0x86};
 
 #endif

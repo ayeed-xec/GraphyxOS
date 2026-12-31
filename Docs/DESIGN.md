@@ -118,6 +118,10 @@ graphyx/
 │       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
 │       ├── IONetworkingFamily/   Apple's, APSL, pinned: IONetworkController, IOEthernetController (ADR-380)
 │       ├── IO82574L/              Intel 82574L ethernet controller, ours (ADR-380)
+│       ├── IOGraphicsFamily/     Apple's, APSL, pinned: framebuffers and displays (ADR-610);
+│       │                         IOGraphicsFamily-support, what it lacks, ours
+│       ├── GOPFramebuffer/       the framebuffer the firmware left, ours (ADR-613)
+│       ├── VirtIOGPU/            virtio-gpu, modes and swaps, ours (ADR-614)
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)

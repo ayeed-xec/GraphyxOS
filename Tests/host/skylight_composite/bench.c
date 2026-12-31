@@ -68,8 +68,8 @@ static void bench_scene_runs(const char *name, const struct ws_image *target,
     for (unsigned i = 0; i < runs; i++) {
         stats = (struct ws_composite_stats){0, 0};
         double start = now_ms();
-        enum ws_status status =
-            ws_composite(target, display, scale, layers, layer_count, &region, background, &stats);
+        enum ws_status status = ws_composite(target, display, scale, layers, layer_count, &region,
+                                             background, &stats, NULL);
         double end = now_ms();
         if (status != WS_OK)
             failed = true;

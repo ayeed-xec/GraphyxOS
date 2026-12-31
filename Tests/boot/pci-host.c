@@ -156,6 +156,12 @@ int main(void)
     host.bus_end = 255;
     pci_add_window(&host, PCI_SPACE_MEM32, 0xc0000000, 0xc0000000, 0x1000);
     check(pci_host_node(&dt, root, &host) == 0, "the node is added");
+    pci_add_window(&host, PCI_SPACE_IO, 0, 0x3eff0000, 0x10000);
+    check(pci_host_has(&host, 0xc0000000) && pci_host_has(&host, 0xc0000fff),
+          "an address in a memory window is the bridge's");
+    check(!pci_host_has(&host, 0xbfffffff) && !pci_host_has(&host, 0xc0001000) &&
+              !pci_host_has(&host, 0x3eff0000),
+          "one beside it, or in an I/O window, is not");
     uint32_t size = dt_size(&dt);
     uint8_t *tree = malloc(size);
     int named = 0;

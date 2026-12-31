@@ -250,7 +250,8 @@ jobs:
             Tests/boot/smoke-disk.sh
             APFS_IMAGES=build/apfs-images Tests/boot/smoke-apfs-write.sh
             Tests/boot/smoke-network.sh
-            for smoke in apfs disk network launchd; do
+            Tests/boot/smoke-display.sh
+            for smoke in apfs disk network display launchd; do
               BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
             done
             Tests/boot/smoke-userland.sh

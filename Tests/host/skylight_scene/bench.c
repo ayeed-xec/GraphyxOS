@@ -19,6 +19,7 @@
 
 // The scene and region objects are compiled here so the benchmark can read the
 // collected damage count as the review did.
+#include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"
 
@@ -213,6 +214,7 @@ static void bench_visibility(void)
     ws_window_id id = 0;
     bool vis = false;
     double start = now_ms();
+    ws_scene_update_visibility(s);
     while (ws_scene_next_visibility(s, &id, &vis))
         reports++;
     double end = now_ms();

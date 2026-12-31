@@ -3,4 +3,4 @@
 name = "skylight_wire"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_wire: 4383 checks, 0 failed"
+expect = "skylight_wire: 5431 checks, 0 failed"

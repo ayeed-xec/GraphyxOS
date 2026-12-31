@@ -443,3 +443,13 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     bad |= dt_string(dt, product, "product-name", "VIRTBOARD");
     return bad ? -1 : 0;
 }
+
+int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base)
+{
+    const uint64_t reg[2] = {base, ADT_PANIC_LOG_SIZE};
+    int node = dt_node(dt, root, "pram");
+
+    if (node < 0 || dt_prop(dt, node, "reg", reg, sizeof(reg)) != 0)
+        return -1;
+    return dt_u32(dt, chosen, "embedded-panic-log-size", ADT_PANIC_LOG_SIZE);
+}

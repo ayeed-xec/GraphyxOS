@@ -361,7 +361,8 @@ build_apfs() {
 }
 
 # The disk (ADR-201): Apple's PCI and storage families, and on them our host bridge
-# and NVMe controller. Kexts that name a family's classes build with its headers.
+# and NVMe controller; the network (ADR-380) and the display (ADR-610) alike. Kexts
+# that name a family's classes build with its headers.
 build_families() {
     families=$(mktemp -d "$out_base/families.XXXXXX")/$arch
     FORGE="$FORGE" bash Kernel/families.sh --arch "$arch" \
@@ -392,10 +393,13 @@ build_disk() {
     family_kext ECAMHostBridge
     family_kext IONVMeFamily
     family_kext IO82574L
+    family_kext GOPFramebuffer
+    family_kext VirtIOGPU
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
-        "$boot_out/IO82574L.kext")
+        "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
+        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -482,8 +486,30 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
-# tcsign refuses a list that names one cdhash twice, and the userland and
-# launchd images share dyld and the system libraries, so each hash both carry
+# The root of Tests/boot/smoke-display.sh: a program that draws (ADR-616).
+build_display() {
+    local report root hash _
+    report=$("$FORGE" image -t "$arch-graphyx" display 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    root=${report##* Mach-O files, }
+    root=${root%/root.img}
+    [ -f "$root/root.img" ] || {
+        echo "error: forge image wrote no display image for $arch" >&2
+        exit 1
+    }
+    display_cdhashes=()
+    while read -r hash _; do
+        display_cdhashes+=("$hash")
+    done <"$root/cdhashes"
+    cp "$root/root.img" "$boot_out/display.img"
+}
+
+# tcsign refuses a list that names one cdhash twice, and the userland, launchd
+# and display images share dyld and the system libraries, so each hash both carry
 # is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
 trustcache_args() {
     local hash
@@ -628,9 +654,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
+        build_display
         build_objc_suite
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -750,9 +777,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
+        build_display
         build_objc_suite
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
