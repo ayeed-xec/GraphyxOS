@@ -3,128 +3,10 @@
 
 #include "programs.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 struct program P[PROGRAMS];
-struct trouble trouble;
-size_t carried;
-
-static void *checked(void *memory)
-{
-    if (memory == NULL)
-        abort();
-    return memory;
-}
-
-// ---- wires ----
-
-static void wire_put(struct wire *wire, const void *bytes, size_t length, void *memory)
-{
-    if (wire->first + wire->count == wire->capacity) {
-        wire->capacity = wire->capacity == 0 ? 64 : wire->capacity * 2;
-        wire->messages = checked(realloc(wire->messages, wire->capacity * sizeof *wire->messages));
-    }
-    struct wire_message *message = &wire->messages[wire->first + wire->count++];
-    message->bytes = checked(malloc(length));
-    memcpy(message->bytes, bytes, length);
-    message->length = length;
-    message->memory = memory;
-}
-
-static struct wire_message wire_take(struct wire *wire)
-{
-    struct wire_message message = wire->messages[wire->first++];
-    if (--wire->count == 0)
-        wire->first = 0;
-    return message;
-}
-
-static void wire_cut(struct wire *wire)
-{
-    while (wire->count > 0)
-        free(wire_take(wire).bytes);
-}
-
-static bool client_send(void *context, const void *bytes, size_t length, void *memory)
-{
-    struct program *p = context;
-    wire_put(&p->out, bytes, length, memory);
-    return true;
-}
-
-static void client_forget(void *context, void *memory)
-{
-    struct program *p = context;
-    (void)memory;
-    p->forgotten++;
-}
-
-static void server_wire(void *context, const void *bytes, size_t length)
-{
-    struct program *p = context;
-    wire_put(&p->in, bytes, length, NULL);
-}
-
-static void nobody(void *context, const void *bytes, size_t length)
-{
-    (void)context;
-    (void)bytes;
-    (void)length;
-}
-
-// ---- connections ----
-
-static void program_connect(struct program *p)
-{
-    p->peer = peer_connect(p->pid);
-    p->peer->wire = server_wire;
-    p->peer->wire_context = p;
-    CHECK(ws_client_connected(p->client) == WS_OK);
-}
-
-static void program_break(struct program *p)
-{
-    wire_cut(&p->out);
-    wire_cut(&p->in);
-    ws_client_lost(p->client);
-    CHECK(ws_client_state(p->client) == WS_CLIENT_OFFLINE);
-}
-
-static void server_dies(void)
-{
-    for (size_t i = 0; i < PROGRAMS; i++)
-        program_break(&P[i]);
-    machine_restart();
-    for (size_t i = 0; i < PROGRAMS; i++)
-        program_connect(&P[i]);
-}
-
-static struct peer *stale; // the peer that the next HELLO of its program ends
-
-static void trouble_come(void)
-{
-    struct program *p = &P[carried % PROGRAMS];
-    bool now = carried == trouble.at || (trouble.fault == FAULT_TWICE && carried == trouble.also);
-    if (!now)
-        return;
-    switch (trouble.fault) {
-    case FAULT_SERVER_DIES:
-    case FAULT_TWICE:
-        server_dies();
-        break;
-    case FAULT_CONNECTION_BREAKS:
-        program_break(p);
-        peer_disconnect(p->peer);
-        program_connect(p);
-        break;
-    case FAULT_CONNECTION_STALE:
-        program_break(p);
-        stale = p->peer;
-        stale->wire = nobody;
-        program_connect(p);
-        break;
-    default:
-        break;
-    }
-}
 
 // ---- what a program reads ----
 
@@ -173,7 +55,7 @@ static void event_note(struct program *p, const struct ws_event *event)
     }
 }
 
-static void program_read(struct program *p)
+void program_read(struct program *p)
 {
     struct ws_message message;
     while (ws_client_next_notice(p->client, &message)) {
@@ -187,43 +69,6 @@ static void program_read(struct program *p)
         else if (message.type == WS_MSG_SURFACE_RELEASED)
             CHECK(ws_client_surface_free(p->client, message.u.surface.surface));
     }
-}
-
-void carry(void)
-{
-    bool moved = true;
-    while (moved) {
-        moved = false;
-        for (size_t i = 0; i < 2 * PROGRAMS; i++) {
-            struct program *p = &P[i / 2];
-            struct wire *wire = i % 2 == 0 ? &p->out : &p->in;
-            if (wire->count == 0)
-                continue;
-            moved = true;
-            carried++;
-            trouble_come();
-            if (wire->count == 0) // it was lost
-                continue;
-            struct wire_message message = wire_take(wire);
-            if (i % 2 == 0) {
-                CHECK(peer_submit(p->peer, message.bytes, message.length, message.memory) == WS_OK);
-                if (stale != NULL && stale != p->peer && stale->pid == p->pid) {
-                    peer_disconnect(stale); // the server did it already, for the HELLO said so
-                    stale = NULL;
-                }
-            }
-            else {
-                enum ws_client_state before = ws_client_state(p->client);
-                CHECK(ws_client_receive(p->client, message.bytes, message.length) == WS_OK);
-                if (before != WS_CLIENT_READY && ws_client_state(p->client) == WS_CLIENT_READY)
-                    p->restores++;
-                program_read(p);
-            }
-            free(message.bytes);
-        }
-    }
-    for (size_t i = 0; i < PROGRAMS; i++)
-        program_read(&P[i]);
 }
 
 bool all_ready(void)
@@ -244,39 +89,19 @@ bool all_ended(void)
     return true;
 }
 
-void programs_start(void)
+void programs_forget(void)
 {
-    machine_start(EPOCH);
-    carried = 0;
-    stale = NULL;
+    for (size_t i = 0; i < PROGRAMS; i++)
+        free(P[i].commits);
     memset(P, 0, sizeof P);
-    for (size_t i = 0; i < PROGRAMS; i++) {
-        struct ws_client_host host = {&P[i], client_send, client_forget};
-        P[i].pid = 100 + (uint32_t)i;
-        P[i].client = checked(ws_client_create(&host));
-        program_connect(&P[i]);
-    }
 }
 
-void programs_stop(void)
+uint64_t picture_sum(const uint32_t *pixels, size_t count)
 {
-    machine_stop();
-    for (size_t i = 0; i < PROGRAMS; i++) {
-        struct program *p = &P[i];
-        size_t kept = 0;
-        for (size_t k = 0; k < PROGRAM_SURFACES; k++)
-            kept += p->surfaces[k].number != 0;
-        size_t before = p->forgotten;
-        ws_client_destroy(p->client);
-        CHECK(p->forgotten == before + kept);
-        for (size_t k = 0; k < PROGRAM_SURFACES; k++)
-            free(p->surfaces[k].pixels);
-        wire_cut(&p->out);
-        wire_cut(&p->in);
-        free(p->out.messages);
-        free(p->in.messages);
-        free(p->commits);
-    }
+    uint64_t sum = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < count; i++)
+        sum = (sum ^ pixels[i]) * UINT64_C(1099511628211);
+    return sum;
 }
 
 // ---- what a program does ----
@@ -303,10 +128,10 @@ struct program_surface *program_surface(struct program *p, uint32_t width, uint3
     struct program_surface *surface = p->surfaces;
     while (surface->number != 0)
         surface++;
-    free(surface->pixels);
+    memory_free(surface->memory);
     *surface = (struct program_surface){.width = width, .height = height};
-    surface->pixels = checked(calloc((size_t)width * height, 4));
-    CHECK(ws_client_add_surface(p->client, surface->pixels, width, height, width * 4,
+    surface->memory = memory_new((size_t)width * height * 4, &surface->pixels);
+    CHECK(ws_client_add_surface(p->client, surface->memory, width, height, width * 4,
                                 &surface->number) == WS_OK);
     return surface;
 }
@@ -332,7 +157,9 @@ void program_commit(struct program *p)
         return;
     if (p->commit_count == p->commit_capacity) {
         p->commit_capacity = p->commit_capacity == 0 ? 64 : p->commit_capacity * 2;
-        p->commits = checked(realloc(p->commits, p->commit_capacity * sizeof *p->commits));
+        p->commits = realloc(p->commits, p->commit_capacity * sizeof *p->commits);
+        if (p->commits == NULL)
+            abort();
     }
     p->commits[p->commit_count++] = serial;
 }
