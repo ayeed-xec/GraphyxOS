@@ -902,6 +902,13 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
                                             COALITION_TASKROLE_NONE);
     }
+    if (r == 0 && req->bootstrap_port != 0) {
+        uint32_t port = mach_domain_port_name(req->bootstrap_port);
+
+        r = port == MACH_PORT_NULL
+                ? ESRCH
+                : posix_spawnattr_setspecialport_np(&attr, port, TASK_BOOTSTRAP_PORT);
+    }
     if (r == 0) {
         r = posix_spawnattr_setflags(&attr, flags);
     }
@@ -1143,6 +1150,9 @@ static struct platform platform = {
     .set_pgid = posix_set_pgid,
     .sysctl_initproc_spawned = posix_sysctl_initproc_spawned,
     .bootstrap_port_create = mach_port_create,
+    .domain_port_create = mach_domain_port_create,
+    .control_attach = mach_control_attach,
+    .control_reply = mach_control_reply,
     .bootstrap_port_notify_create = mach_port_notify_create,
     .bootstrap_port_arm_check_in = mach_port_arm_check_in,
     .bootstrap_port_arm_dead_name = mach_port_arm_dead_name,

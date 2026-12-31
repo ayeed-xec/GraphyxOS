@@ -695,9 +695,14 @@ bootstrap port with a send-once reply port, as `xpc_pipe_routine` does. Its mess
 domain that short targets mean, and the reply never waits for anybody: it goes to a
 send-once right with a time-out of 0, and when it cannot be sent it is dropped.
 
+The payload of a request is always inside the message, whatever its size, and a request that
+is complex is dropped. Memory that came out of line is read through its sender's pager, so a
+file on a slow disk, or one that was cut short, could make launchd wait or fault. The payload
+of a reply is out of line, as libxpc expects.
+
 | Limit | Value | Over it |
 | --- | --- | --- |
-| request | 1 MB and 64 KB for the frame, 16 levels, 8192 values | destroyed; `EMSGSIZE` when the header could be read |
+| request | 1 MB and 64 KB for the frame, 16 levels, 8192 values | `EMSGSIZE`; a message that is over the whole limit is dropped by the kernel, with its reply right |
 | reply | 1 MB | `truncated` is true and the list ends at a whole entry |
 | requests in one turn of the loop | 16 | the next turn |
 | requests that wait for an event | 256, 16 for one uid but root | `EAGAIN` |
@@ -814,6 +819,10 @@ the bootstrap port.
 | a job without `LimitLoadToSessionType` in `user/<uid>`; what `print` says of a domain's type | R97 |
 | `disable` of a running job, `enable` of an unknown label, format and mode of the state files | R98 |
 | `kickstart` of a disabled, a running and a throttled job; when `bootout` returns | R99 |
+
+A job gets the variables set in its own domain with `setenv`, after launchd's own and before
+its `EnvironmentVariables`. Those of a parent domain are not passed on: `launchctl(1)` says
+that `setenv` is for the caller's context.
 
 ## Service state machine
 

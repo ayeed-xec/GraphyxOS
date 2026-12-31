@@ -16,6 +16,9 @@
 
 struct runtime;
 
+/* What the message's header has in msgh_id: that of libxpc's messages. */
+#define CONTROL_MESSAGE_ID 0x58504331
+
 /* A send-once right that the Mach layer holds for one request. */
 typedef uint64_t control_reply_t;
 
@@ -25,7 +28,7 @@ struct control_request {
     uint32_t token[8]; /* the audit token */
     uid_t euid;        /* from it */
     pid_t pid;
-    uint64_t scope;        /* of the bootstrap port it came on; 0 is the system's */
+    uint64_t scope;        /* of the domain whose bootstrap port it came on; 0: the system */
     control_reply_t reply; /* control.c sends exactly one reply with it, or drops it */
 };
 

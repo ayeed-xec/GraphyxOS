@@ -36,7 +36,7 @@ NDR_record_t NDR_record = {0};
 
 #define MK_MAX_PORTS 128
 #define MK_MAX_ENTRIES 1024
-#define MK_MAX_MSG_BYTES (512u * 1024u)
+#define MK_MAX_MSG_BYTES (4096u * 1024u)
 #define MK_MAX_DESCRIPTORS 16u
 #define MK_QLIMIT 5 /* MACH_PORT_QLIMIT_DEFAULT */
 
@@ -231,6 +231,9 @@ static void msg_destroy_rights(struct mk_msg *m)
 
             if (d->type == MACH_MSG_PORT_DESCRIPTOR) {
                 destroy_right(lents, d->name, d->disposition);
+            }
+            else if (d->type == MACH_MSG_OOL_DESCRIPTOR) {
+                free(((mach_msg_ool_descriptor_t *)(void *)d)->address);
             }
         }
     }
@@ -864,8 +867,12 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         }
         descs = (mach_msg_port_descriptor_t *)(void *)(body + 1);
         for (int i = 0; i < n; i++) {
-            struct mk_entry *de = tab_name(lents, descs[i].name);
+            struct mk_entry *de;
 
+            if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR) {
+                continue;
+            }
+            de = tab_name(lents, descs[i].name);
             if (de == NULL) {
                 return MACH_SEND_INVALID_DEST;
             }
@@ -937,9 +944,23 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         }
     }
     for (int i = 0; i < n; i++) {
-        struct mk_entry *de = tab_name(lents, descs[i].name);
-        int port = de->port;
-        struct mk_entry *ce = tab_get(cents, &next_cname, port, 0);
+        struct mk_entry *de;
+        struct mk_entry *ce;
+
+        if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR) {
+            /* The receiver has a copy of its own, and frees it. */
+            mach_msg_ool_descriptor_t *ool = (mach_msg_ool_descriptor_t *)(void *)&descs[i];
+            void *copy = malloc(ool->size);
+
+            if (copy == NULL) {
+                abort();
+            }
+            memcpy(copy, ool->address, ool->size);
+            ool->address = copy;
+            continue;
+        }
+        de = tab_name(lents, descs[i].name);
+        ce = tab_get(cents, &next_cname, de->port, 0);
 
         switch (descs[i].disposition) {
         case MACH_MSG_TYPE_MOVE_SEND:

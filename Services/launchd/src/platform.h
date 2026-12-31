@@ -56,6 +56,7 @@ struct dir_entry {
 };
 
 struct endpoint_domain;
+struct control_request;
 
 /* Why xpcproxy could not start a job. */
 struct spawn_failure {
@@ -146,6 +147,11 @@ struct platform {
      */
     int (*bootstrap_port_create)(void *ctx, const char *name, uint64_t guard,
                                  bootstrap_port_t *service_port, bootstrap_port_t *notify_port);
+    /*
+     * The bootstrap port of another domain than the system's; its scope comes back
+     * with every request on it. bootstrap_port_release ends it.
+     */
+    int (*domain_port_create)(void *ctx, const char *name, uint64_t scope, bootstrap_port_t *port);
     /* A notification-only port for a registered name's dead-name request. */
     int (*bootstrap_port_notify_create)(void *ctx, uint64_t guard, bootstrap_port_t *notify_port);
     /*
@@ -193,6 +199,10 @@ struct platform {
      * it. NULL bytes: there is no answer. The bytes are copied.
      */
     void (*control_reply)(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
+    /* Who gets the control requests from now on; NULL: nobody, they are dropped. */
+    void (*control_attach)(void *ctx,
+                           void (*handle)(void *handler, const struct control_request *request),
+                           void *handler);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

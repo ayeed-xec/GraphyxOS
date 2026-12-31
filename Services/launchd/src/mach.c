@@ -30,9 +30,12 @@
 
 #include "bootstrap_protocol.h"
 #include "bootstrap_protocolServer.h"
+#include "control.h"
+#include "control_wire.h"
 #include "endpoint.h"
 
 #define MACH_TURN_MESSAGES 32
+#define MACH_TURN_CONTROL 16
 #define MACH_MAX_SLOTS ((1u << 20) - 1u)
 #define MACH_SERVICE_DOMAIN_SYSTEM 0
 #define MACH_SERVICE_DOMAIN_PORT 7
@@ -80,6 +83,7 @@ struct slot {
     uint32_t root;   /* owning root token for NOTIFY and SEND */
     uint32_t notify; /* notification token of a service port */
     uint32_t ext_sends;
+    uint64_t scope; /* BOOTSTRAP: whose port it is; 0 is the system domain */
     uint64_t guard;
     mach_port_name_t name; /* receive right, or send right for REGISTERED */
     /*
@@ -107,7 +111,8 @@ static struct {
     int kq;
     struct endpoint_domain *domain;
     struct log *log;
-    bootstrap_port_t bootstrap_token;
+    void (*control)(void *handler, const struct control_request *request);
+    void *control_handler;
     struct slot *slots;
     size_t nslots;
     size_t capslots;
@@ -124,13 +129,15 @@ static struct {
     pid_t pid;
     uid_t euid;
     uint32_t token[8];
+    uint64_t scope; /* of the domain port it came on */
     bootstrap_port_t pending_check_in;
     bootstrap_port_t pending_send;
 } cur;
 
+/* The pages a big control request touched stay; no message is ever larger. */
 static union {
     mach_msg_header_t head;
-    char bytes[65536];
+    char bytes[CONTROL_REQUEST_MAX + 4096];
 } inbox;
 
 static union {
@@ -468,6 +475,7 @@ static int fill_request(struct endpoint_request *req, enum endpoint_routine rout
     req->euid = cur.euid;
     req->kernel = cur.kernel;
     memcpy(req->token, cur.token, sizeof(req->token));
+    req->domain = cur.scope;
     req->name = name;
     req->flags = flags;
     req->has_port = has_port;
@@ -599,34 +607,10 @@ kern_return_t bootstrap_handle_look_up_bundle(mach_port_t bootstrap, mach_port_t
 kern_return_t bootstrap_handle_parent(mach_port_t bootstrap, mach_port_t *parent_port)
 {
     struct endpoint_request req;
-    struct endpoint_reply rep;
-    struct slot *s;
-    mach_port_name_t root;
-    mach_port_name_t copy = MACH_PORT_NULL;
-    kern_return_t kr;
-    int error;
 
     (void)bootstrap;
-    if (M.domain == NULL) {
-        return BOOTSTRAP_NOT_PRIVILEGED;
-    }
     fill_request(&req, ENDPOINT_ROUTINE_PARENT, NULL, 0, false, 0, 0, 0, 0, 0);
-    memset(&rep, 0, sizeof(rep));
-    error = endpoint_request(M.domain, &req, &rep);
-    if (error != 0) {
-        return (kern_return_t)error;
-    }
-    root = M.bootstrap_token;
-    s = slot_get(root);
-    if (s == NULL || s->kind != TK_BOOTSTRAP || s->send_name == MACH_PORT_NULL) {
-        return KERN_FAILURE;
-    }
-    kr = port_make_send(s->send_name, MACH_MSG_TYPE_COPY_SEND, &copy);
-    if (kr != KERN_SUCCESS) {
-        return kr;
-    }
-    *parent_port = (mach_port_t)copy;
-    return KERN_SUCCESS;
+    return request_send_right(&req, parent_port);
 }
 
 kern_return_t bootstrap_handle_swap_integer(mach_port_t bootstrap, int in_key, int out_key,
@@ -846,10 +830,53 @@ static void reclaim_check_in_reply(uint32_t token, mach_msg_header_t *reply)
     desc->name = MACH_PORT_NULL;
 }
 
-static void drain_bootstrap(void)
+/*
+ * A control request (ADR-412). Its payload is always inside the message: launchd
+ * would read memory that came out of line through the pager of whoever sent it,
+ * and that one may be slow, or fail. False when nobody took the request; then the
+ * message still has all it came with.
+ */
+static bool take_control(mach_msg_header_t *in)
 {
-    for (unsigned turn = 0; turn < MACH_TURN_MESSAGES; turn++) {
-        struct slot *bs = slot_get(M.bootstrap_token);
+    static const size_t body_length_offset = 8; /* Docs/spec/libxpc.md, "Wire format" */
+    static const size_t frame = 24;
+    const unsigned char *payload = (const unsigned char *)(in + 1);
+    struct control_request req;
+    uint32_t body_length;
+
+    if (cur.kernel || (in->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
+        MACH_MSGH_BITS_REMOTE(in->msgh_bits) != MACH_MSG_TYPE_MOVE_SEND_ONCE ||
+        in->msgh_remote_port == MACH_PORT_NULL || in->msgh_remote_port == MACH_PORT_DEAD ||
+        M.control == NULL) {
+        return false;
+    }
+    memset(&req, 0, sizeof(req));
+    req.bytes = payload;
+    req.length = in->msgh_size - sizeof(*in);
+    if (req.length >= frame) {
+        /* What fills the message up to a multiple of 8 is no part of the payload. */
+        memcpy(&body_length, payload + body_length_offset, sizeof(body_length));
+        if (body_length <= req.length - frame && req.length - frame - body_length < 8) {
+            req.length = frame + body_length;
+        }
+    }
+    memcpy(req.token, cur.token, sizeof(req.token));
+    req.euid = cur.euid;
+    req.pid = cur.pid;
+    req.scope = cur.scope;
+    req.reply = in->msgh_remote_port;
+    in->msgh_bits &= ~MACH_MSGH_BITS_REMOTE_MASK;
+    in->msgh_remote_port = MACH_PORT_NULL;
+    M.control(M.control_handler, &req);
+    return true;
+}
+
+static void drain_bootstrap(uint32_t token)
+{
+    unsigned controls = 0;
+
+    for (unsigned turn = 0; turn < MACH_TURN_MESSAGES && controls < MACH_TURN_CONTROL; turn++) {
+        struct slot *bs = slot_get(token);
         mach_msg_header_t *in = &inbox.head;
         mach_msg_audit_trailer_t *tr;
         audit_token_t audit;
@@ -861,6 +888,7 @@ static void drain_bootstrap(void)
         if (bs == NULL || bs->name == MACH_PORT_NULL) {
             return;
         }
+        cur.scope = bs->scope;
         memset(in, 0, sizeof(*in));
         mr = mach_msg(in,
                       MACH_RCV_MSG | MACH_RCV_TIMEOUT |
@@ -901,6 +929,14 @@ static void drain_bootstrap(void)
         cur.pending_check_in = 0;
         cur.pending_send = 0;
 
+        if (in->msgh_id == CONTROL_MESSAGE_ID) {
+            controls++;
+            if (!take_control(in)) {
+                mach_msg_destroy(in);
+            }
+            cur.active = false;
+            continue;
+        }
         expect = expected_request_size(in->msgh_id);
         if (expect < 0) {
             reply_sender_error(in, MIG_BAD_ID);
@@ -1195,7 +1231,7 @@ bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken)
     }
     switch (s->kind) {
     case TK_BOOTSTRAP:
-        drain_bootstrap();
+        drain_bootstrap(token);
         break;
     case TK_NOTIFY:
         drain_notify(s, token);
@@ -1220,7 +1256,6 @@ bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken)
 int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port_t *service_port,
                      bootstrap_port_t *notify_port)
 {
-    (void)ctx;
     mach_port_name_t recv = MACH_PORT_NULL;
     mach_port_name_t send = MACH_PORT_NULL;
     mach_port_name_t notify = MACH_PORT_NULL;
@@ -1235,7 +1270,7 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     if (!M.ready || name == NULL || service_port == NULL || notify_port == NULL) {
         return EINVAL;
     }
-    bootstrap = strcmp(name, "com.apple.xpc.launchd.domain.system") == 0;
+    bootstrap = strcmp(name, SYSTEM_DOMAIN_NAME) == 0;
     if (slots_reserve(2) != 0) {
         return ENOMEM;
     }
@@ -1287,9 +1322,6 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     n->name = notify;
     n->root = stok;
     n->holds_receive = true;
-    if (bootstrap) {
-        M.bootstrap_token = stok;
-    }
     error = kq_watch(s, stok, bootstrap ? KW_DRAIN : KW_FIRST_MESSAGE);
     if (error == 0) {
         error = kq_watch(n, ntok, KW_DRAIN);
@@ -1301,6 +1333,102 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     *service_port = stok;
     *notify_port = ntok;
     return 0;
+}
+
+int mach_domain_port_create(void *ctx, const char *name, uint64_t scope, bootstrap_port_t *port)
+{
+    /* No pointer: the kernel gives it back only to launchd, which finds the port by its token. */
+    uint64_t guard = scope;
+    mach_port_name_t recv;
+    mach_port_name_t send = MACH_PORT_NULL;
+    kern_return_t kr;
+    uint32_t token;
+    struct slot *s;
+    int error;
+
+    (void)ctx;
+    if (!M.ready || name == NULL || port == NULL || scope == 0) {
+        return EINVAL;
+    }
+    if (slots_reserve(1) != 0) {
+        return ENOMEM;
+    }
+    recv = construct_service_port(name, guard, MACH_SERVICE_DOMAIN_PORT);
+    if (recv == MACH_PORT_NULL) {
+        return KERN_FAILURE;
+    }
+    kr = port_make_send(recv, MACH_MSG_TYPE_MAKE_SEND, &send);
+    if (kr != KERN_SUCCESS) {
+        destroy_receive(recv, guard);
+        return (int)kr;
+    }
+    token = slot_alloc(TK_BOOTSTRAP);
+    if (token == 0) {
+        (void)mach_port_deallocate(mach_task_self(), send);
+        destroy_receive(recv, guard);
+        return ENOMEM;
+    }
+    s = slot_get(token);
+    s->guard = guard;
+    s->scope = scope;
+    s->name = recv;
+    s->send_name = send;
+    s->holds_receive = true;
+    name_copy(s->sname, name, sizeof(s->sname));
+    error = kq_watch(s, token, KW_DRAIN);
+    if (error != 0) {
+        mach_port_release(NULL, token);
+        return error;
+    }
+    *port = token;
+    return 0;
+}
+
+uint32_t mach_domain_port_name(bootstrap_port_t port)
+{
+    const struct slot *s = slot_get(port);
+
+    return s != NULL && s->kind == TK_BOOTSTRAP ? s->send_name : MACH_PORT_NULL;
+}
+
+void mach_control_attach(void *ctx,
+                         void (*handle)(void *handler, const struct control_request *request),
+                         void *handler)
+{
+    (void)ctx;
+    M.control = handle;
+    M.control_handler = handler;
+}
+
+void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+{
+    struct {
+        mach_msg_header_t head;
+        mach_msg_body_t body;
+        mach_msg_ool_descriptor_t payload;
+    } out;
+    mach_port_name_t remote = (mach_port_name_t)reply;
+
+    (void)ctx;
+    if (remote == MACH_PORT_NULL || remote == MACH_PORT_DEAD) {
+        return;
+    }
+    if (bytes == NULL) {
+        /* The kernel tells the client that its reply will not come. */
+        (void)mach_port_deallocate(mach_task_self(), remote);
+        return;
+    }
+    memset(&out, 0, sizeof(out));
+    out.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
+    out.head.msgh_size = (mach_msg_size_t)sizeof(out);
+    out.head.msgh_remote_port = remote;
+    out.head.msgh_id = CONTROL_MESSAGE_ID;
+    out.body.msgh_descriptor_count = 1;
+    out.payload.address = (void *)(uintptr_t)bytes;
+    out.payload.size = (mach_msg_size_t)length;
+    out.payload.copy = MACH_MSG_VIRTUAL_COPY;
+    out.payload.type = MACH_MSG_OOL_DESCRIPTOR;
+    (void)send_reply(&out.head);
 }
 
 int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)
@@ -1498,9 +1626,6 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
         if (ntok != 0) {
             mach_port_notify_release(ctx, ntok);
         }
-        if (port == M.bootstrap_token) {
-            M.bootstrap_token = 0;
-        }
         kq_unwatch(s);
         if (s->name != MACH_PORT_NULL) {
             destroy_receive(s->name, s->guard);
@@ -1508,7 +1633,7 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
             s->holds_receive = false;
         }
         if (s->send_name != MACH_PORT_NULL) {
-            if (s->kind == TK_BOOTSTRAP) {
+            if (s->kind == TK_BOOTSTRAP && s->scope == 0) {
                 (void)task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, MACH_PORT_NULL);
             }
             (void)mach_port_deallocate(mach_task_self(), s->send_name);

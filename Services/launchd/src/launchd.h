@@ -228,6 +228,7 @@ struct spawn_request {
     char **argv; /* borrowed from the definition */
     char **envp; /* owned by the request */
     const char *program;
+    uint32_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
     const char *working_directory;
     const char *root_directory;
     bool umask_set;

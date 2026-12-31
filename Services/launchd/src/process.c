@@ -371,7 +371,11 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
 
 void process_attach(struct runtime *rt)
 {
-    const struct endpoint_clients clients = {rt, scope_of, look_up_bundle};
+    const struct endpoint_clients clients = {
+        .ctx = rt,
+        .scope_of = scope_of,
+        .look_up_bundle = look_up_bundle,
+    };
 
     if (rt->platform->client_watch != NULL) {
         endpoint_set_clients(rt->endpoints, &clients);

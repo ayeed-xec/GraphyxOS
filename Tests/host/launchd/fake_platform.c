@@ -601,6 +601,25 @@ static int fake_port_create(void *ctx, const char *name, uint64_t guard,
     return 0;
 }
 
+static int fake_domain_port_create(void *ctx, const char *name, uint64_t scope,
+                                   bootstrap_port_t *port)
+{
+    struct fake_platform *f = ctx;
+    struct fake_port *domain;
+
+    if (f->fail_port_at > 0 && --f->fail_port_at == 0) {
+        return ENOMEM;
+    }
+    domain = port_alloc(f, FAKE_PORT_SERVICE);
+    if (domain == NULL) {
+        return ENOMEM;
+    }
+    copy_str(domain->name, sizeof(domain->name), name);
+    domain->guard = scope;
+    *port = port_token(f, domain);
+    return 0;
+}
+
 static int fake_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)
 {
     struct fake_platform *f = ctx;
@@ -1116,6 +1135,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.exit = fake_exit;
     f->p.environ = fake_environ;
     f->p.bootstrap_port_create = fake_port_create;
+    f->p.domain_port_create = fake_domain_port_create;
     f->p.bootstrap_port_notify_create = fake_port_notify_create;
     f->p.bootstrap_port_arm_check_in = fake_port_arm_check_in;
     f->p.bootstrap_port_arm_dead_name = fake_port_arm_dead_name;

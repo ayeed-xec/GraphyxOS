@@ -108,6 +108,7 @@ typedef struct {
 
 #define MACH_MSG_PORT_DESCRIPTOR 0
 #define MACH_MSG_OOL_DESCRIPTOR 1
+#define MACH_MSG_VIRTUAL_COPY 1
 #define MACH_MSG_OOL_PORTS_DESCRIPTOR 2
 #define MACH_MSG_OOL_VOLATILE_DESCRIPTOR 3
 #define MACH_MSG_GUARDED_PORT_DESCRIPTOR 4
@@ -121,16 +122,16 @@ typedef struct {
     unsigned int pad : 16;
 } mach_msg_port_descriptor_t;
 
+#pragma pack(push, 4) /* as in <mach/message.h> */
 typedef struct {
-    mach_vm_address_t address;
+    void *address;
     mach_msg_size_t size;
-    unsigned int deallocate : 8;
     unsigned int copy : 8;
-    unsigned int pad : 16;
-    unsigned int type : 8;
-    unsigned int pad2 : 8;
-    unsigned int pad3 : 16;
+    unsigned int type : 8; /* where every kind of descriptor has it */
+    unsigned int deallocate : 8;
+    unsigned int pad : 8;
 } mach_msg_ool_descriptor_t;
+#pragma pack(pop)
 
 typedef struct {
     unsigned int type;

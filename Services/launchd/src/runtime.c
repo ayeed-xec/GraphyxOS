@@ -359,15 +359,14 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     }
     process_attach(rt);
     {
-        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
-                                     "com.apple.xpc.launchd.domain.system", false, false);
+        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true, SYSTEM_DOMAIN_NAME, false,
+                                     false);
 
         if (r != 0) {
             int error = r == BOOTSTRAP_NO_MEMORY ? ENOMEM : r;
 
             log_message(&rt->log, LOG_ERROR,
-                        "cannot create bootstrap port com.apple.xpc.launchd.domain.system: %d",
-                        error);
+                        "cannot create bootstrap port " SYSTEM_DOMAIN_NAME ": %d", error);
             return error;
         }
     }
