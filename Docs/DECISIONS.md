@@ -9190,6 +9190,343 @@ Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Int
 the device can read a buffer half drawn. *Alternative considered.* The names of
 `IOMobileFramebuffer`: private, and only known from disassembly.
 
+### ADR-401 — Window server: a reconnecting client proves its last WELCOME, with a token the server can check after its own death
+
+Two holes in the design's Security section share one root: the server could not tell whether
+a HELLO that names a former connection names it truly. After a restart a client could claim
+another program's window numbers (hole 1); the words "take its numbers back" trusted the
+client's word.
+
+Options. (a) Believe the HELLO. Rejected: that is the hole. (b) Identify the program from the
+kernel's audit token alone, pid and start time. Right in principle and the design keeps it as
+the owner identity, but the transport that carries it (WS-20) is not built, a program that
+crashed and restarted has a new pid, so its old numbers would be lost, and a server restart
+must not cost programs their windows (claim 29). (c) A secret the server gave this very
+connection, presented back on return, checked against something that survives a crash.
+Chosen.
+
+The form of (c): the server draws no per-client secrets and stores none. Its WELCOME carries
+32 bytes that are a keyed function of the epoch and the client number, HMAC-SHA-256 under a
+key that lives in the epoch file, mode 0600, owner `_windowserver`. A HELLO that claims
+`former_epoch` and `former_client` presents the bytes; the server computes the same function
+for that pair and compares. It works identically for a claim on the current epoch (the client
+reconnected under the same server) and for a claim on an older one (the server itself
+restarted in between): in both cases the check needs no memory. The key survives the server's
+crash on disk; other programs cannot read it (owner and mode), cannot guess the bytes, and
+learn nothing from their own tokens, which are functions of their own pair. A wrong or zero
+token makes the HELLO a first contact: new numbers, nothing restored, nothing of the other
+program's touched. The wire carries the bytes since version 2 (`ws_wire.h`,
+`WS_WIRE_TOKEN_SIZE`); `ws_server_config` takes the function as `token`, so SkyLight keeps no
+crypto of its own and Services/WindowServer implements it with libcommonCrypto (WS-24). Host
+tests give a plain function of the pair.
+
+What is decided here is the check of a connection's identity. Who the program behind the
+connection is stays with the kernel's audit token (design, Security): the token proves the
+connection was greeted, the audit token says whose it is. A client that never had a WELCOME
+cannot claim anything, because a first HELLO has former_epoch 0 and all-zero token bytes, and
+any other combination must verify.
+
+*Riskiest assumption first.* That 32 keyed bytes are unguessable in practice and that the
+epoch file's mode is enough on a single-user desktop. Both are checked in WS-11's joined
+tests (a wrong token never restores) and reviewed again when WS-24 lands the real key
+handling.
+
+*Not yet.* The libcommonCrypto implementation and the key file's format, which come with
+WS-24; the transport-level audit-token identity, which comes with WS-20.
+
+### ADR-402 — Window server: window numbers are never reused within an epoch
+
+Hole 2 in one half: any reuse inside an epoch lets a program that keeps connecting collect
+numbers another program may still hold. The design's allocator had a free list.
+
+Options. (a) Free list with a per-connection limit only. Rejected: the limit slows one
+connection; a program may open as many as it likes over time. (b) Free list, but numbers of a
+dead connection are quarantined until the epoch ends. Rejected: quarantine is a free list
+that forgot to be one, and the epoch can last days. (c) A counter that only grows: every
+CREATE_WINDOW and every granted RESTORE takes the next number, none comes back, and the epoch
+gives 2^24 of them. Chosen.
+
+With (c) a number that belonged to a connection is that connection's or its restore's alone
+for the whole epoch, which is what ADR-401's check can then promise: presenting the token
+gives back exactly the numbers the client remembers, and nothing else can hold them. A client
+that exhausts its epoch's 2^24 gets WS_ERR_LIMIT; a server restart starts a new epoch and a
+fresh counter, which is the designed way numbers become many again. The budget of ADR-403
+sits on top of this and does not replace it.
+
+*Riskiest assumption first.* That 2^24 numbers in one epoch are enough. At 60 creations a
+second an epoch lasts four days; a program that truly churns windows at that rate for days is
+past every budget of ADR-403 first, and the design's restart test watches the counter.
+
+*Not yet.* Nothing.
+
+### ADR-403 — Window server: a program's created windows are budgeted over all its connections, not per connection
+
+Hole 2 in the other half: the per-connection limit of 1,048,576 created windows did not slow
+a program that reconnects, because every connection started with a full budget.
+
+Options. (a) A global budget for all programs together. Rejected: one heavy program starves
+the rest, which is exactly what the rules say must not happen. (b) A per-connection budget,
+smaller. Rejected again: reconnecting refills it. (c) The budget follows the program, counted
+over every connection it has made in this epoch, keyed by the audit token the transport
+gives. Chosen.
+
+The count never falls while the epoch lasts: creations accumulate, RESTORE of numbers the
+program already had does not count twice (the numbers exist; ADR-401 checked whose they are),
+and a disconnect returns nothing. A program that hits the budget gets WS_ERR_LIMIT and its
+state is otherwise unchanged; other programs are untouched. On the host, where the audit
+token does not exist yet, `pid` stands in for it; when WS-20 lands, the key becomes the audit
+token and the counts move with it, which is a behaviour change only for programs that lie
+about who they are, and none can.
+
+*Riskiest assumption first.* That counting per program over an epoch cannot be grown into a
+denial of service itself: the count is one integer per program, in a table of at most
+WS_SCENE_CLIENTS_MAX rows, and the check is a comparison.
+
+*Not yet.* Moving the key from `pid` to the audit token, with WS-20.
+
+### ADR-404 — Window server: what a disconnect takes, and what a HELLO gives back
+
+Reading the headers against the design found them saying different things about a
+disconnected client's windows: `ws_scene.h` and `ws_server.h` say its windows go, the design's
+failure table said it may "take its windows' numbers back" under the same epoch. Settled, and
+the table corrected.
+
+One rule everywhere: a disconnect (the transport died, the client misbehaved) removes that
+client's windows, surfaces, capture, focus and pending events. A HELLO afterwards is either a
+first contact (new numbers) or a claim. A claim on the current epoch stands only when that
+client number is still connected with the same pid and the same token — that is the takeover
+`ws_server_disconnect` already describes, and the old connection goes first. A claim on an
+older epoch stands only when ADR-401's token check passes, and then RESTORE_WINDOW may take
+those numbers, because ADR-402 kept them free. Nothing else ever hands out a number of a
+connection this epoch has seen.
+
+The doc fixes that came with this reading: the "What exists today" table in WINDOWSERVER.md
+(listed parts that were since written, and launchd and libxpc are on main now); STATUS.md
+named the branch the work grew from; the two Known-hole entries became the rules of ADR-401
+to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version is 2 and any
+older end fails in words, with WS_ERR_VERSION, as the design requires.
+
+*Not yet.* Nothing.
+
+### ADR-590 — Window server: a window number comes back only to the process it was made for
+
+ADR-401's token proves that a connection was greeted. It says nothing about which windows that
+connection had, and after a restart the new server has never seen any owner. So a program with a
+true token could ask for any number of an earlier epoch and take another program's window.
+
+Options. (a) Keep the owner of each number on disk. Rejected: a write for every window, a file
+that can be torn by the very crash it is for, and a list of who has what on disk. (b) Put the
+client in the number. Rejected: 24 bits hold too few of both. (c) One token that lists all of a
+client's windows. Rejected: it grows, and every CREATE makes the last one stale. (d) Give out a
+ticket with each number: a keyed function of the number and the process it was made for. Chosen.
+
+- CREATE_WINDOW is answered by WINDOW_CREATED: the number and its ticket, 32 bytes.
+  RESTORE_WINDOW carries both back. The server computes the ticket again from the number and the
+  process that asks, as the kernel names it, and compares in constant time. A wrong one is
+  WS_ERR_NOT_OWNER.
+- Nothing is kept for a window. What survives a restart is one key of 32 random bytes, in the
+  epoch file, mode 0600, owner `_windowserver`. Only the server can read it. A new key is made
+  when there is no file, and when the epochs start again at 1, so that a ticket of an earlier
+  round is worth nothing. A client holds its own tickets only; no message shows another's.
+- The process is part of the ticket, so one that leaks is of no use to another process, also not
+  to one that later gets the same number of a dead one, unless it has the ticket too.
+- The ticket alone decides, in this epoch as in the next: whether the server or the client first
+  saw that a connection was dead no longer changes what comes back. This replaces the sentence of
+  ADR-404 that a claim on this epoch needs the former connection to be there still. A program that
+  was cut off for sending nonsense may restore its windows; it could make them again anyway.
+- The claim in the HELLO now does one thing: it ends the client's former connection when that is
+  still here. It stands with the same process and token. One that does not stand changes nothing,
+  and the connection is a new one with a WELCOME.
+- Both values come from one callback, `seal`, which is HMAC-SHA-256 under the key. The server
+  makes its input and puts the kind first, so a ticket can never pass for a token.
+
+*Riskiest assumption first.* That a process keeps its identity while the server restarts. `exec`
+ends its windows in any case (claim 59). `pid` stands in for the audit token until WS-20.
+
+*Not yet.* The key file and libcommonCrypto (WS-24).
+
+### ADR-591 — Window server: limits belong to a program that is here, and give back what it leaves
+
+A client's number was also its place in a table of 4096, never used again, so 4096 connections
+ended the service for everyone until a restart. The table of ADR-403 had the same fault: 4096
+programs that each made one window, in days of normal use, and no other could make any.
+
+Options. (a) A larger table. Rejected: the same, later. (b) A limit on connections a second.
+Rejected: it needs a clock and slows an honest program after a restart, when all come at once.
+(c) Limits on what is held at one time, for each program, given back when it goes. Chosen.
+
+- A client number is a count of 32 bits and no place in anything. At its end it starts again and
+  passes over 0 and numbers in use. That is safe because nothing outlives a connection under its
+  number: a claim also needs the same process, and tickets do not name the client.
+- A program has at most 8 connections at one time, and 4096 windows over all of them. The server
+  has at most 4096 connections, so one program cannot come near to filling it.
+- The count of windows made (ADR-403) stays with a program while it is connected, and for the 4096
+  programs that left after making the most. A program that leaves and returns finds its count; to
+  lose it, 4096 others must have made more.
+- Memory for a client is taken when it connects and given back when it goes.
+
+*Riskiest assumption first.* That a program is a process. One that makes hundreds of processes can
+still use up connections, and 16 can use up an epoch's 2^24 numbers. The kernel limits processes
+for a user, and only the transport knows the user.
+
+*Not yet.* A limit for each user, with the audit token (WS-20). Until then the host may end the
+server when numbers run low, since a restart loses nothing.
+
+### ADR-592 — Window server: frames, what they cover, and when a commit was shown
+
+The server kept no account of frames: it forgot no damage, ignored how old a buffer was, lost a
+frame that could not be drawn, and said PRESENTED for commits that no frame had shown.
+
+- **A frame's name is its refresh.** `end_frame` gets the refresh the frame is meant for, and for
+  one display each is later than the one before. The host gives that value back as `shown` when
+  the frame is on the glass. A separate frame number was considered: it says the same thing and
+  must then be carried beside the time.
+- **A frame covers all that was applied before it was composed.** Each display has the damage it
+  still owes. A composed frame takes all of it; a frame that fails, or finds no buffer, takes
+  nothing, and the display asks the pacer for the next refresh by itself.
+- **Older buffers.** The damage of the last 3 frames is kept for each display. A buffer of age n is
+  drawn with what is owed and the damage of the n - 1 frames after it. Age 0, one that reaches
+  further back, or no memory for the list, means the whole display.
+- **Each commit is in one of three states**, by the main display. It changed something there: it
+  waits for a frame. A frame took it: it waits for `shown` to reach that frame. It changed nothing
+  there: it waits for the first refresh after it. PRESENTED carries the time of the refresh that
+  ended the wait. The states are independent, so one commit never holds up another.
+- **The host must report refreshes while any commit waits**, so `wants_vsync` is true for the main
+  display then, and for any display that has something to draw.
+- **When the main display changes**, frames of the old one are not waited for: their commits wait
+  for a frame of the new one. With no display all are PRESENTED at once.
+- **The pointer** is drawn from where it is now; the server remembers the place it last made dirty,
+  so moving, changing and hiding it are one step: the old place and the new one are owed.
+
+*Riskiest assumption first.* That a host always reports a frame it accepted. If the display fails
+for good, commits stay unpaid and the client's 1025th is refused; the host must then take the
+display away, which pays them.
+
+### ADR-593 — Window server: what waits for a client lies in what it is about
+
+Answers and notices were copies in a ring of 1024. A stopped client's ring filled with old
+notices, and one that was replaced left a hole that was sent as bytes nobody had written.
+
+*Decision.* What waits is a list, and its links lie in the thing it is about: the window has the
+place for its one VISIBILITY, the surface for its one SURFACE_RELEASED, the commit for its one
+PRESENTED, the client for its one DISPLAYS_CHANGED, and each request brings its answer. So a
+notice needs no memory when it is made and cannot fail, a newer one replaces the older by moving
+to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
+when they are sent. Events stay in the router's queue until then; only one that `send` refused is
+kept beside it. The memory of an answer is taken before the request does anything; each
+connection has one spare answer for a request that finds no memory for its own, and when that is
+under way too the connection is ended.
+
+A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
+The client half is built the same way, so losing the connection, which must tell the program of
+every key, button, surface and commit under way, needs no memory at all.
+
+The server calls `send` by itself at the end of every call that made something to send, until it
+says WS_SEND_FULL. Then only `ws_server_writable` starts it again.
+
+### ADR-594 — Window server: the client half keeps two states of its windows
+
+The client kept what the program asked for, what was sent, and a list of changes, and mended one
+from another after a loss or a refusal. Destroyed windows came back and changes were lost.
+
+*Decision.* It keeps two states of the same shape: what all commits sent so far make, and what the
+waiting changes make of that. Every change runs through one function, on the second state at once
+and on the first when it is committed.
+
+- After a refused commit it sends the first state again; after a loss the second becomes the first
+  and is sent when the server is back. Nothing else is remembered of what was sent.
+- Changes made before READY are part of the restore. The header said so of the time offline and
+  the opposite of the time after `ws_client_connected`; one rule for both is simpler, and a
+  program cannot tell the difference.
+- A surface is in use while a waiting change, a commit without its answer, an accepted commit
+  without its release, the state that would be restored, or the cursor shows it. It is reported
+  released once, when the last of these ends, and can then be shown again. Its memory is let go
+  only when the program removes it or the server refuses it.
+- Of the key window, the cursor and the activity one message each is under way; a newer wish waits
+  for its answer and replaces the wish before it. That bounds them without refusing the program.
+- Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
+  transport gives it again later; so the server's queue fills, and joins what may be joined.
+
+### ADR-595 — Window server: a program has a share of see-through drawing in each frame
+
+A pixel under an opaque layer costs nothing, so opaque windows cost at most the display. A
+see-through layer hides nothing: every one is blended, and 4096 windows of the display's size, all
+showing one surface of a single pixel, took the server 21 s for each frame. Nobody else's window
+moved in that time.
+
+Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
+picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
+ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
+clock, and the picture would depend on the machine. (d) A share, counted in what the drawing takes.
+Chosen.
+
+- In one frame of a display the layers of one program that are not opaque, shadows too, take at
+  most 16 times what one window of the display's size takes that shows a surface of as many pixels.
+  They are counted from its front window back. Contents that
+  would go past that are not drawn, and neither is their shadow. When only the shadow would go
+  past it, only the shadow is left out. Smaller ones behind may still be drawn.
+- Only what is drawn counts: the part on the display, no window that is wholly covered, and none
+  with opacity 0. An
+  ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
+  display lie over each other before one is missing, and it is the one at the back.
+- To count the points alone is not enough: 427 windows of 64 by 2112 points, all showing one surface
+  of 16384 by 8192, have fewer points than the share and took 1.6 s a frame, because each pixel is
+  read from memory of its own. `ws_layer_cost` counts the pixels, the rows, and the cache lines that
+  are read; its numbers are measured and fixed, so the picture depends on no machine. The same
+  windows now take 0.09 s, and the back ones are missing. A stretched pixel counts twice: a program
+  that knows nothing of scale 2 has room for about 9 windows of the whole display, not 16.
+- The share is the program's, over all its connections, and no other program's changes with it.
+- What is missing can change far from the damage. The server remembers it for each window and
+  display, and where it changes, the window's place is drawn again. A pointer that moves over
+  windows of which some are missing costs what it touches, 0.09 ms where a whole frame takes 313.
+- A program inside its share can still make a frame take about 0.3 s: 1710x1112 at scale 2,
+  16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
+  that long on one processor. A smaller share would cut honest windows, so only a GPU or more
+  threads shorten it. Until then the picture stands still that long when all of it changes, and
+  input does not: every few ms the server stops for a moment and the host may hand on what has come
+  (`during_frame`). The longest wait we measured is 16 ms, with 32760 windows of eight programs: to
+  find what is seen of them is one step. Nothing but input may come then, and the server refuses it.
+- The program is not told. The window is there for input, and its visibility says what it did.
+
+*Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
+allows a higher number at this one place. Several processes together have several shares, as with
+the connections of ADR-591.
+
+### ADR-596 — Window server: what covers what is found row by row, and once a frame
+
+The compositor and the scene kept a list of the uncovered rectangles and cut each opaque window
+out of it. The list grows with the square of the windows, so past 1024 pieces both gave up: the
+scene let windows further back cover nothing, and the compositor painted every layer over the
+last. That was the way round ADR-595: 68 opaque lines of one point in front of 4000 opaque windows
+of the display's size, all of one program, took 76 s for one frame. And because the scene looked
+at every commit, 60 such lines before 4000 tiny windows made every commit of every other program
+take 34 ms instead of 0.4.
+
+Options. (a) Count opaque windows in the share, too. Rejected: a desktop has many, and nearly all
+of them cost nothing. (b) Stop at the frontmost opaque window that covers the clip. Rejected: many
+that are all but as large as the display get past it. (c) A depth value for each pixel. Rejected:
+every layer is still met at every pixel, which is what took the 76 s. (d) A sweep. Chosen.
+
+- `ws_cover` goes down the rows. In each band of rows in which no layer begins or ends it goes
+  through the layers front to back and gives each covering one the columns that are still open. It
+  stops when none is. A column is given once, so the work is at most rows times layers, plus the
+  pixels.
+- An opaque pixel is stored once, whatever the flags, sizes and number of the windows. So a frame
+  paints at most the display and each program's share.
+- The compositor still makes the list of pieces first, which is as fast as before for windows as
+  people have them, and changes to the sweep at its limits. Both give the same pixels.
+- The scene finds what is seen with the sweep alone. The answer is exact now: nothing is called
+  visible because cover was too complex.
+- It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
+  it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later. It is
+  not drawn as if all were visible: hidden windows would then use up the share of seen ones.
+
+*Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
+1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several
+programs with 4096 windows each add up; a limit for all of them together would be the next step if
+that is ever seen.
+
 ### ADR-620 — A vendored file without a licence notice needs a licence file or a review
 
 **Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the

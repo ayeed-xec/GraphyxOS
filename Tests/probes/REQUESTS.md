@@ -889,3 +889,69 @@ windows they open themselves, take no picture and ask for no permission.
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R90 windowserver/observe: a press held perfectly still for two seconds
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Input"; the design's
+  pacer and router budgets assume clicks are not drags that waited).
+- Spec: `Docs/spec/windowserver.md`, claim 41 (`pending-probe`, check
+  `windowserver/observe:hold-still`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person, `WS_INTERACTIVE=1`).
+- Asks: `event` lines for one press held still for two full seconds, then released
+  without moving: `clicks`, `age-ms`, whether any `moved` or `dragged` event arrives
+  while the press is still, and `hold-still done downs ups`.
+- State: pending-probe. Open points asks whether claim 41's zero comes from the
+  movement or from the time held; every press that moved was also held 284 ms or more.
+
+### R91 windowserver/observe: the pointer's picture
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Cursors": the
+  server draws the cursor for the whole screen).
+- Spec: `Docs/spec/windowserver.md`, cursor claims (`pending-probe`, check
+  `windowserver/observe:cursor`).
+- Probe: `Tests/probes/windowserver/observe` (no person needed for the arrow and
+  I-beam lines).
+- Asks: `cursor` lines: size, hotspot, checksum and frame count of the arrow, the
+  I-beam, and the cursor that is current over the probe's view. The image itself is
+  never saved; the checksum only tells two cursors apart.
+- State: pending-probe. Open points asks what is on the glass; this settles what the
+  server must be able to draw for a cursor and at what sizes (1x and 2x).
+
+### R92 windowserver/observe: menus and sheets
+- Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`,
+  "Window levels" and "Input"; WS-10 and WS-26 meet menus and sheets first).
+- Spec: `Docs/spec/windowserver.md`, level and key-window claims (`pending-probe`,
+  checks `windowserver/observe:menu`, `windowserver/observe:sheet`).
+- Probe: `Tests/probes/windowserver/observe` (menu needs a person; the sheet lines
+  alone run without one).
+- Asks: the level a tracking menu's window sits at, whether the program's
+  `sendEvent:` is called while the menu tracks (`tracking-ticks`), the sheet's level,
+  whether the sheet is the key window while up, and the code and timing of its end.
+- State: pending-probe. Open points asks how menus and sheets sit above the windows
+  of their own program.
+
+### R93 windowserver/observe: a key held while the active program changes
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Input": what the
+  server owes a program whose key is still down when focus moves).
+- Spec: `Docs/spec/windowserver.md`, claim 44 and the key-release rules
+  (`pending-probe`, check `windowserver/observe:key-away`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person, `WS_INTERACTIVE=1`).
+- Asks: with A held across the moment another program becomes active: whether this
+  program's `key-up` arrives after `key-away`, its `age-ms`, and what flags events
+  come with. Settles which program the server gives a release to, and whether one
+  program can hold a key through another's whole active time.
+- State: pending-probe. Open points asks "keys pressed while a program is frozen
+  (claim 44)" and "which program becomes active when the active one ends".
+
+### R94 windowserver/observe: what a program can observe about secure keyboard entry
+- Needed by: S22 graphics (`Docs/design/WINDOWSERVER.md`, "Security": the server
+  decides what a program sees of another program's typing).
+- Spec: `Docs/spec/windowserver.md`, a new claim to write when the results come
+  (`pending-probe`, checks `windowserver/observe:secure`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person only to type abc in the
+  probe's own field; `WS_INTERACTIVE=1`).
+- Asks: `secure-before`, `enabled`, `typed-length`, `secure-still`, `after` — the
+  public EnableSecureEventInput and IsSecureEventInputEnabled round trip, whether the
+  program that owns the field still receives its keys whole while secure input is on,
+  and which event permissions a program has without asking for any.
+- State: pending-probe. The design's Security section must say what the server hides
+  when a program turns secure input on; nothing in the spec says today what is
+  observable.

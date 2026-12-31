@@ -117,7 +117,8 @@ static size_t gen_header(uint8_t *buf, size_t cap)
         WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE,      WS_MSG_SET_CURSOR,
         WS_MSG_WELCOME,        WS_MSG_REPLY,         WS_MSG_WINDOW_INFO,
         WS_MSG_EVENT,          WS_MSG_VISIBILITY,    WS_MSG_SURFACE_RELEASED,
-        WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO,  WS_MSG_DISPLAYS_CHANGED};
+        WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO,  WS_MSG_DISPLAYS_CHANGED,
+        WS_MSG_WINDOW_CREATED};
     size_t len = 16u + (size_t)(rng_next() % (uint32_t)(cap - 15u));
     uint16_t type = types[rng_next() % (sizeof(types) / sizeof(types[0]))];
     size_t i;
@@ -130,7 +131,7 @@ static size_t gen_header(uint8_t *buf, size_t cap)
     buf[1] = 0x53;
     buf[2] = 0x56;
     buf[3] = 0x31;
-    buf[4] = 1;
+    buf[4] = (uint8_t)WS_WIRE_VERSION;
     buf[5] = 0;
     buf[6] = (uint8_t)(type & 0xFFu);
     buf[7] = (uint8_t)(type >> 8);
