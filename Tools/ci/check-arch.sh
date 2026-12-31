@@ -392,6 +392,7 @@ void *realloc(void *ptr, size_t size) { (void)ptr; (void)size; return 0; }
 void free(void *ptr) { (void)ptr; }
 void *memcpy(void *dst, const void *src, size_t n) { (void)src; (void)n; return dst; }
 void *memmove(void *dst, const void *src, size_t n) { (void)src; (void)n; return dst; }
+void *memset(void *dst, int value, size_t n) { (void)value; (void)n; return dst; }
 size_t strlen(const char *s) { (void)s; return 0; }
 char *strcpy(char *dst, const char *src) { (void)src; return dst; }
 char *strncpy(char *dst, const char *src, size_t n) { (void)src; (void)n; return dst; }
