@@ -303,6 +303,8 @@ struct service {
 
     bool started;              /* last_start_ms holds the time of a start */
     bool pending_start;        /* a start is wanted once the current run ends */
+    bool start_now;            /* a start by hand waits for the process to end */
+    bool halted;               /* launchd is shutting down: never again */
     bool demand;               /* a message, socket or path waits for a started job */
     bool spawn_deferred;       /* waiting for a spawn channel to become free */
     bool stop_requested;       /* exiting because of stop */

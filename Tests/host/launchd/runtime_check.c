@@ -286,12 +286,13 @@ static void test_domain_load(void)
     CHECK(c->next == d);
     CHECK(d->next == NULL);
     CHECK(a->state == STATE_RUNNING);
-    CHECK(b->state == STATE_LOADED);
+    CHECK(b->state == STATE_RUNNING); /* KeepAlive alone starts it too */
     CHECK(c->state == STATE_DISABLED);
     CHECK(d->state == STATE_RUNNING);
-    CHECK_INT(f.spawn_calls, 2);
+    CHECK_INT(f.spawn_calls, 3);
     CHECK_INT(a->pid, 100);
-    CHECK_INT(d->pid, 101);
+    CHECK_INT(b->pid, 101);
+    CHECK_INT(d->pid, 102);
     CHECK_INT(c->runs, 0);
 
     CHECK(fake_log_count_with(&f, "bad.plist: bad plist") == 1);
@@ -303,21 +304,7 @@ static void test_domain_load(void)
     CHECK(fake_log_count_with(&f, "big.plist: file size") == 1);
     CHECK(fake_log_count_with(&f, "notes.txt") == 0);
 
-    /* KeepAlive job starts on its first demand. */
-    {
-        struct event_arg arg;
-
-        memset(&arg, 0, sizeof(arg));
-        arg.now_ms = f.now_ms;
-        arg.retry = true;
-        (void)runtime_event(&rt, b, EV_KEEPALIVE, &arg);
-        CHECK(b->state == STATE_RUNNING);
-        CHECK_INT(f.spawn_calls, 3);
-        CHECK_INT(b->runs, 1);
-        CHECK(strcmp(f.last_program, "/bin/b") == 0);
-    }
-
-    /* Its crash is throttled for 5 s, then restarted by the timer. */
+    /* The crash of b is throttled for 5 s, then restarted by the timer. */
     {
         pid_t bpid = b->pid;
         uint64_t deadline;

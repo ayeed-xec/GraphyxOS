@@ -280,15 +280,11 @@ static void stop_all(struct runtime *rt, uint64_t now_ms)
     process_close_all(rt, now_ms);
     while (s != NULL) {
         struct service *next = s->next;
+        struct event_arg a;
 
-        if (s->state == STATE_RUNNING || s->state == STATE_WAITING || s->state == STATE_SPAWNING ||
-            s->state == STATE_THROTTLED) {
-            struct event_arg a;
-
-            memset(&a, 0, sizeof(a));
-            a.now_ms = now_ms;
-            (void)runtime_apply(rt, s, EV_STOP, &a);
-        }
+        memset(&a, 0, sizeof(a));
+        a.now_ms = now_ms;
+        (void)runtime_apply(rt, s, EV_SHUTDOWN, &a);
         s = next;
     }
 }
@@ -461,7 +457,8 @@ int runtime_load(struct runtime *rt)
         while (s != NULL) {
             struct service *next = s->next;
 
-            if (s->state == STATE_LOADED && s->def.run_at_load && s->runs == 0 && !s->spent) {
+            if (s->state == STATE_LOADED && (s->def.run_at_load || s->def.keep_alive) &&
+                s->runs == 0 && !s->spent) {
                 struct event_arg a;
 
                 memset(&a, 0, sizeof(a));

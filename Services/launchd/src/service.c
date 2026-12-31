@@ -705,6 +705,7 @@ static void set_ignored(struct service *svc, enum event event, struct log *log)
 static void clear_pending(struct service *svc)
 {
     svc->pending_start = false;
+    svc->start_now = false;
     svc->spawn_deferred = false;
 }
 
@@ -724,15 +725,15 @@ static bool disabled_now(const struct service *svc)
 
 static bool wanted(const struct service *svc)
 {
-    return svc->pending_start || svc->demand || svc->def.keep_alive || svc->keep_alive_demand;
+    return !svc->halted &&
+           (svc->pending_start || svc->demand || svc->def.keep_alive || svc->keep_alive_demand);
 }
 
 static uint32_t enter_waiting(struct service *svc, struct log *log)
 {
     log_message(log, LOG_INFO, "%s: starting", svc->def.label);
     svc->state = STATE_WAITING;
-    svc->pending_start = false;
-    svc->spawn_deferred = false;
+    clear_pending(svc);
     svc->ignore_logged = false;
     return ACT_SPAWN | ACT_CANCEL_TIMERS;
 }
@@ -740,9 +741,8 @@ static uint32_t enter_waiting(struct service *svc, struct log *log)
 static uint32_t settle_idle(struct service *svc)
 {
     svc->state = disabled_now(svc) ? STATE_DISABLED : STATE_LOADED;
-    svc->pending_start = false;
+    clear_pending(svc);
     svc->demand = false;
-    svc->spawn_deferred = false;
     svc->killed_by_us = false;
     svc->stop_requested = false;
     svc->ignore_logged = false;
@@ -794,6 +794,20 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     log_message(log, LOG_NOTE, "%s: throttled for %llu ms", svc->def.label,
                 (unsigned long long)(deadline - now_ms));
     return ACT_ARM_THROTTLE;
+}
+
+/*
+ * The process of a job that was stopped is gone. A start that was asked for
+ * meanwhile does not wait for the throttle; KeepAlive and a message do.
+ */
+static uint32_t after_stop(struct service *svc, uint64_t now_ms, struct log *log)
+{
+    svc->stop_requested = false;
+    svc->killed_by_us = false;
+    if (svc->start_now && !svc->halted && !disabled_now(svc)) {
+        return enter_waiting(svc, log);
+    }
+    return start_or_throttle(svc, now_ms, log);
 }
 
 static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bool remove_after,
@@ -888,7 +902,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
                 svc->state = STATE_REMOVED;
                 return ACT_FREE | ACT_CANCEL_TIMERS;
             }
-            return settle_idle(svc);
+            return after_stop(svc, arg->now_ms, log);
         }
     }
     if (disabled_now(svc)) {
@@ -941,22 +955,16 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pgid = 0;
     svc->ignore_logged = false;
 
-    if (was_exiting) {
-        bool remove = svc->remove_requested;
-
-        svc->stop_requested = false;
-        svc->remove_requested = false;
-        svc->killed_by_us = false;
-        if (remove) {
-            svc->state = STATE_REMOVED;
-            return actions | ACT_FREE | ACT_CANCEL_TIMERS;
-        }
-        return actions | settle_idle(svc);
+    if (svc->remove_requested) {
+        svc->state = STATE_REMOVED;
+        return actions | ACT_FREE | ACT_CANCEL_TIMERS;
     }
-
     if (svc->def.launch_only_once && svc->runs > 0) {
         svc->spent = true;
         return actions | settle_idle(svc);
+    }
+    if (was_exiting) {
+        return actions | after_stop(svc, arg->now_ms, log);
     }
     return actions | start_or_throttle(svc, arg->now_ms, log);
 }
@@ -967,16 +975,15 @@ static uint32_t handle_stop(struct service *svc, const struct event_arg *arg, st
     case STATE_LOADED:
         return ACT_NONE;
     case STATE_WAITING:
-        clear_pending(svc);
-        svc->state = STATE_LOADED;
-        svc->ignore_logged = false;
-        return ACT_CANCEL_TIMERS;
     case STATE_SPAWNING:
-        clear_pending(svc);
+    case STATE_THROTTLED:
         svc->remove_requested = false;
-        svc->state = STATE_LOADED;
+        clear_pending(svc);
         svc->ignore_logged = false;
-        return ACT_CANCEL_TIMERS;
+        if (svc->state == STATE_THROTTLED && wanted(svc)) {
+            return ACT_NONE;
+        }
+        return start_or_throttle(svc, arg->now_ms, log) | ACT_CANCEL_TIMERS;
     case STATE_RUNNING:
         svc->state = STATE_EXITING;
         svc->stop_requested = true;
@@ -987,12 +994,8 @@ static uint32_t handle_stop(struct service *svc, const struct event_arg *arg, st
             svc->def.exit_timeout_ms > 0 ? arg->now_ms + svc->def.exit_timeout_ms : 0;
         return ACT_SIGTERM | (svc->exit_deadline_ms > 0 ? ACT_ARM_EXIT_TIMEOUT : ACT_CANCEL_TIMERS);
     case STATE_EXITING:
-        return ACT_NONE;
-    case STATE_THROTTLED:
         clear_pending(svc);
-        svc->state = STATE_LOADED;
-        svc->ignore_logged = false;
-        return ACT_CANCEL_TIMERS;
+        return ACT_NONE;
     case STATE_DISABLED:
     case STATE_REMOVED:
         set_ignored(svc, EV_STOP, log);
@@ -1047,7 +1050,7 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
 {
     bool lasting = event != EV_TIMER;
 
-    if (svc->spent) {
+    if (svc->spent || svc->halted) {
         set_ignored(svc, event, log);
         return ACT_NONE;
     }
@@ -1090,6 +1093,10 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         set_ignored(svc, event, log);
         return ACT_NONE;
     case EV_START:
+        if (svc->halted) {
+            set_ignored(svc, event, log);
+            return ACT_NONE;
+        }
         switch (svc->state) {
         case STATE_LOADED:
             if (svc->spent) {
@@ -1108,11 +1115,10 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             svc->pending_start = true;
             return ACT_NONE;
         case STATE_EXITING:
-            svc->pending_start = true;
+            svc->start_now = true;
             return ACT_NONE;
         case STATE_THROTTLED:
-            svc->pending_start = true;
-            return ACT_NONE;
+            return enter_waiting(svc, log);
         case STATE_DISABLED:
         case STATE_REMOVED:
             set_ignored(svc, event, log);
@@ -1168,7 +1174,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         svc->keep_alive_demand = on;
         switch (svc->state) {
         case STATE_LOADED:
-            return on ? enter_waiting(svc, log) : ACT_NONE;
+            return on ? start_or_throttle(svc, arg->now_ms, log) : ACT_NONE;
         case STATE_WAITING:
             if (on)
                 return ACT_NONE;
@@ -1182,9 +1188,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             set_ignored(svc, event, log);
             return ACT_NONE;
         case STATE_THROTTLED:
-            if (on)
-                return enter_waiting(svc, log);
-            return settle_idle(svc);
+            return wanted(svc) ? ACT_NONE : settle_idle(svc);
         case STATE_DISABLED:
         case STATE_REMOVED:
             set_ignored(svc, event, log);
@@ -1202,17 +1206,21 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             if (svc->spent) {
                 return ACT_NONE;
             }
-            if (svc->def.run_at_load || svc->demand) {
+            if (svc->def.run_at_load || wanted(svc)) {
                 svc->pending_start = true;
                 return start_or_throttle(svc, arg->now_ms, log);
             }
             return ACT_NONE;
         }
-        if (svc->state == STATE_LOADED || svc->state == STATE_WAITING) {
-            svc->ignore_logged = false;
+        if (svc->state == STATE_REMOVED || svc->refused) {
+            set_ignored(svc, event, log);
             return ACT_NONE;
         }
-        set_ignored(svc, event, log);
+        /* It may have been disabled while its process ran. */
+        svc->disabled_flag = false;
+        svc->disabled_by_override = false;
+        svc->def.disabled = false;
+        svc->ignore_logged = false;
         return ACT_NONE;
     case EV_JOB_DISABLE:
         switch (svc->state) {
@@ -1252,8 +1260,8 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
     case EV_REMOVE:
         return handle_remove(svc, arg, log);
     case EV_SHUTDOWN:
-        set_ignored(svc, event, log);
-        return ACT_NONE;
+        svc->halted = true;
+        return handle_stop(svc, arg, log);
     case EV_UNKNOWN:
     case EV_COUNT:
         set_ignored(svc, EV_UNKNOWN, log);

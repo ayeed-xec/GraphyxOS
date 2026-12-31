@@ -838,11 +838,11 @@ here so L1 implements the same table and later phases fill only actions.
 | Event | loaded | waiting | spawning | running | exiting | throttled | disabled | removed |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `load` | replace only on unload first; else ignore | ignore | ignore | ignore | ignore | ignore | ignore | ignore |
-| `start` | waiting (arm spawn) | waiting (coalesce) | waiting (set pending) | running (set pending) | exiting (set pending) | throttled (keep pending) | ignore | ignore |
+| `start` | waiting (arm spawn) | waiting (coalesce) | waiting (set pending) | running (set pending) | exiting; starts at once after the exit | waiting: a start by hand skips the throttle | ignore | ignore |
 | `spawn_ok(pid)` | ignore | spawning -> running (record pid, pgid, start time, runs++) | running | ignore | ignore | ignore | ignore | ignore |
 | `spawn_fail(err)` | ignore | throttled if retry else loaded | throttled if retry else loaded | clear pid, undo run count, throttle if retry else loaded (from `exiting`: removed if remove was pending, else throttle/settle) | same as `running` | ignore | ignore | ignore |
 | `exit(status, sig)` | ignore | ignore | ignore | cleanup: kill leftover group unless `AbandonProcessGroup`; then rule below | finalize stop/remove | ignore | ignore | ignore |
-| `stop` | loaded | loaded (cancel pending) | loaded (cancel pending) | exiting (SIGTERM, arm `ExitTimeOut`) | exiting (keep) | loaded (cancel timer) | ignore | ignore |
+| `stop` | loaded | loaded, or waiting when `KeepAlive` or a message wants it | as `waiting` | exiting (SIGTERM, arm `ExitTimeOut`) | exiting; drops a pending start | throttled when still wanted, else loaded | ignore | ignore |
 | `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned, once; no deadline after it) | ignore | ignore | ignore |
 | `throttle_expired` | ignore | ignore | ignore | ignore | ignore | waiting if enabled and wanted else loaded | ignore | ignore |
 | `check_in(port)` (L2) | ignore | ignore | ignore | running (hand port, arm idle) | ignore | ignore | ignore | ignore |
@@ -850,11 +850,11 @@ here so L1 implements the same table and later phases fill only actions.
 | `socket` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
 | `timer` (L4) | as `message` | waiting | pending | pending | pending | pending | ignore | ignore |
 | `path` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
-| `keepalive` (L4) | waiting if true else loaded | waiting if true else loaded | ignore | running | ignore | waiting if true (no throttle) else loaded | ignore | ignore |
-| `enable` | loaded | loaded | ignore | ignore | ignore | ignore | waiting if `RunAtLoad` or a demand was remembered (under the throttle), else loaded | ignore |
+| `keepalive` (L4) | as `message` if true else loaded | waiting if true else loaded | ignore | running | ignore | throttled if wanted else loaded | ignore | ignore |
+| `enable` | loaded | waiting | clear flag | clear flag | clear flag | clear flag | waiting if `RunAtLoad`, `KeepAlive` or a remembered demand wants it (under the throttle), else loaded | ignore |
 | `disable` | disabled | disabled (drop pending) | setting flag; state on exit | setting flag; stays running | setting flag; disabled after exit | disabled (cancel timer) | disabled | ignore |
 | `remove` | removed | removed | removed after spawn result (kill if spawned) | exiting (remove flag, SIGTERM) | exiting (remove flag) | removed | removed | ignore |
-| `shutdown` (L5) | loaded | exiting | pending | exiting (SIGTERM) | exiting | loaded | disabled | ignore |
+| `shutdown` | loaded | loaded | loaded | exiting (SIGTERM) | exiting | loaded | disabled | ignore |
 | `unknown` | ignore | ignore | ignore | ignore | ignore | ignore | ignore | ignore |
 
 Rules in the `exit` cell, in order:
@@ -865,8 +865,9 @@ Rules in the `exit` cell, in order:
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
    do not outlive it. `AbandonProcessGroup` skips this.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
-   If because of `stop` or `shutdown` (L5): go to `loaded` (no restart) except
-   `shutdown` which follows the shutdown plan.
+   If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
+   nothing starts the job again, go to `loaded`. Else the next rules hold for a
+   stopped job too, so one with `KeepAlive` comes back (`launchctl(1)`, `stop`).
 4. If `LaunchOnlyOnce` is true and the job has run: go to `loaded` and never
    spawn it again until a full restart of launchd.
 5. If a start is pending, or `KeepAlive` is true (boolean in L1; dictionary in
@@ -903,7 +904,7 @@ not.
 | `Label` | string | L1 | required, 1 to 255 bytes, unique in a domain |
 | `Program` | string | L1 | executable path; absolute; `ProgramArguments[0]` if absent |
 | `ProgramArguments` | array of strings | L1 | passed as argv; `argv[0]` is `Program` when both are set |
-| `RunAtLoad` | boolean | L1 | start once when loaded |
+| `RunAtLoad` | boolean | L1 | start once when loaded; `KeepAlive` true starts the job too |
 | `KeepAlive` | boolean or dict | L1 bool / L4 dict | L1: `true` restarts; L4 dict: `SuccessfulExit`, `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
 | `Disabled` | boolean | L1 | default false; per-domain disabled overrides in L3 |
 | `EnvironmentVariables` | dict of strings | L1 | added to the job environment; `PATH` default is launchd's, pending-probe |
