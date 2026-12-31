@@ -55,7 +55,10 @@ static uid_t reader_of(const struct context *c, const struct source *source)
 /* Who may own the files but root. */
 static uid_t owner_of(const struct context *c, const struct source *source)
 {
-    return source->root_only ? 0 : reader_of(c, source);
+    if (source->root_only) {
+        return 0;
+    }
+    return source->for_user ? source->user : reader_of(c, source);
 }
 
 static bool switches_user(const struct context *c, const struct source *source)

@@ -594,6 +594,8 @@ static void test_short_targets(void)
     ASK(501, 2, OK, "op", "s", "start", "label", "s", "u", "target", "s", "user/501");
     w.gui.ended = true;
     ASK_ERROR(501, 2, MANAGE_NO_DOMAIN, "op", "s", "list");
+    /* The port of an ended domain that is not the caller's shows nothing about it. */
+    ASK(502, 2, "{version:1u error:0 " SYSTEM_LIST "}", "op", "s", "list");
     ASK_ERROR(0, 99, MANAGE_NO_DOMAIN, "op", "s", "list");
     world_end(&w);
 }

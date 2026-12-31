@@ -369,7 +369,7 @@ static void test_end(void)
     /* No name of it is found, no request reaches it, and it cannot be made yet. */
     CHECK_INT(ended.calls, 0);
     CHECK(domain("user/501") == NULL);
-    CHECK(manage_domain_of_scope(&rt, scope) == NULL);
+    CHECK(manage_domain_of_scope(&rt, scope)->ended);
     look_up(USER, scope, "svc.idle", 0, &error);
     CHECK_INT(error, BOOTSTRAP_UNKNOWN_SERVICE);
     look_up(USER, scope, "svc.job", 0, &error);
@@ -715,6 +715,7 @@ static void test_start(void)
 static void test_start_fails(void)
 {
     struct answer a;
+    struct answer second;
     struct service *svc;
     pid_t first;
 
@@ -784,6 +785,46 @@ static void test_start_fails(void)
     CHECK_INT(svc->state, STATE_THROTTLED);
     CHECK_INT(manage_start(&rt, svc, false, NULL), 0);
     CHECK_INT(svc->state, STATE_RUNNING);
+    /* Stopped by somebody else before it is replaced, it only runs again for KeepAlive. */
+    first = svc->pid;
+    f.hold_set_up = false;
+    turn();
+    CHECK_INT(manage_start(&rt, svc, true, ask(&a)), 0);
+    CHECK_INT(a.calls, 0);
+    CHECK_INT(manage_stop(&rt, svc), 0);
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, ECANCELED);
+    fake_exit_child(&f, first, 0);
+    turn();
+    f.now_ms += 60000;
+    turn();
+    CHECK(svc->pid > 0 && svc->pid != first);
+    CHECK_INT(a.calls, 1);
+    /* Two that replace it get the same new process. */
+    CHECK_INT(manage_start(&rt, svc, true, ask(&a)), 0);
+    CHECK_INT(manage_start(&rt, svc, true, ask(&second)), 0);
+    fake_exit_child(&f, svc->pid, 0);
+    turn();
+    turn();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, 0);
+    CHECK_INT(second.calls, 1);
+    CHECK_INT(second.pid, a.pid);
+    /* What may run only once is not ended for a start that cannot come. */
+    svc = load(&rt.system, LABEL("p") "<key>LaunchOnlyOnce</key><true/>"
+                                      "<key>RunAtLoad</key><true/>");
+    turn();
+    CHECK_INT(manage_start(&rt, svc, true, ask(&a)), EALREADY);
+    CHECK_INT(a.calls, 0);
+    CHECK_INT(svc->state, STATE_RUNNING);
+    CHECK(!fake_child_of(&f, svc->pid)->terminated);
+    CHECK_INT(manage_start(&rt, svc, false, ask(&a)), 0);
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, 0);
+    CHECK_INT(manage_stop(&rt, svc), 0);
+    CHECK_INT(manage_start(&rt, svc, false, ask(&a)), EALREADY);
+    fake_exit_child(&f, svc->pid, 0);
+    turn();
     svc = load(&rt.system, LABEL("d") "<key>Disabled</key><true/>");
     CHECK_INT(manage_start(&rt, svc, false, ask(&a)), MANAGE_DISABLED);
     CHECK_INT(a.calls, 0);
@@ -1727,7 +1768,7 @@ static void test_after_failed_start(void)
         struct service *svc;
 
         open_world();
-        f.spawn_error = ENOMEM;
+        f.spawn_error = EACCES;
         svc = load(&rt.system, success ? LABEL("j") "<key>KeepAlive</key><dict>"
                                                     "<key>SuccessfulExit</key><true/></dict>"
                                        : LABEL("j") "<key>KeepAlive</key><dict>"

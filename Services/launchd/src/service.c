@@ -843,8 +843,11 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     if (!wanted(svc)) {
         return settle_idle(svc);
     }
-    deadline = next_start_ms(svc);
-    if (!svc->started || now_ms >= deadline) {
+    deadline = svc->started ? next_start_ms(svc) : 0;
+    if (deadline < svc->pause_until_ms) {
+        deadline = svc->pause_until_ms;
+    }
+    if (now_ms >= deadline) {
         return enter_waiting(svc, log);
     }
     svc->state = STATE_THROTTLED;
@@ -923,6 +926,12 @@ static bool is_shortage(int error)
 
 #define SPAWN_FAIL_PAUSE_MS 1000u
 
+/* Without a pause a job that can never start would take all of launchd's time. */
+static uint64_t failure_pause_ms(const struct service *svc)
+{
+    return svc->def.throttle_ms < SPAWN_FAIL_PAUSE_MS ? SPAWN_FAIL_PAUSE_MS : svc->def.throttle_ms;
+}
+
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool async = svc->state == STATE_RUNNING || svc->state == STATE_EXITING;
@@ -948,6 +957,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     if (svc->def.bundle_path != NULL && arg->spawn_step != NULL && !is_shortage(arg->error)) {
         svc->refused = true;
     }
+    svc->pause_until_ms = arg->now_ms + failure_pause_ms(svc);
     if (async) {
         bool remove = was_exiting && svc->remove_requested;
 
@@ -974,14 +984,14 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     if (svc->def.keep_alive_after_exit && !svc->def.keep_alive_after_success) {
         svc->keep_alive_demand = true;
     }
-    if (wanted(svc) || arg->retry) {
-        /* Without a pause a job that can never start would take all of launchd's time. */
-        uint64_t pause_ms =
-            svc->def.throttle_ms < SPAWN_FAIL_PAUSE_MS ? SPAWN_FAIL_PAUSE_MS : svc->def.throttle_ms;
-        uint64_t deadline = arg->now_ms + pause_ms;
-
+    if (!wanted(svc) && !svc->halted && is_shortage(arg->error) && svc->because != REASON_REQUEST) {
+        /* Nobody else would ask again; who asks by hand hears of the shortage. */
+        svc->pending_start = true;
+        svc->wanted_by = svc->because;
+    }
+    if (wanted(svc)) {
         svc->state = STATE_THROTTLED;
-        svc->throttle_deadline_ms = deadline;
+        svc->throttle_deadline_ms = svc->pause_until_ms;
         svc->started = true;
         svc->last_start_ms = arg->now_ms;
         svc->burst_start_ms = arg->now_ms;
@@ -1142,9 +1152,13 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
         svc->demand = svc->demand || lasting;
         svc->pending_start = true;
         return ACT_NONE;
+    case STATE_THROTTLED:
+        svc->demand = svc->demand || lasting;
+        svc->wanted_by = reason;
+        svc->pending_start = true;
+        return ACT_NONE;
     case STATE_RUNNING:
     case STATE_EXITING:
-    case STATE_THROTTLED:
         svc->wanted_by = reason;
         svc->pending_start = true;
         return ACT_NONE;

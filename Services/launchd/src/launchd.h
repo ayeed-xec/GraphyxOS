@@ -331,6 +331,7 @@ struct service {
     uint64_t run_started_ms;
     uint64_t exit_deadline_ms;
     uint64_t throttle_deadline_ms;
+    uint64_t pause_until_ms; /* after a failed start: no start before it but by hand */
     int last_status;
     int last_signal;
     unsigned runs;

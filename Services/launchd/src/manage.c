@@ -97,8 +97,8 @@ void manage_service_changed(struct runtime *rt, struct service *svc, enum event 
     else if (svc->pid > 0 && svc->set_up) {
         finish_all(rt, svc->waiters, SERVICE_RUNS, svc->starts, 0, svc->pid);
     }
-    if (svc->state == STATE_LOADED || svc->state == STATE_DISABLED) {
-        /* Somebody stopped or disabled it meanwhile. */
+    if (event == EV_STOP || svc->state == STATE_LOADED || svc->state == STATE_DISABLED) {
+        /* Somebody stopped or disabled it meanwhile, though KeepAlive may start it again. */
         finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, ECANCELED, 0);
     }
 }
@@ -175,13 +175,7 @@ struct service *manage_find_service(struct runtime *rt, const struct target *tar
 
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
 {
-    struct domain *domain;
-
-    if (scope == 0) {
-        return &rt->system;
-    }
-    domain = find_scope(rt, scope);
-    return domain != NULL && !domain->ended ? domain : NULL;
+    return scope == 0 ? &rt->system : find_scope(rt, scope);
 }
 
 void manage_target_of(const struct domain *domain, struct target *target)
@@ -612,7 +606,15 @@ int manage_start(struct runtime *rt, struct service *svc, bool kill_first,
         return EALREADY;
     }
     if (svc->state == STATE_EXITING || (running && kill_first)) {
+        if (svc->def.launch_only_once) {
+            /* No process comes after this one, so it is not ended for one. */
+            return EALREADY;
+        }
         timeout_ms += exit_wait_ms(svc);
+    }
+    if (running && kill_first) {
+        /* Before this caller waits, as the stop ends the wait of all others. */
+        (void)runtime_event(rt, svc, EV_STOP, NULL);
     }
     if (waiter != NULL) {
         waiter->after = running && !kill_first ? svc->starts - 1 : svc->starts;
@@ -622,9 +624,6 @@ int manage_start(struct runtime *rt, struct service *svc, bool kill_first,
         /* A start now would become another one after this process ends. */
         manage_service_changed(rt, svc, EV_START, 0, svc->pid, svc->starts);
         return 0;
-    }
-    if (running) {
-        (void)runtime_event(rt, svc, EV_STOP, NULL);
     }
     (void)runtime_event(rt, svc, EV_START, NULL);
     return 0;

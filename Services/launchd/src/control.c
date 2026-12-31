@@ -938,12 +938,17 @@ static int short_target(struct request *r)
     if (domain == NULL) {
         return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
     }
+    /* Whose it is comes first: only its user hears that a domain has ended. */
     manage_target_of(domain, &r->target);
     r->target.label[0] = '\0';
     if ((r->target.kind == DOMAIN_USER || r->target.kind == DOMAIN_GUI) && r->in->euid != 0 &&
         r->in->euid != r->target.uid) {
         memset(&r->target, 0, sizeof(r->target));
         r->target.kind = DOMAIN_SYSTEM;
+        return 0;
+    }
+    if (domain->ended) {
+        return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
     }
     return 0;
 }

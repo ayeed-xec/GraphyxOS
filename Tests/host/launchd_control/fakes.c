@@ -324,7 +324,7 @@ struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
     struct domain *all[] = {&world->system, &world->user, &world->gui, &world->other};
 
     CHECK(rt == &world->rt);
-    return scope < 4 && !all[scope]->ended ? all[scope] : NULL;
+    return scope < 4 ? all[scope] : NULL;
 }
 
 void manage_target_of(const struct domain *domain, struct target *target)
