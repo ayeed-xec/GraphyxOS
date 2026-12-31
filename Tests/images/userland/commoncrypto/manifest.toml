@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "test-commoncrypto"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images/userland"
+sources = ["commoncrypto.c"]
+private_headers = true
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "dyld-headers",
+    "libcommonCrypto-headers",
+    "libcorecrypto",
+    "libSystem",
+]

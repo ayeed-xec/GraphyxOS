@@ -13,7 +13,7 @@
 #ifndef _CORECRYPTO_CCECIES_H_
 #define _CORECRYPTO_CCECIES_H_
 
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccrng.h>
 #include <stddef.h>
 #include <stdint.h>

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The padding was chosen without a look at the mode, and called ECB's or XTS's
+# functions as CBC's or ECB's. XTS gets none: the calls that serve it do not pad, and
+# go on working whatever was asked for. Ciphertext stealing is for CBC. When there was
+# less than a block to steal from, the caller was given bytes of the stack as the
+# result; it is now an error.
+--- a/lib/CommonCryptor.c
++++ b/lib/CommonCryptor.c
+@@ -139,10 +139,13 @@
+         case ccPKCS7Padding:
+             if(mode == kCCModeCBC)
+                 ref->padptr = &ccpkcs7_pad;
++            else if(mode == kCCModeXTS)
++                ref->padptr = &ccnopad_pad; // has its own for part of a block
+             else
+                 ref->padptr = &ccpkcs7_ecb_pad;
+             break;
+         case ccCBCCTS3:
++            if(mode == kCCModeECB || mode == kCCModeXTS) return kCCUnimplemented;
+             ref->padptr = &cccts3_pad;
+             break;
+         default:
+--- a/lib/corecryptoSymmetricBridge.c
++++ b/lib/corecryptoSymmetricBridge.c
+@@ -556,15 +556,13 @@
+ 
+ static int cccts3_encrypt_pad(modeCtx ctx, const cc2CCModeDescriptor * __unused modeptr, const corecryptoMode modeObj, void *buff, size_t len, void *cipherText, size_t *moved)
+ {
+-    ccpad_cts3_encrypt(modeObj.cbc, &ctx.cbc->cbc, (cccbc_iv*) ctx.cbc->iv, len, buff, cipherText);
+-    *moved = len;
+-    return 0;
++    *moved = ccpad_cts3_encrypt(modeObj.cbc, &ctx.cbc->cbc, (cccbc_iv*) ctx.cbc->iv, len, buff, cipherText);
++    return *moved == len ? 0 : -1;
+ }
+ static int cccts3_decrypt_pad(modeCtx ctx, const cc2CCModeDescriptor * __unused modeptr, const corecryptoMode modeObj, void *buff, size_t len, void *plainText, size_t *moved)
+ {
+-    ccpad_cts3_decrypt(modeObj.cbc, &ctx.cbc->cbc, (cccbc_iv*) ctx.cbc->iv, len, buff, plainText);
+-    *moved = len;
+-    return 0;
++    *moved = ccpad_cts3_decrypt(modeObj.cbc, &ctx.cbc->cbc, (cccbc_iv*) ctx.cbc->iv, len, buff, plainText);
++    return *moved == len ? 0 : -1;
+ }
+ 
+ 

@@ -24,6 +24,13 @@ struct apfs_host {
     const struct apfs_crypto *crypto;
     void (*log)(int level, const char *fmt, void *arg);
     void *log_arg;
+    /* These two may be NULL; a block cache has them (cache.h). */
+    /* Gives a block that is an object by itself, with its checksum verified, without a copy. It is
+       valid until the next call on this host. Returns an APFS_ERR_ code. */
+    int (*borrow)(void *dev, uint64_t paddr, const uint8_t **block);
+    /* What was written to these blocks is not needed any more, whether it is on the device or not:
+       they were allocated since the last barrier, and freed. */
+    void (*forget)(void *dev, uint64_t paddr, uint64_t count);
 };
 
 int apfs_host_check(const struct apfs_host *host, int read_only);

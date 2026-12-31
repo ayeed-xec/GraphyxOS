@@ -226,6 +226,8 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     if (vol->tree.fixed)
         return APFS_ERR_CORRUPT;
     vol->host = host;
+    vol->contents = host;
+    vol->edit = NULL;
     vol->block_size = nx->block_size;
     vol->block_count = nx->block_count;
     vol->xid = nx->xid;
@@ -234,8 +236,10 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     vol->root_tree_oid = root_tree_oid;
     vol->tree.resolve = fs_resolve;
     vol->tree.max_xid = nx->xid;
-    apfs_btree_cache_init(&vol->omap.tree, APFS_NODE_CACHE_SLOTS, vol->xid);
-    apfs_btree_cache_init(&vol->tree, APFS_NODE_CACHE_SLOTS, vol->xid);
+    if (host->borrow == NULL) {
+        apfs_btree_cache_init(&vol->omap.tree, APFS_NODE_CACHE_SLOTS, vol->xid);
+        apfs_btree_cache_init(&vol->tree, APFS_NODE_CACHE_SLOTS, vol->xid);
+    }
     vol->chunks = host->alloc(sizeof(struct apfs_chunk_cache));
     if (vol->chunks != NULL) {
         uint32_t s;
@@ -924,8 +928,8 @@ static const uint8_t *block_get(const struct apfs_volume *vol, uint64_t pb, uint
     uint32_t i;
 
     if (c == NULL || c->block_size != vol->block_size) {
-        *err =
-            vol->host->read_blocks(vol->host->dev, pb, 1, scratch) != 0 ? APFS_ERR_IO : APFS_ERR_OK;
+        *err = vol->contents->read_blocks(vol->contents->dev, pb, 1, scratch) != 0 ? APFS_ERR_IO
+                                                                                   : APFS_ERR_OK;
         return scratch;
     }
     i = (uint32_t)(pb % c->slots);
@@ -935,7 +939,7 @@ static const uint8_t *block_get(const struct apfs_volume *vol, uint64_t pb, uint
         return slot;
     }
     c->tag[i] = 0;
-    if (vol->host->read_blocks(vol->host->dev, pb, 1, slot) != 0) {
+    if (vol->contents->read_blocks(vol->contents->dev, pb, 1, slot) != 0) {
         *err = APFS_ERR_IO;
         return slot;
     }
@@ -948,6 +952,45 @@ static void block_cache_free(struct apfs_block_cache *c)
 {
     if (c != NULL)
         c->host->free(c, block_cache_bytes(c->slots, c->block_size));
+}
+
+void apfs_volume_forget(const struct apfs_volume *vol, uint64_t paddr, uint64_t count)
+{
+    struct apfs_block_cache *c = vol->blocks;
+    uint32_t i;
+
+    if (c == NULL)
+        return;
+    for (i = 0; i < c->slots; i++) {
+        if (c->tag[i] > paddr && c->tag[i] - 1u - paddr < count)
+            c->tag[i] = 0;
+    }
+}
+
+void apfs_volume_changed(const struct apfs_volume *vol, uint64_t ino)
+{
+    uint32_t i;
+
+    if (vol->inodes != NULL)
+        vol->inodes->slot[ino % APFS_INODE_CACHE_SLOTS].valid = 0;
+    for (i = 0; vol->chunks != NULL && i < APFS_CHUNK_CACHE_SLOTS; i++) {
+        if (vol->chunks->slot[i].ino == ino)
+            vol->chunks->slot[i].valid = 0;
+    }
+}
+
+/* What is in the caches stays good: apfs_volume_changed took out the rest. */
+void apfs_volume_advance(struct apfs_volume *vol, uint64_t xid)
+{
+    uint32_t i;
+
+    vol->xid = xid;
+    vol->tree.max_xid = xid;
+    vol->omap.tree.max_xid = xid;
+    if (vol->inodes != NULL)
+        vol->inodes->xid = xid;
+    for (i = 0; vol->chunks != NULL && i < APFS_CHUNK_CACHE_SLOTS; i++)
+        vol->chunks->slot[i].xid = xid;
 }
 
 /* The first extent of a stream that starts at or after an offset. */
@@ -1036,7 +1079,7 @@ int apfs_volume_extent(const struct apfs_volume *vol, uint64_t stream_id, uint64
 static int read_run(const struct apfs_volume *vol, uint64_t paddr, uint64_t skip, uint64_t n,
                     uint8_t *dst, uint8_t *scratch)
 {
-    const struct apfs_host *host = vol->host;
+    const struct apfs_host *host = vol->contents;
     uint32_t bs = vol->block_size;
 
     paddr += skip / bs;

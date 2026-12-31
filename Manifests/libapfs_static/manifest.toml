@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# libapfs_static.a: the APFS library for programs, newfs_apfs and fsck_apfs. It is built from the
+# sources that apfs.kext is built from, so the tools and the mounted volume read and write with
+# one code. Commands do not link components of the kernel layer, hence a component of its own.
+name    = "libapfs_static"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "static-lib"
+
+source_root = "Kernel/libapfs"
+sources = [
+    "src/*.c",
+    "include/apfs/*.h",
+]
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/apfs/*.h"]
+libs    = ["libapfs_static.a"]

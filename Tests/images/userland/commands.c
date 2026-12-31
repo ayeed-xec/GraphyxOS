@@ -3,7 +3,8 @@
 
 /*
  * ls -le with a named ACL entry, dd's human-readable summary, grep on gzip,
- * bzip2 and xz files, and which processes sh leaves out or keeps (ADR-194).
+ * bzip2 and xz files, which processes sh leaves out or keeps (ADR-194), and newfs_apfs
+ * and fsck_apfs on a file.
  */
 
 #include "check.h"
@@ -213,9 +214,37 @@ static void check_forks(void)
     }
 }
 
+/* newfs_apfs on a file, and what fsck_apfs says of it before and after damage. */
+static void check_apfs(void)
+{
+    static const char junk[16] = "not a superblock";
+    char image[] = "/private/tmp/commands-apfs";
+    char *newfs[] = {"/sbin/newfs_apfs", "-v", "Guest", image, NULL};
+    char *fsck[] = {"/sbin/fsck_apfs", "-n", image, NULL};
+    struct result r;
+    int fd = open(image, O_RDWR | O_CREAT | O_TRUNC, 0644);
+
+    CHECK(fd >= 0 && ftruncate(fd, 8 << 20) == 0);
+    run(fsck, &r);
+    CHECK(r.status == 8);
+    run(newfs, &r);
+    CHECK(r.status == 0 && r.len == 0);
+    run(fsck, &r);
+    CHECK(r.status == 0);
+    CHECK(strstr(r.out, "The volume Guest was formatted by newfs_apfs (GRAPHYX)") != NULL);
+    CHECK(strstr(r.out, "** The container /private/tmp/commands-apfs appears to be OK.") != NULL);
+    CHECK(fd >= 0 && pwrite(fd, junk, sizeof(junk), 0) == (ssize_t)sizeof(junk));
+    run(fsck, &r);
+    CHECK(r.status == 8);
+    CHECK(strstr(r.out, "Container superblock is invalid.") != NULL);
+    close(fd);
+    unlink(image);
+}
+
 int main(void)
 {
     check_forks();
+    check_apfs();
     check_acl();
     check_dd();
     check_grep_format("/private/tmp/commands-grep.gz", 0);

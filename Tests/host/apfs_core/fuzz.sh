@@ -49,7 +49,7 @@ if compile fuzz fuzz -fsanitize=fuzzer,address,undefined 2>/dev/null; then
 	if [ -n "$image" ]; then
 		compile fuzz_patch fuzz_patch -fsanitize=fuzzer,address,undefined
 		mkdir -p "$dir/patches"
-		APFS_IMAGE="$image" "$dir/fuzz_patch" -max_total_time="$secs" -max_len=256 -timeout=30 \
+		APFS_IMAGE="$image" "$dir/fuzz_patch" -max_total_time="$secs" -max_len=256 -len_control=0 -timeout=30 \
 			-print_final_stats=1 -artifact_prefix="$dir/" "$dir/patches" >"$dir/patches.log" 2>&1 &
 		patcher=$!
 	fi

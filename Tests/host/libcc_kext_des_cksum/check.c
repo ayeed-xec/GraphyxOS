@@ -49,8 +49,7 @@ int main(void)
     ccdes_init(&k3, sizeof(key3), key3);
 
     memset(out, 0xff, sizeof(out));
-    check(ccdes_cbc_cksum(&k, (const unsigned char *)plain_str, 16, out) == 0,
-          "des cksum returns 0");
+    check(ccdes_cbc_mac(&k, (const unsigned char *)plain_str, 16, out) == 0, "des cksum returns 0");
     check_bytes(out, want1, sizeof(want1), "des cksum vector");
 
     /* The checksum is the last block of the same CBC encryption under a zero IV. */
@@ -60,31 +59,30 @@ int main(void)
     check_bytes(chain + 8, out, sizeof(want1), "cksum is the final cbc block");
 
     memset(out, 0xff, sizeof(out));
-    check(ccdes3_cbc_cksum(&k3, (const unsigned char *)msg_str, 40, out) == 0,
+    check(ccdes3_cbc_mac(&k3, (const unsigned char *)msg_str, 40, out) == 0,
           "3des cksum returns 0");
     check_bytes(out, want3, sizeof(want3), "3des cksum vector");
 
     /* An 8-byte key fills all three EDE schedules, so EDE degenerates to DES. */
     memset(out, 0xff, sizeof(out));
-    check(ccdes3_cbc_cksum(&k, (const unsigned char *)plain_str, 16, out) == 0,
+    check(ccdes3_cbc_mac(&k, (const unsigned char *)plain_str, 16, out) == 0,
           "degenerate 3des returns 0");
     check_bytes(out, want1, sizeof(want1), "degenerate 3des equals des");
 
     /* Refusals: zero length and a partial block, with the output cleared. */
     memset(out, 0xff, sizeof(out));
-    check(ccdes_cbc_cksum(&k, (const unsigned char *)plain_str, 0, out) == -1,
-          "zero length refused");
+    check(ccdes_cbc_mac(&k, (const unsigned char *)plain_str, 0, out) == -1, "zero length refused");
     check_bytes(out, (const unsigned char[8]){0}, 8, "zero length clears output");
     memset(out, 0xff, sizeof(out));
-    check(ccdes_cbc_cksum(&k, (const unsigned char *)plain_str, 5, out) == -1,
+    check(ccdes_cbc_mac(&k, (const unsigned char *)plain_str, 5, out) == -1,
           "partial block refused");
     check_bytes(out, (const unsigned char[8]){0}, 8, "partial block clears output");
-    check(ccdes3_cbc_cksum(&k3, (const unsigned char *)msg_str, 39, out) == -1,
+    check(ccdes3_cbc_mac(&k3, (const unsigned char *)msg_str, 39, out) == -1,
           "3des partial block refused");
 
     /* In-place is allowed: the checksum does not read past what it writes. */
     memcpy(chain, plain_str, 16);
-    check(ccdes_cbc_cksum(&k, chain, 16, chain) == 0, "in-place returns 0");
+    check(ccdes_cbc_mac(&k, chain, 16, chain) == 0, "in-place returns 0");
     check_bytes(chain, want1, sizeof(want1), "in-place checksum");
 
     if (failed != 0) {

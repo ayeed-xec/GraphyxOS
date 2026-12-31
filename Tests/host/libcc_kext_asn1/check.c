@@ -152,6 +152,9 @@ int main(void)
 
     ok(ccdigest_oid_lookup((const uint8_t *)CCASN1_OID_SHA1, CCASN1_OID_SHA1_LEN) == ccsha1_di(),
        "lookup SHA-1");
+    ok(ccdigest_oid_lookup((const uint8_t *)CCASN1_OID_SHA224, CCASN1_OID_SHA224_LEN) ==
+           ccsha224_di(),
+       "lookup SHA-224");
     ok(ccdigest_oid_lookup((const uint8_t *)CCASN1_OID_SHA256, CCASN1_OID_SHA256_LEN) ==
            ccsha256_di(),
        "lookup SHA-256");

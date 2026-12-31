@@ -4,7 +4,9 @@
 /* libdispatch, on the work queue threads the kernel makes for it. */
 
 #include <dispatch/dispatch.h>
+#include <machine/cpu_capabilities.h>
 #include <stdatomic.h>
+#include <sys/sysctl.h>
 
 #include "check.h"
 
@@ -22,6 +24,14 @@ int main(void)
     __block int last = -1;
     __block int disorder = 0;
     __block int ticks = 0;
+    int processors = 0;
+    size_t size = sizeof(processors);
+
+    /* libdispatch has a heap for each processor that the kernel's page of constants counts, and
+       finds its own by the number of the processor it runs on. */
+    CHECK(sysctlbyname("hw.logicalcpu_max", &processors, &size, NULL, 0) == 0);
+    CHECK(*(volatile const uint8_t *)_COMM_PAGE_LOGICAL_CPUS == processors);
+    CHECK(*(volatile const uint8_t *)_COMM_PAGE_NCPUS == processors);
 
     for (int i = 0; i < BLOCKS; i++) {
         dispatch_async(serial, ^{

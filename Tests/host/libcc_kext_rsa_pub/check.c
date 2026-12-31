@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * ccrsa_make_pub() and ccrsa_make_pub_exp_mod() for Kernel/libcc_kext.
+ * ccrsa_make_pub() and rsa_public_init() for Kernel/libcc_kext.
  *
  * The vectors come from a locally generated 2048-bit key:
  *   openssl genrsa -out key.pem 2048
@@ -14,9 +14,9 @@
  * 65537), `sig` the 256-byte signature and `digest` the SHA-256 of msg.bin.
  */
 
-#include <corecrypto/ccrsa.h>
-#include <corecrypto/ccrsa_pub.h>
 #include <corecrypto/ccsha.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -90,79 +90,79 @@ static const uint8_t digest[] = {
 
 static void test_make_pub(void)
 {
-    struct ccrsa_pub_ctx ctx;
+    struct rsa_public ctx;
     uint8_t bad[sizeof(spki_der)];
 
-    ok("make_pub parses the SPKI", ccrsa_make_pub(&ctx, spki_der, spki_der_len) == 0);
+    ok("make_pub parses the SPKI", rsa_public_import(&ctx, spki_der, spki_der_len) == 0);
     ok("modulus is 2048 bits", ctx.modulus_bits == 2048);
     ok("modulus is 256 bytes", ctx.modulus_len == 256);
     ok("exponent is 3 bytes", ctx.exponent_len == 3);
     ok("exponent is 65537", ctx.exponent_len == 3 && ctx.exponent[0] == 0x01 &&
                                 ctx.exponent[1] == 0x00 && ctx.exponent[2] == 0x01);
     ok("signature verifies through the parsed key",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, sig_len, sig) == 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest, sig_len, sig) == 0);
 
     /* One corrupted byte: the BIT STRING unused-bits count becomes invalid. */
     memcpy(bad, spki_der, sizeof(bad));
     bad[BIT_STRING_UNUSED_BYTE] ^= 0x01;
-    ok("corrupted SPKI rejected", ccrsa_make_pub(&ctx, bad, sizeof(bad)) != 0);
+    ok("corrupted SPKI rejected", rsa_public_import(&ctx, bad, sizeof(bad)) != 0);
 
     /* Truncated input can no longer satisfy the DER lengths. */
-    ok("truncated SPKI rejected", ccrsa_make_pub(&ctx, spki_der, spki_der_len - 1) != 0);
-    ok("short truncated SPKI rejected", ccrsa_make_pub(&ctx, spki_der, 100) != 0);
+    ok("truncated SPKI rejected", rsa_public_import(&ctx, spki_der, spki_der_len - 1) != 0);
+    ok("short truncated SPKI rejected", rsa_public_import(&ctx, spki_der, 100) != 0);
 
     /* A different algorithm OID is not an RSA key. */
     memcpy(bad, spki_der, sizeof(bad));
     bad[OID_LAST_BYTE] = 0x02;
-    ok("non-RSA OID rejected", ccrsa_make_pub(&ctx, bad, sizeof(bad)) != 0);
+    ok("non-RSA OID rejected", rsa_public_import(&ctx, bad, sizeof(bad)) != 0);
 
-    ok("zero-length DER rejected", ccrsa_make_pub(&ctx, spki_der, 0) != 0);
+    ok("zero-length DER rejected", rsa_public_import(&ctx, spki_der, 0) != 0);
 }
 
 static void test_make_pub_exp_mod(void)
 {
-    struct ccrsa_pub_ctx parsed;
-    struct ccrsa_pub_ctx ctx;
+    struct rsa_public parsed;
+    struct rsa_public ctx;
     uint8_t mod[CCRSA_MAX_MODULUS_BYTES];
     uint8_t other_mod[CCRSA_MAX_MODULUS_BYTES + 1];
-    uint8_t long_exp[CCRSA_MAX_EXPONENT_BYTES + 1];
+    uint8_t long_exp[CCRSA_MAX_MODULUS_BYTES + 1];
     uint8_t zero_mod[CCRSA_MAX_MODULUS_BYTES];
     uint8_t exponent[3];
 
-    ok("parse real key", ccrsa_make_pub(&parsed, spki_der, spki_der_len) == 0);
+    ok("parse real key", rsa_public_import(&parsed, spki_der, spki_der_len) == 0);
     memcpy(mod, parsed.modulus, parsed.modulus_len);
     memcpy(exponent, parsed.exponent, parsed.exponent_len);
 
     ok("exp_mod accepts the real key",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), exponent, parsed.modulus_len, mod) == 0);
+       rsa_public_init(&ctx, sizeof(exponent), exponent, parsed.modulus_len, mod) == 0);
     ok("exp_mod modulus is 2048 bits", ctx.modulus_bits == 2048);
     ok("exp_mod modulus is 256 bytes", ctx.modulus_len == 256);
     ok("exp_mod key verifies the signature",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, sig_len, sig) == 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest, sig_len, sig) == 0);
 
     ok("exp_mod rejects NULL ctx",
-       ccrsa_make_pub_exp_mod(NULL, sizeof(exponent), exponent, parsed.modulus_len, mod) != 0);
+       rsa_public_init(NULL, sizeof(exponent), exponent, parsed.modulus_len, mod) != 0);
     ok("exp_mod rejects NULL exponent",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), NULL, parsed.modulus_len, mod) != 0);
+       rsa_public_init(&ctx, sizeof(exponent), NULL, parsed.modulus_len, mod) != 0);
     ok("exp_mod rejects NULL modulus",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), exponent, parsed.modulus_len, NULL) != 0);
+       rsa_public_init(&ctx, sizeof(exponent), exponent, parsed.modulus_len, NULL) != 0);
     ok("exp_mod rejects zero exponent size",
-       ccrsa_make_pub_exp_mod(&ctx, 0, exponent, parsed.modulus_len, mod) != 0);
+       rsa_public_init(&ctx, 0, exponent, parsed.modulus_len, mod) != 0);
     ok("exp_mod rejects zero modulus size",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), exponent, 0, mod) != 0);
+       rsa_public_init(&ctx, sizeof(exponent), exponent, 0, mod) != 0);
 
     memset(other_mod, 0x01, sizeof(other_mod));
     other_mod[0] = 0x80;
     ok("exp_mod rejects a modulus over CCRSA_MAX_MODULUS_BYTES",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), exponent, sizeof(other_mod), other_mod) != 0);
+       rsa_public_init(&ctx, sizeof(exponent), exponent, sizeof(other_mod), other_mod) != 0);
 
     memset(long_exp, 0x01, sizeof(long_exp));
-    ok("exp_mod rejects an exponent over CCRSA_MAX_EXPONENT_BYTES",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(long_exp), long_exp, parsed.modulus_len, mod) != 0);
+    ok("exp_mod rejects an exponent longer than the modulus",
+       rsa_public_init(&ctx, sizeof(long_exp), long_exp, parsed.modulus_len, mod) != 0);
 
     memset(zero_mod, 0, sizeof(zero_mod));
     ok("exp_mod rejects an all-zero modulus",
-       ccrsa_make_pub_exp_mod(&ctx, sizeof(exponent), exponent, sizeof(zero_mod), zero_mod) != 0);
+       rsa_public_init(&ctx, sizeof(exponent), exponent, sizeof(zero_mod), zero_mod) != 0);
 }
 
 int main(void)

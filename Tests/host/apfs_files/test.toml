@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The operations that change files on APFS: against a model, with the power cut and with faults at
+# any place, their speed as volumes grow, and Apple's fsck_apfs and mount on what they leave.
+name   = "apfs_files"
+kind   = "script"
+run    = "bash run.sh"
+expect = "apfs_files: all checks passed"

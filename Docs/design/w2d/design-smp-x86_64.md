@@ -39,8 +39,8 @@ IOCPU virtual is **not** in the boot path.
 | --- | --- | --- |
 | Count enabled MADT processors to size per-CPU storage | xnu | `osfmk/i386/i386_init.c:960` -> `acpi_count_enabled_logical_processors` (`osfmk/i386/acpi.c:711`), `cpu_data_startup_init` (`osfmk/i386/mp_desc.c:543`) |
 | Publish one CPU nub per enabled MADT entry, BSP flagged boot | platform | `ACPIPlatformExpert::start` (`ACPIPlatformExpert.cpp:282`), `publishCPUNub` (`:175`) |
+| Register each CPU (no start) | platform -> xnu | `ACPIPlatformExpert::start` -> `ml_processor_register(..., start=false)` (`machine_routines.c:595`) |
 | Tell xnu how many interrupt sources / CPUs | platform | `initCPUInterruptController` (`xnu iokit/Kernel/IOCPU.cpp:599` -> `ml_set_max_cpus`) |
-| Register each CPU (no start) | platform -> xnu | `ACPICPU::start` -> `ml_processor_register(..., start=false)` (`machine_routines.c:595`) |
 | Sort topology, assign logical numbers | xnu | `cpu_topology_sort` (`osfmk/i386/cpu_topology.c:87`) |
 | Start each CPU in logical order | platform calls `startPhase2`; xnu starts it | `ml_processor_register(..., start=true)` -> `cpu_topology_start_cpu` (`cpu_topology.c:240`) -> `processor_boot` (`kern/processor.c:1302`) -> `cpu_start` (`i386/cpu.c:139`) |
 | INIT-SIPI to the real-mode trampoline | xnu | `intel_startCPU` (`i386/mp.c:428`), `i386_start_cpu` (`i386/mp_native.c:72`), `slave_pstart`/`pstart` (`x86_64/start.s:264`, `:141`), copy to low memory by xnu (`install_real_mode_bootstrap`) |
@@ -122,8 +122,10 @@ The driver's `acpi_tables.c` and xnu's `osfmk/i386/acpi.c` apply the same rules:
 5. An entry shorter than its type, shorter than 2 bytes or past the end of the table
    leaves the boot processor alone.
 
-The driver logs what it skipped. It announces the number of processors with
-`initCPUInterruptController` and publishes one `ACPI0007` nub for each.
+The driver logs what it skipped. It registers each processor with xnu, then announces their
+number with `initCPUInterruptController`, and publishes one `ACPI0007` nub for each. The
+announcement comes second because xnu writes the number of registered processors into the
+commpage at that moment. libdispatch reads it there to size its heaps.
 
 ## 5. The order of the start (ADR-366, ADR-367)
 
@@ -132,9 +134,9 @@ sequenceDiagram
   participant B as xnu bootstrap thread
   participant P as ACPIPlatform (IOKit matching)
   B->>P: StartIOKitMatching
+  P->>P: register every processor (start = false)
   P->>B: initCPUInterruptController: the number of processors
   Note over B: the commpage and the rest go on
-  P->>P: register every processor (start = false)
   B->>B: machine_lockdown waits
   P->>P: start the boot processor: xnu sorts and runs processor_init for all
   P->>P: start the others by APIC id

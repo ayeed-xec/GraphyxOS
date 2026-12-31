@@ -3,7 +3,7 @@
 
 /*
  * Our DER codec (ITU-T X.690), private to libcc_kext: it serves this library's
- * own RSA builder (`src/table/rsa_make_pub.c`) and nothing else.
+ * own RSA builder (`src/rsa/rsa_der.c`) and nothing else.
  *
  * It is deliberately NOT `<corecrypto/ccder.h>`. The contract's DER interface
  * (`Kernel/xnu/EXTERNAL_HEADERS/corecrypto/ccder.h`) works in `cc_unit`s --

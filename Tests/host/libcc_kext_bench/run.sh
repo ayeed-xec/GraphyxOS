@@ -5,7 +5,8 @@
 # The performance baseline for Kernel/libcc_kext (quality-bar item 7). It
 # checks one known vector per primitive, then times the public entry points
 # over 64 KiB next to OpenSSL's in the same process and reports MiB/s,
-# cycles/byte and the ratio to OpenSSL.
+# cycles/byte and the ratio to OpenSSL. RSA, EC and DH are timed by the
+# operation.
 #
 # The binary stays at $BUILD_DIR/bench. To judge a speed, start it several times
 # with LIBCC_KEXT_BENCH_JSON naming a new file each time: one process is not a
@@ -21,11 +22,20 @@ library="$root/Kernel/libcc_kext"
 units=()
 while IFS= read -r line; do units+=("$line"); done < <(find "$root/Kernel/libcc_kext/src" -name '*.c' | sort)
 
+cc=(clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion
+	-I"$library/include" -I"$library/src/cpu" -O2)
+mkdir -p "$dir/objects"
+# shellcheck disable=SC2016 # the inner shell expands these
+printf '%s\0' "${units[@]}" |
+	xargs -0 -P "$(getconf _NPROCESSORS_ONLN)" -I{} sh -c '
+		unit=$1 out=$2
+		shift 2
+		exec "$@" -c -o "$out/$(echo "${unit##*/src/}" | tr / _).o" "$unit"' \
+		sh {} "$dir/objects" "${cc[@]}"
+
 build() {
-	clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion \
-		-I"$library/include" -I"$library/src/cpu" -O2 \
-		-o "$dir/bench" \
-		"$@" "${units[@]}" "$root/Tests/host/libcc_kext_bench/bench.c"
+	"${cc[@]}" -o "$dir/bench" \
+		"$dir"/objects/*.o "$root"/Tests/host/libcc_kext_bench/{bench,publickey}.c "$@"
 }
 
 ref_flags=(-DBENCH_OPENSSL=1)

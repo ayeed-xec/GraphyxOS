@@ -31,5 +31,15 @@
 #define APFS_ERR_NOSPACE (-12)
 #define APFS_ERR_KEYORDER (-13)
 #define APFS_ERR_NAMETOOLONG (-14)
+/* From the operations of edit.h: */
+#define APFS_ERR_AGAIN (-15) /* commit, then call again */
+#define APFS_ERR_EXIST (-16)
+#define APFS_ERR_NOTDIR (-17)
+#define APFS_ERR_ISDIR (-18)
+#define APFS_ERR_NOTEMPTY (-19)
+#define APFS_ERR_PERM (-20)
+#define APFS_ERR_LINKS (-21)  /* a file has all the links it can have */
+#define APFS_ERR_TOOBIG (-22) /* a file cannot be that long */
+#define APFS_ERR_RANGE (-23)  /* a value of this attribute has one length only */
 
 #endif

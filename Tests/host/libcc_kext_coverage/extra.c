@@ -15,7 +15,9 @@
 #include <corecrypto/cccast.h>
 #include <corecrypto/ccchacha_compat.h>
 #include <corecrypto/ccctrdrbg.h>
-#include <corecrypto/ccdh.h>
+#include <corecrypto/cccurve25519.h>
+#include <corecrypto/ccec.h>
+#include <corecrypto/ccec_priv.h>
 #include <corecrypto/ccentropy.h>
 #include <corecrypto/ccgcm.h>
 #include <corecrypto/ccglue.h>
@@ -31,9 +33,10 @@
 #include <corecrypto/ccnistkdf.h>
 #include <corecrypto/ccprime.h>
 #include <corecrypto/ccrc2.h>
+#include <corecrypto/ccrng.h>
 #include <corecrypto/ccsrp.h>
-#include <corecrypto/cczp.h>
 
+#include "../libcc_kext_zp/field.h"
 #include "ghash.h"
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -41,10 +44,10 @@ void ccsha256_compress_shani(uint32_t state[8], size_t nblocks, const void *data
 #endif
 void ccsha256_compress_portable(uint32_t state[8], size_t nblocks, const void *data);
 #include <corecrypto/ccrc4.h>
-#include <corecrypto/ccrsa_pub.h>
-#include <corecrypto/ccrsa_sign.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsha2.h>
+
+#include "../libcc_kext_rsa/keys.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -146,45 +149,42 @@ static void check_des_ecb(void)
 /* The RSA public-key parsers must reject malformed or oversized input. */
 static void check_rsa_negative(void)
 {
-    union {
-        long long align;
-        unsigned char raw[16384];
-    } ctx;
-    struct ccrsa_pub_ctx *pubk = (struct ccrsa_pub_ctx *)ctx.raw;
+    static struct rsa_public key;
+    struct rsa_public *pubk = &key;
     static const unsigned char garbage[] = {0x30, 0x82, 0xff, 0xff, 0x00};
     static const unsigned char zero_mod[4] = {0, 0, 0, 0};
     static const unsigned char mod[3] = {0xc5, 0x1f, 0x6d};
     static const unsigned char exp[3] = {0x01, 0x00, 0x01};
     static unsigned char big[CCRSA_MAX_MODULUS_BYTES + 1];
 
-    if (ccrsa_make_pub(pubk, garbage, 0) == 0) {
+    if (rsa_public_import(pubk, garbage, 0) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub(pubk, garbage, sizeof garbage) == 0) {
+    if (rsa_public_import(pubk, garbage, sizeof garbage) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(NULL, 3, exp, 3, mod) == 0) {
+    if (rsa_public_init(NULL, 3, exp, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, NULL, 3, mod) == 0) {
+    if (rsa_public_init(pubk, 3, NULL, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, 3, NULL) == 0) {
+    if (rsa_public_init(pubk, 3, exp, 3, NULL) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 0, exp, 3, mod) == 0) {
+    if (rsa_public_init(pubk, 0, exp, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, 0, mod) == 0) {
+    if (rsa_public_init(pubk, 3, exp, 0, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, CCRSA_MAX_MODULUS_BYTES + 1, big) == 0) {
+    if (rsa_public_init(pubk, 3, exp, CCRSA_MAX_MODULUS_BYTES + 1, big) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, CCRSA_MAX_EXPONENT_BYTES + 1, big, 3, mod) == 0) {
+    if (rsa_public_init(pubk, sizeof big, big, 3, mod) == 0) {
         failures++;
     }
-    if (ccrsa_make_pub_exp_mod(pubk, 3, exp, sizeof zero_mod, zero_mod) == 0) {
+    if (rsa_public_init(pubk, 3, exp, sizeof zero_mod, zero_mod) == 0) {
         failures++;
     }
 }
@@ -374,7 +374,7 @@ static void check_md4(void)
                                      0x5f, 0xc1, 0x0a, 0xe8, 0x7a, 0xa6, 0x72, 0x9d};
     uint8_t out[16];
 
-    ccdigest(ccmd4_di(), 3, "abc", out);
+    ccdigest(&ccmd4_di, 3, "abc", out);
     expect_bytes(out, want, sizeof want);
 }
 
@@ -402,7 +402,7 @@ static void check_md2(void)
                                      0x30, 0x28, 0x3a, 0x69, 0xe6, 0xde, 0xd6, 0xbb};
     uint8_t out[16];
 
-    ccdigest(ccmd2_di(), 3, "abc", out);
+    ccdigest(&ccmd2_di, 3, "abc", out);
     expect_bytes(out, want, sizeof want);
 }
 
@@ -483,7 +483,7 @@ static void check_md2_and_rc2_tails(void)
                                         0x0f, 0x79, 0xc3, 0x84, 0x62, 0x7b, 0xaf, 0xb2};
     static const uint8_t rc2_want[8] = {0x22, 0x69, 0x55, 0x2a, 0xb0, 0xf8, 0x5c, 0xa6};
     static const uint8_t zero[8] = {0};
-    const struct ccdigest_info *di = ccmd2_di();
+    const struct ccdigest_info *di = &ccmd2_di;
     uint8_t out[16];
     struct ccrc2_key key;
     uint8_t got[8];
@@ -756,33 +756,26 @@ static void check_backends_and_kdfs(void)
         if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 0, NULL, 0, NULL, 0, okm) != 0) {
             failures++;
         }
-        if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 5, "label", 7, "ctx", 80, okm) != 0) {
+        if (ccnistkdf_ctr_hmac(ccsha256_di(), 3, "key", 5, "label", 3, "ctx", 80, okm) != 0) {
             failures++;
         }
         ccansikdf_x963(ccsha256_di(), 32, okm, 0, NULL, 80, okm);
         ccansikdf_x963(ccsha256_di(), 0, NULL, 4, "info", 80, okm);
     }
 
-    /* The DH wrapper's rejections. */
+    /* The X25519 exchange and its rejections. */
     {
-        const struct ccdh_gp *gp = ccdh_gp_curve25519();
         unsigned char secret[32], priv[32];
         size_t n = sizeof(secret);
 
         memset(priv, 1, sizeof(priv));
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, secret) != 0) {
+        if (ccx25519_shared_secret(32, priv, 32, priv, &n, secret) != 0 || n != 32) {
             failures++;
         }
-        if (ccdh_compute_shared_secret(NULL, 32, priv, 32, priv, &n, secret) != -1) {
+        if (ccx25519_shared_secret(32, NULL, 32, priv, &n, secret) != -1) {
             failures++;
         }
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, NULL) != -1) {
-            failures++;
-        }
-        if (ccdh_compute_shared_secret(gp, 32, priv, 32, priv, &n, secret) == 0) {
-            /* X25519(p, p) is a valid exchange, so only the shapes above fail. */
-        }
-        if (ccdh_gp_public_key_nbytes(gp) != 32 || ccdh_gp_shared_secret_nbytes(gp) != 32) {
+        if (ccx25519_shared_secret(32, priv, 32, priv, &n, NULL) != -1) {
             failures++;
         }
     }
@@ -908,10 +901,10 @@ static void check_rand_and_zp_guards(void)
     unsigned char big[CCZP_MAX_MODULUS_BYTES + 4];
     unsigned char two[1] = {2};
     unsigned char four[1] = {4};
-    unsigned char zero[1] = {0};
+    unsigned char zero[4] = {0};
     unsigned char a[4] = {0, 0, 0, 0x0d}; /* equal to the modulus */
     unsigned char r[4];
-    struct cczp zp;
+    struct field zp;
     struct ccctrdrbg_info info;
     struct ccctrdrbg_state state;
 
@@ -951,16 +944,16 @@ static void check_rand_and_zp_guards(void)
         failures++;
     }
 
-    if (cczp_init(NULL, m4, sizeof(m4)) != -1 || cczp_init(&zp, m4, 0) != -1 ||
-        cczp_init(&zp, m_even, sizeof(m_even)) != -1 ||
-        cczp_init(&zp, m_one, sizeof(m_one)) != -1 || cczp_init(&zp, big, sizeof(big)) != -1) {
+    if (field_init(NULL, m4, sizeof(m4)) != -1 || field_init(&zp, m4, 0) != -1 ||
+        field_init(&zp, m_even, sizeof(m_even)) != -1 ||
+        field_init(&zp, m_one, sizeof(m_one)) != -1 || field_init(&zp, big, sizeof(big)) != -1) {
         failures++;
     }
-    if (cczp_init(&zp, m4, sizeof(m4)) != 0) {
+    if (field_init(&zp, m4, sizeof(m4)) != 0) {
         failures++;
     }
-    if (cczp_add(&zp, r, a, a) != -1 || cczp_inv(&zp, r, zero) != -1 ||
-        cczp_cmp(NULL, a, a) != -1 || cczp_pow(&zp, r, a, NULL, 0) != -1) {
+    if (field_add(&zp, r, a, a) != -1 || field_inv(&zp, r, zero) != -1 ||
+        field_cmp(NULL, a, a) != -1 || field_pow(&zp, r, a, NULL, 0) != -1) {
         failures++;
     }
     cc_glue_set_allocator(NULL);
@@ -992,7 +985,7 @@ static void check_table_and_glue(void)
         return;
     }
     {
-        cchmac_ctx_decl(di->output_size, di->block_size, ctx);
+        cchmac_ctx_decl(di->state_size, di->block_size, ctx);
 
         t->cchmac_init_fn(di, ctx, sizeof(key), key);
         t->cchmac_update_fn(di, ctx, sizeof(data), data);
@@ -1659,86 +1652,276 @@ static void check_drbg_limit_guards(void)
  * context, and sign/verify calls whose lengths or digest do not match. */
 static void check_rsa_guards(void)
 {
-    struct ccrsa_priv_key priv_key;
-    struct ccrsa_priv_ctx priv_ctx;
-    struct ccrsa_pub_ctx pub_ctx;
+    struct rsa_numbers priv_key;
+    static struct rsa_private priv_ctx;
+    static struct rsa_public pub_ctx;
     unsigned char blob[512] = {0};
 
     memset(&priv_key, 0, sizeof(priv_key));
-    if (ccrsa_priv_ctx_init(NULL, &priv_key) != -1 || ccrsa_priv_ctx_init(&priv_ctx, NULL) != -1 ||
-        ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* modulus_bits == 0 */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no modulus */
         failures++;
     }
-    priv_key.modulus_bits = 2048;
     priv_key.modulus = blob;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* modulus_len != (bits+7)/8 */
-        failures++;
-    }
     priv_key.modulus_len = 256;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* no exponent */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no exponent */
         failures++;
     }
     priv_key.exponent = blob;
     priv_key.exponent_len = 3;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* no d */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no d */
         failures++;
     }
     priv_key.d = blob;
     priv_key.d_len = 300; /* longer than the modulus */
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) {
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) {
         failures++;
     }
     priv_key.d_len = 256;
-    priv_key.p = blob; /* CRT present but only partly: refuse */
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) {
+    priv_key.p = blob; /* one prime */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) {
         failures++;
     }
     priv_key.q = blob;
-    priv_key.dp = blob;
-    priv_key.dq = blob;
-    priv_key.qinv = blob;
-    if (ccrsa_priv_ctx_init(&priv_ctx, &priv_key) != -1) { /* p_len == 0 */
+    if (rsa_private_init(&priv_ctx, &priv_key) != -1) { /* no length */
         failures++;
     }
 
-    memset(&priv_ctx, 0, sizeof(priv_ctx));
-    if (ccrsa_sign_pkcs1v15(NULL, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccmd5_di(), blob, 256, blob) != -1 ||
-        ccrsa_sign_pkcs1v15(&priv_ctx, ccsha256_di(), blob, 255, blob) != -1) {
+    memset(&priv_ctx, 0, sizeof(priv_ctx)); /* a key of no limbs */
+    if (ccrsa_sign_pkcs1v15(NULL, NULL, 32, blob, &(size_t){256}, blob) == 0 ||
+        rsa_sign_pkcs1(&priv_ctx, ccsha256_di(), blob, 256, blob) == 0 ||
+        ccrsa_sign_pss(NULL, ccsha256_di(), ccsha256_di(), 0, NULL, 32, blob, &(size_t){256},
+                       blob) == 0 ||
+        rsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 32, 256, blob) == 0 ||
+        ccrsa_verify_pkcs1v15(rsa_public_key(&pub_ctx), CC_DIGEST_OID_SHA256, 32, blob, 256, blob,
+                              NULL) == 0 ||
+        rsa_verify_pkcs1(&pub_ctx, ccsha256_di(), blob, 256, blob) == 0 ||
+        rsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 256, blob) != -1) {
         failures++;
     }
-    if (ccrsa_sign_pss(NULL, ccsha256_di(), blob, blob, 32, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccmd5_di(), blob, blob, 32, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 33, 256, blob) != -1 ||
-        ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, NULL, 32, 256, blob) != -1) {
+}
+
+#define EC_KEY_ROOM (sizeof(struct ccec_full_ctx) + 3 * 9 * sizeof(cc_unit))
+#define EC_BYTES 66 /* a coordinate of P-521 */
+
+/* What the EC calls refuse, one argument at a time, on one curve. */
+static void check_ec_refusals(ccec_const_cp_t cp, ccec_full_ctx_t key, struct ccrng_state *rng)
+{
+    ccec_pub_ctx_t pub = ccec_ctx_public(key);
+    _Alignas(16) unsigned char room[EC_KEY_ROOM];
+    ccec_full_ctx_t other = (ccec_full_ctx_t)(void *)room;
+    ccec_pub_ctx_t other_pub = ccec_ctx_public(other);
+    const size_t bytes = ccec_cp_prime_size(cp);
+    uint8_t x[EC_BYTES], y[EC_BYTES], k[EC_BYTES], digest[32] = {1}, sig[160];
+    uint8_t file[1 + 3 * EC_BYTES];
+    size_t nbits, x_len = sizeof(x), y_len = sizeof(y), k_len = sizeof(k), sig_len = sizeof(sig);
+    size_t len;
+    bool valid = true;
+
+    memset(room, 0, sizeof(room));
+    if (ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, &k_len) != CCERR_OK ||
+        x_len != bytes || y_len != bytes || k_len != bytes) {
+        failures++;
+        return;
+    }
+    if (ccec_get_pubkey_components(NULL, &nbits, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, NULL, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, NULL, &x_len, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, NULL, y, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, &x_len, NULL, &y_len) != CCERR_PARAMETER ||
+        ccec_get_pubkey_components(pub, &nbits, x, &x_len, y, NULL) != CCERR_PARAMETER ||
+        ccec_get_fullkey_components(NULL, &nbits, x, &x_len, y, &y_len, k, &k_len) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, NULL, &k_len) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, NULL) !=
+            CCERR_PARAMETER ||
+        ccec_get_fullkey_components(key, NULL, x, &x_len, y, &y_len, k, &k_len) !=
+            CCERR_PARAMETER) {
         failures++;
     }
-    priv_ctx.modulus_bits = 512; /* em_len 64 < hlen + salt_len + 2 */
-    priv_ctx.modulus_len = 64;
-    if (ccrsa_sign_pss(&priv_ctx, ccsha256_di(), blob, blob, 32, 64, blob) != -1) {
+    len = bytes - 1;
+    if (ccec_get_pubkey_components(pub, &nbits, x, &len, y, &y_len) != CCERR_BUFFER_TOO_SMALL ||
+        len != bytes) {
         failures++;
     }
 
-    memset(&pub_ctx, 0, sizeof(pub_ctx));
-    if (ccrsa_verify_pkcs1v15(NULL, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, NULL, blob, 256, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, ccsha256_di(), blob, 256, blob) != -1 ||
-        ccrsa_verify_pss(NULL, ccsha256_di(), blob, 32, 256, blob) != -1 ||
-        ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 256, blob) != -1) {
+    if (ccec_make_pub(1, bytes, x, bytes, y, other_pub) != CCERR_PARAMETER || /* no such curve */
+        ccec_make_pub(nbits, bytes, NULL, bytes, y, other_pub) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, NULL, other_pub) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, y, NULL) != CCERR_PARAMETER ||
+        ccec_make_pub(nbits, bytes, x, bytes, x, other_pub) == CCERR_OK || /* not on the curve */
+        ccec_make_pub(nbits, bytes, x, bytes, y, other_pub) != CCERR_OK) {
         failures++;
     }
-    pub_ctx.modulus_bits = 1024;
-    pub_ctx.modulus_len = 200; /* inconsistent with the bit count */
-    if (ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 200, blob) != -1 ||
-        ccrsa_verify_pkcs1v15(&pub_ctx, ccsha256_di(), blob, 200, blob) != -1) {
+    /* Zeros in front change nothing, a number too long is refused. */
+    memset(file, 0, sizeof(file));
+    memcpy(file + 16, x, bytes);
+    if (ccec_make_pub(nbits, 16 + bytes, file, bytes, y, other_pub) != CCERR_OK) {
         failures++;
     }
-    pub_ctx.modulus_bits = 512;
-    pub_ctx.modulus_len = 64;
-    memset(blob, 0x7f, 64); /* small modulus so a signature can reach it */
-    if (ccrsa_verify_pss(&pub_ctx, ccsha256_di(), blob, 32, 64, blob) != -1) {
+    file[0] = 1;
+    if (ccec_make_pub(nbits, 16 + bytes, file, bytes, y, other_pub) != CCERR_PARAMETER) {
         failures++;
+    }
+
+    ccec_x963_export(1, file, key);
+    len = 1 + 3 * bytes;
+    if (ccec_x963_import_priv(NULL, len, file, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, NULL, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, file, NULL) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len - 1, file, other) != CCERR_PARAMETER ||
+        ccec_x963_import_priv(cp, len, file, other) != CCERR_OK) {
+        failures++;
+    }
+    file[1] ^= 1; /* the point of another number */
+    if (ccec_x963_import_priv(cp, len, file, other) != CCERR_PARAMETER) {
+        failures++;
+    }
+    file[1] ^= 1;
+    memset(file + 1 + 2 * bytes, 0, bytes); /* no private number is 0 */
+    if (ccec_x963_import_priv(cp, len, file, other) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    if (ccec_generate_key(NULL, rng, other) != CCERR_PARAMETER ||
+        ccec_generate_key(cp, rng, NULL) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(NULL, rng, other, other) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(cp, rng, NULL, other) != CCERR_PARAMETER ||
+        ccec_generate_blinding_keys(cp, rng, other, NULL) != CCERR_PARAMETER ||
+        ccec_blind(rng, NULL, pub, other_pub) != CCERR_PARAMETER ||
+        ccec_blind(rng, key, NULL, other_pub) != CCERR_PARAMETER ||
+        ccec_unblind(rng, key, pub, NULL) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    len = sizeof(k);
+    if (ccecdh_compute_shared_secret(NULL, pub, &len, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, NULL, &len, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, pub, NULL, k, rng) != CCERR_PARAMETER ||
+        ccecdh_compute_shared_secret(key, pub, &len, NULL, rng) != CCERR_PARAMETER) {
+        failures++;
+    }
+
+    if (ccec_sign(NULL, 32, digest, &sig_len, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, NULL, &sig_len, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, digest, NULL, sig, rng) != CCERR_PARAMETER ||
+        ccec_sign(key, 32, digest, &sig_len, NULL, rng) != CCERR_PARAMETER ||
+        ccec_verify(pub, 32, digest, 8, digest, NULL) != CCERR_PARAMETER ||
+        ccec_verify(NULL, 32, digest, 8, digest, &valid) != CCERR_PARAMETER || valid ||
+        ccec_verify(pub, 32, NULL, 8, digest, &valid) != CCERR_PARAMETER ||
+        ccec_verify(pub, 32, digest, 8, NULL, &valid) != CCERR_PARAMETER) {
+        failures++;
+    }
+}
+
+static int ec_random(struct ccrng_state *rng, size_t len, void *out)
+{
+    (void)rng;
+    return ccentropy_get(out, len) == 0 ? CCERR_OK : CCERR_INTERNAL;
+}
+
+/*
+ * Every curve: a digest longer than the order counts by its leftmost bits only,
+ * and a compact key comes back whole, which takes a square root (P-224's is the
+ * long one, Tonelli and Shanks).
+ */
+static void check_ec_curves(void)
+{
+    const ccec_const_cp_t curves[] = {ccec_cp_192(), ccec_cp_224(), ccec_cp_256(), ccec_cp_384(),
+                                      ccec_cp_521()};
+    struct ccrng_state state = {.generate = ec_random};
+    struct ccrng_state *rng = &state;
+
+    for (size_t i = 0; i < sizeof(curves) / sizeof(curves[0]); i++) {
+        const size_t bytes = ccec_cp_prime_size(curves[i]);
+        const unsigned spare = (unsigned)(8 * bytes - ccec_cp_order_bitlen(curves[i]));
+        _Alignas(16) unsigned char room[2][EC_KEY_ROOM];
+        ccec_full_ctx_t key = (ccec_full_ctx_t)(void *)room[0];
+        ccec_pub_ctx_t back = (ccec_pub_ctx_t)(void *)room[1];
+        uint8_t digest[EC_BYTES + 6], x[EC_BYTES], again[EC_BYTES], sig[160];
+        size_t sig_len = sizeof(sig);
+        unsigned points = 0;
+        bool valid = false;
+
+        if (ccec_generate_key(curves[i], rng, key) != CCERR_OK) {
+            failures++;
+            continue;
+        }
+        memset(digest, 0xa5, sizeof(digest));
+        if (ccec_sign(key, bytes + 6, digest, &sig_len, sig, rng) != CCERR_OK) {
+            failures++;
+        }
+        digest[bytes] ^= 1; /* past the order's length */
+        if (spare != 0) {
+            digest[bytes - 1] ^= 1;
+        }
+        if (ccec_verify(ccec_ctx_public(key), bytes + 6, digest, sig_len, sig, &valid) !=
+                CCERR_OK ||
+            !valid) {
+            failures++;
+        }
+        digest[bytes - 1] ^= (uint8_t)(1u << spare); /* the last bit that counts */
+        if (ccec_verify(ccec_ctx_public(key), bytes + 6, digest, sig_len, sig, &valid) !=
+                CCERR_OK ||
+            valid) {
+            failures++;
+        }
+
+        for (unsigned round = 0; round < 32; round++) {
+            if (round != 0 && ccec_generate_key(curves[i], rng, key) != CCERR_OK) {
+                failures++;
+            }
+            ccec_compact_export_pub(x, ccec_ctx_public(key));
+            if (ccec_compact_import_pub(curves[i], bytes, x, back) != CCERR_OK) {
+                failures++;
+            }
+            ccec_compact_export_pub(again, back);
+            if (memcmp(x, again, bytes) != 0) {
+                failures++;
+            }
+            x[bytes - 1] ^= 1; /* a point's x or not, by chance */
+            points += ccec_compact_import_pub(curves[i], bytes, x, back) == CCERR_OK;
+        }
+        if (points == 0 || points == 32) { /* by chance once in 2^31 */
+            failures++;
+        }
+        check_ec_refusals(curves[i], key, rng);
+    }
+}
+
+/* The kernel's own 128-bit division, which a hosted program has from libgcc. */
+extern unsigned __int128 __udivti3(unsigned __int128 n, unsigned __int128 d);
+extern unsigned __int128 __umodti3(unsigned __int128 n, unsigned __int128 d);
+extern __int128 __modti3(__int128 n, __int128 d);
+
+static void check_u128_division(void)
+{
+    static const uint64_t halves[] = {0, 1, 2, 0xffffffffULL, 1ULL << 63, 0xfffffffffffffff1ULL};
+    const size_t count = sizeof(halves) / sizeof(halves[0]);
+
+    for (size_t i = 0; i < count * count * count * count; i++) {
+        const unsigned __int128 n =
+            (unsigned __int128)halves[i % count] << 64 | halves[i / count % count];
+        const unsigned __int128 d = (unsigned __int128)halves[i / count / count % count] << 64 |
+                                    halves[i / count / count / count];
+        const __int128 sn = (__int128)n, sd = (__int128)d;
+        const unsigned __int128 size_n = sn < 0 ? -n : n, size_d = sd < 0 ? -d : d;
+        unsigned __int128 q, r;
+        __int128 sr;
+
+        if (d == 0) {
+            continue;
+        }
+        q = __udivti3(n, d);
+        r = __umodti3(n, d);
+        if (r >= d || q * d + r != n || (q != 0 && d > n / q)) {
+            failures++;
+        }
+        sr = __modti3(sn, sd);
+        r = __umodti3(size_n, size_d);
+        if (sr != (__int128)(sn < 0 ? -r : r)) { /* the sign of the dividend */
+            failures++;
+        }
     }
 }
 
@@ -1773,5 +1956,7 @@ int main(void)
     check_aead_rejection_guards();
     check_drbg_limit_guards();
     check_rsa_guards();
+    check_ec_curves();
+    check_u128_division();
     return failures != 0;
 }

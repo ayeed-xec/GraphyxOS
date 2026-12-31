@@ -25,9 +25,8 @@ static void be32(unsigned char out[4], uint32_t value)
     out[3] = (unsigned char)value;
 }
 
-void ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void *z,
-                    size_t shared_info_nbytes, const void *shared_info, size_t key_nbytes,
-                    void *key)
+int ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void *z,
+                   size_t shared_info_nbytes, const void *shared_info, size_t key_nbytes, void *key)
 {
     unsigned char *out = (unsigned char *)key;
     unsigned char counter[4];
@@ -35,6 +34,11 @@ void ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void 
     size_t filled = 0;
     uint32_t index = 1;
 
+    if (di == NULL || (z == NULL && z_nbytes != 0) || (key == NULL && key_nbytes != 0) ||
+        (shared_info == NULL && shared_info_nbytes != 0) ||
+        (uint64_t)key_nbytes > (uint64_t)0xffffffffu * di->output_size) {
+        return -1;
+    }
     while (filled < key_nbytes) {
         ccdigest_di_decl(di, ctx);
         size_t take = key_nbytes - filled;
@@ -54,6 +58,7 @@ void ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void 
         filled += take;
         cc_clear(sizeof(block), block);
     }
+    return 0;
 }
 
 int ccnistkdf_ctr_hmac(const struct ccdigest_info *hmac_di, size_t prf_key_nbytes,

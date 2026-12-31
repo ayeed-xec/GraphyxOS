@@ -3,12 +3,12 @@
 
 #include "FoundationPrivate.h"
 
-id _NSCreateInstance(Class class)
+id _NSCreateInstance(Class cls, SEL selector)
 {
-    id const object = class_createInstance(class, 0);
+    id const object = class_createInstance(cls, 0);
 
     if (object == nil)
-        _NSRaise(NSMallocException, @"*** Out of memory for an object of the class %s",
-                 class_getName(class));
+        _NSRaise(NSMallocException, @"*** +[%s %s]: no memory for the object", class_getName(cls),
+                 sel_getName(selector));
     return object;
 }

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The whole published CommonCrypto with its patch series on Kernel/libcc_kext.
+# Apple's own CCRegression programs, all but CommonCollabKeyGen (ccckg2 has no
+# public specification) and six checks of CommonEC.c (ec twin diversification),
+# and interface.c for what they leave out: damaged keys and signatures, keys of
+# the wrong kind, short room, no randomness, each malloc() failing in turn, and
+# private values in memory that is given back. Accelerated and portable, with
+# ASan and UBSan, and interface.c with MSan. fuzz.c changes bytes of key files,
+# signatures and numbers, FUZZ_ROUNDS times from FUZZ_SEED.
+#
+# Three programs count their checks wrong: CommonRandom and
+# CommonCryptoSymChaCha20Poly1305 run more than they plan, CommonCryptoSymGCM two.
+name = "libcommonCrypto"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcommonCrypto: regression 2585853 passed, interface 1251 passed, 0 failed in every lane"
