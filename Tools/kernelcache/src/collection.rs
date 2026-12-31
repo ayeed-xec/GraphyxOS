@@ -38,7 +38,7 @@ fn fail(what: &str) -> String {
 struct Pseudo {
     plist: Plist,
     version: u64,
-    compat: u64,
+    compat: Option<u64>,
     version_str: String,
     compat_str: String,
 }
@@ -68,7 +68,7 @@ struct Kext {
     id: String,
     plist: Plist,
     version: u64,
-    compat: u64,
+    compat: Option<u64>,
     libs: Vec<Library>,
     bundle_path: String,
     exec_rel: String,
@@ -168,7 +168,10 @@ fn pseudo_kext(plist: Plist, path: &Path) -> Result<(String, Pseudo), String> {
             })
     };
     let version = pseudo_version(&version_str, "CFBundleVersion")?;
-    let compat = pseudo_version(&compat_str, "OSBundleCompatibleVersion")?;
+    let compat = match plist.get_str("OSBundleCompatibleVersion") {
+        Some(value) => Some(pseudo_version(value, "OSBundleCompatibleVersion")?),
+        None => None,
+    };
     Ok((
         id,
         Pseudo {
@@ -366,7 +369,7 @@ fn check_pseudo_versions(
                     pseudo.version_str, set.version_str
                 )));
             }
-            if pseudo.compat != set.compat {
+            if pseudo.compat.unwrap_or(pseudo.version) != set.compat {
                 return Err(fail(&format!(
                     "pseudo-kext {id}: OSBundleCompatibleVersion {} disagrees with symbol set compatible version {}",
                     pseudo.compat_str, set.compat_str
@@ -429,6 +432,34 @@ fn installed_path(bundle: &Path) -> String {
 
 /// The Info.plist of a bundle that has personalities and no code, or None for one with
 /// an executable. IOHIDFamily keeps the personalities of its event driver this way.
+/// What looks like the executable of a bundle that names none: `Contents/MacOS`, or in a flat
+/// bundle a file that starts as a Mach-O file does.
+fn forgotten_code(path: &Path) -> Result<Option<String>, String> {
+    if path.join("Contents").join("MacOS").exists() {
+        return Ok(Some("Contents/MacOS".to_string()));
+    }
+    let cannot_read =
+        |error: std::io::Error| fail(&format!("kext {}: cannot read: {error}", path.display()));
+    for entry in fs::read_dir(path).map_err(cannot_read)? {
+        let file = entry.map_err(cannot_read)?.path();
+        if !file.is_file() {
+            continue;
+        }
+        let bytes = fs::read(&file).map_err(cannot_read)?;
+        if bytes.len() >= 4
+            && matches!(
+                rd32(&bytes, 0),
+                0xfeed_facf | 0xfeed_face | 0xcafe_babe | 0xbeba_feca
+            )
+        {
+            return Ok(file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()));
+        }
+    }
+    Ok(None)
+}
+
 fn codeless_plist(path: &Path) -> Result<Option<Plist>, String> {
     let info_path = info_plist_path(path);
     if !info_path.is_file() {
@@ -440,10 +471,21 @@ fn codeless_plist(path: &Path) -> Result<Option<Plist>, String> {
     }
     let id = plist.get_str("CFBundleIdentifier").unwrap_or("");
     // A name left out by mistake would lose the driver without a word.
-    if path.join("Contents").join("MacOS").exists() {
+    if let Some(code) = forgotten_code(path)? {
         return Err(fail(&format!(
-            "kext {id}: has Contents/MacOS and no CFBundleExecutable"
+            "kext {id}: has {code} and no CFBundleExecutable"
         )));
+    }
+    if !matches!(plist.get("IOKitPersonalities"), Some(Plist::Dict(rules)) if !rules.is_empty()) {
+        return Err(fail(&format!(
+            "kext {id}: has no code and no IOKitPersonalities, so it does nothing"
+        )));
+    }
+    // The kernel's own entries may have a Darwin version, and only they.
+    for key in ["CFBundleVersion", "OSBundleCompatibleVersion"] {
+        if let Some(value) = plist.get_str(key) {
+            parse_version_field(value, &format!("kext {id} {key}"))?;
+        }
     }
     if plist.get_str("CFBundlePackageType") != Some("KEXT") {
         return Err(fail(&format!("kext {id}: CFBundlePackageType is not KEXT")));
@@ -483,7 +525,40 @@ fn load_members(
             check_library(id, library, &kexts, &index_by_id, pseudos, sets)?;
         }
     }
+    check_codeless_cycles(&codeless, &kexts, &index_by_id, pseudos)?;
     Ok((kexts, order))
+}
+
+/// A loop that goes through a kext without code; `resolve_dependencies` finds the others. xnu
+/// refuses to load any kext of a loop.
+fn check_codeless_cycles(
+    codeless: &[String],
+    kexts: &[Kext],
+    index_by_id: &HashMap<String, usize>,
+    pseudos: &BTreeMap<String, Pseudo>,
+) -> Result<(), String> {
+    for start in codeless {
+        let mut seen = BTreeSet::new();
+        let mut waiting = vec![start.clone()];
+        while let Some(id) = waiting.pop() {
+            let needs = match (index_by_id.get(&id), pseudos.get(&id)) {
+                (Some(index), _) => kexts[*index].libs.clone(),
+                (None, Some(pseudo)) if codeless.contains(&id) => libraries(&pseudo.plist, &id)?,
+                _ => continue,
+            };
+            for (library, _, _) in needs {
+                if library == *start {
+                    return Err(fail(&format!(
+                        "dependency cycle among kexts: {start} needs itself through {id}"
+                    )));
+                }
+                if seen.insert(library.clone()) {
+                    waiting.push(library);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
@@ -521,8 +596,11 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
         .ok_or_else(|| fail(&format!("kext {id}: missing CFBundleVersion")))?;
     let version = parse_version_field(version_str, &format!("kext {id} CFBundleVersion"))?;
     let compat = match plist.get_str("OSBundleCompatibleVersion") {
-        Some(value) => parse_version_field(value, &format!("kext {id} OSBundleCompatibleVersion"))?,
-        None => version,
+        Some(value) => Some(parse_version_field(
+            value,
+            &format!("kext {id} OSBundleCompatibleVersion"),
+        )?),
+        None => None,
     };
     let exec_name = match plist.get("CFBundleExecutable") {
         Some(value) => Some(
@@ -597,6 +675,19 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
             "kext {id}: linked at 0x{:x}, not at 0",
             first.vmaddr
         )));
+    }
+    // Every sum of an address or an offset and a size that follows is below this.
+    for segment in &mach.segments {
+        let ends = [
+            segment.vmaddr.checked_add(segment.vmsize),
+            segment.fileoff.checked_add(segment.filesize),
+        ];
+        if ends.iter().any(|end| end.is_none_or(|end| end > 1 << 32)) {
+            return Err(fail(&format!(
+                "kext {id}: segment {} ends past 4 GiB",
+                segment.name
+            )));
+        }
     }
     if !mach.dyld_infos.is_empty() {
         return Err(fail(&format!("kext {id}: LC_DYLD_INFO is not supported")));
@@ -730,7 +821,7 @@ fn check_library(
     } else if let Some(pseudo) = pseudos.get(library) {
         (pseudo.version, pseudo.compat)
     } else if let Some(set) = sets.sets.get(library) {
-        (set.version, set.compat)
+        (set.version, Some(set.compat))
     } else {
         return Err(fail(&format!("kext {}: missing library {library}", id)));
     };
@@ -740,6 +831,12 @@ fn check_library(
             id
         )));
     }
+    // OSKext::isCompatibleWithVersion says no to every request then.
+    let compatible_version = compatible_version.ok_or_else(|| {
+        fail(&format!(
+            "kext {id}: library {library} has no OSBundleCompatibleVersion, so nothing can link against it"
+        ))
+    })?;
     if *requested < compatible_version {
         return Err(fail(&format!(
             "kext {}: library {library} compat too old: requested {requested_str}, library compatible version is newer",
@@ -1199,24 +1296,15 @@ fn kext_final_exports(kext: &Kext) -> HashMap<String, u64> {
     out
 }
 
-fn own_final_symbols(kext: &Kext) -> HashMap<String, u64> {
-    let mut out = HashMap::new();
-    for symbol in &kext.symbols {
-        if symbol.is_stab() || symbol.name.is_empty() {
-            continue;
-        }
-        match symbol.n_type & N_TYPE {
-            N_SECT => {
-                out.entry(symbol.name.clone())
-                    .or_insert(symbol.n_value + kext.delta);
-            }
-            N_ABS => {
-                out.entry(symbol.name.clone()).or_insert(symbol.n_value);
-            }
-            _ => {}
-        }
+/// The address of the symbol that a relocation names. A symbol of the kext itself is that one
+/// and no other: a `static` function can have the name of an import or of an export, and only
+/// the entry in the symbol table tells them apart.
+fn own_symbol(symbol: &Symbol, delta: u64) -> Option<u64> {
+    match symbol.n_type & N_TYPE {
+        N_SECT => Some(symbol.n_value.wrapping_add(delta)),
+        N_ABS => Some(symbol.n_value),
+        _ => None,
     }
-    out
 }
 
 fn lookup_visible(
@@ -1288,14 +1376,17 @@ fn relocate_kext(
                     kext.id, site_va
                 )));
             }
-            let target = lookup_visible(
-                &symbol.name,
-                visible,
-                kext,
-                sets,
-                kernel_ext,
-                symbol.is_weak_ref(),
-            )?;
+            let target = match own_symbol(symbol, kext.delta) {
+                Some(address) => address,
+                None => lookup_visible(
+                    &symbol.name,
+                    visible,
+                    kext,
+                    sets,
+                    kernel_ext,
+                    symbol.is_weak_ref(),
+                )?,
+            };
             if reloc.kind == X86_64_RELOC_UNSIGNED {
                 if site_va - kext.old_base + 8 > kext.mapped_size.max(kext.mach.bytes.len() as u64)
                 {
@@ -1867,9 +1958,6 @@ pub fn build_inner(
                 // Codeless pseudo-kext without a symbol set exports nothing.
             }
         }
-        for (name, value) in own_final_symbols(kext) {
-            visible.insert(name, value);
-        }
         let (working, log) = relocate_kext(kext, &visible, &sets, &kernel_ext, base)?;
         finish_kext(kext, base, working)?;
         member_logs[*index] = log.lines;
@@ -2248,11 +2336,15 @@ mod tests {
         spec.build()
     }
 
-    fn kext_fixture(undefined_symbol: &str) -> Vec<u8> {
+    fn fixture_uuid() -> [u8; 16] {
         let mut uuid = [0x20u8; 16];
         uuid[6] = 0x40;
         uuid[8] = 0x80;
-        kext_fixture_with(undefined_symbol, Some(uuid), true, false)
+        uuid
+    }
+
+    fn kext_fixture(undefined_symbol: &str) -> Vec<u8> {
+        kext_fixture_with(undefined_symbol, Some(fixture_uuid()), true, false)
     }
 
     fn write_kext(
@@ -2487,6 +2579,141 @@ mod tests {
         fs::create_dir_all(rules.join("Contents").join("MacOS")).unwrap();
         let err = build(&rules).unwrap_err();
         assert!(err.contains("no CFBundleExecutable"), "{err}");
+    }
+
+    #[test]
+    fn a_kext_without_code_that_would_be_lost_is_refused() {
+        let dir = TestDir::new("codeless-lost");
+        let binary = kext_fixture("_tk_print");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let kpi = [(KPI_ID, "1.0")];
+        let edit = |root: &Path, from: &str, to: &str| {
+            let path = root.join("Contents").join("Info.plist");
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains(from), "{text}");
+            fs::write(&path, text.replace(from, to)).unwrap();
+        };
+        let refused = |kexts: Vec<PathBuf>, why: &str| {
+            let err = build_collection(kernel_fixture(), Some(&pseudo), kexts).unwrap_err();
+            assert!(err.contains(why), "{err}");
+        };
+
+        let darwin = write_codeless(&dir, "darwin.kext", "org.graphyx.a", &kpi);
+        edit(
+            &darwin,
+            "<key>CFBundleVersion</key><string>1.0<",
+            "<key>CFBundleVersion</key><string>12377.121.6<",
+        );
+        refused(vec![darwin], "not a valid OSKext version");
+
+        let idle = write_codeless(&dir, "idle.kext", "org.graphyx.a", &kpi);
+        edit(
+            &idle,
+            "<dict><key>Keys</key><dict/></dict>",
+            "<dict></dict>",
+        );
+        refused(vec![idle], "no IOKitPersonalities");
+
+        let a = write_codeless(&dir, "a.kext", "org.graphyx.a", &[("org.graphyx.b", "1.0")]);
+        let b = write_codeless(&dir, "b.kext", "org.graphyx.b", &[("org.graphyx.a", "1.0")]);
+        refused(vec![a, b], "dependency cycle");
+
+        let rules = write_codeless(&dir, "rules.kext", "org.graphyx.a", &[(KEXT_ID, "1.0")]);
+        let needs = [(KPI_ID, "1.0"), ("org.graphyx.a", "1.0")];
+        let family = write_kext(&dir, "family.kext", KEXT_ID, "f", &binary, &needs);
+        refused(vec![rules, family], "dependency cycle");
+
+        let library = write_codeless(&dir, "library.kext", "org.graphyx.a", &kpi);
+        edit(
+            &library,
+            "<key>OSBundleCompatibleVersion</key><string>1.0</string>",
+            "",
+        );
+        let user = write_codeless(
+            &dir,
+            "user.kext",
+            "org.graphyx.b",
+            &[("org.graphyx.a", "1.0")],
+        );
+        refused(vec![library, user], "has no OSBundleCompatibleVersion");
+
+        let flat = dir.path.join("flat.kext");
+        fs::create_dir_all(&flat).unwrap();
+        fs::write(flat.join("driver"), &binary).unwrap();
+        let named = write_codeless(&dir, "named.kext", "org.graphyx.a", &kpi);
+        fs::copy(named.join("Contents/Info.plist"), flat.join("Info.plist")).unwrap();
+        refused(vec![flat], "has driver and no CFBundleExecutable");
+    }
+
+    /// A kext whose data at 0x1108 is the address of its third symbol.
+    fn kext_with_a_pointer(name: &str, own: (u8, u8, u64), target: (u8, u8, u64)) -> Vec<u8> {
+        let mut data = vec![0u8; 0x120];
+        put_i32(&mut data, 8, 1);
+        put_u64(&mut data, 172, 196);
+        FixtureSpec::new(MH_KEXT_BUNDLE)
+            .segment(SegmentSpec::new("__TEXT", 0, 5, 5, &[0x90u8; 32]).section("__text", 0, 32))
+            .segment(SegmentSpec::new("__DATA", 0x1000, 3, 3, &data).section("__data", 0, 0x120))
+            .segment(SegmentSpec::new("__LINKEDIT", 0x2000, 1, 1, &[]))
+            .symbol(name, own.0, own.1, 0, own.2)
+            .symbol("_kmod_info", N_SECT | N_EXT, 2, 0, 0x1000)
+            .symbol(name, target.0, target.1, 0, target.2)
+            .extreloc(0x1108, reloc_info(2, false, 3, true, X86_64_RELOC_UNSIGNED))
+            .uuid(fixture_uuid())
+            .build()
+    }
+
+    #[test]
+    fn a_static_name_hides_no_import_and_no_export() {
+        let dir = TestDir::new("static-name");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let bound = |bundle: &str, binary: &[u8]| {
+            let kext = write_kext(&dir, bundle, KEXT_ID, "f", binary, &[(KPI_ID, "1.0")]);
+            let out = build_collection(kernel_fixture(), Some(&pseudo), vec![kext]).unwrap();
+            let line = out
+                .map
+                .lines()
+                .find(|line| line.contains("  bind "))
+                .unwrap();
+            u64::from_str_radix(line.rsplit("0x").next().unwrap(), 16).unwrap()
+        };
+
+        let import = kext_with_a_pointer("_tk_print", (N_SECT, 1, 0x10), (N_UNDF | N_EXT, 0, 0));
+        assert_eq!(bound("import.kext", &import), KERNEL_PRINT_VA);
+
+        let export = kext_with_a_pointer("_helper", (N_SECT, 1, 0x8), (N_SECT | N_EXT, 1, 0x18));
+        assert_eq!(bound("export.kext", &export) & 0xfff, 0x18);
+    }
+
+    #[test]
+    fn segments_that_overlap_or_wrap_are_refused() {
+        let dir = TestDir::new("overlap");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let build = |bundle: &str, second: u64| {
+            let mut data = vec![0u8; 0x120];
+            put_i32(&mut data, 8, 1);
+            put_u64(&mut data, 172, 196);
+            let binary = FixtureSpec::new(MH_KEXT_BUNDLE)
+                .segment(
+                    SegmentSpec::new("__TEXT", 0, 5, 5, &[0x90u8; 32]).section("__text", 0, 32),
+                )
+                .segment(
+                    SegmentSpec::new("__DATA", 0x1000, 3, 3, &data).section("__data", 0, 0x120),
+                )
+                .segment(SegmentSpec::new("__DATA2", second, 3, 3, &[1u8; 8]).section("__x", 0, 8))
+                .segment(SegmentSpec::new("__LINKEDIT", 0x3000, 1, 1, &[]))
+                .symbol("_kmod_info", N_SECT | N_EXT, 2, 0, 0x1000)
+                .uuid(fixture_uuid())
+                .build();
+            let kext = write_kext(&dir, bundle, KEXT_ID, "f", &binary, &[(KPI_ID, "1.0")]);
+            build_collection(kernel_fixture(), Some(&pseudo), vec![kext])
+                .and_then(|out| check_collection(&out.bytes))
+        };
+
+        build("apart.kext", 0x2000).unwrap();
+        let err = build("overlap.kext", 0x1000).unwrap_err();
+        assert!(err.contains("overlaps"), "{err}");
+        let err = build("wrap.kext", u64::MAX - 0xfff).unwrap_err();
+        assert!(err.contains("ends past 4 GiB"), "{err}");
     }
 
     #[test]
