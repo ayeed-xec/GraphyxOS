@@ -8,6 +8,7 @@
  * on a broken implementation.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccaes.h>
 #include <corecrypto/ccansikdf.h>
 #include <corecrypto/ccasn1.h>
@@ -945,8 +946,9 @@ static void check_rand_and_zp_guards(void)
     }
 
     if (field_init(NULL, m4, sizeof(m4)) != -1 || field_init(&zp, m4, 0) != -1 ||
-        field_init(&zp, m_even, sizeof(m_even)) != -1 ||
-        field_init(&zp, m_one, sizeof(m_one)) != -1 || field_init(&zp, big, sizeof(big)) != -1) {
+        field_init(&zp, m_even, sizeof(m_even)) != CCERR_PARAMETER ||
+        field_init(&zp, m_one, sizeof(m_one)) != CCERR_PARAMETER ||
+        field_init(&zp, big, sizeof(big)) != -1) {
         failures++;
     }
     if (field_init(&zp, m4, sizeof(m4)) != 0) {
@@ -1550,7 +1552,8 @@ static void check_aead_rejection_guards(void)
         genc->init(genc, &gctx, 32, key) != 0) {
         failures++;
     }
-    if (genc->set_iv(genc, &gctx, 0, iv) != -1 || genc->set_iv(genc, &gctx, 12, NULL) != -1) {
+    if (genc->set_iv(genc, &gctx, 0, iv) != CCERR_PARAMETER ||
+        genc->set_iv(genc, &gctx, 12, NULL) != CCERR_PARAMETER) {
         failures++;
     }
     if (genc->aad(genc, &gctx, 16, aad) != -1) { /* IV not set yet */
@@ -1573,12 +1576,13 @@ static void check_aead_rejection_guards(void)
     if (genc->aad(genc, &gctx, 1, aad) != -1) { /* AAD_DONE after crypt flush */
         failures++;
     }
-    if (genc->finalize(genc, &gctx, 17, tag) != -1 || genc->finalize(genc, &gctx, 16, NULL) != -1 ||
+    if (genc->finalize(genc, &gctx, 17, tag) != CCERR_PARAMETER ||
+        genc->finalize(genc, &gctx, 16, NULL) != CCERR_PARAMETER ||
         genc->finalize(genc, &gctx, 0, NULL) != 0) {
         failures++;
     }
     if (ccgcm_one_shot(genc, 15, key, 12, iv, 0, NULL, 16, in, out, 16, tag) != -1 ||
-        ccgcm_one_shot(genc, 32, key, 0, iv, 0, NULL, 16, in, out, 16, tag) != -1) {
+        ccgcm_one_shot(genc, 32, key, 0, iv, 0, NULL, 16, in, out, 16, tag) != CCERR_PARAMETER) {
         failures++;
     }
 
