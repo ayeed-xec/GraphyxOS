@@ -13,8 +13,10 @@ installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 174 here are among
-them. Those name and count facts come from the symbol-name comparison
+records **798** symbols for each of its targets. The first 143 here are among
+them. `_xpc_pipe_create_from_port`, `_launch_activate_socket` and the 29 names
+of XPC activities came later and are still to be compared (pending-probe).
+Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
 listed Sources.
