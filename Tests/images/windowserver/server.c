@@ -53,18 +53,6 @@ static void end_frame(void *context, uint32_t display, uint64_t vsync_ns,
     S.named = vsync_ns;
 }
 
-// Not a secret: what the tokens are worth is WS-24's to test.
-static void seal(void *context, const uint8_t *bytes, size_t length,
-                 uint8_t out[WS_WIRE_TOKEN_SIZE])
-{
-    (void)context;
-    uint64_t sum = UINT64_C(14695981039346656037);
-    for (size_t i = 0; i < length; i++)
-        sum = (sum ^ bytes[i]) * UINT64_C(1099511628211);
-    for (size_t i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
-        out[i] = (uint8_t)(sum >> (i % 8 * 8));
-}
-
 static void refresh_ready(void *context, mach_msg_header_t *message)
 {
     (void)context;
@@ -125,24 +113,23 @@ static void state_tell(void)
     if (S.asker == MACH_PORT_NULL)
         return;
     struct ws_port_server_counts counts = ws_port_server_count(S.port);
-    struct state state = {
-        .header = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0),
-                   .msgh_size = sizeof state,
-                   .msgh_remote_port = S.asker,
-                   .msgh_id = CONTROL_ID},
-        .epoch = S.role.epoch,
-        .idle = ws_server_wake_time(S.logic) == 0,
-        .turns = S.turns,
-        .frames = S.frames,
-        .connections = (uint32_t)counts.connections,
-        .programs = (uint32_t)counts.programs,
-        .surfaces = (uint32_t)counts.surfaces,
-        .mapped = counts.mapped,
-        .names = names_count(),
-        .footprint = footprint(),
-        .picture = S.frames == 0 ? 0
-                                 : picture_sum(S.pixels[(S.frames - 1) % BUFFERS],
-                                               DISPLAY_WIDTH * DISPLAY_HEIGHT)};
+    struct state state = {.header = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0),
+                                     .msgh_size = sizeof state,
+                                     .msgh_remote_port = S.asker,
+                                     .msgh_id = CONTROL_ID},
+                          .epoch = S.role.epoch,
+                          .idle = ws_server_wake_time(S.logic) == 0,
+                          .turns = S.turns,
+                          .frames = S.frames,
+                          .connections = (uint32_t)counts.connections,
+                          .programs = (uint32_t)counts.programs,
+                          .surfaces = (uint32_t)counts.surfaces,
+                          .mapped = counts.mapped,
+                          .names = names_count(),
+                          .footprint = footprint(),
+                          .picture = S.frames == 0 ? 0
+                                                   : picture_sum(S.pixels[(S.frames - 1) % BUFFERS],
+                                                                 DISPLAY_WIDTH * DISPLAY_HEIGHT)};
     S.asker = MACH_PORT_NULL;
     if (mach_msg(&state.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof state, 0, MACH_PORT_NULL,
                  0, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
@@ -158,7 +145,7 @@ int server_main(void)
     names_count(); // whatever the first call of it makes, it has made
     const uint32_t before = names_count();
     struct ws_port_server_config config = {
-        .server = {.epoch = S.role.epoch, .background = 0xFF204060u, .seal = seal},
+        .server = {.epoch = S.role.epoch, .background = 0xFF204060u, .seal = seal_plain},
         .service = S.role.service};
     struct ws_port_server_host host = {NULL, begin_frame, end_frame};
     S.port = ws_port_server_create(&config, &host);
@@ -166,15 +153,13 @@ int server_main(void)
     if (S.port == NULL)
         return 1;
     S.logic = ws_port_server_logic(S.port);
-    const struct ws_display display = {.id = 1,
-                                       .bounds = {0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT},
-                                       .scale = 1,
-                                       .refresh_mhz = 60000};
+    const struct ws_display display = {
+        .id = 1, .bounds = {0, 0, DISPLAY_WIDTH, DISPLAY_HEIGHT}, .scale = 1, .refresh_mhz = 60000};
     CHECK(ws_server_set_displays(S.logic, &display, 1, ws_port_now()) == WS_OK);
     CHECK(ws_port_server_add_source(S.port, S.role.control, WS_PORT_SOURCE_INPUT, control_ready,
                                     NULL));
-    CHECK(ws_port_server_add_source(S.port, S.refresh, WS_PORT_SOURCE_DISPLAY, refresh_ready,
-                                    NULL));
+    CHECK(
+        ws_port_server_add_source(S.port, S.refresh, WS_PORT_SOURCE_DISPLAY, refresh_ready, NULL));
     while (!S.end) {
         if (++S.turns == S.role.die_at)
             kill(getpid(), SIGKILL);

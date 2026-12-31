@@ -34,14 +34,14 @@ struct role role_take(bool is_server)
     } m = {0};
     if (task_get_bootstrap_port(self, &launchd) != KERN_SUCCESS)
         abort();
-    m.question = (struct check_in){
-        .header = {.msgh_bits =
-                       MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
-                   .msgh_size = sizeof m.question,
-                   .msgh_remote_port = launchd,
-                   .msgh_local_port = reply,
-                   .msgh_id = CHECK_IN_ID},
-        .is_server = is_server};
+    m.question =
+        (struct check_in){.header = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND,
+                                                                 MACH_MSG_TYPE_MAKE_SEND_ONCE),
+                                     .msgh_size = sizeof m.question,
+                                     .msgh_remote_port = launchd,
+                                     .msgh_local_port = reply,
+                                     .msgh_id = CHECK_IN_ID},
+                          .is_server = is_server};
     if (mach_msg(&m.question.header, MACH_SEND_MSG | MACH_RCV_MSG, sizeof m.question, sizeof m,
                  reply, 0, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
         abort();
@@ -87,6 +87,16 @@ bool state_ask(mach_port_t control, struct state *out, uint32_t milliseconds)
         *out = answer.state;
     mach_port_mod_refs(self, reply, MACH_PORT_RIGHT_RECEIVE, -1);
     return ok;
+}
+
+void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32])
+{
+    (void)context;
+    uint64_t sum = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < length; i++)
+        sum = (sum ^ bytes[i]) * UINT64_C(1099511628211);
+    for (size_t i = 0; i < 32; i++)
+        out[i] = (uint8_t)(sum >> (i % 8 * 8));
 }
 
 uint32_t names_count(void)

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -26,6 +27,7 @@ static struct {
     pid_t server;             // 0: none runs
     bool wanted;
     bool kill_expected;
+    int (*server_part)(void);
     uint32_t epoch;
     uint32_t die_at;
     uint32_t servers; // that were started
@@ -66,10 +68,9 @@ static void check_in(mach_msg_header_t *message)
             continue;
         mach_port_t previous = MACH_PORT_NULL;
         CHECK(L.here[i]);
-        CHECK(mach_port_request_notification(mach_task_self(), L.ports[i],
-                                             MACH_NOTIFY_PORT_DESTROYED, 0, L.notices,
-                                             MACH_MSG_TYPE_MAKE_SEND_ONCE,
-                                             &previous) == KERN_SUCCESS);
+        CHECK(mach_port_request_notification(
+                  mach_task_self(), L.ports[i], MACH_NOTIFY_PORT_DESTROYED, 0, L.notices,
+                  MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous) == KERN_SUCCESS);
         L.here[i] = false;
     }
     L.die_at = is_server ? 0 : L.die_at;
@@ -137,7 +138,7 @@ static void server_start(void)
 {
     L.epoch++;
     L.servers++;
-    L.server = child_start(server_main);
+    L.server = child_start(L.server_part);
 }
 
 static uint64_t ms(void)
@@ -219,6 +220,30 @@ static void said(const char *what, uint64_t since)
     fflush(stdout);
 }
 
+// The server ends, and gives the ports back.
+static void server_end(void)
+{
+    L.wanted = false;
+    CHECK(control_send(L.ports[CONTROL], (struct control){.kind = CONTROL_END}));
+    for (int i = 0; i < 2000 && (L.server != 0 || !L.here[SERVICE] || !L.here[CONTROL]); i++)
+        pump(5);
+    CHECK(L.server == 0 && L.here[SERVICE] && L.here[CONTROL]);
+}
+
+// Tests/boot/smoke-windowserver-display.sh, which looks at the screen.
+static void display_plan(bool modes)
+{
+    L.server_part = display_server_main;
+    L.kill_expected = true;
+    L.wanted = true;
+    CHECK(child_wait(child_start(modes ? display_modes_main : display_single_main), 600000) == 0);
+    CHECK(L.servers == 8);
+    server_end();
+    printf("display: %lu checks, %lu failed\n", checks, failures);
+    printf("display: done\n");
+    fflush(stdout);
+}
+
 int main(void)
 {
     enum { DEATHS = 48, KILLS = 16, LEAK_ROUNDS = 20 };
@@ -239,6 +264,17 @@ int main(void)
         mach_port_insert_member(self, L.notices, L.set) != KERN_SUCCESS)
         abort();
     CHECK(task_set_bootstrap_port(self, L.bootstrap) == KERN_SUCCESS); // what children get
+
+    static char arguments[1024];
+    size_t size = sizeof arguments - 1;
+    CHECK(sysctlbyname("kern.bootargs", arguments, &size, NULL, 0) == 0);
+    const char *plan = strstr(arguments, "display=");
+    if (plan != NULL) {
+        display_plan(strncmp(plan, "display=modes", 13) == 0);
+        for (;;)
+            pause();
+    }
+    L.server_part = server_main;
 
     start = ms();
     CHECK(child_wait(child_start(facts_main), 60000) == 0);
@@ -286,8 +322,7 @@ int main(void)
         play_check();
         CHECK(L.servers == servers + 2);
         if (failures != failed)
-            printf("windowserver: with a server that died at turn %u\n",
-                   1 + i * turns / DEATHS);
+            printf("windowserver: with a server that died at turn %u\n", 1 + i * turns / DEATHS);
     }
     said("the server dies in the script", start);
 
@@ -334,11 +369,7 @@ int main(void)
     CHECK(after.footprint < before.footprint + 128 * 1024);
     said("nothing is left behind", start);
 
-    L.wanted = false;
-    CHECK(control_send(L.ports[CONTROL], (struct control){.kind = CONTROL_END}));
-    for (int i = 0; i < 2000 && (L.server != 0 || !L.here[SERVICE] || !L.here[CONTROL]); i++)
-        pump(5);
-    CHECK(L.server == 0 && L.here[SERVICE] && L.here[CONTROL]);
+    server_end();
     printf("windowserver: %lu checks, %lu failed\n", checks, failures);
     printf("windowserver: done\n");
     fflush(stdout);

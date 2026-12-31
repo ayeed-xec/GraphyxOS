@@ -66,6 +66,8 @@ void program_read(struct program *p)
             commit_end(p, message.u.presented.commit_serial);
         else if (message.type == WS_MSG_EVENT)
             event_note(p, &message.u.event);
+        else if (message.type == WS_MSG_DISPLAY_INFO)
+            p->display = p->display.id == 0 ? message.u.display : p->display;
         else if (message.type == WS_MSG_SURFACE_RELEASED)
             CHECK(ws_client_surface_free(p->client, message.u.surface.surface));
     }

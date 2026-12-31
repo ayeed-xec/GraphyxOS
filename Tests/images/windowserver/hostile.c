@@ -251,11 +251,10 @@ static void messages(void)
             memory->header.msgh_size = sizeof *memory;
             memory->body.msgh_descriptor_count = 3;
             for (int k = 0; k < 3; k++)
-                memory->memory[k] =
-                    (mach_msg_ool_descriptor_t){.address = huge,
-                                                .size = 60000,
-                                                .copy = MACH_MSG_VIRTUAL_COPY,
-                                                .type = MACH_MSG_OOL_DESCRIPTOR};
+                memory->memory[k] = (mach_msg_ool_descriptor_t){.address = huge,
+                                                                .size = 60000,
+                                                                .copy = MACH_MSG_VIRTUAL_COPY,
+                                                                .type = MACH_MSG_OOL_DESCRIPTOR};
             break;
         }
         case 6: { // many rights

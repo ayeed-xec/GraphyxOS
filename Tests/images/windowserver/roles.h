@@ -10,6 +10,7 @@
 
 #include <mach/mach.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "testing.h"
@@ -48,7 +49,14 @@ struct role role_take(bool is_server);
 
 #define CONTROL_ID 0x54530002
 
-enum control_kind { CONTROL_POINTER = 1, CONTROL_BUTTON, CONTROL_ASK, CONTROL_END };
+enum control_kind {
+    CONTROL_POINTER = 1,
+    CONTROL_BUTTON,
+    CONTROL_ASK,
+    CONTROL_END,
+    CONTROL_MODE, // the display's size is to be x by y
+    CONTROL_DIE,  // the server ends at once
+};
 
 struct control {
     mach_msg_header_t header;
@@ -82,11 +90,19 @@ bool state_ask(mach_port_t control, struct state *out, uint32_t milliseconds);
 // ---- the parts ----
 
 int server_main(void);
-int programs_main(void); // plays the script once
+int display_server_main(void); // with the machine's display
+int programs_main(void);       // plays the script once
 int latency_main(void);
+int display_single_main(void); // with whatever mode the display has
+int display_modes_main(void);
 int hostile_main(void);
-int facts_main(void);   // what the transport takes the kernel to do
-int victim_main(void);  // sends to a kernel object, and must be ended for it
+int facts_main(void);  // what the transport takes the kernel to do
+int victim_main(void); // sends to a kernel object, and must be ended for it
+// The programs of the script, each with its connection, and nothing sent to the control port.
+void programs_connect(void);
+mach_port_t programs_control(void);
+// A server's `seal`. Not a secret: what the tokens are worth is the epoch file's to test.
+void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32]);
 uint32_t names_count(void);
 uint64_t footprint(void);
 // Waits until there is a message for a port or a port set, which stays there.

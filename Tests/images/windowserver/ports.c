@@ -36,13 +36,25 @@ static struct ws_port_client *client_new(void)
     return client;
 }
 
-void programs_start(void)
+void programs_connect(void)
 {
+    if (role.service == MACH_PORT_NULL)
+        role = role_take(false);
     for (size_t i = 0; i < PROGRAMS; i++) {
         clients[i] = client_new();
         P[i].pid = (uint32_t)getpid();
         P[i].client = ws_port_client_logic(clients[i]);
     }
+}
+
+mach_port_t programs_control(void)
+{
+    return role.control;
+}
+
+void programs_start(void)
+{
+    programs_connect();
     pointer(DISPLAY_WIDTH - 1, DISPLAY_HEIGHT - 1);
 }
 
@@ -102,9 +114,7 @@ void memory_free(void *memory)
     (void)memory; // the client half let it go, with the surface
 }
 
-void trouble_over(void)
-{
-}
+void trouble_over(void) {}
 
 bool server_idle(void)
 {
@@ -201,9 +211,9 @@ int latency_main(void)
 
     for (size_t i = 0; i < SAMPLES; i++) {
         uint64_t start = ws_port_now();
-        CHECK(control_send(role.control, (struct control){.kind = CONTROL_BUTTON,
-                                                          .down = i % 2 == 0,
-                                                          .time_ns = start}));
+        CHECK(control_send(
+            role.control,
+            (struct control){.kind = CONTROL_BUTTON, .down = i % 2 == 0, .time_ns = start}));
         do
             CHECK(notice_wait(WS_MSG_EVENT, &message));
         while (message.type == WS_MSG_EVENT && message.u.event.type != WS_EVENT_MOUSE_DOWN &&

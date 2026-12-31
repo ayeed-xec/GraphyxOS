@@ -31,15 +31,39 @@ include_dirs = [
 ]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+# What the families' connections take and give.
+[[generate]]
+outputs = ["IOKit/graphics/IOGraphicsTypes.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h", "$out"]
+
+[[generate]]
+outputs = ["IOFramebufferSwap.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebufferSwap.h", "$out"]
+
 [flags.x86_64-graphyx]
-cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000", "-DIOKIT=1"]
 
 [flags.arm64-graphyx]
-cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000", "-DIOKIT=1"]
 
 [deps]
 internal = [
     "AvailabilityVersions",
+    "CarbonHeaders-headers",
     "TargetConditionals",
     "Libc-headers",
     "xnu-headers",
