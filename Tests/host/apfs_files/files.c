@@ -670,6 +670,16 @@ static void test_faults(const char *path, long rounds)
             judge(&(struct workload){.disk = &d, .device = host_on(&d)});
         disk_free(&d);
     }
+    /* A barrier that fails when nothing waits for a commit loses contents all the same. */
+    w.disk = &base;
+    w.device = host_on(&base);
+    w.committed = NULL;
+    CHECK(work_open(&w) == APFS_ERR_OK && apfs_container_barrier(w.c) == APFS_ERR_OK);
+    base.fail_barrier = 1;
+    CHECK(apfs_container_barrier(w.c) == APFS_ERR_IO && apfs_container_error(w.c) == APFS_ERR_IO);
+    CHECK(apfs_container_barrier(w.c) == APFS_ERR_IO);
+    apfs_volume_detach(&w.vol, w.time);
+    apfs_container_close(w.c);
     printf("files faults: %ld faults, %ld stopped the container, %ld were refused: "
            "%ld checks passed, %d failed\n",
            i, stopped, refused, checks - failures, failures);
@@ -917,6 +927,153 @@ static void test_speed(const char *path, long n)
     disk_free(&d);
 }
 
+/* ---- promises of blocks ---- */
+
+#define PIECES 512u /* of a file with holes: one block each, and a hole before each */
+
+struct piece {
+    uint64_t ino;
+    uint64_t offset;
+};
+
+enum order { FORWARDS, BACKWARDS, ANYHOW, ORDERS };
+
+/* Gives every promised piece its blocks, as a mount does at a sync. */
+static long keep_promises(struct workload *w, struct piece *p, long n, enum order order)
+{
+    struct apfs_extent x;
+    long refused = 0;
+    long i;
+    int fresh;
+    int rc;
+
+    for (i = n - 1; order == ANYHOW && i > 0; i--) {
+        const long j = (long)rnd((uint32_t)i + 1u);
+        const struct piece t = p[i];
+
+        p[i] = p[j];
+        p[j] = t;
+    }
+    for (i = 0; i < n; i++, go_on(w)) {
+        const struct piece *at = &p[order == BACKWARDS ? n - 1 - i : i];
+
+        REPEAT(w, rc,
+               apfs_volume_allocate(&w->vol, at->ino, at->offset, BLOCK, at->offset + BLOCK, 1, &x,
+                                    &fresh));
+        CHECK(rc == APFS_ERR_OK || rc == APFS_ERR_NOSPACE);
+        if (rc != APFS_ERR_OK) {
+            apfs_volume_unreserve(&w->vol, 1);
+            refused++;
+        }
+    }
+    return refused;
+}
+
+/*
+ * Files of so many pieces, until not one more block is promised. The promises are kept when there
+ * are `most` of them, or when no more are given, and then it goes on. Each has to be kept, and
+ * all that was made can be deleted on the full volume, which then takes as much again.
+ */
+static void fill_by_promises(struct workload *w, uint32_t pieces, long most, enum order order)
+{
+    const struct apfs_new_file file = {.mode = 0100644, .time = 1};
+    const uint64_t blocks = w->vol.info.quota_count != 0 ? w->vol.info.quota_count
+                                                         : apfs_container_nx(w->c)->block_count;
+    struct piece *p = calloc((size_t)blocks, sizeof(*p));
+    struct apfs_space space;
+    char name[32];
+    uint64_t ino = 0;
+    uint64_t left;
+    long outstanding = 0;
+    long files = 0;
+    long kept = 0;
+    long refused = 0;
+    uint32_t in_file = pieces;
+    long i;
+    int full = 0;
+    int rc = APFS_ERR_OK;
+
+    if (p == NULL)
+        exit(2);
+    while (!full) {
+        rc = APFS_ERR_OK;
+        if (in_file == pieces) {
+            const int len = snprintf(name, sizeof(name), "p%ld", files);
+
+            REPEAT(w, rc, apfs_volume_make(&w->vol, 2, name, (size_t)len, &file, &ino));
+            if (rc == APFS_ERR_OK) {
+                files++;
+                in_file = 0;
+            }
+        }
+        if (rc == APFS_ERR_OK)
+            rc = apfs_volume_reserve(&w->vol, 1);
+        if (rc == APFS_ERR_OK) {
+            p[outstanding++] = (struct piece){ino, (2u * in_file++ + 1u) * (uint64_t)BLOCK};
+            if (outstanding < most)
+                continue;
+        }
+        CHECK(rc == APFS_ERR_OK || rc == APFS_ERR_NOSPACE);
+        full = outstanding == 0;
+        refused += keep_promises(w, p, outstanding, order);
+        kept += outstanding;
+        outstanding = 0;
+        CHECK(refused == 0);
+        if (refused != 0)
+            break;
+    }
+    CHECK(commit(w) == APFS_ERR_OK && apfs_volume_space(&w->vol, &space) == APFS_ERR_OK);
+    CHECK(space.used <= blocks);
+    printf("files promises: %u to a file, %ld at once, order %d: %ld kept, %ld not, "
+           "%llu blocks free then, %llu for the trees\n",
+           pieces, most, (int)order, kept, refused, (unsigned long long)space.free,
+           (unsigned long long)(space.used - (uint64_t)kept));
+    for (i = 0; i < files; i++, go_on(w)) {
+        const int len = snprintf(name, sizeof(name), "p%ld", i);
+
+        REPEAT(w, rc, apfs_volume_unlink(&w->vol, 2, name, (size_t)len, 0, 3, &left));
+        if (rc == APFS_ERR_OK && left != 0)
+            REPEAT(w, rc, apfs_volume_reap(&w->vol, left));
+        CHECK(rc == APFS_ERR_OK);
+    }
+    CHECK(commit(w) == APFS_ERR_OK);
+    judge(w);
+    CHECK((uint64_t)kept > blocks / 4u * 3u);
+    free(p);
+}
+
+static void test_promises(const char *path)
+{
+    static const struct {
+        uint32_t pieces;
+        long most;
+        enum order order;
+    } rounds[] = {
+        {1, 1000000, FORWARDS},      {1, 500, FORWARDS},        {1, 1000000, ANYHOW},
+        {PIECES, 1000000, FORWARDS}, {PIECES, 1000000, ANYHOW}, {PIECES, 1000000, BACKWARDS},
+        {PIECES, 700, BACKWARDS},    {1, 1000000, FORWARDS},
+    };
+    struct disk d = disk_load(path);
+    struct workload w = {.disk = &d, .device = host_on(&d), .cache = 8192};
+    uint32_t i;
+
+    g_inspector = inspector_new(d.blocks);
+    CHECK(work_open(&w) == APFS_ERR_OK);
+    if (w.c == NULL)
+        return;
+    for (i = 0; i < sizeof(rounds) / sizeof(rounds[0]); i++)
+        fill_by_promises(&w, rounds[i].pieces, rounds[i].most, rounds[i].order);
+    /* A quota is a full volume too. */
+    w.vol.info.quota_count = d.blocks / 2u;
+    fill_by_promises(&w, 1, 1000000, FORWARDS);
+    fill_by_promises(&w, PIECES, 1000000, ANYHOW);
+    w.vol.info.quota_count = 0;
+    CHECK(work_close(&w) == APFS_ERR_OK);
+    inspector_free(g_inspector);
+    printf("files promises: %ld checks passed, %d failed\n", checks - failures, failures);
+    disk_free(&d);
+}
+
 static int list(const char *path, const char *to)
 {
     static struct model model;
@@ -974,13 +1131,16 @@ int main(int argc, char **argv)
     else if (argc == 4 && strcmp(what, "speed") == 0) {
         test_speed(argv[2], n);
     }
+    else if (argc == 3 && strcmp(what, "promises") == 0) {
+        test_promises(argv[2]);
+    }
     else if (argc == 3 && strcmp(what, "expand") == 0) {
         test_expand(argv[2]);
     }
     else {
         fprintf(stderr, "usage: files model|cuts|storm|faults|speed <image> <number>\n"
                         "       files save <image> <operations> <out>\n"
-                        "       files expand <image>\n"
+                        "       files expand|promises <image>\n"
                         "       files list <image> <listing>\n"
                         "       files compare <listing> <directory>\n");
         return 2;

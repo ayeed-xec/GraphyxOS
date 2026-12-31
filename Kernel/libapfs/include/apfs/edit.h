@@ -47,9 +47,15 @@ const struct apfs_nx *apfs_container_nx(const struct apfs_container *c);
 int apfs_container_error(const struct apfs_container *c);
 /* Writes a checkpoint, or nothing when there is nothing new. */
 int apfs_container_commit(struct apfs_container *c);
+/* The device's own cache, for contents that went to blocks which a checkpoint has already. After an
+ * error nobody knows what the device has lost, so it stops the container as a failed commit does.
+ */
+int apfs_container_barrier(struct apfs_container *c);
 /* Whether something waits for a commit, and whether so much that it should come soon. */
 int apfs_container_changed(const struct apfs_container *c);
 int apfs_container_due(const struct apfs_container *c);
+/* Whether any volume has blocks promised (apfs_volume_reserve). */
+int apfs_container_promises(const struct apfs_container *c);
 
 /* Opens a volume for reading and writing. APFS_ERR_UNSUPPORTED: there is something in it that the
  * operations would not carry on correctly (snapshots, clones, encryption, a seal, statistics of
@@ -77,7 +83,13 @@ struct apfs_space {
     uint64_t used;   /* by this volume */
 };
 int apfs_volume_space(const struct apfs_volume *vol, struct apfs_space *out);
-/* Sets blocks aside for contents that are written later. Never APFS_ERR_AGAIN. */
+/*
+ * Sets blocks aside for contents that are written later. Never APFS_ERR_AGAIN. What is promised
+ * here can be allocated whatever comes between, however many pieces it is in, so it is also held
+ * against what the trees can need for it. That is more than they will need: APFS_ERR_NOSPACE is
+ * the last word only when nothing is promised (apfs_container_promises), and else once the
+ * promises are kept.
+ */
 int apfs_volume_reserve(struct apfs_volume *vol, uint64_t blocks);
 void apfs_volume_unreserve(struct apfs_volume *vol, uint64_t blocks);
 
