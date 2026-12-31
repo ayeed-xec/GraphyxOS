@@ -419,7 +419,9 @@ void ws_device_acknowledge(struct ws_device *device, uint64_t number)
     call(device->server, ACKNOWLEDGE, &number, 1, NULL, 0, NULL);
 }
 
-static bool mode_best(const struct ws_device *device, uint32_t *best)
+// The first mode of that size, or the one its driver likes best when `width` is 0.
+static bool mode_find(const struct ws_device *device, uint32_t width, uint32_t height,
+                      uint32_t *found)
 {
     uint32_t modes[MODES_MAX];
     uint64_t count = 0;
@@ -432,23 +434,31 @@ static bool mode_best(const struct ws_device *device, uint32_t *best)
         const uint64_t mode = modes[i];
         if (call(device->server, MODE_INFORMATION, &mode, 1, &about, sizeof about, NULL) ==
                 KERN_SUCCESS &&
-            (about.flags & kDisplayModeDefaultFlag) != 0) {
-            *best = modes[i];
+            (width == 0 ? (about.flags & kDisplayModeDefaultFlag) != 0
+                        : about.nominalWidth == width && about.nominalHeight == height)) {
+            *found = modes[i];
             return true;
         }
     }
     return false;
 }
 
-void ws_device_plugged(struct ws_device *device)
+bool ws_device_set_mode(struct ws_device *device, uint32_t width, uint32_t height)
 {
     uint32_t mode;
+    if (!mode_find(device, width, height, &mode))
+        return false;
+    picture_drop(device);
+    const uint64_t in[2] = {mode, 0};
+    call(device->server, SET_MODE, in, 2, NULL, 0, NULL);
+    return true; // whatever came of it: the buffers are to be asked for again
+}
+
+void ws_device_plugged(struct ws_device *device)
+{
     picture_drop(device);
     attribute(device, kIOFBProcessConnectChangeAttribute);
-    if (mode_best(device, &mode)) {
-        const uint64_t in[2] = {mode, 0};
-        call(device->server, SET_MODE, in, 2, NULL, 0, NULL);
-    }
+    ws_device_set_mode(device, 0, 0);
     attribute(device, kIOFBEndConnectChangeAttribute);
 }
 

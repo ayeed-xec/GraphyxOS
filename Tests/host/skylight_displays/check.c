@@ -284,6 +284,17 @@ void ws_device_plugged(struct ws_device *device)
     }
 }
 
+bool ws_device_set_mode(struct ws_device *device, uint32_t width, uint32_t height)
+{
+    CHECK(T.open == 0);
+    if (!device->on || width > SIDE || height > SIDE)
+        return false;
+    device->width = width;
+    device->height = height;
+    device->stale = true;
+    return true;
+}
+
 static void device_answers(struct ws_device *device, bool good)
 {
     if (device->way == -1)
@@ -444,6 +455,14 @@ static bool turn(bool answer)
     return true;
 }
 
+// Until a frame of the device is on its way.
+static void until_sent(const struct ws_device *device)
+{
+    for (int i = 0; device->way == -1 && i < 100; i++)
+        turn(false);
+    CHECK(device->way != -1);
+}
+
 // The machine comes to rest: then nothing goes on by itself, every display that is on shows the
 // scene, and every commit was presented.
 static void rest(void)
@@ -507,7 +526,7 @@ static void t_course(bool copies)
     for (int32_t i = 0; i < 60; i++) { // a window that moves all the time
         window_move(2, i % 40, i % 30);
         const uint64_t before = d->presents;
-        while (d->presents == before)
+        for (int k = 0; d->presents == before && k < 100; k++)
             CHECK(turn(true));
     }
     rest();
@@ -550,8 +569,7 @@ static void t_failures(void)
     rest();
     struct ws_device *d = &T.devices[0];
     window_move(0, 30, 20);
-    while (d->way == -1)
-        CHECK(turn(false));
+    until_sent(d);
     device_answers(d, false); // once: the same frame is shown a refresh later
     rest();
     d->broken = true; // for a while: new buffers are asked for, and it goes on trying
@@ -582,8 +600,7 @@ static void t_changes(void)
     CHECK(ws_port_displays_count(T.displays) == 2);
     struct ws_device *d = T.devices;
     window_move(3, 50, 10);
-    while (d[0].way == -1)
-        CHECK(turn(false));
+    until_sent(&d[0]);
     device_plug(&d[0], 96, 64);
     device_answers(&d[0], true); // which fails: the buffer is of the mode before
     rest();
@@ -592,14 +609,12 @@ static void t_changes(void)
     rest();
     // The answer of a frame that is of no buffer any more.
     window_move(3, 40, 10);
-    while (d[0].way == -1)
-        CHECK(turn(false));
+    until_sent(&d[0]);
     const uint64_t number = d[0].number;
     device_plug(&d[0], 64, 64);
     ws_port_displays_settle(T.displays);
     tell(&d[0], WS_DEVICE_SHOWN, number);
-    while (d[0].way == -1)
-        CHECK(turn(false));
+    until_sent(&d[0]);
     tell(&d[0], WS_DEVICE_SHOWN, number); // nor is it that of the frame on its way now
     window_move(3, 41, 10);
     for (int i = 0; i < 4; i++)
@@ -622,6 +637,32 @@ static void t_changes(void)
     tell(&d[1], WS_DEVICE_GONE, 0);
     rest();
     CHECK(ws_port_displays_count(T.displays) == 0);
+    stop();
+}
+
+// The program itself asks for another size, with a frame on its way and one more drawn.
+static void t_modes(void)
+{
+    CHECK(start());
+    device_add(0, 64, 48, false);
+    windows_add();
+    rest();
+    struct ws_device *d = &T.devices[0];
+    for (uint32_t i = 0; i < 12; i++) {
+        window_move(2, (int32_t)i * 2, 5);
+        until_sent(d);
+        window_move(2, (int32_t)i * 2 + 1, 5);
+        turn(false);
+        CHECK(ws_port_displays_set_mode(T.displays, 1, 60 + i, 90 - i));
+        rest();
+        CHECK(d->picture.width == 60 + i && d->picture.height == 90 - i);
+    }
+    const unsigned pictures = d->pictures;
+    CHECK(ws_port_displays_set_mode(T.displays, 1, 4000, 90)); // it has none such
+    rest();
+    CHECK(d->pictures == pictures);
+    CHECK(!ws_port_displays_set_mode(T.displays, 2, 64, 48));
+    CHECK(!ws_port_displays_set_mode(T.displays, 1, 0, 48));
     stop();
 }
 
@@ -689,6 +730,7 @@ static void t_random(uint32_t seed)
             break;
         case 3:
             d->busy = (r >> 8) % 4;
+            ws_port_displays_set_mode(T.displays, 1 + (r >> 12) % 4, width, height);
             break;
         case 4:
             d->refuse = (r >> 8) % 3;
@@ -767,6 +809,7 @@ int main(void)
     t_slow();
     t_failures();
     t_changes();
+    t_modes();
     t_sleep();
     t_no_memory();
     for (uint32_t seed = 1; seed <= 400; seed++)
