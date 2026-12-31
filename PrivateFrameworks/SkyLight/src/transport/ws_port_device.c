@@ -60,7 +60,8 @@ struct ws_device {
     mach_port_t port;
     io_object_t interest;
     mach_port_t server; // Apple's connection
-    mach_port_t swap;   // ours; null when the driver has none
+    mach_port_t swap;   // ours; null when the driver has none, or it is to be opened again
+    bool swaps;         // the driver has one
     uint32_t generation;
     struct mapping buffers[WS_SWAP_BUFFERS_MAX];
     struct mapping screen; // without a swap connection: what is seen
@@ -145,13 +146,16 @@ static bool map(mach_port_t connection, uint32_t type, uint32_t options, uint64_
     return got.size >= least;
 }
 
-// The kernel's own call for this finds a mapping by the buffer of now, which may be another one
-// already. The memory of the old one is only ours.
-static void unmap(struct mapping *mapping)
+// A mapping is the connection's: whatever is at its address goes when the connection ends, so
+// nobody else may free that. The kernel finds it by the buffer of now. When that is another one
+// already this fails, and the mapping stays as long as the connection.
+static bool unmap(mach_port_t connection, uint32_t type, struct mapping *mapping)
 {
-    if (mapping->size != 0)
-        mach_vm_deallocate(mach_task_self(), mapping->address, mapping->size);
+    const mach_vm_address_t address = mapping->address;
+    const bool mapped = mapping->size != 0;
     *mapping = (struct mapping){0, 0};
+    return !mapped || io_connect_unmap_memory_from_task(connection, type, mach_task_self(),
+                                                        address) == KERN_SUCCESS;
 }
 
 // ---- which there are ----
@@ -220,12 +224,13 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
             io_connect_set_notification_port(device->server, IOGRAPHICSTYPES_REV, device->port,
                                              0) == KERN_SUCCESS) {
             device->swap = connection_open(service, kIOFBSwapConnectType);
+            device->swaps = device->swap != MACH_PORT_NULL;
             attribute(device, kIOFBWSStartAttribute); // the family may wait for this after a wake
             // The family has no memory of the screen to give before somebody sets a mode. This one
             // stays as it is. Without a display it fails, and the mode set for the next one does
             // it.
             const uint64_t current[2] = {kIODisplayModeIDCurrent, 0};
-            if (device->swap == MACH_PORT_NULL)
+            if (!device->swaps)
                 call(device->server, SET_MODE, current, 2, NULL, 0, NULL);
             *out = device;
             return true;
@@ -238,9 +243,14 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
 
 static void picture_drop(struct ws_device *device)
 {
+    bool all = true;
     for (uint32_t i = 0; i < WS_SWAP_BUFFERS_MAX; i++)
-        unmap(&device->buffers[i]);
-    unmap(&device->screen);
+        all = unmap(device->swap, i, &device->buffers[i]) && all;
+    if (!all) { // the driver let go of them first: the next picture has a new connection
+        connection_close(device->swap);
+        device->swap = MACH_PORT_NULL;
+    }
+    unmap(device->server, kIOFBSystemAperture, &device->screen); // else it is no memory of ours
     free(device->copy);
     device->copy = NULL;
     device->picture = (struct ws_device_picture){0};
@@ -249,6 +259,8 @@ static void picture_drop(struct ws_device *device)
 static bool picture_swapped(struct ws_device *device, struct ws_device_picture *picture)
 {
     struct IOFBSwapInfo info;
+    if (device->swap == MACH_PORT_NULL)
+        device->swap = connection_open(device->service, kIOFBSwapConnectType);
     if (call(device->swap, kIOFBSwapGetInfo, NULL, 0, &info, sizeof info, NULL) != KERN_SUCCESS ||
         info.version != 1 || info.bufferCount == 0 || info.bufferCount > kIOFBSwapMaxBuffers ||
         info.width == 0 || info.height == 0 || info.bitsPerPixel != 32 ||
@@ -307,8 +319,8 @@ enum ws_device_state ws_device_picture(struct ws_device *device, struct ws_devic
                           &count, 0, &nothing) != KERN_SUCCESS ||
         count != 2)
         return WS_DEVICE_OFF;
-    if (device->swap != MACH_PORT_NULL ? !picture_swapped(device, &picture)
-                                       : !picture_copied(device, &picture, mode)) {
+    if (device->swaps ? !picture_swapped(device, &picture)
+                      : !picture_copied(device, &picture, mode)) {
         picture_drop(device);
         return WS_DEVICE_TROUBLE;
     }
@@ -339,7 +351,7 @@ enum ws_device_result ws_device_present(struct ws_device *device, uint32_t buffe
 {
     if (device->picture.count == 0)
         return WS_DEVICE_STALE;
-    if (device->swap == MACH_PORT_NULL) {
+    if (!device->swaps) {
         for (uint32_t i = 0; i < count; i++)
             copy_rect(device, rects[i]);
         return WS_DEVICE_DONE;
