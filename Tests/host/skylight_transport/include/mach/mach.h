@@ -213,6 +213,8 @@ typedef unsigned int vm_inherit_t;
 #define VM_PROT_WRITE 2
 #define VM_INHERIT_NONE 2u
 #define VM_FLAGS_ANYWHERE 1
+#define MAP_MEM_NOOP 0
+#define MAP_MEM_ONLY 0x10000
 #define MAP_MEM_NAMED_CREATE 0x20000
 extern uint64_t vm_page_size;
 #define mach_vm_round_page(x) (((mach_vm_size_t)(x) + vm_page_size - 1) & ~(vm_page_size - 1))

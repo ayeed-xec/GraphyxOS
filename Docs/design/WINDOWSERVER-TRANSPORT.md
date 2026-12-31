@@ -64,9 +64,10 @@ rule covers every right and every byte of memory in it, known to us or not.
 | A notification that the kernel did not send | the same. The kernel's token is all zero, and no process has pid 0 |
 | Longer than 64 KiB | the kernel keeps it back (`MACH_RCV_LARGE`) and says on which port **[K]**; the port is destroyed with it |
 | To S: anything but a CONNECT | destroyed |
-| In CONNECT: a dead right, one to a port the server receives on, one it has already, or one that is no plain message queue | refused, nothing is ever sent to it |
+| In CONNECT: a dead right, one to a port the server receives on, one it has already, or one that is no plain message queue (a kernel object as a semaphore is one, or a timer) | refused, nothing is ever sent to it |
+| A surface whose memory is in many pieces (`MAP_MEM_VM_SHARE` of a range whose pages differ) | refused before it is mapped, see below |
 
-The last line is not a formality. A task that sends an ordinary message to a kernel object, or
+The line about CONNECT is not a formality. A task that sends an ordinary message to a kernel object, or
 in some cases to a timer, is ended by the kernel with a guard exception when it says that it means a
 queue (`MACH64_SEND_MQ_CALL`, which `mach_msg` adds on macOS) **[K]**. So the type of the port is
 asked for (`mach_port_kobject`) before anything is sent to it. A program asks the same of the right
@@ -132,6 +133,14 @@ change with it.
   memory, and the server refuses both: a file's, which can be cut short, and purgeable memory, which
   can be emptied under a debug option. Anonymous memory cannot become either later. It is checked
   over the whole range after mapping, before anything is read.
+- An entry can stand for a range of a map, of as many pieces as its maker likes, and each piece would
+  be one of the server's map. 64 MiB in 16384 pieces stopped the server for 1.9 s in QEMU (x86_64),
+  and 1 ms when whole. So the kernel is asked first: `mach_make_memory_entry_64` with `MAP_MEM_ONLY`
+  and the entry as parent changes nothing, takes the same time for all, and refuses an entry that is
+  not one object. After that the mapping is one region, or it is refused.
+- What is left is the kernel's: who lets go of the last right to such an entry waits until its pieces
+  are freed. The server refuses those 16384 pieces in 9.5 ms, and the program made them in 40 ms
+  (arm64, 4096 pieces: 4.8 and 23 ms). Every receiver of rights has this; the maker pays more.
 
 ## Tests
 

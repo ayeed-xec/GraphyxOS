@@ -32,6 +32,7 @@ size_t port_messages(int task, mach_port_t name); // in its queue
 
 mach_port_t object_new(uint32_t type); // a kernel object
 mach_port_t memory_new(size_t size, bool file, bool purgeable);
+mach_port_t memory_new_in_pieces(size_t size); // a region for each page of it
 
 // ---- failures and time ----
 

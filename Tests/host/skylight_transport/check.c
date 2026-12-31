@@ -956,13 +956,14 @@ static void t_memory(void)
     CHECK(surface_try(a, memory_new(4096, true, false), 16, 16) != WS_OK);
     CHECK(surface_try(a, memory_new(4096, false, true), 16, 16) != WS_OK);
     CHECK(surface_try(a, object_new(IPC_OTYPE_CLOCK), 16, 16) != WS_OK);
+    CHECK(surface_try(a, memory_new_in_pieces(8192), 16, 16) != WS_OK);
     CHECK(counts().mapped == 0 && task_mappings(S.task) == 0);
     // The limit is the program's, in whole pages, and given back.
     uint32_t surfaces[21];
     for (size_t i = 0; i < 21; i++) {
         surfaces[i] = surface_new(a, 4, 4, 0);
         quiet();
-        CHECK(a->refused == (i == 20 ? 5 : 4));
+        CHECK(a->refused == (i == 20 ? 6 : 5));
     }
     CHECK(counts().mapped == S.mapped_max);
     struct program *b = program_start(1);
@@ -974,7 +975,7 @@ static void t_memory(void)
     quiet();
     surface_new(a, 4, 4, 0);
     quiet();
-    CHECK(a->refused == 5);
+    CHECK(a->refused == 6);
     // The program's own memory: held as often as it says.
     task_run(a->task);
     struct ws_port_memory *memory = ws_port_memory_create(1);
