@@ -5,8 +5,8 @@
 
 **Status: design, nothing built.** `Manifests/Security/manifest.toml` says `incomplete` with
 `sources = []`. This page says what macOS does, what the published source needs, and in which order
-it can be built. The decisions are ADR-520 to ADR-527. On 2026-12-31 the owner accepted 521, 523, 525
-and item 5 of 522; the others are proposed.
+it can be built. The decisions are ADR-520 to ADR-527, and ADR-640 to ADR-648 for the cryptography. On
+2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522; the others are proposed.
 
 Certificate parsing and trust come first. The keychain comes later and gets its own design.
 
@@ -163,8 +163,6 @@ the first missing header, so the tracing, not this check, gives the complete lis
 | Certificate, policy, keys | `Security/SecAsn1Types.h` | `SecFramework.h`, `SecKeyPriv.h`, `SecSignatureVerificationSupport.h` and more | pruned for its licence; see below |
 | Policy | `MobileGestalt.h` | `SecPolicy.c` (release type) | patch: GRAPHYX has no such release type |
 | Trust, keys | `os/activity.h` | `SecTrust.c`, `SecTrustStore.c`, `SecKey.m` | leave tracing out by patch |
-| Keys | `corecrypto/ccrsa_priv.h` | `SecRSAKey.c`, `SecKeyAdaptors.m` | CommonCrypto Group C |
-| Keys | `corecrypto/ccder_decode_eckey.h` | `SecECKey.m` | our own corecrypto |
 | Shared | `AppleKeyStore/libaks.h`, `MobileKeyBag/MobileKeyBag.h`, `AppleKeyStoreDefs.h`, `libaks_acl_cf_keys.h` | `SecAKSWrappers.h`, `SecKeybagSupport.h` | hardware key store: cut the include from the trust files |
 | Shared | `Foundation/NSXPCConnection.h` | `ipc/securityd_client.h` | only for Objective-C clients of secd; cut |
 | Evaluator | `featureflags/featureflags.h` | six files, e.g. `SecTrustServer.c`, `SecPolicyServer.c` | patch each flag to its [listed value](Security-inventory.md#feature-flags) |
@@ -233,25 +231,38 @@ February 2018 behaves like the version in macOS 26.
 
 ### Cryptography
 
-Our cryptography is `Kernel/libcc_kext`. Apple's corecrypto is never opened.
+Our cryptography is `Kernel/libcc_kext`, in user space `libcorecrypto`. Apple's corecrypto is never opened.
+The list comes from the published files of S1 to S3 and S7; `forge test libcc_kext_security` compares it with
+our headers and names what else stops each file. The decisions are ADR-640 to ADR-648.
 
-| Need | State today |
-|---|---|
-| SHA-1, SHA-2 | present |
-| ECDSA verify, P-256, P-384, P-521 | present, in our own calling shape |
-| RSA verify PKCS#1 v1.5 | present, but **only with SHA-1 and SHA-256** (`rsa.c`) |
-| RSA verify PSS | present, with the same two hashes |
-| RSA size | at most **4096 bits**; the published `SecRSAKey.c` allows 8192 |
-| Generic `ccec_*`, `ccrsa_*`, `ccz_*`, `ccdh_*` names that Security calls | absent: CommonCrypto Group C |
-| RSA encryption, OAEP, RSA key generation; P-192 and P-224 | not found in our headers |
+| File | corecrypto it calls | State before ADR-640 |
+|---|---|---|
+| `SecCertificate.c`, `SecDigest.c`, `SecKey.m`, `SecCFAllocator.c`, `SecCFCCWrappers.c`, `SecCertificateSource.c` | digests, `cc_clear`, `ccrng` | present |
+| `SecSignatureVerificationSupport.c` | `ccder_decode_tl`, `ccder_decode_sequence_tl`, `ccder_sizeof`, `ccder_sizeof_integer`, `ccder_encode_constructed_tl`, `ccder_encode_integer`, the tags; `ccec_cp_256`, `ccec_cp_n` | `ccder_*` absent |
+| `SecCoreCrypto.c` | `ccder_encode_tl`, `ccder_encode_body`, `CCDER_BOOLEAN` | absent |
+| `SecRSAKey.c` | `ccrsa_*` import, export, generation and the raw operations | present, up to 4096 bits instead of 8192 |
+| `SecKeyAdaptors.m`, signatures | `ccrsa_emsa_pkcs1v15_encode`, `_verify`, `ccrsa_emsa_pss_encode`, `_decode`, `ccder_decode_seqii` | absent |
+| `SecKeyAdaptors.m`, encryption | `ccrsa_oaep_encode`, `_decode`, `ccrsa_eme_pkcs1v15_encode`, `_decode`, `_decode_safe`, `cccbc_one_shot`; `ccgcm_one_shot`, `ccansikdf_x963` | the first six absent |
+| `SecECKey.m`, keys | `ccec_import_pub`, `ccec_export_pub`, `ccec_export_pub_size`, `ccec_ctx_pub`, `ccec_ctx_size`, `ccec_curve_for_length_lookup`, `ccec_generate_key_fips`, `ccec_der_import_priv`, `ccec_der_import_priv_keytype`, `ccoid_t`, `ccoid_equal`, `CC_EC_OID_*`, the header `ccder_decode_eckey.h` | absent |
+| `SecECKey.m`, OpenPGP | `ccec_rfc6637_wrap_key`, `_unwrap_key`, `_wrap_key_size` and their six descriptions | absent |
 
-**The hash gap blocks trust.** Certificates signed by RSA with SHA-384 or SHA-512 are in everyday use,
-and without them a correct chain would be refused. The files for certificates, policy and trust
-need nine corecrypto names. One is `ccsha1_di`, which exists. The other eight are all in
-`SecSignatureVerificationSupport.c` and are absent: `ccder_decode_sequence_tl`, `ccder_decode_tl`,
-`ccder_encode_constructed_tl`, `ccder_encode_integer`, `ccder_sizeof`, `ccder_sizeof_integer`,
-`ccec_cp_256`, `ccec_cp_n`. The key files need about 80. The three missing
-private headers named in `commoncrypto.md` (`ccec_priv.h`, `ccrsa_priv.h`, `ccz.h`) are the same blockers.
+**RSA with SHA-384 and SHA-512 works** since CommonCrypto Group C, for PKCS#1 v1.5 and PSS; an earlier
+version of this page said otherwise. The condition of ADR-525 is proven by `libcc_kext_security_rsa`, which
+runs every digest through every interface that Security uses, with OpenSSL on the other side.
+
+**What stays absent.** The compact form of the RFC 6637 wrap (ADR-643). The keychain and SOS files of S9 use
+more names: other `ccder_*` types, `ccwrap_*` descriptions and SIV; they are not part of this list.
+
+**What an import accepts.** R75 shows that macOS makes an RSA key from a file with a damaged prime. Ours
+refuses it: every number of a private key must belong to the others. A byte after the key is accepted by both.
+
+**Faults in the published callers**, for the phase that builds them:
+
+| Place | Fault | Phase |
+|---|---|---|
+| `SecKeyAdaptors.m` 1093 to 1101 | the number of blocks to decrypt comes from the length of the **key**, not of the data: 32 bytes are read and written however short the message is, and the result of the call is ignored | S7: check the length or leave the algorithm out |
+| `SecKeyAdaptors.m` 568 | reads one byte before it checks that the length is above zero | S3 |
+| `SecECKey.m` 449 to 472 | the bytes form takes a private number without comparing it with the point; R75 shows that zero and numbers above the order pass. Our `ccec_sign` and `ccecdh_compute_shared_secret` refuse such a key when it is used | S7 |
 
 ### Services
 
@@ -693,9 +704,8 @@ compiled-in roots are not kept.
 |---|---|---|
 | CoreFoundation | all | built; the runtime header is in the tree |
 | libDER | S1 on | to be vendored |
-| CommonCrypto dylib | S2 (digests, random) | `Manifests/libcommonCrypto` has no `manifest.toml`, so **nothing builds it** |
-| CommonCrypto Group C | S3 (public half), S7 (private half) | not started |
-| RSA with SHA-384 and SHA-512; 8192 bits | S3 | absent; request to the owner of libcc_kext |
+| CommonCrypto dylib, Groups A to C | S2 (digests, random), S3 | built and tested, see [commoncrypto.md](commoncrypto.md) |
+| The corecrypto names of the [list above](#cryptography), RSA up to 8192 bits | S3, S7 | ADR-640 to ADR-648 |
 | Foundation F1b (`NSData`, `NSMutableData`, strings, collections) | S3: `SecKey.m` 1364 to 1371, `SecECKey.m` 266 to 280, `SecKeyAdaptors.m` 450 to 454 and 943 to 984 | F1b in work |
 | Foundation `NSData`, `NSArray`, `NSDictionary`, `NSSet`, their mutable forms, `NSHashTable`, fast enumeration | S4b: `policygraph.m`, `SecAnchorCache.m` | arrays, dictionaries, sets and data in F1b; `NSHashTable` with weak references to be asked for |
 | launchd L2a, libxpc named services and audit token | S5a | in work; the token is absent |

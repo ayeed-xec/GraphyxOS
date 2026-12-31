@@ -8913,3 +8913,209 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security's certificate, policy, trust and key files call corecrypto by names that no public header
+declares. The argument order, the units and the meaning of NULL can be seen only in the published callers.
+The old list in the spec had eight missing names; it did not look at the key files closely.
+
+*Decision.*
+
+1. A name is added when a file of S1 to S3 or S7 calls it, in the shape that file calls it. The
+   [table in the spec](spec/Security.md#cryptography) lists all of them.
+2. The suite `libcc_kext_security` compiles the published files, unedited, against our headers. A corecrypto
+   name that we lack or an argument that does not fit fails it. For every file it also names what else, not
+   corecrypto, still stops it.
+3. What has no public specification is absent and listed: the compact form of the RFC 6637 wrap.
+
+*Consequences.* A new Security release that calls a new name fails the test, not the image build.
+
+*Alternatives considered.* All of corecrypto's DER interface at once, because the keychain (S9) uses more of
+it: names without a caller cannot be checked against one.
+
+*Riskiest assumption first.* That a caller shows enough of a function. Where it does not, the Mac decides
+(R150 to R153).
+
+### ADR-641 — ccder: strict DER, and NULL carries an error through a chain of calls
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The callers nest encoders and hand the result of one decoder to the next without a test in
+between. `SecSignatureVerificationSupport.c` checks once, at the end.
+
+*Decision.*
+
+1. A decoder that gets NULL returns NULL. Encoders write backwards from `der_end`; one that gets NULL for
+   `der_end`, or has no room, returns NULL.
+2. The rules are those of X.690 section 10: shortest length, no indefinite length, shortest tag number,
+   shortest INTEGER. A length is compared with the bytes left before a pointer moves. A negative INTEGER is
+   not a number for these callers and is refused.
+3. A length may have as many bytes as a `size_t`. `cck_der`, the kernel's codec, keeps its limit of four.
+   Both read tag and length with the same code.
+4. `ccder_tag` stays an unsigned long, as `der_vm.h` needs it: class and constructed bit on top, number below.
+
+*Consequences.* The published repair of old ECDSA signatures works as its authors meant it: the strict
+reader refuses such a signature and their own lenient one takes over.
+
+*Alternatives considered.* A lenient reader, for old certificates: leniency belongs where it is decided,
+in Security, not in the crypto library.
+
+*Riskiest assumption first.* That no caller depends on a lenient length. The suite runs the published repair
+function on both kinds of signature.
+
+### ADR-642 — EC private keys as SEC 1 has them, and the two wrong curve identifiers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` reads RFC 5915 keys in two steps: which curve, then the key. It also accepts
+`06 04 2B 84 00 22` and `… 23` for P-384 and P-521. These bytes are wrong (`81 04` became `84`); an old
+libDER wrote them, and the published file says so.
+
+*Decision.*
+
+1. `ccec_der_import_priv_keytype` gives the identifier inside the caller's buffer, or NULL when the key has
+   none, and the length of the private number. It checks the whole structure.
+2. `ccec_der_import_priv` takes a key only when all its parts agree: version 1, a private number of exactly
+   the length of the curve's order and in range, an identifier (if there is one) of this curve, and a public
+   point (if there is one) that belongs to the number. Without a public point it computes it. Nothing may
+   follow, inside or after the SEQUENCE.
+3. The two wrong identifiers are accepted for their curves, here only. Nothing writes them.
+4. Curves by explicit parameters are refused, always.
+
+*Consequences.* A P-256 key labelled as secp256k1 is refused, although the published caller falls back to the
+length when it does not know the identifier.
+
+*Alternatives considered.* Numbers with their leading zeros cut off, which old programs wrote: SEC 1 C.4
+fixes the length. R152 asks what macOS does.
+
+*Riskiest assumption first.* That the strict length refuses no key that people have.
+
+### ADR-643 — Key wrapping for OpenPGP follows RFC 6637, without the compact form
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` wraps a session key for a P-256 or P-521 key. SOS, which is not planned, uses the
+same functions with the flag for "compact keys". No public text describes what that flag does to the format.
+
+*Decision.*
+
+1. The format of RFC 6637 section 8 and the key derivation of section 7, with SHA-256 and AES-128 or with
+   SHA-512 and AES-256. The plain text is padded to the next multiple of eight.
+2. Any flag gives the size 0 and an error. `CCEC_RFC6637_COMPACT_KEYS` is not declared.
+3. Unwrapping checks the length, the point, the integrity value of RFC 3394, the padding and the checksum
+   and gives one error for all of them. Nothing is written before the last check.
+
+*Consequences.* A message made here can be read by other OpenPGP programs and the reverse.
+
+*Alternatives considered.* Padding to 40 bytes, which section 8 allows: it hides the length of the key but
+is not required, and a reader accepts both. R151 shows what macOS writes.
+
+*Riskiest assumption first.* The amount of padding on macOS.
+
+### ADR-644 — RSA padding as separate steps
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecKeyAdaptors.m` pads, calls the raw operation of whatever key it has, and removes the padding.
+The raw operation may belong to a smart card. Our RSA did both in one call.
+
+*Decision.*
+
+1. The nine functions work on one block. Signature blocks are bytes; encryption blocks are limbs, because the
+   published caller hands them straight to the raw operation.
+2. There is one implementation: the existing calls `ccrsa_sign_*`, `ccrsa_verify_*`, `ccrsa_encrypt_*` and
+   `ccrsa_decrypt_*` are built from the same steps.
+3. Verifying builds the block that must be there and compares all of it. No parser means no Bleichenbacher
+   forgery with a small exponent.
+4. Removing the padding of an encryption looks at every byte and branches once, on the answer.
+5. An encoder takes a digest of another length than the hash's own, because macOS signs one (R75,
+   `sign-digest-too-short`, `sign-pss-digest-too-short`). The one-step calls keep refusing it.
+
+*Consequences.* SHA-1, SHA-2, SHA-3 and MD5 all go through the same code; the condition of ADR-525 is met.
+
+*Alternatives considered.* Patches in `SecKeyAdaptors.m` to call the one-step functions: a smart card key
+has no one-step function.
+
+*Riskiest assumption first.* The PSS block when the modulus has 8 k + 1 bits: the caller's buffer is as long
+as the modulus, so the block starts with a zero byte there. Tested with such keys.
+
+### ADR-645 — A PKCS #1 v1.5 ciphertext that is wrong decrypts to a wrong message, not to an error
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* An error that only bad padding causes is the oracle of Bleichenbacher's attack. The published
+caller asks for `ccrsa_eme_pkcs1v15_decode_safe` with the private key, "to generate random dummy responses".
+
+*Decision.* The function does what draft-irtf-cfrg-rsa-guidance describes and OpenSSL 3.2 and later do: a
+message computed from the private exponent and the ciphertext replaces the wrong one, the same each time, with a
+length that is also computed. It takes the same time as a good one. `ccrsa_eme_pkcs1v15_decode`, for keys that
+are not in memory, gives one error for every fault.
+
+*Consequences.* Whoever decrypts with PKCS #1 v1.5 must check the message by other means. That is what the
+caller's comment asks for.
+
+*Alternatives considered.* A new random message each time: decrypting twice shows that it is not real.
+
+*Riskiest assumption first.* That macOS computes the same message. It need not; R150 asks.
+
+### ADR-646 — RSA up to 8192 bits outside the kernel, and no fixed buffers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecRSAKey.c` allows 8192 bits. `libcc_kext` had 4096 and gave every key the stack of the longest.
+The kernel verifies signatures of up to `RSA_MAX_KEY_BITSIZE`, 4096 bits, on a small stack. Nothing in this
+library may call `malloc`.
+
+*Decision.*
+
+1. Every buffer of the RSA and `cczp` code is as long as the key it is for. The longest key no longer costs
+   the others anything, also in the kernel.
+2. The limit depends on the build: 8192 bits, and 4096 with `KERNEL` defined.
+3. `libcc_kext_stack` measures the stack that every RSA operation uses, for each size, and fails above a
+   listed bound. The bound for 8192 bits is 64 KB; the smallest thread macOS makes has 512 KB.
+4. The arithmetic stays the same: Montgomery products with constant-time windows.
+
+*Consequences.* The caller's context for 8192 bits is about 9 KB and belongs to the caller, as before.
+
+*Alternatives considered.* (a) `malloc` for large keys in user space: a second path to test and wipe, and a
+new way to fail. (b) 8192 bits in the kernel: nothing there has such a key.
+
+*Riskiest assumption first.* That variable-length buffers are bounded: every length is checked against the
+limit before the buffer exists.
+
+### ADR-647 — Error numbers that people can see are those of macOS
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security puts corecrypto's error number into the text of its errors. The Mac run shows five:
+-7 for a parameter or a malformed signature or point, -69 for a wrong GCM tag, -23 for a message too long
+for the key, -27 for a decryption with wrong padding, -1 for two keys of different curves.
+
+*Decision.* The constants get these values. Callers compare with names, never with numbers. A number that
+was not seen stays ours.
+
+*Consequences.* `CCERR_PARAMETER` moves from -1 to -7; every unit is compiled again, nothing stores one.
+
+*Alternatives considered.* Keep ours: the text of an error would differ for no reason.
+
+*Riskiest assumption first.* That nothing compares with a bare -1. Searched: no unit and no caller does.
+
+### ADR-648 — RSA key pairs from 512 bits, and with an odd length
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The data protection path of macOS makes keys of 512 and 2047 bits (R75, `random-key`), and
+`SecRSAKey.c` allows 512 to 8192. FIPS 186-5 starts at 2048 and has even lengths only.
+
+*Decision.* `ccrsa_generate_fips186_key` makes any length from 512 to the limit. For an odd one the first
+prime is one bit longer. All other rules of FIPS 186-5 A.1.3 hold for every length: the bounds of the primes,
+their distance, the number of candidates and the size of the exponents.
+
+*Consequences.* A short key is as weak as it is short. Policy belongs to the caller, as on macOS.
+
+*Alternatives considered.* Refuse what FIPS does not know: programs that make such keys work on macOS.
+
+*Riskiest assumption first.* None.
