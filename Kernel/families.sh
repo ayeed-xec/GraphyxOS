@@ -73,6 +73,9 @@ cp "$storage"/*.h "$include/IOKit/storage/"
 cp "$networking"/*.h "$include/IOKit/network/"
 cp "$graphics"/IOGraphicsFamily/IOKit/graphics/*.h "$include/IOKit/graphics/"
 cp "$graphics"/IOGraphicsFamily/IOKit/i2c/*.h "$include/IOKit/i2c/"
+# Ours, beside the family's: what a framebuffer driver says about its modes, and
+# the connection that swaps buffers (ADR-612, ADR-616).
+cp Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebuffer{Modes,Swap}.h "$include/IOKit/graphics/"
 # xnu exports this one to families only, not in Kernel.framework.
 cp "$xnu_src/iokit/IOKit/perfcontrol/IOPerfControl.h" "$include/IOKit/perfcontrol/"
 # Apple's Kernel.framework has AvailabilityVersions' headers too

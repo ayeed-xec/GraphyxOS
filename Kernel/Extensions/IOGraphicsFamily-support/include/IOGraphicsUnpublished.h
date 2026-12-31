@@ -11,6 +11,7 @@
 
 #include <IOKit/graphics/IOGraphicsTypesPrivate.h>
 
+#include "IOFramebufferModes.h"
 #include "xxh64.h"
 
 // A target of Apple's that no published header names, and that we are not.

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The hash IOGraphicsFamily names a display's EDID with, on the host, with clang
-# and gcc-14, address and undefined sanitizers.
+# On the host: the hash IOGraphicsFamily names a display's EDID with, and what
+# drivers say about modes. clang and gcc-14, address and undefined sanitizers.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The kernel mapped every framebuffer with write combining on Intel and
+#      without any cache on arm64. On arm64 that is device memory, where an
+#      unaligned access is a fault, and every byte is an access of its own. And a
+#      framebuffer in RAM that the device reads through the caches, as a virtual
+#      one is, may not be mapped in two ways. A driver says so with a property.
+--- a/IOGraphicsFamily/IOFramebuffer.cpp
++++ b/IOGraphicsFamily/IOFramebuffer.cpp
+@@ -99,11 +99,14 @@ enum { k2xDPI = (150*10) };
+ //#define AUTO_COLOR_MODE		kIODisplayColorModeRGB
+ #define AUTO_COLOR_MODE		kIODisplayColorModeYCbCr444
+ 
+-#if defined(__i386__) || defined(__x86_64__)
+-enum { kIOFBMapCacheMode = kIOMapWriteCombineCache }; 
+-#else
+-enum { kIOFBMapCacheMode = kIOMapInhibitCache };
+-#endif
++// How the kernel maps a framebuffer: the memory of a device is written in bursts,
++// and RAM that the device reads through the caches is cached, as the driver's
++// other mappings of it are.
++static IOOptionBits mapCacheMode(const IORegistryEntry *framebuffer)
++{
++    return framebuffer->getProperty(kIOFBMemoryIsCachedKey)
++        ? kIOMapCopybackCache : kIOMapWriteCombineCache;
++}
+ 
+ #ifndef kBootArgsFlagBlackBg
+ #define kBootArgsFlagBlackBg		(1 << 6)
+@@ -2111,7 +2114,7 @@ inline void IOFramebuffer::StdFBDisplayCursor( IOFramebuffer * inst )
+     IOMemoryDescriptor * fbRange = inst->getApertureRangeWithLength(kIOFBSystemAperture, inst->rowBytes * inst->__private->framebufferHeight);
+     if (NULL != fbRange)
+     {
+-        IOMemoryMap * newVramMap = fbRange->map(kIOFBMapCacheMode);
++        IOMemoryMap * newVramMap = fbRange->map(mapCacheMode(inst));
+         fbRange->release();
+         if (NULL != newVramMap)
+         {
+@@ -2187,7 +2190,7 @@ inline void IOFramebuffer::StdFBRemoveCursor( IOFramebuffer * inst )
+     IOMemoryDescriptor * fbRange = inst->getApertureRangeWithLength(kIOFBSystemAperture, inst->rowBytes * inst->__private->framebufferHeight);
+     if (NULL != fbRange)
+     {
+-        IOMemoryMap * newVramMap = fbRange->map(kIOFBMapCacheMode);
++        IOMemoryMap * newVramMap = fbRange->map(mapCacheMode(inst));
+         fbRange->release();
+         if (NULL != newVramMap)
+         {
+@@ -6354,7 +6357,7 @@ IOReturn IOFramebuffer::restoreFramebuffer(IOIndex event)
+                     IOMemoryDescriptor * fbRange = getApertureRangeWithLength(kIOFBSystemAperture, rowBytes * __private->framebufferHeight);
+                     if (NULL != fbRange)
+                     {
+-                        IOMemoryMap * newVramMap = fbRange->map(kIOFBMapCacheMode);
++                        IOMemoryMap * newVramMap = fbRange->map(mapCacheMode(this));
+                         fbRange->release();
+                         if (NULL != newVramMap)
+                         {
+@@ -9647,7 +9650,7 @@ void IOFramebuffer::initFB(void)
+             {
+                 break;
+             }
+-            fVramMap = fbRange->map(kIOFBMapCacheMode);
++            fVramMap = fbRange->map(mapCacheMode(this));
+             fbRange->release();
+             if (!fVramMap)
+             {
+@@ -10715,7 +10718,7 @@ IOReturn IOFramebuffer::doSetup( const bool full )
+                 mem->release();
+             }
+ 
+-            fVramMap = fbRange->map(kIOFBMapCacheMode);
++            fVramMap = fbRange->map(mapCacheMode(this));
+             assert(fVramMap);
+             if (fVramMap)
+             {

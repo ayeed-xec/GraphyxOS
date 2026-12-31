@@ -3,4 +3,4 @@
 name = "iographics_support"
 kind = "script"
 run = "bash run.sh"
-expect = "iographics_support: 11 checks, 0 failed"
+expect = "iographics_support: 173 checks, 0 failed"

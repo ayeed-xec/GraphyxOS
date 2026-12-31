@@ -186,7 +186,11 @@ int virtio_gpu_create(struct vgpu *gpu, uint32_t width, uint32_t height, uint64_
                       uint32_t count, uint32_t *id);
 /* A pointer image: the same with alpha, VGPU_CURSOR_SIZE in both directions. */
 int virtio_gpu_create_cursor(struct vgpu *gpu, uint64_t entries, uint32_t count, uint32_t *id);
-/* After an error the device may still read the memory, until a reset. */
+/*
+ * The buffer is gone after this, except when a frame of it is in flight or it is
+ * on the screen while one is (VGPU_BUSY). After another error the device may still
+ * read the memory, until a reset.
+ */
 int virtio_gpu_destroy(struct vgpu *gpu, uint32_t id);
 
 /* Sends all of a buffer, shows it and waits until it is there. */

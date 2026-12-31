@@ -768,21 +768,24 @@ int virtio_gpu_create_cursor(struct vgpu *gpu, uint64_t entries, uint32_t count,
 int virtio_gpu_destroy(struct vgpu *gpu, uint32_t id)
 {
     struct vgpu_buffer *buffer = find(gpu, id);
-    int result;
+    int blanked = VGPU_OK, result;
 
-    if (!buffer || (gpu->frame.active && gpu->frame.id == id))
-        return buffer ? VGPU_BUSY : VGPU_INVALID;
+    if (!buffer)
+        return VGPU_INVALID;
+    if (gpu->frame.active && (gpu->frame.id == id || gpu->shown == id))
+        return VGPU_BUSY;
     if (gpu->shown == id) {
-        result = virtio_gpu_blank(gpu);
-        if (result == VGPU_REFUSED)
-            return result;
+        blanked = virtio_gpu_blank(gpu);
+        gpu->shown = 0;
     }
     if (gpu->cursor == id)
         (void)virtio_gpu_set_cursor(gpu, 0, 0, 0);
     /* Whatever happens it is not made again, so a reset ends the device's use. */
     buffer->id = 0;
     result = state(gpu);
-    return result == VGPU_OK ? unref(gpu, id) : result;
+    if (result == VGPU_OK)
+        result = unref(gpu, id);
+    return result == VGPU_OK ? blanked : result;
 }
 
 /* --- Showing --- */

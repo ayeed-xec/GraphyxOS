@@ -9,3 +9,4 @@
 0004-no-type-of-the-hid-system-is-used.patch
 0005-an-acknowledgement-names-its-message.patch
 0006-a-console-without-a-pci-device.patch
+0007-a-framebuffer-in-ram-is-cached.patch
