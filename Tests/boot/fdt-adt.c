@@ -238,7 +238,7 @@ static void check_cpus(const uint8_t *dtb, long size, uint32_t count, uint32_t b
         dt_init(&dt, storage, sizeof(storage), 96);
         int root = dt_root(&dt, "/");
         int chosen = dt_node(&dt, root, "chosen");
-        ok = adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0) == 0;
+        ok = adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0, 0) == 0;
         uint32_t tree_size = dt_size(&dt), len = 0, id = 0;
         uint8_t *tree = calloc(1, tree_size);
         ok = ok && tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size;
