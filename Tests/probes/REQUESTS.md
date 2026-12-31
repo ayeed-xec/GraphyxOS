@@ -26,6 +26,7 @@ the source or the manual page says the same.
 Each request is one entry below:
 
 ```
+
 ### R<n> <group>/<probe>: <what it settles>
 - Needed by: <tier or subsystem, and the design text that needs it>
 - Spec: <Docs/spec/... file>
@@ -260,6 +261,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   Open: the same on 26.5; every x86_64 claim, because those sections ran under
   Rosetta (`translated=1`); the library that defines each protocol, which `name-image`
   does not prove; where tagging stops.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R11 foundation/values: hashes, descriptions, equality, rounding, locale output and formatting of fixed values
 - Needed by: Foundation F1 and F3 (`Docs/spec/Foundation.md`; ADR-290, ADR-296,
@@ -279,6 +281,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5, and every
   x86_64 claim (Rosetta only). The hash of `NSNull` and of the `NSValue` range, and
   the pointers in the `NSIndexPath` descriptions, are never expected values.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R12 foundation/errors: exception names and reasons and NSError domains and codes for fixed failures
 - Needed by: Foundation F1, F4 and F5 (`Docs/spec/Foundation.md`; ADR-299,
@@ -302,6 +305,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5, and every
   x86_64 claim (Rosetta only). The pointers printed for `NSUnderlyingError` are never
   expected values.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R13 foundation/archives: NSSecureCoding archives of fixed objects and the bytes a Mac reads and writes
 - Needed by: Foundation F5 (`Docs/spec/Foundation.md`; ADR-300, ADR-308).
@@ -321,6 +325,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   arm64 `translated=0`. Open: the same on 26.5; every x86_64
   claim (Rosetta only); and which classes decode without being in the allow list,
   since an empty list still decoded an `NSString`.
+  Run again in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, the same Mac and system.
 
 ### R14 foundation/nslog: the exact stderr line NSLog writes
 - Needed by: Foundation F1 (`Docs/spec/Foundation.md`; ADR-319).
@@ -329,7 +334,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
 - Asks: the exact bytes between `nslog-begin` and `nslog-end`: one `NSLog` call
   with a fixed format and argument, capturing the date/time zone, fractional-second
   digits, process name and pid format, spacing, and trailing newline.
-- State: open; no Mac result yet. The probe records the line on macOS 26.5.
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64
+  claim (Rosetta only). The date, the time and the numbers in brackets are never expected
+  values.
 
 ### R15 foundation/f1a: what F1a assumes about numbers, values, ranges, strings and subclasses
 - Needed by: Foundation F1a (`Docs/spec/Foundation.md`; ADR-321 to ADR-326).
@@ -350,8 +358,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   runs in a child, and `signal=` says how it ended.
 - Run: `Tests/probes/run.sh foundation/f1a`. It needs no password and writes only into a
   new folder under `.scratch/probes`.
-- State: open; no Mac result yet. Every value marked "assumed" in
-  `Tests/images/userland/foundation*.m` waits for it.
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+  `Docs/spec/Foundation.md` lists what differs from what F1a assumed.
 
 ### R16 commoncrypto/modes: CommonCrypto where neither a standard nor a published test answers
 - Needed by: `libcommonCrypto` Group B (ADR-341).
@@ -363,7 +372,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   block); `cbc-partial-<cipher>` (the status for a message that is not whole blocks), each
   for `aes`, `des`, `3des`, `cast`, `rc2` and `blowfish`; `equal-keys-3des`, `weak-key-des`,
   `key-256-rc4`, `key-512-rc4`, `key-5-rc2`, `key-128-rc2` and `key-17-aes`.
-- State: open
+- State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+  The rows of `Docs/spec/commoncrypto.md` that wait for it are still to be settled.
 
 ### R17 launchd/services: bootstrap services, check-in and vproc in the user domain
 - Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
@@ -377,7 +388,8 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
   exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
   check-in error of a child of a job that owns the name.
-- State: open
+- State: open. `run.sh` cannot run it: `Tests/probes/launchd-probe.sh` starts temporary jobs in
+  the login session of the user, and nobody has done that yet.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
@@ -520,3 +532,275 @@ windows they open themselves, take no picture and ask for no permission.
   texts). A call that may crash runs in a child, and `signal=` says how it ended. It writes no
   file.
 - State: open; no Mac result yet.
+
+### R60 foundation/uuid: how NSUUID is built, parsed, printed, hashed and subclassed
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/uuid`
+- Asks: `class`, `method` and `protocol` (the class each initializer returns, its superclass,
+  size, methods and coding class); `random` (version, variant and repeats of 2000 new
+  UUIDs); `parse` (good, malformed, non-ASCII, nil and wrong-class text); `bytes` (NULL in
+  and out); `text` (`UUIDString`, `description`, `debugDescription`); `hash` (36 UUIDs
+  against `CFHash` and the hash of `NSData` with the same bytes); `equal` (nil, strings,
+  `CFUUID`, subclasses); `copy`; `compare` (each byte, order, nil and wrong class);
+  `subclass` (which methods go through `getUUIDBytes:` and what inherited initializers do).
+- Run: `Tests/probes/run.sh foundation/uuid`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R61 foundation/decimal: the layout and the arithmetic of NSDecimal
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/decimal`
+- Asks: `layout` and `raw` (bit fields, error values, which bytes a function writes);
+  `compact`; `compare` (23 values against each other); `round` (every mode, positive and
+  negative scales, limits); `normalize`; `operands` and `operation` (add, subtract,
+  multiply and divide in every rounding mode with the returned error); `alias` (the result
+  in the place of an operand); `power` and `power-of-10`; `string` and `string-locale`;
+  `random` and `random-more` (fixed pseudo-random operands, to check a model of the rules).
+- Run: `Tests/probes/run.sh foundation/decimal`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R62 foundation/decimal-number: NSDecimalNumber, its behaviors and its place among numbers
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/decimal-number`
+- Asks: `class`, `method`, `protocol`, `name` and `constant`; `with-mantissa`, `with-decimal`,
+  `with-integer`, `class-method` and `instance-method` (every way to make one); `parse` and
+  `parse-locale`; `text` and `text-locale`; `convert` and `convert-type` (every
+  `...Value` method at the limits of its type); `relate`, `hash` and `bridge` (against
+  `NSNumber` and `CFNumber`); `arithmetic` and `arithmetic-...` (each operation with the
+  default, a nil, a raising, a silent and a recording behavior, nil and `NSNumber`
+  operands, the messages a behavior gets and what its answer does); `default` (the default
+  behavior, per thread); `handler-error`, `handler-setting` and `handler-object`;
+  `number-decimal` (`decimalValue` of every kind of `NSNumber`, and `numberWithDouble:`);
+  `copy`; `subclass`.
+- Run: `Tests/probes/run.sh foundation/decimal-number`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R63 foundation/affine-transform: the arithmetic, limits and texts of NSAffineTransform
+- Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/affine-transform`
+- Asks: `class`, `layout`, `protocol`, `method` and `appkit` (which methods exist without
+  AppKit); `make`; `translate`, `degrees`, `degrees-rule`, `radians`, `radians-rule` and
+  `scale` (order of application, conversion of degrees, NaN and infinity); `invert` and
+  `invert-threshold` (the exception and the exact determinant at which it starts); `join`,
+  `join-nil` and `join-override`; `point`; `hash`; `equal`; `description` and
+  `debug-description`; `subclass`.
+- Run: `Tests/probes/run.sh foundation/affine-transform`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R64 foundation/invocation: method signatures, invocations and message forwarding
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation`
+- Asks: `class`, `instance-methods` and `class-methods`; `signature` (every type encoding, good
+  and malformed: count, frame length, return type, the exception text), `signature-index`,
+  `signature-equal`, `signature-description`, `signature-missing`, `signature-class`,
+  `signature-copy`, `signature-new` and `signature-shared`; `return`, `return-set`,
+  `return-before-invoke` and `return-nil-target` (the bytes of each return type); `arguments`,
+  `argument-index-set`, `argument-index-get`, `argument-NULL`, `void-return`; `retain`,
+  `retain-block`, `retain-object`, `retain-target`, `retain-result` and `retain-replace` (what
+  `retainArguments` keeps); `invoke` (reuse, exceptions, wrong use); `forward` (the order of the
+  forwarding methods and what an unanswered message does).
+- Run: `Tests/probes/run.sh foundation/invocation`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R65 foundation/proxy: what NSProxy and NSProtocolChecker answer themselves and what they forward
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/proxy`
+- Asks: `class`, `instance-methods`, `class-methods`, `protocol-methods` and `proxy-conforms`;
+  `relay` (a forwarding proxy: which messages reach `forwardInvocation:`); `bare` (a proxy that
+  overrides nothing: the exception texts); `class-side`; `checker` (allowed, inherited, optional
+  and denied messages, returned targets, nil target and protocol, equality, lifetime).
+- Run: `Tests/probes/run.sh foundation/proxy`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R66 foundation/notifications: NSNotification, its center and its queue
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/notifications`
+- Asks: `class`, `instance-methods` and `class-methods`; `notification` (creation, equality, hash,
+  copy, description, subclasses); `center`, `order`, `match`, `wrong`, `remove`, `add` and
+  `nested` (who is called, in which order, and changes during a post); `lifetime`; `queue`
+  (blocks on operation queues); `threads` and `stress` (removal while another thread posts);
+  `queue-default`, `queue-style`, `queue-coalesce`, `queue-modes`, `queue-dequeue` and
+  `queue-lifetime` (NSNotificationQueue).
+- Run: `Tests/probes/run.sh foundation/notifications`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R67 foundation/undo: groups, stacks, names and notifications of NSUndoManager
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/undo`
+- Asks: `class`, `instance-methods` and `class-methods`; `basic` (order, empty groups, the redo
+  stack); `mismatch` (unbalanced calls and nil arguments with their texts); `levels`; `nested`;
+  `name`; `user-info`; `remove`; `discardable`; `notification` (the order and the state at each
+  one); `inside` (calls made and exceptions raised while undoing); `retain`; `prepare`
+  (`prepareWithInvocationTarget:`); `event` (groups opened and closed by the run loop).
+- Run: `Tests/probes/run.sh foundation/undo`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R68 foundation/kvc: how key-value coding finds, converts and combines values
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvc`
+- Asks: `class`, `instance-methods` and `class-methods`; `get-order`, `set-order` and
+  `direct-ivars` (the search for accessors and instance variables); `collection-get`,
+  `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set` (which
+  proxy is made and which accessors it calls); `type-get`, `type-set-...` and their `-ivar`
+  forms (every scalar and struct type); `getter-form`, `self`, `undefined-get`, `undefined-set`,
+  `path-get`, `path-set` and `validate`; `operator-...` (collection operators on arrays, sets,
+  empty and nil values); `dictionary`, `array`, `set` and `ordered-set`.
+- Run: `Tests/probes/run.sh foundation/kvc`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R69 foundation/kvo: what key-value observing reports, in which order and on which class
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvo`
+- Asks: `instance-methods` and `class-methods`; `options` and `change` (every option set and the
+  change dictionary); `setter-type`; `automatic`, `manual`, `dependent` and `path`; `array`,
+  `set`, `ordered-set` and `collection-observer` (to-many changes); `register` (order,
+  duplicates, contexts, removal exceptions, nil arguments); `inside` (changes made in a
+  callback); `class` (the generated class); `lifetime`; `threads` (the calling thread, removal
+  during a call, stress); `shared` (NSKeyValueSharedObservers).
+- Run: `Tests/probes/run.sh foundation/kvo`. It needs no password and writes only into a
+  new folder under `.scratch/probes`.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R74 security/library: Security's versions, links, exported names, classes and the services beside it
+- Needed by: A5 runtimes, Security (`Frameworks/Security`, `Manifests/Security`).
+- Spec: none yet; the measurements are for the first Security specification.
+- Probe: `Tests/probes/security/library`
+- Asks: `library` and `link` (install name, versions, each linked library with its kind),
+  `dependency` (version, link count and re-exports of each one that is loaded), `sdk`,
+  `header-class`, `export` (every exported C name that a public header mentions),
+  `export-count`, `export-total`, `private-family` (the other names, as counts per prefix),
+  `not-in-stub` and `stub-only` (differences from the SDK's Security.tbd), `class-count`,
+  `class-family`, `service` (names and keys of thirteen launchd plists). It needs the
+  command line tools for the SDK.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R75 security/keys: what a key in memory is and does
+- Needed by: A5 runtimes, Security.
+- Spec: none yet; `Docs/spec/commoncrypto.md` covers the primitives below it.
+- Probe: `Tests/probes/security/keys`
+- Asks: `type`, `key`, `external`, `attribute`, `equal`, `support` (87 algorithms, seven key
+  pairs, five operations; `support-legend` explains the columns), `sign`, `sign-odd`, `verify`,
+  `encrypt`, `encrypt-odd`, `decrypt`, `exchange`, `create` (good and malformed key data),
+  `random-key`, `random-attribute`, `random-public`, `random-bytes`, `null`. The fixed keys are
+  throwaway test vectors. No key is permanent and no keychain function is called.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R76 security/certificates: what a certificate and a policy object report
+- Needed by: A5 runtimes, Security.
+- Spec: none yet.
+- Probe: `Tests/probes/security/certificates`
+- Asks: `type`, `certificate`, `names`, `fields`, `normalized`, `values`, `value`, `select`,
+  `short-description`, `equal`, `malformed` (22 forms of one certificate), `policy`,
+  `policy-equal`, `policy-description`, `policy-identifier`, `policy-from-identifier`,
+  `null`. Eleven certificates made for the probe; nothing is evaluated.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R77 security/trust: accepted chains with the caller's own anchors
+- Needed by: A5 runtimes, Security.
+- Spec: none yet.
+- Probe: `Tests/probes/security/trust`
+- Asks: `create`, `type`, `setting`, `evaluate` (22 accepted cases), `result`, `exceptions`,
+  `async`, `threads`; `stopped` if macOS refuses a chain, after which the probe ends with
+  status 1. Every evaluation has its own anchors only, a fixed date and no network. It
+  talks to trustd. Refused chains are not asked: Apple's public header and published
+  source say the search then includes the user's keychains, and the only switch that
+  prevents it is not public.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R80 cfnetwork/library: what CFNetwork is, what it links and exports and which classes it owns
+- Needed by: CFNetwork, stage A5 (the library's layout, link order and headers).
+- Spec: `Docs/spec/Foundation.md` (who owns which class); a CFNetwork spec does not exist yet.
+- Probe: `Tests/probes/cfnetwork/library`
+- Asks: `id` (install name and versions); `link` and `link-count` (every linked library of
+  CFNetwork, Foundation and CoreServices with its kind: plain, weak, upward, delayed, re-export);
+  `export`, `export-count` and `export-total` (each exported name, its language and whether a
+  public header names it); `reexport` and `reexport-count` (each name of CFNetwork that Foundation
+  re-exports one by one, and the name it points to if that differs); `tbd` and `tbd-only`
+  (against the SDK); `class`, `class-protocols`
+  and `class-count` (each class, its superclass and size, public or private); `class-image`
+  (which library owns `NSURL`, `NSStream`, `NSURLHandle` and others).
+- Run: `Tests/probes/run.sh cfnetwork/library`. It needs no password and no network.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R81 cfnetwork/bridge: which CF networking types are toll-free bridged and how the objects compare, copy and print
+- Needed by: CFNetwork, stage A5 (object model of the CF and NS halves).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/bridge`
+- Asks: `object` and `type` (the concrete class and CF type of each object); `cf-type-id`,
+  `cf-kind` and `cf-bridge` (whether a CF type answers as an NS class or the reverse); `copy`,
+  `cf-copy`, `copy-independent`, `host`, `session-configuration`, `equal` (equality and hash
+  when one property differs); `archive`; `description` (without addresses).
+- Run: `Tests/probes/run.sh cfnetwork/bridge`. It needs no password and no network.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R82 cfnetwork/objects: requests, responses, cookies, caches, configurations and CFHTTPMessage without a connection
+- Needed by: CFNetwork, stage A5 (value types and parsers).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/objects`
+- Asks: `request`, `method` and `header-*` (defaults, names, bad names and values, merging);
+  `content-length`, `content-type`, `status-code`, `status-text`, `filename` and `filename-url`
+  (what a response makes of its headers); `cookie-parse`, `cookie-create`, `cookie-request` and
+  `storage-*` (attributes, dates, limits, domains, paths, order, policies); `cache-*` (keys, the
+  size limit, removal); `configuration` (defaults of the ephemeral and the default
+  configuration, never the contents of its stores), `configuration-stores`; `response-keys`,
+  `response-lookup` and `plain-response`; `cookie-properties`, `cookie-header-key` and
+  `storage`; `message-*` (CFHTTPMessage with whole, split and malformed input).
+- Run: `Tests/probes/run.sh cfnetwork/objects`. It uses only stores it makes in memory and
+  reads no shared cookie, cache or credential store.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R83 cfnetwork/loading: how NSURLSession and CFReadStream behave against a small server
+- Needed by: CFNetwork, stage A5 (HTTP/1.1 loader, redirects, cookies, cache,
+  authentication, WebSocket, errors).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/cfnetwork/loading`
+- Asks, each for the classic loader (the default) and the modern one (`usesClassicLoadingMode`
+  off): `head` (request heads, reserved and invalid fields, uploads); `connection` (reuse, stale
+  connections, limits); `redirect`; `cookie`; `cache` (freshness, revalidation, policies,
+  statuses); `framing` (lengths, chunks, bad status lines and headers, early responses,
+  `Expect`, header sizes); `encoding`; `auth`; `error` (timeouts, cancel, bad addresses);
+  `resume`; `protocol` (`NSURLProtocol`); `websocket` and `websocket-frame`; `tls-hello` and
+  `tls-extension` (the first TLS message; no certificate, no keychain); `tls`; `delegate-order`,
+  `delegate-queue`, `delegate-completion`, `disposition`, `task`, `after-invalid`,
+  `protocol-calls` and `program`; `stream-request`, `stream-auth` and `stream-auth-apply`
+  (`CFReadStream`); `logged` in a line is what the program wrote to standard error; `language`.
+  A modern line equal to the classic line is not printed; `modern-same` counts them.
+- Run: `Tests/probes/run.sh cfnetwork/loading`. It takes about 70 seconds for each
+  architecture, listens only on 127.0.0.1 and sends nothing to any other address.
+- State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
