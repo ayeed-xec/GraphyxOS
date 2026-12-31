@@ -22,8 +22,7 @@ OS_EXPORT OS_OBJECT_RETURNS_RETAINED os_transaction_t
 os_transaction_create(const char *description);
 
 /* For free(); NULL without memory. */
-OS_EXPORT char *
-os_transaction_copy_description(os_transaction_t transaction);
+OS_EXPORT char *os_transaction_copy_description(os_transaction_t transaction);
 
 __END_DECLS
 
