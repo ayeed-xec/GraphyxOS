@@ -60,11 +60,13 @@ enum {
     kIOSurfaceMethodUse,          /* in: number */
     kIOSurfaceMethodUnuse,        /* in: number */
     kIOSurfaceMethodSetPurgeable, /* in: number, state; out: the state before */
-    kIOSurfaceMethodSetValues,    /* in: number; struct in: bytes, all there are from now on */
-    kIOSurfaceMethodCopyValues,   /* in: number; struct out: the bytes; out: how many */
+    kIOSurfaceMethodSetValues,    /* in: number, edition; struct in: bytes, all from now on */
+    kIOSurfaceMethodCopyValues,   /* in: number; struct out: bytes; out: how many, edition */
     kIOSurfaceMethodCount
 };
 #define kIOSurfaceValuesMax 65536
+/* The edition is one more after each kIOSurfaceMethodSetValues. With another one than the
+ * surface has it is kIOReturnBusy: somebody else changed the values since they were read. */
 
 /* Memory types: the surface's number times four, and one of these. */
 enum {
