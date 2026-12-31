@@ -144,6 +144,7 @@ jobs:
             # The window server's suites build with gcc-14 beside clang by
             # themselves, in the clang jobs. The kernel is built with clang alone.
             skip: >-
+              iosurface_layout
               libcc_kext_kernel_vectors
               skylight_client skylight_composite skylight_displays skylight_hid
               skylight_joined

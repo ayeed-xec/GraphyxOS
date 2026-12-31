@@ -67,6 +67,7 @@ comp  Kernel/Extensions/GOPFramebuffer
 comp  Kernel/Extensions/VirtIOGPU
 comp  Kernel/Extensions/IOStorageFamily
 comp  Kernel/Extensions/IOPCIFamily
+comp  Kernel/Extensions/IOSurface
 comp  Kernel/Extensions/IOFireWireFamily
 comp  Kernel/Extensions/IOFireWireFamily-headers
 
