@@ -396,12 +396,9 @@ static void take_client_rights(int fd, const struct jobwire_spec *spec)
     }
 }
 
-static void drop_rights(int fd, const struct jobwire_spec *spec)
+/* Whether nothing of root is left, and no way back to it. */
+static void check_dropped(int fd, uid_t uid, gid_t gid)
 {
-    uid_t uid = (uid_t)spec->uid;
-    gid_t gid = (gid_t)spec->gid;
-
-    apply_groups_and_user(fd, spec);
     if (getgid() != gid || getegid() != gid ||
         (uid != 0 && gid != 0 && (setgid(0) == 0 || setegid(0) == 0))) {
         report_failure(fd, JOBWIRE_STEP_GROUPS, EPERM);
@@ -409,6 +406,12 @@ static void drop_rights(int fd, const struct jobwire_spec *spec)
     if (getuid() != uid || geteuid() != uid || (uid != 0 && (setuid(0) == 0 || seteuid(0) == 0))) {
         report_failure(fd, JOBWIRE_STEP_USER, EPERM);
     }
+}
+
+static void drop_rights(int fd, const struct jobwire_spec *spec)
+{
+    apply_groups_and_user(fd, spec);
+    check_dropped(fd, (uid_t)spec->uid, (gid_t)spec->gid);
 }
 
 static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *bundle)
@@ -490,6 +493,8 @@ static int join_client_session(const struct jobwire_spec *spec)
     return 0;
 }
 
+#define ACCOUNT_VARIABLES 4
+
 struct environment {
     const char **entries; /* then NULL */
     size_t count;
@@ -519,11 +524,64 @@ static void set_value(int fd, struct environment *env, const char *name, const c
     set_variable(env, entry);
 }
 
+static void set_account(int fd, struct environment *env, const struct passwd *account)
+{
+    set_value(fd, env, "HOME", account->pw_dir);
+    set_value(fd, env, "USER", account->pw_name);
+    set_value(fd, env, "LOGNAME", account->pw_name);
+    /* passwd(5): an empty field is the Bourne shell. */
+    set_value(fd, env, "SHELL", account->pw_shell[0] != '\0' ? account->pw_shell : "/bin/sh");
+}
+
+/*
+ * Takes on the account of a job of a user's domain, for good, and returns the job's
+ * environment: what launchd gave wins, as it has what the property list says.
+ */
+static const char *const *become_user(int fd, const struct jobwire_spec *spec)
+{
+    struct environment env = {NULL, 0};
+    const struct passwd *account;
+    char *name;
+    gid_t gid;
+    size_t nbase = 0;
+    size_t i;
+
+    errno = 0;
+    account = getpwuid((uid_t)spec->uid);
+    if (account == NULL) {
+        report_refusal(fd, JOBWIRE_STEP_USER, errno != 0 ? errno : ENOENT,
+                       "no account has the uid");
+    }
+    while (spec->envp[nbase] != NULL) {
+        nbase++;
+    }
+    env.entries = calloc(nbase + ACCOUNT_VARIABLES + 1, sizeof(*env.entries));
+    /* The library may use the storage of the account again. */
+    name = strdup(account->pw_name);
+    gid = account->pw_gid;
+    if (env.entries == NULL || name == NULL) {
+        report_failure(fd, JOBWIRE_STEP_USER, ENOMEM);
+    }
+    set_account(fd, &env, account);
+    for (i = 0; i < nbase; i++) {
+        set_variable(&env, spec->envp[i]);
+    }
+    if (setgid(gid) != 0 || initgroups(name, gid) != 0) {
+        report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
+    }
+    if (setuid((uid_t)spec->uid) != 0) {
+        report_failure(fd, JOBWIRE_STEP_USER, errno);
+    }
+    check_dropped(fd, (uid_t)spec->uid, gid);
+    free(name);
+    endpwent();
+    return env.entries;
+}
+
 /* What launchd gave, then the account, then the bundle, then the service's name. */
 static const char *const *build_environment(int fd, const struct jobwire_spec *spec,
                                             const struct bundle *bundle)
 {
-    enum { ADDED_MAX = 5 };
     struct environment env = {NULL, 0};
     const struct passwd *account;
     size_t nbase = 0;
@@ -532,7 +590,7 @@ static const char *const *build_environment(int fd, const struct jobwire_spec *s
     while (spec->envp[nbase] != NULL) {
         nbase++;
     }
-    env.entries = calloc(nbase + ADDED_MAX + bundle->nenvp + 1, sizeof(*env.entries));
+    env.entries = calloc(nbase + ACCOUNT_VARIABLES + 1 + bundle->nenvp + 1, sizeof(*env.entries));
     if (env.entries == NULL) {
         report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
     }
@@ -541,11 +599,7 @@ static const char *const *build_environment(int fd, const struct jobwire_spec *s
     }
     account = getpwuid((uid_t)spec->uid);
     if (account != NULL) {
-        set_value(fd, &env, "HOME", account->pw_dir);
-        set_value(fd, &env, "USER", account->pw_name);
-        set_value(fd, &env, "LOGNAME", account->pw_name);
-        /* passwd(5): an empty field is the Bourne shell. */
-        set_value(fd, &env, "SHELL", account->pw_shell[0] != '\0' ? account->pw_shell : "/bin/sh");
+        set_account(fd, &env, account);
     }
     endpwent();
     for (i = 0; i < bundle->nenvp; i++) {
@@ -645,6 +699,10 @@ int main(int argc, char **argv)
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_STDERR, errno);
         }
     }
+    if (spec.for_user) {
+        /* Before anything that the user named is opened or entered. */
+        spec.envp = become_user(JOBWIRE_FD, &spec);
+    }
     if (spec.root_directory != NULL) {
         if (chroot(spec.root_directory) != 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_ROOT, errno);
@@ -675,6 +733,8 @@ int main(int argc, char **argv)
     if (spec.bundle_path != NULL) {
         run_service(JOBWIRE_FD, &spec);
     }
-    apply_groups_and_user(JOBWIRE_FD, &spec);
+    if (!spec.for_user) {
+        apply_groups_and_user(JOBWIRE_FD, &spec);
+    }
     run_program(JOBWIRE_FD, spec.program, spec.argv, spec.envp, false);
 }

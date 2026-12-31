@@ -68,6 +68,12 @@ struct jobwire_spec {
     const char *user_name;
     /* The exact supplementary groups; with groups_set, init_groups is not used. */
     bool groups_set;
+    /*
+     * A job of a user's domain, whose property list the user wrote: only uid is
+     * given, and xpcproxy takes on that account before it touches anything else
+     * that the request names.
+     */
+    bool for_user;
     const uint32_t *groups;
     size_t ngroups;
     /*

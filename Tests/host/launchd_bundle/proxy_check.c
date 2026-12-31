@@ -248,6 +248,12 @@ static void run(const struct jobwire_spec *request, struct result *result)
     memset(result, 0, sizeof(*result));
     snprintf(output, sizeof(output), "%s/report.%u", directory, runs++);
     spec.stdout_path = output;
+    if (spec.for_user) {
+        /* xpcproxy opens it with the user's rights. */
+        fd = open(output, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        CHECK(fd >= 0 && fchown(fd, (uid_t)spec.uid, (gid_t)-1) == 0);
+        (void)close(fd);
+    }
     model->leaked = -1;
     CHECK_INT(jobwire_encode(&wire_mem, &spec, &bytes, &length), 0);
     CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv), 0);
@@ -833,6 +839,83 @@ static void test_jobs(void)
     FAILS(&result, JOBWIRE_STEP_EXEC, ENOENT);
 }
 
+/*
+ * A job of a user's domain. The user wrote its property list, so every path in it
+ * is opened with the user's rights, and nothing in it can use those of root.
+ */
+static void test_user_jobs(void)
+{
+    static const char *const envp[] = {"A=1", "HOME=/mine", NULL};
+    const struct passwd *account = getpwuid(1);
+    const char *argv[] = {"worker", NULL};
+    char program[TREE_PATH_MAX];
+    char closed[TREE_PATH_MAX];
+    char secret[TREE_PATH_MAX + 16];
+    char fresh[TREE_PATH_MAX + 16];
+    char line[1024];
+    struct jobwire_spec spec;
+    struct result result;
+    struct stat st;
+
+    if (account == NULL) {
+        printf("launchd_bundle: PARTIAL SKIP: no account with uid 1\n");
+        return;
+    }
+    memset(model, 0, sizeof(*model));
+    snprintf(program, sizeof(program), "%s/userjob", directory);
+    copy_service(program, 0);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = program;
+    spec.argv = argv;
+    spec.envp = envp;
+    spec.for_user = true;
+    spec.user_set = true;
+    spec.uid = 1;
+    spec.nice_set = true;
+    spec.nice_value = 1;
+    spec.working_directory = "/usr";
+    run(&spec, &result);
+    RUNS(&result);
+    check_dropped(1, account->pw_gid);
+    CHECK(reported(&result, "cwd /usr"));
+    snprintf(line, sizeof(line), "env USER=%s", account->pw_name);
+    CHECK(reported(&result, line));
+    CHECK_INT(count_of(&result, "env LOGNAME="), 1);
+    CHECK_INT(count_of(&result, "env SHELL="), 1);
+    CHECK(reported(&result, "env HOME=/mine")); /* the job's own word comes first */
+    CHECK_INT(count_of(&result, "env HOME="), 1);
+
+    /* A directory and a file of root. */
+    snprintf(closed, sizeof(closed), "%s/closed", directory);
+    snprintf(secret, sizeof(secret), "%s/secret", directory);
+    snprintf(fresh, sizeof(fresh), "%s/fresh", directory);
+    CHECK_INT(mkdir(closed, 0700), 0);
+    make_file(secret, "root's\n", 7, 0644, 0);
+    spec.working_directory = closed;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_WORKING, EACCES);
+    spec.working_directory = NULL;
+    spec.stderr_path = secret;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDERR, EACCES);
+    CHECK(stat(secret, &st) == 0 && st.st_size == 7);
+    spec.stderr_path = fresh;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDERR, EACCES);
+    CHECK(stat(fresh, &st) != 0 && errno == ENOENT);
+    CHECK_INT(chmod(secret, 0600), 0);
+    spec.stderr_path = NULL;
+    spec.stdin_path = secret;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDIN, EACCES);
+
+    /* No account: there is nobody to run as. */
+    spec.stdin_path = NULL;
+    spec.uid = CLIENT_UID;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_USER, ENOENT);
+}
+
 static void as_root_client(struct jobwire_spec *spec)
 {
     spec->uid = 0;
@@ -920,4 +1003,5 @@ void run_proxy_tests(const char *top, const char *program)
     test_replaced_bundle();
     test_shortage_and_exec();
     test_jobs();
+    test_user_jobs();
 }

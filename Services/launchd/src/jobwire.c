@@ -37,6 +37,7 @@ enum jobwire_tag {
     TAG_BUNDLE = 17,
     TAG_SERVICE = 18,
     TAG_CLIENT = 19,
+    TAG_FOR_USER = 20,
 };
 
 #define CLIENT_TOKEN_WORDS (sizeof(((struct jobwire_spec *)0)->client_token) / sizeof(uint32_t))
@@ -185,6 +186,21 @@ static int put_u32_array(struct buffer *b, unsigned char tag, const uint32_t *va
     return put_frame(b, tag, p, 4 * count);
 }
 
+/* What only root may have, a job of a user's domain has not. */
+static bool fits_user(const struct jobwire_spec *spec)
+{
+    size_t i;
+
+    for (i = 0; i < JOBWIRE_LIMIT_COUNT; i++) {
+        if (spec->limits[i].have_hard) {
+            return false;
+        }
+    }
+    return spec->user_set && !spec->group_set && !spec->groups_set && !spec->init_groups &&
+           spec->user_name == NULL && spec->root_directory == NULL && spec->bundle_path == NULL &&
+           (!spec->nice_set || spec->nice_value >= 0);
+}
+
 /*
  * A request names a program with its arguments, or a bundle with all that
  * xpcproxy needs to act for the client; never both and never half of one.
@@ -193,7 +209,8 @@ static bool request_is_whole(const struct jobwire_spec *spec)
 {
     bool has_argv = spec->argv != NULL && spec->argv[0] != NULL;
 
-    if (spec->ngroups > JOBWIRE_MAX_GROUPS || (spec->ngroups > 0 && spec->groups == NULL)) {
+    if (spec->ngroups > JOBWIRE_MAX_GROUPS || (spec->ngroups > 0 && spec->groups == NULL) ||
+        (spec->for_user && !fits_user(spec))) {
         return false;
     }
     if (spec->bundle_path == NULL) {
@@ -263,6 +280,11 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
         unsigned char one = 1;
 
         error = put_frame(&b, TAG_INIT_GROUPS, &one, 1);
+    }
+    if (error == 0 && spec->for_user) {
+        unsigned char one = 1;
+
+        error = put_frame(&b, TAG_FOR_USER, &one, 1);
     }
     if (error == 0) {
         error = put_string(&b, TAG_USER_NAME, spec->user_name);
@@ -441,6 +463,12 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
             return EPROTO;
         }
         spec->init_groups = payload[0] != 0;
+        return 0;
+    case TAG_FOR_USER:
+        if (length != 1 || payload[0] != 1 || spec->for_user) {
+            return EPROTO;
+        }
+        spec->for_user = true;
         return 0;
     case TAG_NICE:
         if (length != 4 || spec->nice_set) {

@@ -271,6 +271,28 @@ static void test_bundle_encode_rejections(void)
     REFUSED(spec.bundle_path = "/w.xpc");
     REFUSED(spec.program = NULL);
     REFUSED(spec.argv = NULL);
+    /* A job of a user's domain has nothing that only root may ask for. */
+    REFUSED(spec.for_user = true);
+    memset(&good, 0, sizeof(good));
+    good.program = "/bin/job";
+    good.argv = test_argv;
+    good.for_user = true;
+    good.user_set = true;
+    good.uid = 501;
+    good.nice_set = true;
+    good.nice_value = 3;
+    good.limits[0].have_soft = true;
+    CHECK_INT(recode(&good, &out), 0);
+    CHECK(out.for_user && out.user_set && out.uid == 501);
+    jobwire_spec_free(&test_mem, &out);
+    REFUSED(spec.user_set = false);
+    REFUSED(spec.group_set = true);
+    REFUSED(spec.init_groups = true);
+    REFUSED(spec.groups_set = true);
+    REFUSED(spec.user_name = "root");
+    REFUSED(spec.root_directory = "/tmp");
+    REFUSED(spec.nice_value = -1);
+    REFUSED(spec.limits[JOBWIRE_LIMIT_COUNT - 1].have_hard = true);
 #undef REFUSED
 }
 
