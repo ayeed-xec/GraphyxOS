@@ -79,6 +79,18 @@ int pci_from_resources(const uint8_t *list, uint32_t limit, struct pci_host *hos
     return -1;
 }
 
+int pci_host_has(const struct pci_host *host, uint64_t cpu)
+{
+    for (uint32_t i = 0; i < host->window_count; i++) {
+        const struct pci_range *window = &host->windows[i];
+
+        if ((window->space & PCI_SPACE_MASK) != PCI_SPACE_IO && cpu >= window->cpu &&
+            cpu - window->cpu < window->size)
+            return 1;
+    }
+    return 0;
+}
+
 int pci_host_node(struct device_tree *dt, int parent, const struct pci_host *host)
 {
     static const char digits[] = "0123456789abcdef";

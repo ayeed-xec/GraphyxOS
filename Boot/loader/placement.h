@@ -89,4 +89,13 @@ int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_
                          uint64_t ramdisk_bytes, uint64_t ramdisk_align, uint64_t trust_cache_bytes,
                          uint64_t runtime_pages, struct boot_arena *out);
 
+/*
+ * Where arm64's memory window ends (ADR-613). The kernel takes all of
+ * [physBase, physBase + memSize) above its own data as free memory, whatever
+ * the firmware's map says of it. A framebuffer the firmware made in that memory
+ * is still being shown, so the window ends below it, on a 16 KiB kernel page.
+ * floor is the end of what the kernel already uses; framebuffer 0 means none.
+ */
+uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t framebuffer);
+
 #endif
