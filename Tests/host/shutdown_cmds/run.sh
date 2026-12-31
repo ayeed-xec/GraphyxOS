@@ -38,7 +38,7 @@ sanitize=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined
 while read -r define name value; do
 	case "$define $name" in
 	"#define RB_"*)
-		grep -Eq "^#define $name[[:space:]]+$value([[:space:]]|\$)" \
+		grep -Eq "^#define ${name}[[:space:]]+${value}([[:space:]]|\$)" \
 			"$root/Kernel/xnu/bsd/sys/reboot.h" ||
 			{ echo "error: $name is not $value in xnu's <sys/reboot.h>" >&2; exit 1; }
 		;;
