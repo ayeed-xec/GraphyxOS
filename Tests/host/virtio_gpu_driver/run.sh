@@ -18,7 +18,7 @@ mkdir -p "$out/include/IOKit/graphics" "$out/include/IOKit/pci" "$out/include/ke
 # The kernel's headers by name. The numbers of the graphics family are its own.
 for name in IOKit/{IOTypes,IOKitKeys,IOKitKeysPrivate,IOBufferMemoryDescriptor,IOCommandGate}.h \
 	IOKit/{IOInterruptEventSource,IOTimerEventSource,IOUserClient,IODeviceTreeSupport}.h \
-	IOKit/{IOLib,IOPlatformExpert,IOSubMemoryDescriptor}.h IOKit/pci/IOPCIDevice.h \
+	IOKit/{IOLib,IOMapper,IOPlatformExpert,IOSubMemoryDescriptor}.h IOKit/pci/IOPCIDevice.h \
 	IOKit/graphics/IOFramebuffer.h kern/clock.h sys/sysctl.h; do
 	[[ -e "$out/include/$name" ]] || echo '#include "iokit.h"' >"$out/include/$name"
 done
@@ -45,11 +45,10 @@ for compiler in clang gcc-14; do
 		objects+=("$out/$compiler-$(basename "$source").o")
 		"$compiler" -std=gnu11 "${common[@]}" -c -o "${objects[-1]}" "$source"
 	done
-	# The driver asks the core for its registers and gives it its own way to them:
-	# here both go to the model.
+	# What the driver writes to its registers is given to the model from there.
 	for source in "$driver"/{VirtIOGPUFramebuffer,VirtIOGPUSwapClient,PixelMemory}.cpp \
 		"$here/check.cpp"; do
-		names=(-Dvirtio_gpu_layout=model_find_registers -Dvirtio_gpu_init=model_take_core)
+		names=(-Dvirtio_gpu_init=model_take_core)
 		[[ $source != */check.cpp ]] || names=()
 		objects+=("$out/$compiler-$(basename "$source").o")
 		"${cxx[@]}" -std=gnu++17 -Wno-unused-parameter \

@@ -594,6 +594,118 @@ static void check_lost_part(void)
     }
 }
 
+/* A short queue takes any number of rectangles, and each of them arrives. */
+static void check_many_rects(void)
+{
+    static const uint32_t sizes[] = {16, 32, 64, 256};
+
+    for (int i = 0; i < 4 * 2; i++) {
+        struct vgpu_rect rects[VGPU_MAX_RECTS];
+        struct machine m;
+        struct vgpu_events events;
+
+        prepare(&m);
+        m.model.queue_size[0] = sizes[i / 2];
+        CHECK(begin(&m) == VGPU_OK, "begins");
+        for (uint32_t count = 1; count <= VGPU_MAX_RECTS; count++) {
+            /* On the screen, and one the device has or does not have. */
+            uint32_t to = i & 1 ? 1 : 0;
+
+            for (uint32_t r = 0; r < count; r++) {
+                rects[r] = (struct vgpu_rect){(r * 7 + count) % W, r, 1, 1};
+                pixels(&m, (int)to)[r * W + rects[r].x] ^= 0x5a5a00 + count;
+            }
+            CHECK(virtio_gpu_present(&m.gpu, m.id[to], rects, count, count) == VGPU_OK,
+                  "a queue of %u takes %u rectangles", sizes[i / 2], count);
+            CHECK(complete(&m, &events) == VGPU_OK && events.cookie == count &&
+                      screen_is(&m, (int)to),
+                  "a queue of %u, %u rectangles: all are there", sizes[i / 2], count);
+        }
+        finish(&m, "many rectangles");
+    }
+}
+
+/* Only the device's side writes these for good; an evil device writes them all. */
+static void overwrite_rings(struct model *model)
+{
+    memset(model->memory, 0xff, 2048);
+    memset(model->memory + 4096, 0xff, 2048);
+}
+
+static void check_overwritten(void)
+{
+    struct machine m;
+
+    prepare(&m);
+    m.model.watch = overwrite_rings;
+    CHECK(begin(&m) == VGPU_OK && screen_is(&m, 0), "the driver reads none of its descriptors");
+    m.model.watch = NULL;
+    m.model.broken = NULL;
+    finish(&m, "descriptors overwritten");
+}
+
+/* After a frame that went half way, a picture that is shown again is the one. */
+static void check_shown_again(void)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+    struct machine m;
+    struct vgpu_events events;
+
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    m.model.refuse_after = (int)m.model.commands + 2;
+    CHECK(virtio_gpu_present(&m.gpu, m.id[1], &all, 1, 1) == VGPU_OK &&
+              complete(&m, &events) == VGPU_OK && events.frame_error == VGPU_REFUSED,
+          "half way");
+    CHECK(virtio_gpu_show(&m.gpu, m.id[0]) == VGPU_OK && screen_is(&m, 0), "shown again");
+    CHECK(virtio_gpu_destroy(&m.gpu, m.id[2]) == VGPU_OK && m.model.shown == m.id[0],
+          "it stays when another buffer goes");
+    finish(&m, "shown again");
+}
+
+/* The memory was refused, and then the device is silent: it may have both. */
+static void check_refused_and_failed(void)
+{
+    struct machine m;
+    uint32_t id = 0;
+
+    prepare(&m);
+    CHECK(virtio_gpu_start(&m.gpu) == VGPU_OK, "starts");
+    m.model.refuse_after = 1;
+    m.model.lie = SILENT;
+    m.model.lie_after = 2;
+    CHECK(virtio_gpu_create(&m.gpu, W, H, list(&m, 0, W * H * 4), 2, &id) == VGPU_FAILED,
+          "the caller hears that a reset is needed");
+    finish(&m, "refused and failed");
+}
+
+/* The pointer leaves an output with the display. */
+static void check_other_output(void)
+{
+    struct machine m;
+    uint32_t id;
+
+    prepare(&m);
+    m.model.scanouts = 2;
+    CHECK(begin(&m) == VGPU_OK && virtio_gpu_read_display(&m.gpu) == VGPU_OK, "begins");
+    CHECK(virtio_gpu_create_cursor(&m.gpu, list(&m, 3, 64 * 64 * 4), 2, &id) == VGPU_OK &&
+              virtio_gpu_set_cursor(&m.gpu, id, 0, 0) == VGPU_OK,
+          "a pointer");
+    model_work(&m.model, 1);
+    CHECK(m.model.cursor == id && m.model.cursor_scanout == 0, "on the first output");
+    m.model.enabled = 2;
+    CHECK(virtio_gpu_read_display(&m.gpu) == VGPU_OK, "the display moves");
+    model_work(&m.model, 1);
+    CHECK(m.model.cursor == 0 && m.model.cursor_scanout == 0, "the first output lets it go");
+    CHECK(virtio_gpu_show(&m.gpu, m.id[0]) == VGPU_OK &&
+              virtio_gpu_set_cursor(&m.gpu, id, 0, 0) == VGPU_OK,
+          "again");
+    model_work(&m.model, 1);
+    CHECK(m.model.cursor == id && m.model.cursor_scanout == 1 && m.model.shown_scanout == 1,
+          "both are on the other one");
+    finish(&m, "another output");
+}
+
 /* A reset takes the pixels of every buffer from the device. */
 static void check_reset_buffers(void)
 {
@@ -728,12 +840,17 @@ static void check_noise(void)
             CHECK(false, "begins");
         before = m.model.now;
         for (int i = 0; i < 12; i++) {
-            /* The used rings and the answers. */
-            uint32_t at =
-                (rand() & 1 ? 2048u + (uint32_t)rand() % 520 : 8192u + (uint32_t)rand() % 8192);
+            /* All that the device can write to: the rings of both queues with their
+             * descriptors, the commands and the answers. Before a frame and in it. */
+            for (int late = 0; late < 2; late++) {
+                uint32_t at = rand() & 1 ? (rand() & 1 ? 4096u : 0u) + (uint32_t)rand() % 2568
+                                         : 8192u + (uint32_t)rand() % 14000;
 
-            m.model.memory[at] = (uint8_t)rand();
-            if (virtio_gpu_present(&m.gpu, m.id[1 + (i & 1)], &all, 1, 1) == VGPU_OK)
+                m.model.memory[at] = (uint8_t)rand();
+                if (late == 0)
+                    (void)virtio_gpu_present(&m.gpu, m.id[1 + (i & 1)], &all, 1, 1);
+            }
+            if (m.gpu.frame.active)
                 (void)complete(&m, &events);
             if (m.gpu.failed && !m.gpu.gone)
                 CHECK(virtio_gpu_start(&m.gpu) == VGPU_OK, "seed %u: again", seed);
@@ -756,6 +873,11 @@ int main(void)
     check_half_shown();
     check_done_and_failed();
     check_lost_part();
+    check_many_rects();
+    check_overwritten();
+    check_shown_again();
+    check_refused_and_failed();
+    check_other_output();
     check_reset_buffers();
     check_restless();
     check_takeover();

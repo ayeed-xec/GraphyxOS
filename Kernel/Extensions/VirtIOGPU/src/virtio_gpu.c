@@ -375,6 +375,8 @@ static int negotiate(struct vgpu *gpu)
     high = common(gpu, DEVICE_FEATURE, 4) & (FEATURE_VERSION_1 | FEATURE_ACCESS_PLATFORM);
     if (!(high & FEATURE_VERSION_1))
         return VGPU_UNSUPPORTED;
+    if ((high & FEATURE_ACCESS_PLATFORM) && gpu->host.behind_iommu)
+        return VGPU_UNSUPPORTED;
     set_common(gpu, DRIVER_FEATURE_SELECT, 4, 0);
     set_common(gpu, DRIVER_FEATURE, 4, low);
     set_common(gpu, DRIVER_FEATURE_SELECT, 4, 1);
@@ -487,6 +489,7 @@ static int submit(struct vgpu *gpu, struct vgpu_queue *queue, union request *req
     slots[i].busy = true;
     slots[i].frame = frame;
     slots[i].expected = answer.type;
+    slots[i].answer_at = answer.at;
     slots[i].answer_size = answer.size;
     slots[i].fence = gpu->fence;
     slots[i].deadline = gpu->host.microseconds(gpu->host.context) + COMMAND_LIMIT_US;
@@ -514,21 +517,16 @@ static void ring(struct vgpu *gpu, struct vgpu_queue *queue)
 }
 
 /* Is the answer in a slot one to this command? It is copied before it is read. */
-static int check_answer(struct vgpu *gpu, const struct vgpu_queue *queue, struct vgpu_slot *slot,
-                        uint32_t index, uint32_t length)
+static int check_answer(struct vgpu *gpu, const struct vgpu_queue *queue,
+                        const struct vgpu_slot *slot, uint32_t length)
 {
-    const struct descriptor *desc = queue->desc;
     struct header header;
 
     /* QEMU takes a pointer command and writes nothing. There is nothing to learn
      * from the answer either: a pointer that is refused stays as it was. */
     if (queue == &gpu->pointer && length == 0)
         return VGPU_OK;
-    /* The driver's own descriptor, which the device cannot write to. */
-    memcpy(&header,
-           (const uint8_t *)gpu->memory.address +
-               (desc[index * PER_SLOT + 2].bus - gpu->memory.bus),
-           sizeof(header));
+    memcpy(&header, (const uint8_t *)gpu->memory.address + slot->answer_at, sizeof(header));
     if (length < sizeof(header) || length > slot->answer_size || !(header.flags & FLAG_FENCE) ||
         header.fence != slot->fence)
         return VGPU_FAILED;
@@ -562,7 +560,7 @@ static int take(struct vgpu *gpu, struct vgpu_queue *queue, int *result)
     queue->seen++;
     id /= PER_SLOT;
     slots[id].busy = false;
-    *result = check_answer(gpu, queue, &slots[id], id, length);
+    *result = check_answer(gpu, queue, &slots[id], length);
     return *result == VGPU_FAILED ? -2 : (int)id;
 }
 
@@ -622,6 +620,8 @@ static int command(struct vgpu *gpu, union request *request, uint32_t size, stru
 
 /* --- The display --- */
 
+static int send_cursor(struct vgpu *gpu, uint32_t type);
+
 int virtio_gpu_read_display(struct vgpu *gpu)
 {
     const struct answer info_answer = {RESP_OK_DISPLAY_INFO, sizeof(struct display_info),
@@ -645,9 +645,13 @@ int virtio_gpu_read_display(struct vgpu *gpu)
     gpu->edid_length = 0;
     if (!gpu->connected)
         return VGPU_OK;
-    if (scanout != gpu->scanout && gpu->shown != 0) {
+    if (scanout != gpu->scanout) {
         /* Another output of the device: the first one lets go. */
-        result = virtio_gpu_blank(gpu);
+        if (gpu->cursor != 0) {
+            gpu->cursor = 0;
+            (void)send_cursor(gpu, CMD_UPDATE_CURSOR);
+        }
+        result = gpu->shown != 0 ? virtio_gpu_blank(gpu) : VGPU_OK;
         if (result != VGPU_OK)
             return result;
     }
@@ -724,8 +728,13 @@ static int announce(struct vgpu *gpu, const struct vgpu_buffer *buffer)
     request.attach.count = buffer->count;
     result = command(gpu, &request, sizeof(request.attach), NO_DATA, buffer->entries,
                      buffer->count * (uint32_t)sizeof(struct vgpu_entry));
-    if (result == VGPU_REFUSED)
-        (void)unref(gpu, buffer->id);
+    if (result == VGPU_REFUSED) {
+        /* A device that fails now may have the memory: only a reset takes it back. */
+        const int undone = unref(gpu, buffer->id);
+
+        if (undone != VGPU_OK && undone != VGPU_REFUSED)
+            return undone;
+    }
     return result;
 }
 
@@ -880,7 +889,7 @@ int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *re
                        uint64_t cookie)
 {
     struct vgpu_buffer *buffer = find(gpu, id);
-    const struct vgpu_rect whole = {0, 0, buffer ? buffer->width : 0, buffer ? buffer->height : 0};
+    struct vgpu_rect all;
     uint32_t left = UINT32_MAX, top = UINT32_MAX, right = 0, bottom = 0;
     int result = state(gpu);
 
@@ -899,12 +908,20 @@ int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *re
         right = r->x + r->width > right ? r->x + r->width : right;
         bottom = r->y + r->height > bottom ? r->y + r->height : bottom;
     }
-    if (gpu->frame.active || free_slots(gpu, &gpu->control) < (count > 2 ? count : 2))
-        return VGPU_BUSY;
     if (buffer->partial) {
-        rects = &whole;
+        all = (struct vgpu_rect){0, 0, buffer->width, buffer->height};
+        rects = &all;
         count = 1;
     }
+    else if (count > gpu->control.slots) {
+        /* The rest of the buffer is what the device has already. */
+        all = (struct vgpu_rect){left, top, right - left, bottom - top};
+        rects = &all;
+        count = 1;
+    }
+    /* What shows the frame takes two, once these are answered. */
+    if (gpu->frame.active || free_slots(gpu, &gpu->control) < (count > 2 ? count : 2))
+        return VGPU_BUSY;
     /* Another buffer than the one shown is new to the screen in all of it. */
     if (gpu->shown != id || gpu->unsure || count == 0 || buffer->partial) {
         left = top = 0;

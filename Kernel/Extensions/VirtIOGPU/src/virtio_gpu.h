@@ -61,6 +61,11 @@ struct vgpu_host {
     uint64_t (*microseconds)(void *context); /* never goes back */
     void (*pause)(void *context);            /* a short wait, while polling */
     void (*barrier)(void *context);          /* memory both sides see is in order */
+    /*
+     * An IOMMU is active and the addresses the core gets are not translated by it.
+     * A device that keeps to one (VIRTIO_F_ACCESS_PLATFORM) is not supported then.
+     */
+    bool behind_iommu;
 };
 
 /* Memory for the queues and commands, zeroed, contiguous and of a page. */
@@ -114,6 +119,7 @@ struct vgpu_slot {
     bool busy;
     bool frame; /* a part of the frame, not waited for */
     uint32_t expected;
+    uint32_t answer_at; /* in the memory; the device can overwrite the descriptor */
     uint32_t answer_size;
     uint64_t fence;
     uint64_t deadline;
@@ -177,7 +183,11 @@ int virtio_gpu_start(struct vgpu *gpu);
 /* Silences the device: when this returns it reads no memory any more. */
 int virtio_gpu_stop(struct vgpu *gpu);
 
-/* Asks which display is there, its preferred size and its EDID. */
+/*
+ * Asks which display is there, its preferred size and its EDID. When it is on
+ * another output of the device, scanout changes: the old one shows nothing any
+ * more, and what is shown and the pointer are the caller's to send again.
+ */
 int virtio_gpu_read_display(struct vgpu *gpu);
 
 /*
@@ -204,7 +214,8 @@ int virtio_gpu_blank(struct vgpu *gpu);
  * Begins to send the rectangles of a buffer and then to show it. The device
  * shows it only after it said that it has all of the pixels. One frame at a time.
  * The whole buffer is sent when the device does not have all of it: the first
- * time, after a reset, and after a frame of it that was refused.
+ * time, after a reset, and after a frame of it that was refused. When the queue is
+ * too short for the rectangles, one around them all is sent.
  */
 int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *rects, uint32_t count,
                        uint64_t cookie);

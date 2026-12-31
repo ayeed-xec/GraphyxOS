@@ -239,8 +239,10 @@ static uint32_t work(struct model *model, const uint8_t *request, uint32_t size,
         r = model_resource(model, get32(request + 24));
         if (!r || !list || get32(request + 28) > 8)
             return 0x1203;
-        if (list_size != get32(request + 28) * 16)
+        if (list_size != get32(request + 28) * 16) {
             broken(model, "the size of a list");
+            return 0x1203;
+        }
         r->count = get32(request + 28);
         memcpy(r->entries, list, list_size);
         return 0x1100;
@@ -253,6 +255,7 @@ static uint32_t work(struct model *model, const uint8_t *request, uint32_t size,
         return 0x1104;
     case 0x300: /* pointer */
     case 0x301:
+        model->cursor_scanout = get32(request + 24);
         model->cursor_x = get32(request + 28);
         model->cursor_y = get32(request + 32);
         if (type == 0x300) {
@@ -560,7 +563,12 @@ static void host_barrier(void *context)
 
 struct vgpu_host model_host(struct model *model)
 {
-    return (struct vgpu_host){model, host_read, host_write, host_time, host_pause, host_barrier};
+    return (struct vgpu_host){.context = model,
+                              .read = host_read,
+                              .write = host_write,
+                              .microseconds = host_time,
+                              .pause = host_pause,
+                              .barrier = host_barrier};
 }
 
 struct vgpu_layout model_layout(void)

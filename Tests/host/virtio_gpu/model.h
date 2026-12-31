@@ -92,7 +92,7 @@ struct model {
     struct model_resource resources[MODEL_RESOURCES];
     uint32_t shown; /* a resource */
     uint32_t shown_scanout;
-    uint32_t cursor, cursor_x, cursor_y;
+    uint32_t cursor, cursor_scanout, cursor_x, cursor_y;
     uint32_t screen[MODEL_SCREEN]; /* what a person sees */
     uint32_t screen_width, screen_height;
     uint32_t commands, resets, flushes, waits;

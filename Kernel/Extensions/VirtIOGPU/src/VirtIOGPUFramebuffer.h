@@ -110,8 +110,13 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     /* For the swap client, from any thread. */
     IOReturn swapOpen(VirtIOGPUSwapClient *client);
     void swapClose(VirtIOGPUSwapClient *client);
-    IOReturn swapInfo(IOFBSwapInfo *info);
-    IOReturn swapMemory(UInt32 buffer, IOMemoryDescriptor **memory);
+    /* For the one that is open; anybody else gets kIOReturnNotOpen. */
+    IOReturn swapInfo(VirtIOGPUSwapClient *client, IOFBSwapInfo *info);
+    struct SwapMemory {
+        UInt32 buffer;
+        IOMemoryDescriptor *memory;
+    };
+    IOReturn swapMemory(VirtIOGPUSwapClient *client, SwapMemory *memory);
     struct SwapFrame {
         UInt32 buffer, generation;
         UInt64 cookie;
@@ -119,7 +124,7 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
         struct vgpu_rect rects[kIOFBSwapMaxRects];
         OSAsyncReference64 reference;
     };
-    IOReturn swapPresent(SwapFrame *frame);
+    IOReturn swapPresent(VirtIOGPUSwapClient *client, SwapFrame *frame);
 
   private:
     enum {
@@ -150,6 +155,7 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
 
     bool findDevice();
     bool findConsole();
+    bool findMapper();
     bool setUpMemory();
     bool setUpEvents();
     IOReturn begin(void *, void *);
@@ -189,9 +195,9 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     IOReturn copyScreen(void *memory, void *);
     IOReturn openSwap(void *client, void *);
     IOReturn closeSwap(void *client, void *);
-    IOReturn describeSwap(void *info, void *);
-    IOReturn copySwapMemory(void *buffer, void *memory);
-    IOReturn presentSwap(void *frame, void *);
+    IOReturn describeSwap(void *client, void *info);
+    IOReturn copySwapMemory(void *client, void *memory);
+    IOReturn presentSwap(void *client, void *frame);
 
     void panicBegin();
     void panicShow();
@@ -210,6 +216,7 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     bool _off, _dark, _stopping;
     bool _displayLate; /* the display changed, and is to be read */
     bool _console;
+    bool _translated; /* an IOMMU stands between this device and the memory */
     UInt64 _lastFailure;
     UInt64 _nextTick; /* absolute time, 0: the timer is not set */
 

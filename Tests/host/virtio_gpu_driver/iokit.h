@@ -62,6 +62,7 @@ typedef void *task_t;
 #define kIOReturnIOError ((int)0xe00002ca)
 #define kIOReturnBusy ((int)0xe00002d5)
 #define kIOReturnOffline ((int)0xe00002d7)
+#define kIOReturnNotOpen ((int)0xe00002cd)
 #define kIOReturnNotReady ((int)0xe00002d8)
 #define kIOReturnAborted ((int)0xe00002eb)
 #define kIOReturnUnsupportedMode ((int)0xe00002e6)
@@ -158,10 +159,12 @@ uint8_t *model_allocate(size_t size); /* of the model's memory, NULL: too much *
 void model_release(uint8_t *memory, size_t size);
 extern void *const kernel_task;
 
+extern uint8_t registers[]; /* what the driver writes to and reads from */
+extern size_t register_bytes;
 class IOMemoryMap : public OSObject {
   public:
-    IOByteCount getLength() { return 1 << 20; }
-    mach_vm_address_t getVirtualAddress() { return 0x1000; } /* nobody reads there */
+    IOByteCount getLength() { return register_bytes; }
+    mach_vm_address_t getVirtualAddress() { return (mach_vm_address_t)registers; }
 };
 class IOMemoryDescriptor : public OSObject {
   public:
@@ -286,7 +289,7 @@ class IOPCIDevice : public IOService {
     void setMemoryEnable(bool) {}
     void setBusLeadEnable(bool on) { leads = on; }
     IOMemoryMap *mapDeviceMemoryWithRegister(UInt8, IOOptionBits);
-    UInt32 configRead32(UInt8) { return 0; }
+    UInt32 configRead32(UInt8 offset);
     IOReturn getInterruptType(int source, int *type)
     {
         *type = kIOInterruptTypePCIMessagedX;
@@ -294,6 +297,14 @@ class IOPCIDevice : public IOService {
     }
     IOItemCount getDeviceMemoryCount() { return 1; }
     IODeviceMemory *getDeviceMemoryWithIndex(unsigned) { return bar; }
+};
+
+/* An IOMMU, when there is one. */
+class IOMapper : public IOService {
+  public:
+    static IOMapper *gSystem;
+    static void checkForSystemMapper() {}
+    static IOMapper *copyMapperForDevice(IOService *device);
 };
 
 /* Events. */
@@ -489,11 +500,13 @@ class IOUserClient2022 : public IOUserClient {
     {
         return kIOReturnUnsupported;
     }
-    IOReturn dispatchExternalMethod(uint32_t, IOExternalMethodArgumentsOpaque *,
-                                    const IOExternalMethodDispatch2022 *, size_t, OSObject *,
-                                    void *)
+    IOReturn dispatchExternalMethod(uint32_t selector, IOExternalMethodArgumentsOpaque *args,
+                                    const IOExternalMethodDispatch2022 *methods, size_t count,
+                                    OSObject *target, void *reference)
     {
-        return kIOReturnUnsupported;
+        if (selector >= count)
+            return kIOReturnBadArgument;
+        return methods[selector].function(target, reference, (IOExternalMethodArguments *)args);
     }
 };
 

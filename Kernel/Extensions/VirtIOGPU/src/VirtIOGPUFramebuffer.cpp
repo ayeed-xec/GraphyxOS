@@ -6,6 +6,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOKitKeysPrivate.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/IOMapper.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOSubMemoryDescriptor.h>
 #include <IOKit/graphics/IOGraphicsTypesPrivate.h>
@@ -92,7 +93,7 @@ uint32_t VirtIOGPUFramebuffer::readConfiguration(void *context, uint32_t offset)
 struct vgpu_host VirtIOGPUFramebuffer::host(HostContext *context)
 {
     context->self = this;
-    return {context, readRegister, writeRegister, microseconds, pause, barrier};
+    return {context, readRegister, writeRegister, microseconds, pause, barrier, _translated};
 }
 
 /* One caller at a time, on the work loop. */
@@ -167,6 +168,21 @@ bool VirtIOGPUFramebuffer::findConsole()
     return ours;
 }
 
+/* All our addresses are physical (kIOMemoryMapperNone). */
+bool VirtIOGPUFramebuffer::findMapper()
+{
+    IOMapper *mapper;
+
+    IOMapper::checkForSystemMapper();
+    if (IOMapper::gSystem)
+        return true;
+    mapper = IOMapper::copyMapperForDevice(_pci);
+    if (!mapper)
+        return false;
+    mapper->release();
+    return true;
+}
+
 bool VirtIOGPUFramebuffer::setUpMemory()
 {
     static const IOOptionBits options =
@@ -220,6 +236,7 @@ bool VirtIOGPUFramebuffer::start(IOService *provider)
         IOLog("VirtIOGPU: the driver does not start\n");
         return false;
     }
+    _translated = findMapper();
     _console = findConsole();
     _pci->setBusLeadEnable(true);
     if (gated(&VirtIOGPUFramebuffer::begin) != kIOReturnSuccess) {
@@ -282,10 +299,12 @@ IOReturn VirtIOGPUFramebuffer::begin(void *, void *)
     /* Without a hardware pointer the family draws one. */
     _cursor = PixelMemory::withSize(VGPU_CURSOR_SIZE, VGPU_CURSOR_SIZE);
     if (_cursor && virtio_gpu_create_cursor(&_core, _cursor->entriesBus, _cursor->entryCount,
-                                            &_cursor->device) != VGPU_OK)
+                                            &_cursor->device) != VGPU_OK) {
+        /* A device that failed may read it until quiesce(). */
+        if (_core.failed)
+            return kIOReturnIOError;
         OSSafeReleaseNULL(_cursor);
-    if (_core.failed)
-        return kIOReturnIOError;
+    }
     if (_console)
         giveConsole();
     wakeTimer();
@@ -407,8 +426,13 @@ void VirtIOGPUFramebuffer::recover()
     }
     _lastFailure = now;
     IOLog("VirtIOGPU: the device does not work; it is started again\n");
-    if (virtio_gpu_start(&_core) != VGPU_OK)
+    if (virtio_gpu_start(&_core) != VGPU_OK) {
         turnOff();
+        return;
+    }
+    /* What happened to the display meanwhile the device does not say again. */
+    _displayLate = true;
+    wakeTimer();
 }
 
 void VirtIOGPUFramebuffer::turnOff()
@@ -510,9 +534,12 @@ void VirtIOGPUFramebuffer::timerFired(IOTimerEventSource *)
         return;
     if (vbl.proc && vbl.enabled)
         vbl.proc(vbl.target, vbl.ref);
-    if (_cursorLate && _cursor)
-        _cursorLate = virtio_gpu_set_cursor(&_core, _cursorShown ? _cursor->device : 0, _hotX,
-                                            _hotY) == VGPU_BUSY;
+    if (_cursorLate) {
+        _cursorLate = false;
+        (void)sendCursor();
+        if (_off)
+            return;
+    }
     /* Somebody draws in the framebuffer, and nobody says when. */
     direct = !_dark && _onScreen == kNoBuffer && _inFlight == kNoBuffer;
     if (direct && !_core.frame.active) {
@@ -602,10 +629,14 @@ void VirtIOGPUFramebuffer::abortFrame(IOReturn result)
 /* Plugged in, unplugged, or another size. The family asks for the rest. */
 void VirtIOGPUFramebuffer::displayChanged()
 {
+    const UInt32 scanout = _core.scanout;
+
     _displayLate = false;
     settle();
     if (_off || !checked(virtio_gpu_read_display(&_core)))
         return;
+    if (_core.scanout != scanout && _cursor)
+        (void)sendCursor();
     /* Before anybody opened the display nobody asks. */
     if (!_interrupts[kConnectInterrupt].proc)
         readModes();
@@ -1100,15 +1131,19 @@ void VirtIOGPUFramebuffer::dropSwapBuffers()
     }
 }
 
-IOReturn VirtIOGPUFramebuffer::swapInfo(IOFBSwapInfo *info)
+/* A call of a client may still be on its way in when the client has closed. */
+
+IOReturn VirtIOGPUFramebuffer::swapInfo(VirtIOGPUSwapClient *client, IOFBSwapInfo *info)
 {
-    return gated(&VirtIOGPUFramebuffer::describeSwap, info);
+    return gated(&VirtIOGPUFramebuffer::describeSwap, client, info);
 }
 
-IOReturn VirtIOGPUFramebuffer::describeSwap(void *out, void *)
+IOReturn VirtIOGPUFramebuffer::describeSwap(void *client, void *out)
 {
     IOFBSwapInfo *info = (IOFBSwapInfo *)out;
 
+    if (!client || client != _client)
+        return kIOReturnNotOpen;
     if (_off || _stopping)
         return kIOReturnOffline;
     for (UInt32 i = 0; i < kIOFBSwapMaxBuffers; i++) {
@@ -1140,34 +1175,38 @@ IOReturn VirtIOGPUFramebuffer::describeSwap(void *out, void *)
     return kIOReturnSuccess;
 }
 
-IOReturn VirtIOGPUFramebuffer::swapMemory(UInt32 buffer, IOMemoryDescriptor **memory)
+IOReturn VirtIOGPUFramebuffer::swapMemory(VirtIOGPUSwapClient *client, SwapMemory *memory)
 {
-    return gated(&VirtIOGPUFramebuffer::copySwapMemory, &buffer, memory);
+    return gated(&VirtIOGPUFramebuffer::copySwapMemory, client, memory);
 }
 
-IOReturn VirtIOGPUFramebuffer::copySwapMemory(void *which, void *memory)
+IOReturn VirtIOGPUFramebuffer::copySwapMemory(void *client, void *wanted)
 {
-    const UInt32 buffer = *(UInt32 *)which;
+    SwapMemory *memory = (SwapMemory *)wanted;
 
-    if (buffer >= kIOFBSwapMaxBuffers)
+    if (!client || client != _client)
+        return kIOReturnNotOpen;
+    if (memory->buffer >= kIOFBSwapMaxBuffers)
         return kIOReturnBadArgument;
-    if (!_swap[buffer])
+    if (!_swap[memory->buffer])
         return kIOReturnNotReady;
-    _swap[buffer]->pixels->retain();
-    *(IOMemoryDescriptor **)memory = _swap[buffer]->pixels;
+    memory->memory = _swap[memory->buffer]->pixels;
+    memory->memory->retain();
     return kIOReturnSuccess;
 }
 
-IOReturn VirtIOGPUFramebuffer::swapPresent(SwapFrame *frame)
+IOReturn VirtIOGPUFramebuffer::swapPresent(VirtIOGPUSwapClient *client, SwapFrame *frame)
 {
-    return gated(&VirtIOGPUFramebuffer::presentSwap, frame);
+    return gated(&VirtIOGPUFramebuffer::presentSwap, client, frame);
 }
 
-IOReturn VirtIOGPUFramebuffer::presentSwap(void *asked, void *)
+IOReturn VirtIOGPUFramebuffer::presentSwap(void *client, void *asked)
 {
     SwapFrame *frame = (SwapFrame *)asked;
     int result;
 
+    if (!client || client != _client)
+        return kIOReturnNotOpen;
     if (!connected() || _dark || _stopping)
         return kIOReturnOffline;
     if (frame->generation != _generation || !_swap[frame->buffer])

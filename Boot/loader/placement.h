@@ -96,6 +96,7 @@ int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_
  * is still being shown, and the panic region must outlive the kernel (ADR-615),
  * so the window ends below each of them, on a 16 KiB kernel page. floor is the
  * end of what the kernel already uses; kept 0 means that there is nothing.
+ * Returns 0 when what is kept begins in the last page the kernel uses.
  */
 uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t kept);
 

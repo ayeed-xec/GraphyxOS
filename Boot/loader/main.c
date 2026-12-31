@@ -1619,6 +1619,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     uint64_t window =
         memory_window_end(memory_top, plan.arena.end, tree.video != 0 ? tree.video->base : 0);
     window = memory_window_end(window, plan.arena.end, tree.panic_region);
+    if (window == 0) {
+        boot_fail("memory-window", EFI_BAD_BUFFER_SIZE);
+        halt_forever();
+    }
     ba->memSize = window - ba->physBase;
 #else
     ba->MemoryMap = (uint32_t)plan.arena.memory_map;

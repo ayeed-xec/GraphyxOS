@@ -50,6 +50,8 @@ void *const kernel_task = NULL;
 static const OSSymbol *const panic_action = new (std::nothrow) OSSymbol;
 const OSSymbol *gIOPlatformPanicActionKey = panic_action;
 
+static bool on_the_bus(void);
+
 static size_t used, largest;
 static UInt64 firmware_base, memory_size;
 static IOTimerEventSource *timer;
@@ -69,8 +71,17 @@ uint8_t *model_allocate(size_t size)
     return at;
 }
 
+/* Not while the device may still read it. */
 void model_release(uint8_t *memory, size_t size)
 {
+    const uint64_t from = (uint64_t)MODEL_BUS + (uint64_t)(memory - model.memory);
+
+    for (const struct model_resource &r : model.resources) {
+        for (uint32_t i = 0; r.id != 0 && i < r.count; i++) {
+            if (on_the_bus() && r.entries[i].bus >= from && r.entries[i].bus < from + size)
+                CHECK(false, "the device still has this memory");
+        }
+    }
     __asan_poison_memory_region(memory, size);
 }
 
@@ -238,19 +249,136 @@ int sysctlbyname(const char *, void *old, size_t *, void *, size_t)
 
 /* --- The device's registers are the model's --- */
 
-extern "C" int model_find_registers(uint32_t (*)(void *, uint32_t), void *, struct vgpu_layout *out)
+/* The BAR: the driver reads what the model put there, and the model takes what the
+ * driver wrote. Everything around it has to stay as it is. */
+enum { REGISTERS = 16384, UNTOUCHED = 0xa5 };
+uint8_t registers[REGISTERS];
+size_t register_bytes;
+IOMapper *IOMapper::gSystem;
+static IOMapper *device_mapper;
+static struct vgpu_host drivers[2]; /* the driver's own, and the one for a panic */
+static int cores;
+
+IOMapper *IOMapper::copyMapperForDevice(IOService *)
 {
-    *out = model_layout();
-    return VGPU_OK;
+    if (device_mapper)
+        device_mapper->retain();
+    return device_mapper;
 }
 
-extern "C" void model_take_core(struct vgpu *gpu, const struct vgpu_host *,
+/* Three capabilities, one for each region (4.1.4). */
+UInt32 IOPCIDevice::configRead32(UInt8 offset)
+{
+    static const uint8_t types[VGPU_REGIONS] = {1, 2, 4};
+    const struct vgpu_layout layout = model_layout();
+    const int region = (offset - 0x40) / 0x20, word = (offset - 0x40) % 0x20 / 4;
+
+    if (offset == 4)
+        return 0x100000;
+    if (offset == 0x34)
+        return 0x40;
+    if (offset < 0x40 || region >= VGPU_REGIONS)
+        return 0;
+    switch (word) {
+    case 0:
+        return 9u | (region + 1 < VGPU_REGIONS ? 0x60u + 0x20u * (uint32_t)region : 0) << 8 |
+               20u << 16 | (uint32_t)types[region] << 24;
+    case 1:
+        return layout.region[region].bar;
+    case 2:
+        return layout.region[region].offset;
+    case 3:
+        return layout.region[region].length;
+    default:
+        return layout.notify_multiplier;
+    }
+}
+
+static uint8_t *register_at(int region, uint32_t offset)
+{
+    return registers + model_layout().region[region].offset + offset;
+}
+
+/* Only so many bytes at this place changed. */
+static bool only_there(const uint8_t *at, uint32_t size)
+{
+    static const uint8_t around = UNTOUCHED;
+    const uint8_t *from = at - registers < 8 ? registers : at - 8, *to = at + size + 8;
+
+    for (const uint8_t *p = from; p < to && p < registers + REGISTERS; p++) {
+        if ((p < at || p >= at + size) && *p != around)
+            return false;
+    }
+    return true;
+}
+
+static uint32_t read_driver(void *context, int region, uint32_t offset, uint32_t size)
+{
+    const struct vgpu_host *driver = (const struct vgpu_host *)context;
+    const struct vgpu_host host = model_host(&model);
+    const uint32_t value = host.read(host.context, region, offset, size);
+    uint8_t *at = register_at(region, offset);
+    uint32_t seen;
+
+    memcpy(at, &value, size);
+    seen = driver->read(driver->context, region, offset, size);
+    if (seen != value || !only_there(at, size))
+        CHECK(false, "reads %x at %u of region %d", seen, offset, region);
+    memset(at, UNTOUCHED, size);
+    return seen;
+}
+
+static void write_driver(void *context, int region, uint32_t offset, uint32_t size, uint32_t value)
+{
+    const struct vgpu_host *driver = (const struct vgpu_host *)context;
+    const struct vgpu_host host = model_host(&model);
+    uint8_t *at = register_at(region, offset);
+    uint32_t seen = 0;
+
+    driver->write(driver->context, region, offset, size, value);
+    memcpy(&seen, at, size);
+    if (seen != value || !only_there(at, size))
+        CHECK(false, "writes %x at %u of region %d", seen, offset, region);
+    memset(at, UNTOUCHED, size);
+    host.write(host.context, region, offset, size, seen);
+}
+
+static uint64_t time_driver(void *context)
+{
+    const struct vgpu_host *driver = (const struct vgpu_host *)context;
+
+    model.now += 10;
+    return driver->microseconds(driver->context);
+}
+
+static void pause_driver(void *context)
+{
+    const struct vgpu_host *driver = (const struct vgpu_host *)context;
+
+    driver->pause(driver->context);
+}
+
+static void barrier_driver(void *context)
+{
+    const struct vgpu_host *driver = (const struct vgpu_host *)context;
+
+    driver->barrier(driver->context);
+}
+
+extern "C" void model_take_core(struct vgpu *gpu, const struct vgpu_host *host,
                                 struct vgpu_memory memory, const struct vgpu_layout *layout,
                                 uint16_t vector)
 {
-    const struct vgpu_host host = model_host(&model);
+    struct vgpu_host through = *host;
 
-    virtio_gpu_init(gpu, &host, memory, layout, vector);
+    drivers[cores % 2] = *host;
+    through.context = &drivers[cores++ % 2];
+    through.read = read_driver;
+    through.write = write_driver;
+    through.microseconds = time_driver;
+    through.pause = pause_driver;
+    through.barrier = barrier_driver;
+    virtio_gpu_init(gpu, &through, memory, layout, vector);
 }
 
 /* --- One machine --- */
@@ -259,6 +387,11 @@ enum { WIDTH = 160, HEIGHT = 100, OTHER_WIDTH = 200, OTHER_HEIGHT = 96 };
 
 static VirtIOGPUFramebuffer *display;
 static IOPCIDevice *device;
+
+static bool on_the_bus(void)
+{
+    return device->leads;
+}
 
 static IODisplayModeID mode_of(UInt32 width, UInt32 height)
 {
@@ -275,6 +408,10 @@ static void prepare(void)
     steps = answers = 0;
     failing = -1;
     eager = false;
+    cores = 0;
+    register_bytes = REGISTERS;
+    memset(registers, UNTOUCHED, sizeof(registers));
+    device_mapper = IOMapper::gSystem = NULL;
     memory_size = 16ull * OTHER_WIDTH * OTHER_HEIGHT * 4;
     timer = NULL;
     interrupt = NULL;
@@ -362,31 +499,67 @@ IOReturn IOUserClient::sendAsyncResult64(OSAsyncReference64, IOReturn result, io
     return kIOReturnSuccess;
 }
 
-static uint32_t *swap_pixels(UInt32 which)
+/* A program with a connection: all it does goes through the connection. */
+static IOUserClient *connect(void)
+{
+    IOUserClient *client = NULL;
+
+    return display->newUserClient(NULL, NULL, kIOFBSwapConnectType, NULL, &client) ==
+                   kIOReturnSuccess
+               ? client
+               : NULL;
+}
+
+static IOReturn call(IOUserClient *client, uint32_t selector, IOExternalMethodArguments *args)
+{
+    return static_cast<IOUserClient2022 *>(client)->externalMethod(
+        selector, (IOExternalMethodArgumentsOpaque *)args);
+}
+
+static IOReturn get_info(IOUserClient *client, IOFBSwapInfo *info)
+{
+    IOExternalMethodArguments args = {};
+
+    args.structureOutput = info;
+    return call(client, kIOFBSwapGetInfo, &args);
+}
+
+static uint32_t *swap_pixels(IOUserClient *client, UInt32 which)
 {
     IOMemoryDescriptor *memory = NULL;
+    IOOptionBits options = 0;
     uint32_t *pixels = NULL;
 
-    if (display->swapMemory(which, &memory) == kIOReturnSuccess) {
+    if (client->clientMemoryForType(which, &options, &memory) == kIOReturnSuccess) {
         pixels = (uint32_t *)static_cast<IOBufferMemoryDescriptor *>(memory)->getBytesNoCopy();
         memory->release();
     }
     return pixels;
 }
 
-static IOReturn present(UInt32 which, UInt32 generation, uint32_t color)
+static IOReturn send(IOUserClient *client, UInt32 which, UInt32 generation)
 {
-    VirtIOGPUFramebuffer::SwapFrame frame = {};
-    uint32_t *pixels = swap_pixels(which);
+    const struct vgpu_rect all = {0, 0, WIDTH, HEIGHT};
+    const uint64_t scalars[3] = {which, generation, 0};
+    OSAsyncReference64 reference = {};
+    IOExternalMethodArguments args = {};
+
+    args.asyncWakePort = 1;
+    args.asyncReference = reference;
+    args.scalarInput = scalars;
+    args.structureInput = &all;
+    args.structureInputSize = sizeof(all);
+    return call(client, kIOFBSwapPresent, &args);
+}
+
+static IOReturn present(IOUserClient *client, UInt32 which, UInt32 generation, uint32_t color)
+{
+    uint32_t *pixels = swap_pixels(client, which);
 
     if (!pixels)
         return kIOReturnNotReady;
     fill(pixels, WIDTH * HEIGHT, color);
-    frame.buffer = which;
-    frame.generation = generation;
-    frame.count = 1;
-    frame.rects[0] = {0, 0, WIDTH, HEIGHT};
-    return display->swapPresent(&frame);
+    return send(client, which, generation);
 }
 
 static void changed(OSObject *, void *ref)
@@ -417,7 +590,7 @@ static void find_console(void)
 static void whole_life(void)
 {
     IOFBSwapInfo info;
-    IOUserClient *client = NULL;
+    IOUserClient *client;
     uintptr_t value;
     void *registration = NULL;
     int plugged = 0, before;
@@ -431,17 +604,18 @@ static void whole_life(void)
         (void)display->setCursorState(3, 4, true);
     live(20);
 
-    if (display->newUserClient(NULL, NULL, kIOFBSwapConnectType, NULL, &client) ==
-            kIOReturnSuccess &&
-        display->swapInfo(&info) == kIOReturnSuccess) {
+    client = connect();
+    if (client && get_info(client, &info) == kIOReturnSuccess) {
         before = answers;
-        CHECK(present(1, info.generation, 0x200000) == kIOReturnSuccess, "step %d", failing);
+        CHECK(present(client, 1, info.generation, 0x200000) == kIOReturnSuccess, "step %d",
+              failing);
         /* Without interrupts the timer asks, and more than once for a frame. */
         live(60);
         CHECK(answers == before + 1 && answered == kIOReturnSuccess &&
                   screen_has(0x200000, WIDTH * HEIGHT),
               "step %d: the swapped buffer is shown", failing);
-        CHECK(present(2, info.generation, 0x300000) == kIOReturnSuccess, "step %d", failing);
+        CHECK(present(client, 2, info.generation, 0x300000) == kIOReturnSuccess, "step %d",
+              failing);
     }
     /* Another display, while a frame is on its way. */
     model.width = OTHER_WIDTH;
@@ -519,32 +693,213 @@ static void check_console(void)
 static void check_refused(void)
 {
     IOFBSwapInfo info;
+    IOUserClient *client;
 
     for (int after = 0; after < 3; after++) {
         prepare();
         CHECK(start(), "it starts");
         fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
         live(40);
-        CHECK(display->swapOpen((VirtIOGPUSwapClient *)1) == kIOReturnSuccess &&
-                  display->swapInfo(&info) == kIOReturnSuccess,
-              "a client");
-        CHECK(present(0, info.generation, 0x200000) == kIOReturnSuccess, "a frame");
+        client = connect();
+        CHECK(client && get_info(client, &info) == kIOReturnSuccess, "a client");
+        CHECK(present(client, 0, info.generation, 0x200000) == kIOReturnSuccess, "a frame");
         live(20);
         CHECK(screen_has(0x200000, WIDTH * HEIGHT), "is shown");
         model.refuse_after = (int)model.commands + after;
-        CHECK(present(1, info.generation, 0x300000) == kIOReturnSuccess, "another");
+        CHECK(present(client, 1, info.generation, 0x300000) == kIOReturnSuccess, "another");
         for (int i = 0; i < 50 && answers < 2; i++)
             live(1);
         CHECK(answers == 2 && answered == kIOReturnIOError, "is refused");
         CHECK(screen_has(0x200000, WIDTH * HEIGHT), "command %d: the picture of before is there",
               after);
-        CHECK(present(1, info.generation, 0x400000) == kIOReturnSuccess, "the next one");
+        CHECK(present(client, 1, info.generation, 0x400000) == kIOReturnSuccess, "the next one");
         live(20);
         CHECK(screen_has(0x400000, WIDTH * HEIGHT), "is shown");
-        display->swapClose((VirtIOGPUSwapClient *)1);
+        client->stop(display);
+        client->release();
         live(40);
         CHECK(screen_has(0x100000, WIDTH * HEIGHT), "and the framebuffer after the client");
         finish("refused", after);
+    }
+}
+
+/* A call of the client that comes after its end, and another client. */
+static void check_late_client(void)
+{
+    IOFBSwapInfo info;
+    IOUserClient *client, *next;
+
+    prepare();
+    CHECK(start(), "it starts");
+    fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
+    client = connect();
+    CHECK(client && get_info(client, &info) == kIOReturnSuccess &&
+              present(client, 1, info.generation, 0x200000) == kIOReturnSuccess,
+          "a client");
+    live(20);
+    CHECK(!connect(), "and no other beside it");
+    client->stop(display);
+    CHECK(get_info(client, &info) == kIOReturnNotOpen && !swap_pixels(client, 1) &&
+              send(client, 1, info.generation) == kIOReturnNotOpen,
+          "a client that is gone gets nothing");
+    live(40);
+    CHECK(screen_has(0x100000, WIDTH * HEIGHT), "the console is back");
+    next = connect();
+    CHECK(next && get_info(next, &info) == kIOReturnSuccess, "another client");
+    CHECK(get_info(client, &info) == kIOReturnNotOpen && !swap_pixels(client, 1) &&
+              send(client, 1, info.generation) == kIOReturnNotOpen,
+          "whose buffers the first one does not get");
+    CHECK(present(next, 1, info.generation, 0x300000) == kIOReturnSuccess, "it draws");
+    client->stop(display);
+    live(40);
+    CHECK(screen_has(0x300000, WIDTH * HEIGHT), "and is not in the way of another end");
+    client->release();
+    next->stop(display);
+    next->release();
+    finish("a late client", 0);
+}
+
+/* The device answers with nonsense, then behaves. */
+static void behave(struct model *now)
+{
+    if ((int)now->commands > now->lie_after)
+        now->lie = HONEST;
+}
+
+/* A client's picture stands still, and only the pointer needs the timer. */
+static void check_late_pointer(void)
+{
+    IOFBSwapInfo info;
+    IOUserClient *client;
+    uint32_t resets;
+
+    prepare();
+    CHECK(start(), "it starts");
+    client = connect();
+    CHECK(client && get_info(client, &info) == kIOReturnSuccess &&
+              present(client, 1, info.generation, 0x200000) == kIOReturnSuccess &&
+              display->setCursorImage(NULL) == kIOReturnSuccess &&
+              display->setCursorState(1, 1, true) == kIOReturnSuccess,
+          "a client and a pointer");
+    live(100);
+    CHECK(timer->due == 0, "nothing is left to do");
+    for (int i = 0; i < 10; i++)
+        CHECK(display->setCursorState(i, i, true) == kIOReturnSuccess, "moves");
+    model_work(&model, 16);
+    model.lie = WRONG_FENCE;
+    model.lie_after = (int)model.commands;
+    model.watch = behave;
+    resets = model.resets;
+    model.now += 20000;
+    timer->fire();
+    model.watch = NULL;
+    CHECK(model.resets == resets + 1, "a device that failed is started again at once");
+    live(100);
+    CHECK(model.cursor != 0 && model.cursor_x == 9 && model.cursor_y == 9, "the pointer is there");
+    CHECK(screen_has(0x200000, WIDTH * HEIGHT), "and the client's picture");
+    client->stop(display);
+    client->release();
+    finish("a late pointer", 0);
+}
+
+/* The display goes to another output of the device, and the pointer with it. */
+static void check_other_output(void)
+{
+    prepare();
+    model.scanouts = 2;
+    CHECK(start(), "it starts");
+    fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
+    CHECK(display->setCursorImage(NULL) == kIOReturnSuccess &&
+              display->setCursorState(3, 4, true) == kIOReturnSuccess,
+          "a pointer");
+    live(60);
+    CHECK(model.cursor != 0 && model.cursor_scanout == 0 && model.shown_scanout == 0, "is there");
+    model.enabled = 2;
+    model.events = 1;
+    live(100);
+    CHECK(screen_has(0x100000, WIDTH * HEIGHT) && model.shown_scanout == 1, "the picture");
+    CHECK(model.cursor != 0 && model.cursor_scanout == 1 && model.cursor_x == 3, "the pointer");
+    finish("another output", 0);
+}
+
+/* A reset takes the device's word that its display changed. */
+static void check_changed_in_reset(void)
+{
+    void *registration = NULL;
+    int plugged = 0;
+
+    prepare();
+    CHECK(start(), "it starts");
+    (void)display->registerForInterruptType(kIOFBConnectInterruptType, changed, NULL, &plugged,
+                                            &registration);
+    live(40);
+    model.width = OTHER_WIDTH;
+    model.height = OTHER_HEIGHT;
+    model.lie = WRONG_FENCE;
+    model.lie_after = (int)model.commands;
+    model.watch = behave;
+    live(100);
+    model.watch = NULL;
+    CHECK(model.resets == 2 && plugged == 1, "%u resets, the family hears %d times", model.resets,
+          plugged);
+    CHECK(display->getAttributeForConnection(0, kConnectionChanged, NULL) == kIOReturnSuccess &&
+              display->setDisplayMode(mode_of(OTHER_WIDTH, OTHER_HEIGHT), 0) == kIOReturnSuccess,
+          "and has the new mode");
+    find_console();
+    (void)display->unregisterInterrupt(registration);
+    finish("a change in a reset", 0);
+}
+
+/* The device does what it is told, and answers one command with nonsense. */
+static void check_every_lie(void)
+{
+    int started = 0;
+
+    for (int after = 0; after < 24; after++) {
+        prepare();
+        model.lie = WRONG_TYPE;
+        model.lie_after = after;
+        model.watch = behave;
+        if (start()) {
+            started++;
+            whole_life();
+        }
+        model.watch = NULL;
+        finish("a lie", after);
+    }
+    CHECK(started > 12, "%d started", started);
+}
+
+/* The BAR is shorter than the device says. */
+static void check_registers(void)
+{
+    static const size_t sizes[] = {REGISTERS, REGISTERS - 1, 8192, 0};
+
+    for (int i = 0; i < 4; i++) {
+        prepare();
+        register_bytes = sizes[i];
+        CHECK(start() == (i == 0), "a BAR of %zu bytes", sizes[i]);
+        finish("a short BAR", i);
+    }
+}
+
+/* Behind an IOMMU a device that keeps to it cannot use physical addresses. */
+static void check_mapper(void)
+{
+    for (int i = 0; i < 6; i++) {
+        prepare();
+        kept++;
+        IOMapper *mapper = new (std::nothrow) IOMapper;
+
+        if (i & 1)
+            model.features |= 1ull << 33;
+        if (i / 2 == 1)
+            device_mapper = mapper;
+        if (i / 2 == 2)
+            IOMapper::gSystem = mapper;
+        CHECK(start() == (i != 3 && i != 5), "case %d", i);
+        finish("an IOMMU", i);
+        mapper->release();
     }
 }
 
@@ -663,6 +1018,13 @@ int main(void)
     check_eager();
     check_console();
     check_refused();
+    check_late_client();
+    check_late_pointer();
+    check_other_output();
+    check_changed_in_reset();
+    check_every_lie();
+    check_registers();
+    check_mapper();
     check_restless();
     check_large();
     check_panic();

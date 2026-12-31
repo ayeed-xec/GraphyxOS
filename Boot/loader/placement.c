@@ -99,5 +99,6 @@ uint64_t memory_window_end(uint64_t top, uint64_t floor, uint64_t kept)
 {
     if (kept < floor || kept >= top)
         return top;
-    return kept & ~0x3fffull;
+    kept &= ~0x3fffull;
+    return kept < floor ? 0 : kept;
 }

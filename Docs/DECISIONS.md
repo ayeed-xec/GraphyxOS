@@ -9065,7 +9065,8 @@ QEMU, with the firmware CI uses:
   device's memory, and nothing wraps.
 - **RAM the display reads is not free memory.** On arm64 xnu takes all memory between two
   addresses as its own, whatever the firmware's map says, and `ramfb`'s memory was between them.
-  The loader now ends the kernel's memory below the framebuffer.
+  The loader now ends the kernel's memory below the framebuffer, and stops when no page is
+  left between the two.
 - UEFI has no signal for the vertical blank, and one buffer cannot be flipped. So this driver
   cannot promise a picture without tearing. It says so (ADR-616), and the window server copies
   the finished frame in one pass. On a PC without a driver for its graphics chip that is the
@@ -9096,7 +9097,11 @@ the display of the machines that run us now.
   are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
   wrong length marks the device as failed; the driver then resets it and builds the state
   again, at most once in ten seconds. A second failure in that time, or a reset that fails,
-  turns the display off, and the machine runs on.
+  turns the display off, and the machine runs on. The device can write to all of the queues'
+  memory, the descriptors included: the driver reads nothing there but the used rings and the
+  answers.
+- **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
+  the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
 - Every command has a deadline. A device that disappears answers with ones and is let go.
 - One command buffer belongs to the device until its answer is there, also when the driver has
   given up on it: memory is only used again after a reset.
@@ -9170,7 +9175,9 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
   framebuffer before it changes the mode; one that does not keeps the old memory until its
   connection closes. It never sees memory that is used for something else.
 - One connection at a time, for a process with the right to be an administrator. When it closes
-  or its process dies, the console's buffer is shown again.
+  or its process dies, the console's buffer is shown again, and a call of it that comes later is
+  refused.
+- A frame with more rectangles than the device's queue takes is sent as one around them all.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
   server connection instead.
 

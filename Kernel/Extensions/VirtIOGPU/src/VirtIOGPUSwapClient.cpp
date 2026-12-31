@@ -52,15 +52,21 @@ IOReturn VirtIOGPUSwapClient::clientClose()
 IOReturn VirtIOGPUSwapClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
                                                   IOMemoryDescriptor **memory)
 {
+    VirtIOGPUFramebuffer::SwapMemory wanted = {type, NULL};
+    const IOReturn result = _owner->swapMemory(this, &wanted);
+
+    if (result != kIOReturnSuccess)
+        return result;
     *options = kIOMapDefaultCache;
-    return _owner->swapMemory(type, memory);
+    *memory = wanted.memory;
+    return kIOReturnSuccess;
 }
 
 IOReturn VirtIOGPUSwapClient::getInfo(OSObject *target, void *, IOExternalMethodArguments *args)
 {
     VirtIOGPUSwapClient *self = OSDynamicCast(VirtIOGPUSwapClient, target);
 
-    return self->_owner->swapInfo((IOFBSwapInfo *)args->structureOutput);
+    return self->_owner->swapInfo(self, (IOFBSwapInfo *)args->structureOutput);
 }
 
 IOReturn VirtIOGPUSwapClient::present(OSObject *target, void *, IOExternalMethodArguments *args)
@@ -81,7 +87,7 @@ IOReturn VirtIOGPUSwapClient::present(OSObject *target, void *, IOExternalMethod
     if (frame.count != 0)
         memcpy(frame.rects, args->structureInput, args->structureInputSize);
     bcopy(args->asyncReference, frame.reference, sizeof(frame.reference));
-    return self->_owner->swapPresent(&frame);
+    return self->_owner->swapPresent(self, &frame);
 }
 
 void VirtIOGPUSwapClient::answer(OSAsyncReference64 reference, IOReturn result, UInt64 cookie)
