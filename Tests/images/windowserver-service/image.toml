@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# The root volume of Tests/boot/smoke-windowserver-service.sh: launchd as process 1, the window
+# The root volume of Tests/boot/smoke-windowserver-display.sh: launchd as process 1, the window
 # server as the job it is, and a job with windows that kills it.
 volume     = "WindowServerService"
 compress   = true

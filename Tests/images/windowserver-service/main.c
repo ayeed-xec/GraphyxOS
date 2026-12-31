@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// A job beside the window server's (Tests/boot/smoke-windowserver-service.sh). As root it makes the
+// A job beside the window server's (Tests/boot/smoke-windowserver-display.sh). As root it makes the
 // place of the epoch file, and kills the server whenever the programs with the windows, which are
 // an ordinary user's, say so. launchd starts the next server; nobody here helps.
 

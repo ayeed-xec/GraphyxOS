@@ -1337,7 +1337,8 @@ with restarts) are built, each with a host suite under `Tests/host/skylight_*` t
 Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach transport runs in
 GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
 QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
-ADR-656, ADR-657). The service and IOSurface are next. The old-tree seeds
+ADR-656, ADR-657). The service is a job of launchd, which brings the windows back after a kill
+(WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan). IOSurface is next. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with

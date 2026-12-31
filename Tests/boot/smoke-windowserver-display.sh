@@ -39,11 +39,13 @@ LOOK=$(mktemp -d "$BUILD/look.XXXXXX")/look
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld \
 	-I "$ROOT/Kernel/xnu/osfmk/console" -o "$LOOK" "$ROOT/Tests/boot/display/look.c"
 
-# servers LOG: every server that came up had the display, and the driver's buffers to swap.
+# servers LOG: a server that had the display had the driver's buffers to swap. One that
+# started while the one before still had it says so, with none, and again when it got it.
 servers() {
 	local line count=0
 	while IFS= read -r line; do
 		[[ $line == *"WindowServer: epoch "* ]] || continue
+		[[ $line != *"displays: 0, with buffers to swap: 0"* ]] || continue
 		[[ $line == *"displays: 1, with buffers to swap: 1"* ]] || return 1
 		count=$((count + 1))
 	done < <(tr -d '\000\r' <"$1")

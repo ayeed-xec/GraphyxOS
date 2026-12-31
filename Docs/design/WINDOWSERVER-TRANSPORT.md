@@ -22,7 +22,7 @@ includes system headers.
 | `ws_port_displays` | the other callbacks: which buffer a frame is drawn in, when it is sent, displays that come, change and go (ADR-656, ADR-657) |
 | `ws_port_device` | what `ws_port_displays` asks of one display, by IOKit's messages |
 
-The program (WS-24) joins them.
+The program, `Services/WindowServer` (ADR-658), joins them.
 
 ## A connection
 

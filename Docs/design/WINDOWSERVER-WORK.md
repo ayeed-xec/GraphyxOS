@@ -317,3 +317,4 @@ which packages must look again.
 | 2026-12-31 | `server/ws_screen.h`, `shared/ws_table.h` | new, used by `ws_server` and `ws_client` alone | WS-9, WS-10 |
 | 2026-12-31 | `server/ws_server.h` | `ws_server_connect` takes `struct ws_program_id`: pid, its version, user (ADR-652); the version is in what `seal` gets; 3072 connections for one user | WS-10, WS-11, WS-24 |
 | 2026-12-31 | `transport/ws_port_server.h` | `ws_port_server_remove_source`, for a display that goes; 32 sources instead of 16, for the ports of the displays and of input devices (ADR-657) | WS-24 |
+| 2026-12-31 | `server/ws_server.h`, `transport/ws_port_displays.h` | `ws_server_numbers_left`, for a server that ends in time; `ws_port_displays_swapped`, for what the program says of itself (ADR-658) | WS-24 |

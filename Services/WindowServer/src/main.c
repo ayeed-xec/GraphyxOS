@@ -38,6 +38,20 @@ static _Noreturn void give_up(const char *why)
     exit(EXIT_FAILURE); // launchd starts another one
 }
 
+// Whenever there are others: a display may come, or still be another server's when this one starts.
+static void displays_say(const struct ws_port_displays *displays)
+{
+    static size_t said_on = SIZE_MAX, said_swapped;
+    const size_t on = ws_port_displays_count(displays),
+                 swapped = ws_port_displays_swapped(displays);
+    if (on == said_on && swapped == said_swapped)
+        return;
+    said_on = on;
+    said_swapped = swapped;
+    fprintf(stderr, "WindowServer: epoch %u, displays: %zu, with buffers to swap: %zu\n",
+            epoch.number, on, swapped);
+}
+
 int main(int count, char **arguments)
 {
     const char *directory = count > 1 ? arguments[1] : DIRECTORY;
@@ -61,14 +75,13 @@ int main(int count, char **arguments)
     struct ws_port_server *server = ws_port_server_create(&config, &host);
     if (server == NULL || !ws_port_displays_start(displays, server))
         give_up("no memory");
-    fprintf(stderr, "WindowServer: epoch %u, displays: %zu, with buffers to swap: %zu\n",
-            epoch.number, ws_port_displays_count(displays), ws_port_displays_swapped(displays));
     // A server with too few numbers for new windows makes room for one that has them all.
     const struct ws_server *logic = ws_port_server_logic(server);
     while (ws_server_numbers_left(logic) >= WS_SERVER_CREATED_WINDOWS_MAX) {
+        displays_say(displays);
         ws_port_server_turn(server, true);
         ws_port_displays_settle(displays);
     }
-    fprintf(stderr, "WindowServer: epoch %u has no more numbers for windows\n", epoch.number);
+    fprintf(stderr, "WindowServer: no more numbers for windows in epoch %u\n", epoch.number);
     return EXIT_SUCCESS;
 }

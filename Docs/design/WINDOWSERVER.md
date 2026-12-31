@@ -23,7 +23,7 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_client.c`, `ws_server.c`, `ws_screen.c` | written; suites `skylight_client`, `skylight_server`, and `skylight_joined` for both |
 | the transport | written, and runs in GRAPHYX; [WINDOWSERVER-TRANSPORT.md](WINDOWSERVER-TRANSPORT.md), suite `skylight_transport`, boot test `smoke-windowserver.sh` |
 | the display | written, and runs in GRAPHYX; same document, suites `skylight_swap` and `skylight_displays`, boot test `smoke-windowserver-display.sh` |
-| the services | not written (step 4) |
+| `Services/WindowServer` | written, and runs in GRAPHYX as launchd's job (ADR-658); suite `windowserver_epoch`, the `service` plan of the same script |
 
 GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers
 (ADR-610 to ADR-616). It has no IOSurface, no HID driver and no CoreAnimation yet. So the server is
@@ -256,7 +256,7 @@ added again (their memory lives on, claim 29); `ws_client_connected` has the ste
 `ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
 frame hangs. The restore takes as many commits as it needs, so a program with very many
 windows may show them in steps. Order between programs is by who comes back first, except that
-levels hold. Input under way is lost. `/var/run` keeps the last epoch; after 127 it starts again
+levels hold. Input under way is lost. `/var/run` keeps the last epoch (ADR-658); after 127 it starts again
 at 1 with a new key, and windows of the round before are then not given back.
 
 ## Security

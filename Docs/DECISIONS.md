@@ -9828,3 +9828,30 @@ so every order of events runs on a host.
 - **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
   points of more than one pixel come with the display functions of WS-25.
 - **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
+
+### ADR-658 — Window server: a launchd job, whose state is one small file
+
+**Accepted.** `Services/WindowServer` is `/usr/libexec/WindowServer`, the job
+`org.graphyx.windowserver`, run as `_windowserver` (88), as on macOS. launchd owns the port of the
+service, so what programs send while there is no server waits for the next one.
+
+- **The epoch file** is `/private/var/run/windowserver/epoch`: a magic number, a version, the epoch,
+  the key of ADR-590 and an HMAC-SHA-256 of all that under the key. It is written beside the old
+  one, synchronized, and put in its place at once, before the first program hears of the epoch. So a
+  crash at any moment leaves the old file or the new one, and no epoch is used twice.
+- **A file that is damaged, has another owner or a second name, or that others may read is not
+  believed.** The epochs then start again at 1 with a new key.
+- **An epoch that cannot be saved is served all the same**, under a key that is written nowhere: a
+  screen without restarts is better than none. The next server may take the same epoch, and nothing
+  that this one gave out is worth anything there. Programs then make their windows anew.
+- **When the numbers for windows run out the server ends**, with success, while one program may still
+  make as many windows as its limit allows (ADR-403). launchd starts the next one, which has all of
+  them, and the windows come back as after a crash. That is better than refusing every new window.
+- **launchd waits a second between two starts at the least** (`ThrottleInterval` 1, not the usual 10):
+  a server that dies at once every time must not take the machine, and a user must not look at a
+  dead screen for ten.
+- **Standard error is the console.** The server says there which epoch it has, which displays, and
+  why it ends. Never a key, and nothing about a program.
+
+*Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
+first-boot setup, with the user's entry in the directory service.
