@@ -8321,3 +8321,55 @@ used for is still a decision of its own.
 
 *Alternative considered.* The number of files without a notice for each tree. It is one line
 a tree, and nobody would read the files.
+
+### ADR-622 — Input: Apple's licensed IOHIDFamily files, and our own for the rest
+
+**Accepted.** The keyboard and mouse stand on Apple's IOHIDFamily and IOHIDSystem, not on a
+family of our own. The project has no licence file, so only files that carry the APSL 2.0
+notice are taken. The others are not read; what is needed of them is written from the public
+documents and from what the licensed files call.
+
+*Release.* `IOHIDFamily-2238.120.5`, the tag that Apple's list for macOS 26.5
+(`distribution-macOS`, tag `macos-265`) names. `IOKitUser` and the other I/O Kit families of
+that list have their versions from there too.
+
+*Measured* with a trial build against our Kernel.framework, for x86_64 and arm64, with small
+stand-ins for what is missing. The numbers are the same on both.
+
+- Licensed: 88 source files of 48,857 lines and 77 headers of 18,247 lines in the folders
+  `IOHIDFamily` and `IOHIDSystem`. 84 of the 88 compile. The stand-ins say nothing about
+  behaviour, and nothing was linked or run.
+- Two of the other four, `IOHIDEvent.cpp` and `IOHIDEventDriver.cpp`, wait for the event
+  headers below. `IOHIDEventSystem.cpp` uses members that this release's classes do not
+  have, and `IOBSDConsole.cpp` does not fit this release's kernel headers.
+- Files without a notice that the licensed ones need: eight, 1,259 lines at Apple.
+  `IOHIDElementContainer` and `IOHIDDeviceElementContainer` (the elements of a device and
+  its reports) are the real work. `IOHIDDebug.h`, `IOHIDWorkLoop` and
+  `IOHIDPointingEventDevice.h` are small. `IOHIDEventServiceFastPathUserClient` is named in
+  one place.
+
+*Event headers.* `IOHIDEventTypes.h`, `IOHIDEventFieldDefs.h`, `IOHIDEventStructDefs.h` and
+`IOHIDEventMacroDefs.h` are not in this release. The last one that has them is
+`IOHIDFamily-1915.140.3`, where all four carry the notice. They are older than the code: it
+uses a heart rate event, a roll angle of the digitizer, a usage of the collection event and
+more buttons of the game controller that they do not have. Programs read these structures, so
+a layout is not guessed: it is a probe request before it is written.
+
+*Names without a published value.* About twenty property keys and the usages of Apple's own
+pages are used and not defined in this release. The older licensed usage tables have some of
+the usages. The rest is a probe request; what no probe shows gets a value of our own, and is
+marked so.
+
+*What it asks of others.*
+
+- IOReportFamily: `IOKit/IOReporter.h`, for a counter in `IOHIDDevice` and the cursor's
+  latency histograms in `IOHIDSystem`. xnu has the classes and exports them to kexts.
+- CoreAnalyticsFamily: one message, in code that is compiled for iOS only. Nothing is needed.
+- IOGraphics: the types of a point and a rectangle, and `IOGraphicsDevice` with four
+  functions (`showCursor`, `hideCursor`, `moveCursor`, `getBoundingRect`). The display side
+  is a work package of its own.
+- `iig`: it declares `LOCALONLY` methods of a kext's class in the kernel class, where a call
+  then fits two functions, and it does not write `CreateAction_CompleteReport`.
+
+*Alternative considered.* A family of our own with the same class names and user clients. It
+would replace about 49,000 lines to avoid writing about 1,300.
