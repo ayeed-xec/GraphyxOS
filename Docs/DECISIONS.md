@@ -8561,16 +8561,60 @@ ones are cheap and some programs have many. (c) Skip a program that is slow. Rej
 clock, and the picture would depend on the machine. (d) A share, counted in points. Chosen.
 
 - In one frame of a display the layers of one program that are not opaque, shadows too, cover at
-  most 16 times the display's area. They are counted from its front window back. A window that
-  would go past that is not drawn; smaller ones behind it may still be.
-- Only what is drawn counts: the part on the display, and no window that is wholly covered. An
+  most 16 times the display's area. They are counted from its front window back. Contents that
+  would go past that are not drawn, and neither is their shadow. When only the shadow would go
+  past it, only the shadow is left out. Smaller ones behind may still be drawn.
+- Only what is drawn counts: the part on the display, no window that is wholly covered, and none
+  with opacity 0. An
   ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
   display lie over each other before one is missing, and it is the one at the back.
 - The share is the program's, over all its connections, and no other program's changes with it.
-- Which windows are missing can change far from the damage. So a frame in which one is missing, and
-  the one after it, are drawn whole.
+- What is missing can change far from the damage. The server remembers it for each window and
+  display, and where it changes, the window's place is drawn again. A pointer that moves over
+  windows of which some are missing costs what it touches, 0.09 ms where a whole frame takes 313.
+- A program inside its share can still make a frame take about 0.3 s: 1710x1112 at scale 2,
+  16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
+  that long on one processor. A smaller share would cut honest windows, so only a GPU or more
+  threads shorten it. Until then the picture stands still that long when all of it changes, and
+  input does not: about once for each million pixels, every few ms, the compositor stops for a
+  moment and the host may hand on what has come (`during_frame`).
 - The program is not told. The window is there for input, and its visibility says what it did.
 
 *Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
 allows a higher number at this one place. Several processes together have several shares, as with
 the connections of ADR-591.
+
+### ADR-596 — Window server: what covers what is found row by row, and once a frame
+
+The compositor and the scene kept a list of the uncovered rectangles and cut each opaque window
+out of it. The list grows with the square of the windows, so past 1024 pieces both gave up: the
+scene let windows further back cover nothing, and the compositor painted every layer over the
+last. That was the way round ADR-595: 68 opaque lines of one point in front of 4000 opaque windows
+of the display's size, all of one program, took 76 s for one frame. And because the scene looked
+at every commit, 60 such lines before 4000 tiny windows made every commit of every other program
+take 34 ms instead of 0.4.
+
+Options. (a) Count opaque windows in the share, too. Rejected: a desktop has many, and nearly all
+of them cost nothing. (b) Stop at the frontmost opaque window that covers the clip. Rejected: many
+that are all but as large as the display get past it. (c) A depth value for each pixel. Rejected:
+every layer is still met at every pixel, which is what took the 76 s. (d) A sweep. Chosen.
+
+- `ws_cover` goes down the rows. In each band of rows in which no layer begins or ends it goes
+  through the layers front to back and gives each covering one the columns that are still open. It
+  stops when none is. A column is given once, so the work is at most rows times layers, plus the
+  pixels.
+- An opaque pixel is stored once, whatever the flags, sizes and number of the windows. So a frame
+  paints at most the display and each program's share.
+- The compositor still makes the list of pieces first, which is as fast as before for windows as
+  people have them, and changes to the sweep at its limits. Both give the same pixels.
+- The scene finds what is seen with the sweep alone. The answer is exact now: nothing is called
+  visible because cover was too complex.
+- It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
+  it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later, or
+  every window on a display counts as visible until the next frame.
+
+*Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
+1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several
+programs with 4096 windows each add up; a limit for all of them together would be the next step if
+that is ever seen.

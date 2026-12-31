@@ -24,7 +24,7 @@ san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
 library=("$machine/machine.c" "$machine/testing.c"
     "$src/client/ws_client.c" "$src/shared/ws_wire.c")
-for part in server screen scene router pacer region composite shadow; do
+for part in server screen scene cover router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
 done
 
@@ -41,7 +41,7 @@ check_with() { # <compiler>
 }
 
 fuzz() { # <first session>, the same sessions each time
-    build clang "fuzz-$1" "$here/fuzz.c" "${san[@]}"
+    build clang "fuzz-$1" "$here/fuzz.c" "${san[@]}" -DPAUSE_PIXELS=2000
     "$out/fuzz-$1" "${FUZZ_SESSIONS:-2000}" "$1"
 }
 

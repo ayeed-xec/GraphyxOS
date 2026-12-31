@@ -126,7 +126,8 @@ struct machine {
     ws_client_id active; // by the events that were sent
     uint32_t active_number;
     struct peer *witness;
-    bool unchecked; // a client that is no peer may get mail that nobody keeps
+    void (*during)(void); // called while a frame is drawn
+    bool unchecked;       // a client that is no peer may get mail that nobody keeps
 };
 
 extern struct machine M;

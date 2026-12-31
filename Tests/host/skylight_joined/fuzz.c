@@ -517,6 +517,12 @@ static void input_step(void)
     }
 }
 
+static void during_step(void)
+{
+    if (any(4) == 0)
+        input_step();
+}
+
 static void trouble_step(struct program *p)
 {
     if (any(2) == 0 || M.peer_count > PEERS_MAX - 8) {
@@ -675,8 +681,10 @@ static void session(uint64_t number)
         P[i].client = ws_client_create(&host);
         program_connect(&P[i]);
     }
+    M.during = during_step;
     for (int i = 0; i < STEPS; i++)
         step();
+    M.during = NULL;
 
     // No more trouble: everything comes to rest.
     failing = false;

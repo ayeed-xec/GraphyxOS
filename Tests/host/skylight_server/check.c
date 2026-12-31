@@ -886,6 +886,7 @@ static void t_slow_clients(void)
     machine_displays(&(struct ws_display){1, {0, 0, 64, 48}, 1, 60000}, 1, WS_OK);
     machine_displays(&(struct ws_display){1, {0, 0, 64, 48}, 1, 60000}, 1, WS_OK);
     CHECK(commit_ok(quick, &cover[1], 1) == WS_OK);
+    refresh();
     mail_drop();
     peer_reads(slow, -1);
     // In the order they were made; what is newer went to the end.
@@ -952,17 +953,23 @@ static void t_visibility(void)
     struct ws_op ops[3] = {op_bounds(window, 2, 2, 8, 8), op_surface(window, 1, 8, 8),
                            op_order(window, WS_PLACE_ABOVE, 0)};
     CHECK(commit_ok(a, ops, 3) == WS_OK);
+    // What is seen is found for a frame, and not for each commit.
+    CHECK(mail_count(a, WS_MSG_VISIBILITY) == 0);
+    refresh();
     struct ws_message message = {0};
     CHECK(mail_take(a, WS_MSG_VISIBILITY, &message));
     CHECK(message.u.visibility.window == window && message.u.visibility.visible == 1);
     // Another client's disconnect uncovers it again.
     struct peer *b = peer_ready(91);
     ws_window_id cover = window_shown(b, 1, (struct ws_rect){0, 0, 20, 20}, BLUE);
+    refresh();
     CHECK(mail_count(a, WS_MSG_VISIBILITY) == 0);
     struct ws_op op = op_flags(cover, WS_WINDOW_OPAQUE);
     CHECK(commit_ok(b, &op, 1) == WS_OK);
+    refresh();
     CHECK(mail_take(a, WS_MSG_VISIBILITY, &message) && message.u.visibility.visible == 0);
     peer_disconnect(b);
+    refresh();
     CHECK(mail_take(a, WS_MSG_VISIBILITY, &message) && message.u.visibility.visible == 1);
     // A display that goes takes the sight of it away.
     machine_displays(NULL, 0, WS_OK);
@@ -1565,6 +1572,120 @@ static void t_glass(void)
     machine_stop();
 }
 
+// What counts against the share and what does not (ADR-595).
+static void t_glass_share(void)
+{
+    enum { MANY = 64 };
+    machine_start(EPOCH);
+    struct ws_display wide = display(1, 0, 0, 400, 300, 1, 60000);
+    M.buffers_in_turn = true;
+    machine_displays(&wide, 1, WS_OK);
+    struct peer *a = peer_ready(175);
+    struct peer *b = peer_ready(176);
+    const struct ws_rect all = wide.bounds;
+    ws_window_id back = window_shown(a, 1, (struct ws_rect){0, 0, 390, 300}, 0x80008000u);
+    static ws_window_id nothing[MANY];
+    for (uint32_t i = 0; i < MANY; i++) {
+        nothing[i] = window_shown(a, 2 + i, all, 0x80800000u);
+        struct ws_op ops[2] = {op_alpha(nothing[i], 0), op_flags(nothing[i], WS_WINDOW_SHADOW)};
+        CHECK(commit_ok(a, ops, 2) == WS_OK);
+    }
+    // Windows with alpha 0 are not drawn and take no room.
+    picture_check();
+    CHECK((pixel_at(1, 200, 150) >> 8 & 0xFF) >= 0x80);
+
+    // Room for the contents of an opaque window and not for its shadow: only that is left out.
+    for (uint32_t i = 0; i < 16; i++) {
+        struct ws_op ops[2] = {op_alpha(nothing[i], 0.1f), op_flags(nothing[i], 0)};
+        CHECK(commit_ok(a, ops, 2) == WS_OK);
+    }
+    struct ws_op ops[2] = {op_flags(back, WS_WINDOW_OPAQUE | WS_WINDOW_SHADOW),
+                           op_bounds(back, 100, 100, 100, 100)};
+    CHECK(commit_ok(a, ops, 2) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 150, 150) != pixel_at(1, 300, 50));
+    CHECK(pixel_at(1, 150, 202) == pixel_at(1, 300, 50));
+
+    // The same windows are left out: only what changed is drawn again.
+    for (int i = 0; i < 8; i++)
+        refresh();
+    for (int i = 0; i < 20; i++) {
+        pointer(10 + i, 200);
+        refresh();
+        if (i >= 8)
+            CHECK(M.displays[0].last_area > 0 && M.displays[0].last_area < 2000);
+    }
+    picture_check();
+    ws_window_id small = window_shown(b, 1, (struct ws_rect){300, 200, 10, 10}, RED);
+    for (int i = 0; i < 8; i++)
+        refresh();
+    struct ws_op op = op_surface(small, 1, 10, 10);
+    op.u.contents.damage = (struct ws_rect){0, 0, 10, 10};
+    for (int i = 0; i < 4; i++) {
+        CHECK(commit_ok(b, &op, 1) == WS_OK);
+        refresh();
+    }
+    CHECK(M.displays[0].last_area == 100);
+    // One that gives room back brings the shadow, far from its own place and nowhere else.
+    op = op_bounds(nothing[0], 0, 0, 390, 10);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 150, 202) != pixel_at(1, 300, 50));
+    op = op_bounds(nothing[0], 0, 0, 400, 300);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    // The same without memory, or a buffer, in between.
+    op = op_bounds(nothing[0], 0, 0, 390, 10);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    M.buffers_busy = 2;
+    refresh();
+    picture_check();
+    machine_stop();
+}
+
+static int during_calls;
+
+static void during_input(void)
+{
+    during_calls++;
+    pointer(100 + during_calls * 20, 300);
+    if (during_calls == 3)
+        button(0, true);
+}
+
+// The host may bring inputs while a frame is drawn; they are answered at once and the frame after
+// it shows them.
+static void t_during_frame(void)
+{
+    machine_start(EPOCH);
+    struct ws_display wide = display(1, 0, 0, 1500, 1000, 1, 60000);
+    machine_displays(&wide, 1, WS_OK);
+    struct peer *a = peer_ready(177);
+    struct peer *b = peer_ready(178);
+    for (uint32_t i = 0; i < 6; i++)
+        window_shown(a, 1 + i, wide.bounds, 0x20102030u);
+    ws_window_id front = window_shown(b, 1, (struct ws_rect){50, 250, 900, 100}, GREEN);
+    pointer(5, 5);
+    picture_check();
+    mail_drop();
+    M.during = during_input;
+    during_calls = 0;
+    struct ws_op op = op_level(front, 1);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    M.forget_buffers = true;
+    refresh();
+    CHECK(during_calls >= 5);
+    CHECK(mail_count(b, WS_MSG_EVENT) >= 3);
+    CHECK(pixel_at(1, 5, 5) == 0xFF000000u); // the frame shows the pointer where it was
+    event(b, WS_EVENT_MOUSE_ENTERED, front);
+    M.during = NULL;
+    M.forget_buffers = false;
+    refresh(); // and the next one where it is, without anything else happening
+    CHECK(pixel_at(1, 100 + during_calls * 20, 300) == 0xFF000000u);
+    picture_check();
+    machine_stop();
+}
+
 int main(void)
 {
     static void (*const tests[])(void) = {
@@ -1580,7 +1701,8 @@ int main(void)
         t_allocations,  t_no_memory,
         t_garbage,      t_no_memory_window,
         t_frame_names,  t_input_refused,
-        t_glass,
+        t_glass,        t_glass_share,
+        t_during_frame,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();

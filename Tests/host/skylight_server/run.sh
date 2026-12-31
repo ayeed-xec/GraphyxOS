@@ -20,7 +20,7 @@ san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
 # Every allocation of the server goes through testing.c, which can fail it.
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
 library=("$here/machine.c" "$here/testing.c" "$src/shared/ws_wire.c")
-for part in server screen scene router pacer region composite shadow; do
+for part in server screen scene cover router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
 done
 
@@ -37,7 +37,7 @@ check_with() { # <compiler>
 }
 
 fuzz_same() { # the same sessions each time
-    build clang fuzz-same "$here/fuzz.c" "${san[@]}" -DSTANDALONE
+    build clang fuzz-same "$here/fuzz.c" "${san[@]}" -DPAUSE_PIXELS=2000 -DSTANDALONE
     "$out/fuzz-same" "${FUZZ_SESSIONS:-400}"
 }
 
@@ -47,7 +47,7 @@ fuzz_new() { # a few seconds of new ones
         echo "skylight_server: PARTIAL SKIP libFuzzer: not in this clang"
         return 0
     fi
-    build clang fuzz-new "$here/fuzz.c" "${san[@]}" -fsanitize=fuzzer
+    build clang fuzz-new "$here/fuzz.c" "${san[@]}" -DPAUSE_PIXELS=2000 -fsanitize=fuzzer
     mkdir -p "$out/corpus"
     "$out/fuzz-new" -max_total_time="${FUZZ_SECONDS:-5}" -max_len=4096 -verbosity=0 \
         -artifact_prefix="$out/" "$out/corpus"

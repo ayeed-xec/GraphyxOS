@@ -24,6 +24,7 @@ static void *test_realloc(void *ptr, size_t size);
 
 #define malloc test_malloc
 #define realloc test_realloc
+#include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"
 #undef malloc
@@ -221,6 +222,13 @@ static void shown_order(const struct model *m, ws_window_id *out, size_t *count)
         out[j] = cur;
     }
     *count = n;
+}
+
+// What a frame does: visibility is found, and then its reports are taken.
+static bool next_visibility(struct ws_scene *s, ws_window_id *window, bool *visible)
+{
+    ws_scene_update_visibility(s);
+    return ws_scene_next_visibility(s, window, visible);
 }
 
 static void recompute_visible(struct model *m)
@@ -647,6 +655,7 @@ static void verify(struct model *m, bool partial)
     }
 
     // Visibility: the windows whose visible changed since reported.
+    ws_scene_update_visibility(s);
     bool expect[MAXW];
     size_t expected = 0;
     for (size_t i = 0; i < m->nw; i++) {
@@ -660,7 +669,7 @@ static void verify(struct model *m, bool partial)
     size_t got_reports = 0;
     bool seen[MAXW] = {false};
     for (size_t q = 0; q < want_reports; q++) {
-        if (!ws_scene_next_visibility(s, &rw, &rv))
+        if (!next_visibility(s, &rw, &rv))
             fail("missing visibility report", __LINE__);
         int wi = mfind(m, rw);
         if (wi < 0)
@@ -672,7 +681,7 @@ static void verify(struct model *m, bool partial)
         seen[wi] = true;
         got_reports++;
     }
-    if (want_reports == expected && ws_scene_next_visibility(s, &rw, &rv))
+    if (want_reports == expected && next_visibility(s, &rw, &rv))
         fail("extra visibility report", __LINE__);
     REQUIRE(got_reports == want_reports);
     for (size_t i = 0; i < m->nw; i++)

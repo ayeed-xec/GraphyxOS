@@ -121,7 +121,7 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
   windows; one replaced twice in a commit; a failing change at each index, after which nothing
   can be seen to differ. **Fuzz:** random commits of several clients against a simple model on a
   small grid: order, owner, and damage and cover cell by cell. Damage may be too large, never
-  too small; cover must be exact below 1024 pieces. Also: displays added, moved and taken away;
+  too small; cover must be exact. Also: displays added, moved and taken away;
   the 4096 limit; numbers not used again; NaN, unknown flags and kinds; damage outside the
   surface; ORDER beside another client's window, and beside one that is gone; at most 64 damage
   rectangles; shadow damage, and none of it for a change inside the contents; the order of
@@ -276,7 +276,7 @@ second column.
 
 | Package | Waits for | Done when |
 |---|---|---|
-| WS-20 Mach transport, both ends: messages, surface ports, death notices, audit token, `ws_*_host` | WS-11. Can be written and tested on a Mac between two processes of ours, under a service name of ours | the joined test passes across two processes |
+| WS-20 Mach transport, both ends: messages, surface ports, death notices, audit token, `ws_*_host`. The host maps no more bytes for one program than a limit of its own; takes one message of each client in turn, with input and due frames between them; hands on input in `during_frame` | WS-11. Can be written and tested on a Mac between two processes of ours, under a service name of ours | the joined test passes across two processes |
 | WS-21 IOSurface: kernel part, framework, use counts | a design; claims 25 to 33 | `windowserver/drawing` gives the same lines |
 | WS-22 Framebuffer display: `boot_args.Video` to user space, `begin_frame`, `end_frame`, 60 Hz beat | a kernel framebuffer service | a test picture in QEMU, compared by checksum |
 | WS-23 HID input: USB keyboard and mouse to `ws_hid` | the USB host controller and IOHIDFamily | keys typed into QEMU arrive |
@@ -307,4 +307,8 @@ which packages must look again.
 | 2026-12-31 | `server/ws_server.h` | the callback `token` becomes `seal`; `end_frame` names its refresh and `ws_server_vsync` says which is shown (ADR-592); limits on connections (ADR-591); the server calls `send` by itself | WS-11, WS-20 to WS-24 |
 | 2026-12-31 | `client/ws_client.h` | what is remembered and restored (ADR-594); `ws_client_receive` may ask for a message again; LIST and DISPLAY answers are given whole; which refusals wait, and what their value is | WS-11, WS-20, WS-26 |
 | 2026-12-31 | `server/ws_router.h` | new: `ws_router_waiting`; `ws_router_window_gone` becomes `ws_router_windows_gone`, for all windows of a commit | WS-5, WS-10 |
+| 2026-12-31 | `server/ws_cover.h` | new: what is seen of rectangles over each other, row by row (ADR-596) | WS-3, WS-4 |
+| 2026-12-31 | `server/ws_composite.h` | `ws_composite` takes a `pause` to call while it draws; `ws_layer_draws`; opaque pixels are stored once in every case | WS-4, WS-7, WS-10 |
+| 2026-12-31 | `server/ws_scene.h` | `visible` is found by the new `ws_scene_update_visibility`, once a frame, and is exact | WS-3, WS-10 |
+| 2026-12-31 | `server/ws_server.h` | the callback `during_frame`; VISIBILITY comes with a frame; opacity 0 and shadows in the share (ADR-595); what the host must limit: mapped bytes, messages in turn | WS-20, WS-22, WS-24 |
 | 2026-12-31 | `server/ws_screen.h`, `shared/ws_table.h` | new, used by `ws_server` and `ws_client` alone | WS-9, WS-10 |

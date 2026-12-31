@@ -7,8 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ws_cover.h"
+
 #define WS_WINDOW_NUMBER_MAX 0xffffffu
-#define WS_COVER_LIMIT 1024u
 #define WS_DAMAGE_LIMIT 64u
 
 // A test counts the work done in these loops; a plain build does nothing here.
@@ -57,6 +58,7 @@ struct ws_scene {
     size_t *by_id; // window indices by ascending id, for off-screen reports
     size_t by_id_capacity;
     bool by_id_valid;
+    bool visible_stale;      // something changed since `visible` was found
     size_t vis_cursor;       // next place in `shown` to report
     size_t by_cursor;        // next place in `by_id` to report
     ws_window_id other_last; // last off-screen id reported without `by_id`
@@ -216,6 +218,7 @@ static bool scene_clone(const struct ws_scene *src, struct ws_scene *dst)
     memcpy(dst->displays, src->displays, sizeof(dst->displays));
     dst->display_count = src->display_count;
     dst->damage_all = src->damage_all;
+    dst->visible_stale = src->visible_stale;
     if (src->window_count > 0) {
         size_t bytes = src->window_count * sizeof(*dst->windows);
         dst->windows = malloc(bytes);
@@ -514,17 +517,6 @@ static bool rect_intersects_any(struct ws_rect rect, const struct ws_rect *displ
     return false;
 }
 
-static bool region_hits_rect(const struct ws_region *region, struct ws_rect rect)
-{
-    if (ws_rect_empty(rect))
-        return false;
-    for (size_t i = 0; i < region->count; i++) {
-        if (!ws_rect_empty(ws_rect_intersect(region->rects[i], rect)))
-            return true;
-    }
-    return false;
-}
-
 static enum ws_status damage_add_clipped(struct ws_scene *scene, struct ws_rect rect)
 {
     if (scene->damage_all || ws_rect_empty(rect))
@@ -576,44 +568,20 @@ static enum ws_status damage_add_whole(struct ws_scene *scene, struct ws_rect bo
     return WS_OK;
 }
 
-static bool compute_visibility(const struct ws_scene *scene, const struct ws_rect *displays,
-                               size_t display_count, bool *visible)
+// Finds what is seen of the windows on one display; `layers` are those of `shown`.
+static bool display_visibility(struct ws_scene *scene, struct ws_rect display,
+                               const struct ws_cover_layer *layers)
 {
-    for (size_t i = 0; i < scene->window_count; i++)
-        visible[i] = false;
-    struct ws_region uncovered = {0};
-    for (size_t i = 0; i < display_count; i++) {
-        if (ws_region_add(&uncovered, displays[i]) != WS_OK) {
-            ws_region_free(&uncovered);
-            return false;
+    struct ws_cover cover;
+    if (ws_cover_start(&cover, &display, 1, layers, scene->order_count, UINT32_MAX) != WS_OK)
+        return false;
+    while (ws_cover_next(&cover)) {
+        for (size_t i = 0; i < cover.span_count; i++) {
+            if (cover.spans[i].layer != WS_COVER_NOTHING)
+                scene->windows[scene->shown[cover.spans[i].layer]].window.visible = true;
         }
     }
-    bool stopped = false;
-    for (size_t k = 0; k < scene->order_count; k++) {
-        size_t wi = scene->shown[k];
-        if (wi >= scene->window_count) {
-            ws_region_free(&uncovered);
-            return false;
-        }
-        const struct ws_window *window = &scene->windows[wi].window;
-        if (stopped) {
-            visible[wi] = rect_intersects_any(window->bounds, displays, display_count);
-        }
-        else {
-            visible[wi] = region_hits_rect(&uncovered, window->bounds);
-        }
-        bool opaque = (window->flags & WS_WINDOW_OPAQUE) != 0;
-        if (!stopped && opaque && window->alpha == 1.0f && window->surface != 0 &&
-            !ws_rect_empty(window->bounds)) {
-            if (ws_region_subtract(&uncovered, window->bounds) != WS_OK) {
-                ws_region_free(&uncovered);
-                return false;
-            }
-            if (uncovered.count > WS_COVER_LIMIT)
-                stopped = true;
-        }
-    }
-    ws_region_free(&uncovered);
+    ws_cover_end(&cover);
     return true;
 }
 
@@ -780,29 +748,13 @@ enum ws_status ws_scene_set_displays(struct ws_scene *scene, const struct ws_rec
             return WS_ERR_NO_MEMORY;
         }
     }
-    bool *visible = NULL;
-    if (scene->window_count > 0) {
-        visible = malloc(scene->window_count * sizeof(*visible));
-        if (visible == NULL) {
-            ws_region_free(&fresh);
-            return WS_ERR_NO_MEMORY;
-        }
-        if (!compute_visibility(scene, displays, count, visible)) {
-            free(visible);
-            ws_region_free(&fresh);
-            return WS_ERR_NO_MEMORY;
-        }
-    }
     if (count > 0)
         memcpy(scene->displays, displays, count * sizeof(*displays));
     scene->display_count = count;
     ws_region_free(&scene->damage);
     scene->damage = fresh;
     scene->damage_all = false;
-    for (size_t i = 0; i < scene->window_count; i++)
-        scene->windows[i].window.visible = visible == NULL ? false : visible[i];
-    free(visible);
-    reset_reports(scene);
+    scene->visible_stale = true;
     return WS_OK;
 }
 
@@ -1210,27 +1162,13 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
         status = WS_ERR_NO_MEMORY;
         goto done;
     }
-    if (tmp.window_count > 0) {
-        bool *visible = malloc(tmp.window_count * sizeof(*visible));
-        if (visible == NULL) {
-            status = WS_ERR_NO_MEMORY;
-            goto done;
-        }
-        if (!compute_visibility(&tmp, tmp.displays, tmp.display_count, visible)) {
-            free(visible);
-            status = WS_ERR_NO_MEMORY;
-            goto done;
-        }
-        for (size_t i = 0; i < tmp.window_count; i++)
-            tmp.windows[i].window.visible = visible[i];
-        free(visible);
-    }
     if (!finalize_releases(&tmp, candidates, candidate_count)) {
         status = WS_ERR_NO_MEMORY;
         goto done;
     }
     free(candidates);
     reset_reports(&tmp);
+    tmp.visible_stale = true;
     scene_take(scene, &tmp);
     return WS_OK;
 done:
@@ -1289,25 +1227,41 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client)
     }
     if (!rebuild_shown(scene))
         rebuild_shown_slow(scene);
+    scene->visible_stale = true;
     reset_reports(scene);
-    if (scene->window_count > 0) {
-        bool *visible = malloc(scene->window_count * sizeof(*visible));
-        bool done = false;
-        if (visible != NULL &&
-            compute_visibility(scene, scene->displays, scene->display_count, visible)) {
-            for (size_t i = 0; i < scene->window_count; i++)
-                scene->windows[i].window.visible = visible[i];
-            done = true;
-        }
-        if (!done) {
-            for (size_t i = 0; i < scene->window_count; i++) {
-                scene->windows[i].window.visible = visible_without_cover(
-                    &scene->windows[i].window, scene->displays, scene->display_count);
-            }
-        }
-        free(visible);
+}
+
+void ws_scene_update_visibility(struct ws_scene *scene)
+{
+    if (scene == NULL || !scene->visible_stale)
+        return;
+    reset_reports(scene);
+    for (size_t i = 0; i < scene->window_count; i++)
+        scene->windows[i].window.visible = false;
+    scene->visible_stale = false;
+    if (scene->order_count == 0)
+        return;
+    struct ws_cover_layer *layers = malloc(scene->order_count * sizeof(*layers));
+    bool done = layers != NULL;
+    for (size_t i = 0; i < scene->order_count && done; i++) {
+        layers[i] = (struct ws_cover_layer){.covers = false};
+        if (scene->shown[i] >= scene->window_count)
+            continue;
+        const struct ws_window *window = &scene->windows[scene->shown[i]].window;
+        layers[i].bounds = window->bounds;
+        layers[i].covers = (window->flags & WS_WINDOW_OPAQUE) != 0 && window->alpha == 1.0f &&
+                           window->surface != 0;
     }
-    reset_reports(scene);
+    for (size_t i = 0; i < scene->display_count && done; i++)
+        done = display_visibility(scene, scene->displays[i], layers);
+    free(layers);
+    if (done)
+        return;
+    for (size_t i = 0; i < scene->window_count; i++) {
+        struct ws_window *window = &scene->windows[i].window;
+        window->visible = visible_without_cover(window, scene->displays, scene->display_count);
+    }
+    scene->visible_stale = true;
 }
 
 const struct ws_window *ws_scene_find(const struct ws_scene *scene, ws_window_id id)

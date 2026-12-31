@@ -19,7 +19,7 @@ warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-ar
 san=("-fsanitize=address,undefined" -fno-sanitize-recover=all)
 bench_flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
              -Wstrict-prototypes -Wmissing-prototypes)
-rename=(-Drealloc=ws_test_realloc)
+rename=(-Drealloc=ws_test_realloc -Dmalloc=ws_test_malloc)
 # The switch to the plain kernels is only in the objects of this suite.
 hooks=('-DWS_WORK(n)=ws_test_work(n)' -DWS_COMPOSITE_TEST)
 
@@ -35,23 +35,25 @@ compile_lib() {
         -c "$srv/ws_composite.c" -o "$dir/ws_composite_hooked.o"
     "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_region.c" \
         -o "$dir/ws_region.o"
+    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_cover.c" \
+        -o "$dir/ws_cover.o"
 }
 
 "$clang_bin" "${bench_flags[@]}" -I"$srv" "$here/bench.c" "$srv/ws_composite.c" \
-    "$srv/ws_region.c" -o "$out/bench/bench"
+    "$srv/ws_region.c" "$srv/ws_cover.c" -o "$out/bench/bench"
 "$out/bench/bench"
 
 compile_lib "$clang_bin" "$out/clang"
 "$clang_bin" "${warn[@]}" "${san[@]}" -I"$srv" -c "$here/check.c" \
     -o "$out/clang/check.o"
 "$clang_bin" "${san[@]}" "$out/clang/check.o" "$out/clang/ws_composite_hooked.o" \
-    "$out/clang/ws_region.o" -o "$out/clang/check"
+    "$out/clang/ws_region.o" "$out/clang/ws_cover.o" -o "$out/clang/check"
 
 if command -v gcc-14 >/dev/null 2>&1; then
     compile_lib gcc-14 "$out/gcc14"
     gcc-14 "${warn[@]}" "${san[@]}" -I"$srv" -c "$here/check.c" -o "$out/gcc14/check.o"
     gcc-14 "${san[@]}" "$out/gcc14/check.o" "$out/gcc14/ws_composite_hooked.o" \
-        "$out/gcc14/ws_region.o" -o "$out/gcc14/check"
+        "$out/gcc14/ws_region.o" "$out/gcc14/ws_cover.o" -o "$out/gcc14/check"
     "$out/gcc14/check"
 else
     printf '%s\n' "skylight_composite: PARTIAL SKIP gcc-14: not installed"
@@ -60,14 +62,14 @@ fi
 if "$clang_bin" "${warn[@]}" "${san[@]}" -fsanitize=fuzzer -DWS_LIBFUZZER -I"$srv" \
     -c "$here/check.c" -o "$out/fuzz/check.o" 2>"$out/fuzz/build.log" &&
     "$clang_bin" "${san[@]}" -fsanitize=fuzzer "$out/fuzz/check.o" \
-        "$out/clang/ws_composite.o" "$out/clang/ws_region.o" -o "$out/fuzz/fuzzer" \
+        "$out/clang/ws_composite.o" "$out/clang/ws_region.o" "$out/clang/ws_cover.o" -o "$out/fuzz/fuzzer" \
         2>>"$out/fuzz/build.log"; then
     "$out/fuzz/fuzzer" -max_total_time=2 -seed=1 >"$out/fuzz/run.log" 2>&1
 else
     "$clang_bin" "${warn[@]}" "${san[@]}" -DWS_FUZZ_STANDALONE -I"$srv" \
         -c "$here/check.c" -o "$out/fuzz/loop.o"
     "$clang_bin" "${san[@]}" "$out/fuzz/loop.o" "$out/clang/ws_composite.o" \
-        "$out/clang/ws_region.o" -o "$out/fuzz/loop"
+        "$out/clang/ws_region.o" "$out/clang/ws_cover.o" -o "$out/fuzz/loop"
     "$out/fuzz/loop" >"$out/fuzz/run.log" 2>&1
 fi
 

@@ -8,8 +8,9 @@
 //     answer and a commit take theirs when the message is read, a notice lies in its window,
 //     surface or client. So nothing can be lost for want of memory, and what a client that does
 //     not read can make the server hold is bounded by what it may have;
-//   - a call that changes the windows ends in scene_settle, which hands on everything the scene
-//     has to report. Nothing else reads those reports;
+//   - a call that changes the windows ends in scene_settle, which hands on what the scene has to
+//     report. Which windows are seen depends on everybody's, so that is found once a frame and
+//     not at every commit (visibility_settle). Whatever changes it makes a frame due;
 //   - what could not be done for want of memory, and has nobody to be told, is done by a later
 //     call (catch_up).
 
@@ -100,6 +101,9 @@ struct window {
     ws_window_id id; // the table's key
     bool visible;
     struct notice visibility;
+    // A bit for each display, by its place: what was left out of its last frame (ADR-595).
+    uint16_t contents_left_out;
+    uint16_t shadow_left_out;
 };
 
 struct surface {
@@ -524,8 +528,21 @@ static struct client *client_find(const struct ws_server *s, ws_client_id id)
     return ws_table_find(&s->clients, id);
 }
 
-// Hands on what the scene has to report. True when the main display must be drawn again. `moved`:
-// the pointer may now be over another window.
+static void visibility_settle(struct ws_server *s)
+{
+    ws_scene_update_visibility(s->scene);
+    ws_window_id id;
+    bool visible;
+    while (ws_scene_next_visibility(s->scene, &id, &visible)) {
+        struct client *c = client_find(s, ws_scene_find(s->scene, id)->client);
+        struct window *window = ws_table_find(&c->windows, id);
+        window->visible = visible;
+        notice_post(s, c, &window->visibility);
+    }
+}
+
+// Hands on what else the scene has to report. True when the main display must be drawn again.
+// `moved`: the pointer may now be over another window.
 static bool scene_settle(struct ws_server *s, bool moved, uint64_t now)
 {
     ws_client_id id;
@@ -534,14 +551,6 @@ static bool scene_settle(struct ws_server *s, bool moved, uint64_t now)
         struct client *c = client_find(s, id);
         struct surface *surface = ws_table_find(&c->surfaces, number);
         surface_dropped(s, c, surface, &surface->shown);
-    }
-    ws_window_id window_id;
-    bool visible;
-    while (ws_scene_next_visibility(s->scene, &window_id, &visible)) {
-        struct client *c = client_find(s, ws_scene_find(s->scene, window_id)->client);
-        struct window *window = ws_table_find(&c->windows, window_id);
-        window->visible = visible;
-        notice_post(s, c, &window->visibility);
     }
     bool main_display = false;
     if (ws_scene_take_damage(s->scene, &s->damage) == WS_OK) {
@@ -1439,6 +1448,7 @@ enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_
     if (!same_main)
         commits_move(server, now);
     scene_settle(server, false, now);
+    visibility_settle(server); // without a display no frame will do it
     catch_up(server, now);
     flush(server);
     return WS_OK;
@@ -1486,50 +1496,92 @@ uint64_t ws_server_wake_time(const struct ws_server *server)
 
 // ---- drawing ----
 
-// The layers of one window for this display, of which `program` pays for the see-through ones.
-// None, and *left_out, when it has no room for them any more.
-static size_t window_layers(struct ws_server *s, const struct ws_screen *screen,
-                            const struct ws_window *window, struct ws_layer *out, bool *left_out)
-{
-    if (window->surface == 0 || ws_rect_empty(window->bounds))
-        return 0;
-    size_t count = 0;
-    const struct client *c = client_find(s, window->client);
-    if (window->visible &&
-        !ws_rect_empty(ws_rect_intersect(window->bounds, screen->display.bounds))) {
-        const struct surface *surface = ws_table_find(&c->surfaces, window->surface);
-        out[count++] = (struct ws_layer){window->bounds, surface->image, window->alpha,
-                                         (window->flags & WS_WINDOW_OPAQUE) != 0};
-    }
-    // Not only for a window that is seen: its shadow reaches further than itself.
-    if ((window->flags & WS_WINDOW_SHADOW) != 0)
-        count += ws_shadow_layers(&screen->shadow, window->bounds, window->alpha, &out[count]);
+_Static_assert(WS_DISPLAYS_MAX <= 16, "window.contents_left_out has a bit for each display");
 
+// Whether the program has room for these layers in this frame; then they take it.
+static bool glass_take(struct ws_server *s, const struct ws_screen *screen, struct program *program,
+                       const struct ws_layer *layers, size_t count)
+{
+    const struct ws_rect display = screen->display.bounds;
     uint64_t glass = 0;
     for (size_t i = 0; i < count; i++) {
-        struct ws_rect part = ws_rect_intersect(out[i].bounds, screen->display.bounds);
-        if (!ws_rect_empty(part) && !(out[i].opaque && out[i].alpha >= 1.0f))
+        struct ws_rect part = ws_rect_intersect(layers[i].bounds, display);
+        if (!ws_rect_empty(part) && !(layers[i].opaque && layers[i].alpha >= 1.0f))
             glass += (uint64_t)part.width * (uint64_t)part.height;
     }
-    struct program *program = c->program;
     if (program->glass_built != s->layers_built) {
         program->glass_built = s->layers_built;
         program->glass = 0;
     }
-    const struct ws_rect display = screen->display.bounds;
     uint64_t most = (uint64_t)display.width * (uint64_t)display.height * WS_SERVER_GLASS_MAX;
-    if (glass > most - program->glass) {
-        *left_out = true;
-        return 0;
-    }
+    if (glass > most - program->glass)
+        return false;
     program->glass += glass;
-    return count;
+    return true;
+}
+
+// True when it was the other way in this display's last frame.
+static bool left_out_changed(uint16_t *mask, size_t display, bool left_out)
+{
+    uint16_t before = *mask;
+    *mask = (uint16_t)((before & ~(1u << display)) | (unsigned)left_out << display);
+    return *mask != before;
+}
+
+// The layers of one window for this display that draw something, without those that its program has
+// no room for. A window whose contents are left out has no shadow either.
+static size_t window_layers(struct ws_server *s, size_t display, const struct ws_window *window,
+                            struct ws_layer *out)
+{
+    struct ws_screen *screen = &s->screens[display];
+    if (window->surface == 0 || ws_rect_empty(window->bounds))
+        return 0;
+    const struct client *c = client_find(s, window->client);
+    size_t contents = 0;
+    if (window->visible &&
+        !ws_rect_empty(ws_rect_intersect(window->bounds, screen->display.bounds))) {
+        const struct surface *surface = ws_table_find(&c->surfaces, window->surface);
+        out[0] = (struct ws_layer){window->bounds, surface->image, window->alpha,
+                                   (window->flags & WS_WINDOW_OPAQUE) != 0};
+        contents = ws_layer_draws(&out[0]) ? 1 : 0;
+    }
+    bool contents_left_out = !glass_take(s, screen, c->program, out, contents);
+    if (contents_left_out)
+        contents = 0;
+    // Not only for a window that is seen: its shadow reaches further than itself.
+    struct ws_layer *shadow = &out[contents];
+    size_t count = 0;
+    if ((window->flags & WS_WINDOW_SHADOW) != 0) {
+        size_t all = ws_shadow_layers(&screen->shadow, window->bounds, window->alpha, shadow);
+        for (size_t i = 0; i < all; i++) {
+            if (ws_layer_draws(&shadow[i]))
+                shadow[count++] = shadow[i];
+        }
+    }
+    bool shadow_left_out =
+        count > 0 && (contents_left_out || !glass_take(s, screen, c->program, shadow, count));
+    if (shadow_left_out)
+        count = 0;
+
+    // A window in front that took room or gave it back changes this one far from any damage. What
+    // the window itself changed is in the damage already.
+    struct window *known = ws_table_find(&c->windows, window->id);
+    struct ws_rect place = window->bounds;
+    if (left_out_changed(&known->contents_left_out, display, contents_left_out))
+        ws_screen_frame_damage(screen, place);
+    if (left_out_changed(&known->shadow_left_out, display, shadow_left_out)) {
+        place = (struct ws_rect){place.x - WS_SHADOW_MARGIN, place.y - WS_SHADOW_MARGIN,
+                                 place.width + 2 * WS_SHADOW_MARGIN,
+                                 place.height + 2 * WS_SHADOW_MARGIN};
+        ws_screen_frame_damage(screen, place);
+    }
+    return contents + count;
 }
 
 // Front to back into s->layers.
-static enum ws_status layers_build(struct ws_server *s, const struct ws_screen *screen,
-                                   size_t *count, bool *left_out)
+static enum ws_status layers_build(struct ws_server *s, size_t display, size_t *count)
 {
+    const struct ws_screen *screen = &s->screens[display];
     s->layers_built++;
     view_refresh(s);
     size_t most = 1 + s->view_count * (1 + WS_SHADOW_LAYERS);
@@ -1549,19 +1601,26 @@ static enum ws_status layers_build(struct ws_server *s, const struct ws_screen *
             (struct ws_layer){s->cursor_place, own ? c->cursor_surface->image : arrow, 1.0f, false};
     }
     for (size_t i = 0; i < s->view_count; i++)
-        n += window_layers(s, screen, s->front[i], &s->layers[n], left_out);
+        n += window_layers(s, display, s->front[i], &s->layers[n]);
     *count = n;
     return WS_OK;
 }
 
-static enum ws_status screen_compose(struct ws_server *s, struct ws_screen *screen, uint64_t now)
+static void frame_pause(void *context)
 {
+    const struct ws_server *s = context;
+    s->host.during_frame(s->host.context);
+}
+
+static enum ws_status screen_compose(struct ws_server *s, size_t display, uint64_t now)
+{
+    struct ws_screen *screen = &s->screens[display];
     uint64_t frame = ws_screen_frame_due(screen, now);
     if (frame == 0)
         return WS_OK;
+    visibility_settle(s);
     size_t count = 0;
-    bool left_out = false;
-    enum ws_status status = layers_build(s, screen, &count, &left_out);
+    enum ws_status status = layers_build(s, display, &count);
     struct ws_image target = {0};
     uint32_t age = 0;
     uint32_t id = screen->display.id;
@@ -1569,13 +1628,11 @@ static enum ws_status screen_compose(struct ws_server *s, struct ws_screen *scre
         ws_screen_frame_failed(screen, now);
         return status;
     }
-    // Which windows are left out can change anywhere, not only where there is damage.
-    if (left_out || screen->left_out)
-        ws_screen_frame_whole(screen);
-    screen->left_out = left_out;
     const struct ws_region *redraw = ws_screen_redraw(screen, age);
+    const struct ws_composite_pause pause = {frame_pause, s};
     status = ws_composite(&target, screen->display.bounds, screen->display.scale, s->layers, count,
-                          redraw, s->config.background, NULL);
+                          redraw, s->config.background, NULL,
+                          s->host.during_frame == NULL ? NULL : &pause);
     if (status != WS_OK) {
         const struct ws_region nothing = {0};
         s->host.end_frame(s->host.context, id, 0, &nothing);
@@ -1596,7 +1653,7 @@ enum ws_status ws_server_compose(struct ws_server *server, uint64_t now)
     enum ws_status first = WS_OK;
     catch_up(server, now);
     for (size_t i = 0; i < server->screen_count; i++) {
-        enum ws_status status = screen_compose(server, &server->screens[i], now);
+        enum ws_status status = screen_compose(server, i, now);
         if (first == WS_OK)
             first = status;
     }

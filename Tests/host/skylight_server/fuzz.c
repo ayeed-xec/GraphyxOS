@@ -247,6 +247,14 @@ static void input_some(struct reader *in)
         pointer_note(input.x, input.y);
 }
 
+static struct reader *during_reader;
+
+static void during_some(void)
+{
+    if (next(during_reader, 4) == 1)
+        input_some(during_reader);
+}
+
 static void step(struct reader *in)
 {
     uint32_t at = next(in, CLIENTS);
@@ -304,9 +312,12 @@ static void session(const uint8_t *bytes, size_t length)
     machine_start(EPOCH);
     M.map_limit = 1u << 20;
     M.witness = peer_ready(1);
+    during_reader = &in;
+    M.during = during_some;
     for (int i = 0; i < STEPS_MAX && in.length > 0; i++)
         step(&in);
     alloc_countdown = -1;
+    M.during = NULL;
     M.buffers_busy = 0;
     for (size_t i = 0; i < CLIENTS; i++) {
         if (alive(clients[i]) && clients[i]->told)

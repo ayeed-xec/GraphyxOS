@@ -51,7 +51,8 @@ attach.
    ws_client      commits, restart           ws_server     joins the parts below
    ws_wire        bytes            <------>  ws_wire       bytes
    transport      Mach messages              transport     Mach messages, death notices
-                                             ws_scene      windows, order, damage, cover
+                                             ws_scene      windows, order, damage
+                                             ws_cover      what of them is seen
    pixels in IOSurface  - - - port - - ->    ws_composite  layers into a display buffer
                                              ws_shadow     shadow pictures
                                              ws_router     input to clients, queues
@@ -70,8 +71,9 @@ attach.
 - `ws_screen` is what the server keeps for one display: its pacer, the damage it owes, and what
   the last frames drew. `ws_table.h` has the table by number and the list that both halves use.
 - Dependencies go one way: `ws_types` <- `ws_wire`, `ws_region`, `ws_router`, `ws_pacer`;
-  `ws_region` <- `ws_scene`, `ws_composite`; `ws_composite` <- `ws_shadow`; `ws_router` <-
-  `ws_hid`; `ws_pacer`, `ws_region`, `ws_shadow` <- `ws_screen`; all of them <- `ws_server`. The client half
+  `ws_region` <- `ws_cover` <- `ws_scene`, `ws_composite`; `ws_composite` <- `ws_shadow`;
+  `ws_router` <- `ws_hid`; `ws_pacer`, `ws_region`, `ws_shadow` <- `ws_screen`; all of them <-
+  `ws_server`. The client half
   uses only `ws_types`, `ws_wire` and `ws_table`.
   No file under `shared/`, `server/` or `client/` includes a system header beyond C11's.
 
@@ -81,7 +83,12 @@ The server's logic runs on one thread. There is one writer and so no lock, and e
 events can be replayed in a test. The transport and the display have threads of their own only
 where the kernel makes them wait, and they hand work to the one thread. If composing ever
 takes more than the budget, it moves to a second thread with a copy of the layer list; the
-layer list is already a value for that reason.
+layer list is already a value for that reason. Until then the host may hand on input while a frame
+is drawn (`during_frame`), and nothing else.
+
+One message costs up to a few ms, refused or not: 1.3 ms for a refused commit of 1024 changes.
+Nothing in the server limits how many a client sends. So the host takes one message of each client
+in turn, and looks for input and for a frame that is due between any two of them.
 
 ## The scene
 
@@ -105,8 +112,8 @@ display) are two states (claims 17, 18).
   change or a destroy of an off-screen window is silent, and ordering one in dirties what it
   shows then.
 - **Cover.** A window is covered only by windows that say they are opaque, have opacity 1 and
-  have contents. A wrong "covered" would freeze a visible window, so when cover gets too complex
-  to follow (more than 1024 pieces) windows further back cover nothing.
+  have contents. `ws_cover` finds it row by row, exactly, however the windows lie, and once for
+  a frame, because it depends on everybody's windows and a commit must not (ADR-596).
 
 ## Surfaces
 
@@ -152,13 +159,12 @@ client from PRESENTED times and `ws_pacer_divisor`, and stops while a window is 
 is never touched, so cost follows the visible damaged pixels. `ws_server` makes the layer list
 for each display: the pointer's picture, then for each window front to back its surface and
 then its shadow's eight tiles. The software compositor stays as the reference when a GPU
-backend comes: both must give the same picture. In a picture cut into more than 1024 uncovered
-pieces, or planned into more than 2048 pieces for one damage rectangle (see-through layers
-never cut the uncovered region down, so each one would meet every uncovered piece before
-it), it paints over instead of cutting out, which bounds the work: at most 2048 cut pieces
-or one per layer. 4096 crossing windows took 3.1 s before that rule and 68 ms after it (one
-Mac, 1710x1112 at scale 2); 330 opaque 1-point windows in front of 3766 see-through
-1-point columns now plan one piece per layer instead of one per uncovered piece.
+backend comes: both must give the same picture. It cuts
+the picture into pieces, each with the layer that is seen there. When that makes more than 1024
+uncovered pieces, more than 2048 planned for one damage rectangle, or a million comparisons, it
+draws by the row sweep of `ws_cover` instead, which has a bound: rows times layers, and no opaque
+pixel stored twice (ADR-596). While it draws it calls back about once for each million pixels, so
+that input can be taken in between.
 
 Known cost: a window with round corners cannot say it is opaque, so its whole area is blended
 and it covers nothing. The answer, if the benchmark shows it matters, is a flag with an opaque
@@ -267,10 +273,14 @@ at 1 with a new key, and windows of the round before are then not given back.
 - A program can create WS_SERVER_CREATED_WINDOWS_MAX windows in an epoch, counted across its
   connections; reconnecting does not refill the budget (ADR-403).
 - In one frame a program's see-through layers cover at most 16 times the display (ADR-595), so one
-  that piles up glass cannot stop the picture for the others.
+  that piles up glass cannot stop the picture for the others. Opaque windows cost at most the
+  display, however many there are and however they lie (ADR-596).
+- The server limits how many surfaces a client has, not their bytes: 12288 of up to 2 GB each. The
+  host counts the bytes it maps for each program, over all its connections, and refuses
+  the surface that goes past its limit (WS-20).
 - A keystroke goes to the active client alone. There are no event taps.
-- `ws_wire.c`, `ws_scene.c`, `ws_router.c`, `ws_hid.c`, `ws_server.c` and `ws_client.c` each have a
-  fuzzer, and so have two programs joined to the server.
+- `ws_wire.c`, `ws_scene.c` (with `ws_cover.c`), `ws_router.c`, `ws_hid.c`, `ws_server.c` and
+  `ws_client.c` each have a fuzzer, and so have two programs joined to the server.
 
 ## SkyLight's exported functions
 
@@ -331,6 +341,18 @@ for the scene it does in 3.9 ms on the M4. The time between processes is not in 
 the dropped frames of a steady load wait for GRAPHYX itself. At the limits (4096 windows, 12288
 surfaces), `skylight_server`'s benchmark gives: an empty commit 0.005 ms, CREATE_WINDOW 0.003 ms, a
 commit of 1024 changes up to 20 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
+
+One program that lies its windows as badly as it can, on 1710x1112 at scale 2, on the same machine
+with the same benchmark, before ADR-596 and after:
+
+| Case | Before | After |
+|---|---|---|
+| A frame, 68 opaque lines before 4000 opaque windows of the display's size | 76 s | 13 ms |
+| The same before 4000 of nearly its size | 75 s | 17 ms |
+| The same, 60 lines before 4000 of one point | 227 ms | 33 ms |
+| Another program's commit of one change beside those | 34 ms | 0.43 ms |
+| A frame of a program past its share of see-through layers | 318 ms | 313 ms |
+| The pointer moved over them, a frame | 312 ms | 0.09 ms |
 
 The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
 M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):

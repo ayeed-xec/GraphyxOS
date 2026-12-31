@@ -869,6 +869,7 @@ static enum ws_status answer_hello(struct ws_client *c, const struct ws_message 
         record_done(c, &c->hello);
         c->state = WS_CLIENT_REFUSED;
         commits_pay(c, 0);
+        deactivate(c); // nobody else will ever say so
         return WS_OK;
     }
     if (message->type != WS_MSG_WELCOME || message->u.welcome.version != WS_WIRE_VERSION ||

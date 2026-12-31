@@ -108,6 +108,19 @@ static void t_refused(void)
     program_read();
     CHECK(S.commit_count == 0);
     stand_stop();
+    // And an active program is told that it no longer is.
+    stand_ready();
+    CHECK(ws_client_activate(S.client, true) == WS_OK);
+    stand_answer_all();
+    program_read();
+    CHECK(S.told_active);
+    restart();
+    program_read();
+    CHECK(S.told_active); // not yet: the next server may make it active again
+    CHECK(stand_answer(WS_ERR_VERSION));
+    program_read();
+    CHECK(!S.told_active);
+    stand_stop();
 }
 
 // ---- requests ----

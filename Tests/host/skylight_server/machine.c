@@ -526,7 +526,7 @@ static void display_check(const struct machine_display *d, const struct ws_layer
         abort();
     struct ws_image target = {expected, (uint32_t)across, (uint32_t)down, across * 4};
     CHECK(ws_composite(&target, d->display.bounds, d->display.scale, layers, count, &whole,
-                       BACKGROUND, NULL) == WS_OK);
+                       BACKGROUND, NULL, NULL) == WS_OK);
     CHECK(d->last != 0);
     const uint32_t *shown = d->last == 0 ? expected : d->buffers[d->last - 1].pixels;
     size_t different = 0;
@@ -573,43 +573,64 @@ static bool window_seen(const struct ws_window_info *infos, size_t at)
     return false;
 }
 
-static double window_glass(const struct ws_display *display, const struct ws_window_info *infos,
-                           size_t at, const struct ws_shadow *shadow, bool exact)
+// The points that the see-through parts of a window take, of its contents and of its shadow.
+struct glass {
+    double contents;
+    double shadow;
+};
+
+static struct glass window_glass(const struct ws_display *display,
+                                 const struct ws_window_info *infos, size_t at,
+                                 const struct ws_shadow *shadow, bool exact)
 {
     const struct ws_window_info *info = &infos[at];
-    if (contents_of(info->window) == 0 || ws_rect_empty(info->bounds))
-        return 0;
-    double glass = 0;
+    struct glass glass = {0, 0};
+    // What rounds to an alpha of 0 of 255 is not drawn.
+    if (contents_of(info->window) == 0 || ws_rect_empty(info->bounds) || info->alpha * 255 < 0.5)
+        return glass;
     if ((info->alpha < 1 || !(info->flags & WS_WINDOW_OPAQUE)) &&
         (!exact || window_seen(infos, at)))
-        glass += area_of(ws_rect_intersect(info->bounds, display->bounds));
+        glass.contents = area_of(ws_rect_intersect(info->bounds, display->bounds));
     if ((info->flags & WS_WINDOW_SHADOW) != 0) {
         struct ws_layer layers[WS_SHADOW_LAYERS];
         size_t count = ws_shadow_layers(shadow, info->bounds, info->alpha, layers);
         for (size_t i = 0; i < count; i++)
-            glass += area_of(ws_rect_intersect(layers[i].bounds, display->bounds));
+            glass.shadow += area_of(ws_rect_intersect(layers[i].bounds, display->bounds));
     }
     return glass;
 }
 
+struct left_out {
+    bool contents;
+    bool shadow;
+};
+
 // What ws_server_compose says of WS_SERVER_GLASS_MAX, for the window `at` of the list.
-static bool left_out(const struct ws_display *display, const struct ws_window_info *infos,
-                     size_t at, const struct ws_shadow *shadow)
+static struct left_out left_out(const struct ws_display *display,
+                                const struct ws_window_info *infos, size_t at,
+                                const struct ws_shadow *shadow)
 {
     const double most = WS_SERVER_GLASS_MAX * area_of(display->bounds);
+    struct left_out out = {false, false};
     double sum = 0;
-    for (size_t k = 0; k <= at; k++)
-        sum += infos[k].pid == infos[at].pid ? window_glass(display, infos, k, shadow, false) : 0;
+    for (size_t k = 0; k <= at; k++) {
+        if (infos[k].pid != infos[at].pid)
+            continue;
+        struct glass glass = window_glass(display, infos, k, shadow, false);
+        sum += glass.contents + glass.shadow;
+    }
     if (sum <= most)
-        return false;
+        return out;
     // Slow, and only for those that come near it.
     sum = 0;
-    bool out = false;
     for (size_t k = 0; k <= at; k++) {
-        double glass =
-            infos[k].pid == infos[at].pid ? window_glass(display, infos, k, shadow, true) : 0;
-        out = sum + glass > most;
-        sum += out ? 0 : glass;
+        if (infos[k].pid != infos[at].pid)
+            continue;
+        struct glass glass = window_glass(display, infos, k, shadow, true);
+        out.contents = glass.contents > 0 && sum + glass.contents > most;
+        sum += out.contents ? 0 : glass.contents;
+        out.shadow = out.contents || (glass.shadow > 0 && sum + glass.shadow > most);
+        sum += out.shadow ? 0 : glass.shadow;
     }
     return out;
 }
@@ -655,14 +676,13 @@ void picture_check(void)
             uint32_t surface = contents_of(infos[k].window);
             if (surface == 0 || ws_rect_empty(infos[k].bounds))
                 continue;
-            size_t first = n;
-            layers[n++] =
-                (struct ws_layer){infos[k].bounds, image_of(infos[k].client, surface),
-                                  infos[k].alpha, (infos[k].flags & WS_WINDOW_OPAQUE) != 0};
-            if ((infos[k].flags & WS_WINDOW_SHADOW) != 0)
+            struct left_out out = left_out(&M.displays[i].display, infos, k, &shadow);
+            if (!out.contents)
+                layers[n++] =
+                    (struct ws_layer){infos[k].bounds, image_of(infos[k].client, surface),
+                                      infos[k].alpha, (infos[k].flags & WS_WINDOW_OPAQUE) != 0};
+            if ((infos[k].flags & WS_WINDOW_SHADOW) != 0 && !out.shadow)
                 n += ws_shadow_layers(&shadow, infos[k].bounds, infos[k].alpha, &layers[n]);
-            if (left_out(&M.displays[i].display, infos, k, &shadow))
-                n = first;
         }
         display_check(&M.displays[i], layers, n);
         ws_shadow_free(&shadow);
@@ -706,15 +726,27 @@ void refresh(void)
             M.now = wake;
         enum ws_status status = ws_server_compose(M.server, M.now);
         CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
-        // The server never asks to be called for nothing over and over.
+        // The server never asks to be called for nothing over and over. An input that came during
+        // the frame can make another display due at once.
         uint64_t after = ws_server_wake_time(M.server);
-        CHECK(after == 0 || after > wake);
+        CHECK(after == 0 || after > wake || (M.during != NULL && after == wake));
     }
     if (end > M.now)
         M.now = end;
 }
 
 // ---- the server and its clients ----
+
+static void machine_during(void *context)
+{
+    CHECK(context == &M);
+    bool drawing = false;
+    for (size_t i = 0; i < M.display_count; i++)
+        drawing = drawing || M.displays[i].drawing != 0;
+    CHECK(drawing);
+    if (M.during != NULL)
+        M.during();
+}
 
 void machine_config(struct ws_server_config *config, struct ws_server_host *host)
 {
@@ -724,7 +756,7 @@ void machine_config(struct ws_server_config *config, struct ws_server_host *host
     config->budget_ns = 4000000;
     config->seal = seal_bytes;
     *host = (struct ws_server_host){
-        &M, machine_send, machine_map, machine_unmap, machine_begin, machine_end};
+        &M, machine_send, machine_map, machine_unmap, machine_begin, machine_end, machine_during};
 }
 
 void machine_start(uint32_t epoch)

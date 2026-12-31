@@ -32,6 +32,115 @@ static void end(const char *what, int count, double allowed_ms)
     CHECK(each <= allowed_ms * 10);
 }
 
+// Shows windows of the peer in front of all, the last at the front, with its surface 1.
+static ws_window_id bench_windows(struct peer *peer, const struct ws_rect *bounds, int count,
+                                  uint32_t flags)
+{
+    static struct ws_op ops[WS_WIRE_MAX_OPS];
+    ws_window_id id = 0;
+    size_t n = 0;
+    for (int i = 0; i < count; i++) {
+        id = window_new(peer, NULL);
+        ops[n++] = op_bounds(id, bounds[i].x, bounds[i].y, bounds[i].width, bounds[i].height);
+        ops[n++] = op_surface(id, 1, 1, 1);
+        ops[n++] = op_flags(id, flags);
+        ops[n++] = op_order(id, WS_PLACE_ABOVE, 0);
+        if (n == WS_WIRE_MAX_OPS || i == count - 1) {
+            CHECK(commit_ok(peer, ops, n) == WS_OK);
+            n = 0;
+        }
+    }
+    return id;
+}
+
+static struct peer *bench_peer(uint32_t pid, uint32_t pixel)
+{
+    struct peer *peer = peer_ready(pid);
+    CHECK(surface_new(peer, 1, 1, 1, 4) == WS_OK);
+    surface_fill(peer, 1, pixel);
+    return peer;
+}
+
+static void bench_frame(const char *what, double allowed_ms)
+{
+    M.now = ws_server_wake_time(M.server);
+    begin();
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    end(what, 1, allowed_ms);
+}
+
+// Windows of one program that lie as badly as they can, on the first target display.
+static void bench_bad_windows(void)
+{
+    struct ws_display target = {1, {0, 0, 1710, 1112}, 2, 60000};
+    machine_displays(&target, 1, WS_OK);
+    M.buffers_in_turn = true;
+    struct peer *other = bench_peer(30, 0xFF00FF00u);
+    struct ws_op one = {0};
+    for (int kind = 0; kind < 3; kind++) {
+        // Behind the lines: windows of the display's size, some a little smaller so that none
+        // covers it, or tiny ones.
+        static const char *const frames[] = {
+            "a frame, 68 opaque lines before 4000 of the display's size",
+            "a frame, 68 opaque lines before 4000 of nearly its size",
+            "a frame, 60 opaque lines before 4000 of one point"};
+        static const char *const commits[] = {"another program's commit of one op beside them",
+                                              "the same beside those of nearly its size",
+                                              "the same beside those of one point"};
+        struct peer *bad = bench_peer(31, 0xFF0000FFu);
+        static struct ws_rect bounds[4068];
+        for (int i = 0; i < 4000; i++) {
+            bounds[i] = target.bounds;
+            if (kind == 1)
+                bounds[i] = (struct ws_rect){i % 7, i % 5, 1703, 1107};
+            if (kind == 2)
+                bounds[i] = (struct ws_rect){i % 30 * 50 + 9, i * 23 % 1112, 1, 1};
+        }
+        // The tiny ones lie behind lines, which leave a little less than 1024 pieces.
+        int lines = kind == 2 ? 30 : 34;
+        for (int i = 0; i < lines; i++) {
+            bounds[4000 + 2 * i] = (struct ws_rect){i * 50 + 9, 0, 1, 1112};
+            bounds[4001 + 2 * i] = (struct ws_rect){0, i * 32 + 9, 1710, 1};
+        }
+        bench_windows(bad, bounds, 4000 + 2 * lines, WS_WINDOW_OPAQUE);
+        const struct ws_rect place = {100, 100, 50, 50};
+        ws_window_id mine = bench_windows(other, &place, 1, WS_WINDOW_OPAQUE);
+        bench_frame(frames[kind], 40);
+        mail_drop();
+        one = op_level(mine, 1);
+        begin();
+        for (int i = 0; i < 100; i++) {
+            one.u.level = 1 + i % 2;
+            CHECK(commit_ok(other, &one, 1) == WS_OK);
+        }
+        end(commits[kind], 100, 1);
+        peer_disconnect(bad);
+        refresh();
+        mail_drop();
+    }
+
+    // Past its share of see-through layers: all of it, and then only a moved pointer.
+    struct peer *glass = bench_peer(32, 0x40102030u);
+    static struct ws_rect full[100];
+    for (int i = 0; i < 100; i++)
+        full[i] = target.bounds;
+    bench_windows(glass, full, 100, 0);
+    bench_frame("a frame of a program past its share of see-through layers", 400);
+    for (int i = 0; i < 8; i++) { // so that every buffer has it
+        pointer(192 + i, 300);
+        refresh();
+    }
+    begin();
+    for (int i = 0; i < 100; i++) {
+        pointer(200 + i, 300);
+        refresh();
+    }
+    end("a frame for the pointer over them", 100, 4);
+    peer_disconnect(glass);
+    refresh();
+    mail_drop();
+}
+
 int main(void)
 {
     machine_start(EPOCH);
@@ -158,6 +267,8 @@ int main(void)
     peer_disconnect(glass);
     refresh();
     mail_drop();
+    bench_bad_windows();
+    machine_displays(&big, 1, WS_OK);
 
     // All the windows one program may make in an epoch, over two connections. Here and not in
     // check.c, because it takes a million messages.

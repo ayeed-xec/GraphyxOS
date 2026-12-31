@@ -26,6 +26,7 @@ static void *test_realloc(void *ptr, size_t size);
 // chosen allocation can fail.
 #define malloc test_malloc
 #define realloc test_realloc
+#include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"
 #undef malloc
@@ -240,8 +241,16 @@ static void expect_order(struct ws_scene *s, const ws_window_id *want, size_t n)
     }
 }
 
-static const struct ws_window *find(const struct ws_scene *s, ws_window_id id)
+// What a frame does: visibility is found, and then its reports are taken.
+static bool next_visibility(struct ws_scene *s, ws_window_id *window, bool *visible)
 {
+    ws_scene_update_visibility(s);
+    return ws_scene_next_visibility(s, window, visible);
+}
+
+static const struct ws_window *find(struct ws_scene *s, ws_window_id id)
+{
+    ws_scene_update_visibility(s);
     const struct ws_window *w = ws_scene_find(s, id);
     CHECK(w != NULL);
     return w;
@@ -689,8 +698,8 @@ static void test_cover_and_visibility(void)
     CHECK(find(s, front)->visible && !find(s, back)->visible);
     ws_window_id w;
     bool v;
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == front && v == true);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == front && v == true);
+    CHECK(!next_visibility(s, &w, &v));
 
     // Partial cover leaves the back window visible.
     ok1(s, 1, op_bounds(front, R(0, 0, 4, 8)));
@@ -721,21 +730,21 @@ static void test_cover_and_visibility(void)
     // Reports: changed and changed back is not reported; on-screen before off-screen,
     // front to back, then the rest by number.
     // Drain what is pending so far.
-    while (ws_scene_next_visibility(s, &w, &v))
+    while (next_visibility(s, &w, &v))
         ;
     ok1(s, 1, op_alpha(front, 0.5f));
     ok1(s, 1, op_alpha(front, 1.0f));
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(!next_visibility(s, &w, &v));
     // On screen and covering back again: front true first (in front), then back false.
     ok1(s, 1, op_bounds(front, R(0, 0, 8, 8)));
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == front && v == true);
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == back && v == false);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == front && v == true);
+    CHECK(next_visibility(s, &w, &v) && w == back && v == false);
+    CHECK(!next_visibility(s, &w, &v));
     // Ordered out: back comes back (on screen first), and front is reported invisible.
     ok1(s, 1, op_order(front, WS_PLACE_OUT, 0));
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == back && v == true);
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == front && v == false);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == back && v == true);
+    CHECK(next_visibility(s, &w, &v) && w == front && v == false);
+    CHECK(!next_visibility(s, &w, &v));
     ws_window_id off2 = new_window(s, 2, R(100, 100, 2, 2));
     (void)off2;
     // Ordered back in front; front changed back to invisible when it left the screen.
@@ -743,21 +752,21 @@ static void test_cover_and_visibility(void)
     ok1(s, 1, op_bounds(front, R(0, 0, 4, 4)));
     ok1(s, 1, op_bounds(front, R(0, 0, 8, 8)));
     CHECK(find(s, front)->visible && !find(s, back)->visible);
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == front && v == true);
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == back && v == false);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == front && v == true);
+    CHECK(next_visibility(s, &w, &v) && w == back && v == false);
+    CHECK(!next_visibility(s, &w, &v));
     // Destroyed windows are never reported.
     ok1(s, 1, op_alpha(front, 0.5f));
     CHECK(find(s, back)->visible);
     ok1(s, 1, op_destroy(front));
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == back && v == true);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == back && v == true);
+    CHECK(!next_visibility(s, &w, &v));
     ws_scene_destroy(s);
 }
 
 static void test_cover_limit(void)
 {
-    // More than 1024 uncovered pieces: windows further back cover nothing.
+    // However many pieces are uncovered, the answer is exact.
     struct ws_rect big = R(0, 0, 3000, 2);
     struct ws_scene *s = make_scene(1, big);
     reset_damage(s);
@@ -779,14 +788,24 @@ static void test_cover_limit(void)
         ok(s, 1, ops, 3);
         CHECK(find(s, strip)->on_screen);
     }
-    // The strips leave 1026 boxes uncovered, so cover and back are past the limit: every
-    // on-screen window on a display counts as visible, which is allowed to be too large.
-    CHECK(find(s, back)->visible);
+    // The strips leave 1026 boxes uncovered.
+    CHECK(!find(s, back)->visible);
     CHECK(find(s, cover)->visible);
+    // Without memory all that is on a display counts as seen, and the next call looks again. A
+    // commit does not look at all.
+    ok1(s, 1, op_level(cover, 0));
+    ok1(s, 1, op_alpha(cover, 0.5f));
+    ok1(s, 1, op_alpha(cover, 1));
+    CHECK(!ws_scene_find(s, back)->visible);
+    for (unsigned long k = 0; k < 2; k++) {
+        alloc_fail_at = alloc_calls + k;
+        ws_scene_update_visibility(s);
+        alloc_fail_at = ~0UL;
+        CHECK(ws_scene_find(s, back)->visible);
+    }
+    CHECK(!find(s, back)->visible);
     ws_scene_destroy(s);
 
-    // Just below the limit the answer is exact: 1022 strips leave 1023 boxes and the
-    // full cover still hides the back window.
     struct ws_scene *t = make_scene(1, big);
     reset_damage(t);
     ws_window_id tb = new_window(t, 1, R(0, 0, 3000, 2));
@@ -827,7 +846,7 @@ static void test_client_gone(void)
     ok1(s, 1, op_destroy(extra1));
     ok1(s, 2, op_destroy(extra2));
     CHECK(!find(s, b)->visible); // A, opaque, covers B
-    while (ws_scene_next_visibility(s, NULL, NULL))
+    while (next_visibility(s, NULL, NULL))
         ;
     reset_damage(s);
 
@@ -858,8 +877,8 @@ static void test_client_gone(void)
     // A's and C's surfaces (11, 13) were not reported.
     ws_window_id w;
     bool v;
-    CHECK(ws_scene_next_visibility(s, &w, &v) && w == b && v == true);
-    CHECK(!ws_scene_next_visibility(s, &w, &v));
+    CHECK(next_visibility(s, &w, &v) && w == b && v == true);
+    CHECK(!next_visibility(s, &w, &v));
 
     // A client that never had anything, and a NULL scene.
     ws_scene_client_gone(s, 99);
@@ -1037,7 +1056,7 @@ static void test_displays(void)
     {
         ws_window_id v0;
         bool vis0;
-        CHECK(ws_scene_next_visibility(s, &v0, &vis0) && v0 == w && vis0 == true);
+        CHECK(next_visibility(s, &v0, &vis0) && v0 == w && vis0 == true);
     }
     reset_damage(s);
     CHECK(ws_scene_set_displays(s, &D1, 1) == WS_OK);
@@ -1050,7 +1069,7 @@ static void test_displays(void)
     expect_damage(s, far);
     ws_window_id v;
     bool vis;
-    CHECK(ws_scene_next_visibility(s, &v, &vis) && v == w && vis == false);
+    CHECK(next_visibility(s, &v, &vis) && v == w && vis == false);
     // Displays taken away: nothing visible, no damage.
     CHECK(ws_scene_set_displays(s, NULL, 0) == WS_OK);
     no_damage(s);
@@ -1067,9 +1086,9 @@ static void test_displays(void)
     struct ws_op to[2] = {op_bounds(w, R(0, 0, 4, 4)), op_order(w, WS_PLACE_ABOVE, 0)};
     ok(s, 1, to, 2);
     // Both now equal as far as the state goes except the pending visibility of w.
-    while (ws_scene_next_visibility(s, NULL, NULL))
+    while (next_visibility(s, NULL, NULL))
         ;
-    while (ws_scene_next_visibility(twin, NULL, NULL))
+    while (next_visibility(twin, NULL, NULL))
         ;
     reset_damage(s);
     reset_damage(twin);
@@ -1097,7 +1116,7 @@ static void test_commit_rules(void)
     ok1(s, 1, op_surface(a, 1, 4, 4, R(0, 0, 0, 0)));
     ok1(s, 1, op_level(b, 5));
     reset_damage(s);
-    while (ws_scene_next_visibility(s, NULL, NULL))
+    while (next_visibility(s, NULL, NULL))
         ;
     ws_client_id cl = 0;
     uint32_t surf = 0;
@@ -1141,7 +1160,7 @@ static void test_commit_rules(void)
     ok1(base, 1, op_level(bb, 5));
     ok1(base, 1, op_order(bb, WS_PLACE_OUT, 0));
     reset_damage(base);
-    while (ws_scene_next_visibility(base, NULL, NULL))
+    while (next_visibility(base, NULL, NULL))
         ;
     while (ws_scene_next_released(base, &cl, &surf))
         ;
@@ -1212,7 +1231,7 @@ static void test_commit_rules(void)
             ok1(twin, 1, op_level(tb, 5));
             ok1(twin, 1, op_order(tb, WS_PLACE_OUT, 0));
             reset_damage(twin);
-            while (ws_scene_next_visibility(twin, NULL, NULL))
+            while (next_visibility(twin, NULL, NULL))
                 ;
             while (ws_scene_next_released(twin, &cl, &surf))
                 ;
@@ -1236,7 +1255,7 @@ static void test_commit_rules(void)
     ok1(t2, 1, op_surface(xa, 1, 4, 4, R(0, 0, 0, 0)));
     ok1(t2, 1, op_level(xb, 5));
     reset_damage(t2);
-    while (ws_scene_next_visibility(t2, NULL, NULL))
+    while (next_visibility(t2, NULL, NULL))
         ;
     while (ws_scene_next_released(t2, &cl, &surf))
         ;
@@ -1247,7 +1266,7 @@ static void test_commit_rules(void)
     ok1(t3, 1, op_surface(ya, 1, 4, 4, R(0, 0, 0, 0)));
     ok1(t3, 1, op_level(yb, 5));
     reset_damage(t3);
-    while (ws_scene_next_visibility(t3, NULL, NULL))
+    while (next_visibility(t3, NULL, NULL))
         ;
     while (ws_scene_next_released(t3, &cl, &surf))
         ;
@@ -1280,7 +1299,7 @@ static void test_alloc_failures(void)
     ok1(probe, 1, op_surface(pa, 1, 4, 4, R(0, 0, 0, 0)));
     ok1(probe, 1, op_surface(pb, 2, 4, 4, R(0, 0, 0, 0)));
     reset_damage(probe);
-    while (ws_scene_next_visibility(probe, NULL, NULL))
+    while (next_visibility(probe, NULL, NULL))
         ;
     while (ws_scene_next_released(probe, NULL, NULL))
         ;
@@ -1486,7 +1505,7 @@ static void test_visibility_drain_work(void)
     size_t reports = 0;
     ws_window_id id = 0;
     bool vis = false;
-    while (ws_scene_next_visibility(s, &id, &vis)) {
+    while (next_visibility(s, &id, &vis)) {
         CHECK(vis);
         if (reports == 0)
             CHECK(id == ids[N - 1]);
@@ -1503,7 +1522,7 @@ static void test_visibility_drain_work(void)
     ok(s, 1, out, 5);
     scene_work = 0;
     reports = 0;
-    while (ws_scene_next_visibility(s, &id, &vis)) {
+    while (next_visibility(s, &id, &vis)) {
         CHECK(!vis);
         CHECK(id == ids[100 + (int)reports]);
         reports++;
@@ -1548,6 +1567,23 @@ static void test_commit_work(void)
     unsigned long long work = scene_work;
     CHECK(work > 0);
     CHECK(work <= (unsigned long long)N * 64);
+
+    // What the 4096 windows cover is no part of it, however they lie.
+    for (int i = 0; i < N; i++)
+        ops[i] = op_flags(ids[i], WS_WINDOW_OPAQUE);
+    ok(s, 1, ops, N);
+    for (int i = 0; i < N; i++)
+        ops[i] = op_surface(ids[i], 1, 1, 1, R(0, 0, 0, 0));
+    ok(s, 1, ops, N);
+    for (int i = 0; i < N; i++)
+        ops[i] = op_bounds(ids[i], i < 100   ? R(i * 2, 0, 1, 200)
+                                   : i < 200 ? R(0, i * 2 - 200, 200, 1)
+                                             : R(1, 1, 198, 198));
+    ok(s, 1, ops, N);
+    scene_work = 0;
+    ok1(s, 2, op_level(other, 8));
+    CHECK(scene_work <= work + work / 4);
+    ok1(s, 2, op_level(other, 7));
 
     // The shown order is highest level first and keeps order among equal levels.
     static const struct ws_window *front[N + 1];

@@ -25,11 +25,11 @@ struct ws_screen {
     struct ws_display display;
     struct ws_pacer pacer;
     struct ws_shadow shadow;                      // for the display's scale
-    struct ws_dirty owed;                         // changed since the last frame
+    struct ws_dirty owed;                         // changed since the last frame was started
+    struct ws_dirty drawing;                      // what belongs to the frame that is started
     struct ws_dirty past[WS_SCREEN_AGE_MAX - 1u]; // changed in the frame before that, and so on
     uint32_t past_count;
     uint64_t last_frame;     // what the last frame was named, or what the first must be later than
-    bool left_out;           // for ws_server: some window is missing in the last frame (ADR-595)
     struct ws_region whole;  // the display, kept so that drawing all of it needs no memory
     struct ws_region redraw; // see ws_screen_redraw
 };
@@ -47,10 +47,10 @@ void ws_screen_damage_all(struct ws_screen *screen, uint64_t now);
 
 // Starts the frame that is due at `now` and returns its name: the refresh it is for, always
 // later than the last one's. 0 when none is due. Then ws_screen_frame_done or
-// ws_screen_frame_failed follows, before any other call that changes the screen.
+// ws_screen_frame_failed follows. What becomes dirty in between is for the frame after it.
 uint64_t ws_screen_frame_due(struct ws_screen *screen, uint64_t now);
-// All of the display belongs to the frame that was started.
-void ws_screen_frame_whole(struct ws_screen *screen);
+// The rectangle belongs to the frame that was started, too.
+void ws_screen_frame_damage(struct ws_screen *screen, struct ws_rect rect);
 // What to draw into a buffer of this age (ws_server.h) so that it shows the present: rectangles
 // that do not overlap, all within the display. Valid until the next call.
 const struct ws_region *ws_screen_redraw(struct ws_screen *screen, uint32_t age);
