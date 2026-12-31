@@ -149,7 +149,11 @@ change with it.
   a model of what each buffer has.
 - `Tests/host/skylight_displays`: `ws_port_displays` with the real server and transport, and devices
   that are played. What a screen shows is compared with a server that draws all of it anew.
-- `Tests/boot/smoke-windowserver-display.sh`: windows of two programs on QEMU's screen, byte by byte.
+- `Tests/boot/smoke-windowserver-display.sh`: windows of two programs on QEMU's screen, byte by byte,
+  with one buffer (`single`, the firmware's framebuffer) and with three (`modes`, virtio-gpu). The
+  server is killed seven times, also while it draws and after a mode was set, and the picture must be
+  there again without a program that draws. Two pictures shown in turn must never be seen mixed. The
+  last server ends by itself and has the rights it began with.
 
 ## Measured
 
@@ -167,3 +171,7 @@ no measurement on hardware yet, and none beside macOS.
 | the server's memory before and after 20 scripts | 388, 388 KiB | 1232, 1264 KiB |
 
 After every script the server has the rights it had before, to the last one.
+
+`Tests/boot/smoke-windowserver-display.sh modes`, on the same kernels: a program that draws the whole
+screen of 1280 x 800 anew for every frame gets 9 of them a second in the emulator, on x86_64 (41 in
+4.4 s) and on arm64 (40 in 4.3 s). The test's own filling of the pattern is part of that time.

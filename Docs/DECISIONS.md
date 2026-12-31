@@ -9764,6 +9764,14 @@ so every order of events runs on a host.
   its message comes. What failed for want of memory is tried again after a second.
 - **A display that sleeps** gets no frames, but the server goes on as if it did, so that no program
   stands still or runs into the limit of its commits. After waking everything is drawn again.
+- **The mode that is on is set once after opening** a driver without buffers to swap. Apple's family
+  has no memory of the screen to give before somebody sets a mode. It keeps the picture.
+- **A mapping belongs to its connection.** The kernel takes the memory away from the address when the
+  connection ends, whatever is there by then. So a buffer goes back with
+  `io_connect_unmap_memory_from_task`, before its mode does, and never with `mach_vm_deallocate`.
+  When the driver let go of it first, the connection is closed, and opened again for the next one.
+- **Setting a mode again can keep the buffers.** The driver says which one is on the screen
+  (`IOFBSwapInfo.onScreen`), and that one is not drawn in.
 - **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
   points of more than one pixel come with the display functions of WS-25.
 - **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
