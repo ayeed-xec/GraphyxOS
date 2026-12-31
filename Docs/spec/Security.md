@@ -247,8 +247,9 @@ our headers and names what else stops each file. The decisions are ADR-640 to AD
 | `SecECKey.m`, OpenPGP | `ccec_rfc6637_wrap_key`, `_unwrap_key`, `_wrap_key_size` and their six descriptions | absent |
 
 **RSA with SHA-384 and SHA-512 works** since CommonCrypto Group C, for PKCS#1 v1.5 and PSS; an earlier
-version of this page said otherwise. The condition of ADR-525 is proven by `libcc_kext_security_rsa`, which
-runs every digest through every interface that Security uses, with OpenSSL on the other side.
+version of this page said otherwise. The condition of ADR-525 is proven by `libcc_kext_rsa_openssl` for whole
+signatures and by `libcc_kext_pad_openssl` for the padding steps that `SecKeyAdaptors.m` calls: both run
+SHA-1, SHA-256, SHA-384 and SHA-512 with OpenSSL on the other side, also at 8192 bits.
 
 **What stays absent.** The compact form of the RFC 6637 wrap (ADR-643). The keychain and SOS files of S9 use
 more names: other `ccder_*` types, `ccwrap_*` descriptions and SIV; they are not part of this list.
@@ -723,7 +724,7 @@ One pull request each. No phase starts before what it needs is on main.
 |---|---|---|---|---|
 | **S1** libDER | Vendored implementation, the five functions, 55 identifiers, strict lengths, fuzzer | nothing | The reader survives hostile input and agrees with the published headers | Revert; nothing links it |
 | **S2** Certificates | Framework with the certificate functions that need no key and no XPC, six kinds of [policy](Security-inventory.md#policies-without-the-basic-checks), no compiled-in certificate, `SecRandomCopyBytes`, error texts; export and missing lists | S1, a libcommonCrypto that builds, with digests and random, its [inventory](#rules-that-hold-for-every-path) | R76 line by line, except the lines that wait for S3 | Revert; the framework goes away |
-| **S3** Signatures | Public `SecKey` for the types below; the certificate functions that need a key | Group C public half, SHA-384/512 with RSA, Foundation F1b | R75 verify lines, the rest of R76, published vectors | Revert; S2 stands |
+| **S3** Signatures | Public `SecKey` for the types below; the certificate functions that need a key | The [cryptography](#cryptography) above, which is there; Foundation F1b | R75 verify lines, the rest of R76, published vectors | Revert; S2 stands |
 | **S4a** Trust data | The resource, its digest and version, the loader with strict types and constraints; no roots in it | S2, its [inventory](#rules-that-hold-for-every-path) | Missing, cut, damaged, unknown or badly constrained data is an error | Revert; nothing reads it |
 | **S4b** Engine | Path builder and policy checks as a library for host tests; `SecAnchorCache.m`, reading our resource; every cut of the inventory; the rule on signatures | S3, S4a, Foundation, **the complete inventory** | Accepted chains of R77; refused ones by RFC 5280; no anchor unless given | Revert; nothing shipped uses it |
 | **S4c** Limits | Deadline, size and work limits measured on real chains; fuzzer | S4b | Worst inputs end in time; 24 hours without a finding | Revert; S4b stands, still not shipped |
@@ -731,12 +732,11 @@ One pull request each. No phase starts before what it needs is on main.
 | **S5b** Protection | Limits per caller, queue, crash record | S5a | Every row of [that table](#denial-of-service) | Revert; still no client |
 | **S5c** SecTrust | The client functions in the framework | S5b | Trust with the program's own anchors, forged and aged results evaluated again, the forbidden names absent | Revert the client; the daemon idles |
 | **S6** Root store | Roots with constraints, distrust list, CT as decided | S5c, who removes a distrusted root, the three [conditions](#trust-data) | Public chains verify at a fixed date; a distrusted key and a broken constraint are refused | Replace by data without roots; public chains are refused |
-| **S7** Modern keys | Create, sign, decrypt, exchange, without storage | Group C private half | R75 | Revert; public keys stand |
+| **S7** Modern keys | Create, sign, decrypt, exchange, without storage | S3; the [cryptography](#cryptography) above, which is there | R75 | Revert; public keys stand |
 | **S8** Revocation | OCSP on libDER, cache, network limits, the revocation policies and options | CFNetwork, S5c, a sandbox, question 6 | Good, revoked, unknown, stale and absent answers from a server of our own | Remove the policies again; requests that ask are refused again |
 | **S9** Keychain | Design only | S5c, S7 | — | — |
 
-S1 can begin at once. S2 needs only parts that are close. Group C is on the critical path of
-everything after S2.
+S1 can begin at once. S2 needs only parts that are close. No phase up to S7 waits for cryptography.
 
 **What S2 leaves for later in `SecCertificate.c`.**
 
