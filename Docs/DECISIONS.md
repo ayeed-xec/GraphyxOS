@@ -9677,7 +9677,10 @@ is not shown.
 
 *An event from outside.* `IOHIDEvent::withBytes` took a type without a layout at any size, so
 the header of the event could be larger than the memory asked for. It refuses such a type now.
-The patch is compiled and not yet run; the host test of the event code comes with ADR-624.
+A program with the entitlement for events can pass one, with `kIOHIDEventServiceUserClientCopyEvent`.
+`smoke-input.sh` does: an event cut at every length, and with every type and odd sizes. The
+kernel survives them and still answers a good one. Without the patch the kernel writes past an
+allocation, which need not show, so this does not prove the patch.
 
 *What it asks of others.*
 
@@ -9720,8 +9723,18 @@ every length and every value of every byte of them, a failing allocation, and a 
 - A device has at most 69,632 elements: one item can name all 65,536 usages of a page, and the
   rest is for everything else (patch 0012).
 
-*Open.* The C++ that makes the elements and reads reports is not in the host suite, so the
-limit of patch 0012 is compiled and not shown by a test.
+- The resolution of a pointer is computed with 64 bits and never divided by zero. A physical
+  range of 2^28 with the exponent 7 is zero in 32 bits, and on x86_64 the division stopped the
+  kernel (patch 0015).
+- The selectors of an array are compared in one pass. Each was compared with every other, up to
+  65,536 of them for one report, with the input lock held. One report of 16,000 selectors took
+  10.5 s in QEMU and takes 8 ms now (patch 0016).
+
+`smoke-input.sh` gives the running kernel a descriptor with every usage of a page, which works,
+one with twice as many, which is refused, the range above, and long arrays.
+
+*Open.* The C++ that makes the elements and reads reports is not in the host suite, and no
+fuzzer runs it.
 
 *Alternative considered.* A parser of our own. It would have to give the same elements for
 every odd descriptor that is sold, and only Apple's parser says what those are.
@@ -9738,8 +9751,27 @@ every odd descriptor that is sold, and only Apple's parser says what those are.
 3. `IOHIDEventDriver`, an `IOHIDEventService`, matches the interface by usage and turns each
    report into events.
 4. A client of `IOHIDEventServiceUserClient` maps a queue and reads the events in the layout of
-   `Docs/spec/iohid.md`. In macOS that is the event system of IOKit.framework inside of the
-   window server; here it is the window server too.
+   `Docs/spec/iohid.md`. Here that is the window server.
+
+Programs reach these classes by five ways. The calls of the first, second and last are in
+`Frameworks/IOKitUser`, Apple's source for them:
+
+| Programming interface | What it opens |
+|---|---|
+| `IOHIDManager`, `IOHIDDevice` | matches `IOHIDDevice` (`IOHIDManager.c`), then loads the plug-in that the `IOCFPlugInTypes` of the device name (`IOHIDDevice.c`); the plug-in opens `IOHIDLibUserClient` |
+| `IOHIDUserDevice` | `IOHIDResource`, type 0 (`IOHIDUserDevice.c`) |
+| the event server | `IOHIDEventServiceUserClient` of each service, and `IOHIDEventSystemUserClient` for events that are posted and not typed |
+| `IOHIDEventSystemClient` | nothing in the kernel: it asks the event server |
+| `NXOpenEventStatus`, `IOHIDPostEvent`, `IOHIDSetParameter` | `IOHIDSystem`, type 1, `IOHIDParamUserClient` (`IOEventStatusAPI.c`, `IOHIDLib.c`) |
+
+Apple's files for the two in the middle, `IOHIDEventSystem*`, are in the release and empty. The
+kernel's side of them is published, the two user clients and their entitlements; that the window
+server is the event server and answers the clients is our design and not shown by a source.
+
+An event that the event server posts comes out of the queue of
+`IOHIDEventSystemUserClient` as an `NXEvent` inside of a vendor event, with the number of the
+process that posted it. The ring in the older shared memory (`EvGlobals`) gets no events in
+this release.
 
 `IOHIDSystem` is beside this way. It holds the parameters (ADR-626), the state of the lock
 keys, the pointer's place and the shared memory of the older programming interface.
@@ -9776,14 +9808,20 @@ request from launchd: launchd would hold an entitlement over kernel extensions.
 | events and the pointer as the server, `IOHIDUserClient` | `com.apple.hid.system.server-access` |
 | a virtual device, `IOHIDResource` | `com.apple.hid.manager.user-access-device`; or `com.apple.developer.hid.virtual.device` |
 | reports of a device, `IOHIDLibUserClient` | root; `com.apple.hid.manager.user-access-privileged` or `-keyboard`; the user at the console, but not for a keyboard, a keypad, a mouse or a touch pad |
-| post an event, move the pointer, set a lock key, `IOHIDParamUserClient` | root |
+| move the pointer, set a lock key, add or change a screen that holds the pointer, `IOHIDParamUserClient` | root |
+| the modifiers that are held, and the answer whether a device is allowed, as a property of `IOHIDSystem` | root; the entitlements of the first and third row |
+| any property of an event service or of an older device, at its registry entry | the same |
+| settings, as a property of `IOHIDSystem`: key repeat, acceleration, a key for another one | every program, as in Apple's code |
+| post an event, `IOHIDParamUserClient` | root, and only while root is logged in at the console: in practice nobody. The event server posts through its own connection |
 
-The entitlements are Apple's and in Apple's code. Two rows are narrower than that code, by patch
-0013. In macOS a program of the user may listen to a keyboard or post an event only after the
-user agreed. Apple's family marks such devices with `RequiresTCCAuthorization`, all but a keypad
-of its own, and leaves the question to others. We have no part that asks. Without the patch every program of the user at
-the console could read each key, passwords too. So the answer is no until there is one that can
-ask; it then replaces the two checks. Root may still listen, as in Apple's code.
+The entitlements are Apple's and in Apple's code. The rows about devices, posting, the
+pointer and the first two about properties are narrower than that code, by patches 0013 and
+0017. In macOS a program of the user may listen to a keyboard or post an event only after
+the user agreed. Apple's family marks such devices with `RequiresTCCAuthorization`, all but
+a keypad of its own, and leaves the question to others. We have no part that asks. Without
+the patch every program of the user at the console could read each key, passwords too. So
+the answer is no until there is one that can ask; it then replaces these checks. Root may
+still listen, as in Apple's code.
 
 A client that was refused gets nothing another way: reports and element values need an open
 client, and a queue made before stays disabled.

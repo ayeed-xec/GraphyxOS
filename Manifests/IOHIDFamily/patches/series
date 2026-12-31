@@ -17,3 +17,6 @@
 0012-the-number-of-elements-has-an-end.patch
 0013-no-listening-or-posting-without-consent.patch
 0014-an-event-keeps-fixed-point.patch
+0015-a-division-has-a-divisor.patch
+0016-a-long-array-takes-one-pass.patch
+0017-only-the-event-server-acts-by-property.patch

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a descriptor whose physical range times ten to its exponent is a multiple of 2^32 made
+#      the divisor zero, and on x86_64 that stops the kernel. The sum has 64 bits now.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1740,8 +1740,8 @@
+ {
+     for (unsigned int i = 0; i < _hierarchElements->getCount(); i++) {
+         IOHIDElementPrivate *element = NULL;
+-        SInt32 logicalDiff = 0;
+-        SInt32 physicalDiff = 0;
++        SInt64 logicalDiff = 0;
++        SInt64 physicalDiff = 0;
+         SInt32 exponent = 0;
+         IOFixed resolution = 0;
+         
+@@ -1757,8 +1757,8 @@
+             continue;
+         }
+         
+-        logicalDiff = element->getLogicalMax() - element->getLogicalMin();
+-        physicalDiff = element->getPhysicalMax() - element->getPhysicalMin();
++        logicalDiff = (SInt64)(SInt32)element->getLogicalMax() - (SInt32)element->getLogicalMin();
++        physicalDiff = (SInt64)(SInt32)element->getPhysicalMax() - (SInt32)element->getPhysicalMin();
+         exponent = element->getUnitExponent() & 0x0F;
+         
+         if (exponent < 8) {
+@@ -1771,7 +1771,10 @@
+             }
+         }
+         
+-        resolution = (logicalDiff / physicalDiff) << 16;
++        if (!physicalDiff) {
++            continue;
++        }
++        resolution = (IOFixed)((logicalDiff / physicalDiff) * 65536);
+         setProperty(kIOHIDPointerResolutionKey, resolution, 32);
+         break;
+     }
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -2240,7 +2240,11 @@
+     SInt64 rangeFactor  = ((physicalRange << 16) / denomExp) * numExp;
+     SInt64 rangeOffset  = ((physicalMin << 16) / denomExp) * numExp;
+ 
+-    returnValue = (IOFixed)(((inValue * rangeFactor) / logicalRange) + rangeOffset);
++    // The product can be the smallest number there is, and that divided by -1 is a trap.
++    SInt64 product      = inValue * rangeFactor;
++    SInt64 quotient     = logicalRange == -1 ? (SInt64)(0 - (UInt64)product) : product / logicalRange;
++
++    returnValue = (IOFixed)(quotient + rangeOffset);
+  
+     return returnValue;
+ }
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -1001,8 +1001,8 @@
+         if ((element->getPhysicalMin() != element->getLogicalMin()) &&
+             (element->getPhysicalMax() != element->getLogicalMax()))
+         {
+-            SInt32 logicalDiff = (element->getLogicalMax() - element->getLogicalMin());
+-            SInt32 physicalDiff = (element->getPhysicalMax() - element->getPhysicalMin());
++            SInt64 logicalDiff = (SInt64)(SInt32)element->getLogicalMax() - (SInt32)element->getLogicalMin();
++            SInt64 physicalDiff = (SInt64)(SInt32)element->getPhysicalMax() - (SInt32)element->getPhysicalMin();
+ 
+             // Since IOFixedDivide truncated fractional part and can't use floating point
+             // within the kernel, have to convert equation when using negative exponents:
+@@ -1026,7 +1026,9 @@
+                     logicalDiff *= 10;
+                 }
+             }
+-            resolution = (logicalDiff / physicalDiff) << 16;
++            if (physicalDiff) {
++                resolution = (IOFixed)((logicalDiff / physicalDiff) * 65536);
++            }
+         }
+     }
+ 

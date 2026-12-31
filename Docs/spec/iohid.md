@@ -57,6 +57,15 @@ keyboard. `Kernel/Extensions/IOHIDFamily` implements it (ADR-622).
    The answer for a program that was never granted anything is 2, `kIOHIDAccessTypeUnknown`,
    for both (S5).
 
+   Our kernel has nobody to ask, so the answer is no for every program that is not root and has
+   no entitlement. ADR-625 has the list of what is closed and to whom.
+
+6. The settings of `IOHIDSystem` have these values on macOS 26.3 (S5), and the constants of S1
+   are the same where it has them: `HIDClickTime` and `HIDInitialKeyRepeat` 500,000,000 ns,
+   `HIDKeyRepeat` 83,333,333 ns, `HIDPointerAcceleration` 45,056 and `HIDScrollAcceleration`
+   20,480 in 16.16, `HIDPointerButtonMode` 2 and `HIDFKeyMode` 0. A user can have changed them on
+   the machine of the probe.
+
 ## Open points
 
 S5 is macOS 26.3. That 26.5 answers the same is not shown.
