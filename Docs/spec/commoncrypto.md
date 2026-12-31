@@ -3,12 +3,12 @@
 
 # libcommonCrypto corecrypto compatibility
 
-Status: 2026-12-30. Scope: `Libraries/libcommonCrypto/lib` against our own
+Status: 2026-12-31. Scope: `Libraries/libcommonCrypto/lib` against our own
 corecrypto (`Kernel/libcc_kext`). No Apple corecrypto source or header was
 consulted; names and signatures below come only from the published
 CommonCrypto callers in this tree and from public standards. The design
 record is ADR-340, amended for the symmetric modes by ADR-341 and for the public-key
-part and the library by ADR-350 to ADR-356, in
+part and the library by ADR-350 to ADR-357, in
 [Docs/DECISIONS.md](../DECISIONS.md); its summary and trade-offs are in
 [Design](#design) below. Groups A, B and C are done.
 
@@ -137,26 +137,51 @@ Request R16 in `Tests/probes/REQUESTS.md` ran on macOS 26.3 (25D125), arm64 and 
 under Rosetta, which agree. Our library prints the same 43 lines, and
 `Tests/host/libcommonCrypto/run.sh` holds it to them. The same on 26.5 is not verified.
 
-Request R50 asks about numbers, DH, EC and RSA. Until it has run, these are our own
-choice (`commoncrypto/publickey` run over our library; the third column has the check):
+Request R50 ran there too, on 2026-12-31. The two architectures agree in all but the
+checksum below. `run.sh` holds our library to the 82 lines that do not depend on the keys
+of a run (`publickey-macos-26.3.txt`); 26.5 is not verified.
+
+| # | Source |
+|---|---|
+| O1 | probe `Tests/probes/commoncrypto/modes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt` |
+| O2 | probe `Tests/probes/commoncrypto/publickey`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261231T112923Z-Mac15,6-25D125-disk.txt` |
+
+| Subject | macOS, and so we | Settled by |
+|---|---|---|
+| Division and remainder by zero | `kCCSuccess`, result 0 | O2 `divide-by-zero`, `modulo-zero` |
+| Power modulo zero, one or an even number | `kCCParamError`, result 0 | O2 `power-zero`, `power-one`, `power-even` |
+| Text of a number, read | Empty and a sign alone refused (`kCCDecodeError`); one `-` or `+` in front; either case; leading zeros; `-0` is 0; no spaces, no `0x` | O2 `number-text` |
+| Text of a number, written | Upper-case hexadecimal, no leading zeros | O2 `number-text` |
+| DH public value | Always 192 bytes | O2 `dh-public` |
+| DH peer value 0 or 1 | -3 and the room left as it was: the import takes it, the computation refuses it | O2 `dh-peer` |
+| EC key components | No leading zero bytes, in the private one either | O2 `ec-components` |
+| Compact export of any key | Accepted, and it reads back | O2 `ec-compact` |
+| RSA private exponent | Modulo lcm(p-1, q-1) | O2 `rsa-exponent` |
+| `CCRSACryptorCrypt` with a larger buffer | Accepted, length set to the modulus | O2 `rsa-crypt` |
+| `CCRSACryptorDecrypt` with a padding it does not know | `kCCSuccess` and no output, as published | O2 `rsa-decrypt-padding` |
+| Import of SubjectPublicKeyInfo and PKCS #8 | The first is read, the second is not | O2 `rsa-containers` |
+| Primes that do not make the modulus | Accepted, the modulus given is not looked at | O2 `rsa-from-data` |
+| Primes that are none | Accepted. The key gives no result with us: the private operation checks it | O2 `rsa-from-data` |
+| RSA key sizes made | 512, 1023 and 1025 bits as well; 8192 is `kCCParamError`, 0 is `kCCDecodeError` | O2 `rsa-generate` |
+| RSA exponents 0 to 3 and 65536 | `kCCDecodeError` | O2 `rsa-generate` |
+| DES checksum of part of a block | Padded with zeros | O2 `checksum` |
+| The library's version | 65535.0.0 | O2 `library-version` |
+
+One answer is not copied. With a key not of 8 bytes the checksum on macOS differs between
+arm64 and x86_64 for the same input, so it is not a function of what the caller gives and may
+come from memory next to it. Ours is 0 and reads nothing.
+
+Request R51 asks what R50 left open. Until it has run these are our own choice:
 
 | Subject | What we do (pending-probe) | Check |
 |---|---|---|
-| Division, remainder and power modulo zero | `kCCParamError`, result 0 | `divide-by-zero`, `modulo-zero`, `power-zero` |
-| Power with an even modulus | Computed | `power-even` |
-| Text of a number: empty, `-1a`, `+1a`, upper case, leading zeros | 0; negative; refused; read; read | `number-text` |
-| `CCBigNumCreateRandom` | At most `top` bits; NULL when `bottom` is above `top` | `number-random` |
-| DH public value and shared secret | The public value always 192 bytes | `dh-public`, `dh-peer` |
-| EC key components | Always the bytes of the field | `ec-components` |
-| Compact export of any key | Accepted, and it reads back | `ec-compact` |
-| RSA private exponent | Modulo lcm(p-1, q-1) | `rsa-exponent` |
-| `CCRSACryptorCrypt` with a larger buffer | Accepted, length set to the modulus | `rsa-crypt` |
-| `CCRSACryptorDecrypt` with a padding it does not know | `kCCSuccess` and no output, as published | `rsa-decrypt-padding` |
-| Import of SubjectPublicKeyInfo and PKCS #8 | The first is read, the second is not | `rsa-containers` |
-| Primes that do not make the modulus | Accepted, the modulus given is not looked at | `rsa-from-data` |
-| Exponents 3 and below, odd sizes, 512 bits | Refused with `kCCDecodeError` | `rsa-generate` |
-| DES checksum of part of a block, keys not of 8 bytes | Padded with zeros; 0 | `checksum` |
-| The library's version | 65535.0.0 | `library-version` |
+| `CCBigNumCreateRandom` | At most `top` bits; `kCCParamError` when `bottom` is above `top` or below 0. R50 stopped at its alarm there: the published loop has no end for such a request, and we do not copy that | `number-random` |
+| `CCBigNumMulMod` and `CCBigNumModI` by zero, and whether a result is set to 0 or was 0 before | As a division: `kCCSuccess`, set to 0 | `no-answer` |
+| Remainder modulo a negative number | `kCCParamError`, result left alone | `no-answer` |
+| DH peer value `p - 1`; `p` and above | -3; -2 | `dh-edge` |
+| Public RSA key with an even modulus | Refused | `rsa-modulus` |
+| Primes of unequal length | Refused from 8 bits on: `CommonRSA.c` has a pair 1 bit apart that is right, and one 8 bits apart that is not | `rsa-lengths` |
+| Smallest RSA key made | 512 bits | `rsa-size` |
 
 ## Public keys
 
@@ -174,7 +199,7 @@ What the published callers and tests fix, read from them before any code was wri
 | Point off the curve, scalar out of range | `kCCInvalidKey` | `CommonEC.c` |
 | Compact EC key | The x coordinate, 32 bytes for P-256 | `CommonEC.c`; draft-jivsov-ecc-compact |
 | DH shared secret | No leading zero bytes | `CommonDH.c` |
-| Text of a number | Lower-case hexadecimal or decimal, no leading zeros | `CommonBigNum.c` in CCRegression |
+| Text of a number | No leading zeros; its test has decimal digits only, so the case of the letters is O2's | `CommonBigNum.c` in CCRegression |
 | `ccz_cmp` | -1, 0 or 1 | the same file |
 
 ## Undefined by public material (not invented)

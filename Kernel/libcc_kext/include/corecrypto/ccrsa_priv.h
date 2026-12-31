@@ -12,16 +12,22 @@
 #include <corecrypto/ccrsa.h>
 
 /*
- * A key pair as FIPS 186-5 A.1.3 makes it: nbits even, from 1024 to 4096, and
- * an odd exponent between 2^16 and 2^256. rng gives the primes, rng_test what
- * testing them needs; they may be the same. The pair has been used once and
- * checked when this returns CCERR_OK.
+ * A key pair as FIPS 186-5 A.1.3 makes it, with an odd exponent between 2^16 and
+ * 2^256. rng gives the primes, rng_test what testing them needs; they may be the
+ * same. The pair has been used once and checked when this returns CCERR_OK.
+ *
+ * nbits is anything from 512 to 4096, as on macOS. The standard has only even
+ * sizes from 2048 on: less than that is weak, 512 bits can be factored at little
+ * cost, and choosing the size is the caller's part.
  */
+#define CCRSA_MIN_GENERATED_BITS 512
 int ccrsa_generate_fips186_key(size_t nbits, ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e,
                                struct ccrng_state *rng, struct ccrng_state *rng_test);
 
 /* A private key from its primes, in either order, and from m, e and d, which
-   takes a random number to find the primes. */
+   takes a random number to find the primes. ccrsa_make_priv()
+   refuses p and q whose lengths are a byte or more apart, but does not look whether
+   they are prime: a key of others gives CCERR_INTEGRITY when it is used. */
 int ccrsa_make_priv(ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e, size_t p_nbytes,
                     const uint8_t *p, size_t q_nbytes, const uint8_t *q);
 int ccrsa_recover_priv(ccrsa_full_ctx_t fk, size_t m_nbytes, const uint8_t *m, size_t e_nbytes,

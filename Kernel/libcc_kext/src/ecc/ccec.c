@@ -149,17 +149,19 @@ int ccec_make_pub(size_t nbits, size_t x_len, const uint8_t *x, size_t y_len, co
     return import_xy(cp, key, xy);
 }
 
-/* One number of a key, if there is room for it. */
+/* One number of a key without leading zero bytes, as macOS gives it: so its length is
+   shown, of the private one too. */
 static int write_component(ccec_const_cp_t cp, const cc_unit *number, uint8_t *out, size_t *out_len)
 {
-    const size_t bytes = curve_bytes(cp);
+    size_t bytes = ccn_write_uint_size(curve_n(cp), number);
+    const int fits = bytes <= *out_len;
 
-    if (*out_len < bytes) {
-        *out_len = bytes;
+    cc_declassify(sizeof(bytes), &bytes);
+    *out_len = bytes;
+    if (!fits) {
         return CCERR_BUFFER_TOO_SMALL;
     }
-    *out_len = bytes;
-    ccn_write_uint_padded(curve_n(cp), number, bytes, out);
+    ccn_write_uint(curve_n(cp), number, bytes, out);
     return CCERR_OK;
 }
 

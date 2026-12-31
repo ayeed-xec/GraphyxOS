@@ -201,12 +201,29 @@ static int same_but_d(EVP_PKEY *key, ccrsa_full_ctx_t fk, ccrsa_full_ctx_t other
 
 /* ---- the same key on both sides ----------------------------------------- */
 
+/* Changes the last byte of an odd number, which stays odd. 256 is 1 modulo 3. */
+static void make_multiple_of_3(size_t size, uint8_t *bytes)
+{
+    unsigned sum = 0;
+
+    for (size_t i = 0; i < size; i++) {
+        sum += bytes[i];
+    }
+    while (sum % 3 != 0) {
+        const uint8_t last = bytes[size - 1];
+
+        bytes[size - 1] = (uint8_t)(last + 2);
+        sum = sum - last + bytes[size - 1];
+    }
+}
+
 static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
 {
     uint8_t *der = NULL;
     uint8_t mine[4096];
     uint8_t m[MAX], e[MAX], d[MAX], p[MAX], q[MAX];
     uint8_t out[4][MAX];
+    cc_unit three[CCZP_MAX_N];
     size_t len[4] = {MAX, MAX, MAX, MAX};
     size_t nm = number(key, OSSL_PKEY_PARAM_RSA_N, m);
     size_t ne = number(key, OSSL_PKEY_PARAM_RSA_E, e);
@@ -243,6 +260,13 @@ static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
     p[np - 1] ^= 1;
     ccrsa_ctx_n(other) = ccn_nof_size(nm);
     CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) != 0);
+    p[np - 1] ^= 1;
+    /* An odd p that is no prime is taken, and the key fails when it is used. */
+    make_multiple_of_3(np, p);
+    ccrsa_ctx_n(other) = ccn_nof_size(nm);
+    CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) == 0);
+    ccn_seti(ccrsa_ctx_n(other), three, 3);
+    CHECK(ccrsa_priv_crypt(other, three, three) == CCERR_INTEGRITY);
     free(other);
     other = new_full(MAX); /* more room than the key needs, as in the kernel */
     CHECK(ccrsa_recover_priv(other, nm, m, ne, e, nd, d, rng) == 0);
@@ -820,7 +844,7 @@ static void from_library(size_t bits, size_t e_len, const uint8_t *e, int all)
     now_bits = bits;
     CHECK(ccrsa_generate_fips186_key(bits, fk, e_len, e, rng, rng) == 0);
     CHECK(ccrsa_pubkeylength(ccrsa_ctx_public(fk)) == bits);
-    CHECK(cczp_bitlen(ccrsa_ctx_private_zp(fk)) == bits / 2 &&
+    CHECK(cczp_bitlen(ccrsa_ctx_private_zp(fk)) == bits - bits / 2 &&
           cczp_bitlen(ccrsa_ctx_private_zq(fk)) == bits / 2);
     size = ccrsa_export_priv_size(fk);
     MUST(size <= sizeof(der) && ccrsa_export_priv(fk, size, der) == 0);
@@ -846,8 +870,8 @@ static void check_generator_refusals(void)
     ccrsa_full_ctx_t fk = new_full(MAX);
 
     now_bits = 0;
-    CHECK(ccrsa_generate_fips186_key(1022, fk, 3, f4, rng, rng) != 0);
-    CHECK(ccrsa_generate_fips186_key(1025, fk, 3, f4, rng, rng) != 0);
+    CHECK(ccrsa_generate_fips186_key(511, fk, 3, f4, rng, rng) != 0);
+    CHECK(ccrsa_generate_fips186_key(4097, fk, 3, f4, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(4098, fk, 3, f4, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 3, even, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 2, small, rng, rng) != 0);
@@ -881,8 +905,9 @@ int main(int argc, char **argv)
         const uint8_t *e;
         int all;
     } ours[] = {
-        {4096, 3, f4, 0}, {3072, 3, f4, 0},    {2048, 3, f4, 1},
-        {1026, 3, f4, 1}, {1090, 32, wide, 1}, {1024, 3, f4, 1},
+        {4096, 3, f4, 0},    {3072, 3, f4, 0}, {2048, 3, f4, 1}, {1026, 3, f4, 1},
+        {1090, 32, wide, 1}, {1024, 3, f4, 1}, {512, 3, f4, 1},  {513, 3, f4, 1},
+        {767, 3, f4, 1},     {1023, 3, f4, 1}, {1025, 3, f4, 1}, {2049, 3, f4, 0},
     };
     const int part = argc > 2 ? atoi(argv[1]) : 0;
     const int parts = argc > 2 ? atoi(argv[2]) : 1;

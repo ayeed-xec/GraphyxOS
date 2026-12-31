@@ -7690,6 +7690,38 @@ value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
 *Riskiest assumption.* That no member of libSystem below it needs it at start-up. Checked by
 linking, and by booting both architectures.
 
+### ADR-357 — CommonCrypto answers as macOS 26.3 does, weak keys included
+
+*Context.* Request R50 ran on macOS 26.3. Eight of our choices in ADR-351, ADR-353, ADR-354
+and ADR-355 were different from what it shows. A program written for macOS depends on the
+status it gets, so parity decides, and each difference was changed in the library itself.
+
+*Decision.*
+
+- Numbers: a power needs an odd modulus above 1, a division by zero is a success with the
+  result 0, hexadecimal is written in capitals, a `+` is read and no digits are refused. This
+  replaces the powers to an even modulus of ADR-351, whose time showed the exponent.
+- EC components have no leading zero bytes. The length of a private scalar shows with it, once
+  in 256 keys and only to who asks for the scalar.
+- RSA keys are made from 512 to 4096 bits, odd sizes included: `p` then has one bit more than
+  `q`. **512 bits is weak**: such a key can be factored at small cost, and 1024 bits is below
+  what SP 800-131A allows. We match macOS because a program that asks for one gets it there;
+  the choice is the caller's, and `ccrsa_priv.h` says so. Sizes that FIPS 186-5 has are made
+  as ADR-353 says, unchanged.
+- `ccrsa_make_priv()` no longer tests whether `p` and `q` are prime, since macOS takes a `p`
+  with a changed bit. No key leaks by it: the private operation raises its result to the
+  public exponent and compares before it lets it go, so such a key gives `CCERR_INTEGRITY`.
+  Lengths a byte or more apart are refused, as Apple's `CommonRSA.c` needs.
+- A DH peer value of 0, 1 or `p - 1` is refused where the secret is computed and no longer
+  where it is read. No caller gets a secret from it, and only the status differs.
+
+*Not copied.* `CCBigNumCreateRandom` for more significant bits than the number has, where the
+published loop has no end: ours is an error. The DES checksum with a key not of 8 bytes, whose
+answer on macOS differs between the architectures: ours is 0.
+
+*Alternative considered.* Refusing 512-bit keys as before: safer for a new program, but an old
+one that makes them would fail here only.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family

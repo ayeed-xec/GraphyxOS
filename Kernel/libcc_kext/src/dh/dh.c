@@ -86,7 +86,6 @@ void ccdh_export_pub(ccdh_pub_ctx_t key, void *out)
 
 int ccdh_import_pub(ccdh_const_gp_t gp, size_t in_len, const uint8_t *in, ccdh_pub_ctx_t key)
 {
-    cc_unit bound[CCZP_MAX_N];
     cc_size n;
 
     if (gp == NULL || key == NULL || in == NULL) {
@@ -99,7 +98,7 @@ int ccdh_import_pub(ccdh_const_gp_t gp, size_t in_len, const uint8_t *in, ccdh_p
     }
     key->gp = gp;
     if (ccn_read_uint(n, ccdh_ctx_y(key), in_len, in) != 0 ||
-        in_range(gp, ccdh_ctx_y(key), bound) == 0) {
+        ccn_cmp(n, ccdh_ctx_y(key), cczp_prime(&gp->zp)) >= 0) {
         ccn_clear(n, ccdh_ctx_y(key));
         return CCERR_PARAMETER;
     }
