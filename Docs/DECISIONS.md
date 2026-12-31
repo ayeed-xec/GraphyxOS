@@ -9097,9 +9097,10 @@ time-outs add up. Leaving it all to `reboot(2)` gives every process 3 seconds an
 
 **Accepted.** xnu tracks for each process whether it is busy and has `proc_terminate`, which looks and sends
 the signal in one step. A count in launchd would need a message for each change and would be late:
-a job could be killed right after it had said that it was busy.
+a job could be killed right after it had said that it was busy. The tracking does not outlive an exec, so
+launchd turns it on while the program is still stopped before its first instruction.
 
 ### ADR-433 — Each run of a job has a resource coalition, and its exit is read before it is reaped
 
 **Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
-uses is counted together. The kernel's reason for an exit is gone once the process is reaped.
+uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.

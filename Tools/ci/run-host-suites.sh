@@ -8,7 +8,7 @@
 # Tests/host/apfs_codec/, Tests/host/mkapfs/,
 # Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/ and
 # Tests/host/libxpc_plist/, Tests/host/launchd/, Tests/host/launchd_bundle/,
-# Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_rules/,
+# Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_exits/, Tests/host/launchd_rules/,
 # Tests/host/launchd_sockets/, Tests/host/launchd_state/, Tests/host/launchd_watch/,
 # Tests/host/launchctl/, Tests/host/shutdown_cmds/ and Tests/host/foundation_decimal/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
@@ -87,7 +87,7 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	"$root"/Tests/host/libxpc_behaviour/ \
 	"$root"/Tests/host/libxpc_plist/ "$root"/Tests/host/launchd/ \
 	"$root"/Tests/host/launchd_bundle/ "$root"/Tests/host/launchd_calendar/ \
-	"$root"/Tests/host/launchd_control/ \
+	"$root"/Tests/host/launchd_control/ "$root"/Tests/host/launchd_exits/ \
 	"$root"/Tests/host/launchd_rules/ "$root"/Tests/host/launchd_sockets/ \
 	"$root"/Tests/host/launchd_state/ "$root"/Tests/host/launchd_watch/ \
 	"$root"/Tests/host/launchctl/ "$root"/Tests/host/shutdown_cmds/ \

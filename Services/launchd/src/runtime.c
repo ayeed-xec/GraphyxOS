@@ -143,6 +143,7 @@ static void free_service(struct runtime *rt, struct service *svc)
     demand_unload(rt, svc);
     sockets_close(rt, svc);
     activity_service_gone(rt, svc);
+    coalition_end(rt, svc, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     timer_disarm(&rt->timers, &svc->timer);
     set_queue(svc, NULL);
     if (usage != NULL) {
@@ -705,6 +706,7 @@ void runtime_free(struct runtime *rt)
         demand_unload(rt, s);
         sockets_close(rt, s);
         activity_service_gone(rt, s);
+        coalition_end(rt, s, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     }
     demand_free(rt);
     sockets_free(rt);

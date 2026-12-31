@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -62,12 +63,30 @@ struct model {
     uid_t uids[3]; /* real, effective and saved, when the program starts */
     gid_t gids[3];
     short flags;
+    unsigned policies; /* one bit for each scope whose disk policy is IOPOL_THROTTLE */
+    int policy_error;
+    uid_t policy_user;
     unsigned inherited;
     int leaked;                 /* a descriptor that is not closed on exec, or -1 */
     struct rename swaps[SWAPS]; /* by another process, at each of these moments */
 };
 
 static struct model *model;
+
+int setiopolicy_np(int type, int scope, int policy)
+{
+    if (model->policy_error != 0) {
+        errno = model->policy_error;
+        return -1;
+    }
+    if (type != IOPOL_TYPE_DISK || policy != IOPOL_THROTTLE) {
+        errno = EINVAL;
+        return -1;
+    }
+    model->policies |= 1u << scope;
+    model->policy_user = geteuid();
+    return 0;
+}
 
 static void swap_now(int moment)
 {
@@ -807,6 +826,7 @@ static void test_jobs(void)
     CHECK(reported(&result, "env A=1"));
     CHECK_INT(count_of(&result, "env "), 2);
     CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
+    CHECK_INT(model->policies, 0);
     CHECK_INT(model->inherited, 0);
     CHECK_INT(model->sessions_made, 0);
 
@@ -837,6 +857,49 @@ static void test_jobs(void)
     spec.program = "/nonexistent/job";
     run(&spec, &result);
     FAILS(&result, JOBWIRE_STEP_EXEC, ENOENT);
+}
+
+/* What is asked for the program and not for xpcproxy: its reads and writes, and a stop. */
+static void test_before_the_program(void)
+{
+    static const char *const envp[] = {NULL};
+    const char *argv[] = {"worker", NULL};
+    char program[TREE_PATH_MAX];
+    struct jobwire_spec spec;
+    struct result result;
+
+    memset(model, 0, sizeof(*model));
+    snprintf(program, sizeof(program), "%s/job", directory);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = program;
+    spec.argv = argv;
+    spec.envp = envp;
+    spec.user_set = true;
+    spec.uid = CLIENT_UID;
+    spec.start_stopped = true;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_START_SUSPENDED);
+    CHECK_INT(model->policies, 0);
+    spec.start_stopped = false;
+
+    for (unsigned set = 1; set <= 3; set++) {
+        model->policies = 0;
+        spec.low_priority_io = (set & 1) != 0;
+        spec.low_priority_background_io = (set & 2) != 0;
+        run(&spec, &result);
+        RUNS(&result);
+        CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
+        CHECK_INT(model->policies, ((set & 1) != 0 ? 1u << IOPOL_SCOPE_PROCESS : 0) |
+                                       ((set & 2) != 0 ? 1u << IOPOL_SCOPE_DARWIN_BG : 0));
+        CHECK_INT(model->policy_user, CLIENT_UID);
+        model->policy_error = ENOTSUP;
+        model->flags = 0;
+        run(&spec, &result);
+        FAILS(&result, JOBWIRE_STEP_IO, ENOTSUP);
+        CHECK_INT(model->flags, 0);
+        model->policy_error = 0;
+    }
 }
 
 /*
@@ -1015,5 +1078,6 @@ void run_proxy_tests(const char *top, const char *program)
     test_replaced_bundle();
     test_shortage_and_exec();
     test_jobs();
+    test_before_the_program();
     test_user_jobs();
 }

@@ -22,8 +22,7 @@ struct service;
 
 /* Those of ended jobs whose last process is still there. */
 struct coalitions {
-    struct coalition *first;
-    struct coalition **end;
+    struct coalition *all;
     size_t count;
     struct timer timer;
     bool unsupported; /* the kernel said so once: never asked again */
@@ -31,7 +30,7 @@ struct coalitions {
 
 /*
  * Before the spawn: makes one and puts its id into svc->coalition. Without one (no memory,
- * no support) the job runs in launchd's own, id 0, and that is logged once.
+ * no support) the job shares one with others, id 0, and that is logged once.
  */
 void coalition_begin(struct runtime *rt, struct service *svc);
 /* After the process of the job ended, or its spawn failed: closes it and gives it back when

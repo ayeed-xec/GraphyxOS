@@ -14,7 +14,7 @@
  * Setup order (Docs/spec/launchd.md): things that need root first, the user
  * drop last:
  *   RootDirectory, WorkingDirectory, resource limits, Nice, Umask, standard
- *   streams, groups, user, then exec.
+ *   streams, groups, user, the priority of reads and writes, then exec.
  * A failed step writes "JOBFAIL <step> <errno>\n" to the descriptor and exits
  * without running the job. On a successful exec the descriptor is still
  * close-on-exec, so launchd sees EOF and no record: the exit status launchd
@@ -48,6 +48,9 @@
 
 #ifndef POSIX_SPAWN_SETEXEC
 #define POSIX_SPAWN_SETEXEC 0x0040
+#endif
+#ifndef POSIX_SPAWN_START_SUSPENDED
+#define POSIX_SPAWN_START_SUSPENDED 0x0080
 #endif
 
 /* The words of an audit token, as set_security_token of xnu fills them. */
@@ -609,17 +612,36 @@ static const char *const *build_environment(int fd, const struct jobwire_spec *s
     return env.entries;
 }
 
-static void __attribute__((noreturn)) run_program(int fd, const char *program,
-                                                  const char *const *argv, const char *const *envp,
-                                                  bool only_stdio)
+/*
+ * Last, so that only the program is slow. A failure ends the job as one of Nice does: a kernel
+ * for macOS refuses neither, and the job may not take the disk from others unseen.
+ */
+static void apply_io_policy(int fd, const struct jobwire_spec *spec)
+{
+    if ((spec->low_priority_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE) != 0) ||
+        (spec->low_priority_background_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_DARWIN_BG, IOPOL_THROTTLE) != 0)) {
+        report_failure(fd, JOBWIRE_STEP_IO, errno);
+    }
+}
+
+static void __attribute__((noreturn)) run_program(int fd, const struct jobwire_spec *spec,
+                                                  const char *program, const char *const *argv,
+                                                  const char *const *envp, bool only_stdio)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     short flags = POSIX_SPAWN_SETEXEC;
     pid_t pid = 0;
-    int r = posix_spawnattr_init(&attr);
+    int r;
     int i;
 
+    apply_io_policy(fd, spec);
+    if (spec->start_stopped) {
+        flags |= POSIX_SPAWN_START_SUSPENDED;
+    }
+    r = posix_spawnattr_init(&attr);
     if (r == 0 && only_stdio) {
         /* Whatever a library has left open does not reach the service. */
         flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -653,7 +675,7 @@ static void __attribute__((noreturn)) run_service(int fd, const struct jobwire_s
     drop_rights(fd, spec);
     argv[0] = bundle.program;
     argv[1] = NULL;
-    run_program(fd, bundle.program, argv, build_environment(fd, spec, &bundle), true);
+    run_program(fd, spec, bundle.program, argv, build_environment(fd, spec, &bundle), true);
 }
 
 int main(int argc, char **argv)
@@ -742,5 +764,5 @@ int main(int argc, char **argv)
     if (!spec.for_user) {
         apply_groups_and_user(JOBWIRE_FD, &spec);
     }
-    run_program(JOBWIRE_FD, spec.program, spec.argv, spec.envp, false);
+    run_program(JOBWIRE_FD, &spec, spec.program, spec.argv, spec.envp, false);
 }

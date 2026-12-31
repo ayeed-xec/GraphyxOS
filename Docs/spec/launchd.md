@@ -1254,7 +1254,9 @@ A job with `EnableTransactions` or `EnablePressuredExit` says when it is busy. T
 process (`proc_track_dirty`, `proc_set_dirty`), so it costs no message, holds for a process that crashes,
 and cannot be claimed for somebody else.
 
-- xpcproxy turns the tracking on before it becomes the program, so there is no moment without it.
+- The kernel makes a new entry for the process at the exec and forgets that it was tracked. So xpcproxy
+  starts the program stopped; launchd sees the channel close, turns the tracking on and continues it.
+  Not one instruction of the program runs without it.
 - `xpc_transaction_begin` and `_end`, `os_transaction_create` and the messages that `libxpc` has given to a
   handler and that are not answered count in one number in the process. The kernel hears of the first and
   of the last.
@@ -1278,7 +1280,9 @@ process has left it, launchd gives it back. The children of a job that are left 
 before (`AbandonProcessGroup` keeps them), so the coalition of such a job can stay for long. launchd looks
 at the ones that are left after 1 s, then 2, up to 60 s, 16 at a time.
 
-Without support or memory the job runs in launchd's coalition, and the log says so once.
+Without support or memory the job shares one coalition with others, and the log says so once. No job
+runs in launchd's own: that one is privileged, and every process in it, of any user, may end the
+coalitions of others.
 
 ### What is kept of an exit (ADR-433)
 

@@ -290,7 +290,7 @@ struct spawn_request {
     uint32_t track_flags; /* PROC_DIRTY_*; 0: not tracked */
     bool low_priority_io;
     bool low_priority_background_io;
-    uint64_t coalition; /* 0: that of launchd */
+    uint64_t coalition; /* 0: the one that jobs share */
     bool new_session;   /* POSIX_SPAWN_SETSID: own session and process group */
     bool new_pgroup;    /* POSIX_SPAWN_SETPGROUP: never together with new_session */
 };
