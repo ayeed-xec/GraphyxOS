@@ -111,6 +111,8 @@ struct ws_rect scene_display(void)
 void scene_start(struct ws_rect screen)
 {
     static const struct ws_cursor none = {.shape = WS_CURSOR_HIDDEN};
+    // With nobody active the server shows its own arrow. The next server is told again who is.
+    CHECK(ws_client_activate(P[0].client, true) == WS_OK);
     for (size_t i = 0; i < PROGRAMS; i++) {
         P[i].windows[0] = program_window(&P[i]);
         CHECK(ws_client_set_cursor(P[i].client, &none) == WS_OK);
