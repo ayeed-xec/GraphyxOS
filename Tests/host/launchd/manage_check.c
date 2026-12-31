@@ -375,6 +375,11 @@ static void test_end(void)
     CHECK_INT(error, BOOTSTRAP_UNKNOWN_SERVICE);
     CHECK_INT(create("user/501", &created), EBUSY);
     CHECK_INT(create("gui/501", &created), EBUSY);
+    /* What the system has is found still, for the jobs that end. */
+    (void)load(&rt.system, LABEL("sys") NAMES("svc.sys"));
+    CHECK(finds(USER, scope, "svc.sys", 0));
+    CHECK_INT(manage_remove(&rt, service("system/sys"), ask(&again)), 0);
+    CHECK_INT(again.calls, 1);
     CHECK(fake_child_of(&f, pid)->terminated);
     fake_exit_child(&f, pid, 0);
     turn();
@@ -623,6 +628,7 @@ static void test_limits(void)
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), EINVAL);
     limit = (struct limit){true, 10, true, 20};
     CHECK_INT(manage_limit_set(&rt, LIMIT_COUNT, &limit), EINVAL);
+    CHECK_INT(manage_limit_get(&rt, LIMIT_COUNT, &limit), EINVAL);
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), 0);
     memset(&limit, 0, sizeof(limit));
     CHECK_INT(manage_limit_get(&rt, LIMIT_NOFILE, &limit), 0);
@@ -632,6 +638,8 @@ static void test_limits(void)
                                       "<dict><key>NumberOfFiles</key><integer>7</integer></dict>");
     CHECK(svc != NULL && f.last_limits[LIMIT_NOFILE].soft == 7);
     CHECK_INT(f.last_limits[LIMIT_NOFILE].hard, 20);
+    (void)load(&rt.system, LABEL("n") "<key>RunAtLoad</key><true/>");
+    CHECK(f.last_limits[LIMIT_NOFILE].have_soft && f.last_limits[LIMIT_NOFILE].soft == 10);
     CHECK(!f.last_limits[LIMIT_CORE].have_soft && !f.last_limits[LIMIT_CORE].have_hard);
     close_world();
 }
@@ -965,6 +973,59 @@ static void test_enable(void)
     close_world();
 }
 
+/* The system's words act on the system's jobs, and what is said twice is written once. */
+static void test_enable_system(void)
+{
+    struct service *svc;
+    struct saved s;
+
+    open_world();
+    CHECK(make("user/0") != NULL);
+    svc = load(&rt.system, LABEL("j"));
+    CHECK_INT(manage_set_enabled(&rt, &rt.system, "j", false, ask_saved(&s)), 0);
+    CHECK_INT(svc->state, STATE_DISABLED);
+    turn();
+    fake_state_end(&f, 0, NULL);
+    turn();
+    CHECK_INT(s.calls, 1);
+    CHECK_INT(manage_set_enabled(&rt, &rt.system, "j", false, ask_saved(&s)), 0);
+    turn();
+    CHECK_INT(s.calls, 1);
+    CHECK_INT(s.error, 0);
+    CHECK(!f.state_running);
+    CHECK_INT(manage_set_enabled(&rt, &rt.system, "j", true, NULL), 0);
+    CHECK_INT(svc->state, STATE_LOADED);
+    close_world();
+}
+
+/* Each set has its turn, also those that ask while another one is served. */
+static void test_queue(void)
+{
+    static const char *const users[] = {"user/501", "user/502", "user/503", "user/504"};
+    struct answer a[4];
+    struct saved s;
+
+    open_world();
+    for (int i = 0; i < 3; i++) {
+        CHECK_INT(create(users[i], &a[i]), 0);
+    }
+    turn(); /* 501 is read, 502 and 503 wait */
+    CHECK_INT(create(users[3], &a[3]), 0);
+    CHECK_INT(manage_set_enabled(&rt, &rt.system, "x", false, ask_saved(&s)), 0);
+    for (int i = 0; i < 4; i++) {
+        CHECK(f.state_running && !f.state_write);
+        fake_state_end(&f, ENOENT, NULL);
+        turn();
+        CHECK_INT(a[i].calls, 1);
+    }
+    CHECK(f.state_running && f.state_write);
+    fake_state_end(&f, 0, NULL);
+    turn();
+    CHECK_INT(s.calls, 1);
+    CHECK(!store_busy(&rt));
+    close_world();
+}
+
 static void test_system_file(void)
 {
     static const char *const paths[] = {"/jobs"};
@@ -1148,6 +1209,7 @@ static void visit(bool may_fail)
     CHECK(error == 0 || may_fail);
     CHECK_INT(gui->count, error == 0);
     CHECK(endpoint_find(rt.endpoints, "svc.j") == NULL);
+    CHECK_INT(endpoint_find_in(rt.endpoints, gui->scope, "svc.j") != NULL, error == 0);
     if (error == 0) {
         CHECK_INT(manage_start(&rt, svc, false, ask(&started)), 0);
         turn();
@@ -1224,6 +1286,8 @@ void run_manage_tests(void)
     test_remove_without_timeout();
     test_force();
     test_enable();
+    test_enable_system();
+    test_queue();
     test_system_file();
     test_slow_disk();
     test_shutdown();

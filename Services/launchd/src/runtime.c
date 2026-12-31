@@ -491,6 +491,7 @@ int runtime_register(struct runtime *rt, struct service *svc)
 {
     const struct definition *def = &svc->def;
     bool privileged = service_privileged(svc);
+    int error = 0;
     int r = 0;
 
     svc->id = ++rt->next_service_id;
@@ -518,9 +519,12 @@ int runtime_register(struct runtime *rt, struct service *svc)
         else if (r != 0) {
             log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
                         def->label, ms->name, r);
+            if (r == BOOTSTRAP_NO_MEMORY) {
+                error = ENOMEM;
+            }
         }
     }
-    return 0;
+    return error;
 }
 
 void runtime_start_loaded(struct runtime *rt, struct service *svc)
