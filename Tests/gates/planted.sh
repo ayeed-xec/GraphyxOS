@@ -734,14 +734,18 @@ test_licence_notice_gate() {
 	printf 'not source\n' >"$d/Vendored/bare/README"
 	printf '/* a proprietary plug */\n' >"$d/Vendored/whole/src/plug.h"
 	sha=$(sha256sum "$d/Vendored/whole/src/plug.h")
+	# The files of a notice entry are pinned by the sum of their sums.
+	pin() { (cd "$d" && sha256sum -- "$@" | sha256sum | cut -d' ' -f1); }
 	{
 		printf '# reviewed\n'
-		printf 'licence\tVendored/bare/part/\tLICENSE\ta part with its own licence\n'
-		printf 'notice\tVendored/bare/src/e.c\t1\tone line that declares a number\n'
+		printf 'licence\tVendored/bare/part/\tLICENSE:%s\ta part with its own licence\n' \
+			"$(sha256sum <"$d/Vendored/bare/part/LICENSE" | cut -d' ' -f1)"
+		printf 'notice\tVendored/bare/src/e.c\t1:%s\tone line that declares a number\n' \
+			"$(pin Vendored/bare/src/e.c)"
 		printf 'wording\tVendored/whole/src/plug.h\t%s\ta plug is called proprietary\n' "${sha%% *}"
 	} >"$d/Tools/ci/licence-notices.txt"
 	printf 'int k;\n' >"$d/Vendored/bare/kept/k.c"
-	printf '# kept\nVendored/bare/kept/k.c\n' >"$d/Tools/ci/licence-baseline.txt"
+	(cd "$d" && printf '# kept\n' && sha256sum Vendored/bare/kept/k.c) >"$d/Tools/ci/licence-baseline.txt"
 	expect_clean "$d/$gate" "licence notice gate passes covered and reviewed files"
 
 	p=$(copy_of "$d" notice-bare)
@@ -760,6 +764,10 @@ test_licence_notice_gate() {
 	printf '%b' "${apsl}int k;\n" >"$p/Vendored/bare/kept/k.c"
 	expect_caught "$p/$gate" "licence notice gate catches a baseline line that accepts nothing" \
 		"licence-baseline.txt:2: Vendored/bare/kept/k.c is gone"
+	p=$(copy_of "$d" notice-baseline-changed)
+	printf 'int other;\n' >"$p/Vendored/bare/kept/k.c"
+	expect_caught "$p/$gate" "licence notice gate pins the content of a baseline file" \
+		"Vendored/bare/kept/k.c is not the file that was accepted"
 	p=$(copy_of "$d" notice-baseline-wording)
 	printf '/* CONFIDENTIAL */\nint k;\n' >"$p/Vendored/bare/kept/k.c"
 	expect_caught "$p/$gate" "licence notice gate reads the wording of a baseline file" \
@@ -785,6 +793,12 @@ test_licence_notice_gate() {
 	for wording in ' * Apple Confidential' ' * CONFIDENTIAL\n' \
 		' * this is an unpublished\n * work of Somebody' ' * PROPRIETARY information' \
 		' * SUBJECT\n * TO THE TERMS OF THE SIGNED "X' ' * should not be used\n   for commercial purposes' \
+		' * only in accordance with\n * the terms of the agreement with Arm' \
+		' * Apple Internal Use Only. Do not redistribute.' ' * It may not be redistributed.' \
+		' * Provided under a non-disclosure agreement.' ' * for non-commercial purposes only' \
+		' * for evaluation purposes only' ' * for academic, research and internal\n * business purposes only' \
+		' * contains trade secrets and may not be copied' 'APPLE_CONFIDENTIAL' \
+		' * The CMU software License Agreement specifies\n * the terms and conditions for use and redistribution.' \
 		' * The NEXTSTEP Software License Agreement specifies the terms\n * and conditions for redistribution.'; do
 		n=$((n + 1))
 		p=$(copy_of "$d" "notice-wording-$n")
@@ -800,6 +814,32 @@ test_licence_notice_gate() {
 	printf 'Apple Confidential Profile\0\001\n' >"$p/Vendored/whole/profile.der"
 	expect_caught "$p/$gate" "licence notice gate reads files that are not text" \
 		"Vendored/whole/profile.der: says it is confidential"
+	p=$(copy_of "$d" notice-wording-wide)
+	printf 'C\0o\0n\0f\0i\0d\0e\0n\0t\0i\0a\0l\0' >"$p/Vendored/whole/wide.strings"
+	expect_caught "$p/$gate" "licence notice gate reads UTF-16" \
+		"Vendored/whole/wide.strings: says it is confidential"
+
+	# What looks like a notice and grants nothing, and sources under other names.
+	n=0
+	for wording in 'SPDX-License-Identifier: NONE' 'SPDX-License-Identifier: CC-BY-NC-4.0' \
+		'needs the OpenSSL license' 'written at the University of Illinois'; do
+		n=$((n + 1))
+		p=$(copy_of "$d" "notice-false-$n")
+		printf '/* %s */\nint x;\n' "$wording" >"$p/Vendored/bare/src/bad.c"
+		expect_caught "$p/$gate" "licence notice gate refuses false notice $n" \
+			"Vendored/bare/src/bad.c: no licence notice"
+	done
+	for wording in BAD.C bad.proto bad.bash bad; do
+		p=$(copy_of "$d" "notice-name-$wording")
+		printf '#!/bin/sh\n' >"$p/Vendored/bare/src/$wording"
+		expect_caught "$p/$gate" "licence notice gate reads a source called $wording" \
+			"Vendored/bare/src/$wording: no licence notice"
+	done
+	p=$(copy_of "$d" notice-link)
+	ln -s a.c "$p/Vendored/whole/src/link.c"
+	expect_caught "$p/$gate" "licence notice gate refuses a symbolic link" \
+		"Vendored/whole/src/link.c: a symbolic link"
+	n=0
 
 	# The sentence of NeXT is superseded by an APSL notice in the same file, and
 	# neither `confidentiality` nor a pruned file is a finding.
@@ -820,16 +860,25 @@ test_licence_notice_gate() {
 	expect_caught "$p/$gate" "licence notice gate catches an entry that accepts nothing" \
 		"Vendored/bare/src/e.c: the entry accepts nothing"
 	p=$(copy_of "$d" notice-count)
-	printf 'notice\tVendored/bare/src/\t1\tone file of the old version\n' \
+	printf 'notice\tVendored/bare/src/\t1:%064d\tone file of the old version\n' 0 \
 		>>"$p/Tools/ci/licence-notices.txt"
 	printf 'int y;\n' >"$p/Vendored/bare/src/y.c"
 	printf 'int z;\n' >"$p/Vendored/bare/src/z.c"
 	expect_caught "$p/$gate" "licence notice gate counts the files of a directory entry" \
 		"1 files were reviewed, 2 have no notice"
+	p=$(copy_of "$d" notice-replaced)
+	printf 'int other;\n' >"$p/Vendored/bare/src/e.c"
+	expect_caught "$p/$gate" "licence notice gate pins the files of a notice entry" \
+		"Vendored/bare/src/e.c: the files have changed"
+	p=$(copy_of "$d" notice-licence-replaced)
+	printf 'No rights are granted.\n' >"$p/Vendored/bare/part/LICENSE"
+	expect_caught "$p/$gate" "licence notice gate pins the licence file of an entry" \
+		"Vendored/bare/part/LICENSE has changed"
 	n=0
-	for wording in 'notice\tVendored/bare/src/b.c\t1\t' 'notice\tVendored/bare/src/b.c\t1\tfine' \
-		'notice\tTools/ci/vendors.sh\t1\tnot a vendored file' 'notice\tVendored/bare/../x\t1\tan odd path' \
-		'accept\tVendored/bare/src/b.c\t1\tan unknown kind' 'licence\tVendored/bare/src/\tNONE\tno such licence file'; do
+	for wording in 'notice\tVendored/bare/src/b.c\t1:0000000000000000000000000000000000000000000000000000000000000000\t' 'notice\tVendored/bare/src/b.c\t1:0000000000000000000000000000000000000000000000000000000000000000\tfine' \
+		'notice\tTools/ci/vendors.sh\t1:0000000000000000000000000000000000000000000000000000000000000000\tnot a vendored file' 'notice\tVendored/bare/../x\t1:0000000000000000000000000000000000000000000000000000000000000000\tan odd path' \
+		'accept\tVendored/bare/src/b.c\t1:0000000000000000000000000000000000000000000000000000000000000000\tan unknown kind' 'licence\tVendored/bare/src/\tNONE:0000000000000000000000000000000000000000000000000000000000000000\tno such licence file' \
+		'notice\tVendored/bare/src/b.c\t1\tan entry without a sum'; do
 		n=$((n + 1))
 		p=$(copy_of "$d" "notice-entry-$n")
 		printf '%b\n' "$wording" >>"$p/Tools/ci/licence-notices.txt"

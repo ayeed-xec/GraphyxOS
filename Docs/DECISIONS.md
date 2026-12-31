@@ -8309,8 +8309,17 @@ seconds, over every tree of VENDORS that is in the repository:
 - *Old and new notice in one file.* NeXT's sentence "The NEXTSTEP Software License Agreement
   specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
   owns what NeXT owned and published the file under the later notice.
-- A line that no longer fits fails the gate, so a new version of a tree is read again.
-- *Baseline.* 1,148 files without a notice were in 16 of those trees before the gate. The
+- A line pins what was read: the licence file, or the files it accepts, by sha256. A file
+  that is added, changed or removed fails the gate. Only a `licence` line lets files be
+  added, below the directory that its licence file covers.
+- A source file is known by its extension, in either case, or by `#!` when it has none.
+- *CMU and OSF.* Twenty files of xnu's build say "The CMU software License Agreement
+  specifies the terms and conditions for use and redistribution", and
+  `osfmk/conf/copyright.osf` is a notice of the OSF Research Institute for research and
+  internal use. xnu has Apple's licence at its root, CMU's later free grant is in
+  `osfmk/conf/copyright.cmu`, and the owner decided to keep xnu as Apple publishes it. Each
+  of the files has a reviewed line.
+- *Baseline.* 1,183 files without a notice were in 16 of those trees before the gate. The
   owner decided to keep them, with Apple's own publication of the projects and their use in
   other products as the reason. `Tools/ci/licence-baseline.txt` names each of them by tree.
   That is a decision and not a finding: most are probably covered by the licence of their
@@ -8320,12 +8329,44 @@ A notice is recognised by the words that grant something. A copyright line, "All
 reserved" and the name of a licence in `VENDORS` are not a grant.
 
 *Risk.* The words are a list, and a notice in other words is reported although it is good;
-that costs a review, not a mistake. A root licence file covers files that say "All rights
+that costs a review, not a mistake. Limiting words that are not on the list are missed, and
+so is a sentence that denies a licence it names. Archives are not unpacked. A root licence file covers files that say "All rights
 reserved" and nothing else, because Apple put it there for the project; what such a file is
 used for is still a decision of its own.
 
 *Alternative considered.* The number of files without a notice for each tree. It is one line
 a tree, and nobody would read the files.
+
+### ADR-621 — 159 files with terms we cannot meet are removed
+
+**Accepted.** The first run of the licence notice gate found 109 files whose own text limits
+their use. They and the files that came with them, 159 in all, are pruned.
+
+- *FEE, 150 files* (`Security/OSX/libsecurity_cryptkit/lib` and its copy
+  `OSX/include/security_cryptkit`). Use is subject to a signed evaluation agreement, and the
+  README puts the accompanying files under it as well. Four files in each directory carry the
+  APSL notice and stay: `CryptKitDER` and `HmacSha1Legacy`.
+- *Seven profiles* in the tests of `si-27-cms-parse`: "Apple Confidential Profile. Do not
+  distribute." When that test runs here, it gets samples of our own.
+- *`adv_cmds/cap_mkdb/cap_mkdb.c`*: its licence is a reference to the NEXTSTEP Software
+  License Agreement. FreeBSD has the command, if it is needed.
+- *`xnu/tools/lldbmacros/sysregdoc/AArch64-esr_el1.xml`*: a text of Arm, to be passed on only
+  under an agreement with Arm. The debugger macros install it, so a patch takes it out, and
+  `decode_sysreg` says that it has no description of the register.
+
+The CSP of Security (`libsecurity_apple_csp`) uses FEE only where `CRYPTKIT_CSP_ENABLE` is
+defined: `AppleCSP`, `MacContext`, `deriveKey`, `miscAlgFactory`, the `FEE*` files and
+`cryptkitcsp` were read for it, and `libsecurity_sd_cspdl` and `libsecurity_apple_cspdl` have
+their use inside `#if 0`. A later build leaves the switch off. That has a cost: ECDSA and ECDH
+of the CSP are inside the switch as well, so a build of the CSP has to take them from
+corecrypto's public interface or do without. The history of the repository still holds the
+files.
+
+`OSX/libsecurity_comcryption` was looked at and stays. The README of the CSP lists Apple
+Secure Compression among the algorithms that are not published, but its files are here and
+`comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
+`OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
+not compile by themselves.
 
 ### ADR-622 — Input: Apple's IOHIDFamily without its confidential files
 

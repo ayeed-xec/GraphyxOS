@@ -65,9 +65,22 @@ source_globs=(
 	'*.hxx' '*.inc' '*.inl' '*.ipp' '*.tcc' '*.def' '*.defs' '*.iig' '*.s' '*.asm' '*.S'
 	'*.swift' '*.rs' '*.go' '*.d' '*.y' '*.l' '*.js' '*.py' '*.pl' '*.pm' '*.rb' '*.sh'
 	'*.ksh' '*.csh' '*.tcl' '*.lua' '*.java' '*.ada' '*.adb' '*.ads' '*.pas' '*.cs' '*.vb'
-	'*.modulemap' '*.apinotes' '*.gyb' '*.td' '*.tbl'
+	'*.modulemap' '*.apinotes' '*.gyb' '*.td' '*.tbl' '*.bash' '*.zsh' '*.awk'
+	'*.m4' '*.proto' '*.pch'
 )
-include=("${source_globs[@]/#/--include=}")
+# The case of the extension does not matter: *.c becomes *.[cC].
+include=()
+for glob in "${source_globs[@]}"; do
+	any=
+	while IFS= read -r -n 1 char; do
+		if [[ $char == [[:alpha:]] ]]; then
+			any+="[${char,,}${char^^}]"
+		else
+			any+=$char
+		fi
+	done <<<"$glob"
+	include+=("--include=$any")
+done
 
 # phrase_regex <phrase>: its words may be parted by anything that is not a
 # letter or a digit, so a phrase is found across lines and comment markers.
@@ -87,7 +100,6 @@ while IFS= read -r line; do
 	phrase_regex "$line"
 	notices+=(-e "$regex")
 done <<'EOF'
-SPDX License Identifier: [[:alnum:]]
 APPLE_[A-Z_]*LICENSE_HEADER_START
 APPLE_LLVM_LICENSE_HEADER
 Apple Public Source License
@@ -103,8 +115,6 @@ Permission to use reproduce prepare derivative works
 Licensed under the Apache License
 under the Apache License v2.0
 Boost Software License
-OpenSSL license
-University of Illinois
 License terms of use http www unicode org copyright
 placed in the public domain
 into the public domain
@@ -116,6 +126,13 @@ Permission to use or copy this software
 conditions of distribution and use see copyright notice in
 Everyone is granted permission to copy
 EOF
+# An SPDX line counts when the policy allows its licence.
+ids=
+while read -r verb id _; do
+	[ "$verb" != allow ] || ids+=${ids:+|}${id//./\\.}
+done <Tools/ci/licence-policy.txt
+[ -n "$ids" ] || die "Tools/ci/licence-policy.txt allows no licence"
+notices+=(-e "SPDX-License-Identifier:[^[:alnum:]]*($ids)([^[:alnum:].-]|\$)")
 
 # Wording that contradicts an open licence. The word alone counts:
 # `confidentiality` is not `confidential`.
@@ -128,13 +145,21 @@ confidential
 proprietary
 unpublished works?
 trade secrets? of
-do not distribute
+apple confidential
+apple internal use license
+do not (re)?distribute
+(may|must) not be (re)?distributed
 not for (re)?distribution
+non disclosure agreement
+trade secrets? and
 subject to the terms of the signed
 evaluation agreement
 in accordance with the terms of the agreement
 not be used for commercial purposes
-for non commercial use only
+for non commercial (use|purposes) only
+license for such commercial use
+(academic|research|evaluation) purposes only
+research and internal business purposes only
 EOF
 
 # scan <array> <-l or -L> <grep argument>...: set <array> to the files.
@@ -177,6 +202,9 @@ for i in "${!vendor_paths[@]}"; do
 done
 shopt -u nullglob nocaseglob
 [ "${#paths[@]}" -gt 0 ] || die "VENDORS names no tree in the repository"
+while IFS= read -r f; do
+	fail "$f: a symbolic link in a vendored tree, which no gate reads"
+done < <(find "${paths[@]}" -type l)
 
 # is_pruned <path>: whether the path or a directory above it is pruned, which
 # forge vendors check judges.
@@ -193,7 +221,7 @@ is_pruned() {
 
 # covered[dir/] and unlicensed[path or dir/] and worded[file] hold the line
 # number of an entry, used[line] the files it accepted.
-declare -A covered unlicensed worded used expected subject
+declare -A covered unlicensed worded used expected subject licence_of pinned files_of
 if [ "$list" -eq 0 ]; then
 	[ -r "$reviewed" ] || die "$reviewed is missing"
 	n=0
@@ -220,17 +248,24 @@ if [ "$list" -eq 0 ]; then
 		case $kind in
 		licence)
 			[[ $path == */ ]] || die "$reviewed:$n: a licence entry names a directory/"
+			pin=${value#*:} value=${value%%:*}
+			[[ $pin =~ ^[0-9a-f]{64}$ ]] || die "$reviewed:$n: no sha256 after the licence file"
 			validate_rel "$value" "$reviewed:$n: licence file"
 			if [ ! -s "$path$value" ] || [ -L "$path$value" ]; then
 				die "$reviewed:$n: $path$value is not a licence file"
 			fi
 			covered[$path]=$n
+			licence_of[$n]=$path$value
+			pinned[$n]=$pin
 			;;
 		notice)
+			pin=${value#*:} value=${value%%:*}
+			[[ $pin =~ ^[0-9a-f]{64}$ ]] || die "$reviewed:$n: no sha256 after the number"
 			[[ $value =~ ^[1-9][0-9]*$ ]] || die "$reviewed:$n: '$value' is not a number of files"
 			[[ $path == */ ]] || [ "$value" -eq 1 ] || die "$reviewed:$n: one file is 1 file"
 			unlicensed[$path]=$n
 			expected[$n]=$value
+			pinned[$n]=$pin
 			;;
 		wording)
 			[[ $value =~ ^[0-9a-f]{64}$ ]] || die "$reviewed:$n: '$value' is not a sha256"
@@ -246,6 +281,7 @@ fi
 # kept[file] holds the line number of a file of the baseline, met[file] whether
 # it was found without a notice.
 declare -A kept met
+sums=()
 if [ "$list" -eq 0 ]; then
 	[ -r "$baseline" ] || die "$baseline is missing"
 	n=0
@@ -254,9 +290,12 @@ if [ "$list" -eq 0 ]; then
 		case $line in
 		'' | '#'*) continue ;;
 		esac
+		sha=${line%%  *} line=${line#*  }
+		[[ $sha =~ ^[0-9a-f]{64}$ ]] || die "$baseline:$n: not a sha256, two blanks and a path"
 		validate_rel "$line" "$baseline:$n: path"
 		[ -z "${kept[$line]:-}" ] || die "$baseline:$n: a second entry for $line"
 		kept[$line]=$n
+		sums+=("$sha  $line")
 	done <"$baseline"
 fi
 
@@ -264,7 +303,16 @@ fi
 
 without=0
 missing=()
-[ "${#bare[@]}" -eq 0 ] || scan missing -L "${include[@]}" "${notices[@]}" -- "${bare[@]}"
+if [ "${#bare[@]}" -gt 0 ]; then
+	scan missing -L "${include[@]}" "${notices[@]}" -- "${bare[@]}"
+	# A script without an extension says what it is in its first two bytes.
+	while IFS= read -r -d '' f; do
+		first=
+		IFS= read -r -N 2 first <"$f" 2>/dev/null || true
+		[ "$first" = '#!' ] || continue
+		grep -qizE "${notices[@]}" -- "$f" || missing+=("$f")
+	done < <(find "${bare[@]}" -type f ! -name '*.*' -print0 2>/dev/null)
+fi
 for f in "${missing[@]}"; do
 	is_pruned "$f" && continue
 	[ -s "$f" ] || continue
@@ -286,6 +334,7 @@ for f in "${missing[@]}"; do
 		fail "$f: no licence notice, and no licence file at the root of its tree"
 	else
 		used[$by]=$((${used[$by]:-0} + 1))
+		[ -z "${expected[$by]:-}" ] || files_of[$by]+=$f$'\n'
 	fi
 done
 
@@ -293,10 +342,22 @@ done
 
 marked=()
 scan marked -l "${wordings[@]}" -- "${paths[@]}"
-# NeXT's sentence points to an agreement nobody else has. Where Apple later put
+# In UTF-16 a zero byte parts the letters.
+wide=
+for word in confidential proprietary; do
+	for ((i = 0; i < ${#word}; i++)); do
+		char=${word:i:1}
+		wide+="[$char${char^^}]\\x00"
+	done
+	wide+='|'
+done
+while IFS= read -r -d '' f; do
+	marked+=("$f")
+done < <(grep -rlaZP -e "(${wide%|})(?![A-Za-z]\\x00)" -- "${paths[@]}" 2>/dev/null)
+# NeXT's sentence, and CMU's, points to an agreement nobody else has. Where Apple later put
 # an APSL notice above it, that notice covers the file; without a notice the
 # sentence is all the file says about its licence.
-phrase_regex 'Software License Agreement specifies the terms and conditions for redistribution'
+phrase_regex 'Software License Agreement specifies the terms and conditions for (use and )?redistribution'
 next=()
 scan next -l -e "$regex" -- "${paths[@]}"
 if [ "${#next[@]}" -gt 0 ]; then
@@ -336,11 +397,25 @@ for key in "${!subject[@]}"; do
 	n=${subject[$key]}
 	if [ -z "${used[$n]:-}" ]; then
 		fail "$reviewed:$n: ${key#*$'\t'}: the entry accepts nothing"
+	elif [[ $key == licence* ]]; then
+		sha=$(sha256sum <"${licence_of[$n]}") || die "cannot hash ${licence_of[$n]}"
+		[ "${sha%% *}" = "${pinned[$n]}" ] ||
+			fail "$reviewed:$n: ${licence_of[$n]} has changed since it was reviewed"
 	elif [[ $key == notice* ]] && [ "${used[$n]}" -ne "${expected[$n]}" ]; then
 		fail "$reviewed:$n: ${key#*$'\t'}: ${expected[$n]} files were reviewed, ${used[$n]} have no notice"
+	elif [[ $key == notice* ]]; then
+		sha=$(printf '%s' "${files_of[$n]}" | sort | tr '\n' '\0' | xargs -0 sha256sum -- | sha256sum) ||
+			die "cannot hash the files of $reviewed:$n"
+		[ "${sha%% *}" = "${pinned[$n]}" ] ||
+			fail "$reviewed:$n: ${key#*$'\t'}: the files have changed since they were reviewed (now ${sha%% *})"
 	fi
 done
 
+if [ "${#sums[@]}" -gt 0 ]; then
+	while IFS= read -r line; do
+		[[ $line != *': FAILED' ]] || fail "$baseline: ${line%: FAILED} is not the file that was accepted"
+	done < <(printf '%s\n' "${sums[@]}" | sha256sum --check --quiet 2>/dev/null)
+fi
 for f in "${!kept[@]}"; do
 	[ -n "${met[$f]:-}" ] ||
 		fail "$baseline:${kept[$f]}: $f is gone, has a notice or has an entry of its own"
@@ -350,4 +425,4 @@ if [ "$status" -ne 0 ]; then
 	echo "licence notice gate: FAILED" >&2
 	exit 1
 fi
-echo "licence notice gate OK: ${#paths[@]} trees, ${#bare[@]} without a root licence file; $without files without a notice and $worded_n with contradicting wording are reviewed, ${#met[@]} of them in the baseline"
+echo "licence notice gate OK: ${#paths[@]} trees, ${#bare[@]} without a root licence file; $without files without a notice are accepted, ${#met[@]} of them by the baseline, and $worded_n with contradicting wording are reviewed"

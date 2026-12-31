@@ -6,6 +6,8 @@
 * Upstream URL: https://github.com/apple-oss-distributions/adv_cmds
 * Files vendored: the complete tree at the tag, into Commands/adv_cmds, without
   the pruned paths listed under `prune` in VENDORS
+* Pruned (ADR-621): cap_mkdb/cap_mkdb.c, whose only licence text is a reference to the
+  NEXTSTEP Software License Agreement
 * License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
 * Local patches: none
 * Licence file: the tree carries none at its root at this tag; the grant is
