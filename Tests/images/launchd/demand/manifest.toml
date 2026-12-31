@@ -29,5 +29,6 @@ internal = [
     "libclosure-headers",
     "liblaunch-headers",
     "libxpc-headers",
+    "libxpc",
     "libSystem",
 ]

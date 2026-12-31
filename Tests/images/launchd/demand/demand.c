@@ -32,6 +32,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <xpc/activity.h>
+#include <xpc/private.h>
 #include <xpc/xpc.h>
 
 #define LAUNCHCTL "/bin/launchctl"
@@ -212,16 +213,43 @@ static void activity(const char *name, bool find)
     }
 }
 
+/* The handler hears nothing until the activity is due, so launchd is asked whether it has it. */
+static void wait_registered(const char *name)
+{
+    xpc_pipe_t pipe = xpc_pipe_create_from_port(bootstrap_port, XPC_PIPE_INSIDE);
+    xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+    int64_t error = ENOENT;
+
+    xpc_dictionary_set_uint64(request, "version", 1);
+    xpc_dictionary_set_string(request, "op", "activity-state");
+    xpc_dictionary_set_string(request, "identifier", name);
+    for (int tries = 0; tries < WAIT_SECONDS * 100 && error == ENOENT; tries++) {
+        xpc_object_t reply = NULL;
+        int result = xpc_pipe_routine(pipe, request, &reply);
+
+        check(result == 0, "launchd does not answer: %d", result);
+        error = xpc_dictionary_get_int64(reply, "error");
+        xpc_release(reply);
+        if (error == ENOENT) {
+            usleep(10000);
+        }
+    }
+    check(error == 0, "launchd has no activity %s: %lld", name, (long long)error);
+    xpc_release(request);
+    xpc_release(pipe);
+}
+
 /* The first process of the job makes the activity and ends; it brings the second one. */
 static void chore(const char *name)
 {
-    bool find = runs(name, NULL, NULL) > 1;
-
-    activity(PREFIX "chore", find);
-    wait_state(find ? XPC_ACTIVITY_STATE_RUN : XPC_ACTIVITY_STATE_CHECK_IN);
-    if (find) {
-        ran("chore.done");
+    if (runs(name, NULL, NULL) == 1) {
+        activity(PREFIX "chore", false);
+        wait_registered(PREFIX "chore");
+        return;
     }
+    activity(PREFIX "chore", true);
+    wait_state(XPC_ACTIVITY_STATE_RUN);
+    ran("chore.done");
 }
 
 static void run(const char *name, const char *what)
