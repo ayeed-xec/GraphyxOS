@@ -45,6 +45,10 @@ struct role {
 
 struct role role_take(bool is_server);
 
+// "Everything is drawn, and what comes now is compared." It answers when it will not end a server
+// any more; one whose time to die has not come by then dies first.
+#define TROUBLE_OVER_ID 0x54530003
+
 // ---- to the server's control port: what is not the protocol's ----
 
 #define CONTROL_ID 0x54530002

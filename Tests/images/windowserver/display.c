@@ -95,8 +95,9 @@ static struct ws_rect mode(int32_t width, int32_t height)
 
 static void server_kill(void)
 {
+    const size_t before = P[0].restores;
     CHECK(control_send(programs_control(), (struct control){.kind = CONTROL_DIE}));
-    UNTIL(!all_ready());
+    UNTIL(!all_ready() || P[0].restores != before); // the next one may be there already
 }
 
 static int play(bool modes)

@@ -355,7 +355,9 @@ int victim_main(void)
                                  .msgh_size = sizeof message,
                                  .msgh_remote_port = mach_task_self(),
                                  .msgh_id = WS_PORT_MESSAGE_ID};
-    send(&message, 0);
+    // mach_msg() says so too when libdispatch hands on activities, and else MACH64_SEND_ANY.
+    mach_msg2(&message, MACH64_SEND_MSG | MACH64_SEND_TIMEOUT | MACH64_SEND_MQ_CALL, message,
+              sizeof message, 0, MACH_PORT_NULL, 0, 0);
     return 0; // it must not come here
 }
 
