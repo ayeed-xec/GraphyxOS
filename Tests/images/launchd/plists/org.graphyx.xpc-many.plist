@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.graphyx.xpc-many</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Applications/BundleClient.app/Contents/MacOS/client</string>
+		<string>many</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+</dict>
+</plist>

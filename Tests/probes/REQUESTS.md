@@ -384,13 +384,43 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   "vproc: `swap_integer` and `switch_session`".
 - Probe: `Tests/probes/launchd-probe.sh`
 - Asks: `parent` (whether `bootstrap_parent` on the system bootstrap returns the same
-  port), `lookup-pid` (per-pid look-up error in the system domain), `register`
-  (non-root error), `checkin-once` (ordinary user checking in a system name), and
-  `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
-  exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
-  check-in error of a child of a job that owns the name.
+  port), `lookup-pid` (per-pid look-up in the system domain, with and without the flag),
+  `register` (non-root error), `check-in` (an ordinary user and a system name), and
+  `HideUntilCheckIn` (a look-up before the check-in, after it, and after the job was
+  killed); `ResetAtClose` (what becomes of a client's old send right when the job is
+  killed, with the key and without); the check-in error of a child of a job that owns
+  the name. The parts before it: `launchctl` texts and exit statuses, the environment of
+  a job, `ThrottleInterval` and `ExitTimeOut`.
+- Run: with R26, in one command: `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
 - State: open. `run.sh` cannot run it: `Tests/probes/launchd-probe.sh` starts temporary jobs in
   the login session of the user, and nobody has done that yet.
+
+### R26 launchd/xpc: the XPC services of an application
+- Needed by: launchd L2b (`xpc_main`, service bundles, a domain for each client).
+- Spec: `Docs/spec/launchd.md`, "XPC services (L2b)"; ADR-257, ADR-259 to ADR-261.
+- Probe: `Tests/probes/launchd-probe.sh`, which builds `Probe.app` with its services
+  `org.graphyx.probe.*` in a temporary directory with the Mac's own clang.
+- Asks:
+  - `xpc-restart`: how soon a service that was killed, or exited, runs again for the next
+    message, twelve times in a row, and whether there is a throttle.
+  - `xpc-exit`: whether the client's exit ends its service with SIGTERM or SIGKILL, how soon,
+    and how soon when the service ignores SIGTERM.
+  - `xpc-lookup`: whether `bootstrap_look_up`, `xpc_connection_create_mach_service` and a
+    look-up with the client's pid find a private service, from the client and from another
+    process, and what `launchctl print pid/<client>` names.
+  - `xpc-sibling`: whether a service reaches the other services of the same application.
+  - `xpc-main`: what `xpc_main` prints in a program launchd did not start, and with which
+    signal it ends.
+  - `xpc-info`: environment, working directory, umask, session and process group of a service,
+    and the time of its first answer.
+  - `xpc-session`: the audit session with and without `JoinExistingSession`.
+  - `xpc-key`: whether an unknown key in `XPCService` matters.
+  - `xpc-identifier`: a bundle whose directory and `CFBundleIdentifier` differ, asked for by
+    either name.
+- Run: with R17, in one command, on a Mac, as your normal user and without `sudo`:
+  `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`. It needs the Command Line Tools,
+  takes up to ten minutes and removes all it made when it ends. Send `launchd-probe.txt`.
+- State: open.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
