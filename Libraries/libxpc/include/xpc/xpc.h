@@ -158,5 +158,6 @@ XPC_END_DECLS
 #include <xpc/activity.h>
 #include <xpc/connection.h>
 #include <xpc/endpoint.h>
+#include <xpc/transaction.h>
 
 #endif
