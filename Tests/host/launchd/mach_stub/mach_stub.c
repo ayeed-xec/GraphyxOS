@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/fileport.h>
 #include <unistd.h>
 
 NDR_record_t NDR_record = {0};
@@ -1116,6 +1117,11 @@ void mach_msg_destroy(mach_msg_header_t *msg)
     msg_destroy_rights(&fake);
 }
 
+static uint32_t last_watch;
+static int host_port = -1;
+static int file_port = -1;
+static int nclock_asked;
+
 int kevent(int kq, const struct kevent *changelist, int nchanges, struct kevent *eventlist,
            int nevents, const void *timeout)
 {
@@ -1129,7 +1135,15 @@ int kevent(int kq, const struct kevent *changelist, int nchanges, struct kevent 
         errno = ENOMEM;
         return -1;
     }
+    if (changelist->flags & EV_ADD) {
+        last_watch = (uint32_t)(uintptr_t)changelist->udata;
+    }
     return 0;
+}
+
+uint32_t mk_last_watch(void)
+{
+    return last_watch;
 }
 
 /* --- test helpers ------------------------------------------------------ */
@@ -1155,6 +1169,9 @@ void mk_reset(void)
     next_port_id = 1;
     service_seq = 0;
     failing_watches = 0;
+    host_port = -1;
+    file_port = -1;
+    nclock_asked = 0;
     client_euid = 501;
     client_pid = 4242;
 }
@@ -1596,4 +1613,84 @@ void mk_drop_receive(int port_id)
         prune(lents, e);
         port_receive_destroyed(port);
     }
+}
+
+/* --- the host: clock messages and file ports ----------------------------- */
+
+static int clock_asked[8];
+static bool clock_refused;
+
+/* A new right to a port whose receive right is the kernel's, so that one left over shows. */
+static mach_port_name_t kernel_right(int *port)
+{
+    mach_port_options_t opts;
+    mach_port_name_t name = MACH_PORT_NULL;
+    struct mk_entry *e;
+
+    if (*port >= 0) {
+        e = tab_get(lents, &next_lname, *port, 0);
+        e->send++;
+        return e->name;
+    }
+    memset(&opts, 0, sizeof(opts));
+    opts.flags = MPO_INSERT_SEND_RIGHT;
+    if (mach_port_construct(mach_task_self(), &opts, 0, &name) != KERN_SUCCESS) {
+        return MACH_PORT_NULL;
+    }
+    e = tab_name(lents, name);
+    e->recv = 0;
+    *port = e->port;
+    return name;
+}
+
+mach_port_t mach_host_self(void)
+{
+    return kernel_right(&host_port);
+}
+
+kern_return_t host_request_notification(mach_port_t host, int type, mach_port_t port)
+{
+    const struct mk_entry *e = tab_name(lents, port);
+
+    if (host == MACH_PORT_NULL || type != HOST_NOTIFY_CALENDAR_CHANGE || e == NULL ||
+        e->recv == 0 || nclock_asked == 8) {
+        return KERN_INVALID_ARGUMENT;
+    }
+    if (clock_refused) {
+        clock_refused = false;
+        return KERN_NO_SPACE;
+    }
+    clock_asked[nclock_asked++] = e->port;
+    return KERN_SUCCESS;
+}
+
+int mk_set_clock(void)
+{
+    int asked = nclock_asked;
+
+    nclock_asked = 0;
+    for (int i = 0; i < asked; i++) {
+        mach_msg_header_t *msg = calloc(1, sizeof(*msg));
+
+        msg->msgh_size = sizeof(*msg);
+        msg->msgh_id = HOST_CALENDAR_CHANGED_REPLYID;
+        enqueue(clock_asked[i], (unsigned char *)msg, sizeof(*msg), 1, 0, 0);
+    }
+    return asked;
+}
+
+void mk_fail_clock_request(void)
+{
+    clock_refused = true;
+}
+
+int fileport_makeport(int fd, fileport_t *port)
+{
+    if (fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    /* Every descriptor of the test stands for the same open file. */
+    *port = kernel_right(&file_port);
+    return 0;
 }

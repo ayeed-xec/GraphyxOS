@@ -17,6 +17,7 @@
 
 #include <bootstrap_priv.h>
 #include <errno.h>
+#include <mach/host_notify.h>
 #include <mach/mach.h>
 #include <mach/message.h>
 #include <mach/notify.h>
@@ -26,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/fileport.h>
 #include <unistd.h>
 
 #include "bootstrap_protocol.h"
@@ -62,12 +64,13 @@ enum token_kind {
     TK_REGISTERED,
     TK_SEND,
     TK_NOTIFY,
+    TK_CLOCK,
 };
 
 enum kq_watch {
     KW_NONE = 0,
     KW_FIRST_MESSAGE, /* service receive right before check-in: peek only */
-    KW_DRAIN,         /* bootstrap or notify port: messages received here */
+    KW_DRAIN,         /* bootstrap, notify or clock port: messages received here */
 };
 
 struct slot {
@@ -120,6 +123,8 @@ static struct {
     struct event_ring events;
     bool events_due; /* a slot has an event in ev_due */
     bool watch_due;  /* a slot has a watch kqueue refused */
+    uint32_t clock;  /* the port on which the kernel says that the wall clock changed */
+    bool clock_told; /* it will send one message there at the next change */
 } M;
 
 /* The request being served right now (single loop, one message at a time). */
@@ -1174,6 +1179,80 @@ static void drain_notify(struct slot *ns, uint32_t notify_token)
     }
 }
 
+/* --- the wall clock ----------------------------------------------------- */
+
+/*
+ * The kernel sends one message for a request. It is asked again before the change is
+ * reported, so a change that comes while the first is handled is not lost.
+ */
+static bool clock_ask(void)
+{
+    struct slot *s = slot_get(M.clock);
+    mach_port_t host;
+
+    if (s == NULL) {
+        uint32_t token;
+        mach_port_options_t opts;
+        mach_port_name_t name = MACH_PORT_NULL;
+
+        if (slots_reserve(1) != 0) {
+            return false;
+        }
+        memset(&opts, 0, sizeof(opts));
+        if (mach_port_construct(mach_task_self(), &opts, 0, &name) != KERN_SUCCESS) {
+            return false;
+        }
+        token = slot_alloc(TK_CLOCK);
+        s = slot_get(token);
+        if (s == NULL) {
+            destroy_receive(name, 0);
+            return false;
+        }
+        s->name = name;
+        s->holds_receive = true;
+        if (kq_watch(s, token, KW_DRAIN) != 0) {
+            mach_port_release(NULL, token);
+            return false;
+        }
+        M.clock = token;
+    }
+    host = mach_host_self();
+    M.clock_told =
+        host_request_notification(host, HOST_NOTIFY_CALENDAR_CHANGE, s->name) == KERN_SUCCESS;
+    (void)mach_port_deallocate(mach_task_self(), host);
+    return M.clock_told;
+}
+
+static void drain_clock(const struct slot *s)
+{
+    for (unsigned turn = 0; turn < MACH_TURN_MESSAGES; turn++) {
+        mach_msg_header_t *in = &inbox.head;
+        mach_msg_return_t mr;
+
+        memset(in, 0, sizeof(*in));
+        mr = mach_msg(in, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, (mach_msg_size_t)sizeof(inbox),
+                      s->name, 0, MACH_PORT_NULL);
+        if (mr == MACH_RCV_INTERRUPTED || mr == MACH_RCV_TOO_LARGE) {
+            continue;
+        }
+        if (mr != MACH_MSG_SUCCESS) {
+            return;
+        }
+        /* Only the kernel has a right to this port. */
+        if (in->msgh_id == HOST_CALENDAR_CHANGED_REPLYID) {
+            M.clock_told = false;
+        }
+        destroy_received(in);
+    }
+}
+
+bool mach_clock_changed(void *ctx)
+{
+    (void)ctx;
+    /* Without an answer from the kernel it is asked on every turn, and the change is not lost. */
+    return M.ready && !M.clock_told && clock_ask();
+}
+
 /* --- public loop hooks ------------------------------------------------- */
 
 int mach_init(int kq)
@@ -1236,6 +1315,12 @@ bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken)
     case TK_NOTIFY:
         drain_notify(s, token);
         break;
+    case TK_CLOCK:
+        drain_clock(s);
+        if (woken != NULL) {
+            *woken |= WAKE_DEMAND;
+        }
+        return true;
     case TK_SERVICE:
         if (s->watch == KW_FIRST_MESSAGE && s->holds_receive && !s->notified) {
             s->notified = true;
@@ -1609,6 +1694,31 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     return 0;
 }
 
+int mach_descriptor_port(void *ctx, int descriptor, bootstrap_port_t *port)
+{
+    fileport_t send = FILEPORT_NULL;
+    uint32_t token;
+
+    (void)ctx;
+    if (!M.ready) {
+        return EINVAL;
+    }
+    if (slots_reserve(1) != 0) {
+        return ENOMEM;
+    }
+    if (fileport_makeport(descriptor, &send) != 0) {
+        return errno == EAGAIN ? ENOMEM : errno;
+    }
+    token = slot_alloc(TK_SEND);
+    if (token == 0) {
+        (void)mach_port_deallocate(mach_task_self(), send);
+        return ENOMEM;
+    }
+    slot_get(token)->name = send;
+    *port = token;
+    return 0;
+}
+
 void mach_port_release_send(void *ctx, bootstrap_port_t send)
 {
     (void)ctx;
@@ -1643,6 +1753,12 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
     }
     if (s->kind == TK_NOTIFY) {
         mach_port_notify_release(ctx, port);
+        return;
+    }
+    if (s->kind == TK_CLOCK) {
+        kq_unwatch(s);
+        destroy_receive(s->name, 0);
+        slot_free(port);
         return;
     }
     if (s->kind == TK_SERVICE || s->kind == TK_BOOTSTRAP) {

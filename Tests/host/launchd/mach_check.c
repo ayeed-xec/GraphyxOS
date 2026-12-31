@@ -1212,6 +1212,54 @@ static void test_fuzz_malformed_complex_messages(void)
     stop_launchd();
 }
 
+static void test_clock_changes(void)
+{
+    uint32_t token;
+    int rights;
+
+    start_launchd();
+    mk_fail_watches(1);
+    check_true(!mach_clock_changed(NULL), "no watch, no report");
+    check_int(mk_launchd_right_count(), base_rights, "and no port kept");
+    mk_fail_clock_request();
+    check_true(!mach_clock_changed(NULL), "no answer from the kernel, no report");
+    check_true(mach_clock_changed(NULL), "asked again, and the first look is one");
+    token = mk_last_watch();
+    rights = mk_launchd_right_count();
+    check_true(!mach_clock_changed(NULL), "one report");
+    for (int i = 0; i < 1000; i++) {
+        check_int(mk_set_clock(), 1, "asked exactly once");
+        wake(token);
+        check_true(mach_clock_changed(NULL), "a change is reported");
+        check_true(!mach_clock_changed(NULL), "once");
+        /* Asked again before the report: this one is not lost either. */
+        check_int(mk_set_clock(), 1, "asked before it was reported");
+        wake(token);
+        check_true(mach_clock_changed(NULL), "the next one too");
+    }
+    check_int(mk_launchd_right_count(), rights, "no right per change");
+    stop_launchd();
+}
+
+static void test_descriptor_ports(void)
+{
+    bootstrap_port_t ports[64];
+    bootstrap_port_t none = 0;
+
+    start_launchd();
+    check_int(mach_descriptor_port(NULL, -1, &none), EBADF, "no descriptor, no port");
+    for (int round = 0; round < 10; round++) {
+        for (int i = 0; i < 64; i++) {
+            check_int(mach_descriptor_port(NULL, i, &ports[i]), 0, "a port for a descriptor");
+        }
+        for (int i = 0; i < 64; i++) {
+            mach_port_release_send(NULL, ports[i]);
+        }
+        check_int(mk_launchd_right_count(), base_rights, "all given back");
+    }
+    stop_launchd();
+}
+
 int main(void)
 {
     memset(&pf, 0, sizeof(pf));
@@ -1266,6 +1314,8 @@ int main(void)
     test_stranger_check_in_after_move();
     test_dead_name_reference_is_released();
     test_failed_check_in_reply_keeps_child_alive();
+    test_clock_changes();
+    test_descriptor_ports();
     test_fuzz_malformed_complex_messages();
 
     endpoint_domain_destroy(dom);

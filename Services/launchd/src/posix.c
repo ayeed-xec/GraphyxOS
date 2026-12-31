@@ -40,6 +40,7 @@
 #include <string.h>
 #include <sys/coalition.h>
 #include <sys/event.h>
+#include <sys/mount.h>
 #include <sys/proc_info_private.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -73,12 +74,14 @@ extern char **environ;
 struct posix_state {
     int kq;
     int client_kq; /* process events of clients; readable in kq while it has one */
+    int socket_kq; /* the same for the sockets of jobs */
     int console_fd;
+    bool mounted;
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
 };
 
-static struct posix_state state = {-1, -1, -1, {0}, 0};
+static struct posix_state state = {.kq = -1, .client_kq = -1, .socket_kq = -1, .console_fd = -1};
 
 static void channel_event(const struct kevent *ev);
 
@@ -110,10 +113,17 @@ static uint64_t posix_clock(int clock_id)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
 }
 
+/* CLOCK_MONOTONIC of Libc goes on in sleep and follows the wall clock's adjustments. */
 static uint64_t posix_clock_monotonic(void *ctx)
 {
     (void)ctx;
-    return posix_clock(CLOCK_MONOTONIC);
+    return posix_clock(CLOCK_UPTIME_RAW);
+}
+
+static uint64_t posix_clock_continuous(void *ctx)
+{
+    (void)ctx;
+    return posix_clock(CLOCK_MONOTONIC_RAW);
 }
 
 static uint64_t posix_clock_realtime(void *ctx)
@@ -440,7 +450,11 @@ static void close_kqueues(void)
     if (state.client_kq >= 0) {
         (void)close(state.client_kq);
     }
+    if (state.socket_kq >= 0) {
+        (void)close(state.socket_kq);
+    }
     (void)close(state.kq);
+    state.socket_kq = -1;
     state.client_kq = -1;
     state.kq = -1;
     errno = saved;
@@ -448,7 +462,7 @@ static void close_kqueues(void)
 
 static int posix_init(void)
 {
-    struct kevent ev[5];
+    struct kevent ev[6];
     static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
@@ -460,7 +474,8 @@ static int posix_init(void)
         return -1;
     }
     state.client_kq = kqueue();
-    if (state.client_kq < 0) {
+    state.socket_kq = kqueue();
+    if (state.client_kq < 0 || state.socket_kq < 0) {
         close_kqueues();
         return -1;
     }
@@ -468,7 +483,8 @@ static int posix_init(void)
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     EV_SET(&ev[4], (uintptr_t)state.client_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    if (kevent(state.kq, ev, 5, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
+    EV_SET(&ev[5], (uintptr_t)state.socket_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    if (kevent(state.kq, ev, 6, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
         close_kqueues();
         return -1;
     }
@@ -509,6 +525,13 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
         }
         else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.client_kq) {
             *woken |= WAKE_CLIENT;
+        }
+        else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.socket_kq) {
+            *woken |= WAKE_DEMAND;
+        }
+        else if (ev[i].filter == EVFILT_FS) {
+            state.mounted = true;
+            *woken |= WAKE_DEMAND;
         }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
             if (!state_program_event(&ev[i])) {
@@ -1082,6 +1105,65 @@ static int posix_next_client_end(void *ctx, pid_t *pid)
     return 1;
 }
 
+static int posix_socket_watch(void *ctx, int descriptor, uint64_t id)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, (uintptr_t)descriptor, EVFILT_READ, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0,
+           (void *)(uintptr_t)id);
+    return kevent(state.socket_kq, &ev, 1, NULL, 0, NULL) == 0 ? 0 : errno;
+}
+
+static void posix_socket_unwatch(void *ctx, int descriptor)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, (uintptr_t)descriptor, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    /* ENOENT when it was reported already. */
+    (void)kevent(state.socket_kq, &ev, 1, NULL, 0, NULL);
+}
+
+static int posix_next_socket_ready(void *ctx, uint64_t *id)
+{
+    static const struct timespec now = {0, 0};
+    struct kevent ev;
+
+    (void)ctx;
+    if (kevent(state.socket_kq, NULL, 0, &ev, 1, &now) <= 0) {
+        return 0;
+    }
+    *id = (uint64_t)(uintptr_t)ev.udata;
+    return 1;
+}
+
+static void posix_descriptor_close(void *ctx, int descriptor)
+{
+    (void)ctx;
+    (void)close(descriptor);
+}
+
+static void posix_mounts_watch(void *ctx, bool on)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, 0, EVFILT_FS, on ? EV_ADD | EV_ENABLE | EV_CLEAR : EV_DELETE, VQ_MOUNT, 0, NULL);
+    (void)kevent(state.kq, &ev, 1, NULL, 0, NULL);
+    /* What was mounted before the watch is looked at once; so is a watch that failed. */
+    state.mounted = false;
+}
+
+static bool posix_mounted(void *ctx)
+{
+    bool mounted = state.mounted;
+
+    (void)ctx;
+    state.mounted = false;
+    return mounted;
+}
+
 static unsigned posix_user_process_limit(void *ctx)
 {
     int limit = 0;
@@ -1140,12 +1222,36 @@ static const int resources[LIMIT_COUNT] = {
     [LIMIT_NPROC] = RLIMIT_NPROC, [LIMIT_RSS] = RLIMIT_RSS,         [LIMIT_STACK] = RLIMIT_STACK,
 };
 
+/*
+ * The sockets of jobs are open in launchd, and there can be more of them than the kernel's
+ * 256 descriptors. A job must not notice: it gets what launchd had.
+ */
+#define LAUNCHD_DESCRIPTORS 10240
+
+static struct rlimit job_descriptors;
+static bool descriptors_raised;
+
+static void raise_descriptors(void)
+{
+    struct rlimit r;
+
+    if (getrlimit(RLIMIT_NOFILE, &r) != 0 || r.rlim_cur >= LAUNCHD_DESCRIPTORS) {
+        return;
+    }
+    job_descriptors = r;
+    r.rlim_cur = r.rlim_max < LAUNCHD_DESCRIPTORS ? r.rlim_max : LAUNCHD_DESCRIPTORS;
+    descriptors_raised = setrlimit(RLIMIT_NOFILE, &r) == 0;
+}
+
 static int posix_limit_get(void *ctx, enum rlimit_key key, struct limit *limit)
 {
     struct rlimit r;
 
     (void)ctx;
-    if (getrlimit(resources[key], &r) != 0) {
+    if (key == LIMIT_NOFILE && descriptors_raised) {
+        r = job_descriptors;
+    }
+    else if (getrlimit(resources[key], &r) != 0) {
         return errno;
     }
     limit->have_soft = true;
@@ -1230,7 +1336,16 @@ static struct platform platform = {
     .realloc = posix_realloc,
     .free = posix_free,
     .clock_monotonic_ms = posix_clock_monotonic,
+    .clock_continuous_ms = posix_clock_continuous,
     .clock_realtime_ms = posix_clock_realtime,
+    .socket_watch = posix_socket_watch,
+    .socket_unwatch = posix_socket_unwatch,
+    .next_socket_ready = posix_next_socket_ready,
+    .socket_port = mach_descriptor_port,
+    .descriptor_close = posix_descriptor_close,
+    .clock_changed = mach_clock_changed,
+    .mounts_watch = posix_mounts_watch,
+    .mounted = posix_mounted,
     .console_write = posix_console_write,
     .log_write = posix_log_write,
     .plist_read = posix_plist_read,
@@ -1280,8 +1395,11 @@ static struct platform platform = {
 
 const struct platform *posix_platform(void)
 {
-    if (state.kq < 0 && posix_init() != 0) {
-        return NULL;
+    if (state.kq < 0) {
+        if (posix_init() != 0) {
+            return NULL;
+        }
+        raise_descriptors();
     }
     return &platform;
 }

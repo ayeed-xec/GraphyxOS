@@ -341,4 +341,10 @@ mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
                            mach_port_t notify);
 void mach_msg_destroy(mach_msg_header_t *msg);
 
+#define HOST_NOTIFY_CALENDAR_CHANGE 0
+#define HOST_CALENDAR_CHANGED_REPLYID 950
+
+mach_port_t mach_host_self(void);
+kern_return_t host_request_notification(mach_port_t host, int type, mach_port_t port);
+
 #endif

@@ -33,5 +33,11 @@ int mk_port_name_is_held(int port_id);
 void mk_drop_receive(int port_id);
 /* The next `count` attempts to watch a port with kqueue fail with ENOMEM. */
 void mk_fail_watches(int count);
+/* What kqueue gives back with an event of the port that was watched last. */
+uint32_t mk_last_watch(void);
+/* The wall clock is set: whoever asked gets one message. How many had asked. */
+int mk_set_clock(void);
+/* The next request for that message fails. */
+void mk_fail_clock_request(void);
 
 #endif
