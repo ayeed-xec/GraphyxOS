@@ -11,6 +11,8 @@
 
 #include "launchd.h"
 
+#include "hash.h"
+
 #include <errno.h>
 #include <float.h>
 #include <stdio.h>
@@ -866,17 +868,6 @@ static bool xml_typed_text(struct reader *r, struct tag *open, struct text *t)
     return xml_text(r, open->name, t);
 }
 
-static uint64_t hash_string(const char *s)
-{
-    uint64_t h = 1469598103934665603ull;
-
-    while (*s != '\0') {
-        h ^= (unsigned char)*s++;
-        h *= 1099511628211ull;
-    }
-    return h;
-}
-
 /* hashes[i] is the hash of keys[i], so that no key is read again for each new one. */
 static bool keys_duplicate(char *const *keys, const uint64_t *hashes, size_t count, const char *key,
                            uint64_t hash)
@@ -940,7 +931,7 @@ static struct plist *xml_value(struct reader *r)
                 r->mem->free(r->mem->ctx, key);
                 goto dict_fail;
             }
-            hash = hash_string(key);
+            hash = hash_string(0, key);
             if (keys_duplicate(keys, hashes, count, key, hash)) {
                 fail(r, "duplicate dict key");
                 r->mem->free(r->mem->ctx, key);
@@ -1640,7 +1631,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 fail(r, "dict key is not a string");
                 break;
             }
-            hashes[i] = hash_string(key->u.string.bytes);
+            hashes[i] = hash_string(0, key->u.string.bytes);
             if (keys_duplicate(p->u.dict.keys, hashes, i, key->u.string.bytes, hashes[i])) {
                 plist_free(r->mem, key);
                 fail(r, "duplicate dict key");

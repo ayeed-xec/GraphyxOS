@@ -16,7 +16,7 @@ cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
 flags=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -I"$src" -I"$here")
-files=("$src/target.c" "$src/access.c" "$src/environment.c" "$src/plist.c" "$src/log.c"
+files=("$src/target.c" "$src/access.c" "$src/environment.c" "$src/plist.c" "$src/hash.c" "$src/log.c"
 	"$here/check.c" "$here/target_check.c" "$here/access_check.c" "$here/session_check.c"
 	"$here/environment_check.c" "$here/fuzz.c")
 
