@@ -859,3 +859,36 @@ windows they open themselves, take no picture and ask for no permission.
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R150 security/crypto: what RSA in Security does with digests of another length and with no message
+- Needed by: Security S3 and S7.
+- Spec: `Docs/spec/Security.md`, ADR-644 and ADR-645.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `digest-length` (the padded block inside signatures of digests of five lengths, PKCS #1
+  v1.5 and PSS), `rejection` (whether a PKCS #1 v1.5 ciphertext without a message gives an error
+  or a made-up message, whether twice the same, and which).
+- State: open
+
+### R151 security/crypto: the OpenPGP session keys that `_SecKeyCopyWrapKey` writes
+- Needed by: Security S7.
+- Spec: `Docs/spec/Security.md`, ADR-643.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `pgp-names`, `pgp-wrap` (P-256 and P-521, eleven lengths; the keys are test vectors, so the
+  padding inside can be read afterwards).
+- State: open
+
+### R152 security/crypto: which SEC 1 files make a key
+- Needed by: Security S7.
+- Spec: `Docs/spec/Security.md`, ADR-642.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `sec1-names`, `sec1` (15 files: whole, without the point or the curve, with another point,
+  another version, a long length, a short number and others).
+- State: open
+
+### R153 security/crypto: RSA keys above 4096 bits
+- Needed by: Security S3 and S7.
+- Spec: `Docs/spec/Security.md`, ADR-646 and ADR-648.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `long-key` and `long-sign` (4097 and 8192 bits), `long-random` (five sizes up to 8208; this
+  part may take some minutes).
+- State: open
