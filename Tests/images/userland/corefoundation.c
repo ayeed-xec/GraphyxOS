@@ -4,7 +4,8 @@
 /*
  * CoreFoundation as a program uses it: values and collections, text in several languages with
  * ICU's rules and data, property lists, files and their properties, and the run loop with timers,
- * blocks, sockets and Mach ports. The answers are those of macOS 26.5.
+ * blocks, sockets and Mach ports, and streams without CFNetwork. The answers are those of
+ * macOS 26.5.
  */
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -14,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include "check.h"
@@ -517,10 +519,47 @@ static void loops(void)
     CFRelease(timer);
 }
 
+/* The streams of a socket come from CFNetwork. Without that library there are none. */
+static void streams(void)
+{
+    struct sockaddr_un const path = {
+        .sun_len = sizeof(path), .sun_family = AF_UNIX, .sun_path = "/"};
+    CFDataRef const address = CFDataCreate(NULL, (const UInt8 *)&path, sizeof(path));
+    CFSocketSignature const peer = {PF_UNIX, SOCK_STREAM, 0, address};
+    int pair[2] = {-1, -1};
+
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    for (int way = 0; way < 3; way++) {
+        for (int wanted = 0; wanted < 4; wanted++) {
+            /* What the caller's variables held before has to go. */
+            CFReadStreamRef input = (CFReadStreamRef)address;
+            CFWriteStreamRef output = (CFWriteStreamRef)address;
+            CFReadStreamRef *const in = wanted & 1 ? &input : NULL;
+            CFWriteStreamRef *const out = wanted & 2 ? &output : NULL;
+
+            if (way == 0)
+                CFStreamCreatePairWithSocket(NULL, pair[0], in, out);
+            else if (way == 1)
+                CFStreamCreatePairWithSocketToHost(NULL, CFSTR("localhost"), 9, in, out);
+            else
+                CFStreamCreatePairWithPeerSocketSignature(NULL, &peer, in, out);
+            CHECK(in == NULL || input == NULL);
+            CHECK(out == NULL || output == NULL);
+        }
+    }
+    /* The socket is still the caller's. */
+    CHECK(write(pair[0], "x", 1) == 1);
+    close(pair[0]);
+    close(pair[1]);
+    CFRelease(address);
+}
+
 int main(void)
 {
     CFUUIDRef uuid = CFUUIDCreateFromString(NULL, CFSTR("68753A44-4D6F-1226-9C60-0050E4C00067"));
 
+    /* Before anything looks for the library: CoreFoundation does that once. */
+    CHECK(setenv("CFNETWORK_LIBRARY_PATH", "/no/CFNetwork", 1) == 0);
     values();
     collections();
     CHECK(is(CFUUIDCreateString(NULL, uuid), CFSTR("68753A44-4D6F-1226-9C60-0050E4C00067")));
@@ -533,5 +572,6 @@ int main(void)
     files();
     properties();
     loops();
+    streams();
     return finish("corefoundation");
 }
