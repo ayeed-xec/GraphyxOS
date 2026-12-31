@@ -755,6 +755,11 @@ static int fake_coalition_reap(void *ctx, uint64_t id)
     return 0;
 }
 
+long fake_live(const struct fake_platform *f, const struct runtime *rt)
+{
+    return f->live - (rt->coalitions.all != NULL);
+}
+
 size_t fake_coalition_count(const struct fake_platform *f)
 {
     size_t n = 0;

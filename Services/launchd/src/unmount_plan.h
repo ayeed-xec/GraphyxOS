@@ -55,12 +55,6 @@ typedef struct {
 } mount_entry;
 #endif
 
-/*
- * One more kind of record beside those of shutdown.h: the program begins with this path, and
- * the next call may never come back. An empty path is sync(2). The error is 0.
- */
-#define UNMOUNT_AT 4
-
 struct unmount_ops {
     void *ctx;
     /*

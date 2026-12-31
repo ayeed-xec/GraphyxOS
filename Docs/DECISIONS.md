@@ -9091,7 +9091,8 @@ time-outs add up. Leaving it all to `reboot(2)` gives every process 3 seconds an
 ### ADR-431 — A program unmounts the disks, and the kernel is told when they hang
 
 **Accepted.** `unmount(2)` and `sync(2)` can wait for ever, and process 1 must not. `launchd_unmount` has
-20 s. After that `reboot(2)` is called without writing, because it would wait for the same disk.
+20 s. After that `reboot(2)` is called without writing, because it would wait for the same disk. Volumes on
+the disk of `/` are made read-only and not forced away: process 1 may have files there mapped.
 
 ### ADR-432 — The kernel keeps which jobs are busy
 

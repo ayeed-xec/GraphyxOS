@@ -18,6 +18,7 @@
 #include <libproc.h>
 #include <poll.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/coalition.h>
@@ -31,6 +32,7 @@
 
 const struct platform *posix_platform(void);
 
+#define ZOMBIE 990099
 #define CHILDREN 8
 
 struct child {
@@ -195,10 +197,29 @@ pid_t model_waitpid(pid_t pid, int *status, int options)
     return (pid_t)fail(ECHILD);
 }
 
+int proc_name(int pid, void *buffer, uint32_t buffersize)
+{
+    if (pid == ZOMBIE) {
+        errno = ESRCH;
+        return 0;
+    }
+    return snprintf(buffer, buffersize, "p%d", pid);
+}
+
 int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int buffersize)
 {
     struct proc_exitreasonbasicinfo info;
 
+    if (flavor == PROC_PIDT_SHORTBSDINFO) {
+        /* Without the argument the kernel does not find a zombie. */
+        CHECK_INT(arg, 0);
+        if (pid == ZOMBIE) {
+            errno = ESRCH;
+            return 0;
+        }
+        memset(buffer, 0, (size_t)buffersize);
+        return buffersize;
+    }
     called('r');
     CHECK_INT(flavor, PROC_PIDEXITREASONBASICINFO);
     CHECK_INT(arg, 0);
@@ -660,7 +681,7 @@ static void test_process_list(void)
     pid_t pids[64];
     size_t count = 99;
 
-    /* The kernel, some, launchd, some. */
+    /* The kernel, some, launchd, some, and one that has ended. */
     m.nprocesses = 0;
     m.processes[m.nprocesses++] = 0;
     for (pid_t pid = 900001; pid < 900006; pid++) {
@@ -670,11 +691,13 @@ static void test_process_list(void)
     for (pid_t pid = 900006; pid < 900011; pid++) {
         m.processes[m.nprocesses++] = pid;
     }
+    m.processes[m.nprocesses++] = ZOMBIE;
     CHECK_INT(p->process_list(p->ctx, pids, 64, &count), 0);
     CHECK_INT(count, 10);
     for (int i = 0; i < 10; i++) {
         CHECK_INT(pids[i], 900001 + i);
     }
+    m.nprocesses--;
     CHECK_INT(p->process_list(p->ctx, pids, 10, &count), 0);
     CHECK_INT(count, 10);
     CHECK_INT(pids[9], 900010);
@@ -699,7 +722,11 @@ static void test_small_calls(void)
     uint64_t id = 0;
     uint32_t flags = 0;
     int sig = 0;
+    char name[33];
 
+    CHECK_INT(p->process_name(p->ctx, 77, name, sizeof(name)), 0);
+    CHECK(strcmp(name, "p77") == 0);
+    CHECK_INT(p->process_name(p->ctx, ZOMBIE, name, sizeof(name)), ESRCH);
     CHECK_INT(p->process_end(p->ctx, 77, &sig), 0);
     CHECK_INT(sig, SIGKILL);
     CHECK_INT(p->process_end(p->ctx, 78, &sig), ESRCH);

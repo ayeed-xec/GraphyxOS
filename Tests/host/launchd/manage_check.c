@@ -85,7 +85,7 @@ static void open_world(void)
     CHECK_INT(runtime_init(&rt, &f.p, NULL, 0), 0);
     CHECK_INT(runtime_load(&rt), 0);
     ports = fake_live_ports(&f);
-    live = f.live;
+    live = fake_live(&f, &rt);
 }
 
 static void close_world(void)
@@ -387,7 +387,7 @@ static void test_end(void)
     CHECK_INT(ended.calls, 1);
     CHECK_INT(ended.error, 0);
     CHECK_INT(fake_live_ports(&f), ports);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(rt.services_by_id.count, 0);
 
     /* One that ends before it is ready: who made it hears so. */
@@ -398,7 +398,7 @@ static void test_end(void)
     CHECK_INT(ended.calls, 1);
     turn();
     CHECK(!f.state_running); /* nobody needs the file */
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -426,7 +426,7 @@ static void test_end_while_reading(void)
     CHECK_INT(manage_end_domain(&rt, domain("user/501"), ask(&b)), 0);
     fake_state_end(&f, ENOENT, NULL);
     turn();
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -841,7 +841,7 @@ static void test_remove(void)
     CHECK_INT(c.calls, 1);
     CHECK_INT(c.error, MANAGE_NO_SERVICE);
     CHECK(service("system/j") == NULL);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(fake_live_ports(&f), ports);
     CHECK(rt.timers.first == NULL);
     close_world();
@@ -1171,7 +1171,7 @@ static void test_client_domain(void)
     fake_client_exit(&f, req.pid);
     fake_exit_child(&f, f.last_pid, 0);
     turn();
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -1247,11 +1247,11 @@ static void test_no_memory(void)
         visit(true);
         failed = f.failed_allocs != 0;
         f.fail_at = 0;
-        CHECK_INT(f.live, live);
+        CHECK_INT(fake_live(&f, &rt), live);
         CHECK_INT(fake_live_ports(&f), ports);
         CHECK_INT(rt.services_by_id.count + rt.services_by_pid.count + rt.domains_by_uid.count, 0);
         visit(false);
-        CHECK_INT(f.live, live);
+        CHECK_INT(fake_live(&f, &rt), live);
         close_world();
     }
 }
@@ -1262,7 +1262,7 @@ static void test_many_visits(void)
     for (int i = 0; i < 10000; i++) {
         visit(false);
     }
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(fake_live_ports(&f), ports);
     CHECK_INT(f.spawn_calls, 10000);
     CHECK(rt.timers.first == NULL);

@@ -1214,15 +1214,15 @@ may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
 | `services` | the same for `system` | none has a process | SIGKILL to those left, 35 s |
 | `rest` | SIGTERM to every process that is no job's, after 3 s SIGKILL | none is left | goes on, 7 s |
 | `disks` | `launchd_unmount` writes and unmounts | it exits | it is killed, the disks count as hanging, 20 s |
-| `kernel` | `reboot(2)` | never, when it works | tried again after 1 s; the third time without writing |
+| `kernel` | `reboot(2)` | never, when it works | tried again after 1 s; the third time without writing ("The disks") |
 | `stayed` | only the log: the kernel refused | never | none |
 
 - All states together have 90 s. A state gets what is left of them when that is less than its own
   deadline. A state whose condition holds at its start takes no time.
 - SIGKILL is not the end of a process that hangs in the kernel. So each state goes on after its
   deadline and logs by name what is left.
-- `ExitTimeOut` of a job holds as ever, but never longer than its state. One without a limit
-  (`ExitTimeOut` 0) gets the state's.
+- `ExitTimeOut` of a job holds as ever, but never longer than until 2 s before the end of its state, so
+  that the end of one that was killed is still seen. One without a limit (`ExitTimeOut` 0) gets that.
 - Every job is asked at once, not one after the other: there is no order between services in a
   property list, and a wait for each would add up. `users` comes before `services`, so that a user's
   jobs can still save through a system service.
@@ -1239,14 +1239,29 @@ may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
 ### The disks (ADR-431)
 
 `/usr/libexec/launchd_unmount` runs as root and has descriptor 3 to launchd, like the other helpers. It
-calls `sync(2)`, then unmounts everything but `/` and `devfs`, the newest first, twice when the first pass
-left something (one mount can hold another), and then once with `MNT_FORCE`. It says for each path that
-needed force or stayed what the error was. At last it makes `/` read-only (`MNT_UPDATE|MNT_RDONLY`) when
-that is a disk that can be written, and calls `sync` again. The kernel does the rest in `reboot(2)`.
+calls `sync(2)`, then unmounts the newest first, twice when the first pass left something (one mount can
+hold another), and then once with `MNT_FORCE`. What is still there after that, `/` among it, is made
+read-only. Only unmounting and that make sure that all is written: `sync(2)` of xnu does not wait.
+
+- `/` and `devfs` are never unmounted. A volume on the same disk as `/` is never forced: force takes the
+  mapped pages from process 1, which may have a library there, and the kernel panics when it dies.
+- A mount that still holds another is not forced either: xnu takes the inner ones along without a
+  look at whether the system needs them.
+- `EBUSY` for a forced one says that the kernel keeps it (`MNTK_SYSTEM`). It is made read-only, and that is
+  no failure: `reboot(2)` unmounts it.
+- `MNT_NOBLOCK` and `MNT_NOWAIT` keep a file server that is gone from looking like a disk that hangs.
+- Before each call that may never come back, it says where it is. So the log can name the path.
 
 When it does not come back, a disk hangs, and `reboot(2)` would hang in the same place. Then the
-kernel is called with `RB_QUICK|RB_NOSYNC`, and the log says that data may be lost and on which path the
-program was.
+kernel is called with `RB_QUICK|RB_NOSYNC`, and the log says that data may be lost. With less than 5 s left
+of the 90, the program is not started and the kernel does its work.
+
+`EBUSY` from `reboot(2)` says that somebody else has called it. That one writes the disks, so launchd waits up
+to 60 s for it before a try without writing.
+
+Open: a DriverKit driver that serves a disk must live until the disks are unmounted; the kernel does not
+say which process is one. A process that serves a file system in user space is in the same place. The
+system has neither yet.
 
 ### Transactions (ADR-432)
 
@@ -1300,7 +1315,7 @@ crashes; `blame` stays the reason of the start.
 | File | Holds |
 | --- | --- |
 | `shutdown.h`, `shutdown.c` | the states |
-| `launchd_unmount.c` | the program that writes and unmounts |
+| `launchd_unmount.c`, `unmount_plan.h`, `unmount_plan.c` | the program that writes and unmounts, and its decisions |
 | `transaction.h`, `transaction.c` | the keys, and how such a job is ended |
 | `coalition.h`, `coalition.c` | coalitions, also the ones that wait for their last process |
 | `exits.h`, `exits.c` | the last exits of a job |

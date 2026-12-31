@@ -308,12 +308,12 @@ static void test_domain_load(void)
     CHECK(fake_log_count_with(&f, "big.plist: file size") == 1);
     CHECK(fake_log_count_with(&f, "notes.txt") == 0);
 
-    /* The crash of b is throttled for 5 s, then restarted by the timer. */
+    /* A crash of b is throttled for 5 s, then restarted by the timer. */
     {
         pid_t bpid = b->pid;
         uint64_t deadline;
 
-        fake_exit_child(&f, bpid, WSTATUS_EXIT(3));
+        fake_exit_child(&f, bpid, SIGSEGV);
         runtime_turn(&rt, 0);
         CHECK(b->state == STATE_THROTTLED);
         CHECK_INT(b->crashes, 1);

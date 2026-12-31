@@ -325,6 +325,8 @@ void fake_set_clock(struct fake_platform *f, uint64_t realtime_ms);
 void fake_mount(struct fake_platform *f);
 /* The child is xpcproxy, which reports that a step failed and exits. */
 void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error);
+/* What it has allocated, but for the one block that coalition.c keeps. */
+long fake_live(const struct fake_platform *f, const struct runtime *rt);
 /* Coalitions that launchd has not given back. */
 size_t fake_coalition_count(const struct fake_platform *f);
 struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid);

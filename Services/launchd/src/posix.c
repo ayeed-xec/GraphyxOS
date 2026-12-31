@@ -1400,6 +1400,21 @@ static int posix_process_dirty(void *ctx, pid_t pid, uint32_t *flags)
     return proc_get_dirty(pid, flags);
 }
 
+/* The kernel tells nothing of a zombie unless it is asked for one. */
+static bool has_ended(pid_t pid)
+{
+    struct proc_bsdshortinfo info;
+
+    return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) <= 0 && errno == ESRCH;
+}
+
+static int posix_process_name(void *ctx, pid_t pid, char *name, size_t size)
+{
+    (void)ctx;
+    name[0] = '\0';
+    return proc_name(pid, name, (uint32_t)size) > 0 ? 0 : ESRCH;
+}
+
 /* The kernel lists itself and launchd too. Room for one more shows whether there are more. */
 static int posix_process_list(void *ctx, pid_t *pids, size_t cap, size_t *count)
 {
@@ -1424,7 +1439,7 @@ static int posix_process_list(void *ctx, pid_t *pids, size_t cap, size_t *count)
     }
     got = (size_t)bytes / sizeof(*all);
     for (size_t i = 0; i < got; i++) {
-        if (all[i] > 0 && all[i] != self) {
+        if (all[i] > 0 && all[i] != self && !has_ended(all[i])) {
             if (kept < cap) {
                 pids[kept] = all[i];
             }
@@ -1570,6 +1585,7 @@ static struct platform platform = {
     .process_dirty = posix_process_dirty,
     .exit_reason = posix_exit_reason,
     .process_list = posix_process_list,
+    .process_name = posix_process_name,
     .coalition_create = posix_coalition_create,
     .coalition_close = posix_coalition_close,
     .coalition_reap = posix_coalition_reap,

@@ -306,10 +306,12 @@ struct platform {
     /* What the kernel knew of the end of the child that reap gave last. */
     int (*exit_reason)(void *ctx, pid_t pid, struct exit_reason *reason);
     /*
-     * Every process but the kernel's and launchd itself, up to cap; *count can be more than
-     * that. ENOTSUP when the kernel does not say.
+     * Every process but the kernel's, launchd itself and those that have ended and wait for
+     * their parent, up to cap; *count can be more than that. ENOTSUP when the kernel does not say.
      */
     int (*process_list)(void *ctx, pid_t *pids, size_t cap, size_t *count);
+    /* For the log; always ended with NUL when it is 0. */
+    int (*process_name)(void *ctx, pid_t pid, char *name, size_t size);
     int (*coalition_create)(void *ctx, uint64_t *id);
     /* No process can be started in it any more. EALREADY when that was so. */
     int (*coalition_close)(void *ctx, uint64_t id);

@@ -335,7 +335,7 @@ static void close_world(void)
     CHECK_INT(nwatches, 0);
     CHECK_INT(sockets_opened, 0);
     CHECK(!f.mounts_watched);
-    CHECK_INT(f.live, 0);
+    CHECK_INT(fake_live(&f, &rt), 0);
     fake_platform_free(&f);
 }
 
@@ -617,7 +617,7 @@ static void test_parse_fuzz(void)
                               "<plist><dict><key>Label</key><string>j</string><key>Program</key>"
                               "<string>/j</string>%s</dict></plist>",
                               every_key);
-    before = f.live;
+    before = fake_live(&f, &rt);
     for (int round = 0; round < 30000; round++) {
         struct definition def;
         struct plist *plist;
@@ -634,8 +634,8 @@ static void test_parse_fuzz(void)
             plist_free(&rt.mem, plist);
         }
         f.nlogs = 0;
-        if (f.live != before) {
-            CHECK_INT(f.live, before);
+        if (fake_live(&f, &rt) != before) {
+            CHECK_INT(fake_live(&f, &rt), before);
             break;
         }
     }
@@ -653,7 +653,7 @@ static void test_load_is_whole(void)
 
     /* Each allocation in turn. */
     open_world();
-    live = f.live;
+    live = fake_live(&f, &rt);
     for (long at = 1;; at++) {
         f.fail_at = f.alloc_calls + at;
         error = load_in(&rt.system, "j", every_key, &svc);
@@ -672,12 +672,12 @@ static void test_load_is_whole(void)
         CHECK(!f.mounts_watched);
         CHECK(rt.timers.first == NULL);
         CHECK(domain_find(&rt.system, "j") == NULL);
-        CHECK_INT(f.live, live);
+        CHECK_INT(fake_live(&f, &rt), live);
     }
     CHECK(failed > 30);
     CHECK_INT(nwatches, 5); /* two paths, a queue, a state and the zone */
     unload(svc);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
 
     for (int at = 1; at <= 5; at++) {
         for (int kind = 0; kind < 2; kind++) {
@@ -696,7 +696,7 @@ static void test_load_is_whole(void)
             CHECK(why != NULL && (strstr(why, "paths") != NULL) == (kind == 0));
             CHECK_INT(nwatches, 0);
             CHECK(rt.demand == NULL && rt.timers.first == NULL);
-            CHECK_INT(f.live, live);
+            CHECK_INT(fake_live(&f, &rt), live);
         }
     }
     watch_error = 0;
@@ -704,7 +704,7 @@ static void test_load_is_whole(void)
     CHECK_INT(load_in(&rt.system, "j", every_key, &svc), ENOMEM);
     sockets_error = 0;
     CHECK_INT(nwatches, 0);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -714,7 +714,7 @@ static void test_cycles(void)
     long live;
 
     open_world();
-    live = f.live;
+    live = fake_live(&f, &rt);
     for (int round = 0; round < 2000; round++) {
         struct service *svc = load("j", every_key);
 
@@ -731,8 +731,8 @@ static void test_cycles(void)
             fake_mount(&f);
         }
         unload(svc);
-        if (f.live != live || rt.timers.first != NULL) {
-            CHECK_INT(f.live, live);
+        if (fake_live(&f, &rt) != live || rt.timers.first != NULL) {
+            CHECK_INT(fake_live(&f, &rt), live);
             break;
         }
     }

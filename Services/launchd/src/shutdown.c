@@ -5,7 +5,6 @@
 
 #include "launchd.h"
 #include "platform.h"
-#include "unmount_plan.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -23,6 +22,7 @@
 #define PIDS_FEW 1024u  /* that are seen without memory */
 #define PIDS_MAX 32768u /* in one turn */
 #define PIDS_NAMED 16u
+#define NAME_BYTES 33u /* 2 * MAXCOMLEN + 1 */
 #define RECEIVE_BUDGET 64u
 
 static const char *const names[] = {
@@ -103,14 +103,25 @@ static bool step_kernel(struct runtime *rt, uint64_t now_ms)
     s->kernel_tries++;
     error = p->machine_end(p->ctx, s->mode == SHUTDOWN_HALT,
                            s->disks_hang || s->kernel_tries == KERNEL_TRIES);
+    /* The call may have taken long. */
+    now_ms = p->clock_monotonic_ms(p->ctx);
+    if (error == EBUSY && s->busy_until_ms == 0) {
+        s->busy_until_ms = now_ms + SHUTDOWN_KERNEL_BUSY_MS;
+        log_message(&rt->log, LOG_NOTE, "shutdown: the kernel goes down for somebody else");
+    }
+    if (error == EBUSY && now_ms < s->busy_until_ms) {
+        /* It writes the disks. A try without writing would cut that off. */
+        s->kernel_tries--;
+        s->deadline_ms = now_ms + SHUTDOWN_KERNEL_RETRY_MS;
+        wake_at(rt, s->deadline_ms);
+        return false;
+    }
     log_message(&rt->log, LOG_ERROR, "shutdown: the kernel refused, try %u: %d", s->kernel_tries,
                 error);
     if (s->kernel_tries == KERNEL_TRIES) {
         stay(rt, "the kernel does not end the machine");
         return true;
     }
-    /* The call may have taken long. */
-    now_ms = p->clock_monotonic_ms(p->ctx);
     s->deadline_ms = now_ms + SHUTDOWN_KERNEL_RETRY_MS;
     wake_at(rt, s->deadline_ms);
     return false;
@@ -311,12 +322,19 @@ bool shutdown_reaped(struct runtime *rt, pid_t pid, int status, uint64_t now_ms)
 
 static void log_pids(struct runtime *rt, const pid_t *pids, size_t count)
 {
-    char text[PIDS_NAMED * 12 + 1] = "";
+    const struct platform *p = rt->platform;
+    char text[PIDS_NAMED * (12 + NAME_BYTES) + 1] = "";
     size_t length = 0;
     size_t n;
 
     for (n = 0; n < count && n < PIDS_NAMED; n++) {
-        length += (size_t)snprintf(text + length, sizeof(text) - length, " %d", (int)pids[n]);
+        char name[NAME_BYTES] = "";
+
+        if (p->process_name == NULL || p->process_name(p->ctx, pids[n], name, sizeof(name)) != 0) {
+            name[0] = '\0';
+        }
+        length += (size_t)snprintf(text + length, sizeof(text) - length, " %d%s%s", (int)pids[n],
+                                   name[0] != '\0' ? " " : "", name);
     }
     log_message(&rt->log, LOG_ERROR, "shutdown: processes that do not end:%s%s", text,
                 n < count ? " and more" : "");
@@ -389,7 +407,8 @@ static bool look_at_rest(struct runtime *rt, bool first, uint64_t now_ms)
 
     /* Less time than usual is taken from that for SIGTERM. */
     s->killed = now_ms + SHUTDOWN_REST_KILL_MS >= s->deadline_ms;
-    error = signal_rest(rt, s->killed ? SIGKILL : first ? SIGTERM : 0, over, &left);
+    error = signal_rest(rt, s->killed ? SIGKILL : s->asked ? 0 : SIGTERM, over, &left);
+    s->asked = s->asked || error == 0;
     if (error != 0 && (first || over || error == ENOTSUP)) {
         log_message(&rt->log, LOG_ERROR, "shutdown: cannot list the processes: %d", error);
     }

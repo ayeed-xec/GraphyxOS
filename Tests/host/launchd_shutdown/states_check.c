@@ -437,7 +437,7 @@ static void open_world(void)
     w.now_ms = 5000;
     w.next_pid = 1000;
     w.helper_pid = HELPER_PID;
-    w.end_error = EBUSY;
+    w.end_error = EPERM;
 }
 
 static void close_world(void)
@@ -870,6 +870,17 @@ static void test_lists(void)
     run_all();
     close_world();
 
+    /* The first list fails, and SIGTERM is sent all the same. */
+    open_world();
+    add_process(0, NEVER);
+    w.list_error = ENOMEM;
+    w.list_fails = 3;
+    begin(SHUTDOWN_RESTART);
+    run_past(SHUTDOWN_REST);
+    CHECK(w.now_ms - w.began_ms <= 300);
+    run_all();
+    close_world();
+
     /* A count that is not true. */
     open_world();
     add_process(NEVER, 0);
@@ -1012,6 +1023,19 @@ static void test_kernel(void)
     check_tries(true, false);
     close_world();
 
+    /* Somebody else's reboot(2) writes the disks: only after a minute is it cut off. */
+    open_world();
+    w.end_error = EBUSY;
+    begin(SHUTDOWN_RESTART);
+    run_all();
+    CHECK(w.now_ms - w.began_ms >= SHUTDOWN_KERNEL_BUSY_MS);
+    CHECK(w.now_ms - w.began_ms <= SHUTDOWN_KERNEL_BUSY_MS + 4 * SHUTDOWN_KERNEL_RETRY_MS);
+    CHECK(w.ntries > 50 && w.ntries < 70);
+    for (size_t i = 0; i < TRIES_MAX && i < 55; i++) {
+        CHECK(!w.tries[i].quick);
+    }
+    close_world();
+
     /* One that says it worked and comes back did not work. */
     open_world();
     w.end_error = 0;
@@ -1131,7 +1155,7 @@ static void random_world(void)
     w.said_without_end = random_below(16) == 0;
     w.receive_error = random_below(16) == 0 ? EPROTO : 0;
     random_bytes();
-    w.end_error = random_below(2) != 0 ? EBUSY : EPERM;
+    w.end_error = random_below(2) != 0 ? EIO : EPERM;
     w.end_takes_ms = random_below(3) == 0 ? random_below(3000) : 0;
     if (random_below(16) == 0) {
         w.p.process_list = NULL;

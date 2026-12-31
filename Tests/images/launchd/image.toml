@@ -8,7 +8,7 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd_state", "launchd_watch", "launchd_sockets", "launchctl", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
@@ -17,6 +17,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/usr/libexec/launchd_state" = "launchd_state"
 "/usr/libexec/launchd_watch" = "launchd_watch"
 "/usr/libexec/launchd_sockets" = "launchd_sockets"
+"/usr/libexec/launchd_unmount" = "launchd_unmount"
 "/bin/launchctl" = "launchctl"
 "/bin/launchd-control" = "launchd-control"
 "/bin/launchd-demand" = "launchd-demand"

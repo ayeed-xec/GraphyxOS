@@ -513,9 +513,15 @@ static void cut_deadline(struct runtime *rt, struct service *svc, uint64_t deadl
     }
 }
 
+/* From the SIGKILL of a job to the deadline of all of them. */
+#define KILL_MARGIN_MS 2000u
+
 void runtime_stop_jobs(struct runtime *rt, enum stop_scope scope, uint64_t deadline_ms,
                        uint64_t now_ms)
 {
+    if (deadline_ms > now_ms + 2 * KILL_MARGIN_MS) {
+        deadline_ms -= KILL_MARGIN_MS;
+    }
     if (scope == STOP_SYSTEM) {
         stop_domain(rt, &rt->system, now_ms);
     }
@@ -597,6 +603,8 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
         if (sig == SIGTERM || sig == SIGINT) {
             if (shutdown_begin(rt, SHUTDOWN_JOBS_ONLY, now_ms) == 0) {
                 log_message(&rt->log, LOG_NOTE, "signal %d: stopping jobs", sig);
+                /* Nobody waits for an answer, so nothing more is begun in this turn. */
+                shutdown_turn(rt, now_ms);
             }
         }
         else if (sig == SIGCHLD) {
