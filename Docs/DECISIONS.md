@@ -8167,7 +8167,7 @@ inside a certificate has not been measured.
 `oidAppleCertExtTrustCacheSigning` and `oidAppleCertExtTrustCacheSigningTest`; nothing in the tree uses
 them, and they stay undefined.
 
-*Functions.* Besides the five, the headers declare seven more that were missing: `DERParseSequenceToObject`,
+*Functions.* Besides the five, the headers declare eight more that were missing: `DERParseSequenceToObject`,
 the two integers with a sign, and the calls ending in `Sized` for lengths, items and digests are written too,
 so that every function the headers declare can be linked. The older calls go through the new ones.
 

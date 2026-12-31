@@ -225,9 +225,9 @@ The five: `DERDecodeSequenceWithBlock`, `DERDecodeSequenceContentWithBlock`,
 `DERLengthOfEncodedSequenceFromObject`. The published headers declare them. `DEROidCompare` is in D5
 (`oids.c` line 841) but returns `bool`; the newer header says `DERBool`, so a patch changes it.
 
-**Two weaknesses.** The identifiers of P-384 and P-521 were wrong in D5 (ADR-358). And `DER_Decode.c` (lines 145 and 241) refuses a length that starts with a zero byte
-but accepted the long form where the short one is required, such as `81 05` for five. X.690 section 10.1
-forbids that. Our patch refuses it everywhere; see [strictness](#hostile-certificates).
+**Two weaknesses.** The identifiers of P-384 and P-521 were wrong in D5 (ADR-358). And `DER_Decode.c`
+(lines 145 and 241) refuses a length that starts with a zero byte but accepted the long form where the short
+one is required, such as `81 05` for five. X.690 section 10.1 forbids that. Our patch refuses it everywhere; see [strictness](#hostile-certificates).
 
 Compiling proves that the declarations fit. It does not prove that code published in
 February 2018 behaves like the version in macOS 26.
