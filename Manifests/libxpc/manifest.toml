@@ -24,6 +24,7 @@ sources = [
     "src/container.c",
     "src/files.c",
     "src/image.c",
+    "src/launch.c",
     "src/main.c",
     "src/message.c",
     "src/misc.c",
