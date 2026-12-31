@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the length of the warning did not count the blanks between its words, so many short
+#      ones went past the end of the buffer. A time that does not fit in an int overflowed
+#      when multiplied, or was cut by sleep(3), and could shut down much too early.
+--- a/shutdown/shutdown.c
++++ b/shutdown/shutdown.c
+@@ -277,7 +277,7 @@ poweroff:
+ 	if (*argv) {
+ 		for (p = mbuf, len = sizeof(mbuf); *argv; ++argv) {
+ 			arglen = strlen(*argv);
+-			if ((len -= arglen) <= 2)
++			if (arglen >= (size_t)len || (len -= arglen + 1) <= 2)
+ 				break;
+ 			if (p != mbuf)
+ 				*p++ = ' ';
+@@ -630,7 +630,7 @@ getoffset(char *timearg)
+ 			badtime();
+ 		errno = 0;
+ 		offset = strtol(timearg, &timeunit, 10);
+-		if (offset < 0 || offset == LONG_MAX || errno != 0)
++		if (offset < 0 || offset > INT_MAX || errno != 0)
+ 			badtime();
+ 		if (timeunit[0] == '\0' || strcasecmp(timeunit, "m") == 0 ||
+ 		    strcasecmp(timeunit, "min") == 0 ||
+@@ -647,6 +647,8 @@ getoffset(char *timearg)
+ 		} else {
+ 			badtime();
+ 		}
++		if (offset > INT_MAX)
++			badtime();
+ 		shuttime = now + offset;
+ 		return;
+ 	}

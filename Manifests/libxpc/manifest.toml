@@ -33,6 +33,7 @@ sources = [
     "src/pipe.c",
     "src/plist.c",
     "src/primitives.c",
+    "src/reboot.c",
     "src/runtime.c",
     "src/serialize.c",
 ]

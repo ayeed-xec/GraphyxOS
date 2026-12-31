@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: reboot and shutdown take a lock of kextd, so that they do not interrupt it while it
+#      writes its caches. Nothing here serves com.apple.KernelExtensionServer, and the
+#      client half of its protocol comes with IOKit.framework, which is not built. The
+#      programs would go on without the lock: they skip it when hw.use_kernelmanagerd is
+#      set, as it is by default, and when the service is unknown.
+--- a/reboot/reboot.c
++++ b/reboot/reboot.c
+@@ -63,7 +63,7 @@ __FBSDID("$FreeBSD$");
+ 
+ #ifdef __APPLE__
+ #include <TargetConditionals.h>
+-#if !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
++#ifdef HAVE_KEXT_MANAGER
+ #include "kextmanager.h"
+ #include <IOKit/kext/kextmanager_types.h>
+ #endif
+@@ -78,7 +78,7 @@ static void usage(void);
+ #ifndef __APPLE__
+ static u_int get_pageins(void);
+ #endif
+-#if defined(__APPLE__) && !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
++#ifdef HAVE_KEXT_MANAGER
+ static int reserve_reboot(void);
+ #endif
+ 
+@@ -183,7 +183,7 @@ main(int argc, char *argv[])
+ 	}
+ 
+ 
+-#if defined(__APPLE__) && !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
++#ifdef HAVE_KEXT_MANAGER
+ 	if (!qflag && !lflag) {	// shutdown(8) has already checked w/kextd
+ 		if ((errno = reserve_reboot()))
+ 			err(1, "couldn't lock for reboot");
+@@ -362,7 +362,7 @@ get_pageins(void)
+ }
+ #endif
+ 
+-#if defined(__APPLE__) && !(TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR)
++#ifdef HAVE_KEXT_MANAGER
+ // XX this routine is also in shutdown; it would be nice to share
+ 
+ static bool
+--- a/shutdown/shutdown.c
++++ b/shutdown/shutdown.c
+@@ -61,8 +61,10 @@
+ #include <vproc.h>
+ #include <vproc_priv.h>
+ 
++#ifdef HAVE_KEXT_MANAGER
+ #include "kextmanager.h"
+ #include <IOKit/kext/kextmanager_types.h>
++#endif
+ #include <IOKit/pwr_mgt/IOPMLib.h>
+ #include <mach/mach_port.h>		// allocate
+ #include <mach/mach.h>			// task_self, etc
+@@ -130,6 +132,8 @@ static void timewarn(time_t);
+ static void usage(const char *);
+ #ifdef __APPLE__
+ static int audit_shutdown(int);
++#endif
++#ifdef HAVE_KEXT_MANAGER
+ static int reserve_reboot(void);
+ #endif
+ 
+@@ -459,7 +463,8 @@ die_you_gravy_sucking_pig_dog(void)
+ {
+ #ifndef __APPLE__
+ 	char *empty_environ[] = { NULL };
+-#else
++#endif
++#ifdef HAVE_KEXT_MANAGER
+ 	if ((errno = reserve_reboot())) {
+ 		warn("couldn't lock for reboot");
+ 		finish(0);
+@@ -803,6 +808,7 @@ audit_shutdown(int exitstatus)
+ }
+ 
+ 
++#ifdef HAVE_KEXT_MANAGER
+ static bool
+ kextdDisabled(void)
+ {
+@@ -877,4 +883,5 @@ finish:
+ 
+     return rval;
+ }
++#endif /* HAVE_KEXT_MANAGER */
+ #endif /* __APPLE__ */

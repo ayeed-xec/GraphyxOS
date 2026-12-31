@@ -363,29 +363,39 @@ static int command_limit(struct context *c, int argc, char **argv)
 
 static int command_reboot(struct context *c, int argc, char **argv)
 {
-    static const char *const modes[] = {"system", "userspace", "halt", "logout", "apps"};
-    const char *mode = argc > 0 ? argv[0] : modes[0];
-    bool known = false;
+    /* The argument, and launchd's word for it. */
+    static const struct {
+        const char *name;
+        const char *mode;
+    } modes[] = {{"system", "restart"},
+                 {"halt", "halt"},
+                 {"userspace", "userspace"},
+                 {"logout", "logout"},
+                 {"apps", "apps"}};
+    const char *name = argc > 0 ? argv[0] : modes[0].name;
+    const char *mode = NULL;
     struct value *request;
 
-    if (strcmp(mode, "-s") == 0) {
-        output(c->err, TEXT_OPTION_NOT_SUPPORTED, c->command, mode);
+    if (strcmp(name, "-s") == 0) {
+        output(c->err, TEXT_OPTION_NOT_SUPPORTED, c->command, name);
         return STATUS_FAILED;
     }
     if (argc > 1) {
         return usage(c);
     }
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
-        known |= strcmp(mode, modes[i]) == 0;
+        if (strcmp(name, modes[i].name) == 0) {
+            mode = modes[i].mode;
+        }
     }
-    if (!known) {
-        output(c->err, TEXT_BAD_REBOOT, mode);
+    if (mode == NULL) {
+        output(c->err, TEXT_BAD_REBOOT, name);
         return STATUS_USAGE;
     }
     request = request_new("reboot");
     value_add_string(request, "target", "system");
     value_add_string(request, "mode", mode);
-    return request_do(c, request, mode);
+    return request_do(c, request, name);
 }
 
 static int command_help(struct context *c, int argc, char **argv);

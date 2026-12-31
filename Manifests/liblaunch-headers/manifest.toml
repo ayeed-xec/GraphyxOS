@@ -29,3 +29,9 @@ argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc.h", "$out"]
 outputs = ["launch.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/launch.h", "$out"]
+
+# <reboot2.h>, ours: shutdown and reboot compile against it, and libxpc has reboot3.
+[[generate]]
+outputs = ["reboot2.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/reboot2.h", "$out"]
