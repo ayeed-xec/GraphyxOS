@@ -60,10 +60,12 @@ boot() {
 		"${machine[@]}" \
 		--until 'input: done'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
-	if grep -aE '^input\.c:[0-9]+: failed' "$out/serial.txt" >&2; then
+	if grep -aE '^(input|clients)\.c:[0-9]+: failed' "$out/serial.txt" >&2; then
 		fail "$arch: a check failed ($out/serial.log)"
 	fi
 	for want in '^denied: [1-9][0-9]* checks, 0 failed$' \
+		'^console user: [1-9][0-9]* checks, 0 failed$' \
+		'^clients: [1-9][0-9]* checks, 0 failed$' \
 		'^input: 20000 key events in order$' \
 		'^input: [1-9][0-9]* checks, 0 failed$'; do
 		grep -aqE "$want" "$out/serial.txt" || fail "$arch: the serial log lacks: $want"

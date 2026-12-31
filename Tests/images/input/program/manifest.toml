@@ -9,7 +9,7 @@ license = "BSD-2-Clause"
 state   = "working"
 kind    = "executable"
 source_root = "Tests/images/input"
-sources = ["input.c"]
+sources = ["input.c", "clients.c"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [[generate]]

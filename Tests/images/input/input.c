@@ -25,24 +25,22 @@
 #include <IOKit/IOTypes.h>
 
 #include "../userland/check.h"
-#include "device.h"
+#include "input.h"
 
 #define KEYS 10000
 #define BATCH 32
-#define VENDOR 0x1209 /* pid.codes, the vendor number for open source devices */
 
 /* IOHIDResourceUserClient.h, IOHIDEventServiceUserClient.h, IOHIDShared.h,
    IOHIDLibUserClient.h, IOHIDUserClient.cpp */
-enum { kCreateDevice = 0, kTerminateDevice = 1, kHandleReport = 2 };
 enum { kOpenEvents = 0, kCloseEvents = 1, kCopyEvent = 2 };
 enum { kServerConnect = 0, kParamConnect = 1, kEventSystemConnect = 3 };
 enum { kCreateShmem = 0, kSetEventsEnable = 1, kShmemVersion = 4 };
 enum { kPostEvent = 3, kSetMouseLocation = 4, kGetState = 5, kSetState = 6 };
 enum { kAddScreen = 7, kRemoveScreen = 8, kSetScreen = 9, kContinuousCursor = 11 };
-enum { kDeviceConnect = 0x00484944, kOpenDevice = 1 };
 enum { kCreateEventQueue = 0, kKernelQueue = 0 };
 
-/* A keyboard and a mouse as the HID specification describes them (appendix B and E). */
+/* A keyboard and a mouse as the HID specification describes them (appendix B and E), the mouse
+   with a wheel. */
 static const uint8_t keyboard_descriptor[] = {
     0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25,
     0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06,
@@ -51,13 +49,18 @@ static const uint8_t keyboard_descriptor[] = {
 static const uint8_t mouse_descriptor[] = {
     0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19,
     0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
-    0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15,
-    0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, 0xc0, 0xc0,
+    0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09,
+    0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xc0, 0xc0,
 };
 
 static const uint8_t keypad_descriptor[] = {
     0x05, 0x01, 0x09, 0x07, 0xa1, 0x01, 0x05, 0x07, 0x19, 0x53, 0x29, 0x63,
     0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x11, 0x81, 0x02, 0xc0,
+};
+/* A consumer control with the letters of a keyboard. */
+static const uint8_t remote_descriptor[] = {
+    0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x05, 0x07, 0x19, 0x04, 0x29, 0x1d,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x1a, 0x81, 0x02, 0xc0,
 };
 /* One byte of a kind nobody knows: a device that every program of the user may open. */
 static const uint8_t vendor_descriptor[] = {
@@ -69,7 +72,7 @@ static const uint8_t vendor_descriptor[] = {
 enum { kPrefix = 28, kEventType = kPrefix + 4 };
 enum { kKeyboardPage = 44, kKeyboardUsage = 46, kKeyboardDown = 48 };
 enum { kPointerX = 44, kPointerY = 48, kPointerButtons = 56 };
-enum { kTypeVendor = 1, kTypeKeyboard = 3, kTypePointer = 17 };
+enum { kTypeVendor = 1, kTypeKeyboard = 3, kTypeScroll = 6, kTypePointer = 17 };
 /* An older event (NXEvent, IOLLEvent.h) travels inside of a vendor event. */
 enum { kVendorPage = 44, kVendorUsage = 46, kVendorData = 56, kUsageOldEvent = 0x17 };
 enum { kOldType = kVendorData, kOldProcess = kVendorData + 36, kOldKey = kVendorData + 48 };
@@ -77,17 +80,9 @@ enum { kOldType = kVendorData, kOldProcess = kVendorData + 36, kOldKey = kVendor
 enum { kPostType = 4, kPostKey = 20, kPostSize = 72 };
 enum { kKeyDown = 10, kKeyUp = 11 };
 
-struct device {
-    mach_port_t maker;
-    mach_port_t service;
-    mach_port_t events;
-    mach_port_t port;
-    IODataQueueMemory *queue;
-};
+mach_port_t io_main;
 
-static mach_port_t io_main;
-
-static uint32_t u32(const uint8_t *event, uint32_t at)
+uint32_t u32(const uint8_t *event, uint32_t at)
 {
     uint32_t value;
 
@@ -95,7 +90,7 @@ static uint32_t u32(const uint8_t *event, uint32_t at)
     return value;
 }
 
-static uint16_t u16(const uint8_t *event, uint32_t at)
+uint16_t u16(const uint8_t *event, uint32_t at)
 {
     uint16_t value;
 
@@ -103,8 +98,8 @@ static uint16_t u16(const uint8_t *event, uint32_t at)
     return value;
 }
 
-static kern_return_t call(mach_port_t connection, uint32_t selector, uint64_t scalar,
-                          uint32_t scalars, const void *in, uint32_t in_size)
+kern_return_t call(mach_port_t connection, uint32_t selector, uint64_t scalar, uint32_t scalars,
+                   const void *in, uint32_t in_size)
 {
     io_struct_inband_t data;
     io_scalar_inband64_t values;
@@ -112,12 +107,15 @@ static kern_return_t call(mach_port_t connection, uint32_t selector, uint64_t sc
     mach_vm_size_t none = 0;
 
     io_scalar_inband64_t arguments = {scalar};
+    /* What is too long for a message stays where it is, and the kernel maps it. */
+    const int is_long = in_size > sizeof(io_struct_inband_t);
 
     return io_connect_method(connection, selector, arguments, scalars, (char *)(uintptr_t)in,
-                             in_size, 0, 0, data, &size, values, &count, 0, &none);
+                             is_long ? 0 : in_size, is_long ? (mach_vm_address_t)(uintptr_t)in : 0,
+                             is_long ? in_size : 0, data, &size, values, &count, 0, &none);
 }
 
-static kern_return_t open_connection(mach_port_t service, uint32_t type, mach_port_t *connection)
+kern_return_t open_connection(mach_port_t service, uint32_t type, mach_port_t *connection)
 {
     kern_return_t result = KERN_FAILURE, kr;
 
@@ -144,7 +142,7 @@ static mach_port_t find(const char *matching, int tries)
     return MACH_PORT_NULL;
 }
 
-static mach_port_t find_class(const char *name)
+mach_port_t find_class(const char *name)
 {
     char matching[160];
 
@@ -154,7 +152,7 @@ static mach_port_t find_class(const char *name)
 }
 
 /* What there is of our device with this number: the device itself, or its events. */
-static mach_port_t find_part(const char *class_name, uint32_t product, int tries)
+mach_port_t find_part(const char *class_name, uint32_t product, int tries)
 {
     char matching[320];
 
@@ -166,16 +164,16 @@ static mach_port_t find_part(const char *class_name, uint32_t product, int tries
     return find(matching, tries);
 }
 
-static mach_port_t find_events(uint32_t product, int tries)
+mach_port_t find_events(uint32_t product, int tries)
 {
     return find_part("IOHIDEventService", product, tries);
 }
 
 /* A device with this descriptor. A refusal comes back; the connection stays. */
-static kern_return_t create(struct device *device, uint32_t product, const uint8_t *descriptor,
-                            uint32_t size)
+kern_return_t create(struct device *device, uint32_t product, const uint8_t *descriptor,
+                     uint32_t size)
 {
-    static char text[4096];
+    static char text[1 << 18];
     size_t at;
 
     at = (size_t)snprintf(text, sizeof(text),
@@ -190,7 +188,7 @@ static kern_return_t create(struct device *device, uint32_t product, const uint8
 }
 
 /* The queue `type` of the connection, mapped, and the port that says when it has events. */
-static void map_queue(struct device *device, uint32_t type)
+void map_queue(struct device *device, uint32_t type)
 {
     mach_vm_address_t address = 0;
     mach_vm_size_t size = 0;
@@ -199,9 +197,9 @@ static void map_queue(struct device *device, uint32_t type)
           KERN_SUCCESS);
     CHECK(mach_port_insert_right(mach_task_self(), device->port, device->port,
                                  MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS);
-    CHECK(io_connect_set_notification_port(device->events, type, device->port, 0) == KERN_SUCCESS);
     CHECK(io_connect_map_memory_into_task(device->events, type, mach_task_self(), &address, &size,
                                           kIOMapAnywhere) == KERN_SUCCESS);
+    CHECK(io_connect_set_notification_port(device->events, type, device->port, 0) == KERN_SUCCESS);
     device->queue = (IODataQueueMemory *)(uintptr_t)address;
 }
 
@@ -216,7 +214,7 @@ static int open_events(struct device *device, uint32_t product)
 }
 
 /* The next event, copied to `event`; 0 when none comes for ten seconds. */
-static uint32_t next(struct device *device, uint8_t *event, uint32_t room)
+uint32_t next(struct device *device, uint8_t *event, uint32_t room)
 {
     IODataQueueMemory *queue = device->queue;
     struct {
@@ -257,7 +255,7 @@ static uint32_t next(struct device *device, uint8_t *event, uint32_t room)
     }
 }
 
-static kern_return_t report(struct device *device, const uint8_t *bytes, uint32_t size)
+kern_return_t report(struct device *device, const uint8_t *bytes, uint32_t size)
 {
     return call(device->maker, kHandleReport, 0, 1, bytes, size);
 }
@@ -293,15 +291,57 @@ static void type_keys(struct device *keyboard)
     printf("input: %u key events in order\n", got);
 }
 
+/* The keys that one report changes, in any order: each once, all down or all up. */
+static void expect_keys(struct device *keyboard, const uint8_t *usages, uint32_t count,
+                        uint32_t down)
+{
+    uint8_t event[512];
+    uint32_t seen = 0;
+
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t size = next(keyboard, event, sizeof(event));
+        uint32_t key = 0;
+
+        CHECK(size >= kKeyboardDown + 4 && u32(event, kEventType) == kTypeKeyboard &&
+              u16(event, kKeyboardPage) == 7 && (u32(event, kKeyboardDown) & 1) == down);
+        while (key < count && usages[key] != u16(event, kKeyboardUsage))
+            key++;
+        CHECK(key < count && (seen & 1u << key) == 0);
+        seen |= 1u << key;
+    }
+    CHECK(seen == (1u << count) - 1);
+}
+
+/* Two modifiers and six keys together, and a seventh: the keyboard then says that it cannot
+   tell which (HID usage tables, 0x01), and no key may go up for that. */
+static void hold_keys(struct device *keyboard)
+{
+    static const uint8_t held[8] = {0x82, 0, 4, 5, 6, 7, 8, 9};
+    static const uint8_t too_many[8] = {0x82, 0, 1, 1, 1, 1, 1, 1};
+    static const uint8_t shift[8] = {0x02}, none[8] = {0};
+    static const uint8_t all[] = {0xe1, 0xe7, 4, 5, 6, 7, 8, 9};
+    static const uint8_t released[] = {0xe7, 4, 5, 6, 7, 8, 9};
+
+    CHECK(report(keyboard, held, sizeof(held)) == KERN_SUCCESS);
+    expect_keys(keyboard, all, sizeof(all), 1);
+    CHECK(report(keyboard, too_many, sizeof(too_many)) == KERN_SUCCESS);
+    CHECK(report(keyboard, shift, sizeof(shift)) == KERN_SUCCESS);
+    expect_keys(keyboard, released, sizeof(released), 0);
+    CHECK(report(keyboard, none, sizeof(none)) == KERN_SUCCESS);
+    expect_keys(keyboard, all, 1, 0);
+    printf("input: eight keys held and released\n");
+}
+
 static void move_mouse(struct device *mouse)
 {
-    static const int8_t moves[][3] = {{0, 5, -3}, {0, -127, 127}, {1, 0, 0}, {1, 1, 1}, {0, 0, 0}};
+    static const int8_t moves[][4] = {{0, 5, -3}, {0, -127, 127}, {1, 0, 0}, {1, 1, 1}, {0, 0, 0}};
+    static const int8_t turns[] = {1, -3, 127, -127};
     uint8_t event[512];
 
     for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++) {
         uint32_t size;
 
-        CHECK(report(mouse, (const uint8_t *)moves[i], 3) == KERN_SUCCESS);
+        CHECK(report(mouse, (const uint8_t *)moves[i], 4) == KERN_SUCCESS);
         size = next(mouse, event, sizeof(event));
         CHECK(size >= kPointerButtons + 4 && u32(event, kEventType) == kTypePointer);
         if (failures)
@@ -312,6 +352,16 @@ static void move_mouse(struct device *mouse)
         CHECK(x == moves[i][1] * 65536 && y == moves[i][2] * 65536 &&
               buttons == (uint32_t)moves[i][0]);
         printf("input: moved by %.3f, %.3f with buttons %x\n", x / 65536.0, y / 65536.0, buttons);
+    }
+    for (size_t i = 0; i < sizeof(turns) / sizeof(turns[0]); i++) {
+        const uint8_t turn[4] = {0, 0, 0, (uint8_t)turns[i]};
+
+        CHECK(report(mouse, turn, sizeof(turn)) == KERN_SUCCESS);
+        CHECK(next(mouse, event, sizeof(event)) >= kPointerY + 4);
+        printf("input: event %u, turned by %.3f, %.3f\n", u32(event, kEventType),
+               (int32_t)u32(event, kPointerX) / 65536.0, (int32_t)u32(event, kPointerY) / 65536.0);
+        CHECK(u32(event, kEventType) == kTypeScroll && u32(event, kPointerX) == 0 &&
+              (int32_t)u32(event, kPointerY) == turns[i] * 65536);
     }
 }
 
@@ -474,6 +524,12 @@ static void hostile_descriptors(mach_port_t resource)
         0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x19, 0x00, 0x2a, 0xff, 0xff, 0x15,
         0x00, 0x25, 0x7f, 0x77, 0x00, 0x00, 0x01, 0x00, 0x95, 0x01, 0x81, 0x02, 0xc0,
     };
+    /* A mouse with a key and a button, and an empty collection for a game pad that is held. */
+    static const uint8_t held[] = {
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
+        0x95, 0x08, 0x05, 0x07, 0x09, 0x04, 0x81, 0x02, 0x05, 0x09, 0x09, 0x01,
+        0x81, 0x02, 0xc0, 0x05, 0x05, 0x09, 0x3a, 0xa1, 0x01, 0xc0,
+    };
     static const uint8_t noise[] = {0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8};
     static const struct {
         const char *name;
@@ -491,6 +547,7 @@ static void hostile_descriptors(mach_port_t resource)
         {"too many", too_many, sizeof(too_many), 0},
         {"no divisor", no_divisor, sizeof(no_divisor), 1},
         {"large", large, sizeof(large), 0},
+        {"held", held, sizeof(held), 1},
         {"noise", noise, sizeof(noise), 0},
     };
     uint8_t zeros[64] = {0};
@@ -505,6 +562,9 @@ static void hostile_descriptors(mach_port_t resource)
         kr = create(&device, 100 + i, all[i].bytes, all[i].size);
         printf("input: descriptor: %s: %#x\n", all[i].name, kr);
         CHECK((kr == KERN_SUCCESS) == all[i].works);
+        if (all[i].bytes == held ||
+            all[i].bytes == no_divisor) /* its driver has read the descriptor too */
+            CHECK(find_events(100 + i, 200) != MACH_PORT_NULL);
         /* A report longer than the device said, and one with nothing in it. */
         (void)report(&device, zeros, sizeof(zeros));
         (void)report(&device, zeros, 0);
@@ -549,22 +609,28 @@ static kern_return_t set(mach_port_t entry, int is_connection, const char *prope
     return kr != KERN_SUCCESS ? kr : result;
 }
 
-/* Without entitlements: neither events nor devices nor the server's memory. */
+/* Without entitlements: neither events nor devices nor the server's memory. A connection that
+   refuses to start is what xnu and IOHIDSystem have these errors for. */
 static int denied(void)
 {
     static const uint32_t types[] = {kServerConnect, kEventSystemConnect};
     mach_port_t service, connection;
+    kern_return_t kr;
 
     service = find_class("IOHIDResource");
     CHECK(service != MACH_PORT_NULL);
-    CHECK(open_connection(service, 0, &connection) != KERN_SUCCESS);
+    kr = open_connection(service, 0, &connection);
+    CHECK(kr == kIOReturnBadArgument);
     service = find_class("IOHIDSystem");
     CHECK(service != MACH_PORT_NULL);
-    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
-        CHECK(open_connection(service, types[i], &connection) != KERN_SUCCESS);
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        kr = open_connection(service, types[i], &connection);
+        CHECK(kr == kIOReturnNoMemory);
+    }
     service = find_events(1, 200);
     CHECK(service != MACH_PORT_NULL);
-    CHECK(open_connection(service, 0, &connection) != KERN_SUCCESS);
+    kr = open_connection(service, 0, &connection);
+    CHECK(kr == kIOReturnBadArgument);
     return finish("denied");
 }
 
@@ -592,13 +658,17 @@ static int console_user(void)
     uint64_t caps_lock = 1;
     mach_port_t connection;
 
-    for (uint32_t product = 1; product <= 4; product++) {
+    for (uint32_t product = 1; product <= 5; product++) {
         const kern_return_t expected = product == 4 ? kIOReturnSuccess : kIOReturnNotPermitted;
         const mach_port_t device = find_part("IOHIDDevice", product, 200);
 
         CHECK(device != MACH_PORT_NULL);
         CHECK(open_connection(device, kDeviceConnect, &connection) == KERN_SUCCESS);
         CHECK(call(connection, kOpenDevice, 0, 1, NULL, 0) == expected);
+        /* To hold up the reports of a device is for those who may listen to all. */
+        CHECK(call(connection, kCloseDevice, 0, 0, NULL, 0) == KERN_SUCCESS);
+        CHECK(call(connection, kOpenDevice, kNoDroppedReports, 1, NULL, 0) ==
+              kIOReturnNotPrivileged);
         CHECK(io_service_close(connection) == KERN_SUCCESS);
     }
     CHECK(open_connection(find_class("IOHIDSystem"), kParamConnect, &connection) == KERN_SUCCESS);
@@ -669,7 +739,7 @@ static int open_console(void)
 
 int main(int argc, char **argv)
 {
-    struct device keyboard = {0}, mouse = {0}, keypad = {0}, vendor = {0};
+    struct device keyboard = {0}, mouse = {0}, keypad = {0}, vendor = {0}, remote = {0};
     mach_port_t resource, system, server;
 
     if (argc < 1 || host_get_io_main(mach_host_self(), &io_main) != KERN_SUCCESS)
@@ -694,6 +764,8 @@ int main(int argc, char **argv)
     CHECK(create(&keypad, 3, keypad_descriptor, sizeof(keypad_descriptor)) == KERN_SUCCESS);
     CHECK(open_connection(resource, 0, &vendor.maker) == KERN_SUCCESS);
     CHECK(create(&vendor, 4, vendor_descriptor, sizeof(vendor_descriptor)) == KERN_SUCCESS);
+    CHECK(open_connection(resource, 0, &remote.maker) == KERN_SUCCESS);
+    CHECK(create(&remote, 5, remote_descriptor, sizeof(remote_descriptor)) == KERN_SUCCESS);
     CHECK(call(server, kCreateShmem, kShmemVersion, 1, NULL, 0) == KERN_SUCCESS);
     CHECK(call(server, kSetEventsEnable, 1, 1, NULL, 0) == KERN_SUCCESS);
     check_in();
@@ -702,12 +774,14 @@ int main(int argc, char **argv)
         log_in();
         CHECK(run("/bin/denied", 501) == 0);
         type_keys(&keyboard);
+        hold_keys(&keyboard);
         move_mouse(&mouse);
         post_keys(system, server);
         hostile_events(&keyboard);
         unplug(&keyboard, 1);
         unplug(&mouse, 2);
     }
+    CHECK(hostile_clients(resource) == 0);
     long_arrays(resource);
     hostile_descriptors(resource);
     (void)finish("input");
