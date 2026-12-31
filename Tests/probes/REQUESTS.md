@@ -422,6 +422,26 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   takes up to ten minutes and removes all it made when it ends. Send `launchd-probe.txt`.
 - State: open.
 
+### R95 to R99 launchd/launchctl: domains, disabled jobs and the words of `launchctl`
+- Needed by: launchd L3 (domains, the control protocol, `Commands/launchctl`).
+- Spec: `Docs/spec/launchd.md`, "Domains and `launchctl` (L3)"; ADR-410 to ADR-416.
+- Probe: `Tests/probes/launchd-probe.sh`, the part "domains and launchctl".
+- Asks:
+  - R95: the text of `launchctl error` for each number from 0 to 200.
+  - R96: usage, text and exit status of each command without arguments, with bad targets,
+    another user's domain, a service that is not there and no rights; `setenv`, `getenv` and
+    `unsetenv` of a variable that is not set; the names (not the values) that `print` shows of a
+    domain, and `print` of a job of ours.
+  - R97: which jobs `gui/<uid>` and `user/<uid>` take, for each `LimitLoadToSessionType`, an
+    empty list, a wrong type and another case; property lists of mode 664 and 666, and a link.
+  - R98: what `disable` does to a job that runs; `bootstrap`, `load` and `load -F` of a disabled
+    job; mode and owner of the files that keep it. macOS keeps the label
+    `org.graphyx.probe.disabled` as enabled afterwards; `launchctl` cannot take that back.
+  - R99: `kickstart` of an idle and a running job, `-k` and the signal it sends, right after a
+    kill; `blame`; when `bootout` returns.
+- Run: with R17 and R26, in one command: `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
+- State: open.
+
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;

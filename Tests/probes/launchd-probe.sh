@@ -6,16 +6,19 @@
 #
 #   Tests/probes/launchd-probe.sh | tee launchd-probe.txt
 #
-# It answers the open questions of Docs/spec/launchd.md, R17 and R26 in
+# It answers the open questions of Docs/spec/launchd.md, R17, R26 and R95 to R99 in
 # Tests/probes/REQUESTS.md: launchctl exit statuses and text, event order,
 # throttle and ExitTimeOut timing, the environment of a launchd job, bootstrap
-# services, and the XPC services of an application. It takes up to ten minutes.
+# services, the XPC services of an application, and what launchctl says and does
+# with domains and disabled jobs. It takes up to fifteen minutes.
 #
 # It is read-only for the system. It creates only jobs whose label starts with
 # org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, and keeps their
 # files and a small application, which it builds with the Mac's own clang, in one
 # mktemp directory. On exit it ends what it started and removes the jobs and that
 # directory. It prints no serial number, user name, host name or list of apps.
+# One thing stays: macOS keeps for ever that the label org.graphyx.probe.disabled
+# is enabled, a line that does nothing, because launchctl cannot take it back.
 # Its programs end by signals that make no crash report. Only if macOS ends
 # xpc_main outside a service in a way no signal handler sees does it write one, as
 # for every program; the line "killed by signal" of xpc-main says so.
@@ -30,6 +33,8 @@ LC=/bin/launchctl
 LABELS=""
 PIDS=""
 TMPDIR_PROBE=""
+DISABLED_LABEL=""
+VARIABLE=""
 
 say() {
 	printf '%s\n' "$*"
@@ -90,6 +95,12 @@ cleanup() {
 			sleep 0.1
 		done
 	done
+	if [ -n "$DISABLED_LABEL" ]; then
+		"$LC" enable "$DOMAIN/$DISABLED_LABEL" >/dev/null 2>&1 || true
+	fi
+	if [ -n "$VARIABLE" ]; then
+		"$LC" unsetenv "$VARIABLE" >/dev/null 2>&1 || true
+	fi
 	if [ -n "$TMPDIR_PROBE" ] && [ -d "$TMPDIR_PROBE" ]; then
 		rm -rf -- "$TMPDIR_PROBE"
 	fi
@@ -434,6 +445,176 @@ probe_lc "load legacy plist" load "$TMPDIR_PROBE/leg.plist"
 sleep 0.4
 probe_lc "unload legacy plist" unload "$TMPDIR_PROBE/leg.plist"
 wait_gone "$leg_label" || say "unload legacy job: still present after 15s"
+
+say ""
+say "== domains and launchctl (R95 to R99) =="
+
+# job_plist FILE LABEL COMMAND [XML]: a job that runs one shell command.
+job_plist() {
+	cat >"$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$2</string>
+	<key>ProgramArguments</key>
+	<array><string>/bin/sh</string><string>-c</string><string>$3</string></array>
+	${4:-}
+</dict>
+</plist>
+EOF
+}
+
+# The state words of a job, or that there is none.
+job_state() {
+	out=$("$LC" print "$DOMAIN/$1" 2>&1)
+	rc=$?
+	printf '  state of %s -> exit %d\n' "$1" "$rc"
+	printf '%s\n' "$out" |
+		grep -E '^[[:space:]]*(state|pid|runs|last exit code|last terminating signal|immediate reason|properties) =' |
+		head -n 10 | indent
+}
+
+say "R95: the text of each error number"
+i=0
+while [ "$i" -le 200 ]; do
+	out=$("$LC" error "$i" 2>&1)
+	printf 'error %d -> exit %d %s\n' "$i" "$?" "$(printf '%s' "$out" | tr '\n' ' ')"
+	i=$((i + 1))
+done
+
+say "R96: usage, texts and exit statuses"
+for command in bootstrap bootout enable disable kickstart kill print print-disabled blame \
+	setenv getenv load unload start stop remove submit error; do
+	probe_lc "$command (no arguments)" "$command"
+done
+probe_lc "no-such-command" no-such-command
+OTHER=$((UID_NUM + 100000))
+for target in "" x system/ user gui "user/" "user/x" "user/-1" "user/$OTHER" "gui/$OTHER" \
+	"pid/1" "pid/$$" "login/1" "$DOMAIN/$PREFIX.missing/x" "$DOMAIN/$PREFIX.missing"; do
+	probe_lc "print '$target'" print "$target"
+done
+probe_lc "print system/$PREFIX.missing" print "system/$PREFIX.missing"
+probe_lc "bootout user/$OTHER" bootout "user/$OTHER"
+probe_lc "bootstrap system, not as root" bootstrap system "$TMPDIR_PROBE/ctl.plist"
+probe_lc "kickstart of a system job, not as root" kickstart system/com.apple.logd
+probe_lc "disable in system, not as root" disable "system/$PREFIX.missing"
+probe_lc "stop missing" stop "$PREFIX.missing"
+probe_lc "start missing" start "$PREFIX.missing"
+probe_lc "remove missing" remove "$PREFIX.missing"
+probe_lc "blame missing" blame "$DOMAIN/$PREFIX.missing"
+probe_lc "getenv of a variable that is not set" getenv GRAPHYX_PROBE_NOT_SET
+probe_lc "unsetenv of a variable that is not set" unsetenv GRAPHYX_PROBE_NOT_SET
+VARIABLE=GRAPHYX_PROBE_VARIABLE
+probe_lc "setenv" setenv "$VARIABLE" "a b"
+probe_lc "getenv" getenv "$VARIABLE"
+probe_lc "unsetenv" unsetenv "$VARIABLE"
+VARIABLE=""
+probe_lc "limit maxfiles" limit maxfiles
+probe_lc "limit nosuch" limit nosuch
+say "the frame of print <domain> (names only of the first level, no values):"
+"$LC" print "$DOMAIN" 2>/dev/null | grep -E '^	[a-z][a-z ]* = ' | cut -d = -f 1 | sort -u | indent
+say "the frame of print <service>:"
+idle="$PREFIX.idle.$$"
+job_plist "$TMPDIR_PROBE/idle.plist" "$idle" "exec sleep 60"
+provide_plist "$idle" "$TMPDIR_PROBE/idle.plist"
+"$LC" print "$DOMAIN/$idle" 2>&1 | redact | head -n 80 | indent
+say "the head of list and of print-disabled (labels left out):"
+"$LC" list 2>/dev/null | head -n 1 | indent
+"$LC" print-disabled "$DOMAIN" 2>/dev/null | grep -oE '^[^"]*"|"[^"]*$' |
+	sort | uniq -c | indent
+
+say "R97: session types"
+for kind in none Aqua aqua Background System NoSuchType empty number; do
+	case $kind in
+	none) xml="" ;;
+	empty) xml="<key>LimitLoadToSessionType</key><array/>" ;;
+	number) xml="<key>LimitLoadToSessionType</key><integer>1</integer>" ;;
+	*) xml="<key>LimitLoadToSessionType</key><string>$kind</string>" ;;
+	esac
+	for domain in "gui/$UID_NUM" "user/$UID_NUM"; do
+		label="$PREFIX.type.$kind.${domain%%/*}.$$"
+		job_plist "$TMPDIR_PROBE/type.plist" "$label" "exit 0" "$xml"
+		probe_lc "bootstrap ${domain%%/*}, LimitLoadToSessionType $kind" \
+			bootstrap "$domain" "$TMPDIR_PROBE/type.plist"
+		"$LC" bootout "$domain/$label" >/dev/null 2>&1 || true
+	done
+done
+for domain in "gui/$UID_NUM" "user/$UID_NUM"; do
+	say "type of ${domain%%/*}:"
+	"$LC" print "$domain" 2>/dev/null | grep -E '^	(type|session|creator|state) = ' | redact | indent
+done
+for mode in 644 664 666; do
+	label="$PREFIX.mode.$mode.$$"
+	track "$label"
+	job_plist "$TMPDIR_PROBE/mode.plist" "$label" "exit 0"
+	chmod "$mode" "$TMPDIR_PROBE/mode.plist"
+	probe_lc "bootstrap a property list of mode $mode" bootstrap "$DOMAIN" "$TMPDIR_PROBE/mode.plist"
+done
+label="$PREFIX.link.$$"
+track "$label"
+job_plist "$TMPDIR_PROBE/link-target.plist" "$label" "exit 0"
+ln -s link-target.plist "$TMPDIR_PROBE/link.plist"
+probe_lc "bootstrap a link to a property list" bootstrap "$DOMAIN" "$TMPDIR_PROBE/link.plist"
+
+say "R98: enabled and disabled"
+DISABLED_LABEL="$PREFIX.disabled"
+track "$DISABLED_LABEL"
+job_plist "$TMPDIR_PROBE/disabled.plist" "$DISABLED_LABEL" "exec sleep 60" \
+	"<key>RunAtLoad</key><true/>"
+provide_plist "$DISABLED_LABEL" "$TMPDIR_PROBE/disabled.plist"
+sleep 0.5
+probe_lc "disable of a job that runs" disable "$DOMAIN/$DISABLED_LABEL"
+job_state "$DISABLED_LABEL"
+"$LC" print-disabled "$DOMAIN" 2>/dev/null | grep -F "$DISABLED_LABEL" | indent
+probe_lc "kickstart of a disabled job that runs" kickstart "$DOMAIN/$DISABLED_LABEL"
+probe_lc "bootout" bootout "$DOMAIN/$DISABLED_LABEL"
+wait_gone "$DISABLED_LABEL" || say "still present after 15s"
+probe_lc "bootstrap while it is disabled" bootstrap "$DOMAIN" "$TMPDIR_PROBE/disabled.plist"
+probe_lc "load while it is disabled" load "$TMPDIR_PROBE/disabled.plist"
+job_state "$DISABLED_LABEL"
+probe_lc "load -F while it is disabled" load -F "$TMPDIR_PROBE/disabled.plist"
+sleep 0.5
+job_state "$DISABLED_LABEL"
+"$LC" bootout "$DOMAIN/$DISABLED_LABEL" >/dev/null 2>&1 || true
+wait_gone "$DISABLED_LABEL" || say "still present after 15s"
+probe_lc "enable" enable "$DOMAIN/$DISABLED_LABEL"
+"$LC" print-disabled "$DOMAIN" 2>/dev/null | grep -F "$DISABLED_LABEL" | indent
+provide_plist "$DISABLED_LABEL" "$TMPDIR_PROBE/disabled.plist"
+sleep 0.5
+job_state "$DISABLED_LABEL"
+"$LC" bootout "$DOMAIN/$DISABLED_LABEL" >/dev/null 2>&1 || true
+say "the files that keep it (mode, owner, size):"
+for file in /private/var/db/com.apple.xpc.launchd \
+	/private/var/db/com.apple.xpc.launchd/disabled.plist \
+	"/private/var/db/com.apple.xpc.launchd/disabled.$UID_NUM.plist"; do
+	line=$(stat -f '%Sp %Su:%Sg %z %N' "$file" 2>&1)
+	printf '%s\n' "${line//"$UID_NUM"/<uid>}" | redact | indent
+done
+
+say "R99: kickstart and bootout"
+kick="$PREFIX.kick.$$"
+job_plist "$TMPDIR_PROBE/kick.plist" "$kick" \
+	"trap 'echo term &gt;&gt;$TMPDIR_PROBE/kick.log; sleep 2; exit 0' TERM; while :; do sleep 0.1; done" \
+	"<key>ThrottleInterval</key><integer>5</integer>"
+provide_plist "$kick" "$TMPDIR_PROBE/kick.plist"
+probe_lc "kickstart of an idle job" kickstart "$DOMAIN/$kick"
+probe_lc "kickstart -p of a job that runs" kickstart -p "$DOMAIN/$kick"
+begin=$(now)
+probe_lc "kickstart -kp of a job that ends 2 s after SIGTERM" kickstart -kp "$DOMAIN/$kick"
+say "  it took $(($(now) - begin)) s; SIGTERM was seen $(grep -c term "$TMPDIR_PROBE/kick.log" 2>/dev/null) times"
+probe_lc "blame" blame "$DOMAIN/$kick"
+probe_lc "kill SIGKILL" kill SIGKILL "$DOMAIN/$kick"
+begin=$(now)
+probe_lc "kickstart -p right after it was killed" kickstart -p "$DOMAIN/$kick"
+say "  it took $(($(now) - begin)) s"
+job_state "$kick"
+sleep 1
+begin=$(now)
+probe_lc "bootout of a job that ends 2 s after SIGTERM" bootout "$DOMAIN/$kick"
+say "  it took $(($(now) - begin)) s"
+job_state "$kick"
+wait_gone "$kick" || say "still present after 15s"
 
 say ""
 say "== bootstrap services (R17) =="
