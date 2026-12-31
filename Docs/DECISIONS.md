@@ -8300,3 +8300,142 @@ to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version 
 older end fails in words, with WS_ERR_VERSION, as the design requires.
 
 *Not yet.* Nothing.
+
+### ADR-590 — Window server: a window number comes back only to the process it was made for
+
+ADR-401's token proves that a connection was greeted. It says nothing about which windows that
+connection had, and after a restart the new server has never seen any owner. So a program with a
+true token could ask for any number of an earlier epoch and take another program's window.
+
+Options. (a) Keep the owner of each number on disk. Rejected: a write for every window, a file
+that can be torn by the very crash it is for, and a list of who has what on disk. (b) Put the
+client in the number. Rejected: 24 bits hold too few of both. (c) One token that lists all of a
+client's windows. Rejected: it grows, and every CREATE makes the last one stale. (d) Give out a
+ticket with each number: a keyed function of the number and the process it was made for. Chosen.
+
+- CREATE_WINDOW is answered by WINDOW_CREATED: the number and its ticket, 32 bytes.
+  RESTORE_WINDOW carries both back. The server computes the ticket again from the number and the
+  process that asks, as the kernel names it, and compares in constant time. A wrong one is
+  WS_ERR_NOT_OWNER.
+- Nothing is kept for a window. What survives a restart is one key of 32 random bytes, in the
+  epoch file, mode 0600, owner `_windowserver`. Only the server can read it. A new key is made
+  when there is no file, and when the epochs start again at 1, so that a ticket of an earlier
+  round is worth nothing. A client holds its own tickets only; no message shows another's.
+- The process is part of the ticket, so one that leaks is of no use to another process, also not
+  to one that later gets the same number of a dead one, unless it has the ticket too.
+- The ticket alone decides, in this epoch as in the next: whether the server or the client first
+  saw that a connection was dead no longer changes what comes back. This replaces the sentence of
+  ADR-404 that a claim on this epoch needs the former connection to be there still. A program that
+  was cut off for sending nonsense may restore its windows; it could make them again anyway.
+- The claim in the HELLO now does one thing: it ends the client's former connection when that is
+  still here. It stands with the same process and token. One that does not stand changes nothing,
+  and the connection is a new one with a WELCOME.
+- Both values come from one callback, `seal`, which is HMAC-SHA-256 under the key. The server
+  makes its input and puts the kind first, so a ticket can never pass for a token.
+
+*Riskiest assumption first.* That a process keeps its identity while the server restarts. `exec`
+ends its windows in any case (claim 59). `pid` stands in for the audit token until WS-20.
+
+*Not yet.* The key file and libcommonCrypto (WS-24).
+
+### ADR-591 — Window server: limits belong to a program that is here, and give back what it leaves
+
+A client's number was also its place in a table of 4096, never used again, so 4096 connections
+ended the service for everyone until a restart. The table of ADR-403 had the same fault: 4096
+programs that each made one window, in days of normal use, and no other could make any.
+
+Options. (a) A larger table. Rejected: the same, later. (b) A limit on connections a second.
+Rejected: it needs a clock and slows an honest program after a restart, when all come at once.
+(c) Limits on what is held at one time, for each program, given back when it goes. Chosen.
+
+- A client number is a count of 32 bits and no place in anything. At its end it starts again and
+  passes over 0 and numbers in use. That is safe because nothing outlives a connection under its
+  number: a claim also needs the same process, and tickets do not name the client.
+- A program has at most 8 connections at one time, and 4096 windows over all of them. The server
+  has at most 4096 connections, so one program cannot come near to filling it.
+- The count of windows made (ADR-403) stays with a program while it is connected, and for the 4096
+  programs that left after making the most. A program that leaves and returns finds its count; to
+  lose it, 4096 others must have made more.
+- Memory for a client is taken when it connects and given back when it goes.
+
+*Riskiest assumption first.* That a program is a process. One that makes hundreds of processes can
+still use up connections, and 16 can use up an epoch's 2^24 numbers. The kernel limits processes
+for a user, and only the transport knows the user.
+
+*Not yet.* A limit for each user, with the audit token (WS-20). Until then the host may end the
+server when numbers run low, since a restart loses nothing.
+
+### ADR-592 — Window server: frames, what they cover, and when a commit was shown
+
+The server kept no account of frames: it forgot no damage, ignored how old a buffer was, lost a
+frame that could not be drawn, and said PRESENTED for commits that no frame had shown.
+
+- **A frame's name is its refresh.** `end_frame` gets the refresh the frame is meant for, and for
+  one display each is later than the one before. The host gives that value back as `shown` when
+  the frame is on the glass. A separate frame number was considered: it says the same thing and
+  must then be carried beside the time.
+- **A frame covers all that was applied before it was composed.** Each display has the damage it
+  still owes. A composed frame takes all of it; a frame that fails, or finds no buffer, takes
+  nothing, and the display asks the pacer for the next refresh by itself.
+- **Older buffers.** The damage of the last 3 frames is kept for each display. A buffer of age n is
+  drawn with what is owed and the damage of the n - 1 frames after it. Age 0, one that reaches
+  further back, or no memory for the list, means the whole display.
+- **Each commit is in one of three states**, by the main display. It changed something there: it
+  waits for a frame. A frame took it: it waits for `shown` to reach that frame. It changed nothing
+  there: it waits for the first refresh after it. PRESENTED carries the time of the refresh that
+  ended the wait. The states are independent, so one commit never holds up another.
+- **The host must report refreshes while any commit waits**, so `wants_vsync` is true for the main
+  display then, and for any display that has something to draw.
+- **When the main display changes**, frames of the old one are not waited for: their commits wait
+  for a frame of the new one. With no display all are PRESENTED at once.
+- **The pointer** is drawn from where it is now; the server remembers the place it last made dirty,
+  so moving, changing and hiding it are one step: the old place and the new one are owed.
+
+*Riskiest assumption first.* That a host always reports a frame it accepted. If the display fails
+for good, commits stay unpaid and the client's 1025th is refused; the host must then take the
+display away, which pays them.
+
+### ADR-593 — Window server: what waits for a client lies in what it is about
+
+Answers and notices were copies in a ring of 1024. A stopped client's ring filled with old
+notices, and one that was replaced left a hole that was sent as bytes nobody had written.
+
+*Decision.* What waits is a list, and its links lie in the thing it is about: the window has the
+place for its one VISIBILITY, the surface for its one SURFACE_RELEASED, the commit for its one
+PRESENTED, the client for its one DISPLAYS_CHANGED, and each request brings its answer. So a
+notice needs no memory when it is made and cannot fail, a newer one replaces the older by moving
+to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
+when they are sent. Events stay in the router's queue until then; only one that `send` refused is
+kept beside it. The memory of an answer is taken before the request does anything; each
+connection has one spare answer to say WS_ERR_NO_MEMORY with, and when that is under way too the
+connection is ended.
+
+A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
+The client half is built the same way, so losing the connection, which must tell the program of
+every key, button, surface and commit under way, needs no memory at all.
+
+The server calls `send` by itself at the end of every call that made something to send, until it
+says WS_SEND_FULL. Then only `ws_server_writable` starts it again.
+
+### ADR-594 — Window server: the client half keeps two states of its windows
+
+The client kept what the program asked for, what was sent, and a list of changes, and mended one
+from another after a loss or a refusal. Destroyed windows came back and changes were lost.
+
+*Decision.* It keeps two states of the same shape: what all commits sent so far make, and what the
+waiting changes make of that. Every change runs through one function, on the second state at once
+and on the first when it is committed.
+
+- After a refused commit it sends the first state again; after a loss the second becomes the first
+  and is sent when the server is back. Nothing else is remembered of what was sent.
+- Changes made before READY are part of the restore. The header said so of the time offline and
+  the opposite of the time after `ws_client_connected`; one rule for both is simpler, and a
+  program cannot tell the difference.
+- A surface is in use while a waiting change, a commit without its answer, an accepted commit
+  without its release, the state that would be restored, or the cursor shows it. It is reported
+  released once, when the last of these ends, and can then be shown again. Its memory is let go
+  only when the program removes it or the server refuses it.
+- Of the key window, the cursor and the activity one message each is under way; a newer wish waits
+  for its answer and replaces the wish before it. That bounds them without refusing the program.
+- Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
+  transport gives it again later; so the server's queue fills, and joins what may be joined.
