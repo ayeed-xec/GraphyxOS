@@ -1,12 +1,82 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# IOSurface.kext: pixels that processes and drivers share (Docs/design/IOSURFACE.md, ADR-660).
-# Kernel/kext.sh builds it in the gates' xnu step; forge does not build kexts, so state stays
-# incomplete and sources empty, as for xnu (ADR-69).
+# IOSurface.framework: pixels that processes share (Docs/design/IOSURFACE.md, ADR-660).
+# The kernel's part is IOSurface-kext.
 name    = "IOSurface"
-layer   = "kernel"
+layer   = "frameworks"
 license = "BSD-2-Clause"
-state   = "incomplete"
-kind    = "kext"
-sources = []
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Frameworks/IOSurface"
+sources               = ["src/*.c", "src/*.m", "src/*.S"]
+include_dirs          = ["include", "src"]
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface"
+private_headers       = true # mach/machine/syscall_sw.h
+exported_symbols      = ["Manifests/IOSurface/exports.txt"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# Only its header is taken in with the public ones: nobody else calls IOKit through here.
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+[[generate]]
+outputs = ["IOSurfaceShared.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOSurface-kext/include/IOSurfaceShared.h", "$out"]
+
+# For mach/machine/syscall_sw.h, as in libsyscall.
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
+
+[deps]
+internal = [
+    "IOSurface-headers",
+    "Foundation",
+    "Foundation-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "objc4",
+    "objc4-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]

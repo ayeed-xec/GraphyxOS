@@ -25,6 +25,7 @@ struct IOSurfacePlaneInfo {
 enum {
     kIOSurfaceCreateGlobal = 1, /* its number is enough for any process */
     kIOSurfaceCreateOffsetsGiven = 2,
+    kIOSurfaceCreateNoCasting = 4, /* kept for who asks; the kernel does nothing with it */
 };
 
 struct IOSurfaceCreateRequest { /* 0 in what was not asked for */
@@ -45,6 +46,8 @@ struct IOSurfaceInfo {
     uint32_t pixelFormat;
     uint32_t cacheMode;
     uint32_t identifier;
+    uint32_t flags; /* as in the request */
+    uint32_t zero;
 };
 
 /* A process has a reference for each create and each lookup, and gives it back with
@@ -55,14 +58,18 @@ enum {
     kIOSurfaceMethodLookupPort,   /* in: name of a send right; struct out: IOSurfaceInfo */
     kIOSurfaceMethodRelease,      /* in: number */
     kIOSurfaceMethodMakePort,     /* in: number; out: name of a new send right */
-    kIOSurfaceMethodLock,         /* in: number, 1 for reading only */
-    kIOSurfaceMethodUnlock,       /* the same */
-    kIOSurfaceMethodUse,          /* in: number */
-    kIOSurfaceMethodUnuse,        /* in: number */
     kIOSurfaceMethodSetPurgeable, /* in: number, state; out: the state before */
     kIOSurfaceMethodSetValues,    /* in: number, edition; struct in: bytes, all from now on */
     kIOSurfaceMethodCopyValues,   /* in: number; struct out: bytes; out: how many, edition */
     kIOSurfaceMethodCount
+};
+/* What is done for each frame goes by iokit_user_client_trap, which sends no message. */
+enum {
+    kIOSurfaceTrapLock,   /* number, 1 for reading only */
+    kIOSurfaceTrapUnlock, /* the same */
+    kIOSurfaceTrapUse,    /* number */
+    kIOSurfaceTrapUnuse,  /* number */
+    kIOSurfaceTrapCount
 };
 #define kIOSurfaceValuesMax 65536
 /* The edition is one more after each kIOSurfaceMethodSetValues. With another one than the
@@ -72,7 +79,13 @@ enum {
 enum {
     kIOSurfaceMemoryPixels,
     kIOSurfaceMemoryPixelsReadOnly,
-    kIOSurfaceMemoryState, /* struct surface_page, for reading */
+    kIOSurfaceMemoryState, /* struct IOSurfaceState, for reading */
+};
+struct IOSurfaceState { /* the start of a page; the kernel writes each with one store */
+    uint32_t seed;
+    uint32_t useCount; /* of all processes */
+    uint32_t inUse;    /* 0 or 1: a use count, or a right that is somewhere */
+    uint32_t purgeable;
 };
 #define kIOSurfaceNumberMax 0x3fffffffu
 

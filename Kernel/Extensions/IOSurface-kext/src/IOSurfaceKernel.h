@@ -40,7 +40,7 @@ class IOSurface : public OSObject {
     void getInfo(IOSurfaceInfo *info) const;
     IOMemoryDescriptor *memory() const { return _pixels; }
     IOMemoryDescriptor *stateMemory() const { return _page; }
-    bool isGlobal() const { return _global; }
+    bool isGlobal() const { return (_flags & kIOSurfaceCreateGlobal) != 0; }
 
     /* Of the root, under its lock. */
     IOSurface *next;
@@ -63,7 +63,7 @@ class IOSurface : public OSObject {
     UInt32 _edition;
     UInt32 _pixelFormat;
     UInt32 _cacheMode;
-    bool _global;
+    UInt32 _flags;
 };
 
 /* The service, and the table of all surfaces. One is in it while something holds it. */
@@ -121,6 +121,7 @@ class IOSurfaceClient : public IOUserClient2022 {
                                  IOMemoryDescriptor **memory) APPLE_KEXT_OVERRIDE;
     IOReturn externalMethod(uint32_t selector,
                             IOExternalMethodArgumentsOpaque *args) APPLE_KEXT_OVERRIDE;
+    IOExternalTrap *getTargetAndTrapForIndex(IOService **target, UInt32 index) APPLE_KEXT_OVERRIDE;
 
   private:
     enum { kBuckets = 64, kSurfacesMax = 16384 };
@@ -130,12 +131,12 @@ class IOSurfaceClient : public IOUserClient2022 {
         surface_holder holder;
         UInt32 references;
     };
-    typedef IOReturn (*OnEntry)(Entry *entry, const uint64_t *input, uint64_t *output);
 
     Entry **find(UInt64 number);                                    /* where it hangs, or NULL */
     IOReturn addReference(IOSurface *surface, IOSurfaceInfo *info); /* takes the hold */
     void removeEntry(Entry **where);
-    IOReturn withEntry(IOExternalMethodArguments *args, OnEntry what);
+    /* what(entry) under the lock, or kIOReturnNotFound */
+    template <typename What> IOReturn withEntry(UInt64 number, What what);
     IOSurface *copySurface(UInt64 number);
 
     static IOReturn create(OSObject *target, void *, IOExternalMethodArguments *args);
@@ -143,10 +144,10 @@ class IOSurfaceClient : public IOUserClient2022 {
     static IOReturn lookupPort(OSObject *target, void *, IOExternalMethodArguments *args);
     static IOReturn releaseSurface(OSObject *target, void *, IOExternalMethodArguments *args);
     static IOReturn makePort(OSObject *target, void *, IOExternalMethodArguments *args);
-    static IOReturn lock(OSObject *target, void *, IOExternalMethodArguments *args);
-    static IOReturn unlock(OSObject *target, void *, IOExternalMethodArguments *args);
-    static IOReturn use(OSObject *target, void *, IOExternalMethodArguments *args);
-    static IOReturn unuse(OSObject *target, void *, IOExternalMethodArguments *args);
+    IOReturn lock(void *number, void *read, void *, void *, void *, void *);
+    IOReturn unlock(void *number, void *read, void *, void *, void *, void *);
+    IOReturn use(void *number, void *, void *, void *, void *, void *);
+    IOReturn unuse(void *number, void *, void *, void *, void *, void *);
     static IOReturn setPurgeable(OSObject *target, void *, IOExternalMethodArguments *args);
     static IOReturn setValues(OSObject *target, void *, IOExternalMethodArguments *args);
     static IOReturn copyValues(OSObject *target, void *, IOExternalMethodArguments *args);

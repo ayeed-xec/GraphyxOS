@@ -10,6 +10,10 @@
 OSDefineMetaClassAndFinalStructors(IOSurface, OSObject);
 
 static_assert(kIOSurfaceSharedPlanes == SURFACE_PLANES_MAX, "the same planes");
+static_assert(sizeof(IOSurfaceState) == sizeof(surface_page) &&
+                  offsetof(IOSurfaceState, seed) == offsetof(surface_page, seed) &&
+                  offsetof(IOSurfaceState, inUse) == offsetof(surface_page, in_use),
+              "the framework reads what the state writes");
 
 static IOReturn answerOf(enum surface_result result)
 {
@@ -70,7 +74,8 @@ IOReturn IOSurface::makeWithRequest(const IOSurfaceCreateRequest *request, task_
     surface_request wanted = {};
 
     if (request->cacheMode > kIOCopybackInnerCache ||
-        (request->flags & ~(kIOSurfaceCreateGlobal | kIOSurfaceCreateOffsetsGiven)) != 0 ||
+        (request->flags & ~(kIOSurfaceCreateGlobal | kIOSurfaceCreateOffsetsGiven |
+                            kIOSurfaceCreateNoCasting)) != 0 ||
         request->planeCount > kIOSurfaceSharedPlanes)
         return kIOReturnBadArgument;
     planeIn(&request->whole, &wanted.whole);
@@ -83,7 +88,7 @@ IOReturn IOSurface::makeWithRequest(const IOSurfaceCreateRequest *request, task_
         return kIOReturnBadArgument;
     _pixelFormat = request->pixelFormat;
     _cacheMode = request->cacheMode;
-    _global = (request->flags & kIOSurfaceCreateGlobal) != 0;
+    _flags = request->flags;
 
     _lock = IOLockAlloc();
     /* Without an address in any task: who needs one maps it. New pages are zero. */
@@ -124,6 +129,7 @@ void IOSurface::getInfo(IOSurfaceInfo *info) const
     info->pixelFormat = _pixelFormat;
     info->cacheMode = _cacheMode;
     info->identifier = number;
+    info->flags = _flags;
 }
 
 IOReturn IOSurface::lock(surface_holder *holder, bool readOnly)

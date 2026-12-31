@@ -369,13 +369,15 @@ build_families() {
 family_kext() {
     local extra=()
     [ "$1" = IO82574L ] && extra=(--cflag -D__PRIVATE_SPI__)
+    # What a kext and its framework both read.
+    [ -d "Kernel/Extensions/$1/include" ] && extra+=(--include "Kernel/Extensions/$1/include")
     FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
         --kernel-framework "$kframework" \
         --xnu-src "$xnu_src" \
         --families "$families/include" --private-first "${extra[@]}" \
         --src "Kernel/Extensions/$1/src" \
         --plist "Kernel/Extensions/$1/Info.plist" \
-        --out "$boot_out/$1.kext"
+        --out "$boot_out/${1%-kext}.kext"
 }
 sign_disk() {
     bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
@@ -389,11 +391,13 @@ build_disk() {
     family_kext IO82574L
     family_kext GOPFramebuffer
     family_kext VirtIOGPU
+    family_kext IOSurface-kext # its framework has the name (ADR-660)
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
-        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext")
+        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$boot_out/IOSurface.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -480,13 +484,14 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
-# The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616) and one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655); and one with the window
-# server as launchd's job (Tests/boot/smoke-windowserver-display.sh).
+# The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
+# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660) and one that runs a window server
+# (Tests/boot/smoke-windowserver.sh, ADR-655); and one with the window server as launchd's job
+# (Tests/boot/smoke-windowserver-display.sh).
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver windowserver-service; do
+    for name in display iosurface windowserver windowserver-service; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

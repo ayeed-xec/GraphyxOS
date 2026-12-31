@@ -4,7 +4,7 @@
 # IOSurface
 
 Pixels that several processes and drivers have at once, without a copy (WS-21). The kernel part is
-`Kernel/Extensions/IOSurface`, the framework `Frameworks/IOSurface`. Written from Apple's public
+`Kernel/Extensions/IOSurface-kext`, the framework `Frameworks/IOSurface`. Written from Apple's public
 documentation of the framework and what the project's probes saw on a Mac (claims 25 to 33 of
 [windowserver.md](../spec/windowserver.md)). Nothing is known here of how Apple's works inside, and
 where the two could differ it is said below.
@@ -37,14 +37,20 @@ The framework sends properties and gets a layout back; it does not send a layout
 
 ## State
 
-Each surface has a page of state that its clients map for reading: seed, use count, in use. So
-`IOSurfaceGetSeed`, `IOSurfaceIsInUse` and `IOSurfaceGetUseCount` make no call. Only the kernel
-writes it.
+Each surface has a page of state that its clients map for reading: seed, in use, and the count of
+all processes. So `IOSurfaceGetSeed` and `IOSurfaceIsInUse` make no call. Only the kernel writes it.
+
+Lock, unlock, use and unuse are what a program does for each frame. They go by
+`iokit_user_client_trap`, which enters the kernel without a message. A lock and its unlock under QEMU,
+two calls each: 142 us by messages and 12 us by traps on arm64, 192 and 45 us on x86_64
+(`Tests/boot/smoke-iosurface.sh`).
 
 - The seed rises by one with a lock for writing, and with no other (claim 27).
 - A lock keeps nobody out (claim 28). It says when the CPU's work begins and ends. All memory of the
   machines we run on is coherent, so nothing is flushed; a driver whose device is not is told.
-- The use count is the sum of the clients' own. One that ends takes its own away and nobody else's.
+- `IOSurfaceGetUseCount` is the process's own count, as the probe saw (O1 8860-8875). The framework
+  keeps it, and tells the kernel only of the first use and of the end of the last. A process that
+  ends takes its own away and nobody else's.
 - In use is a use count, or a right that is somewhere (claim 30, first half). Which of the two it is
   on macOS is open: R160 asks.
 
@@ -66,6 +72,21 @@ is empty cannot be raised: `kIOReturnNotReady`. The window server raises the cou
 `IOSurfaceSetValue` and its family carry property lists. The kernel keeps them as it gets them, with
 at most 64 KiB for a surface: it neither reads them nor sends them on but to clients that ask. The
 properties a surface was made with are not among them and cannot be changed.
+
+## The framework
+
+- **One object for a surface in a process**, however often it is looked up. The table does not keep
+  it: a lookup while the last holder lets go waits for that, and then makes a new one. The kernel
+  gives all mappings of a surface in one process one address, so two objects would unmap each other.
+- `IOSurfaceRef` is the class `IOSurface`, a bridged type of CoreFoundation, which counts its
+  references. `+alloc` gives a placeholder, as only the properties say what is made.
+- Changing the values reads them, changes them and writes them back with the edition that was read.
+  When somebody else was faster it does so again. What does not fit, or is no property list, changes
+  nothing.
+- **Not yet:** `IOSurfaceCreateXPCObject` and `IOSurfaceLookupFromXPCObject`, because our libxpc has no
+  object for a send right; the questions about components and subsampling, because what a Mac answers
+  for a surface that was made without that is not known (R161); `IOSurfaceSetOwnershipIdentity`; and
+  `NSSecureCoding`. They are not in the headers, so a program that needs one does not build.
 
 ## Limits
 

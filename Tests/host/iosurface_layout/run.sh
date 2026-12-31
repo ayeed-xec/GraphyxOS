@@ -7,7 +7,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-src="$here/../../../Kernel/Extensions/IOSurface/src"
+src="$here/../../../Kernel/Extensions/IOSurface-kext/src"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 

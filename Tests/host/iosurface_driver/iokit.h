@@ -5,13 +5,14 @@
 #define HOST_IOKIT_H
 
 /*
- * As much of IOKit as Kernel/Extensions/IOSurface/src uses, for a test on the host:
+ * As much of IOKit as Kernel/Extensions/IOSurface-kext/src uses, for a test on the host:
  * written from the published headers' declarations. One thread; a lock that is taken
  * twice, or in another order than the driver's, ends the test. Every allocation that
  * can fail asks may() first.
  */
 
 #include <new>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,8 @@ extern task_t const kernel_task;
 #define MACH_PORT_VALID(name) ((name) != 0 && (name) != UINT32_MAX)
 
 /* IOReturn.h */
+typedef int kern_return_t;
+#define KERN_SUCCESS 0
 #define kIOReturnSuccess 0
 #define kIOReturnError ((int)0xe00002bc)
 #define kIOReturnNoMemory ((int)0xe00002bd)
@@ -218,8 +221,15 @@ struct IOExternalMethodDispatch2022 {
     const char *checkEntitlement;
 };
 #define kIOUCVariableStructureSize 0xffffffffu
+typedef IOReturn (IOService::*IOTrap)(void *, void *, void *, void *, void *, void *);
+struct IOExternalTrap {
+    IOService *object;
+    IOTrap func;
+};
+
 class IOUserClient2022 : public IOService {
   public:
+    virtual IOExternalTrap *getTargetAndTrapForIndex(IOService **target, UInt32 index) = 0;
     virtual bool initWithTask(task_t, void *, UInt32, OSDictionary *) { return init(); }
     virtual IOReturn clientClose() { return kIOReturnSuccess; }
     virtual IOReturn clientMemoryForType(UInt32, IOOptionBits *, IOMemoryDescriptor **) = 0;

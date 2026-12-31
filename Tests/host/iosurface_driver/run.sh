@@ -7,7 +7,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-kext="$(cd "$here/../../.." && pwd)/Kernel/Extensions/IOSurface"
+kext="$(cd "$here/../../.." && pwd)/Kernel/Extensions/IOSurface-kext"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out/include/IOKit" "$out/include/mach"
 

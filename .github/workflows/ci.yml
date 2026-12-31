@@ -250,9 +250,10 @@ jobs:
             Tests/boot/smoke-disk.sh
             Tests/boot/smoke-network.sh
             Tests/boot/smoke-display.sh
+            Tests/boot/smoke-iosurface.sh
             Tests/boot/smoke-windowserver.sh
             Tests/boot/smoke-windowserver-display.sh
-            for smoke in apfs disk network display launchd windowserver windowserver-display; do
+            for smoke in apfs disk network display launchd iosurface windowserver windowserver-display; do
               BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
             done
             Tests/boot/smoke-userland.sh

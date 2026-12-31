@@ -3,4 +3,4 @@
 name = "iosurface_driver"
 kind = "script"
 run = "bash run.sh"
-expect = "iosurface_driver: 5711185 checks, 0 failed"
+expect = "iosurface_driver: 5711186 checks, 0 failed"

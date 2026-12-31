@@ -955,3 +955,24 @@ windows they open themselves, take no picture and ask for no permission.
 - State: pending-probe. The design's Security section must say what the server hides
   when a program turns secure input on; nothing in the spec says today what is
   observable.
+
+### R160 windowserver/drawing: what makes a surface "in use"
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "State").
+- Spec: `Docs/spec/windowserver.md`, claim 30 (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: `IOSurfaceIsInUse` in the maker after each of these steps alone: a Mach port is made; that
+  right is deallocated; another process has looked the surface up and has no count; that process
+  raises its count; it lowers it; it raises it again and is killed. Also whether
+  `IOSurfaceDecrementUseCount` below 0 changes anything.
+- State: pending-probe. GRAPHYX says in use while any process has a count or a right exists.
+
+### R161 windowserver/drawing: IOSurface's keys, limits and components
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "The framework").
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: the string of every public `kIOSurface...` key; `IOSurfaceGetPropertyMaximum` and
+  `IOSurfaceGetPropertyAlignment` for each; for surfaces of BGRA, 420v and an unknown format, made with
+  and without component information, what the functions about components and subsampling answer;
+  whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
+  `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
+- State: pending-probe. The key strings here are the names without the leading k.

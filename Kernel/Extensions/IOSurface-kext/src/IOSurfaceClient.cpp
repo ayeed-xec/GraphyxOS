@@ -119,15 +119,15 @@ void IOSurfaceClient::removeEntry(Entry **where)
     IOFreeType(entry, Entry);
 }
 
-IOReturn IOSurfaceClient::withEntry(IOExternalMethodArguments *args, OnEntry what)
+template <typename What> IOReturn IOSurfaceClient::withEntry(UInt64 number, What what)
 {
     IOReturn result = kIOReturnNotFound;
     Entry **where;
 
     IOLockLock(_lock);
-    where = find(args->scalarInput[0]);
+    where = find(number);
     if (where)
-        result = what(*where, args->scalarInput, args->scalarOutput);
+        result = what(*where);
     IOLockUnlock(_lock);
     return result;
 }
@@ -269,51 +269,47 @@ IOReturn IOSurfaceClient::makePort(OSObject *target, void *, IOExternalMethodArg
     return result;
 }
 
-IOReturn IOSurfaceClient::lock(OSObject *target, void *, IOExternalMethodArguments *args)
+/* Traps come without any lock of IOUserClient's, also while the connection ends: stop() leaves no
+ * entry for them. */
+IOReturn IOSurfaceClient::lock(void *number, void *read, void *, void *, void *, void *)
 {
-    return OSDynamicCast(IOSurfaceClient, target)
-        ->withEntry(args, [](Entry *entry, const uint64_t *input, uint64_t *) -> IOReturn {
-            return entry->surface->lock(&entry->holder, input[1] != 0);
-        });
+    return withEntry((UInt64)number, [&](Entry *entry) {
+        return entry->surface->lock(&entry->holder, read != NULL);
+    });
 }
 
-IOReturn IOSurfaceClient::unlock(OSObject *target, void *, IOExternalMethodArguments *args)
+IOReturn IOSurfaceClient::unlock(void *number, void *read, void *, void *, void *, void *)
 {
-    return OSDynamicCast(IOSurfaceClient, target)
-        ->withEntry(args, [](Entry *entry, const uint64_t *input, uint64_t *) -> IOReturn {
-            return entry->surface->unlock(&entry->holder, input[1] != 0);
-        });
+    return withEntry((UInt64)number, [&](Entry *entry) {
+        return entry->surface->unlock(&entry->holder, read != NULL);
+    });
 }
 
-IOReturn IOSurfaceClient::use(OSObject *target, void *, IOExternalMethodArguments *args)
+IOReturn IOSurfaceClient::use(void *number, void *, void *, void *, void *, void *)
 {
-    return OSDynamicCast(IOSurfaceClient, target)
-        ->withEntry(args, [](Entry *entry, const uint64_t *, uint64_t *) -> IOReturn {
-            return entry->surface->use(&entry->holder);
-        });
+    return withEntry((UInt64)number,
+                     [&](Entry *entry) { return entry->surface->use(&entry->holder); });
 }
 
-IOReturn IOSurfaceClient::unuse(OSObject *target, void *, IOExternalMethodArguments *args)
+IOReturn IOSurfaceClient::unuse(void *number, void *, void *, void *, void *, void *)
 {
-    return OSDynamicCast(IOSurfaceClient, target)
-        ->withEntry(args, [](Entry *entry, const uint64_t *, uint64_t *) -> IOReturn {
-            return entry->surface->unuse(&entry->holder);
-        });
+    return withEntry((UInt64)number,
+                     [&](Entry *entry) { return entry->surface->unuse(&entry->holder); });
 }
 
 IOReturn IOSurfaceClient::setPurgeable(OSObject *target, void *, IOExternalMethodArguments *args)
 {
-    return OSDynamicCast(IOSurfaceClient, target)
-        ->withEntry(args, [](Entry *entry, const uint64_t *input, uint64_t *output) -> IOReturn {
-            UInt32 before = SURFACE_NON_VOLATILE;
-            IOReturn result;
+    const UInt64 asked = args->scalarInput[1];
+    UInt32 before = SURFACE_NON_VOLATILE;
 
-            if (input[1] > UINT32_MAX)
-                return kIOReturnBadArgument;
-            result = entry->surface->setPurgeable((UInt32)input[1], &before);
-            output[0] = before;
-            return result;
+    if (asked > UINT32_MAX)
+        return kIOReturnBadArgument;
+    const IOReturn result =
+        OSDynamicCast(IOSurfaceClient, target)->withEntry(args->scalarInput[0], [&](Entry *entry) {
+            return entry->surface->setPurgeable((UInt32)asked, &before);
         });
+    args->scalarOutput[0] = before;
+    return result;
 }
 
 IOReturn IOSurfaceClient::setValues(OSObject *target, void *, IOExternalMethodArguments *args)
@@ -408,10 +404,6 @@ IOReturn IOSurfaceClient::externalMethod(uint32_t selector, IOExternalMethodArgu
         [kIOSurfaceMethodLookupPort] = {&lookupPort, 1, 0, 0, sizeof(IOSurfaceInfo), false, NULL},
         [kIOSurfaceMethodRelease] = {&releaseSurface, 1, 0, 0, 0, false, NULL},
         [kIOSurfaceMethodMakePort] = {&makePort, 1, 0, 1, 0, false, NULL},
-        [kIOSurfaceMethodLock] = {&lock, 2, 0, 0, 0, false, NULL},
-        [kIOSurfaceMethodUnlock] = {&unlock, 2, 0, 0, 0, false, NULL},
-        [kIOSurfaceMethodUse] = {&use, 1, 0, 0, 0, false, NULL},
-        [kIOSurfaceMethodUnuse] = {&unuse, 1, 0, 0, 0, false, NULL},
         [kIOSurfaceMethodSetPurgeable] = {&setPurgeable, 2, 0, 1, 0, false, NULL},
         [kIOSurfaceMethodSetValues] = {&setValues, 2, kIOUCVariableStructureSize, 0, 0, false,
                                        NULL},
@@ -420,4 +412,19 @@ IOReturn IOSurfaceClient::externalMethod(uint32_t selector, IOExternalMethodArgu
     };
 
     return dispatchExternalMethod(selector, args, methods, kIOSurfaceMethodCount, this, NULL);
+}
+
+IOExternalTrap *IOSurfaceClient::getTargetAndTrapForIndex(IOService **target, UInt32 index)
+{
+    static IOExternalTrap traps[kIOSurfaceTrapCount] = {
+        [kIOSurfaceTrapLock] = {NULL, (IOTrap)&IOSurfaceClient::lock},
+        [kIOSurfaceTrapUnlock] = {NULL, (IOTrap)&IOSurfaceClient::unlock},
+        [kIOSurfaceTrapUse] = {NULL, (IOTrap)&IOSurfaceClient::use},
+        [kIOSurfaceTrapUnuse] = {NULL, (IOTrap)&IOSurfaceClient::unuse},
+    };
+
+    if (index >= kIOSurfaceTrapCount)
+        return NULL;
+    *target = this;
+    return &traps[index];
 }

@@ -116,7 +116,7 @@ graphyx/
 │       ├── IOPCIFamily/          Apple's, APSL, pinned: PCI bus, bridges, MSI (ADR-201)
 │       ├── ECAMHostBridge/       PCI host bridge the loader describes (ADR-201)
 │       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
-│       ├── IOSurface/            pixels that processes and drivers share (ADR-660)
+│       ├── IOSurface-kext/       pixels that processes and drivers share (ADR-660)
 │       ├── IONetworkingFamily/   Apple's, APSL, pinned: IONetworkController, IOEthernetController (ADR-380)
 │       ├── IO82574L/              Intel 82574L ethernet controller, ours (ADR-380)
 │       ├── IOGraphicsFamily/     Apple's, APSL, pinned: framebuffers and displays (ADR-610);
@@ -194,9 +194,11 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── IOSurface/                pixels that processes share (ADR-660)
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers and
-│                                 IOKitUser-headers stage their framework headers)
+│                                 (CoreFoundation-headers, Foundation-headers,
+│                                 IOSurface-headers and IOKitUser-headers stage
+│                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes

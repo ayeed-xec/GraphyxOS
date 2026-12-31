@@ -337,9 +337,14 @@ static IOReturn one(struct process *p, uint32_t method, uint64_t number)
 {
     return call(p, method, number, 0, 1, NULL, 0, NULL, 0, NULL, NULL);
 }
-static IOReturn two(struct process *p, uint32_t method, uint64_t number, uint64_t what)
+static IOReturn trap(struct process *p, uint32_t index, uint64_t number, uint64_t read = 0)
 {
-    return call(p, method, number, what, 2, NULL, 0, NULL, 0, NULL, NULL);
+    IOService *target = NULL;
+    IOExternalTrap *entry = p->client->getTargetAndTrapForIndex(&target, index);
+    CHECK(entry != NULL && target == p->client);
+    if (entry == NULL)
+        return kIOReturnBadArgument;
+    return (target->*entry->func)((void *)number, (void *)read, NULL, NULL, NULL, NULL);
 }
 static IOReturn purge(struct process *p, uint64_t number, uint64_t state, uint64_t *before)
 {
@@ -424,7 +429,7 @@ static void t_rules()
     CHECK(look(&B, kIOSurfaceMethodLookup, 1, &other) == kIOReturnNotFound);
     CHECK(look(&B, kIOSurfaceMethodLookup, UINT64_C(0x100000001), &other) == kIOReturnNotFound);
     CHECK(!page_of(&B, 1) && !pixels_of(&B, 1, true));
-    CHECK(one(&B, kIOSurfaceMethodUse, 1) == kIOReturnNotFound);
+    CHECK(trap(&B, kIOSurfaceTrapUse, 1) == kIOReturnNotFound);
     CHECK(one(&B, kIOSurfaceMethodRelease, 1) == kIOReturnNotFound);
     CHECK(make_port(&B, 1, &result) == 0 && result == kIOReturnNotFound);
     CHECK(look(&A, kIOSurfaceMethodLookup, 1, &other) == kIOReturnSuccess);
@@ -459,24 +464,24 @@ static void t_rules()
     port_end(&B.task, passed);
 
     /* The one that made it goes, and the other still has it, with the uses of its own. */
-    CHECK(one(&A, kIOSurfaceMethodUse, 1) == kIOReturnSuccess);
-    CHECK(one(&A, kIOSurfaceMethodUse, 1) == kIOReturnSuccess);
-    CHECK(one(&B, kIOSurfaceMethodUse, 1) == kIOReturnSuccess);
+    CHECK(trap(&A, kIOSurfaceTrapUse, 1) == kIOReturnSuccess);
+    CHECK(trap(&A, kIOSurfaceTrapUse, 1) == kIOReturnSuccess);
+    CHECK(trap(&B, kIOSurfaceTrapUse, 1) == kIOReturnSuccess);
     CHECK(page->use_count == 3 && page->in_use == 1);
-    CHECK(two(&A, kIOSurfaceMethodLock, 1, 0) == kIOReturnSuccess);
-    CHECK(two(&A, kIOSurfaceMethodLock, 1, 1) == kIOReturnSuccess && page->seed == 1);
-    CHECK(two(&B, kIOSurfaceMethodUnlock, 1, 0) == kIOReturnNotPermitted);
+    CHECK(trap(&A, kIOSurfaceTrapLock, 1, 0) == kIOReturnSuccess);
+    CHECK(trap(&A, kIOSurfaceTrapLock, 1, 1) == kIOReturnSuccess && page->seed == 1);
+    CHECK(trap(&B, kIOSurfaceTrapUnlock, 1, 0) == kIOReturnNotPermitted);
     CHECK(purge(&B, 1, SURFACE_VOLATILE, &before) == kIOReturnNotReady);
     process_end(&A);
     CHECK(page->use_count == 1 && page_of(&B, 1) == page);
-    CHECK(one(&B, kIOSurfaceMethodUnuse, 1) == kIOReturnSuccess);
-    CHECK(one(&B, kIOSurfaceMethodUnuse, 1) == kIOReturnNotPermitted);
+    CHECK(trap(&B, kIOSurfaceTrapUnuse, 1) == kIOReturnSuccess);
+    CHECK(trap(&B, kIOSurfaceTrapUnuse, 1) == kIOReturnNotPermitted);
 
     /* The machine takes what is volatile. */
     pixels = pixels_of(&B, 1, true);
     CHECK(purge(&B, 1, SURFACE_VOLATILE, &before) == kIOReturnSuccess &&
           before == SURFACE_NON_VOLATILE && pixels->purgeable == kIOMemoryPurgeableVolatile);
-    CHECK(one(&B, kIOSurfaceMethodUse, 1) == kIOReturnNotReady);
+    CHECK(trap(&B, kIOSurfaceTrapUse, 1) == kIOReturnNotReady);
     CHECK(purge(&B, 1, SURFACE_KEEP_CURRENT, &before) == kIOReturnSuccess &&
           before == SURFACE_VOLATILE);
     pixels->purgeable = kIOMemoryPurgeableEmpty;
@@ -691,23 +696,23 @@ static void crowd_step(uint32_t *last)
         const bool read = roll(2) != 0;
         uint32_t *count = read ? &known[n].reads[p] : &known[n].writes[p];
         if (roll(2)) {
-            CHECK((two(who, kIOSurfaceMethodLock, n, read) == kIOReturnSuccess) == mine);
+            CHECK((trap(who, kIOSurfaceTrapLock, n, read) == kIOReturnSuccess) == mine);
             *count += mine;
             known[n].seed += mine && !read;
         }
         else {
-            CHECK((two(who, kIOSurfaceMethodUnlock, n, read) == kIOReturnSuccess) == (*count != 0));
+            CHECK((trap(who, kIOSurfaceTrapUnlock, n, read) == kIOReturnSuccess) == (*count != 0));
             *count -= *count != 0;
         }
         break;
     }
     case 10:
         if (roll(2)) {
-            CHECK((one(who, kIOSurfaceMethodUse, n) == kIOReturnSuccess) == mine);
+            CHECK((trap(who, kIOSurfaceTrapUse, n) == kIOReturnSuccess) == mine);
             known[n].uses[p] += mine;
         }
         else {
-            CHECK((one(who, kIOSurfaceMethodUnuse, n) == kIOReturnSuccess) ==
+            CHECK((trap(who, kIOSurfaceTrapUnuse, n) == kIOReturnSuccess) ==
                   (known[n].uses[p] != 0));
             known[n].uses[p] -= known[n].uses[p] != 0;
         }
@@ -807,6 +812,9 @@ static void t_noise()
         CHECK(one(&A, kIOSurfaceMethodRelease, info.identifier) == kIOReturnSuccess);
     }
     CHECK(call(&A, kIOSurfaceMethodCount, 1, 0, 1, NULL, 0, NULL, 0, NULL, NULL) != 0);
+    IOService *target = NULL;
+    CHECK(A.client->getTargetAndTrapForIndex(&target, kIOSurfaceTrapCount) == NULL);
+    CHECK(A.client->getTargetAndTrapForIndex(&target, UINT32_MAX) == NULL && target == NULL);
     CHECK(A.client->clientMemoryForType(7, NULL, NULL) != kIOReturnSuccess);
 
     /* No more than so many, and all of them go with the process. */
