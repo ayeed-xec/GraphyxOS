@@ -1015,8 +1015,9 @@ static void test_stream(void)
     CHECK(memcmp(whole, parts, sizeof(whole)) == 0);
     /* The counter has 32 bits and never starts over. */
     CHECK(ccchacha20(key, nonce, 0xffffffff, 64, parts, parts) == 0);
-    CHECK(ccchacha20(key, nonce, 0xffffffff, 65, parts, parts) != 0);
-    CHECK(ccchacha20(NULL, nonce, 0, 1, parts, parts) != 0);
+    CHECK(ccchacha20(key, nonce, 0xffffffff, 65, parts, parts) == CCERR_PARAMETER);
+    CHECK(ccchacha20(NULL, nonce, 0, 1, parts, parts) == CCERR_PARAMETER);
+    CHECK(CCCryptorChaCha20(NULL, 32, nonce, 12, 0, parts, 1, parts) == kCCParamError);
 }
 
 static void test_mac_and_kdf(void)
@@ -1194,6 +1195,42 @@ static void test_cryptor_limits(void)
     CHECK(CCCryptorGCMFinalize(cryptor, tag, 16) == kCCParamError);
     CHECK(CCCryptorGCMReset(cryptor) == kCCParamError);
     CCCryptorRelease(cryptor);
+
+    /* The IV comes first, the associated data before the text. */
+    cryptor = cryptor_of(&gcm, kCCEncrypt);
+    CHECK(CCCryptorGCMAddAAD(cryptor, plain, 16) == kCCUnspecifiedError);
+    CHECK(CCCryptorGCMEncrypt(cryptor, plain, 16, out) == kCCUnspecifiedError);
+    moved = 16;
+    CHECK(CCCryptorGCMFinal(cryptor, tag, &moved) == kCCUnspecifiedError);
+    CHECK(CCCryptorGCMSetIV(cryptor, cryptor_iv, 12) == kCCSuccess);
+    CHECK(CCCryptorGCMEncrypt(cryptor, plain, 16, out) == kCCSuccess);
+    CHECK(CCCryptorGCMAddAAD(cryptor, plain, 16) == kCCUnspecifiedError);
+    CCCryptorRelease(cryptor);
+
+    /* The old call for the tag refuses a length no tag has and writes nothing. The
+       message goes on: the right length still gives its tag. Decrypting, it says
+       nothing about a tag that differs, the caller compares. */
+    for (CCOperation op = kCCEncrypt; op <= kCCDecrypt; op++) {
+        static const size_t refused[] = {17, 18, 19, 20, 32};
+        uint8_t want[16], got[32], same[32];
+
+        CHECK(CCCryptorGCMOneshotEncrypt(kCCAlgorithmAES, cryptor_key, 16, cryptor_iv, 12, NULL, 0,
+                                         plain, 48, out, want, 16) == kCCSuccess);
+        cryptor = cryptor_of(&gcm, op);
+        CHECK(CCCryptorGCMSetIV(cryptor, cryptor_iv, 12) == kCCSuccess);
+        CHECK(CCCryptorGCMEncrypt(cryptor, op == kCCEncrypt ? plain : out, 48, back) == kCCSuccess);
+        memset(got, 0xa5, sizeof(got));
+        memset(same, 0xa5, sizeof(same));
+        for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+            moved = refused[i];
+            CHECK(CCCryptorGCMFinal(cryptor, got, &moved) == kCCUnspecifiedError);
+            CHECK(memcmp(got, same, sizeof(got)) == 0);
+        }
+        moved = 16;
+        CHECK(CCCryptorGCMFinal(cryptor, got, &moved) == kCCSuccess);
+        CHECK(memcmp(got, want, 16) == 0 && memcmp(got + 16, same, 16) == 0);
+        CCCryptorRelease(cryptor);
+    }
 
     /* CCM's nonce and tag have 16 bytes each. */
     cryptor = cryptor_of(&ccm, kCCEncrypt);
