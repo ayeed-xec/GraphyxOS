@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <IOKit/IODataQueueShared.h>
@@ -33,11 +34,13 @@
 /* IOHIDResourceUserClient.h, IOHIDEventServiceUserClient.h, IOHIDShared.h,
    IOHIDLibUserClient.h, IOHIDUserClient.cpp */
 enum { kCreateDevice = 0, kTerminateDevice = 1, kHandleReport = 2 };
-enum { kOpenEvents = 0, kCloseEvents = 1 };
+enum { kOpenEvents = 0, kCloseEvents = 1, kCopyEvent = 2 };
 enum { kServerConnect = 0, kParamConnect = 1, kEventSystemConnect = 3 };
 enum { kCreateShmem = 0, kSetEventsEnable = 1, kShmemVersion = 4 };
 enum { kPostEvent = 3, kSetMouseLocation = 4, kGetState = 5, kSetState = 6 };
+enum { kAddScreen = 7, kRemoveScreen = 8, kSetScreen = 9, kContinuousCursor = 11 };
 enum { kDeviceConnect = 0x00484944, kOpenDevice = 1 };
+enum { kCreateEventQueue = 0, kKernelQueue = 0 };
 
 /* A keyboard and a mouse as the HID specification describes them (appendix B and E). */
 static const uint8_t keyboard_descriptor[] = {
@@ -66,7 +69,13 @@ static const uint8_t vendor_descriptor[] = {
 enum { kPrefix = 28, kEventType = kPrefix + 4 };
 enum { kKeyboardPage = 44, kKeyboardUsage = 46, kKeyboardDown = 48 };
 enum { kPointerX = 44, kPointerY = 48, kPointerButtons = 56 };
-enum { kTypeKeyboard = 3, kTypePointer = 17 };
+enum { kTypeVendor = 1, kTypeKeyboard = 3, kTypePointer = 17 };
+/* An older event (NXEvent, IOLLEvent.h) travels inside of a vendor event. */
+enum { kVendorPage = 44, kVendorUsage = 46, kVendorData = 56, kUsageOldEvent = 0x17 };
+enum { kOldType = kVendorData, kOldProcess = kVendorData + 36, kOldKey = kVendorData + 48 };
+/* struct evioLLEvent (IOHIDShared.h) and the int that its caller adds. */
+enum { kPostType = 4, kPostKey = 20, kPostSize = 72 };
+enum { kKeyDown = 10, kKeyUp = 11 };
 
 struct device {
     mach_port_t maker;
@@ -102,8 +111,10 @@ static kern_return_t call(mach_port_t connection, uint32_t selector, uint64_t sc
     mach_msg_type_number_t size = 0, count = 0;
     mach_vm_size_t none = 0;
 
-    return io_connect_method(connection, selector, &scalar, scalars, (char *)(uintptr_t)in, in_size,
-                             0, 0, data, &size, values, &count, 0, &none);
+    io_scalar_inband64_t arguments = {scalar};
+
+    return io_connect_method(connection, selector, arguments, scalars, (char *)(uintptr_t)in,
+                             in_size, 0, 0, data, &size, values, &count, 0, &none);
 }
 
 static kern_return_t open_connection(mach_port_t service, uint32_t type, mach_port_t *connection)
@@ -178,22 +189,28 @@ static kern_return_t create(struct device *device, uint32_t product, const uint8
     return call(device->maker, kCreateDevice, 0, 1, text, (uint32_t)at + 1);
 }
 
-static int open_events(struct device *device, uint32_t product)
+/* The queue `type` of the connection, mapped, and the port that says when it has events. */
+static void map_queue(struct device *device, uint32_t type)
 {
     mach_vm_address_t address = 0;
     mach_vm_size_t size = 0;
 
-    device->service = find_events(product, 1200);
-    CHECK(device->service != MACH_PORT_NULL);
-    CHECK(open_connection(device->service, 0, &device->events) == KERN_SUCCESS);
     CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &device->port) ==
           KERN_SUCCESS);
     CHECK(mach_port_insert_right(mach_task_self(), device->port, device->port,
                                  MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS);
-    CHECK(io_connect_set_notification_port(device->events, 0, device->port, 0) == KERN_SUCCESS);
-    CHECK(io_connect_map_memory_into_task(device->events, 0, mach_task_self(), &address, &size,
+    CHECK(io_connect_set_notification_port(device->events, type, device->port, 0) == KERN_SUCCESS);
+    CHECK(io_connect_map_memory_into_task(device->events, type, mach_task_self(), &address, &size,
                                           kIOMapAnywhere) == KERN_SUCCESS);
     device->queue = (IODataQueueMemory *)(uintptr_t)address;
+}
+
+static int open_events(struct device *device, uint32_t product)
+{
+    device->service = find_events(product, 1200);
+    CHECK(device->service != MACH_PORT_NULL);
+    CHECK(open_connection(device->service, 0, &device->events) == KERN_SUCCESS);
+    map_queue(device, 0);
     CHECK(call(device->events, kOpenEvents, 0, 1, NULL, 0) == KERN_SUCCESS);
     return failures == 0;
 }
@@ -298,6 +315,140 @@ static void move_mouse(struct device *mouse)
     }
 }
 
+/* Ask for the state of the key that the serialized event `asked` names. */
+static kern_return_t copy_key(struct device *keyboard, const uint8_t *asked, uint32_t size,
+                              uint32_t *type)
+{
+    uint64_t arguments[] = {kTypeKeyboard, 0};
+    io_struct_inband_t answer;
+    io_scalar_inband64_t values;
+    mach_msg_type_number_t answer_size = 512, count = 0;
+    mach_vm_size_t none = 0;
+    const kern_return_t kr =
+        io_connect_method(keyboard->events, kCopyEvent, arguments, 2, (char *)(uintptr_t)asked,
+                          size, 0, 0, answer, &answer_size, values, &count, 0, &none);
+
+    *type = kr == KERN_SUCCESS && answer_size >= kEventType + 4
+                ? u32((const uint8_t *)answer, kEventType)
+                : 0;
+    return kr;
+}
+
+/* An event from a program is not to be trusted either: cut, of any type, of any size. */
+static void hostile_events(struct device *keyboard)
+{
+    enum { size = 60, event_size = kPrefix };
+    static const uint32_t sizes[] = {0, 1, 8, 15, 16, 24, 31, 33, 0x7fffffff, 0xffffffff};
+    const uint32_t good_size = size - kPrefix, good_type = kTypeKeyboard, one = 1;
+    const uint16_t page = 7, usage = 4;
+    uint8_t good[size] = {0}, bad[size];
+    uint32_t type;
+
+    memcpy(good + 24, &one, sizeof(one)); /* one event */
+    memcpy(good + event_size, &good_size, sizeof(good_size));
+    memcpy(good + kEventType, &good_type, sizeof(good_type));
+    memcpy(good + kKeyboardPage, &page, sizeof(page));
+    memcpy(good + kKeyboardUsage, &usage, sizeof(usage));
+    CHECK(copy_key(keyboard, good, size, &type) == KERN_SUCCESS && type == kTypeKeyboard);
+    for (uint32_t cut = 0; cut < size; cut++)
+        CHECK(copy_key(keyboard, good, cut, &type) != KERN_SUCCESS);
+    for (uint32_t kind = 0; kind <= 64; kind++) {
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+            memcpy(bad, good, size);
+            memcpy(bad + kEventType, &kind, sizeof(kind));
+            memcpy(bad + event_size, &sizes[i], sizeof(sizes[i]));
+            CHECK(copy_key(keyboard, bad, size, &type) != KERN_SUCCESS);
+        }
+    }
+    CHECK(copy_key(keyboard, good, size, &type) == KERN_SUCCESS && type == kTypeKeyboard);
+    printf("input: hostile events are refused\n");
+}
+
+/* A key that the event server posts comes back to it and says which process sent it. Another
+   program cannot post, and root is not the user at the console either (ADR-625). */
+static void post_keys(mach_port_t system, mach_port_t poster)
+{
+    static const uint32_t types[] = {kKeyDown, kKeyUp};
+    struct device server = {0};
+    io_struct_inband_t data;
+    io_scalar_inband64_t token;
+    mach_msg_type_number_t size = 0, count = 1;
+    mach_vm_size_t none = 0;
+    uint64_t arguments[] = {kKernelQueue, 16384};
+    mach_port_t other;
+    uint8_t event[512];
+
+    CHECK(open_connection(system, kEventSystemConnect, &server.events) == KERN_SUCCESS);
+    CHECK(io_connect_method(server.events, kCreateEventQueue, arguments, 2, NULL, 0, 0, 0, data,
+                            &size, token, &count, 0, &none) == KERN_SUCCESS);
+    if (failures)
+        return;
+    map_queue(&server, (uint32_t)token[0]);
+    CHECK(open_connection(system, kParamConnect, &other) == KERN_SUCCESS);
+    for (uint32_t i = 0; i < 2 && failures == 0; i++) {
+        uint8_t post[kPostSize] = {0};
+        const uint16_t key = 0x24;
+
+        memcpy(post + kPostType, &types[i], sizeof(types[i]));
+        memcpy(post + kPostKey, &key, sizeof(key));
+        CHECK(call(other, kPostEvent, 0, 0, post, sizeof(post)) == kIOReturnNotPrivileged);
+        CHECK(call(poster, kPostEvent, 0, 0, post, sizeof(post)) == KERN_SUCCESS);
+        /* Others post here as well, for example the state of the lock keys. */
+        do {
+            size = next(&server, event, sizeof(event));
+        } while (size >= kOldKey + 2 && u32(event, kOldProcess) != (uint32_t)getpid());
+        CHECK(size >= kOldKey + 2 && u32(event, kEventType) == kTypeVendor &&
+              u16(event, kVendorPage) == 0xff00 && u16(event, kVendorUsage) == kUsageOldEvent);
+        CHECK(u32(event, kOldType) == types[i] && u16(event, kOldKey) == key);
+    }
+    CHECK(io_service_close(other) == KERN_SUCCESS);
+    CHECK(io_service_close(server.events) == KERN_SUCCESS);
+    printf("input: posted a key\n");
+}
+
+/* The time for five reports of a device with `fields` array fields of two bits, all of
+   which change each time, in nanoseconds; 0 when something fails. They are buttons: for a
+   keyboard the value 1 is an error and ends the work early. */
+static uint64_t array_report_time(mach_port_t resource, uint32_t product, uint16_t fields)
+{
+    const uint8_t low = (uint8_t)fields, high = (uint8_t)(fields >> 8);
+    const uint8_t descriptor[] = {
+        0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x02,
+        0x15, 0x01, 0x25, 0x02, 0x75, 0x02, 0x96, low,  high, 0x81, 0x00, 0xc0,
+    };
+    static uint8_t bytes[4096];
+    struct device device = {0};
+    uint64_t total = 0;
+    int refused = 0;
+
+    CHECK(open_connection(resource, 0, &device.maker) == KERN_SUCCESS);
+    CHECK(create(&device, product, descriptor, sizeof(descriptor)) == KERN_SUCCESS);
+    for (int i = 0; i < 5; i++) {
+        uint64_t from, took;
+
+        memset(bytes, i % 2 ? 0xaa : 0x55, sizeof(bytes)); /* every field 2, or every field 1 */
+        from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        refused |= report(&device, bytes, fields / 4) != KERN_SUCCESS;
+        took = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from;
+        total += took;
+        printf("input: %u fields, report %d: %llu us\n", fields, i, took / 1000);
+    }
+    CHECK(io_service_close(device.maker) == KERN_SUCCESS);
+    CHECK(mach_port_deallocate(mach_task_self(), device.maker) == KERN_SUCCESS);
+    return refused ? 0 : total;
+}
+
+/* Sixteen times the fields may take sixteen times as long, but not 256 times. */
+static void long_arrays(mach_port_t resource)
+{
+    const uint64_t some = array_report_time(resource, 200, 1000);
+    const uint64_t many = array_report_time(resource, 201, 16000);
+
+    printf("input: five reports of 1000 fields take %llu us, of 16000 fields %llu us\n",
+           some / 1000, many / 1000);
+    CHECK(some > 0 && many < 64 * some);
+}
+
 /* Descriptors that no honest device has. The kernel refuses them or lives with them. */
 static void hostile_descriptors(mach_port_t resource)
 {
@@ -309,20 +460,32 @@ static void hostile_descriptors(mach_port_t resource)
                                    0xff, 0x97, 0xff, 0xff, 0xff, 0xff, 0x81, 0x02, 0xc0};
     static const uint8_t many[] = {0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0x00, 0x2a,
                                    0xff, 0xff, 0x75, 0x01, 0x96, 0xff, 0xff, 0x81, 0x02, 0xc0};
+    /* Twice every usage of a page: more elements than a device may have (ADR-623). */
+    static const uint8_t too_many[] = {0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0x00,
+                                       0x2a, 0xff, 0xff, 0x75, 0x01, 0x96, 0xff, 0xff, 0x81, 0x02,
+                                       0x19, 0x00, 0x2a, 0xff, 0xff, 0x81, 0x02, 0xc0};
+    /* A mouse with a physical range of 2^28 times 10^7, which is 0 in 32 bits. */
+    static const uint8_t no_divisor[] = {
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x30, 0x15, 0x81, 0x25, 0x7f, 0x35, 0x00,
+        0x47, 0x00, 0x00, 0x00, 0x10, 0x55, 0x07, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0,
+    };
     static const uint8_t noise[] = {0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa, 0xf9, 0xf8};
     static const struct {
         const char *name;
         const uint8_t *bytes;
         uint32_t size;
+        int works;
     } all[] = {
-        {"empty", cut, 0},
-        {"cut", cut, sizeof(cut)},
-        {"open", open_collection, sizeof(open_collection)},
-        {"closed twice", closed_twice, sizeof(closed_twice)},
-        {"pop", pop, sizeof(pop)},
-        {"huge", huge, sizeof(huge)},
-        {"many", many, sizeof(many)},
-        {"noise", noise, sizeof(noise)},
+        {"empty", cut, 0, 0},
+        {"cut", cut, sizeof(cut), 0},
+        {"open", open_collection, sizeof(open_collection), 0},
+        {"closed twice", closed_twice, sizeof(closed_twice), 0},
+        {"pop", pop, sizeof(pop), 0},
+        {"huge", huge, sizeof(huge), 0},
+        {"many", many, sizeof(many), 1},
+        {"too many", too_many, sizeof(too_many), 0},
+        {"no divisor", no_divisor, sizeof(no_divisor), 1},
+        {"noise", noise, sizeof(noise), 0},
     };
     uint8_t zeros[64] = {0};
 
@@ -335,6 +498,7 @@ static void hostile_descriptors(mach_port_t resource)
         fflush(stdout);
         kr = create(&device, 100 + i, all[i].bytes, all[i].size);
         printf("input: descriptor: %s: %#x\n", all[i].name, kr);
+        CHECK((kr == KERN_SUCCESS) == all[i].works);
         /* A report longer than the device said, and one with nothing in it. */
         (void)report(&device, zeros, sizeof(zeros));
         (void)report(&device, zeros, 0);
@@ -367,6 +531,18 @@ static void unplug(struct device *device, uint32_t product)
     CHECK(tries > 0);
 }
 
+/* Set the properties of a registry entry, or of a connection, and say what came of it. */
+static kern_return_t set(mach_port_t entry, int is_connection, const char *properties)
+{
+    char *const text = (char *)(uintptr_t)properties;
+    const mach_msg_type_number_t size = (mach_msg_type_number_t)strlen(properties) + 1;
+    kern_return_t result = KERN_FAILURE, kr;
+
+    kr = is_connection ? io_connect_set_properties(entry, text, size, &result)
+                       : io_registry_entry_set_properties(entry, text, size, &result);
+    return kr != KERN_SUCCESS ? kr : result;
+}
+
 /* Without entitlements: neither events nor devices nor the server's memory. */
 static int denied(void)
 {
@@ -390,7 +566,19 @@ static int denied(void)
    device, but neither listen to the keyboard or the mouse nor act in the user's place. */
 static int console_user(void)
 {
-    static const uint32_t acts[] = {kPostEvent, kSetMouseLocation, kSetState};
+    static const struct {
+        uint32_t selector, scalars;
+    } acts[] = {
+        {kPostEvent, 1},    {kSetMouseLocation, 1}, {kSetState, 1},         {kAddScreen, 0},
+        {kRemoveScreen, 1}, {kSetScreen, 5},        {kContinuousCursor, 1},
+    };
+    static const char modifiers[] = "<dict><key>HIDKeyboardGlobalModifiers</key>"
+                                    "<integer>131072</integer></dict>";
+    static const char allowed[] = "<dict><key>HIDParameters</key><dict>"
+                                  "<key>HIDRMDeviceState</key><string>Allowed</string>"
+                                  "</dict></dict>";
+    static const char setting[] = "<dict><key>HIDKeyRepeat</key>"
+                                  "<integer>83333333</integer></dict>";
     io_struct_inband_t data;
     io_scalar_inband64_t values;
     mach_msg_type_number_t size = 0, count = 1;
@@ -411,7 +599,15 @@ static int console_user(void)
     CHECK(io_connect_method(connection, kGetState, &caps_lock, 1, NULL, 0, 0, 0, data, &size,
                             values, &count, 0, &none) == KERN_SUCCESS);
     for (size_t i = 0; i < sizeof(acts) / sizeof(acts[0]); i++)
-        CHECK(call(connection, acts[i], 1, 1, NULL, 0) == kIOReturnNotPermitted);
+        CHECK(call(connection, acts[i].selector, 1, acts[i].scalars, NULL, 0) ==
+              kIOReturnNotPermitted);
+    /* The same by property, at the connection and at the registry entries. */
+    CHECK(set(connection, 1, modifiers) == kIOReturnNotPermitted);
+    CHECK(set(connection, 1, allowed) == kIOReturnNotPermitted);
+    CHECK(set(connection, 1, setting) == KERN_SUCCESS);
+    CHECK(set(find_class("IOHIDSystem"), 0, modifiers) == kIOReturnNotPermitted);
+    CHECK(set(find_class("IOHIDSystem"), 0, allowed) == kIOReturnNotPermitted);
+    CHECK(set(find_events(1, 200), 0, setting) == kIOReturnNotPermitted);
     return finish("console user");
 }
 
@@ -501,9 +697,12 @@ int main(int argc, char **argv)
         CHECK(run("/bin/denied", 501) == 0);
         type_keys(&keyboard);
         move_mouse(&mouse);
+        post_keys(system, server);
+        hostile_events(&keyboard);
         unplug(&keyboard, 1);
         unplug(&mouse, 2);
     }
+    long_arrays(resource);
     hostile_descriptors(resource);
     (void)finish("input");
     printf("input: done\n");
