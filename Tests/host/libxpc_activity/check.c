@@ -214,7 +214,9 @@ static void test_repeating(void)
     at = side_look("hourly");
     CHECK(at.interval_ms == 3600000 && at.delay_ms == 1800000 && at.grace_ms == 1800000 &&
           at.repeating);
-    CHECK_INT(busy(), 0); /* waiting is no work */
+    /* Waiting is no work. The registration is work until launchd's answer is dealt with, which can
+     * be a moment after launchd has the waiter. */
+    EVENTUALLY(busy() == 0);
     side_pass(3599);
     CHECK_INT(calls(s), 0);
     for (int i = 1; i <= 3; i++) {
