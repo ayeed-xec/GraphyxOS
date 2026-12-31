@@ -9877,3 +9877,27 @@ process with macOS's classes and would duplicate the algorithm for sets.
 
 *Alternatives considered.* Dropping the class: the class table lists it and internal code
 can use it for plain bytes without an NSString object.
+
+### ADR-713 — Foundation: NSNotification is an abstract class whose concrete class allocates from the base
+
+**Accepted (December 2026).**
+
+- `+[NSNotification allocWithZone:]` returns an `NSConcreteNotification` when the receiver is
+  `NSNotification` itself and an ordinary instance for subclasses, so `[NSNotification alloc]`
+  yields the concrete class while a subclass that does not implement the accessors gets the
+  abstract-class exception on `-name`, `-object`, `-userInfo` or the designated initializer.
+- The base `-init` raises `NSGenericException` "should never be used" with the receiver's
+  class name, as measured in R66; `NSConcreteNotification`'s designated initializer sets its
+  fields directly because `-init` on its superclass always raises.
+- `name` is copied, `object` and `userInfo` are retained (R66: a later mutation of a mutable
+  userInfo is visible through the notification); equality compares names and userInfo by
+  value and objects by pointer; the hash is the name's hash; `-copy` and `-description` are in
+  the base and use the virtual accessors.
+
+*Consequences.* A subclass of `NSNotification` can override the three accessors and works
+with the center and with equality without storing anything. `Tests/host/foundation_notification`
+proves the 30 R66 notification cases against Apple in one process.
+
+*Alternatives considered.* Building only `NSConcreteNotification` with a private base:
+`+[notificationWithName:object:]` on a subclass would then return the wrong class.
+

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# NSNotification against Apple's Foundation on this Mac, under other class names.
+name    = "foundation_notification"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 120
+expect  = "foundation_notification: 30 cases, 0 failed"

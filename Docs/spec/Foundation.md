@@ -1266,3 +1266,16 @@ input in its convenience initializers. macOS 26.3 no longer creates an `NSSimple
 any public constructor (R202: tagged pointers and `__NSCFString`), so its existence is
 compatibility with the class table. Index and range errors raise `NSRangeException` with
 macOS's text.
+
+## F2 runtime services
+
+F2 is in progress on `wp/foundation-2-runtime`. Done so far: `NSNotification` (abstract class
+and its concrete `NSConcreteNotification`) in `Frameworks/Foundation/src/NSNotification.m`,
+compared with Apple's Foundation in one process by `Tests/host/foundation_notification`
+(30 cases from R66, 0 failed on macOS 26.3). Names are copied and userInfo/object retained;
+object equality is pointer identity, userInfo is compared with `-isEqual:`, the hash is the
+name's hash, `-copy` returns the same object, description is `Class address {name = ...}`.
+Open in F2: `NSNotificationCenter`, `NSNotificationQueue`, `NSMethodSignature`, `NSInvocation`
+and message forwarding, `NSProxy`, `NSProtocolChecker`, key-value coding, key-value observing
+with shared observers, `NSUndoManager`.
+
