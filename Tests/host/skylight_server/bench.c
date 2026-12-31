@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// How long the server takes for one message at its limits, without sanitizers. The times are
+// printed; a run fails only when one is ten times over what Docs/design/WINDOWSERVER.md allows, so
+// that a slow machine does not fail it and work that grows with the square of something does.
+
+#include <time.h>
+
+#include "machine.h"
+#include "ws_scene.h"
+
+static double now_ms(void)
+{
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static double started;
+
+static void begin(void)
+{
+    started = now_ms();
+}
+
+// `count` messages took the time since begin.
+static void end(const char *what, int count, double allowed_ms)
+{
+    double each = (now_ms() - started) / count;
+    printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n", what, each, allowed_ms);
+    CHECK(each <= allowed_ms * 10);
+}
+
+int main(void)
+{
+    machine_start(EPOCH);
+    struct ws_display big = {1, {0, 0, 1920, 1080}, 1, 60000};
+    machine_displays(&big, 1, WS_OK);
+
+    // A usual desktop: 60 windows of three programs.
+    struct peer *peers[3] = {peer_ready(10), peer_ready(11), peer_ready(12)};
+    ws_window_id window = 0;
+    for (uint32_t i = 0; i < 60; i++) {
+        struct ws_rect bounds = {(int32_t)(i * 37 % 1100), (int32_t)(i * 23 % 500), 800, 500};
+        window = window_shown(peers[i % 3], i + 1, bounds, 0xFF000000u + i * 0x30201u);
+        struct ws_op op = op_flags(window, WS_WINDOW_OPAQUE | WS_WINDOW_SHADOW);
+        CHECK(commit_ok(peers[i % 3], &op, 1) == WS_OK);
+    }
+    picture_check();
+    mail_drop();
+    struct ws_op op = op_surface(window, 60, 800, 500);
+    op.u.contents.damage = (struct ws_rect){10, 10, 100, 20};
+    begin();
+    for (int i = 0; i < 1000; i++)
+        CHECK(commit_ok(peers[2], &op, 1) == WS_OK);
+    end("commit of new contents, 60 windows", 1000, 0.05);
+    refresh();
+    refresh();
+    begin();
+    for (int i = 0; i < 200; i++) {
+        op = op_bounds(window, 100 + i, 100, 800, 500);
+        CHECK(commit_ok(peers[2], &op, 1) == WS_OK);
+        refresh();
+        mail_drop();
+    }
+    end("a window of 800 by 500 dragged, commit and frame", 200, 4);
+    begin();
+    for (int i = 0; i < 10000; i++)
+        pointer(i % 1900, i % 1000);
+    end("one pointer input, 60 windows", 10000, 0.05);
+    mail_drop();
+
+    // One program at every limit: 4096 windows on screen, 12288 surfaces.
+    struct peer *all = peer_ready(20);
+    static ws_window_id many[4096];
+    static struct ws_op ops[WS_WIRE_MAX_OPS];
+    begin();
+    for (uint32_t i = 0; i < 4096; i++)
+        many[i] = window_new(all, NULL);
+    end("CREATE_WINDOW, up to 4096", 4096, 0.05);
+    mail_drop();
+    begin();
+    for (uint32_t i = 0; i < WS_SURFACES_MAX; i++) {
+        CHECK(surface_new(all, i + 1, 4, 4, 16) == WS_OK);
+        if (i % 512 == 0)
+            mail_drop();
+    }
+    end("ADD_SURFACE, up to 12288", (int)WS_SURFACES_MAX, 0.05);
+    begin();
+    for (uint32_t i = 0; i < 4096; i += 256) {
+        for (uint32_t k = 0; k < 256; k++) {
+            int32_t n = (int32_t)(i + k);
+            ops[4 * k] = op_bounds(many[n], n % 1900, n % 1000, 40, 40);
+            ops[4 * k + 1] = op_surface(many[n], (uint32_t)n + 1, 4, 4);
+            ops[4 * k + 2] = op_order(many[n], WS_PLACE_ABOVE, 0);
+            ops[4 * k + 3] = op_flags(many[n], WS_WINDOW_SHADOW);
+        }
+        CHECK(commit_ok(all, ops, 1024) == WS_OK);
+    }
+    end("commit of 1024 ops that shows 256 windows, up to 4096", 16, 50);
+    begin();
+    for (int i = 0; i < 50; i++)
+        CHECK(commit_ok(all, NULL, 0) == WS_OK);
+    end("empty commit, 4096 windows, 12288 surfaces", 50, 2);
+    for (uint32_t i = 0; i < 1024; i++)
+        ops[i] = op_surface(many[i], 5000 + i, 4, 4);
+    begin();
+    CHECK(commit_ok(all, ops, 1024) == WS_OK);
+    end("commit that gives 1024 windows another surface", 1, 50);
+    for (uint32_t i = 0; i < 1024; i++)
+        ops[i] =
+            op_order(many[i * 3], i % 2 == 0 ? WS_PLACE_BELOW : WS_PLACE_ABOVE, many[4095 - i]);
+    begin();
+    CHECK(commit_ok(all, ops, 1024) == WS_OK);
+    end("commit that orders 1024 of 4096 windows", 1, 50);
+    refresh();
+    M.now += REFRESH_NS;
+    op = op_flags(many[5], WS_WINDOW_OPAQUE);
+    CHECK(commit_ok(all, &op, 1) == WS_OK);
+    begin();
+    refresh();
+    end("a frame of 4096 small windows with shadows", 1, 100);
+    mail_drop();
+    struct ws_message list = request(WS_MSG_LIST_WINDOWS);
+    list.u.list.all = 1;
+    begin();
+    CHECK(ask(all, list).u.reply.value == 4156);
+    end("LIST_WINDOWS of 4156", 1, 20);
+    mail_drop();
+    for (uint32_t i = 0; i < 1024; i++)
+        ops[i] = op_destroy(many[i]);
+    begin();
+    CHECK(commit_ok(all, ops, 1024) == WS_OK);
+    end("commit that destroys 1024 windows", 1, 50);
+    begin();
+    peer_disconnect(all);
+    end("a client with 3072 windows and 12288 surfaces goes", 1, 50);
+    mail_drop();
+
+    // Many clients that are there and do nothing.
+    M.unchecked = true;
+    ws_client_id id;
+    struct ws_message query = request(WS_MSG_QUERY_WINDOW);
+    query.u.window.window = window;
+    for (uint32_t i = 0; i < 4000; i++)
+        CHECK(ws_server_connect(M.server, 1000 + i, &id) == WS_OK);
+    begin();
+    for (int i = 0; i < 1000; i++)
+        CHECK(ask(peers[0], query).u.info.client == peers[2]->id);
+    end("QUERY_WINDOW beside 4000 idle clients", 1000, 0.02);
+    machine_stop();
+    printf("skylight_server bench: %lu failed\n", failures);
+    return failures == 0 ? 0 : 1;
+}

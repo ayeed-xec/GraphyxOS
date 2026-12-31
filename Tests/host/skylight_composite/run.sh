@@ -20,6 +20,8 @@ san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
 bench_flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
              -Wstrict-prototypes -Wmissing-prototypes)
 rename=(-Drealloc=ws_test_realloc)
+# The switch to the plain kernels is only in the objects of this suite.
+hooks=('-DWS_WORK(n)=ws_test_work(n)' -DWS_COMPOSITE_TEST)
 
 clang_bin="${CLANG:-clang}"
 
@@ -27,9 +29,9 @@ clang_bin="${CLANG:-clang}"
 # allocations on purpose.
 compile_lib() {
     local cc="$1" dir="$2"
-    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_composite.c" \
-        -o "$dir/ws_composite.o"
-    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" '-DWS_WORK(n)=ws_test_work(n)' -I"$srv" \
+    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -DWS_COMPOSITE_TEST -I"$srv" \
+        -c "$srv/ws_composite.c" -o "$dir/ws_composite.o"
+    "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" "${hooks[@]}" -I"$srv" \
         -c "$srv/ws_composite.c" -o "$dir/ws_composite_hooked.o"
     "$cc" "${warn[@]}" "${san[@]}" "${rename[@]}" -I"$srv" -c "$srv/ws_region.c" \
         -o "$dir/ws_region.o"

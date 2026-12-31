@@ -78,7 +78,7 @@ struct button_state {
 
 struct ws_router {
     struct ws_router_config config;
-    struct client **clients;
+    struct client **clients; // by number
     size_t client_count;
     size_t client_cap;
     uint32_t next_number;
@@ -125,15 +125,27 @@ static uint32_t next_number(struct ws_router *r)
     return n;
 }
 
+// The place in the table of the first client whose number is not below `id`.
+static size_t client_place(const struct ws_router *r, ws_client_id id)
+{
+    size_t low = 0;
+    size_t high = r->client_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (r->clients[middle]->id < id)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+
 static struct client *find_client(const struct ws_router *r, ws_client_id id)
 {
-    if (id == 0)
+    size_t at = client_place(r, id);
+    if (id == 0 || at == r->client_count || r->clients[at]->id != id)
         return NULL;
-    for (size_t i = 0; i < r->client_count; i++) {
-        if (r->clients[i]->id == id)
-            return r->clients[i];
-    }
-    return NULL;
+    return r->clients[at];
 }
 
 static struct client *client_create(struct ws_router *r, ws_client_id id)
@@ -153,7 +165,10 @@ static struct client *client_create(struct ws_router *r, ws_client_id id)
     if (c == NULL)
         return NULL;
     c->id = id;
-    r->clients[r->client_count++] = c;
+    size_t at = client_place(r, id);
+    memmove(&r->clients[at + 1], &r->clients[at], (r->client_count - at) * sizeof(*r->clients));
+    r->clients[at] = c;
+    r->client_count++;
     return c;
 }
 
@@ -954,6 +969,17 @@ size_t ws_router_pending(const struct ws_router *router, ws_client_id client)
     return c != NULL ? c->q.count : 0;
 }
 
+ws_client_id ws_router_waiting(const struct ws_router *router, ws_client_id after)
+{
+    if (after == UINT32_MAX)
+        return 0;
+    for (size_t i = client_place(router, after + 1); i < router->client_count; i++) {
+        if (router->clients[i]->q.count > 0)
+            return router->clients[i]->id;
+    }
+    return 0;
+}
+
 uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client)
 {
     const struct client *c = find_client(router, client);
@@ -1132,14 +1158,10 @@ void ws_router_client_gone(struct ws_router *router, ws_client_id client)
     }
     free(c->q.items);
     free(c->keys);
-    for (size_t i = 0; i < router->client_count; i++) {
-        if (router->clients[i] == c) {
-            for (size_t k = i; k + 1 < router->client_count; k++)
-                router->clients[k] = router->clients[k + 1];
-            router->client_count--;
-            break;
-        }
-    }
+    size_t at = client_place(router, client);
+    router->client_count--;
+    memmove(&router->clients[at], &router->clients[at + 1],
+            (router->client_count - at) * sizeof(*router->clients));
     free(c);
 }
 

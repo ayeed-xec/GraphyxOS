@@ -280,9 +280,9 @@ static void test_unread_then_read(void)
     in = ptr(10, 10, 10, 10, 1000);
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     drain(r, 1, ev, 16);
-    uint64_t t0 = 1000000000ULL;
+    uint64_t t0 = UINT64_C(1000000000);
     for (int i = 0; i < 12; i++) {
-        in = ptr(10, 20 + i, 0, 1, t0 + (uint64_t)i * 1000000000ULL);
+        in = ptr(10, 20 + i, 0, 1, t0 + (uint64_t)i * UINT64_C(1000000000));
         in.modifiers = (uint32_t)(i & 1); // alternate so moves do not join
         CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     }
@@ -291,7 +291,7 @@ static void test_unread_then_read(void)
     CHECK(n == 12);
     for (int i = 0; i < 12; i++) {
         CHECK(ev[i].type == WS_EVENT_MOUSE_MOVED);
-        CHECK(ev[i].time_ns == t0 + (uint64_t)i * 1000000000ULL);
+        CHECK(ev[i].time_ns == t0 + (uint64_t)i * UINT64_C(1000000000));
         if (i > 0)
             CHECK(ev[i].number > ev[i - 1].number);
     }
@@ -1324,8 +1324,35 @@ static void test_scroll_join_and_keep(void)
     ws_router_destroy(r);
 }
 
+// Clients whose numbers come in any order are found, and those with events come by number.
+static void test_waiting(void)
+{
+    static const ws_client_id ids[] = {70, 3, UINT32_MAX, 41, 8, 5000};
+    static const ws_client_id sorted[] = {3, 8, 41, 70, 5000, UINT32_MAX};
+    struct ws_router *r = ws_router_create(NULL);
+    struct ws_event ev;
+    CHECK(ws_router_waiting(r, 0) == 0);
+    for (size_t i = 0; i < 6; i++)
+        CHECK(ws_router_activate(r, ids[i], 1) == WS_OK);
+    ws_client_id id = 0;
+    for (size_t i = 0; i < 6; i++) {
+        id = ws_router_waiting(r, id);
+        CHECK(id == sorted[i]);
+        CHECK(ws_router_pending(r, id) == (id == 5000 ? 1u : 2u));
+    }
+    CHECK(ws_router_waiting(r, id) == 0);
+    while (ws_router_next(r, 41, &ev))
+        CHECK(ev.type == WS_EVENT_APP_ACTIVATED || ev.type == WS_EVENT_APP_DEACTIVATED);
+    ws_router_client_gone(r, 8);
+    CHECK(ws_router_waiting(r, 3) == 70);
+    CHECK(ws_router_waiting(r, 70) == 5000);
+    CHECK(ws_router_pending(r, 3) == 2);
+    ws_router_destroy(r);
+}
+
 int main(void)
 {
+    test_waiting();
     test_click_counts();
     test_another_window();
     test_drag_and_zero();

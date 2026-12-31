@@ -764,7 +764,7 @@ static void test_hidden_layers_and_null_stats(void)
     mem_image_create(&mid_img, 12, 8, 48);
     struct mem_image bottom_img;
     mem_image_create(&bottom_img, 12, 8, 48);
-    struct ws_layer layers[5] = {{0}};
+    struct ws_layer layers[5] = {{.alpha = 0}};
     layers[0].bounds = display;
     layers[0].alpha = 0.9f;
     layers[0].opaque = true; // pixels NULL, draws nothing

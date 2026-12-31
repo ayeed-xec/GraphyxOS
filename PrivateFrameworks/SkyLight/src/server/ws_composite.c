@@ -69,16 +69,18 @@ struct canvas {
     bool plain;
 };
 
-// The host test composes scenes twice, once forced onto the plain kernels, to prove the
-// vector kernels paint byte-identical pixels. Not in the header on purpose: callers go
-// through ws_composite(). Not thread-safe, like the test that uses it.
-static int plain_paths_requested;
-
+// The host test composes scenes twice, once on the plain kernels, to prove that the vector
+// kernels paint the same bytes. Only its own build has the switch.
+#ifdef WS_COMPOSITE_TEST
+static bool plain_requested;
 void ws_composite_force_plain(int enable);
 void ws_composite_force_plain(int enable)
 {
-    plain_paths_requested = enable ? 1 : 0;
+    plain_requested = enable != 0;
 }
+#else
+static const bool plain_requested = false;
+#endif
 
 static uint32_t alpha_byte(float alpha)
 {
@@ -567,8 +569,8 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
     }
 
     if (status == WS_OK) {
-        struct canvas canvas = {
-            target, display, scale, layers, background | FULL_ALPHA, plain_paths_requested != 0};
+        struct canvas canvas = {target,         display, scale, layers, background | FULL_ALPHA,
+                                plain_requested};
         size_t start = 0;
         while (start < plan.count) {
             size_t d = plan.pieces[start].damage;

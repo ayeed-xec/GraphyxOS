@@ -126,6 +126,8 @@ enum ws_status ws_router_set_key_window(struct ws_router *router, ws_client_id c
 // The next event for a client; false when there is none.
 bool ws_router_next(struct ws_router *router, ws_client_id client, struct ws_event *out);
 size_t ws_router_pending(const struct ws_router *router, ws_client_id client);
+// The client with the lowest number above `after` that has events waiting; 0 when there is none.
+ws_client_id ws_router_waiting(const struct ws_router *router, ws_client_id after);
 uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client);
 
 // The window is gone. Its queued events go, except an UP whose DOWN, or an EXITED whose

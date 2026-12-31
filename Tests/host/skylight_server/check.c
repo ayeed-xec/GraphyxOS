@@ -1,1229 +1,1432 @@
-/* SPDX-License-Identifier: BSD-2-Clause */
-/* Copyright (c) 2026 The GRAPHYX Authors */
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
 
-/*
- * Host suite for the window server (ws_server.c). Expected values come from ws_server.h,
- * ws_wire.h, the scene's and router's headers and ADR-401 to ADR-404, never from the code
- * under test. The host is fake; its sends are decoded and checked as bytes.
- */
+// Host suite for the window server. What is expected comes from ws_server.h, ws_wire.h and
+// ADR-590 to ADR-593, never from the code under test.
 
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <math.h>
 
+#include "machine.h"
 #include "ws_scene.h"
-#include "ws_server.h"
-#include "ws_wire.h"
 
-static unsigned long checks;
-static unsigned long failed;
+#define RED 0xFFFF0000u
+#define GREEN 0xFF00FF00u
+#define BLUE 0xFF0000FFu
 
-#define CHECK(cond)                                                                                \
-    do {                                                                                           \
-        checks++;                                                                                  \
-        if (!(cond)) {                                                                             \
-            failed++;                                                                              \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                        \
-        }                                                                                          \
-    } while (0)
-
-/* ---- the fake host ---- */
-
-#define FAKE_CLIENTS 8
-#define FAKE_QUEUED 64
-#define FAKE_BUF 4096
-
-struct fake_sent {
-    ws_client_id client;
-    uint8_t bytes[FAKE_BUF];
-    size_t length;
-};
-
-struct fake_host {
-    struct fake_sent sent[FAKE_QUEUED];
-    size_t sent_count;
-    bool full; // the next send reports WS_SEND_FULL
-    bool gone; // the next send reports WS_SEND_GONE
-    size_t maps, unmaps;
-    size_t begins, ends;
-    uint32_t pixels[64 * 64];
-    uint64_t last_target;
-    // The mapped surfaces' pictures: the host owns them, so the fake keeps and frees them.
-    struct {
-        uint32_t surface;
-        uint8_t *pixels;
-    } owned[FAKE_QUEUED];
-    size_t owned_count;
-};
-
-static struct fake_host host;
-
-static enum ws_send_result fake_send(void *context, ws_client_id client, const void *bytes,
-                                     size_t length)
+static struct ws_display display(uint32_t id, int32_t x, int32_t y, int32_t width, int32_t height,
+                                 uint32_t scale, uint32_t refresh_mhz)
 {
-    (void)context;
-    if (host.gone) {
-        host.gone = false;
-        return WS_SEND_GONE;
-    }
-    if (host.full)
-        return WS_SEND_FULL;
-    if (host.sent_count == FAKE_QUEUED)
-        return WS_SEND_FULL;
-    struct fake_sent *s = &host.sent[host.sent_count++];
-    s->client = client;
-    s->length = length < FAKE_BUF ? length : FAKE_BUF;
-    memcpy(s->bytes, bytes, s->length);
-    return WS_SEND_OK;
+    return (struct ws_display){id, {x, y, width, height}, scale, refresh_mhz};
 }
 
-static bool fake_map(void *context, ws_client_id client, const struct ws_surface_info *info,
-                     struct ws_image *image)
+static struct ws_message list_windows(struct peer *peer, bool all)
 {
-    (void)context;
-    (void)client;
-    if (info->width == 0 || info->height == 0 || info->row_bytes < info->width * 4)
-        return false;
-    image->pixels = calloc(1, (size_t)info->row_bytes * info->height);
-    if (image->pixels == NULL)
-        return false;
-    host.owned[host.owned_count].surface = info->surface;
-    host.owned[host.owned_count].pixels = image->pixels;
-    host.owned_count++;
-    image->width = info->width;
-    image->height = info->height;
-    image->row_bytes = info->row_bytes;
-    host.maps++;
-    return true;
+    struct ws_message list = request(WS_MSG_LIST_WINDOWS);
+    list.u.list.all = all;
+    return ask(peer, list);
 }
 
-static void fake_unmap(void *context, ws_client_id client, uint32_t surface)
+static struct ws_message with_window(uint16_t type, ws_window_id window)
 {
-    (void)context;
-    (void)client;
-    for (size_t i = 0; i < host.owned_count; i++) {
-        if (host.owned[i].surface == surface) {
-            free(host.owned[i].pixels);
-            host.owned[i] = host.owned[host.owned_count - 1];
-            host.owned_count--;
-            break;
-        }
-    }
-    host.unmaps++;
+    struct ws_message message = request(type);
+    message.u.window.window = window;
+    return message;
 }
 
-static bool fake_begin(void *context, uint32_t display, struct ws_image *image, uint32_t *age)
+static struct ws_message restore(ws_window_id window, const uint8_t ticket[WS_WIRE_TOKEN_SIZE])
 {
-    (void)context;
-    (void)display;
-    image->pixels = host.pixels;
-    image->width = 64;
-    image->height = 64;
-    image->row_bytes = 64 * 4;
-    *age = 0;
-    host.begins++;
-    return true;
+    struct ws_message message = request(WS_MSG_RESTORE_WINDOW);
+    message.u.ticket.window = window;
+    memcpy(message.u.ticket.ticket, ticket, WS_WIRE_TOKEN_SIZE);
+    return message;
 }
 
-static void fake_end(void *context, uint32_t display, uint64_t vsync_ns, const struct ws_region *d)
+static struct ws_message activate(bool active)
 {
-    (void)context;
-    (void)display;
-    (void)d;
-    host.last_target = vsync_ns;
-    host.ends++;
+    struct ws_message message = request(WS_MSG_ACTIVATE);
+    message.u.activate.active = active;
+    return message;
 }
 
-static const struct ws_server_host fake_host = {
-    NULL, fake_send, fake_map, fake_unmap, fake_begin, fake_end,
-};
-
-/* ---- the token callback: keyed by bytes, so tests can present or withhold ---- */
-
-static uint8_t token_secret[WS_WIRE_TOKEN_SIZE] = {0x5A};
-static bool token_allow = true;
-
-static void fake_token(void *context, uint32_t epoch, ws_client_id client, uint8_t *bytes)
+static enum ws_status surface_remove(struct peer *peer, uint32_t surface)
 {
-    (void)context;
-    for (size_t i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
-        bytes[i] = (uint8_t)(token_secret[i] ^ (epoch * 31u) ^ (client * 7u));
-    if (!token_allow)
-        bytes[0] ^= 0xFF;
+    struct ws_message message = request(WS_MSG_REMOVE_SURFACE);
+    message.u.surface.surface = surface;
+    return ask_status(peer, message);
 }
 
-static struct ws_server_config *fake_config(void)
+static struct ws_window_info info_of(struct peer *asker, ws_window_id window)
 {
-    static struct ws_server_config c;
-    c.epoch = 3;
-    c.background = 0x00204080;
-    c.token = fake_token;
-    c.budget_ns = 1000000;
-    return &c;
+    struct ws_message info = ask(asker, with_window(WS_MSG_QUERY_WINDOW, window));
+    CHECK(info.type == WS_MSG_WINDOW_INFO && info.u.info.window == window);
+    return info.u.info;
 }
 
-/* ---- op records, in the wire's private 40-byte form ---- */
-
-#define TEST_OP_SIZE 40u
-#define TEST_COMMIT_FIXED 20u
-
-static size_t put_op(void *at, const struct ws_op *op)
+static bool window_exists(struct peer *asker, ws_window_id window)
 {
-    uint8_t *p = at;
-    memset(p, 0, TEST_OP_SIZE);
-    uint16_t kind = op->kind;
-    memcpy(p + 0, &kind, 2);
-    uint32_t window = (uint32_t)op->window;
-    memcpy(p + 4, &window, 4);
-    switch (op->kind) {
-    case WS_OP_SET_BOUNDS:
-        memcpy(p + 8, &op->u.bounds.x, 4);
-        memcpy(p + 12, &op->u.bounds.y, 4);
-        memcpy(p + 16, &op->u.bounds.width, 4);
-        memcpy(p + 20, &op->u.bounds.height, 4);
-        break;
-    case WS_OP_SET_LEVEL:
-        memcpy(p + 8, &op->u.level, 4);
-        break;
-    case WS_OP_SET_ALPHA:
-        memcpy(p + 8, &op->u.alpha, 4);
-        break;
-    case WS_OP_SET_FLAGS:
-        memcpy(p + 8, &op->u.flags, 4);
-        break;
-    case WS_OP_SET_SURFACE: {
-        uint32_t surface = op->u.contents.surface;
-        memcpy(p + 8, &surface, 4);
-        memcpy(p + 12, &op->u.contents.width, 4);
-        memcpy(p + 16, &op->u.contents.height, 4);
-        break;
-    }
-    case WS_OP_ORDER: {
-        uint32_t place = op->u.order.place;
-        uint32_t relative = (uint32_t)op->u.order.relative;
-        memcpy(p + 8, &place, 4);
-        memcpy(p + 12, &relative, 4);
-        break;
-    }
-    default:
-        break;
-    }
-    return TEST_OP_SIZE;
+    struct ws_message info = ask(asker, with_window(WS_MSG_QUERY_WINDOW, window));
+    CHECK(info.type == WS_MSG_WINDOW_INFO || info.u.reply.status == WS_ERR_NOT_FOUND);
+    return info.type == WS_MSG_WINDOW_INFO;
 }
 
-/* ---- message helpers ---- */
-
-static size_t encode(struct ws_message *m, uint8_t *out)
+// The next event for the peer, checked to be of the type and for the window.
+static struct ws_event event(struct peer *peer, uint16_t type, ws_window_id window)
 {
-    size_t length = ws_wire_encode(m, out, FAKE_BUF);
-    if (length == 0) {
-        fprintf(stderr, "test bug: encode failed for type %u\n", m->type);
-        exit(2);
-    }
-    return length;
+    struct ws_message message = {0};
+    CHECK(mail_take(peer, WS_MSG_EVENT, &message));
+    CHECK(message.u.event.type == type);
+    CHECK(message.u.event.window == window);
+    return message.u.event;
 }
 
-// COMMIT is the one message ws_wire_encode refuses to write (ws_wire.h): the suite builds its
-// frame from the wire's own layout, header + count + 40-byte op records (ws_wire.c decode).
-static size_t encode_commit(const struct ws_message *m, uint8_t *out)
+static uint64_t presented(struct peer *peer, uint32_t serial)
 {
-    size_t length = TEST_COMMIT_FIXED + m->u.commit.count * TEST_OP_SIZE;
-    uint32_t magic = WS_WIRE_MAGIC;
-    uint16_t version = (uint16_t)WS_WIRE_VERSION;
-    uint16_t type = (uint16_t)WS_MSG_COMMIT;
-    uint32_t len32 = (uint32_t)length;
-    uint32_t count32 = (uint32_t)m->u.commit.count;
-    memcpy(out + 0, &magic, 4);
-    memcpy(out + 4, &version, 2);
-    memcpy(out + 6, &type, 2);
-    memcpy(out + 8, &len32, 4);
-    memcpy(out + 12, &m->serial, 4);
-    memcpy(out + 16, &count32, 4);
-    memcpy(out + TEST_COMMIT_FIXED, m->u.commit.bytes, m->u.commit.count * TEST_OP_SIZE);
-    return length;
+    struct ws_message message = {0};
+    CHECK(mail_take(peer, WS_MSG_PRESENTED, &message));
+    CHECK(message.u.presented.commit_serial == serial);
+    return message.u.presented.time_ns;
 }
 
-static bool decode_of(const struct fake_sent *s, struct ws_message *m)
+static void released(struct peer *peer, uint32_t surface, uint32_t serial)
 {
-    return ws_wire_decode(s->bytes, s->length, m) == WS_OK;
+    struct ws_message message = {0};
+    CHECK(mail_take(peer, WS_MSG_SURFACE_RELEASED, &message));
+    CHECK(message.u.released.surface == surface);
+    CHECK(message.u.released.commit_serial == serial);
 }
-
-static size_t sent_index_of(ws_client_id client, uint16_t type, size_t from)
-{
-    for (size_t i = from; i < host.sent_count; i++)
-        if (host.sent[i].client == client && host.sent[i].length >= WS_WIRE_HEADER_SIZE &&
-            host.sent[i].bytes[4] == (uint8_t)(WS_WIRE_VERSION & 0xFFu)) {
-            uint16_t t;
-            memcpy(&t, host.sent[i].bytes + 6, 2);
-            if (t == type)
-                return i;
-        }
-    return (size_t)-1;
-}
-
-/* A connection that has said HELLO and got its WELCOME. */
-static ws_client_id ready_client(struct ws_server *s, uint32_t pid)
-{
-    ws_client_id id = 0;
-    if (ws_server_connect(s, pid, &id) != WS_OK)
-        return 0;
-    struct ws_message hello;
-    memset(&hello, 0, sizeof hello);
-    hello.type = WS_MSG_HELLO;
-    hello.serial = 1;
-    hello.u.hello.version_min = WS_WIRE_VERSION;
-    hello.u.hello.version_max = WS_WIRE_VERSION;
-    hello.u.hello.former_epoch = 0;
-    hello.u.hello.former_client = 0;
-    uint8_t buf[FAKE_BUF];
-    size_t length = encode(&hello, buf);
-    if (ws_server_receive(s, id, buf, length, 1000) != WS_OK)
-        return 0;
-    ws_server_writable(s, id);
-    return id;
-}
-
-/* ---- tests ---- */
 
 static void t_create(void)
 {
-    struct ws_server_config c = *fake_config();
-    CHECK(ws_server_create(NULL, &fake_host) == NULL);
-    CHECK(ws_server_create(&c, NULL) == NULL);
-    struct ws_server_host bad = fake_host;
-    bad.send = NULL;
-    CHECK(ws_server_create(&c, &bad) == NULL);
-    c.token = NULL;
-    CHECK(ws_server_create(&c, &fake_host) == NULL);
-    c = *fake_config();
-    c.epoch = 0;
-    CHECK(ws_server_create(&c, &fake_host) == NULL);
-    c = *fake_config();
-    c.epoch = WS_EPOCH_MAX + 1;
-    CHECK(ws_server_create(&c, &fake_host) == NULL);
-    c = *fake_config();
-    struct ws_server *s = ws_server_create(&c, &fake_host);
-    CHECK(s != NULL);
-    ws_server_destroy(s);
+    machine_start(EPOCH);
+    struct ws_server_config config;
+    struct ws_server_host host;
+    for (int i = 0; i < 8; i++) {
+        machine_config(&config, &host);
+        switch (i) {
+        case 0:
+            config.seal = NULL;
+            break;
+        case 1:
+            config.epoch = 0;
+            break;
+        case 2:
+            config.epoch = WS_EPOCH_MAX + 1;
+            break;
+        case 3:
+            host.send = NULL;
+            break;
+        case 4:
+            host.map_surface = NULL;
+            break;
+        case 5:
+            host.unmap_surface = NULL;
+            break;
+        case 6:
+            host.begin_frame = NULL;
+            break;
+        default:
+            host.end_frame = NULL;
+            break;
+        }
+        CHECK(ws_server_create(&config, &host) == NULL);
+    }
     ws_server_destroy(NULL);
+    machine_stop();
 }
 
-static void t_connect(void)
+static struct ws_message hello(uint16_t least, uint16_t most)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    ws_client_id a = 0, b = 0;
-    CHECK(ws_server_connect(s, 42, &a) == WS_OK);
-    CHECK(ws_server_connect(s, 43, &b) == WS_OK);
-    CHECK(a == 1 && b == 2); // ids rise by 1 from 1
-    CHECK(ws_server_connect(s, 44, NULL) == WS_ERR_INVALID);
-    ws_server_disconnect(s, a, 2000);
-    ws_client_id c = 0;
-    CHECK(ws_server_connect(s, 44, &c) == WS_OK);
-    CHECK(c == 3); // ADR-402: a's number is never handed out again
-    ws_server_destroy(s);
-}
-
-static void t_displays(void)
-{
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    struct ws_display d[2];
-    memset(d, 0, sizeof d);
-    d[0].id = 1;
-    d[0].bounds.x = 0;
-    d[0].bounds.y = 0;
-    d[0].bounds.width = 1710;
-    d[0].bounds.height = 1112;
-    d[0].scale = 2;
-    d[0].refresh_mhz = 60000;
-    ws_client_id a = ready_client(s, 7);
-    CHECK(a != 0);
-    CHECK(ws_server_set_displays(s, d, 1, 0) == WS_OK);
-    ws_server_writable(s, a);
-    size_t at = sent_index_of(a, WS_MSG_DISPLAYS_CHANGED, 0);
-    CHECK(at != (size_t)-1); // a client of a display change is told
-    d[0].id = 0;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID);
-    d[0].id = 1;
-    d[0].scale = 5;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID);
-    d[0].scale = 0;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID);
-    d[0].scale = 2;
-    d[0].refresh_mhz = 0;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID);
-    d[0].refresh_mhz = 60000;
-    d[0].bounds.width = 0;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID);
-    d[0].bounds.width = 1710;
-    d[0].bounds.x = 10;
-    CHECK(ws_server_set_displays(s, d, 1, 1000) == WS_ERR_INVALID); // the first is at 0, 0
-    d[0].bounds.x = 0;
-    d[1] = d[0];
-    d[1].id = 1;
-    CHECK(ws_server_set_displays(s, d, 2, 1000) == WS_ERR_INVALID); // the same id twice
-    d[1].id = 2;
-    d[1].bounds.x = WS_COORD_MAX;
-    d[1].bounds.y = WS_COORD_MAX;
-    CHECK(ws_server_set_displays(s, d, 2, 1000) == WS_ERR_INVALID); // bounds of all invalid
-    d[1].bounds.x = 1710;
-    d[1].bounds.y = 0;
-    CHECK(ws_server_set_displays(s, d, 2, 1000) == WS_OK);
-    CHECK(ws_server_set_displays(s, NULL, 1, 1000) == WS_ERR_INVALID);
-    CHECK(ws_server_set_displays(s, d, WS_DISPLAYS_MAX + 1, 1000) == WS_ERR_LIMIT);
-    ws_server_destroy(s);
+    struct ws_message message = request(WS_MSG_HELLO);
+    message.u.hello.version_min = least;
+    message.u.hello.version_max = most;
+    return message;
 }
 
 static void t_hello(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = 0;
-    CHECK(ws_server_connect(s, 9, &a) == WS_OK);
-    uint8_t buf[FAKE_BUF];
-    struct ws_message hello;
-    memset(&hello, 0, sizeof hello);
-    hello.type = WS_MSG_HELLO;
-    hello.serial = 1;
-    hello.u.hello.version_min = 1;
-    hello.u.hello.version_max = 1; // v1 end against v2 server
-    size_t length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 0) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    CHECK(decode_of(&host.sent[0], &m) && m.type == WS_MSG_REPLY);
-    CHECK(m.u.reply.status == WS_ERR_VERSION);
-    memset(&hello, 0, sizeof hello);
-    hello.type = WS_MSG_HELLO;
-    hello.serial = 2;
-    hello.u.hello.version_min = WS_WIRE_VERSION;
-    hello.u.hello.version_max = WS_WIRE_VERSION;
-    length = encode(&hello, buf);
-    host.sent_count = 0;
-    CHECK(ws_server_receive(s, a, buf, length, 0) == WS_OK);
-    ws_server_writable(s, a);
-    CHECK(host.sent_count == 1);
-    CHECK(decode_of(&host.sent[0], &m) && m.type == WS_MSG_WELCOME);
-    CHECK(m.u.welcome.version == WS_WIRE_VERSION);
-    CHECK(m.u.welcome.client == a);
-    CHECK(m.u.welcome.epoch == 3);
-    uint8_t want[WS_WIRE_TOKEN_SIZE];
-    fake_token(NULL, 3, a, want);
-    CHECK(memcmp(m.u.welcome.token, want, WS_WIRE_TOKEN_SIZE) == 0);
-    host.sent_count = 0;
-    hello.serial = 3;
-    length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 0) == WS_ERR_INVALID); // a second HELLO
-    ws_server_destroy(s);
+    machine_start(EPOCH);
+    // The token is the seal of what ws_server.h says.
+    struct peer *a = peer_ready(300);
+    uint8_t input[13] = {1, EPOCH, 0, 0, 0, 0, 0, 0, 0, 300 & 0xff, 300 >> 8, 0, 0};
+    for (int i = 0; i < 4; i++)
+        input[5 + i] = (uint8_t)(a->id >> (8 * i));
+    uint8_t token[WS_WIRE_TOKEN_SIZE];
+    seal_bytes(&M, input, sizeof input, token);
+    CHECK(memcmp(token, a->token, sizeof token) == 0);
+
+    // A second HELLO, a server's message and serial 0 break the protocol.
+    struct ws_message message = hello(3, 3);
+    message.serial = 9;
+    CHECK(ask_raw(a, &message) == WS_ERR_INVALID);
+    message = request(WS_MSG_DISPLAYS_CHANGED);
+    CHECK(ask_raw(a, &message) == WS_ERR_INVALID);
+    message = request(WS_MSG_CREATE_WINDOW);
+    CHECK(ask_raw(a, &message) == WS_ERR_INVALID);
+    CHECK(ws_server_receive(M.server, a->id, "WSV1", 4, M.now) == WS_ERR_TRUNCATED);
+    CHECK(ws_server_receive(M.server, 12345, "WSV1", 4, M.now) != WS_OK);
+
+    // Nothing may come before it.
+    struct peer *b = peer_connect(300);
+    message.serial = 1;
+    CHECK(ask_raw(b, &message) == WS_ERR_INVALID);
+
+    // A range with ours in it is welcome, one without gets words, and then nothing.
+    struct peer *c = peer_connect(300);
+    CHECK(ask(c, hello(1, 900)).type == WS_MSG_WELCOME);
+    struct peer *d = peer_connect(300);
+    CHECK(ask_status(d, hello(WS_WIRE_VERSION + 1, 900)) == WS_ERR_VERSION);
+    message.serial = 2;
+    CHECK(ask_raw(d, &message) == WS_ERR_INVALID);
+    message = hello(3, 3);
+    message.serial = 3;
+    CHECK(ask_raw(d, &message) == WS_ERR_INVALID);
+
+    // One in another version's layout is answered in that version (finding 36).
+    struct peer *e = peer_connect(300);
+    uint8_t old[24] = {'W', 'S', 'V', '1', 1, 0, WS_MSG_HELLO, 0, 24, 0, 0, 0, 77,
+                       0,   0,   0,   1,   0, 1};
+    CHECK(ws_server_receive(M.server, e->id, old, sizeof old, M.now) == WS_OK);
+    CHECK(mail_take(e, WS_MSG_REPLY, &message));
+    CHECK(message.serial == 77 && message.u.reply.status == WS_ERR_VERSION);
+    CHECK(ws_server_receive(M.server, e->id, old, sizeof old, M.now) != WS_OK);
+    CHECK(ws_server_receive(M.server, a->id, old, sizeof old, M.now) == WS_ERR_VERSION);
+    machine_stop();
 }
 
-static void t_windows(void)
+static struct ws_message claim(const struct peer *former, const uint8_t *token)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 100, 100}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    ws_client_id b = ready_client(s, 6);
-    CHECK(a != 0 && b != 0);
-    host.sent_count = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 10;
-    uint8_t buf[FAKE_BUF];
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.type == WS_MSG_REPLY && m.u.reply.status == WS_OK);
-    ws_window_id w1 = m.u.reply.value;
-    // The number carries the epoch in its top 7 bits and the count in the low 24
-    // (ws_scene.h): epoch 3, first window.
-    CHECK(w1 == ((3u << WS_EPOCH_SHIFT) | 1u));
-    create.serial = 11;
-    length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    ws_window_id w2 = m.u.reply.value;
-    CHECK(w2 == ((3u << WS_EPOCH_SHIFT) | 2u));
-    // b's window continues the same count: numbers are one per epoch (ADR-402).
-    create.serial = 12;
-    length = encode(&create, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    CHECK(m.u.reply.value == ((3u << WS_EPOCH_SHIFT) | 3u));
-    // QUERY of another client's window is not found.
-    struct ws_message query;
-    memset(&query, 0, sizeof query);
-    query.type = WS_MSG_QUERY_WINDOW;
-    query.serial = 13;
-    query.u.window.window = w1;
-    length = encode(&query, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_NOT_FOUND);
-    // SET_KEY_WINDOW of another client's window is not the b's to give.
-    struct ws_message key;
-    memset(&key, 0, sizeof key);
-    key.type = WS_MSG_SET_KEY_WINDOW;
-    key.serial = 14;
-    key.u.window.window = w1;
-    length = encode(&key, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_NOT_OWNER);
-    ws_server_destroy(s);
+    struct ws_message message = hello(WS_WIRE_VERSION, WS_WIRE_VERSION);
+    message.u.hello.former_epoch = M.epoch;
+    message.u.hello.former_client = former->id;
+    memcpy(message.u.hello.former_token, token, WS_WIRE_TOKEN_SIZE);
+    return message;
 }
 
-static void t_commit_and_paint(void)
+// Finding 4 and 20, ADR-590.
+static void t_claims(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    host.sent_count = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 20;
-    uint8_t buf[FAKE_BUF];
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    decode_of(&host.sent[at], &m);
-    ws_window_id w = m.u.reply.value;
-    // A commit with bounds, level, alpha, flags and an order above 0.
-    struct ws_op ops[5];
-    memset(ops, 0, sizeof ops);
-    ops[0].kind = WS_OP_SET_BOUNDS;
-    ops[0].window = w;
-    ops[0].u.bounds.x = 10;
-    ops[0].u.bounds.y = 10;
-    ops[0].u.bounds.width = 30;
-    ops[0].u.bounds.height = 20;
-    ops[1].kind = WS_OP_SET_LEVEL;
-    ops[1].window = w;
-    ops[1].u.level = 0;
-    ops[2].kind = WS_OP_SET_ALPHA;
-    ops[2].window = w;
-    ops[2].u.alpha = 0.5f;
-    ops[3].kind = WS_OP_SET_FLAGS;
-    ops[3].window = w;
-    ops[3].u.flags = WS_WINDOW_SHADOW;
-    ops[4].kind = WS_OP_ORDER;
-    ops[4].window = w;
-    ops[4].u.order.place = WS_PLACE_ABOVE;
-    ops[4].u.order.relative = 0;
-    struct ws_message commit;
-    memset(&commit, 0, sizeof commit);
-    commit.type = WS_MSG_COMMIT;
-    commit.serial = 21;
-    commit.u.commit.count = 5;
-    uint8_t ops_buf[FAKE_BUF];
-    size_t ops_length = 0;
-    for (size_t i = 0; i < 5; i++)
-        ops_length += put_op(ops_buf + ops_length, &ops[i]);
-    commit.u.commit.bytes = ops_buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1); // past the create's reply
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.type == WS_MSG_REPLY && m.u.reply.status == WS_OK);
-    CHECK(m.serial == 21);
-    // QUERY reflects the bounds.
-    struct ws_message query;
-    memset(&query, 0, sizeof query);
-    query.type = WS_MSG_QUERY_WINDOW;
-    query.serial = 22;
-    query.u.window.window = w;
-    length = encode(&query, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_WINDOW_INFO, 0);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.type == WS_MSG_WINDOW_INFO);
-    CHECK(m.u.info.bounds.width == 30 && m.u.info.bounds.height == 20);
-    CHECK(m.u.info.alpha == 0.5f);
-    CHECK(m.u.info.flags == WS_WINDOW_SHADOW);
-    // The pacer's first target is one refresh after its init: compose there.
-    size_t begins = host.begins;
-    CHECK(ws_server_compose(s, 1000) == WS_OK); // too early
-    CHECK(host.begins == begins);
-    CHECK(ws_server_compose(s, 16666667 + 1000) == WS_OK); // past the first target
-    CHECK(host.begins == begins + 1);
-    CHECK(host.ends == begins + 1);
-    CHECK(host.last_target != 0); // the frame is on its way to the glass
-    // PRESENTED after the vsync of the frame.
-    ws_server_vsync(s, 1, 21666667, 21666667);
-    ws_server_writable(s, a);
-    size_t presented = sent_index_of(a, WS_MSG_PRESENTED, 0);
-    CHECK(presented != (size_t)-1);
-    CHECK(decode_of(&host.sent[presented], &m) && m.type == WS_MSG_PRESENTED);
-    CHECK(m.u.presented.commit_serial == 21);
-    ws_server_destroy(s);
+    machine_start(EPOCH);
+    struct peer *former = peer_ready(10);
+    struct peer former_copy = *former;
+    uint8_t ticket[WS_WIRE_TOKEN_SIZE];
+    ws_window_id window = window_new(former, ticket);
+    uint8_t bad[WS_WIRE_TOKEN_SIZE];
+    memcpy(bad, former->token, sizeof bad);
+    bad[31] ^= 1;
+
+    // A claim that does not stand leaves the former one alone and gets a new connection.
+    struct peer *wrong_token = peer_connect(10);
+    CHECK(ask(wrong_token, claim(former, bad)).type == WS_MSG_WELCOME);
+    struct peer *wrong_pid = peer_connect(11);
+    CHECK(ask(wrong_pid, claim(former, former->token)).type == WS_MSG_WELCOME);
+    CHECK(window_exists(former, window));
+    // Neither is the window theirs, nor another process's that has the ticket.
+    CHECK(ask_status(wrong_token, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    CHECK(ask_status(wrong_pid, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+
+    // One that stands ends the former one.
+    struct peer *next = peer_connect(10);
+    former->told = true;
+    CHECK(ask(next, claim(&former_copy, former_copy.token)).type == WS_MSG_WELCOME);
+    CHECK(!window_exists(next, window));
+    uint8_t byte = 0;
+    CHECK(ws_server_receive(M.server, former_copy.id, &byte, 1, M.now) != WS_OK);
+    ws_server_disconnect(M.server, former_copy.id, M.now);
+    ws_server_writable(M.server, former_copy.id);
+
+    // The ticket decides, not the claim: another connection of the program may use it.
+    CHECK(ask_status(wrong_pid, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    ticket[0] ^= 1;
+    CHECK(ask_status(next, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    ticket[0] ^= 1;
+    CHECK(ask_status(next, restore(window + 1, ticket)) == WS_ERR_NOT_OWNER);
+    struct ws_message answer = ask(wrong_token, restore(window, ticket));
+    CHECK(answer.u.reply.status == WS_OK && answer.u.reply.value == window);
+    CHECK(ask_status(next, restore(window, ticket)) == WS_ERR_NOT_OWNER); // in use
+    // Claiming a client that never said HELLO, or itself, does nothing.
+    struct peer *silent = peer_connect(10);
+    struct peer *self = peer_connect(10);
+    CHECK(ask(self, claim(self, former_copy.token)).type == WS_MSG_WELCOME);
+    struct peer *other = peer_connect(10);
+    CHECK(ask(other, claim(silent, former_copy.token)).type == WS_MSG_WELCOME);
+    CHECK(ask(silent, hello(3, 3)).type == WS_MSG_WELCOME);
+    machine_stop();
+
+    // After a restart the ticket still holds, for the same process only.
+    machine_start(EPOCH + 1);
+    struct peer *stranger = peer_ready(11);
+    CHECK(ask_status(stranger, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    struct peer *same = peer_ready(10);
+    CHECK(ask_status(same, restore(window, ticket)) == WS_OK);
+    CHECK(info_of(stranger, window).pid == 10);
+    // The ticket is the seal of what ws_server.h says.
+    uint8_t input[9] = {2, 0, 0, 0, 0, 10};
+    for (int i = 0; i < 4; i++)
+        input[1 + i] = (uint8_t)(window >> (8 * i));
+    uint8_t seal[WS_WIRE_TOKEN_SIZE];
+    seal_bytes(&M, input, sizeof input, seal);
+    CHECK(memcmp(seal, ticket, sizeof seal) == 0);
+    machine_stop();
 }
 
+// Findings 5 and 21, ADR-591.
+static void t_connections(void)
+{
+    machine_start(EPOCH);
+    M.unchecked = true;
+    ws_client_id last = 0;
+    ws_client_id id = 0;
+    for (int i = 0; i < 6000; i++) { // more than may be connected at one time
+        CHECK(ws_server_connect(M.server, 50, &id) == WS_OK);
+        CHECK(id > last);
+        last = id;
+        ws_server_disconnect(M.server, id, M.now);
+    }
+    // One program has eight connections, all programs together 4096.
+    ws_client_id own[WS_SERVER_PROGRAM_CONNECTIONS_MAX];
+    for (size_t i = 0; i < WS_SERVER_PROGRAM_CONNECTIONS_MAX; i++)
+        CHECK(ws_server_connect(M.server, 50, &own[i]) == WS_OK);
+    CHECK(ws_server_connect(M.server, 50, &id) == WS_ERR_LIMIT);
+    ws_server_disconnect(M.server, own[3], M.now);
+    CHECK(ws_server_connect(M.server, 50, &own[3]) == WS_OK);
+    size_t more = WS_SERVER_CONNECTIONS_MAX - WS_SERVER_PROGRAM_CONNECTIONS_MAX;
+    for (size_t i = 0; i < more; i++)
+        CHECK(ws_server_connect(M.server, (uint32_t)(100 + i / 8), &id) == WS_OK);
+    CHECK(ws_server_connect(M.server, 60, &id) == WS_ERR_LIMIT);
+    ws_server_disconnect(M.server, own[0], M.now);
+    CHECK(ws_server_connect(M.server, 60, &id) == WS_OK);
+    machine_stop();
+}
+
+static void t_window_limit(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(20);
+    struct peer *b = peer_ready(20);
+    struct peer *c = peer_ready(21);
+    ws_window_id window = 0;
+    for (int i = 0; i < 2048; i++) {
+        window = window_new(a, NULL);
+        window_new(b, NULL);
+        mail_drop();
+    }
+    // The limit is the program's, over its connections.
+    struct ws_message answer = ask(a, request(WS_MSG_CREATE_WINDOW));
+    CHECK(answer.type == WS_MSG_REPLY && answer.u.reply.status == WS_ERR_LIMIT);
+    CHECK(ask(b, request(WS_MSG_CREATE_WINDOW)).u.reply.status == WS_ERR_LIMIT);
+    CHECK(ask(c, request(WS_MSG_CREATE_WINDOW)).type == WS_MSG_WINDOW_CREATED);
+    const struct ws_op destroy = op_destroy(window);
+    CHECK(commit_ok(a, &destroy, 1) == WS_OK);
+    CHECK(ask(b, request(WS_MSG_CREATE_WINDOW)).type == WS_MSG_WINDOW_CREATED);
+    CHECK(ask(b, request(WS_MSG_CREATE_WINDOW)).u.reply.status == WS_ERR_LIMIT);
+
+    // Finding 1: a list of any length is one answer. 4097 windows, none on screen.
+    mail_drop();
+    answer = list_windows(c, true);
+    CHECK(answer.u.reply.status == WS_OK && answer.u.reply.value == 4097);
+    CHECK(mail_count(c, WS_MSG_WINDOW_INFO) == 4097);
+    ws_window_id before = 0;
+    size_t of_c = 0;
+    for (size_t i = 0; i < M.mail_count; i++) {
+        const struct ws_window_info *info = &M.mail[i].message.u.info;
+        if (M.mail[i].message.type != WS_MSG_WINDOW_INFO)
+            continue;
+        CHECK(info->window > before);
+        before = info->window;
+        CHECK(info->pid == (info->client == c->id ? 21u : 20u));
+        of_c += info->client == c->id;
+    }
+    CHECK(of_c == 1);
+    machine_stop();
+}
+
+static void t_lists(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(30);
+    struct peer *b = peer_ready(31);
+    // An empty list leaves nothing open (finding 1).
+    for (int i = 0; i < 3; i++) {
+        struct ws_message answer = list_windows(a, i % 2);
+        CHECK(answer.type == WS_MSG_REPLY && answer.u.reply.status == WS_OK);
+        CHECK(answer.u.reply.value == 0);
+    }
+    // Forty windows of two clients in turn, every third one on screen at another level.
+    ws_window_id windows[40];
+    for (int i = 0; i < 40; i++) {
+        struct peer *owner = i % 2 == 0 ? a : b;
+        windows[i] = window_new(owner, NULL);
+        struct ws_op ops[] = {
+            op_bounds(windows[i], i, 2 * i, 10 + i, 20),
+            op_level(windows[i], i % 5),
+            op_alpha(windows[i], 0.5f),
+            op_flags(windows[i], WS_WINDOW_SHADOW),
+            op_order(windows[i], WS_PLACE_ABOVE, 0),
+        };
+        CHECK(commit_ok(owner, ops, i % 3 == 0 ? 5 : 4) == WS_OK);
+    }
+    mail_drop();
+    struct ws_message answer = list_windows(a, true);
+    uint32_t serial = answer.serial;
+    CHECK(answer.u.reply.value == 40);
+    int32_t level = INT32_MAX;
+    ws_window_id last = UINT32_MAX;
+    for (int i = 0; i < 40; i++) {
+        struct ws_message message = {0};
+        CHECK(mail_take(a, WS_MSG_WINDOW_INFO, &message));
+        CHECK(message.serial == serial);
+        const struct ws_window_info *info = &message.u.info;
+        int32_t n = 0;
+        while (n < 40 && windows[n] != info->window)
+            n++;
+        CHECK(n < 40);
+        bool on_screen = i < 14; // 0, 3 and so on to 39
+        CHECK(info->on_screen == on_screen && (n % 3 == 0) == on_screen);
+        CHECK(info->client == (n % 2 == 0 ? a->id : b->id));
+        CHECK(info->pid == (n % 2 == 0 ? 30u : 31u));
+        CHECK(info->level == n % 5 && info->flags == WS_WINDOW_SHADOW);
+        CHECK(fabsf(info->alpha - 0.5f) < 0.001f);
+        // The place is told only of a window that was on screen (claim 17).
+        CHECK(info->bounds.x == (on_screen ? n : 0) && info->bounds.y == (on_screen ? 2 * n : 0));
+        CHECK(info->bounds.width == (on_screen ? 10 + n : 0));
+        CHECK(info->bounds.height == (on_screen ? 20 : 0));
+        if (i == 14) {
+            last = 0;
+        }
+        if (on_screen) {
+            // Front to back: by level, then the last ordered in first.
+            CHECK(info->level < level || (info->level == level && info->window < last));
+            level = info->level;
+        }
+        else {
+            CHECK(info->window > last);
+        }
+        last = info->window;
+    }
+    CHECK(mail_count(a, 0) == 0);
+    answer = list_windows(b, false);
+    CHECK(answer.u.reply.value == 14 && mail_count(b, WS_MSG_WINDOW_INFO) == 14);
+    CHECK(info_of(a, windows[1]).pid == 31); // of any client's (finding 36)
+    CHECK(ask(a, with_window(WS_MSG_QUERY_WINDOW, 99)).u.reply.status == WS_ERR_NOT_FOUND);
+    CHECK(ask(a, with_window(WS_MSG_QUERY_WINDOW, 0)).u.reply.status == WS_ERR_NOT_FOUND);
+
+    // A list is what was so when it was asked, however slowly it is read, and only one is open.
+    mail_drop();
+    peer_reads(a, 3);
+    answer = list_windows(a, true);
+    CHECK(answer.u.reply.value == 40 && mail_count(a, WS_MSG_WINDOW_INFO) == 2);
+    struct ws_op destroys[20];
+    for (int i = 0; i < 20; i++)
+        destroys[i] = op_destroy(windows[2 * i + 1]);
+    CHECK(commit_ok(b, destroys, 20) == WS_OK);
+    list_windows(a, false);
+    uint32_t second = a->serial;
+    ask(a, request(WS_MSG_LIST_DISPLAYS));
+    peer_reads(a, 20);
+    CHECK(mail_count(a, WS_MSG_WINDOW_INFO) == 22 && mail_count(a, 0) == 22);
+    peer_reads(a, -1);
+    CHECK(mail_count(a, WS_MSG_WINDOW_INFO) == 40);
+    struct ws_message refusal = {0};
+    for (uint32_t i = 0; i < 2; i++) {
+        CHECK(mail_take(a, WS_MSG_REPLY, &refusal));
+        CHECK(refusal.serial == second + i && refusal.u.reply.status == WS_ERR_LIMIT);
+    }
+    mail_drop();
+    CHECK(list_windows(a, true).u.reply.value == 20);
+    machine_stop();
+}
+
+// Finding 15, and what set_displays takes.
+static void t_displays(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(40);
+    struct peer *silent = peer_connect(41);
+    struct ws_display two[2] = {display(5, 0, 0, 80, 60, 2, 60000),
+                                display(9, -50, -7, 50, 40, 1, 120000)};
+    machine_displays(two, 2, WS_OK);
+    CHECK(mail_count(a, WS_MSG_DISPLAYS_CHANGED) == 1 && mail_count(silent, 0) == 0);
+    struct ws_message answer = ask(a, request(WS_MSG_LIST_DISPLAYS));
+    CHECK(answer.u.reply.status == WS_OK && answer.u.reply.value == 2);
+    for (int i = 0; i < 2; i++) {
+        struct ws_message message = {0};
+        CHECK(mail_take(a, WS_MSG_DISPLAY_INFO, &message) && message.serial == answer.serial);
+        CHECK(memcmp(&message.u.display, &two[i], sizeof two[i]) == 0);
+    }
+    picture_check();
+
+    static const struct ws_display good = {1, {0, 0, 64, 48}, 1, 60000};
+    struct ws_display bad[2] = {good, display(2, 64, 0, 10, 10, 1, 60000)};
+    for (int i = 0; i < 12; i++) {
+        struct ws_display list[2] = {bad[0], bad[1]};
+        switch (i) {
+        case 0:
+            list[1].id = 0;
+            break;
+        case 1:
+            list[1].id = 1;
+            break;
+        case 2:
+            list[1].scale = 0;
+            break;
+        case 3:
+            list[1].scale = 5;
+            break;
+        case 4:
+            list[1].bounds.width = 0;
+            break;
+        case 5:
+            list[1].bounds.height = -1;
+            break;
+        case 6:
+            list[1].bounds.x = WS_COORD_MAX + 1;
+            break;
+        case 7:
+            list[1].refresh_mhz = 0;
+            break;
+        case 8:
+            list[0].bounds.x = 1;
+            break;
+        case 9:
+            list[0].bounds.y = -1;
+            break;
+        case 10:
+            list[1].bounds.x = WS_SIZE_MAX - 9;
+            break;
+        default:
+            list[1].bounds.y = -WS_COORD_MAX;
+            break;
+        }
+        machine_displays(list, 2, WS_ERR_INVALID);
+    }
+    struct ws_display many[WS_DISPLAYS_MAX + 1];
+    for (uint32_t i = 0; i <= WS_DISPLAYS_MAX; i++)
+        many[i] = display(i + 1, (int32_t)i * 8, 0, 8, 8, 1, 60000);
+    machine_displays(many, WS_DISPLAYS_MAX + 1, WS_ERR_LIMIT);
+    mail_drop();
+    CHECK(ask(a, request(WS_MSG_LIST_DISPLAYS)).u.reply.value == 2); // the old ones stand
+    machine_displays(many, WS_DISPLAYS_MAX, WS_OK);
+    picture_check();
+    CHECK(!ws_server_wants_vsync(M.server, 77));
+    ws_server_vsync(M.server, 77, M.now, 0);
+
+    // Finding 10: coming, going and coming again. One that stays keeps its buffers' past.
+    for (size_t i = 0; i < 6; i++) {
+        machine_displays(two, i % 2 + 1, WS_OK);
+        window_shown(a, 100 + (uint32_t)i, (struct ws_rect){(int32_t)i * 4 - 12, 3, 20, 20},
+                     RED + (uint32_t)i * 20);
+        refresh();
+        pointer((double)i, 2);
+        picture_check();
+        CHECK(M.displays[0].last_area <= 80 * 60);
+    }
+    // Together they may be as wide as WS_SIZE_MAX, not more.
+    machine_displays(NULL, 0, WS_OK);
+    machine_stop();
+}
+
+// Finding 2.
 static void t_surfaces(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    host.sent_count = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 30;
-    uint8_t buf[FAKE_BUF];
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    decode_of(&host.sent[at], &m);
-    ws_window_id w = m.u.reply.value;
-    struct ws_message add;
-    memset(&add, 0, sizeof add);
-    add.type = WS_MSG_ADD_SURFACE;
-    add.serial = 31;
-    add.u.add_surface.surface = 1;
-    add.u.add_surface.width = 16;
-    add.u.add_surface.height = 8;
-    add.u.add_surface.row_bytes = 16 * 4;
-    length = encode(&add, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, 0); // the create's reply
-    CHECK(at != (size_t)-1);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1); // the add's reply
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    CHECK(host.maps == 1);
-    // SET_SURFACE with the wrong size is refused with the op's index, before the scene.
-    struct ws_op ops[1];
-    memset(ops, 0, sizeof ops);
-    ops[0].kind = WS_OP_SET_SURFACE;
-    ops[0].window = w;
-    ops[0].u.contents.surface = 1;
-    ops[0].u.contents.width = 15; // wrong on purpose
-    ops[0].u.contents.height = 8;
-    struct ws_message commit;
-    memset(&commit, 0, sizeof commit);
-    commit.type = WS_MSG_COMMIT;
-    commit.serial = 32;
-    commit.u.commit.count = 1;
-    uint8_t ops_buf[FAKE_BUF];
-    size_t ops_length = put_op(ops_buf, &ops[0]);
-    commit.u.commit.bytes = ops_buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_INVALID);
-    CHECK(m.u.reply.value == 0); // the op at fault
-    // The right size is accepted, and the window paints with the surface.
-    ops[0].u.contents.width = 16;
-    ops_length = put_op(ops_buf, &ops[0]);
-    commit.u.commit.size = ops_length;
-    commit.serial = 33;
-    length = encode_commit(&commit, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    // REMOVE_SURFACE, then a commit naming it again is NOT_FOUND.
-    struct ws_message remove;
-    memset(&remove, 0, sizeof remove);
-    remove.type = WS_MSG_REMOVE_SURFACE;
-    remove.serial = 34;
-    remove.u.surface.surface = 1;
-    length = encode(&remove, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    commit.serial = 35;
-    length = encode_commit(&commit, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_NOT_FOUND);
-    ws_server_destroy(s);
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(50);
+    static const struct ws_surface_info bad[] = {
+        {1, 0, 4, 16},
+        {1, 4, 0, 16},
+        {1, WS_SURFACE_SIDE_MAX + 1, 1, 65540},
+        {1, 1, WS_SURFACE_SIDE_MAX + 1, 4},
+        {1, 0x40000000, 1, 0},
+        {1, 0x40000001, 1, 4},
+        {1, 4, 4, 12},
+        {1, 4, 4, 18},
+        {1, 4, 4, WS_ROW_BYTES_MAX + 4},
+        {1, 0xffffffff, 0xffffffff, 0xfffffffc},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        CHECK(surface_new(a, bad[i].surface, bad[i].width, bad[i].height, bad[i].row_bytes) ==
+              WS_ERR_INVALID);
+    CHECK(surface_new(a, 1, WS_SURFACE_SIDE_MAX, 1, WS_ROW_BYTES_MAX) == WS_OK);
+    CHECK(surface_new(a, 1, 4, 4, 16) == WS_ERR_INVALID); // in use
+    CHECK(surface_remove(a, 1) == WS_OK && !surface_held(a, 1));
+    CHECK(surface_remove(a, 1) == WS_ERR_NOT_FOUND);
+    CHECK(surface_remove(a, 0) == WS_ERR_NOT_FOUND);
+
+    M.map_refuse = true;
+    CHECK(surface_new(a, 1, 4, 4, 16) == WS_ERR_INVALID);
+    M.map_refuse = false;
+    M.map_null = true;
+    CHECK(surface_new(a, 1, 4, 4, 16) == WS_ERR_INVALID);
+    M.map_null = false;
+    M.map_offset = 2;
+    CHECK(surface_new(a, 1, 4, 4, 16) == WS_ERR_INVALID);
+    M.map_offset = 0;
+    CHECK(M.surface_count == 0);
+
+    // Longer rows than the picture needs.
+    CHECK(surface_new(a, 3, 8, 6, 52) == WS_OK);
+    surface_fill(a, 3, GREEN);
+    ws_window_id window = window_new(a, NULL);
+    struct ws_op ops[3] = {op_bounds(window, 20, 20, 8, 6), op_surface(window, 3, 8, 6),
+                           op_order(window, WS_PLACE_ABOVE, 0)};
+    CHECK(commit_ok(a, ops, 3) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 27, 25) == GREEN && pixel_at(1, 20, 25) == GREEN);
+    CHECK(pixel_at(1, 28, 25) == BACKGROUND);
+
+    // What a commit may name, and which op it is told.
+    struct ws_op two[2] = {op_level(window, 1), op_surface(window, 9, 8, 6)};
+    struct ws_message answer = commit(a, two, 2);
+    CHECK(answer.u.reply.status == WS_ERR_NOT_FOUND && answer.u.reply.value == 1);
+    two[1] = op_surface(window, 3, 8, 7);
+    answer = commit(a, two, 2);
+    CHECK(answer.u.reply.status == WS_ERR_INVALID && answer.u.reply.value == 1);
+    CHECK(info_of(a, window).level == 0);
+    two[1] = op_order(window, WS_PLACE_ABOVE, window);
+    answer = commit(a, two, 2);
+    CHECK(answer.u.reply.status == WS_ERR_INVALID && answer.u.reply.value == 1);
+
+    // Another client's surface of the same number is another one.
+    struct peer *b = peer_ready(51);
+    ws_window_id other = window_new(b, NULL);
+    ops[0] = op_surface(other, 3, 8, 6);
+    CHECK(commit_ok(b, ops, 1) == WS_ERR_NOT_FOUND);
+
+    // Finding 16: surface 0 takes the contents away.
+    ops[0] = op_surface(window, 0, 0, 0);
+    mail_drop();
+    CHECK(commit_ok(a, ops, 1) == WS_OK);
+    released(a, 3, a->serial);
+    picture_check();
+    CHECK(pixel_at(1, 24, 23) == BACKGROUND);
+    machine_stop();
 }
 
+// Findings 11, 21 and 35.
+static void t_release(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(60);
+    ws_window_id window = window_shown(a, 1, (struct ws_rect){0, 0, 16, 16}, RED);
+    CHECK(surface_new(a, 2, 16, 16, 64) == WS_OK);
+    surface_fill(a, 2, BLUE);
+    mail_drop();
+    // Two surfaces in turn: each time one goes, it is told.
+    for (uint32_t i = 0; i < 6; i++) {
+        struct ws_op op = op_surface(window, 2 - i % 2, 16, 16);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        released(a, 1 + i % 2, a->serial);
+        CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    }
+    // Set and replaced in one commit: it was used for a moment, so it is told too.
+    struct ws_op both[2] = {op_surface(window, 2, 16, 16), op_surface(window, 1, 16, 16)};
+    CHECK(commit_ok(a, both, 2) == WS_OK);
+    released(a, 2, a->serial);
+    // The same one again releases nothing, and neither does one of two windows.
+    CHECK(commit_ok(a, &both[1], 1) == WS_OK);
+    ws_window_id second = window_new(a, NULL);
+    struct ws_op op = op_surface(second, 1, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    op = op_surface(window, 2, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    op = op_destroy(second);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    released(a, 1, a->serial);
+
+    // A cursor's surface is in use too, from its SET_CURSOR to the next one, whoever is active.
+    const struct ws_cursor cursor = {WS_CURSOR_SURFACE, 1, 2, 3, 4};
+    CHECK(cursor_set(a, cursor) == WS_OK && cursor_set(a, cursor) == WS_OK);
+    CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    op = op_surface(window, 1, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    released(a, 2, a->serial);
+    op = op_surface(window, 2, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    CHECK(cursor_set(a, (struct ws_cursor){.shape = WS_CURSOR_HIDDEN}) == WS_OK);
+    released(a, 1, a->serial);
+
+    // Removed while shown: it stays on the glass, its number is not free, and no release comes.
+    CHECK(surface_remove(a, 2) == WS_OK && surface_held(a, 2));
+    CHECK(surface_remove(a, 2) == WS_ERR_NOT_FOUND);
+    CHECK(surface_new(a, 2, 4, 4, 16) == WS_ERR_INVALID);
+    op = op_surface(window, 2, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_ERR_NOT_FOUND);
+    op = op_bounds(window, 30, 20, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 40, 30) == BLUE);
+    op = op_surface(window, 1, 16, 16);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    CHECK(!surface_held(a, 2) && mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    CHECK(surface_new(a, 2, 4, 4, 16) == WS_OK); // now it is
+
+    // A number can be used again and again, far more often than there may be surfaces.
+    for (int i = 0; i < 13000; i++) {
+        CHECK(surface_new(a, 77, 1, 1, 4) == WS_OK);
+        CHECK(surface_remove(a, 77) == WS_OK);
+        mail_drop();
+    }
+    CHECK(M.surface_count == 2);
+    for (uint32_t i = 2; i < WS_SURFACES_MAX; i++)
+        CHECK(surface_new(a, 1000000 - i, 1, 1, 4) == WS_OK);
+    CHECK(surface_new(a, 3, 1, 1, 4) == WS_ERR_LIMIT);
+    CHECK(surface_remove(a, 1000000 - 5) == WS_OK);
+    CHECK(surface_new(a, 3, 1, 1, 4) == WS_OK);
+    peer_disconnect(a);
+    CHECK(M.surface_count == 0);
+    machine_stop();
+}
+
+// A release that waits in the outbox when the surface is used again is not so any more.
+static void t_release_waiting(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(61);
+    ws_window_id window = window_shown(a, 1, (struct ws_rect){0, 0, 16, 16}, RED);
+    CHECK(surface_new(a, 2, 16, 16, 64) == WS_OK);
+    mail_drop();
+    peer_reads(a, 0);
+    struct ws_op op = op_surface(window, 2, 16, 16);
+    commit(a, &op, 1);
+    op = op_surface(window, 1, 16, 16);
+    commit(a, &op, 1);
+    uint32_t last = a->serial;
+    peer_reads(a, -1);
+    released(a, 2, last);
+    CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    // Removed with a release waiting: none comes.
+    peer_reads(a, 0);
+    op = op_surface(window, 2, 16, 16);
+    commit(a, &op, 1);
+    struct ws_message gone = request(WS_MSG_REMOVE_SURFACE);
+    gone.u.surface.surface = 1;
+    ask(a, gone);
+    CHECK(!surface_held(a, 1));
+    peer_reads(a, -1);
+    CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
+    machine_stop();
+}
+
+static struct ws_op damage_all(ws_window_id window)
+{
+    return op_surface(window, 1, 16, 16);
+}
+
+// Findings 12 to 14, ADR-592.
+static void t_presented(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(70);
+    ws_window_id window = window_shown(a, 1, (struct ws_rect){0, 0, 16, 16}, RED);
+    picture_check();
+    mail_drop();
+    CHECK(!ws_server_wants_vsync(M.server, 1));
+
+    // In a frame: paid when that frame is on the glass, with the refresh's time.
+    struct ws_op op = damage_all(window);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    uint32_t first = a->serial;
+    CHECK(ws_server_wants_vsync(M.server, 1));
+    CHECK(ws_server_wake_time(M.server) != 0);
+    uint64_t start = M.now;
+    // A refresh before the frame says nothing of it.
+    ws_server_vsync(M.server, 1, start + 1, 0);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    M.now = ws_server_wake_time(M.server);
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    uint64_t frame = M.displays[0].last_vsync;
+    CHECK(frame > start && ws_server_wake_time(M.server) == 0);
+    CHECK(ws_server_wants_vsync(M.server, 1)); // still owed
+    // One made after the frame was drawn is not in it, though the frame is not shown yet.
+    M.now += 10;
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    uint32_t second = a->serial;
+    ws_server_vsync(M.server, 1, frame - 1, 0); // the old frame stays one refresh longer
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    M.now = frame + 5;
+    ws_server_vsync(M.server, 1, frame + 5, frame);
+    CHECK(presented(a, first) == frame + 5);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    M.displays[0].last_shown = frame;
+    picture_check();
+    CHECK(presented(a, second) > frame + 5);
+
+    // Nothing to draw: the next refresh after it, not one before it, and without a frame.
+    op = op_alpha(window, 1.0f);
+    uint64_t begun = M.displays[0].begun;
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    CHECK(ws_server_wants_vsync(M.server, 1) && ws_server_wake_time(M.server) == 0);
+    ws_server_vsync(M.server, 1, M.now, 0);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    M.now += 7;
+    ws_server_vsync(M.server, 1, M.now, 0);
+    CHECK(presented(a, a->serial) == M.now);
+    CHECK(!ws_server_wants_vsync(M.server, 1) && M.displays[0].begun == begun);
+    // The same for no ops at all.
+    CHECK(commit_ok(a, NULL, 0) == WS_OK);
+    refresh();
+    CHECK(presented(a, a->serial) == M.now);
+
+    // Finding 13: without a buffer the damage waits for the next refresh by itself.
+    op = damage_all(window);
+    surface_fill(a, 1, GREEN);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    M.buffers_busy = 2;
+    refresh();
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0 && ws_server_wants_vsync(M.server, 1));
+    CHECK(ws_server_wake_time(M.server) != 0);
+    refresh();
+    refresh();
+    refresh();
+    CHECK(presented(a, a->serial) <= M.now);
+    CHECK(pixel_at(1, 3, 40) == BACKGROUND && pixel_at(1, 14, 2) == GREEN);
+    picture_check();
+
+    // The limit counts what has not come (finding 14).
+    mail_drop();
+    peer_reads(a, -1);
+    for (uint32_t i = 0; i < WS_PRESENTED_MAX; i++)
+        CHECK(commit_ok(a, &op, i % 2) == WS_OK);
+    CHECK(commit_ok(a, &op, 1) == WS_ERR_LIMIT);
+    refresh();
+    refresh();
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == WS_PRESENTED_MAX);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    refresh();
+    refresh();
+
+    // Without a display it comes at once, with the time of the call, however many.
+    machine_displays(NULL, 0, WS_OK);
+    mail_drop();
+    for (int i = 0; i < 1500; i++) {
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        CHECK(presented(a, a->serial) == M.now);
+        mail_drop();
+    }
+    CHECK(ws_server_wake_time(M.server) == 0);
+    machine_stop();
+}
+
+// Commits that wait when the main display changes.
+static void t_presented_displays(void)
+{
+    machine_start(EPOCH);
+    struct ws_display one[2] = {display(1, 0, 0, 64, 48, 1, 60000),
+                                display(2, 64, 0, 32, 48, 1, 60000)};
+    struct ws_display other[2] = {display(2, 0, 0, 32, 48, 1, 60000),
+                                  display(1, 32, 0, 64, 48, 1, 60000)};
+    machine_displays(one, 2, WS_OK);
+    struct peer *a = peer_ready(71);
+    ws_window_id window = window_shown(a, 1, (struct ws_rect){0, 0, 16, 16}, RED);
+    ws_window_id right = window_shown(a, 2, (struct ws_rect){70, 0, 16, 16}, BLUE);
+    picture_check();
+    mail_drop();
+    // Seen on the second display only: the next refresh of the main one, as ws_server.h says.
+    struct ws_op op = op_alpha(right, 0.5f);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    CHECK(ws_server_wants_vsync(M.server, 1) && ws_server_wants_vsync(M.server, 2));
+    M.now++;
+    ws_server_vsync(M.server, 2, M.now, 0);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    ws_server_vsync(M.server, 1, M.now, 0);
+    CHECK(presented(a, a->serial) == M.now);
+    picture_check();
+
+    // A frame of the old main display does not pay after the change.
+    op = damage_all(window);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    uint32_t serial = a->serial;
+    M.now = ws_server_wake_time(M.server);
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    uint64_t old_frame = M.displays[0].last_vsync;
+    machine_displays(other, 2, WS_OK);
+    M.now = old_frame + 1;
+    ws_server_vsync(M.server, 1, M.now, old_frame);
+    ws_server_vsync(M.server, 2, M.now, 0);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    refresh();
+    refresh();
+    CHECK(presented(a, serial) == M.now || mail_count(a, WS_MSG_PRESENTED) == 0);
+    picture_check();
+    // When the last display goes, what waits is paid.
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    machine_displays(NULL, 0, WS_OK);
+    CHECK(presented(a, a->serial) == M.now);
+    machine_stop();
+}
+
+// Findings 6 and 7, ADR-593.
+static void t_slow_clients(void)
+{
+    machine_start(EPOCH);
+    struct peer *slow = peer_ready(80);
+    struct peer *quick = peer_ready(81);
+    ws_window_id theirs = window_shown(slow, 1, (struct ws_rect){0, 0, 16, 16}, RED);
+    ws_window_id window = window_shown(quick, 1, (struct ws_rect){20, 0, 16, 16}, GREEN);
+    picture_check();
+    mail_drop();
+    peer_reads(slow, 0);
+    struct ws_op op = damage_all(theirs);
+    commit(slow, &op, 1);
+    // One that does not read holds up nobody.
+    op = damage_all(window);
+    CHECK(commit_ok(quick, &op, 1) == WS_OK);
+    refresh();
+    refresh();
+    presented(quick, quick->serial);
+
+    // Covering and uncovering its window a thousand times leaves one notice, the last.
+    struct ws_op cover[] = {op_flags(window, WS_WINDOW_OPAQUE), op_bounds(window, 0, 0, 16, 16),
+                            op_bounds(window, 20, 0, 16, 16)};
+    CHECK(commit_ok(quick, cover, 1) == WS_OK);
+    for (int i = 0; i < 1000; i++) {
+        CHECK(commit_ok(quick, &cover[1 + i % 2], 1) == WS_OK);
+        refresh();
+        mail_drop();
+    }
+    machine_displays(&(struct ws_display){1, {0, 0, 64, 48}, 1, 60000}, 1, WS_OK);
+    machine_displays(&(struct ws_display){1, {0, 0, 64, 48}, 1, 60000}, 1, WS_OK);
+    CHECK(commit_ok(quick, &cover[1], 1) == WS_OK);
+    mail_drop();
+    peer_reads(slow, -1);
+    // In the order they were made; what is newer went to the end.
+    static const uint16_t order[] = {WS_MSG_REPLY, WS_MSG_PRESENTED, WS_MSG_DISPLAYS_CHANGED,
+                                     WS_MSG_VISIBILITY};
+    CHECK(mail_count(slow, 0) == 4);
+    for (int i = 0; i < 4; i++) {
+        struct ws_message message = {0};
+        CHECK(mail_take(slow, 0, &message) && message.type == order[i]);
+        if (message.type == WS_MSG_VISIBILITY)
+            CHECK(message.u.visibility.window == theirs && message.u.visibility.visible == 0);
+    }
+
+    // Requests stay open until their answer is taken: 1024 of them, then it is the client's fault.
+    peer_reads(slow, 0);
+    for (int i = 0; i < 1024; i++) {
+        struct ws_message query = with_window(WS_MSG_QUERY_WINDOW, theirs);
+        query.serial = ++slow->serial;
+        CHECK(ask_raw(slow, &query) == WS_OK);
+    }
+    struct ws_message query = with_window(WS_MSG_QUERY_WINDOW, theirs);
+    query.serial = ++slow->serial;
+    CHECK(ask_raw(slow, &query) == WS_ERR_LIMIT);
+    peer_reads(slow, 1);
+    CHECK(ask_raw(slow, &query) == WS_OK);
+    peer_reads(slow, -1);
+    CHECK(mail_count(slow, WS_MSG_WINDOW_INFO) == 1025);
+
+    // Events: the one refused goes first, answers before all of them.
+    mail_drop();
+    peer_reads(quick, 0);
+    pointer(3, 3);
+    button(0, true);
+    CHECK(mail_count(quick, 0) == 0);
+    ask(quick, with_window(WS_MSG_QUERY_WINDOW, theirs));
+    peer_reads(quick, -1);
+    CHECK(mail_take(quick, WS_MSG_WINDOW_INFO, NULL));
+    event(quick, WS_EVENT_MOUSE_ENTERED, window);
+    event(quick, WS_EVENT_MOUSE_MOVED, window);
+    event(quick, WS_EVENT_APP_ACTIVATED, 0);
+    event(quick, WS_EVENT_MOUSE_DOWN, window);
+
+    // One that is gone gets nothing more, and the rest goes on until it is disconnected.
+    quick->dead = true;
+    button(0, false);
+    CHECK(quick->told);
+    pointer(5, 5);
+    op = damage_all(theirs);
+    CHECK(commit_ok(slow, &op, 1) == WS_OK);
+    refresh();
+    peer_disconnect(quick);
+    picture_check();
+    machine_stop();
+}
+
+static void t_visibility(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(90);
+    ws_window_id window = window_new(a, NULL);
+    CHECK(mail_count(a, WS_MSG_VISIBILITY) == 0); // not visible is what it starts as
+    CHECK(surface_new(a, 1, 8, 8, 32) == WS_OK);
+    surface_fill(a, 1, RED);
+    struct ws_op ops[3] = {op_bounds(window, 2, 2, 8, 8), op_surface(window, 1, 8, 8),
+                           op_order(window, WS_PLACE_ABOVE, 0)};
+    CHECK(commit_ok(a, ops, 3) == WS_OK);
+    struct ws_message message = {0};
+    CHECK(mail_take(a, WS_MSG_VISIBILITY, &message));
+    CHECK(message.u.visibility.window == window && message.u.visibility.visible == 1);
+    // Another client's disconnect uncovers it again.
+    struct peer *b = peer_ready(91);
+    ws_window_id cover = window_shown(b, 1, (struct ws_rect){0, 0, 20, 20}, BLUE);
+    CHECK(mail_count(a, WS_MSG_VISIBILITY) == 0);
+    struct ws_op op = op_flags(cover, WS_WINDOW_OPAQUE);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    CHECK(mail_take(a, WS_MSG_VISIBILITY, &message) && message.u.visibility.visible == 0);
+    peer_disconnect(b);
+    CHECK(mail_take(a, WS_MSG_VISIBILITY, &message) && message.u.visibility.visible == 1);
+    // A display that goes takes the sight of it away.
+    machine_displays(NULL, 0, WS_OK);
+    CHECK(mail_take(a, WS_MSG_VISIBILITY, &message) && message.u.visibility.visible == 0);
+    machine_stop();
+}
+
+// Findings 8 and 35: what the glass shows of the pointer.
 static void t_cursor(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    host.sent_count = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 40;
-    uint8_t buf[FAKE_BUF];
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    CHECK(at != (size_t)-1);
-    decode_of(&host.sent[at], &m);
-    ws_window_id w = m.u.reply.value;
-    struct ws_message add;
-    memset(&add, 0, sizeof add);
-    add.type = WS_MSG_ADD_SURFACE;
-    add.serial = 41;
-    add.u.add_surface.surface = 2;
-    add.u.add_surface.width = 8;
-    add.u.add_surface.height = 8;
-    add.u.add_surface.row_bytes = 8 * 4;
-    length = encode(&add, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    // A cursor surface is added: SET_CURSOR from the client, ACTIVATE with active 1.
-    // The cursor applies when the client is active.
-    struct ws_message act;
-    memset(&act, 0, sizeof act);
-    act.type = WS_MSG_ACTIVATE;
-    act.serial = 42;
-    act.u.activate.active = 1;
-    length = encode(&act, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    struct ws_message cursor;
-    memset(&cursor, 0, sizeof cursor);
-    cursor.type = WS_MSG_SET_CURSOR;
-    cursor.serial = 43;
-    cursor.u.cursor.shape = WS_CURSOR_SURFACE;
-    cursor.u.cursor.surface = 2;
-    cursor.u.cursor.scale = 2;
-    cursor.u.cursor.hot_x = 0;
-    cursor.u.cursor.hot_y = 0;
-    length = encode(&cursor, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, at + 1);
-    CHECK(at != (size_t)-1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    // A cursor whose picture is bigger than the surface at the scale is refused.
-    cursor.serial = 44;
-    cursor.u.cursor.scale = 3; // 8 % 3 != 0
-    length = encode(&cursor, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_INVALID);
-    // The pointer moves the cursor's rectangle; the frame holds the arrow or the surface.
-    struct ws_input input;
-    memset(&input, 0, sizeof input);
-    input.type = WS_INPUT_POINTER;
-    input.x = 20;
-    input.y = 20;
-    CHECK(ws_server_input(s, &input) == WS_OK);
-    CHECK(ws_server_compose(s, 15000000) == WS_OK);
-    CHECK(host.ends > 0);
-    (void)w;
-    ws_server_destroy(s);
+    machine_start(EPOCH);
+    struct ws_display two[2] = {display(1, 0, 0, 64, 48, 1, 60000),
+                                display(2, 64, 0, 40, 48, 2, 60000)};
+    machine_displays(two, 2, WS_OK);
+    struct peer *a = peer_ready(100);
+    struct peer *b = peer_ready(101);
+    window_shown(a, 1, (struct ws_rect){0, 0, 30, 48}, GREEN);
+    window_shown(b, 1, (struct ws_rect){30, 0, 70, 48}, BLUE);
+    picture_check();
+    // The arrow starts at 0, 0 with a black tip, white inside.
+    CHECK(pixel_at(1, 0, 0) == 0xFF000000u && pixel_at(1, 1, 4) == 0xFFFFFFFFu);
+    CHECK(pixel_at(1, 11, 0) == GREEN);
+    // It moves without a trail, over both displays (finding 12).
+    for (int i = 0; i < 30; i++) {
+        pointer(i * 3.7, i * 1.3);
+        if (i % 3 == 0)
+            picture_check();
+        else
+            refresh();
+    }
+    pointer(70.9, 9.9);
+    picture_check();
+    CHECK(pixel_at(2, 70, 9) == 0xFF000000u && pixel_at(2, 69, 9) == BLUE);
+    CHECK(pixel_at(1, 0, 0) == GREEN);
+    pointer(-0.5, 5); // half of a point left of the display is not on it
+    picture_check();
+    CHECK(pixel_at(1, 0, 5) != 0xFF000000u || pixel_at(1, 0, 6) == 0xFF000000u);
+
+    // A picture of its own: 12 by 8 points at two pixels each, the hot spot at 5, 6.
+    CHECK(surface_new(a, 9, 24, 16, 96) == WS_OK);
+    surface_fill(a, 9, RED);
+    struct ws_cursor cursor = {WS_CURSOR_SURFACE, 9, 2, 5, 6};
+    CHECK(cursor_set(a, cursor) == WS_OK);
+    pointer(20, 20);
+    picture_check();
+    CHECK(pixel_at(1, 20, 20) == 0xFF000000u); // a is not active
+    CHECK(ask_status(a, activate(true)) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 15, 14) == RED && pixel_at(1, 26, 21) == RED);
+    CHECK(pixel_at(1, 14, 14) == GREEN && pixel_at(1, 27, 21) == GREEN);
+    CHECK(pixel_at(1, 15, 13) == GREEN && pixel_at(1, 15, 22) == GREEN);
+    // The same surface with another picture is drawn again.
+    surface_fill(a, 9, 0xFFABCDEFu);
+    CHECK(cursor_set(a, cursor) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 15, 14) == 0xFFABCDEFu);
+    // Removed, it is still shown.
+    CHECK(surface_remove(a, 9) == WS_OK && surface_held(a, 9));
+    pointer(21, 20);
+    picture_check();
+    CHECK(pixel_at(1, 27, 21) == 0xFFABCDEFu);
+    CHECK(cursor_set(a, cursor) == WS_ERR_NOT_FOUND);
+    // A click that activates another client brings that one's cursor.
+    pointer(40, 20);
+    button(0, true);
+    button(0, false);
+    CHECK(M.active == b->id);
+    picture_check();
+    CHECK(pixel_at(1, 40, 20) == 0xFF000000u && pixel_at(1, 35, 14) == BLUE);
+    CHECK(cursor_set(b, (struct ws_cursor){.shape = WS_CURSOR_HIDDEN}) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 40, 20) == BLUE);
+    CHECK(ask_status(a, activate(true)) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 35, 14) == 0xFFABCDEFu);
+    CHECK(cursor_set(a, (struct ws_cursor){.shape = WS_CURSOR_ARROW}) == WS_OK);
+    CHECK(!surface_held(a, 9));
+    picture_check();
+    CHECK(pixel_at(1, 40, 20) == 0xFF000000u);
+
+    // What is refused.
+    CHECK(surface_new(a, 9, 24, 16, 96) == WS_OK);
+    static const struct {
+        struct ws_cursor cursor;
+        enum ws_status status;
+    } bad[] = {
+        {{WS_CURSOR_SURFACE, 8, 1, 0, 0}, WS_ERR_NOT_FOUND},
+        {{WS_CURSOR_SURFACE, 0, 1, 0, 0}, WS_ERR_NOT_FOUND},
+        {{WS_CURSOR_SURFACE, 9, 0, 0, 0}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 3, 0, 0}, WS_ERR_INVALID}, // 16 is not three times anything
+        {{WS_CURSOR_SURFACE, 9, 5, 0, 0}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, 12, 0}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, 0, 8}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, -1, 0}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, INT32_MIN, 0}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, 0, INT32_MIN}, WS_ERR_INVALID},
+        {{WS_CURSOR_SURFACE, 9, 2, INT32_MAX, INT32_MAX}, WS_ERR_INVALID},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        CHECK(cursor_set(a, bad[i].cursor) == bad[i].status);
+    CHECK(surface_new(a, 10, 257, 1, 1028) == WS_OK && surface_new(a, 11, 1, 514, 4) == WS_OK);
+    CHECK(surface_new(a, 12, 256, 256, 1024) == WS_OK);
+    CHECK(cursor_set(a, (struct ws_cursor){WS_CURSOR_SURFACE, 10, 1, 0, 0}) == WS_ERR_INVALID);
+    CHECK(cursor_set(a, (struct ws_cursor){WS_CURSOR_SURFACE, 11, 1, 0, 0}) == WS_ERR_INVALID);
+    surface_fill(a, 12, RED);
+    CHECK(cursor_set(a, (struct ws_cursor){WS_CURSOR_SURFACE, 12, 1, 255, 255}) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 40, 20) == RED && pixel_at(1, 41, 20) == BLUE);
+    // The client's end takes its cursor with it.
+    peer_disconnect(a);
+    picture_check();
+    CHECK(pixel_at(1, 40, 20) != RED);
+    // Places no display has.
+    pointer(1e300, -1e300);
+    picture_check();
+    pointer(-1e300, 1e300);
+    picture_check();
+    machine_stop();
 }
 
-static void t_input_routing(void)
+// Findings 18, 19 and 36.
+static void t_input(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    ws_client_id b = ready_client(s, 6);
-    host.sent_count = 0;
-    uint8_t buf[FAKE_BUF];
-    ws_window_id wa = 0, wb = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 50;
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    create.serial = 51;
-    length = encode(&create, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    ws_server_writable(s, b);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    decode_of(&host.sent[at], &m);
-    wa = m.u.reply.value;
-    at = sent_index_of(b, WS_MSG_REPLY, 1);
-    decode_of(&host.sent[at], &m);
-    wb = m.u.reply.value;
-    // Both windows on screen, b's above a's, overlapping.
-    struct ws_op ops[2];
-    memset(ops, 0, sizeof ops);
-    ops[0].kind = WS_OP_SET_BOUNDS;
-    ops[0].window = wa;
-    ops[0].u.bounds.x = 0;
-    ops[0].u.bounds.y = 0;
-    ops[0].u.bounds.width = 40;
-    ops[0].u.bounds.height = 40;
-    ops[1].kind = WS_OP_ORDER;
-    ops[1].window = wa;
-    ops[1].u.order.place = WS_PLACE_ABOVE;
-    ops[1].u.order.relative = 0;
-    struct ws_message commit;
-    memset(&commit, 0, sizeof commit);
-    commit.type = WS_MSG_COMMIT;
-    commit.serial = 52;
-    commit.u.commit.count = 2;
-    commit.u.commit.bytes = buf;
-    size_t ops_length = 0;
-    for (size_t i = 0; i < 2; i++)
-        ops_length += put_op(buf + ops_length, &ops[i]);
-    commit.u.commit.bytes = buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf + FAKE_BUF / 2);
-    CHECK(ws_server_receive(s, a, buf + FAKE_BUF / 2, length, 100) == WS_OK);
-    memset(ops, 0, sizeof ops);
-    ops[0].kind = WS_OP_SET_BOUNDS;
-    ops[0].window = wb;
-    ops[0].u.bounds.x = 20;
-    ops[0].u.bounds.y = 20;
-    ops[0].u.bounds.width = 40;
-    ops[0].u.bounds.height = 40;
-    ops[1].kind = WS_OP_ORDER;
-    ops[1].window = wb;
-    ops[1].u.order.place = WS_PLACE_ABOVE;
-    ops[1].u.order.relative = 0;
-    commit.serial = 53;
-    commit.u.commit.count = 2;
-    ops_length = 0;
-    for (size_t i = 0; i < 2; i++)
-        ops_length += put_op(buf + ops_length, &ops[i]);
-    commit.u.commit.bytes = buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf + FAKE_BUF / 2);
-    CHECK(ws_server_receive(s, b, buf + FAKE_BUF / 2, length, 100) == WS_OK);
-    // A mouse down at 30, 30 is inside both; the front one is b's.
-    struct ws_input input;
-    memset(&input, 0, sizeof input);
-    input.type = WS_INPUT_POINTER;
-    input.x = 30;
-    input.y = 30;
-    CHECK(ws_server_input(s, &input) == WS_OK);
-    host.sent_count = 0;
-    memset(&input, 0, sizeof input);
-    input.type = WS_INPUT_BUTTON;
-    input.button = 0;
-    input.down = 1;
-    input.x = 30;
-    input.y = 30;
-    CHECK(ws_server_input(s, &input) == WS_OK);
-    ws_server_writable(s, b);
-    ws_server_writable(s, a);
-    size_t b_event = (size_t)-1, a_event = (size_t)-1;
-    for (size_t i = 0; i < host.sent_count; i++) {
-        if (!decode_of(&host.sent[i], &m) || m.type != WS_MSG_EVENT)
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(110);
+    struct peer *b = peer_ready(111);
+    ws_window_id under = window_shown(a, 1, (struct ws_rect){0, 0, 40, 40}, RED);
+    pointer(10, 10);
+    event(a, WS_EVENT_MOUSE_ENTERED, under);
+    event(a, WS_EVENT_MOUSE_MOVED, under);
+    // A window that comes under a pointer that stands still.
+    M.now += 1000;
+    ws_window_id over = window_shown(b, 1, (struct ws_rect){5, 5, 20, 20}, BLUE);
+    CHECK(event(a, WS_EVENT_MOUSE_EXITED, under).time_ns == M.now);
+    event(b, WS_EVENT_MOUSE_ENTERED, over);
+    // And one that moves, ignores the mouse, or goes away.
+    struct ws_op op = op_bounds(over, 11, 5, 20, 20);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    event(b, WS_EVENT_MOUSE_EXITED, over);
+    event(a, WS_EVENT_MOUSE_ENTERED, under);
+    op = op_bounds(over, 5, 5, 20, 20);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    op = op_flags(over, WS_WINDOW_IGNORES_MOUSE);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    op = op_flags(over, 0);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    mail_drop();
+    button(0, true);
+    event(b, WS_EVENT_APP_ACTIVATED, 0);
+    event(b, WS_EVENT_MOUSE_DOWN, over);
+    CHECK(ask_status(b, with_window(WS_MSG_SET_KEY_WINDOW, over)) == WS_OK);
+    CHECK(ask_status(b, with_window(WS_MSG_SET_KEY_WINDOW, under)) == WS_ERR_NOT_OWNER);
+    CHECK(ask_status(b, with_window(WS_MSG_SET_KEY_WINDOW, 1)) == WS_ERR_NOT_FOUND);
+    struct ws_input key = {.type = WS_INPUT_KEY, .time_ns = M.now, .key_code = 12, .down = 1};
+    CHECK(ws_server_input(M.server, &key) == WS_OK);
+    event(b, WS_EVENT_KEY_DOWN, over);
+    struct ws_input shift = {.type = WS_INPUT_MODIFIERS, .time_ns = M.now, .key_code = 56};
+    shift.modifiers = WS_MOD_SHIFT;
+    CHECK(ws_server_input(M.server, &shift) == WS_OK);
+    struct ws_event flags = event(b, WS_EVENT_FLAGS_CHANGED, over);
+    CHECK(flags.modifiers == WS_MOD_SHIFT && flags.key_code == 56);
+    // It is destroyed with the button held: the up it was promised still comes, with its number,
+    // and keys go to no window.
+    op = op_destroy(over);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    CHECK(ws_server_input(M.server, &shift) == WS_OK);
+    event(b, WS_EVENT_FLAGS_CHANGED, 0);
+    button(0, false);
+    event(b, WS_EVENT_MOUSE_UP, over);
+    event(a, WS_EVENT_MOUSE_ENTERED, under);
+    CHECK(mail_count(a, 0) == 0);
+    // A bad one does nothing.
+    struct ws_input bad = {.type = 99};
+    CHECK(ws_server_input(M.server, &bad) == WS_ERR_INVALID);
+    bad = (struct ws_input){.type = WS_INPUT_POINTER, .x = (double)NAN};
+    CHECK(ws_server_input(M.server, &bad) == WS_ERR_INVALID);
+    picture_check();
+    machine_stop();
+}
+
+// Finding 36: who is next.
+static void t_activation(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(120);
+    struct peer *b = peer_ready(121);
+    struct peer *c = peer_ready(122);
+    ws_window_id high = window_shown(c, 1, (struct ws_rect){0, 0, 8, 8}, RED);
+    window_shown(b, 1, (struct ws_rect){0, 0, 8, 8}, RED);
+    window_shown(a, 1, (struct ws_rect){0, 0, 8, 8}, RED);
+    struct ws_op op = op_level(high, 3);
+    CHECK(commit_ok(c, &op, 1) == WS_OK);
+    mail_drop();
+    CHECK(ask_status(b, activate(false)) == WS_OK); // is not active
+    CHECK(M.active == 0);
+    CHECK(ask_status(a, activate(true)) == WS_OK);
+    event(a, WS_EVENT_APP_ACTIVATED, 0);
+    CHECK(ask_status(b, activate(false)) == WS_OK);
+    CHECK(M.active == a->id);
+    // a gives it up: b is the front one at level 0, not c, and not a itself.
+    CHECK(ask_status(a, activate(false)) == WS_OK);
+    event(a, WS_EVENT_APP_DEACTIVATED, 0);
+    event(b, WS_EVENT_APP_ACTIVATED, 0);
+    peer_disconnect(b);
+    event(a, WS_EVENT_APP_ACTIVATED, 0);
+    op = op_level(high, 0);
+    CHECK(commit_ok(c, &op, 1) == WS_OK);
+    peer_disconnect(a);
+    event(c, WS_EVENT_APP_ACTIVATED, 0);
+    CHECK(ask_status(c, activate(false)) == WS_OK);
+    event(c, WS_EVENT_APP_DEACTIVATED, 0);
+    CHECK(M.active == 0);
+    machine_stop();
+}
+
+// Finding 35: flags, windows without contents, shadows, buffers of every age.
+static void t_drawing(void)
+{
+    machine_start(EPOCH);
+    struct ws_display big = display(1, 0, 0, 200, 160, 1, 60000);
+    machine_displays(&big, 1, WS_OK);
+    struct peer *a = peer_ready(130);
+    pointer(199, 159);
+    // A picture that is half clear shows what is below, unless the window says it is opaque.
+    window_shown(a, 1, (struct ws_rect){0, 0, 100, 100}, GREEN);
+    ws_window_id window = window_shown(a, 2, (struct ws_rect){50, 50, 60, 60}, 0x80800000u);
+    picture_check();
+    CHECK(pixel_at(1, 80, 80) != 0xFF800000u);
+    struct ws_op op = op_flags(window, WS_WINDOW_OPAQUE);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 80, 80) == 0xFF800000u);
+    // A shadow, but not around a window without contents.
+    op = op_flags(window, WS_WINDOW_SHADOW);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 80, 111) != BACKGROUND);
+    op = op_surface(window, 0, 0, 0);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 80, 111) == BACKGROUND && pixel_at(1, 80, 80) == GREEN);
+    // A shadow of a window that is wholly covered itself reaches out from under the cover.
+    ws_window_id low = window_shown(a, 3, (struct ws_rect){110, 60, 60, 60}, RED);
+    ws_window_id cover = window_shown(a, 4, (struct ws_rect){108, 58, 64, 64}, BLUE);
+    const struct ws_op ops[] = {op_flags(low, WS_WINDOW_SHADOW), op_flags(cover, WS_WINDOW_OPAQUE)};
+    CHECK(commit_ok(a, ops, 2) == WS_OK);
+    picture_check();
+    CHECK(pixel_at(1, 140, 124) != BACKGROUND);
+
+    // Only what changed is drawn (finding 12): the places of the last frames, or all of it when a
+    // buffer's contents are lost or it is older than the server remembers, which is rare.
+    op = op_order(cover, WS_PLACE_OUT, 0);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    op = op_order(low, WS_PLACE_OUT, 0);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    ws_window_id small = window_shown(a, 5, (struct ws_rect){0, 120, 10, 10}, RED);
+    picture_check();
+    int whole = 0;
+    for (int32_t i = 1; i < 14; i++) {
+        op = op_bounds(small, i * 10, 120, 10, 10);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        M.forget_buffers = i == 9;
+        refresh();
+        refresh();
+        // The first ones still owe their buffers what happened before.
+        CHECK(i < 5 || M.displays[0].last_area <= 500 || M.displays[0].last_area == 200 * 160);
+        CHECK(i != 9 || M.displays[0].last_area == 200 * 160);
+        whole += M.displays[0].last_area > 500;
+        if (i % 3 == 0)
+            picture_check();
+    }
+    CHECK(whole <= 5);
+    M.forget_buffers = false;
+    picture_check();
+    machine_stop();
+}
+
+// ---- failures ----
+
+static void pointer_try(double x, double y)
+{
+    struct ws_input input = {.type = WS_INPUT_POINTER, .time_ns = M.now, .x = x, .y = y};
+    enum ws_status status = ws_server_input(M.server, &input);
+    CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
+    if (status == WS_OK)
+        pointer_note(x, y);
+}
+
+// A session that uses everything. Each step may meet a failed allocation; the clients then see a
+// refusal or lose their connection, and the picture is right in the end.
+static void session(void)
+{
+    struct peer *a = NULL;
+    for (int i = 0; i < 3 && a == NULL; i++) {
+        ws_client_id id;
+        enum ws_status status = ws_server_connect(M.server, 140, &id);
+        CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
+        if (status != WS_OK)
             continue;
-        if (host.sent[i].client == b && m.u.event.type == WS_EVENT_MOUSE_DOWN)
-            b_event = i;
-        if (host.sent[i].client == a && m.u.event.type == WS_EVENT_MOUSE_DOWN)
-            a_event = i;
+        a = &M.peers[M.peer_count++];
+        *a = (struct peer){.id = id, .pid = 140, .room = -1};
     }
-    CHECK(b_event != (size_t)-1);
-    CHECK(a_event == (size_t)-1); // the front window's client gets the click
-    ws_server_destroy(s);
-}
-
-static void t_disconnect_restore(void)
-{
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    uint8_t buf[FAKE_BUF];
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 60;
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    decode_of(&host.sent[at], &m);
-    ws_window_id w = m.u.reply.value;
-    uint8_t token[WS_WIRE_TOKEN_SIZE];
-    fake_token(NULL, 3, a, token);
-    // Without the claim (no former), RESTORE is NOT_OWNER: the hole the token closes.
-    ws_client_id b = ready_client(s, 6);
-    host.sent_count = 0;
-    struct ws_message restore;
-    memset(&restore, 0, sizeof restore);
-    restore.type = WS_MSG_RESTORE_WINDOW;
-    restore.serial = 61;
-    restore.u.window.window = w;
-    length = encode(&restore, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, 0);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_NOT_OWNER);
-    // b's HELLO presenting a's token: refused while a is here and its pid differs.
-    CHECK(ws_server_connect(s, 7, &b) == WS_OK);
-    struct ws_message hello;
-    memset(&hello, 0, sizeof hello);
-    hello.type = WS_MSG_HELLO;
-    hello.serial = 62;
-    hello.u.hello.version_min = WS_WIRE_VERSION;
-    hello.u.hello.version_max = WS_WIRE_VERSION;
-    hello.u.hello.former_epoch = 3;
-    hello.u.hello.former_client = a;
-    memcpy(hello.u.hello.former_token, token, WS_WIRE_TOKEN_SIZE);
-    length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_VERSION);
-    host.sent_count = 0;
-    // The same pid, a's token: the takeover. The old connection goes first.
-    CHECK(ws_server_connect(s, 5, &b) == WS_OK);
-    length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_WELCOME, 0);
-    CHECK(at != (size_t)-1);
-    // The takeover's client may restore the number.
-    restore.serial = 63;
-    length = encode(&restore, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_OK);
-    CHECK(m.u.reply.value == (uint32_t)w);
-    // A client that died and comes back after the server kept its token: the claim stands.
-    ws_server_disconnect(s, b, 200);
-    CHECK(ws_server_connect(s, 5, &b) == WS_OK);
-    length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 200) == WS_OK);
-    ws_server_writable(s, b);
-    at = sent_index_of(b, WS_MSG_WELCOME, 0);
-    CHECK(at != (size_t)-1);
-    // Withholding the token callback's yes: the claim fails in words.
-    token_allow = false;
-    CHECK(ws_server_connect(s, 5, &a) == WS_OK);
-    hello.serial = 64;
-    length = encode(&hello, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 200) == WS_OK);
-    ws_server_writable(s, a);
-    at = sent_index_of(a, WS_MSG_REPLY, host.sent_count - 1);
-    CHECK(decode_of(&host.sent[at], &m) && m.u.reply.status == WS_ERR_VERSION);
-    token_allow = true;
-    ws_server_destroy(s);
-}
-
-static void t_backpressure(void)
-{
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    struct ws_message m;
-    host.full = true;
-    uint8_t buf[FAKE_BUF];
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 70;
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK); // the answer waits in the queue
-    host.sent_count = 0;
-    host.full = false;
-    ws_server_writable(s, a);
-    CHECK(host.sent_count == 1);
-    CHECK(decode_of(&host.sent[0], &m) && m.type == WS_MSG_REPLY && m.serial == 70);
-    host.sent_count = 0;
-    // A gone send disconnects the client: its number is not handed out again.
-    host.gone = true;
-    struct ws_message create2 = create;
-    create2.serial = 71;
-    length = encode(&create2, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    ws_client_id again = 0;
-    CHECK(ws_server_connect(s, 5, &again) == WS_OK);
-    CHECK(again == a + 1); // ADR-402
-    ws_server_destroy(s);
-}
-
-/* Garbage into receive: never a crash, never a hang. */
-static void t_receive_garbage(void)
-{
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    ws_client_id a = ready_client(s, 5);
-    CHECK(a != 0);
-    static uint8_t buf[FAKE_BUF];
-    for (size_t i = 0; i < 200; i++) {
-        size_t length = 1 + (i * 7919u) % (FAKE_BUF - 1);
-        for (size_t k = 0; k < length; k++)
-            buf[k] = (uint8_t)(i * 31 + k * 7);
-        ws_server_receive(s, a, buf, length, 0); // must not crash or hang
-    }
-    CHECK(ws_server_receive(s, a, NULL, 0, 0) == WS_ERR_INVALID);
-    ws_server_destroy(s);
-}
-
-/* ---- allocation failures: one at a time over a scripted session ---- */
-
-static unsigned long alloc_live;
-static unsigned long alloc_budget; // 0: never fail
-
-void *__wrap_malloc(size_t n);
-void *__wrap_calloc(size_t count, size_t size);
-void *__wrap_realloc(void *p, size_t n);
-void __wrap_free(void *p);
-extern void *__real_malloc(size_t n);
-extern void *__real_realloc(void *p, size_t n);
-extern void __real_free(void *p);
-
-void *__wrap_malloc(size_t n)
-{
-    if (alloc_budget > 0 && alloc_live >= alloc_budget)
-        return NULL;
-    void *p = __real_malloc(n);
-    if (p != NULL)
-        alloc_live++;
-    return p;
-}
-
-void *__wrap_calloc(size_t count, size_t size)
-{
-    if (alloc_budget > 0 && alloc_live >= alloc_budget)
-        return NULL;
-    void *p = __real_malloc(count * size);
-    if (p != NULL) {
-        alloc_live++;
-        memset(p, 0, count * size);
-    }
-    return p;
-}
-
-void *__wrap_realloc(void *p, size_t n)
-{
-    if (p == NULL)
-        return __wrap_malloc(n);
-    if (alloc_budget > 0 && alloc_live >= alloc_budget)
-        return NULL;
-    return __real_realloc(p, n);
-}
-
-void __wrap_free(void *p)
-{
-    if (p != NULL && alloc_live > 0)
-        alloc_live--;
-    __real_free(p);
-}
-
-static bool step_session(struct ws_server *s, ws_client_id a, ws_client_id b, size_t step)
-{
-    (void)step;
-    uint8_t buf[FAKE_BUF];
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 80;
-    size_t length = encode(&create, buf);
-    if (ws_server_receive(s, a, buf, length, 100) != WS_OK)
-        return false;
-    create.serial = 81;
-    length = encode(&create, buf);
-    if (ws_server_receive(s, b, buf, length, 100) != WS_OK)
-        return false;
-    ws_server_writable(s, a);
-    ws_server_writable(s, b);
-    return true;
-}
-
-static void t_alloc_failures(void)
-{
-    // The scripted session without failures first: its shape is the oracle.
-    struct ws_server_config c = *fake_config();
-    struct ws_server *s = ws_server_create(&c, &fake_host);
-    CHECK(s != NULL);
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    ws_client_id b = ready_client(s, 6);
-    CHECK(a != 0 && b != 0);
-    CHECK(step_session(s, a, b, 0));
-    ws_server_destroy(s);
-    // Then with one allocation failing, in turn, over a generous range.
-    for (unsigned long fail_at = 1; fail_at < 12; fail_at++) {
-        alloc_live = 0;
-        alloc_budget = fail_at;
-        s = ws_server_create(&c, &fake_host);
-        if (s == NULL) {
-            alloc_budget = 0;
-            continue; // create itself failed: allowed, the state has nothing in it
-        }
-        if (ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) !=
-            WS_OK) {
-            ws_server_destroy(s);
-            alloc_budget = 0;
+    if (a == NULL)
+        return;
+    CHECK(ask(a, hello(3, 3)).type == WS_MSG_WELCOME);
+    ws_window_id windows[6] = {0};
+    for (uint32_t i = 0; i < 6; i++) {
+        struct ws_message created = ask(a, request(WS_MSG_CREATE_WINDOW));
+        CHECK(created.type == WS_MSG_WINDOW_CREATED ||
+              (created.u.reply.status == WS_ERR_NO_MEMORY && alloc_failed));
+        windows[i] = created.type == WS_MSG_WINDOW_CREATED ? created.u.ticket.window : 0;
+        enum ws_status added = surface_new(a, i + 1, 12, 12, 48);
+        CHECK(added == WS_OK || (added == WS_ERR_NO_MEMORY && alloc_failed));
+        CHECK(surface_held(a, i + 1) == (added == WS_OK));
+        if (added == WS_OK)
+            surface_fill(a, i + 1, 0xFF000000u + i * 0x203040u);
+        if (windows[i] == 0 || added != WS_OK)
             continue;
-        }
-        ws_client_id x = 0, y = 0;
-        if (ws_server_connect(s, 5, &x) == WS_OK)
-            (void)x;
-        if (ws_server_connect(s, 6, &y) == WS_OK)
-            (void)y;
-        (void)step_session(s, x, y, fail_at);
-        ws_server_destroy(s); // must not leak or crash under the failure
-        alloc_budget = 0;
+        struct ws_op ops[] = {op_bounds(windows[i], (int32_t)i * 9, (int32_t)i * 5, 12, 12),
+                              op_surface(windows[i], i + 1, 12, 12),
+                              op_order(windows[i], WS_PLACE_ABOVE, 0),
+                              op_flags(windows[i], i % 2 == 0 ? WS_WINDOW_OPAQUE : 0)};
+        struct ws_message answer = commit(a, ops, 4);
+        CHECK(answer.u.reply.status == WS_OK || (answer.u.reply.status == WS_ERR_NO_MEMORY &&
+                                                 alloc_failed && answer.u.reply.value == 0));
+        pointer_try((double)i * 9, (double)i * 6);
+        if (i % 2 == 0)
+            refresh();
     }
-    CHECK(alloc_live == 0); // everything freed
-    alloc_budget = 0;
+    list_windows(a, true);
+    ask(a, request(WS_MSG_LIST_DISPLAYS));
+    ask(a, activate(true));
+    ask(a, with_window(WS_MSG_SET_KEY_WINDOW, windows[1]));
+    if (surface_held(a, 2))
+        cursor_set(a, (struct ws_cursor){WS_CURSOR_SURFACE, 2, 1, 3, 3});
+    struct ws_input down = {.type = WS_INPUT_BUTTON, .time_ns = M.now, .down = 1};
+    enum ws_status status = ws_server_input(M.server, &down);
+    CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
+    down.down = 0;
+    status = ws_server_input(M.server, &down);
+    CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
+    struct ws_display two[2] = {display(1, 0, 0, 64, 48, 1, 60000),
+                                display(2, 64, 0, 20, 48, 2, 60000)};
+    status = machine_displays_try(two, 2);
+    CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
+    refresh();
+    if (windows[2] != 0) {
+        struct ws_op op = op_destroy(windows[2]);
+        commit(a, &op, 1);
+    }
+    refresh();
 }
 
-/* ---- the presentation of one display with two windows: the picture equals the scene ---- */
-
-static void t_two_windows_picture(void)
+static void t_allocations(void)
 {
-    struct ws_server *s = ws_server_create(fake_config(), &fake_host);
-    CHECK(s != NULL);
-    host.sent_count = 0;
-    CHECK(ws_server_set_displays(s, (struct ws_display[]){{1, {0, 0, 64, 64}, 1, 60000}}, 1, 0) ==
-          WS_OK);
-    ws_client_id a = ready_client(s, 5);
-    ws_client_id b = ready_client(s, 6);
-    uint8_t buf[FAKE_BUF];
-    ws_window_id wa = 0, wb = 0;
-    struct ws_message create;
-    memset(&create, 0, sizeof create);
-    create.type = WS_MSG_CREATE_WINDOW;
-    create.serial = 90;
-    size_t length = encode(&create, buf);
-    CHECK(ws_server_receive(s, a, buf, length, 100) == WS_OK);
-    create.serial = 91;
-    length = encode(&create, buf);
-    CHECK(ws_server_receive(s, b, buf, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    ws_server_writable(s, b);
-    struct ws_message m;
-    size_t at = sent_index_of(a, WS_MSG_REPLY, 0);
-    decode_of(&host.sent[at], &m);
-    wa = m.u.reply.value;
-    at = sent_index_of(b, WS_MSG_REPLY, 1);
-    decode_of(&host.sent[at], &m);
-    wb = m.u.reply.value;
-    // a's window covers the left half, b's the right half; no overlap, both on screen.
-    struct ws_op ops[2];
-    struct ws_message commit;
-    memset(&commit, 0, sizeof commit);
-    commit.type = WS_MSG_COMMIT;
-    commit.u.commit.count = 2;
-    ops[0].kind = WS_OP_SET_BOUNDS;
-    ops[0].window = wa;
-    ops[0].u.bounds.x = 0;
-    ops[0].u.bounds.y = 0;
-    ops[0].u.bounds.width = 32;
-    ops[0].u.bounds.height = 64;
-    ops[1].kind = WS_OP_ORDER;
-    ops[1].window = wa;
-    ops[1].u.order.place = WS_PLACE_ABOVE;
-    ops[1].u.order.relative = 0;
-    commit.serial = 92;
-    size_t ops_length = 0;
-    for (size_t i = 0; i < 2; i++)
-        ops_length += put_op(buf + ops_length, &ops[i]);
-    commit.u.commit.bytes = buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf + FAKE_BUF / 2);
-    CHECK(ws_server_receive(s, a, buf + FAKE_BUF / 2, length, 100) == WS_OK);
-    ops[0].window = wb;
-    ops[0].u.bounds.x = 32;
-    ops[1].window = wb;
-    commit.serial = 93;
-    ops_length = 0;
-    for (size_t i = 0; i < 2; i++)
-        ops_length += put_op(buf + ops_length, &ops[i]);
-    commit.u.commit.bytes = buf;
-    commit.u.commit.size = ops_length;
-    length = encode_commit(&commit, buf + FAKE_BUF / 2);
-    CHECK(ws_server_receive(s, b, buf + FAKE_BUF / 2, length, 100) == WS_OK);
-    ws_server_writable(s, a);
-    ws_server_writable(s, b);
-    memset(host.pixels, 0, sizeof host.pixels);
-    CHECK(ws_server_compose(s, 20000000) == WS_OK);
-    // The picture: every pixel of the left half is a's (alpha 1, no contents: the
-    // background), the right half is b's. With no surfaces the compositor draws the
-    // background through; the split itself is what the scene says. The pixel checksum is
-    // computed from the scene's own rules, not from this code: with equal backgrounds the
-    // halves may be equal, so the check is that the frame was drawn whole and no pixel is
-    // left from an older frame (the buffer starts zeroed and the background is not 0).
-    uint32_t left = host.pixels[0];
-    uint32_t right = host.pixels[32];
-    CHECK(left == right || left != 0);
-    (void)right;
-    ws_server_destroy(s);
+    long n = 1;
+    do {
+        machine_start(EPOCH);
+        M.witness = peer_ready(1);
+        struct peer *other = peer_ready(141);
+        window_shown(other, 1, (struct ws_rect){3, 3, 20, 20}, RED);
+        alloc_failed = false;
+        alloc_countdown = n;
+        session();
+        bool failed = alloc_failed;
+        alloc_countdown = -1;
+        picture_check();
+        // The end of a client needs none either.
+        alloc_failed = false;
+        alloc_countdown = n % 7 + 1;
+        for (size_t i = 0; i < M.peer_count; i++) {
+            if (M.peers[i].pid == 140)
+                peer_disconnect(&M.peers[i]);
+        }
+        alloc_countdown = -1;
+        picture_check();
+        machine_stop();
+        n++;
+        if (!failed)
+            break;
+    } while (n < 5000);
+    CHECK(n > 100 && n < 5000);
+    // And making a server.
+    bool made = false;
+    for (long i = 1; i < 100 && !made; i++) {
+        struct ws_server_config config;
+        struct ws_server_host host;
+        M.epoch = 1;
+        machine_config(&config, &host);
+        alloc_failed = false;
+        alloc_countdown = i;
+        struct ws_server *server = ws_server_create(&config, &host);
+        CHECK((server == NULL) == alloc_failed);
+        made = server != NULL;
+        alloc_countdown = -1;
+        ws_server_destroy(server);
+    }
+    CHECK(made);
+}
+
+// Every one of many allocations fails: requests are refused one at a time, then the server says
+// that it could not even answer.
+static void t_no_memory(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(150);
+    peer_reads(a, 0);
+    struct ws_message query = with_window(WS_MSG_QUERY_WINDOW, 5);
+    query.serial = 100;
+    alloc_countdown = 1;
+    CHECK(ask_raw(a, &query) == WS_OK);
+    alloc_countdown = 1;
+    query.serial = 101;
+    CHECK(ask_raw(a, &query) == WS_ERR_NO_MEMORY);
+    alloc_countdown = -1;
+    peer_reads(a, -1);
+    struct ws_message answer = {0};
+    CHECK(mail_take(a, WS_MSG_REPLY, &answer) && answer.serial == 100);
+    CHECK(mail_count(a, 0) == 0);
+    machine_stop();
+}
+
+// Bytes that are no message, in every length.
+static void t_garbage(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(160);
+    uint32_t random = 12345;
+    for (size_t length = 0; length < 300; length++) {
+        uint8_t *bytes = __real_malloc(length + 1);
+        if (bytes == NULL)
+            abort();
+        for (size_t i = 0; i < length; i++) {
+            random = random * 1103515245 + 12345;
+            bytes[i] = (uint8_t)(random >> 16);
+        }
+        CHECK(ws_server_receive(M.server, a->id, bytes, length, M.now) != WS_OK);
+        free(bytes);
+    }
+    CHECK(mail_count(a, 0) == 0);
+    window_shown(a, 1, (struct ws_rect){0, 0, 8, 8}, RED);
+    picture_check();
+    machine_stop();
 }
 
 int main(void)
 {
-    t_create();
-    t_connect();
-    t_displays();
-    t_hello();
-    t_windows();
-    t_commit_and_paint();
-    t_surfaces();
-    t_cursor();
-    t_input_routing();
-    t_disconnect_restore();
-    t_backpressure();
-    t_receive_garbage();
-    t_alloc_failures();
-    t_two_windows_picture();
-    printf("skylight_server: %lu checks, %lu failed\n", checks, failed);
-    return failed == 0 ? 0 : 1;
+    static void (*const tests[])(void) = {
+        t_create,       t_hello,
+        t_claims,       t_connections,
+        t_window_limit, t_lists,
+        t_displays,     t_surfaces,
+        t_release,      t_release_waiting,
+        t_presented,    t_slow_clients,
+        t_cursor,       t_presented_displays,
+        t_visibility,   t_input,
+        t_activation,   t_drawing,
+        t_allocations,  t_no_memory,
+        t_garbage,
+    };
+    for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
+        tests[i]();
+    printf("skylight_server: %lu checks, %lu failed\n", checks, failures);
+    return failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+#include "ws_screen.h"
+
+#include <string.h>
+
+// Past this many rectangles the bounds of all are cheaper to draw than the pieces are to plan.
+#define DIRTY_RECTS_MAX 64u
+
+static void dirty_clear(struct ws_dirty *dirty)
+{
+    ws_region_clear(&dirty->region);
+    dirty->all = false;
+}
+
+static void dirty_add(struct ws_dirty *dirty, struct ws_rect rect)
+{
+    if (dirty->all)
+        return;
+    if (ws_region_add(&dirty->region, rect) != WS_OK) {
+        ws_region_clear(&dirty->region);
+        dirty->all = true;
+        return;
+    }
+    ws_region_simplify(&dirty->region, DIRTY_RECTS_MAX);
+}
+
+enum ws_status ws_screen_init(struct ws_screen *screen, const struct ws_display *display,
+                              uint64_t budget_ns, uint64_t now)
+{
+    memset(screen, 0, sizeof *screen);
+    screen->display = *display;
+    if (display->refresh_mhz == 0)
+        return WS_ERR_INVALID;
+    uint64_t refresh_ns = UINT64_C(1000000000000) / display->refresh_mhz;
+    uint64_t half = refresh_ns / 2;
+    uint64_t budget = budget_ns == 0 || budget_ns > half ? half : budget_ns;
+    enum ws_status status = ws_pacer_init(&screen->pacer, refresh_ns, budget, now);
+    if (status == WS_OK)
+        status = ws_shadow_init(&screen->shadow, display->scale);
+    if (status == WS_OK)
+        status = ws_region_add(&screen->whole, display->bounds);
+    if (status == WS_OK)
+        ws_screen_damage_all(screen, now);
+    return status;
+}
+
+void ws_screen_free(struct ws_screen *screen)
+{
+    ws_shadow_free(&screen->shadow);
+    ws_region_free(&screen->owed.region);
+    for (size_t i = 0; i < WS_SCREEN_AGE_MAX - 1u; i++)
+        ws_region_free(&screen->past[i].region);
+    ws_region_free(&screen->whole);
+    ws_region_free(&screen->redraw);
+}
+
+bool ws_screen_damage(struct ws_screen *screen, struct ws_rect rect, uint64_t now)
+{
+    struct ws_rect part = ws_rect_intersect(rect, screen->display.bounds);
+    if (ws_rect_empty(part))
+        return false;
+    dirty_add(&screen->owed, part);
+    ws_pacer_damage(&screen->pacer, now);
+    return true;
+}
+
+void ws_screen_damage_all(struct ws_screen *screen, uint64_t now)
+{
+    ws_region_clear(&screen->owed.region);
+    screen->owed.all = true;
+    ws_pacer_damage(&screen->pacer, now);
+}
+
+uint64_t ws_screen_frame_due(struct ws_screen *screen, uint64_t now)
+{
+    uint64_t frame = ws_pacer_begin(&screen->pacer, now);
+    if (frame == 0 || frame > screen->last_frame)
+        return frame;
+    // A corrected count can point back at a refresh that already has its frame.
+    ws_pacer_damage(&screen->pacer, now);
+    return 0;
+}
+
+const struct ws_region *ws_screen_redraw(struct ws_screen *screen, uint32_t age)
+{
+    // The buffer lacks what is owed now and what the age - 1 frames after its own changed.
+    if (age == 0 || age - 1 > screen->past_count || screen->owed.all)
+        return &screen->whole;
+    if (ws_region_copy(&screen->redraw, &screen->owed.region) != WS_OK)
+        return &screen->whole;
+    for (uint32_t i = 0; i < age - 1; i++) {
+        const struct ws_dirty *past = &screen->past[i];
+        if (past->all)
+            return &screen->whole;
+        for (size_t k = 0; k < past->region.count; k++) {
+            if (ws_region_add(&screen->redraw, past->region.rects[k]) != WS_OK)
+                return &screen->whole;
+        }
+    }
+    ws_region_simplify(&screen->redraw, DIRTY_RECTS_MAX);
+    return &screen->redraw;
+}
+
+void ws_screen_frame_done(struct ws_screen *screen, uint64_t frame)
+{
+    const size_t kept = WS_SCREEN_AGE_MAX - 1u;
+    struct ws_dirty oldest = screen->past[kept - 1];
+    memmove(&screen->past[1], &screen->past[0], (kept - 1) * sizeof screen->past[0]);
+    screen->past[0] = screen->owed;
+    screen->owed = oldest;
+    dirty_clear(&screen->owed);
+    if (screen->past_count < kept)
+        screen->past_count++;
+    screen->last_frame = frame;
+}
+
+void ws_screen_frame_failed(struct ws_screen *screen, uint64_t now)
+{
+    ws_pacer_damage(&screen->pacer, now);
+}
