@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <launch.h>
 #include <poll.h>
+#include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
