@@ -63,6 +63,7 @@ static const struct _xpc_type_s activity_type = {"activity"};
 
 struct registration {
     struct registration *next;
+    struct registration *next_live;
     unsigned references; /* under the lock: the table's, and one for each call */
     uint64_t serial;
     char *identifier;
@@ -84,6 +85,7 @@ struct activities {
      */
     pthread_mutex_t order;
     struct registration *registrations;
+    struct registration *live; /* these, and those that ended but have a call under way */
     uint64_t serial;
     uint64_t accepted; /* how many registrations launchd took */
     bool worker;
@@ -326,6 +328,14 @@ static void release(struct activities *all, struct registration *r)
 
     pthread_mutex_lock(&all->lock);
     last = --r->references == 0;
+    if (last) {
+        struct registration **link = &all->live;
+
+        while (*link != r) {
+            link = &(*link)->next_live;
+        }
+        *link = r->next_live;
+    }
     pthread_mutex_unlock(&all->lock);
     if (last) {
         /* Not under the lock: the handler's block can release anything. */
@@ -387,6 +397,28 @@ static struct registration *registration_create(const char *identifier, xpc_obje
         return NULL;
     }
     return r;
+}
+
+/*
+ * With the lock held, for a new registration. One handler of an activity at a time, also when
+ * the old one has said DONE, or its registration has ended, and it is still at work: the new
+ * one waits in the same queue. Returns the queue that it does not need, or NULL.
+ */
+static dispatch_queue_t join(struct activities *all, struct registration *r)
+{
+    dispatch_queue_t unused = NULL;
+
+    for (struct registration *other = all->live; other != NULL; other = other->next_live) {
+        if (strcmp(other->identifier, r->identifier) == 0) {
+            unused = r->queue;
+            r->queue = other->queue;
+            dispatch_retain(r->queue);
+            break;
+        }
+    }
+    r->next_live = all->live;
+    all->live = r;
+    return unused;
 }
 
 /* The call has a reference to the registration already. */
@@ -773,6 +805,7 @@ void xpc_activity_register(const char *identifier, xpc_object_t criteria,
     struct registration **link;
     struct registration *old;
     struct registration *r;
+    dispatch_queue_t unused;
 
     if (all == NULL || identifier == NULL || handler == NULL || criteria == NULL ||
         xpc_get_type(criteria) != XPC_TYPE_DICTIONARY) {
@@ -785,6 +818,7 @@ void xpc_activity_register(const char *identifier, xpc_object_t criteria,
     r->references = 2;
     r->pending = true;
     pthread_mutex_lock(&all->lock);
+    unused = join(all, r);
     r->serial = ++all->serial;
     link = &all->registrations;
     while (*link != NULL && strcmp((*link)->identifier, identifier) != 0) {
@@ -799,6 +833,9 @@ void xpc_activity_register(const char *identifier, xpc_object_t criteria,
     r->next = all->registrations;
     all->registrations = r;
     pthread_mutex_unlock(&all->lock);
+    if (unused != NULL) {
+        dispatch_release(unused);
+    }
     if (old != NULL) {
         release(all, old);
     }
