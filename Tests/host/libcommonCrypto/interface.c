@@ -752,7 +752,11 @@ static void test_rsa(void)
     });
     CHECK(CCRSACryptorGeneratePair(4096 + 64, 65537, &a, &b) == kCCParamError);
     CHECK(CCRSACryptorGeneratePair(RSA_BITS, 65536, &a, &b) != kCCSuccess);
-    CHECK(CCRSACryptorGeneratePair(512, 65537, &a, &b) != kCCSuccess);
+    CHECK(CCRSACryptorGeneratePair(511, 65537, &a, &b) != kCCSuccess);
+    /* Security makes one of this length with the same function (R75). */
+    CHECK(CCRSACryptorGeneratePair(512, 65537, &a, &b) == kCCSuccess);
+    CCRSACryptorRelease(a);
+    CCRSACryptorRelease(b);
     no_randomness = true;
     CHECK(CCRSACryptorGeneratePair(RSA_BITS, 65537, &a, &b) != kCCSuccess && a == NULL);
     no_randomness = false;
