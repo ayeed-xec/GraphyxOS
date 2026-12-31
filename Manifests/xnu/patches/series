@@ -41,3 +41,5 @@ one-process-group-for-a-number
 reclaim-after-the-last-map
 x86-smp-madt-parity
 x86-lockdown-after-processors
+panic-text-on-the-screen
+lldbmacros-without-arm-register-text

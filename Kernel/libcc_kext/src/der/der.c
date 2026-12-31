@@ -7,7 +7,7 @@
  * 8.19 (OID) and 8.9 (SEQUENCE). No allocation; no input is trusted.
  */
 
-#include <corecrypto/cck_der.h>
+#include "der_priv.h"
 
 #include <corecrypto/ccmem.h>
 
@@ -63,7 +63,7 @@ int cck_der_decode_tag(struct cck_der_tag *tag, const uint8_t **der, const uint8
     return 0;
 }
 
-int cck_der_decode_len(size_t *len, const uint8_t **der, const uint8_t *der_end)
+int cck_der_decode_len_max(size_t *len, const uint8_t **der, const uint8_t *der_end, unsigned most)
 {
     const uint8_t *p = *der;
     uint8_t first;
@@ -84,8 +84,8 @@ int cck_der_decode_len(size_t *len, const uint8_t **der, const uint8_t *der_end)
         return -1; /* indefinite length is not DER */
     }
     count = (unsigned)(first & 0x7fu);
-    if (count > 4u) {
-        return -1; /* longer than any object this kernel handles */
+    if (count > most) {
+        return -1;
     }
     if ((size_t)(der_end - p) < (size_t)count) {
         return -1;
@@ -104,6 +104,12 @@ int cck_der_decode_len(size_t *len, const uint8_t **der, const uint8_t *der_end)
     *len = value;
     *der = p;
     return 0;
+}
+
+/* Four bytes of length are more than any object this kernel handles. */
+int cck_der_decode_len(size_t *len, const uint8_t **der, const uint8_t *der_end)
+{
+    return cck_der_decode_len_max(len, der, der_end, 4);
 }
 
 int cck_der_decode_tl(struct cck_der_tag *tag, size_t *len, const uint8_t **der,

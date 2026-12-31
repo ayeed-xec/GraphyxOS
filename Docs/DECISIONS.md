@@ -3857,7 +3857,10 @@ re-exports it.
 
 `libSystem.B.dylib` is built from `Libraries/libSystem` (`init.c`,
 `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356, with the `System` umbrella.
+current version 1356. It is the umbrella that its members name, and names none itself
+(corrected 2026-12-31): Apple's `Libsystem.xcconfig` passes no `-umbrella`, and ld64 refuses to
+link anything directly with a library that has one. ld64.lld does not check, so this showed only
+when CoreFoundation was linked with ld64 (ADR-327).
 
 - **Decision.** `forge` reads `requiredlibs` and `optionallibs` itself (a Rust
   port of xcodescripts/linker_arguments.sh) and generates the
@@ -3912,7 +3915,7 @@ identity are `pending-probe` (libxpc has no published source; R8 of
 
 `libSystem.B.dylib` is built from the pinned `Libraries/libSystem`
 (`init.c`, `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356.0.0, compatibility version 1.0.0, umbrella `System`
+current version 1356.0.0, compatibility version 1.0.0
 (ADR-157).
 
 - **Decision.** `forge` reads the component's `requiredlibs` and `optionallibs`
@@ -6717,14 +6720,13 @@ every other (ADR-290).
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
 
-### ADR-314 — Bridged CoreFoundation classes take Foundation's public superclass at startup
+### ADR-314 — The concrete string and number classes are CoreFoundation's, the public ones Foundation's
 
-**Accepted, changed 2026-12-29.** CoreFoundation keeps the definitions of the concrete
-`__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
-`NSValue` and the other public cluster roots. On a process linked to Foundation,
-`__NSCFString` inherits `NSMutableString`, `__NSCFConstantString` inherits
-`__NSCFString`, `NSTaggedPointerString` inherits `NSString`, `__NSCFNumber` inherits
-`NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
+**Accepted, changed 2026-12-29 and 2026-12-31.** CoreFoundation keeps the definitions of the
+concrete `__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
+`NSValue` and the other public cluster roots. `__NSCFString` inherits `NSMutableString`,
+`__NSCFConstantString` inherits `__NSCFString`, `NSTaggedPointerString` inherits `NSString`,
+`__NSCFNumber` inherits `NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
 `[cfString isKindOfClass:[NSString class]]`, `[cfMutable isKindOfClass:[NSMutableString
 class]]` and `[cfNumber isKindOfClass:[NSNumber class]]` are true as on macOS. The
 macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
@@ -6732,60 +6734,21 @@ macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
 `__NSCFString` sits under `NSMutableString` and not `NSString`: a mutable string is an
 `__NSCFString`, and `NSMutableString`'s `appendString:` and `setString:` call
 `replaceCharactersInRange:withString:`, which `__NSCFString` implements
-(`Manifests/CoreFoundation/src/NSObject.m`). Because `NSMutableString` inherits
-`NSString`, every `__NSCFString` is also an `NSString`. There is one copy of every
-class; no living object changes class, and no objc4 structure is written by hand.
+(`Manifests/CoreFoundation/src/NSObject.m`). There is one copy of every class; no living
+object changes class, and no objc4 structure is written by hand.
 
-The classes are compiled with `NSObject` (libobjc, ADR-292) as superclass, never a
-weak Foundation class. In `__CFInitializeObjC`, before `_SetCFRuntimeObjcClass` maps the
-type IDs to classes and before any CF object exists, CoreFoundation looks up
-`NSString`, `NSMutableString` and `NSNumber` with `objc_lookUpClass()`. If they are
-present it calls `class_setSuperclass()` on `__NSCFString` (`NSMutableString`, or
-`NSString` if no `NSMutableString` is present) and `NSTaggedPointerString` (`NSString`)
-and on `__NSCFNumber` (`NSNumber`), the same public runtime call `__CFInitializeBlocks()`
-already uses to put `NSBlock` above libclosure's block classes
-(`Manifests/CoreFoundation/src/NSBlock.m`). `__NSCFConstantString` inherits
-`__NSCFString` and `__NSCFBoolean` inherits `__NSCFNumber`, so both follow. No class
-symbol from Foundation is referenced: the `isKindOfClass:` tests in the bridged classes
-use `objc_lookUpClass("NSString")` and `objc_lookUpClass("NSNumber")`, and
-`Manifests/CoreFoundation` has no upward dependency on Foundation.
+**The way they are joined is superseded by ADR-327.** Until 2026-12-31 the classes were compiled
+under `NSObject`, and `__CFInitializeObjC` looked Foundation's up by name and called
+`class_setSuperclass()`. That design was made for a process with CoreFoundation and no
+Foundation, which macOS does not have.
 
-With Foundation linked, dyld maps Foundation's classes before initializers run, so
-`__CFInitializeObjC` finds `NSMutableString`, `NSString` and `NSNumber` and attaches them
-before user code runs; the resulting hierarchy is macOS's. With CoreFoundation alone, all lookups return
-`Nil`, no class is changed, and `__NSCFString`, `__NSCFConstantString`,
-`NSTaggedPointerString`, `__NSCFNumber` and `__NSCFBoolean` exist as `NSObject`
-subclasses that implement their own lifecycle, equality, hash and description methods;
-CoreFoundation's type table points at those classes and CF objects work through the
-Objective-C runtime without Foundation. The earlier weak-superclass design failed
-here because objc4's `missingWeakSuperclass()` ignores a class whose weak superclass is
-nil and calls `addRemappedClass(cls, nil)` (`Libraries/objc4/runtime/objc-runtime-new.mm`:
-3028), so the class disappeared while CoreFoundation's type table still named it.
+The direct superclass of `__NSCFBoolean` (`NSNumber` or `__NSCFNumber`) is not measured; R84
+asks. `NSString` and `NSNumber` themselves keep `NSObject` (libobjc) as superclass.
 
-Foundation must be linked at launch. Loading Foundation with `dlopen` after a
-CoreFoundation-only process has started does not change the superclass: no existing
-class is rewritten later. `Tests/images/userland/foundation` (linked to Foundation) and
-`Tests/images/userland/foundation-cf` (linked to CoreFoundation only) prove both cases
-on x86_64 and arm64.
-
-The exact direct superclass of `__NSCFBoolean` (directly `NSNumber` or through
-`__NSCFNumber`) is not in the 26.3 results. F1a uses `__NSCFNumber`; the
-`foundation/classes` probe now records `class_getSuperclass()` for each bridged class
-and F1b corrects the chain if 26.5 differs. `NSString` and `NSNumber` themselves keep
-`NSObject` (libobjc) as superclass.
-
-*Alternatives considered.* Weak-import superclass declarations with no upward link
-(the first ADR-314 text): fails in a CoreFoundation-only process because objc4 disables
-classes with a missing weak superclass, and even when Foundation is linked the weak
-resolution happens at load time before any startup hook. Creating the classes with
-`objc_allocateClassPair()` at startup: needs hidden template classes or manually
-installed IMPs, adds classes to the image that macOS does not have, and still cannot
-change a class when Foundation is loaded later. Owning `NSString` and `NSNumber` in
-CoreFoundation: contradicts the class images measured on macOS (ADR-290). Registering
-the `__NSCF*` classes in Foundation: CoreFoundation must create CF strings before
-Foundation exists. Changing the superclass after startup once objects exist: races
-with other threads and changes living objects. A hard upward link without a lookup:
-dyld would fail to launch a CoreFoundation-only program.
+*Alternatives considered.* Owning `NSString` and `NSNumber` in CoreFoundation: contradicts the
+class images measured on macOS (ADR-290). Registering the `__NSCF*` classes in Foundation:
+CoreFoundation must create CF strings before Foundation's initializers. Superclasses that are
+weak imports: objc4 disables a class whose weak superclass is missing.
 
 ### ADR-315 — Constant objects follow clang's constant-object ABI
 
@@ -7054,59 +7017,58 @@ alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
 `errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
 not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
 
-### ADR-327 — Foundation loaded after the program has started
+### ADR-327 — CoreFoundation links Foundation upward
 
-**Proposed (2026-12-29), not built.** The owner reviews this first.
+**Accepted (2026-12-31).** It replaces the proposal of 2026-12-29 to set the superclasses again
+when Foundation is loaded later, and the start-up code of ADR-314.
 
-*The problem.* ADR-314 puts `NSMutableString`, `NSString` and `NSNumber` above
-CoreFoundation's classes in `__CFInitializeObjC`, and only if Foundation is in the process by
-then. A program that links CoreFoundation and gets Foundation later, with `dlopen` or
-through a plug-in, keeps strings that are not `NSString` objects: `-hasPrefix:` on one of
-them is an unknown selector.
+*Measured* on macOS 26.3 (25D125), arm64 (`Tests/probes/results/20261231-25D125-typed.txt`).
+CoreFoundation links `Foundation` upward and re-exports `libobjc`. In a C program that links
+CoreFoundation alone, Foundation is loaded before `main`, a string is `__NSCFString
+NSMutableString NSString NSObject`, a number is `__NSCFNumber NSNumber NSValue NSObject`, and they
+answer `hasPrefix:` and `stringValue`. A later `dlopen` of Foundation changes nothing. So the
+case that the proposal was for does not exist: there is no process with CoreFoundation and
+without Foundation.
 
-*What stays.* `NSString`, `NSMutableString`, `NSNumber` and `NSValue` are Foundation's, as
-the Mac results say. CoreFoundation does not name them.
+*Decision.*
 
-*Proposal.*
+1. The manifest of CoreFoundation has `upward = ["Foundation"]` and `reexports = ["objc4"]`.
+   ld64 links it against Foundation's `.tbd` file (ADR-133).
+2. `__NSCFString`, `NSTaggedPointerString`, `__NSCFNumber` and `__NSCFError` name their
+   superclasses in the source. dyld binds them before any code runs, and libobjc realizes the
+   superclass, in whichever library it is, before the class. The lookups by name and
+   `class_setSuperclass()` are gone, and the class data that libobjc reads is never written.
+3. The other upward and weak links that the Mac shows (`CoreServicesInternal`, `liboah`,
+   `libfakelink`, `SoftLinking`) are private libraries that GRAPHYX does not have. Nothing
+   needs them, so there are no empty libraries with their names.
 
-1. The part of `__CFInitializeObjC` that sets the superclasses becomes a function of its
-   own, declared in `ForFoundationOnly.h`. It takes the classes from its caller and may be
-   called again: a class that has its superclass is skipped.
-2. `__CFInitializeObjC` calls it as now, for a program that has Foundation from the start.
-3. Foundation has one initializer, which calls it with its own classes. dyld runs the
-   initializers of CoreFoundation first, as Foundation depends on it, and those of Foundation
-   before `dlopen` returns.
+*Order of the initializers.* dyld follows an upward link last, so CoreFoundation's run before
+Foundation's; and in a program that links CoreFoundation alone, the program's own run before
+Foundation's too. An object may be made, and sent a message, in any of them. Foundation had one
+initializer, which told libobjc the class of an index path in a pointer; it is in
+`+[NSIndexPath initialize]` now, which libobjc runs before the first such path can exist.
+Foundation must not get an initializer that its classes depend on.
 
-*Why threads that use CF strings meanwhile are safe.*
+*Tests.* `Tests/images/userland/foundation-cf` links CoreFoundation alone, without libobjc, and
+checks the classes and messages in an initializer of its own and again in `main`. It used to
+check that Foundation was absent and that the superclass was `NSObject`: that expectation was
+our design and not macOS, and the measurement shows that it was wrong.
 
-- `class_setSuperclass` holds libobjc's runtime lock for the change of the class and its
-  metaclass, realizes the new superclass before, and flushes the method caches after
-  (`setSuperclass` in `objc-runtime-new.mm`). A method lookup that misses the cache needs the
-  same lock, so it sees the class before the change or after it. A cached miss from before
-  is among what is flushed.
-- `isKindOfClass:` reads the superclass without a lock. It is one aligned word, and the new
-  superclass is complete and ends at `NSObject` too. The answer is that of before or of after.
-- No object changes. The public classes add no instance variables to `NSObject`, so the
-  size and layout of an instance stay the same; the initializer checks this with
-  `class_getInstanceSize` and leaves the classes alone if it is not so.
-- The concrete classes have methods of their own for everything they answer without
-  Foundation, retain and release among them. A superclass adds selectors and replaces none
-  that a CF object used before.
-- A thread can know Foundation's classes only from the one that loaded it, after `dlopen`
-  returned and so after the change.
-- Two threads that load Foundation at once: dyld runs an initializer once and has the other
-  wait.
+*Cost.* Every program with CoreFoundation now loads Foundation too. `Tests/images/collections-speed`
+starts a program that makes one string, and counts the instructions from `posix_spawn` until it has
+ended, in the kernel and in user space (there is no shared cache here; macOS has both libraries in
+it):
 
-*What has to be shown before it is accepted.* The word is written with an ordinary store in
-objc4, so the argument about `isKindOfClass:` rests on the processors and not on the
-language. `class_setSuperclass` is also deprecated. A test has to load Foundation while
-other threads send messages to strings, numbers and booleans, on arm64 with more than one
-processor, and the time of `dlopen` has to be measured.
+| | arm64 before | arm64 now | x86_64 before | x86_64 now |
+|---|---|---|---|---|
+| Instructions | 72,014,291 | 74,586,714 (+3.6 %) | 82,663,413 | 85,691,869 (+3.7 %) |
+| Libraries | 36 | 37 | 36 | 37 |
+| Memory of the process (footprint), bytes | 2,113,856 | 2,130,240 | 1,040,384 | 1,064,960 |
+| Resident memory, bytes | 6,209,536 | 6,291,456 | 3,272,704 | 3,354,624 |
 
-*Not proposed.* The classes in CoreFoundation: rejected, see above. New classes for objects made
-after the load: two kinds of string in a process, and the old ones would still not be
-`NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
-Foundation.
+*Alternatives considered.* The proposal of 2026-12-29 (an initializer in Foundation that sets the
+superclasses): right only while CoreFoundation has no link to Foundation, changes classes that
+other threads use, and rests on a deprecated function.
 
 ### ADR-328 — NSRect is CGRect
 
@@ -7146,7 +7108,7 @@ Which library holds each method, as against each class, is not measured. R40 ask
 moves changes no program, since a message does not name a library.
 
 *Alternatives considered.* All methods in a Foundation category: the CF functions send
-twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+twenty of them, also before Foundation's initializers have run. The
 classes in Foundation: contradicts the measurement, and a binary built for macOS binds
 `_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
@@ -7326,6 +7288,9 @@ Register-held keystream words are not addressable from C without forcing them to
 the stack, which is what the array-based code did (and cost 40% of the speed);
 both kernels state this in a comment, and the register contents are exactly the
 bytes the call has just written to `out`.
+
+*Corrected (2026-12-31).* That was not so on x86_64: the XOR of CTR and of GCM used SSE2 without
+asking the probe, in the kernel too. ADR-680 closes that and has the tests.
 
 ### ADR-337 — Differential testing: the portable code is the oracle
 
@@ -8060,14 +8025,13 @@ Foundation reads them. A longer path holds its indexes in the object.
 ### ADR-500 — A CFError is an NSError
 
 **Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
-CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
-`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
-as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's and
+the superclass, as with strings and numbers (ADR-327). It implements `domain`,
 `code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
 own functions; the rest comes from `NSError`.
 
-*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
-class, and a program without Foundation has no `NSError`.
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: `__NSCFError` is a measured name,
+and CoreFoundation's functions read the fields of a `CFError`.
 
 ### ADR-501 — The text of a collection is the old property list form
 
@@ -8973,6 +8937,889 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
+
+**Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
+under the APSL 2.0 that is at its root. ADR-17 and ADR-24 allow it. The import is pinned and is
+never edited; our changes are the series in `Manifests/IOGraphicsFamily/patches`, and each
+patch says why it exists.
+
+| Files | Taken | Why |
+|---|---|---|
+| `IOGraphicsFamily`, `IONDRVSupport` headers with the APSL notice | yes | clearly licensed |
+| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | yes | no notice of their own, only an author and a date. The project's `APPLE_LICENSE`, APSL 2.0, is at its root, and none of the seven is marked confidential. The owner decided on 2026-12-31 to use them; the decision is for these seven only |
+| `IOBootFramebuffer/IOBootFramebuffer.c` | no | an empty file |
+| `GMetric` | no | its header calls itself confidential and unpublished |
+| `AppleLogo.h`, `AppleLogo2X.h` | no | a trade mark; the screen at boot has no logo |
+| `tools`, `iogdiagnose` | no | not needed |
+
+`Kernel/Extensions/IOGraphicsFamily-support` is ours, under BSD-2-Clause. It holds the names
+the published files use and no published version defines: about 45 constants and types, an
+XXH64 from its public specification, and a recorder that takes the place of `GMetric`. The recorder was
+written from what the APSL files call, without reading the files that were left out. The
+recorder records nothing, which is what the family does when its boot argument is absent.
+
+*Not checked.* The numbers Apple gives the unpublished event codes. They only reach the trace
+buffer, so a trace tool of Apple's would name those events wrongly.
+
+### ADR-611 — The display does not need the input side, and says where it begins
+
+**Accepted.** The published family calls nothing of `IOHIDSystem`. It includes one HID header and
+uses no type from it. So the family runs with no input driver at all, and the border is this:
+
+- `IODisplayWrangler` is a service named `IODisplayWrangler`. The input side calls its
+  `activityTickle(type, x, y)` for every event, which keeps the displays on. Without input,
+  nobody calls it, and only the power management timers move.
+- `IOFramebuffer` is an `IOGraphicsDevice`: `moveCursor`, `hideCursor`, `showCursor`,
+  `getVBLTime` and `getBoundingRect` are called by who tracks the pointer. In macOS that is
+  `IOHIDSystem`. The family then draws the pointer itself or asks the driver.
+- The shared cursor memory (`StdFBShmem_t`) is made by the display side when the window server
+  asks for it, and holds the pointer's position for both.
+
+`wp/input-family` builds the callers. This work builds none of them.
+
+### ADR-612 — What programs use to find displays, and what they need from the kernel
+
+**Accepted.** `IOFramebuffer` is not what a modern program calls. Apple's documentation says of
+the class that it is the base of devices "made available as part of the desktop", and its header
+says that its user client exists for the CoreGraphics server.
+
+| Who | What it uses | Source |
+|---|---|---|
+| Most programs | `CGDisplay…` functions, answered by the window server | Apple's CoreGraphics documentation |
+| SDL 2, for a display's name | `CGDisplayIOServicePort`, then `IODisplayCreateInfoDictionary` | `SDL_cocoamodes.m` |
+| GLFW, for a name and a rate | `IODisplayConnect` services; `IOFBCurrentPixelClock` and `IOFBCurrentPixelCount` of `IOFramebuffer` | `cocoa_monitor.m` |
+| ddcctl, on Intel | `IOFramebuffer` services, `IOFBDependentID`, `IOFBDependentIndex`, `IOFBGetI2CInterfaceCount` | `ddcctl` |
+| m1ddc, on Apple silicon | CoreDisplay's dictionary, `DisplayAttributes`, `ProductAttributes`, and a service whose `Location` is `External` | `m1ddc.m` |
+| Our `IOKitUser` | `IODisplayEDID`, `IODisplayAttributes`, `IOFBTransform`, `IODisplayParameters`, `IOFBI2CInterfaceIDs` | `Frameworks/IOKitUser/graphics.subproj` |
+
+Apple deprecated `CGDisplayIOServicePort` and says that there is no replacement. So:
+
+- **Old programs** need the classes and properties of the family itself: `IOFramebuffer`,
+  `IODisplayConnect`, `AppleDisplay` and the EDID below them. Apple's code publishes them once a
+  driver reports its modes and its EDID.
+- **The window server** needs more than the family has: several buffers, a way to show one
+  without tearing, and the time it was shown. Apple does that in `IOAccelerator` and
+  `IOMobileFramebuffer`, which are not published. ADR-616 is ours.
+- The names Apple silicon uses belong to drivers of Apple's own display hardware. No machine we
+  run on has it, so nothing here publishes them.
+
+*Not checked.* Which of these properties a Mac with macOS 26.5 still publishes. Nothing here
+depends on it, because the names come from the family that is published.
+
+### ADR-613 — The firmware's framebuffer comes in the device tree, and GOPFramebuffer drives it
+
+**Accepted.** `boot_args` describes the framebuffer for the kernel's console. On x86_64 it has
+32 bits for the address, and on neither processor does it say in which order the colours are.
+The loader therefore adds a node `/framebuffer`: `base` and `size` (64 bits), `width`, `height`,
+`row-bytes`, `depth`, `masks`, and `edid` when the firmware has one. What the loader measured in
+QEMU, with the firmware CI uses:
+
+| Device | x86_64 | arm64 |
+|---|---|---|
+| `VGA`, `virtio-vga`, `bochs-display` | memory of the PCI device | no driver in the firmware |
+| `ramfb` | reserved RAM | reserved RAM |
+| `virtio-gpu-pci` | drawing calls only | drawing calls only |
+
+- `GOPFramebuffer` is an `IOFramebuffer` with one mode. When a PCI device has the memory, the
+  driver stands on that `IOPCIDevice`, so that a better driver of the same device can win the
+  match. Otherwise it stands on the node.
+- It checks the node again before it maps anything: the mode fits in the size, the size in the
+  device's memory, and nothing wraps.
+- **RAM the display reads is not free memory.** On arm64 xnu takes all memory between two
+  addresses as its own, whatever the firmware's map says, and `ramfb`'s memory was between them.
+  The loader now ends the kernel's memory below the framebuffer, and stops when no page is
+  left between the two.
+- UEFI has no signal for the vertical blank, and one buffer cannot be flipped. So this driver
+  cannot promise a picture without tearing. It says so (ADR-616), and the window server copies
+  the finished frame in one pass. On a PC without a driver for its graphics chip that is the
+  best there is, on any system.
+
+### ADR-614 — The first display device with modes and buffers is virtio-gpu
+
+**Accepted.** `VirtIOGPU` follows the Virtual I/O Device specification 1.2 of OASIS (5.7 GPU
+Device, 4.1 PCI, 2.7 split queues).
+
+| | virtio-gpu | bochs-display, std VGA | A real PC's chip |
+|---|---|---|---|
+| Public specification | complete, OASIS | a list of registers | thousands of pages, one generation at a time |
+| Real PCs have it | no | no | yes |
+| Runs in our tests | both architectures | x86_64 only with firmware support | never |
+| Shows a finished buffer at once | yes, and says when it is done | changes an offset, with no signal | yes |
+| Hot-plug, EDID, hardware pointer | yes | EDID only | yes |
+
+No display QEMU offers is in a real PC. There, `GOPFramebuffer` works from the first day.
+virtio-gpu teaches what a real chip will need (command queues, fences, hot-plug, buffers) and is
+the display of the machines that run us now.
+
+- The part that speaks to the device is C without a kernel in it, as `nvme.c` is, and
+  `Tests/host/virtio_gpu` runs it against a hostile device. `Tests/host/virtio_gpu_driver`
+  builds the IOKit part too, on a stand-in for the kernel, and lets each allocation and each
+  start fail in turn.
+- **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
+  are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
+  wrong length marks the device as failed; the driver then resets it and builds the state
+  again, at most once in ten seconds. A second failure in that time, or a reset that fails,
+  turns the display off, and the machine runs on. The device can write to all of the queues'
+  memory, the descriptors included: the driver reads nothing there but the used rings and the
+  answers.
+- **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
+  the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
+- Every command has a deadline. A device that disappears answers with ones and is let go.
+- One command buffer belongs to the device until its answer is there, also when the driver has
+  given up on it: memory is only used again after a reset.
+- The modes are the display's preferred size, then the usual sizes that fit in it or in
+  1920 x 1200: a larger one costs memory that no display asked for. The driver makes
+  the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
+  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+  gigabyte. A size that cannot be allocated when the driver starts is no mode either.
+- A frame that the device refuses half way leaves its screen unknown. The driver shows the
+  picture of before again, and tells the client only then.
+
+### ADR-615 — Who owns the screen, and how a panic is read
+
+**Accepted.** One memory, one owner at a time:
+
+| Time | Owner | What happens |
+|---|---|---|
+| Until a display driver starts | the kernel's console | it draws in the memory `boot_args` names |
+| A driver starts | the family | it pauses the console, takes the memory, and tells the kernel the new address |
+| A program opens the display | that program | the console lets go; text goes to the log only |
+| The program closes it, or dies | the kernel's console | it takes the screen again |
+| A panic | the kernel's console | it takes the screen from anybody |
+
+- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
+  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- **Panic.** Before, a panic under a window server left the last picture on the screen and no
+  text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
+  take the screen without the buffers for scrolling back. Each driver registers an
+  `IOPlatformPanicAction`: at the beginning it shows the console's buffer and asks for the
+  screen, and says at which address that buffer is: the family drops its mapping while it
+  changes a mode, so the address the console knows may lead nowhere just then. Once the text is
+  complete the driver sends the buffer again. In a panic there are no
+  interrupts and no other processors, so it waits by reading the ring, with a limit, and does
+  nothing when the device is silent.
+- Without those buffers xnu's console copies lines of pixels to scroll, and copied four times as
+  much as a line has. Past the end of a screen in RAM there may be no memory, and the panic
+  faulted. A third patch copies one line.
+- **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
+  sets aside: `/pram` and `/chosen/embedded-panic-log-size`. Our loader set none aside, so the
+  report failed an assertion of xnu's, which is a panic again, five times, and the reason
+  moved off the screen and was hard to find in the serial log. The loader now takes 512 KiB
+  from the firmware, clears it, and ends the kernel's memory below it, as it does for a
+  framebuffer in RAM.
+- With a serial console (`serial=3`) the text goes there and the screen is left alone.
+- While the family changes a mode, the kernel's text is paused. On Intel xnu also switches to
+  the serial console for that time. On arm64 it tried to, and wrote the new screen into the
+  boot state. Both are read-only there once the kernel is up, so the first `IOFramebuffer`
+  made the kernel fault. Another patch leaves both alone: a paused screen draws nothing, and
+  the screen of now has a variable of its own.
+
+### ADR-616 — Buffers for the window server are a user client of ours
+
+**Accepted.** The published family lets a program map one buffer and has no call that shows
+another one. `IOFramebufferSwap.h` in our support component defines the missing part: a third
+type of connection to an `IOFramebuffer`, beside Apple's server and shared types.
+
+- `getInfo` gives the size, the row length, the pixel format, the number of buffers, the one on
+  the screen, and a generation that changes with every mode.
+- Memory type *n* is buffer *n*. The client maps it cached: the device reads through the caches.
+- `present(buffer, generation, rectangles)` sends the changed rectangles of a buffer that is not
+  on the screen, then shows it, and answers through a port when the device has done both, with
+  the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
+  buffer that is on the screen is refused. The first time a buffer is presented all of it is
+  sent, whatever the rectangles say, because the device has none of it yet. So it is
+  after a reset, and after a frame of that buffer that failed.
+- The framebuffer of Apple's server connection is RAM here, too. The family maps every
+  framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
+  a PCI device stays write-combined, and a program asks for that when it maps it.
+- IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
+  framebuffer before it changes the mode; one that does not keeps the old memory until its
+  connection closes. It never sees memory that is used for something else.
+- One connection at a time, for a process with the right to be an administrator. When it closes
+  or its process dies, the console's buffer is shown again, and a call of it that comes later is
+  refused.
+- A frame with more rectangles than the device's queue takes is sent as one around them all.
+- A driver with one buffer refuses this type, and the client draws in the memory of Apple's
+  server connection instead.
+
+*Measured.* A full frame of 1920 x 1080, from `present` until the device has shown it: median
+1135 µs, 95 of 100 under 1451 µs, the worst of 200 2234 µs (`DISPLAY_PLANS=speed
+Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Intel Xeon at
+2.30 GHz). At 60 frames a second one has 16667 µs.
+
+*Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
+the device can read a buffer half drawn. *Alternative considered.* The names of
+`IOMobileFramebuffer`: private, and only known from disassembly.
+
+### ADR-401 — Window server: a reconnecting client proves its last WELCOME, with a token the server can check after its own death
+
+Two holes in the design's Security section share one root: the server could not tell whether
+a HELLO that names a former connection names it truly. After a restart a client could claim
+another program's window numbers (hole 1); the words "take its numbers back" trusted the
+client's word.
+
+Options. (a) Believe the HELLO. Rejected: that is the hole. (b) Identify the program from the
+kernel's audit token alone, pid and start time. Right in principle and the design keeps it as
+the owner identity, but the transport that carries it (WS-20) is not built, a program that
+crashed and restarted has a new pid, so its old numbers would be lost, and a server restart
+must not cost programs their windows (claim 29). (c) A secret the server gave this very
+connection, presented back on return, checked against something that survives a crash.
+Chosen.
+
+The form of (c): the server draws no per-client secrets and stores none. Its WELCOME carries
+32 bytes that are a keyed function of the epoch and the client number, HMAC-SHA-256 under a
+key that lives in the epoch file, mode 0600, owner `_windowserver`. A HELLO that claims
+`former_epoch` and `former_client` presents the bytes; the server computes the same function
+for that pair and compares. It works identically for a claim on the current epoch (the client
+reconnected under the same server) and for a claim on an older one (the server itself
+restarted in between): in both cases the check needs no memory. The key survives the server's
+crash on disk; other programs cannot read it (owner and mode), cannot guess the bytes, and
+learn nothing from their own tokens, which are functions of their own pair. A wrong or zero
+token makes the HELLO a first contact: new numbers, nothing restored, nothing of the other
+program's touched. The wire carries the bytes since version 2 (`ws_wire.h`,
+`WS_WIRE_TOKEN_SIZE`); `ws_server_config` takes the function as `token`, so SkyLight keeps no
+crypto of its own and Services/WindowServer implements it with libcommonCrypto (WS-24). Host
+tests give a plain function of the pair.
+
+What is decided here is the check of a connection's identity. Who the program behind the
+connection is stays with the kernel's audit token (design, Security): the token proves the
+connection was greeted, the audit token says whose it is. A client that never had a WELCOME
+cannot claim anything, because a first HELLO has former_epoch 0 and all-zero token bytes, and
+any other combination must verify.
+
+*Riskiest assumption first.* That 32 keyed bytes are unguessable in practice and that the
+epoch file's mode is enough on a single-user desktop. Both are checked in WS-11's joined
+tests (a wrong token never restores) and reviewed again when WS-24 lands the real key
+handling.
+
+*Not yet.* The libcommonCrypto implementation and the key file's format, which come with
+WS-24; the transport-level audit-token identity, which comes with WS-20.
+
+### ADR-402 — Window server: window numbers are never reused within an epoch
+
+Hole 2 in one half: any reuse inside an epoch lets a program that keeps connecting collect
+numbers another program may still hold. The design's allocator had a free list.
+
+Options. (a) Free list with a per-connection limit only. Rejected: the limit slows one
+connection; a program may open as many as it likes over time. (b) Free list, but numbers of a
+dead connection are quarantined until the epoch ends. Rejected: quarantine is a free list
+that forgot to be one, and the epoch can last days. (c) A counter that only grows: every
+CREATE_WINDOW and every granted RESTORE takes the next number, none comes back, and the epoch
+gives 2^24 of them. Chosen.
+
+With (c) a number that belonged to a connection is that connection's or its restore's alone
+for the whole epoch, which is what ADR-401's check can then promise: presenting the token
+gives back exactly the numbers the client remembers, and nothing else can hold them. A client
+that exhausts its epoch's 2^24 gets WS_ERR_LIMIT; a server restart starts a new epoch and a
+fresh counter, which is the designed way numbers become many again. The budget of ADR-403
+sits on top of this and does not replace it.
+
+*Riskiest assumption first.* That 2^24 numbers in one epoch are enough. At 60 creations a
+second an epoch lasts four days; a program that truly churns windows at that rate for days is
+past every budget of ADR-403 first, and the design's restart test watches the counter.
+
+*Not yet.* Nothing.
+
+### ADR-403 — Window server: a program's created windows are budgeted over all its connections, not per connection
+
+Hole 2 in the other half: the per-connection limit of 1,048,576 created windows did not slow
+a program that reconnects, because every connection started with a full budget.
+
+Options. (a) A global budget for all programs together. Rejected: one heavy program starves
+the rest, which is exactly what the rules say must not happen. (b) A per-connection budget,
+smaller. Rejected again: reconnecting refills it. (c) The budget follows the program, counted
+over every connection it has made in this epoch, keyed by the audit token the transport
+gives. Chosen.
+
+The count never falls while the epoch lasts: creations accumulate, RESTORE of numbers the
+program already had does not count twice (the numbers exist; ADR-401 checked whose they are),
+and a disconnect returns nothing. A program that hits the budget gets WS_ERR_LIMIT and its
+state is otherwise unchanged; other programs are untouched. On the host, where the audit
+token does not exist yet, `pid` stands in for it; when WS-20 lands, the key becomes the audit
+token and the counts move with it, which is a behaviour change only for programs that lie
+about who they are, and none can.
+
+*Riskiest assumption first.* That counting per program over an epoch cannot be grown into a
+denial of service itself: the count is one integer per program, in a table of at most
+WS_SCENE_CLIENTS_MAX rows, and the check is a comparison.
+
+*Not yet.* Moving the key from `pid` to the audit token, with WS-20.
+
+### ADR-404 — Window server: what a disconnect takes, and what a HELLO gives back
+
+Reading the headers against the design found them saying different things about a
+disconnected client's windows: `ws_scene.h` and `ws_server.h` say its windows go, the design's
+failure table said it may "take its windows' numbers back" under the same epoch. Settled, and
+the table corrected.
+
+One rule everywhere: a disconnect (the transport died, the client misbehaved) removes that
+client's windows, surfaces, capture, focus and pending events. A HELLO afterwards is either a
+first contact (new numbers) or a claim. A claim on the current epoch stands only when that
+client number is still connected with the same pid and the same token — that is the takeover
+`ws_server_disconnect` already describes, and the old connection goes first. A claim on an
+older epoch stands only when ADR-401's token check passes, and then RESTORE_WINDOW may take
+those numbers, because ADR-402 kept them free. Nothing else ever hands out a number of a
+connection this epoch has seen.
+
+The doc fixes that came with this reading: the "What exists today" table in WINDOWSERVER.md
+(listed parts that were since written, and launchd and libxpc are on main now); STATUS.md
+named the branch the work grew from; the two Known-hole entries became the rules of ADR-401
+to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version is 2 and any
+older end fails in words, with WS_ERR_VERSION, as the design requires.
+
+*Not yet.* Nothing.
+
+### ADR-590 — Window server: a window number comes back only to the process it was made for
+
+ADR-401's token proves that a connection was greeted. It says nothing about which windows that
+connection had, and after a restart the new server has never seen any owner. So a program with a
+true token could ask for any number of an earlier epoch and take another program's window.
+
+Options. (a) Keep the owner of each number on disk. Rejected: a write for every window, a file
+that can be torn by the very crash it is for, and a list of who has what on disk. (b) Put the
+client in the number. Rejected: 24 bits hold too few of both. (c) One token that lists all of a
+client's windows. Rejected: it grows, and every CREATE makes the last one stale. (d) Give out a
+ticket with each number: a keyed function of the number and the process it was made for. Chosen.
+
+- CREATE_WINDOW is answered by WINDOW_CREATED: the number and its ticket, 32 bytes.
+  RESTORE_WINDOW carries both back. The server computes the ticket again from the number and the
+  process that asks, as the kernel names it, and compares in constant time. A wrong one is
+  WS_ERR_NOT_OWNER.
+- Nothing is kept for a window. What survives a restart is one key of 32 random bytes, in the
+  epoch file, mode 0600, owner `_windowserver`. Only the server can read it. A new key is made
+  when there is no file, and when the epochs start again at 1, so that a ticket of an earlier
+  round is worth nothing. A client holds its own tickets only; no message shows another's.
+- The process is part of the ticket, so one that leaks is of no use to another process, also not
+  to one that later gets the same number of a dead one, unless it has the ticket too.
+- The ticket alone decides, in this epoch as in the next: whether the server or the client first
+  saw that a connection was dead no longer changes what comes back. This replaces the sentence of
+  ADR-404 that a claim on this epoch needs the former connection to be there still. A program that
+  was cut off for sending nonsense may restore its windows; it could make them again anyway.
+- The claim in the HELLO now does one thing: it ends the client's former connection when that is
+  still here. It stands with the same process and token. One that does not stand changes nothing,
+  and the connection is a new one with a WELCOME.
+- Both values come from one callback, `seal`, which is HMAC-SHA-256 under the key. The server
+  makes its input and puts the kind first, so a ticket can never pass for a token.
+
+*Riskiest assumption first.* That a process keeps its identity while the server restarts. `exec`
+ends its windows in any case (claim 59). `pid` stands in for the audit token until WS-20.
+
+*Not yet.* The key file and libcommonCrypto (WS-24).
+
+### ADR-591 — Window server: limits belong to a program that is here, and give back what it leaves
+
+A client's number was also its place in a table of 4096, never used again, so 4096 connections
+ended the service for everyone until a restart. The table of ADR-403 had the same fault: 4096
+programs that each made one window, in days of normal use, and no other could make any.
+
+Options. (a) A larger table. Rejected: the same, later. (b) A limit on connections a second.
+Rejected: it needs a clock and slows an honest program after a restart, when all come at once.
+(c) Limits on what is held at one time, for each program, given back when it goes. Chosen.
+
+- A client number is a count of 32 bits and no place in anything. At its end it starts again and
+  passes over 0 and numbers in use. That is safe because nothing outlives a connection under its
+  number: a claim also needs the same process, and tickets do not name the client.
+- A program has at most 8 connections at one time, and 4096 windows over all of them. The server
+  has at most 4096 connections, so one program cannot come near to filling it.
+- The count of windows made (ADR-403) stays with a program while it is connected, and for the 4096
+  programs that left after making the most. A program that leaves and returns finds its count; to
+  lose it, 4096 others must have made more.
+- Memory for a client is taken when it connects and given back when it goes.
+
+*Riskiest assumption first.* That a program is a process. One that makes hundreds of processes can
+still use up connections, and 16 can use up an epoch's 2^24 numbers. The kernel limits processes
+for a user, and only the transport knows the user.
+
+*Not yet.* A limit for each user, with the audit token (WS-20). Until then the host may end the
+server when numbers run low, since a restart loses nothing.
+
+### ADR-592 — Window server: frames, what they cover, and when a commit was shown
+
+The server kept no account of frames: it forgot no damage, ignored how old a buffer was, lost a
+frame that could not be drawn, and said PRESENTED for commits that no frame had shown.
+
+- **A frame's name is its refresh.** `end_frame` gets the refresh the frame is meant for, and for
+  one display each is later than the one before. The host gives that value back as `shown` when
+  the frame is on the glass. A separate frame number was considered: it says the same thing and
+  must then be carried beside the time.
+- **A frame covers all that was applied before it was composed.** Each display has the damage it
+  still owes. A composed frame takes all of it; a frame that fails, or finds no buffer, takes
+  nothing, and the display asks the pacer for the next refresh by itself.
+- **Older buffers.** The damage of the last 3 frames is kept for each display. A buffer of age n is
+  drawn with what is owed and the damage of the n - 1 frames after it. Age 0, one that reaches
+  further back, or no memory for the list, means the whole display.
+- **Each commit is in one of three states**, by the main display. It changed something there: it
+  waits for a frame. A frame took it: it waits for `shown` to reach that frame. It changed nothing
+  there: it waits for the first refresh after it. PRESENTED carries the time of the refresh that
+  ended the wait. The states are independent, so one commit never holds up another.
+- **The host must report refreshes while any commit waits**, so `wants_vsync` is true for the main
+  display then, and for any display that has something to draw.
+- **When the main display changes**, frames of the old one are not waited for: their commits wait
+  for a frame of the new one. With no display all are PRESENTED at once.
+- **The pointer** is drawn from where it is now; the server remembers the place it last made dirty,
+  so moving, changing and hiding it are one step: the old place and the new one are owed.
+
+*Riskiest assumption first.* That a host always reports a frame it accepted. If the display fails
+for good, commits stay unpaid and the client's 1025th is refused; the host must then take the
+display away, which pays them.
+
+### ADR-593 — Window server: what waits for a client lies in what it is about
+
+Answers and notices were copies in a ring of 1024. A stopped client's ring filled with old
+notices, and one that was replaced left a hole that was sent as bytes nobody had written.
+
+*Decision.* What waits is a list, and its links lie in the thing it is about: the window has the
+place for its one VISIBILITY, the surface for its one SURFACE_RELEASED, the commit for its one
+PRESENTED, the client for its one DISPLAYS_CHANGED, and each request brings its answer. So a
+notice needs no memory when it is made and cannot fail, a newer one replaces the older by moving
+to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
+when they are sent. Events stay in the router's queue until then; only one that `send` refused is
+kept beside it. The memory of an answer is taken before the request does anything; each
+connection has one spare answer for a request that finds no memory for its own, and when that is
+under way too the connection is ended.
+
+A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
+The client half is built the same way, so losing the connection, which must tell the program of
+every key, button, surface and commit under way, needs no memory at all.
+
+The server calls `send` by itself at the end of every call that made something to send, until it
+says WS_SEND_FULL. Then only `ws_server_writable` starts it again.
+
+### ADR-594 — Window server: the client half keeps two states of its windows
+
+The client kept what the program asked for, what was sent, and a list of changes, and mended one
+from another after a loss or a refusal. Destroyed windows came back and changes were lost.
+
+*Decision.* It keeps two states of the same shape: what all commits sent so far make, and what the
+waiting changes make of that. Every change runs through one function, on the second state at once
+and on the first when it is committed.
+
+- After a refused commit it sends the first state again; after a loss the second becomes the first
+  and is sent when the server is back. Nothing else is remembered of what was sent.
+- Changes made before READY are part of the restore. The header said so of the time offline and
+  the opposite of the time after `ws_client_connected`; one rule for both is simpler, and a
+  program cannot tell the difference.
+- A surface is in use while a waiting change, a commit without its answer, an accepted commit
+  without its release, the state that would be restored, or the cursor shows it. It is reported
+  released once, when the last of these ends, and can then be shown again. Its memory is let go
+  only when the program removes it or the server refuses it.
+- Of the key window, the cursor and the activity one message each is under way; a newer wish waits
+  for its answer and replaces the wish before it. That bounds them without refusing the program.
+- Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
+  transport gives it again later; so the server's queue fills, and joins what may be joined.
+
+### ADR-595 — Window server: a program has a share of see-through drawing in each frame
+
+A pixel under an opaque layer costs nothing, so opaque windows cost at most the display. A
+see-through layer hides nothing: every one is blended, and 4096 windows of the display's size, all
+showing one surface of a single pixel, took the server 21 s for each frame. Nobody else's window
+moved in that time.
+
+Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
+picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
+ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
+clock, and the picture would depend on the machine. (d) A share, counted in what the drawing takes.
+Chosen.
+
+- In one frame of a display the layers of one program that are not opaque, shadows too, take at
+  most 16 times what one window of the display's size takes that shows a surface of as many pixels.
+  They are counted from its front window back. Contents that
+  would go past that are not drawn, and neither is their shadow. When only the shadow would go
+  past it, only the shadow is left out. Smaller ones behind may still be drawn.
+- Only what is drawn counts: the part on the display, no window that is wholly covered, and none
+  with opacity 0. An
+  ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
+  display lie over each other before one is missing, and it is the one at the back.
+- To count the points alone is not enough: 427 windows of 64 by 2112 points, all showing one surface
+  of 16384 by 8192, have fewer points than the share and took 1.6 s a frame, because each pixel is
+  read from memory of its own. `ws_layer_cost` counts the pixels, the rows, and the cache lines that
+  are read; its numbers are measured and fixed, so the picture depends on no machine. The same
+  windows now take 0.09 s, and the back ones are missing. A stretched pixel counts twice: a program
+  that knows nothing of scale 2 has room for about 9 windows of the whole display, not 16.
+- The share is the program's, over all its connections, and no other program's changes with it.
+- What is missing can change far from the damage. The server remembers it for each window and
+  display, and where it changes, the window's place is drawn again. A pointer that moves over
+  windows of which some are missing costs what it touches, 0.09 ms where a whole frame takes 313.
+- A program inside its share can still make a frame take about 0.3 s: 1710x1112 at scale 2,
+  16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
+  that long on one processor. A smaller share would cut honest windows, so only a GPU or more
+  threads shorten it. Until then the picture stands still that long when all of it changes, and
+  input does not: every few ms the server stops for a moment and the host may hand on what has come
+  (`during_frame`). The longest wait we measured is 16 ms, with 32760 windows of eight programs: to
+  find what is seen of them is one step. Nothing but input may come then, and the server refuses it.
+- The program is not told. The window is there for input, and its visibility says what it did.
+
+*Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
+allows a higher number at this one place. Several processes together have several shares, as with
+the connections of ADR-591.
+
+### ADR-596 — Window server: what covers what is found row by row, and once a frame
+
+The compositor and the scene kept a list of the uncovered rectangles and cut each opaque window
+out of it. The list grows with the square of the windows, so past 1024 pieces both gave up: the
+scene let windows further back cover nothing, and the compositor painted every layer over the
+last. That was the way round ADR-595: 68 opaque lines of one point in front of 4000 opaque windows
+of the display's size, all of one program, took 76 s for one frame. And because the scene looked
+at every commit, 60 such lines before 4000 tiny windows made every commit of every other program
+take 34 ms instead of 0.4.
+
+Options. (a) Count opaque windows in the share, too. Rejected: a desktop has many, and nearly all
+of them cost nothing. (b) Stop at the frontmost opaque window that covers the clip. Rejected: many
+that are all but as large as the display get past it. (c) A depth value for each pixel. Rejected:
+every layer is still met at every pixel, which is what took the 76 s. (d) A sweep. Chosen.
+
+- `ws_cover` goes down the rows. In each band of rows in which no layer begins or ends it goes
+  through the layers front to back and gives each covering one the columns that are still open. It
+  stops when none is. A column is given once, so the work is at most rows times layers, plus the
+  pixels.
+- An opaque pixel is stored once, whatever the flags, sizes and number of the windows. So a frame
+  paints at most the display and each program's share.
+- The compositor still makes the list of pieces first, which is as fast as before for windows as
+  people have them, and changes to the sweep at its limits. Both give the same pixels.
+- The scene finds what is seen with the sweep alone. The answer is exact now: nothing is called
+  visible because cover was too complex.
+- It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
+  it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later. It is
+  not drawn as if all were visible: hidden windows would then use up the share of seen ones.
+
+*Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
+1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several
+programs with 4096 windows each add up; a limit for all of them together would be the next step if
+that is ever seen.
+
+### ADR-620 — A vendored file without a licence notice needs a licence file or a review
+
+**Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the
+prohibited ones. It says nothing about a file that has none, and a file without a grant may
+not be safe to copy. `Tools/ci/check-licence-notices.sh` closes that gap in about three
+seconds, over every tree of VENDORS that is in the repository:
+
+- *Notice.* A source file without a licence notice is accepted when its tree has a licence
+  file at the root. In the 19 trees without one, a line of `Tools/ci/licence-notices.txt`
+  must name the file, or its directory and the number of such files.
+- *A licence file further down* covers nothing by itself. A line says that it was read and
+  which directory it covers.
+- *Wording.* A file that calls itself confidential, proprietary or an unpublished work, or
+  that limits its use to an agreement, needs a reviewed line even under a licence file and
+  even beside a notice. The line pins the file's sha256.
+- *Old and new notice in one file.* NeXT's sentence "The NEXTSTEP Software License Agreement
+  specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
+  owns what NeXT owned and published the file under the later notice.
+- A line pins what was read: the licence file, or the files it accepts, by sha256. A file
+  that is added, changed or removed fails the gate. Only a `licence` line lets files be
+  added, below the directory that its licence file covers.
+- A source file is known by its extension, in either case, or by `#!` when it has none.
+- *CMU and OSF.* Twenty files of xnu's build say "The CMU software License Agreement
+  specifies the terms and conditions for use and redistribution", and
+  `osfmk/conf/copyright.osf` is a notice of the OSF Research Institute for research and
+  internal use. xnu has Apple's licence at its root, CMU's later free grant is in
+  `osfmk/conf/copyright.cmu`, and the owner decided to keep xnu as Apple publishes it. Each
+  of the files has a reviewed line.
+- *Baseline.* 1,183 files without a notice were in 16 of those trees before the gate. The
+  owner decided to keep them, with Apple's own publication of the projects and their use in
+  other products as the reason. `Tools/ci/licence-baseline.txt` names each of them by tree.
+  That is a decision and not a finding: most are probably covered by the licence of their
+  project, and nothing in them says so. The baseline does not cover wording.
+
+A notice is recognised by the words that grant something. A copyright line, "All rights
+reserved" and the name of a licence in `VENDORS` are not a grant.
+
+*Risk.* The words are a list, and a notice in other words is reported although it is good;
+that costs a review, not a mistake. Limiting words that are not on the list are missed, and
+so is a sentence that denies a licence it names. Archives are not unpacked. A root licence file covers files that say "All rights
+reserved" and nothing else, because Apple put it there for the project; what such a file is
+used for is still a decision of its own.
+
+*Alternative considered.* The number of files without a notice for each tree. It is one line
+a tree, and nobody would read the files.
+
+### ADR-621 — 159 files with terms we cannot meet are removed
+
+**Accepted.** The first run of the licence notice gate found 109 files whose own text limits
+their use. They and the files that came with them, 159 in all, are pruned.
+
+- *FEE, 150 files* (`Security/OSX/libsecurity_cryptkit/lib` and its copy
+  `OSX/include/security_cryptkit`). Use is subject to a signed evaluation agreement, and the
+  README puts the accompanying files under it as well. Four files in each directory carry the
+  APSL notice and stay: `CryptKitDER` and `HmacSha1Legacy`.
+- *Seven profiles* in the tests of `si-27-cms-parse`: "Apple Confidential Profile. Do not
+  distribute." When that test runs here, it gets samples of our own.
+- *`adv_cmds/cap_mkdb/cap_mkdb.c`*: its licence is a reference to the NEXTSTEP Software
+  License Agreement. FreeBSD has the command, if it is needed.
+- *`xnu/tools/lldbmacros/sysregdoc/AArch64-esr_el1.xml`*: a text of Arm, to be passed on only
+  under an agreement with Arm. The debugger macros install it, so a patch takes it out, and
+  `decode_sysreg` says that it has no description of the register.
+
+The CSP of Security (`libsecurity_apple_csp`) uses FEE only where `CRYPTKIT_CSP_ENABLE` is
+defined: `AppleCSP`, `MacContext`, `deriveKey`, `miscAlgFactory`, the `FEE*` files and
+`cryptkitcsp` were read for it, and `libsecurity_sd_cspdl` and `libsecurity_apple_cspdl` have
+their use inside `#if 0`. A later build leaves the switch off. That has a cost: ECDSA and ECDH
+of the CSP are inside the switch as well, so a build of the CSP has to take them from
+corecrypto's public interface or do without. The history of the repository still holds the
+files.
+
+`OSX/libsecurity_comcryption` was looked at and stays. The README of the CSP lists Apple
+Secure Compression among the algorithms that are not published, but its files are here and
+`comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
+`OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
+not compile by themselves.
+
+### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security's certificate, policy, trust and key files call corecrypto by names that no public header
+declares. The argument order, the units and the meaning of NULL can be seen only in the published callers.
+The old list in the spec had eight missing names; it did not look at the key files closely.
+
+*Decision.*
+
+1. A name is added when a file of S1 to S3 or S7 calls it, in the shape that file calls it. The
+   [table in the spec](spec/Security.md#cryptography) lists all of them.
+2. The suite `libcc_kext_security` compiles the published files, unedited, against our headers. A corecrypto
+   name that we lack or an argument that does not fit fails it. For every file it also names what else, not
+   corecrypto, still stops it.
+3. What has no public specification is absent and listed: the compact form of the RFC 6637 wrap.
+
+*Consequences.* A new Security release that calls a new name fails the test, not the image build.
+
+*Alternatives considered.* All of corecrypto's DER interface at once, because the keychain (S9) uses more of
+it: names without a caller cannot be checked against one.
+
+*Riskiest assumption first.* That a caller shows enough of a function. Where it does not, the Mac decides
+(R150 to R153).
+
+### ADR-641 — ccder: strict DER, and NULL carries an error through a chain of calls
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The callers nest encoders and hand the result of one decoder to the next without a test in
+between. `SecSignatureVerificationSupport.c` checks once, at the end.
+
+*Decision.*
+
+1. A decoder that gets NULL returns NULL. Encoders write backwards from `der_end`; one that gets NULL for
+   `der_end`, or has no room, returns NULL.
+2. The rules are those of X.690 section 10: shortest length, no indefinite length, shortest tag number,
+   shortest INTEGER. A length is compared with the bytes left before a pointer moves. A negative INTEGER is
+   not a number for these callers and is refused.
+3. A length may have as many bytes as a `size_t`. `cck_der`, the kernel's codec, keeps its limit of four.
+   Both read tag and length with the same code.
+4. `ccder_tag` stays an unsigned long, as `der_vm.h` needs it: class and constructed bit on top, number below.
+
+*Consequences.* The published repair of old ECDSA signatures works as its authors meant it: the strict
+reader refuses such a signature and their own lenient one takes over.
+
+*Alternatives considered.* A lenient reader, for old certificates: leniency belongs where it is decided,
+in Security, not in the crypto library.
+
+*Riskiest assumption first.* That no caller depends on a lenient length. The suite runs the published repair
+function on both kinds of signature.
+
+### ADR-642 — EC private keys as SEC 1 has them, and the two wrong curve identifiers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` reads RFC 5915 keys in two steps: which curve, then the key. It also accepts
+`06 04 2B 84 00 22` and `… 23` for P-384 and P-521. These bytes are wrong (`81 04` became `84`); an old
+libDER wrote them, and the published file says so.
+
+*Decision.*
+
+1. `ccec_der_import_priv_keytype` gives the identifier inside the caller's buffer, or NULL when the key has
+   none, and the length of the private number. It checks the whole structure.
+2. `ccec_der_import_priv` takes a key only when all its parts agree: version 1, a private number of exactly
+   the length of the curve's order and in range, an identifier (if there is one) of this curve, and a public
+   point (if there is one) that belongs to the number. Without a public point it computes it. Nothing may
+   follow, inside or after the SEQUENCE.
+3. The two wrong identifiers are accepted for their curves, here only. Nothing writes them.
+4. Curves by explicit parameters are refused, always.
+
+*Consequences.* A P-256 key labelled as secp256k1 is refused, although the published caller falls back to the
+length when it does not know the identifier.
+
+*Alternatives considered.* Numbers with their leading zeros cut off, which old programs wrote: SEC 1 C.4
+fixes the length. R152 asks what macOS does.
+
+*Riskiest assumption first.* That the strict length refuses no key that people have.
+
+### ADR-643 — Key wrapping for OpenPGP follows RFC 6637, without the compact form
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` wraps a session key for a P-256 or P-521 key. SOS, which is not planned, uses the
+same functions with the flag for "compact keys". No public text describes what that flag does to the format.
+
+*Decision.*
+
+1. The format of RFC 6637 section 8 and the key derivation of section 7, with SHA-256 and AES-128 or with
+   SHA-512 and AES-256. The plain text is padded to the next multiple of eight.
+2. Any flag gives the size 0 and an error. `CCEC_RFC6637_COMPACT_KEYS` is not declared.
+3. Unwrapping checks the length, the point, the integrity value of RFC 3394, the padding and the checksum
+   and gives one error for all of them. Nothing is written before the last check.
+
+*Consequences.* A message made here can be read by other OpenPGP programs and the reverse.
+
+*Alternatives considered.* Padding to 40 bytes, which section 8 allows: it hides the length of the key but
+is not required, and a reader accepts both. R151 shows what macOS writes.
+
+*Riskiest assumption first.* The amount of padding on macOS.
+
+### ADR-644 — RSA padding as separate steps
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecKeyAdaptors.m` pads, calls the raw operation of whatever key it has, and removes the padding.
+The raw operation may belong to a smart card. Our RSA did both in one call.
+
+*Decision.*
+
+1. The nine functions work on one block. Signature blocks are bytes; encryption blocks are limbs, because the
+   published caller hands them straight to the raw operation.
+2. There is one implementation: the existing calls `ccrsa_sign_*`, `ccrsa_verify_*`, `ccrsa_encrypt_*` and
+   `ccrsa_decrypt_*` are built from the same steps.
+3. Verifying builds the block that must be there and compares all of it. No parser means no Bleichenbacher
+   forgery with a small exponent.
+4. Removing the padding of an encryption looks at every byte and branches once, on the answer.
+5. An encoder takes a digest of another length than the hash's own, because macOS signs one (R75,
+   `sign-digest-too-short`, `sign-pss-digest-too-short`). The one-step calls keep refusing it.
+
+*Consequences.* SHA-1, SHA-2, SHA-3 and MD5 all go through the same code; the condition of ADR-525 is met.
+
+*Alternatives considered.* Patches in `SecKeyAdaptors.m` to call the one-step functions: a smart card key
+has no one-step function.
+
+*Riskiest assumption first.* The PSS block when the modulus has 8 k + 1 bits: the caller's buffer is as long
+as the modulus, so the block starts with a zero byte there. Tested with such keys.
+
+### ADR-645 — A PKCS #1 v1.5 ciphertext that is wrong decrypts to a wrong message, not to an error
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* An error that only bad padding causes is the oracle of Bleichenbacher's attack. The published
+caller asks for `ccrsa_eme_pkcs1v15_decode_safe` with the private key, "to generate random dummy responses".
+
+*Decision.* The function does what draft-irtf-cfrg-rsa-guidance describes and OpenSSL 3.2 and later do: a
+message computed from the private exponent and the ciphertext replaces the wrong one, the same each time, with a
+length that is also computed. It takes the same time as a good one. `ccrsa_eme_pkcs1v15_decode`, for keys that
+are not in memory, gives one error for every fault.
+
+*Consequences.* Whoever decrypts with PKCS #1 v1.5 must check the message by other means. That is what the
+caller's comment asks for.
+
+*Alternatives considered.* A new random message each time: decrypting twice shows that it is not real.
+
+*Riskiest assumption first.* That macOS computes the same message. It need not; R150 asks.
+
+### ADR-646 — RSA up to 8192 bits outside the kernel, and no fixed buffers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecRSAKey.c` allows 8192 bits. `libcc_kext` had 4096 and gave every key the stack of the longest.
+The kernel verifies signatures of up to `RSA_MAX_KEY_BITSIZE`, 4096 bits, on a small stack. Nothing in this
+library may call `malloc`.
+
+*Decision.*
+
+1. Every buffer of the RSA and `cczp` code is as long as the key it is for. The longest key no longer costs
+   the others anything, also in the kernel.
+2. The limit depends on the build: 8192 bits, and 4096 with `KERNEL` defined.
+3. `libcc_kext_stack` measures the stack that every RSA operation uses, for each size, and fails above a
+   listed bound. The bound for 8192 bits is 64 KB; the smallest thread macOS makes has 512 KB.
+4. The arithmetic stays the same: Montgomery products with constant-time windows.
+
+*Consequences.* The caller's context for 8192 bits is about 9 KB and belongs to the caller, as before.
+
+*Alternatives considered.* (a) `malloc` for large keys in user space: a second path to test and wipe, and a
+new way to fail. (b) 8192 bits in the kernel: nothing there has such a key.
+
+*Riskiest assumption first.* That variable-length buffers are bounded: every length is checked against the
+limit before the buffer exists.
+
+### ADR-647 — Error numbers that people can see are those of macOS
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security puts corecrypto's error number into the text of its errors. The Mac run shows five:
+-7 for a parameter or a malformed signature or point, -69 for a wrong GCM tag, -23 for a message too long
+for the key, -27 for a decryption with wrong padding, -1 for two keys of different curves.
+
+*Decision.* The constants get these values. Callers compare with names, never with numbers. A number that
+was not seen stays ours.
+
+*Consequences.* `CCERR_PARAMETER` moves from -1 to -7; every unit is compiled again, nothing stores one.
+
+*Alternatives considered.* Keep ours: the text of an error would differ for no reason.
+
+*Riskiest assumption first.* That nothing compares with a bare -1. One caller does: CommonCrypto's
+`CCCryptorGCMFinal` took -1 alone for an error, so -7 for a tag length above 16 became success without a tag.
+Patch 0013 keeps the error; R154 asks what macOS does. The kernel's callers and Security's files of S1 to S3
+and S7 have no such comparison.
+
+*Bare -1 in our own units.* It now reads as `CCERR_KEY_MISMATCH`. GCM, ChaCha20 and ChaCha20-Poly1305, whose
+numbers CommonCrypto turns into its own, name them: `CCERR_PARAMETER`, `CCERR_CALL_SEQUENCE`, `CCERR_INTEGRITY`.
+A GCM call before its IV is therefore `kCCUnspecifiedError`, no longer `kCCParamError`. The other units keep
+-1 where callers only ask whether a call failed. `ckg.c` is one of them: its interface is ours, and
+CommonCrypto's caller is not built.
+
+### ADR-648 — RSA key pairs from 512 bits, and with an odd length
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The data protection path of macOS makes keys of 512 and 2047 bits (R75, `random-key`), and
+`SecRSAKey.c` allows 512 to 8192. FIPS 186-5 starts at 2048 and has even lengths only.
+
+*Decision.* `ccrsa_generate_fips186_key` makes any length from 512 to the limit. For an odd one the first
+prime is one bit longer. All other rules of FIPS 186-5 A.1.3 hold for every length: the bounds of the primes,
+their distance, the number of candidates and the size of the exponents.
+
+*Consequences.* A short key is as weak as it is short. Policy belongs to the caller, as on macOS.
+
+*Alternatives considered.* Refuse what FIPS does not know: programs that make such keys work on macOS.
+
+*Riskiest assumption first.* None.
+
+### ADR-680 — The kernel's crypto library uses no vector registers
+
+**Accepted (2026-12-31).**
+
+*What xnu does.* On x86_64 a system call or a page fault leaves the program's xmm, ymm and zmm
+registers in the CPU; `osfmk/i386/fpu.c` saves them when it switches to another thread. Only an
+interrupt is different: `hndl_allintrs` sets CR0.TS, so the first vector instruction traps and
+`fpnoextflt()` saves the registers. Before `init_fpu()` a vector instruction faults. xnu itself is
+compiled with `-msoft-float`; where Apple's published kernel code uses vectors on purpose
+(`bsd/dev/i386/cpu_copy_in_cksum.s`), it saves the registers on its stack and restores them. On
+arm64 the entry of every exception saves q0 to q31, and the return restores them.
+
+*What was wrong.* `libcc_kext` saves nothing. Its vector code asks `cc_cpu_has()`, which says no to
+everything in a kernel build, so the digests of signed pages were always computed by the scalar
+code. Two helpers did not ask, because every x86_64 CPU has SSE2: the XOR of CTR mode and that of
+GCM. A program that sent a datagram through IPsec with AES-GCM came back from `sendto` with other
+values in ymm0 and ymm1, left there by the kernel's encryption.
+
+*Decision.*
+
+- In a kernel build `cc_cpu_has()` keeps saying no, on both architectures, and all vector code of
+  the library asks it, SSE2 included. The scalar code is right at interrupt level, with interrupts
+  off, before `init_fpu()` and across preemption, because there is nothing to save.
+- `Tests/host/libcc_kext_kernel_vectors` builds the library with the kernel's flags and runs 17
+  algorithms between two looks at the registers. Before the change AES-CTR and both directions of
+  AES-GCM changed four of them.
+- `Tests/images/userland/vectors.c` holds known values in all vector registers across faults on
+  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. The
+  x86_64 boot has a CPU with AVX2 and the SHA extensions. In a kernel built without the mask, a
+  fault on a signed page changed ymm0 to ymm2, and `getentropy` changed all sixteen.
+
+*Alternatives considered.* Saving and restoring around the vector code, as Apple's checksum does: it
+needs a check that the FPU is up and that the CR0.TS trap is allowed where the caller is, and a save
+area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes before its allocator
+is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
+measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
+the above, and is speed too.
 
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 

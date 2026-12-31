@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# A generate step that stages a directory runs again for every change below it.
+name   = "generate-dir"
+kind   = "script"
+run    = "bash run.sh"
+expect = "generate-dir: 7 changes staged, 8 rebuilds idle"

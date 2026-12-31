@@ -443,6 +443,9 @@ static void probe_strings(void)
               [NSString stringWithFormat:@"%@ %d %d", NSStringFromRange([string rangeOfString:@""]),
                                          [string hasPrefix:@""], [string containsString:@""]];
         });
+        child("string-empty-suffix", names[i], ^{
+          return [NSString stringWithFormat:@"%d", [string hasSuffix:@""]];
+        });
     }
     child("string-bounds", "replace", ^{
       NSMutableString *const mutable = [NSMutableString stringWithString:@"abc"];
@@ -515,6 +518,9 @@ static void probe_marks(void)
     });
     child("mark", "utf16-none", ^{
       return decoded("\x2d\x4e", 2, NSUTF16StringEncoding);
+    });
+    child("mark", "utf16-half", ^{
+      return decoded("a", 1, NSUTF16StringEncoding);
     });
     child("mark", "utf16-given-order", ^{
       return decoded("\xff\xfe\x2d\x4e", 4, NSUTF16LittleEndianStringEncoding);

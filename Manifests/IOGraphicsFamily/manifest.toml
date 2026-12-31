@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOGraphicsFamily.kext: framebuffers, displays and the display wrangler (ADR-610).
+# Kernel/families.sh builds it in the gates' xnu step; forge does not build kexts, so
+# state stays incomplete and sources empty, as for xnu (ADR-69).
+name    = "IOGraphicsFamily"
+layer   = "kernel"
+license = "APSL-1.1 AND APSL-2.0"
+state   = "incomplete"
+kind    = "kext"
+sources = []

@@ -13,7 +13,7 @@
  * Operands are n limbs and below the modulus, results too, and a result may be
  * any of the operands. Time and memory accesses depend on lengths alone. No
  * function allocates; each uses stack for the size it is given, up to
- * CCZP_MAX_N limbs.
+ * CCZP_MAX_N limbs, and refuses or never sees more.
  */
 
 #ifndef _CORECRYPTO_CCZP_H_
@@ -22,8 +22,13 @@
 #include <corecrypto/cc.h>
 #include <corecrypto/ccn.h>
 
-/* 4096 bits, the widest modulus the functions below take. */
+/* The widest modulus the functions below take: 8192 bits, and in the kernel,
+   which has small stacks and no longer key, 4096 (ADR-646). */
+#if defined(KERNEL) || defined(__KERNEL__)
 #define CCZP_MAX_N ((cc_size)64)
+#else
+#define CCZP_MAX_N ((cc_size)128)
+#endif
 #define CCZP_MAX_MODULUS_BYTES ccn_sizeof_n(CCZP_MAX_N)
 
 struct cczp {
@@ -84,7 +89,7 @@ int cczp_inv(cczp_const_t zp, cc_unit *r, const cc_unit *a);
 /* r = a^e mod p for an exponent of ebits bits. */
 void cczp_power(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits, const cc_unit *e);
 
-/* r = a mod p for an a of any length. */
+/* r = a mod p for an a of up to 2 CCZP_MAX_N limbs. */
 int cczp_modn(cczp_const_t zp, cc_unit *r, cc_size na, const cc_unit *a);
 
 #endif /* _CORECRYPTO_CCZP_H_ */

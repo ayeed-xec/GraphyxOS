@@ -66,22 +66,37 @@ static int read_number(cc_size n, cc_unit *r, size_t len, const uint8_t *bytes)
 int ccrsa_make_pub(ccrsa_pub_ctx_t pubk, size_t e_nbytes, const uint8_t *e, size_t m_nbytes,
                    const uint8_t *m)
 {
-    cc_unit mu[CCZP_MAX_N];
-    cc_unit eu[CCZP_MAX_N];
+    cc_size room;
 
-    if (pubk == NULL || read_number(CCZP_MAX_N, mu, m_nbytes, m) != CCERR_OK ||
-        read_number(CCZP_MAX_N, eu, e_nbytes, e) != CCERR_OK) {
+    if (pubk == NULL || ccrsa_ctx_n(pubk) == 0) {
         return CCERR_PARAMETER;
     }
-    return ccrsa_set_pub(pubk, CCZP_MAX_N, mu, CCZP_MAX_N, eu);
+    room = ccrsa_ctx_n(pubk) < CCZP_MAX_N ? ccrsa_ctx_n(pubk) : CCZP_MAX_N;
+    {
+        ccn_ws_decl(2 * room, mu);
+        cc_unit *eu = mu + room;
+
+        if (read_number(room, mu, m_nbytes, m) != CCERR_OK ||
+            read_number(room, eu, e_nbytes, e) != CCERR_OK) {
+            return CCERR_PARAMETER;
+        }
+        return ccrsa_set_pub(pubk, room, mu, room, eu);
+    }
 }
 
 int ccrsa_pub_crypt(ccrsa_pub_ctx_t pubk, cc_unit *out, const cc_unit *in)
 {
     const cczp_const_t zm = ccrsa_ctx_zm(pubk);
     const cc_size n = cczp_n(zm);
+    int order;
 
-    if (!fits(n) || ccn_cmp(n, in, cczp_prime(zm)) >= 0) {
+    if (!fits(n)) {
+        return CCERR_PARAMETER;
+    }
+    /* What is encrypted may be a secret; that it is below the modulus is not. */
+    order = ccn_cmp(n, in, cczp_prime(zm));
+    cc_declassify(sizeof(order), &order);
+    if (order >= 0) {
         return CCERR_PARAMETER;
     }
     {
@@ -91,7 +106,6 @@ int ccrsa_pub_crypt(ccrsa_pub_ctx_t pubk, cc_unit *out, const cc_unit *in)
         cczp_to_mont(zm, x, in, ws);
         cczp_pow_vartime(zm, x, x, ccn_bitsof_n(n), ccrsa_ctx_e(pubk), ws);
         cczp_from_mont(zm, out, x, ws);
-        /* What is encrypted may be a secret. */
         ccn_clear(n + CCZP_POW_VARTIME_WS(n), ws);
     }
     return CCERR_OK;
@@ -310,9 +324,6 @@ static int primes_are_prime(ccrsa_full_ctx_t fk)
 int ccrsa_make_priv(ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e, size_t p_nbytes,
                     const uint8_t *p, size_t q_nbytes, const uint8_t *q)
 {
-    cc_unit eu[CCZP_MAX_N];
-    cc_unit pu[ccrsa_prime_n_(CCZP_MAX_N)];
-    cc_unit qu[ccrsa_prime_n_(CCZP_MAX_N)];
     cc_size room;
     cc_size h;
     int status = CCERR_PARAMETER;
@@ -322,18 +333,25 @@ int ccrsa_make_priv(ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e, size
     }
     room = ccrsa_ctx_n(fk);
     h = ccrsa_prime_n_(room);
-    if (read_number(CCZP_MAX_N, eu, e_nbytes, e) == CCERR_OK &&
-        read_number(h, pu, p_nbytes, p) == CCERR_OK &&
-        read_number(h, qu, q_nbytes, q) == CCERR_OK) {
-        status = ccrsa_set_priv(fk, h, pu, qu, CCZP_MAX_N, eu, 0, NULL, 0, NULL);
-        if (status == CCERR_OK && !primes_are_prime(fk)) {
-            cc_clear(ccrsa_full_ctx_size(ccn_sizeof_n(room)), fk);
-            ccrsa_ctx_n(fk) = room;
-            status = CCERR_PARAMETER;
+    {
+        const cc_size total = room + 2 * h;
+        ccn_ws_decl(total, ws);
+        cc_unit *eu = ws;
+        cc_unit *pu = eu + room;
+        cc_unit *qu = pu + h;
+
+        if (read_number(room, eu, e_nbytes, e) == CCERR_OK &&
+            read_number(h, pu, p_nbytes, p) == CCERR_OK &&
+            read_number(h, qu, q_nbytes, q) == CCERR_OK) {
+            status = ccrsa_set_priv(fk, h, pu, qu, room, eu, 0, NULL, 0, NULL);
+            if (status == CCERR_OK && !primes_are_prime(fk)) {
+                cc_clear(ccrsa_full_ctx_size(ccn_sizeof_n(room)), fk);
+                ccrsa_ctx_n(fk) = room;
+                status = CCERR_PARAMETER;
+            }
         }
+        ccn_clear(total, ws);
     }
-    cc_clear(sizeof(pu), pu);
-    cc_clear(sizeof(qu), qu);
     return status;
 }
 
@@ -406,31 +424,82 @@ static int find_primes(cczp_const_t zm, cc_size nk, cc_unit *k, cc_unit *p, stru
             ccn_gcd(n, p, root, cczp_prime(zm), scratch);
             return CCERR_OK;
         }
+        /* e d - 1 is a multiple of the order of every x, so the last square is 1.
+           If it is not, d is of another key, and every further try would only take
+           time: at 8192 bits half a minute for a file that is refused anyway. Of a
+           small modulus x may have a factor, and then another x is needed. */
+        if (cczp_bitlen(zm) >= 256) {
+            cc_unit other = (cc_unit)(ccn_cmp(n, x, one) != 0);
+
+            cc_declassify(sizeof(other), &other);
+            if (other != 0) {
+                return CCERR_PARAMETER;
+            }
+        }
     }
     return CCERR_PARAMETER;
+}
+
+/* p and q, each `room` long, of the modulus m that fk has already and of e, d.
+   What this takes is given back before the key is made of them. */
+static int recover_primes(ccrsa_full_ctx_t fk, cc_size room, const cc_unit *m, const cc_unit *e,
+                          const cc_unit *d, cc_unit *p, cc_unit *q, struct ccrng_state *rng)
+{
+    const cc_size n = ccrsa_ctx_n(fk);
+    /* e d; and the functions called. */
+    const cc_size scratch = 5 * room + CCZP_POW_WS(room);
+    ccn_ws_decl(2 * room + scratch, ws);
+    cc_unit *k = ws + scratch;
+    int status;
+
+    ccn_mul(room, k, e, room, d);
+    status = find_primes(ccrsa_ctx_zm(fk), 2 * room, k, p, rng, ws);
+    if (status == CCERR_OK) {
+        const cc_size h = ccrsa_prime_n_(room);
+        size_t bits[2] = {ccn_bitlen(n, p), 0};
+
+        /* Both are zero above their own limbs. */
+        ccn_seti(room - n, p + n, 0);
+        ccn_seti(room, q, 0);
+        cc_declassify(sizeof(bits), bits);
+        ccn_divmod(n, q, m, ccn_nof(bits[0]), NULL, p, ws);
+        bits[1] = ccn_bitlen(room, q);
+        cc_declassify(sizeof(bits), bits);
+        if (h > room || ccn_nof(bits[0]) > h || ccn_nof(bits[1]) > h) {
+            status = CCERR_PARAMETER;
+        }
+    }
+    ccn_clear(2 * room + scratch, ws);
+    return status;
 }
 
 int ccrsa_recover_priv(ccrsa_full_ctx_t fk, size_t m_nbytes, const uint8_t *m, size_t e_nbytes,
                        const uint8_t *e, size_t d_nbytes, const uint8_t *d, struct ccrng_state *rng)
 {
-    const cc_size room = fk == NULL ? 0 : ccrsa_ctx_n(fk);
+    const cc_size given = fk == NULL ? 0 : ccrsa_ctx_n(fk);
+    cc_size room;
     int status;
 
-    if (!fits(room)) {
+    if (!fits(given) || m == NULL) {
         return CCERR_PARAMETER;
     }
+    /* The work is for the modulus there is, not for the room. */
+    while (m_nbytes != 0 && m[0] == 0) {
+        m++;
+        m_nbytes--;
+    }
+    room = ccn_nof_size(m_nbytes);
+    if (room == 0 || room > given) {
+        return CCERR_PARAMETER;
+    }
+    ccrsa_ctx_n(fk) = room;
     {
-        /* m, e, d and p, q; e d; and the functions called. */
-        const cc_size scratch = 5 * room + CCZP_POW_WS(room);
-        const cc_size total = 7 * room + scratch;
-        ccn_ws_decl(total, ws);
-        cc_unit *mu = ws + scratch;
+        ccn_ws_decl(5 * room, ws);
+        cc_unit *mu = ws;
         cc_unit *eu = mu + room;
         cc_unit *du = eu + room;
         cc_unit *p = du + room;
         cc_unit *q = p + room;
-        cc_unit *k = q + room;
-        cc_size n;
 
         status = CCERR_PARAMETER;
         if (read_number(room, mu, m_nbytes, m) == CCERR_OK &&
@@ -439,32 +508,17 @@ int ccrsa_recover_priv(ccrsa_full_ctx_t fk, size_t m_nbytes, const uint8_t *m, s
             status = ccrsa_set_pub(ccrsa_ctx_public(fk), room, mu, room, eu);
         }
         if (status == CCERR_OK) {
-            n = ccrsa_ctx_n(fk);
-            ccn_mul(room, k, eu, room, du);
-            status = find_primes(ccrsa_ctx_zm(fk), 2 * room, k, p, rng, ws);
+            status = recover_primes(fk, room, mu, eu, du, p, q, rng);
             ccrsa_ctx_n(fk) = room;
-            if (status == CCERR_OK) {
-                const cc_size h = ccrsa_prime_n_(room);
-                size_t bits[2] = {ccn_bitlen(n, p), 0};
-
-                /* Both are zero above their own limbs. */
-                ccn_seti(room - n, p + n, 0);
-                ccn_seti(room, q, 0);
-                cc_declassify(sizeof(bits), bits);
-                ccn_divmod(n, q, mu, ccn_nof(bits[0]), NULL, p, ws);
-                bits[1] = ccn_bitlen(room, q);
-                cc_declassify(sizeof(bits), bits);
-                status = CCERR_PARAMETER;
-                if (h <= room && ccn_nof(bits[0]) <= h && ccn_nof(bits[1]) <= h) {
-                    status = ccrsa_set_priv(fk, h, p, q, room, eu, room, du, room, mu);
-                }
-            }
         }
-        ccn_clear(total, ws);
+        if (status == CCERR_OK) {
+            status = ccrsa_set_priv(fk, ccrsa_prime_n_(room), p, q, room, eu, room, du, room, mu);
+        }
+        ccn_clear(5 * room, ws);
     }
     if (status != CCERR_OK) {
-        cc_clear(ccrsa_full_ctx_size(ccn_sizeof_n(room)), fk);
-        ccrsa_ctx_n(fk) = room;
+        cc_clear(ccrsa_full_ctx_size(ccn_sizeof_n(given)), fk);
+        ccrsa_ctx_n(fk) = given;
     }
     return status;
 }

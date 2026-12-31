@@ -2,8 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * The encodings of RFC 8017 over the raw operations: EMSA-PKCS1-v1_5 and
- * EMSA-PSS for signatures, EME-PKCS1-v1_5 and EME-OAEP for encryption.
+ * The encodings of RFC 8017, one block at a time: EMSA-PKCS1-v1_5 and EMSA-PSS
+ * for signatures, EME-PKCS1-v1_5 and EME-OAEP for encryption. rsa_schemes.c puts
+ * them around the raw operations; Security does that itself.
  *
  * Verifying builds the block that has to be there and compares all of it, so
  * there is no parser to fool. Decrypting looks at every byte, carries what it
@@ -12,18 +13,12 @@
 
 #include "rsa_priv.h"
 
-#include <corecrypto/ccasn1.h>
+#include <corecrypto/cchmac.h>
 #include <corecrypto/ccmem.h>
+#include <corecrypto/ccsha2.h>
 
 #define MAX_BYTES CCRSA_MAX_MODULUS_BYTES
 #define RANDOM_TRIES 128
-
-const uint8_t CCRSA_PKCS1_FAULT_CANARY[16] = {
-    0x9d, 0x2c, 0x5f, 0xe1, 0x47, 0xb8, 0x03, 0x7a, 0xc6, 0x91, 0x5e, 0x34, 0xeb, 0x70, 0xa9, 0x1d,
-};
-const uint8_t CCRSA_PSS_FAULT_CANARY[16] = {
-    0x36, 0xe8, 0x81, 0x4b, 0xd7, 0x1f, 0xa2, 0x65, 0x5c, 0x0b, 0xf4, 0x9e, 0x23, 0xca, 0x78, 0xb1,
-};
 
 /* ---- masks -------------------------------------------------------------- */
 
@@ -40,78 +35,35 @@ static mask is_less(size_t a, size_t b)
     return 0 - ((a - b) >> (8 * sizeof(a) - 1));
 }
 
-/* ---- blocks through the raw operations ---------------------------------- */
-
-static size_t block_bytes(ccrsa_pub_ctx_t pubk)
-{
-    const cc_size n = ccrsa_ctx_n(pubk);
-
-    return n == 0 || n > CCZP_MAX_N ? 0 : ccrsa_block_size(pubk);
-}
-
-static int public_block(ccrsa_pub_ctx_t pubk, size_t k, uint8_t *out, const uint8_t *in)
-{
-    const cc_size n = ccrsa_ctx_n(pubk);
-    cc_unit x[CCZP_MAX_N];
-    int status;
-
-    (void)ccn_read_uint(n, x, k, in);
-    status = ccrsa_pub_crypt(pubk, x, x);
-    if (status == CCERR_OK) {
-        ccn_write_uint(n, x, k, out);
-    }
-    ccn_clear(n, x);
-    return status;
-}
-
-static int private_block(ccrsa_full_ctx_t fk, size_t k, uint8_t *out, const uint8_t *in)
-{
-    const cc_size n = ccrsa_ctx_n(fk);
-    cc_unit x[CCZP_MAX_N];
-    int status;
-
-    (void)ccn_read_uint(n, x, k, in);
-    status = ccrsa_priv_crypt(fk, x, x);
-    if (status != CCERR_OK) {
-        ccn_clear(n, x);
-    }
-    ccn_write_uint(n, x, k, out);
-    ccn_clear(n, x);
-    return status;
-}
-
 /* ---- signatures: PKCS #1 v1.5 ------------------------------------------- */
 
 /* 00 01 FF ... FF 00 DigestInfo, with at least eight FF. */
-static int encode_pkcs1v15(size_t k, uint8_t *em, const uint8_t *oid, size_t digest_len,
-                           const uint8_t *digest)
+int ccrsa_emsa_pkcs1v15_encode(size_t em_len, uint8_t *em, size_t digest_len, const uint8_t *digest,
+                               const uint8_t *oid)
 {
-    size_t info = digest_len;
+    size_t header = 0;
+    size_t info;
     uint8_t *p;
 
-    if (digest == NULL || digest_len == 0 || digest_len > 64) {
+    if (em == NULL || (digest == NULL && digest_len != 0) || digest_len > em_len) {
         return CCERR_PARAMETER;
     }
     if (oid != NULL) {
-        const struct ccdigest_info *di;
-
-        if (oid[0] != 0x06 || oid[1] == 0 || oid[1] > 32) {
+        /* Everything is below 128 bytes long, so every length takes one. */
+        if (oid[0] != 0x06 || oid[1] == 0 || oid[1] > 32 || digest_len > 64) {
             return CCERR_PARAMETER;
         }
-        di = ccdigest_oid_lookup(oid, (size_t)oid[1] + 2);
-        if (di != NULL && di->output_size != digest_len) {
-            return CCERR_PARAMETER;
-        }
-        info += (size_t)oid[1] + 10;
+        header = (size_t)oid[1] + 10;
     }
-    if (k < info + 11) {
+    info = header + digest_len;
+    if (em_len < info + 11) {
         return CCERR_PARAMETER;
     }
     em[0] = 0x00;
     em[1] = 0x01;
-    memset(em + 2, 0xff, k - info - 3);
-    em[k - info - 1] = 0x00;
-    p = em + k - info;
+    memset(em + 2, 0xff, em_len - info - 3);
+    em[em_len - info - 1] = 0x00;
+    p = em + em_len - info;
     if (oid != NULL) {
         const size_t oid_size = (size_t)oid[1] + 2;
 
@@ -126,90 +78,27 @@ static int encode_pkcs1v15(size_t k, uint8_t *em, const uint8_t *oid, size_t dig
         *p++ = 0x04;
         *p++ = (uint8_t)digest_len;
     }
-    memcpy(p, digest, digest_len);
+    if (digest_len != 0) {
+        memcpy(p, digest, digest_len);
+    }
     return CCERR_OK;
 }
 
-int ccrsa_sign_pkcs1v15(ccrsa_full_ctx_t fk, const uint8_t *oid, size_t digest_len,
-                        const uint8_t *digest, size_t *sig_len, uint8_t *sig)
+int ccrsa_emsa_pkcs1v15_verify(size_t em_len, const uint8_t *em, size_t digest_len,
+                               const uint8_t *digest, const uint8_t *oid)
 {
-    uint8_t em[MAX_BYTES];
-    size_t k;
-    int status;
-
-    if (fk == NULL || sig_len == NULL || sig == NULL) {
+    if (em == NULL || em_len == 0 || em_len > MAX_BYTES) {
         return CCERR_PARAMETER;
     }
-    k = block_bytes(ccrsa_ctx_public(fk));
-    if (*sig_len < k || encode_pkcs1v15(k, em, oid, digest_len, digest) != CCERR_OK) {
-        return CCERR_PARAMETER;
-    }
-    status = private_block(fk, k, sig, em);
-    if (status == CCERR_OK) {
-        *sig_len = k;
-    }
-    return status;
-}
+    {
+        rsa_block_decl(em_len, want);
+        const int status = ccrsa_emsa_pkcs1v15_encode(em_len, want, digest_len, digest, oid);
 
-/* The canary again, unless one of the bytes differs. */
-static void leave_canary(uint8_t *out, const uint8_t canary[16], size_t len, const uint8_t *a,
-                         const uint8_t *b)
-{
-    volatile uint8_t differs = 0;
-
-    if (out == NULL) {
-        return;
+        if (status != CCERR_OK) {
+            return status;
+        }
+        return cc_cmp_safe(em_len, em, want) == 0 ? CCERR_OK : CCERR_INVALID_SIGNATURE;
     }
-    for (size_t i = 0; i < len; i++) {
-        differs |= a[i] ^ b[i];
-    }
-    for (size_t i = 0; i < 16; i++) {
-        out[i] = canary[i] ^ (uint8_t)~is_zero(differs);
-    }
-}
-
-int ccrsa_verify_pkcs1v15_digest(ccrsa_pub_ctx_t pubk, const uint8_t *oid, size_t digest_len,
-                                 const uint8_t *digest, size_t sig_len, const uint8_t *sig,
-                                 uint8_t *fault_canary)
-{
-    uint8_t em[MAX_BYTES];
-    uint8_t want[MAX_BYTES];
-    size_t k;
-
-    if (fault_canary != NULL) {
-        memset(fault_canary, 0, sizeof(CCRSA_PKCS1_FAULT_CANARY));
-    }
-    if (pubk == NULL || sig == NULL) {
-        return CCERR_PARAMETER;
-    }
-    k = block_bytes(pubk);
-    if (k == 0 || sig_len != k || encode_pkcs1v15(k, want, oid, digest_len, digest) != CCERR_OK) {
-        return CCERR_PARAMETER;
-    }
-    if (public_block(pubk, k, em, sig) != CCERR_OK) {
-        return CCERR_INVALID_SIGNATURE;
-    }
-    leave_canary(fault_canary, CCRSA_PKCS1_FAULT_CANARY, k, em, want);
-    return cc_cmp_safe(k, em, want) == 0 ? CCERR_VALID_SIGNATURE : CCERR_INVALID_SIGNATURE;
-}
-
-int ccrsa_verify_pkcs1v15(ccrsa_pub_ctx_t pubk, const uint8_t *oid, size_t digest_len,
-                          const uint8_t *digest, size_t sig_len, const uint8_t *sig, bool *valid)
-{
-    uint8_t canary[sizeof(CCRSA_PKCS1_FAULT_CANARY)];
-    int status;
-
-    if (valid == NULL) {
-        return CCERR_PARAMETER;
-    }
-    *valid = false;
-    status = ccrsa_verify_pkcs1v15_digest(pubk, oid, digest_len, digest, sig_len, sig, canary);
-    if (status == CCERR_VALID_SIGNATURE &&
-        cc_cmp_safe(sizeof(canary), canary, CCRSA_PKCS1_FAULT_CANARY) != 0) {
-        status = CCERR_INVALID_SIGNATURE;
-    }
-    *valid = status == CCERR_VALID_SIGNATURE;
-    return status;
 }
 
 /* ---- MGF1 and PSS ------------------------------------------------------- */
@@ -239,124 +128,110 @@ static void mgf1_xor(const struct ccdigest_info *di, size_t seed_len, const uint
 }
 
 /* H = Hash(eight zeros, digest, salt). */
-static void pss_hash(const struct ccdigest_info *di, const uint8_t *digest, size_t salt_len,
-                     const uint8_t *salt, uint8_t *out)
+static void pss_hash(const struct ccdigest_info *di, size_t digest_len, const uint8_t *digest,
+                     size_t salt_len, const uint8_t *salt, uint8_t *out)
 {
     static const uint8_t zeros[8];
     ccdigest_di_decl(di, ctx);
 
     ccdigest_init(di, ctx);
     ccdigest_update(di, ctx, sizeof(zeros), zeros);
-    ccdigest_update(di, ctx, di->output_size, digest);
+    ccdigest_update(di, ctx, digest_len, digest);
     ccdigest_update(di, ctx, salt_len, salt);
     ccdigest_final(di, ctx, out);
     ccdigest_di_clear(di, ctx);
 }
 
-/* The length of the encoded message, which is one byte short of the modulus
-   when that has 8 k + 1 bits, or 0 when digest and salt do not fit. */
-static size_t pss_bytes(ccrsa_pub_ctx_t pubk, const struct ccdigest_info *di,
-                        const struct ccdigest_info *mgfdi, size_t digest_len, size_t salt_len)
+size_t rsa_pss_size(const struct ccdigest_info *di, const struct ccdigest_info *mgfdi,
+                    size_t salt_len, size_t em_bits)
 {
-    size_t len;
+    const size_t len = CC_BITLEN_TO_BYTELEN(em_bits);
 
-    if (block_bytes(pubk) == 0 || di == NULL || mgfdi == NULL || digest_len != di->output_size ||
-        salt_len > MAX_BYTES) {
+    if (di == NULL || mgfdi == NULL || em_bits == 0 || em_bits >= CCRSA_MAX_MODULUS_BITS ||
+        salt_len > len || len < di->output_size + salt_len + 2) {
         return 0;
     }
-    len = CC_BITLEN_TO_BYTELEN(ccrsa_pubkeylength(pubk) - 1);
-    return len < digest_len + salt_len + 2 ? 0 : len;
+    return len;
 }
 
-int ccrsa_sign_pss(ccrsa_full_ctx_t fk, const struct ccdigest_info *hashdi,
-                   const struct ccdigest_info *mgfdi, size_t salt_len, struct ccrng_state *rng,
-                   size_t digest_len, const uint8_t *digest, size_t *sig_len, uint8_t *sig)
+/* The bits of the first byte that em_bits leaves unused. */
+static uint8_t pss_unused(size_t em_len, size_t em_bits)
 {
-    uint8_t block[MAX_BYTES];
-    uint8_t *em = block;
-    uint8_t *salt;
-    size_t k;
-    size_t em_len;
-    size_t db_len;
-    int status;
+    return (uint8_t) ~(0xff >> (8 * em_len - em_bits));
+}
 
-    if (fk == NULL || digest == NULL || sig_len == NULL || sig == NULL) {
+int ccrsa_emsa_pss_encode(const struct ccdigest_info *di, const struct ccdigest_info *mgfdi,
+                          size_t salt_len, const uint8_t *salt, size_t digest_len,
+                          const uint8_t *digest, size_t em_bits, uint8_t *em)
+{
+    const size_t em_len = rsa_pss_size(di, mgfdi, salt_len, em_bits);
+    size_t db_len;
+
+    if (em_len == 0 || em == NULL || (salt == NULL && salt_len != 0) ||
+        (digest == NULL && digest_len != 0)) {
         return CCERR_PARAMETER;
     }
-    k = block_bytes(ccrsa_ctx_public(fk));
-    em_len = pss_bytes(ccrsa_ctx_public(fk), hashdi, mgfdi, digest_len, salt_len);
-    if (em_len == 0 || *sig_len < k) {
-        return CCERR_PARAMETER;
-    }
-    if (em_len < k) {
+    if (em_bits % 8 == 0) {
         *em++ = 0;
     }
-    /* em = (zeros, 01, salt) ^ MGF1(H), H, BC. */
-    db_len = em_len - digest_len - 1;
-    salt = em + db_len - salt_len;
+    /* (zeros, 01, salt) ^ MGF1(H), H, BC. */
+    db_len = em_len - di->output_size - 1;
     memset(em, 0, db_len - salt_len);
-    salt[-1] = 0x01;
-    if (salt_len != 0 && ccrng_generate(rng, salt_len, salt) != 0) {
-        cc_clear(sizeof(block), block);
-        return CCERR_INTERNAL;
+    em[db_len - salt_len - 1] = 0x01;
+    if (salt_len != 0) {
+        memcpy(em + db_len - salt_len, salt, salt_len);
     }
-    pss_hash(hashdi, digest, salt_len, salt, em + db_len);
-    mgf1_xor(mgfdi, digest_len, em + db_len, db_len, em);
-    em[0] &= (uint8_t)(0xff >> (8 * em_len - (ccrsa_pubkeylength(ccrsa_ctx_public(fk)) - 1)));
+    pss_hash(di, digest_len, digest, salt_len, em + db_len - salt_len, em + db_len);
+    mgf1_xor(mgfdi, di->output_size, em + db_len, db_len, em);
+    em[0] &= (uint8_t)~pss_unused(em_len, em_bits);
     em[em_len - 1] = 0xbc;
-    status = private_block(fk, k, sig, block);
-    if (status == CCERR_OK) {
-        *sig_len = k;
-    }
-    cc_clear(sizeof(block), block);
-    return status;
+    return CCERR_OK;
 }
 
-int ccrsa_verify_pss_digest(ccrsa_pub_ctx_t pubk, const struct ccdigest_info *di,
-                            const struct ccdigest_info *mgfdi, size_t digest_len,
-                            const uint8_t *digest, size_t sig_len, const uint8_t *sig,
-                            size_t salt_len, uint8_t *fault_canary)
+int rsa_pss_expect(const struct ccdigest_info *di, const struct ccdigest_info *mgfdi,
+                   size_t salt_len, size_t digest_len, const uint8_t *digest, size_t em_bits,
+                   uint8_t *em, uint8_t *want)
 {
-    uint8_t block[MAX_BYTES];
-    uint8_t want[MAX_BYTES];
-    uint8_t *em = block;
-    size_t k;
-    size_t em_len;
-    size_t db_len;
-    uint8_t unused_bits;
+    const size_t em_len = CC_BITLEN_TO_BYTELEN(em_bits);
+    const size_t db_len = em_len - di->output_size - 1;
+    const uint8_t unused = pss_unused(em_len, em_bits);
 
-    if (fault_canary != NULL) {
-        memset(fault_canary, 0, sizeof(CCRSA_PSS_FAULT_CANARY));
-    }
-    if (pubk == NULL || digest == NULL || sig == NULL) {
-        return CCERR_PARAMETER;
-    }
-    k = block_bytes(pubk);
-    em_len = pss_bytes(pubk, di, mgfdi, digest_len, salt_len);
-    if (em_len == 0 || sig_len != k) {
-        return CCERR_PARAMETER;
-    }
-    if (public_block(pubk, k, block, sig) != CCERR_OK) {
-        return CCERR_INVALID_SIGNATURE;
-    }
-    if (em_len < k && *em++ != 0) {
-        return CCERR_INVALID_SIGNATURE;
+    if ((em[0] & unused) != 0) {
+        return -1;
     }
     /* Unmasks the salt where it stands, then builds what belongs around it. */
-    db_len = em_len - digest_len - 1;
-    unused_bits = (uint8_t) ~(0xff >> (8 * em_len - (ccrsa_pubkeylength(pubk) - 1)));
-    if ((em[0] & unused_bits) != 0) {
-        return CCERR_INVALID_SIGNATURE;
-    }
-    mgf1_xor(mgfdi, digest_len, em + db_len, db_len, em);
-    em[0] &= (uint8_t)~unused_bits;
+    mgf1_xor(mgfdi, di->output_size, em + db_len, db_len, em);
+    em[0] &= (uint8_t)~unused;
     memset(want, 0, db_len);
     want[db_len - salt_len - 1] = 0x01;
     memcpy(want + db_len - salt_len, em + db_len - salt_len, salt_len);
-    pss_hash(di, digest, salt_len, em + db_len - salt_len, want + db_len);
+    pss_hash(di, digest_len, digest, salt_len, em + db_len - salt_len, want + db_len);
     want[em_len - 1] = 0xbc;
-    leave_canary(fault_canary, CCRSA_PSS_FAULT_CANARY, em_len, em, want);
-    return cc_cmp_safe(em_len, em, want) == 0 ? CCERR_VALID_SIGNATURE : CCERR_INVALID_SIGNATURE;
+    return 0;
+}
+
+int ccrsa_emsa_pss_decode(const struct ccdigest_info *di, const struct ccdigest_info *mgfdi,
+                          size_t salt_len, size_t digest_len, const uint8_t *digest, size_t em_bits,
+                          const uint8_t *em)
+{
+    const size_t em_len = rsa_pss_size(di, mgfdi, salt_len, em_bits);
+
+    if (em_len == 0 || em == NULL || (digest == NULL && digest_len != 0)) {
+        return CCERR_PARAMETER;
+    }
+    if (em_bits % 8 == 0 && *em++ != 0) {
+        return CCERR_INVALID_SIGNATURE;
+    }
+    {
+        rsa_block_decl(em_len, have);
+        rsa_block_decl(em_len, want);
+
+        memcpy(have, em, em_len);
+        if (rsa_pss_expect(di, mgfdi, salt_len, digest_len, digest, em_bits, have, want) != 0) {
+            return CCERR_INVALID_SIGNATURE;
+        }
+        return cc_cmp_safe(em_len, have, want) == 0 ? CCERR_OK : CCERR_INVALID_SIGNATURE;
+    }
 }
 
 /* ---- encryption --------------------------------------------------------- */
@@ -374,6 +249,7 @@ static int nonzero_bytes(struct ccrng_state *rng, size_t len, uint8_t *out)
         for (int tries = 0; out[i] == 0; tries++) {
             if (left == 0) {
                 if (tries == RANDOM_TRIES || ccrng_generate(rng, sizeof(pool), pool) != 0) {
+                    cc_clear(sizeof(pool), pool);
                     return CCERR_INTERNAL;
                 }
                 left = sizeof(pool);
@@ -385,79 +261,56 @@ static int nonzero_bytes(struct ccrng_state *rng, size_t len, uint8_t *out)
     return CCERR_OK;
 }
 
-int ccrsa_encrypt_eme_pkcs1v15(ccrsa_pub_ctx_t pubk, struct ccrng_state *rng, size_t *out_len,
-                               uint8_t *out, size_t in_len, const uint8_t *in)
+int rsa_encode_eme_pkcs1v15(struct ccrng_state *rng, size_t k, uint8_t *em, size_t in_len,
+                            const uint8_t *in)
 {
-    uint8_t em[MAX_BYTES];
-    size_t k;
     int status;
 
-    if (pubk == NULL || out_len == NULL || out == NULL || (in == NULL && in_len != 0)) {
+    if (in == NULL && in_len != 0) {
         return CCERR_PARAMETER;
     }
-    k = block_bytes(pubk);
-    if (k < 11 || in_len > k - 11 || *out_len < k) {
-        return CCERR_PARAMETER;
+    if (k < 11 || in_len > k - 11) {
+        return CCERR_RSA_MESSAGE_SIZE;
     }
     em[0] = 0x00;
     em[1] = 0x02;
     status = nonzero_bytes(rng, k - in_len - 3, em + 2);
-    if (status == CCERR_OK) {
-        em[k - in_len - 1] = 0x00;
-        if (in_len != 0) {
-            memcpy(em + k - in_len, in, in_len);
-        }
-        status = public_block(pubk, k, out, em);
+    em[k - in_len - 1] = 0x00;
+    if (status == CCERR_OK && in_len != 0) {
+        memcpy(em + k - in_len, in, in_len);
     }
-    if (status == CCERR_OK) {
-        *out_len = k;
-    }
-    cc_clear(sizeof(em), em);
     return status;
 }
 
-int ccrsa_encrypt_oaep(ccrsa_pub_ctx_t pubk, const struct ccdigest_info *di,
-                       struct ccrng_state *rng, size_t *out_len, uint8_t *out, size_t in_len,
-                       const uint8_t *in, size_t label_len, const uint8_t *label)
+int rsa_encode_oaep(const struct ccdigest_info *di, struct ccrng_state *rng, size_t k, uint8_t *em,
+                    size_t in_len, const uint8_t *in, size_t label_len, const uint8_t *label)
 {
-    uint8_t em[MAX_BYTES];
-    size_t k;
-    size_t h;
-    size_t db_len;
+    const size_t h = di->output_size;
     uint8_t *seed = em + 1;
-    uint8_t *db;
-    int status;
+    uint8_t *db = seed + h;
+    size_t db_len;
 
-    if (pubk == NULL || di == NULL || out_len == NULL || out == NULL ||
-        (in == NULL && in_len != 0) || (label == NULL && label_len != 0)) {
+    if ((in == NULL && in_len != 0) || (label == NULL && label_len != 0)) {
         return CCERR_PARAMETER;
     }
-    k = block_bytes(pubk);
-    h = di->output_size;
-    if (k < 2 * h + 2 || in_len > k - 2 * h - 2 || *out_len < k) {
-        return CCERR_PARAMETER;
+    if (k < 2 * h + 2 || in_len > k - 2 * h - 2) {
+        return CCERR_RSA_MESSAGE_SIZE;
     }
     /* 00, seed ^ MGF1(db), db ^ MGF1(seed); db is (label's hash, zeros, 01, in). */
-    db = seed + h;
     db_len = k - h - 1;
     em[0] = 0x00;
-    status = ccrng_generate(rng, h, seed) == 0 ? CCERR_OK : CCERR_INTERNAL;
-    if (status == CCERR_OK) {
-        ccdigest(di, label_len, label, db);
-        memset(db + h, 0, db_len - h - in_len - 1);
-        db[db_len - in_len - 1] = 0x01;
-        if (in_len != 0) {
-            memcpy(db + db_len - in_len, in, in_len);
-        }
-        mgf1_xor(di, h, seed, db_len, db);
-        mgf1_xor(di, db_len, db, h, seed);
-        status = public_block(pubk, k, out, em);
+    if (ccrng_generate(rng, h, seed) != 0) {
+        return CCERR_INTERNAL;
     }
-    if (status == CCERR_OK) {
-        *out_len = k;
+    ccdigest(di, label_len, label, db);
+    memset(db + h, 0, db_len - h - in_len - 1);
+    db[db_len - in_len - 1] = 0x01;
+    if (in_len != 0) {
+        memcpy(db + db_len - in_len, in, in_len);
     }
-    cc_clear(sizeof(em), em);
-    return status;
+    mgf1_xor(di, h, seed, db_len, db);
+    mgf1_xor(di, db_len, db, h, seed);
+    return CCERR_OK;
 }
 
 /*
@@ -492,81 +345,56 @@ static int release(size_t k, uint8_t *block, size_t least, size_t start, mask go
     }
     cc_declassify(sizeof(good), &good);
     if (good == 0) {
-        return CCERR_INTEGRITY;
+        return CCERR_RSA_PADDING;
     }
     *out_len = len;
     return CCERR_OK;
 }
 
-int ccrsa_decrypt_eme_pkcs1v15(ccrsa_full_ctx_t fk, size_t *out_len, uint8_t *out, size_t in_len,
-                               const uint8_t *in)
+/* Where the message of a block of type 2 starts. When there is none, the mask
+   is 0 and the message is taken to be empty, so that every index stays in the
+   block. */
+static mask find_message(size_t k, const uint8_t *em, size_t *start)
 {
-    uint8_t em[MAX_BYTES];
-    size_t k;
-    size_t start = 0;
+    size_t at = 0;
     mask found = 0;
-    mask good;
-    int status;
+    mask good = is_zero(em[0]) & is_zero(em[1] ^ 0x02U);
 
-    if (fk == NULL || out_len == NULL || out == NULL || in == NULL) {
-        return CCERR_PARAMETER;
-    }
-    k = block_bytes(ccrsa_ctx_public(fk));
-    if (k < 11 || in_len != k) {
-        return CCERR_PARAMETER;
-    }
-    if (private_block(fk, k, em, in) != CCERR_OK) {
-        return CCERR_INTEGRITY;
-    }
-    good = is_zero(em[0]) & is_zero(em[1] ^ 0x02U);
     for (size_t i = 2; i < k; i++) {
         const mask here = is_zero(em[i]) & ~found;
 
-        start |= (i + 1) & here;
+        at |= (i + 1) & here;
         found |= here;
     }
-    /* At least eight bytes of padding. Where that is not so the message is taken
-       to be empty, so that every index below stays in the block. */
-    good &= found & ~is_less(start, 11);
-    start = (start & good) | (k & ~good);
-    status = release(k, em, 11, start, good, out_len, out);
-    cc_clear(sizeof(em), em);
-    return status;
+    good &= found & ~is_less(at, 11); /* at least eight bytes of padding */
+    *start = (at & good) | (k & ~good);
+    return good;
 }
 
-int ccrsa_decrypt_oaep(ccrsa_full_ctx_t fk, const struct ccdigest_info *di, size_t *out_len,
-                       uint8_t *out, size_t in_len, const uint8_t *in, size_t label_len,
-                       const uint8_t *label)
+int rsa_decode_eme_pkcs1v15(size_t k, uint8_t *em, size_t *out_len, uint8_t *out)
 {
-    uint8_t em[MAX_BYTES];
+    size_t start;
+    const mask good = find_message(k, em, &start);
+
+    return release(k, em, 11, start, good, out_len, out);
+}
+
+int rsa_decode_oaep(const struct ccdigest_info *di, size_t k, uint8_t *em, size_t *out_len,
+                    uint8_t *out, size_t label_len, const uint8_t *label)
+{
+    const size_t h = di->output_size;
+    const size_t least = 2 * h + 2;
     uint8_t label_hash[CCK_MAX_STATE];
-    size_t k;
-    size_t h;
     size_t start = 0;
-    size_t least;
     mask found = 0;
     mask good;
-    int status;
 
-    if (fk == NULL || di == NULL || out_len == NULL || out == NULL || in == NULL ||
-        (label == NULL && label_len != 0)) {
-        return CCERR_PARAMETER;
-    }
-    k = block_bytes(ccrsa_ctx_public(fk));
-    h = di->output_size;
-    if (k < 2 * h + 2 || in_len != k) {
-        return CCERR_PARAMETER;
-    }
-    if (private_block(fk, k, em, in) != CCERR_OK) {
-        return CCERR_INTEGRITY;
-    }
     mgf1_xor(di, k - h - 1, em + 1 + h, h, em + 1);
     mgf1_xor(di, h, em + 1, k - h - 1, em + 1 + h);
     ccdigest(di, label_len, label, label_hash);
 
     good = is_zero(em[0]);
     good &= is_zero((size_t)cc_cmp_safe(h, em + 1 + h, label_hash));
-    least = 2 * h + 2;
     for (size_t i = least - 1; i < k; i++) {
         const mask one = is_zero(em[i] ^ 0x01U) & ~found;
         const mask zero = is_zero(em[i]);
@@ -577,7 +405,214 @@ int ccrsa_decrypt_oaep(ccrsa_full_ctx_t fk, const struct ccdigest_info *di, size
     }
     good &= found;
     start = (start & good) | (k & ~good);
-    status = release(k, em, least, start, good, out_len, out);
-    cc_clear(sizeof(em), em);
-    return status;
+    return release(k, em, least, start, good, out_len, out);
+}
+
+/* ---- the same on limbs, for whoever does the raw operation -------------- */
+
+/* A block of r_size bytes out of its limbs, as long as nothing is above it. */
+static int block_from_limbs(size_t r_size, uint8_t *em, const cc_unit *s)
+{
+    const cc_size n = ccn_nof_size(r_size);
+    const size_t top_bits = 8 * (r_size % sizeof(cc_unit));
+    cc_unit above = top_bits == 0 ? 0 : s[n - 1] >> top_bits;
+
+    above = ccn_mask_nonzero(above);
+    cc_declassify(sizeof(above), &above);
+    if (above != 0) {
+        return CCERR_PARAMETER;
+    }
+    ccn_write_uint_padded(n, s, r_size, em);
+    return CCERR_OK;
+}
+
+int ccrsa_eme_pkcs1v15_encode(struct ccrng_state *rng, size_t r_size, cc_unit *r, size_t in_len,
+                              const uint8_t *in)
+{
+    if (rng == NULL || r == NULL || r_size == 0 || r_size > MAX_BYTES) {
+        return CCERR_PARAMETER;
+    }
+    {
+        rsa_block_decl(r_size, em);
+        const int status = rsa_encode_eme_pkcs1v15(rng, r_size, em, in_len, in);
+
+        if (status == CCERR_OK) {
+            (void)ccn_read_uint(ccn_nof_size(r_size), r, r_size, em);
+        }
+        cc_clear(r_size, em);
+        return status;
+    }
+}
+
+int ccrsa_oaep_encode(const struct ccdigest_info *di, struct ccrng_state *rng, size_t r_size,
+                      cc_unit *r, size_t in_len, const uint8_t *in)
+{
+    if (di == NULL || rng == NULL || r == NULL || r_size == 0 || r_size > MAX_BYTES) {
+        return CCERR_PARAMETER;
+    }
+    {
+        rsa_block_decl(r_size, em);
+        const int status = rsa_encode_oaep(di, rng, r_size, em, in_len, in, 0, NULL);
+
+        if (status == CCERR_OK) {
+            (void)ccn_read_uint(ccn_nof_size(r_size), r, r_size, em);
+        }
+        cc_clear(r_size, em);
+        return status;
+    }
+}
+
+int ccrsa_eme_pkcs1v15_decode(size_t *out_len, uint8_t *out, size_t r_size, const cc_unit *s)
+{
+    if (out_len == NULL || out == NULL || s == NULL || r_size < 11 || r_size > MAX_BYTES) {
+        return CCERR_PARAMETER;
+    }
+    {
+        rsa_block_decl(r_size, em);
+        int status = block_from_limbs(r_size, em, s);
+
+        if (status == CCERR_OK) {
+            status = rsa_decode_eme_pkcs1v15(r_size, em, out_len, out);
+        }
+        cc_clear(r_size, em);
+        return status;
+    }
+}
+
+int ccrsa_oaep_decode(const struct ccdigest_info *di, size_t *out_len, uint8_t *out, size_t r_size,
+                      const cc_unit *s)
+{
+    if (di == NULL || out_len == NULL || out == NULL || s == NULL ||
+        r_size < 2 * di->output_size + 2 || r_size > MAX_BYTES) {
+        return CCERR_PARAMETER;
+    }
+    {
+        rsa_block_decl(r_size, em);
+        int status = block_from_limbs(r_size, em, s);
+
+        if (status == CCERR_OK) {
+            status = rsa_decode_oaep(di, r_size, em, out_len, out, 0, NULL);
+        }
+        cc_clear(r_size, em);
+        return status;
+    }
+}
+
+/* ---- PKCS #1 v1.5 with implicit rejection -------------------------------- */
+
+/*
+ * draft-irtf-cfrg-rsa-guidance, section 7: what comes out for a wrong block is
+ * a pseudorandom function of the private exponent and the ciphertext, so that
+ * the same ciphertext always gives the same message, wrong or right.
+ */
+#define KDK_BYTES 32
+#define CANDIDATES 128
+
+/* PRF(key, label) of out_len bytes: blocks of HMAC(key, I || label || bits). */
+static void rejection_prf(const uint8_t *key, size_t label_len, const char *label, size_t out_len,
+                          uint8_t *out)
+{
+    const struct ccdigest_info *di = ccsha256_di();
+    const uint8_t bits[2] = {(uint8_t)(out_len >> 5), (uint8_t)(out_len << 3)};
+    uint8_t block[KDK_BYTES];
+    cchmac_di_decl(di, ctx);
+
+    for (unsigned i = 0; out_len != 0; i++) {
+        const uint8_t index[2] = {(uint8_t)(i >> 8), (uint8_t)i};
+        const size_t take = out_len < sizeof(block) ? out_len : sizeof(block);
+
+        cchmac_init(di, ctx, KDK_BYTES, key);
+        cchmac_update(di, ctx, sizeof(index), index);
+        cchmac_update(di, ctx, label_len, label);
+        cchmac_update(di, ctx, sizeof(bits), bits);
+        cchmac_final(di, ctx, block);
+        memcpy(out, block, take);
+        out += take;
+        out_len -= take;
+    }
+    cc_clear(sizeof(block), block);
+}
+
+/* The key for one ciphertext: HMAC(SHA-256(d), ciphertext), both k bytes. */
+static void rejection_key(ccrsa_full_ctx_t fk, size_t k, const uint8_t *cipher, uint8_t *key)
+{
+    const struct ccdigest_info *di = ccsha256_di();
+    uint8_t hashed[KDK_BYTES];
+    rsa_block_decl(k, d);
+
+    ccn_write_uint_padded(ccrsa_ctx_n(fk), ccrsa_ctx_d(fk), k, d);
+    ccdigest(di, k, d, hashed);
+    cchmac(di, sizeof(hashed), hashed, k, cipher, key);
+    cc_clear(k, d);
+    cc_clear(sizeof(hashed), hashed);
+}
+
+/* The last of the candidates that fits is the length of the message. */
+static size_t rejection_length(size_t k, const uint8_t *key)
+{
+    const size_t limit = k - 10; /* one more than the longest message */
+    uint8_t candidates[2 * CANDIDATES];
+    size_t bits = limit;
+    size_t len = 0;
+
+    for (unsigned shift = 1; shift < 16; shift <<= 1) {
+        bits |= bits >> shift;
+    }
+    rejection_prf(key, 6, "length", sizeof(candidates), candidates);
+    for (size_t i = 0; i < sizeof(candidates); i += 2) {
+        const size_t candidate = ((size_t)candidates[i] << 8 | candidates[i + 1]) & bits;
+        const mask fits = is_less(candidate, limit);
+
+        len = (candidate & fits) | (len & ~fits);
+    }
+    cc_clear(sizeof(candidates), candidates);
+    return len;
+}
+
+int ccrsa_eme_pkcs1v15_decode_safe(ccrsa_full_ctx_t fk, size_t *out_len, uint8_t *out,
+                                   size_t r_size, const cc_unit *s)
+{
+    cc_size n;
+
+    if (fk == NULL || out_len == NULL || out == NULL || s == NULL) {
+        return CCERR_PARAMETER;
+    }
+    n = ccrsa_ctx_n(fk);
+    if (n == 0 || n > CCZP_MAX_N || r_size != ccrsa_block_size(ccrsa_ctx_public(fk)) ||
+        r_size < 11 || *out_len < r_size - 11) {
+        return CCERR_PARAMETER;
+    }
+    {
+        uint8_t key[KDK_BYTES];
+        ccn_ws_decl(n, c);
+        rsa_block_decl(r_size, em);
+        rsa_block_decl(r_size, other);
+        size_t start;
+        size_t other_start;
+        mask good;
+        int status;
+
+        /* The caller has the block, not the ciphertext, which is block^e. */
+        status = ccrsa_pub_crypt(ccrsa_ctx_public(fk), c, s);
+        if (status != CCERR_OK) {
+            return status;
+        }
+        ccn_write_uint_padded(n, c, r_size, em);
+        rejection_key(fk, r_size, em, key);
+        rejection_prf(key, 7, "message", r_size, other);
+        other_start = r_size - rejection_length(r_size, key);
+
+        ccn_write_uint_padded(n, s, r_size, em);
+        good = find_message(r_size, em, &start);
+        for (size_t i = 0; i < r_size; i++) {
+            em[i] = (uint8_t)((em[i] & good) | (other[i] & ~good));
+        }
+        start = (start & good) | (other_start & ~good);
+        status = release(r_size, em, 11, start, ~(mask)0, out_len, out);
+
+        cc_clear(sizeof(key), key);
+        cc_clear(r_size, em);
+        cc_clear(r_size, other);
+        return status;
+    }
 }

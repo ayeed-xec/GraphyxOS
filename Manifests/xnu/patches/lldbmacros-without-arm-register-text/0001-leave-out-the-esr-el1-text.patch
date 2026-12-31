@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: sysregdoc/AArch64-esr_el1.xml is Arm's text, which may be passed on only
+#      under an agreement with Arm, so it is not in the tree (ADR-621). The
+#      debugger macros install it, and decode_sysreg reads it.
+# fate: delete when xnu describes the register in a file of its own.
+--- a/tools/lldbmacros/Makefile
++++ b/tools/lldbmacros/Makefile
+@@ -51,7 +51,6 @@
+ 	kmemory/zone.py \
+ 	plugins/__init__.py \
+ 	plugins/zprint_perf_log.py \
+-	sysregdoc/AArch64-esr_el1.xml \
+ 	bank.py \
+ 	turnstile.py \
+ 	kevent.py \
+--- a/tools/lldbmacros/sysreg.py
++++ b/tools/lldbmacros/sysreg.py
+@@ -62,6 +62,10 @@
+         ESR_EL1, by parsing ARM machine readable specification
+     """
+     xmlfilename = _SYSREG_DOC_PATH + _SYSREG_TO_DOCNAME_MAP['ESR_EL1']
++    if not os.path.exists(xmlfilename):
++        print("No description of ESR_EL1: {} is Arm's and is not part of this kernel.".format(xmlfilename))
++        return
++
+     tree = ET.parse(xmlfilename)
+     root = tree.getroot()
+ 

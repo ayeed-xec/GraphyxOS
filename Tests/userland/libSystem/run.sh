@@ -6,7 +6,8 @@
 # libSystem.B.dylib:
 #
 #   1. has install name /usr/lib/libSystem.B.dylib, version 1356.0.0,
-#      compatibility version 1.0.0 and umbrella System (MH_DYLIB);
+#      compatibility version 1.0.0 (MH_DYLIB), and is not itself part of an
+#      umbrella: Apple's linker lets nothing link such a library directly;
 #   2. re-exports exactly the built members of
 #      Libraries/libSystem/requiredlibs and loads no other dylib;
 #   3. passes forge check-links: every undefined symbol is exported by a
@@ -47,14 +48,13 @@ check() {
 }
 
 identity() {
-    local headers dylib_id umbrella
+    local headers dylib_id
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     dylib_id=$(grep -A5 'cmd LC_ID_DYLIB' <<<"$headers") &&
         grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$dylib_id" &&
         grep -q 'current version 1356.0.0' <<<"$headers" &&
         grep -q 'compatibility version 1.0.0' <<<"$headers" &&
-        umbrella=$(grep -A5 'cmd LC_SUB_FRAMEWORK' <<<"$headers") &&
-        grep -q 'umbrella System ' <<<"$umbrella"
+        ! grep -q 'cmd LC_SUB_FRAMEWORK' <<<"$headers"
 }
 
 # expected_reexports: the install names of the built members, sorted.

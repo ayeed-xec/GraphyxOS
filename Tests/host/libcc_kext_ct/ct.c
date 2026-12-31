@@ -25,6 +25,7 @@
 
 #include <corecrypto/ccaes.h>
 #include <corecrypto/cccmac.h>
+#include <corecrypto/ccder_decode_eckey.h>
 #include <corecrypto/ccdes.h>
 #include <corecrypto/ccdh_gp.h>
 #include <corecrypto/ccec_priv.h>
@@ -33,11 +34,14 @@
 #include <corecrypto/ccmode.h>
 #include <corecrypto/ccpad.h>
 #include <corecrypto/ccrand.h>
+#include <corecrypto/ccrsa_priv.h>
 #include <corecrypto/ccsha.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsrp.h>
 
+#include "../libcc_kext_pad_openssl/rejected.h"
 #include "../libcc_kext_rsa/keys.h"
+#include "../libcc_kext_rsa_openssl/keys.h"
 
 /* Calls per input class in one module's measurement. */
 #define SAMPLES_PER_CLASS 100000u
@@ -775,6 +779,174 @@ static void guard_public_key(void)
     check(ok, "ECDH and ECDSA on all five curves agree with themselves");
 }
 
+/* What a decryption has found has to stay unknown, or who may ask often enough
+   reads messages with it (Bleichenbacher, Manger). The two classes are blocks
+   that are refused, or answered, for different reasons. */
+#define PAD_K 256u
+#define PAD_N (PAD_K / sizeof(cc_unit))
+enum { PAD_PKCS1, PAD_OAEP, PAD_SAFE, PAD_KINDS };
+static cc_unit pad_blocks[PAD_KINDS][2][PAD_N];
+static cc_unit pad_room[8 * PAD_N + 64];
+static ccrsa_full_ctx_t pad_key = (ccrsa_full_ctx_t)pad_room;
+static uint8_t pad_out[PAD_K];
+
+/* A long key, whose size is not a whole number of limbs or bytes. */
+#define LONG_N ((4097u + 63u) / 64u)
+static cc_unit long_room[8 * LONG_N + 64];
+static ccrsa_full_ctx_t long_key = (ccrsa_full_ctx_t)long_room;
+
+static void op_pkcs1_decode(unsigned cls, size_t idx)
+{
+    size_t len = PAD_K;
+
+    (void)idx;
+    sink ^= (uint8_t)ccrsa_eme_pkcs1v15_decode(&len, pad_out, PAD_K, pad_blocks[PAD_PKCS1][cls]);
+}
+
+static void op_oaep_decode(unsigned cls, size_t idx)
+{
+    size_t len = PAD_K;
+
+    (void)idx;
+    sink ^=
+        (uint8_t)ccrsa_oaep_decode(ccsha256_di(), &len, pad_out, PAD_K, pad_blocks[PAD_OAEP][cls]);
+}
+
+static void op_pkcs1_decode_safe(unsigned cls, size_t idx)
+{
+    size_t len = PAD_K;
+
+    (void)idx;
+    sink ^= (uint8_t)ccrsa_eme_pkcs1v15_decode_safe(pad_key, &len, pad_out, PAD_K,
+                                                    pad_blocks[PAD_SAFE][cls]);
+}
+
+static void op_rsa_private_long(unsigned cls, size_t idx)
+{
+    cc_unit x[LONG_N];
+
+    fill_bytes((uint8_t *)x, sizeof x,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    x[LONG_N - 1] = 0;
+    if (ccrsa_priv_crypt(long_key, x, x) == 0) {
+        sink ^= (uint8_t)x[0];
+    }
+}
+
+/* The scalar of ec_key in a file of SEC 1 without the point, which is made. */
+static void op_ec_import(unsigned cls, size_t idx)
+{
+    ccec_const_cp_t cp = ccec_cp_256();
+    uint8_t file[39] = {0x30, 37, 2, 1, 1, 4, 32};
+    ccec_full_ctx_decl_cp(cp, key);
+
+    fill_bytes(file + 7, 32,
+               cls == 0 ? 0x0123456789abcdefull : (uint64_t)idx * 0x9e3779b97f4a7c15ull);
+    file[7] = 0;
+    if (ccec_der_import_priv(cp, sizeof file, file, key) == 0) {
+        sink ^= (uint8_t)ccec_ctx_x(key)[0];
+    }
+}
+
+static uint8_t session_block[2 + 1 + 64 + 1 + 48];
+static size_t session_len;
+
+/* Refused either way, since the block is for the key of neither class. */
+static void op_rfc6637_unwrap(unsigned cls, size_t idx)
+{
+    uint8_t algorithm = 0;
+    size_t len = sizeof ec_out;
+    ccec_full_ctx_decl_cp(ccec_cp_256(), key);
+
+    ec_cur = 2;
+    (void)ec_key(cls, idx, key);
+    sink ^= (uint8_t)ccec_rfc6637_unwrap_key(
+        key, &len, ec_out, 0, &algorithm, &ccec_rfc6637_dh_curve_p256,
+        &ccec_rfc6637_unwrap_sha256_kek_aes128, (const uint8_t *)"a fingerprint 20 long",
+        session_len, session_block);
+}
+
+static int read_block(cc_unit *block, const uint8_t *em)
+{
+    return ccn_read_uint(PAD_N, block, PAD_K, em);
+}
+
+static void guard_padding(void)
+{
+    static const uint8_t f4[] = {1, 0, 1};
+    static const uint8_t message[48] = "a message as long as a secret of TLS";
+    uint8_t em[PAD_K];
+    cc_unit good[PAD_N];
+    size_t len = PAD_K;
+    struct ccrng_state *random = ccrng(NULL);
+    int ok = 1;
+
+    ccrsa_ctx_n(pad_key) = PAD_N;
+    ok &= ccrsa_make_priv(pad_key, 3, f4, sizeof p_2048, p_2048, sizeof q_2048, q_2048) == 0;
+    ccrsa_ctx_n(long_key) = LONG_N;
+    ok &= ccrsa_make_priv(long_key, 3, f4, sizeof p_4097, p_4097, sizeof q_4097, q_4097) == 0;
+
+    /* The wrong type of block; and no end of the padding. */
+    ok &= ccrsa_eme_pkcs1v15_encode(random, PAD_K, good, sizeof message, message) == 0;
+    ok &= ccrsa_eme_pkcs1v15_decode(&len, pad_out, PAD_K, good) == 0 && len == sizeof message;
+    ccn_write_uint_padded(PAD_N, good, PAD_K, em);
+    em[1] = 1;
+    ok &= read_block(pad_blocks[PAD_PKCS1][0], em) == 0;
+    em[1] = 2;
+    ok &= read_block(pad_blocks[PAD_SAFE][0], em) == 0; /* a message */
+    for (size_t i = 2; i < PAD_K; i++) {
+        em[i] |= 1;
+    }
+    ok &= read_block(pad_blocks[PAD_PKCS1][1], em) == 0;
+    ok &= read_block(pad_blocks[PAD_SAFE][1], em) == 0;
+
+    /* A first byte that is not zero; and another label. */
+    len = PAD_K;
+    ok &= ccrsa_oaep_encode(ccsha256_di(), random, PAD_K, good, sizeof message, message) == 0;
+    ok &=
+        ccrsa_oaep_decode(ccsha256_di(), &len, pad_out, PAD_K, good) == 0 && len == sizeof message;
+    ccn_write_uint_padded(PAD_N, good, PAD_K, em);
+    em[0] = 1;
+    ok &= read_block(pad_blocks[PAD_OAEP][0], em) == 0;
+    em[0] = 0;
+    em[40] ^= 1;
+    ok &= read_block(pad_blocks[PAD_OAEP][1], em) == 0;
+    for (int kind = 0; kind < PAD_KINDS; kind++) {
+        for (int cls = 0; cls < 2; cls++) {
+            int status;
+
+            len = PAD_K;
+            status =
+                kind == PAD_PKCS1
+                    ? ccrsa_eme_pkcs1v15_decode(&len, pad_out, PAD_K, pad_blocks[kind][cls])
+                : kind == PAD_OAEP
+                    ? ccrsa_oaep_decode(ccsha256_di(), &len, pad_out, PAD_K, pad_blocks[kind][cls])
+                    : ccrsa_eme_pkcs1v15_decode_safe(pad_key, &len, pad_out, PAD_K,
+                                                     pad_blocks[kind][cls]);
+            ok &= status == (kind == PAD_SAFE ? 0 : CCERR_RSA_PADDING);
+        }
+    }
+
+    {
+        const uint8_t *fingerprint = (const uint8_t *)"a fingerprint 20 long";
+        uint8_t algorithm = 0;
+        ccec_full_ctx_decl_cp(ccec_cp_256(), key);
+
+        ok &= ccec_generate_key(ccec_cp_256(), random, key) == 0;
+        session_len = ccec_rfc6637_wrap_key_size(ccec_ctx_pub(key), 0, 32);
+        ok &= session_len != 0 && session_len <= sizeof session_block;
+        ok &= ccec_rfc6637_wrap_key(ccec_ctx_pub(key), session_block, 0, 9, 32, message,
+                                    &ccec_rfc6637_dh_curve_p256,
+                                    &ccec_rfc6637_wrap_sha256_kek_aes128, fingerprint, random) == 0;
+        len = sizeof ec_out;
+        ok &= ccec_rfc6637_unwrap_key(key, &len, ec_out, 0, &algorithm, &ccec_rfc6637_dh_curve_p256,
+                                      &ccec_rfc6637_unwrap_sha256_kek_aes128, fingerprint,
+                                      session_len, session_block) == 0 &&
+              len == 32 && memcmp(ec_out, message, 32) == 0;
+    }
+    check(ok, "paddings, a long key and a session key do what the timed calls need");
+}
+
 static void op_ccrng_uniform(unsigned cls, size_t idx)
 {
     uint64_t bound = cls == 0 ? 1000u : bound_pool[idx % POOL_SIZE];
@@ -1125,6 +1297,7 @@ int main(void)
         check(ccrng_seed(sizeof seed, seed, 0, NULL, 0, NULL) == 0, "the generator takes a seed");
     }
     guard_public_key();
+    guard_padding();
     if (failed != 0) {
         printf("libcc_kext_ct: %d passed, %d failed\n", passed, failed);
         return 1;
@@ -1175,6 +1348,12 @@ int main(void)
         }
     }
     measure_slow("dh_secret", op_dh_secret);
+    measure("rsa_pkcs1_decode", op_pkcs1_decode);
+    measure("rsa_oaep_decode", op_oaep_decode);
+    measure_n("rsa_pkcs1_safe", op_pkcs1_decode_safe, SAMPLES_PER_CLASS / 5u);
+    measure_slow("rsa_private_4097", op_rsa_private_long);
+    measure_slow("ec_der_import", op_ec_import);
+    measure_slow("rfc6637_unwrap", op_rfc6637_unwrap);
 
     printf("libcc_kext_ct: %d of %d entry points report a timing signal\n", leak_count,
            passed + failed);
