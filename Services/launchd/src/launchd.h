@@ -261,7 +261,9 @@ struct service {
     unsigned runs;
     unsigned crashes;
 
+    bool started;              /* last_start_ms holds the time of a start */
     bool pending_start;        /* a start is wanted once the current run ends */
+    bool demand;               /* a message, socket or path waits for a started job */
     bool spawn_deferred;       /* waiting for a spawn channel to become free */
     bool stop_requested;       /* exiting because of stop */
     bool remove_requested;     /* exiting because of remove */

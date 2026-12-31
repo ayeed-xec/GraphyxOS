@@ -29,6 +29,7 @@ static void setup_state(struct service *svc, struct definition *def, enum state 
     }
     service_init(svc, def);
     svc->state = state;
+    svc->started = state == STATE_RUNNING || state == STATE_EXITING || state == STATE_THROTTLED;
     switch (state) {
     case STATE_RUNNING:
         svc->pid = 200;
@@ -626,10 +627,86 @@ static void test_ignore_once(void)
     fake_platform_free(&f);
 }
 
+/* Demand obeys ThrottleInterval, LaunchOnlyOnce and Disabled, and is never lost. */
+static void test_demand_rules(void)
+{
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct service svc;
+    struct event_arg arg;
+    uint32_t actions;
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    base_def(&def);
+
+    /* The first start is immediate; one that follows an early death is not. */
+    setup_state(&svc, &def, STATE_LOADED, 0);
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = 1000;
+    actions = service_event(&svc, EV_MESSAGE, &arg, &log);
+    CHECK((actions & ACT_SPAWN) != 0);
+    arg.pid = 500;
+    (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
+    arg.now_ms = 1200;
+    arg.status = 1;
+    (void)service_event(&svc, EV_EXIT, &arg, &log);
+    CHECK(svc.state == STATE_LOADED);
+    actions = service_event(&svc, EV_MESSAGE, &arg, &log);
+    CHECK((actions & ACT_SPAWN) == 0);
+    CHECK((actions & ACT_ARM_THROTTLE) != 0);
+    CHECK(svc.state == STATE_THROTTLED);
+    CHECK_INT(svc.throttle_deadline_ms, 11000);
+    arg.now_ms = 11000;
+    actions = service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log);
+    CHECK((actions & ACT_SPAWN) != 0);
+
+    /* A demand after the interval starts at once. */
+    arg.pid = 501;
+    arg.status = 0;
+    (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
+    (void)service_event(&svc, EV_EXIT, &arg, &log);
+    arg.now_ms = 21000;
+    actions = service_event(&svc, EV_MESSAGE, &arg, &log);
+    CHECK((actions & ACT_SPAWN) != 0);
+
+    /* A failed spawn keeps the demand and tries again under the throttle. */
+    arg.error = 2;
+    actions = service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
+    CHECK((actions & ACT_ARM_THROTTLE) != 0);
+    CHECK(svc.state == STATE_THROTTLED);
+    arg.now_ms = 31000;
+    actions = service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log);
+    CHECK((actions & ACT_SPAWN) != 0);
+
+    /* LaunchOnlyOnce holds for a demand too. */
+    base_def(&def);
+    def.launch_only_once = true;
+    setup_state(&svc, &def, STATE_RUNNING, 1000);
+    arg.now_ms = 60000;
+    (void)service_event(&svc, EV_EXIT, &arg, &log);
+    CHECK(svc.spent);
+    CHECK_INT(service_event(&svc, EV_MESSAGE, &arg, &log), ACT_NONE);
+    CHECK(svc.state == STATE_LOADED);
+
+    /* A message for a disabled job starts it once it is enabled. */
+    base_def(&def);
+    setup_state(&svc, &def, STATE_DISABLED, 1000);
+    CHECK_INT(service_event(&svc, EV_MESSAGE, &arg, &log), ACT_NONE);
+    CHECK(svc.state == STATE_DISABLED);
+    actions = service_event(&svc, EV_JOB_ENABLE, &arg, &log);
+    CHECK((actions & ACT_SPAWN) != 0);
+    CHECK(svc.state == STATE_WAITING);
+
+    fake_platform_free(&f);
+}
+
 void run_state_tests(void)
 {
     test_matrix();
     test_lifecycle();
     test_stop_exit_remove();
     test_ignore_once();
+    test_demand_rules();
 }

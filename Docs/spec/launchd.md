@@ -495,12 +495,12 @@ here so L1 implements the same table and later phases fill only actions.
 | `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned) | ignore | ignore | ignore |
 | `throttle_expired` | ignore | ignore | ignore | ignore | ignore | waiting if enabled and wanted else loaded | ignore | ignore |
 | `check_in(port)` (L2) | ignore | ignore | ignore | running (hand port, arm idle) | ignore | ignore | ignore | ignore |
-| `message` (L2) | waiting (record demand, reply later) | waiting (coalesce) | waiting (pending) | running (pending) | pending | throttled (pending) | unknown service reply | unknown service reply |
-| `socket` (L4) | waiting | waiting | pending | pending | pending | pending | ignore | ignore |
-| `timer` (L4) | waiting | waiting | pending | pending | pending | pending | ignore | ignore |
-| `path` (L4) | waiting | waiting | pending | pending | pending | pending | ignore | ignore |
+| `message` (L2) | waiting if never started or past `ThrottleInterval`, else throttled; ignore after `LaunchOnlyOnce` has run | waiting (coalesce) | waiting (pending) | running (pending) | pending | throttled (pending) | remember the demand | ignore |
+| `socket` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
+| `timer` (L4) | as `message` | waiting | pending | pending | pending | pending | ignore | ignore |
+| `path` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
 | `keepalive` (L4) | waiting if true else loaded | waiting if true else loaded | ignore | running | ignore | waiting if true (no throttle) else loaded | ignore | ignore |
-| `enable` | loaded | loaded | ignore | ignore | ignore | ignore | waiting if `RunAtLoad` else loaded | ignore |
+| `enable` | loaded | loaded | ignore | ignore | ignore | ignore | waiting if `RunAtLoad` or a demand was remembered (under the throttle), else loaded | ignore |
 | `disable` | disabled | disabled (drop pending) | setting flag; state on exit | setting flag; stays running | setting flag; disabled after exit | disabled (cancel timer) | disabled | ignore |
 | `remove` | removed | removed | removed after spawn result (kill if spawned) | exiting (remove flag, SIGTERM) | exiting (remove flag) | removed | removed | ignore |
 | `shutdown` (L5) | loaded | exiting | pending | exiting (SIGTERM) | exiting | loaded | disabled | ignore |
@@ -523,6 +523,13 @@ Rules in the `exit` cell, in order:
    initial start at load is not throttled). If now is past it, go to `waiting`,
    else to `throttled` with a timer for the remaining time.
 6. Otherwise go to `loaded`.
+
+A demand (a message, a connection, a changed path, a due timer) starts a job at
+once the first time and under `ThrottleInterval` after that, so a service that
+dies before it takes its message is started once per interval, not in a loop. The
+demand is forgotten only when a job was spawned: a failed spawn is tried again
+under the throttle, and a message that came while the job was disabled starts it
+when it is enabled.
 
 Other rules: `ThrottleInterval` defaults to 10 s; a negative or absurd value is
 ignored with a log and the default kept. `ExitTimeOut` defaults to 20 s (the
