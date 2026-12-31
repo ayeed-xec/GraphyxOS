@@ -1119,6 +1119,17 @@ static void test_mounts(void)
     CHECK(f.mounts_watched);
     unload(b);
     CHECK(!f.mounts_watched);
+
+    /* sockets.c wants to hear of them, too, and neither ends or restarts the other's watch. */
+    a = load("a", ON_MOUNT);
+    fake_mount(&f);
+    runtime_watch_mounts(&rt, true);
+    settle();
+    CHECK_INT(a->runs, 1);
+    unload(a);
+    CHECK(f.mounts_watched);
+    runtime_watch_mounts(&rt, false);
+    CHECK(!f.mounts_watched);
     close_world();
 }
 
@@ -1277,6 +1288,76 @@ static void test_failed_start(void)
         /* And it is served by one start. */
         end(svc);
         CHECK_INT(svc->state, STATE_LOADED);
+        close_world();
+    }
+}
+
+/* What happened before a start for another reason, or while it is set up, is not lost with it. */
+static void test_failed_set_up(void)
+{
+    for (int what = 0; what < 6; what++) {
+        bool fails = what != 4;
+        struct service *svc;
+        pid_t pid;
+
+        open_world();
+        svc = load("j", (what == 2 ? EVERY(5) : WATCHES("/w")));
+        if (what == 2) {
+            say_zone("UTC");
+        }
+        say("/w", WATCH_CHANGE, false);
+        settle();
+        f.hold_set_up = true;
+        if (what == 0) {
+            /* The start waits for a descriptor, and the change comes then. */
+            f.spawn_error = EMFILE;
+            event(svc, EV_START);
+            settle();
+            say("/w", WATCH_CHANGE, false);
+            settle();
+            f.spawn_error = 0;
+            settle();
+        }
+        else if (what == 5) {
+            /* In one turn of the loop, the change first. */
+            say("/w", WATCH_CHANGE, false);
+            event(svc, EV_START);
+            settle();
+        }
+        else {
+            event(svc, EV_START);
+            settle();
+            if (what == 2) {
+                pass(3600000);
+            }
+            else {
+                say("/w", WATCH_CHANGE, false);
+            }
+            if (what == 3) {
+                say("/w", WATCH_CHANGE, false);
+                settle();
+            }
+        }
+        pid = svc->pid;
+        CHECK(pid > 0 && !svc->set_up);
+        f.hold_set_up = false;
+        if (fails) {
+            fake_fail_child(&f, pid, "exec", ENOMEM);
+            settle();
+            /* An hour later the pause between two starts is over already. */
+            CHECK(what == 2 ? svc->pid != pid : svc->pid == 0);
+            pass(10000);
+            CHECK(svc->pid > 0 && svc->pid != pid);
+            CHECK(strcmp(manage_because(svc), "event") == 0);
+        }
+        /* The program that came to run has seen it. */
+        else {
+            settle();
+            CHECK_INT(svc->pid, pid);
+        }
+        end(svc);
+        pass(20000);
+        CHECK_INT(svc->pid, 0);
         close_world();
     }
 }
@@ -2272,6 +2353,7 @@ int main(int argc, char **argv)
     test_waiting();
     test_ready();
     test_failed_start();
+    test_failed_set_up();
     test_enable_while_held();
     test_path_state();
     test_other_jobs();

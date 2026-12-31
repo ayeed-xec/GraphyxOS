@@ -21,8 +21,12 @@
 #define HELPER_DIRECTORY "/usr/libexec/"
 #endif
 #define HELPER_PATH_MAX 256
-/* More than any program sends at once. The kernel drops what finds no room. */
-#define DESCRIPTORS_MAX 64
+/*
+ * Room for all control data that xnu lets one message have (MCLBYTES, 2048). It has put every
+ * descriptor of the message into this process before it looks at the room, so one that found
+ * none would stay open here with a number that nobody knows.
+ */
+#define CONTROL_BYTES 4096
 
 struct channel {
     struct map_node by_fd;
@@ -114,13 +118,21 @@ int helper_send(void *ctx, int channel, const void *bytes, size_t length, size_t
     return 0;
 }
 
-/* Every descriptor that came is in the list or closed after this. */
-static void take_descriptors(struct msghdr *message, int *descriptors, size_t room, size_t *count)
+/*
+ * Every descriptor that came is in the list or closed after this. False when one found no
+ * room there. cmsg_len is what was sent, and not always what has arrived.
+ */
+static bool take_descriptors(struct msghdr *message, int *descriptors, size_t room, size_t *count)
 {
+    const char *end = (const char *)message->msg_control + message->msg_controllen;
+    bool all = true;
+
     for (struct cmsghdr *header = CMSG_FIRSTHDR(message); header != NULL;
          header = CMSG_NXTHDR(message, header)) {
-        size_t bytes = header->cmsg_len - CMSG_LEN(0);
+        size_t there = (size_t)(end - (const char *)header);
+        size_t bytes = header->cmsg_len < there ? header->cmsg_len : there;
 
+        bytes = bytes > CMSG_LEN(0) ? bytes - CMSG_LEN(0) : 0;
         if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS) {
             continue;
         }
@@ -133,9 +145,11 @@ static void take_descriptors(struct msghdr *message, int *descriptors, size_t ro
             }
             else {
                 (void)close(fd);
+                all = false;
             }
         }
     }
+    return all;
 }
 
 int helper_receive(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
@@ -143,12 +157,13 @@ int helper_receive(void *ctx, int channel, void *bytes, size_t cap, size_t *leng
 {
     union {
         struct cmsghdr header;
-        char room[CMSG_SPACE(DESCRIPTORS_MAX * sizeof(int))];
+        char room[CONTROL_BYTES];
     } control;
     struct iovec part = {bytes, cap};
     struct msghdr message;
     size_t room = count != NULL ? *count : 0;
     size_t taken = 0;
+    bool all;
     ssize_t n;
 
     (void)ctx;
@@ -165,13 +180,18 @@ int helper_receive(void *ctx, int channel, void *bytes, size_t cap, size_t *leng
         n = recvmsg(channel, &message, 0);
     } while (n < 0 && errno == EINTR);
     if (n < 0) {
-        return errno == ECONNRESET ? EPIPE : errno;
+        /* EMSGSIZE: xnu found no free descriptor in this process and dropped them all. */
+        return errno == ECONNRESET ? EPIPE : errno == EMSGSIZE ? EMFILE : errno;
     }
-    take_descriptors(&message, descriptors, room, &taken);
+    all = take_descriptors(&message, descriptors, room, &taken);
     if (count != NULL) {
         *count = taken;
     }
     *length = (size_t)n;
+    if (!all || (message.msg_flags & MSG_CTRUNC) != 0) {
+        /* No program of ours sends that many. What is in the list is the caller's to close. */
+        return EPROTO;
+    }
     return n == 0 && taken == 0 ? EPIPE : 0;
 }
 

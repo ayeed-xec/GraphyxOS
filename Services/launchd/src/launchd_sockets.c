@@ -239,6 +239,10 @@ static int enter_parent(const char *path, int *directory, const char **name)
 /*
  * Makes room for the name, when there is a socket that nobody has open: what a crash of the
  * machine leaves. Anything else belongs to somebody.
+ *
+ * ECONNREFUSED alone does not say that nobody has it: xnu gives it for a full queue, too. So
+ * the question is asked with a datagram socket. A stream socket that somebody has answers
+ * EPROTOTYPE, before its queue is looked at, and never sees a connection.
  */
 static int remove_old(int directory, const char *name, const struct socket_entry *entry)
 {
@@ -255,9 +259,9 @@ static int remove_old(int directory, const char *name, const struct socket_entry
         (st.st_uid != geteuid() && !(entry->owner_set && st.st_uid == entry->owner))) {
         return EADDRINUSE;
     }
-    error = open_socket(AF_UNIX, entry, &fd);
-    if (error != 0) {
-        return error;
+    fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return errno;
     }
     length = unix_address(name, &address);
     error = set_blocking(fd, false);

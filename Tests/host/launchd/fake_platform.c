@@ -347,6 +347,8 @@ static void fake_mounts_watch(void *ctx, bool on)
     struct fake_platform *f = ctx;
 
     f->mounts_watched = on;
+    /* As posix.c: a new watch begins with nothing. */
+    f->was_mounted = false;
 }
 
 static bool fake_mounted(void *ctx)

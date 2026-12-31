@@ -429,6 +429,7 @@ static void test_shutdown(void)
     side_begin();
     xpc_dictionary_set_bool(criteria, XPC_ACTIVITY_REQUIRE_SCREEN_SLEEP, true);
     xpc_dictionary_set_string(criteria, XPC_ACTIVITY_PRIORITY, XPC_ACTIVITY_PRIORITY_UTILITY);
+    xpc_dictionary_set_string(criteria, XPC_ACTIVITY_PRIORITY, XPC_ACTIVITY_PRIORITY_UTILITY);
     xpc_activity_register("long", criteria, ^(xpc_activity_t activity) {
       note(s, activity);
       CHECK(xpc_activity_set_state(activity, XPC_ACTIVITY_STATE_CONTINUE));
@@ -438,6 +439,7 @@ static void test_shutdown(void)
     xpc_release(criteria);
     EVENTUALLY(__atomic_load_n(k, __ATOMIC_ACQUIRE) != NULL);
     CHECK(side_logged("RequireScreenSleep: not supported"));
+    CHECK(side_logged("Priority: not supported"));
     CHECK(!side_logged("RequireBatteryLevel"));
     CHECK(!xpc_activity_should_defer(kept));
     side_shut_down();

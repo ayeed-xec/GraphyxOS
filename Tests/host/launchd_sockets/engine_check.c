@@ -333,6 +333,31 @@ static void test_disabled(void)
     make_all(program());
     CHECK_INT(f.spawn_calls, 1);
     close_world();
+
+    /* Disabled between the load and the program, and between two attempts. */
+    open_world();
+    svc = load(0, "job", "", PORT("a", "80"));
+    (void)runtime_event(&rt, svc, EV_JOB_DISABLE, NULL);
+    pass(100000);
+    CHECK_INT(f.nhelpers, 0);
+    (void)runtime_event(&rt, svc, EV_JOB_ENABLE, NULL);
+    turns(2);
+    CHECK_INT(f.nhelpers, 1);
+    say(program(), 0, EADDRINUSE, 0);
+    turns(2);
+    fake_helper_ends(&f, program(), EXITED(0));
+    turns(2);
+    (void)runtime_event(&rt, svc, EV_JOB_DISABLE, NULL);
+    pass(100000);
+    fake_mount(&f);
+    turns(3);
+    CHECK_INT(f.nhelpers, 1);
+    (void)runtime_event(&rt, svc, EV_JOB_ENABLE, NULL);
+    turns(2);
+    CHECK_INT(f.nhelpers, 2);
+    make_all(program());
+    CHECK_INT(made(svc, 0, NULL), 1);
+    close_world();
 }
 
 /* ---- families ---- */
@@ -451,6 +476,7 @@ static void test_mounted(void)
     CHECK_INT(f.nhelpers, 4);
     make_all(program());
     CHECK(made(good, 0, NULL) == 1 && made(bad, 0, NULL) == 1);
+    CHECK(!f.mounts_watched);
     fake_mount(&f);
     turns(3);
     CHECK_INT(f.nhelpers, 4);

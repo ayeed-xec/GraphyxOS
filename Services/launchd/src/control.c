@@ -966,7 +966,7 @@ static int run_reboot(struct request *r)
 /* The bits of "unsupported": what a client named and launchd cannot see. */
 static const char *const unsupported_criteria[] = {
     "AllowBattery",        "RequireScreenSleep", "PreventDeviceSleep",
-    "RequireBatteryLevel", "RequireHDDSpinning",
+    "RequireBatteryLevel", "RequireHDDSpinning", "Priority",
 };
 
 #define UNSUPPORTED_CRITERIA (sizeof(unsupported_criteria) / sizeof(unsupported_criteria[0]))

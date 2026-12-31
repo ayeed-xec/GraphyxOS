@@ -258,7 +258,7 @@ static bool put_criteria(xpc_object_t request, xpc_object_t criteria)
     const char *const unsupported[] = {
         XPC_ACTIVITY_ALLOW_BATTERY,        XPC_ACTIVITY_REQUIRE_SCREEN_SLEEP,
         XPC_ACTIVITY_PREVENT_DEVICE_SLEEP, XPC_ACTIVITY_REQUIRE_BATTERY_LEVEL,
-        XPC_ACTIVITY_REQUIRE_HDD_SPINNING,
+        XPC_ACTIVITY_REQUIRE_HDD_SPINNING, XPC_ACTIVITY_PRIORITY,
     };
     uint64_t interval = get_seconds(criteria, XPC_ACTIVITY_INTERVAL, 0);
     xpc_object_t repeating = xpc_dictionary_get_value(criteria, XPC_ACTIVITY_REPEATING);

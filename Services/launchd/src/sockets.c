@@ -424,7 +424,7 @@ struct service_sockets {
     unsigned pause_s; /* before the last retry */
     size_t after;     /* the slot that a slow one of the last attempt was; others go first */
     size_t taken;     /* slots that count */
-    bool begun;       /* the first attempt was asked for */
+    bool begun;       /* an attempt was asked for, and not put off because it is disabled */
     bool ready;       /* and is over */
     bool removing;    /* only its paths are left to be done */
     size_t nslots;
@@ -469,6 +469,7 @@ struct socket_engine {
     size_t for_root; /* 0 or 1 of them */
     size_t taken;    /* slots that count, of all services */
     struct service_sockets *failed;
+    bool mounts; /* while there are any of these */
     struct socket_timer pump;
     bool paused; /* pump is armed for the end of a shortage */
     bool stopped;
@@ -580,6 +581,17 @@ static void user_release(struct runtime *rt, struct socket_user *user)
     }
 }
 
+/* A mount can bring the path that a socket needs. */
+static void follow_mounts(struct runtime *rt)
+{
+    bool wanted = rt->sockets->failed != NULL;
+
+    if (rt->sockets->mounts != wanted) {
+        rt->sockets->mounts = wanted;
+        runtime_watch_mounts(rt, wanted);
+    }
+}
+
 static void unlink_failed(struct service_sockets *ss)
 {
     if (ss->failed_link != NULL) {
@@ -597,6 +609,7 @@ static void free_sockets(struct runtime *rt, struct service_sockets *ss)
     struct socket_user *user = ss->user;
 
     unlink_failed(ss);
+    follow_mounts(rt);
     timer_disarm(&rt->timers, &ss->retry.timer);
     rt->mem.free(rt->mem.ctx, ss);
     user->users--;
@@ -745,18 +758,12 @@ static void attempt_over(struct runtime *rt, struct service_sockets *ss)
     find_absent(ss);
     unlink_failed(ss);
     if (has_failed(ss)) {
-        const struct platform *p = rt->platform;
-
         ss->failed_next = rt->sockets->failed;
         ss->failed_link = &rt->sockets->failed;
         if (ss->failed_next != NULL) {
             ss->failed_next->failed_link = &ss->failed_next;
         }
         rt->sockets->failed = ss;
-        if (p->mounts_watch != NULL) {
-            /* Never taken back: demand.c may want to know of mounts, too. */
-            p->mounts_watch(p->ctx, true);
-        }
         ss->pause_s = ss->pause_s == 0                 ? 1
                       : ss->pause_s >= PAUSE_MAX_S / 2 ? PAUSE_MAX_S
                                                        : ss->pause_s * 2;
@@ -766,6 +773,7 @@ static void attempt_over(struct runtime *rt, struct service_sockets *ss)
         ss->pause_s = 0;
         timer_disarm(&rt->timers, &ss->retry.timer);
     }
+    follow_mounts(rt);
     for (size_t i = 0; i < ss->nslots; i++) {
         struct slot *slot = &ss->slots[i];
 
@@ -956,7 +964,7 @@ static bool take_answer(struct runtime *rt, struct socket_user *user)
     user->ninput = 0;
     user->pending--;
     if (answer.error == 0 && user->descriptor < 0) {
-        /* The kernel had no room for it in launchd. */
+        /* It came without: a kernel may drop one that finds no room in launchd. */
         answer.error = EMFILE;
     }
     if (answer.error != 0) {
@@ -1020,6 +1028,12 @@ static void hear(struct runtime *rt, struct socket_user *user, bool ended)
             return;
         }
         if (error != 0) {
+            for (size_t i = 0; error != EAGAIN && i < ndescriptors; i++) {
+                close_descriptor(rt, descriptors[i]);
+            }
+            if (error == EPROTO) {
+                kill_program(rt, user);
+            }
             end_talk(rt, user, error == EAGAIN ? EPIPE : error);
             return;
         }
@@ -1137,7 +1151,14 @@ static void pump(struct runtime *rt)
 
     for (unsigned turn = 0; turn < PUMP_TURNS && !e->stopped && e->first != NULL; turn++) {
         struct socket_user *user = e->first;
+        struct service_sockets *ss = user->first;
 
+        if (ss->svc != NULL && service_disabled(ss->svc)) {
+            /* It was disabled while it waited here; begin() comes back to it. */
+            dequeue(rt, ss);
+            ss->begun = false;
+            continue;
+        }
         if (user->stuck) {
             give_up_first(rt, user);
             continue;
@@ -1204,7 +1225,7 @@ static bool has_two(const struct socket_def *def)
     return def->family == SOCKET_ANY && !def->connects;
 }
 
-/* A job that was disabled when it was loaded has no open port until it is enabled. */
+/* No new port is opened for a disabled job until it is enabled. */
 static void begin(struct runtime *rt, struct service_sockets *ss)
 {
     if (rt->sockets->stopped) {
@@ -1299,6 +1320,7 @@ void sockets_close(struct runtime *rt, struct service *svc)
     svc->sockets = NULL;
     dequeue(rt, ss);
     unlink_failed(ss);
+    follow_mounts(rt);
     timer_disarm(&rt->timers, &ss->retry.timer);
     for (size_t i = 0; i < ss->nslots; i++) {
         struct slot *slot = &ss->slots[i];
@@ -1561,6 +1583,7 @@ void sockets_stop(struct runtime *rt)
         timer_disarm(&rt->timers, &e->failed->retry.timer);
         unlink_failed(e->failed);
     }
+    follow_mounts(rt);
     each_user(rt, stop_user);
 }
 

@@ -782,7 +782,7 @@ static uint32_t enter_waiting(struct service *svc, struct log *log)
 
 static void set_demand(struct service *svc, enum start_reason reason)
 {
-    if (!svc->demand) {
+    if (!svc->demand || reason == REASON_EVENT) {
         svc->demand_by = reason;
     }
     svc->demand = true;
@@ -869,6 +869,8 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
     svc->starts++;
     svc->set_up = false;
     svc->started = true;
+    svc->demand_at_spawn = svc->demand && svc->demand_by == REASON_EVENT;
+    svc->set_up_failed = false;
     svc->demand = false;
     svc->last_start_ms = now_ms;
     svc->run_started_ms = now_ms;
@@ -944,6 +946,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
 
         svc->pid = 0;
         svc->pgid = 0;
+        svc->set_up_failed = true;
         svc->ignore_logged = false;
         if (svc->runs > 0) {
             svc->runs--;
@@ -967,7 +970,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
         svc->keep_alive_demand = true;
     }
     /* The job has not seen it, and it does not come again as the word of a port does. */
-    if (svc->because == REASON_EVENT) {
+    if (svc->because == REASON_EVENT || (async && svc->demand_at_spawn)) {
         set_demand(svc, REASON_EVENT);
     }
     if (wanted(svc) || arg->retry) {

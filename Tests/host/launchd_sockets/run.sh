@@ -48,6 +48,9 @@ check()
 	"$cc" "${warnings[@]}" -o "$dir/$name/helper_echo" "$here/helper_echo.c"
 	"$cc" "${warnings[@]}" "$@" -I"$here/include" -I"$src" -I"$fake" -I"$here" \
 		-DHELPER_DIRECTORY="\"$dir/$name/\"" -o "$dir/check-$name" "${files[@]}"
+	"$cc" "${warnings[@]}" "$@" -I"$here/include" -I"$src" -o "$dir/messages-$name" \
+		"$here/message_check.c" "$src/map.c"
+	"$dir/messages-$name"
 	# A path of a socket has 103 bytes, and another account must get to it.
 	place=$(mktemp -d "${TMPDIR:-/tmp}/sockets.XXXXXX")
 	"$dir/check-$name" "$dir/$name/launchd_sockets" "$place"

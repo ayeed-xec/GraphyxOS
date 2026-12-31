@@ -1077,7 +1077,8 @@ Names of hosts need a resolver and `SockPathName` a disk. `/usr/libexec/launchd_
 sockets of one job: launchd starts it for the load, it takes on the uid of the domain (root for
 `system`), reads the definitions from its socketpair, and answers with the descriptors in
 `SCM_RIGHTS` messages and an error for each that failed. One runs for a uid at a time, at most 8 at
-all, for 30 s at most; one of the 8 is for root. A disabled job has no sockets until it is enabled.
+all, for 30 s at most; one of the 8 is for root. For a disabled job no socket is made until it is
+enabled. One that is open when the job is disabled stays open until the job is unloaded.
 
 The job does not start before the answer: its start waits like one without a free process.
 What failed is tried again after 1 s, then 2, up to 60 s, and after each mount, and the job starts
@@ -1089,7 +1090,7 @@ without it when something else asks for the job; `launch_activate_socket` then s
   descriptors come under the one name.
 - `SockPassive` false connects, else `bind` and `listen` (backlog 128, `SO_REUSEADDR`).
 - `SockPathName`: a path of at most 103 bytes. What is there is removed only when it is a socket
-  that nobody listens on and that belongs to the uid or to root's job; anything else is `EADDRINUSE`
+  that nobody has open and that belongs to the uid or to root's job; anything else is `EADDRINUSE`
   and stays. The socket is made under a random name beside the path, with a umask from `SockPathMode`
   (default: 0666 without the umask, pending-probe R101), listens, and is then renamed to the path without
   replacing anything: `bind` would follow a link there, and a mode set later by name could reach another
@@ -1144,7 +1145,7 @@ so both go together, when the process ends or runs another program (`process_gon
   `CONTINUE` or `DONE`. A process that ends in `RUN` or `CONTINUE` leaves the activity due again under
   the throttle of its job. Until libxpc has confirmed `RUN`, another state is a late word about an
   earlier run and is refused.
-- Conditions of hardware that launchd cannot see (battery, screen, disk, processor) are logged as
+- `Priority`, and conditions of hardware that launchd cannot see (battery, screen, disk), are logged as
   unsupported the first time a job names one, and do not hold the activity back.
 - `xpc_activity_should_defer` is true while launchd shuts down.
 - Limits: 64 activities for a job or process, 256 for a user but root, identifiers of 127 bytes,

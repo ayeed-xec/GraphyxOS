@@ -68,6 +68,12 @@ void demand_service_changed(struct runtime *rt, struct service *svc)
     (void)svc;
 }
 
+bool demand_ready(const struct service *svc)
+{
+    (void)svc;
+    return true;
+}
+
 void demand_free(struct runtime *rt)
 {
     (void)rt;

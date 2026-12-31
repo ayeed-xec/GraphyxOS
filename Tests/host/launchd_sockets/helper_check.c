@@ -165,10 +165,10 @@ static void test_talk(void)
         printf("the program said: %s\n", bytes);
     }
 
-    /* Descriptors: the ones without room are closed. */
+    /* Descriptors: the ones without room are closed, and the caller hears of it. */
     CHECK_INT(helper_send(NULL, channel, "3 fds", 5, &sent), 0);
     count = 2;
-    CHECK_INT(receive(channel, bytes, sizeof(bytes), &length, fds, &count), 0);
+    CHECK_INT(receive(channel, bytes, sizeof(bytes), &length, fds, &count), EPROTO);
     CHECK_INT(count, 2);
     CHECK((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0 && (fcntl(fds[1], F_GETFD) & FD_CLOEXEC) != 0);
     CHECK_INT(open_descriptors(), descriptors + 3);
@@ -180,7 +180,7 @@ static void test_talk(void)
         int error = helper_receive(NULL, channel, bytes, sizeof(bytes), &length, NULL, NULL);
 
         if (error != EAGAIN) {
-            CHECK(error == 0 && length != 0);
+            CHECK(error == EPROTO && length != 0);
             break;
         }
         wait_for_events(5000);

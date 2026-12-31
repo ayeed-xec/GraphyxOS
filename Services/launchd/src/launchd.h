@@ -354,6 +354,8 @@ struct service {
     bool halted;                 /* launchd is shutting down: never again */
     bool demand;                 /* a message, socket or path waits for a started job */
     enum start_reason demand_by; /* which of them */
+    bool demand_at_spawn;        /* what demand was before the process that is being set up */
+    bool set_up_failed;          /* its last process ended before the program ran */
     bool spawn_deferred;         /* waiting for a spawn channel to become free */
     bool user_deferred;          /* and that is for its user's processes, not the system's */
     bool stop_requested;         /* exiting because of stop */
@@ -528,7 +530,8 @@ struct runtime {
     struct start_queue deferred;       /* starts that wait for a free descriptor or process */
     struct start_queue deferred_users; /* the same of ordinary users; the system's go first */
     struct start_queue for_sockets;    /* starts that wait for the sockets of their job */
-    struct demand_engine *demand;      /* each of these four is NULL until it is needed */
+    unsigned mount_watchers;
+    struct demand_engine *demand; /* each of these four is NULL until it is needed */
     struct watchers *watchers;
     struct socket_engine *sockets;
     struct activity_engine *activities;
@@ -560,6 +563,8 @@ uint32_t runtime_event(struct runtime *rt, struct service *service, enum event e
 int runtime_register(struct runtime *rt, struct service *service, const char **why);
 /* The first attempt to make the sockets of the service is over: it may start. */
 void runtime_sockets_ready(struct runtime *rt, struct service *service);
+/* One more or one less wants to hear of mounts. */
+void runtime_watch_mounts(struct runtime *rt, bool on);
 struct service *runtime_service_of_pid(struct runtime *rt, pid_t pid);
 /* Starts it when RunAtLoad or KeepAlive says so. */
 void runtime_start_loaded(struct runtime *rt, struct service *service);

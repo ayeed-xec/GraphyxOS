@@ -657,6 +657,17 @@ int runtime_register(struct runtime *rt, struct service *svc, const char **why)
     return error;
 }
 
+void runtime_watch_mounts(struct runtime *rt, bool on)
+{
+    const struct platform *p = rt->platform;
+    unsigned before = rt->mount_watchers;
+
+    rt->mount_watchers += on ? 1 : (unsigned)-1;
+    if (p->mounts_watch != NULL && (before == 0 || rt->mount_watchers == 0)) {
+        p->mounts_watch(p->ctx, on);
+    }
+}
+
 void runtime_sockets_ready(struct runtime *rt, struct service *svc)
 {
     if (svc->sockets_deferred) {

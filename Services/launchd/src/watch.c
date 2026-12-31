@@ -663,7 +663,7 @@ bool watch_ready(struct runtime *rt, int channel, uint64_t now_ms)
         wrong = take(rt, w, bytes, length, now_ms);
     }
     else if (error != EAGAIN) {
-        wrong = "the program ended";
+        wrong = error == EPROTO ? "descriptors" : "the program ended";
     }
     if (w->run == run) {
         if (wrong != NULL) {

@@ -56,6 +56,36 @@ void run_place_tests(const char *base)
     close_fd(made.fd);
     made.fd = -1;
 
+    /* Somebody's socket is left alone, also with a full queue, and hears nothing of the question.
+     */
+    for (int queue = 0; queue < 2; queue++) {
+        struct sockaddr_un address;
+        socklen_t length = unix_address("live", &address);
+        int live = socket(AF_UNIX, SOCK_STREAM, 0);
+        int calls[4];
+
+        CHECK(bind(live, (struct sockaddr *)&address, length) == 0 && listen(live, 0) == 0);
+        CHECK_INT(set_blocking(live, false), 0);
+        for (int i = 0; i < 4; i++) {
+            calls[i] = socket(AF_UNIX, SOCK_STREAM, 0);
+            CHECK_INT(set_blocking(calls[i], false), 0);
+            if (queue == 1) {
+                (void)connect(calls[i], (struct sockaddr *)&address, length);
+            }
+        }
+        CHECK_INT(remove_old(directory, "live", &entry), EADDRINUSE);
+        if (queue == 0) {
+            CHECK(accept(live, NULL, NULL) < 0 && errno == EAGAIN);
+        }
+        for (int i = 0; i < 4; i++) {
+            (void)close(calls[i]);
+        }
+        (void)close(live);
+        /* Now nobody has it. */
+        CHECK_INT(remove_old(directory, "live", &entry), 0);
+        CHECK_INT(size_of(directory, "live"), 999);
+    }
+
     /* A link that comes there leads nowhere else. */
     CHECK_INT(symlinkat("elsewhere", directory, "link"), 0);
     CHECK_INT(make_here(directory, "link", &entry, &made), EADDRINUSE);

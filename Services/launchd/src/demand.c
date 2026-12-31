@@ -364,6 +364,7 @@ struct demand {
     struct demand_link timed;   /* has an interval or calendar times */
     struct demand_link mounts;
     unsigned moments;
+    unsigned early;  /* those that the process being set up will see */
     uint64_t starts; /* of the service, when it was looked at */
 
     struct demand_clock interval;
@@ -486,9 +487,12 @@ static void mark(struct runtime *rt, struct demand *d, unsigned moments)
 {
     struct demand_engine *engine = rt->demand;
 
-    /* A program that does not run yet sees all that happened before it does. */
+    /* A program that does not run yet sees all that happened before it does, if it comes to run. */
     if (d->svc->pid <= 0 || d->svc->set_up) {
         d->moments |= moments;
+    }
+    else {
+        d->early |= moments;
     }
     if (d->changed.link != NULL) {
         return;
@@ -913,13 +917,6 @@ static bool engine_start(struct runtime *rt)
     return true;
 }
 
-static void watch_mounts(struct runtime *rt, bool on)
-{
-    if (rt->platform->mounts_watch != NULL) {
-        rt->platform->mounts_watch(rt->platform->ctx, on);
-    }
-}
-
 /* Takes back all that was added, which may be only a part. */
 static void drop(struct runtime *rt, struct demand *d)
 {
@@ -938,7 +935,7 @@ static void drop(struct runtime *rt, struct demand *d)
     if (d->mounts.link != NULL) {
         list_remove(&d->mounts);
         if (engine->mounts == NULL) {
-            watch_mounts(rt, false);
+            runtime_watch_mounts(rt, false);
         }
     }
     rt->mem.free(rt->mem.ctx, d->watched);
@@ -1029,7 +1026,7 @@ static void add_clocks(struct runtime *rt, struct demand *d)
     }
     if (d->def->start_on_mount) {
         if (engine->mounts == NULL) {
-            watch_mounts(rt, true);
+            runtime_watch_mounts(rt, true);
         }
         list_add(&engine->mounts, &d->mounts);
     }
@@ -1107,7 +1104,15 @@ void demand_service_changed(struct runtime *rt, struct service *svc)
         if (d->starts != svc->starts) {
             /* This start is the one for all that happened before it. */
             d->starts = svc->starts;
+            d->early = d->moments;
             d->moments = 0;
+        }
+        if (svc->pid <= 0 && d->early != 0) {
+            /* Unless it never ran. */
+            if (svc->set_up_failed) {
+                mark(rt, d, d->early);
+            }
+            d->early = 0;
         }
         if (level(d) != svc->condition_holds) {
             mark(rt, d, 0);

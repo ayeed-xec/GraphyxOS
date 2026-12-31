@@ -187,7 +187,8 @@ struct platform {
     /*
      * 0 with the bytes that are there and the descriptors that came with them, up to *count
      * of them, which are the caller's to close; EAGAIN when there is nothing, EPIPE
-     * at the end.
+     * at the end. EPROTO when more descriptors came than *count, which were closed; the ones
+     * in the list are still the caller's.
      */
     int (*helper_receive)(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
                           int *descriptors, size_t *count);
