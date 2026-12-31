@@ -87,12 +87,11 @@ static uint64_t presented(struct peer *peer, uint32_t serial)
     return message.u.presented.time_ns;
 }
 
-static void released(struct peer *peer, uint32_t surface, uint32_t serial)
+static void released(struct peer *peer, uint32_t surface)
 {
     struct ws_message message = {0};
     CHECK(mail_take(peer, WS_MSG_SURFACE_RELEASED, &message));
-    CHECK(message.u.released.surface == surface);
-    CHECK(message.u.released.commit_serial == serial);
+    CHECK(message.u.surface.surface == surface);
 }
 
 static void t_create(void)
@@ -595,7 +594,7 @@ static void t_surfaces(void)
     ops[0] = op_surface(window, 0, 0, 0);
     mail_drop();
     CHECK(commit_ok(a, ops, 1) == WS_OK);
-    released(a, 3, a->serial);
+    released(a, 3);
     picture_check();
     CHECK(pixel_at(1, 24, 23) == BACKGROUND);
     machine_stop();
@@ -614,13 +613,13 @@ static void t_release(void)
     for (uint32_t i = 0; i < 6; i++) {
         struct ws_op op = op_surface(window, 2 - i % 2, 16, 16);
         CHECK(commit_ok(a, &op, 1) == WS_OK);
-        released(a, 1 + i % 2, a->serial);
+        released(a, 1 + i % 2);
         CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
     }
     // Set and replaced in one commit: it was used for a moment, so it is told too.
     struct ws_op both[2] = {op_surface(window, 2, 16, 16), op_surface(window, 1, 16, 16)};
     CHECK(commit_ok(a, both, 2) == WS_OK);
-    released(a, 2, a->serial);
+    released(a, 2);
     // The same one again releases nothing, and neither does one of two windows.
     CHECK(commit_ok(a, &both[1], 1) == WS_OK);
     ws_window_id second = window_new(a, NULL);
@@ -631,7 +630,7 @@ static void t_release(void)
     CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
     op = op_destroy(second);
     CHECK(commit_ok(a, &op, 1) == WS_OK);
-    released(a, 1, a->serial);
+    released(a, 1);
 
     // A cursor's surface is in use too, from its SET_CURSOR to the next one, whoever is active.
     const struct ws_cursor cursor = {WS_CURSOR_SURFACE, 1, 2, 3, 4};
@@ -639,12 +638,12 @@ static void t_release(void)
     CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
     op = op_surface(window, 1, 16, 16);
     CHECK(commit_ok(a, &op, 1) == WS_OK);
-    released(a, 2, a->serial);
+    released(a, 2);
     op = op_surface(window, 2, 16, 16);
     CHECK(commit_ok(a, &op, 1) == WS_OK);
     CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
     CHECK(cursor_set(a, (struct ws_cursor){.shape = WS_CURSOR_HIDDEN}) == WS_OK);
-    released(a, 1, a->serial);
+    released(a, 1);
 
     // Removed while shown: it stays on the glass, its number is not free, and no release comes.
     CHECK(surface_remove(a, 2) == WS_OK && surface_held(a, 2));
@@ -691,9 +690,8 @@ static void t_release_waiting(void)
     commit(a, &op, 1);
     op = op_surface(window, 1, 16, 16);
     commit(a, &op, 1);
-    uint32_t last = a->serial;
     peer_reads(a, -1);
-    released(a, 2, last);
+    released(a, 2);
     CHECK(mail_count(a, WS_MSG_SURFACE_RELEASED) == 0);
     // Removed with a release waiting: none comes.
     peer_reads(a, 0);
@@ -1410,6 +1408,163 @@ static void t_garbage(void)
     machine_stop();
 }
 
+// A window that cannot be made has moved the others in memory all the same.
+static void t_no_memory_window(void)
+{
+    for (long k = 1; k < 9; k++) {
+        for (int drawing = 0; drawing < 2; drawing++) {
+            machine_start(EPOCH);
+            struct peer *a = peer_ready(170);
+            ws_window_id window = 0;
+            for (uint32_t i = 0; i < 7; i++) {
+                struct ws_rect bounds = {(int32_t)i * 4, 0, 20, 20};
+                window = window_shown(a, i + 1, bounds, RED + i);
+            }
+            picture_check();
+            // The commit leaves the scene no room, and the server knows its windows.
+            struct ws_op op = op_bounds(window, 30, 5, 20, 20);
+            CHECK(commit_ok(a, &op, 1) == WS_OK);
+            alloc_failed = false;
+            alloc_countdown = k;
+            struct ws_message answer = ask(a, request(WS_MSG_CREATE_WINDOW));
+            alloc_countdown = -1;
+            CHECK(answer.type == WS_MSG_WINDOW_CREATED || alloc_failed);
+            if (drawing != 0)
+                pointer(3, 3);
+            else
+                CHECK(ask(a, request(WS_MSG_LIST_WINDOWS)).u.reply.value == 7);
+            picture_check();
+            machine_stop();
+        }
+    }
+}
+
+// The names of a display's frames go on when it changes, and its old frame pays no new commit.
+static void t_frame_names(void)
+{
+    machine_start(EPOCH);
+    struct ws_display slow = display(1, 0, 0, 64, 48, 1, 30000);
+    struct ws_display quick = display(1, 0, 0, 64, 48, 1, 240000);
+    machine_displays(&slow, 1, WS_OK);
+    struct peer *a = peer_ready(171);
+    ws_window_id window = window_shown(a, 1, (struct ws_rect){20, 0, 20, 20}, RED);
+    picture_check();
+    struct ws_op op = op_alpha(window, 0.5f);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    M.now = ws_server_wake_time(M.server);
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    uint64_t old_frame = M.displays[0].last_vsync;
+    CHECK(old_frame > M.now);
+    machine_displays(&quick, 1, WS_OK);
+    mail_drop();
+    op = op_alpha(window, 0.6f);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    for (int i = 0; i < 20 && M.displays[0].frame_count == 0; i++) {
+        M.now = ws_server_wake_time(M.server);
+        CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    }
+    CHECK(M.displays[0].frame_count == 1 && M.displays[0].last_vsync > old_frame);
+    ws_server_vsync(M.server, 1, M.now, old_frame);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    picture_check();
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 2); // the commit in the old frame waited too
+
+    // Seen on the second display only, which then becomes the main one.
+    struct ws_display two[2] = {display(1, 0, 0, 64, 48, 1, 60000),
+                                display(2, 0, 0, 128, 48, 1, 60000)};
+    struct ws_display swapped[2] = {two[1], two[0]};
+    machine_displays(two, 2, WS_OK);
+    op = op_bounds(window, 90, 0, 20, 20);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    picture_check();
+    mail_drop();
+    op = op_bounds(window, 100, 0, 20, 20);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    machine_displays(swapped, 2, WS_OK);
+    M.now += 1000;
+    ws_server_vsync(M.server, 2, M.now, 0);
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 0);
+    picture_check();
+    CHECK(mail_count(a, WS_MSG_PRESENTED) == 1);
+    machine_stop();
+}
+
+// What had no memory is made good by the next input, also by one that is refused.
+static void t_input_refused(void)
+{
+    int late = 0;
+    for (long k = 1; k < 60; k++) {
+        machine_start(EPOCH);
+        pointer(10, 10);
+        struct peer *a = peer_ready(172);
+        CHECK(surface_new(a, 1, 20, 20, 80) == WS_OK);
+        ws_window_id window = window_new(a, NULL);
+        struct ws_op ops[3] = {op_bounds(window, 0, 0, 20, 20), op_surface(window, 1, 20, 20),
+                               op_order(window, WS_PLACE_ABOVE, 0)};
+        alloc_countdown = k;
+        struct ws_message answer = commit(a, ops, 3);
+        alloc_countdown = -1;
+        if (answer.u.reply.status == WS_OK && mail_count(a, WS_MSG_EVENT) == 0) {
+            late++;
+            struct ws_input wrong = {.type = 99, .time_ns = M.now};
+            CHECK(ws_server_input(M.server, &wrong) == WS_ERR_INVALID);
+            CHECK(mail_count(a, WS_MSG_EVENT) == 1);
+        }
+        machine_stop();
+    }
+    CHECK(late > 0);
+}
+
+// ADR-595: no program makes the server draw glass without end, and none pays for another.
+static void t_glass(void)
+{
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(173);
+    struct peer *second = peer_ready(173);
+    struct peer *b = peer_ready(174);
+    struct ws_rect all = {0, 0, 64, 48};
+    static ws_window_id glass[40];
+    ws_window_id behind = window_shown(b, 1, all, 0x80000080u);
+    CHECK(surface_new(a, 1, 1, 1, 4) == WS_OK && surface_new(second, 1, 1, 1, 4) == WS_OK);
+    surface_fill(a, 1, 0x01010101u);
+    surface_fill(second, 1, 0x01010101u);
+    for (int i = 0; i < 40; i++) {
+        struct peer *owner = i % 2 == 0 ? a : second;
+        glass[i] = window_new(owner, NULL);
+        struct ws_op ops[3] = {op_bounds(glass[i], 0, 0, 64, 48), op_surface(glass[i], 1, 1, 1),
+                               op_order(glass[i], WS_PLACE_ABOVE, 0)};
+        CHECK(commit_ok(owner, ops, 3) == WS_OK);
+    }
+    picture_check();
+    // Sixteen layers of 1 over the half blue of the other program's window and the background.
+    uint32_t red = 0x20 * 127 / 255 + 16;
+    uint32_t shown = pixel_at(1, 60, 40) >> 16 & 0xFF;
+    CHECK(shown + 4 >= red && shown <= red + 2);
+
+    // One goes from the front: another comes in at the back, also far from the damage.
+    struct ws_op op = op_bounds(glass[39], 0, 0, 5, 5);
+    CHECK(commit_ok(second, &op, 1) == WS_OK);
+    picture_check();
+    op = op_bounds(glass[39], 0, 0, 64, 48);
+    CHECK(commit_ok(second, &op, 1) == WS_OK);
+    picture_check();
+    // Without any left out the last whole frame has been.
+    for (int i = 0; i < 30; i++) {
+        op = op_order(glass[i], WS_PLACE_OUT, 0);
+        CHECK(commit_ok(i % 2 == 0 ? a : second, &op, 1) == WS_OK);
+        refresh();
+    }
+    picture_check();
+    for (int i = 0; i < 4; i++) {
+        op = op_surface(behind, 1, 64, 48);
+        op.u.contents.damage = (struct ws_rect){0, 0, 4, 4};
+        CHECK(commit_ok(b, &op, 1) == WS_OK);
+        picture_check();
+    }
+    CHECK(M.displays[0].last_area < 64 * 48);
+    machine_stop();
+}
+
 int main(void)
 {
     static void (*const tests[])(void) = {
@@ -1423,7 +1578,9 @@ int main(void)
         t_visibility,   t_input,
         t_activation,   t_drawing,
         t_allocations,  t_no_memory,
-        t_garbage,
+        t_garbage,      t_no_memory_window,
+        t_frame_names,  t_input_refused,
+        t_glass,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();

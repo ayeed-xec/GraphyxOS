@@ -153,8 +153,7 @@ static bool messages_equal(const struct ws_message *a, const struct ws_message *
         return a->u.visibility.window == b->u.visibility.window &&
                a->u.visibility.visible == b->u.visibility.visible;
     case WS_MSG_SURFACE_RELEASED:
-        return a->u.released.surface == b->u.released.surface &&
-               a->u.released.commit_serial == b->u.released.commit_serial;
+        return a->u.surface.surface == b->u.surface.surface;
     case WS_MSG_ADD_SURFACE:
         return a->u.add_surface.surface == b->u.add_surface.surface &&
                a->u.add_surface.width == b->u.add_surface.width &&
@@ -338,8 +337,7 @@ static void make_messages(struct ws_message *m)
 
     m[16].type = WS_MSG_SURFACE_RELEASED;
     m[16].serial = 0x10203050;
-    m[16].u.released.surface = 0x77777777;
-    m[16].u.released.commit_serial = 0x88888888;
+    m[16].u.surface.surface = 0x77777777;
 
     m[17].type = WS_MSG_PRESENTED;
     m[17].serial = 0x10203051;
@@ -1088,7 +1086,7 @@ static void test_rejections(void)
             WS_MSG_EVENT,          WS_MSG_VISIBILITY,     WS_MSG_SURFACE_RELEASED,
             WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO,   WS_MSG_WINDOW_CREATED};
         static const uint32_t sizes[] = {60, 52, 20, 20,  32, 20, 20, 20, 36,
-                                         60, 24, 60, 100, 24, 24, 32, 44, 52};
+                                         60, 24, 60, 100, 24, 20, 32, 44, 52};
         static const uint16_t header_only[] = {WS_MSG_CREATE_WINDOW, WS_MSG_LIST_DISPLAYS,
                                                WS_MSG_DISPLAYS_CHANGED};
 

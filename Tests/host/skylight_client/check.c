@@ -328,10 +328,12 @@ static void t_changes(void)
     CHECK(program_change(op_destroy(b)) == WS_OK);
     CHECK(ws_client_window(S.client, b) == NULL);
     CHECK(program_change(op_level(b, 3)) == WS_ERR_NOT_FOUND);
-    CHECK(program_change(op_order(a, WS_PLACE_BELOW, b)) == WS_ERR_NOT_FOUND);
-    CHECK(program_commit() != 0 && stand_sent(0)->u.commit.count == 3);
+    CHECK(program_change(op_order(a, WS_PLACE_BELOW, b)) == WS_OK); // as beside another client's
+    CHECK(program_commit() != 0 && stand_sent(0)->u.commit.count == 4);
     CHECK(sent_op(stand_sent(0), 0, &op) && op.window == a);
     CHECK(sent_op(stand_sent(0), 2, &op) && op.kind == WS_OP_DESTROY);
+    CHECK(program_change(op_order(a, WS_PLACE_BELOW, b)) == WS_OK);
+    program_commit();
     settled_check();
     CHECK(S.refusals == 0);
     stand_stop();
@@ -509,7 +511,7 @@ static void t_surface_turns(void)
         stand_release();
         struct ws_message released;
         CHECK(program_told(WS_MSG_SURFACE_RELEASED, &released));
-        CHECK(released.u.released.surface == last && ws_client_surface_free(S.client, last));
+        CHECK(released.u.surface.surface == last && ws_client_surface_free(S.client, last));
         CHECK(!program_told(WS_MSG_SURFACE_RELEASED, NULL));
         stand_present(i);
     }
@@ -531,25 +533,21 @@ static void t_surface_release(void)
     CHECK(program_change(op_surface(window, two, W, H)) == WS_OK);
     program_commit();
     stand_answer_all();
-    uint32_t replaced = S.last_applied;
     CHECK(program_change(op_surface(window, one, W, H)) == WS_OK);
-    uint32_t again = program_commit();
+    program_commit();
     struct ws_message released = {.type = WS_MSG_SURFACE_RELEASED};
-    released.u.released.surface = one;
-    released.u.released.commit_serial = replaced;
+    released.u.surface.surface = one;
     CHECK(stand_give(&released) == WS_OK);
     CHECK(!ws_client_surface_free(S.client, one));
     stand_answer_all();
-    CHECK(stand_give(&released) == WS_OK); // an old one, after the answer
     CHECK(!ws_client_surface_free(S.client, one));
     CHECK(program_change(op_surface(window, 0, 0, 0)) == WS_OK);
     program_commit();
     stand_answer_all();
     CHECK(!ws_client_surface_free(S.client, one));
-    released.u.released.commit_serial = again + 1;
     CHECK(stand_give(&released) == WS_OK);
     CHECK(ws_client_surface_free(S.client, one));
-    released.u.released.surface = 12345; // unknown: it crossed with a removal
+    released.u.surface.surface = 12345; // unknown: it crossed with a removal
     CHECK(stand_give(&released) == WS_OK);
     settled_check();
     program_forget();
@@ -561,7 +559,7 @@ static void t_surface_release(void)
     CHECK(program_change(op_surface(window, one, W, H)) == WS_OK); // `one` is used again
     struct ws_message notice;
     CHECK(program_told(WS_MSG_SURFACE_RELEASED, &notice));
-    CHECK(notice.u.released.surface == two);
+    CHECK(notice.u.surface.surface == two);
     CHECK(!program_told(WS_MSG_SURFACE_RELEASED, NULL));
     settled_check();
 
@@ -877,6 +875,28 @@ static void t_activity(void)
     stand_answer_all();
     program_read();
     CHECK(!S.active && !S.told_active && sent_count_of(WS_MSG_ACTIVATE) == 0);
+    // The restore asks for it, the program changes its mind meanwhile, and the server refuses: the
+    // ACTIVATE with 0 changes nothing there, so the client half says that it is over.
+    CHECK(ws_client_activate(S.client, true) == WS_OK);
+    stand_answer_all();
+    program_read();
+    CHECK(S.told_active);
+    restart();
+    while (stand_open() > 0 && sent_count_of(WS_MSG_ACTIVATE) == 0)
+        stand_answer(WS_OK);
+    CHECK(ws_client_activate(S.client, false) == WS_OK);
+    while (stand_open() > 1)
+        stand_answer(WS_OK);
+    stand_answer(WS_ERR_NO_MEMORY);
+    struct ws_message refusal;
+    CHECK(program_told(WS_MSG_REPLY, &refusal) && refusal.u.reply.value == 0);
+    stand_answer_all();
+    program_read();
+    CHECK(!S.active && !S.told_active);
+    CHECK(ws_client_activate(S.client, true) == WS_OK);
+    stand_answer_all();
+    program_read();
+
     // The server refuses it after a restart: the program is told that it is over.
     CHECK(ws_client_activate(S.client, true) == WS_OK);
     stand_answer_all();

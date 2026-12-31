@@ -99,8 +99,7 @@ struct surface {
     uint32_t windows[STATES]; // whose contents it is
     bool cursor;              // of the wish, sent or not
     uint32_t flights;         // messages without an answer that show it
-    bool held;                // by the server, since `held_serial` at the latest
-    uint32_t held_serial;     // of the last accepted message that shows it
+    bool held;                // by the server: a message that shows it was accepted
     bool in_use;              // what the program was told; see surface_settle
     bool sent;                // ADD_SURFACE
     bool remove_sent;
@@ -323,8 +322,7 @@ static void surface_settle(struct ws_client *c, struct surface *surface)
         return;
     struct ws_message *message = &surface->released.message;
     *message = (struct ws_message){.type = WS_MSG_SURFACE_RELEASED};
-    message->u.released.surface = surface->number;
-    message->u.released.commit_serial = c->serial;
+    message->u.surface.surface = surface->number;
     notice_post(c, &surface->released);
 }
 
@@ -346,16 +344,14 @@ static void surface_flight(struct ws_client *c, uint32_t number)
 }
 
 // And answered.
-static void surface_landed(struct ws_client *c, uint32_t number, uint32_t serial, bool accepted)
+static void surface_landed(struct ws_client *c, uint32_t number, bool accepted)
 {
     struct surface *surface = surface_find(c, number);
     if (surface == NULL) // the server refused to add it, and with it this message
         return;
     surface->flights--;
-    if (accepted) {
+    if (accepted)
         surface->held = true;
-        surface->held_serial = serial;
-    }
     surface_settle(c, surface);
 }
 
@@ -1002,7 +998,7 @@ static void answer_commit(struct ws_client *c, struct commit *commit,
 {
     bool accepted = message->u.reply.status == WS_OK;
     for (size_t i = 0; i < commit->surface_count; i++)
-        surface_landed(c, commit->surfaces[i], commit->serial, accepted);
+        surface_landed(c, commit->surfaces[i], accepted);
     if (commit->destroys)
         destroys_answered(c, commit->serial, accepted);
     if (accepted) {
@@ -1036,7 +1032,7 @@ static enum ws_status answer_own_commit(struct ws_client *c, struct own_commit *
         if (window->own_serial != own->serial)
             continue;
         window->own_serial = 0;
-        surface_landed(c, window->own_surface, own->serial, accepted);
+        surface_landed(c, window->own_surface, accepted);
     }
     destroys_answered(c, own->serial, accepted);
     if (accepted) {
@@ -1125,15 +1121,14 @@ static void answer_wish(struct ws_client *c, struct wish *wish, const struct ws_
     bool accepted = message->u.reply.status == WS_OK;
     wish->under_way = false;
     if (wish == &c->cursor_wish)
-        surface_landed(c, wish->surface, message->serial, accepted);
-    if (!accepted) {
-        notice_reply(c, &wish->refusal, message->serial, message->u.reply.status,
-                     message->u.reply.value);
-    }
+        surface_landed(c, wish->surface, accepted);
+    if (!accepted)
+        notice_reply(c, &wish->refusal, message->serial, message->u.reply.status, 0);
     if (wish != &c->activity_wish)
         return;
-    // After a restore the program still believes that it is active.
-    if (!accepted && !c->server_active && !wish->due)
+    // After a restore the program still believes that it is active, and no event will end that:
+    // it did not become active, or it asked not to be and the server saw nothing to change.
+    if (!c->server_active && !wish->due && (!accepted || c->activity == ACTIVITY_OFF))
         deactivate(c);
     // One that was accepted stands until the event that comes of it: that may still be lost.
     if (!wish->due && (!accepted || told_active(c) == (c->activity == ACTIVITY_ON)))
@@ -1222,10 +1217,9 @@ static enum ws_status receive_unasked(struct ws_client *c, const struct ws_messa
         return WS_OK;
     }
     case WS_MSG_SURFACE_RELEASED: {
-        struct surface *surface = surface_find(c, message->u.released.surface);
-        // One that a later message shows again is not free.
-        if (surface != NULL && surface->held &&
-            (int32_t)(surface->held_serial - message->u.released.commit_serial) <= 0) {
+        struct surface *surface = surface_find(c, message->u.surface.surface);
+        // Messages come in order: one that shows it again and is not answered yet is a flight.
+        if (surface != NULL && surface->held) {
             surface->held = false;
             surface_settle(c, surface);
         }
@@ -1555,9 +1549,8 @@ static enum ws_status change_check(const struct ws_client *c, struct ws_op *op)
             (op->u.order.place == WS_PLACE_OUT && relative != 0))
             return WS_ERR_INVALID;
         const struct window *beside = ws_table_find(&c->windows, relative);
-        if (beside != NULL && !beside->state[BELIEF].exists)
-            return WS_ERR_NOT_FOUND;
-        if (beside != NULL && beside->state[BELIEF].info.on_screen == 0)
+        // One that was destroyed is like another client's, before and after the server knows.
+        if (beside != NULL && beside->state[BELIEF].exists && !beside->state[BELIEF].info.on_screen)
             return WS_ERR_INVALID;
         return WS_OK;
     }

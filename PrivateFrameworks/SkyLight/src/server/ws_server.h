@@ -145,9 +145,12 @@ bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display);
 // When to call ws_server_compose: 0 for no need.
 uint64_t ws_server_wake_time(const struct ws_server *server);
 
-// Draws every display whose time has come. On failure, or without a free buffer, the damage is
-// kept and the display's next refresh is asked for, and the other displays are still drawn; the
-// first failure is returned.
+// Draws every display whose time has come. In one frame the see-through layers of one program,
+// those not opaque and shadows, cover at most WS_SERVER_GLASS_MAX times the display, counted from
+// its front window back; a window that would go past it is not drawn (ADR-595). On failure, or
+// without a free buffer, the damage is kept and the display's next refresh is asked for, and the
+// other displays are still drawn; the first failure is returned.
+#define WS_SERVER_GLASS_MAX 16u
 enum ws_status ws_server_compose(struct ws_server *server, uint64_t now);
 
 #endif

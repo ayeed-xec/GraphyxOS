@@ -153,9 +153,8 @@
  *    16    4 window
  *    20    4 visible (0 or 1)
  *
- * SURFACE_RELEASED, type 0x105, 24 bytes:
+ * SURFACE_RELEASED, type 0x105, 20 bytes:
  *    16    4 surface
- *    20    4 commit_serial
  *
  * PRESENTED, type 0x106, 32 bytes:
  *    16    4 commit_serial
@@ -707,10 +706,9 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         break;
     }
     case WS_MSG_SURFACE_RELEASED:
-        if (msg_len != 24u)
+        if (msg_len != 20u)
             return WS_ERR_INVALID;
-        msg.u.released.surface = read_u32(p + 16);
-        msg.u.released.commit_serial = read_u32(p + 20);
+        msg.u.surface.surface = read_u32(p + 16);
         break;
     case WS_MSG_PRESENTED:
         if (msg_len != 32u)
@@ -819,7 +817,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         len = 24u;
         break;
     case WS_MSG_SURFACE_RELEASED:
-        len = 24u;
+        len = 20u;
         break;
     case WS_MSG_PRESENTED:
         len = 32u;
@@ -913,8 +911,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u32(p + 20, message->u.visibility.visible);
         break;
     case WS_MSG_SURFACE_RELEASED:
-        write_u32(p + 16, message->u.released.surface);
-        write_u32(p + 20, message->u.released.commit_serial);
+        write_u32(p + 16, message->u.surface.surface);
         break;
     case WS_MSG_PRESENTED:
         write_u32(p + 16, message->u.presented.commit_serial);

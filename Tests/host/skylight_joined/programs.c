@@ -185,7 +185,7 @@ static void program_read(struct program *p)
         else if (message.type == WS_MSG_EVENT)
             event_note(p, &message.u.event);
         else if (message.type == WS_MSG_SURFACE_RELEASED)
-            CHECK(ws_client_surface_free(p->client, message.u.released.surface));
+            CHECK(ws_client_surface_free(p->client, message.u.surface.surface));
     }
 }
 

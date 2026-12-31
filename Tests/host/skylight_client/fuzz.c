@@ -75,9 +75,6 @@ static struct ws_op some_op(struct reader *in)
     default: {
         uint32_t place = next(in, 3);
         ws_window_id beside = place == WS_PLACE_OUT || next(in, 2) == 0 ? 0 : some_window(in);
-        // For a client a window that is gone looks like another client's: the server refuses it.
-        if (beside != FOREIGN && beside != 0 && ws_client_window(S.client, beside) == NULL)
-            S.refused = true;
         return op_order(window, place, beside);
     }
     }

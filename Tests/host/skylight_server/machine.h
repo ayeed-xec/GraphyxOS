@@ -124,6 +124,7 @@ struct machine {
     int32_t pointer_x;
     int32_t pointer_y;
     ws_client_id active; // by the events that were sent
+    uint32_t active_number;
     struct peer *witness;
     bool unchecked; // a client that is no peer may get mail that nobody keeps
 };

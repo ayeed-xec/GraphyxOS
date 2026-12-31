@@ -4,6 +4,7 @@
 #
 # WS-11: both halves joined, two programs and the real server (programs.c, with the machine of
 # skylight_server). The server dies, or a connection breaks, before each message of a script.
+# Then fuzzing: two programs that do anything, with failures of every kind.
 # Address and undefined sanitizers, with clang and, where it is installed, gcc-14; then the
 # budgets of Docs/design/WINDOWSERVER.md, without sanitizers.
 set -euo pipefail
@@ -21,7 +22,7 @@ warn=(-std=c11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
 san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
 # machine.c needs the allocations to go through testing.c.
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
-library=("$here/programs.c" "$machine/machine.c" "$machine/testing.c"
+library=("$machine/machine.c" "$machine/testing.c"
     "$src/client/ws_client.c" "$src/shared/ws_wire.c")
 for part in server screen scene router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
@@ -35,8 +36,13 @@ build() { # <compiler> <output> <source> <flags>...
 }
 
 check_with() { # <compiler>
-    build "$1" "check-$1" "$here/check.c" "${san[@]}"
+    build "$1" "check-$1" "$here/check.c" "${san[@]}" "$here/programs.c"
     "$out/check-$1"
+}
+
+fuzz() { # <first session>, the same sessions each time
+    build clang "fuzz-$1" "$here/fuzz.c" "${san[@]}"
+    "$out/fuzz-$1" "${FUZZ_SESSIONS:-2000}" "$1"
 }
 
 # The parts do not depend on each other and run at the same time.
@@ -53,6 +59,8 @@ else
     echo "skylight_joined: PARTIAL SKIP gcc-14: not installed"
 fi
 start clang check_with clang
+start fuzz-1 fuzz 1
+start fuzz-2 fuzz 1000001
 
 status=0
 for part in "${parts[@]}"; do
@@ -62,6 +70,6 @@ done
 [ "$status" -eq 0 ] || exit "$status"
 
 # Alone, so that nothing takes the processor from it.
-build clang bench "$here/bench.c" -O2
+build clang bench "$here/bench.c" -O2 "$here/programs.c"
 "$out/bench"
 grep -h '^skylight_joined: .* checks' "$out/clang.log"

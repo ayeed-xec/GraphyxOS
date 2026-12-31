@@ -28,15 +28,16 @@ struct ws_screen {
     struct ws_dirty owed;                         // changed since the last frame
     struct ws_dirty past[WS_SCREEN_AGE_MAX - 1u]; // changed in the frame before that, and so on
     uint32_t past_count;
-    uint64_t last_frame;     // what the last frame was named, 0 before any
+    uint64_t last_frame;     // what the last frame was named, or what the first must be later than
+    bool left_out;           // for ws_server: some window is missing in the last frame (ADR-595)
     struct ws_region whole;  // the display, kept so that drawing all of it needs no memory
     struct ws_region redraw; // see ws_screen_redraw
 };
 
-// All of the display is dirty, for a frame after `now`. budget_ns as in ws_server_config. After a
-// failure ws_screen_free is harmless.
+// All of the display is dirty, for a frame after `now` whose name is later than `last_frame`, 0 for
+// none. budget_ns as in ws_server_config. After a failure ws_screen_free is harmless.
 enum ws_status ws_screen_init(struct ws_screen *screen, const struct ws_display *display,
-                              uint64_t budget_ns, uint64_t now);
+                              uint64_t budget_ns, uint64_t last_frame, uint64_t now);
 void ws_screen_free(struct ws_screen *screen);
 
 // The rectangle changed at `now`: a frame will come. false, with nothing done, when no point of
@@ -48,6 +49,8 @@ void ws_screen_damage_all(struct ws_screen *screen, uint64_t now);
 // later than the last one's. 0 when none is due. Then ws_screen_frame_done or
 // ws_screen_frame_failed follows, before any other call that changes the screen.
 uint64_t ws_screen_frame_due(struct ws_screen *screen, uint64_t now);
+// All of the display belongs to the frame that was started.
+void ws_screen_frame_whole(struct ws_screen *screen);
 // What to draw into a buffer of this age (ws_server.h) so that it shows the present: rectangles
 // that do not overlap, all within the display. Valid until the next call.
 const struct ws_region *ws_screen_redraw(struct ws_screen *screen, uint32_t age);

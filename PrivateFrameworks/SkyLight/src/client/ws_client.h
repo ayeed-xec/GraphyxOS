@@ -96,7 +96,8 @@ enum ws_status ws_client_receive(struct ws_client *client, const void *bytes, si
 // failed. `window` is for QUERY_WINDOW; for LIST_WINDOWS it is 0 or 1, the `all` of the wire.
 // WS_ERR_OFFLINE unless READY. Any other type is WS_ERR_INVALID. WS_ERR_LIMIT with
 // WS_CLIENT_REQUESTS_MAX whose answers were not taken, and, as for all that is sent at once, with
-// too many messages that the server has not answered.
+// too many messages that the server has not answered. A caller that waits must take notices all the
+// while: with WS_CLIENT_EVENTS_MAX events unread nothing behind them is received, its answer too.
 #define WS_CLIENT_REQUESTS_MAX 512u
 enum ws_status ws_client_request(struct ws_client *client, uint16_t type, ws_window_id window,
                                  uint32_t *serial); // CREATE_WINDOW, QUERY_WINDOW, LIST_*
@@ -114,10 +115,10 @@ enum ws_status ws_client_activate(struct ws_client *client, bool active);
 // window's waiting SETs and is kept. The checks are those of ws_scene_apply that need no
 // other client's windows, and those of ws_wire.h for a COMMIT's surface: WS_ERR_NOT_FOUND
 // for one not added, WS_ERR_INVALID for another size. An ORDER beside another client's
-// window is remembered as in front of (ABOVE) or behind (BELOW) all of the client's own, so
-// the true place may differ after a restart. WS_ERR_LIMIT past WS_WIRE_MAX_OPS: commit first.
-// While the client is not READY nothing waits: a change is at once part of the restore, and there
-// is no limit.
+// window, or one that is gone, is remembered as in front of (ABOVE) or behind (BELOW) all of the
+// client's own, so the true place may differ after a restart. WS_ERR_LIMIT past WS_WIRE_MAX_OPS:
+// commit first. While the client is not READY nothing waits: a change is at once part of the
+// restore, and there is no limit.
 enum ws_status ws_client_change(struct ws_client *client, const struct ws_op *op);
 
 // Sends the waiting changes as one commit. *serial is 0 when there was nothing to send or
@@ -165,10 +166,12 @@ enum ws_status ws_client_set_cursor(struct ws_client *client, const struct ws_cu
 // What came unasked, in order: EVENT, VISIBILITY, SURFACE_RELEASED, PRESENTED,
 // DISPLAYS_CHANGED, the WINDOW_INFO and DISPLAY_INFO of lists, and a REPLY that is not WS_OK to
 // something the client half sent by itself (ADD, SET_CURSOR, SET_KEY_WINDOW, ACTIVATE, COMMIT).
-// Its value is the surface for an ADD, the index of the op at fault for a COMMIT of the program's,
-// and else 0. Its REPLYs that are WS_OK are used and forgotten. Of VISIBILITY only the last for
-// each window waits, of SURFACE_RELEASED the last for each surface, of DISPLAYS_CHANGED one, at the
-// end of the order.
+// One with the serial of a ws_client_commit is of that COMMIT, and its value is the index of the op
+// at fault among those that were sent, so without the changes that later ones replaced. In any
+// other the value is the surface for an ADD and else 0. Its REPLYs that are WS_OK are used and
+// forgotten. Of VISIBILITY only the last for each window waits, of SURFACE_RELEASED the last for
+// each surface, of DISPLAYS_CHANGED one, and of the refusals of SET_CURSOR, SET_KEY_WINDOW and
+// ACTIVATE the last of each, at the end of the order.
 bool ws_client_next_notice(struct ws_client *client, struct ws_message *out);
 
 #endif

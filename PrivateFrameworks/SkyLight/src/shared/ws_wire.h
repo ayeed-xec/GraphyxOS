@@ -52,7 +52,8 @@ enum ws_message_type {
     WS_MSG_EVENT,
     WS_MSG_VISIBILITY,       // a window became wholly covered, or seen again; until the first
                              // one a window counts as not visible
-    WS_MSG_SURFACE_RELEASED, // the server reads this surface no more
+    WS_MSG_SURFACE_RELEASED, // the server reads this surface no more. It comes in order: after the
+                             // REPLY of every message that shows the surface and was applied first
     WS_MSG_PRESENTED,        // a commit reached the display
     WS_MSG_DISPLAY_INFO,
     WS_MSG_DISPLAYS_CHANGED, // ask for the list again
@@ -173,12 +174,7 @@ struct ws_message {
         } visibility;
         struct {
             uint32_t surface;
-        } surface; // REMOVE_SURFACE
-        struct {
-            uint32_t surface;
-            uint32_t commit_serial; // of the client's last COMMIT or SET_CURSOR applied
-                                    // when it was let go
-        } released;                 // SURFACE_RELEASED
+        } surface; // REMOVE_SURFACE, SURFACE_RELEASED
         struct ws_surface_info add_surface;
         struct ws_cursor cursor; // SET_CURSOR
         struct {

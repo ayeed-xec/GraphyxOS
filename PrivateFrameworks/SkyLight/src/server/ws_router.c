@@ -25,7 +25,7 @@ void ws_test_work(unsigned long n);
 
 struct qitem {
     struct ws_event ev;
-    uint32_t pair_no; // EXITED: its ENTERED; UP: its DOWN; else 0
+    uint32_t pair_no; // EXITED: its ENTERED; UP: its DOWN; KEY_UP: its KEY_DOWN; else 0
 };
 
 struct queue {
@@ -850,8 +850,9 @@ enum ws_status ws_router_input(struct ws_router *router, const struct ws_input *
     // press; when that is another client the place moves here first.
     size_t at = 0;
     if (ac != NULL && key_find(ac, input->key_code, &at) != NULL) {
+        uint32_t down_no = ac->keys[at].down_no;
         key_remove(ac, at);
-        deliver(router, active, &ev, DELIVER_CONVERT, 0);
+        deliver(router, active, &ev, DELIVER_CONVERT, down_no);
         return WS_OK;
     }
     struct client *holder = NULL;
@@ -1001,13 +1002,143 @@ static void drop_key_press(struct client *c, const struct qitem *item)
     }
 }
 
-void ws_router_window_gone(struct ws_router *router, ws_window_id window)
+static bool holds_window(const ws_window_id *windows, size_t count, ws_window_id window)
 {
-    if (router == NULL || window == 0)
+    size_t low = 0;
+    while (count > 0) {
+        size_t half = count / 2;
+        if (windows[low + half] == window)
+            return true;
+        if (windows[low + half] < window) {
+            low += half + 1;
+            count -= half + 1;
+        }
+        else {
+            count = half;
+        }
+    }
+    return false;
+}
+
+// Takes out the events of the windows, but an UP, KEY_UP or EXITED only when its press or
+// ENTERED goes too.
+static void queue_windows_gone(struct ws_router *router, struct client *c,
+                               const ws_window_id *windows, size_t count)
+{
+    struct queue *q = &c->q;
+    size_t first = 0;
+    while (first < q->count &&
+           !holds_window(windows, count, q->items[(q->head + first) % q->cap].ev.window)) {
+        WS_WORK(1);
+        first++;
+    }
+    if (first == q->count)
+        return;
+    size_t set_cap = 16;
+    while (set_cap < q->count * 2 && set_cap <= SIZE_MAX / 2)
+        set_cap *= 2;
+    uint64_t *set = malloc(set_cap * sizeof(*set));
+    if (set != NULL) {
+        // One pass each way: collect the numbers of queued DOWN and ENTERED events,
+        // then keep or drop each item in place. A DOWN or ENTERED still queued settles
+        // its UP or EXITED; the pair always precedes it, so the collected set alone
+        // decides, and the queue is written once.
+        memset(set, 0, set_cap * sizeof(*set));
+        for (size_t i = 0; i < q->count; i++) {
+            const struct ws_event *ev = &q->items[(q->head + i) % q->cap].ev;
+            if (ev->type == WS_EVENT_MOUSE_DOWN || ev->type == WS_EVENT_MOUSE_ENTERED ||
+                ev->type == WS_EVENT_KEY_DOWN)
+                pair_set_insert(set, set_cap - 1, pair_key(ev->type, ev->number));
+        }
+        size_t keep = 0;
+        for (size_t i = 0; i < q->count; i++) {
+            struct qitem item = q->items[(q->head + i) % q->cap];
+            WS_WORK(1);
+            bool remove = false;
+            if (holds_window(windows, count, item.ev.window)) {
+                switch (item.ev.type) {
+                case WS_EVENT_MOUSE_ENTERED:
+                    remove = true;
+                    break;
+                case WS_EVENT_MOUSE_EXITED:
+                    remove = pair_set_holds(set, set_cap - 1,
+                                            pair_key(WS_EVENT_MOUSE_ENTERED, item.pair_no));
+                    break;
+                case WS_EVENT_MOUSE_UP:
+                    remove = pair_set_holds(set, set_cap - 1,
+                                            pair_key(WS_EVENT_MOUSE_DOWN, item.pair_no));
+                    break;
+                case WS_EVENT_KEY_UP: // without a pair the client had no KEY_DOWN
+                    remove =
+                        item.pair_no == 0 ||
+                        pair_set_holds(set, set_cap - 1, pair_key(WS_EVENT_KEY_DOWN, item.pair_no));
+                    break;
+                default:
+                    remove = true;
+                    break;
+                }
+            }
+            if (!remove) {
+                if (keep != i)
+                    q->items[(q->head + keep) % q->cap] = item;
+                keep++;
+                continue;
+            }
+            if (item.ev.type == WS_EVENT_MOUSE_ENTERED && router->hover.rsv &&
+                router->hover.entered_no == item.ev.number && q->reserved > 0) {
+                q->reserved--;
+                router->hover.rsv = false;
+            }
+            drop_key_press(c, &item);
+        }
+        q->count = keep;
+        free(set);
+        return;
+    }
+    // No memory for the set: the same decision, back to front, in place.
+    for (size_t idx = q->count; idx > 0; idx--) {
+        size_t i = idx - 1;
+        struct qitem *item = &q->items[(q->head + i) % q->cap];
+        bool remove = false;
+        if (holds_window(windows, count, item->ev.window)) {
+            switch (item->ev.type) {
+            case WS_EVENT_MOUSE_ENTERED:
+                remove = true;
+                break;
+            case WS_EVENT_MOUSE_EXITED:
+                remove = q_holds_number(q, item->pair_no, WS_EVENT_MOUSE_ENTERED);
+                break;
+            case WS_EVENT_MOUSE_UP:
+                remove = q_holds_number(q, item->pair_no, WS_EVENT_MOUSE_DOWN);
+                break;
+            case WS_EVENT_KEY_UP:
+                remove = item->pair_no == 0 || q_holds_number(q, item->pair_no, WS_EVENT_KEY_DOWN);
+                break;
+            default:
+                remove = true;
+                break;
+            }
+        }
+        if (!remove)
+            continue;
+        if (item->ev.type == WS_EVENT_MOUSE_ENTERED && router->hover.rsv &&
+            router->hover.entered_no == item->ev.number && q->reserved > 0) {
+            q->reserved--;
+            router->hover.rsv = false;
+        }
+        drop_key_press(c, item);
+        q_remove_at(q, i);
+    }
+}
+
+void ws_router_windows_gone(struct ws_router *router, ws_client_id client,
+                            const ws_window_id *windows, size_t count)
+{
+    if (router == NULL || count == 0)
         return;
     for (uint32_t b = 0; b < BUTTON_COUNT; b++) {
         struct button_state *st = &router->buttons[b];
-        if (st->down && st->window == window && st->sent && !st->taken) {
+        if (st->down && holds_window(windows, count, st->window) && st->sent && !st->taken) {
             struct client *c = find_client(router, st->client);
             if (c != NULL && c->q.reserved > 0)
                 c->q.reserved--;
@@ -1016,109 +1147,21 @@ void ws_router_window_gone(struct ws_router *router, ws_window_id window)
             st->client = 0;
         }
     }
-    if (router->capture_window == window) {
+    if (holds_window(windows, count, router->capture_window)) {
         router->capture_window = 0;
         router->capture_client = 0;
     }
-    for (size_t ci = 0; ci < router->client_count; ci++) {
-        struct client *c = router->clients[ci];
-        if (c->key_window == window)
-            c->key_window = 0;
-        struct queue *q = &c->q;
-        if (q->count == 0)
-            continue;
-        size_t set_cap = 16;
-        while (set_cap < q->count * 2 && set_cap <= SIZE_MAX / 2)
-            set_cap *= 2;
-        uint64_t *set = malloc(set_cap * sizeof(*set));
-        if (set != NULL) {
-            // One pass each way: collect the numbers of queued DOWN and ENTERED events,
-            // then keep or drop each item in place. A DOWN or ENTERED still queued settles
-            // its UP or EXITED; the pair always precedes it, so the collected set alone
-            // decides, and the queue is written once.
-            memset(set, 0, set_cap * sizeof(*set));
-            for (size_t i = 0; i < q->count; i++) {
-                const struct ws_event *ev = &q->items[(q->head + i) % q->cap].ev;
-                if (ev->type == WS_EVENT_MOUSE_DOWN || ev->type == WS_EVENT_MOUSE_ENTERED)
-                    pair_set_insert(set, set_cap - 1, pair_key(ev->type, ev->number));
-            }
-            size_t keep = 0;
-            for (size_t i = 0; i < q->count; i++) {
-                struct qitem item = q->items[(q->head + i) % q->cap];
-                WS_WORK(1);
-                bool remove = false;
-                if (item.ev.window == window) {
-                    switch (item.ev.type) {
-                    case WS_EVENT_MOUSE_ENTERED:
-                        remove = true;
-                        break;
-                    case WS_EVENT_MOUSE_EXITED:
-                        remove = pair_set_holds(set, set_cap - 1,
-                                                pair_key(WS_EVENT_MOUSE_ENTERED, item.pair_no));
-                        break;
-                    case WS_EVENT_MOUSE_UP:
-                        remove = pair_set_holds(set, set_cap - 1,
-                                                pair_key(WS_EVENT_MOUSE_DOWN, item.pair_no));
-                        break;
-                    default:
-                        remove = true;
-                        break;
-                    }
-                }
-                if (!remove) {
-                    if (keep != i)
-                        q->items[(q->head + keep) % q->cap] = item;
-                    keep++;
-                    continue;
-                }
-                if (item.ev.type == WS_EVENT_MOUSE_ENTERED && router->hover.rsv &&
-                    router->hover.entered_no == item.ev.number && q->reserved > 0) {
-                    q->reserved--;
-                    router->hover.rsv = false;
-                }
-                drop_key_press(c, &item);
-            }
-            q->count = keep;
-            free(set);
-            continue;
-        }
-        // No memory for the set: the same decision, back to front, in place.
-        for (size_t idx = q->count; idx > 0; idx--) {
-            size_t i = idx - 1;
-            struct qitem *item = &q->items[(q->head + i) % q->cap];
-            bool remove = false;
-            if (item->ev.window == window) {
-                switch (item->ev.type) {
-                case WS_EVENT_MOUSE_ENTERED:
-                    remove = true;
-                    break;
-                case WS_EVENT_MOUSE_EXITED:
-                    remove = q_holds_number(q, item->pair_no, WS_EVENT_MOUSE_ENTERED);
-                    break;
-                case WS_EVENT_MOUSE_UP:
-                    remove = q_holds_number(q, item->pair_no, WS_EVENT_MOUSE_DOWN);
-                    break;
-                default:
-                    remove = true;
-                    break;
-                }
-            }
-            if (!remove)
-                continue;
-            if (item->ev.type == WS_EVENT_MOUSE_ENTERED && router->hover.rsv &&
-                router->hover.entered_no == item->ev.number && q->reserved > 0) {
-                q->reserved--;
-                router->hover.rsv = false;
-            }
-            drop_key_press(c, item);
-            q_remove_at(q, i);
-        }
-    }
-    if (router->hover.window == window) {
+    struct client *c = find_client(router, client);
+    if (c == NULL)
+        return;
+    if (holds_window(windows, count, c->key_window))
+        c->key_window = 0;
+    queue_windows_gone(router, c, windows, count);
+    if (holds_window(windows, count, router->hover.window)) {
         if (router->hover.rsv) {
-            struct client *c = find_client(router, router->hover.client);
-            if (c != NULL && c->q.reserved > 0)
-                c->q.reserved--;
+            struct client *over = find_client(router, router->hover.client);
+            if (over != NULL && over->q.reserved > 0)
+                over->q.reserved--;
         }
         router->hover.window = 0;
         router->hover.client = 0;

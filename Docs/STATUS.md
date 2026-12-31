@@ -1333,7 +1333,7 @@ nor msdosfs records its Apple release tag.
 `Docs/design/WINDOWSERVER-WORK.md` (WS-1 to WS-8: regions, wire format, scene, compositor,
 router, pacer, shadows, HID), step 2 (the server and the client half) and step 3 (both joined,
 with restarts) are built, each with a host suite under `Tests/host/skylight_*` that the clang
-Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-594). Nothing of it runs in GRAPHYX yet:
+Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-595). Nothing of it runs in GRAPHYX yet:
 step 4, the Mach transport, the display and the services, is next. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD

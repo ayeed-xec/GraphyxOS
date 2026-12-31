@@ -130,16 +130,18 @@ size_t ws_router_pending(const struct ws_router *router, ws_client_id client);
 ws_client_id ws_router_waiting(const struct ws_router *router, ws_client_id after);
 uint64_t ws_router_dropped(const struct ws_router *router, ws_client_id client);
 
-// The window is gone. Its queued events go, except an UP whose DOWN, or an EXITED whose
-// ENTERED, the client has already taken; a queued KEY_DOWN gives up its kept KEY_UP place.
-// A capture by it becomes "nothing", but each DOWN the
-// client has taken still gets its UP, with this window's number, when the button goes up. No
-// EXITED is made. When it was the key window there is none.
+// Windows of one client are gone, `windows` in ascending order. Their queued events go, except an
+// UP or KEY_UP whose press, or an EXITED whose ENTERED, the client has already taken; a queued
+// KEY_DOWN gives up its kept KEY_UP place. A capture by one becomes "nothing", but each DOWN the
+// client has taken still gets its UP, with that window's number, when the button goes up. No EXITED
+// is made. When one was the key window there is none. The client's queue alone is walked, a
+// constant number of times however many windows go, with a temporary set of queued DOWN and ENTERED
+// numbers; without memory for it the same decision is made in place, taking time in proportion to
+// the square of the queue.
+void ws_router_windows_gone(struct ws_router *router, ws_client_id client,
+                            const ws_window_id *windows, size_t count);
 // The client is gone: everything of it is forgotten and nothing is made. When it was active,
-// nobody is. Each affected queue is walked a constant number of times, with a temporary set
-// of queued DOWN and ENTERED numbers; without memory for it the same decision is made in
-// place, taking time in proportion to the square of the queue.
-void ws_router_window_gone(struct ws_router *router, ws_window_id window);
+// nobody is.
 void ws_router_client_gone(struct ws_router *router, ws_client_id client);
 
 #endif

@@ -92,6 +92,8 @@ struct program {
     uint32_t connections;
     uint32_t windows;
     uint32_t created;
+    uint64_t glass;       // points of see-through layers in the layers built last,
+    uint64_t glass_built; // which were those of this ws_server.layers_built
 };
 
 struct window {
@@ -106,7 +108,6 @@ struct surface {
     bool shown;   // some window's contents
     bool cursor;  // of the client's cursor, also while another client is active
     bool removed; // unknown to the client, and unmapped when nothing uses it
-    uint32_t released_serial;
     struct notice released;
 };
 
@@ -121,7 +122,6 @@ struct client {
     bool gone;    // `send` said so; ws_server_disconnect comes
     uint32_t open_requests;
     uint32_t unpresented;   // commits, up to WS_PRESENTED_MAX
-    uint32_t last_serial;   // of its last COMMIT or SET_CURSOR that was applied
     struct ws_link outbox;  // of notices
     struct ws_link commits; // that wait for the display, oldest first
     struct ws_table windows;
@@ -150,6 +150,7 @@ struct ws_server {
 
     struct ws_screen *screens; // the main one first
     size_t screen_count;
+    uint64_t last_frame;     // the latest name of a frame of any display, also of one that went
     struct ws_region damage; // scratch
 
     // The windows on screen, front to back, for the router and the compositor. The arrays have
@@ -170,7 +171,9 @@ struct ws_server {
     bool hover_due;              // the router does not know of the last change yet
     bool activation_due;         // the active client went and the next one is not active yet
     uint32_t arrow[ARROW_WIDTH * ARROW_HEIGHT];
-    struct ws_op ops[WS_WIRE_MAX_OPS]; // of the commit being read
+    struct ws_op ops[WS_WIRE_MAX_OPS];  // of the commit being read
+    ws_window_id gone[WS_WIRE_MAX_OPS]; // the windows it destroyed
+    uint64_t layers_built;              // how often, see program.glass
 };
 
 // ---- the outbox ----
@@ -309,8 +312,7 @@ static size_t notice_encode(const struct notice *notice, uint8_t *bytes, size_t 
     case NOTICE_RELEASED: {
         const struct surface *surface = notice->owner;
         message.type = WS_MSG_SURFACE_RELEASED;
-        message.u.released.surface = surface->number;
-        message.u.released.commit_serial = surface->released_serial;
+        message.u.surface.surface = surface->number;
         break;
     }
     case NOTICE_DISPLAYS_CHANGED:
@@ -380,8 +382,8 @@ static void flush_done(struct client *c)
     c->to_flush = false;
 }
 
-// Every call that can make something to send ends with this. Its time does not grow with the
-// clients that get nothing.
+// Every call that can make something to send ends with this. Of a client that gets nothing it only
+// sees that its queue is empty.
 static void flush(struct ws_server *s)
 {
     while (!ws_list_empty(&s->to_flush)) {
@@ -424,7 +426,6 @@ static void surface_dropped(struct ws_server *s, struct client *c, struct surfac
         surface_destroy(s, c, surface);
         return;
     }
-    surface->released_serial = c->last_serial;
     notice_post(s, c, &surface->released);
 }
 
@@ -648,8 +649,8 @@ static void commits_move(struct ws_server *s, uint64_t now)
             next = at->next;
             if (s->screen_count == 0)
                 commit_present(s, c, commit, now);
-            else if (commit->state == COMMIT_IN_FRAME)
-                commit->state = COMMIT_NEEDS_FRAME; // the frame was of the old one
+            else // the frame was of the old one, and the new one may owe what this commit changed
+                commit->state = COMMIT_NEEDS_FRAME;
         }
     }
 }
@@ -881,12 +882,12 @@ static void handle_new_window(struct ws_server *s, struct client *c,
     window->id = message->u.ticket.window;
     enum ws_status status = restore ? ws_scene_window_restore(s->scene, c->id, window->id)
                                     : ws_scene_window_create(s->scene, c->id, &window->id);
+    s->view_stale = true; // the scene's windows may have moved in memory, also when it failed
     if (status != WS_OK) {
         free(window);
         reply(s, c, answer, message->serial, status, 0);
         return;
     }
-    s->view_stale = true; // the scene's windows may have moved in memory
     s->window_count++;
     program->windows++;
     notice_init(&window->visibility, NOTICE_VISIBILITY, window);
@@ -926,6 +927,30 @@ static enum ws_status commit_read(struct ws_server *s, const struct client *c,
     return count == message->u.commit.count ? WS_OK : WS_ERR_INVALID;
 }
 
+// A heap sort: qsort may ask for memory.
+static void window_ids_sort(ws_window_id *ids, size_t count)
+{
+    for (size_t start = count / 2, end = count; end > 1;) {
+        if (start > 0) {
+            start--;
+        }
+        else {
+            ws_window_id last = ids[--end];
+            ids[end] = ids[0];
+            ids[0] = last;
+        }
+        for (size_t at = start, child; (child = at * 2 + 1) < end; at = child) {
+            if (child + 1 < end && ids[child + 1] > ids[child])
+                child++;
+            if (ids[at] >= ids[child])
+                break;
+            ws_window_id swap = ids[at];
+            ids[at] = ids[child];
+            ids[child] = swap;
+        }
+    }
+}
+
 static void handle_commit(struct ws_server *s, struct client *c, const struct ws_message *message,
                           struct answer *answer, uint64_t now)
 {
@@ -951,10 +976,10 @@ static void handle_commit(struct ws_server *s, struct client *c, const struct ws
         return;
     }
     // The scene did it. Nothing below can fail.
-    c->last_serial = message->serial;
     reply(s, c, answer, message->serial, WS_OK, 0);
     s->view_stale = true;
     bool moved = false;
+    size_t gone = 0;
     for (uint32_t i = 0; i < message->u.commit.count; i++) {
         const struct ws_op *op = &s->ops[i];
         if (op->kind == WS_OP_SET_SURFACE) {
@@ -966,10 +991,12 @@ static void handle_commit(struct ws_server *s, struct client *c, const struct ws
             moved = true;
         }
         if (op->kind == WS_OP_DESTROY) {
-            ws_router_window_gone(s->router, op->window);
+            s->gone[gone++] = op->window;
             window_destroy(s, c, ws_table_find(&c->windows, op->window));
         }
     }
+    window_ids_sort(s->gone, gone);
+    ws_router_windows_gone(s->router, c->id, s->gone, gone);
     bool main_display = scene_settle(s, moved, now);
 
     notice_init(&commit->notice, NOTICE_PRESENTED, commit);
@@ -1169,7 +1196,6 @@ static void handle_cursor(struct ws_server *s, struct client *c, const struct ws
     if (status != WS_OK)
         return;
     struct surface *old = c->cursor_surface;
-    c->last_serial = message->serial;
     c->cursor = *cursor;
     c->cursor_surface = surface_known(c, cursor->surface);
     if (c->cursor_surface != NULL)
@@ -1312,15 +1338,14 @@ enum ws_status ws_server_input(struct ws_server *server, const struct ws_input *
     view_refresh(server);
     enum ws_status status =
         ws_router_input(server->router, input, server->targets, server->view_count);
-    if (status != WS_OK)
-        return status;
-    if (input->type == WS_INPUT_POINTER) {
+    if (status == WS_OK && input->type == WS_INPUT_POINTER) {
         server->pointer_x = whole_point(input->x);
         server->pointer_y = whole_point(input->y);
     }
-    cursor_update(server, false, now); // a click can change whose it is
-    flush(server);
-    return WS_OK;
+    if (status == WS_OK)
+        cursor_update(server, false, now); // a click can change whose it is
+    flush(server); // also when the input failed: catch_up may have made events
+    return status;
 }
 
 static bool displays_valid(const struct ws_display *displays, size_t count)
@@ -1378,7 +1403,9 @@ enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_
     enum ws_status status = WS_OK;
     for (size_t i = 0; i < count && status == WS_OK; i++) {
         areas[i] = displays[i].bounds;
-        status = ws_screen_init(&screens[i], &displays[i], server->config.budget_ns, now);
+        // A display with this number may have shown the last one: no name is given twice (ADR-592).
+        status = ws_screen_init(&screens[i], &displays[i], server->config.budget_ns,
+                                server->last_frame, now);
     }
     if (status == WS_OK)
         status = ws_scene_set_displays(server->scene, areas, count);
@@ -1459,15 +1486,17 @@ uint64_t ws_server_wake_time(const struct ws_server *server)
 
 // ---- drawing ----
 
-static size_t window_layers(const struct ws_server *s, const struct ws_screen *screen,
-                            const struct ws_window *window, struct ws_layer *out)
+// The layers of one window for this display, of which `program` pays for the see-through ones.
+// None, and *left_out, when it has no room for them any more.
+static size_t window_layers(struct ws_server *s, const struct ws_screen *screen,
+                            const struct ws_window *window, struct ws_layer *out, bool *left_out)
 {
     if (window->surface == 0 || ws_rect_empty(window->bounds))
         return 0;
     size_t count = 0;
+    const struct client *c = client_find(s, window->client);
     if (window->visible &&
         !ws_rect_empty(ws_rect_intersect(window->bounds, screen->display.bounds))) {
-        const struct client *c = client_find(s, window->client);
         const struct surface *surface = ws_table_find(&c->surfaces, window->surface);
         out[count++] = (struct ws_layer){window->bounds, surface->image, window->alpha,
                                          (window->flags & WS_WINDOW_OPAQUE) != 0};
@@ -1475,13 +1504,33 @@ static size_t window_layers(const struct ws_server *s, const struct ws_screen *s
     // Not only for a window that is seen: its shadow reaches further than itself.
     if ((window->flags & WS_WINDOW_SHADOW) != 0)
         count += ws_shadow_layers(&screen->shadow, window->bounds, window->alpha, &out[count]);
+
+    uint64_t glass = 0;
+    for (size_t i = 0; i < count; i++) {
+        struct ws_rect part = ws_rect_intersect(out[i].bounds, screen->display.bounds);
+        if (!ws_rect_empty(part) && !(out[i].opaque && out[i].alpha >= 1.0f))
+            glass += (uint64_t)part.width * (uint64_t)part.height;
+    }
+    struct program *program = c->program;
+    if (program->glass_built != s->layers_built) {
+        program->glass_built = s->layers_built;
+        program->glass = 0;
+    }
+    const struct ws_rect display = screen->display.bounds;
+    uint64_t most = (uint64_t)display.width * (uint64_t)display.height * WS_SERVER_GLASS_MAX;
+    if (glass > most - program->glass) {
+        *left_out = true;
+        return 0;
+    }
+    program->glass += glass;
     return count;
 }
 
 // Front to back into s->layers.
 static enum ws_status layers_build(struct ws_server *s, const struct ws_screen *screen,
-                                   size_t *count)
+                                   size_t *count, bool *left_out)
 {
+    s->layers_built++;
     view_refresh(s);
     size_t most = 1 + s->view_count * (1 + WS_SHADOW_LAYERS);
     if (most > s->layer_capacity) {
@@ -1500,7 +1549,7 @@ static enum ws_status layers_build(struct ws_server *s, const struct ws_screen *
             (struct ws_layer){s->cursor_place, own ? c->cursor_surface->image : arrow, 1.0f, false};
     }
     for (size_t i = 0; i < s->view_count; i++)
-        n += window_layers(s, screen, s->front[i], &s->layers[n]);
+        n += window_layers(s, screen, s->front[i], &s->layers[n], left_out);
     *count = n;
     return WS_OK;
 }
@@ -1511,7 +1560,8 @@ static enum ws_status screen_compose(struct ws_server *s, struct ws_screen *scre
     if (frame == 0)
         return WS_OK;
     size_t count = 0;
-    enum ws_status status = layers_build(s, screen, &count);
+    bool left_out = false;
+    enum ws_status status = layers_build(s, screen, &count, &left_out);
     struct ws_image target = {0};
     uint32_t age = 0;
     uint32_t id = screen->display.id;
@@ -1519,6 +1569,10 @@ static enum ws_status screen_compose(struct ws_server *s, struct ws_screen *scre
         ws_screen_frame_failed(screen, now);
         return status;
     }
+    // Which windows are left out can change anywhere, not only where there is damage.
+    if (left_out || screen->left_out)
+        ws_screen_frame_whole(screen);
+    screen->left_out = left_out;
     const struct ws_region *redraw = ws_screen_redraw(screen, age);
     status = ws_composite(&target, screen->display.bounds, screen->display.scale, s->layers, count,
                           redraw, s->config.background, NULL);
@@ -1530,6 +1584,8 @@ static enum ws_status screen_compose(struct ws_server *s, struct ws_screen *scre
     }
     s->host.end_frame(s->host.context, id, frame, redraw);
     ws_screen_frame_done(screen, frame);
+    if (frame > s->last_frame)
+        s->last_frame = frame;
     if (screen == s->screens)
         commits_framed(s, frame);
     return WS_OK;

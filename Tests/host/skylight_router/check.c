@@ -512,7 +512,7 @@ static void test_window_gone_capture(void)
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     int n = drain(r, 1, ev, 16);
     CHECK(n == 4 && ev[3].type == WS_EVENT_MOUSE_DOWN);
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     in = ptr(20, 20, 10, 10, ms(110));
     CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
     CHECK(ws_router_pending(r, 1) == 0); // the capture is "nothing" now
@@ -533,7 +533,7 @@ static void test_window_gone_capture(void)
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
     in = btn(0, 1, ms(100));
     CHECK(ws_router_input(r, &in, ts, 1) == WS_OK);
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     CHECK(ws_router_pending(r, 1) == 1); // only the ACTIVATED event stays
     in = btn(0, 0, ms(120));
     CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
@@ -558,7 +558,7 @@ static void test_window_gone_queue(void)
     CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
     in = ptr(210, 10, 200, 0, ms(100));
     CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     CHECK(ws_router_pending(r, 1) == 0);
     ws_router_destroy(r);
 
@@ -573,7 +573,7 @@ static void test_window_gone_queue(void)
     CHECK(n == 2 && ev[0].type == WS_EVENT_MOUSE_ENTERED && ev[1].type == WS_EVENT_MOUSE_MOVED);
     in = ptr(210, 10, 200, 0, ms(100));
     CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     n = drain(r, 1, ev, 16);
     CHECK(n == 1 && ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].window == 1);
     ws_router_destroy(r);
@@ -584,7 +584,7 @@ static void test_window_gone_queue(void)
     CHECK(ws_router_set_key_window(r, 1, 1) == WS_OK);
     CHECK(ws_router_activate(r, 1, 1) == WS_OK);
     drain(r, 1, ev, 16);
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     in = key(1, 0x00, ms(100));
     CHECK(ws_router_input(r, &in, ts, 2) == WS_OK);
     n = drain(r, 1, ev, 16);
@@ -616,12 +616,40 @@ static void test_window_gone_work(void)
     size_t pending = ws_router_pending(r, 1);
     CHECK(pending == (size_t)PAIRS * 3);
     router_work = 0;
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     // Only the first EXITED stays: its ENTERED was taken by the client.
     CHECK(ws_router_pending(r, 1) == 1);
     CHECK(ws_router_next(r, 1, &ev[0]));
     CHECK(ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].window == 1);
     CHECK(router_work <= (unsigned long long)pending * 16);
+    ws_router_destroy(r);
+
+    // Many windows cost one walk, and windows without events not even that of another client.
+    r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    static ws_window_id many[1024];
+    struct ws_target two[2] = {{501, 1, R1, false}, {2000, 1, R2, false}};
+    for (ws_window_id i = 0; i < 1024; i++)
+        many[i] = i + 1;
+    CHECK(ws_router_activate(r, 1, 1) == WS_OK);
+    for (int i = 0; i < PAIRS; i++) {
+        in = ptr(10, 10, 0, 0, ms(10 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, two, 2) == WS_OK);
+        in = ptr(210, 10, 0, 0, ms(11 + (uint64_t)i * 2));
+        CHECK(ws_router_input(r, &in, two, 2) == WS_OK);
+    }
+    pending = ws_router_pending(r, 1);
+    router_work = 0;
+    ws_router_windows_gone(r, 2, many, 1024);
+    CHECK(ws_router_pending(r, 1) == pending && router_work == 0);
+    ws_router_windows_gone(r, 1, many, 1024);
+    CHECK(router_work <= (unsigned long long)pending * 16);
+    size_t left = 0;
+    while (ws_router_next(r, 1, &ev[0])) {
+        CHECK(ev[0].window != 501);
+        left++;
+    }
+    CHECK(left >= (size_t)PAIRS && left < pending);
     ws_router_destroy(r);
 
     // With no memory for the number set, the same result through the in-place scan.
@@ -639,11 +667,39 @@ static void test_window_gone_work(void)
     }
     alloc_calls = 0;
     alloc_fail_at = 1;
-    ws_router_window_gone(r, 1);
+    ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
     alloc_fail_at = 0;
     CHECK(ws_router_pending(r, 1) == 1);
     CHECK(ws_router_next(r, 1, &ev[0]));
     CHECK(ev[0].type == WS_EVENT_MOUSE_EXITED && ev[0].window == 1);
+    ws_router_destroy(r);
+}
+
+// The key that closes a window comes up after it: the KEY_UP is due when the press was taken.
+static void test_window_gone_key(bool memory)
+{
+    struct ws_event ev[4];
+    struct ws_router *r = ws_router_create(NULL);
+    CHECK(r != NULL);
+    CHECK(ws_router_activate(r, 1, 1) == WS_OK);
+    CHECK(ws_router_set_key_window(r, 1, 7) == WS_OK);
+    drain(r, 1, ev, 4);
+    struct ws_input in = key(1, 0x35, ms(1));
+    CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
+    CHECK(drain(r, 1, ev, 4) == 1 && ev[0].type == WS_EVENT_KEY_DOWN);
+    in = key(0, 0x35, ms(2));
+    CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
+    // Another key whose press waits as well: both go.
+    in = key(1, 0x24, ms(3));
+    CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
+    in = key(0, 0x24, ms(4));
+    CHECK(ws_router_input(r, &in, NULL, 0) == WS_OK);
+    alloc_calls = 0;
+    alloc_fail_at = memory ? 0 : 1;
+    ws_router_windows_gone(r, 1, &(ws_window_id){7}, 1);
+    alloc_fail_at = 0;
+    CHECK(drain(r, 1, ev, 4) == 1);
+    CHECK(ev[0].type == WS_EVENT_KEY_UP && ev[0].key_code == 0x35 && ev[0].window == 7);
     ws_router_destroy(r);
 }
 
@@ -1366,6 +1422,8 @@ int main(void)
     test_window_gone_capture();
     test_window_gone_queue();
     test_window_gone_work();
+    test_window_gone_key(true);
+    test_window_gone_key(false);
     test_client_gone_capture();
     test_ignores_mouse();
     test_full_queue();

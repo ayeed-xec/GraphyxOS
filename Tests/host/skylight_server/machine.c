@@ -172,11 +172,15 @@ static enum ws_send_result machine_send(void *context, ws_client_id client, cons
     CHECK(status == WS_OK);
     CHECK(mail->message.type >= WS_MSG_WELCOME);
     answer_note(peer, &mail->message);
-    if (mail->message.type == WS_MSG_EVENT) {
-        if (mail->message.u.event.type == WS_EVENT_APP_ACTIVATED)
+    // One that was stopped may be told late of what others have followed since.
+    const struct ws_event *event = &mail->message.u.event;
+    if (mail->message.type == WS_MSG_EVENT && event->number > M.active_number &&
+        (event->type == WS_EVENT_APP_ACTIVATED || event->type == WS_EVENT_APP_DEACTIVATED)) {
+        if (event->type == WS_EVENT_APP_ACTIVATED)
             M.active = client;
-        else if (mail->message.u.event.type == WS_EVENT_APP_DEACTIVATED && M.active == client)
+        else if (M.active == client)
             M.active = 0;
+        M.active_number = event->number;
     }
     if (peer->wire != NULL)
         peer->wire(peer->wire_context, bytes, length);
@@ -416,6 +420,14 @@ enum ws_status machine_displays_try(const struct ws_display *displays, size_t co
     struct machine_display old[WS_DISPLAYS_MAX];
     size_t old_count = M.display_count;
     memcpy(old, M.displays, sizeof old);
+    struct {
+        uint32_t id;
+        uint64_t last_vsync;
+    } before[WS_DISPLAYS_MAX];
+    for (size_t k = 0; k < old_count; k++) {
+        before[k].id = old[k].display.id;
+        before[k].last_vsync = old[k].last_vsync;
+    }
     memset(M.displays, 0, sizeof M.displays);
     for (size_t i = 0; i < count; i++) {
         struct machine_display *d = &M.displays[i];
@@ -430,6 +442,11 @@ enum ws_status machine_displays_try(const struct ws_display *displays, size_t co
         d->display = displays[i];
         d->period = UINT64_C(1000000000000) / d->display.refresh_mhz;
         d->next = M.now + d->period;
+        for (size_t o = 0; o < M.display_count; o++) {
+            // Its number stays, and so do the names of its frames.
+            if (before[o].id == d->display.id)
+                d->last_vsync = d->last_shown = before[o].last_vsync;
+        }
         for (size_t b = 0; b < BUFFERS; b++) {
             d->buffers[b].pixels = __real_malloc(display_pixels(d) * 4);
             if (d->buffers[b].pixels == NULL)
@@ -530,6 +547,73 @@ static void display_check(const struct machine_display *d, const struct ws_layer
     free(expected);
 }
 
+static double area_of(struct ws_rect rect)
+{
+    return ws_rect_empty(rect) ? 0 : (double)rect.width * rect.height;
+}
+
+// Some point of the window is on a display and under no opaque window.
+static bool window_seen(const struct ws_window_info *infos, size_t at)
+{
+    for (size_t d = 0; d < M.display_count; d++) {
+        struct ws_rect part = ws_rect_intersect(infos[at].bounds, M.displays[d].display.bounds);
+        for (int32_t y = part.y; y < part.y + part.height; y++) {
+            for (int32_t x = part.x; x < part.x + part.width; x++) {
+                size_t k = 0;
+                while (k < at && !(infos[k].alpha >= 1 && (infos[k].flags & WS_WINDOW_OPAQUE) &&
+                                   contents_of(infos[k].window) != 0 &&
+                                   !ws_rect_empty(ws_rect_intersect(infos[k].bounds,
+                                                                    (struct ws_rect){x, y, 1, 1}))))
+                    k++;
+                if (k == at)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+static double window_glass(const struct ws_display *display, const struct ws_window_info *infos,
+                           size_t at, const struct ws_shadow *shadow, bool exact)
+{
+    const struct ws_window_info *info = &infos[at];
+    if (contents_of(info->window) == 0 || ws_rect_empty(info->bounds))
+        return 0;
+    double glass = 0;
+    if ((info->alpha < 1 || !(info->flags & WS_WINDOW_OPAQUE)) &&
+        (!exact || window_seen(infos, at)))
+        glass += area_of(ws_rect_intersect(info->bounds, display->bounds));
+    if ((info->flags & WS_WINDOW_SHADOW) != 0) {
+        struct ws_layer layers[WS_SHADOW_LAYERS];
+        size_t count = ws_shadow_layers(shadow, info->bounds, info->alpha, layers);
+        for (size_t i = 0; i < count; i++)
+            glass += area_of(ws_rect_intersect(layers[i].bounds, display->bounds));
+    }
+    return glass;
+}
+
+// What ws_server_compose says of WS_SERVER_GLASS_MAX, for the window `at` of the list.
+static bool left_out(const struct ws_display *display, const struct ws_window_info *infos,
+                     size_t at, const struct ws_shadow *shadow)
+{
+    const double most = WS_SERVER_GLASS_MAX * area_of(display->bounds);
+    double sum = 0;
+    for (size_t k = 0; k <= at; k++)
+        sum += infos[k].pid == infos[at].pid ? window_glass(display, infos, k, shadow, false) : 0;
+    if (sum <= most)
+        return false;
+    // Slow, and only for those that come near it.
+    sum = 0;
+    bool out = false;
+    for (size_t k = 0; k <= at; k++) {
+        double glass =
+            infos[k].pid == infos[at].pid ? window_glass(display, infos, k, shadow, true) : 0;
+        out = sum + glass > most;
+        sum += out ? 0 : glass;
+    }
+    return out;
+}
+
 void picture_check(void)
 {
     alloc_countdown = -1;
@@ -571,11 +655,14 @@ void picture_check(void)
             uint32_t surface = contents_of(infos[k].window);
             if (surface == 0 || ws_rect_empty(infos[k].bounds))
                 continue;
+            size_t first = n;
             layers[n++] =
                 (struct ws_layer){infos[k].bounds, image_of(infos[k].client, surface),
                                   infos[k].alpha, (infos[k].flags & WS_WINDOW_OPAQUE) != 0};
             if ((infos[k].flags & WS_WINDOW_SHADOW) != 0)
                 n += ws_shadow_layers(&shadow, infos[k].bounds, infos[k].alpha, &layers[n]);
+            if (left_out(&M.displays[i].display, infos, k, &shadow))
+                n = first;
         }
         display_check(&M.displays[i], layers, n);
         ws_shadow_free(&shadow);

@@ -27,16 +27,18 @@ static void dirty_add(struct ws_dirty *dirty, struct ws_rect rect)
 }
 
 enum ws_status ws_screen_init(struct ws_screen *screen, const struct ws_display *display,
-                              uint64_t budget_ns, uint64_t now)
+                              uint64_t budget_ns, uint64_t last_frame, uint64_t now)
 {
     memset(screen, 0, sizeof *screen);
     screen->display = *display;
+    screen->last_frame = last_frame;
     if (display->refresh_mhz == 0)
         return WS_ERR_INVALID;
     uint64_t refresh_ns = UINT64_C(1000000000000) / display->refresh_mhz;
     uint64_t half = refresh_ns / 2;
     uint64_t budget = budget_ns == 0 || budget_ns > half ? half : budget_ns;
     enum ws_status status = ws_pacer_init(&screen->pacer, refresh_ns, budget, now);
+    screen->pacer.composed_vsync = last_frame; // so that the pacer aims past it
     if (status == WS_OK)
         status = ws_shadow_init(&screen->shadow, display->scale);
     if (status == WS_OK)
@@ -68,8 +70,7 @@ bool ws_screen_damage(struct ws_screen *screen, struct ws_rect rect, uint64_t no
 
 void ws_screen_damage_all(struct ws_screen *screen, uint64_t now)
 {
-    ws_region_clear(&screen->owed.region);
-    screen->owed.all = true;
+    ws_screen_frame_whole(screen);
     ws_pacer_damage(&screen->pacer, now);
 }
 
@@ -81,6 +82,12 @@ uint64_t ws_screen_frame_due(struct ws_screen *screen, uint64_t now)
     // A corrected count can point back at a refresh that already has its frame.
     ws_pacer_damage(&screen->pacer, now);
     return 0;
+}
+
+void ws_screen_frame_whole(struct ws_screen *screen)
+{
+    ws_region_clear(&screen->owed.region);
+    screen->owed.all = true;
 }
 
 const struct ws_region *ws_screen_redraw(struct ws_screen *screen, uint32_t age)

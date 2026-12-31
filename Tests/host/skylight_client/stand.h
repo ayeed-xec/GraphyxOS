@@ -78,7 +78,6 @@ struct stand {
     struct ws_cursor cursor;
     ws_window_id key;
     bool active;
-    uint32_t last_applied; // COMMIT or SET_CURSOR
     struct owed *owed;
     size_t owed_count;
     size_t owed_capacity;

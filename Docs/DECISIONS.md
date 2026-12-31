@@ -8535,3 +8535,30 @@ and on the first when it is committed.
   for its answer and replaces the wish before it. That bounds them without refusing the program.
 - Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
   transport gives it again later; so the server's queue fills, and joins what may be joined.
+
+### ADR-595 — Window server: a program has a share of see-through drawing in each frame
+
+A pixel under an opaque layer costs nothing, so opaque windows cost at most the display. A
+see-through layer hides nothing: every one is blended, and 4096 windows of the display's size, all
+showing one surface of a single pixel, took the server 21 s for each frame. Nobody else's window
+moved in that time.
+
+Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
+picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
+ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
+clock, and the picture would depend on the machine. (d) A share, counted in points. Chosen.
+
+- In one frame of a display the layers of one program that are not opaque, shadows too, cover at
+  most 16 times the display's area. They are counted from its front window back. A window that
+  would go past that is not drawn; smaller ones behind it may still be.
+- Only what is drawn counts: the part on the display, and no window that is wholly covered. An
+  ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
+  display lie over each other before one is missing, and it is the one at the back.
+- The share is the program's, over all its connections, and no other program's changes with it.
+- Which windows are missing can change far from the damage. So a frame in which one is missing, and
+  the one after it, are drawn whole.
+- The program is not told. The window is there for input, and its visibility says what it did.
+
+*Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
+allows a higher number at this one place. Several processes together have several shares, as with
+the connections of ADR-591.

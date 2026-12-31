@@ -305,8 +305,7 @@ void stand_release(void)
             continue;
         surface->held = false;
         struct ws_message message = {.type = WS_MSG_SURFACE_RELEASED};
-        message.u.released.surface = surface->number;
-        message.u.released.commit_serial = S.last_applied;
+        message.u.surface.surface = surface->number;
         give(&message);
     }
 }
@@ -333,9 +332,7 @@ static enum ws_status op_check(const struct scene *scene, const struct ws_op *op
         return WS_ERR_INVALID;
     if (op->kind == WS_OP_ORDER && op->u.order.relative != 0 && op->u.order.relative != FOREIGN) {
         const struct scene_window *beside = scene_find(scene, op->u.order.relative);
-        if (beside == NULL)
-            return WS_ERR_NOT_FOUND;
-        if (beside->info.on_screen == 0 || beside == window)
+        if (beside != NULL && (beside->info.on_screen == 0 || beside == window))
             return WS_ERR_INVALID;
     }
     return WS_OK;
@@ -363,7 +360,6 @@ static enum ws_status commit_apply(const struct ws_message *message, uint32_t *a
     S.scene = after;
     if (scene_find(&S.scene, S.key) == NULL)
         S.key = 0;
-    S.last_applied = message->serial;
     surfaces_hold();
     return WS_OK;
 }
@@ -523,7 +519,6 @@ bool stand_answer(enum ws_status status)
                 break;
             }
             S.cursor = message.u.cursor;
-            S.last_applied = message.serial;
             value = message.u.cursor.surface;
             surfaces_hold();
             break;
@@ -734,7 +729,7 @@ void program_read(void)
         else if (message.type == WS_MSG_PRESENTED)
             CHECK(commit_end(message.u.presented.commit_serial));
         else if (message.type == WS_MSG_SURFACE_RELEASED)
-            CHECK(ws_client_surface_free(S.client, message.u.released.surface));
+            CHECK(ws_client_surface_free(S.client, message.u.surface.surface));
         else if (message.type == WS_MSG_WINDOW_INFO && message.serial == 0) {
             CHECK(message.u.info.client == 0);
             struct ws_op end = op_destroy(message.u.info.window);

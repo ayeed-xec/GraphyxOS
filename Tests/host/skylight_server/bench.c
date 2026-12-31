@@ -138,6 +138,27 @@ int main(void)
     end("a client with 3072 windows and 12288 surfaces goes", 1, 50);
     mail_drop();
 
+    // As many full-size see-through windows as a program can have (ADR-595).
+    struct peer *glass = peer_ready(22);
+    CHECK(surface_new(glass, 1, 1, 1, 4) == WS_OK);
+    surface_fill(glass, 1, 0x40102030u);
+    for (uint32_t i = 0; i < 4096; i += 256) {
+        for (uint32_t k = 0; k < 256; k++) {
+            ws_window_id id = window_new(glass, NULL);
+            ops[3 * k] = op_bounds(id, 0, 0, 1920, 1080);
+            ops[3 * k + 1] = op_surface(id, 1, 1, 1);
+            ops[3 * k + 2] = op_order(id, WS_PLACE_ABOVE, 0);
+        }
+        CHECK(commit_ok(glass, ops, 768) == WS_OK);
+    }
+    M.now = ws_server_wake_time(M.server);
+    begin();
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    end("a frame with 4096 see-through windows of the display's size", 1, 100);
+    peer_disconnect(glass);
+    refresh();
+    mail_drop();
+
     // All the windows one program may make in an epoch, over two connections. Here and not in
     // check.c, because it takes a million messages.
     M.unchecked = true;

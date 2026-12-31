@@ -257,7 +257,7 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
 ## Step 3
 
 ### WS-11 Both ends
-- **Files:** `Tests/host/skylight_joined/{check.c,bench.c,programs.c,run.sh,test.toml}`.
+- **Files:** `Tests/host/skylight_joined/{check.c,fuzz.c,bench.c,programs.c,run.sh,test.toml}`.
 - **Needs:** WS-9, WS-10. **Claims:** all with a host test in the spec's table.
 - **Test:** `ws_client` and `ws_server` joined by queues that can be delayed, filled and cut.
   Two programs with several windows: the picture is compared with one drawn by a simple
@@ -303,8 +303,8 @@ which packages must look again.
 | 2026-12-30 | `shared/ws_wire.h` | version 2; `WS_WIRE_TOKEN_SIZE` 32; HELLO and WELCOME carry a connection token (ADR-401) | WS-9, WS-10, WS-11 |
 | 2026-12-30 | `server/ws_server.h` | `ws_server_config.token`; disconnect keeps numbers free, HELLO claims are checked (ADR-401, ADR-402, ADR-404); created-window budget per program | WS-10, WS-11, WS-24 |
 | 2026-12-30 | `client/ws_client.h` | the client keeps its last WELCOME token and presents it in every HELLO after the first | WS-9, WS-11 |
-| 2026-12-31 | `shared/ws_wire.h` | version 3; CREATE_WINDOW is answered by WINDOW_CREATED with a ticket, RESTORE_WINDOW carries it (ADR-590) | WS-9, WS-10, WS-11, WS-20 |
+| 2026-12-31 | `shared/ws_wire.h` | version 3; CREATE_WINDOW is answered by WINDOW_CREATED with a ticket, RESTORE_WINDOW carries it (ADR-590); SURFACE_RELEASED has only the surface, its place in the order says the rest | WS-9, WS-10, WS-11, WS-20 |
 | 2026-12-31 | `server/ws_server.h` | the callback `token` becomes `seal`; `end_frame` names its refresh and `ws_server_vsync` says which is shown (ADR-592); limits on connections (ADR-591); the server calls `send` by itself | WS-11, WS-20 to WS-24 |
-| 2026-12-31 | `client/ws_client.h` | what is remembered and restored (ADR-594); `ws_client_receive` may ask for a message again; LIST and DISPLAY answers are given whole | WS-11, WS-20, WS-26 |
-| 2026-12-31 | `server/ws_router.h` | new: `ws_router_waiting` | WS-5, WS-10 |
+| 2026-12-31 | `client/ws_client.h` | what is remembered and restored (ADR-594); `ws_client_receive` may ask for a message again; LIST and DISPLAY answers are given whole; which refusals wait, and what their value is | WS-11, WS-20, WS-26 |
+| 2026-12-31 | `server/ws_router.h` | new: `ws_router_waiting`; `ws_router_window_gone` becomes `ws_router_windows_gone`, for all windows of a commit | WS-5, WS-10 |
 | 2026-12-31 | `server/ws_screen.h`, `shared/ws_table.h` | new, used by `ws_server` and `ws_client` alone | WS-9, WS-10 |

@@ -20,7 +20,8 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_region.c` | written; suite `skylight_region` |
 | `ws_composite.c` | written; 60,000 random scenes match a slow reference; suite `skylight_composite` |
 | `ws_scene.c`, `ws_router.c`, `ws_pacer.c`, `ws_shadow.c`, `ws_hid.c`, `ws_wire.c` | written; a suite each under `Tests/host/skylight_*` |
-| `ws_client.c`, `ws_server.c`, the transport | not written (steps 2 and 3 of ADR-400) |
+| `ws_client.c`, `ws_server.c`, `ws_screen.c` | written; suites `skylight_client`, `skylight_server`, and `skylight_joined` for both |
+| the transport, the display, the services | not written (step 4) |
 
 GRAPHYX has launchd (`Services/launchd`) and libxpc (`Libraries/libxpc`). It has no IOSurface,
 no display driver, no HID driver, no Foundation and no CoreAnimation yet. So the server is
@@ -121,9 +122,8 @@ display) are two states (claims 17, 18).
 - **Who may write when.** A lock does not keep others out (claim 28). So a program draws into
   one surface while the server shows another, and gets the first back with SURFACE_RELEASED.
   Two surfaces a window are enough; a third avoids waiting. A program that draws into a shown
-  surface tears its own window and harms nobody else. A release names the last COMMIT or
-  SET_CURSOR the server had applied, so that one that crosses with a new use of the surface is
-  not mistaken.
+  surface tears its own window and harms nobody else. Answers and releases come in one
+  order, so a release that comes before the answer to a new use of the surface is of the old one.
 - A window with nothing drawn has no surface and costs no pixels.
 
 ## Commits and frame timing
@@ -258,16 +258,19 @@ at 1 with a new key, and windows of the round before are then not given back.
   its own beside it.
 - LIST_WINDOWS and QUERY_WINDOW give place, level and owner of any window, as macOS does. They
   give no title and no pixels: the protocol has no way to ask for them yet.
-- A window number is never given to two connections in one epoch, and a number that belonged
-  to a connection of this epoch is never handed out again (ADR-402). A client gets an old number
+- A number that CREATE_WINDOW gave out is never given to another window in the same epoch
+  (ADR-402). A client gets an old number
   back only with that window's ticket, which the server can check for its process without having
   kept anything (ADR-590): one that lies gets nothing of another program's.
 - The token of a WELCOME (ADR-401) does one thing: it ends the same process's former connection
   when that is still here.
 - A program can create WS_SERVER_CREATED_WINDOWS_MAX windows in an epoch, counted across its
   connections; reconnecting does not refill the budget (ADR-403).
+- In one frame a program's see-through layers cover at most 16 times the display (ADR-595), so one
+  that piles up glass cannot stop the picture for the others.
 - A keystroke goes to the active client alone. There are no event taps.
-- `ws_wire.c`, `ws_scene.c`, `ws_router.c`, `ws_hid.c` and `ws_server.c` each have a fuzzer.
+- `ws_wire.c`, `ws_scene.c`, `ws_router.c`, `ws_hid.c`, `ws_server.c` and `ws_client.c` each have a
+  fuzzer, and so have two programs joined to the server.
 
 ## SkyLight's exported functions
 
