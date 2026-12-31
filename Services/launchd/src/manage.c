@@ -662,6 +662,10 @@ int manage_set_enabled(struct runtime *rt, struct domain *domain, const char *la
     if (set == NULL) {
         return ENOTSUP;
     }
+    if (rt->shutting_down) {
+        /* One after the other would keep launchd busy for ever. */
+        return ESHUTDOWN;
+    }
     if (!set->loaded) {
         return EAGAIN;
     }

@@ -194,7 +194,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 
     memset(&a, 0, sizeof(a));
     a.now_ms = now_ms;
-    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_may_start(rt, svc->usage)) {
+    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_turn(rt, svc)) {
         svc->spawn_deferred = true;
         svc->user_deferred = true;
         return;

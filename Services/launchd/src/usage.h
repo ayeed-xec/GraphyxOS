@@ -14,6 +14,8 @@
 #include "launchd.h"
 
 #define USER_DEFINITION_BYTES_MAX (16u * 1024u * 1024u)
+/* What one start sends to xpcproxy has to fit in JOBWIRE_MAX_BYTES. */
+#define JOB_DEFINITION_BYTES_MAX (1024u * 1024u)
 #define USER_NAMES_MAX 4096u
 #define USER_PROCESSES_MAX 1024u
 /* A user can stop xpcproxy or let it wait for a file. Then it keeps its channel. */
@@ -47,5 +49,7 @@ void usage_remove(struct runtime *rt, struct service *svc);
 void usage_update(struct service *svc);
 /* Whether the user may have one more process now. Logs when that becomes false. */
 bool usage_may_start(struct runtime *rt, struct usage *usage);
+/* The same for one service, which goes behind those that wait already. */
+bool usage_turn(struct runtime *rt, const struct service *svc);
 
 #endif

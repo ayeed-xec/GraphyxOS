@@ -239,7 +239,28 @@ static void sort(struct overrides *set)
     set->sorted = true;
 }
 
-static void take_file(struct overrides *set, struct log *log, const char *name,
+/* Takes out what add put in for the file: it has no number of a change. */
+static void forget_file(struct overrides *set)
+{
+    struct entry **link = &set->entries;
+
+    while (*link != NULL) {
+        struct entry *entry = *link;
+
+        if (entry->changed != 0) {
+            link = &entry->next;
+            continue;
+        }
+        *link = entry->next;
+        map_remove(&set->by_label, &entry->node);
+        set->count--;
+        set->file_bytes -= entry_bytes(entry->label);
+        set->mem.free(set->mem.ctx, entry);
+    }
+}
+
+/* False, with nothing taken, when memory runs out. */
+static bool take_file(struct overrides *set, struct log *log, const char *name,
                       const struct plist *file)
 {
     size_t left_out = 0;
@@ -247,6 +268,7 @@ static void take_file(struct overrides *set, struct log *log, const char *name,
     for (size_t i = 0; i < file->u.dict.count; i++) {
         const char *label = file->u.dict.keys[i];
         const struct plist *value = file->u.dict.values[i];
+        int error = 0;
 
         if (!target_label_valid(label)) {
             /* The label is not printed: it can hold anything. */
@@ -255,16 +277,22 @@ static void take_file(struct overrides *set, struct log *log, const char *name,
         else if (value->type != PLIST_BOOL) {
             log_message(log, LOG_ERROR, "%s: the value of %s is no boolean, ignored", name, label);
         }
-        else if (find(set, label) == NULL && add(set, label, value->u.boolean, 0) != 0) {
+        else if (find(set, label) == NULL) {
             /* A label that is there was set before the file was read, and that is newer. */
-            left_out++;
+            error = add(set, label, value->u.boolean, 0);
         }
+        if (error == ENOMEM) {
+            forget_file(set);
+            return false;
+        }
+        left_out += error != 0;
     }
     if (left_out != 0) {
         set->set_aside = true;
         log_message(log, LOG_ERROR, "%s: no room for %zu labels, the next write keeps the old file",
                     name, left_out);
     }
+    return true;
 }
 
 /* It could not be read this time. It may be a good one, so no write may take its place. */
@@ -299,6 +327,17 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
             return;
         }
     }
+    if (file != NULL && file->type == PLIST_DICT) {
+        bool taken = take_file(set, log, name, file);
+
+        plist_free(&set->mem, file);
+        if (!taken) {
+            not_read(set, log, name, ENOMEM);
+            return;
+        }
+        set->loaded = true;
+        return;
+    }
     set->loaded = true;
     if (error == ENOENT) {
         return;
@@ -308,14 +347,9 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         log_message(log, LOG_ERROR, "%s cannot be used (error %d), no label is set", name, error);
         return;
     }
-    if (file == NULL || file->type != PLIST_DICT) {
-        set->set_aside = true;
-        log_message(log, LOG_ERROR, "%s cannot be used (%s), no label is set", name,
-                    file != NULL ? "no dictionary" : why);
-    }
-    else {
-        take_file(set, log, name, file);
-    }
+    set->set_aside = true;
+    log_message(log, LOG_ERROR, "%s cannot be used (%s), no label is set", name,
+                file != NULL ? "no dictionary" : why);
     plist_free(&set->mem, file);
 }
 

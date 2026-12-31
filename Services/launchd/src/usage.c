@@ -47,6 +47,10 @@ int usage_add(struct runtime *rt, struct service *svc, uid_t uid, const char **w
     size_t names = svc->def.nmach_services;
 
     if (uid != 0) {
+        if (bytes - names * sizeof(*svc->def.mach_services) > JOB_DEFINITION_BYTES_MAX) {
+            *why = "the job is too large to start";
+            return ENOSPC;
+        }
         if (bytes > USER_DEFINITION_BYTES_MAX - (usage != NULL ? usage->bytes : 0)) {
             *why = "the jobs of the user take too much memory";
             return ENOSPC;
@@ -160,4 +164,14 @@ bool usage_may_start(struct runtime *rt, struct usage *usage)
                     (unsigned)usage->uid, limit);
     }
     return false;
+}
+
+bool usage_turn(struct runtime *rt, const struct service *svc)
+{
+    struct usage *usage = svc->usage;
+
+    if (usage->next != svc && (usage->next != NULL || usage->waiting.first != NULL)) {
+        return false;
+    }
+    return usage_may_start(rt, usage);
 }

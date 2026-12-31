@@ -921,6 +921,8 @@ static bool is_shortage(int error)
            error == EPIPE;
 }
 
+#define SPAWN_FAIL_PAUSE_MS 1000u
+
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool async = svc->state == STATE_RUNNING || svc->state == STATE_EXITING;
@@ -969,8 +971,14 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     if (service_disabled(svc)) {
         return settle_idle(svc);
     }
+    if (svc->def.keep_alive_after_exit && !svc->def.keep_alive_after_success) {
+        svc->keep_alive_demand = true;
+    }
     if (wanted(svc) || arg->retry) {
-        uint64_t deadline = arg->now_ms + svc->def.throttle_ms;
+        /* Without a pause a job that can never start would take all of launchd's time. */
+        uint64_t pause_ms =
+            svc->def.throttle_ms < SPAWN_FAIL_PAUSE_MS ? SPAWN_FAIL_PAUSE_MS : svc->def.throttle_ms;
+        uint64_t deadline = arg->now_ms + pause_ms;
 
         svc->state = STATE_THROTTLED;
         svc->throttle_deadline_ms = deadline;
@@ -1127,6 +1135,9 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
         svc->demand = lasting;
         return start_or_throttle(svc, arg->now_ms, log);
     case STATE_WAITING:
+        /* The start that it waits for is the one for this, too. */
+        svc->demand = svc->demand || lasting;
+        return ACT_NONE;
     case STATE_SPAWNING:
         svc->demand = svc->demand || lasting;
         svc->pending_start = true;

@@ -804,6 +804,7 @@ the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the u
 
 | What | Limit | Over it |
 | --- | --- | --- |
+| the text of one definition | 1 MB, as more does not fit in the request to xpcproxy | `ENOSPC` |
 | the text of all definitions and their records | 16 MB | `ENOSPC` |
 | `MachServices` names | 4096 | `ENOSPC` |
 | processes that launchd started | half of `kern.maxprocperuid`, 1024 at most | the job waits until one ends |
@@ -811,7 +812,9 @@ the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the u
 
 The jobs that wait are a queue of the user's own, in their order, and one of them tries again
 whenever a process of that user ends or is set up. The queue for a system without a free process is
-another one, so a user without room holds up nobody else. xpcproxy has no deadline: a job whose
+another one, so a user without room holds up nobody else. A start that comes from elsewhere, such as
+an expired throttle, goes behind those that wait. A start that fails is not tried again for at least
+a second, whatever `ThrottleInterval` says. xpcproxy has no deadline: a job whose
 `StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
 kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
 these limits.
@@ -851,7 +854,10 @@ write and counts as empty; launchd starts all the same.
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
 but nothing is written over the file: the next `enable` or `disable` reads it first and adds what it
-has, and when that fails too the command says so. Known limit: when the write that
+has, and when that fails too the command says so. `launchd_state` has exit statuses of its own (200 to
+202) for a file that is missing, not to be believed or too large, so that a program that did not start
+or ended for another reason is not mistaken for one of these. While launchd shuts down, `enable` and
+`disable` are `ESHUTDOWN`. Known limit: when the write that
 renames it fails only in its last `fsync` of the directory, the next write renames our own new
 file to the same name, and the damaged one is lost.
 

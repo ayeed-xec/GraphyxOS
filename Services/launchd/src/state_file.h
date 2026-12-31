@@ -32,4 +32,17 @@ int state_file_write(const struct state_files *files, int directory, const char 
 
 extern const struct state_files state_files_system;
 
+/*
+ * The exit status of launchd_state for an error. Those that say something about the file
+ * have a number of their own, so that a program that ends with 1 for another reason
+ * does not make a file a damaged one.
+ */
+#define STATE_EXIT_MISSING 200
+#define STATE_EXIT_REFUSED 201
+#define STATE_EXIT_LARGE 202
+#define STATE_EXIT_ERROR_MAX 125 /* any other error is its own status up to here */
+
+int state_exit_of_error(int error);
+int state_error_of_exit(int status);
+
 #endif

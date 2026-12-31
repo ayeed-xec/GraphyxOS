@@ -7,6 +7,7 @@
  */
 
 #include "check.h"
+#include "state_file.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -70,7 +71,7 @@ static struct process start(const char *const *arguments)
     return process;
 }
 
-/* The exit status, or 1000 and the signal. */
+/* The error that the exit status stands for, or 1000 and the signal. */
 static int finish(struct process process)
 {
     int status = 0;
@@ -80,7 +81,25 @@ static int finish(struct process process)
             abort();
         }
     }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1000 + WTERMSIG(status);
+    return WIFEXITED(status) ? state_error_of_exit(WEXITSTATUS(status)) : 1000 + WTERMSIG(status);
+}
+
+/* Every error comes back as itself, and what no error says is one about the disk. */
+static void test_exit_status(void)
+{
+    static const int whole[] = {0, ENOENT, EPERM, EFBIG, EIO, EROFS, ENOSPC, EAGAIN, ETIMEDOUT};
+
+    for (size_t i = 0; i < sizeof(whole) / sizeof(whole[0]); i++) {
+        CHECK_INT(state_error_of_exit(state_exit_of_error(whole[i])), whole[i]);
+        CHECK(state_exit_of_error(whole[i]) != 1);
+    }
+    CHECK_INT(state_error_of_exit(1), EIO);
+    CHECK_INT(state_error_of_exit(ENOENT), EIO);
+    CHECK_INT(state_error_of_exit(EFBIG), EIO);
+    CHECK_INT(state_error_of_exit(127), EIO);
+    CHECK_INT(state_error_of_exit(255), EIO);
+    CHECK_INT(state_exit_of_error(-1), EIO);
+    CHECK_INT(state_exit_of_error(4000), EIO);
 }
 
 static void send_bytes(int fd, const void *bytes, size_t length)
@@ -488,6 +507,7 @@ void run_program_tests(const char *program_path, const char *parent)
     test_big();
     test_odd_files();
     test_killed();
+    test_exit_status();
     test_two_writers();
     free(big);
 }

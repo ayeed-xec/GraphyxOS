@@ -530,3 +530,37 @@ const struct state_files state_files_system = {
     .random = system_random,
     .allocate = system_allocate,
 };
+
+/* ---- the exit status of the program ---- */
+
+int state_exit_of_error(int error)
+{
+    switch (error) {
+    case ENOENT:
+        return STATE_EXIT_MISSING;
+    case EPERM:
+        return STATE_EXIT_REFUSED;
+    case EFBIG:
+        return STATE_EXIT_LARGE;
+    default:
+        return error >= 0 && error <= STATE_EXIT_ERROR_MAX ? error : EIO;
+    }
+}
+
+int state_error_of_exit(int status)
+{
+    switch (status) {
+    case STATE_EXIT_MISSING:
+        return ENOENT;
+    case STATE_EXIT_REFUSED:
+        return EPERM;
+    case STATE_EXIT_LARGE:
+        return EFBIG;
+    case ENOENT:
+    case EPERM:
+    case EFBIG:
+        return EIO;
+    default:
+        return status >= 0 && status <= STATE_EXIT_ERROR_MAX ? status : EIO;
+    }
+}

@@ -4,6 +4,7 @@
 #include "state_program.h"
 
 #include "overrides.h"
+#include "state_file.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -244,7 +245,7 @@ bool state_program_reaped(pid_t pid, int status)
     program.pid = 0;
     program.done = true;
     memset(&program.result, 0, sizeof(program.result));
-    program.result.error = WIFEXITED(status) ? WEXITSTATUS(status) : EIO;
+    program.result.error = WIFEXITED(status) ? state_error_of_exit(WEXITSTATUS(status)) : EIO;
     if (program.result.error == 0) {
         program.result.error = program.error;
     }

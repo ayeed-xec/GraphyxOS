@@ -1617,6 +1617,177 @@ static void test_log_lines(void)
     close_world();
 }
 
+/* A job that can never start costs one try a second, whatever its throttle. */
+static void test_never_starts(void)
+{
+    struct service *svc;
+
+    open_world();
+    f.spawn_error = E2BIG;
+    svc = load(make("gui/501"), LABEL("j") "<key>KeepAlive</key><true/>"
+                                           "<key>ThrottleInterval</key><integer>0</integer>");
+    for (int i = 0; i < 100; i++) {
+        turn();
+    }
+    CHECK_INT(f.spawn_calls, 1);
+    CHECK_INT(svc->state, STATE_THROTTLED);
+    CHECK(f.last_wait_ms > 0 || rt.timers.first->deadline_ms == f.now_ms + 1000);
+    f.now_ms += 1000;
+    turn();
+    CHECK_INT(f.spawn_calls, 2);
+    close_world();
+}
+
+/* Its arguments are sent once more as the program. */
+static void test_too_large_to_start(void)
+{
+    static char text[1100 * 1024];
+    struct service *svc = NULL;
+    const char *why = NULL;
+    struct domain *gui;
+    int n;
+
+    open_world();
+    gui = make("gui/501");
+    n = sprintf(text, "<plist><dict><key>Label</key><string>j</string>"
+                      "<key>ProgramArguments</key><array>");
+    for (int i = 0; i < 20; i++) {
+        text[n] = '\0';
+        strcat(text + n, "<string>/");
+        n += (int)strlen(text + n);
+        memset(text + n, 'x', 50000);
+        n += 50000;
+        n += sprintf(text + n, "</string>");
+    }
+    n += sprintf(text + n, "</array></dict></plist>");
+    CHECK_INT(manage_load(&rt, gui, (const unsigned char *)text, (size_t)n, false, &svc, &why),
+              ENOSPC);
+    CHECK(why != NULL && strstr(why, "too large") != NULL);
+    CHECK_INT(gui->count, 0);
+    close_world();
+}
+
+/* What goes wrong at the start of the program says nothing about the file. */
+static void test_reader_does_not_start(void)
+{
+    static const int errors[] = {ENOENT, EPERM, EFBIG, EAGAIN, E2BIG};
+
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        struct domain *gui;
+        struct answer a;
+        struct saved s;
+
+        open_world();
+        f.state_error = errors[i];
+        CHECK_INT(create("gui/501", &a), 0);
+        turn();
+        CHECK(a.calls == 1 && !f.state_running);
+        f.state_error = 0;
+        gui = domain("gui/501");
+        CHECK_INT(manage_set_enabled(&rt, gui, "j", false, ask_saved(&s)), 0);
+        turn();
+        CHECK(f.state_running && !f.state_write);
+        fake_state_end(&f, ENOENT, NULL);
+        turn();
+        CHECK(f.state_running && f.state_write && !f.state_aside);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s.calls == 1 && s.error == 0);
+        close_world();
+    }
+}
+
+/* A message for a job that waits for its start is what that start is for. */
+static void test_message_while_waiting(void)
+{
+    struct domain *gui;
+    struct service *svc;
+
+    open_world();
+    f.process_limit = 2;
+    gui = make("gui/501");
+    load_running(gui, "a", 0);
+    svc = load(gui, LABEL("j") NAMES("n") "<key>RunAtLoad</key><true/>");
+    CHECK_INT(svc->state, STATE_WAITING);
+    (void)runtime_event(&rt, svc, EV_MESSAGE, NULL);
+    fake_exit_child(&f, service("gui/501/a.0")->pid, 0);
+    turn();
+    CHECK_INT(svc->state, STATE_RUNNING);
+    fake_exit_child(&f, svc->pid, 0);
+    turn();
+    CHECK_INT(svc->state, STATE_LOADED);
+    CHECK_INT(svc->starts, 1);
+    close_world();
+}
+
+/* A start that failed is no success either. */
+static void test_after_failed_start(void)
+{
+    for (int success = 0; success < 2; success++) {
+        struct service *svc;
+
+        open_world();
+        f.spawn_error = ENOMEM;
+        svc = load(&rt.system, success ? LABEL("j") "<key>KeepAlive</key><dict>"
+                                                    "<key>SuccessfulExit</key><true/></dict>"
+                                       : LABEL("j") "<key>KeepAlive</key><dict>"
+                                                    "<key>SuccessfulExit</key><false/></dict>");
+        CHECK_INT(svc->state, success ? STATE_LOADED : STATE_THROTTLED);
+        f.spawn_error = 0;
+        f.now_ms += 20000;
+        turn();
+        CHECK_INT(svc->state, success ? STATE_LOADED : STATE_RUNNING);
+        close_world();
+    }
+}
+
+/* A throttle that expires does not go before those that wait already. */
+static void test_order_of_starts(void)
+{
+    struct domain *gui;
+    struct service *throttled;
+
+    open_world();
+    f.process_limit = 2;
+    gui = make("gui/501");
+    throttled = load(gui, LABEL("t") "<key>KeepAlive</key><true/>");
+    fake_exit_child(&f, throttled->pid, 0);
+    turn();
+    CHECK_INT(throttled->state, STATE_THROTTLED);
+    for (int i = 0; i < 3; i++) {
+        load_running(gui, "a", i);
+    }
+    f.now_ms += 10000;
+    fake_exit_child(&f, service("gui/501/a.0")->pid, 0);
+    turn();
+    CHECK_INT(service("gui/501/a.1")->state, STATE_RUNNING);
+    CHECK_INT(service("gui/501/a.2")->state, STATE_WAITING);
+    CHECK_INT(throttled->state, STATE_WAITING);
+    fake_exit_child(&f, service("gui/501/a.1")->pid, 0);
+    turn();
+    CHECK_INT(service("gui/501/a.2")->state, STATE_RUNNING);
+    fake_exit_child(&f, service("gui/501/a.2")->pid, 0);
+    turn();
+    CHECK_INT(throttled->state, STATE_RUNNING);
+    close_world();
+}
+
+/* No change of a setting holds up the end. */
+static void test_no_setting_at_the_end(void)
+{
+    struct domain *gui;
+
+    open_world();
+    gui = make("gui/501");
+    load_running(gui, "a", 0);
+    fake_add_signal(&f, SIGTERM);
+    turn();
+    CHECK(rt.shutting_down);
+    CHECK_INT(manage_set_enabled(&rt, gui, "j", false, NULL), ESHUTDOWN);
+    CHECK_INT(manage_set_enabled(&rt, &rt.system, "j", false, NULL), ESHUTDOWN);
+    close_world();
+}
+
 void run_manage_tests(void)
 {
     test_create();
@@ -1651,4 +1822,11 @@ void run_manage_tests(void)
     test_not_read();
     test_after_exit();
     test_log_lines();
+    test_never_starts();
+    test_too_large_to_start();
+    test_reader_does_not_start();
+    test_message_while_waiting();
+    test_after_failed_start();
+    test_order_of_starts();
+    test_no_setting_at_the_end();
 }

@@ -368,7 +368,9 @@ static void test_not_read(void)
         set = overrides_create(&mem, false, 501);
         calls = memory.calls;
         memory.fail_at = calls + at;
-        (void)load(set, HEAD "<dict><key>a</key><true/></dict>" TAIL);
+        (void)load(set, HEAD "<dict><key>a</key><true/><key>z</key><true/></dict>" TAIL);
+        /* All of it or nothing. */
+        CHECK(!overrides_were_read(set) || count_labels(set) == 2);
         if (memory.calls < memory.fail_at) {
             overrides_destroy(set);
             break;
@@ -376,9 +378,11 @@ static void test_not_read(void)
         memory.fail_at = 0;
         if (!overrides_were_read(set)) {
             unread++;
+            CHECK_INT(count_labels(set), 0);
             CHECK_INT(overrides_set(set, "b", true, NULL), 0);
             CHECK_INT(load(set, HEAD "<dict><key>a</key><true/></dict>" TAIL), 0);
             CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
+            write_once(set, &mem, false, 0);
         }
         overrides_destroy(set);
     }

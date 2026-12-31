@@ -217,5 +217,5 @@ int main(int argc, char **argv)
             error = file_write(argv[2], argc == 4);
         }
     }
-    return error >= 0 && error <= 125 ? error : EIO;
+    return state_exit_of_error(error);
 }

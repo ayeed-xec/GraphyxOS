@@ -130,6 +130,10 @@ static bool start_next(struct runtime *rt, struct saved_set *set)
         overrides_written(set->overrides, error);
     }
     else {
+        /* These would say something about the file, but it is the program that did not start. */
+        if (error == ENOENT || error == EPERM || error == EFBIG) {
+            error = EIO;
+        }
         set_loaded(rt, set, NULL, 0, error);
     }
     return false;
