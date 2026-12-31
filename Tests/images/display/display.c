@@ -5,7 +5,8 @@
  * Draws on the display, as process 1 (Tests/boot/smoke-display.sh). The word after
  * "display=" in the boot-args says what: "single" with the firmware's framebuffer,
  * "modes" with a device that changes modes and swaps buffers, "speed" for the time
- * of a frame, "panic" to end the machine with a picture on the screen.
+ * of a frame, "panic" to end the machine with a picture on the screen,
+ * "change" to end it while the mode changes.
  *
  * A line "display: look ..." tells the host what the screen must show from then
  * until the line "display: next". Nothing comes back from the host, so a picture
@@ -685,8 +686,10 @@ static void speed(void)
 
 /* The machine ends with process 1, while another process still has the display, as
  * a window server would. If process 1 had it, its end would give it back first. */
-static void panic_under_a_picture(void)
+static void panic_under_a_picture(int changing)
 {
+    uint32_t list[MAX_MODES], count;
+    IODisplayModeInformation infos[MAX_MODES];
     struct picture picture;
     int ready[2];
     char byte = 0;
@@ -696,10 +699,21 @@ static void panic_under_a_picture(void)
         service = MACH_PORT_NULL;
         if (find_display() && first_picture(&picture))
             (void)!write(ready[1], &byte, 1);
+        count = changing ? list_modes(list, infos) : 0;
+        /* Large ones, for all of the report. */
+        for (int i = 0; count != 0; i++) {
+            const uint32_t *size = (const uint32_t[2][2]){{1920, 1080}, {1280, 800}}[i % 2];
+
+            change(&picture, find_mode(list, infos, count, size[0], size[1]), size[0], size[1], 0);
+        }
         for (;;)
             pause();
     }
     CHECK(read(ready[0], &byte, 1) == 1);
+    if (changing) {
+        /* The host has seen the picture. Any moment will do now. */
+        usleep(500000 + mach_absolute_time() % 500000);
+    }
 }
 
 static int open_console(void)
@@ -731,7 +745,11 @@ int main(void)
             speed();
         }
         else if (strncmp(plan, "panic", 5) == 0) {
-            panic_under_a_picture();
+            panic_under_a_picture(0);
+            return 1;
+        }
+        else if (strncmp(plan, "change", 6) == 0) {
+            panic_under_a_picture(1);
             return 1;
         }
         else {

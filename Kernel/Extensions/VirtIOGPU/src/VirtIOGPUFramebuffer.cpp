@@ -10,6 +10,7 @@
 #include <IOKit/IOSubMemoryDescriptor.h>
 #include <IOKit/graphics/IOGraphicsTypesPrivate.h>
 #include <kern/clock.h>
+#include <sys/sysctl.h>
 
 #define super IOFramebuffer
 
@@ -141,7 +142,8 @@ bool VirtIOGPUFramebuffer::findConsole()
 {
     IORegistryEntry *node = IORegistryEntry::fromPath("/framebuffer", gIODTPlane);
     const OSData *data;
-    UInt64 base;
+    PE_Video console = {};
+    UInt64 base, now;
     bool ours = false;
 
     if (!node)
@@ -149,11 +151,16 @@ bool VirtIOGPUFramebuffer::findConsole()
     data = OSDynamicCast(OSData, node->getProperty("base"));
     if (data && data->getLength() == sizeof(base)) {
         memcpy(&base, data->getBytesNoCopy(), sizeof(base));
+        /* The PCI family may have moved the device's memory since, and has told the
+         * kernel's console then. The lowest bits say that an address is physical. */
+        getPlatform()->getConsoleInfo(&console);
+        now = (console.v_baseAddr & 1) != 0 ? console.v_baseAddr & ~3UL : base;
         for (UInt32 i = 0; i < _pci->getDeviceMemoryCount() && !ours; i++) {
             IODeviceMemory *memory = _pci->getDeviceMemoryWithIndex(i);
             UInt64 start = memory ? memory->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
 
-            ours = memory && base >= start && base - start < memory->getLength();
+            ours = memory && ((base >= start && base - start < memory->getLength()) ||
+                              (now >= start && now - start < memory->getLength()));
         }
     }
     node->release();
@@ -215,16 +222,20 @@ bool VirtIOGPUFramebuffer::start(IOService *provider)
     }
     _console = findConsole();
     _pci->setBusLeadEnable(true);
-    if (_interrupt)
-        _interrupt->enable();
     if (gated(&VirtIOGPUFramebuffer::begin) != kIOReturnSuccess) {
         (void)gated(&VirtIOGPUFramebuffer::quiesce);
         return false;
     }
+    /* Not before there is a core to ask: a device may interrupt at any time. */
+    if (_interrupt)
+        _interrupt->enable();
     setProperty(kIOFBMemoryIsCachedKey, kOSBooleanTrue);
     setProperty(kIOPlatformPanicActionKey, 0ull, 32);
     if (!super::start(provider)) {
         (void)gated(&VirtIOGPUFramebuffer::quiesce);
+        if (_interrupt)
+            _interrupt->disable();
+        leaveConsole();
         return false;
     }
     IOLog("VirtIOGPU: %u x %u, %u modes, %s%s\n", _screen->width, _screen->height, _modeCount,
@@ -236,6 +247,7 @@ bool VirtIOGPUFramebuffer::start(IOService *provider)
 IOReturn VirtIOGPUFramebuffer::begin(void *, void *)
 {
     const struct vgpu_host first = host(&_context);
+    size_t length = sizeof(_mostBytes);
     int result;
 
     virtio_gpu_init(
@@ -249,10 +261,20 @@ IOReturn VirtIOGPUFramebuffer::begin(void *, void *)
         IOLog("VirtIOGPU: the device does not start (%d)\n", result);
         return kIOReturnIOError;
     }
+    /* A picture has at most a sixteenth of the memory: with the three buffers of a
+     * swap client it is a quarter. What cannot be had now is no mode later. */
+    if (sysctlbyname("hw.memsize", &_mostBytes, &length, NULL, 0) != 0)
+        _mostBytes = 1ull << 30;
+    _mostBytes /= 16;
     readModes();
-    _screen = PixelMemory::withSize(_modes[0].width, _modes[0].height);
-    if (!_screen)
-        return kIOReturnNoMemory;
+    while (!(_screen = PixelMemory::withSize(_modes[0].width, _modes[0].height))) {
+        const UInt64 bytes = framebuffer_mode_bytes(_modes[0]);
+
+        if (bytes > _mostBytes)
+            return kIOReturnNoMemory;
+        _mostBytes = bytes - 1;
+        readModes();
+    }
     if (announce(_screen) != kIOReturnSuccess || !checked(showScreen()) || _off) {
         IOLog("VirtIOGPU: the device shows nothing\n");
         return kIOReturnIOError;
@@ -270,9 +292,9 @@ IOReturn VirtIOGPUFramebuffer::begin(void *, void *)
     return kIOReturnSuccess;
 }
 
-/* The kernel's text goes to our memory from here on; the family does the same
- * again with its own mapping once somebody opens the display (ADR-615). */
-void VirtIOGPUFramebuffer::giveConsole()
+/* The framebuffer as the kernel's console knows one. This mapping of it is there as
+ * long as the memory. */
+PE_Video VirtIOGPUFramebuffer::consoleVideo() const
 {
     PE_Video video = {};
 
@@ -282,8 +304,28 @@ void VirtIOGPUFramebuffer::giveConsole()
     video.v_rowBytes = _screen->width * 4ul;
     video.v_depth = 32;
     video.v_scale = kPEScaleFactor1x;
+    return video;
+}
+
+/* The kernel's text goes to our memory from here on; the family does the same
+ * again with its own mapping once somebody opens the display (ADR-615). */
+void VirtIOGPUFramebuffer::giveConsole()
+{
+    PE_Video video = consoleVideo();
+
     getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
     getPlatform()->setConsoleInfo(&video, kPEEnableScreen);
+}
+
+/* The kernel keeps the address it draws at, and cannot be told that there is none:
+ * the memory stays. */
+void VirtIOGPUFramebuffer::leaveConsole()
+{
+    if (!_console)
+        return;
+    getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
+    getPlatform()->setConsoleInfo(NULL, kPEReleaseScreen);
+    _screen->retain();
 }
 
 /* The device reads and writes no memory after this. */
@@ -302,13 +344,7 @@ IOReturn VirtIOGPUFramebuffer::quiesce(void *, void *)
 void VirtIOGPUFramebuffer::stop(IOService *provider)
 {
     (void)gated(&VirtIOGPUFramebuffer::quiesce);
-    if (_console) {
-        /* The kernel keeps the address it draws at, and cannot be told that there
-         * is none: the memory stays. */
-        getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
-        getPlatform()->setConsoleInfo(NULL, kPEReleaseScreen);
-        _screen->retain();
-    }
+    leaveConsole();
     super::stop(provider);
     if (_interrupt)
         _interrupt->disable();
@@ -371,10 +407,6 @@ void VirtIOGPUFramebuffer::recover()
     }
     _lastFailure = now;
     IOLog("VirtIOGPU: the device does not work; it is started again\n");
-    for (UInt32 i = 0; i < kIOFBSwapMaxBuffers; i++) {
-        if (_swap[i])
-            _swap[i]->fresh = true;
-    }
     if (virtio_gpu_start(&_core) != VGPU_OK)
         turnOff();
 }
@@ -435,7 +467,8 @@ bool VirtIOGPUFramebuffer::connected() const
 void VirtIOGPUFramebuffer::readModes()
 {
     if (_core.connected || _modeCount == 0)
-        _modeCount = framebuffer_modes(_core.preferred_width, _core.preferred_height, _modes);
+        _modeCount =
+            framebuffer_modes(_core.preferred_width, _core.preferred_height, _mostBytes, _modes);
 }
 
 bool VirtIOGPUFramebuffer::hasMode(IODisplayModeID mode)
@@ -487,7 +520,8 @@ void VirtIOGPUFramebuffer::timerFired(IOTimerEventSource *)
 
         (void)checked(virtio_gpu_present(&_core, _screen->device, &all, 1, 0));
     }
-    if (direct || _core.frame.active || _cursorLate || !_interrupt || (vbl.proc && vbl.enabled))
+    if (direct || _core.frame.active || _cursorLate || _displayLate || !_interrupt ||
+        (vbl.proc && vbl.enabled))
         wakeTimer();
 }
 
@@ -495,23 +529,42 @@ void VirtIOGPUFramebuffer::timerFired(IOTimerEventSource *)
 void VirtIOGPUFramebuffer::look()
 {
     struct vgpu_events events;
+    int result;
 
-    if (_off || _stopping || !checked(virtio_gpu_poll(&_core, &events)))
+    if (_off || _stopping)
         return;
-    if (events.frame)
-        frameDone(&events);
-    if (events.display)
+    result = virtio_gpu_poll(&_core, &events);
+    take(&events);
+    if (checked(result) && _displayLate)
         displayChanged();
+}
+
+/*
+ * A display that changed is read at the next look, not here: whoever waits for a
+ * frame is in the middle of something, possibly of reading the display, and a
+ * device can say so as often as it likes.
+ */
+void VirtIOGPUFramebuffer::take(const struct vgpu_events *events)
+{
+    if (events->frame)
+        frameDone(events);
+    if (events->display) {
+        _displayLate = true;
+        wakeTimer();
+    }
 }
 
 /* Until no frame is on its way; the core has a limit for each command. */
 void VirtIOGPUFramebuffer::settle()
 {
-    while (!_off && _core.frame.active) {
-        look();
-        if (!_off && _core.frame.active)
-            pause(&_context);
-    }
+    struct vgpu_events events;
+    int result;
+
+    if (_off)
+        return;
+    result = virtio_gpu_finish(&_core, &events);
+    take(&events);
+    (void)checked(result);
 }
 
 void VirtIOGPUFramebuffer::frameDone(const struct vgpu_events *events)
@@ -523,7 +576,16 @@ void VirtIOGPUFramebuffer::frameDone(const struct vgpu_events *events)
     _inFlight = kNoBuffer;
     if (events->frame_error == VGPU_OK) {
         _onScreen = buffer;
-        _swap[buffer]->fresh = false;
+    }
+    else {
+        /* The device may have gone half way. The picture of before is put back
+         * before the client hears of it and draws again. */
+        const int result = showScreen();
+
+        if (result == VGPU_REFUSED)
+            recover();
+        else
+            (void)checked(result);
     }
     VirtIOGPUSwapClient::answer(
         _reference, events->frame_error == VGPU_OK ? kIOReturnSuccess : kIOReturnIOError, _cookie);
@@ -540,6 +602,7 @@ void VirtIOGPUFramebuffer::abortFrame(IOReturn result)
 /* Plugged in, unplugged, or another size. The family asks for the rest. */
 void VirtIOGPUFramebuffer::displayChanged()
 {
+    _displayLate = false;
     settle();
     if (_off || !checked(virtio_gpu_read_display(&_core)))
         return;
@@ -1103,7 +1166,6 @@ IOReturn VirtIOGPUFramebuffer::swapPresent(SwapFrame *frame)
 IOReturn VirtIOGPUFramebuffer::presentSwap(void *asked, void *)
 {
     SwapFrame *frame = (SwapFrame *)asked;
-    PixelMemory *memory;
     int result;
 
     if (!connected() || _dark || _stopping)
@@ -1118,20 +1180,8 @@ IOReturn VirtIOGPUFramebuffer::presentSwap(void *asked, void *)
     settle();
     if (_off)
         return kIOReturnOffline;
-    memory = _swap[frame->buffer];
-    if (memory->fresh) {
-        /* The rectangles are checked all the same. */
-        for (UInt32 i = 0; i < frame->count; i++) {
-            if (frame->rects[i].width == 0 || frame->rects[i].height == 0 ||
-                frame->rects[i].x >= memory->width || frame->rects[i].y >= memory->height ||
-                frame->rects[i].width > memory->width - frame->rects[i].x ||
-                frame->rects[i].height > memory->height - frame->rects[i].y)
-                return kIOReturnBadArgument;
-        }
-        frame->count = 1;
-        frame->rects[0] = {0, 0, memory->width, memory->height};
-    }
-    result = virtio_gpu_present(&_core, memory->device, frame->rects, frame->count, 1);
+    result =
+        virtio_gpu_present(&_core, _swap[frame->buffer]->device, frame->rects, frame->count, 1);
     if (result == VGPU_INVALID)
         return kIOReturnBadArgument;
     if (result == VGPU_BUSY)
@@ -1157,6 +1207,7 @@ void VirtIOGPUFramebuffer::panicBegin()
 {
     const struct vgpu_host last = host(&_panicContext);
     PixelMemory *screen = _screen;
+    PE_Video video;
 
     if (!_console || !screen || _off || _panicContext.panic)
         return;
@@ -1171,7 +1222,9 @@ void VirtIOGPUFramebuffer::panicBegin()
                               screen->entryCount, &_panicBuffer) != VGPU_OK)
             _panicBuffer = 0;
     }
-    getPlatform()->setConsoleInfo(NULL, kPEAcquireScreen);
+    /* What the console drew in may be gone, in the middle of a change of the mode. */
+    video = consoleVideo();
+    getPlatform()->setConsoleInfo(&video, kPEAcquireScreen);
     panicShow();
 }
 

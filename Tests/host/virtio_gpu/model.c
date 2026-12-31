@@ -443,7 +443,9 @@ static uint32_t host_read(void *context, int region, uint32_t offset, uint32_t s
     else if (region == VGPU_COMMON)
         value = common_read(model, offset);
     else if (region == VGPU_DEVICE)
-        value = offset == 0 ? model->events : offset == 8 ? model->scanouts : 0;
+        value = offset == 0   ? (model->restless ? 1 : model->events)
+                : offset == 8 ? model->scanouts
+                              : 0;
     if (region == VGPU_COMMON && offset == 20 && model->lie == NEEDS_RESET_NOW &&
         (model->status & 4) && (int)model->commands >= model->lie_after)
         value |= 64;
@@ -547,7 +549,7 @@ static void host_pause(void *context)
     struct model *model = context;
 
     model->now += 1000;
-    if (!model->paused)
+    if (!model->paused && (model->lazy == 0 || ++model->waits % model->lazy == 0))
         model_work(model, 1);
 }
 

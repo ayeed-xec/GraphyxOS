@@ -101,13 +101,19 @@ struct framebuffer_mode {
 
 #define FRAMEBUFFER_MODES 16
 
+static inline uint64_t framebuffer_mode_bytes(struct framebuffer_mode mode)
+{
+    return (uint64_t)mode.width * mode.height * 4;
+}
+
 /*
  * The modes of a display that can show any size, as a virtual one can: the size
  * it prefers first, then the usual ones, the largest first. Those larger than
  * both the preferred size and 1920 x 1200 are left out: they would cost memory
- * nobody asked for. Returns how many there are.
+ * nobody asked for. So are those whose picture has more than most_bytes, whatever
+ * the display prefers. Returns how many there are, at least the smallest.
  */
-static inline uint32_t framebuffer_modes(uint32_t width, uint32_t height,
+static inline uint32_t framebuffer_modes(uint32_t width, uint32_t height, uint64_t most_bytes,
                                          struct framebuffer_mode modes[FRAMEBUFFER_MODES])
 {
     static const struct framebuffer_mode usual[] = {
@@ -119,13 +125,16 @@ static inline uint32_t framebuffer_modes(uint32_t width, uint32_t height,
     uint32_t count = 0;
 
     /* The family has no picture narrower than 128 pixels. */
-    if (width >= 128 && height >= 64)
+    if (width >= 128 && height >= 64 && (uint64_t)width * height * 4 <= most_bytes)
         modes[count++] = (struct framebuffer_mode){width, height};
     for (uint32_t i = 0; i < sizeof(usual) / sizeof(usual[0]); i++) {
         if (usual[i].width <= most_width && usual[i].height <= most_height &&
+            framebuffer_mode_bytes(usual[i]) <= most_bytes &&
             (usual[i].width != width || usual[i].height != height))
             modes[count++] = usual[i];
     }
+    if (count == 0)
+        modes[count++] = (struct framebuffer_mode){640, 480};
     return count;
 }
 

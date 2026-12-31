@@ -501,6 +501,115 @@ static void check_refusals(void)
     }
 }
 
+/*
+ * The device took the new buffer for its screen and refused the rest. Nobody
+ * knows then what it shows, so the next frame says it again, and a buffer that
+ * goes away is off the screen first.
+ */
+static void check_half_shown(void)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+
+    for (int again = 0; again < 2; again++) {
+        struct machine m;
+        struct vgpu_events events;
+
+        prepare(&m);
+        m.model.refuse_after = 11;
+        CHECK(begin(&m) == VGPU_OK, "begins");
+        CHECK(virtio_gpu_present(&m.gpu, m.id[1], &all, 1, 5) == VGPU_OK, "a frame");
+        CHECK(complete(&m, &events) == VGPU_OK && events.frame_error == VGPU_REFUSED &&
+                  m.model.shown == m.id[1],
+              "its last command is refused");
+        m.model.refuse_after = -1;
+        if (again) {
+            fill(&m, 0, 0x700000);
+            CHECK(virtio_gpu_present(&m.gpu, m.id[0], &all, 1, 6) == VGPU_OK, "the old buffer");
+            CHECK(complete(&m, &events) == VGPU_OK && events.frame_error == VGPU_OK &&
+                      screen_is(&m, 0),
+                  "is on the screen again");
+        }
+        CHECK(virtio_gpu_destroy(&m.gpu, m.id[1]) == VGPU_OK, "the new buffer goes");
+        finish(&m, "half shown");
+    }
+}
+
+/* A frame that ends in the same look as the device: the caller hears of the
+ * failure only, and what is shown after the reset is what it was told last. */
+static void check_done_and_failed(void)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+    struct machine m;
+    struct vgpu_events events;
+
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    CHECK(virtio_gpu_present(&m.gpu, m.id[1], &all, 1, 5) == VGPU_OK, "a frame");
+    for (int i = 0; i < 100 && m.model.commands < 12; i++) {
+        CHECK(virtio_gpu_poll(&m.gpu, &events) == VGPU_OK && !events.frame, "on its way");
+        model_work(&m.model, 1);
+    }
+    m.model.lie = NEEDS_RESET_NOW;
+    m.model.lie_after = 0;
+    CHECK(virtio_gpu_poll(&m.gpu, &events) == VGPU_FAILED && !events.frame, "it fails");
+    m.model.lie = HONEST;
+    CHECK(virtio_gpu_start(&m.gpu) == VGPU_OK && m.model.shown == m.id[0] && screen_is(&m, 0),
+          "the picture of before is back");
+    finish(&m, "done and failed");
+}
+
+/* What a refused frame did not bring comes with the next one of that buffer,
+ * which may name other rectangles, or none. */
+static void check_lost_part(void)
+{
+    static const struct vgpu_rect two[2] = {{0, 0, W, 1}, {0, 1, W, 1}}, third = {0, 2, W, 1};
+    static const struct vgpu_rect outside = {0, H, W, 1};
+
+    for (uint32_t count = 0; count < 2; count++) {
+        struct machine m;
+        struct vgpu_events events;
+
+        prepare(&m);
+        CHECK(begin(&m) == VGPU_OK, "begins");
+        fill(&m, 1, 0x900000);
+        m.model.refuse_after = (int)m.model.commands;
+        CHECK(virtio_gpu_present(&m.gpu, m.id[1], two, 2, 1) == VGPU_OK &&
+                  complete(&m, &events) == VGPU_OK && events.frame_error == VGPU_REFUSED,
+              "a part is refused");
+        m.model.refuse_after = -1;
+        CHECK(virtio_gpu_present(&m.gpu, m.id[1], &outside, 1, 2) == VGPU_INVALID, "still checked");
+        CHECK(virtio_gpu_present(&m.gpu, m.id[1], &third, count, 2) == VGPU_OK &&
+                  complete(&m, &events) == VGPU_OK && events.frame_error == VGPU_OK &&
+                  screen_is(&m, 1),
+              "all of it is there");
+        finish(&m, "a lost part");
+    }
+}
+
+/* Waiting for a frame ends, however often the display changes meanwhile. */
+static void check_restless(void)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+
+    for (int silent = 0; silent < 2; silent++) {
+        struct machine m;
+        struct vgpu_events events;
+        uint64_t before;
+
+        prepare(&m);
+        CHECK(begin(&m) == VGPU_OK, "begins");
+        m.model.restless = true;
+        m.model.paused = silent != 0;
+        before = m.model.now;
+        CHECK(virtio_gpu_present(&m.gpu, m.id[1], &all, 1, 7) == VGPU_OK, "a frame");
+        CHECK(virtio_gpu_finish(&m.gpu, &events) == (silent ? VGPU_FAILED : VGPU_OK), "it ends");
+        CHECK(events.display && events.frame == !silent, "and both are told");
+        CHECK(silent || (events.cookie == 7 && screen_is(&m, 1)), "the frame is there");
+        CHECK(m.model.now - before < 5000000, "in time");
+        finish(&m, "restless");
+    }
+}
+
 /* The panic path: another instance, on its own memory, over a stuck one. */
 static void check_takeover(void)
 {
@@ -616,6 +725,10 @@ int main(void)
     check_tearing();
     check_lies();
     check_refusals();
+    check_half_shown();
+    check_done_and_failed();
+    check_lost_part();
+    check_restless();
     check_takeover();
     check_pointer(false);
     check_pointer(true);

@@ -87,24 +87,33 @@ static void check_timings(void)
 static void check_modes(void)
 {
     struct framebuffer_mode modes[FRAMEBUFFER_MODES];
-    uint32_t count = framebuffer_modes(1280, 800, modes);
+    uint32_t count = framebuffer_modes(1280, 800, UINT64_MAX, modes);
 
     check("modes of a usual size", count, 12);
     check("the preferred first", modes[0].width == 1280 && modes[0].height == 800, 1);
     check("then the largest", modes[1].width == 1920 && modes[1].height == 1200, 1);
-    count = framebuffer_modes(1234, 777, modes);
+    count = framebuffer_modes(1234, 777, UINT64_MAX, modes);
     check("modes of another size", count, 13);
     check("the preferred first", modes[0].width == 1234 && modes[0].height == 777, 1);
-    count = framebuffer_modes(5120, 2880, modes);
+    count = framebuffer_modes(5120, 2880, UINT64_MAX, modes);
     check("modes of a large display", count, FRAMEBUFFER_MODES);
-    check("no display's own size", framebuffer_modes(0, 0, modes), 12);
-    check("a size the family has no picture for", framebuffer_modes(127, 600, modes), 12);
+    check("no display's own size", framebuffer_modes(0, 0, UINT64_MAX, modes), 12);
+    check("a size the family has no picture for", framebuffer_modes(127, 600, UINT64_MAX, modes),
+          12);
     for (uint32_t i = 0; i < count; i++) {
         for (uint32_t j = 0; j < i; j++)
             check("each once",
                   modes[i].width == modes[j].width && modes[i].height == modes[j].height, 0);
-        count = framebuffer_modes(1024, 768, modes);
+        count = framebuffer_modes(1024, 768, UINT64_MAX, modes);
     }
+    count = framebuffer_modes(16384, 16384, 16u << 20, modes);
+    check("a display that asks for a gigabyte", count, 14);
+    check("gets what there is memory for", modes[0].width == 2560 && modes[0].height == 1600, 1);
+    count = framebuffer_modes(1280, 800, 1024 * 768 * 4 - 1, modes);
+    check("nearly no memory", count, 2);
+    check("small modes", modes[0].width == 800 && modes[1].width == 640, 1);
+    count = framebuffer_modes(1280, 800, 0, modes);
+    check("none at all", count == 1 && modes[0].width == 640 && modes[0].height == 480, 1);
 }
 
 int main(void)

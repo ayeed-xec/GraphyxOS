@@ -57,7 +57,8 @@ enum {
      * Asynchronous. Scalars in: buffer, generation, a number of the caller's.
      * Struct in: up to kIOFBSwapMaxRects rectangles of the buffer that changed
      * since this buffer was last presented; none at all shows it as it was. The
-     * first time a buffer is presented all of it is taken, whatever they say.
+     * first time a buffer is presented all of it is taken, whatever they say, and
+     * again after a frame of it that failed.
      *
      * The message carries the result and two arguments: the caller's number, and
      * the mach_absolute_time at which the display had the picture. A result of

@@ -8406,7 +8406,9 @@ virtio-gpu teaches what a real chip will need (command queues, fences, hot-plug,
 the display of the machines that run us now.
 
 - The part that speaks to the device is C without a kernel in it, as `nvme.c` is, and
-  `Tests/host/virtio_gpu` runs it against a hostile device.
+  `Tests/host/virtio_gpu` runs it against a hostile device. `Tests/host/virtio_gpu_driver`
+  builds the IOKit part too, on a stand-in for the kernel, and lets each allocation and each
+  start fail in turn.
 - **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
   are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
   wrong length marks the device as failed; the driver then resets it and builds the state
@@ -8418,6 +8420,11 @@ the display of the machines that run us now.
 - The modes are the display's preferred size, then the usual sizes that fit in it or in
   1920 x 1200: a larger one costs memory that no display asked for. The driver makes
   the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
+  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+  gigabyte. A size that cannot be allocated when the driver starts is no mode either.
+- A frame that the device refuses half way leaves its screen unknown. The driver shows the
+  picture of before again, and tells the client only then.
 
 ### ADR-615 — Who owns the screen, and how a panic is read
 
@@ -8437,7 +8444,9 @@ the display of the machines that run us now.
   text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
   take the screen without the buffers for scrolling back. Each driver registers an
   `IOPlatformPanicAction`: at the beginning it shows the console's buffer and asks for the
-  screen; once the text is complete it sends the buffer again. In a panic there are no
+  screen, and says at which address that buffer is: the family drops its mapping while it
+  changes a mode, so the address the console knows may lead nowhere just then. Once the text is
+  complete the driver sends the buffer again. In a panic there are no
   interrupts and no other processors, so it waits by reading the ring, with a limit, and does
   nothing when the device is silent.
 - **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
@@ -8466,7 +8475,8 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
   on the screen, then shows it, and answers through a port when the device has done both, with
   the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
   buffer that is on the screen is refused. The first time a buffer is presented all of it is
-  sent, whatever the rectangles say, because the device has none of it yet.
+  sent, whatever the rectangles say, because the device has none of it yet. So it is
+  after a reset, and after a frame of that buffer that failed.
 - The framebuffer of Apple's server connection is RAM here, too. The family maps every
   framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
   a PCI device stays write-combined, and a program asks for that when it maps it.

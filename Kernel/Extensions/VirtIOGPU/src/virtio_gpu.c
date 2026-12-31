@@ -760,13 +760,15 @@ static int create(struct vgpu *gpu, struct vgpu_buffer want, uint32_t *id)
 int virtio_gpu_create(struct vgpu *gpu, uint32_t width, uint32_t height, uint64_t entries,
                       uint32_t count, uint32_t *id)
 {
-    return create(gpu, (struct vgpu_buffer){0, width, height, entries, count, false}, id);
+    return create(gpu, (struct vgpu_buffer){0, width, height, entries, count, false, true}, id);
 }
 
 int virtio_gpu_create_cursor(struct vgpu *gpu, uint64_t entries, uint32_t count, uint32_t *id)
 {
     return create(
-        gpu, (struct vgpu_buffer){0, VGPU_CURSOR_SIZE, VGPU_CURSOR_SIZE, entries, count, true}, id);
+        gpu,
+        (struct vgpu_buffer){0, VGPU_CURSOR_SIZE, VGPU_CURSOR_SIZE, entries, count, true, true},
+        id);
 }
 
 int virtio_gpu_destroy(struct vgpu *gpu, uint32_t id)
@@ -776,9 +778,9 @@ int virtio_gpu_destroy(struct vgpu *gpu, uint32_t id)
 
     if (!buffer)
         return VGPU_INVALID;
-    if (gpu->frame.active && (gpu->frame.id == id || gpu->shown == id))
+    if (gpu->frame.active && (gpu->frame.id == id || gpu->shown == id || gpu->unsure))
         return VGPU_BUSY;
-    if (gpu->shown == id) {
+    if (gpu->shown == id || gpu->unsure) {
         blanked = virtio_gpu_blank(gpu);
         gpu->shown = 0;
     }
@@ -843,15 +845,18 @@ int virtio_gpu_show(struct vgpu *gpu, uint32_t id)
     if (gpu->frame.active)
         return VGPU_BUSY;
     all = (struct vgpu_rect){0, 0, buffer->width, buffer->height};
+    buffer->partial = true;
     request = transfer_request(buffer, all);
     result = SIMPLE(gpu, request, transfer);
     if (result != VGPU_OK)
         return result;
+    buffer->partial = false;
     request = scanout_request(gpu, buffer);
     result = SIMPLE(gpu, request, scanout);
     if (result != VGPU_OK)
         return result;
     gpu->shown = id;
+    gpu->unsure = false;
     request = flush_request(buffer, all);
     return SIMPLE(gpu, request, flush);
 }
@@ -864,15 +869,18 @@ int virtio_gpu_blank(struct vgpu *gpu)
     if (gpu->frame.active)
         return VGPU_BUSY;
     result = SIMPLE(gpu, request, scanout);
-    if (result != VGPU_REFUSED)
+    if (result != VGPU_REFUSED) {
         gpu->shown = 0;
+        gpu->unsure = false;
+    }
     return result;
 }
 
 int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *rects, uint32_t count,
                        uint64_t cookie)
 {
-    const struct vgpu_buffer *buffer = find(gpu, id);
+    struct vgpu_buffer *buffer = find(gpu, id);
+    const struct vgpu_rect whole = {0, 0, buffer ? buffer->width : 0, buffer ? buffer->height : 0};
     uint32_t left = UINT32_MAX, top = UINT32_MAX, right = 0, bottom = 0;
     int result = state(gpu);
 
@@ -893,12 +901,19 @@ int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *re
     }
     if (gpu->frame.active || free_slots(gpu, &gpu->control) < (count > 2 ? count : 2))
         return VGPU_BUSY;
+    if (buffer->partial) {
+        rects = &whole;
+        count = 1;
+    }
     /* Another buffer than the one shown is new to the screen in all of it. */
-    if (gpu->shown != id || count == 0) {
+    if (gpu->shown != id || gpu->unsure || count == 0 || buffer->partial) {
         left = top = 0;
         right = buffer->width;
         bottom = buffer->height;
     }
+    /* Until the device has said that it has it. */
+    if (count != 0)
+        buffer->partial = true;
     gpu->frame.active = true;
     gpu->frame.flushing = false;
     gpu->frame.refused = false;
@@ -927,7 +942,7 @@ int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *re
  */
 static void frame_part(struct vgpu *gpu, int result)
 {
-    const struct vgpu_buffer *buffer = find(gpu, gpu->frame.id);
+    struct vgpu_buffer *buffer = find(gpu, gpu->frame.id);
     union request request;
 
     if (!gpu->frame.active || gpu->frame.parts == 0) {
@@ -939,7 +954,8 @@ static void frame_part(struct vgpu *gpu, int result)
     if (--gpu->frame.parts != 0 || gpu->frame.flushing || gpu->frame.refused || !buffer)
         return;
     gpu->frame.flushing = true;
-    if (gpu->shown != gpu->frame.id) {
+    buffer->partial = false;
+    if (gpu->shown != gpu->frame.id || gpu->unsure) {
         request = scanout_request(gpu, buffer);
         if (submit(gpu, &gpu->control, &request, sizeof(request.scanout), NO_DATA, 0, 0, true) < 0)
             gpu->frame.refused = true;
@@ -968,14 +984,6 @@ int virtio_gpu_poll(struct vgpu *gpu, struct vgpu_events *events)
     result = drain(gpu, -1, &answered, &ignored);
     if (result != VGPU_OK)
         return result;
-    if (gpu->frame.active && gpu->frame.parts == 0) {
-        gpu->frame.active = false;
-        events->frame = true;
-        events->cookie = gpu->frame.cookie;
-        events->frame_error = gpu->frame.refused ? VGPU_REFUSED : VGPU_OK;
-        if (!gpu->frame.refused)
-            gpu->shown = gpu->frame.id;
-    }
     now = gpu->host.microseconds(gpu->host.context);
     for (uint32_t i = 0; i < gpu->control.slots; i++) {
         if (gpu->slots[i].busy && now > gpu->slots[i].deadline)
@@ -993,6 +1001,37 @@ int virtio_gpu_poll(struct vgpu *gpu, struct vgpu_events *events)
     if (bits & EVENT_DISPLAY) {
         gpu->host.write(gpu->host.context, VGPU_DEVICE, EVENTS_CLEAR, 4, EVENT_DISPLAY);
         events->display = true;
+    }
+    if (gpu->frame.active && gpu->frame.parts == 0) {
+        gpu->frame.active = false;
+        events->frame = true;
+        events->cookie = gpu->frame.cookie;
+        events->frame_error = gpu->frame.refused ? VGPU_REFUSED : VGPU_OK;
+        if (!gpu->frame.refused) {
+            gpu->shown = gpu->frame.id;
+            gpu->unsure = false;
+        }
+        else if (gpu->frame.flushing) {
+            gpu->unsure = true;
+        }
+    }
+    return VGPU_OK;
+}
+
+int virtio_gpu_finish(struct vgpu *gpu, struct vgpu_events *events)
+{
+    struct vgpu_events now;
+    int result;
+
+    memset(events, 0, sizeof(*events));
+    while (gpu->frame.active) {
+        result = virtio_gpu_poll(gpu, &now);
+        now.display = now.display || events->display;
+        *events = now;
+        if (result != VGPU_OK)
+            return result;
+        if (gpu->frame.active)
+            gpu->host.pause(gpu->host.context);
     }
     return VGPU_OK;
 }
@@ -1057,8 +1096,10 @@ static int restore(struct vgpu *gpu)
     int result = VGPU_OK;
 
     gpu->shown = 0;
+    gpu->unsure = false;
     gpu->cursor = 0;
     for (uint32_t i = 0; i < VGPU_BUFFERS && result == VGPU_OK; i++) {
+        gpu->buffers[i].partial = true;
         if (gpu->buffers[i].id != 0)
             result = announce(gpu, &gpu->buffers[i]);
     }

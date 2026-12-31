@@ -78,9 +78,17 @@ IOService *GOPFramebuffer::probe(IOService *provider, SInt32 *score)
 bool GOPFramebuffer::start(IOService *provider)
 {
     IOPCIDevice *device = OSDynamicCast(IOPCIDevice, provider);
+    IODeviceMemory *memory;
 
     if (device)
         device->setMemoryEnable(true);
+    /* The family drops its mapping while it sets the mode, and a panic waits for
+     * nobody: this one stays. */
+    memory = IODeviceMemory::withRange(_mode.base, _mode.length);
+    if (memory) {
+        _panicMap = memory->map(kIOMapWriteCombineCache);
+        memory->release();
+    }
     /* A panic asks for the screen: see callPlatformFunction. */
     setProperty(kIOPlatformPanicActionKey, 0ull, 32);
     if (!super::start(provider))
@@ -88,6 +96,12 @@ bool GOPFramebuffer::start(IOService *provider)
     IOLog("GOPFramebuffer: %u x %u, %u bits, at 0x%llx\n", _mode.width, _mode.height, _mode.depth,
           _mode.base);
     return true;
+}
+
+void GOPFramebuffer::free()
+{
+    OSSafeReleaseNULL(_panicMap);
+    super::free();
 }
 
 /* The firmware's picture is where the kernel drew its first text. */
@@ -221,10 +235,19 @@ IOReturn GOPFramebuffer::getDDCBlock(IOIndex, UInt32 number, IOSelect type, IOOp
 IOReturn GOPFramebuffer::callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2,
                                               void *p3, void *p4)
 {
+    PE_Video video = {};
+
     if (name != gIOPlatformPanicActionKey)
         return super::callPlatformFunction(name, wait, p1, p2, p3, p4);
-    if ((UInt32)(uintptr_t)p2 == kPEPanicBegin)
-        getPlatform()->setConsoleInfo(NULL, kPEAcquireScreen);
+    if ((UInt32)(uintptr_t)p2 != kPEPanicBegin || !_panicMap)
+        return kIOReturnSuccess;
+    video.v_baseAddr = _panicMap->getVirtualAddress();
+    video.v_width = _mode.width;
+    video.v_height = _mode.height;
+    video.v_rowBytes = _mode.row_bytes;
+    video.v_depth = _mode.depth;
+    video.v_scale = kPEScaleFactor1x;
+    getPlatform()->setConsoleInfo(&video, kPEAcquireScreen);
     return kIOReturnSuccess;
 }
 

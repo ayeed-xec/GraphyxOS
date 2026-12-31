@@ -24,7 +24,6 @@ OSDefineMetaClassAndStructors(PixelMemory, OSObject)
     }
     memory->width = width;
     memory->height = height;
-    memory->fresh = true;
     memory->pixels = IOBufferMemoryDescriptor::inTaskWithOptions(
         kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared, round_page(length), page_size);
     if (!memory->pixels) {

@@ -4,7 +4,9 @@
 #      stays invisible. kPEAcquireScreen turns the text on, but it allocates
 #      with Z_WAITOK and takes a lock that a stopped processor may hold. In the
 #      debugger it now does neither: the text starts on a clear screen, without
-#      the scroll-back buffers. A framebuffer driver asks for it when a panic
+#      the scroll-back buffers, in the memory the driver names, because in the
+#      middle of a change of the mode the address that the console knows may be
+#      unmapped already. A framebuffer driver asks for it when a panic
 #      begins (ADR-615). A serial console keeps the text, as before.
 # fate: delete when Apple's xnu gives the screen back in a panic by itself.
 --- a/osfmk/console/video_console.c
@@ -39,18 +41,32 @@
  		return;
  	}
  
-@@ -2779,6 +2784,39 @@
+@@ -2779,6 +2784,53 @@
  	simple_unlock(&vc_progress_lock);
  }
  
 +/*
 + * Take the screen back for the text of a panic, whoever had it. The other
 + * processors stand still, possibly with our lock or one of the allocator's held.
++ * The driver says where its screen is, at a virtual address: in the middle of a
++ * change of the mode the address we have may be one of the past.
 + */
 +static void
-+gc_panic_screen(void)
++gc_panic_screen(const PE_Video *screen)
 +{
-+	if (gc_panicked || !gc_initialized || !vinfo.v_depth || !vinfo.v_baseaddr) {
++	if (gc_panicked || !gc_initialized) {
++		return;
++	}
++	if (screen && screen->v_baseAddr && !(screen->v_baseAddr & 1)) {
++		vinfo.v_baseaddr = screen->v_baseAddr;
++		vinfo.v_physaddr = 0;
++		vinfo.v_width    = (unsigned int)screen->v_width;
++		vinfo.v_height   = (unsigned int)screen->v_height;
++		vinfo.v_depth    = (unsigned int)screen->v_depth;
++		vinfo.v_rowbytes = (unsigned int)screen->v_rowBytes;
++		gc_ops.initialize(&vinfo);
++	}
++	if (!vinfo.v_depth || !vinfo.v_baseaddr) {
 +		return;
 +	}
 +	if (console_is_serial()) {
@@ -79,18 +95,19 @@
  static void
  vc_initialize(__unused struct vc_info * vinfo_p)
  {
-@@ -2942,6 +2980,10 @@
- 		break;
+@@ -2801,6 +2853,11 @@
+ 	boolean_t graphics_now;
+ 	uint32_t delay;
  
- 	case kPEAcquireScreen:
-+		if (debug_mode_active()) {
-+			gc_panic_screen();
-+			break;
-+		}
- 		if (gc_acquired) {
- 			break;
- 		}
-@@ -2972,12 +3014,17 @@
++	if (kPEAcquireScreen == op && debug_mode_active()) {
++		gc_panic_screen(boot_vinfo);
++		return;
++	}
++
+ 	if (boot_vinfo) {
+ 		struct vc_info new_vinfo = vinfo;
+ 		boolean_t makeMapping = FALSE;
+@@ -2972,12 +3029,17 @@
  		break;
  
  	case kPEDisableScreen:

@@ -3,4 +3,4 @@
 name = "virtio_gpu"
 kind = "script"
 run = "bash run.sh"
-expect = "virtio_gpu: 15721 checks, 0 failed"
+expect = "virtio_gpu: 15765 checks, 0 failed"

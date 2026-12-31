@@ -28,7 +28,6 @@ class PixelMemory : public OSObject {
 
     UInt32 width, height;
     UInt32 device; /* what the device calls it, 0: it does not know it */
-    bool fresh;    /* the device never had all of its pixels */
     IOBufferMemoryDescriptor *pixels;
     IOBufferMemoryDescriptor *entries; /* struct vgpu_entry, contiguous */
     UInt64 entriesBus;
@@ -157,7 +156,9 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     IOReturn quiesce(void *, void *);
     IOReturn announce(PixelMemory *memory);
     void retire(PixelMemory *memory);
+    PE_Video consoleVideo() const;
     void giveConsole();
+    void leaveConsole();
     bool connected() const;
     void readModes();
     int showScreen();
@@ -167,6 +168,7 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     void interruptOccurred(IOInterruptEventSource *source, int count);
     void timerFired(IOTimerEventSource *timer);
     void look();
+    void take(const struct vgpu_events *events);
     void settle();
     void frameDone(const struct vgpu_events *events);
     void abortFrame(IOReturn result);
@@ -206,12 +208,14 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     HostContext _context;
     struct vgpu _core;
     bool _off, _dark, _stopping;
+    bool _displayLate; /* the display changed, and is to be read */
     bool _console;
     UInt64 _lastFailure;
     UInt64 _nextTick; /* absolute time, 0: the timer is not set */
 
     struct framebuffer_mode _modes[FRAMEBUFFER_MODES];
     UInt32 _modeCount;
+    UInt64 _mostBytes;    /* no mode has a larger picture */
     PixelMemory *_screen; /* the framebuffer of the family, never NULL once started */
 
     struct Interrupt {

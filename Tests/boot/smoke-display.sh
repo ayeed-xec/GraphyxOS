@@ -9,6 +9,7 @@
 #   single  the framebuffer the firmware set up (GOPFramebuffer)
 #   modes   virtio-gpu: other modes, swapped buffers, a client that dies
 #   panic   virtio-gpu without a serial console: the panic is on the screen
+#   change  the same while a program changes the mode over and over
 #
 #   smoke-display.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -79,7 +80,7 @@ boot() {
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
 	[[ $plan = single ]] || device=virtio-gpu-pci
-	[[ $plan = panic ]] || args="$args serial=3"
+	[[ $plan = panic || $plan = change ]] || args="$args serial=3"
 	from=$(dirname "$collection")
 	for file in "$collection" "$from/display.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
@@ -96,7 +97,7 @@ boot() {
 		"${machine[@]}" >"$BUILD/display-$arch-$plan.txt" 2>&1 &
 	runner=$!
 	look=(pictures "$socket" "$out/serial.log" "$BUILD/display-$arch-$plan.ppm" "$timeout")
-	if [[ $plan = panic ]]; then
+	if [[ $plan = panic || $plan = change ]]; then
 		look[0]=text
 		# The first lines have moved off the screen by the end of the report.
 		look+=("${last[@]}")
@@ -120,7 +121,7 @@ boot() {
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64
-read -r -a plans <<<"${DISPLAY_PLANS:-single modes panic}"
+read -r -a plans <<<"${DISPLAY_PLANS:-single modes panic change}"
 for arch in "$@"; do
 	for plan in "${plans[@]}"; do
 		boot "$arch" "$plan"

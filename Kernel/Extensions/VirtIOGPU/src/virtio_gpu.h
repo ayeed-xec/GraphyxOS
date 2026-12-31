@@ -96,6 +96,7 @@ struct vgpu_buffer {
     uint64_t entries; /* bus address of count vgpu_entry */
     uint32_t count;
     bool cursor;
+    bool partial; /* the device may not have all of its pixels */
 };
 
 struct vgpu_queue {
@@ -145,6 +146,7 @@ struct vgpu {
 
     /* What is shown, and the frame on its way to be. */
     uint32_t shown; /* a buffer's identifier, 0: nothing */
+    bool unsure;    /* a frame was refused half way: it may be another one */
     struct {
         bool active, flushing, refused;
         uint32_t parts;
@@ -201,12 +203,23 @@ int virtio_gpu_blank(struct vgpu *gpu);
 /*
  * Begins to send the rectangles of a buffer and then to show it. The device
  * shows it only after it said that it has all of the pixels. One frame at a time.
+ * The whole buffer is sent when the device does not have all of it: the first
+ * time, after a reset, and after a frame of it that was refused.
  */
 int virtio_gpu_present(struct vgpu *gpu, uint32_t id, const struct vgpu_rect *rects, uint32_t count,
                        uint64_t cookie);
 
-/* What happened since the last call: after an interrupt, and at times without. */
+/*
+ * What happened since the last call: after an interrupt, and at times without.
+ * When it fails no frame is finished: a reset shows the picture of before.
+ */
 int virtio_gpu_poll(struct vgpu *gpu, struct vgpu_events *events);
+
+/*
+ * Waits until no frame is on its way, and says what happened meanwhile, as poll
+ * does. A failure is reported too; each command has a limit, so this ends.
+ */
+int virtio_gpu_finish(struct vgpu *gpu, struct vgpu_events *events);
 
 /* The pointer. Sending its image again after the memory changed is the caller's. */
 int virtio_gpu_set_cursor(struct vgpu *gpu, uint32_t id, uint32_t hot_x, uint32_t hot_y);

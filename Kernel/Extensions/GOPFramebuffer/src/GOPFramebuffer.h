@@ -19,6 +19,7 @@ class GOPFramebuffer : public IOFramebuffer {
   public:
     IOService *probe(IOService *provider, SInt32 *score) override;
     bool start(IOService *provider) override;
+    void free() override;
 
     bool isConsoleDevice() override;
     IODeviceMemory *getApertureRange(IOPixelAperture aperture) override;
@@ -51,6 +52,7 @@ class GOPFramebuffer : public IOFramebuffer {
     struct gop_mode _mode;
     UInt8 _edid[512];
     UInt32 _edidLength;
+    IOMemoryMap *_panicMap;
 };
 
 #endif

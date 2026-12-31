@@ -6,6 +6,10 @@
 
 #include "virtio_gpu.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * A virtio-gpu device on the host, written from the same specification and
  * from the device's side of it. It works on commands only while the driver
@@ -15,10 +19,12 @@
 
 enum {
     MODEL_BUS = 0x40000000, /* what the device adds to an offset in its memory */
-    MODEL_MEMORY = 1 << 20,
     MODEL_RESOURCES = 16,
-    MODEL_SCREEN = 64 * 64,
 };
+#ifndef MODEL_MEMORY
+#define MODEL_MEMORY (1 << 20)
+#define MODEL_SCREEN (64 * 64) /* the largest picture */
+#endif
 
 /* Lies, one at a time. */
 enum lie {
@@ -65,6 +71,8 @@ struct model {
     bool pointer_answers; /* writes an answer to a pointer command; QEMU only takes it */
     bool shuffle;         /* works on commands in any order */
     bool paused;          /* works on nothing until it is let */
+    bool restless;        /* its display changes again as soon as it is asked */
+    uint32_t lazy;        /* works once in so many of the driver's waits */
     uint32_t seed;
 
     /* Its state. */
@@ -87,7 +95,7 @@ struct model {
     uint32_t cursor, cursor_x, cursor_y;
     uint32_t screen[MODEL_SCREEN]; /* what a person sees */
     uint32_t screen_width, screen_height;
-    uint32_t commands, resets, flushes;
+    uint32_t commands, resets, flushes, waits;
     const char *broken;                 /* a rule the driver broke */
     void (*watch)(struct model *model); /* after every command */
     void *watcher;
@@ -100,5 +108,9 @@ struct vgpu_layout model_layout(void);
 struct vgpu_memory model_memory(struct model *model, uint32_t offset);
 void model_work(struct model *model, uint32_t commands);
 struct model_resource *model_resource(struct model *model, uint32_t id);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
