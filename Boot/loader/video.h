@@ -34,8 +34,8 @@ struct video_mode {
     uint32_t row_bytes;
     uint32_t width;
     uint32_t height;
-    uint32_t depth; // bits per pixel
-    uint32_t masks[3]; // the red, green and blue bits of a pixel
+    uint32_t depth;       // bits per pixel
+    uint32_t masks[3];    // the red, green and blue bits of a pixel
     uint32_t edid_length; // 0: the firmware has none
     uint8_t edid[VIDEO_EDID_MAX];
 };

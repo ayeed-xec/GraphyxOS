@@ -170,7 +170,8 @@ static void check_node(void)
     check(node_is(&dt, "base", &mode.base, 8) && node_is(&dt, "size", &mode.size, 8),
           "the node has all 64 bits of the range");
     check(node_is(&dt, "width", &mode.width, 4) && node_is(&dt, "height", &mode.height, 4) &&
-              node_is(&dt, "row-bytes", &mode.row_bytes, 4) && node_is(&dt, "depth", &mode.depth, 4),
+              node_is(&dt, "row-bytes", &mode.row_bytes, 4) &&
+              node_is(&dt, "depth", &mode.depth, 4),
           "the node has the geometry");
     check(node_is(&dt, "masks", mode.masks, 12), "the node has the order of the colours");
     check(node_value(&dt, "compatible", &length) == 0 && node_value(&dt, "edid", &length) == 0,

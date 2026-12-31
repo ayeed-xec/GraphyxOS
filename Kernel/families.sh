@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Build the I/O Kit families the disk, network and display stacks stand on
-# (ADR-201, ADR-380, ADR-611), from Apple's published sources: IOPCIFamily.kext,
+# (ADR-201, ADR-380, ADR-610), from Apple's published sources: IOPCIFamily.kext,
 # IOStorageFamily.kext, IONetworkingFamily.kext and IOGraphicsFamily.kext. A
 # family has two products, the kext and the headers its drivers include, so <out>
 # holds

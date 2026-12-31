@@ -4,7 +4,7 @@
 #define IOGRAPHICSUNPUBLISHED_H
 
 // Names IOGraphicsFamily's published sources use and no published header has
-// (ADR-611). Written from their uses in the sources; the numbers are ours.
+// (ADR-610). Written from their uses in the sources; the numbers are ours.
 
 #include <stddef.h>
 #include <stdint.h>

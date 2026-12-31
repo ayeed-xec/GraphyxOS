@@ -54,7 +54,8 @@ uint64_t xxh64(const void *data, size_t length, uint64_t seed)
         hash = merge(hash, b);
         hash = merge(hash, c);
         hash = merge(hash, d);
-    } else {
+    }
+    else {
         hash = seed + PRIME5;
     }
     hash += length;

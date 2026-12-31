@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The patch series the pinned IOGraphicsFamily tree takes, applied in order (ADR-611).
+# The patch series the pinned IOGraphicsFamily tree takes, applied in order (ADR-610).
 
 0001-names-the-published-files-lack.patch
 0002-no-logo-on-the-boot-screen.patch

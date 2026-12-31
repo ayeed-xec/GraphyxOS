@@ -61,6 +61,10 @@ comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IONetworkingFamily
 comp  Kernel/Extensions/IO82574L
+comp  Kernel/Extensions/IOGraphicsFamily
+comp  Kernel/Extensions/IOGraphicsFamily-support
+comp  Kernel/Extensions/GOPFramebuffer
+comp  Kernel/Extensions/VirtIOGPU
 comp  Kernel/Extensions/IOStorageFamily
 comp  Kernel/Extensions/IOPCIFamily
 comp  Kernel/Extensions/IOFireWireFamily

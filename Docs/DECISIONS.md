@@ -8290,3 +8290,174 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
+
+**Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
+under the APSL 2.0 that is at its root. ADR-17 and ADR-24 allow it. The import is pinned and is
+never edited; our changes are the series in `Manifests/IOGraphicsFamily/patches`, and each
+patch says why it exists.
+
+| Files | Taken | Why |
+|---|---|---|
+| `IOGraphicsFamily`, `IONDRVSupport` headers with the APSL notice | yes | clearly licensed |
+| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | yes | no notice of their own, only an author and a date; nothing in them says that they were not meant to be published, so the licence file of the project covers them |
+| `IOBootFramebuffer/IOBootFramebuffer.c` | no | an empty file |
+| `GMetric` | no | its header calls itself confidential and unpublished |
+| `AppleLogo.h`, `AppleLogo2X.h` | no | a trade mark; the screen at boot has no logo |
+| `tools`, `iogdiagnose` | no | not needed |
+
+`Kernel/Extensions/IOGraphicsFamily-support` is ours, under BSD-2-Clause. It holds the names
+the published files use and no published version defines: about 45 constants and types, an
+XXH64 from its public specification, and a recorder that takes the place of `GMetric`. The recorder was
+written from what the APSL files call, without reading the files that were left out. The
+recorder records nothing, which is what the family does when its boot argument is absent.
+
+*Not checked.* The numbers Apple gives the unpublished event codes. They only reach the trace
+buffer, so a trace tool of Apple's would name those events wrongly.
+
+### ADR-611 — The display does not need the input side, and says where it begins
+
+**Accepted.** The published family calls nothing of `IOHIDSystem`. It includes one HID header and
+uses no type from it. So the family runs with no input driver at all, and the border is this:
+
+- `IODisplayWrangler` is a service named `IODisplayWrangler`. The input side calls its
+  `activityTickle(type, x, y)` for every event, which keeps the displays on. Without input,
+  nobody calls it, and only the power management timers move.
+- `IOFramebuffer` is an `IOGraphicsDevice`: `moveCursor`, `hideCursor`, `showCursor`,
+  `getVBLTime` and `getBoundingRect` are called by who tracks the pointer. In macOS that is
+  `IOHIDSystem`. The family then draws the pointer itself or asks the driver.
+- The shared cursor memory (`StdFBShmem_t`) is made by the display side when the window server
+  asks for it, and holds the pointer's position for both.
+
+`wp/input-family` builds the callers. This work builds none of them.
+
+### ADR-612 — What programs use to find displays, and what they need from the kernel
+
+**Accepted.** `IOFramebuffer` is not what a modern program calls. Apple's documentation says of
+the class that it is the base of devices "made available as part of the desktop", and its header
+says that its user client exists for the CoreGraphics server.
+
+| Who | What it uses | Source |
+|---|---|---|
+| Most programs | `CGDisplay…` functions, answered by the window server | Apple's CoreGraphics documentation |
+| SDL 2, for a display's name | `CGDisplayIOServicePort`, then `IODisplayCreateInfoDictionary` | `SDL_cocoamodes.m` |
+| GLFW, for a name and a rate | `IODisplayConnect` services; `IOFBCurrentPixelClock` and `IOFBCurrentPixelCount` of `IOFramebuffer` | `cocoa_monitor.m` |
+| ddcctl, on Intel | `IOFramebuffer` services, `IOFBDependentID`, `IOFBDependentIndex`, `IOFBGetI2CInterfaceCount` | `ddcctl` |
+| m1ddc, on Apple silicon | CoreDisplay's dictionary, `DisplayAttributes`, `ProductAttributes`, and a service whose `Location` is `External` | `m1ddc.m` |
+| Our `IOKitUser` | `IODisplayEDID`, `IODisplayAttributes`, `IOFBTransform`, `IODisplayParameters`, `IOFBI2CInterfaceIDs` | `Frameworks/IOKitUser/graphics.subproj` |
+
+Apple deprecated `CGDisplayIOServicePort` and says that there is no replacement. So:
+
+- **Old programs** need the classes and properties of the family itself: `IOFramebuffer`,
+  `IODisplayConnect`, `AppleDisplay` and the EDID below them. Apple's code publishes them once a
+  driver reports its modes and its EDID.
+- **The window server** needs more than the family has: several buffers, a way to show one
+  without tearing, and the time it was shown. Apple does that in `IOAccelerator` and
+  `IOMobileFramebuffer`, which are not published. ADR-616 is ours.
+- The names Apple silicon uses belong to drivers of Apple's own display hardware. No machine we
+  run on has it, so nothing here publishes them.
+
+*Not checked.* Which of these properties a Mac with macOS 26.5 still publishes. Nothing here
+depends on it, because the names come from the family that is published.
+
+### ADR-613 — The firmware's framebuffer comes in the device tree, and GOPFramebuffer drives it
+
+**Accepted.** `boot_args` describes the framebuffer for the kernel's console. On x86_64 it has
+32 bits for the address, and on neither processor does it say in which order the colours are.
+The loader therefore adds a node `/framebuffer`: `base` and `size` (64 bits), `width`, `height`,
+`row-bytes`, `depth`, `masks`, and `edid` when the firmware has one. What the loader measured in
+QEMU, with the firmware CI uses:
+
+| Device | x86_64 | arm64 |
+|---|---|---|
+| `VGA`, `virtio-vga`, `bochs-display` | memory of the PCI device | no driver in the firmware |
+| `ramfb` | reserved RAM | reserved RAM |
+| `virtio-gpu-pci` | drawing calls only | drawing calls only |
+
+- `GOPFramebuffer` is an `IOFramebuffer` with one mode. When a PCI device has the memory, the
+  driver stands on that `IOPCIDevice`, so that a better driver of the same device can win the
+  match. Otherwise it stands on the node.
+- It checks the node again before it maps anything: the mode fits in the size, the size in the
+  device's memory, and nothing wraps.
+- **RAM the display reads is not free memory.** On arm64 xnu takes all memory between two
+  addresses as its own, whatever the firmware's map says, and `ramfb`'s memory was between them.
+  The loader now ends the kernel's memory below the framebuffer.
+- UEFI has no signal for the vertical blank, and one buffer cannot be flipped. So this driver
+  cannot promise a picture without tearing. It says so (ADR-616), and the window server copies
+  the finished frame in one pass. On a PC without a driver for its graphics chip that is the
+  best there is, on any system.
+
+### ADR-614 — The first display device with modes and buffers is virtio-gpu
+
+**Accepted.** `VirtIOGPU` follows the Virtual I/O Device specification 1.2 of OASIS (5.7 GPU
+Device, 4.1 PCI, 2.7 split queues).
+
+| | virtio-gpu | bochs-display, std VGA | A real PC's chip |
+|---|---|---|---|
+| Public specification | complete, OASIS | a list of registers | thousands of pages, one generation at a time |
+| Real PCs have it | no | no | yes |
+| Runs in our tests | both architectures | x86_64 only with firmware support | never |
+| Shows a finished buffer at once | yes, and says when it is done | changes an offset, with no signal | yes |
+| Hot-plug, EDID, hardware pointer | yes | EDID only | yes |
+
+No display QEMU offers is in a real PC. There, `GOPFramebuffer` works from the first day.
+virtio-gpu teaches what a real chip will need (command queues, fences, hot-plug, buffers) and is
+the display of the machines that run us now.
+
+- The part that speaks to the device is C without a kernel in it, as `nvme.c` is, and
+  `Tests/host/virtio_gpu` runs it against a hostile device.
+- **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
+  are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
+  wrong length marks the device as failed; the driver then resets it once and builds the state
+  again. If that fails too, the display stays off and the machine runs on.
+- Every command has a deadline. A device that disappears answers with ones and is let go.
+- One command buffer belongs to the device until its answer is there, also when the driver has
+  given up on it: memory is only used again after a reset.
+- The modes are the display's preferred size, then the usual sizes below it. The driver makes
+  the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
+
+### ADR-615 — Who owns the screen, and how a panic is read
+
+**Accepted.** One memory, one owner at a time:
+
+| Time | Owner | What happens |
+|---|---|---|
+| Until a display driver starts | the kernel's console | it draws in the memory `boot_args` names |
+| A driver starts | the family | it pauses the console, takes the memory, and tells the kernel the new address |
+| A program opens the display | that program | the console lets go; text goes to the log only |
+| The program closes it, or dies | the kernel's console | it takes the screen again |
+| A panic | the kernel's console | it takes the screen from anybody |
+
+- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
+  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- **Panic.** Before, a panic under a window server left the last picture on the screen and no
+  text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
+  take the screen without the buffers for scrolling back. Each driver registers an
+  `IOPlatformPanicAction`: at the beginning it shows the console's buffer and asks for the
+  screen; once the text is complete it sends the buffer again. In a panic there are no
+  interrupts and no other processors, so it waits by reading the ring, with a limit, and does
+  nothing when the device is silent.
+- With a serial console (`serial=3`) the text goes there and the screen is left alone.
+
+### ADR-616 — Buffers for the window server are a user client of ours
+
+**Accepted.** The published family lets a program map one buffer and has no call that shows
+another one. `IOFramebufferSwap.h` in our support component defines the missing part: a third
+type of connection to an `IOFramebuffer`, beside Apple's server and shared types.
+
+- `getInfo` gives the size, the row length, the pixel format, the number of buffers, whether a
+  swap can tear, and a generation that changes with every mode.
+- Memory type *n* is buffer *n*. The client maps it cached: the device reads through the caches.
+- `present(buffer, generation, rectangles)` sends the changed rectangles of a buffer that is not
+  on the screen, then shows it, and answers through a port when the device has done both, with
+  the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
+  buffer that is on the screen is refused.
+- One connection at a time, for a process with the right to be an administrator. When it closes
+  or its process dies, the console's buffer is shown again.
+- A driver with one buffer refuses this type, and the client draws in the memory of Apple's
+  server connection instead.
+
+*Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
+the device can read a buffer half drawn. *Alternative considered.* The names of
+`IOMobileFramebuffer`: private, and only known from disassembly.
