@@ -19,8 +19,10 @@ includes system headers.
 | `ws_port_memory` | the memory of a surface: made by a client, mapped and unmapped by the server |
 | `ws_port_server` | `struct ws_server_host`'s `send`, `map_surface`, `unmap_surface`, `during_frame`; connections; the loop |
 | `ws_port_client` | `struct ws_client_host`; connecting, and connecting again |
+| `ws_port_displays` | the other callbacks: which buffer a frame is drawn in, when it is sent, displays that come, change and go (ADR-656, ADR-657) |
+| `ws_port_device` | what `ws_port_displays` asks of one display, by IOKit's messages |
 
-The display half (WS-22) gives the other callbacks, and the program (WS-24) joins them.
+The program (WS-24) joins them.
 
 ## A connection
 
@@ -141,3 +143,8 @@ change with it.
   processes of a booted GRAPHYX. It is run with each side killed, compares pictures, counts ports and
   memory before and after, and prints the times. It also checks the points marked **[K]**, so that a
   new xnu that differs is found there and not in the field.
+- `Tests/host/skylight_swap`: `src/server/ws_swap`, against a device that answers in every order and
+  a model of what each buffer has.
+- `Tests/host/skylight_displays`: `ws_port_displays` with the real server and transport, and devices
+  that are played. What a screen shows is compared with a server that draws all of it anew.
+- `Tests/boot/smoke-windowserver-display.sh`: windows of two programs on QEMU's screen, byte by byte.

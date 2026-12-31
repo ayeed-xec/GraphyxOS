@@ -48,6 +48,9 @@ struct ws_device_event ws_device_read(const struct ws_device *device,
 void ws_device_acknowledge(struct ws_device *device, uint64_t number);
 // Looks at the display that is there now, and sets the mode it likes best.
 void ws_device_plugged(struct ws_device *device);
+// Sets a mode of that size; 0 by 0 is the one the display likes best. false: it has none. Otherwise
+// the buffers are gone, also when the display did not take it.
+bool ws_device_set_mode(struct ws_device *device, uint32_t width, uint32_t height);
 
 struct ws_device_picture {
     uint32_t width, height;

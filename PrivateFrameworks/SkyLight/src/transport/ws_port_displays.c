@@ -28,8 +28,9 @@ struct screen {
     uint64_t again_at;   // to look for its picture; 0 when it need not
     uint64_t number;     // of the frame that is on its way
     uint32_t failures;
-    bool stale;   // the buffers are no good
-    bool plugged; // the device must look at its display
+    uint32_t want_width, want_height; // 0 when nobody asked
+    bool stale;                       // the buffers are no good
+    bool plugged;                     // the device must look at its display
     bool asleep;
     bool gone;
 };
@@ -316,6 +317,10 @@ void ws_port_displays_settle(struct ws_port_displays *d)
         }
         if (s->plugged)
             ws_device_plugged(s->device);
+        if (s->want_width != 0) {
+            s->stale = ws_device_set_mode(s->device, s->want_width, s->want_height) || s->stale;
+            s->want_width = 0;
+        }
         if (s->plugged || s->stale || (s->again_at != 0 && s->again_at <= now)) {
             const bool was = s->picture.count != 0;
             s->plugged = false;
@@ -373,6 +378,17 @@ bool ws_port_displays_start(struct ws_port_displays *displays, struct ws_port_se
     displays->arrived = true;
     ws_port_displays_settle(displays);
     return !displays->arrived && !displays->changed;
+}
+
+bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t display, uint32_t width,
+                               uint32_t height)
+{
+    struct screen *s = screen_find(displays, display);
+    if (s == NULL || width == 0 || height == 0)
+        return false;
+    s->want_width = width;
+    s->want_height = height;
+    return true;
 }
 
 size_t ws_port_displays_count(const struct ws_port_displays *displays)

@@ -26,6 +26,11 @@ bool ws_port_displays_start(struct ws_port_displays *displays, struct ws_port_se
 // refresh when somebody waits for it.
 void ws_port_displays_settle(struct ws_port_displays *displays);
 
+// Gives a display another size when the turn is over. Its frame that is on its way is lost, and all
+// is drawn again. A size it has not leaves it as it is. false: there is no such display.
+bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t display, uint32_t width,
+                               uint32_t height);
+
 size_t ws_port_displays_count(const struct ws_port_displays *displays); // that are on
 
 #endif

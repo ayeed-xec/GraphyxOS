@@ -517,6 +517,18 @@ static void t_sources(void)
     S.during = NULL;
     quiet();
     CHECK(inputs == 3 && completions == 0);
+    // One that is taken away is not read any more, and the others are.
+    task_run(S.task);
+    inputs = 0;
+    ws_port_server_remove_source(S.server, device);
+    ws_port_server_remove_source(S.server, device); // is not there: nothing
+    device_send();
+    server_turn();
+    CHECK(inputs == 0 && port_messages(S.task, device) == 1);
+    CHECK(ws_port_server_add_source(S.server, device, WS_PORT_SOURCE_INPUT, device_ready, &inputs));
+    server_turn();
+    CHECK(inputs == 1 && port_messages(S.task, device) == 0);
+    quiet();
     // One that is too long is dropped.
     uint8_t big[WS_PORT_SOURCE_BYTES_MAX + 64] = {0};
     mach_msg_header_t *header = (mach_msg_header_t *)big;

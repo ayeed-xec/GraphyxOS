@@ -42,7 +42,8 @@ struct program {
     ws_window_id entered;
     size_t events;
     size_t clicks;
-    size_t restores; // times it was READY again
+    size_t restores;           // times it was READY again
+    struct ws_display display; // the main one, of the last list that was asked for
 };
 
 extern struct program P[PROGRAMS];
