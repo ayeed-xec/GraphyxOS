@@ -689,8 +689,9 @@ static void update_watches(struct runtime *rt, struct service_sockets *ss)
         error = p->socket_watch(p->ctx, slot->descriptor, ss->svc->id);
         if (error != 0) {
             slot->watched = false;
-            log_message(&rt->log, LOG_ERROR, "%s: Sockets %s: cannot wait for a connection: %d",
-                        ss->svc->def.label, slot->def->name, error);
+            log_message_for(&rt->log, usage_owner(ss->svc), LOG_ERROR,
+                            "%s: Sockets %s: cannot wait for a connection: %d", ss->svc->def.label,
+                            slot->def->name, error);
             if (!ss->retry.timer.armed) {
                 arm(rt, &ss->retry, TIMER_RETRY, clock_now(rt) + SHORTAGE_PAUSE_MS);
             }
@@ -778,8 +779,9 @@ static void attempt_over(struct runtime *rt, struct service_sockets *ss)
         struct slot *slot = &ss->slots[i];
 
         if (slot->error != 0 && slot->error != slot->logged) {
-            log_message(&rt->log, LOG_ERROR, "%s: Sockets %s: cannot make it: %d", svc->def.label,
-                        slot->def->name, slot->error);
+            log_message_for(&rt->log, usage_owner(svc), LOG_ERROR,
+                            "%s: Sockets %s: cannot make it: %d", svc->def.label, slot->def->name,
+                            slot->error);
         }
         slot->logged = slot->error;
     }
@@ -1043,8 +1045,8 @@ static void hear(struct runtime *rt, struct socket_user *user, bool ended)
         good = good && user->pending != 0 &&
                (user->ninput < sizeof(user->input) || take_answer(rt, user));
         if (!good) {
-            log_message(&rt->log, LOG_ERROR, "sockets: the program for user %u sent nonsense",
-                        (unsigned)user->uid);
+            log_message_for(&rt->log, user->uid, LOG_ERROR,
+                            "sockets: the program for user %u sent nonsense", (unsigned)user->uid);
             kill_program(rt, user);
             end_talk(rt, user, EPROTO);
             return;
@@ -1447,8 +1449,8 @@ static void program_timeout(struct runtime *rt, struct socket_user *user)
     if (user->killed) {
         uncount_program(rt, user);
         user->stuck = true;
-        log_message(&rt->log, LOG_ERROR, "sockets: the program for user %u does not end",
-                    (unsigned)user->uid);
+        log_message_for(&rt->log, user->uid, LOG_ERROR,
+                        "sockets: the program for user %u does not end", (unsigned)user->uid);
         user_wait(rt, user);
         pump_soon(rt);
         return;
@@ -1456,8 +1458,8 @@ static void program_timeout(struct runtime *rt, struct socket_user *user)
     /* What it said meanwhile counts. */
     hear(rt, user, false);
     if (user->channel >= 0) {
-        log_message(&rt->log, LOG_ERROR, "sockets: the program for user %u took too long",
-                    (unsigned)user->uid);
+        log_message_for(&rt->log, user->uid, LOG_ERROR,
+                        "sockets: the program for user %u took too long", (unsigned)user->uid);
     }
     kill_program(rt, user);
     if (user->channel >= 0) {

@@ -143,8 +143,9 @@ static void retry_later(struct runtime *rt, struct watcher *w, const char *why, 
     }
     w->timer.event = TIMER_WATCH;
     timer_arm(&rt->timers, &w->timer, now_ms + w->retry_ms);
-    log_message(&rt->log, LOG_ERROR, "watched paths of user %u: %s; tries again in %u s",
-                (unsigned)w->uid, why, (unsigned)(w->retry_ms / 1000));
+    log_message_for(&rt->log, w->uid, LOG_ERROR,
+                    "watched paths of user %u: %s; tries again in %u s", (unsigned)w->uid, why,
+                    (unsigned)(w->retry_ms / 1000));
 }
 
 static void run_failed(struct runtime *rt, struct watcher *w, const char *why, uint64_t now_ms)
@@ -521,13 +522,14 @@ static void take_note(struct runtime *rt, const struct watcher *w)
 
     switch (watch_wire_get(w->in + WATCH_WIRE_HEADER)) {
     case WATCH_NOTE_DESCRIPTORS:
-        log_message(&rt->log, LOG_NOTE,
-                    "watched paths of user %u: too few descriptors; looks every few seconds at %s",
-                    (unsigned)w->uid, path);
+        log_message_for(
+            &rt->log, w->uid, LOG_NOTE,
+            "watched paths of user %u: too few descriptors; looks every few seconds at %s",
+            (unsigned)w->uid, path);
         break;
     case WATCH_NOTE_TOO_LARGE:
-        log_message(&rt->log, LOG_NOTE, "%s: larger than %u bytes; not used", path,
-                    WATCH_WIRE_CONTENT_MAX);
+        log_message_for(&rt->log, w->uid, LOG_NOTE, "%s: larger than %u bytes; not used", path,
+                        WATCH_WIRE_CONTENT_MAX);
         break;
     default:
         break;
