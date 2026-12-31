@@ -7,8 +7,8 @@
  * or no, and only then is anything looked up. Who asks comes from the audit
  * token, never from the message.
  *
- * A reply right is used in two places only: respond(), when the handler has
- * returned, and waiting_done(), when a record took the right along. Answers of a
+ * A reply right is used in three places only: respond(), when the handler has
+ * returned, and waiting_done() and next_done(), when a record took the right along. Answers of a
  * few fields, which includes every error, are made in a buffer on the stack: a
  * change that was made is never reported as failed for want of memory, and a
  * client hears ENOMEM instead of nothing.
@@ -17,6 +17,7 @@
 #include "control.h"
 
 #include "access.h"
+#include "activity.h"
 #include "control_wire.h"
 #include "endpoint.h"
 #include "manage.h"
@@ -31,6 +32,13 @@
 #define WAITING_USER_MAX 16u
 /* Users together leave some, so that root can always end what they do. */
 #define WAITING_ROOT 32u
+/*
+ * Requests for the next activity wait for days, so they take no place of the others. What
+ * one user can have of them is bounded by activity.c: one for a process, and only while it
+ * has an activity, of which a user has 256. These bound what many users have together.
+ */
+#define NEXT_MAX 4096u
+#define NEXT_ROOT 1024u
 #define OP_NAME_MAX 32
 #define SIGNAL_MAX 31
 /* What a list leaves for the fields after it, "truncated" among them. */
@@ -42,6 +50,9 @@ struct control {
     struct runtime *rt;
     struct waiting *waiting;
     size_t nwaiting;
+    struct next_request *nexts;
+    size_t nnexts;
+    uint64_t unsupported_logged; /* criteria of activities */
 };
 
 /*
@@ -65,6 +76,17 @@ struct waiting {
     } on;
 };
 
+/* An activity-next. As struct waiting, it may outlive its control. */
+struct next_request {
+    struct next_request *next;
+    struct next_request **link;
+    struct control *control;
+    struct alloc mem;
+    control_reply_t reply;
+    uint64_t message_id;
+    struct activity_waiter waiter;
+};
+
 /* Memory for a writer whose answer is known to be small. */
 struct small {
     unsigned char bytes[1024];
@@ -78,6 +100,7 @@ enum target_rule {
     TARGET_SHORT,   /* a domain, or nothing for that of the port */
     TARGET_LABEL,   /* as TARGET_SHORT, and "label" */
     TARGET_LIST,    /* as TARGET_SHORT, and "label" if there is one */
+    TARGET_SELF,    /* the process that asks: it needs no right for that */
 };
 
 struct request {
@@ -891,6 +914,213 @@ static int run_reboot(struct request *r)
     return fail(r, ENOTSUP, "not supported yet");
 }
 
+/* ---- activities ---- */
+
+/* The bits of "unsupported": what a client named and launchd cannot see. */
+static const char *const unsupported_criteria[] = {
+    "AllowBattery",        "RequireScreenSleep", "PreventDeviceSleep",
+    "RequireBatteryLevel", "RequireHDDSpinning",
+};
+
+#define UNSUPPORTED_CRITERIA (sizeof(unsupported_criteria) / sizeof(unsupported_criteria[0]))
+
+static struct activity_caller caller_of(const struct request *r)
+{
+    struct activity_caller caller;
+
+    caller.pid = r->in->pid;
+    caller.pid_version = r->in->token[7];
+    caller.uid = r->in->euid;
+    return caller;
+}
+
+static int get_identifier(struct request *r, char name[ACTIVITY_NAME_MAX])
+{
+    return control_get_string(&r->view, "identifier", name, ACTIVITY_NAME_MAX) == 0
+               ? 0
+               : fail(r, EINVAL, "\"identifier\" has to be a string of at most 127 bytes");
+}
+
+/* Seconds; 0 when there is no such key. */
+static bool get_time(const struct control_view *view, const char *key, uint64_t *ms)
+{
+    uint64_t seconds = 0;
+    int error = control_get_uint64(view, key, &seconds);
+
+    if ((error != 0 && error != ENOENT) || seconds > MAX_SECONDS) {
+        return false;
+    }
+    *ms = seconds * 1000u;
+    return true;
+}
+
+static void log_unsupported(struct request *r, const char *name)
+{
+    uint64_t criteria = 0;
+
+    (void)control_get_uint64(&r->view, "unsupported", &criteria);
+    for (size_t i = 0; i < UNSUPPORTED_CRITERIA; i++) {
+        uint64_t bit = 1u << i;
+
+        if ((criteria & bit) != 0 && (r->control->unsupported_logged & bit) == 0) {
+            r->control->unsupported_logged |= bit;
+            log_message(&r->rt->log, LOG_NOTE, "activity %s: %s: not supported; ignored", name,
+                        unsupported_criteria[i]);
+        }
+    }
+}
+
+static int put_activity(struct request *r, const struct activity_caller *caller, const char *name)
+{
+    struct activity_criteria criteria;
+    enum activity_state state;
+    int error = activity_get(r->rt, caller, name, &criteria, &state);
+
+    if (error == 0) {
+        control_put_uint64(&r->out, "state", (uint64_t)state);
+        control_put_uint64(&r->out, "delay", criteria.delay_ms / 1000u);
+        control_put_uint64(&r->out, "grace_period", criteria.grace_ms / 1000u);
+        control_put_uint64(&r->out, "interval", criteria.interval_ms / 1000u);
+        control_put_bool(&r->out, "repeating", criteria.repeating);
+    }
+    return error;
+}
+
+static int run_activity_set(struct request *r)
+{
+    struct activity_caller caller = caller_of(r);
+    struct activity_criteria criteria = {0};
+    char name[ACTIVITY_NAME_MAX];
+    bool check_in = false;
+    int error = get_identifier(r, name);
+
+    if (error != 0) {
+        return error;
+    }
+    if (control_get_bool(&r->view, "check_in", &check_in) == EINVAL ||
+        control_get_bool(&r->view, "repeating", &criteria.repeating) == EINVAL ||
+        !get_time(&r->view, "delay", &criteria.delay_ms) ||
+        !get_time(&r->view, "grace_period", &criteria.grace_ms) ||
+        !get_time(&r->view, "interval", &criteria.interval_ms)) {
+        return fail(r, EINVAL, "the criteria are not valid");
+    }
+    error = activity_set(r->rt, &caller, name, check_in ? NULL : &criteria);
+    if (error == ENOSPC) {
+        return fail(r, error, "too many activities");
+    }
+    if (error != 0) {
+        return error;
+    }
+    if (!check_in) {
+        log_unsupported(r, name);
+    }
+    return put_activity(r, &caller, name);
+}
+
+static int run_activity_unset(struct request *r)
+{
+    struct activity_caller caller = caller_of(r);
+    char name[ACTIVITY_NAME_MAX];
+    int error = get_identifier(r, name);
+
+    return error != 0 ? error : activity_unset(r->rt, &caller, name);
+}
+
+/* Without "state" it only asks. */
+static int run_activity_state(struct request *r)
+{
+    struct activity_caller caller = caller_of(r);
+    char name[ACTIVITY_NAME_MAX];
+    uint64_t state = 0;
+    int error = get_identifier(r, name);
+
+    if (error != 0) {
+        return error;
+    }
+    error = control_get_uint64(&r->view, "state", &state);
+    if (error == ENOENT) {
+        error = put_activity(r, &caller, name);
+    }
+    else if (error != 0 || state > ACTIVITY_DONE) {
+        return fail(r, EINVAL, "\"state\" is no state");
+    }
+    else {
+        error = activity_report(r->rt, &caller, name, (enum activity_state)state);
+    }
+    control_put_bool(&r->out, "defer", r->rt->shutting_down);
+    return error;
+}
+
+static void next_unlink(struct next_request *n)
+{
+    *n->link = n->next;
+    if (n->next != NULL) {
+        n->next->link = n->link;
+    }
+    n->control->nnexts--;
+    n->control = NULL;
+}
+
+static void next_done(struct activity_waiter *waiter, int error, const char *name,
+                      enum activity_state state)
+{
+    struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, waiter));
+
+    if (n->control != NULL) {
+        const struct platform *platform = n->control->rt->platform;
+        struct small small;
+        struct alloc mem = small_memory(&small);
+        struct control_writer out;
+
+        next_unlink(n);
+        begin(&out, &mem, error);
+        if (error == 0) {
+            control_put_string(&out, "identifier", name);
+            control_put_uint64(&out, "state", (uint64_t)state);
+        }
+        if (send(platform, n->reply, n->message_id, &out) != 0) {
+            platform->control_reply(platform->ctx, n->reply, NULL, 0);
+        }
+    }
+    n->mem.free(n->mem.ctx, n);
+}
+
+static int run_activity_next(struct request *r)
+{
+    struct control *control = r->control;
+    struct activity_caller caller = caller_of(r);
+    struct next_request *n;
+    int error;
+
+    if (control->nnexts >= (r->in->euid == 0 ? NEXT_MAX : NEXT_MAX - NEXT_ROOT)) {
+        return fail(r, EAGAIN, "too many requests wait for an answer");
+    }
+    n = r->rt->mem.alloc(r->rt->mem.ctx, sizeof(*n));
+    if (n == NULL) {
+        return ENOMEM;
+    }
+    memset(n, 0, sizeof(*n));
+    n->control = control;
+    n->mem = r->rt->mem;
+    n->reply = r->in->reply;
+    n->message_id = r->view.message_id;
+    n->waiter.done = next_done;
+    n->next = control->nexts;
+    n->link = &control->nexts;
+    if (n->next != NULL) {
+        n->next->link = &n->next;
+    }
+    control->nexts = n;
+    control->nnexts++;
+    error = activity_wait(r->rt, &caller, &n->waiter);
+    if (error == 0) {
+        return ANSWERED_LATER; /* the record may be gone already */
+    }
+    next_unlink(n);
+    n->mem.free(n->mem.ctx, n);
+    return error;
+}
+
 /* ---- the way of every request ---- */
 
 static const struct operation_entry operations[] = {
@@ -913,6 +1143,11 @@ static const struct operation_entry operations[] = {
     {"start", OP_START, TARGET_LABEL, false, run_start},
     {"stop", OP_STOP, TARGET_LABEL, false, run_stop},
     {"reboot", OP_REBOOT, TARGET_NONE, false, run_reboot},
+    /* What a process does with its own activities is no question for access_check. */
+    {"activity-set", OP_COUNT, TARGET_SELF, false, run_activity_set},
+    {"activity-unset", OP_COUNT, TARGET_SELF, false, run_activity_unset},
+    {"activity-state", OP_COUNT, TARGET_SELF, false, run_activity_state},
+    {"activity-next", OP_COUNT, TARGET_SELF, false, run_activity_next},
 };
 
 static const struct operation_entry *operation_named(const char *name)
@@ -1024,6 +1259,9 @@ static int admit(struct request *r, const struct operation_entry **entry)
                                   control_get_uint64(&r->view, "hard", &number) != ENOENT)) {
         r->op = OP_LIMIT_SET;
     }
+    if ((*entry)->rule == TARGET_SELF) {
+        return 0;
+    }
     error = read_target(r, (*entry)->rule);
     if (error != 0) {
         return error;
@@ -1113,6 +1351,12 @@ void control_destroy(struct control *control)
 
         waiting_unlink(w);
         platform->control_reply(platform->ctx, w->reply, NULL, 0);
+    }
+    while (control->nexts != NULL) {
+        struct next_request *n = control->nexts;
+
+        next_unlink(n);
+        platform->control_reply(platform->ctx, n->reply, NULL, 0);
     }
     control->rt->mem.free(control->rt->mem.ctx, control);
 }

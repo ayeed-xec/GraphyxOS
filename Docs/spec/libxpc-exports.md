@@ -89,6 +89,23 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
   `_xpc_string_get_string_ptr`, `_xpc_type_get_name`, `_xpc_uint64_create`,
   `_xpc_uint64_get_value`, `_xpc_uuid_create`, `_xpc_uuid_get_bytes`
 
+XPC activities (`<xpc/activity.h>`), both targets:
+  `_XPC_ACTIVITY_ALLOW_BATTERY`, `_XPC_ACTIVITY_CHECK_IN`,
+  `_XPC_ACTIVITY_DELAY`, `_XPC_ACTIVITY_GRACE_PERIOD`,
+  `_XPC_ACTIVITY_INTERVAL`, `_XPC_ACTIVITY_INTERVAL_15_MIN`,
+  `_XPC_ACTIVITY_INTERVAL_1_DAY`, `_XPC_ACTIVITY_INTERVAL_1_HOUR`,
+  `_XPC_ACTIVITY_INTERVAL_1_MIN`, `_XPC_ACTIVITY_INTERVAL_30_MIN`,
+  `_XPC_ACTIVITY_INTERVAL_4_HOURS`, `_XPC_ACTIVITY_INTERVAL_5_MIN`,
+  `_XPC_ACTIVITY_INTERVAL_7_DAYS`, `_XPC_ACTIVITY_INTERVAL_8_HOURS`,
+  `_XPC_ACTIVITY_PREVENT_DEVICE_SLEEP`, `_XPC_ACTIVITY_PRIORITY`,
+  `_XPC_ACTIVITY_PRIORITY_MAINTENANCE`, `_XPC_ACTIVITY_PRIORITY_UTILITY`,
+  `_XPC_ACTIVITY_REPEATING`, `_XPC_ACTIVITY_REQUIRE_BATTERY_LEVEL`,
+  `_XPC_ACTIVITY_REQUIRE_HDD_SPINNING`, `_XPC_ACTIVITY_REQUIRE_SCREEN_SLEEP`,
+  `_xpc_activity_copy_criteria`, `_xpc_activity_get_state`,
+  `_xpc_activity_register`, `_xpc_activity_set_criteria`,
+  `_xpc_activity_set_state`, `_xpc_activity_should_defer`,
+  `_xpc_activity_unregister`
+
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
@@ -116,8 +133,9 @@ since, as is `__vprocmgr_detach_from_console`):
   entries): launchd's own ABI, not the XPC API. The bootstrap calls,
   `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
   (`Docs/spec/libxpc.md`, Bootstrap).
-- 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions: the activity
-  scheduler, which talks to launchd.
+- 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions, of which the 22
+  constants and 7 functions that Apple documents are exported since ADR-426.
+  The other 64 have no allowed source.
 - 84 extensions of the implemented object and connection types that need
   launchd, entitlements or Mach rights the clean-room wire format does not
   carry: named listeners (`xpc_connection_create_listener`, 9 more), audit tokens and entitlements on

@@ -199,6 +199,66 @@ static void test_places_of_root(void)
     world_end(&w);
 }
 
+static control_reply_t ask_next(uid_t euid)
+{
+    message_begin(&m, ID);
+    message_add(&m, "version", "u", (uint64_t)1, "op", "s", "activity-next", NULL);
+    return world_send(&w, m.bytes, m.length, euid, 0);
+}
+
+static void test_next(void)
+{
+    static const char due[] = "{version:1u error:0 identifier:\"due\" state:2u}";
+    control_reply_t right;
+    size_t waits = 0;
+
+    sample_world(&w);
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, due);
+    w.wait_error = ENOENT;
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:2}");
+    w.error = EBUSY;
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:16}");
+    w.error = 0;
+    w.f.fail_at = w.f.alloc_calls + 1;
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:12}");
+    w.f.fail_at = 0;
+
+    /* They take no place from the others, and leave some to root. */
+    w.when = WAIT_LATER;
+    right = ask_next(501);
+    CHECK_INT(w.answered[right], 0);
+    for (waits = 1; waits < 3072; waits++) {
+        (void)ask_next(502);
+    }
+    CHECK_INT(w.nnexts, waits);
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:11 reason:\"too many requests wait for an answer\"}");
+    (void)ask(501, "kickstart", "user/501/u");
+    CHECK_INT(w.nservices, 1);
+    for (; waits < 4096; waits++) {
+        (void)ask_next(0);
+    }
+    CHECK_INT(w.nnexts, waits);
+    CHECK_INT(w.answered[ask_next(0)], 1);
+    CHECK_INT(w.nnexts, waits);
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.answered[right], 1);
+    check_last(__LINE__, due);
+    CHECK_INT(w.answered[ask_next(501)], 0);
+
+    /* control_destroy drops the reply, and the record waits for its waiter. */
+    control_destroy(w.control);
+    w.control = NULL;
+    CHECK_INT(w.ndropped, 1);
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.ndropped, 1);
+    world_end(&w);
+}
+
 void run_waiting_tests(void)
 {
     message_init(&m);
@@ -206,5 +266,6 @@ void run_waiting_tests(void)
     test_destroy();
     test_limits();
     test_places_of_root();
+    test_next();
     message_free(&m);
 }
