@@ -784,17 +784,17 @@ static void activate(const char *name)
 	printf("activate %s -> %d, %zu\n", name, error, error == 0 ? count : 0);
 	for (size_t i = 0; error == 0 && i < count; i++) {
 		struct sockaddr_storage address;
-		socklen_t length = sizeof(address), size = sizeof(int);
+		socklen_t length = sizeof(address), bytes = sizeof(int);
 		int type = -1, listens = -1, only = -1;
 
 		memset(&address, 0, sizeof(address));
 		getsockname(fds[i], (struct sockaddr *)&address, &length);
-		getsockopt(fds[i], SOL_SOCKET, SO_TYPE, &type, &size);
-		size = sizeof(int);
-		getsockopt(fds[i], SOL_SOCKET, SO_ACCEPTCONN, &listens, &size);
-		size = sizeof(int);
+		getsockopt(fds[i], SOL_SOCKET, SO_TYPE, &type, &bytes);
+		bytes = sizeof(int);
+		getsockopt(fds[i], SOL_SOCKET, SO_ACCEPTCONN, &listens, &bytes);
+		bytes = sizeof(int);
 		if (address.ss_family == AF_INET6) {
-			getsockopt(fds[i], IPPROTO_IPV6, IPV6_V6ONLY, &only, &size);
+			getsockopt(fds[i], IPPROTO_IPV6, IPV6_V6ONLY, &only, &bytes);
 		}
 		printf("  family %d type %d listens %d v6only %d\n", address.ss_family, type,
 		    listens != 0, only);
