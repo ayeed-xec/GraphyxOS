@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * One small file that is either the old or the new one after any crash. Used by
+ * launchd_state, with real system calls behind struct state_files, and by the
+ * host suite, which stops it at every step.
+ */
+
+#ifndef LAUNCHD_STATE_FILE_H
+#define LAUNCHD_STATE_FILE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+struct state_files; /* openat, fstat, read, write, fsync, renameat, unlinkat: state_file.c */
+
+/*
+ * directory is an open directory, name one component. The file must be a regular one of
+ * root with one link, that group and others cannot write, of at most cap bytes: else
+ * EPERM or EFBIG. *bytes is from malloc.
+ */
+int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
+                    unsigned char **bytes, size_t *length);
+/* set_aside: the old file is kept as "<name>.damaged". Returns 0 when it will survive. */
+int state_file_write(const struct state_files *files, int directory, const char *name,
+                     const unsigned char *bytes, size_t length, bool set_aside);
+
+extern const struct state_files state_files_system;
+
+#endif

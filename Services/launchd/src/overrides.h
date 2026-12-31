@@ -1,0 +1,66 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * Which labels launchctl enabled or disabled, for the system and for each user
+ * (Docs/spec/launchd.md, "Enabled and disabled", ADR-414). Kernel-free: the
+ * files are read and written by launchd_state, which the platform starts.
+ */
+
+#ifndef LAUNCHD_OVERRIDES_H
+#define LAUNCHD_OVERRIDES_H
+
+#include "launchd.h"
+
+#define OVERRIDES_MAX 4096
+#define OVERRIDES_BYTES_MAX (2u * 1024u * 1024u)
+
+enum override {
+    OVERRIDE_NONE,
+    OVERRIDE_ENABLED,
+    OVERRIDE_DISABLED,
+};
+
+/* Someone who wants to hear when a change is on the disk, or that it is not. */
+struct override_waiter {
+    struct override_waiter *next;
+    void (*done)(struct override_waiter *waiter, int error); /* once; may free it */
+};
+
+struct overrides; /* the set of one owner */
+
+/* system: owner is ignored. */
+struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t owner);
+/* Waiters still there hear ECANCELED. */
+void overrides_destroy(struct overrides *set);
+
+/* The bytes of the file, or error (ENOENT: there is none). Logs a damaged one, which
+ * is empty and is to be set aside by the next write. Before this get says NONE. */
+void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
+                      size_t length, int error);
+enum override overrides_get(const struct overrides *set, const char *label);
+/*
+ * Changes the set, and queues waiter unless it is NULL. Returns 0, E2BIG or ENOMEM;
+ * then nothing is changed and the waiter is not called. A value that the label has
+ * and that is on the disk already calls the waiter at once with 0.
+ */
+int overrides_set(struct overrides *set, const char *label, bool enabled,
+                  struct override_waiter *waiter);
+/* In the byte order of the labels, until callback returns false. */
+void overrides_each(const struct overrides *set,
+                    bool (*callback)(void *ctx, const char *label, bool enabled), void *ctx);
+
+/*
+ * The next write, when there is one to make and none runs: 1 with the file's whole
+ * content, which the caller frees with mem, and *set_aside true when the old file is
+ * damaged. 0: nothing to do. ENOMEM is given to the waiters. overrides_written says
+ * how it ended; changes made meanwhile need another write.
+ */
+int overrides_next_write(struct overrides *set, unsigned char **bytes, size_t *length,
+                         bool *set_aside);
+void overrides_written(struct overrides *set, int error);
+
+/* "disabled.plist" or "disabled.501.plist". */
+void overrides_file_name(const struct overrides *set, char name[64]);
+
+#endif

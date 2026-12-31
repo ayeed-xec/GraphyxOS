@@ -8331,3 +8331,42 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-410 — A process is in the domain whose bootstrap port it holds
+
+**Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
+of their domain and their children inherit it, which is what a bootstrap port is for in Mach. The
+port chooses the names a process sees; what it may do comes from the audit token alone. A request
+on the port of another user's domain is handled as one to `system`.
+
+*Alternatives.* Finding the domain by the uid would put a daemon that runs as a user into that
+user's session, and could not tell `user` from `gui`. Following parent pids fails when the parent
+has ended.
+
+### ADR-411 — launchd gets property lists as bytes, never as paths
+
+**Accepted.** `launchctl` reads the file and sends what is in it. Process 1 waits for no disk and
+follows no link that a user made, as in ADR-258. Checks of owner and mode are made by `launchctl`,
+which acts for root when a root user runs it.
+
+### ADR-412 — Control requests are XPC pipe messages to the bootstrap port
+
+**Accepted.** The protocol is ours, has a version, and uses the wire format that libxpc has. It
+needs no Mach service, so launchd serves no name and the code holds none, and it works before any
+job runs. A send-once reply right means no connection to keep and no client that launchd waits for.
+
+*Alternatives.* An XPC connection keeps state for each client and needs its inbox read. More MIG
+routines would need one for each command and a new version of all for each new key.
+
+### ADR-413 — Rights in the control protocol are one table, and the default is no
+
+**Accepted.** One function takes the operation, the target and the caller's effective uid, and is
+called before anything else is looked at. A test names every cell.
+
+### ADR-414 — A program writes the enabled and disabled state for launchd
+
+**Accepted.** `fsync` can take seconds and a broken disk for ever. `launchd_state` does it, and the
+answer to the command waits for its result, so `launchctl` can say whether the setting will last.
+
+*Alternatives.* A thread in launchd breaks the rule of one loop without locks. Writing without
+`fsync` loses the setting in a power cut after the command reported success.

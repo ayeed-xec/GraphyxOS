@@ -627,6 +627,194 @@ each statement is ours and `pending-probe`:
 Not asked yet: a bundle that its group can write, unknown values of `RunLoopType` and
 `ServiceType`, services of nested frameworks, the process type of a service.
 
+## Domains and `launchctl` (L3)
+
+This section is the design of L3 (ADR-410 to ADR-417). What the public man pages
+`launchctl(1)` and `launchd.plist(5)` do not settle is marked `pending-probe` below.
+
+### Domains (ADR-410)
+
+| Target | Made by | Parent | Owner | Ended by | Session type |
+| --- | --- | --- | --- | --- | --- |
+| `system` | launchd at its start | none | root | shutdown (L5) | `System` |
+| `user/<uid>` | `bootstrap user/<uid>` by root or that uid; `bootstrap gui/<uid>`; `switch_session` by root | `system` | the uid | `bootout`; refused with `EBUSY` while `gui/<uid>` is there | `Background` |
+| `gui/<uid>` | `bootstrap gui/<uid>` by root | `user/<uid>`, made when it is missing | the uid | `bootout` by root or that uid | `Aqua` |
+| `pid/<pid>` | the first look-up of a bundled XPC service (L2b) | the domain of the client | the client | the client's end | none |
+
+`login/<asid>` and `session/<asid>` are answered with "not supported" until there are
+login sessions (L6). At most 256 user and gui domains exist, 1024 services in each and
+4096 in `system`; a refusal says which limit it was.
+
+A process belongs to the domain whose bootstrap port it holds. launchd has one receive
+right for each of `system`, `user/<uid>` and `gui/<uid>` and gives a send right to it to
+every job of that domain when it starts it; programs that the job runs inherit it. The
+port says which names a process sees and nothing else: rights come from the audit token
+(ADR-254). A request on the port of a `user` or `gui` domain whose effective uid is neither
+root's nor the domain's is treated as if it came on the port of `system`, so a right that
+was sent to a stranger, or kept by a process that changed its user, shows nothing.
+
+Look-up goes to the caller's own domain, then to the domain of the port, then to its
+parents up to `system`. `BOOTSTRAP_PRIVILEGED_SERVER` looks in `system` alone and finds
+only jobs of root there, so no other domain can stand in for a system name.
+`bootstrap_parent` gives the parent's port to root and `BOOTSTRAP_NOT_PRIVILEGED` to
+everybody else. `switch_session` gives root the port of `user/<uid>`, which it makes when
+it is missing; anybody else gets `BOOTSTRAP_NOT_PRIVILEGED`.
+
+Jobs of `user/<uid>` and `gui/<uid>` run with that uid, the account's group and its
+groups. `UserName`, `GroupName`, `RootDirectory` and `HardResourceLimits` are for the
+system domain: in another they are ignored with a log line.
+
+Ending a domain ends its children first, then its services like `bootout` of each. The
+domain is refused to new requests from the start of its end; its name is free again when
+its last service has been reaped.
+
+### Which jobs a domain takes (ADR-411)
+
+`LimitLoadToSessionType` is a string or an array of strings out of `System`, `Aqua`,
+`Background`, `LoginWindow` and `StandardIO`. A job without it, in a domain other than
+`system`, is for `Aqua`. `system` does not look at the key. A job whose list has not the
+domain's type is not loaded and the caller is told so. An unknown string is logged and
+fits no domain. A key of another type refuses the job: guessing could start it where its
+author did not want it.
+
+launchd opens no file for a request. `launchctl` reads the property list, with the rights
+of who runs it, and sends its bytes; launchd parses them within the limits of `plist.c`.
+Who may bootstrap into a domain may run any program there anyway, so it adds nothing for
+launchd to know the file. The checks of owner and mode that keep a user from handing a job
+to root are `launchctl`'s, as it acts for root.
+
+`bootstrap user/<uid>` or `bootstrap gui/<uid>` without a path makes the domain, and then
+loads what fits from `/System/Library/LaunchAgents`, `/Library/LaunchAgents` and
+`Library/LaunchAgents` in the account's home, which it reads with that uid.
+
+### The control protocol (ADR-412)
+
+A request is one dictionary in the wire format of `Docs/spec/libxpc.md`, sent to the
+bootstrap port with a send-once reply port, as `xpc_pipe_routine` does. Its message id
+`0x58504331` tells it from the MIG routines. No service name is needed, the port says the
+domain that short targets mean, and the reply never waits for anybody: it goes to a
+send-once right with a time-out of 0, and when it cannot be sent it is dropped.
+
+| Limit | Value | Over it |
+| --- | --- | --- |
+| request | 1 MB and 64 KB for the frame, 16 levels, 8192 values | destroyed; `EMSGSIZE` when the header could be read |
+| reply | 1 MB | `truncated` is true and the list ends at a whole entry |
+| requests in one turn of the loop | 16 | the next turn |
+| requests that wait for an event | 256, 16 for one uid but root | `EAGAIN` |
+
+Rights and memory in a request that launchd does not expect are destroyed. Every request
+has `version` (uint64, 1), `op` (string) and, but for a few, `target` (string). An unknown
+version is `EPROTONOSUPPORT`, an unknown op `ENOTSUP`, an unknown key is ignored, and a
+known key of a wrong type is `EINVAL`. Every reply has `version`, `error` (int64, 0 for
+success, else a number that `launchctl error` explains) and, when there is more to say,
+`reason` (string).
+
+| `op` | Further keys of the request | Further keys of the reply |
+| --- | --- | --- |
+| `bootstrap` | `plist` (data) for a service, none for a domain | `label`, `disabled` (bool) |
+| `bootout` | none | none; answered when the process is gone |
+| `enable`, `disable` | none | `saved` (bool) |
+| `kickstart` | `kill` (bool) | `pid`; answered when the process runs |
+| `kill` | `signal` (int64) | none |
+| `print` | none | `domain` or `service` (below) |
+| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled) |
+| `blame` | none | `because` (string) |
+| `list` | `label` (string, optional) | `services` (array) or `service` |
+| `setenv`, `getenv`, `unsetenv` | `name`, `value` (strings) | `value` |
+| `limit` | `name`, `soft`, `hard` (uint64, optional) | `limits` (array) |
+| `submit` | `plist` (data) | `label` |
+| `remove`, `start`, `stop` | `label` (string) | none |
+| `reboot` | `mode` (string) | none: `ENOTSUP` until L5 |
+
+`print` describes the state in one turn of the loop, so it is one consistent picture. A
+service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
+`last_exit_status`, `last_exit_signal`, `because`, `throttle_ms`, `exit_timeout_ms`,
+`disabled`, `endpoints` and `environment`; a domain `target`, `type`, `parent`, `services`
+(label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
+makes the text.
+
+### Who may do what (ADR-413)
+
+The default is to refuse. "Owner" is a caller whose effective uid is the domain's.
+
+| | root | owner of `user` or `gui` | everybody else |
+| --- | --- | --- | --- |
+| make `user/<uid>` | yes | yes | `EPERM` |
+| make `gui/<uid>` | yes | `EPERM` | `EPERM` |
+| `bootstrap`, `submit` a service, `bootout`, `remove`, `enable`, `disable`, `kickstart`, `kill`, `start`, `stop` | yes | yes | `EPERM` |
+| `setenv`, `unsetenv` | yes | yes | `EPERM` |
+| `getenv` | yes | yes | in `system` only |
+| `print`, `print-disabled`, `blame`, `list` | yes | yes | `system`, without `environment` and `arguments`; another uid's domain: `EPERM` |
+| read `limit` | yes | yes | yes |
+| set `limit`, `reboot` | yes | `EPERM` | `EPERM` |
+| anything in `pid/<pid>` but `print` | `ENOTSUP` | `ENOTSUP` | `EPERM` |
+
+Rights are checked before anything is looked up, and `EPERM` for a domain of another user
+comes whether it exists or not. Nothing is protected from root.
+
+### Enabled and disabled (ADR-414)
+
+`enable` and `disable` set an override for a label in `system`, `user/<uid>` or
+`gui/<uid>`; the last two share one set for the uid. It wins over the `Disabled` key,
+exists without the service, and lasts. `disable` does not stop a running job.
+
+The file is `/private/var/db/com.apple.xpc.launchd/disabled.plist`, and `disabled.<uid>.plist`
+for a user: a dictionary of label to boolean, mode 0644, owner root. A set has at most 4096
+labels.
+
+launchd never waits for a disk. It keeps the sets in memory, and `/usr/libexec/launchd_state`,
+a program of its own that launchd starts for each change, writes the file: a new file beside it,
+`fsync`, `rename`, `fsync` of the directory. One runs at a time; changes that come meanwhile go
+into one next write. The answer to `enable` or `disable` comes after the write that has the
+change, with `saved` false and the reason when it failed, for example on a read-only disk, and
+`launchctl` then says that the setting will be lost at the next restart. After a failure the
+next change writes the whole set again.
+
+A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
+user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
+root's or writable by others is reported in the log, renamed to `<name>.damaged` with the next
+write and counts as empty; launchd starts all the same.
+
+### Answers that wait
+
+`bootout` and `remove` answer when the process has been reaped, `kickstart` when the program
+runs or could not be started, `enable` and `disable` when the state is written. Such a request
+is a record on the service it waits for, with the reply right and a deadline: the service's
+`ExitTimeOut` and 5 s, or 30 s. At the deadline the answer is `EINPROGRESS`. When the service
+goes, everything that waits for it is answered. No command says that it did what it did not do.
+
+### `launchctl`
+
+`Commands/launchctl` sends requests and prints. It holds no rights of its own: no set-user-ID
+bit, no entitlement. The commands are those of `launchctl(1)` that the checklist names; every
+other one of the man page ends with "not supported" and status 1, never with silence. Short
+targets of the older commands (`load`, `unload`, `start`, `stop`, `list`, `submit`, `remove`,
+`setenv`, `getenv`, `unsetenv`) mean the caller's domain: `system` for root, else the domain of
+the bootstrap port.
+
+### Files
+
+| File | Holds |
+| --- | --- |
+| `target.h`, `target.c` | `system/x`, `gui/501/x`: parsing and writing, shared with `launchctl` |
+| `access.h`, `access.c` | the table of rights above, and session types |
+| `environment.h`, `environment.c` | the variables of a domain |
+| `overrides.h`, `overrides.c` | the sets of enabled and disabled labels and when they are written |
+| `state_file.h`, `state_file.c`, `launchd_state.c` | reading and writing one file safely, and the program that does it |
+| `control_wire.h`, `control_wire.c` | the wire format, bounded and kernel-free |
+| `control.h`, `control.c` | the requests |
+| `manage.h`, `manage.c` | what a request does to domains and services; answers that wait |
+
+### Pending probes on the Mac (R95 to R99)
+
+| Statement | Request |
+| --- | --- |
+| the numbers and texts of `launchctl error` from 1 to 200 | R95 |
+| exact text and exit status of each command: success, unknown service, unknown domain, no rights, bad usage | R96 |
+| a job without `LimitLoadToSessionType` in `user/<uid>`; what `print` says of a domain's type | R97 |
+| `disable` of a running job, `enable` of an unknown label, format and mode of the state files | R98 |
+| `kickstart` of a disabled, a running and a throttled job; when `bootout` returns | R99 |
+
 ## Service state machine
 
 States:

@@ -188,6 +188,11 @@ struct platform {
     int (*next_client_end)(void *ctx, pid_t *pid);
     /* How many processes the kernel lets one user have; 0 when it does not say. */
     unsigned (*user_process_limit)(void *ctx);
+    /*
+     * Answers a control request, once, without waiting; the reply right is gone after
+     * it. NULL bytes: there is no answer. The bytes are copied.
+     */
+    void (*control_reply)(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };
