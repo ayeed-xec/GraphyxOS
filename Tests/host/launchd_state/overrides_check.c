@@ -295,7 +295,7 @@ static void test_damaged(void)
         HEAD "<dict><key>a</key><true/>",
         HEAD "<dict><key>a</key><true/><key>a</key><false/></dict>" TAIL,
     };
-    static const int errors[] = {EPERM, EFBIG, EIO, ENOMEM};
+    static const int errors[] = {EPERM, EFBIG};
     struct memory memory = {0};
     struct alloc mem = memory_hooks(&memory);
     const size_t ntexts = sizeof(texts) / sizeof(texts[0]);
@@ -320,6 +320,69 @@ static void test_damaged(void)
         write_once(set, &mem, false, 0);
         overrides_destroy(set);
     }
+    CHECK_INT(memory.live, 0);
+}
+
+/* The file may be a good one, so nothing takes its place until it has been read. */
+static void test_not_read(void)
+{
+    static const int errors[] = {EAGAIN, EMFILE, ENOMEM, EIO, ETIMEDOUT, ENOTSUP};
+    struct memory memory = {0};
+    int unread = 0;
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        struct overrides *set = overrides_create(&mem, false, 501);
+        struct ear ear;
+        char *text;
+
+        CHECK_INT(overrides_set(set, "a", false, listen(&ear)), 0);
+        load_error(set, errors[i]);
+        CHECK(ear.called == 1 && ear.error == errors[i]);
+        CHECK(!overrides_were_read(set) && !overrides_wait(set));
+        no_write(set);
+        CHECK_INT(overrides_set(set, "c", true, listen(&ear)), 0);
+        CHECK(overrides_wait(set));
+        no_write(set);
+        CHECK_INT(load(set, HEAD "<dict><key>a</key><false/><key>b</key><true/></dict>" TAIL), 0);
+        CHECK(overrides_were_read(set));
+        CHECK_INT(ear.called, 0);
+        CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
+        CHECK_INT(overrides_get(set, "b"), OVERRIDE_DISABLED);
+        text = write_start(set, &mem, false);
+        CHECK_INT(count_labels(set), 3);
+        free(text);
+        overrides_written(set, 0);
+        CHECK(ear.called == 1 && ear.error == 0);
+        overrides_destroy(set);
+    }
+    CHECK_INT(memory.live, 0);
+
+    /* No memory to parse a good file is no damage. */
+    memory.fail_at = 0;
+    for (long at = 1;; at++) {
+        struct overrides *set;
+        long calls;
+
+        memory.fail_at = 0;
+        set = overrides_create(&mem, false, 501);
+        calls = memory.calls;
+        memory.fail_at = calls + at;
+        (void)load(set, HEAD "<dict><key>a</key><true/></dict>" TAIL);
+        if (memory.calls < memory.fail_at) {
+            overrides_destroy(set);
+            break;
+        }
+        memory.fail_at = 0;
+        if (!overrides_were_read(set)) {
+            unread++;
+            CHECK_INT(overrides_set(set, "b", true, NULL), 0);
+            CHECK_INT(load(set, HEAD "<dict><key>a</key><true/></dict>" TAIL), 0);
+            CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
+        }
+        overrides_destroy(set);
+    }
+    CHECK(unread > 3);
     CHECK_INT(memory.live, 0);
 }
 
@@ -389,7 +452,7 @@ static void test_limits(void)
             }
         }
         CHECK(kind == 0 ? added == OVERRIDES_MAX : added < OVERRIDES_MAX && added > 700);
-        CHECK_INT(overrides_set(set, label, true, listen(&ear)), E2BIG);
+        CHECK_INT(overrides_set(set, label, true, listen(&ear)), ENOSPC);
         CHECK_INT(ear.called, 0);
         CHECK_INT(overrides_get(set, label), OVERRIDE_NONE);
         /* What is there can still change. */
@@ -646,6 +709,9 @@ static void test_no_memory(void)
             continue;
         }
         load(set, HEAD "<dict><key>x</key><false/><key>y</key><true/></dict>" TAIL);
+        if (!overrides_were_read(set)) {
+            load(set, HEAD "<dict><key>x</key><false/><key>y</key><true/></dict>" TAIL);
+        }
         before = count_labels(set);
         for (int i = 0; i < 12; i++) {
             snprintf(label, sizeof(label), "l%d", i);
@@ -878,6 +944,7 @@ void run_overrides_tests(void)
     test_names();
     test_load();
     test_damaged();
+    test_not_read();
     test_early();
     test_limits();
     test_no_room();

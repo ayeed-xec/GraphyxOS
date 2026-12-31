@@ -175,6 +175,8 @@ struct plist {
  */
 struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, size_t length,
                           const char **why);
+/* What *why is when it was not the property list that was bad. */
+extern const char plist_no_memory[];
 void plist_free(const struct alloc *mem, struct plist *plist);
 const struct plist *plist_dict_get(const struct plist *dict, const char *key);
 /* Serialises as an XML property list; *length set; NULL on OOM or too big. */
@@ -214,6 +216,8 @@ struct definition {
     enum process_type process_type;
     bool run_at_load;
     bool keep_alive;
+    bool keep_alive_after_exit;    /* KeepAlive has SuccessfulExit, */
+    bool keep_alive_after_success; /* and this is its value */
     bool disabled;
     bool abandon_process_group;
     bool launch_only_once;
@@ -286,17 +290,31 @@ enum action {
 };
 
 struct service_waiter;
+struct usage;
+struct service;
+
+/* Services in the order in which they came. */
+struct start_queue {
+    struct service *first;
+    struct service *last;
+};
 
 struct service {
     struct service *next; /* its domain's list, in load order */
     struct service *previous;
-    struct map_node by_label; /* in its domain */
-    struct map_node by_id;    /* in the runtime */
-    struct map_node by_pid;   /* in the runtime while a process runs */
-    pid_t indexed_pid;        /* the pid by_pid is entered under, or 0 */
-    struct timer timer;       /* the deadline of the current state */
-    struct service *deferred_next;
-    struct service **deferred_link; /* what points here; NULL when not deferred */
+    struct map_node by_label;  /* in its domain */
+    struct map_node by_id;     /* in the runtime */
+    struct map_node by_pid;    /* in the runtime while a process runs */
+    pid_t indexed_pid;         /* the pid by_pid is entered under, or 0 */
+    struct timer timer;        /* the deadline of the current state */
+    struct start_queue *queue; /* it waits here for its start, or NULL */
+    struct service *queue_next;
+    struct service *queue_previous;
+    struct usage *usage; /* of the user it counts for (usage.h), or NULL */
+    size_t usage_bytes;  /* this and the next three: what is counted there */
+    size_t usage_names;
+    bool counted_process;
+    bool counted_set_up;
     struct definition def;
     enum state state;
     struct domain *domain;
@@ -329,6 +347,7 @@ struct service {
     bool halted;               /* launchd is shutting down: never again */
     bool demand;               /* a message, socket or path waits for a started job */
     bool spawn_deferred;       /* waiting for a spawn channel to become free */
+    bool user_deferred;        /* and that is for its user's processes, not the system's */
     bool stop_requested;       /* exiting because of stop */
     bool remove_requested;     /* exiting because of remove */
     bool disabled_by_override; /* L3; the flag exists from L1 */
@@ -477,16 +496,15 @@ struct runtime {
     uint64_t next_service_id;
     struct map services_by_id;
     struct map services_by_pid;
-    struct map clients;        /* private domains whose client runs, by its pid */
-    struct map private_counts; /* struct private_count (process.c), by uid */
+    struct map clients; /* private domains whose client runs, by its pid */
+    struct map usages;  /* struct usage, by uid */
     uint64_t next_scope;
     struct map domains_by_uid; /* user and gui */
     struct map domains_by_scope;
     struct store store;
     struct limit job_limits[LIMIT_COUNT]; /* launchctl limit; for jobs, never for launchd */
     struct timer_heap timers;
-    struct service *deferred; /* starts that wait for a free descriptor or process */
-    struct service **deferred_end;
+    struct start_queue deferred; /* starts that wait for a free descriptor or process */
     bool shutting_down;
     unsigned loop_turns;
 

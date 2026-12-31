@@ -44,7 +44,7 @@ struct overrides {
     struct alloc mem;
     bool system;
     uid_t owner;
-    bool loaded;
+    bool loaded;    /* what the file has is in the set, or it has nothing of use */
     bool set_aside; /* the old file has something this set has not */
     bool wanted;    /* a write is to be made */
     bool writing;
@@ -175,7 +175,7 @@ static int add(struct overrides *set, const char *label, bool disabled, uint64_t
     struct entry *entry;
 
     if (set->count >= OVERRIDES_MAX || bytes > OVERRIDES_BYTES_MAX - set->file_bytes) {
-        return E2BIG;
+        return ENOSPC;
     }
     entry = set->mem.alloc(set->mem.ctx, sizeof(*entry) + length + 1);
     if (entry == NULL) {
@@ -267,18 +267,39 @@ static void take_file(struct overrides *set, struct log *log, const char *name,
     }
 }
 
+/* It could not be read this time. It may be a good one, so no write may take its place. */
+static void not_read(struct overrides *set, struct log *log, const char *name, int error)
+{
+    log_message(log, LOG_ERROR,
+                "%s: not read (error %d), its labels count for nothing until the next change", name,
+                error);
+    set->wanted = false;
+    waiters_answer(waiters_take(&set->next_write), error);
+}
+
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
                       size_t length, int error)
 {
     const char *why = NULL;
-    struct plist *file;
+    struct plist *file = NULL;
     char name[64];
 
     if (set->loaded) {
         return;
     }
-    set->loaded = true;
     overrides_file_name(set, name);
+    if (error != 0 && error != ENOENT && error != EPERM && error != EFBIG) {
+        not_read(set, log, name, error);
+        return;
+    }
+    if (error == 0) {
+        file = plist_parse(&set->mem, bytes, length, &why);
+        if (file == NULL && why == plist_no_memory) {
+            not_read(set, log, name, ENOMEM);
+            return;
+        }
+    }
+    set->loaded = true;
     if (error == ENOENT) {
         return;
     }
@@ -287,7 +308,6 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         log_message(log, LOG_ERROR, "%s cannot be used (error %d), no label is set", name, error);
         return;
     }
-    file = plist_parse(&set->mem, bytes, length, &why);
     if (file == NULL || file->type != PLIST_DICT) {
         set->set_aside = true;
         log_message(log, LOG_ERROR, "%s cannot be used (%s), no label is set", name,
@@ -297,6 +317,16 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         take_file(set, log, name, file);
     }
     plist_free(&set->mem, file);
+}
+
+bool overrides_were_read(const struct overrides *set)
+{
+    return set->loaded;
+}
+
+bool overrides_wait(const struct overrides *set)
+{
+    return set->wanted;
 }
 
 enum override overrides_get(const struct overrides *set, const char *label)

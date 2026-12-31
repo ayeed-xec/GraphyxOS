@@ -12,6 +12,7 @@
 
 #include "manage.h"
 #include "platform.h"
+#include "usage.h"
 
 #include <errno.h>
 #include <string.h>
@@ -26,13 +27,6 @@ enum token_field {
     TOKEN_PID_VERSION = 7,
 };
 
-/* The private services of one user, with those that are still ending. */
-struct private_count {
-    struct map_node by_uid;
-    unsigned services;
-    bool limit_logged;
-};
-
 struct private_domain {
     struct domain domain; /* first: the runtime knows it by this */
     bool limit_logged;
@@ -40,7 +34,6 @@ struct private_domain {
 
 struct private_service {
     struct service service; /* first: domain_remove frees it by this */
-    struct private_count *count;
     /*
      * The client when it asked for the service. A process that gave up its
      * privileges since then gets neither this service nor a new one with them.
@@ -56,11 +49,6 @@ static struct private_service *private_of(const struct service *svc)
 static struct domain *find_client(const struct runtime *rt, pid_t pid)
 {
     return MAP_ENTRY(map_first(&rt->clients, (uint64_t)pid), struct domain, by_client);
-}
-
-static struct private_count *find_count(const struct runtime *rt, uid_t uid)
-{
-    return MAP_ENTRY(map_first(&rt->private_counts, uid), struct private_count, by_uid);
 }
 
 /* Takes the domain out of the index: no request reaches it from now on. */
@@ -199,7 +187,7 @@ static unsigned user_limit(const struct runtime *rt, uid_t uid)
 }
 
 /* Checks both limits, and logs the first time that a client or a user meets one. */
-static bool within_limits(struct runtime *rt, struct domain *domain, struct private_count *count,
+static bool within_limits(struct runtime *rt, struct domain *domain, struct usage *usage,
                           const struct endpoint_request *req)
 {
     uid_t uid = req->token[TOKEN_EUID];
@@ -215,9 +203,9 @@ static bool within_limits(struct runtime *rt, struct domain *domain, struct priv
         }
         return false;
     }
-    if (count != NULL && count->services >= user_max) {
-        if (!count->limit_logged) {
-            count->limit_logged = true;
+    if (usage != NULL && usage->private_services >= user_max) {
+        if (!usage->services_logged) {
+            usage->services_logged = true;
             log_message(&rt->log, LOG_ERROR, "user %u: has %u XPC services; no more for now",
                         (unsigned)uid, user_max);
         }
@@ -236,7 +224,7 @@ static void describe_client(struct client *client, const struct endpoint_request
     client->gid = req->token[TOKEN_EGID];
 }
 
-/* Takes over the path. */
+/* The path is the definition's from now on. */
 static void init_service(struct private_service *ps, const char *name, char *path)
 {
     struct definition def;
@@ -263,32 +251,33 @@ static int create_service(struct runtime *rt, struct domain *domain,
 {
     const struct platform *p = rt->platform;
     const struct alloc *mem = &rt->mem;
-    struct private_count *count = find_count(rt, req->token[TOKEN_EUID]);
-    struct private_count *new_count = NULL;
+    struct usage *usage = usage_find(rt, req->token[TOKEN_EUID]);
     struct private_domain *new_domain = NULL;
     struct private_service *ps;
+    const char *why = NULL;
     char *path;
     uint64_t id;
     int result = BOOTSTRAP_NO_MEMORY;
     int error;
 
-    if (!within_limits(rt, domain, count, req)) {
+    if (!within_limits(rt, domain, usage, req)) {
         return BOOTSTRAP_NO_MEMORY;
     }
     ps = alloc_zeroed(mem, sizeof(*ps));
     path = copy_string(mem, req->path);
-    if (count == NULL) {
-        count = new_count = alloc_zeroed(mem, sizeof(*new_count));
-    }
     if (domain == NULL) {
         new_domain = alloc_zeroed(mem, sizeof(*new_domain));
         domain = new_domain != NULL ? &new_domain->domain : NULL;
     }
-    if (ps == NULL || path == NULL || count == NULL || domain == NULL) {
+    if (ps == NULL || path == NULL || domain == NULL) {
         goto fail;
     }
 
     describe_client(&ps->client, req);
+    init_service(ps, req->name, path);
+    if (usage_add(rt, &ps->service, ps->client.uid, &why) != 0) {
+        goto fail;
+    }
     error = p->client_watch(p->ctx, &ps->client);
     if (error != 0) {
         if (error == ESRCH && new_domain == NULL) {
@@ -324,12 +313,6 @@ static int create_service(struct runtime *rt, struct domain *domain,
         rt->next_scope = domain->scope;
         map_insert(&rt->clients, mem, &domain->by_client, (uint64_t)req->pid);
     }
-    if (new_count != NULL) {
-        map_insert(&rt->private_counts, mem, &count->by_uid, ps->client.uid);
-    }
-    count->services++;
-    ps->count = count;
-    init_service(ps, req->name, path);
     domain_add(domain, mem, &ps->service);
     ps->service.id = rt->next_service_id = id;
     map_insert(&rt->services_by_id, mem, &ps->service.by_id, id);
@@ -337,8 +320,10 @@ static int create_service(struct runtime *rt, struct domain *domain,
     return 0;
 
 fail:
+    if (ps != NULL) {
+        usage_remove(rt, &ps->service);
+    }
     mem->free(mem->ctx, new_domain);
-    mem->free(mem->ctx, new_count);
     mem->free(mem->ctx, path);
     mem->free(mem->ctx, ps);
     return result;
@@ -443,14 +428,9 @@ void process_spawn_request(struct runtime *rt, const struct service *svc, struct
 void process_remove_service(struct runtime *rt, struct service *svc)
 {
     const struct platform *p = rt->platform;
-    struct private_count *count = private_of(svc)->count;
     struct domain *domain = svc->domain;
 
     domain_remove(domain, &rt->mem, svc);
-    if (--count->services == 0) {
-        map_remove(&rt->private_counts, &count->by_uid);
-        rt->mem.free(rt->mem.ctx, count);
-    }
     if (domain->count != 0) {
         return;
     }

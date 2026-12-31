@@ -11,6 +11,8 @@
 
 void mk_reset(void);
 int mk_launchd_right_count(void);
+/* Bytes beside out-of-line data that a receiver got to see. */
+int mk_ool_leaks(void);
 int mk_client_right_count(void);
 int mk_service_port_id(int index);
 mach_port_name_t mk_service_recv_name(int index);

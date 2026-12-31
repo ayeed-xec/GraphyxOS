@@ -24,7 +24,7 @@ struct saved_set {
     struct overrides *overrides;
     uid_t uid;
     unsigned domains; /* that use it */
-    bool loaded;      /* the file was read, or it could not be */
+    bool loaded;      /* it was tried to read the file: domains take services */
     bool queued;
 };
 

@@ -22,6 +22,8 @@
  */
 #define MAX_TEXT_BYTES (4u * MAX_PLIST_BYTES)
 
+const char plist_no_memory[] = "out of memory";
+
 struct reader {
     const struct alloc *mem;
     const unsigned char *bytes;
@@ -68,7 +70,7 @@ static struct plist *plist_new(struct reader *r, enum plist_type type)
     }
     p = mem_alloc(r->mem, sizeof(*p));
     if (p == NULL) {
-        fail(r, "out of memory");
+        fail(r, plist_no_memory);
         return NULL;
     }
     memset(p, 0, sizeof(*p));
@@ -165,7 +167,7 @@ static bool text_reserve(struct reader *r, struct text *t, size_t extra)
     }
     bytes = r->mem->realloc(r->mem->ctx, t->bytes, cap);
     if (bytes == NULL) {
-        fail(r, "out of memory");
+        fail(r, plist_no_memory);
         t->failed = true;
         return false;
     }
@@ -235,7 +237,7 @@ static char *text_take(struct reader *r, struct text *t)
     if (t->bytes == NULL) {
         out = mem_alloc(r->mem, 1);
         if (out == NULL) {
-            fail(r, "out of memory");
+            fail(r, plist_no_memory);
             return NULL;
         }
         out[0] = '\0';
@@ -674,11 +676,12 @@ static bool parse_real_digits(const char *s, size_t len, double *out)
     {
         int e = (exp_neg ? -exp_value : exp_value) - frac_digits + exponent;
 
-        while (e > 0) {
+        /* Some 700 steps reach 0 or infinity from anywhere, whatever the exponent says. */
+        while (e > 0 && value != 0.0 && value <= DBL_MAX) {
             value *= 10.0;
             e--;
         }
-        while (e < 0) {
+        while (e < 0 && value != 0.0) {
             value /= 10.0;
             e++;
         }
@@ -716,7 +719,7 @@ static bool base64_decode(struct reader *r, const char *s, size_t len, unsigned 
 
     bytes = mem_alloc(r->mem, cap);
     if (bytes == NULL) {
-        fail(r, "out of memory");
+        fail(r, plist_no_memory);
         return false;
     }
     while (i < len) {
@@ -828,7 +831,7 @@ static struct plist *xml_string_value(struct reader *r, struct tag *open)
             return NULL;
         p->u.string.bytes = mem_alloc(r->mem, 1);
         if (p->u.string.bytes == NULL) {
-            fail(r, "out of memory");
+            fail(r, plist_no_memory);
             plist_free(r->mem, p);
             return NULL;
         }
@@ -951,21 +954,21 @@ static struct plist *xml_value(struct reader *r)
 
                 nk = r->mem->realloc(r->mem->ctx, keys, ncap * sizeof(*nk));
                 if (nk == NULL) {
-                    fail(r, "out of memory");
+                    fail(r, plist_no_memory);
                     r->mem->free(r->mem->ctx, key);
                     goto dict_fail;
                 }
                 keys = nk;
                 nv = r->mem->realloc(r->mem->ctx, values, ncap * sizeof(*nv));
                 if (nv == NULL) {
-                    fail(r, "out of memory");
+                    fail(r, plist_no_memory);
                     r->mem->free(r->mem->ctx, key);
                     goto dict_fail;
                 }
                 values = nv;
                 nh = r->mem->realloc(r->mem->ctx, hashes, ncap * sizeof(*nh));
                 if (nh == NULL) {
-                    fail(r, "out of memory");
+                    fail(r, plist_no_memory);
                     r->mem->free(r->mem->ctx, key);
                     goto dict_fail;
                 }
@@ -1039,7 +1042,7 @@ static struct plist *xml_value(struct reader *r)
 
                 ni = r->mem->realloc(r->mem->ctx, items, ncap * sizeof(*ni));
                 if (ni == NULL) {
-                    fail(r, "out of memory");
+                    fail(r, plist_no_memory);
                     plist_free(r->mem, item);
                     goto array_fail;
                 }
@@ -1434,7 +1437,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 break;
             p->u.data.bytes = mem_alloc(r->mem, (size_t)count);
             if (p->u.data.bytes == NULL) {
-                fail(r, "out of memory");
+                fail(r, plist_no_memory);
                 plist_free(r->mem, p);
                 p = NULL;
                 break;
@@ -1471,7 +1474,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             }
             p->u.string.bytes = mem_alloc(r->mem, (size_t)count + 1);
             if (p->u.string.bytes == NULL) {
-                fail(r, "out of memory");
+                fail(r, plist_no_memory);
                 plist_free(r->mem, p);
                 p = NULL;
                 break;
@@ -1566,7 +1569,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             break;
         p->u.array.items = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.array.items));
         if (p->u.array.items == NULL) {
-            fail(r, "out of memory");
+            fail(r, plist_no_memory);
             plist_free(r->mem, p);
             p = NULL;
             break;
@@ -1614,7 +1617,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
             p->u.dict.values = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.dict.values));
             hashes = mem_alloc(r->mem, (size_t)count * sizeof(*hashes));
             if (p->u.dict.keys == NULL || p->u.dict.values == NULL || hashes == NULL) {
-                fail(r, "out of memory");
+                fail(r, plist_no_memory);
                 r->mem->free(r->mem->ctx, hashes);
                 plist_free(r->mem, p);
                 p = NULL;

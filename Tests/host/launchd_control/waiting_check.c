@@ -177,11 +177,34 @@ static void test_limits(void)
     world_end(&w);
 }
 
+/* All users together leave places with which root can end what they do. */
+static void test_places_of_root(void)
+{
+    char domain[32];
+
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    for (unsigned i = 0; i < 224; i++) {
+        snprintf(domain, sizeof(domain), "user/%u", 600 + i / 16);
+        (void)ask(600 + i / 16, "bootstrap", domain);
+        CHECK_INT(w.nservices, i + 1);
+    }
+    check_again(__LINE__, 700, "bootstrap", "user/700");
+    for (unsigned i = 0; i < 32; i++) {
+        (void)ask(0, "kickstart", "system/b");
+        CHECK_INT(w.nservices, 225 + i);
+    }
+    check_again(__LINE__, 0, "kickstart", "system/b");
+    world_answer(&w, 0, 1);
+    world_end(&w);
+}
+
 void run_waiting_tests(void)
 {
     message_init(&m);
     test_answers();
     test_destroy();
     test_limits();
+    test_places_of_root();
     message_free(&m);
 }

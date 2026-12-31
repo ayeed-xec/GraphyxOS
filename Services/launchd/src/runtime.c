@@ -15,6 +15,7 @@
 #include "platform.h"
 #include "process.h"
 #include "store.h"
+#include "usage.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -22,28 +23,60 @@
 #include <string.h>
 #include <sys/wait.h>
 
-/* Enters or leaves the queue of starts that wait for a descriptor or process. */
-static void set_deferred(struct runtime *rt, struct service *svc, bool deferred)
+/* Moves the service to the end of a queue of starts that wait, or out of any. */
+static void set_queue(struct service *svc, struct start_queue *queue)
 {
-    if (deferred == (svc->deferred_link != NULL)) {
+    struct start_queue *old = svc->queue;
+
+    if (queue == old) {
         return;
     }
-    if (deferred) {
-        svc->deferred_next = NULL;
-        svc->deferred_link = rt->deferred_end;
-        *rt->deferred_end = svc;
-        rt->deferred_end = &svc->deferred_next;
-        return;
+    if (svc->usage != NULL && svc->usage->next == svc) {
+        svc->usage->next = NULL;
     }
-    *svc->deferred_link = svc->deferred_next;
-    if (svc->deferred_next != NULL) {
-        svc->deferred_next->deferred_link = svc->deferred_link;
+    if (old != NULL) {
+        if (svc->queue_previous != NULL) {
+            svc->queue_previous->queue_next = svc->queue_next;
+        }
+        else {
+            old->first = svc->queue_next;
+        }
+        if (svc->queue_next != NULL) {
+            svc->queue_next->queue_previous = svc->queue_previous;
+        }
+        else {
+            old->last = svc->queue_previous;
+        }
     }
-    else {
-        rt->deferred_end = svc->deferred_link;
+    svc->queue = queue;
+    svc->queue_next = NULL;
+    svc->queue_previous = NULL;
+    if (queue != NULL) {
+        svc->queue_previous = queue->last;
+        if (queue->last != NULL) {
+            queue->last->queue_next = svc;
+        }
+        else {
+            queue->first = svc;
+        }
+        queue->last = svc;
     }
-    svc->deferred_next = NULL;
-    svc->deferred_link = NULL;
+}
+
+/*
+ * Lets the user's next start try again when there is room for it. It comes after every
+ * change of a service of that user, so a start that never happened passes its turn on.
+ */
+static void wake_user(struct runtime *rt, struct usage *usage)
+{
+    struct service *next = usage->waiting.first;
+
+    /* One at a time, so that they keep their order. */
+    if (next != NULL && usage->next == NULL && usage_may_start(rt, usage)) {
+        next->user_deferred = false;
+        set_queue(next, &rt->deferred);
+        usage->next = next;
+    }
 }
 
 /* Brings the indexes, the timer and the deferred queue in line with the state. */
@@ -67,16 +100,34 @@ static void sync_service(struct runtime *rt, struct service *svc)
         svc->timer.event = svc->state == STATE_THROTTLED ? EV_THROTTLE_EXPIRED : EV_SIGTERM_TIMEOUT;
         timer_arm(&rt->timers, &svc->timer, deadline);
     }
-    set_deferred(rt, svc, svc->state == STATE_WAITING && svc->spawn_deferred);
+    if (svc->state != STATE_WAITING || !svc->spawn_deferred) {
+        set_queue(svc, NULL);
+    }
+    else {
+        set_queue(svc, svc->user_deferred ? &svc->usage->waiting : &rt->deferred);
+    }
+    if (svc->usage != NULL) {
+        usage_update(svc);
+        wake_user(rt, svc->usage);
+    }
 }
 
 static void free_service(struct runtime *rt, struct service *svc)
 {
     struct domain *domain = svc->domain;
+    struct usage *usage = svc->usage;
 
     manage_service_gone(rt, svc);
     timer_disarm(&rt->timers, &svc->timer);
-    set_deferred(rt, svc, false);
+    set_queue(svc, NULL);
+    if (usage != NULL) {
+        bool last = usage->services == 1;
+
+        usage_remove(rt, svc);
+        if (!last) {
+            wake_user(rt, usage);
+        }
+    }
     if (svc->indexed_pid > 0) {
         map_remove(&rt->services_by_pid, &svc->by_pid);
     }
@@ -130,6 +181,7 @@ static bool service_privileged(const struct service *svc)
 static void note_set_up(struct runtime *rt, struct service *svc)
 {
     svc->set_up = true;
+    sync_service(rt, svc);
     manage_service_changed(rt, svc, EV_SPAWN_OK, 0, svc->pid, svc->starts);
 }
 
@@ -142,6 +194,11 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 
     memset(&a, 0, sizeof(a));
     a.now_ms = now_ms;
+    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_may_start(rt, svc->usage)) {
+        svc->spawn_deferred = true;
+        svc->user_deferred = true;
+        return;
+    }
     error = spawn_request_build(rt->platform, svc, &req);
     if (error != 0) {
         a.error = error;
@@ -159,6 +216,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
     if ((error == EMFILE || error == ENFILE || error == EAGAIN) && svc->state == STATE_WAITING) {
         svc->spawn_deferred = true;
+        svc->user_deferred = false;
         return;
     }
     if (error != 0) {
@@ -379,7 +437,7 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
 /* Whether a job of any domain has a process or waits for one, or a file is written. */
 static bool any_active(const struct runtime *rt)
 {
-    return rt->services_by_pid.count != 0 || rt->deferred != NULL || store_busy(rt);
+    return rt->services_by_pid.count != 0 || rt->deferred.first != NULL || store_busy(rt);
 }
 
 static void control_request(void *handler, const struct control_request *request)
@@ -396,7 +454,6 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     memset(rt, 0, sizeof(*rt));
     rt->platform = platform;
     rt->mem = platform_alloc(platform);
-    rt->deferred_end = &rt->deferred;
     log_init(&rt->log, platform);
     if (platform->bootstrap_set_log != NULL) {
         platform->bootstrap_set_log(platform->ctx, &rt->log);
@@ -473,13 +530,12 @@ void runtime_free(struct runtime *rt)
     manage_free(rt);
     store_free(rt);
     map_free(&rt->clients, &rt->mem);
-    map_free(&rt->private_counts, &rt->mem);
+    map_free(&rt->usages, &rt->mem);
     domain_free(&rt->mem, &rt->system);
     map_free(&rt->services_by_id, &rt->mem);
     map_free(&rt->services_by_pid, &rt->mem);
     rt->timers.first = NULL;
-    rt->deferred = NULL;
-    rt->deferred_end = &rt->deferred;
+    memset(&rt->deferred, 0, sizeof(rt->deferred));
     if (rt->platform->bootstrap_attach != NULL) {
         rt->platform->bootstrap_attach(rt->platform->ctx, NULL);
     }
@@ -587,12 +643,12 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
 /* In the order they were deferred, until the system refuses one again. */
 static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 {
-    while (rt->deferred != NULL) {
-        struct service *svc = rt->deferred;
+    while (rt->deferred.first != NULL) {
+        struct service *svc = rt->deferred.first;
 
         svc->spawn_deferred = false;
         do_spawn(rt, svc, now_ms);
-        if (svc->state == STATE_WAITING && svc->spawn_deferred) {
+        if (svc->state == STATE_WAITING && svc->spawn_deferred && !svc->user_deferred) {
             return;
         }
         sync_service(rt, svc);
@@ -700,7 +756,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
             }
         }
     }
-    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && rt->deferred != NULL) {
+    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && rt->deferred.first != NULL) {
         wait_ms = DEFERRED_RETRY_MS;
     }
     if (more || more_ends) {

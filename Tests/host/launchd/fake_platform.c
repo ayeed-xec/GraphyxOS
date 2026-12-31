@@ -134,6 +134,15 @@ static int fake_plist_read(void *ctx, const char *path, size_t cap, unsigned cha
     return ENOENT;
 }
 
+static int fake_state_read(void *ctx, const char *name, size_t cap, unsigned char **bytes,
+                           size_t *length)
+{
+    char path[256];
+
+    snprintf(path, sizeof(path), "/private/var/db/com.apple.xpc.launchd/%s", name);
+    return fake_plist_read(ctx, path, cap, bytes, length);
+}
+
 static int fake_jobs_dir(void *ctx, int (*callback)(void *cb_ctx, const struct dir_entry *entry),
                          void *cb_ctx, const char *path)
 {
@@ -1211,6 +1220,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.console_write = fake_console;
     f->p.log_write = fake_log_write;
     f->p.plist_read = fake_plist_read;
+    f->p.state_read = fake_state_read;
     f->p.jobs_read_dir = fake_jobs_dir;
     f->p.user_lookup = fake_user_lookup;
     f->p.group_lookup = fake_group_lookup;

@@ -35,14 +35,20 @@ struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t o
 /* Waiters still there hear ECANCELED. */
 void overrides_destroy(struct overrides *set);
 
-/* The bytes of the file, or error (ENOENT: there is none). Logs a damaged one, which
- * is empty and is to be set aside by the next write. A label set before this counts
- * more than the file. */
+/*
+ * The bytes of the file, or error (ENOENT: there is none). Logs a damaged one, which
+ * is empty and is to be set aside by the next write: EPERM and EFBIG say that it is one.
+ * After any other error the file is still to be read: until then there is no write, and
+ * the waiters hear the error. A label set before this counts more than the file.
+ */
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
                       size_t length, int error);
+bool overrides_were_read(const struct overrides *set);
+/* Whether a change waits to be written. */
+bool overrides_wait(const struct overrides *set);
 enum override overrides_get(const struct overrides *set, const char *label);
 /*
- * Changes the set, and queues waiter unless it is NULL. Returns 0, or E2BIG,
+ * Changes the set, and queues waiter unless it is NULL. Returns 0, or ENOSPC,
  * ENOMEM, EINVAL for no label, ECANCELED from a waiter of overrides_destroy; then nothing is
  * changed and the waiter is not called. A value that the label has and that is on the disk already
  * calls the waiter at once with 0.

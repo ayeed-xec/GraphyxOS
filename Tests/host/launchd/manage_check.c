@@ -11,6 +11,7 @@
 #include "fake_platform.h"
 #include "manage.h"
 #include "store.h"
+#include "usage.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -1268,6 +1269,354 @@ static void test_many_visits(void)
     close_world();
 }
 
+/* ---- what one user can take ---- */
+
+/* A job whose one argument is that long. */
+static int load_long(struct domain *d, int number, size_t length)
+{
+    char *text = malloc(length + 256);
+    struct service *svc = NULL;
+    const char *why = NULL;
+    int n;
+    int error;
+
+    if (text == NULL) {
+        abort();
+    }
+    n = sprintf(text,
+                "<plist><dict>" ANY_SESSION "<key>Label</key><string>long.%d</string>"
+                "<key>ProgramArguments</key>"
+                "<array><string>/",
+                number);
+    memset(text + n, 'x', length);
+    strcpy(text + n + length, "</string></array></dict></plist>");
+    error = manage_load(&rt, d, (const unsigned char *)text, strlen(text), false, &svc, &why);
+    CHECK(error == 0 || (why != NULL && strstr(why, "memory") != NULL));
+    free(text);
+    return error;
+}
+
+static void test_user_memory(void)
+{
+    struct domain *gui;
+    struct domain *user;
+    struct answer a;
+    int loaded = 0;
+
+    open_world();
+    gui = make("gui/501");
+    user = domain("user/501");
+    while (loaded < 1000 && load_long(gui, loaded, 60000) == 0) {
+        loaded++;
+    }
+    CHECK(loaded > 130 && loaded < 142); /* 16 MB: it is the program and an argument */
+    CHECK_INT(gui->count, loaded);
+    /* Both domains of the user count together, and nobody else's. */
+    CHECK_INT(load_long(user, 0, 60000), ENOSPC);
+    CHECK_INT(load_long(make("gui/502"), 0, 60000), 0);
+    CHECK_INT(load_long(make("user/0"), 0, 60000), 0);
+    CHECK_INT(load_long(&rt.system, 0, 60000), 0);
+    CHECK_INT(manage_remove(&rt, service("gui/501/long.0"), ask(&a)), 0);
+    CHECK_INT(load_long(user, 0, 60000), 0);
+    close_world();
+}
+
+/* That many names, called after the job. */
+static int load_names(struct domain *d, int number, int names)
+{
+    char *text = malloc((size_t)names * 64 + 512);
+    struct service *svc = NULL;
+    const char *why = NULL;
+    int n;
+    int error;
+
+    if (text == NULL) {
+        abort();
+    }
+    n = sprintf(text,
+                "<plist><dict><key>Label</key><string>names.%d</string><key>Program</key>"
+                "<string>/bin/job</string><key>MachServices</key><dict>",
+                number);
+    for (int i = 0; i < names; i++) {
+        n += sprintf(text + n, "<key>n%d.%d</key><true/>", number, i);
+    }
+    strcpy(text + n, "</dict></dict></plist>");
+    error = manage_load(&rt, d, (const unsigned char *)text, strlen(text), false, &svc, &why);
+    CHECK(error == 0 || (why != NULL && strstr(why, "Mach services") != NULL));
+    free(text);
+    return error;
+}
+
+static void test_user_names(void)
+{
+    struct domain *gui;
+    struct answer a;
+    size_t before;
+
+    fake_platform_init(&f);
+    fake_more_ports(&f, 1u << 16);
+    f.now_ms = 1000;
+    CHECK_INT(runtime_init(&rt, &f.p, NULL, 0), 0);
+    gui = make("gui/501");
+    before = fake_live_ports(&f);
+    for (int i = 0; i < 4; i++) {
+        CHECK_INT(load_names(gui, i, 1000), 0);
+    }
+    CHECK_INT(load_names(gui, 4, 97), ENOSPC);
+    CHECK_INT(load_names(gui, 4, 96), 0);
+    CHECK_INT(load_names(gui, 5, 1), ENOSPC);
+    CHECK_INT(gui->count, 5);
+    CHECK_INT(load_names(gui, 5, 0), 0);
+    CHECK_INT(fake_live_ports(&f), before + 2 * USER_NAMES_MAX);
+    CHECK_INT(load_names(&rt.system, 6, 1000), 0);
+    CHECK_INT(manage_remove(&rt, service("gui/501/names.0"), ask(&a)), 0);
+    CHECK_INT(load_names(gui, 7, 1000), 0);
+    close_world();
+}
+
+static void load_running(struct domain *d, const char *name, int number)
+{
+    char keys[300];
+
+    snprintf(keys, sizeof(keys),
+             ANY_SESSION "<key>Label</key><string>%s.%d</string><key>RunAtLoad</key><true/>", name,
+             number);
+    (void)load(d, keys);
+}
+
+static size_t waiting_in(const struct domain *d)
+{
+    size_t n = 0;
+
+    for (const struct service *svc = d->services; svc != NULL; svc = svc->next) {
+        n += svc->state == STATE_WAITING;
+    }
+    return n;
+}
+
+/* The jobs of a user that has no room wait in their order, and hold up nobody else. */
+static void test_user_processes(void)
+{
+    struct domain *gui;
+    struct domain *other;
+    struct service *svc;
+    int before;
+
+    open_world();
+    f.process_limit = 20;
+    gui = make("gui/501");
+    other = make("gui/502");
+    for (int i = 0; i < 15; i++) {
+        load_running(gui, "a", i);
+    }
+    CHECK_INT(f.spawn_calls, 10);
+    CHECK_INT(waiting_in(gui), 5);
+    CHECK_INT(fake_log_count_with(&f, "user 501: has 10 processes"), 1);
+    load_running(domain("user/501"), "u", 0);
+    CHECK_INT(service("user/501/u.0")->state, STATE_WAITING);
+    load_running(other, "b", 0);
+    load_running(&rt.system, "s", 0);
+    CHECK_INT(service("gui/502/b.0")->state, STATE_RUNNING);
+    CHECK_INT(service("system/s.0")->state, STATE_RUNNING);
+
+    /* Two that end make room for two. */
+    fake_exit_child(&f, service("gui/501/a.0")->pid, 0);
+    fake_exit_child(&f, service("gui/501/a.1")->pid, 0);
+    turn();
+    CHECK_INT(service("gui/501/a.10")->state, STATE_RUNNING);
+    CHECK_INT(service("gui/501/a.11")->state, STATE_RUNNING);
+    CHECK_INT(waiting_in(gui), 3);
+
+    /* Who is next is stopped, or taken away, and its turn goes on. */
+    CHECK_INT(manage_stop(&rt, service("gui/501/a.12")), 0);
+    CHECK_INT(service("gui/501/a.12")->state, STATE_LOADED);
+    fake_exit_child(&f, service("gui/501/a.2")->pid, 0);
+    turn();
+    CHECK_INT(service("gui/501/a.13")->state, STATE_RUNNING);
+    f.spawn_error = ENOENT; /* both that are left fail for good, one after the other */
+    before = f.spawn_calls;
+    fake_exit_child(&f, service("gui/501/a.3")->pid, 0);
+    turn();
+    f.spawn_error = 0;
+    CHECK_INT(f.spawn_calls, before + 2);
+    CHECK_INT(waiting_in(gui), 0);
+    CHECK_INT(service("user/501/u.0")->state, STATE_LOADED);
+    load_running(gui, "a", 20);
+    svc = service("gui/501/a.20");
+    CHECK_INT(svc->state, STATE_RUNNING);
+
+    /* While the system has no process either, the user's turn is not lost. */
+    load_running(gui, "c", 0);
+    CHECK_INT(service("gui/501/c.0")->state, STATE_WAITING);
+    f.spawn_error = EAGAIN;
+    fake_exit_child(&f, svc->pid, 0);
+    turn();
+    CHECK_INT(service("gui/501/c.0")->state, STATE_WAITING);
+    f.spawn_error = 0;
+    turn();
+    CHECK_INT(service("gui/501/c.0")->state, STATE_RUNNING);
+    close_world();
+}
+
+/* Jobs that never get past xpcproxy each keep a descriptor of launchd. */
+static void test_user_set_ups(void)
+{
+    struct domain *gui;
+    int before;
+
+    open_world();
+    gui = make("gui/501");
+    f.hold_set_up = true;
+    for (int i = 0; i < 40; i++) {
+        load_running(gui, "a", i);
+        turn();
+    }
+    CHECK_INT(f.spawn_calls, USER_SET_UPS_MAX);
+    CHECK_INT(waiting_in(gui), 40 - USER_SET_UPS_MAX);
+    for (int i = 0; i < 40; i++) {
+        load_running(&rt.system, "s", i);
+    }
+    CHECK_INT(waiting_in(&rt.system), 0);
+    before = f.spawn_calls;
+    fake_exit_child(&f, service("gui/501/a.0")->pid, SIGKILL);
+    turn();
+    CHECK_INT(f.spawn_calls, before + 1);
+    f.hold_set_up = false;
+    for (int i = 0; i < 20; i++) {
+        turn();
+    }
+    CHECK_INT(waiting_in(gui), 0);
+    close_world();
+}
+
+/* Two limits of different origin make a pair that setrlimit takes. */
+static void test_merged_limits(void)
+{
+    static const struct {
+        int64_t set_soft, set_hard;
+        bool have_soft, have_hard;
+        int64_t soft, hard;
+        int64_t want_soft, want_hard;
+    } cases[] = {
+        {1000, 2000, false, true, 0, 100, 100, 100},
+        {1000, 2000, true, false, 5000, 0, 2000, 2000},
+        {-1, -1, false, true, 0, 100, 100, 100},
+        {1000, 2000, true, false, -1, 0, 2000, 2000},
+        {1000, 2000, false, true, 0, -1, 1000, -1},
+        {1000, 2000, true, true, 7, 8, 7, 8},
+        {1000, 2000, false, false, 0, 0, 1000, 2000},
+        {100, 100, false, true, 0, 100, 100, 100},
+    };
+
+    open_world();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct limit set = {.have_soft = true,
+                            .have_hard = true,
+                            .soft = cases[i].set_soft,
+                            .hard = cases[i].set_hard};
+        struct limit job[LIMIT_COUNT];
+        const struct limit *l = &job[LIMIT_NOFILE];
+
+        CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &set), 0);
+        memset(job, 0, sizeof(job));
+        job[LIMIT_NOFILE].have_soft = cases[i].have_soft;
+        job[LIMIT_NOFILE].have_hard = cases[i].have_hard;
+        job[LIMIT_NOFILE].soft = cases[i].soft;
+        job[LIMIT_NOFILE].hard = cases[i].hard;
+        manage_job_limits(&rt, job);
+        CHECK(l->have_soft && l->have_hard);
+        CHECK_INT(l->soft, cases[i].want_soft);
+        CHECK_INT(l->hard, cases[i].want_hard);
+    }
+    close_world();
+}
+
+/* A file that could not be read this time is read again, never written over. */
+static void test_not_read(void)
+{
+    static const char file[] = "<plist><dict><key>old</key><true/></dict></plist>";
+    struct domain *gui;
+    struct answer a;
+    struct saved s;
+
+    open_world();
+    CHECK_INT(create("gui/501", &a), 0);
+    turn();
+    fake_state_end(&f, EMFILE, NULL);
+    turn();
+    CHECK(a.calls == 1 && a.error == 0); /* it stops no log-in */
+    gui = domain("gui/501");
+    turn();
+    CHECK(!f.state_running);
+
+    CHECK_INT(manage_set_enabled(&rt, gui, "new", false, ask_saved(&s)), 0);
+    turn();
+    CHECK(f.state_running && !f.state_write);
+    fake_state_end(&f, EIO, NULL);
+    turn();
+    CHECK(s.calls == 1 && s.error == EIO);
+    turn();
+    CHECK(!f.state_running);
+
+    CHECK_INT(manage_set_enabled(&rt, gui, "more", false, ask_saved(&s)), 0);
+    turn();
+    CHECK(f.state_running && !f.state_write);
+    fake_state_end(&f, 0, file);
+    turn();
+    CHECK(s.calls == 0 && f.state_running && f.state_write && !f.state_aside);
+    CHECK(strstr(f.state_bytes, "<key>old</key>") != NULL);
+    CHECK(strstr(f.state_bytes, "<key>new</key>") != NULL);
+    CHECK(strstr(f.state_bytes, "<key>more</key>") != NULL);
+    fake_state_end(&f, 0, NULL);
+    turn();
+    CHECK(s.calls == 1 && s.error == 0);
+    CHECK_INT(load_text(gui, LABEL("old"), NULL), 0);
+    CHECK_INT(service("gui/501/old")->state, STATE_DISABLED);
+    close_world();
+}
+
+/* What launchctl submit asks for: again after a failure, and only then. */
+static void test_after_exit(void)
+{
+    static const int statuses[] = {0, 1 << 8, SIGKILL};
+
+    for (int success = 0; success < 2; success++) {
+        for (size_t i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+            struct service *svc;
+            bool again = (statuses[i] == 0) == (success != 0);
+
+            open_world();
+            svc = load(&rt.system,
+                       success ? LABEL("j") "<key>KeepAlive</key><dict><key>SuccessfulExit</key>"
+                                            "<true/></dict>"
+                               : LABEL("j") "<key>KeepAlive</key><dict><key>SuccessfulExit</key>"
+                                            "<false/></dict>");
+            CHECK_INT(svc->state, STATE_RUNNING);
+            fake_exit_child(&f, svc->pid, statuses[i]);
+            turn();
+            CHECK_INT(svc->state, again ? STATE_THROTTLED : STATE_LOADED);
+            f.now_ms += 20000;
+            turn();
+            CHECK_INT(f.spawn_calls, again ? 2 : 1);
+            close_world();
+        }
+    }
+}
+
+/* A user's words cannot make a line of the log, nor move the cursor of who reads it. */
+static void test_log_lines(void)
+{
+    struct domain *gui;
+
+    open_world();
+    gui = make("gui/501");
+    CHECK_INT(load_text(gui, LABEL("j") "<key>x\n[E] launchd: gone\x1b[2J\x7f</key><true/>", NULL),
+              0);
+    CHECK_INT(fake_log_count_with(&f, "x?[E] launchd: gone?[2J?"), 1);
+    CHECK_INT(fake_log_count_with(&f, "x\n"), 0);
+    close_world();
+}
+
 void run_manage_tests(void)
 {
     test_create();
@@ -1294,4 +1643,12 @@ void run_manage_tests(void)
     test_client_domain();
     test_no_memory();
     test_many_visits();
+    test_user_memory();
+    test_user_names();
+    test_user_processes();
+    test_user_set_ups();
+    test_merged_limits();
+    test_not_read();
+    test_after_exit();
+    test_log_lines();
 }

@@ -8395,3 +8395,12 @@ and nothing could raise a hard limit again but root's rights in that same proces
 then the account's groups, gid and uid, and only then opens the files, the directory and the program
 that the property list names. The kernel then checks every path for the user. Opening first would let
 a user read or create files as root through a link.
+
+### ADR-417 — One user can take only a part of launchd
+
+**Accepted.** The definitions, Mach names, processes and unfinished set-ups of one uid are counted over
+all its domains and limited (Docs/spec/launchd.md, "What one user can take"). launchd starts processes as
+root, so the kernel's own limits do not stop a user from filling the process table, launchd's
+descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
+refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
+refused, as waiting would not help it.

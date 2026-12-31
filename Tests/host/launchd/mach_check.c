@@ -434,6 +434,27 @@ static void test_control(void)
         check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "reply of twenty");
         free(got.reply.payload.address);
     }
+    /* The kernel hands over whole pages, and launchd's memory is nobody's business. */
+    for (size_t length = 1; length <= 3 * 65536; length = length * 5 + 3) {
+        unsigned char *answer = malloc(length + 64);
+
+        if (answer == NULL) {
+            abort();
+        }
+        memset(answer, 0xa5, length + 64);
+        control.answer_later = true;
+        (void)send_control(port, reply, 24, 0);
+        wake(boot_token);
+        mach_control_reply(NULL, control.last.reply, answer, length);
+        check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "an answer of any length");
+        check_int(got.reply.payload.size, (long long)length, "its length");
+        check_true(memcmp(got.reply.payload.address, answer, length) == 0, "its bytes");
+        free(got.reply.payload.address);
+        free(answer);
+    }
+    check_int(mk_ool_leaks(), 0, "bytes of launchd beside its answers");
+    control.answer_later = false;
+
     mach_control_attach(NULL, NULL, NULL);
     (void)send_control(port, reply, 24, 0);
     wake(boot_token);

@@ -9,7 +9,7 @@
 #include <errno.h>
 #include <string.h>
 
-#define SYSTEM_FILE "/private/var/db/com.apple.xpc.launchd/disabled.plist"
+#define SYSTEM_FILE "disabled.plist"
 
 static struct saved_set *create_set(struct runtime *rt, bool system, uid_t uid)
 {
@@ -44,6 +44,16 @@ static void drop_unused(struct runtime *rt, struct saved_set *set)
     free_set(rt, set);
 }
 
+static void enqueue(struct runtime *rt, struct saved_set *set)
+{
+    if (!set->queued) {
+        set->queued = true;
+        set->next = NULL;
+        *rt->store.queue_end = set;
+        rt->store.queue_end = &set->next;
+    }
+}
+
 static void set_loaded(struct runtime *rt, struct saved_set *set, const unsigned char *bytes,
                        size_t length, int error)
 {
@@ -52,15 +62,8 @@ static void set_loaded(struct runtime *rt, struct saved_set *set, const unsigned
     if (set != rt->store.system) {
         manage_saved_set_loaded(rt, set);
     }
-}
-
-static void enqueue(struct runtime *rt, struct saved_set *set)
-{
-    if (!set->queued) {
-        set->queued = true;
-        set->next = NULL;
-        *rt->store.queue_end = set;
-        rt->store.queue_end = &set->next;
+    if (overrides_wait(set->overrides)) {
+        enqueue(rt, set);
     }
 }
 
@@ -95,13 +98,14 @@ static bool start_next(struct runtime *rt, struct saved_set *set)
     char name[64];
     int error;
 
-    if (!set->loaded && set->domains == 0) {
+    if (!overrides_were_read(set->overrides) &&
+        (set->loaded ? !overrides_wait(set->overrides) : set->domains == 0)) {
         return false;
     }
     memset(&request, 0, sizeof(request));
     overrides_file_name(set->overrides, name);
     request.name = name;
-    if (set->loaded) {
+    if (overrides_were_read(set->overrides)) {
         if (overrides_next_write(set->overrides, &bytes, &request.length, &request.set_aside) !=
             1) {
             return false;
@@ -148,7 +152,7 @@ static void finish_running(struct runtime *rt, const struct state_result *result
 
     timer_disarm(&rt->timers, &rt->store.timer);
     rt->store.running = NULL;
-    if (!set->loaded) {
+    if (!overrides_were_read(set->overrides)) {
         set_loaded(rt, set, result->bytes, result->length, result->error);
     }
     else {
@@ -194,7 +198,7 @@ void store_load_system(struct runtime *rt)
     const struct platform *p = rt->platform;
     unsigned char *bytes = NULL;
     size_t length = 0;
-    int error = p->plist_read(p->ctx, SYSTEM_FILE, OVERRIDES_BYTES_MAX, &bytes, &length);
+    int error = p->state_read(p->ctx, SYSTEM_FILE, OVERRIDES_BYTES_MAX, &bytes, &length);
 
     set_loaded(rt, rt->store.system, bytes, length, error);
     if (error == 0) {

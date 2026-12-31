@@ -268,6 +268,23 @@ static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned ch
     return 0;
 }
 
+static int posix_state_read(void *ctx, const char *name, size_t cap, unsigned char **bytes,
+                            size_t *length)
+{
+    int directory = open(STATE_DIRECTORY_PATH, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int error;
+
+    (void)ctx;
+    *bytes = NULL;
+    *length = 0;
+    if (directory < 0) {
+        return errno;
+    }
+    error = state_file_read(&state_files_system, directory, name, cap, bytes, length);
+    (void)close(directory);
+    return error;
+}
+
 static int posix_jobs_read_dir(void *ctx,
                                int (*callback)(void *cb_ctx, const struct dir_entry *entry),
                                void *cb_ctx, const char *path)
@@ -793,6 +810,12 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     sigset_t mask;
     short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
     static const char *const proxy_argv[] = {"/usr/libexec/xpcproxy", NULL};
+    /*
+     * It runs as root, so what a user set may not be in it: dyld obeys its environment.
+     * The job's variables are in the request.
+     */
+    static char path[] = "PATH=" DEFAULT_PATH;
+    static char *const proxy_envp[] = {path, NULL};
     struct jobwire_spec spec;
     unsigned char *bytes = NULL;
     size_t length = 0;
@@ -950,7 +973,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     }
     if (r == 0) {
         r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
-                        req->envp);
+                        proxy_envp);
     }
     (void)posix_spawnattr_destroy(&attr);
     (void)posix_spawn_file_actions_destroy(&fa);
@@ -1219,6 +1242,7 @@ static struct platform platform = {
     .spawn_job = posix_spawn_job,
     .spawn_failure = posix_spawn_failure,
     .next_set_up = posix_next_set_up,
+    .state_read = posix_state_read,
     .state_start = posix_state_start,
     .next_state_result = posix_next_state_result,
     .state_cancel = posix_state_cancel,

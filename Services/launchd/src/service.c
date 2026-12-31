@@ -221,16 +221,34 @@ static bool bool_key(struct log *log, const struct plist *dict, const char *key,
         return false;
     }
     if (v->type != PLIST_BOOL) {
-        if (v->type == PLIST_DICT) {
-            log_message(log, LOG_NOTE, "%s: dictionary conditions are phase 4; ignored", key);
-        }
-        else {
-            log_message(log, LOG_NOTE, "%s: key is not a boolean; ignored", key);
-        }
+        log_message(log, LOG_NOTE, "%s: key is not a boolean; ignored", key);
         return false;
     }
     *out = v->u.boolean;
     return true;
+}
+
+/* true or a dictionary, of whose conditions SuccessfulExit is the one that is known yet. */
+static void keep_alive_key(struct log *log, const struct plist *dict, struct definition *def)
+{
+    const struct plist *v = plist_dict_get(dict, "KeepAlive");
+
+    if (v == NULL || v->type != PLIST_DICT) {
+        bool_key(log, dict, "KeepAlive", &def->keep_alive);
+        return;
+    }
+    for (size_t i = 0; i < v->u.dict.count; i++) {
+        const char *key = v->u.dict.keys[i];
+
+        if (strcmp(key, "SuccessfulExit") != 0) {
+            log_message(log, LOG_NOTE, "%s: KeepAlive %s: phase 4; ignored", def->label, key);
+        }
+        else if (bool_key(log, v, key, &def->keep_alive_after_success)) {
+            def->keep_alive_after_exit = true;
+            /* There is no exit to look at before it ran once. */
+            def->run_at_load = true;
+        }
+    }
 }
 
 static bool int_key(struct log *log, const struct plist *dict, const char *key, int64_t min,
@@ -585,7 +603,7 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     def->stderr_path = path_key(platform, log, plist, "StandardErrorPath", &oom);
 
     bool_key(log, plist, "RunAtLoad", &def->run_at_load);
-    bool_key(log, plist, "KeepAlive", &def->keep_alive);
+    keep_alive_key(log, plist, def);
     bool_key(log, plist, "Disabled", &def->disabled);
     bool_key(log, plist, "AbandonProcessGroup", &def->abandon_process_group);
     bool_key(log, plist, "LaunchOnlyOnce", &def->launch_only_once);
@@ -997,6 +1015,10 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pid = 0;
     svc->pgid = 0;
     svc->ignore_logged = false;
+    if (svc->def.keep_alive_after_exit) {
+        svc->keep_alive_demand =
+            (arg->signal == 0 && arg->status == 0) == svc->def.keep_alive_after_success;
+    }
 
     if (svc->remove_requested) {
         svc->state = STATE_REMOVED;

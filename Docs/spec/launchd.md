@@ -166,6 +166,9 @@ and the job request over an inherited descriptor, and xpcproxy applies the
 root-only steps and replaces itself with the job by
 `posix_spawn(POSIX_SPAWN_SETEXEC)`, so the pid does not change.
 
+xpcproxy runs as root, so its own environment is always the same one variable, `PATH`: dyld
+obeys what is there. The job's variables are in the request, and only the job gets them.
+
 Spawn attributes launchd sets on `/usr/libexec/xpcproxy`:
 `POSIX_SPAWN_SETSID` (its own session and process group, id equal to its pid;
 setsid makes it the session and group leader, so `POSIX_SPAWN_SETPGROUP` is
@@ -210,8 +213,10 @@ is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
 (`setgid`, then
 `initgroups` for a named user, else the job's own group and no other; an empty list
 would make xnu set the effective gid to 0), user (`setuid`), exec
-(`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
-needed first and dropped last; the job's own code never runs as root. User
+(`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
+system's domain needs root first and drops it last. A job of a user's domain takes on its
+account right after the limits, before any path is opened (ADR-416). The job's own code
+never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
@@ -629,7 +634,7 @@ Not asked yet: a bundle that its group can write, unknown values of `RunLoopType
 
 ## Domains and `launchctl` (L3)
 
-This section is the design of L3 (ADR-410 to ADR-416). What the public man pages
+This section is the design of L3 (ADR-410 to ADR-417). What the public man pages
 `launchctl(1)` and `launchd.plist(5)` do not settle is marked `pending-probe` below.
 
 ### Domains (ADR-410)
@@ -709,7 +714,8 @@ send-once right with a time-out of 0, and when it cannot be sent it is dropped.
 The payload of a request is always inside the message, whatever its size, and a request that
 is complex is dropped. Memory that came out of line is read through its sender's pager, so a
 file on a slow disk, or one that was cut short, could make launchd wait or fault. The payload
-of a reply is out of line, as libxpc expects.
+of a reply is out of line, as libxpc expects, in whole pages with nothing else in them: a receiver
+gets the pages, not only the bytes.
 
 | Limit | Value | Over it |
 | --- | --- | --- |
@@ -788,6 +794,28 @@ not say a limit: `xpcproxy` applies it. launchd's own limits never change. A sof
 the hard one is `EINVAL`, one number stands for both, and no limit is -1. `limit` without a
 number says what a new job would get.
 
+A property list can give one of the two numbers and `launchctl limit` the other. When the soft one
+is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse the pair.
+
+### What one user can take (ADR-417)
+
+A user's jobs use memory, ports, descriptors and processes of launchd, which everybody needs. So
+the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the uid count together:
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| the text of all definitions and their records | 16 MB | `ENOSPC` |
+| `MachServices` names | 4096 | `ENOSPC` |
+| processes that launchd started | half of `kern.maxprocperuid`, 1024 at most | the job waits until one ends |
+| processes that xpcproxy still sets up | 16 | the job waits until one is done |
+
+The jobs that wait are a queue of the user's own, in their order, and one of them tries again
+whenever a process of that user ends or is set up. The queue for a system without a free process is
+another one, so a user without room holds up nobody else. xpcproxy has no deadline: a job whose
+`StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
+kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
+these limits.
+
 ### Enabled and disabled (ADR-414)
 
 `enable` and `disable` set an override for a label in `system`, `user/<uid>` or
@@ -818,7 +846,12 @@ input is never written. The new file is `<name>.new-<16 hex digits>`.
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
 user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
 root's or writable by others is reported in the log, renamed to `<name>.damaged` with the next
-write and counts as empty; launchd starts all the same. Known limit: when the write that
+write and counts as empty; launchd starts all the same.
+
+Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
+nothing about the file. It is reported, the domain takes services and none of its labels count,
+but nothing is written over the file: the next `enable` or `disable` reads it first and adds what it
+has, and when that fails too the command says so. Known limit: when the write that
 renames it fails only in its last `fsync` of the directory, the next write renames our own new
 file to the same name, and the damaged one is lost.
 
@@ -858,6 +891,7 @@ was not saved, are said on standard error with status 1.
 | `control_wire.h`, `control_wire.c` | the wire format, bounded and kernel-free |
 | `control.h`, `control.c` | the requests |
 | `manage.h`, `manage.c` | what a request does to domains and services; answers that wait |
+| `usage.h`, `usage.c` | what the services of one user take |
 
 ### Pending probes on the Mac (R95 to R99)
 
@@ -963,7 +997,7 @@ not.
 | `Program` | string | L1 | executable path; absolute; `ProgramArguments[0]` if absent |
 | `ProgramArguments` | array of strings | L1 | passed as argv; `argv[0]` is `Program` when both are set |
 | `RunAtLoad` | boolean | L1 | start once when loaded; `KeepAlive` true starts the job too |
-| `KeepAlive` | boolean or dict | L1 bool / L4 dict | L1: `true` restarts; L4 dict: `SuccessfulExit`, `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
+| `KeepAlive` | boolean or dict | L1 bool / L3 `SuccessfulExit` / L4 dict | L1: `true` restarts; L3: `SuccessfulExit` restarts after an exit with status 0 (true) or after any other (false) and implies `RunAtLoad`; L4 dict: `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
 | `Disabled` | boolean | L1 | default false; per-domain disabled overrides in L3 |
 | `EnvironmentVariables` | dict of strings | L1 | added to the job environment; `PATH` default is launchd's, pending-probe |
 | `WorkingDirectory` | string | L1 | `chdir` by xpcproxy before limits |
@@ -1065,14 +1099,17 @@ Controls:
   reject the one job; no abort, no assert, no exit on bad input.
 - A job never runs with launchd's privileges: launchd spawns only
   `/usr/libexec/xpcproxy` as root with the job's kernel attributes, xpcproxy
-  applies the root-only setup (root dir, working dir, limits, nice, umask,
-  stdio, groups, user) and drops root last immediately before
-  `POSIX_SPAWN_SETEXEC`. The job request is bounded and validated before any
+  applies the root-only setup and drops root before `POSIX_SPAWN_SETEXEC`, for a
+  user's job before any path is opened. Nothing that a user chose is in xpcproxy's
+  environment. The job request is bounded and validated before any
   step, and xpcproxy runs no job code. Environment and argv are bounded.
 - A job's children are killed by process group on exit or stop unless
   `AbandonProcessGroup`; SIGKILL follows `ExitTimeOut`.
 - Logging never prints environment values, passwords or full message bodies;
-  it is rate-limited and goes to the console.
+  it is rate-limited and goes to the console. A control character in a name is
+  written as `?`, so nobody can make a line that looks like launchd's.
+- What one user can take of memory, names, descriptors and processes is limited
+  (ADR-417).
 - The event loop takes no lock and does no blocking call; signals only set a
   flag/wake the loop, so a slow file system or an endless message stream
   cannot stop reaping or timers.

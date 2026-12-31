@@ -240,6 +240,8 @@ static void msg_destroy_rights(struct mk_msg *m)
     destroy_right(lents, head->msgh_remote_port, MACH_MSGH_BITS_REMOTE(head->msgh_bits));
 }
 
+static int ool_leaks;
+
 static void enqueue(int port, unsigned char *bytes, size_t size, int kernel, uid_t euid, pid_t pid)
 {
     struct mk_port *p = &ports[port];
@@ -951,6 +953,18 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
             /* The receiver has a copy of its own, and frees it. */
             mach_msg_ool_descriptor_t *ool = (mach_msg_ool_descriptor_t *)(void *)&descs[i];
             void *copy = malloc(ool->size);
+            size_t page = (size_t)getpagesize();
+            size_t rest = (page - ool->size % page) % page;
+
+            /* The real one gets the whole pages, so nothing else may be in them. */
+            if ((uintptr_t)ool->address % page != 0) {
+                ool_leaks++;
+            }
+            else {
+                for (size_t at = 0; at < rest; at++) {
+                    ool_leaks += ((const unsigned char *)ool->address)[ool->size + at] != 0;
+                }
+            }
 
             if (copy == NULL) {
                 abort();
@@ -1155,6 +1169,11 @@ static int tab_rights(struct mk_entry *tab)
         }
     }
     return n;
+}
+
+int mk_ool_leaks(void)
+{
+    return ool_leaks;
 }
 
 int mk_launchd_right_count(void)

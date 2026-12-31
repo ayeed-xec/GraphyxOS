@@ -266,7 +266,7 @@ static void test_ignored_keys(void)
                     "<key>WorkingDirectory</key><string>relative/dir</string>\n"
                     "<key>StandardOutPath</key><integer>42</integer>\n"
                     "<key>RunAtLoad</key><string>yes</string>\n"
-                    "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
+                    "<key>KeepAlive</key><dict><key>Crashed</key><false/></dict>\n"
                     "<key>MachServices</key><dict><key>com.example.svc</key><true/></dict>\n"
                     "<key>WatchPaths</key><array><string>/tmp</string></array>\n"
                     "<key>SoftResourceLimits</key><dict><key>UnknownLimit</key><integer>1</integer>"
@@ -299,7 +299,7 @@ static void test_ignored_keys(void)
         definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "EnvironmentVariables: entry ignored") >= 2);
-    CHECK(fake_log_count_with(&f, "KeepAlive: dictionary conditions are phase 4") == 1);
+    CHECK(fake_log_count_with(&f, "KeepAlive Crashed: phase 4") == 1);
     CHECK(fake_log_count_with(&f, "MachServices: phase 2 key") == 0);
     CHECK(fake_log_count_with(&f, "WatchPaths: phase 4 key") == 1);
     CHECK(fake_log_count_with(&f, "MysteryKey: unknown key") == 1);

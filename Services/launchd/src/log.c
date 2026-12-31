@@ -81,5 +81,11 @@ void log_message(struct log *log, enum log_level level, const char *format, ...)
             n += m;
         }
     }
+    /* Names and paths come from users: none may start a line of its own or drive a terminal. */
+    for (int i = 0; i < n; i++) {
+        if ((unsigned char)line[i] < 0x20 || line[i] == 0x7f) {
+            line[i] = '?';
+        }
+    }
     emit(log, level, line, (size_t)n);
 }

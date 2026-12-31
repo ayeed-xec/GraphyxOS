@@ -263,6 +263,48 @@ static void test_xml_basic(void)
     fake_platform_free(&f);
 }
 
+/* An exponent costs nothing: 8000 of these took launchd seconds. */
+static void test_exponents(const struct alloc *mem)
+{
+    static const struct {
+        const char *text;
+        double value;
+    } cases[] = {
+        {"1e-99999", 0.0}, {"0e99999", 0.0},   {"-0e-99999", 0.0},
+        {"1e-400", 0.0},   {"125e-2", 1.25},   {"1.25e2", 125.0},
+        {"1e300", 1e300},  {"0.00001e5", 1.0}, {"100000e-5", 1.0},
+    };
+    static char text[8000 * 27 + 64];
+    size_t length = 0;
+    struct plist *p;
+    clock_t before;
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char one[80];
+        double off;
+
+        snprintf(one, sizeof(one), "<plist><real>%s</real></plist>", cases[i].text);
+        p = plist_parse(mem, (const unsigned char *)one, strlen(one), NULL);
+        CHECK(p != NULL && p->type == PLIST_REAL);
+        off = p != NULL ? p->u.real - cases[i].value : 1.0;
+        CHECK(off <= cases[i].value * 1e-12 && -off <= cases[i].value * 1e-12);
+        plist_free(mem, p);
+    }
+    CHECK(rejected(mem, "<plist><real>1e99999</real></plist>"));
+
+    length += (size_t)sprintf(text, "<plist><array>");
+    for (int i = 0; i < 4000; i++) {
+        length += (size_t)sprintf(text + length, "<real>1e-99999</real>");
+    }
+    length += (size_t)sprintf(text + length, "</array></plist>");
+    before = clock();
+    p = plist_parse(mem, (const unsigned char *)text, length, NULL);
+    /* It is some 30 ms with the sanitizers, and was over 1 s without them. */
+    CHECK(clock() - before < CLOCKS_PER_SEC / 2);
+    CHECK(p != NULL);
+    plist_free(mem, p);
+}
+
 static void test_xml_rejections(void)
 {
     struct fake_platform f;
@@ -286,6 +328,7 @@ static void test_xml_rejections(void)
     CHECK(rejected(&mem, "<plist><integer>99999999999999999999</integer></plist>"));
     CHECK(rejected(&mem, "<plist><integer>12x</integer></plist>"));
     CHECK(rejected(&mem, "<plist><real>1e999</real></plist>"));
+    test_exponents(&mem);
     CHECK(rejected(&mem, "<plist><real>nan</real></plist>"));
     CHECK(rejected(&mem, "<plist><data>!!!!</data></plist>"));
     CHECK(rejected(&mem, "<plist><date>2020-13-02T03:04:05Z</date></plist>"));

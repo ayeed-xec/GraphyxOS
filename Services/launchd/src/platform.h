@@ -152,6 +152,13 @@ struct platform {
     int (*sysctl_initproc_spawned)(void *ctx);
 
     /*
+     * Reads one file of launchd_state in launchd itself, which may block: for the start
+     * alone. EPERM and EFBIG: it is not one to believe (state_file.h). *bytes is from
+     * alloc.
+     */
+    int (*state_read)(void *ctx, const char *name, size_t cap, unsigned char **bytes,
+                      size_t *length);
+    /*
      * Starts the program for one file; one at a time. next_state_result gives its
      * result (1) when it has been reaped, or none (0). state_cancel kills it: a
      * result still comes, once the kernel lets the process go. reap does not report it.

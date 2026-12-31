@@ -12,6 +12,7 @@
 #include "platform.h"
 #include "process.h"
 #include "store.h"
+#include "usage.h"
 
 #include <errno.h>
 #include <string.h>
@@ -552,6 +553,14 @@ int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *
     if (error != 0) {
         return error;
     }
+    if (domain->kind != DOMAIN_SYSTEM) {
+        error = usage_add(rt, svc, domain->owner.uid, why);
+        if (error != 0) {
+            log_message(&rt->log, LOG_ERROR, "%s: not loaded, %s", svc->def.label, *why);
+            (void)runtime_event(rt, svc, EV_REMOVE, NULL);
+            return error;
+        }
+    }
     if (force) {
         svc->def.disabled = false;
         svc->disabled_flag = false;
@@ -694,10 +703,16 @@ int manage_limit_get(struct runtime *rt, enum rlimit_key key, struct limit *limi
     return p->limit_get != NULL ? p->limit_get(p->ctx, key, limit) : ENOTSUP;
 }
 
+/* Below zero there is no limit. */
+static bool limit_above(int64_t a, int64_t b)
+{
+    return b >= 0 && (a < 0 || a > b);
+}
+
 int manage_limit_set(struct runtime *rt, enum rlimit_key key, const struct limit *limit)
 {
     if ((unsigned)key >= LIMIT_COUNT || !limit->have_soft || !limit->have_hard ||
-        (limit->hard >= 0 && (limit->soft < 0 || limit->soft > limit->hard))) {
+        limit_above(limit->soft, limit->hard)) {
         return EINVAL;
     }
     rt->job_limits[key] = *limit;
@@ -716,6 +731,11 @@ void manage_job_limits(const struct runtime *rt, struct limit limits[LIMIT_COUNT
         if (given->have_soft && !limits[i].have_soft) {
             limits[i].have_soft = true;
             limits[i].soft = given->soft;
+        }
+        /* The two can be of different origin. The kernel takes no soft limit above the hard one. */
+        if (limits[i].have_soft && limits[i].have_hard &&
+            limit_above(limits[i].soft, limits[i].hard)) {
+            limits[i].soft = limits[i].hard;
         }
     }
 }

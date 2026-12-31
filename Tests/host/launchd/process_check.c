@@ -66,7 +66,7 @@ static void close_world(void)
 static void check_clean(void)
 {
     CHECK_INT(w.rt.clients.count, 0);
-    CHECK_INT(w.rt.private_counts.count, 0);
+    CHECK_INT(w.rt.usages.count, 0);
     CHECK_INT(w.rt.services_by_id.count, 0);
     CHECK_INT(w.rt.services_by_pid.count, 0);
     CHECK_INT(endpoint_count(w.rt.endpoints), 1);
@@ -363,7 +363,7 @@ static void test_client_exit(void)
     CHECK_INT(w.f.nwatches, 0);
     CHECK_INT(endpoint_count(w.rt.endpoints), 1);
     CHECK_INT(w.rt.services_by_id.count, 2);
-    CHECK_INT(w.rt.private_counts.count, 1);
+    CHECK_INT(w.rt.usages.count, 1);
     CHECK_INT(w.f.spawn_calls, 0);
     CHECK(fake_child_of(&w.f, running)->terminated && !fake_child_of(&w.f, running)->killed);
     CHECK(fake_child_of(&w.f, checked_in)->terminated);
@@ -720,7 +720,7 @@ static void test_failures(void)
                 CHECK_INT(w.rt.services_by_id.count, count);
                 CHECK_INT(w.rt.next_service_id, id);
                 CHECK_INT(w.rt.clients.count, existing);
-                CHECK_INT(w.rt.private_counts.count, existing);
+                CHECK_INT(w.rt.usages.count, existing);
                 CHECK_INT(w.f.nwatches, existing);
                 CHECK_INT(ask_bundle(alice, "com.new"), 0);
             }
@@ -788,7 +788,7 @@ static void test_dropped_privileges(void)
     CHECK(w.f.last_uid == 501 && w.f.last_gid == 20 && w.f.last_groups[0] == 20);
     CHECK_INT(w.f.last_client_token[1], 501);
     CHECK_INT(w.rt.clients.count, 1);
-    CHECK_INT(w.rt.private_counts.count, 2);
+    CHECK_INT(w.rt.usages.count, 2);
     close_world();
 }
 
@@ -1122,9 +1122,8 @@ static bool check_world(void)
             }
         }
     }
-    for (size_t i = 0; i < process_map_buckets(&w.rt.private_counts); i++) {
-        for (struct map_node *n = process_map_bucket(&w.rt.private_counts, i); n != NULL;
-             n = n->next) {
+    for (size_t i = 0; i < process_map_buckets(&w.rt.usages); i++) {
+        for (struct map_node *n = process_map_bucket(&w.rt.usages, i); n != NULL; n = n->next) {
             counted++;
         }
     }

@@ -1400,6 +1400,25 @@ void mach_control_attach(void *ctx,
     M.control_handler = handler;
 }
 
+/*
+ * The kernel gives a receiver the whole pages that out-of-line data lies in, so nothing
+ * else may be in them. MACH_MSG_PHYSICAL_COPY would clear the rest, but it waits for room
+ * in a map that all processes share.
+ */
+static void *whole_pages(const unsigned char *bytes, size_t length)
+{
+    size_t page = (size_t)getpagesize();
+    size_t size = (length + page - 1) / page * page;
+    void *pages = NULL;
+
+    if (size < length || posix_memalign(&pages, page, size != 0 ? size : page) != 0) {
+        return NULL;
+    }
+    memcpy(pages, bytes, length);
+    memset((unsigned char *)pages + length, 0, size - length);
+    return pages;
+}
+
 void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
     struct {
@@ -1408,6 +1427,7 @@ void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, s
         mach_msg_ool_descriptor_t payload;
     } out;
     mach_port_name_t remote = (mach_port_name_t)reply;
+    void *pages;
 
     (void)ctx;
     if (remote == MACH_PORT_NULL || remote == MACH_PORT_DEAD) {
@@ -1418,17 +1438,23 @@ void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, s
         (void)mach_port_deallocate(mach_task_self(), remote);
         return;
     }
+    pages = whole_pages(bytes, length);
+    if (pages == NULL) {
+        (void)mach_port_deallocate(mach_task_self(), remote);
+        return;
+    }
     memset(&out, 0, sizeof(out));
     out.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
     out.head.msgh_size = (mach_msg_size_t)sizeof(out);
     out.head.msgh_remote_port = remote;
     out.head.msgh_id = CONTROL_MESSAGE_ID;
     out.body.msgh_descriptor_count = 1;
-    out.payload.address = (void *)(uintptr_t)bytes;
+    out.payload.address = pages;
     out.payload.size = (mach_msg_size_t)length;
     out.payload.copy = MACH_MSG_VIRTUAL_COPY;
     out.payload.type = MACH_MSG_OOL_DESCRIPTOR;
     (void)send_reply(&out.head);
+    free(pages);
 }
 
 int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)

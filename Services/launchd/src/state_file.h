@@ -17,6 +17,8 @@
 
 struct state_files; /* openat, fstat, read, write, fsync, renameat, unlinkat: state_file.c */
 
+#define STATE_DIRECTORY_PATH "/private/var/db/com.apple.xpc.launchd"
+
 /*
  * directory is an open directory, name one component. The file must be a regular one of
  * root with one link, that group and others cannot write, of at most cap bytes: else
