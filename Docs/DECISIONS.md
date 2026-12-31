@@ -5881,6 +5881,13 @@ costs the client its own service and nobody else anything.
 What was checked is executed by path, because xnu starts programs by path only. So the check covers
 every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
 may be able to rename one. A bundle in a directory that any user can write is refused.
+A client that changed its ids may be a set-user-ID or set-group-ID program that a user linked into
+a bundle of their own, so for it everything has to belong to root.
+
+xpcproxy runs with the client's rights, so the client's user can stop it, and it then keeps the
+descriptor with which it reports to launchd. No more than 16 programs of one user are being set up at
+a time; the next ones wait, and only for that user. A deadline would also end a job that rightly
+waits for a FIFO.
 
 *Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
 every user, into process 1. Believing what the client says about the bundle would let any program
