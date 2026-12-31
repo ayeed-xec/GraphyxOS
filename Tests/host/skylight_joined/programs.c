@@ -114,8 +114,11 @@ ws_window_id program_window(struct program *p)
         uint32_t serial = 0;
         struct ws_message answer = {0};
         UNTIL(ws_client_state(p->client) == WS_CLIENT_READY);
-        CHECK(ws_client_request(p->client, WS_MSG_CREATE_WINDOW, 0, &serial) == WS_OK);
-        UNTIL(ws_client_take_reply(p->client, serial, &answer) || answer.type != 0);
+        const enum ws_status sent = ws_client_request(p->client, WS_MSG_CREATE_WINDOW, 0, &serial);
+        if (sent == WS_ERR_OFFLINE)
+            continue; // the server died just now, and the sending found it out
+        CHECK(sent == WS_OK);
+        UNTIL(ws_client_take_reply(p->client, serial, &answer));
         CHECK(answer.type == WS_MSG_REPLY);
         if (answer.u.reply.status == WS_OK)
             return answer.u.reply.value;

@@ -29,6 +29,7 @@ enum {
     ACKNOWLEDGE = 14,
     GET_ATTRIBUTE = 18,
 };
+#define SERVICE_INACTIVE 1u // kIOServiceInactiveState, of io_service_get_state
 #define MODES_MAX 256u
 #define REFRESH_UNKNOWN_MHZ 60000u
 
@@ -98,22 +99,15 @@ static kern_return_t attribute(const struct ws_device *device, uint64_t which)
     return call(device->server, GET_ATTRIBUTE, &which, 1, NULL, 0, &value);
 }
 
-// Both connections there are for one process. That of a server that died just now is still being
-// ended when the next one starts, and the driver is busy until it is.
-static mach_port_t connection_open(io_object_t service, uint32_t type)
+static kern_return_t connection_open(io_object_t service, uint32_t type, mach_port_t *out)
 {
-    kern_return_t result = kIOReturnExclusiveAccess;
-    for (int tries = 0; tries < 3 && result == kIOReturnExclusiveAccess; tries++) {
-        mach_port_t connection = MACH_PORT_NULL;
-        if (tries > 0)
-            io_service_wait_quiet(service, (mach_timespec_t){.tv_sec = 1});
-        if (io_service_open_extended(service, mach_task_self(), type, NDR_record, NULL, 0, &result,
-                                     &connection) != KERN_SUCCESS)
-            break;
-        if (result == KERN_SUCCESS)
-            return connection;
-    }
-    return MACH_PORT_NULL;
+    kern_return_t result = KERN_FAILURE;
+    mach_port_t connection = MACH_PORT_NULL;
+    const kern_return_t kr = io_service_open_extended(service, mach_task_self(), type, NDR_record,
+                                                      NULL, 0, &result, &connection);
+    if (kr == KERN_SUCCESS && result == KERN_SUCCESS)
+        *out = connection;
+    return kr != KERN_SUCCESS ? kr : result;
 }
 
 static void connection_close(mach_port_t connection)
@@ -211,29 +205,48 @@ mach_port_t ws_devices_port(const struct ws_devices *devices)
 
 bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
 {
-    static char interest[] = "IOGeneralInterest"; // kIOGeneralInterest
     *out = NULL;
-    for (;;) {
-        io_async_ref64_t reference = {0};
-        struct ws_device *device = calloc(1, sizeof *device);
-        if (device == NULL)
-            return false;
-        if (io_iterator_next(devices->arrivals, &device->service) != KERN_SUCCESS ||
-            device->service == MACH_PORT_NULL) {
-            free(device);
-            return true;
-        }
-        const io_object_t service = device->service;
-        device->port = port_create();
-        // The interest first, so that nothing that happens after the opening is missed.
-        if (device->port != MACH_PORT_NULL &&
-            io_service_add_interest_notification(service, interest, device->port, reference, 1,
-                                                 &device->interest) == KERN_SUCCESS &&
-            (device->server = connection_open(service, kIOFBServerConnectType)) != MACH_PORT_NULL &&
-            io_connect_set_notification_port(device->server, IOGRAPHICSTYPES_REV, device->port,
-                                             0) == KERN_SUCCESS) {
-            device->swap = connection_open(service, kIOFBSwapConnectType);
-            device->swaps = device->swap != MACH_PORT_NULL;
+    // All that can fail comes before one is taken off the list.
+    struct ws_device *device = calloc(1, sizeof *device);
+    if (device == NULL)
+        return false;
+    device->port = port_create();
+    if (device->port == MACH_PORT_NULL) {
+        free(device);
+        return false;
+    }
+    if (io_iterator_next(devices->arrivals, &device->service) != KERN_SUCCESS ||
+        device->service == MACH_PORT_NULL)
+        ws_device_close(device);
+    else
+        *out = device;
+    return true;
+}
+
+static bool passes(kern_return_t result)
+{
+    return result == kIOReturnExclusiveAccess || result == kIOReturnBusy ||
+           result == kIOReturnNoMemory || result == kIOReturnNoResources ||
+           result == KERN_RESOURCE_SHORTAGE || result == KERN_NO_SPACE;
+}
+
+enum ws_device_opening ws_device_open(struct ws_device *device)
+{
+    static char interest[] = "IOGeneralInterest"; // kIOGeneralInterest
+    const io_object_t service = device->service;
+    io_async_ref64_t reference = {0};
+    // The interest first, so that nothing that happens after the opening is missed.
+    if ((device->interest != MACH_PORT_NULL ||
+         io_service_add_interest_notification(service, interest, device->port, reference, 1,
+                                              &device->interest) == KERN_SUCCESS) &&
+        connection_open(service, kIOFBServerConnectType, &device->server) == KERN_SUCCESS &&
+        io_connect_set_notification_port(device->server, IOGRAPHICSTYPES_REV, device->port, 0) ==
+            KERN_SUCCESS) {
+        const kern_return_t result = connection_open(service, kIOFBSwapConnectType, &device->swap);
+        // A driver that has none says so for good. Without this difference a screen would be
+        // copied to for as long as the server runs.
+        if (!passes(result)) {
+            device->swaps = result == KERN_SUCCESS;
             attribute(device, kIOFBWSStartAttribute); // the family may wait for this after a wake
             // The family has no memory of the screen to give before somebody sets a mode. This one
             // stays as it is. Without a display it fails, and the mode set for the next one does
@@ -241,11 +254,17 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
             const uint64_t current[2] = {kIODisplayModeIDCurrent, 0};
             if (!device->swaps)
                 call(device->server, SET_MODE, current, 2, NULL, 0, NULL);
-            *out = device;
-            return true;
+            return WS_DEVICE_OPENED;
         }
-        ws_device_close(device);
     }
+    connection_close(device->server);
+    device->server = MACH_PORT_NULL;
+    uint64_t state = 0, busy_time = 0;
+    uint32_t busy = 0;
+    return io_service_get_state(service, &state, &busy, &busy_time) == KERN_SUCCESS &&
+                   (state & SERVICE_INACTIVE) == 0
+               ? WS_DEVICE_HELD
+               : WS_DEVICE_LOST;
 }
 
 // ---- pictures ----
@@ -269,7 +288,7 @@ static bool picture_swapped(struct ws_device *device, struct ws_device_picture *
 {
     struct IOFBSwapInfo info;
     if (device->swap == MACH_PORT_NULL)
-        device->swap = connection_open(device->service, kIOFBSwapConnectType);
+        connection_open(device->service, kIOFBSwapConnectType, &device->swap);
     if (call(device->swap, kIOFBSwapGetInfo, NULL, 0, &info, sizeof info, NULL) != KERN_SUCCESS ||
         info.version != 1 || info.bufferCount == 0 || info.bufferCount > kIOFBSwapMaxBuffers ||
         info.width == 0 || info.height == 0 || info.bitsPerPixel != 32 ||

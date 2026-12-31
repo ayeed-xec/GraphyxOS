@@ -20,7 +20,7 @@ void ws_port_displays_destroy(struct ws_port_displays *displays);
 // What the server is created with.
 struct ws_port_server_host ws_port_displays_host(struct ws_port_displays *displays);
 // Opens the displays there are and gives them to the server. false: no memory. No display is no
-// failure: one may come.
+// failure: one may come, or be given back by a server that is being ended.
 bool ws_port_displays_start(struct ws_port_displays *displays, struct ws_port_server *server);
 // After every ws_port_server_turn: does what must not be done within one, and asks for the next
 // refresh when somebody waits for it.

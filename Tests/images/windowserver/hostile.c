@@ -8,7 +8,10 @@
 #include <mach/mach_vm.h>
 #include <mach/mk_timer.h>
 #include <mach/notify.h>
+#include <mach/semaphore.h>
+#include <mach/task.h>
 #include <mach_debug/ipc_info.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -140,13 +143,13 @@ static mach_port_t memory_right(void *address, mach_vm_size_t size)
 }
 
 // Whether the server maps such memory, or refuses the surface.
-static void surface_offer(mach_port_t connection, mach_port_t port, mach_port_t right,
-                          uint32_t serial, bool taken)
+static void surface_offer_of(mach_port_t connection, mach_port_t port, mach_port_t right,
+                             uint32_t serial, uint32_t side, bool taken)
 {
     uint8_t bytes[128];
     struct ws_message message = {.type = WS_MSG_ADD_SURFACE, .serial = serial};
-    message.u.add_surface =
-        (struct ws_surface_info){.surface = serial, .width = 8, .height = 8, .row_bytes = 32};
+    message.u.add_surface = (struct ws_surface_info){
+        .surface = serial, .width = side, .height = side, .row_bytes = side * 4};
     size_t length = ws_wire_encode(&message, bytes, sizeof bytes);
     ws_port_write(&out, connection, bytes, length, right);
     CHECK(send(&out.header, 5000) == MACH_MSG_SUCCESS);
@@ -166,6 +169,58 @@ static void surface_offer(mach_port_t connection, mach_port_t port, mach_port_t 
         CHECK((answer.u.reply.status == WS_OK) == taken);
         return;
     }
+}
+
+static void surface_offer(mach_port_t connection, mach_port_t port, mach_port_t right,
+                          uint32_t serial, bool taken)
+{
+    surface_offer_of(connection, port, right, serial, 8, taken);
+}
+
+// Memory of as many pieces as it has pages. Every piece would be an entry in the server's map, and
+// the time to make, to look at and to end them all would be taken from every other program.
+static uint32_t pieces(mach_port_t connection, mach_port_t port, uint32_t serial)
+{
+    enum { SIDE = 4096, OFFERS = 5 };
+    const mach_port_t self = mach_task_self();
+    const mach_vm_size_t size = (mach_vm_size_t)SIDE * SIDE * 4;
+    uint64_t whole = 0, broken = 0, made = 0;
+    for (int i = 0; i < OFFERS; i++) {
+        struct ws_port_memory *memory = ws_port_memory_create(size);
+        mach_port_t right = ws_port_memory_right(memory);
+        CHECK(mach_port_mod_refs(self, right, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS);
+        const uint64_t start = ws_port_now();
+        surface_offer_of(connection, port, right, serial++, SIDE, true);
+        whole += ws_port_now() - start;
+        ws_port_memory_release(memory);
+    }
+    mach_vm_address_t address = 0;
+    CHECK(mach_vm_allocate(self, &address, size, VM_FLAGS_ANYWHERE) == KERN_SUCCESS);
+    for (mach_vm_size_t at = 0; at < size; at += 2 * vm_page_size)
+        CHECK(mach_vm_protect(self, address + at, vm_page_size, FALSE, VM_PROT_READ) ==
+              KERN_SUCCESS);
+    for (int i = 0; i < OFFERS; i++) {
+        memory_object_size_t length = size;
+        mach_port_t right = MACH_PORT_NULL;
+        const uint64_t begun = ws_port_now();
+        CHECK(mach_make_memory_entry_64(self, &length, address, MAP_MEM_VM_SHARE | VM_PROT_READ,
+                                        &right, MACH_PORT_NULL) == KERN_SUCCESS &&
+              length == size);
+        const uint64_t start = ws_port_now();
+        made += start - begun;
+        surface_offer_of(connection, port, right, serial++, SIDE, false);
+        broken += ws_port_now() - start;
+    }
+    mach_vm_deallocate(self, address, size);
+    printf(
+        "windowserver: 64 MiB are taken in %llu us; of %llu pieces they are made in %llu us, and "
+        "refused in %llu\n",
+        (unsigned long long)whole / OFFERS / 1000, (unsigned long long)(size / vm_page_size),
+        (unsigned long long)made / OFFERS / 1000, (unsigned long long)broken / OFFERS / 1000);
+    // The kernel frees the pieces when the server lets go of the right. That must cost the one who
+    // makes them more than the server.
+    CHECK(broken < made);
+    return serial;
 }
 
 static void surfaces(void)
@@ -206,6 +261,7 @@ static void surfaces(void)
     mach_port_t clock = MACH_PORT_NULL;
     CHECK(host_get_clock_service(mach_host_self(), SYSTEM_CLOCK, &clock) == KERN_SUCCESS);
     surface_offer(connection, port, clock, serial++, false);
+    pieces(connection, port, serial);
     ws_port_release(connection);
     queue_end(port);
 }
@@ -314,6 +370,10 @@ int hostile_main(void)
     refused(mach_thread_self(), MACH_MSG_TYPE_COPY_SEND);
     mach_port_t timer = mk_timer_create();
     refused(timer, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    refused(timer, MACH_MSG_TYPE_MAKE_SEND);
+    semaphore_t semaphore = MACH_PORT_NULL;
+    CHECK(semaphore_create(self, &semaphore, SYNC_POLICY_FIFO, 0) == KERN_SUCCESS);
+    refused(semaphore, MACH_MSG_TYPE_COPY_SEND);
     refused(role.service, MACH_MSG_TYPE_COPY_SEND);
     refused(role.control, MACH_MSG_TYPE_COPY_SEND);
     refused(MACH_PORT_NULL, MACH_MSG_TYPE_COPY_SEND);
@@ -324,6 +384,7 @@ int hostile_main(void)
     CHECK(state_ask(role.control, &state, 10000) && state.connections == 0);
     queue_end(once);
     mk_timer_destroy(timer);
+    semaphore_destroy(self, semaphore);
 
     mach_port_t port = receive_right();
     connect_with(port, MACH_MSG_TYPE_MAKE_SEND, WS_PORT_VERSION + 7);

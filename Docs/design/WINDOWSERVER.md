@@ -21,8 +21,9 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_composite.c` | written; 60,000 random scenes match a slow reference; suite `skylight_composite` |
 | `ws_scene.c`, `ws_router.c`, `ws_pacer.c`, `ws_shadow.c`, `ws_hid.c`, `ws_wire.c` | written; a suite each under `Tests/host/skylight_*` |
 | `ws_client.c`, `ws_server.c`, `ws_screen.c` | written; suites `skylight_client`, `skylight_server`, and `skylight_joined` for both |
-| the transport | designed in [WINDOWSERVER-TRANSPORT.md](WINDOWSERVER-TRANSPORT.md) |
-| the display, the services | not written (step 4) |
+| the transport | written, and runs in GRAPHYX; [WINDOWSERVER-TRANSPORT.md](WINDOWSERVER-TRANSPORT.md), suite `skylight_transport`, boot test `smoke-windowserver.sh` |
+| the display | written, and runs in GRAPHYX; same document, suites `skylight_swap` and `skylight_displays`, boot test `smoke-windowserver-display.sh` |
+| the services | not written (step 4) |
 
 GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers
 (ADR-610 to ADR-616). It has no IOSurface, no HID driver and no CoreAnimation yet. So the server is

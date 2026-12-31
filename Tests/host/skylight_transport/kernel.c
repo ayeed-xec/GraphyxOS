@@ -37,6 +37,7 @@ struct memory {
     int file;
     bool external;
     bool purgeable;
+    bool pieces;
 };
 
 struct port {
@@ -1113,6 +1114,13 @@ kern_return_t mach_make_memory_entry_64(mach_port_t task, memory_object_size_t *
         abort();
     if (fails())
         return KERN_RESOURCE_SHORTAGE;
+    if (permission == (MAP_MEM_ONLY | MAP_MEM_NOOP)) { // only a question
+        const struct name *asked = name_find(parent, MACH_PORT_TYPE_SEND);
+        if (asked == NULL || asked->port->memory == NULL)
+            return misuse("a question about what is no memory", KERN_INVALID_ARGUMENT);
+        *entry = MACH_PORT_NULL;
+        return asked->port->memory->pieces ? KERN_INVALID_ARGUMENT : KERN_SUCCESS;
+    }
     if ((permission & MAP_MEM_NAMED_CREATE) != 0) {
         *size = mach_vm_round_page(*size);
         *entry = entry_new(memory_make(*size), permission & 3);
@@ -1140,6 +1148,8 @@ kern_return_t mach_vm_map(mach_port_t task, mach_vm_address_t *address, mach_vm_
     if (entry == NULL || entry->port->memory == NULL)
         return misuse("a mapping of what is no memory", KERN_INVALID_ARGUMENT);
     struct memory *memory = entry->port->memory;
+    if (memory->pieces)
+        misuse("a mapping that takes as long as its maker likes", KERN_INVALID_ARGUMENT);
     if (size == 0 || size > memory->size)
         return KERN_INVALID_ARGUMENT;
     if ((protection & ~entry->port->protection) != 0)
@@ -1390,6 +1400,13 @@ mach_port_t memory_new(size_t size, bool file, bool purgeable)
     struct memory *memory = memory_make(mach_vm_round_page(size));
     memory->external = file;
     memory->purgeable = purgeable;
+    return entry_new(memory, VM_PROT_READ);
+}
+
+mach_port_t memory_new_in_pieces(size_t size)
+{
+    struct memory *memory = memory_make(mach_vm_round_page(size));
+    memory->pieces = true;
     return entry_new(memory, VM_PROT_READ);
 }
 

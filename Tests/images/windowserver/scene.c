@@ -19,7 +19,7 @@ struct ws_rect scene_size(void)
     P[0].display.id = 0;
     UNTIL(ws_client_state(P[0].client) == WS_CLIENT_READY);
     CHECK(ws_client_request(P[0].client, WS_MSG_LIST_DISPLAYS, 0, &serial) == WS_OK);
-    UNTIL(ws_client_take_reply(P[0].client, serial, &answer) || answer.type != 0);
+    UNTIL(ws_client_take_reply(P[0].client, serial, &answer));
     CHECK(answer.u.reply.status == WS_OK && answer.u.reply.value <= 1);
     if (answer.u.reply.value == 1)
         UNTIL(P[0].display.id != 0);

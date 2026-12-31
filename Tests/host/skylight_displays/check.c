@@ -13,7 +13,8 @@
 #include "ws_port_device.h"
 #include "ws_port_displays.h"
 
-#define DEVICES 4u
+#define DEVICES (WS_DISPLAYS_MAX + 2)
+#define DEVICES_RANDOM 4u
 #define SIDE 96u // of the largest picture
 #define WINDOWS 5u
 
@@ -25,8 +26,8 @@ struct held {                     // one buffer
 };
 
 struct ws_device {
-    bool there, opened, on, broken; // broken: every frame fails
-    bool copies;                    // it has one buffer, and a frame is on the screen at once
+    bool there, taken, opened, on, broken; // taken: by ws_devices_next; broken: every frame fails
+    bool copies; // it has one buffer, and a frame is on the screen at once
     uint32_t width, height, refresh_mhz;
     uint32_t next_width, next_height; // of the display that was plugged in
     struct ws_device_picture picture; // that the program was given
@@ -35,9 +36,12 @@ struct ws_device {
     int way;    // the buffer on its way, or -1
     int glass;  // the one that is seen, or -1
     uint64_t number;
+    unsigned shut;   // so many times it is not opened
+    bool lost;       // it cannot be opened any more
     unsigned busy;   // so many presents find no room
     unsigned refuse; // so many pictures have no memory
     unsigned acknowledged;
+    unsigned tries; // to open it
     uint64_t presents;
     unsigned pictures; // that were asked for
 };
@@ -51,7 +55,8 @@ static struct {
         void *context;
     } sources[32];
     size_t source_count;
-    uint64_t timer; // 0: not armed
+    unsigned refuse_sources; // so many have no memory
+    uint64_t timer;          // 0: not armed
     unsigned timers;
     struct {
         uint32_t color;
@@ -99,6 +104,10 @@ bool ws_port_server_add_source(struct ws_port_server *server, mach_port_t port,
 {
     CHECK(server == SERVER);
     CHECK(kind == WS_PORT_SOURCE_DISPLAY);
+    if (T.refuse_sources > 0) {
+        T.refuse_sources--;
+        return false;
+    }
     T.sources[T.source_count].port = port;
     T.sources[T.source_count].ready = ready;
     T.sources[T.source_count++].context = context;
@@ -152,14 +161,27 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
 {
     (void)devices;
     for (size_t i = 0; i < DEVICES; i++) {
-        if (T.devices[i].there && !T.devices[i].opened) {
-            T.devices[i].opened = true;
+        if (T.devices[i].there && !T.devices[i].taken) {
+            T.devices[i].taken = true;
             *out = &T.devices[i];
             return true;
         }
     }
     *out = NULL;
     return true;
+}
+enum ws_device_opening ws_device_open(struct ws_device *device)
+{
+    CHECK(device->taken && !device->opened);
+    device->tries++;
+    if (device->lost)
+        return WS_DEVICE_LOST;
+    if (device->shut > 0) {
+        device->shut--;
+        return WS_DEVICE_HELD;
+    }
+    device->opened = true;
+    return WS_DEVICE_OPENED;
 }
 mach_port_t ws_device_port(const struct ws_device *device)
 {
@@ -177,13 +199,13 @@ static void buffers_drop(struct ws_device *device)
 }
 void ws_device_close(struct ws_device *device)
 {
-    CHECK(device->opened);
+    CHECK(device->taken);
     buffers_drop(device);
-    device->opened = device->there = false;
+    device->taken = device->opened = device->there = false;
 }
 enum ws_device_state ws_device_picture(struct ws_device *device, struct ws_device_picture *out)
 {
-    CHECK(T.open == 0);
+    CHECK(T.open == 0 && device->opened);
     device->pictures++;
     // The mode that is on is set again: the same buffers, and one of them is still seen.
     const bool same = device->picture.count == WS_SWAP_BUFFERS_MAX &&
@@ -278,12 +300,12 @@ struct ws_device_event ws_device_read(const struct ws_device *device,
 }
 void ws_device_acknowledge(struct ws_device *device, uint64_t number)
 {
-    CHECK(number == 77);
+    CHECK(number == 77 && device->opened);
     device->acknowledged++;
 }
 void ws_device_plugged(struct ws_device *device)
 {
-    CHECK(T.open == 0);
+    CHECK(T.open == 0 && device->opened);
     device->on = device->next_width != 0;
     if (device->on) {
         device->width = device->next_width;
@@ -699,6 +721,78 @@ static void t_sleep(void)
     stop();
 }
 
+// The server before this one is not ended yet, and has the framebuffer: it is opened as soon as it
+// can be. Nobody tells of it.
+static void t_held(void)
+{
+    for (unsigned held = 0; held < 12; held++) {
+        CHECK(start());
+        windows_add();
+        rest();
+        struct ws_device *d = &T.devices[0];
+        device_add(0, 64, 48, false);
+        d->shut = held;
+        T.refuse_sources = held % 3 == 2; // and memory is short as well
+        ws_port_displays_settle(T.displays);
+        device_add(1, 32, 40, false); // one that can be opened does not wait for it
+        ws_port_displays_settle(T.displays);
+        CHECK(T.devices[1].opened && d->opened == (held == 0));
+        if (held > 0) {
+            CHECK(!ws_port_displays_set_mode(T.displays, 1, 60, 40));
+            tell(d, WS_DEVICE_PLUG, 0);
+            tell(d, WS_DEVICE_SLEEP, 77);
+        }
+        const uint64_t from = M.now;
+        while (!d->opened && turn(true))
+            ;
+        // 10 ms, 20, 40 and so on until it is a second.
+        CHECK(M.now - from <= (held < 6 ? UINT64_C(700000000) : held * UINT64_C(1000000000)));
+        CHECK(held == 0 || M.now - from >= 10000000);
+        rest();
+        CHECK(ws_port_displays_count(T.displays) == 2 && d->tries == held + 1);
+        stop();
+    }
+}
+
+// One that goes while it is waited for, told of or not.
+static void t_lost(bool told)
+{
+    CHECK(start());
+    windows_add();
+    device_add(0, 64, 48, false);
+    struct ws_device *d = &T.devices[0];
+    d->shut = 1000;
+    for (int i = 0; i < 5; i++)
+        CHECK(turn(true));
+    CHECK(d->taken && !d->opened);
+    if (told)
+        tell(d, WS_DEVICE_GONE, 0);
+    else
+        d->lost = true;
+    rest();
+    CHECK(!d->taken && T.source_count == 2);
+    stop();
+}
+
+// More than there is room for: the next one gets the place of one that goes.
+static void t_many(void)
+{
+    CHECK(start());
+    windows_add();
+    for (size_t i = 0; i < DEVICES; i++)
+        device_add(i, 24, 20, false);
+    rest();
+    CHECK(ws_port_displays_count(T.displays) == WS_DISPLAYS_MAX);
+    for (size_t i = 0; i < DEVICES - WS_DISPLAYS_MAX; i++) {
+        CHECK(!T.devices[WS_DISPLAYS_MAX + i].opened);
+        tell(&T.devices[i], WS_DEVICE_GONE, 0);
+        rest();
+        CHECK(T.devices[WS_DISPLAYS_MAX + i].opened);
+        CHECK(ws_port_displays_count(T.displays) == WS_DISPLAYS_MAX);
+    }
+    stop();
+}
+
 static uint32_t next_random(uint32_t *state)
 {
     *state ^= *state << 13;
@@ -713,18 +807,21 @@ static void t_random(uint32_t seed)
     windows_add();
     for (unsigned step = 0; step < 400; step++) {
         const uint32_t r = next_random(&seed);
-        struct ws_device *d = &T.devices[(r >> 6) % DEVICES];
+        struct ws_device *d = &T.devices[(r >> 6) % DEVICES_RANDOM];
         const uint32_t width = 20 + (r >> 8) % (SIDE - 20), height = 20 + (r >> 16) % (SIDE - 20);
         switch (r % 32) {
         case 0:
             // In their order, as `begin` counts on.
-            for (size_t i = 0; i < DEVICES; i++) {
-                if (!T.devices[i].there && !T.devices[i].opened) {
+            for (size_t i = 0; i < DEVICES_RANDOM; i++) {
+                if (!T.devices[i].there && !T.devices[i].taken) {
                     bool last = true;
-                    for (size_t k = i; k < DEVICES; k++)
-                        last = last && !T.devices[k].opened;
-                    if (last)
+                    for (size_t k = i; k < DEVICES_RANDOM; k++)
+                        last = last && !T.devices[k].taken;
+                    if (last) {
                         device_add(i, width, height, (r >> 24) % 4 == 0);
+                        T.devices[i].shut = (r >> 27) % 4;
+                        T.refuse_sources = (r >> 29) % 2;
+                    }
                     break;
                 }
             }
@@ -734,7 +831,7 @@ static void t_random(uint32_t seed)
                 device_plug(d, (r >> 24) % 4 == 0 ? 0 : width, height);
             break;
         case 2:
-            if (d->opened && (r >> 24) % 4 == 0)
+            if (d->taken && (r >> 24) % 4 == 0)
                 tell(d, WS_DEVICE_GONE, 0);
             break;
         case 3:
@@ -777,7 +874,7 @@ static void t_random(uint32_t seed)
             break;
         }
     }
-    for (size_t i = 0; i < DEVICES; i++) {
+    for (size_t i = 0; i < DEVICES_RANDOM; i++) {
         if (T.devices[i].opened)
             tell(&T.devices[i], WS_DEVICE_WAKE, 77);
         T.devices[i].busy = T.devices[i].refuse = 0;
@@ -820,6 +917,10 @@ int main(void)
     t_changes();
     t_modes();
     t_sleep();
+    t_held();
+    t_lost(true);
+    t_lost(false);
+    t_many();
     t_no_memory();
     for (uint32_t seed = 1; seed <= 400; seed++)
         t_random(seed * 2654435761u);

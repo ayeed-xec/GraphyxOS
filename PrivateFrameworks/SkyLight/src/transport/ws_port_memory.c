@@ -96,30 +96,34 @@ mach_vm_size_t ws_port_mapping_size(uint64_t size)
     return size > UINT64_MAX - vm_page_size ? 0 : mach_vm_round_page(size);
 }
 
+// An entry can also stand for a range of a map (MAP_MEM_VM_SHARE), of as many pieces as its maker
+// likes. Each would be a piece of the server's map, and the time for them is everybody's. So the
+// kernel is asked before anything is mapped: this changes nothing, and is refused for such a range.
+static bool is_one_object(mach_port_t entry)
+{
+    memory_object_size_t size = 0;
+    mach_port_t none = MACH_PORT_NULL;
+    return mach_make_memory_entry_64(mach_task_self(), &size, 0, MAP_MEM_ONLY | MAP_MEM_NOOP, &none,
+                                     entry) == KERN_SUCCESS;
+}
+
 // Nothing that the program does later can make a read of this memory fail: it is all there, the
-// kernel's own, and cannot be emptied. Memory that is none of these two cannot become one.
+// kernel's own, and cannot be emptied. Memory that is none of these two cannot become one. One
+// object is one region.
 static bool mapping_lasts(const struct ws_port_mapping *mapping)
 {
-    mach_vm_address_t at = mapping->address;
-    const mach_vm_address_t end = mapping->address + mapping->size;
-    while (at < end) {
-        mach_vm_address_t start = at;
-        mach_vm_size_t size = 0;
-        natural_t depth = 0;
-        vm_region_submap_short_info_data_64_t info;
-        mach_msg_type_number_t count = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
-        if (mach_vm_region_recurse(mach_task_self(), &start, &size, &depth,
-                                   (vm_region_recurse_info_t)&info, &count) != KERN_SUCCESS ||
-            start > at || size == 0 || info.is_submap || info.external_pager ||
-            (info.protection & VM_PROT_READ) == 0)
-            return false;
-        int state = 0;
-        if (mach_vm_purgable_control(mach_task_self(), at, VM_PURGABLE_GET_STATE, &state) !=
-            KERN_INVALID_ARGUMENT)
-            return false;
-        at = start + size;
-    }
-    return true;
+    mach_vm_address_t start = mapping->address;
+    mach_vm_size_t size = 0;
+    natural_t depth = 0;
+    vm_region_submap_short_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
+    int state = 0;
+    return mach_vm_region_recurse(mach_task_self(), &start, &size, &depth,
+                                  (vm_region_recurse_info_t)&info, &count) == KERN_SUCCESS &&
+           start <= mapping->address && size >= mapping->address - start + mapping->size &&
+           !info.is_submap && !info.external_pager && (info.protection & VM_PROT_READ) != 0 &&
+           mach_vm_purgable_control(mach_task_self(), mapping->address, VM_PURGABLE_GET_STATE,
+                                    &state) == KERN_INVALID_ARGUMENT;
 }
 
 bool ws_port_map(mach_port_t right, uint64_t size, struct ws_port_mapping *out)
@@ -128,7 +132,7 @@ bool ws_port_map(mach_port_t right, uint64_t size, struct ws_port_mapping *out)
     mach_vm_address_t hidden = 0;
     if (!MACH_PORT_VALID(right) ||
         mach_port_kobject(mach_task_self(), right, &object, &hidden) != KERN_SUCCESS ||
-        object != IPC_OTYPE_NAMED_ENTRY)
+        object != IPC_OTYPE_NAMED_ENTRY || !is_one_object(right))
         return false;
     struct ws_port_mapping mapping = {.size = ws_port_mapping_size(size)};
     // The kernel compares `size` with the entry's.
