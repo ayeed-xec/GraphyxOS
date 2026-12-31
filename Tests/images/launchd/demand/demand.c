@@ -379,6 +379,10 @@ static void test_sockets(void)
     say("a socket waits for its job, outlives it, and starts it again: pids %ld %ld", first,
         second);
     unload("echo");
+    /* Its helper removes the path; launchctl does not wait for that. */
+    for (int tries = 0; tries < WAIT_SECONDS * 20 && lstat(path, &st) == 0; tries++) {
+        usleep(50000);
+    }
     check(lstat(path, &st) != 0 && errno == ENOENT, "the socket is left behind");
 }
 

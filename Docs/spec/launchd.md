@@ -1091,7 +1091,8 @@ without it when something else asks for the job; `launch_activate_socket` then s
   file. So nobody connects before the rights are right, and `getsockname` shows the random name.
   `SockPathOwner` and `SockPathGroup` are for the system domain; then the socket is made in a private
   directory of mode 0700 beside the path, which is removed again. No other directory is ever made.
-- When the job is unloaded, the path is removed if it still is the same socket.
+- When the job is unloaded, the path is removed if it still is the same socket. The helper does it
+  just after the answer to `bootout`; sockets that are loaded meanwhile are made after that.
 - Limits: 64 descriptors for a job, 256 for a user, 4096 in all.
 
 launchd keeps every descriptor until the job is unloaded, so nothing is lost when a process ends. It
