@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CCCryptorGCMFinal() took only -1 for an error. corecrypto's number for a wrong argument
+# is -7, so a tag length above 16 gave kCCSuccess and no tag. Every failure is an error now,
+# except the one meant: decrypting, the caller compares the tag. What macOS answers is R154.
+--- a/lib/CommonCryptorGCM.c
++++ b/lib/CommonCryptorGCM.c
+@@ -170,12 +170,12 @@
+     decl_cryptor();
+     if(tagOut == NULL || tagLength == NULL)  return kCCParamError;
+     int rc = ccgcm_finalize(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, *tagLength, (void *) tagOut);
+-    if(rc == -1)
++    if(rc != CCERR_OK && rc != CCERR_INTEGRITY)
+         return kCCUnspecifiedError;
+     else
+-        return kCCSuccess; //this includes 0 and any error message other than -1
++        return kCCSuccess;
+ 
+-   // ccgcm_finalize() returns CCMODE_INTEGRITY_FAILURE (-3) if the expected tag is not coppied to the buffer. but that doesn't mean there is an error
++   // ccgcm_finalize() returns CCERR_INTEGRITY if the expected tag is not copied to the buffer. but that doesn't mean there is an error
+ }
+ 
+ //replaces CCCryptorGCMFinal()

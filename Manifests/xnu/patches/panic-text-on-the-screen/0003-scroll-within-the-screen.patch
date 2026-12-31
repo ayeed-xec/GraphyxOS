@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The console scrolls a line of pixels at a time, and copied four times as
+#      much: the difference of two byte addresses was taken for one of 32-bit
+#      numbers. Up, it read three lines past the end of the screen. Down, it
+#      also wrote there, because the address of the copy is its end. The console
+#      scrolls this way only without its own buffers, as in a panic. Then the
+#      screen of a driver that ends with a page made the panic fault (ADR-615).
+# fate: delete when Apple's xnu copies one line.
+--- a/osfmk/console/video_scroll.c
++++ b/osfmk/console/video_scroll.c
+@@ -32,7 +32,7 @@
+ void
+ video_scroll_up(void * start, void * end, void * dest)
+ {
+-	bcopy(start, dest, ((char *)end - (char *)start) << 2);
++	bcopy(start, dest, (char *)end - (char *)start);
+ }
+ 
+ void
+@@ -40,5 +40,7 @@
+     void * end,                      /* LOW addr */
+     void * dest)                     /* HIGH addr */
+ {
+-	bcopy(end, dest, ((char *)start - (char *)end) << 2);
++	size_t length = (char *)start - (char *)end;
++
++	bcopy(end, (char *)dest - length, length);
+ }

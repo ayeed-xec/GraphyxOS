@@ -379,6 +379,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < (int)ADT_SEED_LENGTH; i++)
         seed[i] = (uint8_t)i;
     check(adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 1) == 0, "the Apple tree builds");
+    check(adt_panic_region(&dt, root, chosen, 0xbc700000ull) == 0, "the panic region fits in");
     uint32_t tree_size = dt_size(&dt);
     uint8_t *tree = calloc(1, tree_size);
     check(tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size, "the Apple tree flattens");
@@ -404,6 +405,14 @@ int main(int argc, char **argv)
               prop_is_u64s(n, "interrupt-masked", &masked, 1) &&
               prop_is_u64s(n, "interrupt-masked-b", &masked, 1),
           "/machine-timeouts has xnu's limits as times, not as ticks of 24 MHz (machine.c)");
+
+    n = adt_path(tree, end, "chosen");
+    check(n != NULL && prop_is_u32(n, "embedded-panic-log-size", 0x80000),
+          "/chosen embedded-panic-log-size is 512 KiB");
+    n = adt_path(tree, end, "pram");
+    const uint64_t pram[2] = {0xbc700000ull, 0x80000ull};
+    check(n != NULL && prop_is_u64s(n, "reg", pram, 2),
+          "/pram reg is the panic region (PE_init_panicheader)");
 
     n = adt_path(tree, end, "cpus/cpu0");
     check(n != NULL && prop_is_string(n, "device_type", "cpu") &&

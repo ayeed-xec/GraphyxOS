@@ -25,7 +25,8 @@ struct ws_window {
     uint32_t flags;        // enum ws_window_flags
     bool on_screen;        // ordered in; says nothing of being covered
     bool was_on_screen;    // ordered in at least once
-    bool visible;          // on screen and some point of it on a display and uncovered
+    bool visible;          // on screen and some point of it on a display and uncovered, at the
+                           // last ws_scene_update_visibility
     uint32_t surface;      // the client's number for it; 0 when it has no contents
     uint32_t surface_width;
     uint32_t surface_height;
@@ -40,7 +41,7 @@ void ws_scene_destroy(struct ws_scene *scene);
 // The areas of all displays in global points. Copies the array. WS_ERR_INVALID for an empty
 // one or one that fails ws_rect_valid, WS_ERR_LIMIT past WS_DISPLAYS_MAX; none at all is
 // allowed. Makes all of every display dirty, also when nothing differs, and forgets damage
-// elsewhere. Visibility follows at once.
+// elsewhere.
 enum ws_status ws_scene_set_displays(struct ws_scene *scene, const struct ws_rect *displays,
                                      size_t count);
 
@@ -79,15 +80,21 @@ enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id clie
 //     Damage outside the surface or with a negative side (compare in 64 bits), or a surface
 //     with a zero side, is WS_ERR_INVALID; so is surface 0 with anything else not 0;
 //   - unknown flags and bounds that fail ws_rect_valid are WS_ERR_INVALID.
-// After any successful call `visible` is already right in ws_scene_find.
 enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const struct ws_op *ops,
                               size_t count, size_t *failed);
 
 // The client is gone: all its windows go, and its reports not yet taken. None of its
 // surfaces is reported; the caller unmaps them all. Cannot fail: when there is no memory for
-// damage, all of every display becomes dirty, which needs none; when there is none for
-// cover, every window on screen and on a display counts as visible until the next change.
+// damage, all of every display becomes dirty, which needs none.
 void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client);
+
+// Brings `visible` up to date. It looks at every window on screen, whoever has it, so it is for
+// once a frame and not for every change: a client must not pay for what another one shows. Does
+// nothing when nothing changed. A window is covered only by on-screen windows in front of it that
+// are WS_WINDOW_OPAQUE, have alpha 1 and have contents; the answer is exact, and takes time as
+// ws_cover.h says. On WS_ERR_NO_MEMORY nothing has changed, and the next call tries again; it needs
+// no memory when no window or no display is there.
+enum ws_status ws_scene_update_visibility(struct ws_scene *scene);
 
 // Valid until the next call that changes the scene. NULL when there is none.
 const struct ws_window *ws_scene_find(const struct ws_scene *scene, ws_window_id id);
@@ -113,13 +120,10 @@ enum ws_status ws_scene_take_damage(struct ws_scene *scene, struct ws_region *ou
 
 // Windows whose `visible` is not what was last reported, one a call; a new window counts as
 // reported not visible, and one that changed and changed back is not reported. Those on
-// screen come first, front to back, then the others by number. A window that a client
-// destroyed is not reported. A window is covered only by on-screen windows in front of it
-// that are WS_WINDOW_OPAQUE, have alpha 1 and have contents. When what is uncovered falls
-// into more than 1024 rectangles, windows further back cover nothing: a window may then be
-// called visible that is not, but never the reverse. Allocates nothing. Draining to the end
-// costs time linear in the number of windows and reports: each call resumes where the last
-// one stopped, through an index by window number that commits build.
+// screen come first, front to back, then the others in no order to rely on. A window that a client
+// destroyed is not reported. It says what the last ws_scene_update_visibility found, and allocates
+// nothing. A successful ws_scene_apply ends the reports; the next update has them again. Draining
+// to the end takes time linear in the number of reports, also when windows were made since.
 bool ws_scene_next_visibility(struct ws_scene *scene, ws_window_id *window, bool *visible);
 
 // Surfaces that stopped being any window's contents, one a call, in the order they were let

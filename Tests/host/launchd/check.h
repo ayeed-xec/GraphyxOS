@@ -29,11 +29,13 @@ extern int failures;
         }                                                                                          \
     } while (0)
 
+void run_map_tests(void);
 void run_plist_tests(void);
 void run_definition_tests(void);
 void run_state_tests(void);
 void run_runtime_tests(void);
 void run_jobwire_tests(void);
 void run_endpoint_tests(void);
+void run_process_tests(void);
 
 #endif

@@ -6,6 +6,7 @@
  * Nothing here allocates: a caller supplies its own context.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccchacha_compat.h>
 
 #include <corecrypto/ccmem.h>
@@ -22,7 +23,7 @@ static int chacha_init(const struct ccchacha20poly1305_info *info, ccchacha20pol
 {
     (void)info;
     if (ctx == NULL || key == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     return ccchacha20poly1305_encrypt_mode()->setkey(ccchacha20poly1305_encrypt_mode(), ctx,
                                                      CCCHACHA20POLY1305_KEY_SIZE, key);
@@ -31,8 +32,11 @@ static int chacha_init(const struct ccchacha20poly1305_info *info, ccchacha20pol
 static int chacha_reset(const struct ccchacha20poly1305_info *info, ccchacha20poly1305_ctx *ctx)
 {
     (void)info;
-    if (ctx == NULL || (ctx->flags & CCCHACHA20POLY1305_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20POLY1305_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     /* The key schedule lives in ctx->chacha; keep it and drop the message. */
     ctx->aad_len = 0;
@@ -49,7 +53,7 @@ static int chacha_setnonce(const struct ccchacha20poly1305_info *info, ccchacha2
 {
     (void)info;
     if (ctx == NULL || nonce == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     return ccchacha20poly1305_encrypt_mode()->set_iv(ccchacha20poly1305_encrypt_mode(), ctx, nonce);
 }
@@ -61,7 +65,7 @@ static int chacha_incnonce(const struct ccchacha20poly1305_info *info, ccchacha2
 
     (void)info;
     if (ctx == NULL || nonce == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     /* 96-bit little-endian increment, the representation Apple's helper
      * uses.  Carry stops at the first byte that does not wrap. */
@@ -114,12 +118,12 @@ static int chacha_verify(const struct ccchacha20poly1305_info *info, ccchacha20p
 
     (void)info;
     if (ctx == NULL || tag == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     rc = ccchacha20poly1305_decrypt_mode()->finalize(ccchacha20poly1305_decrypt_mode(), ctx,
                                                      sizeof(expected), expected);
     if (rc == 0) {
-        rc = (cc_cmp_safe(sizeof(expected), expected, tag) == 0) ? 0 : -1;
+        rc = (cc_cmp_safe(sizeof(expected), expected, tag) == 0) ? CCERR_OK : CCERR_INTEGRITY;
     }
     cc_clear(sizeof(expected), expected);
     return rc;

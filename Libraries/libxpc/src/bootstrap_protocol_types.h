@@ -9,4 +9,7 @@
 /* A service's name with its NUL (bootstrap_protocol.defs). */
 typedef char service_name_t[128];
 
+/* The absolute path of an XPC service's bundle with its NUL. */
+typedef char bundle_path_t[1024];
+
 #endif

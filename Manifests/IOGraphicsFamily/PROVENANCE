@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOGraphics.git
+* Tag: IOGraphics-600
+* Commit: 76285384ff0ce63965a21b8023bf6d7e447fcc19
+* Upstream URL: https://github.com/apple-oss-distributions/IOGraphics
+* Files vendored: the tree at the tag into Kernel/Extensions/IOGraphicsFamily, without
+  GMetric (GMetricTypes.h calls itself confidential and unpublished),
+  IOGraphicsFamily/AppleLogo.h and AppleLogo2X.h (Apple's logo), and tools, iogdiagnose and
+  IOBootFramebuffer, which nothing here needs (ADR-610 gives the reasons)
+* License: APSL-1.1 AND APSL-2.0 (APPLE_LICENSE is the Apple Public Source License 2.0; most
+  sources state APSL-1.1 or 2.0 themselves, and the seven that state none stand under
+  APPLE_LICENSE: ADR-610 lists them)
+* Local patches: Manifests/IOGraphicsFamily/patches (quilt-style, applied to a build copy
+  only)
+* Built from it: IOGraphicsFamily.kext and the headers it installs, by Kernel/families.sh
+  (ADR-610). IONDRVSupport is not built.

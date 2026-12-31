@@ -371,8 +371,8 @@ static void check_scale(uint32_t scale)
                 struct ws_rect display = {0, 0, 1, 1};
                 struct ws_region none = {NULL, 0, 0};
 
-                CHECK(ws_composite(&target, display, 1, out, count, &none, 0xff000000u, NULL) ==
-                      WS_OK);
+                CHECK(ws_composite(&target, display, 1, out, count, &none, 0xff000000u, NULL,
+                                   NULL) == WS_OK);
             }
         }
     }
@@ -434,7 +434,7 @@ static void check_compose(void)
     CHECK(n == WS_SHADOW_LAYERS);
     CHECK(ws_region_add(&damage, display) == WS_OK);
     CHECK(ws_composite(&target_image, display, COMPOSE_SCALE, layers, n + 1u, &damage, background,
-                       &stats) == WS_OK);
+                       &stats, NULL) == WS_OK);
     CHECK(stats.pixels_written > 0);
     CHECK(stats.pixels_blended > 0);
 
@@ -575,8 +575,8 @@ static int shadow_fuzz_input(const uint8_t *data, size_t size)
             struct ws_rect display = {0, 0, 1, 1};
             struct ws_region none = {NULL, 0, 0};
 
-            FZ_REQUIRE(ws_composite(&target, display, 1, layers, n, &none, 0xff000000u, NULL) ==
-                       WS_OK);
+            FZ_REQUIRE(ws_composite(&target, display, 1, layers, n, &none, 0xff000000u, NULL,
+                                    NULL) == WS_OK);
         }
     }
     ws_shadow_free(&shadow);

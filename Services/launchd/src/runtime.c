@@ -11,6 +11,8 @@
 #include "endpoint.h"
 #include "launchd.h"
 #include "platform.h"
+#include "process.h"
+#include "usage.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -18,79 +20,136 @@
 #include <string.h>
 #include <sys/wait.h>
 
-static struct timer *timer_for(struct runtime *rt, struct service *svc, bool create)
+/* Moves the service to the end of a queue of starts that wait, or out of any. */
+static void set_queue(struct service *svc, struct start_queue *queue)
 {
-    struct timer *t;
+    struct start_queue *old = svc->queue;
 
-    for (t = rt->timers; t != NULL; t = t->next) {
-        if (t->service == svc) {
-            return t;
-        }
+    if (queue == old) {
+        return;
     }
-    if (!create) {
-        return NULL;
+    if (svc->usage != NULL && svc->usage->next == svc) {
+        svc->usage->next = NULL;
     }
-    t = rt->mem.alloc(rt->mem.ctx, sizeof(*t));
-    if (t == NULL) {
-        log_message(&rt->log, LOG_ERROR, "%s: out of memory for timer", svc->def.label);
-        return NULL;
-    }
-    memset(t, 0, sizeof(*t));
-    t->service = svc;
-    t->next = rt->timers;
-    rt->timers = t;
-    return t;
-}
-
-static void free_service_timers(struct runtime *rt, struct service *svc)
-{
-    struct timer **link = &rt->timers;
-
-    while (*link != NULL) {
-        struct timer *t = *link;
-
-        if (t->service == svc) {
-            *link = t->next;
-            rt->mem.free(rt->mem.ctx, t);
+    if (old != NULL) {
+        if (svc->queue_previous != NULL) {
+            svc->queue_previous->queue_next = svc->queue_next;
         }
         else {
-            link = &t->next;
+            old->first = svc->queue_next;
         }
+        if (svc->queue_next != NULL) {
+            svc->queue_next->queue_previous = svc->queue_previous;
+        }
+        else {
+            old->last = svc->queue_previous;
+        }
+    }
+    svc->queue = queue;
+    svc->queue_next = NULL;
+    svc->queue_previous = NULL;
+    if (queue != NULL) {
+        svc->queue_previous = queue->last;
+        if (queue->last != NULL) {
+            queue->last->queue_next = svc;
+        }
+        else {
+            queue->first = svc;
+        }
+        queue->last = svc;
     }
 }
 
-void runtime_sync_timers(struct runtime *rt, struct service *svc)
+/* Where a start waits for what the whole system lacks. */
+static struct start_queue *start_queue_of(struct runtime *rt, const struct service *svc)
 {
-    struct timer *t = timer_for(rt, svc, false);
+    return svc->usage == NULL || svc->usage->uid == 0 ? &rt->deferred : &rt->deferred_users;
+}
+
+/*
+ * Lets the user's next start try again when there is room for it. It comes after every
+ * change of a service of that user, so a start that never happened passes its turn on.
+ */
+static void wake_user(struct runtime *rt, struct usage *usage)
+{
+    struct service *next = usage->waiting.first;
+
+    /* One at a time, so that they keep their order. */
+    if (next != NULL && usage->next == NULL && usage_may_start(usage)) {
+        next->user_deferred = false;
+        set_queue(next, start_queue_of(rt, next));
+        usage->next = next;
+    }
+}
+
+/* Brings the indexes, the timer and the deferred queue in line with the state. */
+static void sync_service(struct runtime *rt, struct service *svc)
+{
     uint64_t deadline = service_next_deadline(svc);
 
-    if (deadline == 0) {
-        if (t != NULL) {
-            t->armed = false;
+    if (svc->indexed_pid != svc->pid) {
+        if (svc->indexed_pid > 0) {
+            map_remove(&rt->services_by_pid, &svc->by_pid);
         }
-        return;
+        if (svc->pid > 0) {
+            map_insert(&rt->services_by_pid, &rt->mem, &svc->by_pid, (uint64_t)svc->pid);
+        }
+        svc->indexed_pid = svc->pid;
     }
-    if (t == NULL) {
-        t = timer_for(rt, svc, true);
+    if (deadline == 0) {
+        timer_disarm(&rt->timers, &svc->timer);
     }
-    if (t == NULL) {
-        return;
+    else {
+        svc->timer.event = svc->state == STATE_THROTTLED ? EV_THROTTLE_EXPIRED : EV_SIGTERM_TIMEOUT;
+        timer_arm(&rt->timers, &svc->timer, deadline);
     }
-    t->event = svc->state == STATE_THROTTLED ? EV_THROTTLE_EXPIRED : EV_SIGTERM_TIMEOUT;
-    t->deadline_ms = deadline;
-    t->armed = true;
+    if (svc->state != STATE_WAITING || !svc->spawn_deferred) {
+        set_queue(svc, NULL);
+    }
+    else {
+        set_queue(svc, svc->user_deferred ? &svc->usage->waiting : start_queue_of(rt, svc));
+    }
+    if (svc->usage != NULL) {
+        usage_update(svc);
+        wake_user(rt, svc->usage);
+    }
+}
+
+static void free_service(struct runtime *rt, struct service *svc)
+{
+    timer_disarm(&rt->timers, &svc->timer);
+    set_queue(svc, NULL);
+    if (svc->usage != NULL) {
+        struct usage *usage = svc->usage;
+        bool last = usage->services == 1;
+
+        usage_remove(rt, svc);
+        if (!last) {
+            wake_user(rt, usage);
+        }
+    }
+    if (svc->indexed_pid > 0) {
+        map_remove(&rt->services_by_pid, &svc->by_pid);
+    }
+    if (svc->id != 0) {
+        map_remove(&rt->services_by_id, &svc->by_id);
+        if (rt->endpoints != NULL) {
+            endpoint_remove_owner(rt->endpoints, svc->id);
+        }
+    }
+    if (process_owns(svc)) {
+        process_remove_service(rt, svc);
+    }
+    else {
+        domain_remove(svc->domain, &rt->mem, svc);
+    }
 }
 
 static struct service *find_pid(struct runtime *rt, pid_t pid)
 {
-    struct service *s;
-
-    for (s = rt->system.services; s != NULL; s = s->next) {
-        if (s->pid == pid && pid > 0) {
-            return s;
-        }
-    }
-    return NULL;
+    return pid > 0
+               ? MAP_ENTRY(map_first(&rt->services_by_pid, (uint64_t)pid), struct service, by_pid)
+               : NULL;
 }
 
 static void signal_job(struct runtime *rt, struct service *svc, int sig)
@@ -113,6 +172,13 @@ static bool service_privileged(const struct service *svc)
     return !svc->def.user_set || svc->def.uid == 0;
 }
 
+/* Its program runs: xpcproxy did all that the job asks for. */
+static void note_set_up(struct runtime *rt, struct service *svc)
+{
+    svc->set_up = true;
+    sync_service(rt, svc);
+}
+
 static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 {
     struct spawn_request req;
@@ -122,11 +188,19 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 
     memset(&a, 0, sizeof(a));
     a.now_ms = now_ms;
+    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_turn(svc)) {
+        svc->spawn_deferred = true;
+        svc->user_deferred = true;
+        return;
+    }
     error = spawn_request_build(rt->platform, &svc->def, &req);
     if (error != 0) {
         a.error = error;
         (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
+    }
+    if (process_owns(svc)) {
+        process_spawn_request(svc, &req);
     }
     error = rt->platform->spawn_job(rt->platform->ctx, &req, &pid);
     spawn_request_free(&rt->mem, &req);
@@ -147,6 +221,9 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
     a.pid = pid;
     (void)runtime_apply(rt, svc, EV_SPAWN_OK, &a);
+    if (rt->platform->next_set_up == NULL && svc->pid == pid) {
+        note_set_up(rt, svc);
+    }
     if (svc->id != 0 && rt->endpoints != NULL && svc->pid == pid &&
         (svc->state == STATE_RUNNING || svc->state == STATE_EXITING)) {
         int r = endpoint_add_child(rt->endpoints, svc->id, pid, service_privileged(svc));
@@ -184,47 +261,48 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
         do_spawn(rt, svc, arg->now_ms);
     }
     if ((actions & ACT_FREE) != 0) {
-        free_service_timers(rt, svc);
-        if (svc->id != 0 && rt->endpoints != NULL) {
-            endpoint_remove_owner(rt->endpoints, svc->id);
-        }
-        domain_remove(&rt->system, &rt->mem, svc);
+        free_service(rt, svc);
         return actions;
     }
-    runtime_sync_timers(rt, svc);
+    if (event == EV_SPAWN_FAIL && svc->refused) {
+        /* Final: the clients' send rights die with the names. */
+        endpoint_remove_owner(rt->endpoints, svc->id);
+    }
+    sync_service(rt, svc);
     return actions;
 }
 
+#define TIMER_TURN_BUDGET 256
+
 static void process_timers(struct runtime *rt, uint64_t now_ms)
 {
-    unsigned guard;
-
-    for (guard = 0; guard < MAX_PLIST_FILES * 2; guard++) {
-        struct timer *t;
-        struct service *svc;
-        enum event event;
+    for (unsigned n = 0; n < TIMER_TURN_BUDGET; n++) {
+        struct timer *t = rt->timers.first;
         struct event_arg a;
 
-        for (t = rt->timers; t != NULL; t = t->next) {
-            if (t->armed && t->deadline_ms <= now_ms) {
-                break;
-            }
-        }
-        if (t == NULL) {
+        if (t == NULL || t->deadline_ms > now_ms) {
             return;
         }
-        t->armed = false;
-        svc = t->service;
-        event = t->event;
+        timer_disarm(&rt->timers, t);
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
-        (void)runtime_apply(rt, svc, event, &a);
+        (void)runtime_apply(rt, MAP_ENTRY(t, struct service, timer), (enum event)t->event, &a);
     }
 }
 
 static void reap_children(struct runtime *rt, uint64_t now_ms)
 {
+    const struct platform *p = rt->platform;
+    pid_t ready = 0;
     unsigned guard;
+
+    while (p->next_set_up != NULL && p->next_set_up(p->ctx, &ready) > 0) {
+        struct service *svc = find_pid(rt, ready);
+
+        if (svc != NULL) {
+            note_set_up(rt, svc);
+        }
+    }
 
     for (guard = 0; guard < 4096; guard++) {
         pid_t pid = 0;
@@ -246,18 +324,18 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         if (rt->platform->spawn_failure != NULL) {
-            const char *step = NULL;
-            int setup_error = 0;
+            struct spawn_failure failure = {"unknown", 0, ""};
 
-            if (rt->platform->spawn_failure(rt->platform->ctx, pid, &step, &setup_error) > 0) {
+            if (rt->platform->spawn_failure(rt->platform->ctx, pid, &failure) > 0) {
                 svc = find_pid(rt, pid);
                 if (svc == NULL) {
                     log_message(&rt->log, LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
-                                (int)pid, step != NULL ? step : "unknown", setup_error);
+                                (int)pid, failure.step, failure.error);
                     continue;
                 }
-                a.error = setup_error;
-                a.spawn_step = step;
+                a.error = failure.error;
+                a.spawn_step = failure.step;
+                a.spawn_reason = failure.reason;
                 (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
                 continue;
             }
@@ -281,6 +359,7 @@ static void stop_all(struct runtime *rt, uint64_t now_ms)
 {
     struct service *s = rt->system.services;
 
+    process_close_all(rt, now_ms);
     while (s != NULL) {
         struct service *next = s->next;
 
@@ -325,30 +404,11 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
     }
 }
 
+/* Whether a job of any domain has a process, or waits for one. */
 static bool any_active(const struct runtime *rt)
 {
-    const struct service *s;
-
-    for (s = rt->system.services; s != NULL; s = s->next) {
-        if (s->state == STATE_WAITING || s->state == STATE_SPAWNING || s->state == STATE_RUNNING ||
-            s->state == STATE_EXITING) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static uint64_t next_deadline(const struct runtime *rt)
-{
-    const struct timer *t;
-    uint64_t best = 0;
-
-    for (t = rt->timers; t != NULL; t = t->next) {
-        if (t->armed && (best == 0 || t->deadline_ms < best)) {
-            best = t->deadline_ms;
-        }
-    }
-    return best;
+    return rt->services_by_pid.count != 0 || rt->deferred.first != NULL ||
+           rt->deferred_users.first != NULL;
 }
 
 int runtime_init(struct runtime *rt, const struct platform *platform, const char *const *load_paths,
@@ -383,6 +443,7 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     if (platform->bootstrap_attach != NULL) {
         platform->bootstrap_attach(platform->ctx, rt->endpoints);
     }
+    process_attach(rt);
     {
         int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
                                      "com.apple.xpc.launchd.domain.system", false, false);
@@ -399,15 +460,33 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     return 0;
 }
 
+static void free_private_services(struct runtime *rt)
+{
+    for (size_t i = 0; i < process_map_buckets(&rt->services_by_id); i++) {
+        struct map_node *node = process_map_bucket(&rt->services_by_id, i);
+
+        while (node != NULL) {
+            struct service *svc = MAP_ENTRY(node, struct service, by_id);
+
+            node = node->next;
+            if (process_owns(svc)) {
+                free_service(rt, svc);
+            }
+        }
+    }
+}
+
 void runtime_free(struct runtime *rt)
 {
-    while (rt->timers != NULL) {
-        struct timer *t = rt->timers;
-
-        rt->timers = t->next;
-        rt->mem.free(rt->mem.ctx, t);
-    }
+    free_private_services(rt);
+    map_free(&rt->clients, &rt->mem);
+    map_free(&rt->usages, &rt->mem);
     domain_free(&rt->mem, &rt->system);
+    map_free(&rt->services_by_id, &rt->mem);
+    map_free(&rt->services_by_pid, &rt->mem);
+    rt->timers.first = NULL;
+    memset(&rt->deferred, 0, sizeof(rt->deferred));
+    memset(&rt->deferred_users, 0, sizeof(rt->deferred_users));
     if (rt->platform->bootstrap_attach != NULL) {
         rt->platform->bootstrap_attach(rt->platform->ctx, NULL);
     }
@@ -427,6 +506,7 @@ static void load_endpoints(struct runtime *rt)
             continue;
         }
         s->id = ++rt->next_service_id;
+        map_insert(&rt->services_by_id, &rt->mem, &s->by_id, s->id);
         for (size_t k = 0; k < def->nmach_services; k++) {
             const struct mach_service_def *ms = &def->mach_services[k];
             int r = endpoint_add_service(rt->endpoints, s->id, def->label, privileged, ms->name,
@@ -437,7 +517,7 @@ static void load_endpoints(struct runtime *rt)
 
                 log_message(&rt->log, LOG_ERROR, "%s: service %s already registered by %s",
                             def->label, ms->name,
-                            existing != NULL ? existing->owner_label : "another job");
+                            existing != NULL ? existing->owner->label : "another job");
             }
             else if (r != 0) {
                 log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
@@ -497,30 +577,22 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
  * process that is no child of launchd, which wakes nothing here. */
 #define DEFERRED_RETRY_MS 1000
 
-static bool any_deferred(const struct runtime *rt)
-{
-    const struct service *svc;
-
-    for (svc = rt->system.services; svc != NULL; svc = svc->next) {
-        if (svc->state == STATE_WAITING && svc->spawn_deferred) {
-            return true;
-        }
-    }
-    return false;
-}
-
+/*
+ * In the order they were deferred, those of root before those of users, until the system
+ * refuses one again.
+ */
 static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 {
-    struct service *svc = rt->system.services;
+    struct service *svc;
 
-    while (svc != NULL) {
-        struct service *next = svc->next;
-
-        if (svc->state == STATE_WAITING && svc->spawn_deferred) {
-            svc->spawn_deferred = false;
-            do_spawn(rt, svc, now_ms);
+    while ((svc = rt->deferred.first != NULL ? rt->deferred.first : rt->deferred_users.first) !=
+           NULL) {
+        svc->spawn_deferred = false;
+        do_spawn(rt, svc, now_ms);
+        if (svc->state == STATE_WAITING && svc->spawn_deferred && !svc->user_deferred) {
+            return;
         }
-        svc = next;
+        sync_service(rt, svc);
     }
 }
 
@@ -528,12 +600,7 @@ static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 
 static struct service *find_service_by_id(struct runtime *rt, uint64_t id)
 {
-    for (struct service *s = rt->system.services; s != NULL; s = s->next) {
-        if (s->id == id) {
-            return s;
-        }
-    }
-    return NULL;
+    return MAP_ENTRY(map_first(&rt->services_by_id, id), struct service, by_id);
 }
 
 static bool drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
@@ -548,12 +615,12 @@ static bool drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
             return false;
         }
         svc = find_service_by_id(rt, act.owner_id);
-        if (svc == NULL) {
+        if (svc == NULL || rt->shutting_down) {
             continue;
         }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
-        (void)runtime_apply(rt, svc, act.kind == ENDPOINT_ACTION_STOP ? EV_STOP : EV_MESSAGE, &a);
+        (void)runtime_apply(rt, svc, EV_MESSAGE, &a);
     }
     return true;
 }
@@ -600,15 +667,17 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     uint64_t deadline;
     uint32_t woken = 0;
     int wait_ms = timeout_ms;
+    bool more_ends;
     bool more;
 
     handle_signals(rt, now_ms);
+    more_ends = rt->clients.count != 0 && process_client_ends(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
     more = process_bootstrap_events(rt, now_ms);
 
-    deadline = next_deadline(rt);
+    deadline = rt->timers.first != NULL ? rt->timers.first->deadline_ms : 0;
     if (rt->shutting_down && !any_active(rt)) {
         rt->loop_turns++;
         return;
@@ -627,17 +696,22 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
             }
         }
     }
-    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && any_deferred(rt)) {
+    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) &&
+        (rt->deferred.first != NULL || rt->deferred_users.first != NULL)) {
         wait_ms = DEFERRED_RETRY_MS;
     }
-    if (more) {
+    if (more || more_ends) {
         wait_ms = 0;
     }
-    p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
+    p->wait_events(p->ctx,
+                   WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE | WAKE_CLIENT,
                    wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
     if ((woken & WAKE_SIGNAL) != 0) {
         handle_signals(rt, now_ms);
+    }
+    if ((woken & WAKE_CLIENT) != 0) {
+        (void)process_client_ends(rt, now_ms);
     }
     if ((woken & WAKE_CHILD) != 0) {
         reap_children(rt, now_ms);

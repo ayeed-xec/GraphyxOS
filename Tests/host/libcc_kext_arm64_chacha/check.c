@@ -11,6 +11,7 @@
  * length combinations over the block-size edges.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/cchacha.h>
 #include <corecrypto/ccpoly1305.h>
 
@@ -204,8 +205,8 @@ static void test_counter_limit(void)
     expect_true("last block", ccchacha20_crypt_neon(&nctx, CCCHACHA20_BLOCK_SIZE, nout, nout) == 0);
     expect_bytes("top counter output", 0xffffffffu, CCCHACHA20_BLOCK_SIZE, pout, nout,
                  CCCHACHA20_BLOCK_SIZE);
-    expect_true("wrap refused", ccchacha20_crypt(&pctx, 1, pout, pout) == -1);
-    expect_true("wrap refused", ccchacha20_crypt_neon(&nctx, 1, nout, nout) == -1);
+    expect_true("wrap refused", ccchacha20_crypt(&pctx, 1, pout, pout) == CCERR_PARAMETER);
+    expect_true("wrap refused", ccchacha20_crypt_neon(&nctx, 1, nout, nout) == CCERR_PARAMETER);
     expect_true("context after refusal", chacha_ctx_equal(&pctx, &nctx));
 
     /* Four blocks starting at 2^32-4 exactly fit; they must use the NEON path
@@ -223,8 +224,9 @@ static void test_counter_limit(void)
     expect_bytes("four at the top output", 0xfffffffcu, 4 * CCCHACHA20_BLOCK_SIZE, pout, nout,
                  4 * CCCHACHA20_BLOCK_SIZE);
     expect_true("context after four", chacha_ctx_equal(&pctx, &nctx));
-    expect_true("next byte refused", ccchacha20_crypt(&pctx, 1, pout, pout) == -1);
-    expect_true("next byte refused", ccchacha20_crypt_neon(&nctx, 1, nout, nout) == -1);
+    expect_true("next byte refused", ccchacha20_crypt(&pctx, 1, pout, pout) == CCERR_PARAMETER);
+    expect_true("next byte refused",
+                ccchacha20_crypt_neon(&nctx, 1, nout, nout) == CCERR_PARAMETER);
     expect_true("context after next byte", chacha_ctx_equal(&pctx, &nctx));
 
     /* A group straddling the top is left to the scalar loop, which refuses it
@@ -237,7 +239,7 @@ static void test_counter_limit(void)
     memset(nout, 0x11, sizeof(nout));
     prc = ccchacha20_crypt(&pctx, 4 * CCCHACHA20_BLOCK_SIZE, pout, pout);
     nrc = ccchacha20_crypt_neon(&nctx, 4 * CCCHACHA20_BLOCK_SIZE, nout, nout);
-    expect_true("straddle refused", prc == -1 && nrc == -1);
+    expect_true("straddle refused", prc == CCERR_PARAMETER && nrc == CCERR_PARAMETER);
     expect_bytes("straddle output", 0xfffffffeu, 2 * CCCHACHA20_BLOCK_SIZE, pout, nout,
                  2 * CCCHACHA20_BLOCK_SIZE);
     expect_true("straddle context", chacha_ctx_equal(&pctx, &nctx));

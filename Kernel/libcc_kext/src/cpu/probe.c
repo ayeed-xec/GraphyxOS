@@ -285,6 +285,13 @@ static uint32_t probe_riscv64(void)
 }
 #endif
 
+/*
+ * The kernel runs the scalar code only (ADR-680). An x86_64 thread that takes a
+ * page fault or makes a system call keeps its xmm, ymm and zmm registers in the
+ * CPU, and xnu saves them only when it switches to another thread, so vector
+ * code here would overwrite the program's. It would also run before init_fpu().
+ * Vector code that asks cc_cpu_has(), as all of it must, is off with this mask.
+ */
 #if defined(KERNEL) || defined(__KERNEL__)
 #define CC_CPU_ALLOWED 0u
 #else

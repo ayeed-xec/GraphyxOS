@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-display.sh: one program, as process 1, that
+# opens the display and draws.
+volume     = "Display"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
+# the program names neither.
+components = ["dyld", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "test-display"
+
+[directories]
+"/dev" = "755"

@@ -11,6 +11,7 @@
 #include <corecrypto/ccasn1.h>
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccmem.h>
 #include <corecrypto/ccmode_compat.h>
 #include <corecrypto/ccsha1.h>
 #include <corecrypto/ccsha2.h>
@@ -209,6 +210,14 @@ int ccasn1_oid_decode(const uint8_t *der, size_t der_size, uint32_t *arcs, size_
 static int oid_matches(const uint8_t *oid, size_t len, const char *known, size_t known_len)
 {
     return len == known_len && cc_memcmp(oid, known, known_len) == 0;
+}
+
+bool ccoid_equal(ccoid_t a, ccoid_t b)
+{
+    /* The second byte is the length, which has to be there and the same before
+       anything after it is read. */
+    return a != NULL && b != NULL && a[0] == b[0] && a[1] == b[1] &&
+           memcmp(a, b, ccoid_size(a)) == 0;
 }
 
 const struct ccdigest_info *ccdigest_oid_lookup(const uint8_t *oid, size_t len)

@@ -16,6 +16,7 @@
 #include <mach/notify.h>
 #include <mach/task_special_ports.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -25,13 +26,15 @@
 #define MAX_PORTS 40
 #define DEFAULT_QLIMIT 5u
 
-enum { RECEIVE = 1, SEND = 2, SEND_ONCE = 4, DEAD = 8 };
+enum { RECEIVE = 1, SEND = 2, SEND_ONCE = 4, DEAD = 8, SET = 16 };
 
 struct kmsg;
 
 struct port {
     int refs;
     bool alive;
+    /* Made by launchd for a service: takes reply ports only (xnu, ipc_policy.c). */
+    bool service;
     int senders;
     uint32_t made;
     uint32_t limit;
@@ -39,6 +42,8 @@ struct port {
     struct kmsg *head;
     struct kmsg *tail;
     struct port *no_senders;
+    /* The set it is in, in the task that has the receive right. */
+    mach_port_t set;
 };
 
 struct right {
@@ -53,6 +58,7 @@ struct kmsg {
     unsigned char *inline_body;
     size_t inline_length;
     bool complex;
+    bool out_of_line;
     void *memory;
     size_t memory_length;
     struct right rights[MAX_PORTS];
@@ -452,15 +458,35 @@ void model_quiesce(bool quiet)
     }
 }
 
+/* Called with the lock held. */
+static void set_destroy(int task, mach_port_t set)
+{
+    for (mach_port_t name = 1; name < MAX_NAMES; name++) {
+        struct entry *entry = &tasks[task].names[name];
+
+        if ((entry->type & RECEIVE) != 0 && entry->port->set == set) {
+            entry->port->set = MACH_PORT_NULL;
+        }
+    }
+    entry_clear(&tasks[task].names[set]);
+}
+
 void task_kill(int task)
 {
     pthread_mutex_lock(&big);
     for (mach_port_t name = 1; name < MAX_NAMES; name++) {
         struct entry *entry = &tasks[task].names[name];
 
+        if (entry->type == SET) {
+            set_destroy(task, name);
+        }
         if ((entry->type & RECEIVE) != 0) {
             drop_receive(entry);
         }
+    }
+    for (mach_port_t name = 1; name < MAX_NAMES; name++) {
+        struct entry *entry = &tasks[task].names[name];
+
         if ((entry->type & (SEND | DEAD)) != 0) {
             (void)drop_send(entry, entry->refs);
         }
@@ -495,6 +521,13 @@ mach_port_t task_copy_send(int from, mach_port_t name, int to)
     return copy;
 }
 
+void port_is_service(mach_port_t name)
+{
+    pthread_mutex_lock(&big);
+    lookup(current, name)->port->service = true;
+    pthread_mutex_unlock(&big);
+}
+
 mach_port_t task_move_receive(int from, mach_port_t name, int to)
 {
     struct right right = {0};
@@ -507,6 +540,7 @@ mach_port_t task_move_receive(int from, mach_port_t name, int to)
         right.port = entry->port;
         right.type = MACH_MSG_TYPE_PORT_RECEIVE;
         entry->port->refs++;
+        entry->port->set = MACH_PORT_NULL;
         entry->type &= ~(unsigned)RECEIVE;
         if (entry->type == 0) {
             port_unref(entry->port);
@@ -554,6 +588,13 @@ kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach
     struct port *port;
 
     (void)task;
+    if (right == MACH_PORT_RIGHT_PORT_SET) {
+        pthread_mutex_lock(&big);
+        *name = new_name(current);
+        tasks[current].names[*name].type = SET;
+        pthread_mutex_unlock(&big);
+        return KERN_SUCCESS;
+    }
     if (right != MACH_PORT_RIGHT_RECEIVE) {
         return KERN_INVALID_VALUE;
     }
@@ -571,6 +612,39 @@ kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach
     tasks[current].names[*name].port = port;
     pthread_mutex_unlock(&big);
     return KERN_SUCCESS;
+}
+
+kern_return_t mach_port_insert_member(mach_port_t task, mach_port_t name, mach_port_t set)
+{
+    struct entry *member;
+    struct entry *entry;
+    kern_return_t kr = KERN_INVALID_RIGHT;
+
+    (void)task;
+    pthread_mutex_lock(&big);
+    member = lookup(current, name);
+    entry = lookup(current, set);
+    if (member != NULL && (member->type & RECEIVE) != 0 && entry != NULL && entry->type == SET) {
+        member->port->set = set;
+        kr = KERN_SUCCESS;
+    }
+    pthread_mutex_unlock(&big);
+    return kr;
+}
+
+/* A member of the set that has a message, or NULL: the one named last, as a set
+ * promises no order and a notification port comes after the service's. */
+static struct entry *set_ready(int task, mach_port_t set, mach_port_t *member)
+{
+    for (mach_port_t name = MAX_NAMES - 1; name > 0; name--) {
+        struct entry *entry = &tasks[task].names[name];
+
+        if ((entry->type & RECEIVE) != 0 && entry->port->set == set && entry->port->head != NULL) {
+            *member = name;
+            return entry;
+        }
+    }
+    return NULL;
 }
 
 static _Thread_local mach_port_t reply_ports[MAX_TASKS];
@@ -622,6 +696,14 @@ kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_t name, mach_port_r
     if (entry == NULL) {
         kr = KERN_INVALID_NAME;
     }
+    else if (right == MACH_PORT_RIGHT_PORT_SET) {
+        if (entry->type != SET || delta != -1) {
+            kr = KERN_INVALID_RIGHT;
+        }
+        else {
+            set_destroy(current, name);
+        }
+    }
     else if (right == MACH_PORT_RIGHT_RECEIVE) {
         if ((entry->type & RECEIVE) == 0 || delta != -1) {
             kr = KERN_INVALID_RIGHT;
@@ -668,6 +750,24 @@ kern_return_t mach_port_deallocate(mach_port_t task, mach_port_t name)
     }
     pthread_mutex_unlock(&big);
     return kr;
+}
+
+kern_return_t mach_port_type(mach_port_t task, mach_port_t name, mach_port_type_t *type)
+{
+    struct entry *entry;
+
+    (void)task;
+    pthread_mutex_lock(&big);
+    entry = lookup(current, name);
+    *type = 0;
+    if (entry != NULL) {
+        *type |= (entry->type & SEND) != 0 ? MACH_PORT_TYPE_SEND : 0;
+        *type |= (entry->type & RECEIVE) != 0 ? MACH_PORT_TYPE_RECEIVE : 0;
+        *type |= (entry->type & SEND_ONCE) != 0 ? MACH_PORT_TYPE_SEND_ONCE : 0;
+        *type |= (entry->type & DEAD) != 0 ? MACH_PORT_TYPE_DEAD_NAME : 0;
+    }
+    pthread_mutex_unlock(&big);
+    return entry != NULL ? KERN_SUCCESS : KERN_INVALID_NAME;
 }
 
 kern_return_t mach_port_destroy(mach_port_t task, mach_port_t name)
@@ -760,6 +860,7 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
 {
     const unsigned char *body = (const unsigned char *)(header + 1);
     size_t length = header->msgh_size - sizeof(*header);
+    size_t descriptors = 0;
     struct right remote;
     struct kmsg *message;
     struct entry *entry;
@@ -770,6 +871,12 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
                 &remote) ||
         remote.port == NULL) {
         return MACH_SEND_INVALID_DEST;
+    }
+    entry = lookup(current, header->msgh_local_port);
+    if (remote.port->service && entry != NULL && !entry->reply) {
+        /* kGUARD_EXC_REQUIRE_REPLY_PORT_SEMANTICS */
+        fprintf(stderr, "the kernel kills a client whose reply port is an ordinary port\n");
+        abort();
     }
     message = calloc(1, sizeof(*message));
     message->header = *header;
@@ -793,6 +900,7 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
             if (body[offset + 11] == MACH_MSG_OOL_DESCRIPTOR) {
                 memcpy(&ool, body + offset, sizeof(ool));
                 offset += sizeof(ool);
+                message->out_of_line = true;
                 message->memory = malloc(ool.size);
                 message->memory_length = ool.size;
                 memcpy(message->memory, ool.address, ool.size);
@@ -807,12 +915,11 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
                 return MACH_SEND_INVALID_RIGHT;
             }
         }
+        descriptors = offset;
     }
-    else {
-        message->inline_length = length;
-        message->inline_body = malloc(length + 1);
-        memcpy(message->inline_body, body, length);
-    }
+    message->inline_length = length - descriptors;
+    message->inline_body = malloc(message->inline_length + 1);
+    memcpy(message->inline_body, body + descriptors, message->inline_length);
     while (remote.port->alive && remote.port->count >= remote.port->limit) {
         if (!wait_change(deadline)) {
             unsigned char *out = (unsigned char *)(header + 1) + sizeof(mach_msg_body_t);
@@ -822,14 +929,16 @@ static mach_msg_return_t send_message(mach_msg_header_t *header, const struct ti
             header->msgh_bits = (header->msgh_bits & MACH_MSGH_BITS_COMPLEX) |
                                 MACH_MSGH_BITS(MACH_MSG_TYPE_PORT_SEND, 0u);
             if (message->complex) {
-                mach_msg_ool_descriptor_t ool;
+                if (message->out_of_line) {
+                    mach_msg_ool_descriptor_t ool;
 
-                memcpy(&ool, out, sizeof(ool));
-                ool.address = message->memory;
-                ool.deallocate = TRUE;
-                memcpy(out, &ool, sizeof(ool));
-                message->memory = NULL;
-                out += sizeof(ool);
+                    memcpy(&ool, out, sizeof(ool));
+                    ool.address = message->memory;
+                    ool.deallocate = TRUE;
+                    memcpy(out, &ool, sizeof(ool));
+                    message->memory = NULL;
+                    out += sizeof(ool);
+                }
                 for (size_t i = 0; i < message->right_count; i++) {
                     mach_msg_port_descriptor_t port;
 
@@ -875,6 +984,17 @@ static mach_msg_return_t receive_message(mach_msg_header_t *header, mach_msg_opt
 
     for (;;) {
         entry = lookup(current, name);
+        if (entry != NULL && entry->type == SET) {
+            entry = set_ready(current, name, &name);
+            if (entry != NULL) {
+                port = entry->port;
+                break;
+            }
+            if (!wait_change(deadline)) {
+                return MACH_RCV_TIMED_OUT;
+            }
+            continue;
+        }
         if (entry == NULL || (entry->type & RECEIVE) == 0) {
             return MACH_RCV_INVALID_NAME;
         }
@@ -894,10 +1014,12 @@ static mach_msg_return_t receive_message(mach_msg_header_t *header, mach_msg_opt
     port->count--;
     pthread_cond_broadcast(&changed);
 
-    size = sizeof(*header) + (message->complex
-                                  ? sizeof(mach_msg_body_t) + sizeof(mach_msg_ool_descriptor_t) +
-                                        message->right_count * sizeof(mach_msg_port_descriptor_t)
-                                  : message->inline_length);
+    size = sizeof(*header) + message->inline_length;
+    if (message->complex) {
+        size += sizeof(mach_msg_body_t) +
+                (message->out_of_line ? sizeof(mach_msg_ool_descriptor_t) : 0) +
+                message->right_count * sizeof(mach_msg_port_descriptor_t);
+    }
     size = (size + 3) & ~(size_t)3;
     if (size + trailer_size > limit) {
         kmsg_free(message);
@@ -911,20 +1033,24 @@ static mach_msg_return_t receive_message(mach_msg_header_t *header, mach_msg_opt
     header->msgh_remote_port = copyout(current, &message->reply);
     header->msgh_local_port = name;
     if (message->complex) {
-        mach_msg_body_t body = {1 + (mach_msg_size_t)message->right_count};
-        mach_msg_ool_descriptor_t ool;
+        mach_msg_body_t body = {(message->out_of_line ? 1 : 0) +
+                                (mach_msg_size_t)message->right_count};
 
-        memset(&ool, 0, sizeof(ool));
-        ool.address = message->memory;
-        ool.size = (mach_msg_size_t)message->memory_length;
-        ool.deallocate = TRUE;
-        ool.copy = MACH_MSG_VIRTUAL_COPY;
-        ool.type = MACH_MSG_OOL_DESCRIPTOR;
-        message->memory = NULL;
         memcpy(out, &body, sizeof(body));
         out += sizeof(body);
-        memcpy(out, &ool, sizeof(ool));
-        out += sizeof(ool);
+        if (message->out_of_line) {
+            mach_msg_ool_descriptor_t ool;
+
+            memset(&ool, 0, sizeof(ool));
+            ool.address = message->memory;
+            ool.size = (mach_msg_size_t)message->memory_length;
+            ool.deallocate = TRUE;
+            ool.copy = MACH_MSG_VIRTUAL_COPY;
+            ool.type = MACH_MSG_OOL_DESCRIPTOR;
+            message->memory = NULL;
+            memcpy(out, &ool, sizeof(ool));
+            out += sizeof(ool);
+        }
         for (size_t i = 0; i < message->right_count; i++) {
             mach_msg_port_descriptor_t descriptor;
 
@@ -936,9 +1062,7 @@ static mach_msg_return_t receive_message(mach_msg_header_t *header, mach_msg_opt
             out += sizeof(descriptor);
         }
     }
-    else {
-        memcpy(out, message->inline_body, message->inline_length);
-    }
+    memcpy(out, message->inline_body, message->inline_length);
     memset(&trailer, 0, sizeof(trailer));
     trailer.msgh_trailer_size = (uint32_t)trailer_size;
     trailer.msgh_audit = message->token;

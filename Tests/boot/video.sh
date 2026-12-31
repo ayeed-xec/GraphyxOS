@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# video_from_gop() and video_init() on the host: boot_args.Video is the
-# firmware's GOP mode (S04), and the modes that must not be handed over are not
-# visible from a smoke that only boots QEMU.
+# The loader's video.c on the host, under the sanitizers: boot_args.Video and the
+# /framebuffer node are the firmware's GOP mode (S04, ADR-613), and the modes that
+# must not be handed over are not visible from a smoke that only boots QEMU.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -14,9 +14,10 @@ PARENT=${BOOT_BUILD_DIR:-$ROOT/build}
 mkdir -p "$PARENT"
 WORK=$(mktemp -d "$PARENT/video.XXXXXX")
 
-clang -O2 -std=gnu11 -Wall -Wextra -Wshadow -Wconversion -Werror -fuse-ld=lld \
+clang -O1 -g -std=gnu11 -Wall -Wextra -Wshadow -Wconversion -Werror -fuse-ld=lld \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$ROOT/Boot/loader" -I"$ROOT/Boot/include" \
     -o "$WORK/video" \
-    "$ROOT/Tests/boot/video.c" "$ROOT/Boot/loader/video.c"
+    "$ROOT/Tests/boot/video.c" "$ROOT/Boot/loader/video.c" "$ROOT/Boot/loader/dtree.c"
 
 "$WORK/video"

@@ -460,8 +460,41 @@ static void test_mach_services(void)
     fake_platform_free(&f);
 }
 
+/* Both formats say why a list was refused; the binary one once did not. */
+static void test_plist_reasons(void)
+{
+    static const char xml[] = "<plist><dict><key>A</key><true/><key>A</key><true/></dict></plist>";
+    /* {"A": true, "A": true} */
+    static const unsigned char binary[] = {
+        'b',  'p', 'l',  'i',  's',  't',  '0',  '0',  /* 8: "A", 10: true, 11: the dictionary */
+        0x51, 'A', 0x09, 0xd2, 0x00, 0x00, 0x01, 0x01, /* 16: three offsets, then the trailer */
+        8,    10,  11,   0,    0,    0,    0,    0,    0, 1, 1, 0, 0, 0, 0, 0, 0,  0,
+        3,    0,   0,    0,    0,    0,    0,    0,    2, 0, 0, 0, 0, 0, 0, 0, 16,
+    };
+    struct fake_platform f;
+    struct alloc mem;
+    const char *why = NULL;
+
+    fake_platform_init(&f);
+    mem = platform_alloc(&f.p);
+    CHECK(plist_parse(&mem, (const unsigned char *)xml, strlen(xml), &why) == NULL);
+    CHECK(why != NULL && strcmp(why, "duplicate dict key") == 0);
+    why = NULL;
+    CHECK(plist_parse(&mem, binary, sizeof(binary), &why) == NULL);
+    CHECK(why != NULL && strcmp(why, "duplicate dict key") == 0);
+    f.alloc_calls = 0;
+    f.fail_at = 1;
+    why = NULL;
+    CHECK(plist_parse(&mem, binary, sizeof(binary), &why) == NULL);
+    CHECK(why != NULL && strcmp(why, "out of memory") == 0);
+    f.fail_at = 0;
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 void run_definition_tests(void)
 {
+    test_plist_reasons();
     test_full_definition();
     test_argv_rules();
     test_rejections();

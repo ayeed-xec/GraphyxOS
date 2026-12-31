@@ -12,9 +12,12 @@
 // compared as (int32_t)(a - b). The serial of a request comes back in its reply; it is 0 in
 // a message the server sends by itself.
 //
-// HELLO, WELCOME and the REPLY to a HELLO always have version 1 in the header and never
-// change their layout, so that any two ends can agree or fail in words. A HELLO with no
-// version in common gets REPLY WS_ERR_VERSION, and the connection is of no further use.
+// HELLO, WELCOME and the REPLY to a HELLO carry their layout in the header's version
+// field, so that any two ends can agree or fail in words. Version 2 added the connection
+// token (ADR-401), version 3 the window tickets (ADR-590). A HELLO with no version in common
+// gets REPLY WS_ERR_VERSION, and the connection is of no further use. The header, and the
+// whole of a REPLY, are the same in every version, so a HELLO of another version is refused
+// with a REPLY in that version, which its sender can read (ws_wire_refuse_hello).
 
 #ifndef WS_WIRE_H
 #define WS_WIRE_H
@@ -22,7 +25,8 @@
 #include "ws_types.h"
 
 #define WS_WIRE_MAGIC 0x31565357u // the bytes "WSV1"
-#define WS_WIRE_VERSION 1u
+#define WS_WIRE_VERSION 3u
+#define WS_WIRE_TOKEN_SIZE 32u // of a connection's token and of a window's ticket
 #define WS_WIRE_HEADER_SIZE 16u
 #define WS_WIRE_MAX_MESSAGE 65536u
 #define WS_WIRE_MAX_OPS 1024u
@@ -48,23 +52,29 @@ enum ws_message_type {
     WS_MSG_EVENT,
     WS_MSG_VISIBILITY,       // a window became wholly covered, or seen again; until the first
                              // one a window counts as not visible
-    WS_MSG_SURFACE_RELEASED, // the server reads this surface no more
+    WS_MSG_SURFACE_RELEASED, // the server reads this surface no more. It comes in order: after the
+                             // REPLY of every message that shows the surface and was applied first
     WS_MSG_PRESENTED,        // a commit reached the display
     WS_MSG_DISPLAY_INFO,
     WS_MSG_DISPLAYS_CHANGED, // ask for the list again
+    WS_MSG_WINDOW_CREATED,   // the window's number, and the ticket that gives it back
 };
 
 // Answers. Every message from a client has a serial that is not 0 and gets exactly one
 // REPLY with it, sent before anything the message causes, except that
-//   - a HELLO that is accepted gets WELCOME, and a QUERY_WINDOW that finds its window gets
+//   - a HELLO that is accepted gets WELCOME, a CREATE_WINDOW that succeeds gets
+//     WINDOW_CREATED, and a QUERY_WINDOW that finds its window, of any client, gets
 //     WINDOW_INFO, in place of the REPLY;
 //   - LIST_WINDOWS and LIST_DISPLAYS get a REPLY whose value is the count, followed by
 //     that many WINDOW_INFO or DISPLAY_INFO with the same serial.
 // A COMMIT that succeeds is followed later by one PRESENTED. Refusals, besides WS_ERR_LIMIT
 // and WS_ERR_NO_MEMORY:
-//   CREATE_WINDOW, RESTORE_WINDOW, COMMIT: see ws_scene.h. A COMMIT that names a surface
-//     never added or already removed is WS_ERR_NOT_FOUND, and one that gives it another size
-//     than ADD_SURFACE did is WS_ERR_INVALID; both are found before the scene is asked.
+//   CREATE_WINDOW, RESTORE_WINDOW, COMMIT: see ws_scene.h. RESTORE_WINDOW is WS_ERR_NOT_OWNER
+//     when its ticket is not the one of this number and this process (ADR-590). A COMMIT that
+//     names a surface never added or already removed is WS_ERR_NOT_FOUND, and one that gives
+//     it another size than ADD_SURFACE did is WS_ERR_INVALID; both are found before the scene
+//     is asked. Surface 0 takes a window's contents away and is always known. WS_ERR_LIMIT
+//     while the client has WS_PRESENTED_MAX commits whose PRESENTED has not come.
 //   QUERY_WINDOW: WS_ERR_NOT_FOUND.
 //   LIST_WINDOWS, LIST_DISPLAYS: WS_ERR_LIMIT while an earlier list is not yet all sent.
 //   ADD_SURFACE: WS_ERR_INVALID for a bad size or row length, a number that is in use, or was
@@ -73,8 +83,10 @@ enum ws_message_type {
 //   REMOVE_SURFACE: WS_ERR_NOT_FOUND. A surface still shown stays until its window drops it.
 //     No SURFACE_RELEASED comes for a removed number.
 //   SET_KEY_WINDOW: WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER.
-//   SET_CURSOR: as COMMIT for the surface; WS_ERR_INVALID for a bad scale or hot spot.
+//   SET_CURSOR: as COMMIT for the surface; WS_ERR_INVALID for a bad scale or hot spot, or a
+//     side above WS_CURSOR_SIDE_MAX.
 //   HELLO: WS_ERR_VERSION.
+#define WS_PRESENTED_MAX 1024u
 
 // How the pixels of a surface lie in its memory. The format is that of ws_composite.h.
 struct ws_surface_info {
@@ -125,21 +137,34 @@ struct ws_message {
             uint32_t former_epoch;      // of the last WELCOME this client had, or 0
             ws_client_id former_client; // its number then, or 0. When former_epoch is the
                                         // server's own and it still has that client, with
-                                        // the same pid, that one is disconnected first
+                                        // the same pid and token, that one is disconnected
+                                        // first. A claim that does not stand does nothing
+            uint8_t former_token[WS_WIRE_TOKEN_SIZE]; // the token of that WELCOME, all
+                                                      // zero when former_epoch is 0: the
+                                                      // proof that the client that asks is
+                                                      // the one the server greeted then
+                                                      // (ADR-401)
         } hello;
         struct {
             uint16_t version;
             ws_client_id client;
-            uint32_t epoch; // changes when the server restarts
+            uint32_t epoch;                    // changes when the server restarts
+            uint8_t token[WS_WIRE_TOKEN_SIZE]; // of this connection: unguessable, and
+                                               // what a later HELLO presents back
         } welcome;
         struct {
             ws_window_id window;
-        } window; // RESTORE_WINDOW, QUERY_WINDOW and SET_KEY_WINDOW
+        } window; // QUERY_WINDOW and SET_KEY_WINDOW
+        struct {
+            ws_window_id window;
+            uint8_t ticket[WS_WIRE_TOKEN_SIZE]; // proves that the number was given to this
+                                                // process (ADR-590). The program is not told it
+        } ticket;                               // WINDOW_CREATED and RESTORE_WINDOW
         struct {
             uint32_t status; // enum ws_status
-            uint32_t value;  // the window after CREATE or RESTORE; the surface after ADD,
-                             // REMOVE or SET_CURSOR; the count after LIST; the index of the
-                             // op at fault after a COMMIT that failed; else 0
+            uint32_t value;  // of a request that was done: the window after RESTORE, the
+                             // surface after ADD, REMOVE or SET_CURSOR, the count after LIST.
+                             // The index of the op at fault after a COMMIT that failed. Else 0
         } reply;
         struct ws_window_info info;
         struct ws_event event;
@@ -149,12 +174,7 @@ struct ws_message {
         } visibility;
         struct {
             uint32_t surface;
-        } surface; // REMOVE_SURFACE
-        struct {
-            uint32_t surface;
-            uint32_t commit_serial; // of the client's last COMMIT or SET_CURSOR applied
-                                    // when it was let go
-        } released;                 // SURFACE_RELEASED
+        } surface; // REMOVE_SURFACE, SURFACE_RELEASED
         struct ws_surface_info add_surface;
         struct ws_cursor cursor; // SET_CURSOR
         struct {
@@ -181,6 +201,11 @@ struct ws_message {
 // header alone. Returns the length, or 0 when it does not fit or the message is not one that
 // can be written, which includes all that ws_wire_decode would refuse.
 size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t capacity);
+
+// For bytes that ws_wire_decode called WS_ERR_VERSION: when they are a HELLO of another
+// version, with its serial, writes the REPLY WS_ERR_VERSION in that version and returns its
+// length. 0 for anything else.
+size_t ws_wire_refuse_hello(const void *hello, size_t length, void *buffer, size_t capacity);
 
 // Reads one whole message of exactly `length` bytes. For a COMMIT every op is checked
 // here, so that ws_wire_next_op cannot fail later. A COMMIT's op bytes (`commit.bytes`,
