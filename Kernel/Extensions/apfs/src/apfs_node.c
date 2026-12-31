@@ -159,7 +159,11 @@ static struct apfs_node *node_new(struct apfs_mounted *m, uint64_t ino)
     return node;
 }
 
-static int node_attach(struct apfs_node *node, vnode_t *vpp)
+/*
+ * Makes the vnode of a node. The kernel gets the address of node->vp, for it sets that before it
+ * puts the vnode where others find it: whoever comes by a vnode finds its node complete.
+ */
+static int node_attach(struct apfs_node *node)
 {
     struct apfs_mounted *m = node->mounted;
     const enum vtype type = type_of(node->info.mode);
@@ -184,9 +188,9 @@ static int node_attach(struct apfs_node *node, vnode_t *vpp)
     }
     if (type == VFIFO)
         param.vnfs_vops = apfs_fifoop_p;
-    error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &param, vpp);
+    error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &param, &node->vp);
     if (error == 0)
-        vnode_settag(*vpp, VT_APFS);
+        vnode_settag(node->vp, VT_APFS);
     return error;
 }
 
@@ -246,9 +250,10 @@ int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
             lck_mtx_unlock(m->node_lock);
             break;
         }
-        vp = node->vp;
+        /* Its vnode is for others to look at once whoever makes it is done. */
+        vp = (node->state & APFS_NODE_ATTACHING) ? NULLVP : node->vp;
         vid = vp != NULLVP ? vnode_vid(vp) : 0;
-        if ((node->state & APFS_NODE_ATTACHING) || (vp == leaving && vid == leaving_vid)) {
+        if (vp == NULLVP || (vp == leaving && vid == leaving_vid)) {
             node->state |= APFS_NODE_WAITED;
             /* The node may be gone on waking, so look for it again. */
             msleep(node, m->node_lock, PDROP | PINOD, "apfs_node", NULL);
@@ -269,19 +274,17 @@ int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
 
     error = node_load(fresh);
     if (error == 0)
-        error = node_attach(fresh, &vp);
+        error = node_attach(fresh);
     lck_mtx_lock(m->node_lock);
     if (error != 0)
         LIST_REMOVE(fresh, link);
-    else
-        fresh->vp = vp;
     node_settled(fresh);
     lck_mtx_unlock(m->node_lock);
     if (error != 0) {
         node_free(fresh);
         return error;
     }
-    *vpp = vp;
+    *vpp = fresh->vp;
     return 0;
 }
 

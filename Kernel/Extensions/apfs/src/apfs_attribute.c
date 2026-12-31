@@ -58,7 +58,8 @@ static int attribute_size(struct apfs_node *node, const char *name, uint64_t *si
     return error == APFS_ERR_NOTFOUND ? ENOATTR : apfs_errno(error);
 }
 
-static int own_name(struct apfs_node *node, uint32_t links, struct vnode_attr *vap)
+static int own_name(struct apfs_node *node, const struct apfs_file_info *info,
+                    struct vnode_attr *vap)
 {
     struct apfs_mounted *m = node->mounted;
     size_t length = 0;
@@ -72,7 +73,7 @@ static int own_name(struct apfs_node *node, uint32_t links, struct vnode_attr *v
         return 0;
     }
     /* Which of its names a file with several was reached by is for the VFS to say. */
-    if (!vnode_isdir(node->vp) && links > 1)
+    if (!S_ISDIR(info->mode) && info->links > 1)
         return 0;
     lck_mtx_lock(m->core_lock);
     error =
@@ -143,7 +144,7 @@ int apfs_vnop_getattr(struct vnop_getattr_args *ap)
             VATTR_RETURN(vap, va_addedtime, added);
     }
     if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL)
-        return own_name(node, info->links, vap);
+        return own_name(node, info, vap);
     return 0;
 }
 
