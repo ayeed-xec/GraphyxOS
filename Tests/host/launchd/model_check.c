@@ -128,7 +128,8 @@ static size_t check_usage(struct usage *usage)
         CHECK(sum.processes <= f.process_limit / 2 && sum.set_ups <= USER_SET_UPS_MAX);
     }
     if (usage->next != NULL) {
-        CHECK(usage->next->queue == &rt.deferred && usage->next->usage == usage);
+        CHECK(usage->next->queue == (usage->uid == 0 ? &rt.deferred : &rt.deferred_users));
+        CHECK(usage->next->usage == usage);
     }
     CHECK(waiting == 0 || usage->next != NULL || !usage_may_start(&rt, usage));
     return waiting;
@@ -137,7 +138,7 @@ static size_t check_usage(struct usage *usage)
 static bool check_world(void)
 {
     int before = failures;
-    size_t queued = check_queue(&rt.deferred);
+    size_t queued = check_queue(&rt.deferred) + check_queue(&rt.deferred_users);
     size_t waiting = 0;
 
     for (size_t i = 0; i < process_map_buckets(&rt.services_by_id); i++) {
@@ -147,6 +148,8 @@ static bool check_world(void)
 
             waiting += s->state == STATE_WAITING;
             CHECK((s->state == STATE_WAITING) == (s->queue != NULL));
+            CHECK(s->queue != &rt.deferred || s->usage == NULL || s->usage->uid == 0);
+            CHECK(s->queue != &rt.deferred_users || (s->usage != NULL && s->usage->uid != 0));
             CHECK((s->domain->kind == DOMAIN_SYSTEM) == (s->usage == NULL));
         }
     }

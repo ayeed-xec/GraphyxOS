@@ -683,6 +683,94 @@ static void test_limits(void)
     close_world();
 }
 
+static int running_of(pid_t pid, int services)
+{
+    char name[32];
+    int running = 0;
+
+    for (int i = 0; i < services; i++) {
+        const struct service *s;
+
+        snprintf(name, sizeof(name), "com.%d", i);
+        s = service_of(pid, name);
+        running += s != NULL && s->pid > 0;
+    }
+    return running;
+}
+
+/* A user can stop xpcproxy as soon as it is theirs: that must cost only this user. */
+static void test_held_set_ups(void)
+{
+    enum { CLIENTS = 4, EACH = 60, HELD = 16 };
+    const struct who root = {300, 1, 0};
+    const struct who other = {301, 1, 502};
+    char name[32];
+    int running = 0;
+
+    open_world(0);
+    w.f.hold_set_up = true;
+    for (int c = 0; c < CLIENTS; c++) {
+        struct who who = {1000 + c, 1, 501};
+
+        fake_client_start(&w.f, who.pid, who.version);
+        for (int i = 0; i < EACH; i++) {
+            snprintf(name, sizeof(name), "com.%d", i);
+            CHECK_INT(ask_bundle(who, name), 0);
+            send_to(who.pid, name);
+            turn();
+        }
+    }
+    CHECK_INT(w.f.channels_open, HELD);
+    fake_client_start(&w.f, root.pid, root.version);
+    fake_client_start(&w.f, other.pid, other.version);
+    (void)start_service(root, "com.0");
+    (void)start_service(other, "com.0");
+    CHECK_INT(running_of(root.pid, 1), 1);
+    CHECK_INT(running_of(other.pid, 1), 1);
+
+    /* One that is killed, and one whose client ends, each let the next one start. */
+    child_exits(service_of(1000, "com.0")->pid, 9);
+    turn();
+    CHECK_INT(w.f.channels_open, HELD + 3);
+    fake_client_exit(&w.f, 1003);
+    turn();
+
+    /* They all start once the user lets them. */
+    w.f.hold_set_up = false;
+    for (int i = 0; i < EACH * CLIENTS; i++) {
+        turn();
+    }
+    for (int c = 0; c < CLIENTS - 1; c++) {
+        running += running_of(1000 + c, EACH);
+    }
+    CHECK(running >= EACH * (CLIENTS - 1) - 1); /* the killed one is throttled */
+    close_world();
+}
+
+/* When the system has no process left, root does not wait behind users. */
+static void test_shortage_order(void)
+{
+    const struct who root = {300, 1, 0};
+    const char *name = "com.0";
+
+    open_world(0);
+    fake_client_start(&w.f, alice.pid, alice.version);
+    fake_client_start(&w.f, root.pid, root.version);
+    CHECK_INT(ask_bundle(alice, name), 0);
+    CHECK_INT(ask_bundle(root, name), 0);
+    w.f.spawn_error = EAGAIN;
+    send_to(alice.pid, name);
+    turn();
+    send_to(root.pid, name);
+    turn();
+    CHECK_INT(running_of(alice.pid, 1) + running_of(root.pid, 1), 0);
+    w.f.spawn_error = 0;
+    turn();
+    CHECK_INT(running_of(alice.pid, 1) + running_of(root.pid, 1), 2);
+    CHECK(service_of(root.pid, name)->pid < service_of(alice.pid, name)->pid);
+    close_world();
+}
+
 /* A failure at any point changes nothing, and the same request works after it. */
 static void test_failures(void)
 {
@@ -1301,6 +1389,8 @@ void run_process_tests(void)
     test_spawn_error();
     test_start_burst();
     test_limits();
+    test_held_set_ups();
+    test_shortage_order();
     test_failures();
     test_end_without_memory();
     test_dropped_privileges();

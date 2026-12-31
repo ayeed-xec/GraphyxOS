@@ -826,6 +826,29 @@ static int channel_open(int fd, unsigned char *out, size_t out_length, struct jo
     return 0;
 }
 
+/*
+ * Each start holds a descriptor of launchd until its program runs, and a user can hold it for
+ * ever; the sockets of jobs are open here too. This is room for both for hundreds of users
+ * (usage.h), where the kernel's 256 are the starts of 16. A job must not notice: it gets what
+ * launchd had.
+ */
+#define LAUNCHD_DESCRIPTORS 10240
+
+static rlim_t job_descriptors;
+static bool descriptors_raised;
+
+static void raise_descriptors(void)
+{
+    struct rlimit r;
+
+    if (getrlimit(RLIMIT_NOFILE, &r) != 0 || r.rlim_cur >= LAUNCHD_DESCRIPTORS) {
+        return;
+    }
+    job_descriptors = r.rlim_cur;
+    r.rlim_cur = r.rlim_max < LAUNCHD_DESCRIPTORS ? r.rlim_max : LAUNCHD_DESCRIPTORS;
+    descriptors_raised = setrlimit(RLIMIT_NOFILE, &r) == 0;
+}
+
 static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     posix_spawn_file_actions_t fa;
@@ -885,6 +908,16 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         spec.limits[i].soft = req->limits[i].soft;
         spec.limits[i].have_hard = req->limits[i].have_hard;
         spec.limits[i].hard = req->limits[i].hard;
+    }
+    if (descriptors_raised && !req->limits[LIMIT_NOFILE].have_soft) {
+        const struct jobwire_limit *hard = &spec.limits[LIMIT_NOFILE];
+
+        /* What launchd itself has now is not for its jobs. */
+        spec.limits[LIMIT_NOFILE].have_soft = true;
+        spec.limits[LIMIT_NOFILE].soft = (int64_t)job_descriptors;
+        if (hard->have_hard && hard->hard >= 0 && hard->hard < (int64_t)job_descriptors) {
+            spec.limits[LIMIT_NOFILE].soft = hard->hard;
+        }
     }
     spec.nice_set = req->nice_set;
     spec.nice_value = req->nice_value;
@@ -1222,39 +1255,18 @@ static const int resources[LIMIT_COUNT] = {
     [LIMIT_NPROC] = RLIMIT_NPROC, [LIMIT_RSS] = RLIMIT_RSS,         [LIMIT_STACK] = RLIMIT_STACK,
 };
 
-/*
- * The sockets of jobs are open in launchd, and there can be more of them than the kernel's
- * 256 descriptors. A job must not notice: it gets what launchd had.
- */
-#define LAUNCHD_DESCRIPTORS 10240
-
-static struct rlimit job_descriptors;
-static bool descriptors_raised;
-
-static void raise_descriptors(void)
-{
-    struct rlimit r;
-
-    if (getrlimit(RLIMIT_NOFILE, &r) != 0 || r.rlim_cur >= LAUNCHD_DESCRIPTORS) {
-        return;
-    }
-    job_descriptors = r;
-    r.rlim_cur = r.rlim_max < LAUNCHD_DESCRIPTORS ? r.rlim_max : LAUNCHD_DESCRIPTORS;
-    descriptors_raised = setrlimit(RLIMIT_NOFILE, &r) == 0;
-}
-
 static int posix_limit_get(void *ctx, enum rlimit_key key, struct limit *limit)
 {
     struct rlimit r;
 
     (void)ctx;
-    if (key == LIMIT_NOFILE && descriptors_raised) {
-        r = job_descriptors;
-    }
-    else if (getrlimit(resources[key], &r) != 0) {
+    if (getrlimit(resources[key], &r) != 0) {
         return errno;
     }
     limit->have_soft = true;
+    if (key == LIMIT_NOFILE && descriptors_raised) {
+        r.rlim_cur = job_descriptors;
+    }
     limit->soft = r.rlim_cur == RLIM_INFINITY ? -1 : (int64_t)r.rlim_cur;
     limit->have_hard = true;
     limit->hard = r.rlim_max == RLIM_INFINITY ? -1 : (int64_t)r.rlim_max;

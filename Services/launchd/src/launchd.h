@@ -524,9 +524,10 @@ struct runtime {
     struct store store;
     struct limit job_limits[LIMIT_COUNT]; /* launchctl limit; for jobs, never for launchd */
     struct timer_heap timers;
-    struct start_queue deferred;    /* starts that wait for a free descriptor or process */
-    struct start_queue for_sockets; /* starts that wait for the sockets of their job */
-    struct demand_engine *demand;   /* each of these four is NULL until it is needed */
+    struct start_queue deferred;       /* starts that wait for a free descriptor or process */
+    struct start_queue deferred_users; /* the same of ordinary users; the system's go first */
+    struct start_queue for_sockets;    /* starts that wait for the sockets of their job */
+    struct demand_engine *demand;      /* each of these four is NULL until it is needed */
     struct watchers *watchers;
     struct socket_engine *sockets;
     struct activity_engine *activities;

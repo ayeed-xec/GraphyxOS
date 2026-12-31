@@ -879,9 +879,20 @@ static void test_way_of_owner(void)
     CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
     t.client_uid = 0;
     CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    /* A set-group-ID program of root there: she is the client, with a group that is not hers. */
     t.client_uid = ANN;
-    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES); /* below USER's directory */
     tree_find(&t, "/Users/ann")->uid = ANN;
+    tree_find(&t, client)->uid = 0;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    /* A bundle of root is good, but not below a directory that she can rename. */
+    for (i = 0; i < t.count; i++) {
+        t.nodes[i].uid = 0;
+    }
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), 0);
+    tree_find(&t, "/Users/ann")->uid = ANN;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    /* Without the change of ids she may use her own. */
+    t.client_changed_ids = false;
     CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), 0);
 }
 

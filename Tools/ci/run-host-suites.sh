@@ -8,7 +8,8 @@
 # Tests/host/apfs_codec/, Tests/host/mkapfs/,
 # Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_behaviour/ and
 # Tests/host/libxpc_plist/, Tests/host/launchd/, Tests/host/launchd_bundle/,
-# Tests/host/launchd_control/, Tests/host/launchd_rules/, Tests/host/launchd_state/,
+# Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_rules/,
+# Tests/host/launchd_state/,
 # Tests/host/launchctl/ and Tests/host/foundation_decimal/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
 # a passing suite printed is repeated here. Used by the corecrypto CI matrix.
@@ -84,7 +85,8 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
 	"$root"/Tests/host/libkeymgr_behaviour/ "$root"/Tests/host/libxpc_behaviour/ \
 	"$root"/Tests/host/libxpc_plist/ "$root"/Tests/host/launchd/ \
-	"$root"/Tests/host/launchd_bundle/ "$root"/Tests/host/launchd_control/ \
+	"$root"/Tests/host/launchd_bundle/ "$root"/Tests/host/launchd_calendar/ \
+	"$root"/Tests/host/launchd_control/ \
 	"$root"/Tests/host/launchd_rules/ "$root"/Tests/host/launchd_state/ \
 	"$root"/Tests/host/launchctl/ \
 	"$root"/Tests/host/foundation_decimal/; do
