@@ -401,7 +401,8 @@ struct event_arg {
     const char *spawn_step;
     const char *spawn_reason; /* NULL or empty: none */
     bool retry;
-    bool holds; /* of EV_KEEPALIVE */
+    bool holds;              /* of EV_KEEPALIVE */
+    struct exit_reason exit; /* of EV_EXIT */
 };
 
 /* ---- logging (log.c) ---- */
@@ -534,8 +535,9 @@ struct runtime {
     uint64_t next_service_id;
     struct map services_by_id;
     struct map services_by_pid;
-    struct map clients; /* private domains whose client runs, by its pid */
-    struct map usages;  /* struct usage, by uid */
+    size_t system_processes; /* of them, those of the system's domain */
+    struct map clients;      /* private domains whose client runs, by its pid */
+    struct map usages;       /* struct usage, by uid */
     uint64_t next_scope;
     struct map domains_by_uid; /* user and gui */
     struct map domains_by_scope;

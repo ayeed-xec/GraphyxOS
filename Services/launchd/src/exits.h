@@ -38,6 +38,8 @@ struct exits {
 void exits_add(struct exits *exits, const struct exit_record *record);
 /* The one `back` before the newest, or NULL. */
 const struct exit_record *exits_get(const struct exits *exits, size_t back);
+/* "a signal which is typically associated with a crash", launchd.plist(5); pending-probe R103 */
+bool exits_is_fault(int signal);
 /* A signal that a fault raises, when launchd had not asked for the end. */
 bool exits_is_crash(const struct exit_record *record);
 /* "exited with status 3", "SIGSEGV", "SIGKILL: jetsam (3)": at most cap bytes, always ended. */

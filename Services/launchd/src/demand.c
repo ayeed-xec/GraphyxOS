@@ -241,8 +241,7 @@ static bool starts_nothing(const struct demand_def *def)
 int demand_parse(const struct platform *platform, struct log *log, enum domain_kind kind,
                  const struct plist *plist, struct definition *def)
 {
-    static const char *const unsupported[] = {"LaunchEvents", "inetdCompatibility",
-                                              "EnablePressuredExit"};
+    static const char *const unsupported[] = {"LaunchEvents", "inetdCompatibility"};
     const struct alloc mem = platform_alloc(platform);
     const char *label = def->label;
     const struct plist *value;

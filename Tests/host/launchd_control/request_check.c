@@ -251,8 +251,22 @@ static void test_limit(void)
     CHECK_INT(w.changes, 0);
     w.limit_error = EIO;
     ASK_ERROR(0, 0, EIO, "op", "s", "limit");
-    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot");
-    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "halt");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "userspace");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "logout");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "apps");
+    ASK_ERROR(0, 0, EINVAL, "op", "s", "reboot", "mode", "s", "Halt");
+    ASK_ERROR(0, 0, EINVAL, "op", "s", "reboot", "mode", "s",
+              "a name that is far too long for any mode that there is or will be");
+    CHECK_INT(w.shutdowns, 0);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_RESTART);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot", "mode", "s", "restart");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_RESTART);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot", "mode", "s", "halt");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_HALT);
+    CHECK_INT(w.shutdowns, 3);
+    w.shutdown_error = EALREADY;
+    ASK_ERROR(0, 0, EALREADY, "op", "s", "reboot");
     world_end(&w);
 }
 
@@ -543,7 +557,7 @@ static void test_rights(void)
         /* A bad value asks for a change all the same. */
         ASK_ERROR(uids[i], 0, i == 0 ? EINVAL : EPERM, "op", "s", "limit", "name", "s", "cpu",
                   "hard", "s", "20");
-        ASK_ERROR(uids[i], 0, i == 0 ? ENOTSUP : EPERM, "op", "s", "reboot");
+        ASK_ERROR(uids[i], 0, i == 0 ? 0 : EPERM, "op", "s", "reboot");
     }
     CHECK_INT(w.changes, 1);
     world_end(&w);

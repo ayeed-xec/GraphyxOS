@@ -64,6 +64,9 @@ struct world {
 
     struct limit limits[LIMIT_COUNT];
     int limit_error;
+    int shutdown_error;
+    unsigned shutdowns;
+    enum shutdown_mode shutdown_mode;
 
     /* Replies, by their right. Every right is used once. */
     control_reply_t next_right;

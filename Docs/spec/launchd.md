@@ -771,7 +771,7 @@ answer: its reply right is destroyed.
 
 `print` describes the state in one turn of the loop, so it is one consistent picture. A
 service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
-`last_exit_status`, `last_exit_signal`, `because`, `throttle_ms`, `exit_timeout_ms`,
+`last_exit_status`, `last_exit_signal`, `last_exit` (in words), `because`, `throttle_ms`, `exit_timeout_ms`,
 `disabled`, `endpoints` and `environment`; a domain `target`, `type`, `parent`, `services`
 (label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
 makes the text.
@@ -1346,8 +1346,7 @@ here so L1 implements the same table and later phases fill only actions.
 Rules in the `exit` cell, in order:
 
 1. Record exit time, exit status/signal, last exit reason and crash count; if
-   the process was killed by SIGKILL after `ExitTimeOut`, it counts as killed
-   by us, not as a crash.
+   launchd had asked for the end, it is no crash ("What is kept of an exit").
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
    do not outlive it. `AbandonProcessGroup` skips this.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.

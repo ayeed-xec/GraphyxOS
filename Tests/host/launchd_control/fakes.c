@@ -592,6 +592,19 @@ static void domain_begin(struct domain *domain, enum domain_kind kind, int owner
     domain->scope = scope;
 }
 
+/* ---- shutdown.h ---- */
+
+int shutdown_begin(struct runtime *rt, enum shutdown_mode mode, uint64_t now_ms)
+{
+    (void)rt;
+    (void)now_ms;
+    if (world->shutdown_error == 0) {
+        world->shutdowns++;
+        world->shutdown_mode = mode;
+    }
+    return world->shutdown_error;
+}
+
 /* ---- activity.h ---- */
 
 static int activity_change(const char *what, const struct activity_caller *caller, const char *name)

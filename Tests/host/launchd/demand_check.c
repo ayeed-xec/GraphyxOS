@@ -507,7 +507,6 @@ static void test_parse(void)
         {KEEP("<key>Whatever</key><true/>"), "KeepAlive Whatever: not supported"},
         {"<key>LaunchEvents</key><dict/>", "j: LaunchEvents: not supported"},
         {"<key>inetdCompatibility</key><dict/>", "j: inetdCompatibility: not supported"},
-        {"<key>EnablePressuredExit</key><true/>", "j: EnablePressuredExit: not supported"},
     };
     struct definition def;
     const struct demand_def *d;
