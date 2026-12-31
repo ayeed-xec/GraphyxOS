@@ -20,7 +20,7 @@
 #include <string.h>
 
 #include <corecrypto/cc.h>
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccspake.h>
 
 #define EXPECTED_CHECKS 50

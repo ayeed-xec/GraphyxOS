@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The CCCryptorGCM...() functions took a cryptor of any mode and called another mode's
+# functions with GCM's arguments. Only a GCM cryptor is accepted. And
+# CCCryptorGCMFinalize() asked the operation of the caller's reference, which for a
+# cryptor in the caller's own memory only points to the one that has it.
+--- a/lib/CommonCryptorGCM.c
++++ b/lib/CommonCryptorGCM.c
+@@ -55,7 +55,7 @@
+ 
+ #define decl_cryptor()  CCCryptor *cryptor = getRealCryptor(cryptorRef, 0); \
+                         CC_DEBUG_LOG("Entering\n"); \
+-                        if(!cryptor) return kCCParamError;
++                        if(!cryptor || cryptor->mode != kCCModeGCM) return kCCParamError;
+ 
+ static inline CCCryptorStatus translate_err_code(int err)
+ {
+@@ -187,7 +187,7 @@
+     if (tag == NULL || tagLength < AESGCM_MIN_TAG_LEN || tagLength > AESGCM_BLOCK_LEN) {
+         return kCCParamError;
+     }
+-    if (cryptorRef->op != kCCEncrypt && cryptorRef->op != kCCDecrypt) {
++    if (cryptor->op != kCCEncrypt && cryptor->op != kCCDecrypt) {
+         return kCCParamError;
+     }
+ 
+@@ -195,7 +195,7 @@
+     char dec_tag[AESGCM_BLOCK_LEN];
+ 
+     //if decrypting, write the computed tag in an internal buffer
+-    if (cryptorRef->op == kCCDecrypt) {
++    if (cryptor->op == kCCDecrypt) {
+         memcpy(dec_tag, tag, tagLength);
+         tag = dec_tag;
+     }
+@@ -203,7 +203,7 @@
+     int rc = ccgcm_finalize(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, tagLength, tag);
+     CCCryptorStatus rv = rc == 0 ? kCCSuccess : kCCUnspecifiedError;
+ 
+-    if (cryptorRef->op == kCCDecrypt) {
++    if (cryptor->op == kCCDecrypt) {
+         cc_clear(tagLength, dec_tag);
+     }
+ 

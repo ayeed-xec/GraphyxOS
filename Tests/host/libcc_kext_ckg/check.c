@@ -18,7 +18,7 @@
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccckg.h>
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 
 #define EXPECTED_CHECKS 26
 

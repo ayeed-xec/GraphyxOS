@@ -228,10 +228,16 @@ bool cc_dit_supported(void)
 
 void *cc_malloc_clear(size_t size)
 {
+    void *block;
+
     if (glue_alloc == NULL) {
         cc_abort("cc_malloc_clear: no allocator installed");
     }
-    return glue_alloc(size);
+    block = glue_alloc(size);
+    if (block != NULL) {
+        cc_clear(size, block);
+    }
+    return block;
 }
 
 void cc_print(const char *label, size_t count, const uint8_t *s)

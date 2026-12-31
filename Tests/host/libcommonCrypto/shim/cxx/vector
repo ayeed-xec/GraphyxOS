@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/* What CommonCPP.cpp uses of <vector>, for hosts without a C++ library. It is
+ * the headers of CommonCrypto that have to compile as C++ there. */
+#pragma once
+
+#include <stdlib.h>
+
+namespace std
+{
+template <typename Item> class vector
+{
+  public:
+    explicit vector(size_t count) : items(static_cast<Item *>(calloc(count, sizeof(Item))))
+    {
+    }
+    ~vector()
+    {
+        free(items);
+    }
+    vector(const vector &) = delete;
+    vector &operator=(const vector &) = delete;
+    Item *data()
+    {
+        return items;
+    }
+
+  private:
+    Item *items;
+};
+}

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The six checks of CommonEC.c that need CCECCryptorTwinDiversifyKey(), which
+# the library does not have (Manifests/libcommonCrypto/patches/0003).
+--- a/CommonCrypto/CommonEC.c
++++ b/CommonCrypto/CommonEC.c
+@@ -40,7 +40,7 @@
+     int accum = 0;
+     int debug = 0;
+     
+-	plan_tests(kTestTestCount);
++	plan_tests(kTestTestCount - 6);
+     
+     keysize = 256;
+     
+@@ -152,50 +152,16 @@
+     retval = CCECCryptorImportKey(kCCImportKeyCompact, badPublicKeyBytes2->bytes, badPublicKeyBytes2->len, ccECKeyPublic, &badPublicKey);
+     is(retval, kCCInvalidKey, "Reject Invalid Compact Public Key");
+ 
+-    // Generate entropy for diversification.
+-    byteBuffer entropyBytes = mallocByteBuffer(CCECCryptorTwinDiversifyEntropySize(publicKey));
+-    retval = CCRandomGenerateBytes(entropyBytes->bytes, entropyBytes->len);
+-    is(retval, 0, "Generate Entropy");
+-    accum |= retval;
+-
+-    // Diversify a public key.
+-    retval = CCECCryptorTwinDiversifyKey(ccECKeyPublic, publicKey, entropyBytes->bytes, entropyBytes->len, &publicKey4);
+-    is(retval, 0, "EC Twin Diversify Public Key");
+-    accum |= retval;
+-
+-    // Diversify a private key.
+-    retval = CCECCryptorTwinDiversifyKey(ccECKeyPrivate, privateKey, entropyBytes->bytes, entropyBytes->len, &privateKey2);
+-    is(retval, 0, "EC Twin Diversify Private Key");
+-    accum |= retval;
+-
+-    // Check that both x-coordinates match.
+-    char x1[32], x2[32];
+-    size_t x1_len = sizeof(x1);
+-    size_t x2_len = sizeof(x2);
+-
+-    retval = CCECCryptorExportKey(kCCImportKeyCompact, x1, &x1_len, ccECKeyPublic, publicKey4);
+-    is(retval, 0, "EC Export Compact Public Key");
+-    accum |= retval;
+-
+-    retval = CCECCryptorExportKey(kCCImportKeyCompact, x2, &x2_len, ccECKeyPublic, privateKey2);
+-    is(retval, 0, "EC Export Compact Public Key");
+-    accum |= retval;
+-
+-    ok(x1_len == x2_len && memcmp(x1, x2, x1_len) == 0, "Diversified keys match");
+-
+     CCECCryptorRelease(publicKey);
+     CCECCryptorRelease(publicKey2);
+     CCECCryptorRelease(publicKey3);
+-    CCECCryptorRelease(publicKey4);
+     CCECCryptorRelease(privateKey);
+-    CCECCryptorRelease(privateKey2);
+     CCECCryptorRelease(privateKey224);
+     free(hash);
+     free(badPublicKeyBytes);
+     free(badPublicKeyBytes2);
+     free(badPrivateKeyBytes);
+     free(privateKey224Bytes);
+-    free(entropyBytes);
+     return accum;
+ }
+ #endif /* CCEC */

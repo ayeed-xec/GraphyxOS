@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A cryptor has a mode and a context for each of two directions, and was asked for
+# them by its operation, which kCCBoth (3) is one of: a read past both tables, whose
+# result ccgcm_*() and the padding called through. OP4INFO() was there for this and is
+# now used everywhere. An operation of 2, which is none, passed the check too.
+--- a/lib/CommonCryptor.c
++++ b/lib/CommonCryptor.c
+@@ -108,7 +108,7 @@
+     CCCryptorStatus retval;
+     
+     if(cipher > 6) return kCCParamError;
+-    if(direction > kCCBoth) return kCCParamError;
++    if(direction != kCCEncrypt && direction != kCCDecrypt && direction != kCCBoth) return kCCParamError;
+     if(cipher == kCCAlgorithmRC4) mode = kCCModeOFB;
+     
+     ref->mode = mode;
+@@ -156,10 +156,8 @@
+     return kCCSuccess;
+ }
+ 
+-#define OP4INFO(X) (((X)->op == 3) ? 0: (X)->op)
+-
+ static inline bool ccIsStreaming(CCCryptor *ref) {
+-    return ref->modeDesc->mode_get_block_size(ref->symMode[ref->op]) == 1;
++    return ref->modeDesc->mode_get_block_size(ref->symMode[OP4INFO(ref)]) == 1;
+ }
+ 
+ static int check_algorithm_keysize(CCAlgorithm alg, size_t keysize)
+@@ -322,22 +320,22 @@
+ }
+ 
+ static inline CCCryptorStatus ccEncryptPad(CCCryptor *cryptor, void *buf, size_t *moved) {
+-    if(cryptor->padptr->encrypt_pad(cryptor->ctx[cryptor->op], cryptor->modeDesc, cryptor->symMode[cryptor->op], cryptor->buffptr, cryptor->bufferPos, buf, moved)) return kCCAlignmentError;
++    if(cryptor->padptr->encrypt_pad(cryptor->ctx[OP4INFO(cryptor)], cryptor->modeDesc, cryptor->symMode[OP4INFO(cryptor)], cryptor->buffptr, cryptor->bufferPos, buf, moved)) return kCCAlignmentError;
+     return kCCSuccess;
+ }
+ 
+ static inline CCCryptorStatus ccDecryptPad(CCCryptor *cryptor, void *buf, size_t *moved) {
+-    if(cryptor->padptr->decrypt_pad(cryptor->ctx[cryptor->op], cryptor->modeDesc, cryptor->symMode[cryptor->op], cryptor->buffptr, cryptor->bufferPos, buf, moved)) return kCCAlignmentError;
++    if(cryptor->padptr->decrypt_pad(cryptor->ctx[kCCDecrypt], cryptor->modeDesc, cryptor->symMode[kCCDecrypt], cryptor->buffptr, cryptor->bufferPos, buf, moved)) return kCCAlignmentError;
+     return kCCSuccess;
+ }
+ 
+ static inline size_t ccGetReserve(CCCryptor *cryptor) {
+-    return cryptor->padptr->padreserve(cryptor->op == kCCEncrypt, cryptor->modeDesc, cryptor->symMode[cryptor->op]);
++    return cryptor->padptr->padreserve(cryptor->op == kCCEncrypt, cryptor->modeDesc, cryptor->symMode[OP4INFO(cryptor)]);
+ }
+ 
+ static inline size_t ccGetPadOutputlen(CCCryptor *cryptor, size_t inputLength, bool final) {
+     size_t totalLen = cryptor->bufferPos + inputLength;
+-    return cryptor->padptr->padlen(cryptor->op == kCCEncrypt, cryptor->modeDesc, cryptor->symMode[cryptor->op], totalLen, final);
++    return cryptor->padptr->padlen(cryptor->op == kCCEncrypt, cryptor->modeDesc, cryptor->symMode[OP4INFO(cryptor)], totalLen, final);
+ }
+ 
+ 
+@@ -740,7 +738,7 @@
+ 
+     if(ccIsStreaming(cryptor)) {
+         if(cryptor->modeDesc->mode_done) {
+-            cryptor->modeDesc->mode_done(cryptor->symMode[cryptor->op], cryptor->ctx[cryptor->op]);
++            cryptor->modeDesc->mode_done(cryptor->symMode[OP4INFO(cryptor)], cryptor->ctx[OP4INFO(cryptor)]);
+         }
+         return kCCSuccess;
+     }
+@@ -956,10 +954,10 @@
+     case kCCParameterIV:
+         // GCM version
+         if(cryptor->mode == kCCModeGCM) {
+-            rc = ccgcm_set_iv_legacy(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, dataSize, data);
++            rc = ccgcm_set_iv_legacy(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, dataSize, data);
+             if (rc != CCERR_OK) return kCCParamError;
+         } else if(cryptor->mode == kCCModeCCM) {
+-            ccm_nonce_ctx *ccm = cryptor->ctx[cryptor->op].ccm;
++            ccm_nonce_ctx *ccm = cryptor->ctx[OP4INFO(cryptor)].ccm;
+             ccm->nonce_size = dataSize;
+             memcpy(ccm->nonce_buf, data, dataSize);
+         } else return kCCUnimplemented;
+@@ -968,14 +966,14 @@
+     case kCCParameterAuthData:
+         // GCM version
+         if(cryptor->mode == kCCModeGCM) {
+-            rc = ccgcm_aad(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, dataSize, data);
++            rc = ccgcm_aad(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, dataSize, data);
+             if (rc != CCERR_OK) {
+                 return kCCCallSequenceError;
+             }
+         } else if(cryptor->mode == kCCModeCCM) {
+-            if(!ccm_ready(cryptor->ctx[cryptor->op])) return kCCParamError;
+-            ccm_nonce_ctx *ccm = cryptor->ctx[cryptor->op].ccm;
+-            const struct ccmode_ccm *mode = cryptor->symMode[cryptor->op].ccm;
++            if(!ccm_ready(cryptor->ctx[OP4INFO(cryptor)])) return kCCParamError;
++            ccm_nonce_ctx *ccm = cryptor->ctx[OP4INFO(cryptor)].ccm;
++            const struct ccmode_ccm *mode = cryptor->symMode[OP4INFO(cryptor)].ccm;
+             ccm->ad_len = dataSize;
+             rc = ccccm_set_iv(mode,&ccm->ccm, (ccccm_nonce *) &ccm->nonce,
+                     ccm->nonce_size, ccm->nonce_buf, ccm->mac_size, ccm->ad_len, ccm->total_len);
+@@ -992,13 +990,13 @@
+         
+     case kCCMacSize:
+         if(cryptor->mode == kCCModeCCM) {
+-            cryptor->ctx[cryptor->op].ccm->mac_size = dataSize;
++            cryptor->ctx[OP4INFO(cryptor)].ccm->mac_size = dataSize;
+         } else return kCCUnimplemented;
+         break;
+         
+     case kCCDataSize:
+         if(cryptor->mode == kCCModeCCM) {
+-            cryptor->ctx[cryptor->op].ccm->total_len = dataSize;
++            cryptor->ctx[OP4INFO(cryptor)].ccm->total_len = dataSize;
+         } else return kCCUnimplemented;
+         break;
+         
+@@ -1024,7 +1022,7 @@
+         if(cryptor->mode == kCCModeGCM) {
+             return kCCUnimplemented;
+         } else if(cryptor->mode == kCCModeCCM) {
+-            ccm_nonce_ctx *ccm = cryptor->ctx[cryptor->op].ccm;
++            ccm_nonce_ctx *ccm = cryptor->ctx[OP4INFO(cryptor)].ccm;
+             memcpy(data, ccm->mac, ccm->mac_size);
+             *dataSize = ccm->mac_size;
+         } else return kCCUnimplemented;
+--- a/lib/CommonCryptorGCM.c
++++ b/lib/CommonCryptorGCM.c
+@@ -81,7 +81,7 @@
+     //infact this needs to be done even with NULL values, otherwise ccgcm_ is going to return call sequence error.
+     //currently corecrypto accepts NULL
+     //rdar://problem/23523093
+-    int rc = ccgcm_set_iv_legacy(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, ivLen, iv);
++    int rc = ccgcm_set_iv_legacy(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, ivLen, iv);
+     return translate_err_code(rc);
+ }
+ 
+@@ -94,7 +94,7 @@
+     decl_cryptor();
+     if(ivLen<AESGCM_MIN_IV_LEN || iv==NULL) return kCCParamError;
+ 
+-    int rc = ccgcm_set_iv(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, ivLen, iv);
++    int rc = ccgcm_set_iv(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, ivLen, iv);
+     return translate_err_code(rc);
+ }
+ 
+@@ -107,7 +107,7 @@
+     decl_cryptor();
+     if(aDataLen!=0 && aData==NULL) return kCCParamError;
+     //it is okay to call with aData zero
+-    int rc = ccgcm_aad(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, aDataLen, aData);
++    int rc = ccgcm_aad(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, aDataLen, aData);
+     return translate_err_code(rc);
+ }
+ 
+@@ -142,7 +142,7 @@
+     if(dataInLength!=0 && dataIn==NULL) return kCCParamError;
+     //no data is okay
+     if(dataOut == NULL) return kCCParamError;
+-    int rc = ccgcm_update(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, dataInLength, dataIn, dataOut);
++    int rc = ccgcm_update(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, dataInLength, dataIn, dataOut);
+     return translate_err_code(rc);
+ }
+ 
+@@ -169,7 +169,7 @@
+ {
+     decl_cryptor();
+     if(tagOut == NULL || tagLength == NULL)  return kCCParamError;
+-    int rc = ccgcm_finalize(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, *tagLength, (void *) tagOut);
++    int rc = ccgcm_finalize(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, *tagLength, (void *) tagOut);
+     if(rc == -1)
+         return kCCUnspecifiedError;
+     else
+@@ -200,7 +200,7 @@
+         tag = dec_tag;
+     }
+ 
+-    int rc = ccgcm_finalize(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm, tagLength, tag);
++    int rc = ccgcm_finalize(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm, tagLength, tag);
+     CCCryptorStatus rv = rc == 0 ? kCCSuccess : kCCUnspecifiedError;
+ 
+     if (cryptorRef->op == kCCDecrypt) {
+@@ -214,7 +214,7 @@
+ CCCryptorStatus CCCryptorGCMReset(CCCryptorRef cryptorRef)
+ {
+     decl_cryptor();
+-    int rc = ccgcm_reset(cryptor->symMode[cryptor->op].gcm,cryptor->ctx[cryptor->op].gcm);
++    int rc = ccgcm_reset(cryptor->symMode[OP4INFO(cryptor)].gcm,cryptor->ctx[OP4INFO(cryptor)].gcm);
+     return translate_err_code(rc);
+ }
+ 
+--- a/lib/CommonCryptorPriv.h
++++ b/lib/CommonCryptorPriv.h
+@@ -74,6 +74,9 @@
+     const cc2CCPaddingDescriptor *padptr;
+     
+ } CCCryptor;
++
++/* The direction to look a cryptor's mode and context up by: kCCBoth has both of each. */
++#define OP4INFO(X) (((X)->op == kCCBoth) ? kCCEncrypt : (X)->op)
+     
+ static inline CCCryptor *
+ getRealCryptor(CCCryptorRef p, int checkactive) {

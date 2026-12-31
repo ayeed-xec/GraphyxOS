@@ -1026,8 +1026,15 @@ mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
             tr->msgh_trailer_type = MACH_MSG_TRAILER_FORMAT_0;
             tr->msgh_trailer_size = (mach_msg_trailer_size_t)trailer_size;
             if (!m->kernel) {
+                /* The fields of set_security_token: a different value for each. */
+                tr->msgh_audit.val[0] = 10;
                 tr->msgh_audit.val[1] = (unsigned)m->euid;
+                tr->msgh_audit.val[2] = 12;
+                tr->msgh_audit.val[3] = 13;
+                tr->msgh_audit.val[4] = 14;
                 tr->msgh_audit.val[5] = (unsigned)m->pid;
+                tr->msgh_audit.val[6] = 16;
+                tr->msgh_audit.val[7] = 17;
             }
         }
         free(m->bytes);

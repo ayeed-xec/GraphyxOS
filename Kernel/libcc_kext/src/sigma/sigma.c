@@ -12,10 +12,10 @@
 #include <corecrypto/cc.h>
 #include <corecrypto/ccchacha20poly1305.h>
 #include <corecrypto/ccdigest.h>
-#include <corecrypto/ccec.h>
 #include <corecrypto/cchkdf.h>
 #include <corecrypto/cchmac.h>
 #include <corecrypto/ccmem.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccsha2.h>
 #include <corecrypto/ccsigma.h>
 

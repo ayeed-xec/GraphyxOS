@@ -10,6 +10,10 @@ targets:         [ x86_64-macos, arm64-macos ]
 install-name:    '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
 current-version: 4302.0.0
 compatibility-version: 300.0.0
+reexported-libraries:
+  - targets:         [ x86_64-macos, arm64-macos ]
+    libraries:       [ '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation',
+                       '/usr/lib/libobjc.A.dylib' ]
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
     symbols:         [
@@ -18,6 +22,10 @@ exports:
       _NSUnionRange, _NSIntersectionRange, _NSEqualPoints, _NSEqualSizes,
       _NSEqualRects, _NSIsEmptyRect, _NSPointInRect, _NSInsetRect, _NSOffsetRect,
       _NSIntegralRect, _NSUnionRect, _NSZeroPoint, _NSZeroSize, _NSZeroRect,
+      _NSIntersectsRect, _NSIntersectionRect, _NSContainsRect, _NSMouseInRect,
+      _NSDivideRect, _NSIntegralRectWithOptions, _NSEdgeInsetsEqual, _NSEdgeInsetsZero,
+      _NSStringFromPoint, _NSStringFromSize, _NSStringFromRect, _NSPointFromString,
+      _NSSizeFromString, _NSRectFromString,
       _NSCocoaErrorDomain, _NSPOSIXErrorDomain, _NSOSStatusErrorDomain,
       _NSMachErrorDomain,
       _NSUnderlyingErrorKey, _NSLocalizedDescriptionKey,
@@ -47,5 +55,9 @@ exports:
       _OBJC_CLASS_$_NSDecimalNumber, _OBJC_METACLASS_$_NSDecimalNumber,
       _OBJC_CLASS_$_NSDecimalNumberHandler, _OBJC_METACLASS_$_NSDecimalNumberHandler,
       _OBJC_CLASS_$_NSAffineTransform, _OBJC_METACLASS_$_NSAffineTransform,
+      _OBJC_CLASS_$_NSIndexSet, _OBJC_METACLASS_$_NSIndexSet,
+      _OBJC_CLASS_$_NSMutableIndexSet, _OBJC_METACLASS_$_NSMutableIndexSet,
+      _OBJC_CLASS_$_NSIndexPath, _OBJC_METACLASS_$_NSIndexPath,
+      _OBJC_CLASS_$_NSCountedSet, _OBJC_METACLASS_$_NSCountedSet,
     ]
 ...

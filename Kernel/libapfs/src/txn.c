@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include <apfs/apfs.h>
+#include <apfs/format.h>
 #include <apfs/nx.h>
 #include <apfs/txn.h>
 
@@ -12,11 +13,16 @@
 #define MAP_ENTRIES (offsetof(struct apfs_checkpoint_map_phys, cpm_count) + 4u)
 #define MAP_ENTRY_SIZE sizeof(struct apfs_checkpoint_mapping)
 #define MAX_OBJECT_BYTES (1u << 20)
+#define SECTOR 512u
 /* nx_reaper_phys: its list and the state of an interrupted run. */
 #define REAPER_HEAD 48u
 #define REAPER_TAIL 56u
 #define REAPER_FLAGS 64u
+#define REAPER_BHM 1u
 #define REAPER_CONTINUE 2u
+#define REAPER_NEXT 32u
+#define REAPER_BUFFER_SIZE 108u
+#define REAPER_BYTES 112u
 
 /* An object of a checkpoint: a line of its map. */
 struct cp_entry {
@@ -46,7 +52,10 @@ struct apfs_txn {
     /* What abort puts back. */
     struct apfs_omap omap;
     uint64_t next_oid;
+    uint64_t reserve;
+    uint64_t reserve_used;
     int omap_dirty;
+    uint8_t *sb; /* the new superblock, once something in it changes that a commit does not set */
 };
 
 struct apfs_writer {
@@ -423,9 +432,9 @@ static int check_ring(struct apfs_writer *w)
     return rc;
 }
 
-static int writer_load(struct apfs_writer *w)
+static int writer_load(struct apfs_writer *w, uint64_t before)
 {
-    int rc = apfs_nx_open(w->host, &w->nx);
+    int rc = apfs_nx_open_before(w->host, before, &w->nx);
 
     if (rc != APFS_ERR_OK)
         return rc;
@@ -468,6 +477,11 @@ static int writer_load(struct apfs_writer *w)
 
 int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out)
 {
+    return apfs_writer_open_before(host, 0, out);
+}
+
+int apfs_writer_open_before(struct apfs_host *host, uint64_t before, struct apfs_writer **out)
+{
     struct apfs_writer *w;
     int rc;
 
@@ -485,7 +499,7 @@ int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out)
         return APFS_ERR_NOMEM;
     apfs_zero(w, sizeof(*w));
     w->host = host;
-    rc = writer_load(w);
+    rc = writer_load(w, before);
     if (rc != APFS_ERR_OK) {
         apfs_writer_close(w);
         return rc;
@@ -528,6 +542,11 @@ int apfs_writer_stats(const struct apfs_writer *w, struct apfs_writer_stats *out
     return APFS_ERR_OK;
 }
 
+const struct apfs_nx *apfs_writer_nx(const struct apfs_writer *w)
+{
+    return w == NULL ? NULL : &w->nx;
+}
+
 struct apfs_spaceman *apfs_writer_spaceman(struct apfs_writer *w)
 {
     return w != NULL ? w->sm : NULL;
@@ -536,6 +555,156 @@ struct apfs_spaceman *apfs_writer_spaceman(struct apfs_writer *w)
 struct apfs_omap *apfs_writer_omap(struct apfs_writer *w)
 {
     return w != NULL ? &w->omap : NULL;
+}
+
+/* ---- a new container ---- */
+
+/* The reaper of a container that has nothing to delete. */
+static int new_reaper(struct apfs_txn *t);
+
+static void new_superblock(uint8_t *b, const struct apfs_container_options *o,
+                           const struct apfs_container_layout *l)
+{
+    apfs_zero(b, o->block_size);
+    apfs_put_le64(b + 8, APFS_OID_NX_SUPERBLOCK);
+    apfs_put_le32(b + 24, APFS_OBJ_EPHEMERAL | APFS_TYPE_NX_SUPERBLOCK);
+    apfs_put_le32(b + SB(nx_magic), APFS_NX_MAGIC_DISK);
+    apfs_put_le32(b + SB(nx_block_size), o->block_size);
+    apfs_put_le64(b + SB(nx_block_count), o->blocks);
+    apfs_put_le64(b + SB(nx_incompatible_features), APFS_NX_INCOMPAT_VERSION2);
+    apfs_copy(b + SB(nx_uuid), o->uuid, sizeof(o->uuid));
+    apfs_put_le32(b + SB(nx_xp_desc_blocks), l->desc_blocks);
+    apfs_put_le32(b + SB(nx_xp_data_blocks), l->data_blocks);
+    apfs_put_le64(b + SB(nx_xp_desc_base), 1);
+    apfs_put_le64(b + SB(nx_xp_data_base), 1ull + l->desc_blocks);
+    apfs_put_le64(b + SB(nx_spaceman_oid), APFS_OID_SPACEMAN);
+    apfs_put_le64(b + SB(nx_reaper_oid), APFS_OID_REAPER);
+    apfs_put_le32(b + SB(nx_max_file_systems), l->max_volumes);
+    /* The least room for checkpoint data, the structures a volume may have there, version 1. */
+    apfs_put_le64(b + SB(nx_ephemeral_info), (uint64_t)l->volume_nodes << 32 | 4u << 16 | 1u);
+}
+
+/* Takes away what an older container could still be known by. */
+static int clear_checkpoints(const struct apfs_host *host, uint32_t bs, uint32_t desc_blocks)
+{
+    uint8_t *zero = host->alloc(bs);
+    uint32_t i;
+    int rc;
+
+    if (zero == NULL)
+        return APFS_ERR_NOMEM;
+    apfs_zero(zero, bs);
+    rc = host_write(host, 0, 1, zero);
+    if (rc == APFS_ERR_OK)
+        rc = host_barrier(host);
+    for (i = 0; i < desc_blocks && rc == APFS_ERR_OK; i++)
+        rc = host_write(host, 1ull + i, 1, zero);
+    host->free(zero, bs);
+    return rc;
+}
+
+/* The writer of a container that has no checkpoint yet: the first commit writes number 1. */
+static int writer_new(struct apfs_writer *w, const struct apfs_container_options *o,
+                      const struct apfs_container_layout *l)
+{
+    const struct apfs_spaceman_options space = {
+        .fixed_end = 1ull + l->desc_blocks + l->data_blocks,
+    };
+    struct apfs_txn *t;
+    int rc;
+
+    w->bs = o->block_size;
+    w->sb = w->host->alloc(w->bs);
+    if (w->sb == NULL)
+        return APFS_ERR_NOMEM;
+    new_superblock(w->sb, o, l);
+    w->nx.host = w->host;
+    w->nx.block_size = o->block_size;
+    w->nx.block_count = o->blocks;
+    w->nx.spaceman_oid = APFS_OID_SPACEMAN;
+    w->nx.max_fs = l->max_volumes;
+    w->nx.xp_desc_base = 1;
+    w->nx.xp_desc_blocks = l->desc_blocks;
+    w->nx.xp_data_base = 1ull + l->desc_blocks;
+    w->nx.xp_data_blocks = l->data_blocks;
+    w->data_room = l->data_blocks;
+    w->next_xid = 1;
+    w->next_oid = APFS_OID_REAPER + 1u;
+    rc = apfs_spaceman_create(w->host, w->bs, o->blocks, &space, &w->sm);
+    if (rc == APFS_ERR_OK)
+        rc = clear_checkpoints(w->host, w->bs, l->desc_blocks);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    w->settled = 1; /* no superblock is newer than this container */
+    rc = apfs_txn_begin(w, &t);
+    if (rc == APFS_ERR_OK)
+        rc = apfs_omap_create(w->host, w->bs, APFS_OMAP_MANUALLY_MANAGED, &t->phys, &w->omap);
+    if (rc == APFS_ERR_OK)
+        rc = new_reaper(t);
+    return rc != APFS_ERR_OK ? rc : apfs_txn_commit(t);
+}
+
+int apfs_container_create(struct apfs_host *host, const struct apfs_container_options *options,
+                          struct apfs_writer **out)
+{
+    struct apfs_container_layout layout;
+    struct apfs_writer *w;
+    int rc;
+
+    if (out == NULL || options == NULL)
+        return APFS_ERR_INVAL;
+    *out = NULL;
+    rc = apfs_host_check(host, 0);
+    if (rc == APFS_ERR_OK && host->barrier == NULL)
+        rc = APFS_ERR_INVAL;
+    if (rc == APFS_ERR_OK)
+        rc = apfs_container_layout(options->block_size, options->blocks, &layout);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    host->block_size = options->block_size;
+    w = host->alloc(sizeof(*w));
+    if (w == NULL)
+        return APFS_ERR_NOMEM;
+    apfs_zero(w, sizeof(*w));
+    w->host = host;
+    rc = writer_new(w, options, &layout);
+    if (rc != APFS_ERR_OK) {
+        apfs_writer_close(w);
+        return rc;
+    }
+    *out = w;
+    return APFS_ERR_OK;
+}
+
+/* A power cut can tear a block between two sectors, and a container whose block 0 has a wrong
+   checksum does not open. So a sound block 0 changes in its first sector alone, where everything
+   that a checkpoint moves is; behind it are volumes past the fortieth, counters and settings, which
+   readers take from the ring. */
+int apfs_writer_write_block0(struct apfs_writer *w)
+{
+    uint8_t *b;
+    int rc;
+
+    if (w == NULL || w->txn != NULL)
+        return APFS_ERR_INVAL;
+    if (w->error != APFS_ERR_OK)
+        return w->error;
+    b = w->host->alloc(w->bs);
+    if (b == NULL)
+        return APFS_ERR_NOMEM;
+    rc = host_read(w->host, 0, 1, b);
+    if (rc == APFS_ERR_OK) {
+        const int sound = apfs_obj_verify(b, w->bs) == APFS_ERR_OK && is_superblock(b);
+
+        apfs_copy(b, w->sb, sound ? SECTOR : w->bs);
+        seal(b, w->bs);
+        rc = host_write(w->host, 0, 1, b);
+        if (rc == APFS_ERR_OK)
+            rc = host_barrier(w->host);
+        w->error = rc; /* nobody knows what is there now (ADR-212) */
+    }
+    w->host->free(b, w->bs);
+    return rc;
 }
 
 /* ---- the node stores ---- */
@@ -566,6 +735,8 @@ static void phys_free(void *ctx, uint64_t oid, uint64_t paddr)
     (void)oid;
     if (rc != APFS_ERR_OK)
         txn_fail(t, rc);
+    else if (t->w->host->forget != NULL)
+        t->w->host->forget(t->w->host->dev, paddr, 1);
 }
 
 static int phys_owns(void *ctx, uint64_t paddr)
@@ -785,6 +956,7 @@ int apfs_txn_begin(struct apfs_writer *w, struct apfs_txn **out)
     t->xid = w->next_xid;
     t->omap = w->omap;
     t->next_oid = w->next_oid;
+    apfs_spaceman_volume_reserve(w->sm, &t->reserve, &t->reserve_used);
     t->phys.xid = t->xid;
     t->phys.ctx = t;
     t->phys.alloc_node = phys_alloc;
@@ -810,6 +982,8 @@ static void txn_end(struct apfs_txn *t)
 
     w->txn = NULL;
     cp_free(w->host, &t->objs);
+    if (t->sb != NULL)
+        w->host->free(t->sb, w->bs);
     w->host->free(t, sizeof(*t));
 }
 
@@ -818,6 +992,7 @@ void apfs_txn_abort(struct apfs_txn *t)
     if (txn_check(t) != APFS_ERR_OK)
         return;
     apfs_spaceman_abort(t->w->sm);
+    apfs_spaceman_set_volume_reserve(t->w->sm, t->reserve, t->reserve_used);
     t->w->omap = t->omap;
     t->w->next_oid = t->next_oid;
     txn_end(t);
@@ -826,6 +1001,11 @@ void apfs_txn_abort(struct apfs_txn *t)
 uint64_t apfs_txn_xid(const struct apfs_txn *t)
 {
     return txn_check(t) == APFS_ERR_OK ? t->xid : 0;
+}
+
+struct apfs_host *apfs_txn_host(struct apfs_txn *t)
+{
+    return txn_check(t) == APFS_ERR_OK ? t->w->host : NULL;
 }
 
 int apfs_txn_error(const struct apfs_txn *t)
@@ -838,6 +1018,14 @@ int apfs_txn_alloc(struct apfs_txn *t, uint64_t count, int data, uint64_t *paddr
     if (txn_check(t) != APFS_ERR_OK || paddr == NULL)
         return APFS_ERR_INVAL;
     return apfs_spaceman_alloc(t->w->sm, count, data, paddr);
+}
+
+int apfs_txn_alloc_some(struct apfs_txn *t, uint64_t most, uint64_t near, uint64_t *paddr,
+                        uint64_t *count)
+{
+    if (txn_check(t) != APFS_ERR_OK)
+        return APFS_ERR_INVAL;
+    return apfs_spaceman_alloc_some(t->w->sm, most, near, paddr, count);
 }
 
 int apfs_txn_free(struct apfs_txn *t, uint64_t paddr, uint64_t count)
@@ -923,6 +1111,46 @@ int apfs_txn_delete_object(struct apfs_txn *t, uint64_t oid)
     return rc;
 }
 
+int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint64_t takes,
+                        uint32_t *index)
+{
+    struct apfs_writer *w;
+    struct apfs_sm_counts c;
+    uint64_t blocks;
+    uint64_t used;
+    uint32_t i;
+    int rc;
+
+    if (txn_check(t) != APFS_ERR_OK || index == NULL || !is_virtual_oid(t, oid))
+        return APFS_ERR_INVAL;
+    w = t->w;
+    if (t->sb == NULL) {
+        t->sb = w->host->alloc(w->bs);
+        if (t->sb == NULL)
+            return APFS_ERR_NOMEM;
+        apfs_copy(t->sb, w->sb, w->bs);
+    }
+    for (i = 0; i < w->nx.max_fs && i < APFS_NX_MAX_FILE_SYSTEMS; i++) {
+        if (apfs_le64(t->sb + SB(nx_fs_oid) + 8u * i) == 0)
+            break;
+    }
+    if (i == w->nx.max_fs || i == APFS_NX_MAX_FILE_SYSTEMS)
+        return APFS_ERR_OVERFLOW;
+    rc = apfs_spaceman_counts(w->sm, &c);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    apfs_spaceman_volume_reserve(w->sm, &blocks, &used);
+    if (used > blocks || blocks - used > c.content_free ||
+        reserve > c.content_free - (blocks - used))
+        return APFS_ERR_NOSPACE;
+    /* What the volume has counts as taken from its reserve first. */
+    apfs_spaceman_set_volume_reserve(w->sm, blocks + reserve,
+                                     used + (takes < reserve ? takes : reserve));
+    apfs_put_le64(t->sb + SB(nx_fs_oid) + 8u * i, oid);
+    *index = i;
+    return APFS_ERR_OK;
+}
+
 /* ---- commit ---- */
 
 static int write_object(struct apfs_txn *t, const struct cp_entry *like, const uint8_t *buf)
@@ -934,6 +1162,28 @@ static int write_object(struct apfs_txn *t, const struct cp_entry *like, const u
     if (rc == APFS_ERR_OK)
         rc = host_write(t->w->host, e.paddr, blocks, buf);
     return rc != APFS_ERR_OK ? rc : cp_push(t->w->host, &t->objs, &e);
+}
+
+static int new_reaper(struct apfs_txn *t)
+{
+    const struct cp_entry e = {
+        APFS_OBJ_EPHEMERAL | APFS_TYPE_REAPER, 0, t->w->bs, 0, APFS_OID_REAPER, 0};
+    uint8_t *b = t->w->host->alloc(e.size);
+    int rc;
+
+    if (b == NULL)
+        return APFS_ERR_NOMEM;
+    apfs_zero(b, e.size);
+    apfs_put_le64(b + 8, e.oid);
+    apfs_put_le64(b + 16, t->xid);
+    apfs_put_le32(b + 24, e.type);
+    apfs_put_le64(b + REAPER_NEXT, 1u);
+    apfs_put_le32(b + REAPER_FLAGS, REAPER_BHM);
+    apfs_put_le32(b + REAPER_BUFFER_SIZE, e.size - REAPER_BYTES);
+    seal(b, e.size);
+    rc = write_object(t, &e, b);
+    t->w->host->free(b, e.size);
+    return rc;
 }
 
 /* Copies the ephemeral objects that this code does not make itself. */
@@ -1092,7 +1342,7 @@ static int write_checkpoint(struct apfs_txn *t)
     if (rc == APFS_ERR_OK)
         rc = host_barrier(w->host);
     if (rc == APFS_ERR_OK) {
-        apfs_copy(buf, w->sb, w->bs);
+        apfs_copy(buf, t->sb != NULL ? t->sb : w->sb, w->bs);
         apfs_put_le64(buf + 16, t->xid);
         apfs_put_le64(buf + SB(nx_next_oid), w->next_oid);
         apfs_put_le64(buf + SB(nx_next_xid), t->xid + 1u);
@@ -1124,6 +1374,7 @@ int apfs_txn_commit(struct apfs_txn *t)
     struct apfs_writer *w;
     struct cp_list last;
     uint64_t paddr;
+    uint32_t i;
     int rc;
 
     if (txn_check(t) != APFS_ERR_OK)
@@ -1154,6 +1405,8 @@ int apfs_txn_commit(struct apfs_txn *t)
     }
     w->nx.xid = t->xid;
     w->nx.omap_oid = w->omap.oid;
+    for (i = 0; i < APFS_NX_MAX_FILE_SYSTEMS; i++)
+        w->nx.fs_oid[i] = apfs_le64(w->sb + SB(nx_fs_oid) + 8u * i);
     w->next_xid = t->xid + 1u;
     w->checkpoints++;
     last = w->objs;

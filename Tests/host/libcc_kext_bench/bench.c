@@ -16,6 +16,8 @@
  * cycles/byte comes from the TSC, whose rate is calibrated against
  * CLOCK_MONOTONIC once per run; it is 0 where the host has no TSC.
  *
+ * publickey.c has the rows for keys, in operations a second.
+ *
  * Each row is also timed against OpenSSL in the same process. The ratio of the
  * two is what Tools/ci/bench-floor.sh holds to a stored floor, because it can
  * be compared across machines; Tools/ci/bench-compare.sh compares our own speed
@@ -23,6 +25,8 @@
  * stack position it was given at exec changes the speed of the AES block rows
  * by up to a quarter, so both gates read several processes.
  */
+
+#include "bench.h"
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccchacha20poly1305.h>
@@ -88,19 +92,14 @@ static uint64_t read_cycles(void)
  * the timer's resolution. */
 #define BENCH_SAMPLE_BYTES ((size_t)4 * 1024 * 1024)
 #define BENCH_REPS 16
+/* An operation on a key is repeated for this long, which is for the slowest of
+   them, RSA-4096 with the private exponent, once. */
+#define BENCH_KEY_SAMPLE_SECONDS 0.002
 
-typedef void (*bench_body)(void);
-
+/* MiB a second and cycles a byte, or operations a second and cycles for one. */
 struct bench_result {
-    double mib_per_second;
-    double cycles_per_byte;
-};
-
-struct bench_row {
-    const char *name;
-    bench_body body;
-    bench_body ref;
-    size_t bytes;
+    double speed;
+    double cycles;
 };
 
 static int passed;
@@ -475,9 +474,6 @@ static void ref_aes256_ecb_blockwise(void)
     ref_ecb_blockwise(EVP_aes_256_ecb(), aes256_key);
 }
 
-#define BENCH_REF(fn) fn
-#else
-#define BENCH_REF(fn) NULL
 #endif
 
 static void bench_sha256(void)
@@ -659,9 +655,8 @@ struct bench_best {
     uint64_t cycles;
 };
 
-static void timed_run(bench_body body, size_t bytes, struct bench_best *best)
+static void timed_run(bench_body body, int iters, struct bench_best *best)
 {
-    const int iters = (int)(BENCH_SAMPLE_BYTES / bytes);
     uint64_t cycle0 = read_cycles();
     double start = monotonic_seconds();
 
@@ -679,32 +674,47 @@ static void timed_run(bench_body body, size_t bytes, struct bench_best *best)
 
 static struct bench_result best_result(const struct bench_best *best, size_t bytes)
 {
-    struct bench_result result;
+    struct bench_result result = {1.0 / best->seconds, (double)best->cycles};
 
-    result.mib_per_second = ((double)bytes / best->seconds) / (1024.0 * 1024.0);
-    result.cycles_per_byte = (double)best->cycles / (double)bytes;
+    if (bytes != 0) {
+        result.speed *= (double)bytes / (1024.0 * 1024.0);
+        result.cycles /= (double)bytes;
+    }
     return result;
 }
 
-static void measure(bench_body body, bench_body ref, size_t bytes, struct bench_result *result,
+/* How often `body` runs in one sample. */
+static int repeats(bench_body body, size_t bytes)
+{
+    double start, elapsed;
+
+    body();
+    if (bytes != 0) {
+        return (int)(BENCH_SAMPLE_BYTES / bytes);
+    }
+    start = monotonic_seconds();
+    body();
+    elapsed = monotonic_seconds() - start;
+    return elapsed < BENCH_KEY_SAMPLE_SECONDS ? 1 + (int)(BENCH_KEY_SAMPLE_SECONDS / elapsed) : 1;
+}
+
+static void measure(const struct bench_row *row, struct bench_result *result,
                     struct bench_result *reference)
 {
     struct bench_best ours = {-1.0, 0};
     struct bench_best theirs = {-1.0, 0};
+    const int iters = repeats(row->body, row->bytes);
+    const int ref_iters = row->ref != NULL ? repeats(row->ref, row->bytes) : 0;
 
-    body();
-    if (ref != NULL) {
-        ref();
-    }
     for (int rep = 0; rep < BENCH_REPS; rep++) {
-        timed_run(body, bytes, &ours);
-        if (ref != NULL) {
-            timed_run(ref, bytes, &theirs);
+        timed_run(row->body, iters, &ours);
+        if (row->ref != NULL) {
+            timed_run(row->ref, ref_iters, &theirs);
         }
     }
-    *result = best_result(&ours, bytes);
-    if (ref != NULL) {
-        *reference = best_result(&theirs, bytes);
+    *result = best_result(&ours, row->bytes);
+    if (row->ref != NULL) {
+        *reference = best_result(&theirs, row->bytes);
     }
 }
 
@@ -713,13 +723,12 @@ static void measure(bench_body body, bench_body ref, size_t bytes, struct bench_
  * same machine (Tools/ci/bench-compare.sh). Nothing is written unless
  * LIBCC_KEXT_BENCH_JSON names a path.
  */
-#define BENCH_JSON_MAX 32
+#define BENCH_JSON_MAX 64
 struct bench_json_row {
     const char *name;
     size_t bytes;
-    double mib_per_second;
-    double cycles_per_byte;
-    double openssl_mib_per_second;
+    struct bench_result ours;
+    double openssl_speed;
     double ratio;
 };
 static struct bench_json_row json_rows[BENCH_JSON_MAX];
@@ -736,13 +745,16 @@ static void write_json(const char *path)
     }
     fprintf(f, "{\n  \"schema\": 2,\n  \"results\": [\n");
     for (i = 0; i < json_count; i++) {
+        const struct bench_json_row *row = &json_rows[i];
+        const char *unit = row->bytes != 0 ? "mib" : "operations";
+
         fprintf(f,
-                "    {\"name\": \"%s\", \"bytes\": %zu, \"mib_per_second\": %.3f, "
-                "\"cycles_per_byte\": %.6f, \"openssl_mib_per_second\": %.3f, "
+                "    {\"name\": \"%s\", \"bytes\": %zu, \"%s_per_second\": %.3f, "
+                "\"cycles_per_%s\": %.6f, \"openssl_%s_per_second\": %.3f, "
                 "\"ratio\": %.6f}%s\n",
-                json_rows[i].name, json_rows[i].bytes, json_rows[i].mib_per_second,
-                json_rows[i].cycles_per_byte, json_rows[i].openssl_mib_per_second,
-                json_rows[i].ratio, i + 1 < json_count ? "," : "");
+                row->name, row->bytes, unit, row->ours.speed,
+                row->bytes != 0 ? "byte" : "operation", row->ours.cycles, unit, row->openssl_speed,
+                row->ratio, i + 1 < json_count ? "," : "");
     }
     fprintf(f, "  ]\n}\n");
     fclose(f);
@@ -756,33 +768,33 @@ static void run_row(const struct bench_row *row)
     char ratio_text[16];
     int sane;
 
-    measure(row->body, row->ref, row->bytes, &result, &reference);
-    sane = ok(result.mib_per_second, 1e12);
+    measure(row, &result, &reference);
+    sane = ok(result.speed, 1e12);
     if (row->ref != NULL) {
-        if (ok(reference.mib_per_second, 1e12)) {
-            ratio = result.mib_per_second / reference.mib_per_second;
+        if (ok(reference.speed, 1e12)) {
+            ratio = result.speed / reference.speed;
         }
         sane = sane && ok(ratio, 1e6);
     }
     snprintf(ratio_text, sizeof(ratio_text), "%.2f", ratio);
 
     if (json_count < BENCH_JSON_MAX) {
-        json_rows[json_count].name = row->name;
-        json_rows[json_count].bytes = row->bytes;
-        json_rows[json_count].mib_per_second = result.mib_per_second;
-        json_rows[json_count].cycles_per_byte = result.cycles_per_byte;
-        json_rows[json_count].openssl_mib_per_second = reference.mib_per_second;
-        json_rows[json_count].ratio = ratio;
-        json_count++;
+        json_rows[json_count++] =
+            (struct bench_json_row){row->name, row->bytes, result, reference.speed, ratio};
+    }
+    else {
+        sane = 0;
     }
 
+    printf("%-24s ", row->name);
+    if (row->bytes != 0) {
+        printf("%6zu ", row->bytes / 1024);
+    }
 #if BENCH_HAVE_TSC
-    printf("%-24s %6zu %10.2f %12.3f %10s\n", row->name, row->bytes / 1024, result.mib_per_second,
-           result.cycles_per_byte, ratio_text);
-    sane = sane && ok(result.cycles_per_byte, 1e9);
+    printf("%10.2f %12.3f %10s\n", result.speed, result.cycles, ratio_text);
+    sane = sane && ok(result.cycles, 1e9);
 #else
-    printf("%-24s %6zu %10.2f %12s %10s\n", row->name, row->bytes / 1024, result.mib_per_second,
-           "n/a", ratio_text);
+    printf("%10.2f %12s %10s\n", result.speed, "n/a", ratio_text);
 #endif
     record(row->name, sane);
 }
@@ -871,6 +883,16 @@ int main(void)
 
     for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
         run_row(&rows[i]);
+    }
+    {
+        size_t count;
+        const struct bench_row *keys = public_key_rows(&count);
+
+        printf("\n%-24s %10s %12s %10s\n", "operation", "a second", "cycles", "x OpenSSL");
+        for (size_t i = 0; i < count; i++) {
+            run_row(&keys[i]);
+        }
+        record("public-key operations", public_key_rows_worked());
     }
 
     {

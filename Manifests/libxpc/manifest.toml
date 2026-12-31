@@ -19,8 +19,12 @@ source_root = "Libraries/libxpc"
 sources = [
     "src/bootstrap.c",
     "src/bootstrap_protocol.defs",
+    "src/bundles.c",
     "src/connection.c",
     "src/container.c",
+    "src/files.c",
+    "src/image.c",
+    "src/main.c",
     "src/message.c",
     "src/misc.c",
     "src/object.c",
@@ -71,6 +75,7 @@ internal = [
     "libsyscall-headers",
     "libdispatch-headers",
     "liblaunch-headers",
+    "dyld-headers",
     "AppleFeatures",
     "libplatform",
     "libpthread",
@@ -80,4 +85,6 @@ internal = [
     "libclosure",
     "libdispatch",
     "compiler-rt",
+    # The images whose service bundles bundles.c finds. libdyld links libxpc upward.
+    "libdyld",
 ]

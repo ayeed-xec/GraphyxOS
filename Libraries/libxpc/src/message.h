@@ -25,17 +25,21 @@ struct xpc_received {
     size_t payload_length;
     mach_port_t ports[XPC_MAX_PORTS];
     size_t port_count;
+    /* The sender's inbox, still the message's own; MACH_PORT_NULL without one. */
+    mach_port_t inbox;
+    size_t inbox_offset; /* of its descriptor */
     struct xpc_wire_header wire;
 };
 
 /*
  * A message in a zeroed buffer of at least `capacity` bytes, for free(), or
- * NULL. `local` goes along as `local_type` unless it is MACH_PORT_NULL.
+ * NULL. A send-once right to `reply_port` goes in the header, a send right to
+ * `inbox` in the body: the kernel lets a service port have nothing but reply
+ * ports in the header, and kills a client that sends another.
  */
-unsigned char *xpc_message_build(mach_port_t remote, mach_port_t local,
-                                 mach_msg_type_name_t local_type,
+unsigned char *xpc_message_build(mach_port_t remote, mach_port_t reply_port, mach_port_t inbox,
                                  const struct xpc_serialized *serialized, size_t capacity);
-/* Sends one message with a send right to `inbox`. */
+/* Sends one message with a send right to `inbox`, unless that is MACH_PORT_NULL. */
 mach_msg_return_t xpc_message_send(mach_port_t remote, mach_port_t inbox,
                                    const struct xpc_serialized *serialized,
                                    mach_msg_timeout_t timeout);
@@ -43,6 +47,8 @@ mach_msg_return_t xpc_message_send(mach_port_t remote, mach_port_t inbox,
  * make. Takes nothing from the message. */
 bool xpc_message_parse(const mach_msg_header_t *header, const unsigned char *buffer,
                        struct xpc_received *received);
+/* Takes the right to the sender's inbox out of the message. */
+mach_port_t xpc_message_take_inbox(unsigned char *buffer, struct xpc_received *received);
 /* The kernel's record of who sent a message received into a buffer of
  * XPC_RECEIVE_BUFFER bytes, or NULL. */
 const audit_token_t *xpc_message_sender(const mach_msg_header_t *header,

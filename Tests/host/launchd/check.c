@@ -483,12 +483,14 @@ void run_plist_tests(void)
 
 int main(void)
 {
+    run_map_tests();
     run_plist_tests();
     run_definition_tests();
     run_state_tests();
     run_runtime_tests();
     run_jobwire_tests();
     run_endpoint_tests();
+    run_process_tests();
     printf("launchd: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -30,4 +30,13 @@ int ccx25519_base(uint8_t out[CCX25519_KEY_SIZE], const uint8_t scalar[CCX25519_
 /* Returns 1 when all 32 bytes are zero, 0 otherwise, without branching on them. */
 int ccx25519_verify_zero(const uint8_t value[CCX25519_KEY_SIZE]);
 
+/*
+ * The whole exchange: *shared_secret_nbytes is the room and becomes 32. A wrong
+ * length, a NULL argument, or a public key of small order, whose secret is zero
+ * whatever the private key is, gives -1 and leaves the output alone.
+ */
+int ccx25519_shared_secret(size_t private_key_nbytes, const uint8_t *private_key,
+                           size_t public_key_nbytes, const uint8_t *public_key,
+                           size_t *shared_secret_nbytes, uint8_t *shared_secret);
+
 #endif /* _CORECRYPTO_CCCURVE25519_H_ */

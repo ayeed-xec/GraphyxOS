@@ -75,6 +75,9 @@
 
 #define CC_CPU_AVX512IFMA (1u << 21)
 
+/* x86_64: ADCX and ADOX together with MULX, two carry chains at a time. */
+#define CC_CPU_ADX (1u << 22)
+
 struct cc_cpu {
     uint32_t have;
 };

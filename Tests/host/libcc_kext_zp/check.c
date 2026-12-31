@@ -7,7 +7,7 @@
  * Every expected byte string here was produced by python3 (its arbitrary
  * precision pow() is the oracle): the field laws for the RFC 5054 1024-bit
  * group, the RFC 3526 2048-bit group and the NIST P-256 prime, the Fermat
- * inverse, and cczp_pow against pow(a, e, p). The prime classifications are
+ * inverse, and field_pow against pow(a, e, p). The prime classifications are
  * published ones: 561 and 1105 are Carmichael numbers, 2047 is 23*89,
  * 3215031751 is the smallest strong pseudoprime to bases 2, 3, 5 and 7, and
  * 2^127-1 and 2^521-1 are Mersenne primes.
@@ -19,10 +19,11 @@
 #include <corecrypto/ccprime.h>
 #include <corecrypto/ccrand.h>
 #include <corecrypto/ccsha.h>
-#include <corecrypto/cczp.h>
 
 #include <stdio.h>
 #include <string.h>
+
+#include "field.h"
 
 static int passed;
 static int failed;
@@ -432,7 +433,7 @@ static const uint8_t n_2047[2] = {
     0xff,
 };
 
-static void field_group(const char *tag, const struct cczp *zp, const uint8_t *a, const uint8_t *b,
+static void field_group(const char *tag, const struct field *zp, const uint8_t *a, const uint8_t *b,
                         const uint8_t *sum, const uint8_t *diff, const uint8_t *prod,
                         const uint8_t *sqr, const uint8_t *inv, const uint8_t *pw)
 {
@@ -447,34 +448,35 @@ static void field_group(const char *tag, const struct cczp *zp, const uint8_t *a
     one[n - 1] = 1;
     memset(zero, 0, sizeof(zero));
 
-    snprintf(name, sizeof(name), "%s cczp_add", tag);
-    check(cczp_add(zp, got, a, b) == 0 && eq(got, sum, n), name);
-    snprintf(name, sizeof(name), "%s cczp_sub", tag);
-    check(cczp_sub(zp, got, a, b) == 0 && eq(got, diff, n), name);
-    snprintf(name, sizeof(name), "%s cczp_mul", tag);
-    check(cczp_mul(zp, got, a, b) == 0 && eq(got, prod, n), name);
-    snprintf(name, sizeof(name), "%s cczp_sqr", tag);
-    check(cczp_sqr(zp, got, a) == 0 && eq(got, sqr, n), name);
-    snprintf(name, sizeof(name), "%s cczp_inv", tag);
-    check(cczp_inv(zp, got, a) == 0 && eq(got, inv, n), name);
-    snprintf(name, sizeof(name), "%s cczp_inv round trip", tag);
-    check(cczp_inv(zp, got, a) == 0 && cczp_mul(zp, back, got, a) == 0 && eq(back, one, n), name);
-    snprintf(name, sizeof(name), "%s cczp_pow", tag);
-    check(cczp_pow(zp, got, a, p256_exp, sizeof(p256_exp)) == 0 && eq(got, pw, n), name);
-    snprintf(name, sizeof(name), "%s cczp_pow exponent zero", tag);
-    check(cczp_pow(zp, got, a, zero, 0) == 0 && eq(got, one, n), name);
+    snprintf(name, sizeof(name), "%s field_add", tag);
+    check(field_add(zp, got, a, b) == 0 && eq(got, sum, n), name);
+    snprintf(name, sizeof(name), "%s field_sub", tag);
+    check(field_sub(zp, got, a, b) == 0 && eq(got, diff, n), name);
+    snprintf(name, sizeof(name), "%s field_mul", tag);
+    check(field_mul(zp, got, a, b) == 0 && eq(got, prod, n), name);
+    snprintf(name, sizeof(name), "%s field_sqr", tag);
+    check(field_sqr(zp, got, a) == 0 && eq(got, sqr, n), name);
+    snprintf(name, sizeof(name), "%s field_inv", tag);
+    check(field_inv(zp, got, a) == 0 && eq(got, inv, n), name);
+    snprintf(name, sizeof(name), "%s field_inv round trip", tag);
+    check(field_inv(zp, got, a) == 0 && field_mul(zp, back, got, a) == 0 && eq(back, one, n), name);
+    snprintf(name, sizeof(name), "%s field_pow", tag);
+    check(field_pow(zp, got, a, p256_exp, sizeof(p256_exp)) == 0 && eq(got, pw, n), name);
+    snprintf(name, sizeof(name), "%s field_pow exponent zero", tag);
+    check(field_pow(zp, got, a, zero, 0) == 0 && eq(got, one, n), name);
     snprintf(name, sizeof(name), "%s (a + b) - b == a", tag);
-    check(cczp_add(zp, got, a, b) == 0 && cczp_sub(zp, back, got, b) == 0 && eq(back, a, n), name);
-    snprintf(name, sizeof(name), "%s cczp_is_zero", tag);
-    check(cczp_is_zero(zp, zero) == 1 && cczp_is_zero(zp, a) == 0, name);
+    check(field_add(zp, got, a, b) == 0 && field_sub(zp, back, got, b) == 0 && eq(back, a, n),
+          name);
+    snprintf(name, sizeof(name), "%s field_is_zero", tag);
+    check(field_is_zero(zp, zero) == 1 && field_is_zero(zp, a) == 0, name);
 }
 
 int main(void)
 {
-    const struct cczp *g1024 = &cczp_group_1024;
-    const struct cczp *g2048 = &cczp_group_2048;
-    const struct cczp *g256 = &cczp_group_p256;
-    struct cczp bad;
+    const struct field *g1024 = &field_group_1024;
+    const struct field *g2048 = &field_group_2048;
+    const struct field *g256 = &field_group_p256;
+    struct field bad;
     uint8_t got[CCZP_MAX_MODULUS_BYTES];
     uint8_t rnd[CCZP_MAX_MODULUS_BYTES];
     uint8_t rnd2[CCZP_MAX_MODULUS_BYTES];
@@ -517,72 +519,73 @@ int main(void)
                 p256_pw);
 
     /* The 2^32 limb boundary on P-256. */
-    check(cczp_add(g256, got, p256_b32_lo, p256_b32_one) == 0 && eq(got, p256_b32_hi, 32),
+    check(field_add(g256, got, p256_b32_lo, p256_b32_one) == 0 && eq(got, p256_b32_hi, 32),
           "2^32-1 + 1");
-    check(cczp_add(g256, got, p256_b32_hi, p256_b32_lo) == 0 && eq(got, p256_b32_hi1, 32),
+    check(field_add(g256, got, p256_b32_hi, p256_b32_lo) == 0 && eq(got, p256_b32_hi1, 32),
           "2^32 + (2^32-1)");
-    check(cczp_sub(g256, got, p256_b32_hi, p256_b32_one) == 0 && eq(got, p256_b32_lo, 32),
+    check(field_sub(g256, got, p256_b32_hi, p256_b32_one) == 0 && eq(got, p256_b32_lo, 32),
           "2^32 - 1");
-    check(cczp_mul(g256, got, p256_b32_lo, p256_b32_lo) == 0 && eq(got, p256_b32_mul, 32),
+    check(field_mul(g256, got, p256_b32_lo, p256_b32_lo) == 0 && eq(got, p256_b32_mul, 32),
           "(2^32-1)^2");
-    check(cczp_mul(g256, got, p256_b32_lo, p256_b32_lo1) == 0 && eq(got, p256_b32_mul1, 32),
+    check(field_mul(g256, got, p256_b32_lo, p256_b32_lo1) == 0 && eq(got, p256_b32_mul1, 32),
           "(2^32-1)(2^32-2)");
-    check(cczp_sub(g256, got, p256_one, p256_two) == 0 && eq(got, p256_pm1, 32), "1 - 2 = p-1");
-    check(cczp_sub(g256, got, p256_pm1, p256_one) == 0 && eq(got, p256_pm2, 32), "(p-1) - 1 = p-2");
-    check(cczp_add(g256, got, p256_pm1, p256_one) == 0 && eq(got, p256_zero, 32), "(p-1) + 1 = 0");
-    check(cczp_sub(g256, got, p256_zero, p256_pm1) == 0 && eq(got, p256_zero_sub_pm1, 32),
+    check(field_sub(g256, got, p256_one, p256_two) == 0 && eq(got, p256_pm1, 32), "1 - 2 = p-1");
+    check(field_sub(g256, got, p256_pm1, p256_one) == 0 && eq(got, p256_pm2, 32),
+          "(p-1) - 1 = p-2");
+    check(field_add(g256, got, p256_pm1, p256_one) == 0 && eq(got, p256_zero, 32), "(p-1) + 1 = 0");
+    check(field_sub(g256, got, p256_zero, p256_pm1) == 0 && eq(got, p256_zero_sub_pm1, 32),
           "0 - (p-1) = 1");
-    check(cczp_mul(g256, got, p256_pm1, p256_pm1) == 0 && eq(got, p256_pm1sqr, 32), "(p-1)^2 = 1");
+    check(field_mul(g256, got, p256_pm1, p256_pm1) == 0 && eq(got, p256_pm1sqr, 32), "(p-1)^2 = 1");
 
     /* Aliasing the destination with an input. */
     memcpy(got, p256_a, 32);
-    check(cczp_add(g256, got, got, p256_b) == 0 && eq(got, p256_sum, 32), "add aliases a");
+    check(field_add(g256, got, got, p256_b) == 0 && eq(got, p256_sum, 32), "add aliases a");
     memcpy(got, p256_a, 32);
-    check(cczp_mul(g256, got, got, p256_b) == 0 && eq(got, p256_prod, 32), "mul aliases a");
+    check(field_mul(g256, got, got, p256_b) == 0 && eq(got, p256_prod, 32), "mul aliases a");
 
-    check(cczp_cmp(g256, p256_b32_hi, p256_b32_lo) == 1, "cczp_cmp greater");
-    check(cczp_cmp(g256, p256_b32_lo, p256_b32_hi) == -1, "cczp_cmp less");
-    check(cczp_cmp(g256, p256_one, p256_one) == 0, "cczp_cmp equal");
-    check(cczp_cmp(g256, NULL, p256_one) == -1, "cczp_cmp NULL a");
-    check(cczp_cmp(g256, p256_one, NULL) == -1, "cczp_cmp NULL b");
-    check(cczp_is_zero(g256, p256_zero) == 1, "cczp_is_zero zero");
-    check(cczp_is_zero(g256, p256_one) == 0, "cczp_is_zero nonzero");
-    check(cczp_is_zero(g256, NULL) == -1, "cczp_is_zero NULL");
-    check(cczp_is_zero(g256, g256->modulus) == -1, "cczp_is_zero refuses p");
+    check(field_cmp(g256, p256_b32_hi, p256_b32_lo) == 1, "field_cmp greater");
+    check(field_cmp(g256, p256_b32_lo, p256_b32_hi) == -1, "field_cmp less");
+    check(field_cmp(g256, p256_one, p256_one) == 0, "field_cmp equal");
+    check(field_cmp(g256, NULL, p256_one) == -1, "field_cmp NULL a");
+    check(field_cmp(g256, p256_one, NULL) == -1, "field_cmp NULL b");
+    check(field_is_zero(g256, p256_zero) == 1, "field_is_zero zero");
+    check(field_is_zero(g256, p256_one) == 0, "field_is_zero nonzero");
+    check(field_is_zero(g256, NULL) == -1, "field_is_zero NULL");
+    check(field_is_zero(g256, g256->modulus) == -1, "field_is_zero refuses p");
 
-    check(cczp_init(&bad, g256->modulus, 32) == 0, "cczp_init accepts P-256");
-    check(cczp_init(&bad, g1024->modulus, 128) == 0, "cczp_init accepts 1024");
-    check(cczp_init(&bad, g2048->modulus, 256) == 0, "cczp_init accepts 2048");
-    check(cczp_init(&bad, three, 1) == 0, "cczp_init accepts 3");
-    check(cczp_add(&bad, got, v2, v2) == 0 && got[0] == 1, "single-byte modulus 2+2=1");
+    check(field_init(&bad, g256->modulus, 32) == 0, "field_init accepts P-256");
+    check(field_init(&bad, g1024->modulus, 128) == 0, "field_init accepts 1024");
+    check(field_init(&bad, g2048->modulus, 256) == 0, "field_init accepts 2048");
+    check(field_init(&bad, three, 1) == 0, "field_init accepts 3");
+    check(field_add(&bad, got, v2, v2) == 0 && got[0] == 1, "single-byte modulus 2+2=1");
 
     /* Refusals: NULL, and values at or above the modulus. */
-    check(cczp_init(NULL, g256->modulus, 32) == -1, "cczp_init NULL zp");
-    check(cczp_init(&bad, NULL, 32) == -1, "cczp_init NULL modulus");
-    check(cczp_init(&bad, g256->modulus, 0) == -1, "cczp_init zero length");
-    check(cczp_init(&bad, even, 2) == -1, "cczp_init even modulus");
-    check(cczp_init(&bad, one, 1) == -1, "cczp_init modulus one");
-    check(cczp_init(&bad, oddlen, sizeof(oddlen)) == -1, "cczp_init over-long modulus");
+    check(field_init(NULL, g256->modulus, 32) == -1, "field_init NULL zp");
+    check(field_init(&bad, NULL, 32) == -1, "field_init NULL modulus");
+    check(field_init(&bad, g256->modulus, 0) == -1, "field_init zero length");
+    check(field_init(&bad, even, 2) == -1, "field_init even modulus");
+    check(field_init(&bad, one, 1) == -1, "field_init modulus one");
+    check(field_init(&bad, oddlen, sizeof(oddlen)) == -1, "field_init over-long modulus");
 
-    check(cczp_add(NULL, got, p256_one, p256_one) == -1, "cczp_add NULL zp");
-    check(cczp_add(g256, NULL, p256_one, p256_one) == -1, "cczp_add NULL r");
-    check(cczp_add(g256, got, NULL, p256_one) == -1, "cczp_add NULL a");
-    check(cczp_add(g256, got, p256_one, NULL) == -1, "cczp_add NULL b");
-    check(cczp_add(g256, got, g256->modulus, p256_one) == -1, "cczp_add refuses a == p");
-    check(cczp_add(g256, got, p256_one, big) == -1, "cczp_add refuses b > p");
-    check(cczp_sub(g256, got, g256->modulus, p256_one) == -1, "cczp_sub refuses a == p");
-    check(cczp_sub(g256, got, p256_one, g256->modulus) == -1, "cczp_sub refuses b == p");
-    check(cczp_mul(g256, got, g256->modulus, p256_one) == -1, "cczp_mul refuses a == p");
-    check(cczp_mul(g256, got, NULL, p256_one) == -1, "cczp_mul NULL a");
-    check(cczp_sqr(g256, got, g256->modulus) == -1, "cczp_sqr refuses a == p");
-    check(cczp_pow(g256, got, g256->modulus, p256_exp, 20) == -1, "cczp_pow refuses base == p");
-    check(cczp_pow(g256, got, p256_one, NULL, 20) == -1, "cczp_pow NULL exponent");
-    check(cczp_pow(g256, got, p256_one, p256_exp, 20) == 0 && eq(got, p256_one, 32),
-          "cczp_pow 1^e == 1");
-    check(cczp_inv(g256, got, p256_zero) == -1, "cczp_inv refuses zero");
-    check(cczp_inv(g256, got, g256->modulus) == -1, "cczp_inv refuses p");
-    check(cczp_inv(g256, got, p256_one) == 0 && eq(got, p256_one, 32), "cczp_inv(1) == 1");
-    check(cczp_inv(g256, NULL, p256_one) == -1, "cczp_inv NULL r");
+    check(field_add(NULL, got, p256_one, p256_one) == -1, "field_add NULL zp");
+    check(field_add(g256, NULL, p256_one, p256_one) == -1, "field_add NULL r");
+    check(field_add(g256, got, NULL, p256_one) == -1, "field_add NULL a");
+    check(field_add(g256, got, p256_one, NULL) == -1, "field_add NULL b");
+    check(field_add(g256, got, g256->modulus, p256_one) == -1, "field_add refuses a == p");
+    check(field_add(g256, got, p256_one, big) == -1, "field_add refuses b > p");
+    check(field_sub(g256, got, g256->modulus, p256_one) == -1, "field_sub refuses a == p");
+    check(field_sub(g256, got, p256_one, g256->modulus) == -1, "field_sub refuses b == p");
+    check(field_mul(g256, got, g256->modulus, p256_one) == -1, "field_mul refuses a == p");
+    check(field_mul(g256, got, NULL, p256_one) == -1, "field_mul NULL a");
+    check(field_sqr(g256, got, g256->modulus) == -1, "field_sqr refuses a == p");
+    check(field_pow(g256, got, g256->modulus, p256_exp, 20) == -1, "field_pow refuses base == p");
+    check(field_pow(g256, got, p256_one, NULL, 20) == -1, "field_pow NULL exponent");
+    check(field_pow(g256, got, p256_one, p256_exp, 20) == 0 && eq(got, p256_one, 32),
+          "field_pow 1^e == 1");
+    check(field_inv(g256, got, p256_zero) == -1, "field_inv refuses zero");
+    check(field_inv(g256, got, g256->modulus) == -1, "field_inv refuses p");
+    check(field_inv(g256, got, p256_one) == 0 && eq(got, p256_one, 32), "field_inv(1) == 1");
+    check(field_inv(g256, NULL, p256_one) == -1, "field_inv NULL r");
 
     /* Published prime and composite classifications. */
     check(ccprime_is_probable(v0, 1, 0) == 0, "0 is not prime");

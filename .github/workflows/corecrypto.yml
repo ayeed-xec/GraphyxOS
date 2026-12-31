@@ -24,6 +24,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -36,6 +38,9 @@ on:
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
+      - "Tests/host/apfs_files/**"
+      - "Commands/apfs_cmds/**"
+      - "Tests/host/apfs_tools/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
       - "Boot/mkapfs/**"
@@ -49,6 +54,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
@@ -61,6 +69,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -73,6 +83,9 @@ on:
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
+      - "Tests/host/apfs_files/**"
+      - "Commands/apfs_cmds/**"
+      - "Tests/host/apfs_tools/**"
       - "Tests/host/apfs_read/**"
       - "Tests/host/apfs_codec/**"
       - "Boot/mkapfs/**"
@@ -86,6 +99,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
@@ -166,7 +182,7 @@ jobs:
               libcc_kext_zp libcc_kext libcc_kext_aes_diff
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
-              apfs_codec apfs_core apfs_crash mkapfs
+              apfs_codec apfs_core apfs_crash apfs_files apfs_tools mkapfs
               libkeymgr_behaviour foundation_decimal
             bench: "0"
             gates: "0"
@@ -201,6 +217,8 @@ jobs:
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
           BLOCKS_CC: ${{ matrix.blocks_cc }}
+          # xpcproxy is checked with real users, groups and owners.
+          SUITE_SUDO: "1"
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh
@@ -209,10 +227,15 @@ jobs:
       - name: Show APFS fsck and mount results
         if: runner.os == 'macOS' && always()
         run: |
-          for suite in apfs_core apfs_crash; do
+          for suite in apfs_core apfs_crash apfs_files apfs_tools; do
             log=.scratch/ci-suites/$suite.log
             if [ -f "$log" ]; then cat "$log"; fi
           done
+
+      # What Apple's own tools print and how they exit, which ours have to match.
+      - name: Record Apple's newfs_apfs and fsck_apfs
+        if: runner.os == 'macOS' && always()
+        run: bash Tools/apfs/probe-tools.sh .scratch/apfs-tools
 
       # APFS fuzzing, short run (Docs/design/apfs/test-plan.md): 60 s with
       # ASan and UBSan on every push in the Linux clang lane. The nightly
@@ -313,7 +336,8 @@ jobs:
                 "$PWD/.scratch/bench/$side-build/bench" >".scratch/bench/$side-$run.log"
             done
           done
-          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new
+          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
+            .scratch/bench/old-build/bench .scratch/bench/new-build/bench
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'

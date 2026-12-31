@@ -57,6 +57,13 @@ typedef struct {
 
 typedef struct {
     mach_msg_header_t Head;
+    NDR_record_t NDR;
+    service_name_t name;
+    bundle_path_t path;
+} __Request__look_up_bundle_t;
+
+typedef struct {
+    mach_msg_header_t Head;
     mach_msg_body_t msgh_body;
     mach_msg_port_descriptor_t service;
 } __Reply__check_in_t;
@@ -92,6 +99,12 @@ typedef struct {
     mach_msg_port_descriptor_t session;
 } __Reply__switch_session_t;
 
+typedef struct {
+    mach_msg_header_t Head;
+    mach_msg_body_t msgh_body;
+    mach_msg_port_descriptor_t service;
+} __Reply__look_up_bundle_t;
+
 kern_return_t bootstrap_handle_check_in(mach_port_t bootstrap, mach_port_t *service,
                                         service_name_t name, uint64_t flags);
 kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t service,
@@ -103,5 +116,7 @@ kern_return_t bootstrap_handle_swap_integer(mach_port_t bootstrap, int in_key, i
                                             int64_t in_value, int64_t *out_value);
 kern_return_t bootstrap_handle_switch_session(mach_port_t bootstrap, mach_port_t *session,
                                               service_name_t name);
+kern_return_t bootstrap_handle_look_up_bundle(mach_port_t bootstrap, mach_port_t *service,
+                                              service_name_t name, bundle_path_t path);
 
 #endif

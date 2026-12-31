@@ -97,6 +97,10 @@ int apfs_btree_find_le(const struct apfs_btree *tree, apfs_btree_cmp cmp, const 
 int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, const void *target,
                          uint32_t target_len, apfs_btree_walk_cb cb, void *arg);
 int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *arg);
+/* The records of one node of the tree, whose checksum was verified, when it is a leaf. For any node
+ * it checks the header and where the records lie. */
+int apfs_btree_node_walk(const struct apfs_btree *tree, const uint8_t *node, uint64_t oid,
+                         apfs_btree_walk_cb cb, void *arg);
 int apfs_btree_cache_init(struct apfs_btree *tree, uint32_t slots, uint64_t max_xid);
 void apfs_btree_cache_free(struct apfs_btree *tree);
 /* Copy-on-write updates. A ghost record (value of length 0 with no bytes) is written when val is

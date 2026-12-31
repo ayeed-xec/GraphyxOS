@@ -208,7 +208,7 @@ static int cmac(size_t key_len, size_t len)
     int bad = 0;
 
     bad |= cccmac_one_shot(key_len, key, len, in, tag) != 0;
-    bad |= cccmac_init(&ctx, key_len, key) != 0;
+    bad |= cccmac_init(ccaes_cbc_encrypt_mode(), &ctx, key_len, key) != 0;
     for (size_t done = 0; done < len;) {
         const size_t take = piece(len - done, 1 + rnd32() % 16);
 

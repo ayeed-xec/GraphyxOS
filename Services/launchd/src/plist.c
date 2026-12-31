@@ -4,8 +4,8 @@
 /*
  * Bounded property list reader (XML and bplist00) and XML writer for launchd.
  * Every count, length and offset read from the input is checked before use;
- * nesting, node counts and string lengths are capped so a hostile plist
- * cannot exhaust memory. Every allocation failure returns NULL and frees
+ * nesting, node counts, string lengths and the sum of all strings are capped so
+ * a hostile plist cannot exhaust memory. Every allocation failure returns NULL and frees
  * what was built so far.
  */
 
@@ -16,12 +16,19 @@
 #include <stdio.h>
 #include <string.h>
 
+/*
+ * A binary plist can name one string thousands of times. An XML one cannot reach
+ * this: its text is in the file, once more as base64 at most.
+ */
+#define MAX_TEXT_BYTES (4u * MAX_PLIST_BYTES)
+
 struct reader {
     const struct alloc *mem;
     const unsigned char *bytes;
     size_t length;
     size_t pos;
     size_t nodes;
+    size_t text; /* bytes of strings and data so far */
     int depth;
     const char **why;
 };
@@ -39,6 +46,16 @@ static void *mem_alloc(const struct alloc *mem, size_t size)
         size = 1;
     }
     return mem->alloc(mem->ctx, size);
+}
+
+static bool count_text(struct reader *r, size_t bytes)
+{
+    if (bytes > MAX_TEXT_BYTES - r->text) {
+        fail(r, "too much text");
+        return false;
+    }
+    r->text += bytes;
+    return true;
 }
 
 static struct plist *plist_new(struct reader *r, enum plist_type type)
@@ -160,6 +177,10 @@ static bool text_reserve(struct reader *r, struct text *t, size_t extra)
 static bool text_append(struct reader *r, struct text *t, const char *bytes, size_t len)
 {
     if (!text_reserve(r, t, len)) {
+        return false;
+    }
+    if (!count_text(r, len)) {
+        t->failed = true;
         return false;
     }
     memcpy(t->bytes + t->len, bytes, len);
@@ -853,13 +874,14 @@ static uint64_t hash_string(const char *s)
     return h;
 }
 
-static bool keys_duplicate(char **keys, size_t count, const char *key)
+/* hashes[i] is the hash of keys[i], so that no key is read again for each new one. */
+static bool keys_duplicate(char *const *keys, const uint64_t *hashes, size_t count, const char *key,
+                           uint64_t hash)
 {
-    uint64_t h = hash_string(key);
     size_t i;
 
     for (i = 0; i < count; i++) {
-        if (hash_string(keys[i]) == h && strcmp(keys[i], key) == 0) {
+        if (hashes[i] == hash && strcmp(keys[i], key) == 0) {
             return true;
         }
     }
@@ -883,6 +905,7 @@ static struct plist *xml_value(struct reader *r)
         size_t cap = 0, count = 0;
         char **keys = NULL;
         struct plist **values = NULL;
+        uint64_t *hashes = NULL;
         bool closed = open.empty;
 
         while (!closed) {
@@ -890,6 +913,7 @@ static struct plist *xml_value(struct reader *r)
             struct text key_text = {0};
             struct plist *value;
             char *key;
+            uint64_t hash;
 
             if (!xml_skip_misc(r) || !xml_tag(r, &key_tag))
                 goto dict_fail;
@@ -913,7 +937,8 @@ static struct plist *xml_value(struct reader *r)
                 r->mem->free(r->mem->ctx, key);
                 goto dict_fail;
             }
-            if (keys_duplicate(keys, count, key)) {
+            hash = hash_string(key);
+            if (keys_duplicate(keys, hashes, count, key, hash)) {
                 fail(r, "duplicate dict key");
                 r->mem->free(r->mem->ctx, key);
                 goto dict_fail;
@@ -922,6 +947,7 @@ static struct plist *xml_value(struct reader *r)
                 size_t ncap = cap == 0 ? 8 : cap * 2;
                 char **nk;
                 struct plist **nv;
+                uint64_t *nh;
 
                 nk = r->mem->realloc(r->mem->ctx, keys, ncap * sizeof(*nk));
                 if (nk == NULL) {
@@ -937,9 +963,17 @@ static struct plist *xml_value(struct reader *r)
                     goto dict_fail;
                 }
                 values = nv;
+                nh = r->mem->realloc(r->mem->ctx, hashes, ncap * sizeof(*nh));
+                if (nh == NULL) {
+                    fail(r, "out of memory");
+                    r->mem->free(r->mem->ctx, key);
+                    goto dict_fail;
+                }
+                hashes = nh;
                 cap = ncap;
             }
             keys[count] = key;
+            hashes[count] = hash;
             values[count] = NULL;
             count++;
             r->depth++;
@@ -955,6 +989,7 @@ static struct plist *xml_value(struct reader *r)
         p->u.dict.keys = keys;
         p->u.dict.values = values;
         p->u.dict.count = count;
+        r->mem->free(r->mem->ctx, hashes);
         return p;
     dict_fail: {
         size_t i;
@@ -965,6 +1000,7 @@ static struct plist *xml_value(struct reader *r)
         }
         r->mem->free(r->mem->ctx, keys);
         r->mem->free(r->mem->ctx, values);
+        r->mem->free(r->mem->ctx, hashes);
         return NULL;
     }
     }
@@ -1391,6 +1427,8 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 fail(r, "truncated data object");
                 break;
             }
+            if (!count_text(r, (size_t)count))
+                break;
             p = plist_new(r, PLIST_DATA);
             if (p == NULL)
                 break;
@@ -1411,6 +1449,11 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
         if (marker < 0x60) {
             if (count > avail - header) {
                 fail(r, "truncated ascii string");
+                plist_free(r->mem, p);
+                p = NULL;
+                break;
+            }
+            if (!count_text(r, (size_t)count)) {
                 plist_free(r->mem, p);
                 p = NULL;
                 break;
@@ -1549,6 +1592,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
     }
     case 0xD0: {
         uint64_t count;
+        uint64_t *hashes = NULL;
         size_t header, i;
 
         if (!bplist_integer_object(b, at, &count))
@@ -1568,8 +1612,10 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
         if (count > 0) {
             p->u.dict.keys = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.dict.keys));
             p->u.dict.values = mem_alloc(r->mem, (size_t)count * sizeof(*p->u.dict.values));
-            if (p->u.dict.keys == NULL || p->u.dict.values == NULL) {
+            hashes = mem_alloc(r->mem, (size_t)count * sizeof(*hashes));
+            if (p->u.dict.keys == NULL || p->u.dict.values == NULL || hashes == NULL) {
                 fail(r, "out of memory");
+                r->mem->free(r->mem->ctx, hashes);
                 plist_free(r->mem, p);
                 p = NULL;
                 break;
@@ -1591,7 +1637,8 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 fail(r, "dict key is not a string");
                 break;
             }
-            if (keys_duplicate(p->u.dict.keys, i, key->u.string.bytes)) {
+            hashes[i] = hash_string(key->u.string.bytes);
+            if (keys_duplicate(p->u.dict.keys, hashes, i, key->u.string.bytes, hashes[i])) {
                 plist_free(r->mem, key);
                 fail(r, "duplicate dict key");
                 break;
@@ -1608,6 +1655,7 @@ static struct plist *bplist_object(struct bplist *b, size_t index)
                 break;
             p->u.dict.values[i] = value;
         }
+        r->mem->free(r->mem->ctx, hashes);
         if (i != count) {
             plist_free(r->mem, p);
             p = NULL;
@@ -1666,6 +1714,7 @@ struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, s
 {
     struct reader r;
     const char *reason = NULL;
+    struct plist *result;
 
     if (why != NULL) {
         *why = NULL;
@@ -1685,17 +1734,11 @@ struct plist *plist_parse(const struct alloc *mem, const unsigned char *bytes, s
     r.bytes = bytes;
     r.length = length;
     r.why = &reason;
-    if (length >= 8 && memcmp(bytes, "bplist00", 8) == 0) {
-        return parse_binary(&r);
+    result = length >= 8 && memcmp(bytes, "bplist00", 8) == 0 ? parse_binary(&r) : parse_xml(&r);
+    if (result == NULL && why != NULL) {
+        *why = reason == NULL ? "bad plist" : reason;
     }
-    {
-        struct plist *result = parse_xml(&r);
-
-        if (result == NULL && why != NULL) {
-            *why = reason == NULL ? "bad plist" : reason;
-        }
-        return result;
-    }
+    return result;
 }
 
 /* ---- XML writer ---- */

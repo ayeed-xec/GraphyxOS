@@ -30,7 +30,7 @@ static void digest(const char *msg, const char *want)
 {
     unsigned char out[16];
     char text[33];
-    const struct ccdigest_info *di = ccmd4_di();
+    const struct ccdigest_info *di = &ccmd4_di;
 
     ccdigest(di, strlen(msg), msg, out);
     hex(out, sizeof(out), text);

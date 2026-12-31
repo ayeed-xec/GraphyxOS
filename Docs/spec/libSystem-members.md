@@ -38,7 +38,7 @@ probe in R9 of `Tests/probes/REQUESTS.md` has been run on the owner's Mac.
 | Member | Dylib | Apple project at `macos-265` | Licence | tbd exports x86_64/arm64 | Current gap symbols it provides | Plan |
 |---|---|---|---|---|---|---|
 | cache | `libcache.dylib` | not published (not in `release.json`; `apple-oss-distributions/Libcache` and `libcache` not found) | ours: BSD-2-Clause | 34/34 | — | clean-room subset built (ADR-151): 14 exports match `Docs/spec/libcache-exports.md` from the public manual pages; 20 names open |
-| commonCrypto | `libcommonCrypto.dylib` | `CommonCrypto-600035` (`1b2b4e6ee15595f51e4c3368be9b9fcb6ccf3853` on GitHub) | APSL-2.0 | 245/245 | — | import |
+| commonCrypto | `libcommonCrypto.dylib` | `CommonCrypto-600035` (`1b2b4e6ee15595f51e4c3368be9b9fcb6ccf3853` on GitHub) | APSL-2.0 | 245/245 | — | built from the pinned tree (ADR-356): 220 exports match `Docs/spec/libcommonCrypto-exports.md`, `forge test libcommonCrypto_dylib`; 25 names open |
 | copyfile | `libcopyfile.dylib` | `copyfile-240` (`46dd0694eadf491ac930d359a4d945da2aaa1954`) | APSL-2.0 | 11/11 | — | built from the pinned tree (ADR-144): 11/11 exports match `Docs/spec/libcopyfile-exports.md`, patch `0001` selects the no-quarantine fallback, clean-room decmpfs header, 1 gap per target (libxpc) |
 | dyld | `libdyld.dylib` | `dyld-1378` (`79fdd08288695d6dbbdac41f022a2851d20fa647`); pinned in `Libraries/dyld` | APSL-2.0 | 218/218 | 28 symbols imported by Libc (plus dyld entries of other libs) | built from the pinned tree (ADR-133, ADR-134) |
 | macho | `libmacho.dylib` | not published standalone; ships inside cctools, which cannot be imported (GPL GNU as) | ours: BSD-2-Clause | 90/90 | — | clean-room subset built (ADR-160, ADR-148): 72 exports match `Docs/spec/libmacho-exports.md` (21 arch/section + 51 `swap_*`), `forge test libmacho`; 18 names not declared in open-source headers still open |
@@ -83,10 +83,10 @@ probe in R9 of `Tests/probes/REQUESTS.md` has been run on the owner's Mac.
 1356, exports 27 symbols itself (`___crashreporter_info__`,
 `_libSystem_init_after_boot_tasks_4launchd`, `_mach_init_routine`, and the 24
 `R9289209$_*` interposing symbols on x86_64) and re-exports 38 libraries.
-It links against every built required member and re-exports it: 26 today
+It links against every built required member and re-exports it: 27 today
 (`Libc`, `libsyscall`, `libplatform`, `libpthread`, `libmalloc`, `libclosure`,
-`libdispatch`, `compiler-rt`, `libcorecrypto`, `libsystem_m`, `libxpc`,
-`libcopyfile`, `libmacho`, `libremovefile`, `libunwind`, `libsystem_asl`,
+`libdispatch`, `compiler-rt`, `libcorecrypto`, `libcommonCrypto`,
+`libsystem_m`, `libxpc`, `libcopyfile`, `libmacho`, `libremovefile`, `libunwind`, `libsystem_asl`,
 `libsystem_collections`, `libsystem_configuration`, `libsystem_coreservices`,
 `libsystem_darwin`, `libsystem_dnssd`, `libsystem_info`, `libsystem_notify`,
 `libsystem_sandbox`, `libsystem_trace`, `libcache`).

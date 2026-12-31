@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CCM copied a nonce of any length into 16 bytes, and copied as many bytes of the tag
+# as the caller had said or, before saying, 2^64 - 1. Lengths that do not fit are
+# refused. Data before the parameters used a state nobody had written. And when the
+# data was not as long as said, CCCryptorFinal() returned success with a tag of no
+# bytes, which compares equal to any; it is an error now.
+--- a/lib/CommonCryptor.c
++++ b/lib/CommonCryptor.c
+@@ -738,7 +738,7 @@
+ 
+     if(ccIsStreaming(cryptor)) {
+         if(cryptor->modeDesc->mode_done) {
+-            cryptor->modeDesc->mode_done(cryptor->symMode[OP4INFO(cryptor)], cryptor->ctx[OP4INFO(cryptor)]);
++            if(cryptor->modeDesc->mode_done(cryptor->symMode[OP4INFO(cryptor)], cryptor->ctx[OP4INFO(cryptor)]) != CCERR_OK) return kCCCallSequenceError;
+         }
+         return kCCSuccess;
+     }
+@@ -958,6 +958,7 @@
+             if (rc != CCERR_OK) return kCCParamError;
+         } else if(cryptor->mode == kCCModeCCM) {
+             ccm_nonce_ctx *ccm = cryptor->ctx[OP4INFO(cryptor)].ccm;
++            if(dataSize > sizeof(ccm->nonce_buf)) return kCCParamError;
+             ccm->nonce_size = dataSize;
+             memcpy(ccm->nonce_buf, data, dataSize);
+         } else return kCCUnimplemented;
+@@ -990,6 +991,7 @@
+         
+     case kCCMacSize:
+         if(cryptor->mode == kCCModeCCM) {
++            if(dataSize > sizeof(cryptor->ctx[OP4INFO(cryptor)].ccm->mac)) return kCCParamError;
+             cryptor->ctx[OP4INFO(cryptor)].ccm->mac_size = dataSize;
+         } else return kCCUnimplemented;
+         break;
+@@ -1023,6 +1025,7 @@
+             return kCCUnimplemented;
+         } else if(cryptor->mode == kCCModeCCM) {
+             ccm_nonce_ctx *ccm = cryptor->ctx[OP4INFO(cryptor)].ccm;
++            if(ccm->mac_size > sizeof(ccm->mac)) return kCCParamError;
+             memcpy(data, ccm->mac, ccm->mac_size);
+             *dataSize = ccm->mac_size;
+         } else return kCCUnimplemented;
+--- a/lib/corecryptoSymmetricBridge.c
++++ b/lib/corecryptoSymmetricBridge.c
+@@ -429,6 +429,8 @@
+                              size_t __unused tweaklen, int __unused options, modeCtx ctx)
+ {
+     int rc = modeObj.ccm->init(modeObj.ccm, &ctx.ccm->ccm, keylen, key);
++    memset(&ctx.ccm->nonce, 0, sizeof(ctx.ccm->nonce));
++    memset(ctx.ccm->mac, 0, sizeof(ctx.ccm->mac));
+     ctx.ccm->nonce_size = (size_t) 0xffffffffffffffff;
+     ctx.ccm->mac_size = (size_t) 0xffffffffffffffff;
+     ctx.ccm->ad_len = (size_t) 0xffffffffffffffff;
+@@ -443,9 +445,9 @@
+ 
+ static int ccccm_mode_done(const corecryptoMode modeObj, modeCtx ctx)
+ {
+-    modeObj.ccm->finalize(&ctx.ccm->ccm, (ccccm_nonce *) &ctx.ccm->nonce, ctx.ccm->mac);
++    int rc = modeObj.ccm->finalize(&ctx.ccm->ccm, (ccccm_nonce *) &ctx.ccm->nonce, ctx.ccm->mac);
+     ctx.ccm->mac_size = ctx.ccm->nonce.mac_size;
+-    return 0;
++    return rc;
+ }
+ 
+ const cc2CCModeDescriptor ccccm_mode = {

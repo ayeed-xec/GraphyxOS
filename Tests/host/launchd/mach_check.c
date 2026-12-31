@@ -292,6 +292,204 @@ static void test_malformed_complex_bad_size(void)
     stop_launchd();
 }
 
+/* ---- look_up_bundle (407) ---- */
+
+static mach_port_name_t look_up(const char *name, int *code);
+
+static struct endpoint_request seen; /* the last request the clients' callbacks got */
+static char seen_name[ENDPOINT_NAME_MAX];
+static char seen_path[BUNDLE_PATH_MAX];
+static int bundle_calls;
+static int bundle_error;
+
+static uint64_t test_scope_of(void *ctx, const struct endpoint_request *req)
+{
+    (void)ctx;
+    seen = *req;
+    return 0;
+}
+
+/* Serves every name from one private service, svc.private in scope 5. */
+static int test_look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_t *scope)
+{
+    (void)ctx;
+    seen = *req;
+    snprintf(seen_name, sizeof(seen_name), "%s", req->name);
+    snprintf(seen_path, sizeof(seen_path), "%s", req->path);
+    bundle_calls++;
+    *scope = 5;
+    return bundle_error;
+}
+
+static void start_with_bundles(void)
+{
+    static const struct endpoint_clients clients = {NULL, test_scope_of, test_look_up_bundle};
+
+    start_launchd();
+    endpoint_set_clients(dom, &clients);
+    check_int(endpoint_add_owner(dom, 9, "svc.private", 5), 0, "add private owner");
+    check_int(endpoint_add_service(dom, 9, "svc.private", false, "svc.private", false, false), 0,
+              "add private service");
+    base_rights = mk_launchd_right_count();
+    bundle_calls = 0;
+    bundle_error = 0;
+    memset(&seen, 0, sizeof(seen));
+}
+
+static void bundle_request(__Request__look_up_bundle_t *req, mach_port_name_t reply,
+                           const char *name, const char *path)
+{
+    memset(req, 0, sizeof(*req));
+    req->Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req->Head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req->Head.msgh_local_port = reply;
+    req->Head.msgh_id = 407;
+    req->NDR = NDR_record;
+    snprintf(req->name, sizeof(req->name), "%s", name);
+    snprintf(req->path, sizeof(req->path), "%s", path);
+}
+
+/* Sends the message and returns the code of the reply; *port is what it carried. */
+static int send_bundle(void *message, size_t size, mach_port_name_t reply, mach_port_name_t *port)
+{
+    unsigned char rbuf[512];
+    mach_msg_header_t *head = message;
+    size_t rsize = 0;
+
+    *port = MACH_PORT_NULL;
+    check_int(mk_client_send(head->msgh_remote_port, reply, message, size), 0,
+              "send look_up_bundle");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv look_up_bundle reply");
+    head = (mach_msg_header_t *)rbuf;
+    check_int(head->msgh_id, 507, "reply id");
+    if ((head->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        return ((mig_reply_error_t *)rbuf)->RetCode;
+    }
+    check_int((long long)rsize, sizeof(__Reply__look_up_bundle_t), "reply size");
+    *port = ((__Reply__look_up_bundle_t *)rbuf)->service.name;
+    return 0;
+}
+
+static void check_token(uid_t euid, pid_t pid)
+{
+    const uint32_t want[8] = {10, euid, 12, 13, 14, (uint32_t)pid, 16, 17};
+
+    check_int(memcmp(seen.token, want, sizeof(want)), 0, "the whole audit token");
+    check_int(seen.pid, pid, "pid of the token");
+    check_int(seen.euid, euid, "euid of the token");
+    check_true(!seen.kernel, "not the kernel");
+}
+
+static void test_look_up_bundle_reply(void)
+{
+    __Request__look_up_bundle_t req;
+    struct endpoint_action act[2];
+    mach_port_name_t reply;
+    mach_port_name_t port;
+    char longest[BUNDLE_PATH_MAX];
+    char name[ENDPOINT_NAME_MAX];
+    int code;
+
+    start_with_bundles();
+    reply = mk_client_reply_port();
+    mk_set_client_identity(502, 777);
+    bundle_request(&req, reply, "svc.private", "/A.app/svc.private.xpc");
+    check_int(send_bundle(&req, sizeof(req), reply, &port), 0, "look_up_bundle");
+    check_true(port != MACH_PORT_NULL, "look_up_bundle gives a right");
+    check_int(strcmp(seen_name, "svc.private"), 0, "name");
+    check_int(strcmp(seen_path, "/A.app/svc.private.xpc"), 0, "path");
+    check_token(502, 777);
+    check_int(mk_launchd_right_count(), base_rights, "rights after look_up_bundle");
+
+    /* The right is one to the private service. */
+    memset(&req.Head, 0, sizeof(req.Head));
+    req.Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    check_int(mk_client_send(port, MACH_PORT_NULL, &req, sizeof(req.Head)), 0, "message to it");
+    wake(endpoint_find_in(dom, 5, "svc.private")->port);
+    drain_events();
+    check_int(take_actions(act, 2), 1, "message wants a start");
+    check_int((long long)act[0].owner_id, 9, "of the private service");
+
+    /* Every other request has the whole token, too. */
+    mk_set_client_identity(503, 778);
+    memset(&seen, 0, sizeof(seen));
+    (void)look_up("svc.none", &code);
+    check_token(503, 778);
+
+    /* Longest strings, and one byte more. */
+    memset(longest, 'p', sizeof(longest));
+    longest[0] = '/';
+    longest[sizeof(longest) - 1] = '\0';
+    memset(name, 'n', sizeof(name));
+    name[sizeof(name) - 1] = '\0';
+    bundle_request(&req, reply, name, longest);
+    check_int(send_bundle(&req, sizeof(req), reply, &port), BOOTSTRAP_UNKNOWN_SERVICE,
+              "longest strings");
+    check_int((long long)strlen(seen_path), BUNDLE_PATH_MAX - 1, "whole path");
+    check_int((long long)strlen(seen_name), ENDPOINT_NAME_MAX - 1, "whole name");
+    bundle_calls = 0;
+    memset(req.path, 'p', sizeof(req.path));
+    check_int(send_bundle(&req, sizeof(req), reply, &port), MIG_BAD_ARGUMENTS, "path without NUL");
+    bundle_request(&req, reply, "svc.private", "/x.xpc");
+    memset(req.name, 'n', sizeof(req.name));
+    check_int(send_bundle(&req, sizeof(req), reply, &port), MIG_BAD_ARGUMENTS, "name without NUL");
+    bundle_request(&req, reply, "svc.private", "/x.xpc");
+    check_int(send_bundle(&req, sizeof(req) - 4, reply, &port), MIG_BAD_ARGUMENTS, "short message");
+    check_int(bundle_calls, 0, "malformed requests go no further");
+    check_int(mk_launchd_right_count(), base_rights, "rights after malformed requests");
+
+    bundle_error = BOOTSTRAP_NO_MEMORY;
+    bundle_request(&req, reply, "svc.private", "/x.xpc");
+    check_int(send_bundle(&req, sizeof(req), reply, &port), BOOTSTRAP_NO_MEMORY, "refusal");
+    check_int(mk_launchd_right_count(), base_rights, "rights after a refusal");
+    mk_set_client_identity(501, 4242);
+    stop_launchd();
+}
+
+/* A message that carries a right is refused, and the right destroyed. */
+static void test_look_up_bundle_complex(void)
+{
+    __Request__look_up_bundle_t req;
+    mach_port_name_t reply;
+    mach_port_name_t port;
+    mach_msg_body_t *body = (mach_msg_body_t *)(void *)(&req.Head + 1);
+    mach_msg_port_descriptor_t *desc = (mach_msg_port_descriptor_t *)(void *)(body + 1);
+
+    start_with_bundles();
+    reply = mk_client_reply_port();
+    bundle_request(&req, reply, "svc.private", "/x.xpc");
+    req.Head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+    memset(body, 0, sizeof(*body) + sizeof(*desc));
+    body->msgh_descriptor_count = 1;
+    desc->name = req.Head.msgh_remote_port;
+    desc->type = MACH_MSG_PORT_DESCRIPTOR;
+    desc->disposition = MACH_MSG_TYPE_COPY_SEND;
+    check_int(send_bundle(&req, sizeof(req), reply, &port), MIG_BAD_ARGUMENTS, "complex message");
+    check_int(bundle_calls, 0, "complex message goes no further");
+    check_int(mk_launchd_right_count(), base_rights, "rights after a complex message");
+    stop_launchd();
+}
+
+static void test_look_up_bundle_reply_failure(void)
+{
+    __Request__look_up_bundle_t req;
+    mach_port_name_t reply;
+
+    start_with_bundles();
+    reply = mk_client_reply_port();
+    bundle_request(&req, reply, "svc.private", "/x.xpc");
+    check_int(mk_client_send(req.Head.msgh_remote_port, reply, &req, sizeof(req)), 0,
+              "send look_up_bundle");
+    mk_client_destroy_receive(reply);
+    wake(boot_token);
+    check_int(bundle_calls, 1, "request served");
+    check_int(mk_launchd_right_count(), base_rights, "rights after a reply nobody gets");
+    check_int(mach_port_send_count(NULL, endpoint_find_in(dom, 5, "svc.private")->port), 0,
+              "no send right counted");
+    stop_launchd();
+}
+
 /* A look_up whose reply cannot be sent must release the reply right
  * and the carried send right; the counts return to baseline. */
 static void test_reply_send_failure_releases_rights(void)
@@ -846,6 +1044,9 @@ int main(void)
     test_malformed_complex_bad_size();
     test_reply_send_failure_releases_rights();
     test_parent_reply_failure_releases_copy();
+    test_look_up_bundle_reply();
+    test_look_up_bundle_complex();
+    test_look_up_bundle_reply_failure();
     test_registered_name_is_served();
     test_alias_keeps_service_reachable();
     test_full_reply_queue_releases_right();

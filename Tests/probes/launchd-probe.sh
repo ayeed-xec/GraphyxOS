@@ -2,15 +2,23 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Run on macOS as your normal user (never root, never sudo). It answers the
-# open questions of Docs/spec/launchd.md (R17 in Tests/probes/REQUESTS.md):
-# launchctl exit statuses and text, event order, throttle and ExitTimeOut
-# timing, and the environment a launchd job is given.
+# Run on macOS as your normal user (never root, never sudo), with no argument:
+#
+#   Tests/probes/launchd-probe.sh | tee launchd-probe.txt
+#
+# It answers the open questions of Docs/spec/launchd.md, R17 and R26 in
+# Tests/probes/REQUESTS.md: launchctl exit statuses and text, event order,
+# throttle and ExitTimeOut timing, the environment of a launchd job, bootstrap
+# services, and the XPC services of an application. It takes up to ten minutes.
 #
 # It is read-only for the system. It creates only jobs whose label starts with
-# org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, keeps their
-# files in one mktemp directory, removes every job and that directory on exit,
-# and prints no serial number, user name, host name or list of apps.
+# org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, and keeps their
+# files and a small application, which it builds with the Mac's own clang, in one
+# mktemp directory. On exit it ends what it started and removes the jobs and that
+# directory. It prints no serial number, user name, host name or list of apps.
+# Its programs end by signals that make no crash report. Only if macOS ends
+# xpc_main outside a service in a way no signal handler sees does it write one, as
+# for every program; the line "killed by signal" of xpc-main says so.
 
 set -u
 
@@ -20,6 +28,7 @@ ARCH=$(uname -m)
 OSVER=$(sw_vers -productVersion 2>/dev/null || echo unknown)
 LC=/bin/launchctl
 LABELS=""
+PIDS=""
 TMPDIR_PROBE=""
 
 say() {
@@ -29,8 +38,14 @@ say() {
 redact() {
 	_home=${HOME:-}
 	_user=${USER:-${LOGNAME:-}}
+	_tmp=${TMPDIR:-/tmp}
+	_tmp=${_tmp%/}
 	_line=
 	while IFS= read -r _line || [ -n "$_line" ]; do
+		if [ -n "$TMPDIR_PROBE" ]; then
+			_line=${_line//"$TMPDIR_PROBE"/<probe>}
+		fi
+		_line=${_line//"$_tmp"/<tmp>}
 		if [ -n "$_home" ]; then
 			_line=${_line//"$_home"/<home>}
 		fi
@@ -57,9 +72,13 @@ track() {
 }
 
 cleanup() {
+	trap - EXIT
+	exec 9>&-
+	for pid in $PIDS; do
+		kill "$pid" >/dev/null 2>&1 || true
+	done
 	for label in $LABELS; do
 		"$LC" bootout "$DOMAIN/$label" >/dev/null 2>&1 || true
-		"$LC" enable "$DOMAIN/$label" >/dev/null 2>&1 || true
 	done
 	for label in $LABELS; do
 		i=0
@@ -75,7 +94,8 @@ cleanup() {
 		rm -rf -- "$TMPDIR_PROBE"
 	fi
 }
-trap cleanup EXIT INT TERM HUP
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 if [ "$(uname -s)" != "Darwin" ]; then
 	say "launchd-probe: this script runs on macOS only"
@@ -107,7 +127,7 @@ EOF
 chmod 700 "$TMPDIR_PROBE/stamp.sh"
 
 say "GRAPHYX launchd probe"
-say "os=$(printf '%s' "$OSVER" | redact) arch=$ARCH domain=$DOMAIN"
+say "os=$OSVER build=$(sw_vers -buildVersion 2>/dev/null) model=$(sysctl -n hw.model 2>/dev/null) arch=$ARCH domain=${DOMAIN%%/*}"
 
 # Runs launchctl and prints its exit status and first lines of text, redacted.
 probe_lc() {
@@ -379,11 +399,6 @@ probe_lc "kickstart -p $ctl_label" kickstart -p "$DOMAIN/$ctl_label"
 probe_lc "stop $ctl_label" stop "$ctl_label"
 sleep 0.3
 probe_lc "start $ctl_label" start "$ctl_label"
-probe_lc "disable $ctl_label" disable "$DOMAIN/$ctl_label"
-disabled=$("$LC" print-disabled "$DOMAIN" 2>&1 | grep -F "$ctl_label" | head -n 1)
-rc=$?
-printf 'print-disabled contains test label -> exit %d text=%s\n' "$rc" "$(printf '%s' "$disabled" | redact)"
-probe_lc "enable $ctl_label" enable "$DOMAIN/$ctl_label"
 probe_lc "bootout $ctl_label" bootout "$DOMAIN/$ctl_label"
 wait_gone "$ctl_label" || say "bootout control job: still present after 15s"
 
@@ -421,249 +436,789 @@ probe_lc "unload legacy plist" unload "$TMPDIR_PROBE/leg.plist"
 wait_gone "$leg_label" || say "unload legacy job: still present after 15s"
 
 say ""
-say "== bootstrap service checks (pending-probe for L2a) =="
+say "== bootstrap services (R17) =="
+say "codes: 0 success, 1100 not privileged, 1101 unknown, 1102 active, 1103 bad count"
 BOOT_HELPER="$TMPDIR_PROBE/bootstrap_probe"
 cat >"$TMPDIR_PROBE/bootstrap_probe.c" <<'EOF'
-#include <servers/bootstrap.h>
+#include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach/notify.h>
+#include <servers/bootstrap.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#ifndef BOOTSTRAP_PER_PID_SERVICE
-#define BOOTSTRAP_PER_PID_SERVICE 0x40000
-#endif
+/* From Apple's published bootstrap_priv.h, which the SDK does not have. */
+#define PER_PID_SERVICE (1 << 0)
+typedef kern_return_t look_up2_t(mach_port_t, const char *, mach_port_t *, pid_t, uint64_t);
 
-static void show(const char *what, const char *name, kern_return_t kr)
+static void show(const char *what, kern_return_t kr)
 {
-	printf("bootstrap-probe: %s %s -> %d\n", what, name, (int)kr);
+	printf("%s -> %d\n", what, (int)kr);
 	fflush(stdout);
+}
+
+/* Waits until the service's receive right is gone, for ten seconds. */
+static void watch_port(mach_port_t port)
+{
+	struct {
+		mach_dead_name_notification_t note;
+		mach_msg_max_trailer_t trailer;
+	} message;
+	mach_port_t notify = MACH_PORT_NULL, previous = MACH_PORT_NULL;
+	kern_return_t kr;
+
+	mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &notify);
+	kr = mach_port_request_notification(mach_task_self(), port, MACH_NOTIFY_DEAD_NAME, 1,
+	    notify, MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
+	show("watching", kr);
+	kr = mach_msg(&message.note.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	    sizeof(message), notify, 10000, MACH_PORT_NULL);
+	printf("old send right -> %s\n", kr == KERN_SUCCESS ? "dead" : "alive after 10 s");
 }
 
 int main(int argc, char **argv)
 {
-	mach_port_t bp = bootstrap_port;
+	const char *mode = argc > 1 ? argv[1] : "";
+	const char *name = argc > 2 ? argv[2] : "";
+	int number = argc > 3 ? atoi(argv[3]) : 0;
 	mach_port_t port = MACH_PORT_NULL;
 	kern_return_t kr;
 
-	if (argc < 3) {
+	if (strcmp(mode, "lookup") == 0 || strcmp(mode, "watch") == 0) {
+		kr = bootstrap_look_up(bootstrap_port, name, &port);
+		show(mode, kr);
+		if (kr == KERN_SUCCESS && strcmp(mode, "watch") == 0) {
+			watch_port(port);
+		}
+	} else if (strcmp(mode, "checkin") == 0) {
+		/* The number: seconds to wait before; then it keeps the port. */
+		sleep((unsigned)number);
+		kr = bootstrap_check_in(bootstrap_port, name, &port);
+		show(mode, kr);
+		if (kr == KERN_SUCCESS) {
+			sleep(60);
+		}
+	} else if (strcmp(mode, "register") == 0) {
+		name_t field;
+
+		snprintf(field, sizeof(field), "%s", name);
+		mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+		mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+		show(mode, bootstrap_register(bootstrap_port, field, port));
+	} else if (strcmp(mode, "parent") == 0) {
+		kr = bootstrap_parent(bootstrap_port, &port);
+		show(mode, kr);
+		/* A task has one name for all its send rights to one port. */
+		printf("parent is the bootstrap port itself -> %s\n",
+		    port == bootstrap_port ? "yes" : "no");
+	} else if (strcmp(mode, "lookup-pid") == 0) {
+		look_up2_t *look_up2 = (look_up2_t *)dlsym(RTLD_DEFAULT, "bootstrap_look_up2");
+
+		if (look_up2 == NULL) {
+			printf("no bootstrap_look_up2\n");
+			return 1;
+		}
+		show("lookup-pid with the flag",
+		    look_up2(bootstrap_port, name, &port, number != 0 ? number : getpid(),
+		    PER_PID_SERVICE));
+		show("lookup-pid without the flag",
+		    look_up2(bootstrap_port, name, &port, number != 0 ? number : getpid(), 0));
+	} else {
 		return 2;
 	}
-	if (strcmp(argv[1], "lookup") == 0) {
-		kr = bootstrap_look_up(bp, argv[2], &port);
-		show("lookup", argv[2], kr);
-		if (kr == KERN_SUCCESS) {
-			sleep(1);
-			mach_port_deallocate(mach_task_self(), port);
-			printf("bootstrap-probe: lookup closed %s\n", argv[2]);
-		}
-		return 0;
-	}
-	if (strcmp(argv[1], "checkin-hold") == 0) {
-		int delay = argc > 3 ? atoi(argv[3]) : 0;
-		if (delay > 0) {
-			sleep((unsigned)delay);
-		}
-		kr = bootstrap_check_in(bp, argv[2], &port);
-		show("checkin-hold", argv[2], kr);
-		if (kr == KERN_SUCCESS) {
-			sleep(20);
-		}
-		return 0;
-	}
-	if (strcmp(argv[1], "checkin-once") == 0) {
-		kr = bootstrap_check_in(bp, argv[2], &port);
-		show("checkin-once", argv[2], kr);
-		return 0;
-	}
-	if (strcmp(argv[1], "child") == 0) {
-		kr = bootstrap_check_in(bp, argv[2], &port);
-		show("child-checkin", argv[2], kr);
-		return 0;
-	}
-	if (strcmp(argv[1], "register") == 0) {
-		name_t field;
-		memset(field, 0, sizeof(field));
-		strncpy(field, argv[2], sizeof(field) - 1);
-		kr = bootstrap_register(bp, field, MACH_PORT_NULL);
-		show("register", argv[2], kr);
-		return 0;
-	}
-	if (strcmp(argv[1], "parent") == 0) {
-		mach_port_t parent = MACH_PORT_NULL;
-		kr = bootstrap_parent(bp, &parent);
-		show("parent", "(system bootstrap)", kr);
-		if (kr == KERN_SUCCESS) {
-			natural_t t1 = 0, t2 = 0;
-			mach_vm_address_t a1 = 0, a2 = 0;
-			kern_return_t k1 = mach_port_kobject(mach_task_self(), bp, &t1, &a1);
-			kern_return_t k2 = mach_port_kobject(mach_task_self(), parent, &t2, &a2);
-			int same = k1 == KERN_SUCCESS && k2 == KERN_SUCCESS &&
-			    t1 == t2 && a1 == a2;
-			printf("bootstrap-probe: parent same-object -> %d (k1=%d k2=%d)\n",
-			    same, (int)k1, (int)k2);
-			mach_port_deallocate(mach_task_self(), parent);
-		}
-		return 0;
-	}
-	if (strcmp(argv[1], "lookup-pid") == 0 && argc > 3) {
-		pid_t target = (pid_t)atoi(argv[3]);
-		kr = bootstrap_look_up2(bp, argv[2], &port, target, NULL,
-		    BOOTSTRAP_PER_PID_SERVICE);
-		show("lookup-pid", argv[2], kr);
-		if (kr == KERN_SUCCESS) {
-			mach_port_deallocate(mach_task_self(), port);
-		}
-		return 0;
-	}
-	return 2;
+	return 0;
 }
 EOF
-if xcrun clang -std=gnu11 -O1 -Wall -Wextra -Werror \
-	-o "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c" \
-	>"$TMPDIR_PROBE/bootstrap_probe.build" 2>&1; then
-	probe_boot() {
-		desc="$1"
-		shift
-		out=$("$BOOT_HELPER" "$@" 2>&1)
-		rc=$?
-		printf 'bootstrap %s -> exit %d\n' "$desc" "$rc"
-		if [ -n "$out" ]; then
-			printf '%s\n' "$out" | redact | head -n 12 | indent
-		fi
-	}
 
-	# 3 and 5 and 6: the system bootstrap from an ordinary process.
-	probe_boot "parent of system bootstrap" parent
-	probe_boot "lookup-pid system name at own pid" lookup-pid \
-		com.apple.system.logger "$$"
-	probe_boot "register name as user" register "$PREFIX.reg.$$"
-	probe_boot "checkin system name as user" checkin-once \
-		com.apple.system.logger
-	probe_boot "lookup missing name" lookup "$PREFIX.missing.$$"
-
-	# 1: HideUntilCheckIn before and after check-in, and after the job exits.
-	hide_label="$PREFIX.hide.$$"
-	hide_name="org.graphyx.probe.hide.$$"
-	track "$hide_label"
-	cat >"$TMPDIR_PROBE/hide.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>$hide_label</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>$BOOT_HELPER</string>
-		<string>checkin-hold</string>
-		<string>$hide_name</string>
-		<string>2</string>
-	</array>
-	<key>MachServices</key>
-	<dict>
-		<key>$hide_name</key>
-		<dict>
-			<key>HideUntilCheckIn</key><true/>
-		</dict>
-	</dict>
-	<key>RunAtLoad</key><true/>
-	<key>StandardOutPath</key><string>$TMPDIR_PROBE/hide.out</string>
-	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/hide.err</string>
-</dict>
-</plist>
-EOF
-if provide_plist "$hide_label" "$TMPDIR_PROBE/hide.plist"; then
-	probe_boot "lookup HideUntilCheckIn before check-in" lookup "$hide_name"
-	sleep 3
-	probe_boot "lookup HideUntilCheckIn after check-in" lookup "$hide_name"
-	probe_lc "bootout $hide_label" bootout "$DOMAIN/$hide_label"
-	wait_gone "$hide_label" || say "bootout HideUntilCheckIn job: still present after 15s"
-	probe_boot "lookup HideUntilCheckIn after exit" lookup "$hide_name"
-fi
-
-	# 2: ResetAtClose when the last look-up send right is closed.
-	reset_label="$PREFIX.reset.$$"
-	reset_name="org.graphyx.probe.reset.$$"
-	track "$reset_label"
-	cat >"$TMPDIR_PROBE/reset.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>$reset_label</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>$BOOT_HELPER</string>
-		<string>checkin-hold</string>
-		<string>$reset_name</string>
-		<string>0</string>
-	</array>
-	<key>MachServices</key>
-	<dict>
-		<key>$reset_name</key>
-		<dict>
-			<key>ResetAtClose</key><true/>
-		</dict>
-	</dict>
-	<key>RunAtLoad</key><true/>
-	<key>StandardOutPath</key><string>$TMPDIR_PROBE/reset.out</string>
-	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/reset.err</string>
-</dict>
-</plist>
-EOF
-if provide_plist "$reset_label" "$TMPDIR_PROBE/reset.plist"; then
-	wait_file "$TMPDIR_PROBE/reset.out" || say "reset job: check-in line never appeared"
-	probe_lc "print $reset_label before lookup" print "$DOMAIN/$reset_label"
-	probe_boot "lookup ResetAtClose service" lookup "$reset_name"
-	sleep 1
-	probe_lc "print $reset_label after send right closed" print "$DOMAIN/$reset_label"
-	sleep 1
-	probe_lc "print $reset_label after one more second" print "$DOMAIN/$reset_label"
-	probe_lc "bootout $reset_label" bootout "$DOMAIN/$reset_label"
-	wait_gone "$reset_label" || say "bootout ResetAtClose job: still present after 15s"
-fi
-
-	# 4: a child of the job, not the job itself, tries to check in its name.
-	child_label="$PREFIX.child.$$"
-	child_name="org.graphyx.probe.child.$$"
-	track "$child_label"
-	cat >"$TMPDIR_PROBE/child.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>$child_label</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>/bin/sh</string>
-		<string>-c</string>
-		<string>exec "$BOOT_HELPER" child "$child_name"</string>
-	</array>
-	<key>MachServices</key>
-	<dict>
-		<key>$child_name</key>
-		<dict/>
-	</dict>
-	<key>RunAtLoad</key><true/>
-	<key>StandardOutPath</key><string>$TMPDIR_PROBE/child.out</string>
-	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/child.err</string>
-</dict>
-</plist>
-EOF
-if provide_plist "$child_label" "$TMPDIR_PROBE/child.plist"; then
-	if wait_file "$TMPDIR_PROBE/child.out"; then
-		printf 'bootstrap child of job checking in:\n'
-		redact <"$TMPDIR_PROBE/child.out" | head -n 12 | indent
-	else
-		say "child of job: helper printed nothing"
+# build OUTPUT SOURCE [FLAG]...: the Mac's own compiler, its messages on failure.
+build() {
+	_out=$1
+	_src=$2
+	shift 2
+	if xcrun clang -std=gnu11 -fblocks -O1 -Wno-deprecated-declarations "$@" \
+		-o "$_out" "$_src" >"$TMPDIR_PROBE/build.log" 2>&1; then
+		return 0
 	fi
-	probe_lc "bootout $child_label" bootout "$DOMAIN/$child_label"
-	wait_gone "$child_label" || say "bootout child job: still present after 15s"
+	say "build-failed: ${_out##*/}"
+	redact <"$TMPDIR_PROBE/build.log" | head -n 12 | indent
+	return 1
+}
+
+# run_tool DESCRIPTION PROGRAM ARGUMENT...
+run_tool() {
+	desc="$1"
+	shift
+	out=$("$@" 2>&1)
+	rc=$?
+	printf '%s -> exit %d\n' "$desc" "$rc"
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out" | redact | head -n 40 | indent
+	fi
+}
+
+job_pid() {
+	"$LC" print "$DOMAIN/$1" 2>/dev/null |
+		grep -m 1 -E '^[[:space:]]*pid = [0-9]+$' | grep -oE '[0-9]+'
+}
+
+# service_job LABEL KEY COMMAND...: a job that owns the Mach service LABEL with one key.
+service_job() {
+	_label=$1
+	_key=$2
+	shift 2
+	track "$_label"
+	{
+		cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>$_label</string>
+	<key>MachServices</key>
+	<dict>
+		<key>$_label</key><dict>$_key</dict>
+	</dict>
+	<key>RunAtLoad</key><true/>
+	<key>StandardOutPath</key><string>$TMPDIR_PROBE/$_label.out</string>
+	<key>StandardErrorPath</key><string>$TMPDIR_PROBE/$_label.out</string>
+	<key>ProgramArguments</key>
+	<array>
+EOF
+		for _word in "$@"; do
+			printf '\t\t<string>%s</string>\n' "$_word"
+		done
+		printf '\t</array>\n</dict>\n</plist>\n'
+	} >"$TMPDIR_PROBE/$_label.plist"
+	provide_plist "$_label" "$TMPDIR_PROBE/$_label.plist"
+}
+
+end_job() {
+	probe_lc "bootout $1" bootout "$DOMAIN/$1"
+	wait_gone "$1" || say "bootout $1: still present after 15s"
+}
+
+if build "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c"; then
+	run_tool "parent" "$BOOT_HELPER" parent
+	run_tool "lookup-pid of a system name, own pid" "$BOOT_HELPER" lookup-pid com.apple.system.logger
+	run_tool "lookup-pid of a system name, pid of the shell" "$BOOT_HELPER" lookup-pid \
+		com.apple.system.logger "$$"
+	run_tool "register as an ordinary user" "$BOOT_HELPER" register "$PREFIX.reg.$$"
+	run_tool "check-in of a system name" "$BOOT_HELPER" checkin com.apple.system.logger
+	run_tool "lookup of a missing name" "$BOOT_HELPER" lookup "$PREFIX.missing.$$"
+
+	# Whether a name with HideUntilCheckIn hides again when its job has ended.
+	hide="$PREFIX.hide.$$"
+	if service_job "$hide" "<key>HideUntilCheckIn</key><true/>" "$BOOT_HELPER" checkin "$hide" 3; then
+		run_tool "HideUntilCheckIn: lookup before the check-in" "$BOOT_HELPER" lookup "$hide"
+		wait_file "$TMPDIR_PROBE/$hide.out" || say "HideUntilCheckIn: no check-in within 20s"
+		run_tool "HideUntilCheckIn: lookup after the check-in" "$BOOT_HELPER" lookup "$hide"
+		pid=$(job_pid "$hide")
+		probe_lc "kill SIGKILL $hide" kill SIGKILL "$DOMAIN/$hide"
+		if [ -n "$pid" ] && wait_path_gone "$pid"; then
+			sleep 0.5
+			run_tool "HideUntilCheckIn: lookup after the job ended" "$BOOT_HELPER" lookup "$hide"
+		else
+			say "HideUntilCheckIn: the job did not end"
+		fi
+		end_job "$hide"
+	fi
+
+	# What a client's old send right becomes when the job ends, with and without
+	# ResetAtClose.
+	for key in "<key>ResetAtClose</key><true/>" "<key>ResetAtClose</key><false/>"; do
+		case $key in
+		*true*) reset="$PREFIX.reset.$$" ;;
+		*) reset="$PREFIX.keep.$$" ;;
+		esac
+		if service_job "$reset" "$key" "$BOOT_HELPER" checkin "$reset" 0; then
+			wait_file "$TMPDIR_PROBE/$reset.out" || say "ResetAtClose: no check-in within 20s"
+			"$BOOT_HELPER" watch "$reset" >"$TMPDIR_PROBE/$reset.watch" 2>&1 &
+			watcher=$!
+			PIDS="$PIDS $watcher"
+			wait_file "$TMPDIR_PROBE/$reset.watch" || say "ResetAtClose: the client says nothing"
+			sleep 0.5
+			probe_lc "kill SIGKILL $reset" kill SIGKILL "$DOMAIN/$reset"
+			wait "$watcher"
+			PIDS=""
+			printf 'ResetAtClose %s: client\n' "${reset#"$PREFIX".}"
+			redact <"$TMPDIR_PROBE/$reset.watch" | indent
+			run_tool "ResetAtClose ${reset#"$PREFIX".}: lookup after the job ended" \
+				"$BOOT_HELPER" lookup "$reset"
+			end_job "$reset"
+		fi
+	done
+
+	# A child of the job, not the job itself, checks the job's name in. The command
+	# after it keeps the shell from replacing itself with the helper.
+	child="$PREFIX.child.$$"
+	if service_job "$child" "" /bin/sh -c "'$BOOT_HELPER' lookup '$child'; '$BOOT_HELPER' checkin '$child' 0; echo ended"; then
+		if wait_file "$TMPDIR_PROBE/$child.out"; then
+			sleep 1
+			say "check-in by a child of the job:"
+			redact <"$TMPDIR_PROBE/$child.out" | head -n 12 | indent
+		else
+			say "check-in by a child of the job: no output within 20s"
+		fi
+		end_job "$child"
+	fi
 fi
-else
-	printf 'bootstrap helper build-failed:\n'
-	redact <"$TMPDIR_PROBE/bootstrap_probe.build" | head -n 12 | indent
+
+say ""
+say "== XPC services of an application (R26) =="
+XPC_APP="$TMPDIR_PROBE/Probe.app"
+XPC_CLIENT="$XPC_APP/Contents/MacOS/client"
+XPC_TOOL="$TMPDIR_PROBE/xpc_tool"
+XPC_GOOD="$PREFIX.svc"
+XPC_JOIN="$PREFIX.join"
+XPC_ODD="$PREFIX.oddkey"
+XPC_DIRECTORY="$PREFIX.wrongdir"
+XPC_IDENTIFIER="$PREFIX.wrongid"
+cat >"$TMPDIR_PROBE/xpc_probe.c" <<'EOF'
+/* The services, with -DSERVICE, and else their clients and the tools beside them. */
+#include <dlfcn.h>
+#include <errno.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/event.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <xpc/xpc.h>
+
+#define PER_PID_SERVICE (1 << 0)
+#define TOKEN_ASID 6
+#define GOT_SIGTERM 77
+#define SECOND ((int64_t)NSEC_PER_SEC)
+
+extern char **environ;
+typedef kern_return_t look_up2_t(mach_port_t, const char *, mach_port_t *, pid_t, uint64_t);
+
+static int64_t audit_session(void)
+{
+	audit_token_t token;
+	mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
+
+	if (task_info(mach_task_self(), TASK_AUDIT_TOKEN, (task_info_t)&token, &count) != 0) {
+		return -1;
+	}
+	return token.val[TOKEN_ASID];
+}
+
+static const char *error_name(xpc_object_t object)
+{
+	if (object == NULL) {
+		return "nothing in time";
+	}
+	if (object == XPC_ERROR_CONNECTION_INTERRUPTED) {
+		return "XPC_ERROR_CONNECTION_INTERRUPTED";
+	}
+	if (object == XPC_ERROR_CONNECTION_INVALID) {
+		return "XPC_ERROR_CONNECTION_INVALID";
+	}
+	return xpc_get_type(object) == XPC_TYPE_DICTIONARY ? "a reply" : "another object";
+}
+
+static xpc_connection_t open_connection(xpc_connection_t connection, const char *what)
+{
+	xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {
+	  if (what != NULL) {
+		  printf("event on %s: %s\n", what, error_name(event));
+		  fflush(stdout);
+	  }
+	});
+	xpc_connection_resume(connection);
+	return connection;
+}
+
+/* The answer to `op`, an error, or NULL when there is none in `seconds`. */
+static xpc_object_t ask(xpc_connection_t connection, const char *op, const char *name, int seconds)
+{
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
+	xpc_object_t *answer = calloc(1, sizeof(*answer));
+
+	xpc_dictionary_set_string(request, "op", op);
+	if (name != NULL) {
+		xpc_dictionary_set_string(request, "name", name);
+	}
+	xpc_connection_send_message_with_reply(connection, request,
+	    dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(xpc_object_t reply) {
+	      *answer = xpc_retain(reply);
+	      dispatch_semaphore_signal(done);
+	    });
+	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, seconds * SECOND)) != 0) {
+		return NULL;
+	}
+	return *answer;
+}
+
+#ifdef SERVICE
+
+static int64_t started;
+
+static void on_sigterm(int number)
+{
+	(void)number;
+	_exit(GOT_SIGTERM);
+}
+
+/* A way to see the end of xpc_main outside a service without a crash report. */
+static void on_fatal(int number)
+{
+	char text[] = "xpc_main ended the program with signal 00\n";
+
+	text[sizeof(text) - 4] = (char)('0' + number / 10);
+	text[sizeof(text) - 3] = (char)('0' + number % 10);
+	(void)!write(STDOUT_FILENO, text, sizeof(text) - 1);
+	_exit(0);
+}
+
+static void answer(xpc_connection_t peer, xpc_object_t request)
+{
+	const char *op = xpc_dictionary_get_string(request, "op");
+	const char *name = xpc_dictionary_get_string(request, "name");
+	xpc_object_t reply = xpc_dictionary_create_reply(request);
+
+	if (op == NULL || reply == NULL) {
+		return;
+	}
+	if (strcmp(op, "exit") == 0) {
+		_exit(1);
+	}
+	if (strcmp(op, "tell-sigterm") == 0) {
+		signal(SIGTERM, on_sigterm);
+	}
+	if (strcmp(op, "ignore-sigterm") == 0) {
+		signal(SIGTERM, SIG_IGN);
+	}
+	if (strcmp(op, "sibling") == 0) {
+		mach_port_t port = MACH_PORT_NULL;
+		xpc_connection_t sibling = open_connection(xpc_connection_create(name,
+		    dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)), NULL);
+		xpc_object_t got = ask(sibling, "info", NULL, 20);
+
+		xpc_dictionary_set_string(reply, "result", error_name(got));
+		xpc_dictionary_set_int64(reply, "look-up", bootstrap_look_up(bootstrap_port, name, &port));
+	}
+	if (strcmp(op, "info") == 0) {
+		xpc_object_t list = xpc_array_create(NULL, 0);
+		char cwd[1024];
+		int i;
+
+		for (i = 0; environ[i] != NULL; i++) {
+			xpc_array_set_string(list, XPC_ARRAY_APPEND, environ[i]);
+		}
+		xpc_dictionary_set_value(reply, "environment", list);
+		xpc_dictionary_set_string(reply, "cwd", getcwd(cwd, sizeof(cwd)) != NULL ? cwd : "(none)");
+		xpc_dictionary_set_int64(reply, "umask", umask(022));
+		xpc_dictionary_set_bool(reply, "session-leader", getsid(0) == getpid());
+		xpc_dictionary_set_bool(reply, "group-leader", getpgrp() == getpid());
+	}
+	xpc_dictionary_set_int64(reply, "pid", getpid());
+	xpc_dictionary_set_int64(reply, "asid", audit_session());
+	xpc_dictionary_set_int64(reply, "started", started);
+	xpc_connection_send_message(peer, reply);
+}
+
+static void accept_peer(xpc_connection_t peer)
+{
+	xpc_connection_set_event_handler(peer, ^(xpc_object_t event) {
+	  if (xpc_get_type(event) == XPC_TYPE_DICTIONARY) {
+		  answer(peer, event);
+	  }
+	});
+	xpc_connection_resume(peer);
+}
+
+int main(int argc, char **argv)
+{
+	(void)argv;
+	started = (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	if (argc > 1) {
+		static const int fatal[] = {SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGSEGV, SIGSYS};
+		size_t i;
+
+		for (i = 0; i < sizeof(fatal) / sizeof(fatal[0]); i++) {
+			signal(fatal[i], on_fatal);
+		}
+		alarm(10);
+	}
+	xpc_main(accept_peer);
+}
+
+#else
+
+static int64_t now(void)
+{
+	return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+static double ms(int64_t ns)
+{
+	return (double)ns / 1e6;
+}
+
+static bool is_reply(xpc_object_t object)
+{
+	return object != NULL && xpc_get_type(object) == XPC_TYPE_DICTIONARY;
+}
+
+static void look_up(const char *who, const char *name, pid_t target)
+{
+	look_up2_t *look_up2 = (look_up2_t *)dlsym(RTLD_DEFAULT, "bootstrap_look_up2");
+	mach_port_t port = MACH_PORT_NULL;
+	kern_return_t kr = bootstrap_look_up(bootstrap_port, name, &port);
+
+	printf("%s: bootstrap_look_up -> %d\n", who, kr);
+	if (look_up2 != NULL) {
+		kr = look_up2(bootstrap_port, name, &port, target, PER_PID_SERVICE);
+		printf("%s: look-up with the client's pid -> %d\n", who, kr);
+		kr = look_up2(bootstrap_port, name, &port, 0, PER_PID_SERVICE);
+		printf("%s: per-pid look-up without a pid -> %d\n", who, kr);
+	}
+	fflush(stdout);
+}
+
+static void show_info(const char *name)
+{
+	/* Values that say nothing about the user; the script hides paths of theirs. */
+	static const char *const shown[] = {"PATH=", "HOME=", "TMPDIR=", "SHELL=", "USER=", "LOGNAME=",
+	    "XPC_SERVICE_NAME=", "XPC_FLAGS=", "PROBE_SERVICE=", "PROBE_CLIENT="};
+	xpc_connection_t connection = open_connection(xpc_connection_create(name, NULL), name);
+	int64_t begin = now();
+	xpc_object_t info = ask(connection, "info", NULL, 30);
+	xpc_object_t list;
+	size_t i, k;
+
+	if (!is_reply(info)) {
+		printf("%s: first message -> %s\n", name, error_name(info));
+		return;
+	}
+	printf("%s: first message -> a reply after %.1f ms, the service began after %.1f ms\n", name,
+	    ms(now() - begin), ms(xpc_dictionary_get_int64(info, "started") - begin));
+	printf("%s: cwd=%s umask=%03llo session-leader=%d group-leader=%d\n", name,
+	    xpc_dictionary_get_string(info, "cwd"),
+	    (unsigned long long)xpc_dictionary_get_int64(info, "umask"),
+	    xpc_dictionary_get_bool(info, "session-leader"),
+	    xpc_dictionary_get_bool(info, "group-leader"));
+	printf("%s: audit session %s the client's\n", name,
+	    xpc_dictionary_get_int64(info, "asid") == audit_session() ? "is" : "is not");
+	list = xpc_dictionary_get_value(info, "environment");
+	for (i = 0; i < xpc_array_get_count(list); i++) {
+		const char *entry = xpc_array_get_string(list, i);
+		bool known = false;
+
+		for (k = 0; k < sizeof(shown) / sizeof(shown[0]); k++) {
+			known = known || strncmp(entry, shown[k], strlen(shown[k])) == 0;
+		}
+		if (known) {
+			printf("%s: environment %s\n", name, entry);
+		} else {
+			printf("%s: environment %.*s=<not shown>\n", name, (int)strcspn(entry, "="), entry);
+		}
+	}
+}
+
+/* Ends the service again and again and asks for it at once each time. */
+static void restarts(const char *name, const char *how)
+{
+	xpc_connection_t connection = open_connection(xpc_connection_create(name, NULL), NULL);
+	xpc_object_t info = ask(connection, "pid", NULL, 30);
+	int64_t begin = now();
+	int i;
+
+	for (i = 1; i <= 12 && is_reply(info); i++) {
+		pid_t old = (pid_t)xpc_dictionary_get_int64(info, "pid");
+		int64_t ended;
+		int errors = 0;
+		int tries = 0;
+
+		if (strcmp(how, "kill") == 0) {
+			kill(old, SIGKILL);
+			while (kill(old, 0) == 0 && tries++ < 50000) {
+				usleep(200);
+			}
+		} else {
+			(void)ask(connection, "exit", NULL, 30);
+		}
+		ended = now();
+		do {
+			info = ask(connection, "pid", NULL, 30);
+		} while (info != NULL && !is_reply(info) && errors++ < 5);
+		if (!is_reply(info)) {
+			printf("%s %d: %s, %d errors before\n", how, i, error_name(info), errors);
+			return;
+		}
+		printf("%s %d at %.0f ms: a new instance answers after %.1f ms, it began after %.1f ms, "
+		    "%d requests failed\n", how, i, ms(ended - begin), ms(now() - ended),
+		    ms(xpc_dictionary_get_int64(info, "started") - ended), errors);
+		fflush(stdout);
+	}
+}
+
+/* Keeps a service until the end of standard input, and then exits. */
+static void hold(const char *name, const char *op)
+{
+	xpc_connection_t connection = open_connection(xpc_connection_create(name, NULL), "hold");
+	xpc_object_t info = ask(connection, op, NULL, 30);
+	xpc_connection_t plain;
+	xpc_object_t got;
+	char byte;
+
+	if (!is_reply(info)) {
+		printf("hold: %s\n", error_name(info));
+		return;
+	}
+	if (strcmp(op, "info") == 0) {
+		look_up("client", name, getpid());
+		plain = open_connection(xpc_connection_create_mach_service(name, NULL, 0), "mach-service");
+		got = ask(plain, "pid", NULL, 10);
+		printf("client: xpc_connection_create_mach_service -> %s%s\n", error_name(got),
+		    is_reply(got) && xpc_dictionary_get_int64(got, "pid") ==
+		    xpc_dictionary_get_int64(info, "pid") ? " of the same instance" : "");
+	}
+	printf("holding %d %lld\n", getpid(), xpc_dictionary_get_int64(info, "pid"));
+	fflush(stdout);
+	while (read(STDIN_FILENO, &byte, 1) > 0) {
+	}
+	_exit(0);
+}
+
+/* Says when a client and its service end, and how. */
+static void watch(pid_t client, pid_t service)
+{
+	struct timespec limit = {.tv_sec = 60};
+	pid_t pids[] = {client, service};
+	int64_t client_end = 0;
+	int queue = kqueue();
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		struct kevent change;
+
+		EV_SET(&change, (uintptr_t)pids[i], EVFILT_PROC, EV_ADD, NOTE_EXIT | NOTE_EXITSTATUS, 0, NULL);
+		if (kevent(queue, &change, 1, NULL, 0, NULL) != 0) {
+			change.fflags = NOTE_EXIT;
+			if (kevent(queue, &change, 1, NULL, 0, NULL) != 0) {
+				printf("cannot watch the %s: %d\n", i == 0 ? "client" : "service", errno);
+				return;
+			}
+		}
+	}
+	printf("watching\n");
+	fflush(stdout);
+	for (i = 0; i < 2; i++) {
+		struct kevent event;
+		int64_t at;
+		int status;
+
+		if (kevent(queue, NULL, 0, &event, 1, &limit) != 1) {
+			printf("the service lives 60 s after its client\n");
+			return;
+		}
+		at = now();
+		if ((pid_t)event.ident == client) {
+			client_end = at;
+			printf("the client ended\n");
+			continue;
+		}
+		status = (int)(event.data & 0xffff);
+		if ((event.fflags & NOTE_EXITSTATUS) == 0) {
+			printf("the service ended, how is not known");
+		} else if (WIFEXITED(status) && WEXITSTATUS(status) == GOT_SIGTERM) {
+			printf("the service got SIGTERM");
+		} else if (WIFSIGNALED(status)) {
+			printf("the service was killed by signal %d", WTERMSIG(status));
+		} else {
+			printf("the service exited with status %d", WEXITSTATUS(status));
+		}
+		if (client_end != 0) {
+			printf(" %.1f ms after its client\n", ms(at - client_end));
+		} else {
+			printf(" before its client\n");
+		}
+	}
+}
+
+static void sibling(const char *name, const char *other)
+{
+	xpc_connection_t connection = open_connection(xpc_connection_create(name, NULL), "service");
+	xpc_object_t got = ask(connection, "sibling", other, 40);
+
+	if (is_reply(got)) {
+		printf("from inside a service: xpc_connection_create of a sibling -> %s, "
+		    "bootstrap_look_up -> %lld\n", xpc_dictionary_get_string(got, "result"),
+		    xpc_dictionary_get_int64(got, "look-up"));
+	} else {
+		printf("from inside a service: no answer: %s\n", error_name(got));
+	}
+}
+
+/* xpc_main in a program that launchd did not start. */
+static void by_hand(char *program)
+{
+	char *arguments[] = {program, "by-hand", NULL};
+	char *environment[] = {"PATH=/usr/bin:/bin", NULL};
+	int status = 0;
+	pid_t pid = 0;
+	int error = posix_spawn(&pid, program, NULL, NULL, arguments, environment);
+
+	if (error != 0 || waitpid(pid, &status, 0) != pid) {
+		printf("cannot run it: %d\n", error);
+	} else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
+		printf("xpc_main still runs after 10 s\n");
+	} else if (WIFSIGNALED(status)) {
+		printf("killed by signal %d, which a handler does not see\n", WTERMSIG(status));
+	} else {
+		printf("exit status %d\n", WEXITSTATUS(status));
+	}
+}
+
+int main(int argc, char **argv)
+{
+	const char *mode = argc > 2 ? argv[1] : "";
+
+	if (strcmp(mode, "info") == 0) {
+		show_info(argv[2]);
+	} else if (strcmp(mode, "restarts") == 0 && argc > 3) {
+		restarts(argv[2], argv[3]);
+	} else if (strcmp(mode, "hold") == 0 && argc > 3) {
+		hold(argv[2], argv[3]);
+	} else if (strcmp(mode, "watch") == 0 && argc > 3) {
+		watch((pid_t)atoi(argv[2]), (pid_t)atoi(argv[3]));
+	} else if (strcmp(mode, "sibling") == 0 && argc > 3) {
+		sibling(argv[2], argv[3]);
+	} else if (strcmp(mode, "look-up") == 0 && argc > 3) {
+		look_up("another process", argv[2], (pid_t)atoi(argv[3]));
+	} else if (strcmp(mode, "by-hand") == 0) {
+		by_hand(argv[2]);
+	} else {
+		return 2;
+	}
+	return 0;
+}
+
+#endif
+EOF
+
+# info_plist FILE IDENTIFIER TYPE PROGRAM [XML of the XPCService dictionary]
+info_plist() {
+	cat >"$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>$2</string>
+	<key>CFBundleName</key><string>$4</string>
+	<key>CFBundlePackageType</key><string>$3</string>
+	<key>CFBundleExecutable</key><string>$4</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	${5:-}
+</dict>
+</plist>
+EOF
+}
+
+# xpc_bundle DIRECTORY IDENTIFIER [XML]: a service in the application.
+xpc_bundle() {
+	_dir="$XPC_APP/Contents/XPCServices/$1.xpc"
+	mkdir -p "$_dir/Contents/MacOS" &&
+		cp "$TMPDIR_PROBE/xpc_service" "$_dir/Contents/MacOS/service" &&
+		info_plist "$_dir/Contents/Info.plist" "$2" 'XPC!' service \
+			"<key>XPCService</key><dict><key>ServiceType</key><string>Application</string>${3:-}</dict>" &&
+		codesign --force --sign - "$_dir" >>"$TMPDIR_PROBE/sign.log" 2>&1
+}
+
+xpc_build() {
+	mkdir -p "$XPC_APP/Contents/MacOS" "$XPC_APP/Contents/XPCServices" &&
+		build "$TMPDIR_PROBE/xpc_service" "$TMPDIR_PROBE/xpc_probe.c" -DSERVICE &&
+		build "$XPC_CLIENT" "$TMPDIR_PROBE/xpc_probe.c" &&
+		cp "$XPC_CLIENT" "$XPC_TOOL" || return 1
+	info_plist "$XPC_APP/Contents/Info.plist" "$PREFIX.app" APPL client
+	xpc_bundle "$XPC_GOOD" "$XPC_GOOD" \
+		"<key>EnvironmentVariables</key><dict><key>PROBE_SERVICE</key><string>yes</string></dict>" &&
+		xpc_bundle "$XPC_JOIN" "$XPC_JOIN" "<key>JoinExistingSession</key><true/>" &&
+		xpc_bundle "$XPC_ODD" "$XPC_ODD" "<key>GraphyxUnknownKey</key><true/>" &&
+		xpc_bundle "$XPC_DIRECTORY" "$XPC_IDENTIFIER" &&
+		codesign --force --sign - "$XPC_APP" >>"$TMPDIR_PROBE/sign.log" 2>&1 && return 0
+	say "sign-failed:"
+	redact <"$TMPDIR_PROBE/sign.log" | head -n 12 | indent
+	return 1
+}
+
+# xpc_client_exit WHAT OP: a client with a service that got OP ends.
+xpc_client_exit() {
+	_go="$TMPDIR_PROBE/go.$1"
+	_held="$TMPDIR_PROBE/hold.$1"
+	_seen="$TMPDIR_PROBE/watch.$1"
+	mkfifo "$_go" || return
+	"$XPC_CLIENT" hold "$XPC_GOOD" "$2" <"$_go" >"$_held" 2>&1 &
+	holder=$!
+	PIDS="$PIDS $holder"
+	exec 9>"$_go"
+	i=0
+	while ! grep -q '^hold' "$_held" 2>/dev/null && [ "$i" -lt 400 ]; do
+		i=$((i + 1))
+		sleep 0.1
+	done
+	line=$(grep '^holding ' "$_held" | head -n 1)
+	client_pid=$(printf '%s' "$line" | cut -d ' ' -f 2)
+	service_pid=$(printf '%s' "$line" | cut -d ' ' -f 3)
+	say "client exit, $1:"
+	grep -v '^holding ' "$_held" | redact | indent
+	if [ -z "$service_pid" ]; then
+		say "  | the client did not get its service"
+		exec 9>&-
+		wait "$holder"
+		PIDS=""
+		return
+	fi
+	if [ "$2" = info ]; then
+		run_tool "the same name from another process" "$XPC_TOOL" look-up "$XPC_GOOD" "$client_pid"
+		run_tool "xpc_connection_create from another process" "$XPC_TOOL" info "$XPC_GOOD"
+		out=$("$LC" print "pid/$client_pid" 2>&1)
+		say "launchctl print pid/<client> -> exit $?, lines with our names:"
+		printf '%s\n' "$out" | grep -F "$PREFIX" | redact | head -n 20 | indent
+	fi
+	# Without 9>&- the watcher would hold the pipe open and the client would not end.
+	"$XPC_TOOL" watch "$client_pid" "$service_pid" >"$_seen" 2>&1 9>&- &
+	watcher=$!
+	PIDS="$PIDS $watcher"
+	wait_file "$_seen" || say "the watcher says nothing"
+	exec 9>&-
+	wait "$holder"
+	wait "$watcher"
+	PIDS=""
+	redact <"$_seen" | indent
+}
+
+if xpc_build; then
+	export PROBE_CLIENT=yes
+	run_tool "xpc-info: a service without JoinExistingSession" "$XPC_CLIENT" info "$XPC_GOOD"
+	run_tool "xpc-session: with JoinExistingSession" "$XPC_CLIENT" info "$XPC_JOIN"
+	run_tool "xpc-key: with an unknown key" "$XPC_CLIENT" info "$XPC_ODD"
+	run_tool "xpc-identifier: by the name of the directory" "$XPC_CLIENT" info "$XPC_DIRECTORY"
+	run_tool "xpc-identifier: by CFBundleIdentifier" "$XPC_CLIENT" info "$XPC_IDENTIFIER"
+	unset PROBE_CLIENT
+	run_tool "xpc-sibling" "$XPC_CLIENT" sibling "$XPC_GOOD" "$XPC_JOIN"
+	run_tool "xpc-restart: killed" "$XPC_CLIENT" restarts "$XPC_GOOD" kill
+	run_tool "xpc-restart: exits by itself" "$XPC_CLIENT" restarts "$XPC_GOOD" exit
+	say "xpc-lookup and xpc-exit:"
+	xpc_client_exit "an ordinary service" info
+	xpc_client_exit "a service that tells of SIGTERM" tell-sigterm
+	xpc_client_exit "a service that ignores SIGTERM" ignore-sigterm
+	run_tool "xpc-main: outside a service" "$XPC_TOOL" by-hand "$TMPDIR_PROBE/xpc_service"
 fi
 
 say ""

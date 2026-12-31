@@ -54,7 +54,7 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 + (id)allocWithZone:(nullable NSZone *)zone
 {
     (void)zone;
-    return _NSCreateInstance(self);
+    return _NSCreateInstance(self, _cmd);
 }
 
 + (NSAffineTransform *)transform
@@ -63,7 +63,7 @@ static NSAffineTransformStruct StructOf(NSAffineTransform *transform)
 
     if (self != [NSAffineTransform class])
         return [[[self alloc] init] autorelease];
-    transform = _NSCreateInstance(self);
+    transform = _NSCreateInstance(self, _cmd);
     transform->_transformStruct = unit;
     return [transform autorelease];
 }
