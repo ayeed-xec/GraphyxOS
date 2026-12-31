@@ -49,6 +49,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -82,6 +85,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
