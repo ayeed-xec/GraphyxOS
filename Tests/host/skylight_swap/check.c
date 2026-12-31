@@ -53,7 +53,7 @@ static void renew(struct model *m)
 static void start(struct model *m, uint32_t count)
 {
     *m = (struct model){.count = count, .next_value = 1};
-    ws_swap_init(&m->swap, count);
+    ws_swap_init(&m->swap, count, count);
     renew(m);
 }
 
@@ -183,7 +183,7 @@ static void settles(struct model m)
     CHECK(m.seen_name == m.name);
 }
 
-enum { CHANGE, BEGIN, END, FAIL, SEND, SHOWN, LOST, TICK, RENEW, STEPS };
+enum { CHANGE, BEGIN, END, FAIL, SEND, SHOWN, LOST, TICK, RENEW, AGAIN, STEPS };
 
 static void step(struct model *m, unsigned what, uint32_t cells)
 {
@@ -213,9 +213,16 @@ static void step(struct model *m, unsigned what, uint32_t cells)
         refresh(m);
         break;
     case RENEW:
-        ws_swap_init(&m->swap, m->count);
+        ws_swap_init(&m->swap, m->count, m->count);
         renew(m);
         break;
+    case AGAIN: { // the mode there is was set again: the device still shows what it showed
+        const int seen = m->seen;
+        ws_swap_init(&m->swap, m->count, seen == -1 ? m->count : (uint32_t)seen);
+        renew(m);
+        m->seen = seen;
+        break;
+    }
     default:
         break;
     }
@@ -252,7 +259,7 @@ static void at_random(uint32_t seed)
         unsigned what = r >> 8 & 15;
         // Renewing and failing are rare, or nothing old would ever be drawn on.
         what = what >= STEPS ? CHANGE + (r >> 12) % (FAIL - CHANGE) : what;
-        if ((what == RENEW || what == FAIL || what == LOST) && (r >> 16) % 8 != 0)
+        if ((what == RENEW || what == AGAIN || what == FAIL || what == LOST) && (r >> 16) % 8 != 0)
             what = SHOWN;
         step(&m, what, 1u << (r >> 20) % CELLS | 1u << (r >> 25) % CELLS);
     }
@@ -264,7 +271,7 @@ static void ages(void)
 {
     struct ws_swap swap;
     uint32_t buffer, age;
-    ws_swap_init(&swap, 3);
+    ws_swap_init(&swap, 3, 3);
     CHECK(!ws_swap_waits(&swap));
     CHECK(!ws_swap_end(&swap, 5) && !ws_swap_next(&swap, &buffer) && !ws_swap_answer(&swap, true));
     for (uint32_t i = 0; i < 12; i++) {
@@ -283,7 +290,7 @@ static void ages(void)
         CHECK(ws_swap_refresh(&swap, 100 * (i + 1), 100) == 0 && !ws_swap_waits(&swap));
     }
     // One buffer that is copied always lacks the last frame alone.
-    ws_swap_init(&swap, 1);
+    ws_swap_init(&swap, 1, 1);
     for (uint32_t i = 0; i < 4; i++) {
         CHECK(ws_swap_begin(&swap, &buffer, &age) && buffer == 0 && age == (i == 0 ? 0 : 1));
         CHECK(ws_swap_end(&swap, i + 1) && ws_swap_next(&swap, &buffer));

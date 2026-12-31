@@ -185,6 +185,11 @@ enum ws_device_state ws_device_picture(struct ws_device *device, struct ws_devic
 {
     CHECK(T.open == 0);
     device->pictures++;
+    // The mode that is on is set again: the same buffers, and one of them is still seen.
+    const bool same = device->picture.count == WS_SWAP_BUFFERS_MAX &&
+                      device->picture.width == device->width &&
+                      device->picture.height == device->height;
+    const int glass = same ? device->glass : -1;
     buffers_drop(device);
     if (!device->on || !device->there)
         return WS_DEVICE_OFF;
@@ -206,6 +211,8 @@ enum ws_device_state ws_device_picture(struct ws_device *device, struct ws_devic
         picture.pixels[i] = device->held[i].pixels;
     }
     device->stale = false;
+    device->glass = glass;
+    picture.seen = glass == -1 ? picture.count : (uint32_t)glass;
     device->picture = *out = picture;
     return WS_DEVICE_ON;
 }

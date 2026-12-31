@@ -256,7 +256,7 @@ static void picture_take(struct screen *s, uint64_t now)
     const enum ws_device_state state = ws_device_picture(s->device, &s->picture);
     s->again_at = state == WS_DEVICE_TROUBLE ? now + AGAIN_NS : 0;
     if (state == WS_DEVICE_ON)
-        ws_swap_init(&s->swap, s->picture.count);
+        ws_swap_init(&s->swap, s->picture.count, s->picture.seen);
     else
         s->picture = (struct ws_device_picture){0};
     const uint64_t refresh_ns =

@@ -35,11 +35,12 @@ struct ws_swap {
     } buffers[WS_SWAP_BUFFERS_MAX];
 };
 
-// New buffers, with nothing known in them: at the start, and after the device made others. With
-// one buffer it is a picture in memory that is copied to the screen, so it is free when it was
-// seen. `count` is 1 to WS_SWAP_BUFFERS_MAX. Frames of the buffers before are forgotten; the next
-// one has a later name, and stands for them.
-void ws_swap_init(struct ws_swap *swap, uint32_t count);
+// Buffers with nothing known in them: at the start, and after the device made others or set its
+// mode again. `seen` is the one on the screen, or `count` when none is. With one buffer it is a
+// picture in memory that is copied to the screen, so it is free when it was seen. `count` is 1 to
+// WS_SWAP_BUFFERS_MAX. Frames of the buffers before are forgotten; the next one has a later name,
+// and stands for them.
+void ws_swap_init(struct ws_swap *swap, uint32_t count, uint32_t seen);
 
 // A buffer to draw in, and its age as begin_frame wants it. It is the free one that needs the
 // least. false: none is free, or one is being drawn.

@@ -16,10 +16,12 @@ static bool find(const struct ws_swap *swap, enum ws_swap_state state, uint32_t 
     return false;
 }
 
-void ws_swap_init(struct ws_swap *swap, uint32_t count)
+void ws_swap_init(struct ws_swap *swap, uint32_t count, uint32_t seen)
 {
-    assert(count >= 1 && count <= WS_SWAP_BUFFERS_MAX);
+    assert(count >= 1 && count <= WS_SWAP_BUFFERS_MAX && seen <= count);
     *swap = (struct ws_swap){.count = count};
+    if (seen < count && count > 1)
+        swap->buffers[seen].state = WS_SWAP_SEEN;
 }
 
 bool ws_swap_begin(struct ws_swap *swap, uint32_t *buffer, uint32_t *age)
