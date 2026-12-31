@@ -514,6 +514,27 @@ windows they open themselves, take no picture and ask for no permission.
   program's window; momentum after a flick; event taps and made-up input, which need a
   permission.
 
+### R40 foundation/collections: what F1b assumes about collections, data, index sets, index paths and CFError
+- Needed by: Foundation F1b (`Docs/spec/Foundation.md`, "F1b collections and data design";
+  ADR-329, ADR-490 to ADR-501).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/collections`
+- Asks: `class` (the class, those above it, its library and the size of its memory for each kind
+  of collection and data at the sizes where the class may change), `shared` (whether two empty
+  ones are one object), `literal` (the first words of constant arrays and dictionaries, no
+  addresses); `rule` (which of two equal keys or objects stays, objects of an ordered set that
+  are already in it, whether `-array`, `-set` and `-reversedOrderedSet` follow a change,
+  `valueForKey:`); `hash` and `data-hash`; `mutation` (which ways to enumerate notice a change);
+  `description` (each character that is or is not quoted, collections in collections, data and
+  index sets); `mistake` (name and text of the exception for nil, for an index, a range or a
+  capacity out of bounds, and for a subclass that implements nothing); `data`, `base64` and
+  `base64-lines`; `index-set`, `index-path` (which paths are tagged pointers),
+  `index-path-hash`, `counted-set`; `error` (a `CFErrorRef` as an `NSError`); `geometry`,
+  `geometry-text`, `geometry-align` and `geometry-divide` (the functions on rectangles and their
+  texts). A call that may crash runs in a child, and `signal=` says how it ended. It writes no
+  file.
+- State: open; no Mac result yet.
+
 ### R50 commoncrypto/publickey: numbers, DH, EC and RSA of CommonCrypto where no published text answers
 - Needed by: `libcommonCrypto` Group C (ADR-350 to ADR-356).
 - Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"

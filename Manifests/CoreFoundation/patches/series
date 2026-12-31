@@ -15,3 +15,6 @@
 0011-foundation-string-and-number-bridge.patch
 0012-foundation-strings-and-numbers.patch
 0013-geometry-types.patch
+0014-collections.patch
+0015-stream-header-dispatch.patch
+0016-retain-count-of-an-object.patch

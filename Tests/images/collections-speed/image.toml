@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/bench-collections.sh: what collections and data cost.
+volume     = "CollectionsSpeed"
+compress   = true
+# A load command names it.
+components = ["dyld"]
+
+[programs]
+"/sbin/launchd" = "test-cf-speed"
+"/bin/objects"  = "test-collections-speed"
+
+[directories]
+"/dev"               = "755"
+"/private/etc"       = "755"
+"/private/tmp"       = "1777"
+"/private/var/empty" = "755"
+"/private/var/root"  = "750"
+"/private/var/tmp"   = "1777"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+"/usr/lib/libSystem.dylib"  = "libSystem.B.dylib"
+"/usr/lib/libobjc.dylib"    = "libobjc.A.dylib"
+"/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
+"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
+"/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
+"/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"

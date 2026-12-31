@@ -6033,7 +6033,7 @@ processor, because xnu completes its set-up in the call for the last.
 ### ADR-367 — Processors start in xnu's order, before its data is read-only
 
 **Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
-either stops a machine with more than one processor.
+either stops a machine with more than one processor. A third gives programs wrong numbers.
 
 - The boot processor is started first: xnu's idle threads and the wait for the
   others assume that it is booted. The driver starts it, then the others by APIC id,
@@ -6046,6 +6046,10 @@ either stops a machine with more than one processor.
   `machine_lockdown()` wait until the last one is registered and started. If a
   processor's driver does not start, the platform driver says every ten seconds how
   many are missing.
+- The platform driver registers all processors before it announces their number: xnu then
+  writes how many are registered into the commpage. While each processor's driver
+  registered its own, the commpage said 1 and libdispatch used memory behind its heap on
+  every other processor (corrected 2026-12-30).
 
 *Alternatives considered.* Announcing the number later, in the driver alone. It was
 tried: xnu refuses to start a processor before it has the number, and when the
@@ -6747,8 +6751,7 @@ part of the binary interface, not values Foundation may lay out differently.
   measurement records the layout; `@42` and `@2.5` in a GRAPHYX-compiled program
   compile to `+[NSNumber numberWithInt:]` and `+[NSNumber numberWithDouble:]`.
 - A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
-  CoreFoundation; their layouts and classes are built in F1b with the collection
-  clusters, from the same clang file.
+  CoreFoundation; ADR-498 leaves them out for the same reason.
 
 *Open point:* the pinned `llvmorg-21.1.6` clang emits only constant strings; constant
 numbers, arrays and dictionaries are emitted by Apple's compiler on macOS. The
@@ -6982,8 +6985,8 @@ ends.
 
 The other way does not work yet: an error that `CFErrorCreate` made has the class
 `__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
-It needs a bridged class like that of the strings, and is an open point of F1b, as is the
-bridge of the collections in its `userInfo`.
+It needs a bridged class like that of the strings, which is ADR-500. Its `userInfo` is an
+`NSDictionary` since the first change of F1b.
 
 A failed assertion logs its place, and the reason of the exception is the program's text
 alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
@@ -7060,6 +7063,32 @@ one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
 The functions that macOS exports are functions here and not only inline: a program that is
 already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
 `NSIntersectionRect` and `NSStringFromRect`, are of F1b.
+
+### ADR-329 — The collections are classes of CoreFoundation, with their methods beside them
+
+**Accepted (2026-12-30).** macOS 26.3 has `NSArray`, `NSDictionary`, `NSSet`, `NSOrderedSet`,
+their mutable classes, `NSEnumerator`, `NSData` and `NSMutableData` in CoreFoundation, and
+`NSIndexSet`, `NSIndexPath`, `NSCountedSet` and the concrete data classes in Foundation (measured).
+ADR-290 builds each where it was found.
+
+- The methods of a collection class are in CoreFoundation with the class, so a program with
+  CoreFoundation alone has working collections. Only what names a class of Foundation is a
+  category there: methods with an `NSIndexSet`, Base64, and the creation of data.
+- `__NSCFArray`, `__NSCFDictionary`, `__NSCFSet` and `__NSCFData` have their public superclass
+  from the compiler. Nothing is attached at startup for them, so ADR-327 meets no new case. Only
+  the class of `CFError` needs the attachment of ADR-314 (ADR-500).
+- The sources are `NSArray.m`, `NSDictionary.m`, `NSSet.m`, `NSOrderedSet.m`, `NSEnumerator.m`
+  and `NSData.m` in `Manifests/CoreFoundation/src`. They compile against `CFBridgedClasses.h`
+  (what CoreFoundation's functions send, ADR-311) and `CFCollections.h` (what these classes send
+  each other). Foundation's public headers stay out of CoreFoundation.
+
+Which library holds each method, as against each class, is not measured. R40 asks; a method that
+moves changes no program, since a message does not name a library.
+
+*Alternatives considered.* All methods in a Foundation category: the CF functions send
+twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+classes in Foundation: contradicts the measurement, and a binary built for macOS binds
+`_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
 ### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
 
@@ -7772,6 +7801,226 @@ not notice a restart. `Tests/host/skylight_joined` kills and restarts a server i
 the same test on GRAPHYX is the proof.
 
 *Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.
+
+### ADR-490 — One hidden class for each size and kind of collection
+
+**Accepted (2026-12-30).** The table "Which class serves which object" in
+`Docs/spec/Foundation.md` is the decision. The names and the sizes at which they change are
+measured on macOS 26.3 where the table says so.
+
+- The empty immutable collections are one object each for the process. One element, or one
+  entry, is an object of 16 or 24 bytes without a table.
+- `__NSArrayI` keeps its objects behind its count in the same block: one allocation, and an
+  index is one load.
+- `+alloc` gives a placeholder, and the initializer chooses the class when it knows the count
+  (ADR-295). A subclass of a program's own is allocated as any object.
+- Classes that 26.3 has but that no public call was seen to give are not built: the frozen
+  copy-on-write classes, `__NSArrayI_Transfer`, `NSSharedKeySet`, `NSSubrangeData`.
+
+*Alternatives considered.* One class with a flag for each variety: a branch in the most frequent
+method of the system, and 48 bytes for an array of one. Copy-on-write for the copy of a mutable
+array: the copy measured on macOS is an `__NSArrayI`, and the write barrier would cost every
+change.
+
+### ADR-491 — Mutable and hashed collections are CoreFoundation's storage under their own class
+
+**Accepted (2026-12-30).** An `__NSArrayM` is a `CFArray`, and `__NSDictionaryI`,
+`__NSDictionaryM`, `__NSSetI` and `__NSSetM` are `CFBasicHash` tables, whose class word names
+the hidden class from the moment they are made. There is one deque, one hash table and one sort
+in the system. `CFTypeID`, the reference count and the deallocation are CoreFoundation's, so
+the object is toll-free without a wrapper (ADR-294).
+
+A CF function finds another class than its type's and sends a message; the methods reach the
+storage through functions that do not send one. `0014-collections.patch` adds those and corrects
+what the published sources do wrong with objects:
+
+- `CFArrayGetValueAtIndex` read any `NSArray` as if it were a `CFArray`. It sends
+  `objectAtIndex:`.
+- An object was released while the array or the table still held it, so a `-dealloc` that looked
+  at the collection saw an object that was gone. The storage is complete before the release.
+- No memory for a deque, a temporary buffer or a copy was a write to address 0. The allocation
+  comes before the first change; the CF functions stop with a message and the methods raise.
+- A deque that is filled at one end moved all its values each time that end was full. The free room
+  is shared out, so a million insertions at the front cost no more for each than a thousand.
+- `CFArrayCreateCopy` and `CFArrayCreateMutableCopy` ask for all objects at once instead of one
+  message for each.
+
+*Alternatives considered.* Storage of Foundation's own in instance variables: a second deque and a
+second table to prove, for the inline reference count that a plain object gets. The benchmark
+of F1b shows what the shared storage costs; ADR-491 is reopened if a common operation is slower
+than the CF function by more than the message.
+
+### ADR-492 — An ordered set is an array and, above eight objects, an index
+
+**Accepted (2026-12-30).** `__NSOrderedSetI` and `__NSOrderedSetM` hold their objects in an array.
+Up to eight, a search compares them one by one. Above that a `CFBasicHash` table gives the
+index of each object, so `containsObject:`, `addObject:` and building stay constant for each
+object.
+
+An insertion or a removal in the middle moves the objects behind it, and their indexes in the table
+are then off by as much. The mutable class does not correct them: the table says whether an object
+is in the set and about where, and the search goes by address from there to both sides. A change at
+the front moves all by one, which a common offset takes up; so does any change for the longer part
+of the objects. The changes add up how far the others are off, and when that is more than 64 places
+for each object on average the change writes all indexes again. A search is so at most that far off
+on average, and a change costs in proportion to the objects that it moves. The table has no
+references: an object leaves it by its address, also when its `-hash` has changed. Reads never
+correct the table, because several threads may read. `minusSet:`, `intersectSet:`,
+`removeObjectsInArray:` and the sort write all indexes again in one pass.
+
+*Alternatives considered.* A tree with counts: every index costs a walk, and `objectAtIndex:` is
+the most frequent call. Correcting indexes at each insertion: linear work through a hash table
+where the array moves memory.
+
+### ADR-493 — Data is created in Foundation and has its primitives in CoreFoundation
+
+**Accepted (2026-12-30).** `NSData` and `NSMutableData` are classes of CoreFoundation and their
+concrete classes are Foundation's (measured). CoreFoundation has the primitives, comparison, copies
+and what the CF functions send. Foundation adds the cluster: `+alloc` with `_NSPlaceholderData`,
+every initializer, searching, ranges and Base64.
+
+`_NSZeroData`, `_NSInlineData`, `NSConcreteData` and `NSConcreteMutableData` are plain objects
+with instance variables. They do not use `CFData`'s storage: that is reached only from inside
+CoreFoundation, stops the process where `NSMutableData` raises, and costs 56 bytes before the
+first byte. `CFData` functions reach them by message, and `[(NSData *)cfData mutableCopy]` gives
+an `NSConcreteMutableData`.
+
+- Mutable data grows to what is asked for or to one and a half times its capacity, whichever is
+  more. New length on an empty object is zeroed memory from `calloc`, which is not written.
+- `initWithBytesNoCopy:length:deallocator:` calls the block once, when the data goes or when the
+  bytes turn out not to be needed. `freeWhenDone:` is `free`.
+- Hash: that of `CFData`, over the first 80 bytes, so equal data has equal hashes in both
+  libraries.
+- With CoreFoundation alone, `CFData` functions make data, and `+[NSData alloc]` gives an object
+  whose primitives raise.
+
+*Alternatives considered.* Creating `__NSCFData` for all: the measured classes are others, and
+every small data would be 80 bytes. The concrete classes in CoreFoundation: contradicts ADR-290.
+
+### ADR-494 — A collection that changes while it is enumerated raises
+
+**Accepted (2026-12-30).** Every mutable storage counts its changes in one word. Fast enumeration
+gives the address of that word to the compiler's loop, whose handler raises `NSGenericException`.
+The block methods and the enumerators compare the same word after each object and raise the same
+exception. A subclass of a program's own has no such word: its count stands in for it between two
+batches of sixteen. The compiler's loop calls the handler of the runtime, which ends the process
+unless a library sets another; CoreFoundation sets one that raises, in `__CFInitializeObjC`.
+A block that ends the loop with `*stop` may change the collection in the same call (assumed).
+
+Replacing the object of a key that is there also counts as a change, as it does in `CFBasicHash`.
+`CFBasicHash` counts in 16 bits next to the number of entries; a loop body that makes exactly
+65,536 changes and leaves the count as it was goes unnoticed.
+
+*Alternatives considered.* Copying a collection before a block method: linear memory for the
+frequent case that does not change it. Not checking in block methods: the loop would read freed
+storage.
+
+### ADR-495 — Copying shares what cannot change
+
+**Accepted (2026-12-30).** `-copy` of an object of an immutable hidden class is a retain
+(measured). `-copy` of a mutable one, or of a subclass of a program's own, makes a new immutable
+object, even if it is empty: then it is the shared one. `-mutableCopy` always makes a new object.
+A `CFArray` made immutable by a CF function with callbacks that are not `CFType`'s is copied by
+the CF function, so its callbacks stay with it.
+
+A dictionary copies a key with `-copyWithZone:` when the key is new, as documented; the object
+that is already the key stays when only its value changes. Whether macOS exchanges the key then is
+assumed, and R40 asks. The CF functions retain a key, or do what the callbacks say.
+
+*Alternatives considered.* Copying the key before the search: a copy of every mutable string for
+each update of a value.
+
+### ADR-496 — The public classes implement the whole contract on their primitives
+
+**Accepted (2026-12-30).** Every message CoreFoundation sends to an array, a dictionary, a set or
+data is implemented in the public class with the primitives of the table in
+`Docs/spec/Foundation.md`, and a hidden class overrides what its storage does faster. A primitive
+itself raises `NSInvalidArgumentException` in the public class, so a subclass that forgets one
+fails at the first use and not with an endless recursion.
+
+An initializer other than `-init` that needs the cluster's storage raises for a subclass that has
+none, as ADR-323 says for strings. For the mutable classes the initializers with objects are built on
+`-initWithCapacity:` and the primitives, so a subclass gets them once it has that one.
+
+`Tests/images/userland/collections` calls every function of `CFArray.h`, `CFDictionary.h`,
+`CFSet.h` and `CFData.h` with a subclass that has only the primitives, and compares the answer with
+that for an object of CoreFoundation's own.
+
+*Alternatives considered.* `-doesNotRecognizeSelector:` for a missing method: the program ends in
+a CF function with a private selector in the message.
+
+### ADR-497 — Limits and memory
+
+**Accepted (2026-12-30).** A count or a capacity whose bytes no address space holds raises
+`NSInvalidArgumentException` before anything is allocated. A failed allocation raises
+`NSMallocException`, after the initializer has released what it had, and leaves an existing
+collection as it was. Every mutation allocates before it changes. The CF functions keep their own
+way: a creation function gives NULL, a mutation ends the process with a message, since a C program
+has no handler for an exception. So does a mutable data that a CF function made, whose storage is
+grown inside `CFData.c`, and a search in data for more than 256 bytes; `NSConcreteMutableData`
+raises. A CF function on an object of Cocoa's sends it a message, and an exception of the method goes
+through the function.
+
+A method that takes several objects from another collection, such as `addEntriesFromDictionary:` or
+`unionSet:`, keeps those that it has added when an exception ends it. `setDictionary:` and `setSet:`
+change nothing then.
+
+A capacity is a hint: at most that much is reserved, for data at most 1 MiB, and a wrong one costs
+only speed.
+
+*Alternatives considered.* Ending the process as CoreFoundation does: it takes away the exception
+that Cocoa documents for `NSMutableData` and that programs with large images handle.
+
+### ADR-498 — No constant arrays and dictionaries
+
+**Accepted (2026-12-30).** Programs built with Apple's newer compilers have `@[...]` and `@{...}`
+literals of constants as objects in the file, with the classes `NSConstantArray` and
+`NSConstantDictionary` of CoreFoundation (measured: classes and names). The pinned
+`llvmorg-21.1.6` clang does not make them: it has no `-fobjc-constant-literals`, and a literal
+becomes a call of `+arrayWithObjects:count:`. Their layout was not measured either.
+
+The two classes are not built until one of them holds. R40 prints the first words of such
+objects on a Mac. A Mac program that has such literals does not start on GRAPHYX until then: its
+loader misses the class, which is a clear message, while a class with a guessed layout would read
+wrong memory.
+
+### ADR-499 — Index sets are sorted ranges, and a short index path is a pointer
+
+**Accepted (2026-12-30), second change of F1b.** `NSIndexSet` holds sorted ranges that neither
+touch nor overlap, one of them in the object itself and more in a block of their own. A search
+is binary and `count` is stored. The block has free room at both ends and a change moves the
+ranges on its shorter side, so a program that takes the first index off again and again, or adds
+them from the last to the first, does not move them all each time. Indexes go from 0 to
+`NSNotFound` - 1, and a range beyond raises `NSRangeException`.
+
+`NSIndexPath` with few small indexes is a tagged pointer that Foundation registers (ADR-296,
+measured for one index). The number of bits for each index is ours, and nothing outside
+Foundation reads them. A longer path holds its indexes in the object.
+
+### ADR-500 — A CFError is an NSError
+
+**Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
+`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
+as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+`code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
+own functions; the rest comes from `NSError`.
+
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
+class, and a program without Foundation has no `NSError`.
+
+### ADR-501 — The text of a collection is the old property list form
+
+**Accepted (2026-12-30).** `-description` and `-descriptionWithLocale:indent:` write what
+macOS 26.3 was measured to write: `(`, each object on its own line four spaces further in,
+`)`; `{`, `key = value;`, `}`; and `{(`, `)}` for a set. A collection inside writes itself
+with a deeper indent; a set inside another collection is written as a quoted text (assumed).
+A string or a description of any other object is written bare if it has only ASCII letters,
+digits and `_`, and is not empty; otherwise between quotes, with `\"`, `\\`, `\n` and
+`\Uxxxx` for what is not ASCII (documented for old property lists; the set of bare characters
+is assumed). Keys that are all strings are sorted, which is documented.
+
+A collection that holds itself is not followed: macOS runs out of stack there, and so do we.
 
 ### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
 

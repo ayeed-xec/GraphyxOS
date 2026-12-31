@@ -30,6 +30,9 @@ extern void _NSRaise(NSString *name, NSString *format, ...) NS_FORMAT_FUNCTION(2
 extern void _NSRaiseRange(NSString *receiver, SEL selector, NSRange range, NSUInteger length)
     __attribute__((noreturn));
 
+/* An object of the class with a reference for the caller. Raises when there is no memory. */
+extern id _NSCreateInstance(Class cls, SEL selector) NS_RETURNS_RETAINED;
+
 /* An initializer of a class cluster, sent to an object of a subclass that does not have it. */
 extern void _NSRaiseNotConcrete(id receiver, SEL selector) __attribute__((noreturn));
 
