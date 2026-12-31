@@ -96,6 +96,8 @@ directly; both stay above the 98% branch / 95% line floor.
   the gate has no host header and a new libc call fails at compile or link.
 - `Tools/ci/bench-compare.sh`: JSON-to-JSON comparison, fails when a primitive
   is more than 5% slower.
+- `Tools/ci/bench-baseline.sh`: names the commit compared with, the nearest one
+  that is in the main branch or had a green corecrypto run of its own.
 - `Tests/host/libcc_kext_bench`: `LIBCC_KEXT_BENCH_JSON` writes the schema-1
   result file; `BENCH_JSON` passes it through the suite script.
 - `Tools/ci/run-host-suites.sh`: runs every suite in a fresh build directory,
