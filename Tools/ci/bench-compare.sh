@@ -14,7 +14,7 @@
 # host slowed, which can be half of them and defeat a median, and below the rare
 # boosted ones, which defeat a maximum.
 #
-# The speed compared is our own MiB/s, not the ratio to OpenSSL. Both sides run
+# The speed compared is our own, MiB or operations a second, not the ratio to OpenSSL. Both sides run
 # on the same machine within the same minute, so the ratio adds nothing but
 # OpenSSL's own variation. It is still required: a row without one was
 # not built and run as the floors (Tools/ci/bench-floor.sh) need it.
@@ -23,15 +23,34 @@
 # a row without an OpenSSL ratio in any run, is a defect and fails whatever the
 # speeds are.
 #
+# Given the two programs as well, it first asks whether they are the same file,
+# byte for byte, as they are after a commit that touches tests only. A program
+# is not slower than itself, so the speeds are then printed and not judged. A
+# lost row or ratio fails all the same.
+#
 # Exit: 0 pass, 1 fail.
 #
-# Usage: Tools/ci/bench-compare.sh OLD_DIR NEW_DIR
+# Usage: Tools/ci/bench-compare.sh OLD_DIR NEW_DIR [OLD_PROGRAM NEW_PROGRAM]
 set -euo pipefail
 
-usage="usage: bench-compare.sh OLD_DIR NEW_DIR"
+usage="usage: bench-compare.sh OLD_DIR NEW_DIR [OLD_PROGRAM NEW_PROGRAM]"
 old_dir=${1:?$usage}
 new_dir=${2:?$usage}
 limit=${BENCH_SLOWDOWN_MAX:-5}
+same_program=0
+if [ "$#" -gt 2 ]; then
+	old_program=${3:?$usage}
+	new_program=${4:?$usage}
+	for program in "$old_program" "$new_program"; do
+		[ -s "$program" ] || {
+			echo "error: $program is missing or empty" >&2
+			exit 1
+		}
+	done
+	if cmp -s "$old_program" "$new_program"; then
+		same_program=1
+	fi
+fi
 
 if ! command -v jq >/dev/null 2>&1; then
 	echo "error: jq is required for the benchmark comparison." >&2
@@ -51,7 +70,7 @@ fi
 verdicts=$(jq -n --argjson limit "$limit" --argjson runs "${#old[@]}" '
 	def by_name($docs): $docs | map(reduce .results[] as $r ({}; .[$r.name] = $r));
 	def upper_quartile($runs; $k):
-	  $runs | map(.[$k].mib_per_second) | sort | .[(length - 1) * 3 / 4 | floor];
+	  $runs | map(.[$k] | .mib_per_second // .operations_per_second) | sort | .[(length - 1) * 3 / 4 | floor];
 	by_name([inputs]) as $all
 	| $all[:$runs] as $o
 	| $all[$runs:] as $n
@@ -87,9 +106,14 @@ if [ -n "$noref" ]; then
 fi
 [ "$rc" -eq 0 ] || exit "$rc"
 
-echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB/s:"
+echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB or operations a second:"
 jq -r '.[] | if .kind == "added" then "  \(.name): new, not compared"
 	else "  \(.name): \(.before) -> \(.after) (\(.change * 10 | round / 10)%)" end' <<<"$verdicts"
+
+if [ "$same_program" -eq 1 ]; then
+	echo "check-bench-slowdown: both sides ran the same program, byte for byte; nothing to judge"
+	exit 0
+fi
 
 slow=$(names slow)
 if [ -n "$slow" ]; then

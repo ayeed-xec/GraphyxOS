@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# MacTypes.h and the three headers CarbonHeaders installs with it into
-# usr/include. Headers only (ADR-96).
+# MacTypes.h, the three headers CarbonHeaders installs with it into
+# usr/include, and AssertMacros.h. Headers only (ADR-96).
 name    = "CarbonHeaders-headers"
 layer   = "foundation"
 license = "APSL-2.0"

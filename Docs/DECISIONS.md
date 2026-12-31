@@ -5257,6 +5257,89 @@ because it verifies the checkpoint's own objects and not the trees. macOS reads 
 file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
 the mount (P4).
 
+### ADR-216 — APFS writes metadata through a cache of its own
+
+**Accepted (2026-12-30).** Every metadata block passes through `Kernel/libapfs/src/cache.c`, a
+`struct apfs_host` in front of the device's. A written block waits in memory, and `barrier` writes
+all that wait before it asks the device for one.
+
+- The write core hands over each changed node at once, about twenty for a new file, and most
+  of them again for the next one. A transaction now writes each block once, in the order of the
+  addresses.
+- It is a layer below the library, not a change to it: the order of a commit (ADR-211) and its proof by
+  the crash suite (ADR-215) stay as they are, because they are stated in barriers.
+- xnu's buffer cache could do some of this with delayed writes. But it may write a block at any time
+  in any order and drops the error, and its size is that of the whole system. The host tests could not
+  run it either.
+- All reads and writes of the container's metadata take this way, so there is one copy of a block.
+
+### ADR-217 — An APFS operation looks first, then changes, and is never taken back
+
+**Accepted (2026-12-30).** An operation checks everything that can refuse it, and reserves its
+space, before it changes a record. An error after that marks the transaction, which then cannot be
+committed (ADR-214), and the container stops as in ADR-212.
+
+- What is left to fail is a broken disk, damage, or no memory. A roll-back of one operation would
+  run only then, and need the same disk and memory.
+- The volume becomes read-only and says so once. Reading goes on; the disk holds the last checkpoint.
+  macOS panics in some of these cases; a file system must not take the machine with it.
+
+### ADR-218 — One lock for an APFS container's structures, and a gate for the commit
+
+**Accepted (2026-12-30).** `container.core` serialises libapfs (ADR-374 extended to writing). A file
+has a read-write lock for its size and block map; `container.gate` keeps a commit from passing
+contents that are on their way. The order is file, gate, core
+([read-write.md](design/apfs/read-write.md), section 4).
+
+- Operations on names take only `core`. Without locks on directories there is no order between them
+  to get wrong, and the check for a loop in a rename holds while the tree is changed.
+- An operation under `core` works in memory. Reading and writing contents does not take it once the
+  blocks are known.
+- *Open.* A commit holds `core` while it waits for the disk. To let operations go on into the next
+  transaction, a commit would need its own copy of the changed blocks. This is measured before it is
+  built.
+
+### ADR-219 — APFS allocates contents when they are written out, and commits them after they arrive
+
+**Accepted (2026-12-30).** `write` reserves the number of blocks and gives `ENOSPC` when they are not
+there. The blocks are chosen when the pages go out. A checkpoint waits for the contents of all
+blocks that it is the first to refer to, and the size it holds does not pass them.
+
+- A file written in pieces gets one extent; a short-lived one costs no write.
+- After a power cut no file shows what was in its blocks before. An append that was not synced shows
+  the old size, as on macOS (probes C.1).
+
+### ADR-220 — What fsync promises on APFS
+
+**Accepted (2026-12-30).** As macOS (probes C.1): `fsync` writes the contents of the file and makes no
+checkpoint; `F_BARRIERFSYNC`, `F_FULLFSYNC`, `fsync_volume_np` and `sync` write one, or none when nothing
+changed. A program that must find a new file after a power cut uses `F_FULLFSYNC`, as Apple's manual
+page says. A stronger `fsync` would cost every program that relies on the fast one.
+
+- Our commit always waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC` here.
+- A transaction that nobody syncs is committed after 5 s; macOS took 1 to 22 s.
+
+### ADR-221 — APFS keeps space back so that deleting always works
+
+**Accepted (2026-12-30).** Contents may not take the last blocks of a container, new names may take half
+of those, and removing may take all. Blocks in the free queue are released early when nothing else is
+left, but never those that the newest two checkpoints can reach (probes D.3).
+
+- On macOS deleting always worked on a full volume, and the amount held back followed no rule that
+  we could find (probes B.5). The amounts are ours.
+
+### ADR-222 — One checker for APFS, and a lost checkpoint is reported
+
+**Accepted (2026-12-30).** `Commands/apfs_cmds/check` is a library used by `fsck_apfs` and the tests. Its
+options, text and exit codes are those of Apple's tool where the manual page or a measurement gives
+them.
+
+- Apple's tool can go back to an older checkpoint and exit 0 (probes D.1). Ours keeps the exit code, for
+  programs that read it, and adds a line that names the lost checkpoint and the one that was checked.
+- `Tests/host/apfs_crash/inspect.c` shares no code with the checker or the library, and judges both.
+- We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
+  its own tools: an image must not claim to come from Apple's.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
@@ -6003,7 +6086,7 @@ processor, because xnu completes its set-up in the call for the last.
 ### ADR-367 — Processors start in xnu's order, before its data is read-only
 
 **Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
-either stops a machine with more than one processor.
+either stops a machine with more than one processor. A third gives programs wrong numbers.
 
 - The boot processor is started first: xnu's idle threads and the wait for the
   others assume that it is booted. The driver starts it, then the others by APIC id,
@@ -6016,6 +6099,10 @@ either stops a machine with more than one processor.
   `machine_lockdown()` wait until the last one is registered and started. If a
   processor's driver does not start, the platform driver says every ten seconds how
   many are missing.
+- The platform driver registers all processors before it announces their number: xnu then
+  writes how many are registered into the commpage. While each processor's driver
+  registered its own, the commpage said 1 and libdispatch used memory behind its heap on
+  every other processor (corrected 2026-12-30).
 
 *Alternatives considered.* Announcing the number later, in the driver alone. It was
 tried: xnu refuses to start a processor before it has the number, and when the
@@ -6717,8 +6804,7 @@ part of the binary interface, not values Foundation may lay out differently.
   measurement records the layout; `@42` and `@2.5` in a GRAPHYX-compiled program
   compile to `+[NSNumber numberWithInt:]` and `+[NSNumber numberWithDouble:]`.
 - A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
-  CoreFoundation; their layouts and classes are built in F1b with the collection
-  clusters, from the same clang file.
+  CoreFoundation; ADR-498 leaves them out for the same reason.
 
 *Open point:* the pinned `llvmorg-21.1.6` clang emits only constant strings; constant
 numbers, arrays and dictionaries are emitted by Apple's compiler on macOS. The
@@ -6952,8 +7038,8 @@ ends.
 
 The other way does not work yet: an error that `CFErrorCreate` made has the class
 `__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
-It needs a bridged class like that of the strings, and is an open point of F1b, as is the
-bridge of the collections in its `userInfo`.
+It needs a bridged class like that of the strings, which is ADR-500. Its `userInfo` is an
+`NSDictionary` since the first change of F1b.
 
 A failed assertion logs its place, and the reason of the exception is the program's text
 alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
@@ -7030,6 +7116,32 @@ one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
 The functions that macOS exports are functions here and not only inline: a program that is
 already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
 `NSIntersectionRect` and `NSStringFromRect`, are of F1b.
+
+### ADR-329 — The collections are classes of CoreFoundation, with their methods beside them
+
+**Accepted (2026-12-30).** macOS 26.3 has `NSArray`, `NSDictionary`, `NSSet`, `NSOrderedSet`,
+their mutable classes, `NSEnumerator`, `NSData` and `NSMutableData` in CoreFoundation, and
+`NSIndexSet`, `NSIndexPath`, `NSCountedSet` and the concrete data classes in Foundation (measured).
+ADR-290 builds each where it was found.
+
+- The methods of a collection class are in CoreFoundation with the class, so a program with
+  CoreFoundation alone has working collections. Only what names a class of Foundation is a
+  category there: methods with an `NSIndexSet`, Base64, and the creation of data.
+- `__NSCFArray`, `__NSCFDictionary`, `__NSCFSet` and `__NSCFData` have their public superclass
+  from the compiler. Nothing is attached at startup for them, so ADR-327 meets no new case. Only
+  the class of `CFError` needs the attachment of ADR-314 (ADR-500).
+- The sources are `NSArray.m`, `NSDictionary.m`, `NSSet.m`, `NSOrderedSet.m`, `NSEnumerator.m`
+  and `NSData.m` in `Manifests/CoreFoundation/src`. They compile against `CFBridgedClasses.h`
+  (what CoreFoundation's functions send, ADR-311) and `CFCollections.h` (what these classes send
+  each other). Foundation's public headers stay out of CoreFoundation.
+
+Which library holds each method, as against each class, is not measured. R40 asks; a method that
+moves changes no program, since a message does not name a library.
+
+*Alternatives considered.* All methods in a Foundation category: the CF functions send
+twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+classes in Foundation: contradicts the measurement, and a binary built for macOS binds
+`_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
 ### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
 
@@ -7405,6 +7517,172 @@ unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-
 both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
 CCRegression programs over it.
 
+### ADR-350 — CommonCrypto Group C: one definition of the public-key structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It does for numbers, RSA, DH and EC what ADR-341 did for the modes,
+and amends ADR-340 in the same way: no second name and no adapter where the names collide.
+
+*Context.* `CommonRSACryptor.c`, `CommonECCryptor.c`, `CommonDH.c` and xnu's
+`corecrypto_rsa.c` reach into the contexts through macros (`ccrsa_ctx_n(fk) = n`,
+`CCZP_N(ccrsa_ctx_zm(fk)) = n`, `cczp_prime(ccrsa_ctx_private_zp(fk))`), size them with
+`ccrsa_full_ctx_size(ccn_sizeof(bits))` and copy them (`memcpy` of a full EC context's public
+part). Ours had `ccrsa_make_pub`, `ccrsa_sign_pkcs1v15`, `ccrsa_sign_pss`, `struct cczp` and
+`ccdh_compute_shared_secret` under the same names with other arguments, and byte strings where
+the callers expect limbs. Five more calls outside the public-key part had the same fault:
+`cccmac_init`, `ccchacha20`, `ccdes_cbc_cksum`, `cchkdf` and `ccrng_uniform`.
+
+*Decision.*
+
+- A number is `cc_unit` limbs, least significant first, everywhere. `struct cczp` is the
+  modulus with what its Montgomery arithmetic needs, followed by its limbs.
+- The contexts are `struct ccrsa_full_ctx` (public part first), `struct ccec_full_ctx` (public
+  part first) and `struct ccdh_full_ctx`. Their fields are reached only through macros, so xnu
+  and the published sources compile as they are.
+- One arithmetic engine, `src/ccn`, serves RSA, DH, the curves without a kernel of their own,
+  prime testing and `ccz`. `src/rsa/bn.c` and the byte-string `cczp` go.
+- Our own users and tests move to the new shape. The test programs keep their vectors and
+  their assertions; only how they hand a key over changes.
+- Nothing here allocates. The engine works in space its caller has, so all of it can stay in
+  the kernel build, where only RSA verification is reachable.
+
+*Alternatives considered.* (b) New names beside the old and a patch for each published caller:
+two definitions of an RSA key in one library. (c) Handles that point to our old contexts:
+the callers size, copy and wipe the contexts themselves.
+
+*Riskiest assumption first.* That one layout serves every macro of the three callers and xnu:
+all four are compiled unedited, with warnings as errors, before the arithmetic is written.
+
+### ADR-351 — `ccz`: a signed number that grows, wipes and can say no
+
+*Context.* `CommonBigNum.c` gives `ccz` a class with `ccz_alloc`, `ccz_realloc` and
+`ccz_free`. It ignores what the arithmetic returns, and its own `cc_realloc` passes the
+result of `malloc` to `memcpy` unchecked, so running out of memory would crash or, worse,
+leave a wrong number behind a `kCCSuccess`.
+
+*Decision.*
+
+- A `ccz` is a class pointer, a sign, a length, a capacity and a pointer to limbs. Zero is
+  never negative. Division truncates toward zero and the remainder has the dividend's sign,
+  except that `ccz_mod`, `ccz_mulmod` and `ccz_expmod` give the residue in `[0, m)`.
+- Growing is `ccz_alloc`, copy, `ccz_free` of the old limbs with their size, which the class
+  wipes; `ccz_realloc` is not called. Capacity grows by half again so that repeated
+  additions are not quadratic. Limbs that a result no longer uses are wiped at once.
+- Every operation that can allocate returns `CCERR_OK` or an error, and leaves its result
+  as it was when it fails. Results may be any of the operands.
+- `Manifests/libcommonCrypto/patches/0001` makes `CommonBigNum.c` hand that error on as
+  `kCCMemoryFailure` or `kCCParamError` and closes the two leaks on its error paths.
+- Lengths are public, limbs are not: arithmetic has no branch or index on a limb, except
+  primality (which tells its answer) and exponentiation to an even modulus.
+
+*Alternative considered.* Stopping the process when memory runs out: honest, but a library
+does not decide that for a program that can be told.
+
+### ADR-352 — Randomness in user space, and what `fork` does to it
+
+*Decision.* `ccrng(&error)` is the process's generator (`src/rand/user_rng.c`): CTR_DRBG over
+AES-256, seeded by `getentropy(2)` on first use, reseeded every 4096 refills, behind a lock.
+libSystem already calls `cc_atfork_prepare`, `_parent` and `_child`; the child wipes its copy
+and seeds itself anew, so parent and child never give the same bytes. CommonCrypto has no
+generator of its own and no state to reset. In the kernel `ccrng` is the kernel's PRNG.
+
+`ccrng_uniform` takes the published shape: a status, and the number through a pointer. It
+returned 0 for a generator that failed, and after two draws it accepted a biased value; it
+now draws until a value is accepted, and reports a failure.
+Libc's `arc4random.c` calls both as published, and its patch is gone.
+
+Every call that needs randomness fails when it has none: key generation, encryption padding,
+PSS salts, and ECDSA signing. ECDSA nonces are RFC 6979's with fresh random bytes as the
+additional input of its section 3.6, so neither a weak generator nor a repeated fault alone
+gives the key away.
+
+### ADR-353 — RSA: CRT with a check, one answer for every bad padding, FIPS 186 keys
+
+*Decision.*
+
+- The private operation is CRT with fixed-window exponentiation over Montgomery
+  multiplication, no branch or index on a secret, and the result is raised to the public
+  exponent and compared before it is released: one faulty CRT half would give `p` away.
+- Keys come from FIPS 186-5 A.1.3: probable primes of half the modulus each, above
+  `sqrt(2) * 2^(k-1)`, differing in their top 100 bits, `gcd(p - 1, e) = 1`,
+  `d = e^-1 mod lcm(p - 1, q - 1)` and above `2^(nlen/2)`, with a sign and verify check.
+  Exponents are odd and above 2^16; sizes from 1024 bits (the published tests make them) to 4096.
+- An imported key has to be consistent: `n = p q`, `p != q`, both odd, and
+  either `n` and `d` agree with them or, when only `p`, `q` and `e` are given, both pass trial
+  division and a strong probable-prime test to base 2; `dp`, `dq` and
+  `qinv` are derived from `p`, `q` and `e`, not believed. `p` is the larger prime.
+- PKCS #1 v1.5 and OAEP decryption look at every byte of the block and return one error,
+  after the same work, whatever was wrong. For v1.5 the difference between success and
+  failure remains visible, as the interface requires; OAEP is the one to use.
+- Verification builds the expected block and compares all of it. PSS takes the salt length
+  as given and refuses any other.
+- Kernels: portable C and, on x86_64 with BMI2 and ADX, two carry chains.
+
+### ADR-354 — Elliptic curves: five curves, one generic engine, three fast ones
+
+*Decision.* `ccec_get_cp` knows P-192, P-224, P-256, P-384 and P-521. A context holds affine
+coordinates and the scalar as plain limbs. Key generation, ECDH, signing, verification and
+blinding go to the existing P-256, P-384 and P-521 code; P-192, P-224, compact keys and
+hash-to-curve use the complete addition formulas of Renes, Costello and Batina over the engine
+of ADR-350. The generic engine runs on all five curves, so the tests use it as a second
+implementation of the fast ones. Both take their nonces from one RFC 6979 generator.
+
+- Every public key is checked on import: coordinates below `p`, on the curve, not infinity.
+  The curves have cofactor 1, so that is the whole check. A private key has to be in
+  `[1, n - 1]` and to match the public point beside it.
+- A hash longer than the order is cut to its leftmost bits (FIPS 186-5 6.4.1), and one of
+  any length is accepted, since the published tests sign 16 bytes with P-256.
+- A signature is strict DER. A malformed one is an error; a well-formed one that does not
+  verify is `valid = false` without an error, which is what `CommonEC.c` expects.
+- A compact key is the x coordinate; its y is the smaller root (draft-jivsov-ecc-compact).
+- Hash-to-curve is RFC 9380's `P384_XMD:SHA-384` and `P521_XMD:SHA-512` construction with the
+  hash the caller names. `CCH2C_P384_SHA512` pairs P-384 with SHA-512, which is not a suite of
+  the RFC: the generic construction is defined, but no published answer exists for it. The
+  P-256 code this replaces branched on numbers derived from the message, which is a password
+  in SPAKE2+; the shared one does not.
+
+`CCECCryptorTwinDiversify*` stays out. `CommonECCryptor.h` does describe it completely
+(`s = (t mod (q - 1)) + 1`, `u P + v G`, `d u + v`), so the reason given in ADR-340, that no
+public text defines it, does not hold; whether to add it is the owner's decision.
+
+### ADR-355 — Diffie-Hellman group 5
+
+*Decision.* RFC 3526 group 5, generator 2, with private exponents of 256 random bits, twice the
+RFC's highest estimate for the group (SP 800-56A 5.6.1.1). A peer's value has to be in
+`[2, p - 2]`. The shared secret has no leading zero bytes, as `CommonDH.c` says; the public
+value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
+`CCDHRelease` frees the private exponent without wiping it, so patch 0002 wipes it.
+
+### ADR-356 — libcommonCrypto.dylib: links, exports and what is missing
+
+*Decision.*
+
+- `/usr/lib/system/libcommonCrypto.dylib` is built from the published sources with the patch
+  series of `Manifests/libcommonCrypto/patches`, and links libcorecrypto and the libSystem
+  members it calls. None of them calls it, so there is no cycle and no upward link; libSystem
+  reexports it through `requiredlibs`, which names it already.
+- libcorecrypto keeps every name it exports; CommonCrypto exports the published list
+  (`exports.exp-in`) less what is missing, and `forge test libcommonCrypto_dylib` compares the dylib
+  with the record (`Docs/spec/libcommonCrypto-exports.md`).
+- Its version is 65535.0.0. The project's, 600035, does not fit the 16 bits a Mach-O file has
+  for it, and Apple's published linker then writes the largest number that does.
+- `memcpy()` and `assert()` come from headers some files do not include; the build adds them
+  with `-include`, as the headers of our libcorecrypto do not carry a C library's.
+- The published code changes in twelve places, each a patch with its reason: errors of the
+  number arithmetic reach the caller (0001); buffers with private values are wiped before they
+  are given back (0002); EC key diversification is left out (0003); a SHA-3 HMAC does not write
+  past the public `CCHmacContext` (0004); releasing an EC key that was never made is no crash
+  (0005); an operation that needs a private key refuses a public one instead of reading past
+  it (0006). A fuzzer that calls a cryptor in any order (`Tests/host/libcommonCrypto/fuzz.c`)
+  found the rest: `kCCBoth` read past two tables (0007); CCM took a nonce and a tag longer than
+  their fields (0008); a cryptor that could not be made was freed by fields never written
+  (0009); GCM's functions ran on cryptors of other modes (0010); padding ran on modes it is not
+  for (0011); ciphertext stealing wrote past the buffer of held blocks (0012).
+- `CCCKG2*` and `CCECCryptorTwinDiversify*` are not exported at all. A program that needs one
+  fails to bind by name instead of getting an error that looks like an answer.
+
+*Riskiest assumption.* That no member of libSystem below it needs it at start-up. Checked by
+linking, and by booting both architectures.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
@@ -7576,6 +7854,226 @@ not notice a restart. `Tests/host/skylight_joined` kills and restarts a server i
 the same test on GRAPHYX is the proof.
 
 *Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.
+
+### ADR-490 — One hidden class for each size and kind of collection
+
+**Accepted (2026-12-30).** The table "Which class serves which object" in
+`Docs/spec/Foundation.md` is the decision. The names and the sizes at which they change are
+measured on macOS 26.3 where the table says so.
+
+- The empty immutable collections are one object each for the process. One element, or one
+  entry, is an object of 16 or 24 bytes without a table.
+- `__NSArrayI` keeps its objects behind its count in the same block: one allocation, and an
+  index is one load.
+- `+alloc` gives a placeholder, and the initializer chooses the class when it knows the count
+  (ADR-295). A subclass of a program's own is allocated as any object.
+- Classes that 26.3 has but that no public call was seen to give are not built: the frozen
+  copy-on-write classes, `__NSArrayI_Transfer`, `NSSharedKeySet`, `NSSubrangeData`.
+
+*Alternatives considered.* One class with a flag for each variety: a branch in the most frequent
+method of the system, and 48 bytes for an array of one. Copy-on-write for the copy of a mutable
+array: the copy measured on macOS is an `__NSArrayI`, and the write barrier would cost every
+change.
+
+### ADR-491 — Mutable and hashed collections are CoreFoundation's storage under their own class
+
+**Accepted (2026-12-30).** An `__NSArrayM` is a `CFArray`, and `__NSDictionaryI`,
+`__NSDictionaryM`, `__NSSetI` and `__NSSetM` are `CFBasicHash` tables, whose class word names
+the hidden class from the moment they are made. There is one deque, one hash table and one sort
+in the system. `CFTypeID`, the reference count and the deallocation are CoreFoundation's, so
+the object is toll-free without a wrapper (ADR-294).
+
+A CF function finds another class than its type's and sends a message; the methods reach the
+storage through functions that do not send one. `0014-collections.patch` adds those and corrects
+what the published sources do wrong with objects:
+
+- `CFArrayGetValueAtIndex` read any `NSArray` as if it were a `CFArray`. It sends
+  `objectAtIndex:`.
+- An object was released while the array or the table still held it, so a `-dealloc` that looked
+  at the collection saw an object that was gone. The storage is complete before the release.
+- No memory for a deque, a temporary buffer or a copy was a write to address 0. The allocation
+  comes before the first change; the CF functions stop with a message and the methods raise.
+- A deque that is filled at one end moved all its values each time that end was full. The free room
+  is shared out, so a million insertions at the front cost no more for each than a thousand.
+- `CFArrayCreateCopy` and `CFArrayCreateMutableCopy` ask for all objects at once instead of one
+  message for each.
+
+*Alternatives considered.* Storage of Foundation's own in instance variables: a second deque and a
+second table to prove, for the inline reference count that a plain object gets. The benchmark
+of F1b shows what the shared storage costs; ADR-491 is reopened if a common operation is slower
+than the CF function by more than the message.
+
+### ADR-492 — An ordered set is an array and, above eight objects, an index
+
+**Accepted (2026-12-30).** `__NSOrderedSetI` and `__NSOrderedSetM` hold their objects in an array.
+Up to eight, a search compares them one by one. Above that a `CFBasicHash` table gives the
+index of each object, so `containsObject:`, `addObject:` and building stay constant for each
+object.
+
+An insertion or a removal in the middle moves the objects behind it, and their indexes in the table
+are then off by as much. The mutable class does not correct them: the table says whether an object
+is in the set and about where, and the search goes by address from there to both sides. A change at
+the front moves all by one, which a common offset takes up; so does any change for the longer part
+of the objects. The changes add up how far the others are off, and when that is more than 64 places
+for each object on average the change writes all indexes again. A search is so at most that far off
+on average, and a change costs in proportion to the objects that it moves. The table has no
+references: an object leaves it by its address, also when its `-hash` has changed. Reads never
+correct the table, because several threads may read. `minusSet:`, `intersectSet:`,
+`removeObjectsInArray:` and the sort write all indexes again in one pass.
+
+*Alternatives considered.* A tree with counts: every index costs a walk, and `objectAtIndex:` is
+the most frequent call. Correcting indexes at each insertion: linear work through a hash table
+where the array moves memory.
+
+### ADR-493 — Data is created in Foundation and has its primitives in CoreFoundation
+
+**Accepted (2026-12-30).** `NSData` and `NSMutableData` are classes of CoreFoundation and their
+concrete classes are Foundation's (measured). CoreFoundation has the primitives, comparison, copies
+and what the CF functions send. Foundation adds the cluster: `+alloc` with `_NSPlaceholderData`,
+every initializer, searching, ranges and Base64.
+
+`_NSZeroData`, `_NSInlineData`, `NSConcreteData` and `NSConcreteMutableData` are plain objects
+with instance variables. They do not use `CFData`'s storage: that is reached only from inside
+CoreFoundation, stops the process where `NSMutableData` raises, and costs 56 bytes before the
+first byte. `CFData` functions reach them by message, and `[(NSData *)cfData mutableCopy]` gives
+an `NSConcreteMutableData`.
+
+- Mutable data grows to what is asked for or to one and a half times its capacity, whichever is
+  more. New length on an empty object is zeroed memory from `calloc`, which is not written.
+- `initWithBytesNoCopy:length:deallocator:` calls the block once, when the data goes or when the
+  bytes turn out not to be needed. `freeWhenDone:` is `free`.
+- Hash: that of `CFData`, over the first 80 bytes, so equal data has equal hashes in both
+  libraries.
+- With CoreFoundation alone, `CFData` functions make data, and `+[NSData alloc]` gives an object
+  whose primitives raise.
+
+*Alternatives considered.* Creating `__NSCFData` for all: the measured classes are others, and
+every small data would be 80 bytes. The concrete classes in CoreFoundation: contradicts ADR-290.
+
+### ADR-494 — A collection that changes while it is enumerated raises
+
+**Accepted (2026-12-30).** Every mutable storage counts its changes in one word. Fast enumeration
+gives the address of that word to the compiler's loop, whose handler raises `NSGenericException`.
+The block methods and the enumerators compare the same word after each object and raise the same
+exception. A subclass of a program's own has no such word: its count stands in for it between two
+batches of sixteen. The compiler's loop calls the handler of the runtime, which ends the process
+unless a library sets another; CoreFoundation sets one that raises, in `__CFInitializeObjC`.
+A block that ends the loop with `*stop` may change the collection in the same call (assumed).
+
+Replacing the object of a key that is there also counts as a change, as it does in `CFBasicHash`.
+`CFBasicHash` counts in 16 bits next to the number of entries; a loop body that makes exactly
+65,536 changes and leaves the count as it was goes unnoticed.
+
+*Alternatives considered.* Copying a collection before a block method: linear memory for the
+frequent case that does not change it. Not checking in block methods: the loop would read freed
+storage.
+
+### ADR-495 — Copying shares what cannot change
+
+**Accepted (2026-12-30).** `-copy` of an object of an immutable hidden class is a retain
+(measured). `-copy` of a mutable one, or of a subclass of a program's own, makes a new immutable
+object, even if it is empty: then it is the shared one. `-mutableCopy` always makes a new object.
+A `CFArray` made immutable by a CF function with callbacks that are not `CFType`'s is copied by
+the CF function, so its callbacks stay with it.
+
+A dictionary copies a key with `-copyWithZone:` when the key is new, as documented; the object
+that is already the key stays when only its value changes. Whether macOS exchanges the key then is
+assumed, and R40 asks. The CF functions retain a key, or do what the callbacks say.
+
+*Alternatives considered.* Copying the key before the search: a copy of every mutable string for
+each update of a value.
+
+### ADR-496 — The public classes implement the whole contract on their primitives
+
+**Accepted (2026-12-30).** Every message CoreFoundation sends to an array, a dictionary, a set or
+data is implemented in the public class with the primitives of the table in
+`Docs/spec/Foundation.md`, and a hidden class overrides what its storage does faster. A primitive
+itself raises `NSInvalidArgumentException` in the public class, so a subclass that forgets one
+fails at the first use and not with an endless recursion.
+
+An initializer other than `-init` that needs the cluster's storage raises for a subclass that has
+none, as ADR-323 says for strings. For the mutable classes the initializers with objects are built on
+`-initWithCapacity:` and the primitives, so a subclass gets them once it has that one.
+
+`Tests/images/userland/collections` calls every function of `CFArray.h`, `CFDictionary.h`,
+`CFSet.h` and `CFData.h` with a subclass that has only the primitives, and compares the answer with
+that for an object of CoreFoundation's own.
+
+*Alternatives considered.* `-doesNotRecognizeSelector:` for a missing method: the program ends in
+a CF function with a private selector in the message.
+
+### ADR-497 — Limits and memory
+
+**Accepted (2026-12-30).** A count or a capacity whose bytes no address space holds raises
+`NSInvalidArgumentException` before anything is allocated. A failed allocation raises
+`NSMallocException`, after the initializer has released what it had, and leaves an existing
+collection as it was. Every mutation allocates before it changes. The CF functions keep their own
+way: a creation function gives NULL, a mutation ends the process with a message, since a C program
+has no handler for an exception. So does a mutable data that a CF function made, whose storage is
+grown inside `CFData.c`, and a search in data for more than 256 bytes; `NSConcreteMutableData`
+raises. A CF function on an object of Cocoa's sends it a message, and an exception of the method goes
+through the function.
+
+A method that takes several objects from another collection, such as `addEntriesFromDictionary:` or
+`unionSet:`, keeps those that it has added when an exception ends it. `setDictionary:` and `setSet:`
+change nothing then.
+
+A capacity is a hint: at most that much is reserved, for data at most 1 MiB, and a wrong one costs
+only speed.
+
+*Alternatives considered.* Ending the process as CoreFoundation does: it takes away the exception
+that Cocoa documents for `NSMutableData` and that programs with large images handle.
+
+### ADR-498 — No constant arrays and dictionaries
+
+**Accepted (2026-12-30).** Programs built with Apple's newer compilers have `@[...]` and `@{...}`
+literals of constants as objects in the file, with the classes `NSConstantArray` and
+`NSConstantDictionary` of CoreFoundation (measured: classes and names). The pinned
+`llvmorg-21.1.6` clang does not make them: it has no `-fobjc-constant-literals`, and a literal
+becomes a call of `+arrayWithObjects:count:`. Their layout was not measured either.
+
+The two classes are not built until one of them holds. R40 prints the first words of such
+objects on a Mac. A Mac program that has such literals does not start on GRAPHYX until then: its
+loader misses the class, which is a clear message, while a class with a guessed layout would read
+wrong memory.
+
+### ADR-499 — Index sets are sorted ranges, and a short index path is a pointer
+
+**Accepted (2026-12-30), second change of F1b.** `NSIndexSet` holds sorted ranges that neither
+touch nor overlap, one of them in the object itself and more in a block of their own. A search
+is binary and `count` is stored. The block has free room at both ends and a change moves the
+ranges on its shorter side, so a program that takes the first index off again and again, or adds
+them from the last to the first, does not move them all each time. Indexes go from 0 to
+`NSNotFound` - 1, and a range beyond raises `NSRangeException`.
+
+`NSIndexPath` with few small indexes is a tagged pointer that Foundation registers (ADR-296,
+measured for one index). The number of bits for each index is ours, and nothing outside
+Foundation reads them. A longer path holds its indexes in the object.
+
+### ADR-500 — A CFError is an NSError
+
+**Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
+`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
+as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+`code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
+own functions; the rest comes from `NSError`.
+
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
+class, and a program without Foundation has no `NSError`.
+
+### ADR-501 — The text of a collection is the old property list form
+
+**Accepted (2026-12-30).** `-description` and `-descriptionWithLocale:indent:` write what
+macOS 26.3 was measured to write: `(`, each object on its own line four spaces further in,
+`)`; `{`, `key = value;`, `}`; and `{(`, `)}` for a set. A collection inside writes itself
+with a deeper indent; a set inside another collection is written as a quoted text (assumed).
+A string or a description of any other object is written bare if it has only ASCII letters,
+digits and `_`, and is not empty; otherwise between quotes, with `\"`, `\\`, `\n` and
+`\Uxxxx` for what is not ASCII (documented for old property lists; the set of bare characters
+is assumed). Keys that are all strings are sorted, which is documented.
+
+A collection that holds itself is not followed: macOS runs out of stack there, and so do we.
 
 ### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
 

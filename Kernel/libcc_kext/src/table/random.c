@@ -4,12 +4,6 @@
 /*
  * The random half of the g_crypto_funcs dispatch layer (M8).
  *
- * ccrng_get_fn() is the table's ccrng_fn: a thin, error-reporting adapter over
- * the kernel's already-seeded HMAC_DRBG/SHA-256 singleton in src/rand/rng.c.
- * It sets *error to 0 and returns the instance on success; while the singleton
- * is unseeded it sets *error to -1 and returns NULL, as register_crypto.h
- * requires.
- *
  * random_kmem_*() provide a DRBG context that lives entirely in the memory the
  * kernel's KMEM allocator hands to random_kmem_init(); nothing is allocated
  * here. The entropy is the caller's: init draws a 32-byte seed from the
@@ -113,25 +107,8 @@ void random_uniform(crypto_random_ctx_t ctx, uint64_t bound, uint64_t *random)
     if (random == NULL) {
         return;
     }
-    if (rng == NULL || rng->magic != CCK_RNG_MAGIC) {
+    if (rng == NULL || rng->magic != CCK_RNG_MAGIC ||
+        ccrng_uniform(&rng->state, bound, random) != 0) {
         *random = 0;
-        return;
     }
-    *random = ccrng_uniform(&rng->state, bound);
-}
-
-struct ccrng_state *ccrng_get_fn(int *error)
-{
-    struct ccrng_state *rng = ccrng_get();
-
-    if (rng == NULL) {
-        if (error != NULL) {
-            *error = -1;
-        }
-        return NULL;
-    }
-    if (error != NULL) {
-        *error = 0;
-    }
-    return rng;
 }

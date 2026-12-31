@@ -15,7 +15,7 @@
  * >= n, a tampered hash, a tampered signature, the wrong key).
  */
 
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 
 #include <stdint.h>
 #include <stdio.h>

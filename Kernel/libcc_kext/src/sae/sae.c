@@ -13,9 +13,9 @@
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccdigest.h>
-#include <corecrypto/ccec.h>
 #include <corecrypto/ccmem.h>
 #include <corecrypto/ccnistkdf.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccsae.h>
 #include <corecrypto/ccsha2.h>
 

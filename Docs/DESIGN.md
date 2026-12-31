@@ -140,7 +140,8 @@ graphyx/
 │   │                             libclosure_static, libmalloc_static,
 │   │                             libpthread_static, libsystem_m_static,
 │   │                             libsystem_sandbox_static, libcxx_static,
-│   │                             libcxxabi_static and compiler-rt_static)
+│   │                             libcxxabi_static and compiler-rt_static; for
+│   │                             commands, libapfs_static from Kernel/libapfs)
 │   ├── AvailabilityVersions/     Availability.h and its family, Apple's, generated
 │   ├── AppleFeatures/            AppleFeatures.h, ours (Docs/spec/AppleFeatures.md)
 │   ├── architecture/             architecture/arm/asm_help.h, ours (Docs/spec/architecture-arm-asm_help.md)
@@ -157,7 +158,8 @@ graphyx/
 │   │                             libplatform-headers, libpthread-headers, objc4-headers,
 │   │                             libSystem-headers, libsystem_trace-headers,
 │   │                             libsystem_coreservices-headers, libmacho-headers,
-│   │                             libxpc-headers, libunwind-headers)
+│   │                             libxpc-headers, libunwind-headers,
+│   │                             libcommonCrypto-headers)
 │   │                             (objc4-trampolines is a second library from objc4's tree)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
@@ -194,7 +196,7 @@ graphyx/
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   └── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
-│   └── adv_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
+│   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/
 ├── Applications/                 Finder, Dock, Terminal, System Settings equivalents
 ├── Manifests/<component>/        manifest.toml, PROVENANCE, patches/ and any source of

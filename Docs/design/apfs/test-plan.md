@@ -30,6 +30,7 @@ Proposed layout (names are proposals for `architecture.md` to confirm):
 | `Tests/host/apfs_core/` | unit tests of the core library (checksum, B-tree, omap, spaceman) | Linux + macOS host matrix |
 | `Tests/host/apfs_read/` | read parity against the corpus manifests | Linux + macOS |
 | `Tests/host/apfs_crash/` | crash-injection replay | Linux + macOS |
+| `Tests/host/apfs_files/` | changing files: a model, power cuts, faults, speed | Linux + macOS |
 | `Tests/host/apfs_fuzz/` | libFuzzer targets + seed corpus | Linux clang (nightly long run) |
 | `Tests/fixtures/apfs/` | small images (compressed) + `*.manifest.json` | — |
 | `Tests/macos/apfs_fsck/` | write parity: macOS checks our images | macOS runner only |

@@ -29,7 +29,8 @@
  * busy host and the next slowest 15 s. The slowest are printed at the end. */
 #define TEST_TIMEOUT_MS 180000
 #define SLOWEST 5
-#define FIFO_RACE_RUNS 40
+/* Runs a test with its signals a second later. */
+#define LATE_SIGNALS "kill() { sleep 1; command kill \"$@\"; }; . \"$0\""
 
 struct allowed_skip {
     const char *name;
@@ -225,8 +226,11 @@ static void drain(int *fd, struct bytes *b)
     }
 }
 
-/* Runs one test; returns its wait status, or -1 if it was killed on timeout. */
-static int run_shell(const char *path, int *timed_out)
+/*
+ * Runs one test, with its signals a second later if `late`; returns its wait status, or -1 if it
+ * was killed on timeout.
+ */
+static int run_shell(const char *path, int late, int *timed_out)
 {
     struct pollfd pfd[2];
     int op[2], ep[2];
@@ -268,7 +272,10 @@ static int run_shell(const char *path, int *timed_out)
         setenv("HOME", "/", 1);
         if (chdir("/tmp") != 0)
             _exit(125);
-        execl("/bin/sh", "sh", path, (char *)NULL);
+        if (late)
+            execl("/bin/sh", "sh", "-c", LATE_SIGNALS, path, (char *)NULL);
+        else
+            execl("/bin/sh", "sh", path, (char *)NULL);
         _exit(127);
     }
     close(op[1]);
@@ -325,8 +332,9 @@ static int run_shell(const char *path, int *timed_out)
 /*
  * wait4.0 and wait5.0 signal a shell that has just been woken from opening a FIFO.
  * If the signal gets there first the open fails with EINTR, on macOS too: xnu's
- * msleep delivers a signal before the event that ended the sleep. Such a run never
- * reached the wait it is about, so it is made again.
+ * msleep delivers a signal before the event that ended the sleep. On one processor
+ * it mostly does: 19 of 25 runs. Such a run never reached the wait it is about, so
+ * it is made again with the signal a second later, when the shell is in that wait.
  */
 static int lost_fifo_race(const char *rel)
 {
@@ -379,7 +387,7 @@ int main(int argc, char **argv)
         int expected = atoi(dot + 1);
         int timed_out = 0;
         long begin = now_ms();
-        int status = run_shell(path, &timed_out);
+        int status = run_shell(path, 0, &timed_out);
         long took;
         int got;
         char why[128];
@@ -387,9 +395,9 @@ int main(int argc, char **argv)
         char *fixture_path;
         int rc;
 
-        for (int run = 1; run < FIFO_RACE_RUNS && !timed_out && lost_fifo_race(rel); run++) {
+        if (!timed_out && lost_fifo_race(rel)) {
             printf("sh-suite: again %s: a signal interrupted its open\n", rel);
-            status = run_shell(path, &timed_out);
+            status = run_shell(path, 1, &timed_out);
         }
         took = now_ms() - begin;
         for (size_t slot = 0; slot < SLOWEST; slot++) {

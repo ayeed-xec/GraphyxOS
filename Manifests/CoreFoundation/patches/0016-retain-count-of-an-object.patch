@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CFGetRetainCount asks an object of a class that is not CoreFoundation's, as CFRetain and the
+# others do. It read the word behind the isa, which in such an object is an instance variable.
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -913,8 +913,8 @@ CF_PRIVATE void __CFRuntimeSetRC(CFTypeRef cf, uint32_t rc) {
+     ((CFRuntimeBase *)cf)->_cfinfoa = info;
+ }
+ 
+-CFIndex CFGetRetainCount(CFTypeRef cf) {
+-    if (NULL == cf) { CRSetCrashLogMessage("*** CFGetRetainCount() called with NULL ***"); HALT; }
++// This function does no ObjC dispatch, as -retainCount of the bridged classes calls it.
++CF_PRIVATE CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf) {
+     __CFInfoType info = atomic_load(&(((CFRuntimeBase *)cf)->_cfinfoa));
+     if (info & RC_CUSTOM_RC_BIT) { // custom ref counting for object
+         CFTypeID typeID = __CFTypeIDFromInfo(info);
+@@ -939,6 +939,15 @@ CFIndex CFGetRetainCount(CFTypeRef cf) {
+     uint64_t rc = __CFGetFullRetainCount(cf);
+     return (rc < (uint64_t)LONG_MAX) ? (CFIndex)rc : (CFIndex)LONG_MAX;
+ }
++
++CFIndex CFGetRetainCount(CFTypeRef cf) {
++    if (NULL == cf) { CRSetCrashLogMessage("*** CFGetRetainCount() called with NULL ***"); HALT; }
++    if (__builtin_expect(CFTYPE_IS_OBJC(cf), 0)) {
++	uint64_t rc = (uint64_t)[(id)cf retainCount];
++	return (rc < (uint64_t)LONG_MAX) ? (CFIndex)rc : (CFIndex)LONG_MAX;
++    }
++    return _CFNonObjCGetRetainCount(cf);
++}
+ #endif
+ 
+ // Even though we no longer support GC, leave implementations of these functions in for compatibility.
+@@ -1538,7 +1547,7 @@ static CFTypeRef _CFRetain(CFTypeRef cf, Boolean tryR) {
+ #endif
+     }
+     if (__builtin_expect(__CFOASafe, 0)) {
+-	__CFRecordAllocationEvent(__kCFRetainEvent, (void *)cf, 0, CFGetRetainCount(cf), NULL);
++	__CFRecordAllocationEvent(__kCFRetainEvent, (void *)cf, 0, _CFNonObjCGetRetainCount(cf), NULL);
+     }
+     return cf;
+ #endif
+@@ -1594,7 +1603,7 @@ static void _CFRelease(CFTypeRef CF_RELEASES_ARGUMENT cf) {
+     }
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wunused-variable"
+-    CFIndex start_rc = __builtin_expect(__CFOASafe, 0) ? CFGetRetainCount(cf) : 0;
++    CFIndex start_rc = __builtin_expect(__CFOASafe, 0) ? _CFNonObjCGetRetainCount(cf) : 0;
+ #pragma GCC diagnostic pop
+     Boolean isAllocator = (_kCFRuntimeIDCFAllocator == typeID);
+ 

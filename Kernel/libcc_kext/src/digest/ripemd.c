@@ -8,6 +8,7 @@
  * specification's r[], r'[], s[] and s'[] tables in its order.
  */
 
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccmem.h>
 #include <corecrypto/ccripemd.h>
 
@@ -135,16 +136,13 @@ static void ripemd160_final(const struct ccdigest_info *di, ccdigest_ctx_t ctx, 
     }
 }
 
-const struct ccdigest_info *ccripemd160_di(void)
-{
-    static const struct ccdigest_info di = {
-        .output_size = 20,
-        .state_size = 20,
-        .block_size = 64,
-        .compress = ripemd160_compress,
-        .final = ripemd160_final,
-        .initial_state = ripemd160_iv,
-    };
-
-    return &di;
-}
+const struct ccdigest_info ccrmd160_di = {
+    .output_size = 20,
+    .state_size = 20,
+    .block_size = 64,
+    .oid_size = CCASN1_OID_RIPEMD160_LEN,
+    .oid = (const unsigned char *)CCASN1_OID_RIPEMD160,
+    .compress = ripemd160_compress,
+    .final = ripemd160_final,
+    .initial_state = ripemd160_iv,
+};

@@ -8,6 +8,8 @@
 #include <apfs/host.h>
 #include <apfs/types.h>
 
+struct apfs_omap_val;
+
 struct apfs_omap {
     struct apfs_host *host;
     uint32_t block_size;

@@ -3,7 +3,7 @@
 
 /*
  * NIST P-256 (secp256r1): ECDH, ECDSA with an RFC 6979 nonce, and key
- * derivation, against the contract in <corecrypto/ccec.h>.
+ * derivation, against the contract in <corecrypto/ccp256.h>.
  *
  * Arithmetic is four 64-bit limbs, little-endian, held in Montgomery form for
  * both the field modulus p and the group order n. One CIOS pass computes a
@@ -18,14 +18,14 @@
  */
 
 #include <corecrypto/cc.h>
-#include <corecrypto/ccec.h>
-#include <corecrypto/cch2c.h>
-#include <corecrypto/cchmac.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccsha.h>
 
 #include <corecrypto/ccmem.h>
 #include <stdint.h>
 
+#include "carry.h"
+#include "curve.h"
 #include "p256_priv.h"
 
 typedef uint64_t u64;
@@ -244,26 +244,6 @@ static void mod_pow(fe *r, const fe *a, const fe *e, const fe *m, u64 m0inv, con
         }
     }
     fe_copy(r, &acc);
-}
-
-static inline u64 adc(u64 a, u64 b, u64 *carry)
-{
-    u64 s;
-    const u64 c1 = (u64)__builtin_add_overflow(a, b, &s);
-    const u64 c2 = (u64)__builtin_add_overflow(s, *carry, &s);
-
-    *carry = c1 | c2;
-    return s;
-}
-
-static inline u64 sbb(u64 a, u64 b, u64 *borrow)
-{
-    u64 d;
-    const u64 b1 = (u64)__builtin_sub_overflow(a, b, &d);
-    const u64 b2 = (u64)__builtin_sub_overflow(d, *borrow, &d);
-
-    *borrow = b1 | b2;
-    return d;
 }
 
 #define P256_K 0xffffffff00000001ULL
@@ -687,6 +667,15 @@ static int limbs_ge(const fe *a, const fe *b)
     return (int)(borrow ^ 1);
 }
 
+/* Whether d is in [1, n - 1], which is no secret. */
+static int scalar_valid(const fe *d)
+{
+    int bad = fe_is_zero(d) | limbs_ge(d, &n_mod);
+
+    cc_declassify(sizeof(bad), &bad);
+    return bad == 0;
+}
+
 /* Big-endian 32 bytes in, four little-endian limbs out. */
 static void bytes_to_fe(fe *r, const unsigned char in[32])
 {
@@ -724,9 +713,22 @@ static void pj_set_infinity(pj *r)
     memset(r, 0, sizeof(*r));
 }
 
+/* Whether a result is infinity, which no input that passed the checks gives. */
 static int pj_is_infinity(const pj *a)
 {
-    return (int)fe_is_zero(&a->z);
+    int infinity = (int)fe_is_zero(&a->z);
+
+    cc_declassify(sizeof(infinity), &infinity);
+    return infinity;
+}
+
+/* Whether r or s came out as 0, which has the signer give up. */
+static int signature_unusable(const fe *number)
+{
+    int zero = fe_is_zero(number);
+
+    cc_declassify(sizeof(zero), &zero);
+    return zero;
 }
 
 static void pj_mont_one(fe *r)
@@ -1072,65 +1074,20 @@ static void hash_to_scalar(fe *r, const unsigned char h[32])
     mod_sub(r, &t, &n_mod, &n_mod);
 }
 
-static void hmac_sha256(unsigned char out[32], const unsigned char *key, size_t key_len,
-                        const unsigned char *data, size_t data_len)
+/* The nonce for key d and hash h, both below n (RFC 6979, ecdsa_nonce.c). */
+static void nonce(fe *k, const fe *d, const fe *h, const unsigned char *hedge)
 {
-    const struct ccdigest_info *di = ccsha256_di();
-
-    cchmac(di, key_len, key, data_len, data, out);
-}
-
-/*
- * RFC 6979 section 3.2: the deterministic nonce for key d and hash h, with
- * `extra` (when non-NULL) appended as section 3.6's additional data.
- */
-static void rfc6979_nonce(fe *k, const fe *d, const fe *h, const unsigned char *extra)
-{
-    unsigned char v[32], kk[32], buf[32 + 1 + 32 + 32 + 32];
+    struct ecdsa_nonce state;
     unsigned char dx[32], hx[32];
 
     fe_to_bytes(dx, d);
     fe_to_bytes(hx, h);
-
-    memset(v, 0x01, sizeof(v));
-    memset(kk, 0x00, sizeof(kk));
-
-    for (int round = 0; round < 2; round++) {
-        size_t n = 0;
-
-        memcpy(buf + n, v, 32);
-        n += 32;
-        buf[n] = (unsigned char)(round == 0 ? 0x00 : 0x01);
-        n += 1;
-        memcpy(buf + n, dx, 32);
-        n += 32;
-        memcpy(buf + n, hx, 32);
-        n += 32;
-        if (extra != NULL) {
-            memcpy(buf + n, extra, 32);
-            n += 32;
-        }
-
-        hmac_sha256(kk, kk, sizeof(kk), buf, n);
-        hmac_sha256(v, kk, sizeof(kk), v, sizeof(v));
-    }
-
-    /* T is one block here: hlen == qlen == 256 bits. */
-    for (int tries = 0; tries < 64; tries++) {
-        hmac_sha256(v, kk, sizeof(kk), v, sizeof(v));
-        bytes_to_fe(k, v);
-        if (fe_is_zero(k) == 0 && limbs_ge(k, &n_mod) == 0) {
-            break;
-        }
-        buf[0] = 0x00;
-        memcpy(buf + 1, v, 32);
-        hmac_sha256(kk, kk, sizeof(kk), buf, 33);
-        hmac_sha256(v, kk, sizeof(kk), v, sizeof(v));
-    }
-
-    cc_clear(sizeof(v), v);
-    cc_clear(sizeof(kk), kk);
-    cc_clear(sizeof(buf), buf);
+    ecdsa_nonce_init(&state, ccsha256_di(), sizeof(dx), dx, hx, hedge);
+    do {
+        ecdsa_nonce_next(&state, 256, hx);
+        bytes_to_fe(k, hx);
+    } while (!scalar_valid(k));
+    cc_clear(sizeof(state), &state);
     cc_clear(sizeof(dx), dx);
     cc_clear(sizeof(hx), hx);
 }
@@ -1339,30 +1296,35 @@ void ccp256_scalar_reduce(unsigned char out[32], const unsigned char in[32])
     fe_to_bytes(out, &r);
 }
 
-int ccp256_ecdh(unsigned char out[CCEC_P256_HASH_NBYTES],
-                const unsigned char pub[CCEC_P256_PUBKEY_NBYTES],
-                const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES])
+/* out = [k] point, both coordinates; the base point for NULL. */
+static int engine_mul(uint8_t *out, const uint8_t *k, const uint8_t *point)
 {
     fe d, x, y;
     pj q, r;
     int rc = -1;
 
-    bytes_to_fe(&d, priv);
-    if (fe_is_zero(&d) != 0 || limbs_ge(&d, &n_mod) != 0) {
+    bytes_to_fe(&d, k);
+    if (!scalar_valid(&d)) {
         goto out;
     }
-    if (pub_decode(&q, pub) != 0) {
+    if (point == NULL) {
+        p256_mul_base(&r, &d);
+    }
+    else if (pub_decode(&q, point) == 0) {
+        p256_mul(&r, &d, &q);
+    }
+    else {
         goto out;
     }
-
-    p256_mul(&r, &d, &q);
     if (pj_is_infinity(&r) != 0) {
         goto out;
     }
 
     pj_affine(&x, &y, &r);
     fe_from_mont(&x, &x);
+    fe_from_mont(&y, &y);
     fe_to_bytes(out, &x);
+    fe_to_bytes(out + CCEC_P256_PRIVKEY_NBYTES, &y);
     rc = 0;
 
 out:
@@ -1370,6 +1332,21 @@ out:
     cc_clear(sizeof(x), &x);
     cc_clear(sizeof(y), &y);
     cc_clear(sizeof(r), &r);
+    return rc;
+}
+
+int ccp256_ecdh(unsigned char out[CCEC_P256_HASH_NBYTES],
+                const unsigned char pub[CCEC_P256_PUBKEY_NBYTES],
+                const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES])
+{
+    unsigned char shared[2 * CCEC_P256_PRIVKEY_NBYTES];
+    int rc;
+
+    rc = engine_mul(shared, priv, pub);
+    if (rc == 0) {
+        memcpy(out, shared, CCEC_P256_PRIVKEY_NBYTES);
+    }
+    cc_clear(sizeof(shared), shared);
     return rc;
 }
 
@@ -1384,11 +1361,11 @@ int ccp256_ecdsa_sign(unsigned char r[CCEC_P256_HASH_NBYTES],
     int rc = -1;
 
     bytes_to_fe(&d, priv);
-    if (fe_is_zero(&d) != 0 || limbs_ge(&d, &n_mod) != 0) {
+    if (!scalar_valid(&d)) {
         goto out;
     }
     hash_to_scalar(&h, msg_hash32);
-    rfc6979_nonce(&k, &d, &h, nonce32);
+    nonce(&k, &d, &h, nonce32);
 
     p256_mul_base(&R, &k);
     if (pj_is_infinity(&R) != 0) {
@@ -1398,7 +1375,7 @@ int ccp256_ecdsa_sign(unsigned char r[CCEC_P256_HASH_NBYTES],
     pj_affine(&x, &y, &R);
     fe_from_mont(&x, &x);
     mod_sub(&rp, &x, &n_mod, &n_mod);
-    if (fe_is_zero(&rp) != 0) {
+    if (signature_unusable(&rp)) {
         goto out;
     }
 
@@ -1413,7 +1390,7 @@ int ccp256_ecdsa_sign(unsigned char r[CCEC_P256_HASH_NBYTES],
     sc_inv_mont(&kinv, &tm);
     sc_mul(&sp, &kinv, &t);
     sc_from_mont(&sp, &sp);
-    if (fe_is_zero(&sp) != 0) {
+    if (signature_unusable(&sp)) {
         goto out;
     }
 
@@ -1481,140 +1458,25 @@ int ccp256_ecdsa_verify(const unsigned char r[CCEC_P256_HASH_NBYTES],
     return (fe_is_zero(&t) != 0) ? 0 : -1;
 }
 
-/*
- * ---- Hash to curve (RFC 9380) -------------------------------------------
- *
- * Section 8.2's suite P256_XMD:SHA-256_SSWU_RO_ and its non-uniform sibling:
- * expand_message_xmd over SHA-256 with L = 48 (p is 256 bits, k = 128), and
- * the simplified SWU map of section 6.6.2 with Z = -10. P-256 has A = -3 and
- * h_eff = 1, so the map needs no isogeny and the sum needs no cofactor step.
- * The constants the map wants are derived from the curve here rather than
- * written out, so they cannot drift from it.
- */
-
-#define H2C_HASH 32
-#define H2C_L 48
-#define H2C_LEN (2 * H2C_L)
-#define H2C_BLOCK 64
-#define H2C_DST_MAX 255
-
-/* Z = -10, the map's parameter, as a plain field element. */
-static const fe h2c_z = {
-    {0xfffffffffffffff5ULL, 0x00000000ffffffffULL, 0x0000000000000000ULL, 0xffffffff00000001ULL}};
-
 /* (p + 1) / 4, the square root exponent, because p = 3 mod 4. */
-static const fe h2c_sqrt_exp = {
+static const fe sqrt_exp = {
     {0x0000000000000000ULL, 0x0000000040000000ULL, 0x4000000000000000ULL, 0x3fffffffc0000000ULL}};
 
-/* 2^256 mod p, the weight of a 48-byte field element's top half. */
-static const unsigned char h2c_hi_weight[32] = {
-    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
-static const fe h2c_three = {{0x03ULL, 0, 0, 0}};
-
-/* Section 5.3.1 with SHA-256: `out_len` uniform bytes, or -1 for a long tag. */
-static int h2c_expand_xmd(unsigned char *out, size_t out_len, const void *msg, size_t msg_len,
-                          const void *dst, size_t dst_len)
-{
-    const unsigned char l_i_b_str[2] = {(unsigned char)(out_len >> 8), (unsigned char)out_len};
-    static const unsigned char tag_zero[1] = {0};
-    const struct ccdigest_info *di = ccsha256_di();
-    unsigned char dst_prime[H2C_DST_MAX + 1];
-    unsigned char z_pad[H2C_BLOCK];
-    unsigned char b0[H2C_HASH];
-    unsigned char prev[H2C_HASH];
-    unsigned char block[H2C_HASH];
-    size_t ell = (out_len + H2C_HASH - 1) / H2C_HASH;
-    ccdigest_di_decl(di, ctx);
-
-    if (dst_len > H2C_DST_MAX || out_len == 0 || out_len > 0xffff) {
-        return -1;
-    }
-    memset(z_pad, 0, sizeof(z_pad));
-    if (dst_len != 0) {
-        memcpy(dst_prime, dst, dst_len);
-    }
-    dst_prime[dst_len] = (unsigned char)dst_len;
-
-    /* b_0 = H(Z_pad || msg || I2OSP(len_in_bytes, 2) || I2OSP(0, 1) || DST') */
-    ccdigest_init(di, ctx);
-    ccdigest_update(di, ctx, sizeof(z_pad), z_pad);
-    if (msg_len != 0) {
-        ccdigest_update(di, ctx, msg_len, msg);
-    }
-    ccdigest_update(di, ctx, sizeof(l_i_b_str), l_i_b_str);
-    ccdigest_update(di, ctx, sizeof(tag_zero), tag_zero);
-    ccdigest_update(di, ctx, dst_len + 1, dst_prime);
-    ccdigest_final(di, ctx, b0);
-
-    memcpy(prev, b0, H2C_HASH);
-    for (size_t i = 1; i <= ell; i++) {
-        unsigned char index = (unsigned char)i;
-        unsigned char input[H2C_HASH];
-
-        if (i == 1) {
-            memcpy(input, b0, H2C_HASH);
-        }
-        else {
-            for (size_t j = 0; j < H2C_HASH; j++) {
-                input[j] = (unsigned char)(b0[j] ^ prev[j]);
-            }
-        }
-        ccdigest_init(di, ctx);
-        ccdigest_update(di, ctx, sizeof(input), input);
-        ccdigest_update(di, ctx, sizeof(index), &index);
-        ccdigest_update(di, ctx, dst_len + 1, dst_prime);
-        ccdigest_final(di, ctx, block);
-        memcpy(prev, block, H2C_HASH);
-        {
-            size_t off = (i - 1) * H2C_HASH;
-            size_t take = (out_len - off < H2C_HASH) ? out_len - off : H2C_HASH;
-
-            memcpy(out + off, block, take);
-        }
-    }
-    return 0;
-}
-
-/* Section 5.2: OS2IP(48 bytes) mod p, as a Montgomery field element. */
-static void h2c_field(fe *out, const unsigned char in[H2C_L])
-{
-    unsigned char hi[32] = {0};
-    fe h, l, r;
-
-    memcpy(hi + 16, in, 16);
-    bytes_to_fe(&h, hi);
-    fe_to_mont(&h, &h);
-    bytes_to_fe(&r, h2c_hi_weight);
-    fe_to_mont(&r, &r);
-    fe_mul(&h, &h, &r);
-    bytes_to_fe(&l, in + 16);
-    fe_to_mont(&l, &l);
-    fe_add(out, &h, &l);
-}
+static const fe three_plain = {{0x03ULL, 0, 0, 0}};
 
 /* 1 and the square root when `a` has one, 0 otherwise; p = 3 mod 4. */
-static int h2c_sqrt(fe *r, const fe *a)
+static int fe_sqrt(fe *r, const fe *a)
 {
     fe check;
 
-    mod_pow(r, a, &h2c_sqrt_exp, &p_mod, P_M0INV, &rr_p);
+    mod_pow(r, a, &sqrt_exp, &p_mod, P_M0INV, &rr_p);
     fe_sqr(&check, r);
     fe_sub(&check, &check, a);
     return (fe_is_zero(&check) != 0) ? 1 : 0;
 }
 
-/* Section 4.1 for a prime field: the low bit of the canonical form. */
-static int h2c_sgn0(const fe *a)
-{
-    fe t;
-
-    fe_from_mont(&t, a);
-    return (int)(t.l[0] & 1u);
-}
-
 /* g(x) = x^3 - 3x + B, for the curve's own B. */
-static void h2c_g(fe *r, const fe *x, const fe *three, const fe *b)
+static void curve_side(fe *r, const fe *x, const fe *three, const fe *b)
 {
     fe t, three_x;
 
@@ -1623,149 +1485,6 @@ static void h2c_g(fe *r, const fe *x, const fe *three, const fe *b)
     fe_mul(&three_x, three, x);
     fe_sub(&t, &t, &three_x);
     fe_add(r, &t, b);
-}
-
-/* Section 6.6.2's map, with A = -3, so -B/A = B/3 and B/(Z A) = -B/(3 Z). */
-static void h2c_map(pj *out, const fe *u)
-{
-    fe z, neg_z, u2, z2, tv1, c1, c2, three, b, one, x1, x2, gx, y, t;
-    int square;
-
-    fe_to_mont(&three, &h2c_three);
-    fe_to_mont(&b, &curve_b);
-    fe_inv(&t, &three);
-    fe_mul(&c1, &b, &t); /* B/3 */
-    fe_to_mont(&z, &h2c_z);
-    memset(&neg_z, 0, sizeof(neg_z));
-    fe_sub(&neg_z, &neg_z, &z);
-    fe_inv(&t, &neg_z);
-    fe_mul(&c2, &c1, &t); /* B/(Z A) */
-    pj_mont_one(&one);
-
-    /* tv1 = 1/(Z^2 u^4 + Z u^2), and 0 exactly where that is 0. */
-    fe_sqr(&u2, u);
-    fe_sqr(&z2, &z);
-    fe_mul(&tv1, &z2, &u2);
-    fe_mul(&tv1, &tv1, &u2);
-    fe_mul(&t, &z, &u2);
-    fe_add(&tv1, &tv1, &t);
-    fe_inv(&tv1, &tv1);
-
-    fe_add(&t, &tv1, &one);
-    fe_mul(&x1, &c1, &t);
-    if (fe_is_zero(&tv1) != 0) {
-        fe_copy(&x1, &c2);
-    }
-
-    h2c_g(&gx, &x1, &three, &b);
-    square = h2c_sqrt(&y, &gx);
-    if (square == 0) {
-        fe_mul(&x2, &z, &u2);
-        fe_mul(&x2, &x2, &x1);
-        h2c_g(&gx, &x2, &three, &b);
-        fe_copy(&x1, &x2);
-        (void)h2c_sqrt(&y, &gx);
-    }
-    if (h2c_sgn0(u) != h2c_sgn0(&y)) {
-        memset(&t, 0, sizeof(t));
-        fe_sub(&y, &t, &y);
-    }
-    fe_copy(&out->x, &x1);
-    fe_copy(&out->y, &y);
-    pj_mont_one(&out->z);
-}
-
-static void h2c_encode(const pj *q, uint8_t out[CCH2C_P256_POINT_NBYTES])
-{
-    fe x, y;
-
-    pj_affine(&x, &y, q);
-    fe_from_mont(&x, &x);
-    fe_from_mont(&y, &y);
-    out[0] = 0x04;
-    fe_to_bytes(out + 1, &x);
-    fe_to_bytes(out + 33, &y);
-}
-
-int cch2c_p256_hash_to_field(const void *dst, size_t dst_len, const void *msg, size_t msg_len,
-                             uint8_t u0[CCH2C_P256_FIELD_NBYTES],
-                             uint8_t u1[CCH2C_P256_FIELD_NBYTES])
-{
-    unsigned char uniform[H2C_LEN];
-    fe a, b;
-
-    if (u0 == NULL || u1 == NULL) {
-        return -1;
-    }
-    if (h2c_expand_xmd(uniform, sizeof(uniform), msg, msg_len, dst, dst_len) != 0) {
-        return -1;
-    }
-    h2c_field(&a, uniform);
-    h2c_field(&b, uniform + H2C_L);
-    fe_from_mont(&a, &a);
-    fe_from_mont(&b, &b);
-    fe_to_bytes(u0, &a);
-    fe_to_bytes(u1, &b);
-    cc_clear(sizeof(uniform), uniform);
-    return 0;
-}
-
-int cch2c_p256_map_to_curve(const uint8_t u[CCH2C_P256_FIELD_NBYTES],
-                            uint8_t out[CCH2C_P256_POINT_NBYTES])
-{
-    pj q;
-    fe um;
-
-    if (u == NULL || out == NULL) {
-        return -1;
-    }
-    bytes_to_fe(&um, u);
-    fe_to_mont(&um, &um);
-    h2c_map(&q, &um);
-    h2c_encode(&q, out);
-    return 0;
-}
-
-int cch2c_p256_hash_to_curve(const void *dst, size_t dst_len, const void *msg, size_t msg_len,
-                             uint8_t out[CCH2C_P256_POINT_NBYTES])
-{
-    uint8_t u0[CCH2C_P256_FIELD_NBYTES], u1[CCH2C_P256_FIELD_NBYTES];
-    fe a, b;
-    pj q0, q1, sum;
-
-    if (out == NULL || cch2c_p256_hash_to_field(dst, dst_len, msg, msg_len, u0, u1) != 0) {
-        return -1;
-    }
-    bytes_to_fe(&a, u0);
-    fe_to_mont(&a, &a);
-    bytes_to_fe(&b, u1);
-    fe_to_mont(&b, &b);
-    h2c_map(&q0, &a);
-    h2c_map(&q1, &b);
-    pj_add(&sum, &q0, &q1);
-    if (pj_is_infinity(&sum) != 0) {
-        return -1;
-    }
-    h2c_encode(&sum, out);
-    return 0;
-}
-
-int cch2c_p256_encode_to_curve(const void *dst, size_t dst_len, const void *msg, size_t msg_len,
-                               uint8_t out[CCH2C_P256_POINT_NBYTES])
-{
-    unsigned char uniform[H2C_L];
-    fe a;
-    pj q;
-
-    /* One field element, so the expansion is L bytes and not 2 L. */
-    if (out == NULL || h2c_expand_xmd(uniform, sizeof(uniform), msg, msg_len, dst, dst_len) != 0) {
-        return -1;
-    }
-    h2c_field(&a, uniform);
-    h2c_map(&q, &a);
-    h2c_encode(&q, out);
-    cc_clear(sizeof(uniform), uniform);
-    return 0;
 }
 
 int ccp256_point_from_x(unsigned char out[CCEC_P256_POINT_NBYTES],
@@ -1777,11 +1496,11 @@ int ccp256_point_from_x(unsigned char out[CCEC_P256_POINT_NBYTES],
     if (limbs_ge(&xf, &p_mod) != 0) {
         return -1;
     }
-    fe_to_mont(&three, &h2c_three);
+    fe_to_mont(&three, &three_plain);
     fe_to_mont(&b, &curve_b);
     fe_to_mont(&xf, &xf);
-    h2c_g(&gx, &xf, &three, &b);
-    if (h2c_sqrt(&y, &gx) == 0) {
+    curve_side(&gx, &xf, &three, &b);
+    if (fe_sqrt(&y, &gx) == 0) {
         return -1;
     }
 
@@ -1797,3 +1516,9 @@ int ccp256_point_from_x(unsigned char out[CCEC_P256_POINT_NBYTES],
     out[0] = 0x04;
     return 0;
 }
+
+const struct curve_engine ccp256_engine = {
+    .mul = engine_mul,
+    .sign = ccp256_ecdsa_sign,
+    .verify = ccp256_ecdsa_verify,
+};

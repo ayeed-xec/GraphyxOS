@@ -27,7 +27,7 @@ the file must be added and checked by a kernel-mode build.
 | DES | ccdes_ecb_encrypt, ccdes_ecb_decrypt, ccdes_cbc_encrypt, ccdes_cbc_decrypt | **this change**: `ccdes_*_mode()` over `ccdes.c` |
 | DES key | ccdes_key_is_weak, ccdes_key_set_odd_parity | `ccdes.h` |
 | 3DES | cctdes_ecb_encrypt, cctdes_ecb_decrypt, cctdes_cbc_encrypt, cctdes_cbc_decrypt | **this change**: `cctdes_*_mode()` over `ccdes.c` |
-| RSA | ccrsa_verify_pkcs1v15 | `ccrsa.h` / `src/rsa/rsa.c` |
+| RSA | ccrsa_verify_pkcs1v15 | `ccrsa.h` / `src/rsa/rsa_pad.c` |
 
 (25 of these existed before this change; 10 are the DES/3DES mode accessors
 and the two GCM helpers added here.)
@@ -39,13 +39,13 @@ and the two GCM helpers added here.)
 | ccchacha20poly1305_fns | `src/table/chacha_fns.c` (ten-member vtable over `ccmode_chacha20poly1305`; `info()` is zeroed and documented, since our mode has no `info`) |
 | ccpad_cts3_encrypt, ccpad_cts3_decrypt | `src/modes/pad_cts3.c`, six-argument shape; carries forward C_{n-1} |
 | ccrng_fn | `src/table/random.c`, `struct ccrng_state *(*)(int *error)` over the kernel PRNG once it runs, else the seeded DRBG |
-| ccrsa_make_pub | `src/table/rsa_make_pub.c`, SPKI or raw exp/mod, OID and 4096-bit checks |
+| ccrsa_make_pub | `src/rsa/rsa.c`, from the raw exponent and modulus |
 | random_generate, random_uniform, random_kmem_ctx_size, random_kmem_init | `src/table/random.c` over `ccdrbg_hmac` + `ccrng_state` |
 | crypto_digest_ctx_size, crypto_digest_init, crypto_digest_update, crypto_digest_final, crypto_digest | `src/table/cryptodispatch.c` over `crypto_digest_alg_t` |
 | crypto_hmac_ctx_size, crypto_hmac_di_size, crypto_hmac_init, crypto_hmac_update, crypto_hmac_final, crypto_hmac_oneshot, crypto_hmac_verify | `src/table/cryptodispatch.c` over `cchmac`, constant-time verify |
 
-The tests for these live in `Tests/host/libcc_kext_dispatch` (119 checks) and
-`Tests/host/libcc_kext_table2` (133 checks). Neither compiles
+The tests for these live in `Tests/host/libcc_kext_dispatch` (137 checks) and
+`Tests/host/libcc_kext_table2` (137 checks). Neither compiles
 `register_crypto.h`: the struct shapes there are a verbatim excerpt of the
 five-field subset each test needs, and the real proof is the kernel link.
 

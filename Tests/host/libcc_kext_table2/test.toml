@@ -8,4 +8,4 @@
 name   = "libcc_kext_table2"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_table2: 136 passed, 0 failed"
+expect = "libcc_kext_table2: 137 passed, 0 failed"

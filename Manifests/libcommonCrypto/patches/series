@@ -2,3 +2,15 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The patch series the pinned CommonCrypto tree takes, applied in order.
+0001-bignum-errors-reach-the-caller.patch
+0002-private-values-are-wiped.patch
+0003-no-ec-twin-diversification.patch
+0004-hmac-context-fits-its-digest.patch
+0005-ec-release-without-a-key.patch
+0006-private-operations-need-a-private-key.patch
+0007-both-directions-index-one.patch
+0008-ccm-lengths-fit.patch
+0009-failed-cryptor-has-no-context.patch
+0010-gcm-calls-need-gcm.patch
+0011-padding-fits-the-mode.patch
+0012-held-blocks-stay-in-the-buffer.patch

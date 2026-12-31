@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSValue *)valueWithPoint:(NSPoint)aPoint;
 + (NSValue *)valueWithSize:(NSSize)size;
 + (NSValue *)valueWithRect:(NSRect)rect;
++ (NSValue *)valueWithEdgeInsets:(NSEdgeInsets)insets API_AVAILABLE(macos(10.10));
 + (NSValue *)valueWithRange:(NSRange)range;
 + (NSValue *)valueWithNonretainedObject:(nullable id)anObject;
 + (NSValue *)valueWithPointer:(nullable const void *)pointer;
@@ -27,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSPoint)pointValue;
 - (NSSize)sizeValue;
 - (NSRect)rectValue;
+- (NSEdgeInsets)edgeInsetsValue API_AVAILABLE(macos(10.10));
 - (NSRange)rangeValue;
 - (nullable id)nonretainedObjectValue;
 - (nullable void *)pointerValue;

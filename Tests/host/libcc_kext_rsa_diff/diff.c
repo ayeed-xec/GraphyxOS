@@ -1,18 +1,34 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-#include <corecrypto/ccrsa.h>
+/* cczp_power() and the exponentiation for public exponents against the
+ * reference beside this file. */
+
+#include "../libcc_kext_rsa/words.h"
+
+#include "../../../Kernel/libcc_kext/src/ccn/ccn_priv.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-int ccbn_mod_exp_ref(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
-                     const uint32_t *modulus, size_t len_words);
-int ccbn_mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
-                        const uint32_t *modulus, size_t len_words);
+static void power_public(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits,
+                         const cc_unit *e)
+{
+    cc_unit ws[CCZP_POW_VARTIME_WS(CCZP_MAX_N)];
 
-#define MAXW CCRSA_MAX_MODULUS_WORDS
+    cczp_to_mont(zp, r, a, ws);
+    cczp_pow_vartime(zp, r, r, ebits, e, ws);
+    cczp_from_mont(zp, r, r, ws);
+}
+
+static int mod_exp_public(uint32_t *dst, const uint32_t *base, const uint32_t *exp,
+                          const uint32_t *modulus, size_t len_words)
+{
+    return rsa_mod_exp_with(power_public, dst, base, exp, modulus, len_words);
+}
+
+#define MAXW RSA_MAX_WORDS
 
 static uint64_t rng = 0x2545f4914f6cdd1dULL;
 static unsigned long compared;
@@ -58,14 +74,14 @@ static int one_case(size_t n, unsigned nshape, unsigned bshape, unsigned eshape,
         exp[n - 1] = 65537u;
     }
 
-    bad |= ccbn_mod_exp_ref(want, base, exp, mod, n) != 0;
-    bad |= ccbn_mod_exp(got, base, exp, mod, n) != 0;
-    bad |= ccbn_mod_exp_public(pub, base, exp, mod, n) != 0;
+    bad |= rsa_mod_exp_reference(want, base, exp, mod, n) != 0;
+    bad |= rsa_mod_exp(got, base, exp, mod, n) != 0;
+    bad |= mod_exp_public(pub, base, exp, mod, n) != 0;
     bad |= memcmp(want, got, n * sizeof(want[0])) != 0;
     bad |= memcmp(want, pub, n * sizeof(want[0])) != 0;
 
     memcpy(got, base, n * sizeof(got[0]));
-    bad |= ccbn_mod_exp(got, got, exp, mod, n) != 0;
+    bad |= rsa_mod_exp(got, got, exp, mod, n) != 0;
     bad |= memcmp(want, got, n * sizeof(want[0])) != 0;
 
     fwrite(want, sizeof(want[0]), n, stdout);
@@ -82,13 +98,13 @@ static int refused(void)
     uint32_t even[2] = {7u, 8u}, one[2] = {0u, 1u}, x[2] = {0u, 2u}, out[2];
     int bad = 0;
 
-    bad |= ccbn_mod_exp(out, x, x, even, 2) != -1;
-    bad |= ccbn_mod_exp(out, x, x, one, 2) != -1;
-    bad |= ccbn_mod_exp(out, x, x, even, 0) != -1;
-    bad |= ccbn_mod_exp(out, x, x, even, MAXW + 1) != -1;
-    bad |= ccbn_mod_exp_public(out, x, x, even, 2) != -1;
-    bad |= ccbn_mod_exp_public(out, x, x, one, 2) != -1;
-    bad |= ccbn_mod_exp(NULL, x, x, x, 2) != -1;
+    bad |= rsa_mod_exp(out, x, x, even, 2) != -1;
+    bad |= rsa_mod_exp(out, x, x, one, 2) != -1;
+    bad |= rsa_mod_exp(out, x, x, even, 0) != -1;
+    bad |= rsa_mod_exp(out, x, x, even, MAXW + 1) != -1;
+    bad |= mod_exp_public(out, x, x, even, 2) != -1;
+    bad |= mod_exp_public(out, x, x, one, 2) != -1;
+    bad |= rsa_mod_exp(NULL, x, x, x, 2) != -1;
     if (bad) {
         fprintf(stderr, "libcc_kext_rsa_diff: an unusable modulus was accepted\n");
     }

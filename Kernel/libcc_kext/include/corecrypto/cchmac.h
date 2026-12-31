@@ -9,8 +9,9 @@
  * does, and a kernel unit sizes its `cchmac_di_decl` block with those macros,
  * so this file must lay the bytes out the same way.
  *
- * `cchmac_ctx_decl` here has no VLA: every context is declared with room for
- * the widest digest, which is at least as large as the contract's exact size.
+ * `cchmac_ctx_decl` is as large as its two sizes ask for: CommonCrypto keeps one
+ * in the CCHmacContext of its callers. `cchmac_di_decl` is no VLA, unlike the
+ * contract's: it has room for the widest digest.
  */
 
 #ifndef _CORECRYPTO_CCHMAC_H_
@@ -29,14 +30,14 @@ typedef struct cchmac_ctx *cchmac_ctx_t;
 #define cchmac_di_size(_di_) cchmac_ctx_size((_di_)->state_size, (_di_)->block_size)
 
 /* Ours, not the contract's: the widest context the two macros above can ask
- * for, so a declaration is a fixed array rather than a VLA. */
+ * for, so that declaration is a fixed array rather than a VLA. */
 #define CCK_MAX_HMAC_CTX (cc_pad_align(CCK_MAX_CTX) + CCK_MAX_STATE)
 
 #define cchmac_ctx_decl(_state_size_, _block_size_, _name_)                                        \
-    cc_ctx_decl(struct cchmac_ctx, CCK_MAX_HMAC_CTX, _name_)
+    cc_ctx_decl_vla(struct cchmac_ctx, cchmac_ctx_size((_state_size_), (_block_size_)), _name_)
 #define cchmac_ctx_clear(_state_size_, _block_size_, _name_)                                       \
     cc_clear(cchmac_ctx_size((_state_size_), (_block_size_)), _name_)
-#define cchmac_di_decl(_di_, _name_) cchmac_ctx_decl((_di_)->state_size, (_di_)->block_size, _name_)
+#define cchmac_di_decl(_di_, _name_) cc_ctx_decl(struct cchmac_ctx, CCK_MAX_HMAC_CTX, _name_)
 #define cchmac_di_clear(_di_, _name_)                                                              \
     cchmac_ctx_clear((_di_)->state_size, (_di_)->block_size, _name_)
 

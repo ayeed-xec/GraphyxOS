@@ -36,8 +36,12 @@ struct apfs_volume_info {
     char name[256];
 };
 
+struct apfs_edit;
+
 struct apfs_volume {
     struct apfs_host *host;
+    struct apfs_host *contents; /* for what files hold: the host, or the device behind a cache */
+    struct apfs_edit *edit;     /* what makes the volume writable (edit.h), or NULL */
     uint32_t block_size;
     uint64_t block_count;
     uint64_t xid;
@@ -104,6 +108,12 @@ typedef int (*apfs_dir_entry_cb)(const uint8_t *name, uint32_t name_len,
 
 int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t fs_oid,
                      struct apfs_volume *vol);
+/* These blocks get other contents: nothing of the old ones is read from memory again. */
+void apfs_volume_forget(const struct apfs_volume *vol, uint64_t paddr, uint64_t count);
+/* An inode, or an attribute of it, has changed. */
+void apfs_volume_changed(const struct apfs_volume *vol, uint64_t ino);
+/* The volume is now read as this transaction leaves it. */
+void apfs_volume_advance(struct apfs_volume *vol, uint64_t xid);
 int apfs_volume_walk(const struct apfs_volume *vol,
                      int (*cb)(const struct apfs_volume_entry *e, void *arg), void *arg);
 int apfs_volume_lookup(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
