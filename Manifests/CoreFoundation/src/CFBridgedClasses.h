@@ -50,7 +50,31 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (CFStringRef)_copyDescription;
 @end
 
-@interface NSArray : NSObject
+/* The protocols that the collections and data adopt; Foundation's headers have them too. */
+struct _NSZone;
+
+typedef struct {
+    unsigned long state;
+    id *itemsPtr;
+    unsigned long *mutationsPtr;
+    unsigned long extra[5];
+} NSFastEnumerationState;
+
+@protocol NSCopying
+- (id)copyWithZone:(struct _NSZone *)zone;
+@end
+
+@protocol NSMutableCopying
+- (id)mutableCopyWithZone:(struct _NSZone *)zone;
+@end
+
+@protocol NSFastEnumeration
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state
+                                  objects:(id *)buffer
+                                    count:(NSUInteger)length;
+@end
+
+@interface NSArray : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 - (NSUInteger)count;
 - (id)objectAtIndex:(NSUInteger)index;
 - (void)getObjects:(id *)objects range:(NSRange)range;
@@ -66,14 +90,16 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)setObject:(id)object atIndex:(NSUInteger)index;
 @end
 
-@interface NSDictionary : NSObject
+@interface NSDictionary : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 - (NSUInteger)count;
 - (NSUInteger)countForKey:(id)key;
 - (NSUInteger)countForObject:(id)object;
 - (BOOL)containsKey:(id)key;
 - (BOOL)containsObject:(id)object;
 - (id)objectForKey:(id)key;
+- (BOOL)__getKey:(id *)actual forKey:(id)key;
 - (BOOL)__getValue:(id *)value forKey:(id)key;
+- (id)_cfMutableCopy;
 - (void)__apply:(void (*)(const void *, const void *, void *))applier context:(void *)context;
 - (void)enumerateKeysAndObjectsWithOptions:(NSUInteger)options
                                 usingBlock:(void (^)(id, id, BOOL *))block;
@@ -88,7 +114,7 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)replaceObject:(id)object forKey:(id)key;
 @end
 
-@interface NSSet : NSObject
+@interface NSSet : NSObject <NSCopying, NSMutableCopying, NSFastEnumeration>
 - (NSUInteger)count;
 - (NSUInteger)countForObject:(id)object;
 - (BOOL)containsObject:(id)object;
@@ -203,7 +229,7 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 - (void)removeCharactersInString:(NSString *)string;
 @end
 
-@interface NSData : NSObject
+@interface NSData : NSObject <NSCopying, NSMutableCopying>
 - (NSUInteger)length;
 - (const void *)bytes;
 - (void)getBytes:(void *)buffer range:(NSRange)range;
@@ -357,6 +383,28 @@ CF_EXPORT void _CFAutoreleasePoolPop(uintptr_t pool);
 /* The class of the objects of a type that has no class of its own. */
 __attribute__((visibility("hidden")))
 @interface __NSCFType : NSObject
+@end
+
+/* The classes of the collections and data that CoreFoundation's own functions make. */
+__attribute__((visibility("hidden")))
+@interface __NSCFArray : NSMutableArray
+@end
+
+__attribute__((visibility("hidden")))
+@interface __NSCFDictionary : NSMutableDictionary
+@end
+
+__attribute__((visibility("hidden")))
+@interface __NSCFSet : NSMutableSet
+@end
+
+__attribute__((visibility("hidden")))
+@interface __NSCFData : NSMutableData
+@end
+
+/* NSError is its superclass when there is a Foundation (ADR-500). */
+__attribute__((visibility("hidden")))
+@interface __NSCFError : NSObject
 @end
 
 @interface NSStream : NSObject

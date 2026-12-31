@@ -14,6 +14,9 @@ mkdir -p "$dir"
 library="$root/Kernel/libcc_kext"
 cc=${CC_AARCH64:-aarch64-linux-gnu-gcc}
 qemu=${QEMU_AARCH64:-qemu-aarch64}
+# Not plain max: QEMU 8.2.10 with 2048-bit SVE gives wrong AES from the portable
+# code, at some addresses only. Nothing here uses SVE.
+qemu_cpu=max,sve=off,sme=off
 static=-static
 if ! command -v "$cc" >/dev/null 2>&1 || ! command -v "$qemu" >/dev/null 2>&1; then
 	if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
@@ -44,7 +47,7 @@ while IFS= read -r line; do units+=("$line"); done < <(find "$library/src/digest
 	"$root/Tests/host/libcc_kext_arm64_sha3/check.c"
 
 if [ -n "$qemu" ]; then
-	"$qemu" -cpu max "$dir/check"
+	"$qemu" -cpu "$qemu_cpu" "$dir/check"
 else
 	"$dir/check"
 fi

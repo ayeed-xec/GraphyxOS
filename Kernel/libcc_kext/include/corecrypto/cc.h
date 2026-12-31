@@ -22,6 +22,13 @@
  * one declaration of the interface, in this directory.
  */
 
+#ifndef CC_MIN
+#define CC_MIN(_a_, _b_) ((_a_) < (_b_) ? (_a_) : (_b_))
+#endif
+#ifndef CC_MAX
+#define CC_MAX(_a_, _b_) ((_a_) > (_b_) ? (_a_) : (_b_))
+#endif
+
 #ifndef CC_ALIGNED
 #define CC_ALIGNED(x) __attribute__((aligned(x)))
 #endif
@@ -85,6 +92,11 @@
  * the host, use the plain name. */
 #ifndef CC_SPTR
 #define CC_SPTR(_sn_, _n_) _n_
+#endif
+
+/* A parameter an interface asks for and a function does not need. */
+#ifndef CC_UNUSED
+#define CC_UNUSED __attribute__((unused))
 #endif
 
 /* An enum whose constants keep the width of _type_: a name, then the constants.

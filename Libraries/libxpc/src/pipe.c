@@ -113,8 +113,8 @@ static int pipe_exchange(mach_port_t service, const struct xpc_serialized *reque
                          xpc_object_t *reply)
 {
     mach_port_t reply_port = mig_get_reply_port();
-    unsigned char *buffer = xpc_message_build(service, reply_port, MACH_MSG_TYPE_MAKE_SEND_ONCE,
-                                              request, XPC_RECEIVE_BUFFER);
+    unsigned char *buffer =
+        xpc_message_build(service, reply_port, MACH_PORT_NULL, request, XPC_RECEIVE_BUFFER);
     mach_msg_header_t *header = (mach_msg_header_t *)(void *)buffer;
     mach_msg_return_t kr;
     int error = 0;

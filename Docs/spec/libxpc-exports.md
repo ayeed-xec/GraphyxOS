@@ -20,10 +20,10 @@ Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
 listed Sources.
 
 The dylib's imports are all supplied by declared
-sibling libraries: the eight `LC_LOAD_DYLIB` entries are
+sibling libraries: the nine `LC_LOAD_DYLIB` entries are
 `libsystem_platform.dylib`, `libsystem_pthread.dylib`,
 `libsystem_malloc.dylib`, `libsystem_c.dylib`, `libsystem_kernel.dylib`,
-`libsystem_blocks.dylib`, `libdispatch.dylib` and `libcompiler_rt.dylib`
+`libsystem_blocks.dylib`, `libdispatch.dylib`, `libcompiler_rt.dylib` and `libdyld.dylib`
 (the same list on both targets). The internal helpers the sources share
 (`xpc_alloc`, `xpc_object_alloc`, `xpc_serialize` and so on) are compiled with
 hidden visibility and are not exported.

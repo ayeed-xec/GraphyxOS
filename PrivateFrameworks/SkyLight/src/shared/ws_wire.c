@@ -13,23 +13,25 @@
  * Header, 16 bytes:
  *   off size field
  *     0    4 magic (WS_WIRE_MAGIC, the bytes "WSV1")
- *     4    2 version (WS_WIRE_VERSION, 1)
+ *     4    2 version (WS_WIRE_VERSION, 3)
  *     6    2 type (enum ws_message_type)
  *     8    4 length of the whole message, header included
  *    12    4 serial
  *
  * Client messages:
  *
- * HELLO, type 1, 28 bytes:
+ * HELLO, type 1, 60 bytes:
  *    16    2 version_min
  *    18    2 version_max
  *    20    4 former_epoch
  *    24    4 former_client
+ *    28   32 former_token (all zero when former_epoch is 0)
  *
  * CREATE_WINDOW, type 2, 16 bytes: header alone.
  *
- * RESTORE_WINDOW, type 3, 20 bytes:
+ * RESTORE_WINDOW, type 3, 52 bytes:
  *    16    4 window (ws_window_id)
+ *    20   32 ticket
  *
  * COMMIT, type 4, 20 + 40 * count bytes:
  *    16    4 count (0..WS_WIRE_MAX_OPS)
@@ -102,11 +104,12 @@
  *
  * Server messages:
  *
- * WELCOME, type 0x100, 28 bytes:
+ * WELCOME, type 0x100, 60 bytes:
  *    16    2 version
  *    18    2 reserved = 0
  *    20    4 client (ws_client_id)
  *    24    4 epoch
+ *    28   32 token
  *
  * REPLY, type 0x101, 24 bytes:
  *    16    4 status (enum ws_status)
@@ -150,9 +153,8 @@
  *    16    4 window
  *    20    4 visible (0 or 1)
  *
- * SURFACE_RELEASED, type 0x105, 24 bytes:
+ * SURFACE_RELEASED, type 0x105, 20 bytes:
  *    16    4 surface
- *    20    4 commit_serial
  *
  * PRESENTED, type 0x106, 32 bytes:
  *    16    4 commit_serial
@@ -169,14 +171,17 @@
  *    40    4 refresh_mhz
  *
  * DISPLAYS_CHANGED, type 0x108, 16 bytes: header alone.
+ * WINDOW_CREATED, type 0x109, 52 bytes: 16 window, 20 ticket[32].
  *
  * Invalid and refused here: an unknown type, a cursor shape above WS_CURSOR_SURFACE, a
  * non-surface cursor with any field below shape not 0, a flag (all, active, visible,
  * on_screen, repeat) above 1, an unknown place, OUT with a relative, an unknown op kind,
  * an unknown event type, unknown modifier bits, an unknown reply status, a WELCOME
- * version other than 1, a HELLO with version_min above version_max, an ADD_SURFACE
+ * version other than WS_WIRE_VERSION, a HELLO with version_min above version_max, an ADD_SURFACE
  * with surface 0, any non-finite binary32 or binary64, a nonzero reserved or unused
- * byte, and any length other than the size above.
+ * byte, and any length other than the size above. A HELLO with former_epoch 0 and a
+ * former_token that is not all zero is refused, as is the reverse combination on the
+ * server's side of a WELCOME (ADR-401).
  */
 
 #define WS_OP_SIZE 40u
@@ -524,7 +529,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         uint16_t version_min;
         uint16_t version_max;
 
-        if (msg_len != 28u)
+        if (msg_len != 60u)
             return WS_ERR_INVALID;
         version_min = read_u16(p + 16);
         version_max = read_u16(p + 18);
@@ -534,6 +539,11 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         msg.u.hello.version_max = version_max;
         msg.u.hello.former_epoch = read_u32(p + 20);
         msg.u.hello.former_client = read_u32(p + 24);
+        memcpy(msg.u.hello.former_token, p + 28, WS_WIRE_TOKEN_SIZE);
+        // The pair goes together: no claim without a token, no token without a claim.
+        if ((msg.u.hello.former_epoch == 0) !=
+            all_zero(msg.u.hello.former_token, WS_WIRE_TOKEN_SIZE))
+            return WS_ERR_INVALID;
         break;
     }
     case WS_MSG_CREATE_WINDOW:
@@ -542,12 +552,18 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         if (msg_len != WS_WIRE_HEADER_SIZE)
             return WS_ERR_INVALID;
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         if (msg_len != 20u)
             return WS_ERR_INVALID;
         msg.u.window.window = read_u32(p + 16);
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        if (msg_len != 52u)
+            return WS_ERR_INVALID;
+        msg.u.ticket.window = read_u32(p + 16);
+        memcpy(msg.u.ticket.ticket, p + 20, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_COMMIT: {
         uint32_t count;
@@ -623,7 +639,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
             return WS_ERR_INVALID;
         break;
     case WS_MSG_WELCOME:
-        if (msg_len != 28u)
+        if (msg_len != 60u)
             return WS_ERR_INVALID;
         if (!all_zero(p + 18, 2))
             return WS_ERR_INVALID;
@@ -632,6 +648,7 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         msg.u.welcome.version = read_u16(p + 16);
         msg.u.welcome.client = read_u32(p + 20);
         msg.u.welcome.epoch = read_u32(p + 24);
+        memcpy(msg.u.welcome.token, p + 28, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_REPLY: {
         uint32_t status;
@@ -689,10 +706,9 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         break;
     }
     case WS_MSG_SURFACE_RELEASED:
-        if (msg_len != 24u)
+        if (msg_len != 20u)
             return WS_ERR_INVALID;
-        msg.u.released.surface = read_u32(p + 16);
-        msg.u.released.commit_serial = read_u32(p + 20);
+        msg.u.surface.surface = read_u32(p + 16);
         break;
     case WS_MSG_PRESENTED:
         if (msg_len != 32u)
@@ -731,17 +747,24 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_HELLO:
         if (message->u.hello.version_min > message->u.hello.version_max)
             return 0;
-        len = 28u;
+        // The pair goes together: no claim without a token, no token without a claim.
+        if ((message->u.hello.former_epoch == 0) !=
+            all_zero(message->u.hello.former_token, WS_WIRE_TOKEN_SIZE))
+            return 0;
+        len = 60u;
         break;
     case WS_MSG_CREATE_WINDOW:
     case WS_MSG_LIST_DISPLAYS:
     case WS_MSG_DISPLAYS_CHANGED:
         len = WS_WIRE_HEADER_SIZE;
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         len = 20u;
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        len = 52u;
         break;
     case WS_MSG_LIST_WINDOWS:
         if (message->u.list.all > 1u)
@@ -769,7 +792,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_WELCOME:
         if (message->u.welcome.version != WS_WIRE_VERSION)
             return 0;
-        len = 28u;
+        len = 60u;
         break;
     case WS_MSG_REPLY:
         if (message->u.reply.status > WS_ERR_OFFLINE)
@@ -794,7 +817,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         len = 24u;
         break;
     case WS_MSG_SURFACE_RELEASED:
-        len = 24u;
+        len = 20u;
         break;
     case WS_MSG_PRESENTED:
         len = 32u;
@@ -819,15 +842,20 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u16(p + 18, message->u.hello.version_max);
         write_u32(p + 20, message->u.hello.former_epoch);
         write_u32(p + 24, message->u.hello.former_client);
+        memcpy(p + 28, message->u.hello.former_token, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_CREATE_WINDOW:
     case WS_MSG_LIST_DISPLAYS:
     case WS_MSG_DISPLAYS_CHANGED:
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         write_u32(p + 16, message->u.window.window);
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        write_u32(p + 16, message->u.ticket.window);
+        memcpy(p + 20, message->u.ticket.ticket, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_LIST_WINDOWS:
         write_u32(p + 16, message->u.list.all);
@@ -856,6 +884,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u16(p + 18, 0);
         write_u32(p + 20, message->u.welcome.client);
         write_u32(p + 24, message->u.welcome.epoch);
+        memcpy(p + 28, message->u.welcome.token, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_REPLY:
         write_u32(p + 16, message->u.reply.status);
@@ -882,8 +911,7 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         write_u32(p + 20, message->u.visibility.visible);
         break;
     case WS_MSG_SURFACE_RELEASED:
-        write_u32(p + 16, message->u.released.surface);
-        write_u32(p + 20, message->u.released.commit_serial);
+        write_u32(p + 16, message->u.surface.surface);
         break;
     case WS_MSG_PRESENTED:
         write_u32(p + 16, message->u.presented.commit_serial);
@@ -903,6 +931,26 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         return 0;
     }
     return len;
+}
+
+size_t ws_wire_refuse_hello(const void *hello, size_t length, void *buffer, size_t capacity)
+{
+    const uint8_t *from = (const uint8_t *)hello;
+    struct ws_message reply;
+    size_t written;
+
+    if (from == NULL || length < WS_WIRE_HEADER_SIZE || read_u32(from) != WS_WIRE_MAGIC ||
+        read_u16(from + 4) == WS_WIRE_VERSION || read_u16(from + 6) != WS_MSG_HELLO ||
+        read_u32(from + 8) != length || read_u32(from + 12) == 0)
+        return 0;
+    memset(&reply, 0, sizeof(reply));
+    reply.type = WS_MSG_REPLY;
+    reply.serial = read_u32(from + 12);
+    reply.u.reply.status = WS_ERR_VERSION;
+    written = ws_wire_encode(&reply, buffer, capacity);
+    if (written != 0)
+        write_u16((uint8_t *)buffer + 4, read_u16(from + 4));
+    return written;
 }
 
 bool ws_wire_next_op(const struct ws_message *commit, size_t *offset, struct ws_op *out)

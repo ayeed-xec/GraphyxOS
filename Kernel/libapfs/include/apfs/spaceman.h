@@ -25,7 +25,6 @@ struct apfs_spaceman;
 #define APFS_SM_FLOOR_DIV 64u
 /* A pool block freed in transaction F is reusable from F + 2. */
 #define APFS_SM_POOL_HOLD 2u
-#define APFS_SM_LEAF_RECORDS 142u
 #define APFS_SM_QUEUE_NODES_MAX 512u
 #define APFS_SM_CLEAN_BITMAPS 256u
 
@@ -76,6 +75,18 @@ void apfs_spaceman_abort(struct apfs_spaceman *sm);
  * moving position comes first (probes.md B.4); past the end of the container it
  * moves to the longest hole of the chunk with the most free blocks. */
 int apfs_spaceman_alloc(struct apfs_spaceman *sm, uint64_t count, int data, uint64_t *paddr);
+/* Allocates up to `most` adjacent blocks for file content, for a caller that can do with less: at
+ * `near` when blocks are free there and it is not 0, else a run of the full length, else the
+ * longest hole of the chunk with the most free blocks. */
+int apfs_spaceman_alloc_some(struct apfs_spaceman *sm, uint64_t most, uint64_t near,
+                             uint64_t *paddr, uint64_t *count);
+/* Gives back main-queue entries before they are due, the oldest first, until this many blocks are
+ * free or none is left that may go. Those freed in the transaction before or in the open one
+ * stay: the newest two checkpoints can refer to them (ADR-219). */
+int apfs_spaceman_release(struct apfs_spaceman *sm, uint64_t blocks);
+/* The runs that the open transaction has freed, and how many runs the main queue can hold in the
+ * tree nodes that it may have. */
+void apfs_spaceman_runs(const struct apfs_spaceman *sm, uint64_t *freed, uint64_t *limit);
 /* Frees content blocks into the main queue under the open xid. Their bitmap
  * bits stay set until the xid is released. */
 int apfs_spaceman_free(struct apfs_spaceman *sm, uint64_t paddr, uint64_t count);
@@ -101,6 +112,10 @@ int apfs_spaceman_end(struct apfs_spaceman *sm, uint64_t *bitmap);
  * matches no checkpoint and can only be destroyed. */
 int apfs_spaceman_finish(struct apfs_spaceman *sm, uint64_t xid, uint64_t *next_oid, uint8_t **obj,
                          uint32_t *bytes);
+/* The blocks set aside for volumes, sm_fs_reserve_block_count, and how many of them their volumes
+ * have in use, sm_fs_reserve_alloc_count. The next finish writes what was set. */
+void apfs_spaceman_volume_reserve(const struct apfs_spaceman *sm, uint64_t *blocks, uint64_t *used);
+void apfs_spaceman_set_volume_reserve(struct apfs_spaceman *sm, uint64_t blocks, uint64_t used);
 /* The object id of a queue's tree in the last checkpoint, 0 when it has none. */
 uint64_t apfs_spaceman_queue_oid(const struct apfs_spaceman *sm, int pool);
 /* Restores a space manager from the spaceman_phys object read from a

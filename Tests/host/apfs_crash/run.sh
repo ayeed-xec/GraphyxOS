@@ -16,7 +16,8 @@ dir=$(cd "$dir" && pwd)
 suite=apfs_crash
 . "$root/Tests/host/apfs_core/suite.sh"
 
-sources=("$root/Tests/host/apfs_crash/crash.c" "$root/Tests/host/apfs_crash/inspect.c")
+sources=("$root/Tests/host/apfs_crash/crash.c" "$root/Tests/host/apfs_crash/inspect.c"
+	-I"$root/Commands/apfs_cmds/check" "$root/Commands/apfs_cmds/check"/*.c)
 build_crash() { compile crash -O2 "${sources[@]}"; }
 build_sanitized() { compile crash_sanitized "${sanitize[@]}" "${sources[@]}"; }
 together build_crash build_sanitized build_mkapfs

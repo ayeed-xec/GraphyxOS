@@ -30,6 +30,13 @@ on:
     workflows: [stage1-llvm]
     types: [completed]
 
+# A run takes hours. A newer push to a branch or a pull request makes the older run of the
+# same event useless, so that one is stopped and its runners are free. Each run on main
+# has a group of its own: every push there is checked to the end.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   actions: read
@@ -242,8 +249,13 @@ jobs:
             Tests/boot/smoke-apfs.sh
             Tests/boot/smoke-disk.sh
             Tests/boot/smoke-network.sh
+            Tests/boot/smoke-display.sh
+            for smoke in apfs disk network display launchd; do
+              BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
+            done
             Tests/boot/smoke-userland.sh
             SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
+            Tests/boot/smoke-xnu-arm64-cpus.sh
             Tests/boot/smoke-launchd.sh
             Tests/boot/smoke-objc.sh
             Tests/boot/smoke-arm64.sh

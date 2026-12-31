@@ -375,7 +375,8 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `key-256-rc4`, `key-512-rc4`, `key-5-rc2`, `key-128-rc2` and `key-17-aes`.
 - State: observed in `results/20261230T173430Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
-  The rows of `Docs/spec/commoncrypto.md` that wait for it are still to be settled.
+  The rows of `Docs/spec/commoncrypto.md` are settled for 26.3, and
+  `Tests/host/libcommonCrypto/run.sh` holds our library to the same lines.
 
 ### R17 launchd/services: bootstrap services, check-in and vproc in the user domain
 - Needed by: launchd L2 (Mach services and the bootstrap server, `Docs/spec/launchd.md`)
@@ -384,13 +385,43 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   "vproc: `swap_integer` and `switch_session`".
 - Probe: `Tests/probes/launchd-probe.sh`
 - Asks: `parent` (whether `bootstrap_parent` on the system bootstrap returns the same
-  port), `lookup-pid` (per-pid look-up error in the system domain), `register`
-  (non-root error), `checkin-once` (ordinary user checking in a system name), and
-  `lookup` around a `HideUntilCheckIn` job before check-in, after check-in and after
-  exit; `print` around a `ResetAtClose` job as the last look-up send right closes; the
-  check-in error of a child of a job that owns the name.
+  port), `lookup-pid` (per-pid look-up in the system domain, with and without the flag),
+  `register` (non-root error), `check-in` (an ordinary user and a system name), and
+  `HideUntilCheckIn` (a look-up before the check-in, after it, and after the job was
+  killed); `ResetAtClose` (what becomes of a client's old send right when the job is
+  killed, with the key and without); the check-in error of a child of a job that owns
+  the name. The parts before it: `launchctl` texts and exit statuses, the environment of
+  a job, `ThrottleInterval` and `ExitTimeOut`.
+- Run: with R26, in one command: `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
 - State: open. `run.sh` cannot run it: `Tests/probes/launchd-probe.sh` starts temporary jobs in
   the login session of the user, and nobody has done that yet.
+
+### R26 launchd/xpc: the XPC services of an application
+- Needed by: launchd L2b (`xpc_main`, service bundles, a domain for each client).
+- Spec: `Docs/spec/launchd.md`, "XPC services (L2b)"; ADR-257, ADR-259 to ADR-261.
+- Probe: `Tests/probes/launchd-probe.sh`, which builds `Probe.app` with its services
+  `org.graphyx.probe.*` in a temporary directory with the Mac's own clang.
+- Asks:
+  - `xpc-restart`: how soon a service that was killed, or exited, runs again for the next
+    message, twelve times in a row, and whether there is a throttle.
+  - `xpc-exit`: whether the client's exit ends its service with SIGTERM or SIGKILL, how soon,
+    and how soon when the service ignores SIGTERM.
+  - `xpc-lookup`: whether `bootstrap_look_up`, `xpc_connection_create_mach_service` and a
+    look-up with the client's pid find a private service, from the client and from another
+    process, and what `launchctl print pid/<client>` names.
+  - `xpc-sibling`: whether a service reaches the other services of the same application.
+  - `xpc-main`: what `xpc_main` prints in a program launchd did not start, and with which
+    signal it ends.
+  - `xpc-info`: environment, working directory, umask, session and process group of a service,
+    and the time of its first answer.
+  - `xpc-session`: the audit session with and without `JoinExistingSession`.
+  - `xpc-key`: whether an unknown key in `XPCService` matters.
+  - `xpc-identifier`: a bundle whose directory and `CFBundleIdentifier` differ, asked for by
+    either name.
+- Run: with R17, in one command, on a Mac, as your normal user and without `sudo`:
+  `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`. It needs the Command Line Tools,
+  takes up to ten minutes and removes all it made when it ends. Send `launchd-probe.txt`.
+- State: open.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
@@ -512,6 +543,41 @@ windows they open themselves, take no picture and ask for no permission.
   on x86_64; dragging the title bar of a frozen window; a real click on an inactive
   program's window; momentum after a flick; event taps and made-up input, which need a
   permission.
+
+### R40 foundation/collections: what F1b assumes about collections, data, index sets, index paths and CFError
+- Needed by: Foundation F1b (`Docs/spec/Foundation.md`, "F1b collections and data design";
+  ADR-329, ADR-490 to ADR-501).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/collections`
+- Asks: `class` (the class, those above it, its library and the size of its memory for each kind
+  of collection and data at the sizes where the class may change), `shared` (whether two empty
+  ones are one object), `literal` (the first words of constant arrays and dictionaries, no
+  addresses); `rule` (which of two equal keys or objects stays, objects of an ordered set that
+  are already in it, whether `-array`, `-set` and `-reversedOrderedSet` follow a change,
+  `valueForKey:`); `hash` and `data-hash`; `mutation` (which ways to enumerate notice a change);
+  `description` (each character that is or is not quoted, collections in collections, data and
+  index sets); `mistake` (name and text of the exception for nil, for an index, a range or a
+  capacity out of bounds, and for a subclass that implements nothing); `data`, `base64` and
+  `base64-lines`; `index-set`, `index-path` (which paths are tagged pointers),
+  `index-path-hash`, `counted-set`; `error` (a `CFErrorRef` as an `NSError`); `geometry`,
+  `geometry-text`, `geometry-align` and `geometry-divide` (the functions on rectangles and their
+  texts). A call that may crash runs in a child, and `signal=` says how it ended. It writes no
+  file.
+- State: open; no Mac result yet.
+
+### R50 commoncrypto/publickey: numbers, DH, EC and RSA of CommonCrypto where no published text answers
+- Needed by: `libcommonCrypto` Group C (ADR-350 to ADR-356).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/publickey`
+- Asks: `library-version`; `divide-by-zero`, `modulo-zero`, `power-even`, `power-zero`,
+  `power-one` (arithmetic with no answer, each in a child, since it may crash);
+  `number-text`, `number-random`; `dh-public`, `dh-peer`, `ec-components`, `ec-compact`
+  (whether leading zero bytes are kept, and which keys are refused); `rsa-exponent`,
+  `rsa-crypt`, `rsa-decrypt-padding`, `rsa-containers`, `rsa-from-data`, `rsa-generate`;
+  `checksum`. Keys are made for the run, and none is printed.
+- Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: open
 
 ### R60 foundation/uuid: how NSUUID is built, parsed, printed, hashed and subclassed
 - Needed by: Foundation F1c (`Docs/spec/Foundation.md`).
@@ -823,6 +889,72 @@ windows they open themselves, take no picture and ask for no permission.
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R90 windowserver/observe: a press held perfectly still for two seconds
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Input"; the design's
+  pacer and router budgets assume clicks are not drags that waited).
+- Spec: `Docs/spec/windowserver.md`, claim 41 (`pending-probe`, check
+  `windowserver/observe:hold-still`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person, `WS_INTERACTIVE=1`).
+- Asks: `event` lines for one press held still for two full seconds, then released
+  without moving: `clicks`, `age-ms`, whether any `moved` or `dragged` event arrives
+  while the press is still, and `hold-still done downs ups`.
+- State: pending-probe. Open points asks whether claim 41's zero comes from the
+  movement or from the time held; every press that moved was also held 284 ms or more.
+
+### R91 windowserver/observe: the pointer's picture
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Cursors": the
+  server draws the cursor for the whole screen).
+- Spec: `Docs/spec/windowserver.md`, cursor claims (`pending-probe`, check
+  `windowserver/observe:cursor`).
+- Probe: `Tests/probes/windowserver/observe` (no person needed for the arrow and
+  I-beam lines).
+- Asks: `cursor` lines: size, hotspot, checksum and frame count of the arrow, the
+  I-beam, and the cursor that is current over the probe's view. The image itself is
+  never saved; the checksum only tells two cursors apart.
+- State: pending-probe. Open points asks what is on the glass; this settles what the
+  server must be able to draw for a cursor and at what sizes (1x and 2x).
+
+### R92 windowserver/observe: menus and sheets
+- Needed by: S22 graphics and S25 AppKit, wave 4 (`Docs/design/WINDOWSERVER.md`,
+  "Window levels" and "Input"; WS-10 and WS-26 meet menus and sheets first).
+- Spec: `Docs/spec/windowserver.md`, level and key-window claims (`pending-probe`,
+  checks `windowserver/observe:menu`, `windowserver/observe:sheet`).
+- Probe: `Tests/probes/windowserver/observe` (menu needs a person; the sheet lines
+  alone run without one).
+- Asks: the level a tracking menu's window sits at, whether the program's
+  `sendEvent:` is called while the menu tracks (`tracking-ticks`), the sheet's level,
+  whether the sheet is the key window while up, and the code and timing of its end.
+- State: pending-probe. Open points asks how menus and sheets sit above the windows
+  of their own program.
+
+### R93 windowserver/observe: a key held while the active program changes
+- Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Input": what the
+  server owes a program whose key is still down when focus moves).
+- Spec: `Docs/spec/windowserver.md`, claim 44 and the key-release rules
+  (`pending-probe`, check `windowserver/observe:key-away`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person, `WS_INTERACTIVE=1`).
+- Asks: with A held across the moment another program becomes active: whether this
+  program's `key-up` arrives after `key-away`, its `age-ms`, and what flags events
+  come with. Settles which program the server gives a release to, and whether one
+  program can hold a key through another's whole active time.
+- State: pending-probe. Open points asks "keys pressed while a program is frozen
+  (claim 44)" and "which program becomes active when the active one ends".
+
+### R94 windowserver/observe: what a program can observe about secure keyboard entry
+- Needed by: S22 graphics (`Docs/design/WINDOWSERVER.md`, "Security": the server
+  decides what a program sees of another program's typing).
+- Spec: `Docs/spec/windowserver.md`, a new claim to write when the results come
+  (`pending-probe`, checks `windowserver/observe:secure`).
+- Probe: `Tests/probes/windowserver/observe` (needs a person only to type abc in the
+  probe's own field; `WS_INTERACTIVE=1`).
+- Asks: `secure-before`, `enabled`, `typed-length`, `secure-still`, `after` — the
+  public EnableSecureEventInput and IsSecureEventInputEnabled round trip, whether the
+  program that owns the field still receives its keys whole while secure input is on,
+  and which event permissions a program has without asking for any.
+- State: pending-probe. The design's Security section must say what the server hides
+  when a program turns secure input on; nothing in the spec says today what is
+  observable.
 
 ### R130 iokit/hid-events: which HID events there are and where their fields are
 - Needed by: IOHIDFamily (ADR-622). The release that macOS 26.5 is built from does not have

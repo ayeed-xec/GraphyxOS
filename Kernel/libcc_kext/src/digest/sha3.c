@@ -8,6 +8,7 @@
  */
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccmem.h>
 #include <corecrypto/ccsha3.h>
 
@@ -81,6 +82,8 @@ static const struct ccsha3_info sha3_224_info = {
             .output_size = 28,
             .state_size = CCSHA3_STATE_BYTES,
             .block_size = 144,
+            .oid_size = CCASN1_OID_SHA3_224_LEN,
+            .oid = (const unsigned char *)CCASN1_OID_SHA3_224,
             .compress = sha3_224_compress,
             .final = sha3_final_generic,
             .initial_state = sha3_initial_state,
@@ -95,6 +98,8 @@ static const struct ccsha3_info sha3_256_info = {
             .output_size = 32,
             .state_size = CCSHA3_STATE_BYTES,
             .block_size = 136,
+            .oid_size = CCASN1_OID_SHA3_256_LEN,
+            .oid = (const unsigned char *)CCASN1_OID_SHA3_256,
             .compress = sha3_256_compress,
             .final = sha3_final_generic,
             .initial_state = sha3_initial_state,
@@ -109,6 +114,8 @@ static const struct ccsha3_info sha3_384_info = {
             .output_size = 48,
             .state_size = CCSHA3_STATE_BYTES,
             .block_size = 104,
+            .oid_size = CCASN1_OID_SHA3_384_LEN,
+            .oid = (const unsigned char *)CCASN1_OID_SHA3_384,
             .compress = sha3_384_compress,
             .final = sha3_final_generic,
             .initial_state = sha3_initial_state,
@@ -123,6 +130,8 @@ static const struct ccsha3_info sha3_512_info = {
             .output_size = 64,
             .state_size = CCSHA3_STATE_BYTES,
             .block_size = 72,
+            .oid_size = CCASN1_OID_SHA3_512_LEN,
+            .oid = (const unsigned char *)CCASN1_OID_SHA3_512,
             .compress = sha3_512_compress,
             .final = sha3_final_generic,
             .initial_state = sha3_initial_state,

@@ -833,6 +833,11 @@ compare the leaves. Repeated: 1500 files, 93 splits. Confidence: high.
   records.
 - So full leaves alternate with ones that are filling up: 87, 11, 87, 52, 87, 14 …
   A leaf with one record is normal and must be accepted.
+- The next record that goes into a full leaf does not make another leaf: the last record
+  moves to the right neighbour while that has room. Worked out, not seen one by one: only
+  this rule gives both the row 87, 11, 87, 52, 87, 14 and the node counts of E.3. A model
+  of it with 1,500 names in random order gives 87, 28, 87, 37, 87, 21 and a mean of 63 per
+  leaf; a new leaf each time gives a mean below 6, and halves give no full leaves.
 - When the root splits, the root keeps its object id and both halves get new ones.
 
 ### E.2 Merges
@@ -1079,6 +1084,10 @@ Repeated: once each. Confidence: high.
 | value of 128 MiB + 1 | ENOSPC (28), on a 1 GiB volume with space left |
 
 - Setting `com.apple.FinderInfo` sets inode flag 0x100. It stayed set in the later copies.
+- **A file whose Finder information has the invisible bit (0x4000 in the flags at byte 8) is
+  shown with `UF_HIDDEN`**, though the inode's flags are 0. Seen with the image `plain-1` of
+  `Tests/host/apfs_files`: of its eight names with Finder information, macOS added the flag to
+  the one with the bit. The macOS part of that suite now asks for this case by itself.
 - A symlink's own attributes work with `XATTR_NOFOLLOW`, next to `com.apple.fs.symlink`
   (flags 0x6).
 - 200 attributes of 3000 bytes on one file were accepted.
@@ -1647,3 +1656,106 @@ string in the superblock), `Statistics`.
 - **Seals, firmlinks:** their bytes (A-7, K.10).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
   16 KiB steps of K.2 match its page size, and the speeds of N.
+
+## Q. newfs_apfs and fsck_apfs, on macOS 15
+
+Measured by `Tools/apfs/probe-tools.sh` in CI on **macOS 15.8.3 (24H241)**, not on 26.3; both tools
+are of version 2332.140.13.704.3. *high* unless noted.
+
+### Q.1 newfs_apfs
+
+- It prints nothing when it succeeds. A wrong use prints one line and its usage, and exits 64:
+  `missing argument`, `unknown option '-Z'`, `invalid value for '-b'` (512, 5000), the same for
+  `'-R'`, `unrecognized option 'bogus'` (`-o`), `quota must be larger than reserve`.
+- 66: `unable to open /missing: No such file or directory`, `<directory>: Is a directory`, and with
+  `-A` `<device> is not an APFS container`. 73: `unable to format volume inside <device>: No space
+  left on device`; block 0 is then still zero, so it is written last.
+- `-s`, `-q` and `-r` take bytes, also with a unit (`1g`). `-s` sets both the quota and the reserve.
+- Block 0 is a copy of the superblock of checkpoint 2, with an `nx_counters` value of its own.
+  `-C` leaves one checkpoint, xid 1.
+- `nx_newest_mounted_version` is 2332140013704003 in checkpoint 2, and `nx_ephemeral_info[0]` is
+  0x0000000400040001.
+- Containers of 1, 2, 3, 4, 5 and 8 MiB are all formatted, and the kernel mounts them.
+- Larger blocks: 64 MiB with `-b` 8192, 16384 and 65536 has 8 descriptor blocks, 52 data blocks and
+  a limit of one node for each free queue. With 8192 that rules out the 142 records of a leaf that
+  B.7 gives for 4096: a larger node has more.
+- A volume with a reserve counts what it has against it at once: `sm_fs_reserve_alloc_count` is 5 in
+  a new container. With 0 there `fsck_apfs` warns, and exits 0.
+- `-D` gives the volume the UUID `61706673-7575-6964-RRRR-766F6C756D00` ("apfsuuid", the role,
+  "volum"). `-D -R D` made the role 0x280, not the 0x40 that `diskutil` gives a Data volume (K.9);
+  the numbers of the other letters are not known yet.
+- `-o conformance` sets bit 0x2 of `apfs_readonly_compatible_features`, and the file-system tree has
+  one record more.
+
+### Q.2 fsck_apfs
+
+- 64 with the usage: no device, an unknown option, `-l` without `-n` or `-q` (`Missing required
+  option`), `-o` with `-n` or `-q` and `-y` with `-n` or `-l` (`Conflicting options`).
+- 66: `error: unable to access /missing: No such file or directory`.
+- `-f` and `-p`: `warning: option -f is not implemented, ignoring`, and it goes on.
+- A device without a container: a dump of block 0, `error: Device does not contain a valid APFS
+  container.`, `Container superblock is invalid.`, exit 8.
+- `-q` ends with `** QUICKCHECK ONLY; FILESYSTEM CLEAN` and 0, or `DIRTY` and 3. It does not read the
+  space manager or the trees of files.
+- `-s` adds a table after `Verifying allocated space.` with the blocks of the container, the space
+  manager, the object maps, the trees and the volumes.
+- Containers of 1, 2 and 3 MiB: `error: device /dev/rdisk6 failed to open with error: Result too
+  large`, exit 66, also for those of Apple's own `newfs_apfs`.
+- **Exit 0 does not mean that nothing is wrong.** Some damage is a `warning:` that a repair puts
+  right. The volume is then `found to be corrupt and needs to be repaired`, `** Performing deferred
+  repairs.` follows, the container `appears to be OK`, and the exit code is 0: a wrong name hash, a
+  stream or an extent that is counted more often than it is used, a mode without a type. A wrong
+  count of the main free queue is a warning for the container.
+- A link count that is too high is not noticed. The type of a directory record that no file can have
+  is a warning, and the volume `appears to be OK`.
+- `-g` prints `(S,"<format>",<number of arguments>)`, with `E` for what is invalid or corrupt, and
+  each argument on a line; `-x` prints one property list for each message, with the type, number,
+  format and arguments. Warnings and errors have type ERROR, number 0 and verbosity 1. The numbers are in
+  `Commands/apfs_cmds/check/message.c`.
+
+### Q.3 Where our tools differ on purpose
+
+- `newfs_apfs` refuses with 69 what it cannot make as macOS does: encryption, `-F`, `-D`,
+  `-o conformance`, and formatting one volume of a container again.
+- `fsck_apfs` repairs nothing: `-y` checks, and damage is `cannot be repaired`. It does not dump
+  block 0, and writes no log in `/var/log` unless `-E` names one.
+- It exits as Apple's does, 0 included, for damage that Apple's calls repairable, and says so in the
+  same words. It exits 8 where Apple's exits 0 for three kinds: a wrong link count (deleting one name
+  would lose the file, or keep it for ever), a directory record with another type than its file, and
+  an inode whose mode has no type, for which a repair can only guess.
+- When it had to go back to an older checkpoint it says which one was lost (A-2). The exit code is
+  Apple's.
+
+### Q.4 The third run: other block sizes and the letters of `-R`
+
+Same machine as Q.1. New containers, the checkpoint areas and the node limits of the two queues:
+
+| Block | Size | Descriptor | Data | Volumes | Pool queue | Main queue |
+|---|---|---|---|---|---|---|
+| 8192 | 128 MiB | 8 | 124 | 1 | 1 | 3 |
+| 8192 | 512 MiB | 8 | 304 | 1 | 1 | 8 |
+| 8192 | 2 GiB | 12 | 1268 | 4 | 1 | 57 |
+| 8192 | 5 GiB | 20 | 3148 | 10 | 1 | 143 |
+| 16384 | 256 MiB | 8 | 52 | 1 | 1 | 1 |
+| 16384 | 2 GiB | 8 | 1072 | 4 | 1 | 8 |
+| 16384 | 5 GiB | 12 | 2720 | 10 | 1 | 36 |
+| 65536 | 512 MiB | 8 | 52 | 1 | 1 | 1 |
+| 65536 | 2 GiB | 8 | 148 | 4 | 1 | 1 |
+| 65536 | 5 GiB | 8 | 988 | 10 | 1 | 3 |
+| 65536 | 20 GiB | 12 | 10292 | 40 | 1 | 9 |
+
+The node limits follow the number of blocks, not of bytes. One leaf counts for `(block - 112) / 28`
+records, a record of the main queue for 32 blocks, from 262144 blocks on for 16 and from 1048576 on
+for 8, a record of the pool queue for 8. That gives every row here and in B.7.
+
+- **The table of a B-tree node with keys and values of fixed size** has
+  `(block - 56) / (key + value + 4) * 4` bytes, rounded down to 8, in a root too: 448, 904, 1808 and
+  7272 for an object map with the four block sizes, and 576, 1160, 2328 and 9352 for a free queue.
+  Apple's `fsck_apfs` refused our 8192-byte container for a table of 896 bytes (`invalid
+  btn_table_space`), and took longer ones.
+- **The letters of `-R`** are not those of `diskutil`, and the case matters: `s` 0x1 (with feature
+  0x10), `r` 0x4, `v` 0x8, `b` 0x10, `i` 0x20, `d` 0x40, `p` 0xc0, `h` 0x140, `k` 0x180, `S` 0x1c0,
+  `D` 0x280. `a`, `e`, `n`, `o` and `u` are known but exit 73, `x` exits 77, and every other letter
+  exits 64. What those six need is open; ours refuses them with 69.
+- `newfs_apfs -A` on a container that is attached as a disk image fails with `unable to format volume
+  inside /dev/disk6: Result too large` and 73.

@@ -24,9 +24,10 @@
  * runs OpenSSL's signatures through this code.
  */
 
-#include <corecrypto/ccrsa.h>
-#include <corecrypto/ccrsa_sign.h>
+#include <corecrypto/ccmd5.h>
 #include <corecrypto/ccsha.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,13 +164,13 @@ static const char public_pem[] =
     "-----END PUBLIC KEY-----\n";
 
 static uint8_t modulus[CCRSA_MAX_MODULUS_BYTES];
-static uint8_t exponent[CCRSA_MAX_EXPONENT_BYTES];
+static uint8_t exponent[8];
 static uint8_t d[CCRSA_MAX_MODULUS_BYTES];
-static uint8_t p[CCRSA_MAX_PRIME_BYTES];
-static uint8_t q[CCRSA_MAX_PRIME_BYTES];
-static uint8_t dp[CCRSA_MAX_PRIME_BYTES];
-static uint8_t dq[CCRSA_MAX_PRIME_BYTES];
-static uint8_t qinv[CCRSA_MAX_PRIME_BYTES];
+static uint8_t p[(CCRSA_MAX_MODULUS_BYTES / 2)];
+static uint8_t q[(CCRSA_MAX_MODULUS_BYTES / 2)];
+static uint8_t dp[(CCRSA_MAX_MODULUS_BYTES / 2)];
+static uint8_t dq[(CCRSA_MAX_MODULUS_BYTES / 2)];
+static uint8_t qinv[(CCRSA_MAX_MODULUS_BYTES / 2)];
 static uint8_t msg_pkcs1[256];
 static uint8_t msg_pss[256];
 static uint8_t digest_pkcs1[64];
@@ -187,10 +188,9 @@ static size_t qinv_len;
 static size_t msg_pkcs1_len;
 static size_t msg_pss_len;
 
-static void fill_key(struct ccrsa_priv_key *key, int crt)
+static void fill_key(struct rsa_numbers *key, int crt)
 {
     memset(key, 0, sizeof(*key));
-    key->modulus_bits = 2048;
     key->modulus = modulus;
     key->modulus_len = modulus_len;
     key->exponent = exponent;
@@ -202,12 +202,6 @@ static void fill_key(struct ccrsa_priv_key *key, int crt)
         key->p_len = p_len;
         key->q = q;
         key->q_len = q_len;
-        key->dp = dp;
-        key->dp_len = dp_len;
-        key->dq = dq;
-        key->dq_len = dq_len;
-        key->qinv = qinv;
-        key->qinv_len = qinv_len;
     }
 }
 
@@ -252,28 +246,15 @@ static int openssl_has_rawin(void)
     return env != NULL && env[0] == '1';
 }
 
-/* Copies `in_len` big-endian bytes into the low end of `nwords` words. */
-static void to_words(const uint8_t *in, size_t in_len, uint32_t *out, size_t nwords)
+/* Whether a number of the key, as long as its primes, is this one. */
+static int is_number(struct rsa_private *key, const cc_unit *number, const uint8_t *want,
+                     size_t len)
 {
-    size_t padded = nwords * 4;
+    const cc_size n = cczp_n(ccrsa_ctx_private_zp(rsa_private_key(key)));
+    uint8_t have[CCRSA_MAX_MODULUS_BYTES];
 
-    for (size_t i = 0; i < nwords; i++) {
-        out[i] = 0;
-    }
-    for (size_t i = 0; i < in_len; i++) {
-        size_t idx = padded - in_len + i;
-        out[idx / 4] |= (uint32_t)in[i] << ((3 - (idx % 4)) * 8);
-    }
-}
-
-static void from_words(const uint32_t *in, size_t nwords, size_t out_len, uint8_t *out)
-{
-    size_t padded = nwords * 4;
-
-    for (size_t i = 0; i < out_len; i++) {
-        size_t idx = padded - out_len + i;
-        out[i] = (uint8_t)(in[idx / 4] >> ((3 - (idx % 4)) * 8));
-    }
+    ccn_write_uint(n, number, len, have);
+    return ccn_write_uint_size(n, number) <= len && memcmp(have, want, len) == 0;
 }
 
 int main(int argc, char **argv)
@@ -281,21 +262,20 @@ int main(int argc, char **argv)
     static const uint8_t digest_info_sha256[] = {0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60,
                                                  0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
                                                  0x01, 0x05, 0x00, 0x04, 0x20};
-    struct ccrsa_priv_ctx ctx;
-    struct ccrsa_priv_ctx plain;
-    struct ccrsa_pub_ctx pub;
-    struct ccrsa_priv_key key;
+    struct rsa_private ctx;
+    struct rsa_private plain;
+    struct rsa_private refused;
+    struct rsa_public pub;
+    struct rsa_numbers key;
+    uint8_t oversized[CCRSA_MAX_MODULUS_BYTES + 1];
     uint8_t sig[CCRSA_MAX_MODULUS_BYTES];
     uint8_t sig_plain[CCRSA_MAX_MODULUS_BYTES];
     uint8_t salt[CCRSA_MAX_MODULUS_BYTES];
     uint8_t recovered[CCRSA_MAX_MODULUS_BYTES];
     uint8_t expected_em[CCRSA_MAX_MODULUS_BYTES];
     uint8_t our_digest[64];
-    uint32_t n[CCRSA_MAX_MODULUS_WORDS];
-    uint32_t e[CCRSA_MAX_MODULUS_WORDS];
-    uint32_t s[CCRSA_MAX_MODULUS_WORDS];
-    uint32_t m[CCRSA_MAX_MODULUS_WORDS];
-    size_t nwords;
+    cc_unit block[ccn_nof(CCRSA_MAX_MODULUS_BITS)];
+    cc_size units;
     size_t ps_len;
     char cmd[1024];
     char workdir[128];
@@ -343,33 +323,45 @@ int main(int argc, char **argv)
                            msg_pkcs1_len == 60 && msg_pss_len == 59);
 
     fill_key(&key, 1);
-    ok("private context with CRT", ccrsa_priv_ctx_init(&ctx, &key) == 0 && ctx.has_crt == 1);
+    ok("private context from the primes", rsa_private_init(&ctx, &key) == 0);
+    ok("its CRT values are OpenSSL's",
+       is_number(&ctx, ccrsa_ctx_private_dp(rsa_private_key(&ctx)), dp, dp_len) &&
+           is_number(&ctx, ccrsa_ctx_private_dq(rsa_private_key(&ctx)), dq, dq_len) &&
+           is_number(&ctx, ccrsa_ctx_private_qinv(rsa_private_key(&ctx)), qinv, qinv_len));
     fill_key(&key, 0);
-    ok("private context without CRT", ccrsa_priv_ctx_init(&plain, &key) == 0 && plain.has_crt == 0);
+    ok("private context from d", rsa_private_init(&plain, &key) == 0);
 
-    fill_key(&key, 1);
-    ok("init rejects NULL ctx", ccrsa_priv_ctx_init(NULL, &key) == -1);
-    ok("init rejects NULL key", ccrsa_priv_ctx_init(&plain, NULL) == -1);
-    key.modulus_bits = 0;
-    ok("init rejects zero modulus bits", ccrsa_priv_ctx_init(&plain, &key) == -1);
-    fill_key(&key, 1);
-    key.modulus_bits = CCRSA_MAX_MODULUS_BITS + 8;
-    ok("init rejects oversized modulus", ccrsa_priv_ctx_init(&plain, &key) == -1);
-    fill_key(&key, 1);
+    ok("init rejects NULL ctx",
+       ccrsa_make_priv(NULL, exponent_len, exponent, p_len, p, q_len, q) != 0 &&
+           ccrsa_recover_priv(NULL, modulus_len, modulus, exponent_len, exponent, d_len, d, NULL) !=
+               0);
+    key.modulus_len = 0;
+    ok("init rejects zero modulus bits", rsa_private_init(&refused, &key) == -1);
+    fill_key(&key, 0);
+    memset(oversized, 0x01, sizeof(oversized));
+    key.modulus = oversized;
+    key.modulus_len = sizeof(oversized);
+    ok("init rejects oversized modulus", rsa_private_init(&refused, &key) == -1);
+    fill_key(&key, 0);
     key.modulus_len = modulus_len - 1;
-    ok("init rejects modulus length mismatch", ccrsa_priv_ctx_init(&plain, &key) == -1);
-    fill_key(&key, 1);
+    ok("init rejects modulus length mismatch", rsa_private_init(&refused, &key) == -1);
+    fill_key(&key, 0);
     key.d = NULL;
-    ok("init rejects missing d", ccrsa_priv_ctx_init(&plain, &key) == -1);
+    ok("init rejects missing d", rsa_private_init(&refused, &key) == -1);
+    fill_key(&key, 0);
+    d[100] ^= 0x10;
+    ok("init rejects a damaged d", rsa_private_init(&refused, &key) == -1);
+    d[100] ^= 0x10;
     fill_key(&key, 1);
     key.exponent_len = 0;
-    ok("init rejects empty exponent", ccrsa_priv_ctx_init(&plain, &key) == -1);
+    ok("init rejects empty exponent", rsa_private_init(&refused, &key) == -1);
     fill_key(&key, 1);
     key.q = NULL;
-    ok("init rejects partial CRT values", ccrsa_priv_ctx_init(&plain, &key) == -1);
+    ok("init rejects one prime", rsa_private_init(&refused, &key) == -1);
     fill_key(&key, 1);
-    key.p_len = CCRSA_MAX_PRIME_BYTES + 1;
-    ok("init rejects oversized prime", ccrsa_priv_ctx_init(&plain, &key) == -1);
+    key.p = oversized;
+    key.p_len = sizeof(oversized);
+    ok("init rejects oversized prime", rsa_private_init(&refused, &key) == -1);
 
     /* PKCS#1 v1.5: the library hashes must match the OpenSSL digests. */
     ccdigest(ccsha256_di(), msg_pkcs1_len, msg_pkcs1, our_digest);
@@ -377,21 +369,19 @@ int main(int argc, char **argv)
     ccdigest(ccsha256_di(), msg_pss_len, msg_pss, our_digest);
     ok("SHA-256 of the PSS message", memcmp(our_digest, digest_pss, 32) == 0);
 
-    ok("PKCS#1 sign",
-       ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, sig) == 0);
+    ok("PKCS#1 sign", rsa_sign_pkcs1(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, sig) == 0);
     ok("PKCS#1 signature matches OpenSSL byte for byte", memcmp(sig, sig_pkcs1, modulus_len) == 0);
     ok("PKCS#1 sign without CRT matches",
-       ccrsa_sign_pkcs1v15(&plain, ccsha256_di(), digest_pkcs1, modulus_len, sig_plain) == 0 &&
+       rsa_sign_pkcs1(&plain, ccsha256_di(), digest_pkcs1, modulus_len, sig_plain) == 0 &&
            memcmp(sig_plain, sig_pkcs1, modulus_len) == 0);
 
     /* RFC 8017 §9.2 EMSA-PKCS1-v1_5, recovered with the public exponent. */
-    ok("public context", ccrsa_pub_ctx_init(&pub, 2048, modulus, exponent, exponent_len) == 0);
-    nwords = (modulus_len + 3) / 4;
-    to_words(modulus, modulus_len, n, nwords);
-    to_words(exponent, exponent_len, e, nwords);
-    to_words(sig, modulus_len, s, nwords);
-    ok("public operation recovers the encoded message", ccbn_mod_exp(m, s, e, n, nwords) == 0);
-    from_words(m, nwords, modulus_len, recovered);
+    ok("public context", rsa_public_init(&pub, exponent_len, exponent, 256, modulus) == 0);
+    units = ccrsa_ctx_n(rsa_public_key(&pub));
+    (void)ccn_read_uint(units, block, modulus_len, sig);
+    ok("public operation recovers the encoded message",
+       ccrsa_pub_crypt(rsa_public_key(&pub), block, block) == 0);
+    ccn_write_uint(units, block, modulus_len, recovered);
     ps_len = modulus_len - sizeof(digest_info_sha256) - 32 - 3;
     expected_em[0] = 0x00;
     expected_em[1] = 0x01;
@@ -405,60 +395,68 @@ int main(int argc, char **argv)
        memcmp(recovered + 3 + ps_len, digest_info_sha256, sizeof(digest_info_sha256)) == 0);
 
     ok("verify the OpenSSL PKCS#1 signature",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig_pkcs1) == 0);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig_pkcs1) == 0);
     ok("verify our PKCS#1 signature",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig) == 0);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig) == 0);
     memcpy(sig_plain, sig_pkcs1, modulus_len);
     sig_plain[71] ^= 0x40;
     ok("flipped PKCS#1 signature rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig_plain) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig_plain) == -1);
     memcpy(sig_plain, digest_pkcs1, 32);
     sig_plain[0] ^= 0x01;
     ok("wrong PKCS#1 digest rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), sig_plain, modulus_len, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), sig_plain, modulus_len, sig_pkcs1) == -1);
     ok("PKCS#1 algorithm mismatch rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha1_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha1_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
     ok("PKCS#1 unsupported digest rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha384_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha384_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
     ok("PKCS#1 signature longer than the modulus rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len + 1, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len + 1, sig_pkcs1) == -1);
     ok("PKCS#1 short signature rejected",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len - 1, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len - 1, sig_pkcs1) == -1);
     ok("verify rejects NULL context",
-       ccrsa_verify_pkcs1v15(NULL, ccsha256_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(NULL, ccsha256_di(), digest_pkcs1, modulus_len, sig_pkcs1) == -1);
     ok("verify rejects NULL digest",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), NULL, modulus_len, sig_pkcs1) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), NULL, modulus_len, sig_pkcs1) == -1);
     ok("verify rejects NULL signature",
-       ccrsa_verify_pkcs1v15(&pub, ccsha256_di(), digest_pkcs1, modulus_len, NULL) == -1);
+       rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len, NULL) == -1);
 
     ok("sign rejects NULL context",
-       ccrsa_sign_pkcs1v15(NULL, ccsha256_di(), digest_pkcs1, modulus_len, sig) == -1);
+       rsa_sign_pkcs1(NULL, ccsha256_di(), digest_pkcs1, modulus_len, sig) == -1);
     ok("sign rejects NULL digest",
-       ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), NULL, modulus_len, sig) == -1);
+       rsa_sign_pkcs1(&ctx, ccsha256_di(), NULL, modulus_len, sig) == -1);
     ok("sign rejects NULL output",
-       ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, NULL) == -1);
+       rsa_sign_pkcs1(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, NULL) == -1);
     ok("sign rejects unsupported digest",
-       ccrsa_sign_pkcs1v15(&ctx, ccsha384_di(), digest_pkcs1, modulus_len, sig) == -1);
+       rsa_sign_pkcs1(&ctx, ccmd5_di(), digest_pkcs1, modulus_len, sig) == -1);
+    /* SHA-384 used to be one. digest_pkcs1 has room for it. */
+    ok("a SHA-384 signature verifies as that and nothing else",
+       rsa_sign_pkcs1(&ctx, ccsha384_di(), digest_pkcs1, modulus_len, sig) == 0 &&
+           rsa_verify_pkcs1(&pub, ccsha384_di(), digest_pkcs1, modulus_len, sig) == 0 &&
+           rsa_verify_pkcs1(&pub, ccsha256_di(), digest_pkcs1, modulus_len, sig) == -1);
     ok("sign rejects a signature length other than the modulus",
-       ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), digest_pkcs1, modulus_len - 1, sig) == -1);
+       rsa_sign_pkcs1(&ctx, ccsha256_di(), digest_pkcs1, modulus_len - 1, sig) == -1);
 
     /*
      * A CRT value with one wrong bit makes a signature that is right modulo one
      * prime only, which would give the other away: it may not come out.
      */
-    for (size_t part = 0; part < 6; part++) {
-        struct ccrsa_priv_ctx damaged = part < 5 ? ctx : plain;
-        uint8_t *const values[] = {damaged.p,  damaged.q,    damaged.dp,
-                                   damaged.dq, damaged.qinv, damaged.d};
-        static const char *const names[] = {"p", "q", "dp", "dq", "qinv", "d"};
+    for (size_t part = 0; part < 5; part++) {
+        struct rsa_private damaged = ctx;
+        const ccrsa_full_ctx_t fk = rsa_private_key(&damaged);
+        cc_unit *const values[] = {cczp_prime_writable(ccrsa_ctx_private_zp(fk)),
+                                   cczp_prime_writable(ccrsa_ctx_private_zq(fk)),
+                                   ccrsa_ctx_private_dp(fk), ccrsa_ctx_private_dq(fk),
+                                   ccrsa_ctx_private_qinv(fk)};
+        static const char *const names[] = {"p", "q", "dp", "dq", "qinv"};
         char what[64];
         uint32_t left = 0;
 
-        values[part][100] ^= 0x10;
+        values[part][3] ^= 0x10;
         memset(sig_plain, 0xff, modulus_len);
         snprintf(what, sizeof(what), "a damaged %s makes no signature", names[part]);
-        ok(what, ccrsa_sign_pkcs1v15(&damaged, ccsha256_di(), digest_pkcs1, modulus_len,
-                                     sig_plain) == -1);
+        ok(what,
+           rsa_sign_pkcs1(&damaged, ccsha256_di(), digest_pkcs1, modulus_len, sig_plain) == -1);
         for (size_t i = 0; i < modulus_len; i++) {
             left |= sig_plain[i];
         }
@@ -470,53 +468,58 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < 32; i++) {
         salt[i] = (uint8_t)(0xa0 + i);
     }
-    ok("PSS sign",
-       ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig) == 0);
+    ok("PSS sign", rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig) == 0);
     ok("PSS signature verifies with our code",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig) == 0);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig) == 0);
     ok("PSS sign without CRT matches",
-       ccrsa_sign_pss(&plain, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig_plain) == 0 &&
+       rsa_sign_pss(&plain, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig_plain) == 0 &&
            memcmp(sig_plain, sig, modulus_len) == 0);
     ok("PSS signature differs from PKCS#1 v1.5", memcmp(sig, sig_pkcs1, modulus_len) != 0);
 
     ok("verify the OpenSSL PSS signature",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == 0);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == 0);
     memcpy(sig_plain, sig_pss, modulus_len);
     sig_plain[199] ^= 0x80;
     ok("flipped PSS signature rejected",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_plain) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_plain) == -1);
     memcpy(sig_plain, digest_pss, 32);
     sig_plain[0] ^= 0x01;
     ok("wrong PSS digest rejected",
-       ccrsa_verify_pss(&pub, ccsha256_di(), sig_plain, 32, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), sig_plain, 32, modulus_len, sig_pss) == -1);
     ok("PSS algorithm mismatch rejected",
-       ccrsa_verify_pss(&pub, ccsha1_di(), digest_pss, 20, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha1_di(), digest_pss, 20, modulus_len, sig_pss) == -1);
     ok("PSS unsupported digest rejected",
-       ccrsa_verify_pss(&pub, ccsha384_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha384_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
     ok("PSS salt length mismatch rejected",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 31, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 31, modulus_len, sig_pss) == -1);
     ok("PSS signature longer than the modulus rejected",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len + 1, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len + 1, sig_pss) == -1);
     ok("PSS short signature rejected",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len - 1, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len - 1, sig_pss) == -1);
     ok("PSS verify rejects NULL context",
-       ccrsa_verify_pss(NULL, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(NULL, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
     ok("PSS verify rejects NULL digest",
-       ccrsa_verify_pss(&pub, ccsha256_di(), NULL, 32, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), NULL, 32, modulus_len, sig_pss) == -1);
     ok("PSS verify rejects NULL signature",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, NULL) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, NULL) == -1);
+    /* The salt need not be as long as the digest, but it is as long as it is. */
+    ok("PSS with a salt of 20 bytes",
+       rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 20, modulus_len, sig) == 0 &&
+           rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 20, modulus_len, sig) == 0 &&
+           rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig) == -1);
     memset(&pub, 0, sizeof(pub));
     ok("PSS verify rejects a zero modulus",
-       ccrsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
+       rsa_verify_pss(&pub, ccsha256_di(), digest_pss, 32, modulus_len, sig_pss) == -1);
 
     ok("PSS sign rejects NULL salt",
-       ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, NULL, 32, modulus_len, sig) == -1);
+       rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, NULL, 32, modulus_len, sig) == -1);
     ok("PSS sign rejects NULL output",
-       ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, NULL) == -1);
-    ok("PSS sign rejects a salt length other than the digest length",
-       ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 20, modulus_len, sig) == -1);
+       rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, NULL) == -1);
+    ok("PSS sign rejects a salt that does not fit",
+       rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, modulus_len - 33, modulus_len, sig) ==
+           -1);
     ok("PSS sign rejects a signature length other than the modulus",
-       ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len - 1, sig) == -1);
+       rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len - 1, sig) == -1);
 
     /* Hand the files to OpenSSL and take OpenSSL's signatures back. */
     files_ok |= write_file(dir, "pub.pem", public_pem, sizeof(public_pem) - 1);
@@ -524,12 +527,12 @@ int main(int argc, char **argv)
     files_ok |= write_file(dir, "msg_pss.bin", msg_pss, msg_pss_len);
     files_ok |= write_file(dir, "openssl_pkcs1.sig", sig_pkcs1, modulus_len);
     files_ok |= write_file(dir, "openssl_pss.sig", sig_pss, modulus_len);
-    (void)ccrsa_sign_pkcs1v15(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, sig);
+    (void)rsa_sign_pkcs1(&ctx, ccsha256_di(), digest_pkcs1, modulus_len, sig);
     files_ok |= write_file(dir, "ours_pkcs1.sig", sig, modulus_len);
     for (size_t i = 0; i < 32; i++) {
         salt[i] = (uint8_t)(0xa0 + i);
     }
-    (void)ccrsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig);
+    (void)rsa_sign_pss(&ctx, ccsha256_di(), digest_pss, salt, 32, modulus_len, sig);
     files_ok |= write_file(dir, "ours_pss.sig", sig, modulus_len);
     ok("wrote the OpenSSL interop files", files_ok == 0);
 

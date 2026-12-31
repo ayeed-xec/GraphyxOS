@@ -49,6 +49,78 @@ static uint64_t cells(const uint8_t *p, uint32_t count)
     return value;
 }
 
+static int prop_is(const struct fdt *fdt, int node, const char *name, const char *want)
+{
+    uint32_t len = 0, n = 0;
+    const uint8_t *p = fdt_prop(fdt, node, name, &len);
+    if (p == NULL)
+        return 0;
+    while (want[n] != '\0')
+        n++;
+    if (len != n + 1)
+        return 0;
+    for (uint32_t i = 0; i <= n; i++)
+        if (p[i] != (uint8_t)want[i])
+            return 0;
+    return 1;
+}
+
+static enum arm64_cpu_fault cpu_fault(const struct fdt *fdt, int node, uint64_t mpidr,
+                                      const struct arm64_platform *p)
+{
+    uint32_t len = 0;
+    if (fdt_prop(fdt, node, "status", &len) != NULL && !prop_is(fdt, node, "status", "okay") &&
+        !prop_is(fdt, node, "status", "ok"))
+        return ARM64_CPU_STATUS;
+    if ((mpidr & ~ARM64_CPU_AFFINITY) != 0)
+        return ARM64_CPU_RANGE;
+    for (uint32_t i = 0; i < p->cpu_count; i++)
+        if (p->cpus[i].fault == ARM64_CPU_OK && p->cpus[i].mpidr == mpidr)
+            return ARM64_CPU_DUPLICATE;
+    return ARM64_CPU_OK;
+}
+
+// The processors, by the Devicetree binding arm,cpus: reg is the affinity
+// fields of MPIDR_EL1, and enable-method how one that is off starts.
+static int cpus_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct arm64_platform *out)
+{
+    int cpus = fdt_path(fdt, "/cpus");
+    int boot_found = 0;
+
+    if (cpus < 0)
+        return ARM64_FDT_NO_CPU;
+    boot_mpidr &= ARM64_MPIDR_AFFINITY;
+    for (int node = fdt_child(fdt, cpus, "cpu@"); node >= 0;
+         node = fdt_next_child(fdt, cpus, node, "cpu@")) {
+        uint64_t mpidr = 0, unused = 0;
+        if (fdt_reg(fdt, node, 0, &mpidr, &unused) != 0)
+            return ARM64_FDT_NO_CPU;
+        out->cpu_nodes++;
+        int boot = mpidr == boot_mpidr && !boot_found;
+        if (out->cpu_count == ARM64_CPU_NODES) {
+            if (boot)
+                return ARM64_FDT_BOOT_CPU;
+            continue;
+        }
+        struct arm64_cpu *cpu = &out->cpus[out->cpu_count];
+        cpu->mpidr = mpidr;
+        cpu->fault = cpu_fault(fdt, node, mpidr, out);
+        if (boot) {
+            // It runs, so how it would start does not matter.
+            if (cpu->fault != ARM64_CPU_OK)
+                return ARM64_FDT_BOOT_CPU;
+            out->boot_cpu = out->cpu_count;
+            boot_found = 1;
+        }
+        else if (cpu->fault == ARM64_CPU_OK && !prop_is(fdt, node, "enable-method", "psci"))
+            cpu->fault = ARM64_CPU_METHOD;
+        out->cpu_count++;
+    }
+    if (out->cpu_nodes == 0)
+        return ARM64_FDT_NO_CPU;
+    return boot_found ? ARM64_FDT_OK : ARM64_FDT_BOOT_CPU;
+}
+
 // The PCI host bridge, by the Devicetree bindings pci-host-ecam-generic and
 // pci-msi. A machine without one is no error.
 static int pci_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
@@ -97,7 +169,7 @@ static int pci_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
     return 0;
 }
 
-int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
+int arm64_platform_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct arm64_platform *out)
 {
     uint32_t len = 0;
     for (uint32_t i = 0; i < sizeof(*out); i++)
@@ -127,21 +199,19 @@ int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out)
     if (first_intid(fdt, rtc, &out->rtc_intid) != 0)
         return ARM64_FDT_NO_INTERRUPT;
 
-    int cpus = fdt_path(fdt, "/cpus");
-    int cpu = cpus < 0 ? FDT_ERR : fdt_child(fdt, cpus, "cpu@");
-    uint64_t mpidr = 0, unused = 0;
-    if (cpu < 0 || fdt_reg(fdt, cpu, 0, &mpidr, &unused) != 0)
-        return ARM64_FDT_NO_CPU;
-    out->mpidr = (uint32_t)mpidr;
-    if (fdt_child_count(fdt, cpus, "cpu@") != 1)
-        return ARM64_FDT_SMP;
+    int err = cpus_from_fdt(fdt, boot_mpidr, out);
+    if (err != ARM64_FDT_OK)
+        return err;
 
     int pmu = fdt_compatible(fdt, -1, "arm,armv8-pmuv3");
     if (pmu < 0 || first_intid(fdt, pmu, &out->pmu_intid) != 0 || out->pmu_intid < 16 ||
         out->pmu_intid >= 32)
         return ARM64_FDT_NO_PMU;
 
-    int psci = fdt_path(fdt, "/psci");
+    // The function numbers are fixed since PSCI 0.2; before it the tree has them.
+    int psci = fdt_compatible(fdt, -1, "arm,psci-0.2");
+    if (psci < 0)
+        psci = fdt_compatible(fdt, -1, "arm,psci-1.0");
     const uint8_t *method = psci < 0 ? NULL : fdt_prop(fdt, psci, "method", &len);
     if (method == NULL)
         return ARM64_FDT_NO_PSCI;
@@ -202,6 +272,62 @@ static int interrupts(struct device_tree *dt, int node, const uint32_t *cells, u
     return dt_prop(dt, node, "interrupts", cells, count * 4u);
 }
 
+// /cpus/cpu<id> (machine_routines.c ml_parse_cpu_topology, pe_identify_machine.c).
+static int cpu_node(struct device_tree *dt, int cpus, const struct arm64_platform *p,
+                    const struct arm64_cpu *cpu, uint32_t id, uint32_t cntfrq)
+{
+    char name[] = "cpu\0\0";
+    int bad = 0;
+
+    name[3] = (char)('0' + (id < 10 ? id : id / 10));
+    if (id >= 10)
+        name[4] = (char)('0' + id % 10);
+    int node = dt_node(dt, cpus, name);
+    if (node < 0)
+        return -1;
+    bad |= dt_string(dt, node, "device_type", "cpu");
+    bad |= dt_string(dt, node, "compatible", "arm,armv8");
+    bad |= dt_string(dt, node, "state", cpu == &p->cpus[p->boot_cpu] ? "running" : "waiting");
+    bad |= dt_u32(dt, node, "reg", (uint32_t)cpu->mpidr);
+    bad |= dt_u32(dt, node, "cpu-id", id);
+    bad |= dt_u32(dt, node, "timebase-frequency", cntfrq);
+    bad |= phandle(dt, node, ADT_PHANDLE_CPU(id));
+    const uint32_t irqs[3] = {ADT_PRIVATE_INTERRUPT(id, ADT_SGI_IPI),
+                              ADT_PRIVATE_INTERRUPT(id, p->pmu_intid),
+                              ADT_PRIVATE_INTERRUPT(id, ADT_SGI_DEFERRED)};
+    bad |= interrupts(dt, node, irqs, 3);
+    return bad;
+}
+
+// xnu's own limits for a lock, a masked interrupt and a debugger's answer are counts of
+// timer ticks at the 24 MHz of Apple's machines. This board has another clock, at
+// which the same count is another time, so the tree gives the times (ADR-580). They
+// are in picoseconds, and xnu turns them into its ticks.
+static int machine_timeouts(struct device_tree *dt, int root)
+{
+    static const struct {
+        const char *name;
+        uint64_t ticks; // xnu's default, at 24 MHz
+    } limits[] = {
+        {"lock", 6000000},                   // osfmk/arm64/machine_routines.c
+        {"ticket-lock", 3000000},            //
+        {"lock-panic", 0xc00000},            // osfmk/arm/locks_arm.c
+        {"debug-ack", 240000},               // osfmk/arm/model_dep.c
+        {"interrupt-masked", 0xd0000},       // osfmk/arm/arm_init.c
+        {"interrupt-masked-b", 0xd0000},     // the same, read again after bsd_init
+        {"sshot-interrupt-masked", 0xf9999}, //
+        {"dtrace-spin-threshold", 12},       // osfmk/kern/locks.c
+    };
+    int node = dt_node(dt, root, "machine-timeouts");
+    int bad = 0;
+
+    if (node < 0)
+        return -1;
+    for (uint32_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++)
+        bad |= dt_u64(dt, node, limits[i].name, limits[i].ticks * 1000000 / 24);
+    return bad;
+}
+
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled)
 {
@@ -227,22 +353,16 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     // locked: DTrace SDT then stays restricted instead of patching text.
     bad |= dt_u32(dt, chosen, "kernel-ctrr-to-be-enabled", 1);
 
-    // /cpus/cpu0 (machine_routines.c ml_parse_cpu_topology, pe_identify_machine.c).
     int cpus = dt_node(dt, root, "cpus");
-    int cpu = cpus < 0 ? -1 : dt_node(dt, cpus, "cpu0");
-    if (cpu < 0)
+    if (cpus < 0)
         return -1;
     bad |= dt_u32(dt, cpus, "#address-cells", 1);
     bad |= dt_u32(dt, cpus, "#size-cells", 0);
-    bad |= dt_string(dt, cpu, "device_type", "cpu");
-    bad |= dt_string(dt, cpu, "compatible", "arm,armv8");
-    bad |= dt_string(dt, cpu, "state", "running");
-    bad |= dt_u32(dt, cpu, "reg", p->mpidr);
-    bad |= dt_u32(dt, cpu, "cpu-id", 0);
-    bad |= dt_u32(dt, cpu, "timebase-frequency", cntfrq);
-    bad |= phandle(dt, cpu, ADT_PHANDLE_CPU0);
-    const uint32_t cpu_irqs[3] = {ADT_SGI_IPI, p->pmu_intid, ADT_SGI_DEFERRED};
-    bad |= interrupts(dt, cpu, cpu_irqs, 3);
+    uint32_t id = 0;
+    for (uint32_t i = 0; i < p->cpu_count; i++)
+        if (p->cpus[i].fault == ARM64_CPU_OK)
+            bad |= cpu_node(dt, cpus, p, &p->cpus[i], id++, cntfrq);
+    bad |= machine_timeouts(dt, root);
 
     // /arm-io: ranges is {child base, parent base, size} in 64-bit words, and
     // pexpert takes the second as the SoC base (pe_identify_machine.c).
@@ -316,4 +436,14 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
         return -1;
     bad |= dt_string(dt, product, "product-name", "VIRTBOARD");
     return bad ? -1 : 0;
+}
+
+int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base)
+{
+    const uint64_t reg[2] = {base, ADT_PANIC_LOG_SIZE};
+    int node = dt_node(dt, root, "pram");
+
+    if (node < 0 || dt_prop(dt, node, "reg", reg, sizeof(reg)) != 0)
+        return -1;
+    return dt_u32(dt, chosen, "embedded-panic-log-size", ADT_PANIC_LOG_SIZE);
 }

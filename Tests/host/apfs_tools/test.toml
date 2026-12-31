@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# newfs_apfs and fsck_apfs: the containers that the first makes, what the second says of good and
+# of damaged ones, and on macOS the same from Apple's tools, line by line.
+name   = "apfs_tools"
+kind   = "script"
+run    = "bash run.sh"
+expect = "apfs_tools: all checks passed"

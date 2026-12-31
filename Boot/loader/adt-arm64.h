@@ -27,9 +27,9 @@ enum arm64_fdt_error {
     ARM64_FDT_NO_PSCI = 6,
     ARM64_FDT_NO_RTC = 7,
     ARM64_FDT_SOC_RANGE = 8,
-    // More than one cpu@ node: the VIRTBOARD board brings up the boot CPU only
-    // (no secondary start, GIC CPU interface on one CPU, no CPU_OFF).
-    ARM64_FDT_SMP = 9,
+    // The processor the loader runs on is not among the cpu@ nodes, or not one
+    // the board can hold.
+    ARM64_FDT_BOOT_CPU = 9,
     // A device the tree describes without an interrupt.
     ARM64_FDT_NO_INTERRUPT = 10,
     // A PCI host bridge whose node does not read.
@@ -42,6 +42,35 @@ enum arm64_fdt_error {
 // (osfmk/prng/prng_random.c BOOTLOADER_ENTROPY_REQUEST_SIZE) and panics on fewer.
 #define ADT_SEED_LENGTH 256u
 
+// The affinity fields of MPIDR_EL1.
+#define ARM64_MPIDR_AFFINITY 0xff00ffffffull
+// What the VIRTBOARD board of xnu holds (ADR-571, ADR-573): Aff1 0 and 1, and
+// the 16 processors of each that one SGI can name.
+#define ARM64_CPU_MAX 32u
+#define ARM64_CPU_AFFINITY 0x10full
+
+// Why a processor is left out of the tree; ARM64_CPU_OK when it is not.
+enum arm64_cpu_fault {
+    ARM64_CPU_OK = 0,
+    ARM64_CPU_STATUS,    // its node is not "okay"
+    ARM64_CPU_METHOD,    // it does not start through PSCI
+    ARM64_CPU_RANGE,     // its affinity is not one the board holds
+    ARM64_CPU_DUPLICATE, // another node has its affinity
+    ARM64_CPU_REFUSED,   // CPU_ON returned an error
+    ARM64_CPU_SILENT,    // it did not run, or did not go off again
+    ARM64_CPU_LEVEL,     // it starts above EL1
+    ARM64_CPU_NO_PROBE,  // there is no memory to test it with
+};
+
+struct arm64_cpu {
+    uint64_t mpidr; // affinity fields only
+    enum arm64_cpu_fault fault;
+    int32_t psci_error; // with ARM64_CPU_REFUSED
+};
+
+// The nodes looked at. QEMU's machine can have 512, which the board cannot.
+#define ARM64_CPU_NODES 64u
+
 struct arm64_platform {
     uint64_t ram_base, ram_size;
     uint64_t soc_base, soc_size; // the /arm-io window, below RAM
@@ -49,7 +78,10 @@ struct arm64_platform {
     uint64_t its, its_size; // size 0: the GIC translates no message interrupts
     uint64_t uart, uart_size;
     uint64_t rtc, rtc_size;
-    uint32_t mpidr;
+    struct arm64_cpu cpus[ARM64_CPU_NODES]; // in the order of the FDT
+    uint32_t cpu_count;                     // of cpus
+    uint32_t cpu_nodes;                     // in the FDT, which may be more
+    uint32_t boot_cpu;                      // the one the loader runs on, in cpus
     uint32_t uart_intid, rtc_intid, pmu_intid;
     char psci_method[8];
     char model[64];
@@ -61,20 +93,25 @@ struct arm64_platform {
 // GIC INTIDs from an FDT "interrupts" triple <type number flags>.
 uint32_t arm64_intid(uint32_t type, uint32_t number);
 
-int arm64_platform_from_fdt(const struct fdt *fdt, struct arm64_platform *out);
+// boot_mpidr is the MPIDR_EL1 of the processor the loader runs on.
+int arm64_platform_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct arm64_platform *out);
 
 // The phandles the tree gives the nodes other nodes name.
 #define ADT_PHANDLE_GIC 1u
 #define ADT_PHANDLE_UART 2u
-#define ADT_PHANDLE_CPU0 3u
 #define ADT_PHANDLE_RTC 4u
 #define ADT_PHANDLE_ARM_IO 5u
 #define ADT_PHANDLE_PSCI 6u
+#define ADT_PHANDLE_CPU(id) (16u + (id))
 
 // The CPU nub's interrupt specifiers, one cell each (2.9 step 3): SGI 0 is the
-// immediate IPI, the PMU's PPI the PMI, SGI 1 the deferred IPI.
+// immediate IPI, the PMU's PPI the PMI, SGI 1 the deferred IPI. An INTID below
+// 32 is another interrupt on each processor, and has a number for each (ADR-574);
+// GICv3.kext knows the same rule.
 #define ADT_SGI_IPI 0u
 #define ADT_SGI_DEFERRED 1u
+#define ADT_PRIVATE_BASE 1024u
+#define ADT_PRIVATE_INTERRUPT(id, intid) (ADT_PRIVATE_BASE + 32u * (id) + (intid))
 
 struct adt_arm64 {
     int chosen;
@@ -83,11 +120,20 @@ struct adt_arm64 {
 
 /*
  * Adds the VIRTBOARD nodes to `dt`, whose root and /chosen exist: the root's
- * identity, /chosen's RAM range, seed and debug flag, /cpus/cpu0, /arm-io and
+ * identity, /chosen's RAM range, seed and debug flag, /cpus with a cpuN for each
+ * processor that has no fault, /arm-io and
  * its gic, uart0, rtc and psci, /defaults and /product. `cntfrq` is
  * CNTFRQ_EL0. Returns 0, or -1 when the tree storage is full.
  */
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled);
+
+// What iBoot sets aside for the text of a panic (PE_init_panicheader's comment
+// in pexpert/arm/pe_init.c gives this size).
+#define ADT_PANIC_LOG_SIZE 0x80000u
+
+// Names the memory arm64 xnu writes a panic to: /pram and
+// /chosen/embedded-panic-log-size. Returns 0, or -1 when the storage is full.
+int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base);
 
 #endif

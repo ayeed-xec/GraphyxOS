@@ -50,8 +50,7 @@ const FRAMEWORKS: [Framework; 6] = [
     Framework {
         name: "foundation",
         title: "Foundation",
-        // Nothing supplies headers until the Objective-C rewrite (ADR-161).
-        supply: None,
+        supply: Some("Foundation"),
     },
     Framework {
         name: "appkit",
@@ -87,6 +86,17 @@ const FRAMEWORKS: [Framework; 6] = [
 struct Supply {
     counts: BTreeMap<String, u64>,
     names: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Supply {
+    /// Adds what a header declares. A category is an `@interface` too, and adds no class.
+    fn add(&mut self, text: &str) {
+        for (kind, name) in declarations(text) {
+            let names = self.names.entry(kind.to_string()).or_default();
+            names.insert(name);
+            self.counts.insert(kind.to_string(), names.len() as u64);
+        }
+    }
 }
 
 /// What a stored snapshot says, read back for `--check`.
@@ -485,14 +495,7 @@ fn measure(tree: &Path, framework: &Framework) -> Result<Supply, String> {
             let bytes =
                 fs::read(&file).map_err(|e| format!("error: E-PARITY: {}: {e}", file.display()))?;
             let text = String::from_utf8_lossy(&bytes);
-            for (kind, name) in declarations(&text) {
-                *supply.counts.entry(kind.to_string()).or_insert(0) += 1;
-                supply
-                    .names
-                    .entry(kind.to_string())
-                    .or_default()
-                    .insert(name);
-            }
+            supply.add(&text);
         }
     }
     for kind in SUPPLY_KINDS {
@@ -723,4 +726,18 @@ fn sdk_headers(root: &Path, depth: usize) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_category_adds_no_class() {
+        let mut supply = Supply::default();
+        supply.add("@interface NSArray : NSObject\n@end\n@interface NSArray (More)\n@end\n");
+        supply.add("@interface NSArray (Other)\n@end\n@interface NSSet : NSObject\n@end\n");
+        assert_eq!(supply.counts.get("class"), Some(&2));
+        assert_eq!(supply.counts.get("protocol"), None);
+    }
 }

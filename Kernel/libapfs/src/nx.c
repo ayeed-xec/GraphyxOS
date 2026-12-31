@@ -172,7 +172,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
             uint8_t *obuf = objbuf;
             int rc;
 
-            if (emsize == 0 || emsize % block_size != 0)
+            if (emsize == 0 || emsize % block_size != 0 || emsize / block_size > nx->xp_data_blocks)
                 return APFS_ERR_CORRUPT;
             if (emsize > NX_MAX_SPACEMAN_BYTES)
                 return APFS_ERR_UNSUPPORTED;
@@ -227,6 +227,11 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
 {
+    return apfs_nx_open_before(host, 0, nx);
+}
+
+int apfs_nx_open_before(struct apfs_host *host, uint64_t before, struct apfs_nx *nx)
+{
     uint8_t *buf;
     uint8_t *objbuf;
     uint8_t *mapbuf;
@@ -238,6 +243,7 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
     uint32_t data_blocks;
     uint32_t type;
     uint64_t *ring;
+    uint32_t refused = 0;
     uint32_t i;
     int err;
     int rc;
@@ -364,6 +370,10 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
             apfs_le32(objbuf + offsetof(struct apfs_nx_superblock, nx_block_size)) != block_size)
             continue;
         ring[i] = apfs_le64(objbuf + 16);
+        if (before != 0 && ring[i] >= before) {
+            ring[i] = 0;
+            refused++;
+        }
     }
     err = APFS_ERR_CORRUPT;
     for (nx->fallbacks = 0; nx->fallbacks <= NX_MAX_FALLBACKS; nx->fallbacks++) {
@@ -385,6 +395,7 @@ int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx)
             nx->unread = 1;
         ring[best] = 0;
     }
+    nx->fallbacks += refused;
     host->free(ring, (size_t)desc_blocks * sizeof(*ring));
     host->free(mapbuf, block_size);
     host->free(objbuf, block_size);

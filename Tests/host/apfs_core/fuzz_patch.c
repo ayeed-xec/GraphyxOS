@@ -4,14 +4,17 @@
  * Fuzzing behind the checksums. The input is a list of patches to a sound image, which APFS_IMAGE
  * names; every patched object gets a good checksum again, so that the values themselves reach the
  * code. The reader walks the first volume, then a writer opens the container, changes it, commits
- * and opens it again. Whatever the patches say, nothing may crash, hang or leak, and a container
- * that takes a commit has to open afterwards.
+ * and opens it again. Then the volume is opened for writing and its files are changed. Whatever the
+ * patches say, nothing may crash, hang or leak, and a container that takes a commit has to open
+ * afterwards.
  *
  * A patch is 8 bytes: object (2), offset (2), length less one (1, up to 4 values), 3 bytes used
  * as the value, repeated.
  */
 
 #include <apfs/apfs.h>
+#include <apfs/edit.h>
+#include <apfs/hash.h>
 #include <apfs/txn.h>
 
 #include <stdio.h>
@@ -157,6 +160,131 @@ static int write_container(struct apfs_host *host)
     return rc;
 }
 
+/* ---- the operations on files ---- */
+
+struct first {
+    uint64_t file; /* a file, and a directory, that the volume has */
+    uint64_t dir;
+    uint8_t name[2][256];
+    uint32_t len[2];
+    uint32_t n;
+};
+
+static int first_entry(const uint8_t *name, uint32_t len, const struct apfs_drec *d, void *arg)
+{
+    struct first *f = arg;
+
+    if ((d->flags & 15u) == 4)
+        f->dir = d->file_id;
+    else
+        f->file = d->file_id;
+    if (f->n < 2 && len <= sizeof(f->name[0])) {
+        memcpy(f->name[f->n], name, len);
+        f->len[f->n++] = len;
+    }
+    return f->n == 2 && f->file != 0 && f->dir != 0;
+}
+
+/* The error of an operation is of no interest, only that all of them come back. */
+static void change_files(struct apfs_container *c, struct apfs_volume *vol, uint32_t seed)
+{
+    static uint8_t data[5 * BLOCK];
+    struct apfs_new_file file = {.mode = 0100644, .time = 5};
+    struct apfs_file_change change = {.set = 0xff, .bsd_flags = 0x20, .mode = 0600};
+    struct apfs_expansion state = {0};
+    struct first f = {.file = 0};
+    struct apfs_space space;
+    uint64_t made = 0;
+    uint64_t left = 0;
+    uint64_t ino = 0;
+    size_t done;
+    uint32_t i;
+
+    (void)apfs_volume_finish_truncations(vol);
+    for (i = 0; i < 4 && apfs_volume_next_hidden(vol, ino, &ino) == APFS_ERR_OK; i++)
+        (void)apfs_volume_reap(vol, ino);
+    (void)apfs_volume_listdir(vol, 2, first_entry, &f);
+    for (i = 0; i < 24; i++) {
+        const uint64_t at = (uint64_t)(seed >> 8 & 63u) * 1000u;
+        const uint64_t target = (seed & 64u) != 0 && made != 0 ? made : f.file;
+        const uint64_t dir = (seed & 128u) != 0 && f.dir != 0 ? f.dir : 2;
+        char name[16];
+        const size_t len = (size_t)snprintf(name, sizeof(name), "new%u", i);
+        int rc = APFS_ERR_OK;
+
+        switch (seed % 16u) {
+        case 0:
+            rc = apfs_volume_make(vol, dir, name, len, &file, &made);
+            break;
+        case 1:
+            rc = apfs_volume_link(vol, target, dir, name, len, 6);
+            break;
+        case 2:
+            rc = apfs_volume_unlink(vol, 2, f.name[0], f.len[0], (seed >> 9) & 1, 7, &left);
+            break;
+        case 3:
+            rc = apfs_volume_rmdir(vol, 2, f.name[1], f.len[1], 0, 7, &left);
+            break;
+        case 4:
+            rc = apfs_volume_rename(vol, 2, f.name[0], f.len[0], dir, name, len, 0, 0, 8, &left);
+            break;
+        case 5:
+            rc = apfs_volume_rename(vol, 2, f.name[0], f.len[0], 2, f.name[1], f.len[1],
+                                    seed >> 9 & 1u, 0, 8, &left);
+            break;
+        case 6:
+        case 7:
+            rc = apfs_volume_write(vol, target, at, data, seed >> 16 & 0x3fffu, 9, &done);
+            break;
+        case 8:
+            rc = apfs_volume_truncate(vol, target, at, 9);
+            break;
+        case 9:
+            rc = apfs_volume_punch(vol, target, at / 1000u * BLOCK, 3 * BLOCK);
+            break;
+        case 10:
+            rc = apfs_volume_preallocate(vol, target, at + 1u, 0);
+            break;
+        case 11:
+            rc = apfs_volume_setattr(vol, target, &change);
+            break;
+        case 12:
+            rc = apfs_volume_setxattr(vol, target, "org.example", 11, data, seed >> 16 & 0x3fffu, 0,
+                                      10);
+            break;
+        case 13:
+            rc = apfs_volume_removexattr(vol, target, "com.apple.ResourceFork", 22, 10);
+            break;
+        case 14:
+            rc = apfs_volume_write_fork(vol, target, at, data, 5000, 10);
+            break;
+        default:
+            rc = apfs_volume_expand(vol, target, &state, 11);
+            break;
+        }
+        if (rc == APFS_ERR_AGAIN || (seed >> 12 & 7u) == 0)
+            (void)apfs_container_commit(c);
+        (void)apfs_volume_space(vol, &space);
+        seed = seed * 1103515245u + 12345u;
+        seed ^= seed >> 13;
+    }
+}
+
+static void write_volume(struct apfs_host *host, uint32_t seed)
+{
+    const struct apfs_open_options options = {.cache_blocks = 64, .name = "fuzz"};
+    struct apfs_container *c = NULL;
+    struct apfs_volume vol;
+
+    if (apfs_container_open(host, &options, &c) != APFS_ERR_OK)
+        return;
+    if (apfs_volume_attach(c, apfs_container_nx(c)->fs_oid[0], &vol) == APFS_ERR_OK) {
+        change_files(c, &vol, seed);
+        (void)apfs_volume_detach(&vol, 12);
+    }
+    apfs_container_close(c);
+}
+
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
     const char *path = getenv("APFS_IMAGE");
@@ -191,6 +319,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+    const uint32_t seed = size != 0 ? apfs_crc32c(data, size) : 0;
     struct apfs_host host;
     uint32_t i;
 
@@ -221,6 +350,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             abort();
         apfs_writer_close(w);
     }
+    write_volume(&host, seed);
     if (g_live != 0)
         abort();
     for (i = 0; i < g_ncopies; i++)
@@ -230,14 +360,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 
 #ifdef APFS_FUZZ_STANDALONE
-/* Without libFuzzer: random patches. */
+/* Without libFuzzer: random patches, [rounds] of them from [seed] on. */
 int main(int argc, char **argv)
 {
-    uint64_t seed = 88172645463325252u;
-    uint32_t i;
+    const long rounds = argc > 1 ? strtol(argv[1], NULL, 10) : 2000;
+    uint64_t seed = 88172645463325252u + (argc > 2 ? strtoull(argv[2], NULL, 10) << 20 : 0);
+    long i;
 
     LLVMFuzzerInitialize(&argc, &argv);
-    for (i = 0; i < 2000; i++) {
+    for (i = 0; i < rounds; i++) {
         uint8_t patch[32];
         size_t k;
 
@@ -247,7 +378,7 @@ int main(int argc, char **argv)
             seed ^= seed << 17;
             patch[k] = (uint8_t)(seed >> 32);
         }
-        LLVMFuzzerTestOneInput(patch, (i % 4u + 1u) * 8u);
+        LLVMFuzzerTestOneInput(patch, (size_t)(i % 4 + 1) * 8u);
     }
     return 0;
 }

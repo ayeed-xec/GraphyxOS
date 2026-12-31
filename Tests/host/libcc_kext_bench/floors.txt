@@ -6,6 +6,9 @@
 # it), floor, then the bench row's name to the end of the line.
 #
 # x86_64: 85% of what the hosted runner measured in run 49833867728.
+# RSA, EC and DH: 85% of the lower of two jobs of commit ccafe2aa, 163588094656 and
+# 163588223416, whose machines are not alike: P-256 is 1.5 times faster against
+# OpenSSL's on one than on the other.
 # arm64: from two runs on an Apple M3 Pro against OpenSSL 3.6.4; the bench step
 # runs on the x86_64 job only, so these are for a local run.
 
@@ -20,6 +23,35 @@ x86_64 0.87 HMAC-SHA256
 x86_64 0.73 AES-128-ECB blockwise
 x86_64 0.57 AES-256-ECB blockwise
 x86_64 0.87 AES-128-CBC 1 MiB
+
+x86_64 0.27 RSA-2048 sign
+x86_64 0.79 RSA-2048 verify
+x86_64 0.28 RSA-3072 sign
+x86_64 0.84 RSA-3072 verify
+x86_64 0.27 RSA-4096 sign
+x86_64 0.85 RSA-4096 verify
+x86_64 0.73 P-192 generate
+x86_64 0.69 P-192 sign
+x86_64 0.38 P-192 verify
+x86_64 0.72 P-192 agree
+x86_64 0.05 P-224 generate
+x86_64 0.08 P-224 sign
+x86_64 0.11 P-224 verify
+x86_64 0.14 P-224 agree
+x86_64 0.25 P-256 generate
+x86_64 0.40 P-256 sign
+x86_64 0.37 P-256 verify
+x86_64 0.37 P-256 agree
+x86_64 6.12 P-384 generate
+x86_64 4.84 P-384 sign
+x86_64 1.40 P-384 verify
+x86_64 2.09 P-384 agree
+x86_64 1.36 P-521 generate
+x86_64 1.29 P-521 sign
+x86_64 0.94 P-521 verify
+x86_64 0.84 P-521 agree
+x86_64 0.77 DH group 5 generate
+x86_64 0.73 DH group 5 agree
 
 arm64 0.85 SHA-256
 arm64 0.85 SHA-512

@@ -10,9 +10,6 @@
 #include "ACPICPUInterruptController.h"
 #include "ACPIPlatformExpert.h"
 
-extern "C" kern_return_t ml_processor_register(cpu_id_t cpu_id, uint32_t lapic_id,
-                                               processor_t *processor_out, boolean_t boot_cpu,
-                                               boolean_t start);
 extern "C" boolean_t ml_set_interrupts_enabled(boolean_t enable);
 
 #define super IOCPU
@@ -22,7 +19,6 @@ bool ACPICPU::start(IOService *provider)
 {
     OSData *reg;
     const uint8_t *b;
-    kern_return_t kr;
 
     if (!super::start(provider))
         return false;
@@ -41,11 +37,6 @@ bool ACPICPU::start(IOService *provider)
         ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | (uint32_t)b[3];
     _bootCPU = provider->getProperty("boot-cpu") != NULL;
 
-    kr = ml_processor_register((cpu_id_t)this, _apicID, &machProcessor, _bootCPU, FALSE);
-    if (kr != KERN_SUCCESS) {
-        IOLog("ACPICPU: CPU apic %u register failed (%d)\n", _apicID, kr);
-        return false;
-    }
     setCPUState(kIOCPUStateUninitalized);
     _pe->cpuRegistered(this);
     return true;

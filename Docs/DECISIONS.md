@@ -5257,6 +5257,89 @@ because it verifies the checkpoint's own objects and not the trees. macOS reads 
 file-system tree at mount and goes back a checkpoint if one is bad (probes D.2). That belongs to
 the mount (P4).
 
+### ADR-216 — APFS writes metadata through a cache of its own
+
+**Accepted (2026-12-30).** Every metadata block passes through `Kernel/libapfs/src/cache.c`, a
+`struct apfs_host` in front of the device's. A written block waits in memory, and `barrier` writes
+all that wait before it asks the device for one.
+
+- The write core hands over each changed node at once, about twenty for a new file, and most
+  of them again for the next one. A transaction now writes each block once, in the order of the
+  addresses.
+- It is a layer below the library, not a change to it: the order of a commit (ADR-211) and its proof by
+  the crash suite (ADR-215) stay as they are, because they are stated in barriers.
+- xnu's buffer cache could do some of this with delayed writes. But it may write a block at any time
+  in any order and drops the error, and its size is that of the whole system. The host tests could not
+  run it either.
+- All reads and writes of the container's metadata take this way, so there is one copy of a block.
+
+### ADR-217 — An APFS operation looks first, then changes, and is never taken back
+
+**Accepted (2026-12-30).** An operation checks everything that can refuse it, and reserves its
+space, before it changes a record. An error after that marks the transaction, which then cannot be
+committed (ADR-214), and the container stops as in ADR-212.
+
+- What is left to fail is a broken disk, damage, or no memory. A roll-back of one operation would
+  run only then, and need the same disk and memory.
+- The volume becomes read-only and says so once. Reading goes on; the disk holds the last checkpoint.
+  macOS panics in some of these cases; a file system must not take the machine with it.
+
+### ADR-218 — One lock for an APFS container's structures, and a gate for the commit
+
+**Accepted (2026-12-30).** `container.core` serialises libapfs (ADR-374 extended to writing). A file
+has a read-write lock for its size and block map; `container.gate` keeps a commit from passing
+contents that are on their way. The order is file, gate, core
+([read-write.md](design/apfs/read-write.md), section 4).
+
+- Operations on names take only `core`. Without locks on directories there is no order between them
+  to get wrong, and the check for a loop in a rename holds while the tree is changed.
+- An operation under `core` works in memory. Reading and writing contents does not take it once the
+  blocks are known.
+- *Open.* A commit holds `core` while it waits for the disk. To let operations go on into the next
+  transaction, a commit would need its own copy of the changed blocks. This is measured before it is
+  built.
+
+### ADR-219 — APFS allocates contents when they are written out, and commits them after they arrive
+
+**Accepted (2026-12-30).** `write` reserves the number of blocks and gives `ENOSPC` when they are not
+there. The blocks are chosen when the pages go out. A checkpoint waits for the contents of all
+blocks that it is the first to refer to, and the size it holds does not pass them.
+
+- A file written in pieces gets one extent; a short-lived one costs no write.
+- After a power cut no file shows what was in its blocks before. An append that was not synced shows
+  the old size, as on macOS (probes C.1).
+
+### ADR-220 — What fsync promises on APFS
+
+**Accepted (2026-12-30).** As macOS (probes C.1): `fsync` writes the contents of the file and makes no
+checkpoint; `F_BARRIERFSYNC`, `F_FULLFSYNC`, `fsync_volume_np` and `sync` write one, or none when nothing
+changed. A program that must find a new file after a power cut uses `F_FULLFSYNC`, as Apple's manual
+page says. A stronger `fsync` would cost every program that relies on the fast one.
+
+- Our commit always waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC` here.
+- A transaction that nobody syncs is committed after 5 s; macOS took 1 to 22 s.
+
+### ADR-221 — APFS keeps space back so that deleting always works
+
+**Accepted (2026-12-30).** Contents may not take the last blocks of a container, new names may take half
+of those, and removing may take all. Blocks in the free queue are released early when nothing else is
+left, but never those that the newest two checkpoints can reach (probes D.3).
+
+- On macOS deleting always worked on a full volume, and the amount held back followed no rule that
+  we could find (probes B.5). The amounts are ours.
+
+### ADR-222 — One checker for APFS, and a lost checkpoint is reported
+
+**Accepted (2026-12-30).** `Commands/apfs_cmds/check` is a library used by `fsck_apfs` and the tests. Its
+options, text and exit codes are those of Apple's tool where the manual page or a measurement gives
+them.
+
+- Apple's tool can go back to an older checkpoint and exit 0 (probes D.1). Ours keeps the exit code, for
+  programs that read it, and adds a line that names the lost checkpoint and the one that was checked.
+- `Tests/host/apfs_crash/inspect.c` shares no code with the checker or the library, and judges both.
+- We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
+  its own tools: an image must not claim to come from Apple's.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through
@@ -5776,6 +5859,66 @@ changes no state. Every other `swap_integer` key or direction and every
 performing the action. A later phase that implements a key replaces that error
 with the action and its test.
 
+### ADR-257 — A client's private services live in a domain keyed by pid and pid version
+
+**Accepted.** The first look-up of a bundled XPC service creates a domain for the calling
+process. Its key is the pid and the pid version of the kernel's audit token, so a pid that is
+used again never reaches the domain of the process before it. launchd watches the client with a
+process event on a kqueue of its own; the domain, its names and its services end with the client.
+Only the client itself can look a private name up. A privileged look-up never sees private names.
+
+*Alternatives.* A bootstrap port for each client would make the port the key, but a port can be
+sent to another process and then the domain with it. Waiting for the client's rights to die says
+when it dropped a right, not when it ended.
+
+### ADR-258 — launchd opens no file for a client; xpcproxy checks the bundle
+
+**Accepted.** libxpc in the client finds the bundle and names its path. launchd notes the path and
+passes it to `xpcproxy`, which takes on the client's rights, checks that the bundle belongs to the
+client's program or to a framework of the system, and reads the `Info.plist`. A wrong path or name
+costs the client its own service and nobody else anything.
+
+What was checked is executed by path, because xnu starts programs by path only. So the check covers
+every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
+may be able to rename one. A bundle in a directory that any user can write is refused.
+A client that changed its ids may be a set-user-ID or set-group-ID program that a user linked into
+a bundle of their own, so for it everything has to belong to root.
+
+xpcproxy runs with the client's rights, so the client's user can stop it, and it then keeps the
+descriptor with which it reports to launchd. No more than 16 programs of one user are being set up at
+a time; the next ones wait, and only for that user. A deadline would also end a job that rightly
+waits for a FIFO.
+
+*Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
+every user, into process 1. Believing what the client says about the bundle would let any program
+run the service of another one, with whatever rights that service has later.
+
+### ADR-259 — One instance for each client; keys that need other domains are refused
+
+**Accepted.** `ServiceType` `Application` is supported. `User` and `System` name one instance for
+many clients. Running one for each client instead would break what such a service promises, so the
+bundle is refused with a log line until the domain for it exists.
+
+### ADR-260 — An XPC service may start five times in one ThrottleInterval
+
+**Accepted.** A job of a property list starts once in `ThrottleInterval`, as `launchd.plist(5)`
+says. An XPC service crashes because of what one client sent, and that client's next message should
+not wait ten seconds, so the first five starts in an interval are immediate. The number is ours;
+the probe R26 measures what macOS does.
+
+### ADR-261 — `xpc_main` finds its name in XPC_SERVICE_NAME and never runs unnamed
+
+**Accepted.** launchd sets `XPC_SERVICE_NAME` for every job. `xpc_main` checks that name in and
+aborts with a message when there is none or launchd refuses it. An anonymous listener, which it
+made before, can never have a peer: the program would run for ever and serve nobody.
+
+### ADR-262 — launchd's indexes and timers live inside the objects
+
+**Accepted.** With a domain for each client there can be thousands of names, and process 1 may not
+walk them for each event. Names, ports, processes and services are in hash tables and deadlines in
+a pairing heap, all with their nodes inside the objects. Entering one allocates nothing and cannot
+fail; a table that cannot grow has longer chains until it can.
+
 ### ADR-273 — Components are built with `-Os` unless they say otherwise
 
 **Accepted (2026-12-29).**
@@ -5950,7 +6093,7 @@ processor, because xnu completes its set-up in the call for the last.
 ### ADR-367 — Processors start in xnu's order, before its data is read-only
 
 **Accepted (2026-12-29).** Two rules of xnu are not checked by it, and breaking
-either stops a machine with more than one processor.
+either stops a machine with more than one processor. A third gives programs wrong numbers.
 
 - The boot processor is started first: xnu's idle threads and the wait for the
   others assume that it is booted. The driver starts it, then the others by APIC id,
@@ -5963,6 +6106,10 @@ either stops a machine with more than one processor.
   `machine_lockdown()` wait until the last one is registered and started. If a
   processor's driver does not start, the platform driver says every ten seconds how
   many are missing.
+- The platform driver registers all processors before it announces their number: xnu then
+  writes how many are registered into the commpage. While each processor's driver
+  registered its own, the commpage said 1 and libdispatch used memory behind its heap on
+  every other processor (corrected 2026-12-30).
 
 *Alternatives considered.* Announcing the number later, in the driver alone. It was
 tried: xnu refuses to start a processor before it has the number, and when the
@@ -6082,15 +6229,138 @@ merge, so the two differ on a correct system.
 
 ### ADR-379 — arm64 SMP is designed here, implemented in the next PR
 
-**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
-DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
-`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
-for each registered CPU with the entry point and context id xnu passes, and
-logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
-its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
-`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
-x86_64. Implementation and the second pull request follow review of the
-x86_64 PR.
+**Superseded by ADR-570 (2026-12-30).** The sketch named classes that arm64 does not have,
+left a refused processor to the kext, which is too late, and missed that each processor
+enables its own group 1. `Docs/design/w2d/design-smp-arm64.md` section 1 lists the differences.
+
+### ADR-570 — arm64 SMP: the loader names the processors, xnu starts them, the board powers them
+
+**Accepted (2026-12-30).** xnu's `AppleARMSMP.cpp` and `ml_parse_cpu_topology` already hold the
+whole start for Apple's machines: they read `/cpus`, register every processor, bring up the
+boot processor and then the others. Ours supplies what Apple's closed parts do: the loader
+describes the processors (iBoot), `VirtBoardPMGR` powers them (the `IOPMGR`), and `GICv3`
+carries the interprocessor interrupts (the AIC). xnu's machine-independent code does not change.
+The design is `Docs/design/w2d/design-smp-arm64.md`.
+
+*Alternatives considered.* Starting processors from our platform expert: it would repeat
+`cpu_boot_thread` and race it.
+
+### ADR-571 — The device tree holds the MPIDR, and only processors xnu can hold
+
+**Accepted (2026-12-30).** `/cpus/cpuN` has the affinity bits in `reg`, which is no index, and N
+in `cpu-id`. The running one is the one whose `MPIDR_EL1` the loader reads. A processor is left
+out, with a line in the log, when Aff3 or Aff2 is not zero, Aff1 is above 1, Aff0 is above 15,
+the affinity is there already, or its `enable-method` is not `psci`. xnu only asserts these
+limits, and a RELEASE kernel would write past its arrays.
+
+*Alternatives considered.* The first `cpu@` as the boot processor: the FDT does not promise
+that. Aff0 above 15 with the range selector of `ICC_SGI1R_EL1`: optional in the GIC, and
+no machine here can test it.
+
+### ADR-572 — The loader starts each processor once before it names it
+
+**Accepted (2026-12-30).** This answers ADR-365 for arm64. xnu cannot leave out a processor it
+has counted: it panics when one does not come. On Apple's machines the tree has only
+processors that work. So the loader calls `CPU_ON` for each of the others with a stub that
+reports its exception level and calls `CPU_OFF`, waits two seconds in all for the report and for
+`AFFINITY_INFO` to say OFF, and leaves out the refused, the silent and those that do not start at
+EL1. Each is logged. The page of the stub stays reserved in memory xnu never uses, for one that
+wakes up late.
+
+What is not covered: a processor that answers the loader and fails under the kernel still
+ends in xnu's panic, which names it. ADR-365 stays open for x86_64, whose loader has no such
+call.
+
+*Alternatives considered.* Logging the refusal in `enableCPUCore`: xnu panics some seconds
+later. A state in the scheduler for a processor that failed: a large change to
+machine-independent code, for a case that Apple's machines do not have. Trusting the FDT:
+`CPU_ON` is allowed to refuse.
+
+### ADR-573 — VIRTBOARD has two clusters of 16
+
+**Accepted (2026-12-30).** The board header defines `HAS_CLUSTER`, and `MAX_CPU_CLUSTERS` is 2.
+Without it `start.s` compares only Aff0, and processor `0x100` would run on the stack of
+processor 0. QEMU's machine numbers 16 processors in a cluster, so two make the 32 of `MAX_CPUS`.
+
+*Alternatives considered.* Refusing Aff1 above 0: 16 processors would be the limit, on a
+kernel built for 32.
+
+### ADR-574 — A private interrupt has a number for each processor
+
+**Accepted (2026-12-30).** Every cpu node names the same SGIs, and `IOInterruptController` takes one
+handler for a vector; xnu panics when a second registration fails. The loader writes
+`1024 + 32 * cpu-id + INTID` for an INTID below 32, and `GICv3` keeps a bank of 32 vectors for each
+processor. Apple's controller also gives each processor's interprocessor interrupt its own number.
+
+*Alternatives considered.* `vectorCanBeShared` for private interrupts: the shared handler
+would call each registered source on every processor, and disabling one would count for all.
+
+### ADR-575 — Each processor enables group 1, and an acknowledge is a barrier
+
+**Accepted (2026-12-30).** `ICC_IGRPEN1_EL1` belongs to one processor. `GICv3` sets it on each from
+xnu's `CPU_BOOTED` event, which comes on the new processor before its first interrupt.
+`DSB SY` and `ISB` follow the read of `ICC_IAR1_EL1`: without them a handler can read memory before
+the interrupt is acknowledged, and an interprocessor interrupt sent in between is lost.
+
+*Alternatives considered.* A change to `pe_fiq.c`: group 1 is the driver's, and xnu needs no
+patch for it.
+
+### ADR-576 — A PSCI result is 32 bits
+
+**Accepted (2026-12-30).** `virtboard_psci` returns the signed 32-bit value of `W0`; as 64 bits a
+refusal was a large positive number. `VirtBoardPMGR` and `GICv3` take the MPIDR of a logical
+processor from a table filled at start, not from the registry, which has locks.
+
+### ADR-577 — Device interrupts stay on the boot processor on arm64
+
+**Accepted (2026-12-30).** SPIs and LPIs are routed to the boot processor, as ADR-370 has it for
+x86_64 and for the same reasons.
+
+### ADR-578 — What our drivers promise about the order of memory
+
+**Accepted (2026-12-30).** Our kernel extensions were read for arm64 with several processors,
+because the tests cannot show such a fault (ADR-579). The rules, and what did not keep them:
+
+- *Before a device is told* of memory, `DMB OSHST`; after it says that it wrote, `DMB OSHLD`.
+  `IONVMeFamily` and `IO82574L` did so.
+- *Before a buffer goes back to a device* that may write to it, what the driver read of it has been
+  read. A store barrier does not order reads. The completion queue's doorbell and the
+  network card's receive ring lacked this.
+- *A cause is cleared before the work is looked at.* The write that clears it is posted: it
+  can arrive after the driver has read the ring, and take a new cause with it. `IO82574L` now
+  reads a register back first. x86_64 had the same fault.
+- *A write to PCI configuration space is complete* before the next access, for which
+  `ECAMHostBridge` has a `DSB`: arm64 does not order accesses to two devices.
+- *An interrupt is acknowledged* before its handler reads memory (ADR-575).
+
+`GICv3ITS` (`DSB ISHST` before the command and after a table), `tmpfs` (locks), `Image4` (a
+count published with release and read with acquire) and `PL031RTC` (single registers) needed no
+change. `OSSynchronizeIO` before an interrupt is enabled is xnu's own.
+
+### ADR-579 — arm64 runs the tests of ADR-378, and two boots of its own
+
+**Accepted (2026-12-30).** `Tests/boot/smoke-xnu-smp.sh` runs both architectures with the same
+programs and the same limits, and `Boot/run-xnu-arm64.sh` uses `thread=multi`. The disk, APFS
+and network tests take the number of processors from `BOOT_CPUS`. arm64 also has
+`Tests/boot/smoke-xnu-arm64-cpus.sh`: one boot whose MPIDRs are neither dense nor in order and
+where one processor is refused, one is silent and one has no place on the board, and the same
+boot with `cpus=2`. One boot for all of these keeps CI short.
+
+QEMU on an x86_64 host orders memory accesses more strongly than Arm does, so these tests do not
+show that no barrier is missing.
+
+### ADR-580 — The arm64 device tree gives xnu's time limits as times
+
+**Accepted (2026-12-30).** xnu's limits for a spin lock, a masked interrupt and the debugger's
+round are counts of timer ticks, chosen for Apple's 24 MHz. QEMU's `cortex-a710` counts at
+62.5 MHz and its `max` at 1 GHz, where 35.5 ms of masked interrupts became 0.85 ms and the 250 ms
+of a lock 6 ms. An APFS boot on four processors panicked by it: 19 ms, with the test's factor of
+20 on top. xnu takes each limit from `/machine-timeouts` as a time and converts it with the
+timer's real rate, so the loader writes them there, with the values xnu has.
+
+*Alternatives considered.* A larger `ml-timeout-global-scale`: that factor is for a slow
+emulator, and it would have to differ for each processor model. A change of the constants in xnu:
+the tree is where a board describes itself.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
@@ -6541,8 +6811,7 @@ part of the binary interface, not values Foundation may lay out differently.
   measurement records the layout; `@42` and `@2.5` in a GRAPHYX-compiled program
   compile to `+[NSNumber numberWithInt:]` and `+[NSNumber numberWithDouble:]`.
 - A constant array and dictionary are `NSConstantArray` and `NSConstantDictionary` in
-  CoreFoundation; their layouts and classes are built in F1b with the collection
-  clusters, from the same clang file.
+  CoreFoundation; ADR-498 leaves them out for the same reason.
 
 *Open point:* the pinned `llvmorg-21.1.6` clang emits only constant strings; constant
 numbers, arrays and dictionaries are emitted by Apple's compiler on macOS. The
@@ -6776,8 +7045,8 @@ ends.
 
 The other way does not work yet: an error that `CFErrorCreate` made has the class
 `__NSCFType` and not one below `NSError`, so `-domain` sent to it is an unknown selector.
-It needs a bridged class like that of the strings, and is an open point of F1b, as is the
-bridge of the collections in its `userInfo`.
+It needs a bridged class like that of the strings, which is ADR-500. Its `userInfo` is an
+`NSDictionary` since the first change of F1b.
 
 A failed assertion logs its place, and the reason of the exception is the program's text
 alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
@@ -6854,6 +7123,32 @@ one guard, `CFCGTYPES_DEFINED`, lets a source include both in either order.
 The functions that macOS exports are functions here and not only inline: a program that is
 already built calls `_NSUnionRange`. Functions of `NSGeometry.h` that are not here yet, such as
 `NSIntersectionRect` and `NSStringFromRect`, are of F1b.
+
+### ADR-329 — The collections are classes of CoreFoundation, with their methods beside them
+
+**Accepted (2026-12-30).** macOS 26.3 has `NSArray`, `NSDictionary`, `NSSet`, `NSOrderedSet`,
+their mutable classes, `NSEnumerator`, `NSData` and `NSMutableData` in CoreFoundation, and
+`NSIndexSet`, `NSIndexPath`, `NSCountedSet` and the concrete data classes in Foundation (measured).
+ADR-290 builds each where it was found.
+
+- The methods of a collection class are in CoreFoundation with the class, so a program with
+  CoreFoundation alone has working collections. Only what names a class of Foundation is a
+  category there: methods with an `NSIndexSet`, Base64, and the creation of data.
+- `__NSCFArray`, `__NSCFDictionary`, `__NSCFSet` and `__NSCFData` have their public superclass
+  from the compiler. Nothing is attached at startup for them, so ADR-327 meets no new case. Only
+  the class of `CFError` needs the attachment of ADR-314 (ADR-500).
+- The sources are `NSArray.m`, `NSDictionary.m`, `NSSet.m`, `NSOrderedSet.m`, `NSEnumerator.m`
+  and `NSData.m` in `Manifests/CoreFoundation/src`. They compile against `CFBridgedClasses.h`
+  (what CoreFoundation's functions send, ADR-311) and `CFCollections.h` (what these classes send
+  each other). Foundation's public headers stay out of CoreFoundation.
+
+Which library holds each method, as against each class, is not measured. R40 asks; a method that
+moves changes no program, since a message does not name a library.
+
+*Alternatives considered.* All methods in a Foundation category: the CF functions send
+twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+classes in Foundation: contradicts the measurement, and a binary built for macOS binds
+`_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
 ### ADR-330 — x86_64 crypto speed: the measured baseline and the 0.90 target
 
@@ -7229,6 +7524,172 @@ unpatched with every warning an error, xnu's AES, XTS, DES and GSS callers type-
 both targets, and `Tests/host/libcc_kext_symmetric` runs both the table and Apple's own
 CCRegression programs over it.
 
+### ADR-350 — CommonCrypto Group C: one definition of the public-key structures, in the published callers' shape
+
+**Accepted (2026-12-30).** It does for numbers, RSA, DH and EC what ADR-341 did for the modes,
+and amends ADR-340 in the same way: no second name and no adapter where the names collide.
+
+*Context.* `CommonRSACryptor.c`, `CommonECCryptor.c`, `CommonDH.c` and xnu's
+`corecrypto_rsa.c` reach into the contexts through macros (`ccrsa_ctx_n(fk) = n`,
+`CCZP_N(ccrsa_ctx_zm(fk)) = n`, `cczp_prime(ccrsa_ctx_private_zp(fk))`), size them with
+`ccrsa_full_ctx_size(ccn_sizeof(bits))` and copy them (`memcpy` of a full EC context's public
+part). Ours had `ccrsa_make_pub`, `ccrsa_sign_pkcs1v15`, `ccrsa_sign_pss`, `struct cczp` and
+`ccdh_compute_shared_secret` under the same names with other arguments, and byte strings where
+the callers expect limbs. Five more calls outside the public-key part had the same fault:
+`cccmac_init`, `ccchacha20`, `ccdes_cbc_cksum`, `cchkdf` and `ccrng_uniform`.
+
+*Decision.*
+
+- A number is `cc_unit` limbs, least significant first, everywhere. `struct cczp` is the
+  modulus with what its Montgomery arithmetic needs, followed by its limbs.
+- The contexts are `struct ccrsa_full_ctx` (public part first), `struct ccec_full_ctx` (public
+  part first) and `struct ccdh_full_ctx`. Their fields are reached only through macros, so xnu
+  and the published sources compile as they are.
+- One arithmetic engine, `src/ccn`, serves RSA, DH, the curves without a kernel of their own,
+  prime testing and `ccz`. `src/rsa/bn.c` and the byte-string `cczp` go.
+- Our own users and tests move to the new shape. The test programs keep their vectors and
+  their assertions; only how they hand a key over changes.
+- Nothing here allocates. The engine works in space its caller has, so all of it can stay in
+  the kernel build, where only RSA verification is reachable.
+
+*Alternatives considered.* (b) New names beside the old and a patch for each published caller:
+two definitions of an RSA key in one library. (c) Handles that point to our old contexts:
+the callers size, copy and wipe the contexts themselves.
+
+*Riskiest assumption first.* That one layout serves every macro of the three callers and xnu:
+all four are compiled unedited, with warnings as errors, before the arithmetic is written.
+
+### ADR-351 — `ccz`: a signed number that grows, wipes and can say no
+
+*Context.* `CommonBigNum.c` gives `ccz` a class with `ccz_alloc`, `ccz_realloc` and
+`ccz_free`. It ignores what the arithmetic returns, and its own `cc_realloc` passes the
+result of `malloc` to `memcpy` unchecked, so running out of memory would crash or, worse,
+leave a wrong number behind a `kCCSuccess`.
+
+*Decision.*
+
+- A `ccz` is a class pointer, a sign, a length, a capacity and a pointer to limbs. Zero is
+  never negative. Division truncates toward zero and the remainder has the dividend's sign,
+  except that `ccz_mod`, `ccz_mulmod` and `ccz_expmod` give the residue in `[0, m)`.
+- Growing is `ccz_alloc`, copy, `ccz_free` of the old limbs with their size, which the class
+  wipes; `ccz_realloc` is not called. Capacity grows by half again so that repeated
+  additions are not quadratic. Limbs that a result no longer uses are wiped at once.
+- Every operation that can allocate returns `CCERR_OK` or an error, and leaves its result
+  as it was when it fails. Results may be any of the operands.
+- `Manifests/libcommonCrypto/patches/0001` makes `CommonBigNum.c` hand that error on as
+  `kCCMemoryFailure` or `kCCParamError` and closes the two leaks on its error paths.
+- Lengths are public, limbs are not: arithmetic has no branch or index on a limb, except
+  primality (which tells its answer) and exponentiation to an even modulus.
+
+*Alternative considered.* Stopping the process when memory runs out: honest, but a library
+does not decide that for a program that can be told.
+
+### ADR-352 — Randomness in user space, and what `fork` does to it
+
+*Decision.* `ccrng(&error)` is the process's generator (`src/rand/user_rng.c`): CTR_DRBG over
+AES-256, seeded by `getentropy(2)` on first use, reseeded every 4096 refills, behind a lock.
+libSystem already calls `cc_atfork_prepare`, `_parent` and `_child`; the child wipes its copy
+and seeds itself anew, so parent and child never give the same bytes. CommonCrypto has no
+generator of its own and no state to reset. In the kernel `ccrng` is the kernel's PRNG.
+
+`ccrng_uniform` takes the published shape: a status, and the number through a pointer. It
+returned 0 for a generator that failed, and after two draws it accepted a biased value; it
+now draws until a value is accepted, and reports a failure.
+Libc's `arc4random.c` calls both as published, and its patch is gone.
+
+Every call that needs randomness fails when it has none: key generation, encryption padding,
+PSS salts, and ECDSA signing. ECDSA nonces are RFC 6979's with fresh random bytes as the
+additional input of its section 3.6, so neither a weak generator nor a repeated fault alone
+gives the key away.
+
+### ADR-353 — RSA: CRT with a check, one answer for every bad padding, FIPS 186 keys
+
+*Decision.*
+
+- The private operation is CRT with fixed-window exponentiation over Montgomery
+  multiplication, no branch or index on a secret, and the result is raised to the public
+  exponent and compared before it is released: one faulty CRT half would give `p` away.
+- Keys come from FIPS 186-5 A.1.3: probable primes of half the modulus each, above
+  `sqrt(2) * 2^(k-1)`, differing in their top 100 bits, `gcd(p - 1, e) = 1`,
+  `d = e^-1 mod lcm(p - 1, q - 1)` and above `2^(nlen/2)`, with a sign and verify check.
+  Exponents are odd and above 2^16; sizes from 1024 bits (the published tests make them) to 4096.
+- An imported key has to be consistent: `n = p q`, `p != q`, both odd, and
+  either `n` and `d` agree with them or, when only `p`, `q` and `e` are given, both pass trial
+  division and a strong probable-prime test to base 2; `dp`, `dq` and
+  `qinv` are derived from `p`, `q` and `e`, not believed. `p` is the larger prime.
+- PKCS #1 v1.5 and OAEP decryption look at every byte of the block and return one error,
+  after the same work, whatever was wrong. For v1.5 the difference between success and
+  failure remains visible, as the interface requires; OAEP is the one to use.
+- Verification builds the expected block and compares all of it. PSS takes the salt length
+  as given and refuses any other.
+- Kernels: portable C and, on x86_64 with BMI2 and ADX, two carry chains.
+
+### ADR-354 — Elliptic curves: five curves, one generic engine, three fast ones
+
+*Decision.* `ccec_get_cp` knows P-192, P-224, P-256, P-384 and P-521. A context holds affine
+coordinates and the scalar as plain limbs. Key generation, ECDH, signing, verification and
+blinding go to the existing P-256, P-384 and P-521 code; P-192, P-224, compact keys and
+hash-to-curve use the complete addition formulas of Renes, Costello and Batina over the engine
+of ADR-350. The generic engine runs on all five curves, so the tests use it as a second
+implementation of the fast ones. Both take their nonces from one RFC 6979 generator.
+
+- Every public key is checked on import: coordinates below `p`, on the curve, not infinity.
+  The curves have cofactor 1, so that is the whole check. A private key has to be in
+  `[1, n - 1]` and to match the public point beside it.
+- A hash longer than the order is cut to its leftmost bits (FIPS 186-5 6.4.1), and one of
+  any length is accepted, since the published tests sign 16 bytes with P-256.
+- A signature is strict DER. A malformed one is an error; a well-formed one that does not
+  verify is `valid = false` without an error, which is what `CommonEC.c` expects.
+- A compact key is the x coordinate; its y is the smaller root (draft-jivsov-ecc-compact).
+- Hash-to-curve is RFC 9380's `P384_XMD:SHA-384` and `P521_XMD:SHA-512` construction with the
+  hash the caller names. `CCH2C_P384_SHA512` pairs P-384 with SHA-512, which is not a suite of
+  the RFC: the generic construction is defined, but no published answer exists for it. The
+  P-256 code this replaces branched on numbers derived from the message, which is a password
+  in SPAKE2+; the shared one does not.
+
+`CCECCryptorTwinDiversify*` stays out. `CommonECCryptor.h` does describe it completely
+(`s = (t mod (q - 1)) + 1`, `u P + v G`, `d u + v`), so the reason given in ADR-340, that no
+public text defines it, does not hold; whether to add it is the owner's decision.
+
+### ADR-355 — Diffie-Hellman group 5
+
+*Decision.* RFC 3526 group 5, generator 2, with private exponents of 256 random bits, twice the
+RFC's highest estimate for the group (SP 800-56A 5.6.1.1). A peer's value has to be in
+`[2, p - 2]`. The shared secret has no leading zero bytes, as `CommonDH.c` says; the public
+value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
+`CCDHRelease` frees the private exponent without wiping it, so patch 0002 wipes it.
+
+### ADR-356 — libcommonCrypto.dylib: links, exports and what is missing
+
+*Decision.*
+
+- `/usr/lib/system/libcommonCrypto.dylib` is built from the published sources with the patch
+  series of `Manifests/libcommonCrypto/patches`, and links libcorecrypto and the libSystem
+  members it calls. None of them calls it, so there is no cycle and no upward link; libSystem
+  reexports it through `requiredlibs`, which names it already.
+- libcorecrypto keeps every name it exports; CommonCrypto exports the published list
+  (`exports.exp-in`) less what is missing, and `forge test libcommonCrypto_dylib` compares the dylib
+  with the record (`Docs/spec/libcommonCrypto-exports.md`).
+- Its version is 65535.0.0. The project's, 600035, does not fit the 16 bits a Mach-O file has
+  for it, and Apple's published linker then writes the largest number that does.
+- `memcpy()` and `assert()` come from headers some files do not include; the build adds them
+  with `-include`, as the headers of our libcorecrypto do not carry a C library's.
+- The published code changes in twelve places, each a patch with its reason: errors of the
+  number arithmetic reach the caller (0001); buffers with private values are wiped before they
+  are given back (0002); EC key diversification is left out (0003); a SHA-3 HMAC does not write
+  past the public `CCHmacContext` (0004); releasing an EC key that was never made is no crash
+  (0005); an operation that needs a private key refuses a public one instead of reading past
+  it (0006). A fuzzer that calls a cryptor in any order (`Tests/host/libcommonCrypto/fuzz.c`)
+  found the rest: `kCCBoth` read past two tables (0007); CCM took a nonce and a tag longer than
+  their fields (0008); a cryptor that could not be made was freed by fields never written
+  (0009); GCM's functions ran on cryptors of other modes (0010); padding ran on modes it is not
+  for (0011); ciphertext stealing wrote past the buffer of held blocks (0012).
+- `CCCKG2*` and `CCECCryptorTwinDiversify*` are not exported at all. A program that needs one
+  fails to bind by name instead of getting an error that looks like an answer.
+
+*Riskiest assumption.* That no member of libSystem below it needs it at start-up. Checked by
+linking, and by booting both architectures.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
@@ -7401,6 +7862,226 @@ the same test on GRAPHYX is the proof.
 
 *Not yet.* Everything in the design's "Later" table, and running on GRAPHYX at all.
 
+### ADR-490 — One hidden class for each size and kind of collection
+
+**Accepted (2026-12-30).** The table "Which class serves which object" in
+`Docs/spec/Foundation.md` is the decision. The names and the sizes at which they change are
+measured on macOS 26.3 where the table says so.
+
+- The empty immutable collections are one object each for the process. One element, or one
+  entry, is an object of 16 or 24 bytes without a table.
+- `__NSArrayI` keeps its objects behind its count in the same block: one allocation, and an
+  index is one load.
+- `+alloc` gives a placeholder, and the initializer chooses the class when it knows the count
+  (ADR-295). A subclass of a program's own is allocated as any object.
+- Classes that 26.3 has but that no public call was seen to give are not built: the frozen
+  copy-on-write classes, `__NSArrayI_Transfer`, `NSSharedKeySet`, `NSSubrangeData`.
+
+*Alternatives considered.* One class with a flag for each variety: a branch in the most frequent
+method of the system, and 48 bytes for an array of one. Copy-on-write for the copy of a mutable
+array: the copy measured on macOS is an `__NSArrayI`, and the write barrier would cost every
+change.
+
+### ADR-491 — Mutable and hashed collections are CoreFoundation's storage under their own class
+
+**Accepted (2026-12-30).** An `__NSArrayM` is a `CFArray`, and `__NSDictionaryI`,
+`__NSDictionaryM`, `__NSSetI` and `__NSSetM` are `CFBasicHash` tables, whose class word names
+the hidden class from the moment they are made. There is one deque, one hash table and one sort
+in the system. `CFTypeID`, the reference count and the deallocation are CoreFoundation's, so
+the object is toll-free without a wrapper (ADR-294).
+
+A CF function finds another class than its type's and sends a message; the methods reach the
+storage through functions that do not send one. `0014-collections.patch` adds those and corrects
+what the published sources do wrong with objects:
+
+- `CFArrayGetValueAtIndex` read any `NSArray` as if it were a `CFArray`. It sends
+  `objectAtIndex:`.
+- An object was released while the array or the table still held it, so a `-dealloc` that looked
+  at the collection saw an object that was gone. The storage is complete before the release.
+- No memory for a deque, a temporary buffer or a copy was a write to address 0. The allocation
+  comes before the first change; the CF functions stop with a message and the methods raise.
+- A deque that is filled at one end moved all its values each time that end was full. The free room
+  is shared out, so a million insertions at the front cost no more for each than a thousand.
+- `CFArrayCreateCopy` and `CFArrayCreateMutableCopy` ask for all objects at once instead of one
+  message for each.
+
+*Alternatives considered.* Storage of Foundation's own in instance variables: a second deque and a
+second table to prove, for the inline reference count that a plain object gets. The benchmark
+of F1b shows what the shared storage costs; ADR-491 is reopened if a common operation is slower
+than the CF function by more than the message.
+
+### ADR-492 — An ordered set is an array and, above eight objects, an index
+
+**Accepted (2026-12-30).** `__NSOrderedSetI` and `__NSOrderedSetM` hold their objects in an array.
+Up to eight, a search compares them one by one. Above that a `CFBasicHash` table gives the
+index of each object, so `containsObject:`, `addObject:` and building stay constant for each
+object.
+
+An insertion or a removal in the middle moves the objects behind it, and their indexes in the table
+are then off by as much. The mutable class does not correct them: the table says whether an object
+is in the set and about where, and the search goes by address from there to both sides. A change at
+the front moves all by one, which a common offset takes up; so does any change for the longer part
+of the objects. The changes add up how far the others are off, and when that is more than 64 places
+for each object on average the change writes all indexes again. A search is so at most that far off
+on average, and a change costs in proportion to the objects that it moves. The table has no
+references: an object leaves it by its address, also when its `-hash` has changed. Reads never
+correct the table, because several threads may read. `minusSet:`, `intersectSet:`,
+`removeObjectsInArray:` and the sort write all indexes again in one pass.
+
+*Alternatives considered.* A tree with counts: every index costs a walk, and `objectAtIndex:` is
+the most frequent call. Correcting indexes at each insertion: linear work through a hash table
+where the array moves memory.
+
+### ADR-493 — Data is created in Foundation and has its primitives in CoreFoundation
+
+**Accepted (2026-12-30).** `NSData` and `NSMutableData` are classes of CoreFoundation and their
+concrete classes are Foundation's (measured). CoreFoundation has the primitives, comparison, copies
+and what the CF functions send. Foundation adds the cluster: `+alloc` with `_NSPlaceholderData`,
+every initializer, searching, ranges and Base64.
+
+`_NSZeroData`, `_NSInlineData`, `NSConcreteData` and `NSConcreteMutableData` are plain objects
+with instance variables. They do not use `CFData`'s storage: that is reached only from inside
+CoreFoundation, stops the process where `NSMutableData` raises, and costs 56 bytes before the
+first byte. `CFData` functions reach them by message, and `[(NSData *)cfData mutableCopy]` gives
+an `NSConcreteMutableData`.
+
+- Mutable data grows to what is asked for or to one and a half times its capacity, whichever is
+  more. New length on an empty object is zeroed memory from `calloc`, which is not written.
+- `initWithBytesNoCopy:length:deallocator:` calls the block once, when the data goes or when the
+  bytes turn out not to be needed. `freeWhenDone:` is `free`.
+- Hash: that of `CFData`, over the first 80 bytes, so equal data has equal hashes in both
+  libraries.
+- With CoreFoundation alone, `CFData` functions make data, and `+[NSData alloc]` gives an object
+  whose primitives raise.
+
+*Alternatives considered.* Creating `__NSCFData` for all: the measured classes are others, and
+every small data would be 80 bytes. The concrete classes in CoreFoundation: contradicts ADR-290.
+
+### ADR-494 — A collection that changes while it is enumerated raises
+
+**Accepted (2026-12-30).** Every mutable storage counts its changes in one word. Fast enumeration
+gives the address of that word to the compiler's loop, whose handler raises `NSGenericException`.
+The block methods and the enumerators compare the same word after each object and raise the same
+exception. A subclass of a program's own has no such word: its count stands in for it between two
+batches of sixteen. The compiler's loop calls the handler of the runtime, which ends the process
+unless a library sets another; CoreFoundation sets one that raises, in `__CFInitializeObjC`.
+A block that ends the loop with `*stop` may change the collection in the same call (assumed).
+
+Replacing the object of a key that is there also counts as a change, as it does in `CFBasicHash`.
+`CFBasicHash` counts in 16 bits next to the number of entries; a loop body that makes exactly
+65,536 changes and leaves the count as it was goes unnoticed.
+
+*Alternatives considered.* Copying a collection before a block method: linear memory for the
+frequent case that does not change it. Not checking in block methods: the loop would read freed
+storage.
+
+### ADR-495 — Copying shares what cannot change
+
+**Accepted (2026-12-30).** `-copy` of an object of an immutable hidden class is a retain
+(measured). `-copy` of a mutable one, or of a subclass of a program's own, makes a new immutable
+object, even if it is empty: then it is the shared one. `-mutableCopy` always makes a new object.
+A `CFArray` made immutable by a CF function with callbacks that are not `CFType`'s is copied by
+the CF function, so its callbacks stay with it.
+
+A dictionary copies a key with `-copyWithZone:` when the key is new, as documented; the object
+that is already the key stays when only its value changes. Whether macOS exchanges the key then is
+assumed, and R40 asks. The CF functions retain a key, or do what the callbacks say.
+
+*Alternatives considered.* Copying the key before the search: a copy of every mutable string for
+each update of a value.
+
+### ADR-496 — The public classes implement the whole contract on their primitives
+
+**Accepted (2026-12-30).** Every message CoreFoundation sends to an array, a dictionary, a set or
+data is implemented in the public class with the primitives of the table in
+`Docs/spec/Foundation.md`, and a hidden class overrides what its storage does faster. A primitive
+itself raises `NSInvalidArgumentException` in the public class, so a subclass that forgets one
+fails at the first use and not with an endless recursion.
+
+An initializer other than `-init` that needs the cluster's storage raises for a subclass that has
+none, as ADR-323 says for strings. For the mutable classes the initializers with objects are built on
+`-initWithCapacity:` and the primitives, so a subclass gets them once it has that one.
+
+`Tests/images/userland/collections` calls every function of `CFArray.h`, `CFDictionary.h`,
+`CFSet.h` and `CFData.h` with a subclass that has only the primitives, and compares the answer with
+that for an object of CoreFoundation's own.
+
+*Alternatives considered.* `-doesNotRecognizeSelector:` for a missing method: the program ends in
+a CF function with a private selector in the message.
+
+### ADR-497 — Limits and memory
+
+**Accepted (2026-12-30).** A count or a capacity whose bytes no address space holds raises
+`NSInvalidArgumentException` before anything is allocated. A failed allocation raises
+`NSMallocException`, after the initializer has released what it had, and leaves an existing
+collection as it was. Every mutation allocates before it changes. The CF functions keep their own
+way: a creation function gives NULL, a mutation ends the process with a message, since a C program
+has no handler for an exception. So does a mutable data that a CF function made, whose storage is
+grown inside `CFData.c`, and a search in data for more than 256 bytes; `NSConcreteMutableData`
+raises. A CF function on an object of Cocoa's sends it a message, and an exception of the method goes
+through the function.
+
+A method that takes several objects from another collection, such as `addEntriesFromDictionary:` or
+`unionSet:`, keeps those that it has added when an exception ends it. `setDictionary:` and `setSet:`
+change nothing then.
+
+A capacity is a hint: at most that much is reserved, for data at most 1 MiB, and a wrong one costs
+only speed.
+
+*Alternatives considered.* Ending the process as CoreFoundation does: it takes away the exception
+that Cocoa documents for `NSMutableData` and that programs with large images handle.
+
+### ADR-498 — No constant arrays and dictionaries
+
+**Accepted (2026-12-30).** Programs built with Apple's newer compilers have `@[...]` and `@{...}`
+literals of constants as objects in the file, with the classes `NSConstantArray` and
+`NSConstantDictionary` of CoreFoundation (measured: classes and names). The pinned
+`llvmorg-21.1.6` clang does not make them: it has no `-fobjc-constant-literals`, and a literal
+becomes a call of `+arrayWithObjects:count:`. Their layout was not measured either.
+
+The two classes are not built until one of them holds. R40 prints the first words of such
+objects on a Mac. A Mac program that has such literals does not start on GRAPHYX until then: its
+loader misses the class, which is a clear message, while a class with a guessed layout would read
+wrong memory.
+
+### ADR-499 — Index sets are sorted ranges, and a short index path is a pointer
+
+**Accepted (2026-12-30), second change of F1b.** `NSIndexSet` holds sorted ranges that neither
+touch nor overlap, one of them in the object itself and more in a block of their own. A search
+is binary and `count` is stored. The block has free room at both ends and a change moves the
+ranges on its shorter side, so a program that takes the first index off again and again, or adds
+them from the last to the first, does not move them all each time. Indexes go from 0 to
+`NSNotFound` - 1, and a range beyond raises `NSRangeException`.
+
+`NSIndexPath` with few small indexes is a tagged pointer that Foundation registers (ADR-296,
+measured for one index). The number of bits for each index is ours, and nothing outside
+Foundation reads them. A longer path holds its indexes in the object.
+
+### ADR-500 — A CFError is an NSError
+
+**Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
+`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
+as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+`code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
+own functions; the rest comes from `NSError`.
+
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
+class, and a program without Foundation has no `NSError`.
+
+### ADR-501 — The text of a collection is the old property list form
+
+**Accepted (2026-12-30).** `-description` and `-descriptionWithLocale:indent:` write what
+macOS 26.3 was measured to write: `(`, each object on its own line four spaces further in,
+`)`; `{`, `key = value;`, `}`; and `{(`, `)}` for a set. A collection inside writes itself
+with a deeper indent; a set inside another collection is written as a quoted text (assumed).
+A string or a description of any other object is written bare if it has only ASCII letters,
+digits and `_`, and is not empty; otherwise between quotes, with `\"`, `\\`, `\n` and
+`\Uxxxx` for what is not ASCII (documented for old property lists; the set of bare characters
+is assumed). Keys that are all strings are sorted, which is documented.
+
+A collection that holds itself is not followed: macOS runs out of stack there, and so do we.
+
 ### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
 
 **Proposed.** Design in `Docs/spec/Security.md`.
@@ -7450,7 +8131,7 @@ function fail to link instead of being misled. The export comparison stays far b
 
 ### ADR-521 — libDER from the last release that published it, completed by us and fuzzed
 
-**Proposed.** The owner decides whether a second, older Security release may be a source.
+**Accepted** by the owner on 2026-12-31. The older Security release may be a source for libDER.
 
 *Context.* All certificate code stands on libDER. The tree has its headers (from xnu) and no
 implementation. Security-58286.41.2 of February 2018 is the last release that contains it, under
@@ -7479,7 +8160,7 @@ inside a certificate has not been measured.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
-**Proposed.** The sandbox question in item 4 is the owner's.
+**Proposed**, except item 5, which the owner decided on 2026-12-31.
 
 *Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
 trustd owns the anchors, caches and network. The published client has a table of functions that can
@@ -7499,9 +8180,9 @@ sandbox yet (ADR-149).
 4. macOS sends ordinary programs to `com.apple.trustd.agent` in the user's domain. Our client uses
    `com.apple.trustd` for everyone until launchd has user domains (L3). The agent comes before the first
    setting kept per user.
-5. The failing sandbox call is not made to look successful. Either S5a waits for the kernel's sandbox
-   (recommended), or the owner accepts trustd without one under the seven conditions in the spec. Revocation
-   (S8) needs the sandbox in any case, because it brings the network.
+5. The failing sandbox call is not made to look successful. S5a and S5b are built and
+   tested without a sandbox, under the conditions in the spec. No released image contains trustd before the
+   kernel's sandbox confines it, and neither S5c nor S8 ships before that.
 6. Anchors that a program gives for its own evaluation need no right. Changing stored settings needs an
    entitlement, read from the kernel by audit token (ADR-381); this includes the reset, for which the
    published code asks none. If the entitlement cannot be read, the answer is no.
@@ -7534,7 +8215,7 @@ holds up trust for a separation that has nothing to separate yet.
 
 ### ADR-523 — No root store until its origin is decided; then our own list
 
-**Proposed.** Needs the owner's decision.
+**Accepted** by the owner on 2026-12-31. No anchors at first, then our own list.
 
 *Context.* Apple's list (security_certificates-55349.120.10) has no licence, and its scripts say "All
 rights reserved". Mozilla's list is MPL-2.0, which our policy prohibits. A root store decides which
@@ -7596,7 +8277,7 @@ values; S4c and S5b measure them.
 
 ### ADR-525 — One implementation of keys: the modern one
 
-**Proposed.** Needs the owner's decision on `SecKeyCreateRandomKey`.
+**Accepted** by the owner on 2026-12-31. Item 5 is still a recommendation.
 
 *Context.* macOS has two implementations behind SecKeyRef (R75). A random key without the data protection
 option is a CDSA key, with other limits, and ends the process with signal 11 when the size is missing.
@@ -7608,8 +8289,8 @@ only up to 4096 bits; the published code allows 8192.
 1. Build only the modern implementation: public keys in S3, private keys in S7. S3 has RSA and EC on P-256,
    P-384 and P-521. A patch removes Curve25519, Curve448, Kyber, ML-KEM, ML-DSA and CryptoTokenKit from
    `SecKey.m`; those types give the error for an unknown type and are listed as missing.
-2. `SecKeyCreateRandomKey` stays absent until the owner decides whether it may give a modern key where
-   macOS gives a CDSA key. A crash is never copied.
+2. `SecKeyCreateRandomKey` (S7) always gives a modern key, also where macOS gives a CDSA key. The difference
+   is on the public list. A crash is never copied.
 3. RSA with SHA-384 and SHA-512 is a condition for S3, not an addition for later.
 4. Private operations need an entry in the constant-time test.
 5. Recommended: equal keys get equal hashes, recorded as a difference, after a check on 26.5. A key
@@ -7704,7 +8385,8 @@ Foundation.
    forge rejects a manifest with both.
 4. CoreFoundation keeps finding its six CFNetwork functions by name. Its three functions that make socket
    streams get a permanent check for a library that did not load; today they call a null pointer.
-   That patch has no phase number and no owner yet, and N3 to N6 wait for it.
+   That patch is a pull request of its own by the Foundation work, after its current phase (owner,
+   2026-12-31). N3 to N6 wait for it.
 
 *Components and flows.* Program → Foundation → CFNetwork → CoreFoundation, Security, libcorecrypto.
 
@@ -7722,13 +8404,14 @@ the image show it before N7.
 
 ### ADR-531 — The classic loader first; a setting we cannot honour fails the task
 
-**Proposed.** The choice for unsupported settings is the owner's.
+**Accepted** by the owner on 2026-12-31. `waitsForConnectivity` is built with the first loader.
 
 *Context.* `NSURLSession` has two loaders with different behaviour. Classic is the default (R82) and the
 header says that may change. A program can ask for the modern one, for HTTP/3, a proxy or a background
 session.
 
-*Decision.* Build the classic loader (N11), the modern one last (N23). Until a part exists, a session whose
+*Decision.* Build the classic loader (N11), the modern one last (N23). `waitsForConnectivity` works from N11 on:
+it is common, and failing it would stop many programs. Until a part exists, a session whose
 configuration asks for it can be made, and each of its tasks ends with an error that names the setting. The
 same holds for settings of a request, a task and the proxy dictionary: SOCKS or PAC alone fails and never
 goes direct. Every setting works, fails by name, or is absent. Shared stores and background sessions are
@@ -7741,14 +8424,14 @@ works on a Mac.
 *Alternatives considered.* Use the classic loader silently: against ADR-305. Leave the property out, or
 raise: the program stops on a harmless line.
 
-*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, `waitsForConnectivity` to YES, or
-cellular, expensive or constrained access to NO. Each of them fails every task of the session or request. Not
+*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, or cellular,
+expensive or constrained access to NO. Each of them fails every task of the session or request. Not
 measured.
 
 ### ADR-532 — Refuse what cannot be framed safely, with an error
 
-**Proposed.** Owner decision, row by row (D1 to D19 in the spec). Recommended: all but D16,
-chunk extensions, which should be skipped instead.
+**Accepted** by the owner on 2026-12-31. All rows D1 to D19 of the spec, except D16: chunk
+extensions are skipped, not refused.
 
 *Context.* The classic loader sends CR LF inside header names and methods, takes a bad status line as an
 HTTP/0.9 answer, accepts a chunked body without an end, a cut gzip body and a head of any tested size (R83).
@@ -7767,8 +8450,8 @@ credential; 1 GiB for a completion handler. Transfer codings other than one `chu
 is one switch and one test.
 
 *Consequences.* Request injection and most smuggling are closed. Some careless servers that work with a Mac
-fail here. The list of differences is public. Refusing chunk extensions, as classic does, breaks a MUST of
-RFC 9112 7.1.1; the owner is asked whether to skip them instead.
+fail here. The list of differences is public. Chunk extensions are skipped within the line limit, as RFC 9112
+7.1.1 demands and the modern loader does; classic refuses them.
 
 *Alternatives considered.* (a) Copy classic exactly: copies the holes. (b) Copy modern: ends processes.
 (c) Refuse only D1: the smallest safe step, if the owner wants to be closer to macOS.
@@ -7777,7 +8460,7 @@ RFC 9112 7.1.1; the owner is asked whether to skip them instead.
 
 ### ADR-533 — TLS 1.3 from picotls, on our own cryptography
 
-**Proposed.** The owner decides on the library and on TLS 1.2.
+**Accepted** by the owner on 2026-12-31. picotls, and TLS 1.3 only at first.
 
 *Context.* ADR-12, as amended, excludes BoringSSL and makes TLS use our primitives. macOS keeps TLS in
 libraries of its own below Network.framework. libcorecrypto has X25519, P-256, P-384, AES-GCM,
@@ -8290,6 +8973,559 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
+
+**Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
+under the APSL 2.0 that is at its root. ADR-17 and ADR-24 allow it. The import is pinned and is
+never edited; our changes are the series in `Manifests/IOGraphicsFamily/patches`, and each
+patch says why it exists.
+
+| Files | Taken | Why |
+|---|---|---|
+| `IOGraphicsFamily`, `IONDRVSupport` headers with the APSL notice | yes | clearly licensed |
+| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | yes | no notice of their own, only an author and a date. The project's `APPLE_LICENSE`, APSL 2.0, is at its root, and none of the seven is marked confidential. The owner decided on 2026-12-31 to use them; the decision is for these seven only |
+| `IOBootFramebuffer/IOBootFramebuffer.c` | no | an empty file |
+| `GMetric` | no | its header calls itself confidential and unpublished |
+| `AppleLogo.h`, `AppleLogo2X.h` | no | a trade mark; the screen at boot has no logo |
+| `tools`, `iogdiagnose` | no | not needed |
+
+`Kernel/Extensions/IOGraphicsFamily-support` is ours, under BSD-2-Clause. It holds the names
+the published files use and no published version defines: about 45 constants and types, an
+XXH64 from its public specification, and a recorder that takes the place of `GMetric`. The recorder was
+written from what the APSL files call, without reading the files that were left out. The
+recorder records nothing, which is what the family does when its boot argument is absent.
+
+*Not checked.* The numbers Apple gives the unpublished event codes. They only reach the trace
+buffer, so a trace tool of Apple's would name those events wrongly.
+
+### ADR-611 — The display does not need the input side, and says where it begins
+
+**Accepted.** The published family calls nothing of `IOHIDSystem`. It includes one HID header and
+uses no type from it. So the family runs with no input driver at all, and the border is this:
+
+- `IODisplayWrangler` is a service named `IODisplayWrangler`. The input side calls its
+  `activityTickle(type, x, y)` for every event, which keeps the displays on. Without input,
+  nobody calls it, and only the power management timers move.
+- `IOFramebuffer` is an `IOGraphicsDevice`: `moveCursor`, `hideCursor`, `showCursor`,
+  `getVBLTime` and `getBoundingRect` are called by who tracks the pointer. In macOS that is
+  `IOHIDSystem`. The family then draws the pointer itself or asks the driver.
+- The shared cursor memory (`StdFBShmem_t`) is made by the display side when the window server
+  asks for it, and holds the pointer's position for both.
+
+`wp/input-family` builds the callers. This work builds none of them.
+
+### ADR-612 — What programs use to find displays, and what they need from the kernel
+
+**Accepted.** `IOFramebuffer` is not what a modern program calls. Apple's documentation says of
+the class that it is the base of devices "made available as part of the desktop", and its header
+says that its user client exists for the CoreGraphics server.
+
+| Who | What it uses | Source |
+|---|---|---|
+| Most programs | `CGDisplay…` functions, answered by the window server | Apple's CoreGraphics documentation |
+| SDL 2, for a display's name | `CGDisplayIOServicePort`, then `IODisplayCreateInfoDictionary` | `SDL_cocoamodes.m` |
+| GLFW, for a name and a rate | `IODisplayConnect` services; `IOFBCurrentPixelClock` and `IOFBCurrentPixelCount` of `IOFramebuffer` | `cocoa_monitor.m` |
+| ddcctl, on Intel | `IOFramebuffer` services, `IOFBDependentID`, `IOFBDependentIndex`, `IOFBGetI2CInterfaceCount` | `ddcctl` |
+| m1ddc, on Apple silicon | CoreDisplay's dictionary, `DisplayAttributes`, `ProductAttributes`, and a service whose `Location` is `External` | `m1ddc.m` |
+| Our `IOKitUser` | `IODisplayEDID`, `IODisplayAttributes`, `IOFBTransform`, `IODisplayParameters`, `IOFBI2CInterfaceIDs` | `Frameworks/IOKitUser/graphics.subproj` |
+
+Apple deprecated `CGDisplayIOServicePort` and says that there is no replacement. So:
+
+- **Old programs** need the classes and properties of the family itself: `IOFramebuffer`,
+  `IODisplayConnect`, `AppleDisplay` and the EDID below them. Apple's code publishes them once a
+  driver reports its modes and its EDID.
+- **The window server** needs more than the family has: several buffers, a way to show one
+  without tearing, and the time it was shown. Apple does that in `IOAccelerator` and
+  `IOMobileFramebuffer`, which are not published. ADR-616 is ours.
+- The names Apple silicon uses belong to drivers of Apple's own display hardware. No machine we
+  run on has it, so nothing here publishes them.
+
+*Not checked.* Which of these properties a Mac with macOS 26.5 still publishes. Nothing here
+depends on it, because the names come from the family that is published.
+
+### ADR-613 — The firmware's framebuffer comes in the device tree, and GOPFramebuffer drives it
+
+**Accepted.** `boot_args` describes the framebuffer for the kernel's console. On x86_64 it has
+32 bits for the address, and on neither processor does it say in which order the colours are.
+The loader therefore adds a node `/framebuffer`: `base` and `size` (64 bits), `width`, `height`,
+`row-bytes`, `depth`, `masks`, and `edid` when the firmware has one. What the loader measured in
+QEMU, with the firmware CI uses:
+
+| Device | x86_64 | arm64 |
+|---|---|---|
+| `VGA`, `virtio-vga`, `bochs-display` | memory of the PCI device | no driver in the firmware |
+| `ramfb` | reserved RAM | reserved RAM |
+| `virtio-gpu-pci` | drawing calls only | drawing calls only |
+
+- `GOPFramebuffer` is an `IOFramebuffer` with one mode. When a PCI device has the memory, the
+  driver stands on that `IOPCIDevice`, so that a better driver of the same device can win the
+  match. Otherwise it stands on the node.
+- It checks the node again before it maps anything: the mode fits in the size, the size in the
+  device's memory, and nothing wraps.
+- **RAM the display reads is not free memory.** On arm64 xnu takes all memory between two
+  addresses as its own, whatever the firmware's map says, and `ramfb`'s memory was between them.
+  The loader now ends the kernel's memory below the framebuffer, and stops when no page is
+  left between the two.
+- UEFI has no signal for the vertical blank, and one buffer cannot be flipped. So this driver
+  cannot promise a picture without tearing. It says so (ADR-616), and the window server copies
+  the finished frame in one pass. On a PC without a driver for its graphics chip that is the
+  best there is, on any system.
+
+### ADR-614 — The first display device with modes and buffers is virtio-gpu
+
+**Accepted.** `VirtIOGPU` follows the Virtual I/O Device specification 1.2 of OASIS (5.7 GPU
+Device, 4.1 PCI, 2.7 split queues).
+
+| | virtio-gpu | bochs-display, std VGA | A real PC's chip |
+|---|---|---|---|
+| Public specification | complete, OASIS | a list of registers | thousands of pages, one generation at a time |
+| Real PCs have it | no | no | yes |
+| Runs in our tests | both architectures | x86_64 only with firmware support | never |
+| Shows a finished buffer at once | yes, and says when it is done | changes an offset, with no signal | yes |
+| Hot-plug, EDID, hardware pointer | yes | EDID only | yes |
+
+No display QEMU offers is in a real PC. There, `GOPFramebuffer` works from the first day.
+virtio-gpu teaches what a real chip will need (command queues, fences, hot-plug, buffers) and is
+the display of the machines that run us now.
+
+- The part that speaks to the device is C without a kernel in it, as `nvme.c` is, and
+  `Tests/host/virtio_gpu` runs it against a hostile device. `Tests/host/virtio_gpu_driver`
+  builds the IOKit part too, on a stand-in for the kernel, and lets each allocation and each
+  start fail in turn.
+- **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
+  are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
+  wrong length marks the device as failed; the driver then resets it and builds the state
+  again, at most once in ten seconds. A second failure in that time, or a reset that fails,
+  turns the display off, and the machine runs on. The device can write to all of the queues'
+  memory, the descriptors included: the driver reads nothing there but the used rings and the
+  answers.
+- **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
+  the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
+- Every command has a deadline. A device that disappears answers with ones and is let go.
+- One command buffer belongs to the device until its answer is there, also when the driver has
+  given up on it: memory is only used again after a reset.
+- The modes are the display's preferred size, then the usual sizes that fit in it or in
+  1920 x 1200: a larger one costs memory that no display asked for. The driver makes
+  the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
+  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+  gigabyte. A size that cannot be allocated when the driver starts is no mode either.
+- A frame that the device refuses half way leaves its screen unknown. The driver shows the
+  picture of before again, and tells the client only then.
+
+### ADR-615 — Who owns the screen, and how a panic is read
+
+**Accepted.** One memory, one owner at a time:
+
+| Time | Owner | What happens |
+|---|---|---|
+| Until a display driver starts | the kernel's console | it draws in the memory `boot_args` names |
+| A driver starts | the family | it pauses the console, takes the memory, and tells the kernel the new address |
+| A program opens the display | that program | the console lets go; text goes to the log only |
+| The program closes it, or dies | the kernel's console | it takes the screen again |
+| A panic | the kernel's console | it takes the screen from anybody |
+
+- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
+  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- **Panic.** Before, a panic under a window server left the last picture on the screen and no
+  text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
+  take the screen without the buffers for scrolling back. Each driver registers an
+  `IOPlatformPanicAction`: at the beginning it shows the console's buffer and asks for the
+  screen, and says at which address that buffer is: the family drops its mapping while it
+  changes a mode, so the address the console knows may lead nowhere just then. Once the text is
+  complete the driver sends the buffer again. In a panic there are no
+  interrupts and no other processors, so it waits by reading the ring, with a limit, and does
+  nothing when the device is silent.
+- Without those buffers xnu's console copies lines of pixels to scroll, and copied four times as
+  much as a line has. Past the end of a screen in RAM there may be no memory, and the panic
+  faulted. A third patch copies one line.
+- **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
+  sets aside: `/pram` and `/chosen/embedded-panic-log-size`. Our loader set none aside, so the
+  report failed an assertion of xnu's, which is a panic again, five times, and the reason
+  moved off the screen and was hard to find in the serial log. The loader now takes 512 KiB
+  from the firmware, clears it, and ends the kernel's memory below it, as it does for a
+  framebuffer in RAM.
+- With a serial console (`serial=3`) the text goes there and the screen is left alone.
+- While the family changes a mode, the kernel's text is paused. On Intel xnu also switches to
+  the serial console for that time. On arm64 it tried to, and wrote the new screen into the
+  boot state. Both are read-only there once the kernel is up, so the first `IOFramebuffer`
+  made the kernel fault. Another patch leaves both alone: a paused screen draws nothing, and
+  the screen of now has a variable of its own.
+
+### ADR-616 — Buffers for the window server are a user client of ours
+
+**Accepted.** The published family lets a program map one buffer and has no call that shows
+another one. `IOFramebufferSwap.h` in our support component defines the missing part: a third
+type of connection to an `IOFramebuffer`, beside Apple's server and shared types.
+
+- `getInfo` gives the size, the row length, the pixel format, the number of buffers, the one on
+  the screen, and a generation that changes with every mode.
+- Memory type *n* is buffer *n*. The client maps it cached: the device reads through the caches.
+- `present(buffer, generation, rectangles)` sends the changed rectangles of a buffer that is not
+  on the screen, then shows it, and answers through a port when the device has done both, with
+  the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
+  buffer that is on the screen is refused. The first time a buffer is presented all of it is
+  sent, whatever the rectangles say, because the device has none of it yet. So it is
+  after a reset, and after a frame of that buffer that failed.
+- The framebuffer of Apple's server connection is RAM here, too. The family maps every
+  framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
+  a PCI device stays write-combined, and a program asks for that when it maps it.
+- IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
+  framebuffer before it changes the mode; one that does not keeps the old memory until its
+  connection closes. It never sees memory that is used for something else.
+- One connection at a time, for a process with the right to be an administrator. When it closes
+  or its process dies, the console's buffer is shown again, and a call of it that comes later is
+  refused.
+- A frame with more rectangles than the device's queue takes is sent as one around them all.
+- A driver with one buffer refuses this type, and the client draws in the memory of Apple's
+  server connection instead.
+
+*Measured.* A full frame of 1920 x 1080, from `present` until the device has shown it: median
+1135 µs, 95 of 100 under 1451 µs, the worst of 200 2234 µs (`DISPLAY_PLANS=speed
+Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Intel Xeon at
+2.30 GHz). At 60 frames a second one has 16667 µs.
+
+*Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
+the device can read a buffer half drawn. *Alternative considered.* The names of
+`IOMobileFramebuffer`: private, and only known from disassembly.
+
+### ADR-401 — Window server: a reconnecting client proves its last WELCOME, with a token the server can check after its own death
+
+Two holes in the design's Security section share one root: the server could not tell whether
+a HELLO that names a former connection names it truly. After a restart a client could claim
+another program's window numbers (hole 1); the words "take its numbers back" trusted the
+client's word.
+
+Options. (a) Believe the HELLO. Rejected: that is the hole. (b) Identify the program from the
+kernel's audit token alone, pid and start time. Right in principle and the design keeps it as
+the owner identity, but the transport that carries it (WS-20) is not built, a program that
+crashed and restarted has a new pid, so its old numbers would be lost, and a server restart
+must not cost programs their windows (claim 29). (c) A secret the server gave this very
+connection, presented back on return, checked against something that survives a crash.
+Chosen.
+
+The form of (c): the server draws no per-client secrets and stores none. Its WELCOME carries
+32 bytes that are a keyed function of the epoch and the client number, HMAC-SHA-256 under a
+key that lives in the epoch file, mode 0600, owner `_windowserver`. A HELLO that claims
+`former_epoch` and `former_client` presents the bytes; the server computes the same function
+for that pair and compares. It works identically for a claim on the current epoch (the client
+reconnected under the same server) and for a claim on an older one (the server itself
+restarted in between): in both cases the check needs no memory. The key survives the server's
+crash on disk; other programs cannot read it (owner and mode), cannot guess the bytes, and
+learn nothing from their own tokens, which are functions of their own pair. A wrong or zero
+token makes the HELLO a first contact: new numbers, nothing restored, nothing of the other
+program's touched. The wire carries the bytes since version 2 (`ws_wire.h`,
+`WS_WIRE_TOKEN_SIZE`); `ws_server_config` takes the function as `token`, so SkyLight keeps no
+crypto of its own and Services/WindowServer implements it with libcommonCrypto (WS-24). Host
+tests give a plain function of the pair.
+
+What is decided here is the check of a connection's identity. Who the program behind the
+connection is stays with the kernel's audit token (design, Security): the token proves the
+connection was greeted, the audit token says whose it is. A client that never had a WELCOME
+cannot claim anything, because a first HELLO has former_epoch 0 and all-zero token bytes, and
+any other combination must verify.
+
+*Riskiest assumption first.* That 32 keyed bytes are unguessable in practice and that the
+epoch file's mode is enough on a single-user desktop. Both are checked in WS-11's joined
+tests (a wrong token never restores) and reviewed again when WS-24 lands the real key
+handling.
+
+*Not yet.* The libcommonCrypto implementation and the key file's format, which come with
+WS-24; the transport-level audit-token identity, which comes with WS-20.
+
+### ADR-402 — Window server: window numbers are never reused within an epoch
+
+Hole 2 in one half: any reuse inside an epoch lets a program that keeps connecting collect
+numbers another program may still hold. The design's allocator had a free list.
+
+Options. (a) Free list with a per-connection limit only. Rejected: the limit slows one
+connection; a program may open as many as it likes over time. (b) Free list, but numbers of a
+dead connection are quarantined until the epoch ends. Rejected: quarantine is a free list
+that forgot to be one, and the epoch can last days. (c) A counter that only grows: every
+CREATE_WINDOW and every granted RESTORE takes the next number, none comes back, and the epoch
+gives 2^24 of them. Chosen.
+
+With (c) a number that belonged to a connection is that connection's or its restore's alone
+for the whole epoch, which is what ADR-401's check can then promise: presenting the token
+gives back exactly the numbers the client remembers, and nothing else can hold them. A client
+that exhausts its epoch's 2^24 gets WS_ERR_LIMIT; a server restart starts a new epoch and a
+fresh counter, which is the designed way numbers become many again. The budget of ADR-403
+sits on top of this and does not replace it.
+
+*Riskiest assumption first.* That 2^24 numbers in one epoch are enough. At 60 creations a
+second an epoch lasts four days; a program that truly churns windows at that rate for days is
+past every budget of ADR-403 first, and the design's restart test watches the counter.
+
+*Not yet.* Nothing.
+
+### ADR-403 — Window server: a program's created windows are budgeted over all its connections, not per connection
+
+Hole 2 in the other half: the per-connection limit of 1,048,576 created windows did not slow
+a program that reconnects, because every connection started with a full budget.
+
+Options. (a) A global budget for all programs together. Rejected: one heavy program starves
+the rest, which is exactly what the rules say must not happen. (b) A per-connection budget,
+smaller. Rejected again: reconnecting refills it. (c) The budget follows the program, counted
+over every connection it has made in this epoch, keyed by the audit token the transport
+gives. Chosen.
+
+The count never falls while the epoch lasts: creations accumulate, RESTORE of numbers the
+program already had does not count twice (the numbers exist; ADR-401 checked whose they are),
+and a disconnect returns nothing. A program that hits the budget gets WS_ERR_LIMIT and its
+state is otherwise unchanged; other programs are untouched. On the host, where the audit
+token does not exist yet, `pid` stands in for it; when WS-20 lands, the key becomes the audit
+token and the counts move with it, which is a behaviour change only for programs that lie
+about who they are, and none can.
+
+*Riskiest assumption first.* That counting per program over an epoch cannot be grown into a
+denial of service itself: the count is one integer per program, in a table of at most
+WS_SCENE_CLIENTS_MAX rows, and the check is a comparison.
+
+*Not yet.* Moving the key from `pid` to the audit token, with WS-20.
+
+### ADR-404 — Window server: what a disconnect takes, and what a HELLO gives back
+
+Reading the headers against the design found them saying different things about a
+disconnected client's windows: `ws_scene.h` and `ws_server.h` say its windows go, the design's
+failure table said it may "take its windows' numbers back" under the same epoch. Settled, and
+the table corrected.
+
+One rule everywhere: a disconnect (the transport died, the client misbehaved) removes that
+client's windows, surfaces, capture, focus and pending events. A HELLO afterwards is either a
+first contact (new numbers) or a claim. A claim on the current epoch stands only when that
+client number is still connected with the same pid and the same token — that is the takeover
+`ws_server_disconnect` already describes, and the old connection goes first. A claim on an
+older epoch stands only when ADR-401's token check passes, and then RESTORE_WINDOW may take
+those numbers, because ADR-402 kept them free. Nothing else ever hands out a number of a
+connection this epoch has seen.
+
+The doc fixes that came with this reading: the "What exists today" table in WINDOWSERVER.md
+(listed parts that were since written, and launchd and libxpc are on main now); STATUS.md
+named the branch the work grew from; the two Known-hole entries became the rules of ADR-401
+to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version is 2 and any
+older end fails in words, with WS_ERR_VERSION, as the design requires.
+
+*Not yet.* Nothing.
+
+### ADR-590 — Window server: a window number comes back only to the process it was made for
+
+ADR-401's token proves that a connection was greeted. It says nothing about which windows that
+connection had, and after a restart the new server has never seen any owner. So a program with a
+true token could ask for any number of an earlier epoch and take another program's window.
+
+Options. (a) Keep the owner of each number on disk. Rejected: a write for every window, a file
+that can be torn by the very crash it is for, and a list of who has what on disk. (b) Put the
+client in the number. Rejected: 24 bits hold too few of both. (c) One token that lists all of a
+client's windows. Rejected: it grows, and every CREATE makes the last one stale. (d) Give out a
+ticket with each number: a keyed function of the number and the process it was made for. Chosen.
+
+- CREATE_WINDOW is answered by WINDOW_CREATED: the number and its ticket, 32 bytes.
+  RESTORE_WINDOW carries both back. The server computes the ticket again from the number and the
+  process that asks, as the kernel names it, and compares in constant time. A wrong one is
+  WS_ERR_NOT_OWNER.
+- Nothing is kept for a window. What survives a restart is one key of 32 random bytes, in the
+  epoch file, mode 0600, owner `_windowserver`. Only the server can read it. A new key is made
+  when there is no file, and when the epochs start again at 1, so that a ticket of an earlier
+  round is worth nothing. A client holds its own tickets only; no message shows another's.
+- The process is part of the ticket, so one that leaks is of no use to another process, also not
+  to one that later gets the same number of a dead one, unless it has the ticket too.
+- The ticket alone decides, in this epoch as in the next: whether the server or the client first
+  saw that a connection was dead no longer changes what comes back. This replaces the sentence of
+  ADR-404 that a claim on this epoch needs the former connection to be there still. A program that
+  was cut off for sending nonsense may restore its windows; it could make them again anyway.
+- The claim in the HELLO now does one thing: it ends the client's former connection when that is
+  still here. It stands with the same process and token. One that does not stand changes nothing,
+  and the connection is a new one with a WELCOME.
+- Both values come from one callback, `seal`, which is HMAC-SHA-256 under the key. The server
+  makes its input and puts the kind first, so a ticket can never pass for a token.
+
+*Riskiest assumption first.* That a process keeps its identity while the server restarts. `exec`
+ends its windows in any case (claim 59). `pid` stands in for the audit token until WS-20.
+
+*Not yet.* The key file and libcommonCrypto (WS-24).
+
+### ADR-591 — Window server: limits belong to a program that is here, and give back what it leaves
+
+A client's number was also its place in a table of 4096, never used again, so 4096 connections
+ended the service for everyone until a restart. The table of ADR-403 had the same fault: 4096
+programs that each made one window, in days of normal use, and no other could make any.
+
+Options. (a) A larger table. Rejected: the same, later. (b) A limit on connections a second.
+Rejected: it needs a clock and slows an honest program after a restart, when all come at once.
+(c) Limits on what is held at one time, for each program, given back when it goes. Chosen.
+
+- A client number is a count of 32 bits and no place in anything. At its end it starts again and
+  passes over 0 and numbers in use. That is safe because nothing outlives a connection under its
+  number: a claim also needs the same process, and tickets do not name the client.
+- A program has at most 8 connections at one time, and 4096 windows over all of them. The server
+  has at most 4096 connections, so one program cannot come near to filling it.
+- The count of windows made (ADR-403) stays with a program while it is connected, and for the 4096
+  programs that left after making the most. A program that leaves and returns finds its count; to
+  lose it, 4096 others must have made more.
+- Memory for a client is taken when it connects and given back when it goes.
+
+*Riskiest assumption first.* That a program is a process. One that makes hundreds of processes can
+still use up connections, and 16 can use up an epoch's 2^24 numbers. The kernel limits processes
+for a user, and only the transport knows the user.
+
+*Not yet.* A limit for each user, with the audit token (WS-20). Until then the host may end the
+server when numbers run low, since a restart loses nothing.
+
+### ADR-592 — Window server: frames, what they cover, and when a commit was shown
+
+The server kept no account of frames: it forgot no damage, ignored how old a buffer was, lost a
+frame that could not be drawn, and said PRESENTED for commits that no frame had shown.
+
+- **A frame's name is its refresh.** `end_frame` gets the refresh the frame is meant for, and for
+  one display each is later than the one before. The host gives that value back as `shown` when
+  the frame is on the glass. A separate frame number was considered: it says the same thing and
+  must then be carried beside the time.
+- **A frame covers all that was applied before it was composed.** Each display has the damage it
+  still owes. A composed frame takes all of it; a frame that fails, or finds no buffer, takes
+  nothing, and the display asks the pacer for the next refresh by itself.
+- **Older buffers.** The damage of the last 3 frames is kept for each display. A buffer of age n is
+  drawn with what is owed and the damage of the n - 1 frames after it. Age 0, one that reaches
+  further back, or no memory for the list, means the whole display.
+- **Each commit is in one of three states**, by the main display. It changed something there: it
+  waits for a frame. A frame took it: it waits for `shown` to reach that frame. It changed nothing
+  there: it waits for the first refresh after it. PRESENTED carries the time of the refresh that
+  ended the wait. The states are independent, so one commit never holds up another.
+- **The host must report refreshes while any commit waits**, so `wants_vsync` is true for the main
+  display then, and for any display that has something to draw.
+- **When the main display changes**, frames of the old one are not waited for: their commits wait
+  for a frame of the new one. With no display all are PRESENTED at once.
+- **The pointer** is drawn from where it is now; the server remembers the place it last made dirty,
+  so moving, changing and hiding it are one step: the old place and the new one are owed.
+
+*Riskiest assumption first.* That a host always reports a frame it accepted. If the display fails
+for good, commits stay unpaid and the client's 1025th is refused; the host must then take the
+display away, which pays them.
+
+### ADR-593 — Window server: what waits for a client lies in what it is about
+
+Answers and notices were copies in a ring of 1024. A stopped client's ring filled with old
+notices, and one that was replaced left a hole that was sent as bytes nobody had written.
+
+*Decision.* What waits is a list, and its links lie in the thing it is about: the window has the
+place for its one VISIBILITY, the surface for its one SURFACE_RELEASED, the commit for its one
+PRESENTED, the client for its one DISPLAYS_CHANGED, and each request brings its answer. So a
+notice needs no memory when it is made and cannot fail, a newer one replaces the older by moving
+to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
+when they are sent. Events stay in the router's queue until then; only one that `send` refused is
+kept beside it. The memory of an answer is taken before the request does anything; each
+connection has one spare answer for a request that finds no memory for its own, and when that is
+under way too the connection is ended.
+
+A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
+The client half is built the same way, so losing the connection, which must tell the program of
+every key, button, surface and commit under way, needs no memory at all.
+
+The server calls `send` by itself at the end of every call that made something to send, until it
+says WS_SEND_FULL. Then only `ws_server_writable` starts it again.
+
+### ADR-594 — Window server: the client half keeps two states of its windows
+
+The client kept what the program asked for, what was sent, and a list of changes, and mended one
+from another after a loss or a refusal. Destroyed windows came back and changes were lost.
+
+*Decision.* It keeps two states of the same shape: what all commits sent so far make, and what the
+waiting changes make of that. Every change runs through one function, on the second state at once
+and on the first when it is committed.
+
+- After a refused commit it sends the first state again; after a loss the second becomes the first
+  and is sent when the server is back. Nothing else is remembered of what was sent.
+- Changes made before READY are part of the restore. The header said so of the time offline and
+  the opposite of the time after `ws_client_connected`; one rule for both is simpler, and a
+  program cannot tell the difference.
+- A surface is in use while a waiting change, a commit without its answer, an accepted commit
+  without its release, the state that would be restored, or the cursor shows it. It is reported
+  released once, when the last of these ends, and can then be shown again. Its memory is let go
+  only when the program removes it or the server refuses it.
+- Of the key window, the cursor and the activity one message each is under way; a newer wish waits
+  for its answer and replaces the wish before it. That bounds them without refusing the program.
+- Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
+  transport gives it again later; so the server's queue fills, and joins what may be joined.
+
+### ADR-595 — Window server: a program has a share of see-through drawing in each frame
+
+A pixel under an opaque layer costs nothing, so opaque windows cost at most the display. A
+see-through layer hides nothing: every one is blended, and 4096 windows of the display's size, all
+showing one surface of a single pixel, took the server 21 s for each frame. Nobody else's window
+moved in that time.
+
+Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
+picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
+ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
+clock, and the picture would depend on the machine. (d) A share, counted in what the drawing takes.
+Chosen.
+
+- In one frame of a display the layers of one program that are not opaque, shadows too, take at
+  most 16 times what one window of the display's size takes that shows a surface of as many pixels.
+  They are counted from its front window back. Contents that
+  would go past that are not drawn, and neither is their shadow. When only the shadow would go
+  past it, only the shadow is left out. Smaller ones behind may still be drawn.
+- Only what is drawn counts: the part on the display, no window that is wholly covered, and none
+  with opacity 0. An
+  ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
+  display lie over each other before one is missing, and it is the one at the back.
+- To count the points alone is not enough: 427 windows of 64 by 2112 points, all showing one surface
+  of 16384 by 8192, have fewer points than the share and took 1.6 s a frame, because each pixel is
+  read from memory of its own. `ws_layer_cost` counts the pixels, the rows, and the cache lines that
+  are read; its numbers are measured and fixed, so the picture depends on no machine. The same
+  windows now take 0.09 s, and the back ones are missing. A stretched pixel counts twice: a program
+  that knows nothing of scale 2 has room for about 9 windows of the whole display, not 16.
+- The share is the program's, over all its connections, and no other program's changes with it.
+- What is missing can change far from the damage. The server remembers it for each window and
+  display, and where it changes, the window's place is drawn again. A pointer that moves over
+  windows of which some are missing costs what it touches, 0.09 ms where a whole frame takes 313.
+- A program inside its share can still make a frame take about 0.3 s: 1710x1112 at scale 2,
+  16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
+  that long on one processor. A smaller share would cut honest windows, so only a GPU or more
+  threads shorten it. Until then the picture stands still that long when all of it changes, and
+  input does not: every few ms the server stops for a moment and the host may hand on what has come
+  (`during_frame`). The longest wait we measured is 16 ms, with 32760 windows of eight programs: to
+  find what is seen of them is one step. Nothing but input may come then, and the server refuses it.
+- The program is not told. The window is there for input, and its visibility says what it did.
+
+*Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
+allows a higher number at this one place. Several processes together have several shares, as with
+the connections of ADR-591.
+
+### ADR-596 — Window server: what covers what is found row by row, and once a frame
+
+The compositor and the scene kept a list of the uncovered rectangles and cut each opaque window
+out of it. The list grows with the square of the windows, so past 1024 pieces both gave up: the
+scene let windows further back cover nothing, and the compositor painted every layer over the
+last. That was the way round ADR-595: 68 opaque lines of one point in front of 4000 opaque windows
+of the display's size, all of one program, took 76 s for one frame. And because the scene looked
+at every commit, 60 such lines before 4000 tiny windows made every commit of every other program
+take 34 ms instead of 0.4.
+
+Options. (a) Count opaque windows in the share, too. Rejected: a desktop has many, and nearly all
+of them cost nothing. (b) Stop at the frontmost opaque window that covers the clip. Rejected: many
+that are all but as large as the display get past it. (c) A depth value for each pixel. Rejected:
+every layer is still met at every pixel, which is what took the 76 s. (d) A sweep. Chosen.
+
+- `ws_cover` goes down the rows. In each band of rows in which no layer begins or ends it goes
+  through the layers front to back and gives each covering one the columns that are still open. It
+  stops when none is. A column is given once, so the work is at most rows times layers, plus the
+  pixels.
+- An opaque pixel is stored once, whatever the flags, sizes and number of the windows. So a frame
+  paints at most the display and each program's share.
+- The compositor still makes the list of pieces first, which is as fast as before for windows as
+  people have them, and changes to the sweep at its limits. Both give the same pixels.
+- The scene finds what is seen with the sweep alone. The answer is exact now: nothing is called
+  visible because cover was too complex.
+- It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
+  it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later. It is
+  not drawn as if all were visible: hidden windows would then use up the share of seen ones.
+
+*Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
+1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several
+programs with 4096 windows each add up; a limit for all of them together would be the next step if
+that is ever seen.
 
 ### ADR-620 — A vendored file without a licence notice needs a licence file or a review
 

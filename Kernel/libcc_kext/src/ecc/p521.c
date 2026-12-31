@@ -19,13 +19,14 @@
  */
 
 #include <corecrypto/cc.h>
-#include <corecrypto/cchmac.h>
 #include <corecrypto/ccp384.h>
 #include <corecrypto/ccsha.h>
 
 #include <corecrypto/ccmem.h>
 #include <stdint.h>
 
+#include "carry.h"
+#include "curve.h"
 #include "p521_priv.h"
 
 typedef uint64_t u64;
@@ -286,26 +287,6 @@ static void mod_sub_ref(fe *r, const fe *a, const fe *b, const fe *m)
         r->l[i] = (u64)t;
         carry = (u64)(t >> 64);
     }
-}
-
-static inline u64 adc(u64 a, u64 b, u64 *carry)
-{
-    u64 s;
-    const u64 c1 = (u64)__builtin_add_overflow(a, b, &s);
-    const u64 c2 = (u64)__builtin_add_overflow(s, *carry, &s);
-
-    *carry = c1 | c2;
-    return s;
-}
-
-static inline u64 sbb(u64 a, u64 b, u64 *borrow)
-{
-    u64 d;
-    const u64 b1 = (u64)__builtin_sub_overflow(a, b, &d);
-    const u64 b2 = (u64)__builtin_sub_overflow(d, *borrow, &d);
-
-    *borrow = b1 | b2;
-    return d;
 }
 
 static inline void fe_product(u64 t[2 * LIMBS], const fe *a, const fe *b)
@@ -1499,6 +1480,15 @@ static int limbs_ge(const fe *a, const fe *b)
     return (int)(borrow ^ 1);
 }
 
+/* Whether d is in [1, n - 1], which is no secret. */
+static int scalar_valid(const fe *d)
+{
+    int bad = fe_is_zero(d) | limbs_ge(d, &n_mod);
+
+    cc_declassify(sizeof(bad), &bad);
+    return bad == 0;
+}
+
 /* Big-endian nbytes in, little-endian limbs out; nbytes <= LIMBS * 8. */
 static void bytes_to_fe(fe *r, const unsigned char *in, size_t nbytes)
 {
@@ -1530,9 +1520,22 @@ static void pj_set_infinity(pj *r)
     memset(r, 0, sizeof(*r));
 }
 
+/* Whether a result is infinity, which no input that passed the checks gives. */
 static int pj_is_infinity(const pj *a)
 {
-    return (int)(fp_mask_zero(&a->z) & 1);
+    int infinity = (int)(fp_mask_zero(&a->z) & 1);
+
+    cc_declassify(sizeof(infinity), &infinity);
+    return infinity;
+}
+
+/* Whether r or s came out as 0, which has the signer give up. */
+static int signature_unusable(const fe *number)
+{
+    int zero = fe_is_zero(number);
+
+    cc_declassify(sizeof(zero), &zero);
+    return zero;
 }
 
 static void pj_mont_one(fe *r)
@@ -1907,94 +1910,29 @@ static int pub_decode(pj *q, const unsigned char pub[CCP521_PUBKEY_BYTES])
     return 0;
 }
 
-/*
- * h mod n for a 64-byte big-endian hash: h < 2^512 < n, so the
- * conditional subtraction leaves it unchanged.
- */
-static void hash_to_scalar(fe *r, const unsigned char h[CCP521_HASH_BYTES])
+/* e mod n for a number below 2^521, which is less than 2n. */
+static void hash_to_scalar(fe *r, const unsigned char e[CCP521_SCALAR_BYTES])
 {
     fe t;
 
-    bytes_to_fe(&t, h, CCP521_HASH_BYTES);
+    bytes_to_fe(&t, e, CCP521_SCALAR_BYTES);
     mod_sub(r, &t, &n_mod, &n_mod);
 }
 
-static void hmac_hash(unsigned char *out, const unsigned char *key, size_t key_len,
-                      const unsigned char *data, size_t data_len)
+/* The nonce for key d and hash h, both below n (RFC 6979, ecdsa_nonce.c). */
+static void nonce(fe *k, const fe *d, const fe *h, const unsigned char *hedge)
 {
-    const struct ccdigest_info *di = ccsha512_di();
-
-    cchmac(di, key_len, key, data_len, data, out);
-}
-
-/*
- * RFC 6979 section 3.2: the deterministic nonce for key d and hash h. The
- * digest is 64 bytes and qlen is 521 bits, so T is accumulated until it
- * holds qlen bits and bits2int keeps the leftmost qlen of them.
- */
-static void rfc6979_nonce(fe *k, const fe *d, const fe *h)
-{
-    unsigned char v[64], kk[64], buf[64 + 1 + 2 * CCP521_SCALAR_BYTES];
-    unsigned char t[2 * 64 + 1];
+    struct ecdsa_nonce state;
     unsigned char dx[CCP521_SCALAR_BYTES], hx[CCP521_SCALAR_BYTES];
 
     fe_to_bytes(dx, CCP521_SCALAR_BYTES, d);
     fe_to_bytes(hx, CCP521_SCALAR_BYTES, h);
-
-    memset(v, 0x01, sizeof(v));
-    memset(kk, 0x00, sizeof(kk));
-
-    for (int round = 0; round < 2; round++) {
-        size_t n = 0;
-
-        memcpy(buf + n, v, 64);
-        n += 64;
-        buf[n] = (unsigned char)(round == 0 ? 0x00 : 0x01);
-        n += 1;
-        memcpy(buf + n, dx, CCP521_SCALAR_BYTES);
-        n += CCP521_SCALAR_BYTES;
-        memcpy(buf + n, hx, CCP521_SCALAR_BYTES);
-        n += CCP521_SCALAR_BYTES;
-
-        hmac_hash(kk, kk, sizeof(kk), buf, n);
-        hmac_hash(v, kk, sizeof(kk), v, sizeof(v));
-    }
-
-    for (int tries = 0; tries < 64; tries++) {
-        size_t tlen = 0;
-        size_t shift;
-
-        memset(t, 0, sizeof(t));
-        while (tlen < 521) {
-            hmac_hash(v, kk, sizeof(kk), v, sizeof(v));
-            memcpy(t + tlen / 8, v, 64);
-            tlen += 64 * 8;
-        }
-
-        /* k = bits2int(T): the leftmost 521 bits, as a scalar-sized integer. */
-        shift = tlen - 521;
-        memset(hx, 0, sizeof(hx));
-        for (size_t b = 0; b < 521; b++) {
-            size_t p = shift + b;
-            unsigned char bit = (unsigned char)((t[(tlen / 8 - 1) - p / 8] >> (p % 8)) & 1);
-
-            hx[CCP521_SCALAR_BYTES - 1 - b / 8] |= (unsigned char)(bit << (b % 8));
-        }
-
+    ecdsa_nonce_init(&state, ccsha512_di(), sizeof(dx), dx, hx, hedge);
+    do {
+        ecdsa_nonce_next(&state, 521, hx);
         bytes_to_fe(k, hx, CCP521_SCALAR_BYTES);
-        if (fe_is_zero(k) == 0 && limbs_ge(k, &n_mod) == 0) {
-            break;
-        }
-        buf[0] = 0x00;
-        memcpy(buf + 1, v, 64);
-        hmac_hash(kk, kk, sizeof(kk), buf, 64 + 1);
-        hmac_hash(v, kk, sizeof(kk), v, sizeof(v));
-    }
-
-    cc_clear(sizeof(v), v);
-    cc_clear(sizeof(kk), kk);
-    cc_clear(sizeof(buf), buf);
-    cc_clear(sizeof(t), t);
+    } while (!scalar_valid(k));
+    cc_clear(sizeof(state), &state);
     cc_clear(sizeof(dx), dx);
     cc_clear(sizeof(hx), hx);
 }
@@ -2063,33 +2001,35 @@ int ccp521_keygen(unsigned char pub[CCP521_PUBKEY_BYTES], unsigned char priv[CCP
     return 0;
 }
 
-int ccp521_ecdh(unsigned char out[CCP521_COORD_BYTES], const unsigned char pub[CCP521_PUBKEY_BYTES],
-                const unsigned char priv[CCP521_KEY_BYTES])
+/* out = [k] point, both coordinates; the base point for NULL. */
+static int engine_mul(uint8_t *out, const uint8_t *k, const uint8_t *point)
 {
     fe d, x, y;
     pj q, r;
     int rc = -1;
 
-    if (out == NULL || pub == NULL || priv == NULL) {
-        return -1;
-    }
-
-    bytes_to_fe(&d, priv, CCP521_SCALAR_BYTES);
-    if (fe_is_zero(&d) != 0 || limbs_ge(&d, &n_mod) != 0) {
+    bytes_to_fe(&d, k, CCP521_SCALAR_BYTES);
+    if (!scalar_valid(&d)) {
         goto out;
     }
-    if (pub_decode(&q, pub) != 0) {
+    if (point == NULL) {
+        p521_mul_base(&r, &d);
+    }
+    else if (pub_decode(&q, point) == 0) {
+        p521_mul(&r, &d, &q);
+    }
+    else {
         goto out;
     }
-
-    p521_mul(&r, &d, &q);
     if (pj_is_infinity(&r) != 0) {
         goto out;
     }
 
     pj_affine(&x, &y, &r);
     fe_from_mont(&x, &x);
-    fe_to_bytes(out, CCP521_COORD_BYTES, &x);
+    fe_from_mont(&y, &y);
+    fe_to_bytes(out, CCP521_SCALAR_BYTES, &x);
+    fe_to_bytes(out + CCP521_SCALAR_BYTES, CCP521_SCALAR_BYTES, &y);
     rc = 0;
 
 out:
@@ -2100,26 +2040,38 @@ out:
     return rc;
 }
 
-int ccp521_ecdsa_sign(unsigned char r[CCP521_SCALAR_BYTES], unsigned char s[CCP521_SCALAR_BYTES],
-                      const unsigned char msg_hash[CCP521_HASH_BYTES],
-                      const unsigned char priv[CCP521_KEY_BYTES])
+int ccp521_ecdh(unsigned char out[CCP521_COORD_BYTES], const unsigned char pub[CCP521_PUBKEY_BYTES],
+                const unsigned char priv[CCP521_KEY_BYTES])
 {
-    fe d, h, k, rp, sp, t, kinv, dm, hm, rm, tm, x, y;
+    unsigned char shared[2 * CCP521_SCALAR_BYTES];
+    int rc;
+
+    if (out == NULL || pub == NULL || priv == NULL) {
+        return -1;
+    }
+    rc = engine_mul(shared, priv, pub);
+    if (rc == 0) {
+        memcpy(out, shared, CCP521_SCALAR_BYTES);
+    }
+    cc_clear(sizeof(shared), shared);
+    return rc;
+}
+
+static int engine_sign(uint8_t *r, uint8_t *s, const uint8_t *e, const uint8_t *k,
+                       const uint8_t *hedge)
+{
+    fe d, h, n, rp, sp, t, kinv, dm, hm, rm, tm, x, y;
     pj R;
     int rc = -1;
 
-    if (r == NULL || s == NULL || msg_hash == NULL || priv == NULL) {
-        return -1;
-    }
-
-    bytes_to_fe(&d, priv, CCP521_SCALAR_BYTES);
-    if (fe_is_zero(&d) != 0 || limbs_ge(&d, &n_mod) != 0) {
+    bytes_to_fe(&d, k, CCP521_SCALAR_BYTES);
+    if (!scalar_valid(&d)) {
         goto out;
     }
-    hash_to_scalar(&h, msg_hash);
-    rfc6979_nonce(&k, &d, &h);
+    hash_to_scalar(&h, e);
+    nonce(&n, &d, &h, hedge);
 
-    p521_mul_base(&R, &k);
+    p521_mul_base(&R, &n);
     if (pj_is_infinity(&R) != 0) {
         goto out;
     }
@@ -2127,7 +2079,7 @@ int ccp521_ecdsa_sign(unsigned char r[CCP521_SCALAR_BYTES], unsigned char s[CCP5
     pj_affine(&x, &y, &R);
     fe_from_mont(&x, &x);
     mod_sub(&rp, &x, &n_mod, &n_mod);
-    if (fe_is_zero(&rp) != 0) {
+    if (signature_unusable(&rp)) {
         goto out;
     }
 
@@ -2135,14 +2087,14 @@ int ccp521_ecdsa_sign(unsigned char r[CCP521_SCALAR_BYTES], unsigned char s[CCP5
     sc_to_mont(&dm, &d);
     sc_to_mont(&hm, &h);
     sc_to_mont(&rm, &rp);
-    sc_to_mont(&tm, &k);
+    sc_to_mont(&tm, &n);
 
     sc_mul(&t, &rm, &dm);
     sc_add(&t, &t, &hm);
     mod_pow(&kinv, &tm, &n_minus_2, &n_mod, N_M0INV);
     sc_mul(&sp, &kinv, &t);
     sc_from_mont(&sp, &sp);
-    if (fe_is_zero(&sp) != 0) {
+    if (signature_unusable(&sp)) {
         goto out;
     }
 
@@ -2152,7 +2104,7 @@ int ccp521_ecdsa_sign(unsigned char r[CCP521_SCALAR_BYTES], unsigned char s[CCP5
 
 out:
     cc_clear(sizeof(d), &d);
-    cc_clear(sizeof(k), &k);
+    cc_clear(sizeof(n), &n);
     cc_clear(sizeof(kinv), &kinv);
     cc_clear(sizeof(dm), &dm);
     cc_clear(sizeof(hm), &hm);
@@ -2165,17 +2117,10 @@ out:
     return rc;
 }
 
-int ccp521_ecdsa_verify(const unsigned char r[CCP521_SCALAR_BYTES],
-                        const unsigned char s[CCP521_SCALAR_BYTES],
-                        const unsigned char msg_hash[CCP521_HASH_BYTES],
-                        const unsigned char pub[CCP521_PUBKEY_BYTES])
+static int engine_verify(const uint8_t *r, const uint8_t *s, const uint8_t *e, const uint8_t *point)
 {
     fe rp, sp, h, w, u1m, u2m, u1, u2, x, y, hm, wm, t;
     pj q, a, b, sum;
-
-    if (r == NULL || s == NULL || msg_hash == NULL || pub == NULL) {
-        return -1;
-    }
 
     bytes_to_fe(&rp, r, CCP521_SCALAR_BYTES);
     bytes_to_fe(&sp, s, CCP521_SCALAR_BYTES);
@@ -2185,10 +2130,10 @@ int ccp521_ecdsa_verify(const unsigned char r[CCP521_SCALAR_BYTES],
     if (fe_is_zero(&sp) != 0 || limbs_ge(&sp, &n_mod) != 0) {
         return -1;
     }
-    if (pub_decode(&q, pub) != 0) {
+    if (pub_decode(&q, point) != 0) {
         return -1;
     }
-    hash_to_scalar(&h, msg_hash);
+    hash_to_scalar(&h, e);
 
     sc_inv(&w, &sp);
     sc_to_mont(&hm, &h);
@@ -2213,3 +2158,36 @@ int ccp521_ecdsa_verify(const unsigned char r[CCP521_SCALAR_BYTES],
     mod_sub(&t, &x, &rp, &n_mod);
     return (fe_is_zero(&t) != 0) ? 0 : -1;
 }
+
+int ccp521_ecdsa_sign(unsigned char r[CCP521_SCALAR_BYTES], unsigned char s[CCP521_SCALAR_BYTES],
+                      const unsigned char msg_hash[CCP521_HASH_BYTES],
+                      const unsigned char priv[CCP521_KEY_BYTES])
+{
+    unsigned char e[CCP521_SCALAR_BYTES] = {0};
+
+    if (r == NULL || s == NULL || msg_hash == NULL || priv == NULL) {
+        return -1;
+    }
+    memcpy(e + sizeof(e) - CCP521_HASH_BYTES, msg_hash, CCP521_HASH_BYTES);
+    return engine_sign(r, s, e, priv, NULL);
+}
+
+int ccp521_ecdsa_verify(const unsigned char r[CCP521_SCALAR_BYTES],
+                        const unsigned char s[CCP521_SCALAR_BYTES],
+                        const unsigned char msg_hash[CCP521_HASH_BYTES],
+                        const unsigned char pub[CCP521_PUBKEY_BYTES])
+{
+    unsigned char e[CCP521_SCALAR_BYTES] = {0};
+
+    if (r == NULL || s == NULL || msg_hash == NULL || pub == NULL) {
+        return -1;
+    }
+    memcpy(e + sizeof(e) - CCP521_HASH_BYTES, msg_hash, CCP521_HASH_BYTES);
+    return engine_verify(r, s, e, pub);
+}
+
+const struct curve_engine ccp521_engine = {
+    .mul = engine_mul,
+    .sign = engine_sign,
+    .verify = engine_verify,
+};

@@ -25,8 +25,9 @@
 #include <corecrypto/ccmode.h>
 #include <corecrypto/ccpad.h>
 #include <corecrypto/ccpad_compat.h>
-#include <corecrypto/ccrsa_pub.h>
 #include <corecrypto/ccsha.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -88,7 +89,7 @@ static const struct table_fields table = {
     &ccchacha20poly1305_fns,
     ccpad_cts3_encrypt_compat,
     ccpad_cts3_decrypt_compat,
-    ccrsa_make_pub_exp_mod,
+    ccrsa_make_pub,
 };
 
 static void test_table(void)
@@ -349,6 +350,14 @@ static uint8_t *build_spki(const char *oid, const uint8_t *mod, size_t mod_len, 
     return w;
 }
 
+/* The table's own function, into the fixed-size key of keys.h. */
+static int make_pub_through_table(struct rsa_public *key, size_t e_len, const uint8_t *e,
+                                  size_t m_len, const uint8_t *m)
+{
+    ccrsa_ctx_n(rsa_public_key(key)) = ccn_nof(CCRSA_MAX_MODULUS_BITS);
+    return rsa_public_made(key, table.ccrsa_make_pub_fn(rsa_public_key(key), e_len, e, m_len, m));
+}
+
 static void test_rsa(void)
 {
     static const uint8_t exponent[] = {0x01, 0x00, 0x01};
@@ -358,7 +367,7 @@ static void test_rsa(void)
     uint8_t der[1024];
     uint8_t trailing[1025];
     uint8_t big[CCRSA_MAX_MODULUS_BYTES + 1];
-    struct ccrsa_pub_ctx ctx;
+    struct rsa_public ctx;
     size_t mod_len;
     size_t sig_len;
     size_t der_len = 0;
@@ -378,20 +387,20 @@ static void test_rsa(void)
     }
 
     memset(&ctx, 0, sizeof(ctx));
-    ok(ccrsa_make_pub(&ctx, spki, der_len) == 0, "rsa: ccrsa_make_pub");
+    ok(rsa_public_import(&ctx, spki, der_len) == 0, "rsa: ccrsa_make_pub");
     ok(ctx.modulus_len == mod_len, "rsa: modulus length");
     ok(ctx.exponent_len == sizeof(exponent), "rsa: exponent length");
     ok(memcmp(ctx.modulus, mod, mod_len) == 0, "rsa: modulus bytes");
     ok(memcmp(ctx.exponent, exponent, sizeof(exponent)) == 0, "rsa: exponent bytes");
-    ok(ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, sig_len, sig) == 0,
+    ok(rsa_verify_pkcs1(&ctx, ccsha256_di(), digest, sig_len, sig) == 0,
        "rsa: signature verifies under imported key");
 
     /* The table-shaped entry point must import the same key. */
     memset(&ctx, 0, sizeof(ctx));
-    ok(table.ccrsa_make_pub_fn(&ctx, sizeof(exponent), exponent, mod_len, mod) == 0,
+    ok(make_pub_through_table(&ctx, sizeof(exponent), exponent, mod_len, mod) == 0,
        "rsa: table entry imports key");
     ok(ctx.modulus_len == mod_len, "rsa: table modulus length");
-    ok(ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest, sig_len, sig) == 0,
+    ok(rsa_verify_pkcs1(&ctx, ccsha256_di(), digest, sig_len, sig) == 0,
        "rsa: signature verifies under table key");
 
     /* Bare PKCS#1 RSAPublicKey is accepted too. */
@@ -405,7 +414,7 @@ static void test_rsa(void)
         w = cck_der_encode_constructed(seq, pkcs1, w, pkcs1 + sizeof(pkcs1));
         ok(w != NULL, "rsa: PKCS#1 encodes");
         memset(&ctx, 0, sizeof(ctx));
-        ok(w != NULL && ccrsa_make_pub(&ctx, w, (size_t)(pkcs1 + sizeof(pkcs1) - w)) == 0,
+        ok(w != NULL && rsa_public_import(&ctx, w, (size_t)(pkcs1 + sizeof(pkcs1) - w)) == 0,
            "rsa: PKCS#1 RSAPublicKey accepted");
     }
 
@@ -418,20 +427,23 @@ static void test_rsa(void)
 
         ok(p != NULL, "rsa: wrong-OID SPKI encodes");
         memset(&ctx, 0, sizeof(ctx));
-        ok(p != NULL && ccrsa_make_pub(&ctx, p, bad_len) != 0, "rsa: non-RSA OID rejected");
+        ok(p != NULL && rsa_public_import(&ctx, p, bad_len) != 0, "rsa: non-RSA OID rejected");
     }
 
-    /* Trailing byte after the outer sequence. */
+    /* Bytes after the key are not part of it: a key that CommonCrypto's own
+     * tests publish has two. The sequence itself has to end where it says. */
     memcpy(trailing, spki, der_len);
     trailing[der_len] = 0x00;
     memset(&ctx, 0, sizeof(ctx));
-    ok(ccrsa_make_pub(&ctx, trailing, der_len + 1) != 0, "rsa: trailing byte rejected");
+    ok(rsa_public_import(&ctx, trailing, der_len + 1) == 0 && ctx.modulus_len == mod_len,
+       "rsa: a byte after the key is not looked at");
+    ok(rsa_public_import(&ctx, trailing, der_len - 1) != 0, "rsa: a key cut short rejected");
 
     /* Modulus wider than CCRSA_MAX_MODULUS_BITS (4097 bits). */
     memset(big, 0, sizeof(big));
     big[0] = 0x01;
     memset(&ctx, 0, sizeof(ctx));
-    ok(table.ccrsa_make_pub_fn(&ctx, sizeof(exponent), exponent, sizeof(big), big) != 0,
+    ok(make_pub_through_table(&ctx, sizeof(exponent), exponent, sizeof(big), big) != 0,
        "rsa: 4097-bit modulus rejected");
 }
 

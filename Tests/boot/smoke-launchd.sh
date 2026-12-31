@@ -23,8 +23,14 @@
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
 #   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
+#   org.graphyx.xpc-*        clients of the XPC services in BundleClient.app
+#                            (Tests/images/launchd/client/client.c); they start
+#                            once mach-bad has measured launchd
+#   org.graphyx.bundle.twin  xpc_main in an ordinary job, started by a message
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
+#
+# BOOT_CPUS (1 without it) is the number of processors.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -87,18 +93,18 @@ expect_at_least() {
 
 boot() {
 	local arch=$1 collection run timeout
-	local machine=()
+	local machine=(--smp "${BOOT_CPUS:-1}")
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
-		timeout=900
+		timeout=1800
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
-		timeout=1200
-		machine=(--cpu cortex-a710)
+		timeout=2100
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
@@ -134,6 +140,7 @@ boot() {
 	expect_in_order "$log" \
 		'^\[I\] launchd: org\.graphyx\.session: starting$' \
 		'^\[I\] launchd: org\.graphyx\.session: started pid [0-9]+$' \
+		'^job: session nofile=256$' \
 		'^job: session sid=self pgrp=self$' \
 		'^\[N\] launchd: org\.graphyx\.session: exited with status 0$'
 
@@ -257,6 +264,82 @@ boot() {
 		'^mach: timeout waiting' \
 		'^mach-lookup: lookup [0-9]+ failed$'
 
+	# L2b: XPC services. A client that finds something wrong prints a line that
+	# ends in FAIL, and the stopper then ends the test at once.
+	expect_absent "$log" \
+		'^xpc-[a-z]+: .*; FAIL$' \
+		'^\[N\] launchd: org\.graphyx\.bundle\.echo: did not exit on SIGTERM'
+
+	# Two clients at one time, root and an ordinary user: each has an instance of
+	# its own, with its ids and nothing else of it. A service that is killed,
+	# crashes or ends before it reads is started again, and no message is lost.
+	local who ids
+	for who in root user; do
+		case $who in
+		root) ids='uid=0 gid=0 groups=[0-9,]*' ;;
+		user) ids='uid=1001 gid=1001 groups=([0-9]+,)*1002(,[0-9]+)*' ;;
+		esac
+		expect_in_order "$log" \
+			"^xpc-$who: client [0-9]+ has a reply of its service [0-9]+\$" \
+			"^xpc-$who: the service has the client's ids: $ids\$" \
+			"^xpc-$who: the service's environment is its own:.* XPC_SERVICE_NAME( |\$)" \
+			"^xpc-$who: the service's audit session is new: -?[0-9]+, the client's -?[0-9]+\$" \
+			"^xpc-$who: restarts: pids [0-9]+ [0-9]+ [0-9]+ [0-9]+, 3 interruptions, no message lost\$" \
+			"^xpc-$who: service [0-9]+ has only its client's 2 connections, the other client has [0-9]+\$" \
+			"^xpc-watch: the service of the $who client ended with it\$"
+	done
+
+	# Nobody else reaches these services, by name, by pid or by the bundle's path.
+	expect_in_order "$log" \
+		'^xpc-watch: no look-up finds the service of another client$' \
+		"^xpc-watch: the path of another program's bundle is refused\$" \
+		'^xpc-(root|user): service [0-9]+ has only '
+	expect_count "$log" \
+		'^\[E\] launchd: org\.graphyx\.bundle\.echo: setup failed at bundle: [0-9]+ \(.+\)$' 1
+
+	# Every bad bundle: one line of launchd, and an invalid connection.
+	local bad why
+	for bad in \
+		"wrong-id:22 \(CFBundleIdentifier is not the service's name\)" \
+		'link:62 \(a symbolic link\)' \
+		'open:13 \(writable by group or others\)' \
+		'damaged:22 \(expected tag\)' \
+		'system:45 \(ServiceType User and System are not supported yet\)'; do
+		why=${bad#*:}
+		bad=${bad%%:*}
+		expect_in_order "$log" \
+			"^\[E\] launchd: org\.graphyx\.bundle\.$bad: setup failed at bundle: $why\$" \
+			"^xpc-bad: org\.graphyx\.bundle\.$bad is refused for good\$"
+		expect_count "$log" "launchd: org\.graphyx\.bundle\.$bad: setup failed at " 1
+	done
+
+	# A private name that is also the system's, xpc_main in an ordinary job, and the
+	# interruption of its clients when that job is started again.
+	expect_in_order "$log" \
+		'^xpc-twin: a job named as its Mach service serves with xpc_main$' \
+		"^xpc-twin: JoinExistingSession: the service is in the client's session\$" \
+		"^xpc-twin: a plain look-up finds the private name, a privileged one the system's\$" \
+		'^xpc-twin: a restart of the job interrupts its clients once: pids [0-9]+ [0-9]+$' \
+		'^xpc-twin: a private service that exits is started again: pids [0-9]+ [0-9]+$'
+
+	# exec makes another client of a process. xpc_main never runs unnamed.
+	expect_in_order "$log" \
+		'^xpc-exec: exec: a new domain with service [0-9]+, and [0-9]+ ended$'
+	expect_in_order "$log" \
+		'^xpc-hand: XPC_SERVICE_NAME of a job is its label$' \
+		'^xpc-hand: xpc_main without a name: aborted after \[.+\]$' \
+		'^xpc-hand: xpc_main with the name of others: aborted after \[.+\]$'
+
+	# 200 clients leave nothing behind in launchd.
+	expect_in_order "$log" \
+		'^xpc-many: launchd after 200 clients: ports [0-9]+ -> [0-9]+, memory [0-9]+ -> [0-9]+$' \
+		"^xpc-many: launchd's ports and memory are back\$" \
+		'^xpc-many: times: look-up [0-9]+ us, first message with start [0-9]+ us, round trip [0-9]+ us$' \
+		'^job: stopper calling reboot\(RB_HALT\)$'
+	expect_at_least "$log" \
+		'^\[N\] launchd: org\.graphyx\.bundle\.echo: exited on signal 15$' 200
+	echo "smoke-launchd: $arch: $(grep -aE '^xpc-many: times: ' "$log")"
+
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
 	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut
@@ -272,7 +355,7 @@ boot() {
 		'job: stopper timeout' \
 		'initproc exited'
 
-	echo "smoke-launchd: $arch: launchd ran the L1 daemons"
+	echo "smoke-launchd: $arch: launchd ran the L1 daemons and the XPC services"
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64

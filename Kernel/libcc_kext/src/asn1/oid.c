@@ -219,6 +219,9 @@ const struct ccdigest_info *ccdigest_oid_lookup(const uint8_t *oid, size_t len)
     if (oid_matches(oid, len, CCASN1_OID_SHA1, CCASN1_OID_SHA1_LEN)) {
         return cckeckext_sha1_di();
     }
+    if (oid_matches(oid, len, CCASN1_OID_SHA224, CCASN1_OID_SHA224_LEN)) {
+        return ccsha224_di();
+    }
     if (oid_matches(oid, len, CCASN1_OID_SHA256, CCASN1_OID_SHA256_LEN)) {
         return ccsha256_di();
     }

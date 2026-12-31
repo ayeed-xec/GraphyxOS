@@ -277,6 +277,21 @@ static void beside(void)
     Value *value = [Value of:1];
     id weak = nil;
 
+    /* The count of a program's own object, which has no CF header to read it from. */
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 1);
+    CFRetain((CFTypeRef)value);
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 2 && [value retainCount] == 2);
+    CFRelease((CFTypeRef)value);
+    CHECK(CFGetRetainCount((CFTypeRef)value) == 1);
+
+    /* An error without a Foundation, whose NSError would be the superclass. */
+    CFErrorRef const error = CFErrorCreate(NULL, CFSTR("Domain"), 3, NULL);
+    CHECK(strcmp(object_getClassName((id)error), "__NSCFError") == 0);
+    CHECK(class_getSuperclass(object_getClass((id)error)) == [NSObject class]);
+    CHECK([(id)error isEqual:(id)error] && [(id)error hash] == CFHash(error));
+    CHECK([(id)error retainCount] == 1);
+    CFRelease(error);
+
     /* A CF object has associated objects, and weak references that end with it. */
     objc_setAssociatedObject((id)array, &key, value, OBJC_ASSOCIATION_RETAIN);
     [value release];

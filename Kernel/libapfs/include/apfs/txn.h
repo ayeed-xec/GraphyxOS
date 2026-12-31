@@ -52,9 +52,14 @@ struct apfs_writer_stats {
 };
 
 int apfs_writer_open(struct apfs_host *host, struct apfs_writer **out);
+/* The same from a checkpoint older than this transaction, 0 for the newest: see
+ * apfs_nx_open_before. The rule of one step back holds. */
+int apfs_writer_open_before(struct apfs_host *host, uint64_t before, struct apfs_writer **out);
 /* Aborts the open transaction, if there is one. */
 void apfs_writer_close(struct apfs_writer *w);
 int apfs_writer_stats(const struct apfs_writer *w, struct apfs_writer_stats *out);
+/* The newest checkpoint: this writer's own after its first commit. */
+const struct apfs_nx *apfs_writer_nx(const struct apfs_writer *w);
 struct apfs_spaceman *apfs_writer_spaceman(struct apfs_writer *w);
 struct apfs_omap *apfs_writer_omap(struct apfs_writer *w);
 
@@ -65,11 +70,15 @@ int apfs_txn_commit(struct apfs_txn *t);
  * of a volume, are the caller's to restore. */
 void apfs_txn_abort(struct apfs_txn *t);
 uint64_t apfs_txn_xid(const struct apfs_txn *t);
+struct apfs_host *apfs_txn_host(struct apfs_txn *t);
 /* The first error that makes this transaction fail to commit, or APFS_ERR_OK. */
 int apfs_txn_error(const struct apfs_txn *t);
 
 /* Allocates count adjacent blocks: for file content when data is set, else for metadata. */
 int apfs_txn_alloc(struct apfs_txn *t, uint64_t count, int data, uint64_t *paddr);
+/* The same for file content, up to `most` blocks: see apfs_spaceman_alloc_some. */
+int apfs_txn_alloc_some(struct apfs_txn *t, uint64_t most, uint64_t near, uint64_t *paddr,
+                        uint64_t *count);
 /* Frees blocks when the transaction commits. They stay as they are for the checkpoints before. */
 int apfs_txn_free(struct apfs_txn *t, uint64_t paddr, uint64_t count);
 /* Writes blocks that this transaction allocated; any other address is refused. */
@@ -84,6 +93,13 @@ int apfs_txn_set_object(struct apfs_txn *t, uint64_t oid, uint32_t size, const v
                         uint64_t *paddr_out);
 /* Removes a virtual object of the container and frees its bytes. */
 int apfs_txn_delete_object(struct apfs_txn *t, uint64_t oid);
+
+/* Enters a volume, whose superblock is the virtual object oid, in the container superblock, and
+ * sets blocks aside that no other volume may have; the volume itself takes some at once. *index is
+ * the place that it got. Fails with APFS_ERR_OVERFLOW when every place is taken, and with
+ * APFS_ERR_NOSPACE when the blocks that are free do not cover all that is set aside. */
+int apfs_txn_add_volume(struct apfs_txn *t, uint64_t oid, uint64_t reserve, uint64_t takes,
+                        uint32_t *index);
 
 /* The store for the nodes of physical trees, such as those of object maps. Valid until the
  * transaction ends. */

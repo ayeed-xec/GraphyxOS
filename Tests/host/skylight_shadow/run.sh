@@ -16,8 +16,8 @@ mkdir -p "$out"
 inc=(-I "$src" -I "$here")
 warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion
       -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
-sources=("$here/check.c" "$src/ws_shadow.c" "$src/ws_composite.c" "$src/ws_region.c")
+san=("-fsanitize=address,undefined" -fno-sanitize-recover=all)
+sources=("$here/check.c" "$src/ws_shadow.c" "$src/ws_composite.c" "$src/ws_region.c" "$src/ws_cover.c")
 
 echo "skylight_shadow: building and running the fuzzer"
 if clang "${warn[@]}" "${inc[@]}" -DWS_SHADOW_FUZZ_LIB \
@@ -44,8 +44,10 @@ if command -v gcc-14 >/dev/null 2>&1; then
 		-c "$src/ws_composite.c" -o "$out/composite-gcc.o"
 	gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" \
 		-c "$src/ws_region.c" -o "$out/region-gcc.o"
+	gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" \
+		-c "$src/ws_cover.c" -o "$out/cover-gcc.o"
 	gcc-14 "${san[@]}" -o "$out/check-gcc" "$out/check-gcc.o" "$out/shadow-gcc.o" \
-		"$out/composite-gcc.o" "$out/region-gcc.o"
+		"$out/composite-gcc.o" "$out/region-gcc.o" "$out/cover-gcc.o"
 else
 	echo "skylight_shadow: PARTIAL SKIP gcc-14: not installed"
 fi
@@ -57,8 +59,9 @@ clang "${warn[@]}" "${san[@]}" "${inc[@]}" -c "$here/check.c" -o "$out/check.o"
 clang "${warn[@]}" "${san[@]}" "${inc[@]}" \
 	-c "$src/ws_composite.c" -o "$out/composite.o"
 clang "${warn[@]}" "${san[@]}" "${inc[@]}" -c "$src/ws_region.c" -o "$out/region.o"
+clang "${warn[@]}" "${san[@]}" "${inc[@]}" -c "$src/ws_cover.c" -o "$out/cover.o"
 clang "${san[@]}" -o "$out/check" "$out/check.o" "$out/shadow.o" "$out/composite.o" \
-	"$out/region.o"
+	"$out/region.o" "$out/cover.o"
 
 if [ "$have_gcc14" = 1 ]; then
 	"$out/check-gcc"

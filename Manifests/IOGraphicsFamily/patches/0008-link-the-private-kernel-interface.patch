@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: A class that stands on IOUserClient has the DriverKit methods of it in its
+#      vtable, and the kernel exports their names in its private interface, as
+#      IOPCIFamily and IONetworkingFamily ask for. This Info.plist is older than
+#      those methods, so the kernel collection did not link.
+--- a/Info-IOGraphicsFamily.plist
++++ b/Info-IOGraphicsFamily.plist
+@@ -106,6 +106,8 @@
+ 		<string>8.0.0</string>
+ 		<key>com.apple.kpi.mach</key>
+ 		<string>8.0.0</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.unsupported</key>
+ 		<string>8.0.0</string>
+ 	</dict>

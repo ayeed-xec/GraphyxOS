@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <CommonCrypto/...> and <CommonNumerics/...>, the headers Apple's CommonCrypto
+# installs. A component of their own (ADR-90), because the library compiles
+# against them under the names its callers use. installhdrs.txt is the list.
+name    = "libcommonCrypto-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Libraries/libcommonCrypto"
+install_list = "Manifests/libcommonCrypto-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]

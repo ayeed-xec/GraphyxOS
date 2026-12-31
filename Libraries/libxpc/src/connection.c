@@ -5,6 +5,7 @@
 #include <mach/notify.h>
 #include <unistd.h>
 
+#include "bundles.h"
 #include "internal.h"
 #include "message.h"
 
@@ -47,6 +48,15 @@ struct xpc_connection_state {
      * holding the number cannot name some later right. */
     mach_port_t retired_port;
     mach_port_t peer_port;
+    /*
+     * The listener of a service has its notifications sent to a port of its
+     * own, and reads both ports as one set. When a process ends, the kernel
+     * first gives the service's port back to launchd and then sends a notice
+     * for each request still open. In the service's port that notice would be a
+     * message, for which launchd starts the service again.
+     */
+    mach_port_t notify_port;
+    mach_port_t port_set;
     int has_thread;
     int cancelled;
     int active;
@@ -61,6 +71,9 @@ struct xpc_connection_state {
      * carry, so that a notice says which of them are lost.
      */
     int is_service;
+    /* Held by the client from the numbering of a message until the kernel has
+     * it, so that messages are in the port in the order of their numbers. */
+    pthread_mutex_t send_lock;
     uint32_t sent;
     /* Messages up to this one belong to sessions that have ended. */
     uint32_t ended;
@@ -86,11 +99,6 @@ struct xpc_connection_state {
     char *invalidation_reason;
 };
 
-struct xpc_delivery {
-    xpc_handler_t handler;
-    xpc_object_t event;
-};
-
 enum xpc_invalidation {
     XPC_CANCELLED_HERE,
     XPC_CLOSED_BY_REMOTE,
@@ -108,14 +116,23 @@ static struct xpc_connection_state *connection_state(xpc_connection_t connection
     return object->u.connection;
 }
 
-static void delivery_invoke(void *context)
+static void pending_invoke(void *context)
 {
-    struct xpc_delivery *delivery = context;
+    struct xpc_pending_reply *pending = context;
 
-    delivery->handler(delivery->event);
-    Block_release(delivery->handler);
-    xpc_release(delivery->event);
-    free(delivery);
+    pending->handler(pending->reply);
+    Block_release(pending->handler);
+    xpc_release(pending->reply);
+    free(pending);
+}
+
+/* For a request there was no memory to make. */
+static void handler_invoke_invalid(void *context)
+{
+    xpc_handler_t handler = context;
+
+    handler(XPC_ERROR_CONNECTION_INVALID);
+    Block_release(handler);
 }
 
 static void handler_invoke(void *context)
@@ -124,21 +141,6 @@ static void handler_invoke(void *context)
 
     block();
     Block_release(block);
-}
-
-/* Runs `handler` with `event` on `queue`. Consumes the handler and the event. */
-static void delivery_send(xpc_handler_t handler, xpc_object_t event, dispatch_queue_t queue)
-{
-    struct xpc_delivery *delivery = malloc(sizeof(*delivery));
-
-    if (delivery == NULL) {
-        Block_release(handler);
-        xpc_release(event);
-        return;
-    }
-    delivery->handler = handler;
-    delivery->event = event;
-    dispatch_async_f(queue, delivery, delivery_invoke);
 }
 
 static xpc_connection_t connection_alloc(dispatch_queue_t target_queue)
@@ -166,6 +168,7 @@ static xpc_connection_t connection_alloc(dispatch_queue_t target_queue)
         dispatch_set_target_queue(state->queue, target_queue);
     }
     pthread_mutex_init(&state->lock, NULL);
+    pthread_mutex_init(&state->send_lock, NULL);
     state->port = MACH_PORT_NULL;
     state->retired_port = MACH_PORT_NULL;
     state->peer_port = MACH_PORT_NULL;
@@ -197,6 +200,14 @@ static void connection_close_inbox(struct xpc_connection_state *state)
 {
     mach_port_t port = state->port;
 
+    if (state->port_set != MACH_PORT_NULL) {
+        mach_port_mod_refs(mach_task_self(), state->port_set, MACH_PORT_RIGHT_PORT_SET, -1);
+        state->port_set = MACH_PORT_NULL;
+    }
+    if (state->notify_port != MACH_PORT_NULL) {
+        mach_port_mod_refs(mach_task_self(), state->notify_port, MACH_PORT_RIGHT_RECEIVE, -1);
+        state->notify_port = MACH_PORT_NULL;
+    }
     if (port == MACH_PORT_NULL) {
         return;
     }
@@ -206,6 +217,30 @@ static void connection_close_inbox(struct xpc_connection_state *state)
         state->retired_port = port;
     }
     mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+}
+
+/* Puts the service's port and one for notifications into a set. */
+static kern_return_t listener_open_set(struct xpc_connection_state *state)
+{
+    mach_port_t task = mach_task_self();
+    kern_return_t kr = mach_port_allocate(task, MACH_PORT_RIGHT_PORT_SET, &state->port_set);
+
+    if (kr == KERN_SUCCESS) {
+        kr = mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &state->notify_port);
+    }
+    if (kr == KERN_SUCCESS) {
+        kr = mach_port_insert_member(task, state->notify_port, state->port_set);
+    }
+    if (kr == KERN_SUCCESS) {
+        kr = mach_port_insert_member(task, state->port, state->port_set);
+    }
+    return kr;
+}
+
+/* Where a listener hears that a client is gone. */
+static mach_port_t listener_notify_port(const struct xpc_connection_state *state)
+{
+    return state->notify_port != MACH_PORT_NULL ? state->notify_port : state->port;
 }
 
 static int connection_deliverable(const struct xpc_connection_state *state)
@@ -326,7 +361,8 @@ static uint64_t next_message_id(void)
     return __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED);
 }
 
-/* Notes a message about to leave, and its request if it is one. */
+/* Notes a message about to leave, and its request if it is one. The kernel
+ * counts it too, unless it is taken back. */
 static void connection_count_sent(struct xpc_connection_state *state, uint64_t message_id)
 {
     pthread_mutex_lock(&state->lock);
@@ -338,6 +374,13 @@ static void connection_count_sent(struct xpc_connection_state *state, uint64_t m
             break;
         }
     }
+    pthread_mutex_unlock(&state->lock);
+}
+
+static void connection_uncount_sent(struct xpc_connection_state *state)
+{
+    pthread_mutex_lock(&state->lock);
+    state->sent--;
     pthread_mutex_unlock(&state->lock);
 }
 
@@ -376,6 +419,10 @@ static bool connection_transmit(xpc_connection_t connection, xpc_object_t messag
     if (kr == MACH_MSG_SUCCESS) {
         return true;
     }
+    if (kr != MACH_SEND_TIMED_OUT) {
+        /* No right to the inbox was made for it. */
+        connection_uncount_sent(state);
+    }
     if (!closing && (kr == MACH_SEND_TIMED_OUT || kr == MACH_SEND_INVALID_DEST)) {
         connection_invalidate(connection, kr == MACH_SEND_INVALID_DEST ? XPC_CLOSED_BY_REMOTE
                                                                        : XPC_CANCELLED_HERE);
@@ -407,15 +454,18 @@ static struct xpc_pending_reply *pending_take(struct xpc_connection_state *state
 /* Answers a request taken off its connection. Consumes the reply. */
 static void pending_complete(struct xpc_pending_reply *pending, xpc_object_t reply)
 {
+    dispatch_queue_t queue;
+
     if (pending->semaphore != NULL) {
         /* The waiting thread owns and frees the request. */
         pending->reply = reply;
         dispatch_semaphore_signal(pending->semaphore);
         return;
     }
-    delivery_send(pending->handler, reply, pending->queue);
-    dispatch_release(pending->queue);
-    free(pending);
+    queue = pending->queue;
+    pending->reply = reply;
+    dispatch_async_f(queue, pending, pending_invoke);
+    dispatch_release(queue);
 }
 
 static void pending_list_fail(struct xpc_pending_reply *pending, xpc_object_t error)
@@ -496,7 +546,8 @@ static void connection_invalidate(xpc_connection_t connection, enum xpc_invalida
  * A session with a Mach service has ended. The connection goes on, without the
  * requests that session took: the first `ended` messages or, if `next_session`
  * is not 0, those older than the message it names. The handler hears of each
- * session's end once.
+ * session's end once. A session that begins ends an earlier one if there was
+ * any: one that was heard, or one that took a request and never said a word.
  */
 static void connection_interrupt(xpc_connection_t connection, uint32_t ended, uint64_t next_session)
 {
@@ -506,7 +557,7 @@ static void connection_interrupt(xpc_connection_t connection, uint32_t ended, ui
     bool heard;
 
     pthread_mutex_lock(&state->lock);
-    heard = next_session == 0 && ended <= state->ended;
+    heard = next_session != 0 ? !state->has_token : ended <= state->ended;
     if (ended > state->ended) {
         state->ended = ended;
     }
@@ -525,6 +576,7 @@ static void connection_interrupt(xpc_connection_t connection, uint32_t ended, ui
         }
     }
     pthread_mutex_unlock(&state->lock);
+    heard = heard && (next_session == 0 || lost == NULL);
     pending_list_fail(lost, XPC_ERROR_CONNECTION_INTERRUPTED);
     if (!heard) {
         connection_enqueue(connection, xpc_retain(XPC_ERROR_CONNECTION_INTERRUPTED));
@@ -579,10 +631,10 @@ static xpc_connection_t listener_find_peer(struct xpc_connection_state *state, m
     return peer;
 }
 
-/* A new peer for the client whose inbox is `port`, retained, or NULL. Takes
- * the send right either way. */
+/* A new peer for the client whose inbox is `port` and whose first message is
+ * `first`, retained, or NULL. Takes the send right either way. */
 static xpc_connection_t listener_add_peer(xpc_connection_t listener, mach_port_t port,
-                                          const audit_token_t *token)
+                                          const audit_token_t *token, uint64_t first)
 {
     struct xpc_connection_state *state = connection_state(listener);
     xpc_connection_t peer = connection_alloc(NULL);
@@ -612,9 +664,9 @@ static xpc_connection_t listener_add_peer(xpc_connection_t listener, mach_port_t
         }
         /* Fails when the client is gone already: then there is no peer. */
         if (state->peer_count < state->peer_capacity &&
-            mach_port_request_notification(mach_task_self(), port, MACH_NOTIFY_DEAD_NAME, 0,
-                                           state->port, MACH_MSG_TYPE_MAKE_SEND_ONCE,
-                                           &previous) == KERN_SUCCESS) {
+            mach_port_request_notification(
+                mach_task_self(), port, MACH_NOTIFY_DEAD_NAME, 0, listener_notify_port(state),
+                MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous) == KERN_SUCCESS) {
             state->peers[state->peer_count++] = xpc_retain(peer);
             added = true;
         }
@@ -624,6 +676,13 @@ static xpc_connection_t listener_add_peer(xpc_connection_t listener, mach_port_t
         mach_port_deallocate(mach_task_self(), previous);
     }
     if (!added) {
+        xpc_release(peer);
+        return NULL;
+    }
+    if (state->is_service && !connection_transmit(peer, NULL, first, XPC_MSG_FLAG_SESSION)) {
+        /* The client would take our answers for those of an earlier process and
+         * drop them. Without a peer it hears that nobody has its message. */
+        xpc_release(listener_find_peer(state, port, true));
         xpc_release(peer);
         return NULL;
     }
@@ -674,6 +733,14 @@ static kern_return_t connection_watch_inbox(struct xpc_connection_state *state,
                                           &previous);
 }
 
+static bool connection_remote_is_dead(const struct xpc_connection_state *state)
+{
+    mach_port_type_t type = 0;
+
+    return mach_port_type(mach_task_self(), state->peer_port, &type) != KERN_SUCCESS ||
+           (type & MACH_PORT_TYPE_DEAD_NAME) != 0;
+}
+
 static void connection_process_notification(xpc_connection_t connection,
                                             const mach_msg_header_t *header,
                                             const unsigned char *buffer)
@@ -708,7 +775,10 @@ static void connection_process_notification(xpc_connection_t connection,
             return;
         }
         memcpy(&count, buffer + offset, sizeof(count));
-        if (connection_watch_inbox(state, count + 1) != KERN_SUCCESS) {
+        /* launchd keeps the port of a service that ended. It destroys that of a
+         * service it will not start, with the messages in it. */
+        if (connection_remote_is_dead(state) ||
+            connection_watch_inbox(state, count + 1) != KERN_SUCCESS) {
             connection_invalidate(connection, XPC_CLOSED_BY_REMOTE);
             return;
         }
@@ -724,16 +794,8 @@ static void connection_process_notification(xpc_connection_t connection,
 static void connection_begin_session(xpc_connection_t connection, const audit_token_t *token,
                                      uint64_t first)
 {
-    struct xpc_connection_state *state = connection_state(connection);
-    bool earlier;
-
-    pthread_mutex_lock(&state->lock);
-    earlier = state->has_token;
-    pthread_mutex_unlock(&state->lock);
-    if (earlier) {
-        connection_interrupt(connection, 0, first);
-    }
-    (void)connection_admit(state, token);
+    connection_interrupt(connection, 0, first);
+    (void)connection_admit(connection_state(connection), token);
 }
 
 /* Leaves in the message what it did not take, for mach_msg_destroy(). */
@@ -744,7 +806,6 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
     struct xpc_received received;
     xpc_connection_t peer = NULL;
     xpc_object_t message;
-    bool begins = false;
 
     if (token_is_kernel(token)) {
         connection_process_notification(connection, header, buffer);
@@ -755,11 +816,10 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         return;
     }
     if (state->is_listener) {
-        if (!MACH_PORT_VALID(header->msgh_remote_port) ||
-            MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND) {
+        if (!MACH_PORT_VALID(received.inbox)) {
             return;
         }
-        peer = listener_find_peer(state, header->msgh_remote_port, false);
+        peer = listener_find_peer(state, received.inbox, false);
         if (peer != NULL && !connection_admit(connection_state(peer), token)) {
             xpc_release(peer);
             return;
@@ -803,9 +863,8 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         return;
     }
     if (peer == NULL) {
-        peer = listener_add_peer(connection, header->msgh_remote_port, token);
-        header->msgh_remote_port = MACH_PORT_NULL;
-        begins = true;
+        peer = listener_add_peer(connection, xpc_message_take_inbox(buffer, &received), token,
+                                 received.wire.message_id);
     }
     else {
         int cancelled;
@@ -815,13 +874,12 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         pthread_mutex_unlock(&connection_state(peer)->lock);
         if (cancelled && state->is_service) {
             /* The client may go on: this message starts another session. */
-            xpc_connection_t ended = listener_find_peer(state, header->msgh_remote_port, true);
+            xpc_connection_t ended = listener_find_peer(state, received.inbox, true);
 
             xpc_release(ended);
             xpc_release(peer);
-            peer = listener_add_peer(connection, header->msgh_remote_port, token);
-            header->msgh_remote_port = MACH_PORT_NULL;
-            begins = true;
+            peer = listener_add_peer(connection, xpc_message_take_inbox(buffer, &received), token,
+                                     received.wire.message_id);
         }
         else if (cancelled) {
             /* It has not seen the first notice, or its inbox was full. */
@@ -832,16 +890,14 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         xpc_release(message);
         return;
     }
-    if (begins && state->is_service) {
-        (void)connection_transmit(peer, NULL, received.wire.message_id, XPC_MSG_FLAG_SESSION);
-    }
     connection_accept(peer, &received.wire, message);
     xpc_release(peer);
 }
 
 /*
- * Reads out an ended listener's inbox, for the names in the notices already
- * there. Bounded, since clients may still be sending.
+ * Reads out where an ended listener gets its notifications, for the names in
+ * those already there. Bounded, since clients may still be sending to an
+ * anonymous one. What waits in a service's port is for the next process.
  */
 static void listener_drain(xpc_connection_t listener, unsigned char *buffer)
 {
@@ -852,7 +908,7 @@ static void listener_drain(xpc_connection_t listener, unsigned char *buffer)
         mach_msg_audit_trailer_t trailer;
         const audit_token_t *sender;
         mach_msg_return_t kr = mach_msg(header, XPC_RECEIVE_OPTIONS, 0, XPC_RECEIVE_BUFFER,
-                                        state->port, 0, MACH_PORT_NULL);
+                                        listener_notify_port(state), 0, MACH_PORT_NULL);
 
         if (kr == MACH_RCV_TOO_LARGE || kr == MACH_RCV_INTERRUPTED) {
             continue;
@@ -885,7 +941,7 @@ static void *connection_thread(void *argument)
 
         pthread_mutex_lock(&state->lock);
         cancelled = state->cancelled;
-        port = state->port;
+        port = state->port_set != MACH_PORT_NULL ? state->port_set : state->port;
         pthread_mutex_unlock(&state->lock);
         if (cancelled) {
             break;
@@ -946,13 +1002,101 @@ static void connection_start(xpc_connection_t connection)
     }
 }
 
+/* For service_create(), beside the flags of the public call: the name may be that
+ * of a service in the program's bundle or in a framework. */
+#define SERVICE_IN_BUNDLES (1ull << 63)
+
+/* The service's port: a listener takes over the receive right launchd holds
+ * for the name, a client gets a send right to it. */
+static kern_return_t connection_find_service(struct xpc_connection_state *state, uint64_t flags)
+{
+    mach_port_limits_t limits = {.mpl_qlimit = MACH_PORT_QLIMIT_LARGE};
+    kern_return_t kr;
+
+    if (!state->is_listener) {
+        if ((flags & SERVICE_IN_BUNDLES) != 0) {
+            bundle_path_t path;
+
+            switch (xpc_bundle_find(state->name, path)) {
+            case XPC_BUNDLE_FOUND:
+                return xpc_bootstrap_look_up_bundle(state->name, path, &state->peer_port);
+            case XPC_BUNDLE_SHORTAGE:
+                /* Asking launchd now might reach another service of the name. */
+                return BOOTSTRAP_NO_MEMORY;
+            case XPC_BUNDLE_NONE:
+                break;
+            }
+        }
+        return bootstrap_look_up2(bootstrap_port, state->name, &state->peer_port, 0,
+                                  (flags & XPC_CONNECTION_MACH_SERVICE_PRIVILEGED) != 0
+                                      ? BOOTSTRAP_PRIVILEGED_SERVER
+                                      : 0);
+    }
+    kr = bootstrap_check_in(bootstrap_port, state->name, &state->port);
+    if (kr == KERN_SUCCESS) {
+        (void)mach_port_set_attributes(mach_task_self(), state->port, MACH_PORT_LIMITS_INFO,
+                                       (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
+        kr = listener_open_set(state);
+    }
+    return kr;
+}
+
+/* `*out` is NULL only without memory. For any other error it is a connection that
+ * ends when it is activated. */
+static kern_return_t service_create(const char *name, dispatch_queue_t target_queue, uint64_t flags,
+                                    xpc_connection_t *out)
+{
+    xpc_connection_t connection = connection_alloc(target_queue);
+    struct xpc_connection_state *state;
+    kern_return_t kr;
+
+    *out = NULL;
+    if (connection == NULL) {
+        return BOOTSTRAP_NO_MEMORY;
+    }
+    state = connection_state(connection);
+    state->is_service = 1;
+    state->is_listener = (flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) != 0;
+    state->name = xpc_strdup(name);
+    if (state->name == NULL || (!state->is_listener && (connection_open_inbox(state) != 0 ||
+                                                        connection_watch_inbox(state, 1) != 0))) {
+        xpc_release(connection);
+        return BOOTSTRAP_NO_MEMORY;
+    }
+    kr = connection_find_service(state, flags);
+    if (kr != KERN_SUCCESS) {
+        /* The handler hears of it when the connection is activated. */
+        connection_invalidate(connection, XPC_CLOSED_BY_REMOTE);
+    }
+    *out = connection;
+    return kr;
+}
+
+kern_return_t xpc_connection_create_service(const char *name, dispatch_queue_t target_queue,
+                                            xpc_connection_t *listener)
+{
+    return service_create(name, target_queue, XPC_CONNECTION_MACH_SERVICE_LISTENER, listener);
+}
+
+xpc_connection_t xpc_connection_create_mach_service(const char *name, dispatch_queue_t target_queue,
+                                                    uint64_t flags)
+{
+    xpc_connection_t connection = NULL;
+
+    if (name != NULL) {
+        (void)service_create(name, target_queue, flags & ~SERVICE_IN_BUNDLES, &connection);
+    }
+    return connection;
+}
+
 xpc_connection_t xpc_connection_create(const char *name, dispatch_queue_t target_queue)
 {
     xpc_connection_t connection;
     struct xpc_connection_state *state;
 
     if (name != NULL) {
-        return xpc_connection_create_mach_service(name, target_queue, 0);
+        (void)service_create(name, target_queue, SERVICE_IN_BUNDLES, &connection);
+        return connection;
     }
     connection = connection_alloc(target_queue);
     if (connection == NULL) {
@@ -963,56 +1107,6 @@ xpc_connection_t xpc_connection_create(const char *name, dispatch_queue_t target
     if (connection_open_inbox(state) != 0) {
         xpc_release(connection);
         return NULL;
-    }
-    return connection;
-}
-
-/* The service's port: a listener takes over the receive right launchd holds
- * for the name, a client gets a send right to it. */
-static kern_return_t connection_find_service(struct xpc_connection_state *state, uint64_t flags)
-{
-    mach_port_limits_t limits = {.mpl_qlimit = MACH_PORT_QLIMIT_LARGE};
-    kern_return_t kr;
-
-    if (!state->is_listener) {
-        return bootstrap_look_up2(bootstrap_port, state->name, &state->peer_port, 0,
-                                  (flags & XPC_CONNECTION_MACH_SERVICE_PRIVILEGED) != 0
-                                      ? BOOTSTRAP_PRIVILEGED_SERVER
-                                      : 0);
-    }
-    kr = bootstrap_check_in(bootstrap_port, state->name, &state->port);
-    if (kr == KERN_SUCCESS) {
-        (void)mach_port_set_attributes(mach_task_self(), state->port, MACH_PORT_LIMITS_INFO,
-                                       (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
-    }
-    return kr;
-}
-
-xpc_connection_t xpc_connection_create_mach_service(const char *name, dispatch_queue_t target_queue,
-                                                    uint64_t flags)
-{
-    xpc_connection_t connection;
-    struct xpc_connection_state *state;
-
-    if (name == NULL) {
-        return NULL;
-    }
-    connection = connection_alloc(target_queue);
-    if (connection == NULL) {
-        return NULL;
-    }
-    state = connection_state(connection);
-    state->is_service = 1;
-    state->is_listener = (flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) != 0;
-    state->name = xpc_strdup(name);
-    if (state->name == NULL || (!state->is_listener && (connection_open_inbox(state) != 0 ||
-                                                        connection_watch_inbox(state, 1) != 0))) {
-        xpc_release(connection);
-        return NULL;
-    }
-    if (connection_find_service(state, flags) != KERN_SUCCESS) {
-        /* The handler hears of it when the connection is activated. */
-        connection_invalidate(connection, XPC_CLOSED_BY_REMOTE);
     }
     return connection;
 }
@@ -1257,6 +1351,22 @@ void xpc_connection_cancel(xpc_connection_t connection)
     }
 }
 
+/* Only the client of a service has to keep its messages in order: which of them
+ * a session took is told by a count and by a number. */
+static void connection_send_lock(struct xpc_connection_state *state)
+{
+    if (state->is_service) {
+        pthread_mutex_lock(&state->send_lock);
+    }
+}
+
+static void connection_send_unlock(struct xpc_connection_state *state)
+{
+    if (state->is_service) {
+        pthread_mutex_unlock(&state->send_lock);
+    }
+}
+
 void xpc_connection_send_message(xpc_connection_t connection, xpc_object_t message)
 {
     struct _xpc_object_s *dict = message;
@@ -1270,7 +1380,9 @@ void xpc_connection_send_message(xpc_connection_t connection, xpc_object_t messa
         return;
     }
     if (connection_state(connection) != NULL) {
+        connection_send_lock(connection_state(connection));
         (void)connection_transmit(connection, message, next_message_id(), 0);
+        connection_send_unlock(connection_state(connection));
     }
 }
 
@@ -1283,9 +1395,12 @@ static void connection_request(xpc_connection_t connection, struct xpc_pending_r
                                xpc_object_t message)
 {
     struct xpc_connection_state *state = connection_state(connection);
-    uint64_t message_id = next_message_id();
+    uint64_t message_id;
     bool usable = message != NULL && xpc_get_type(message) == XPC_TYPE_DICTIONARY;
+    bool sent;
 
+    connection_send_lock(state);
+    message_id = next_message_id();
     pending->message_id = message_id;
     pending->order = UINT32_MAX;
     pthread_mutex_lock(&state->lock);
@@ -1297,12 +1412,15 @@ static void connection_request(xpc_connection_t connection, struct xpc_pending_r
         state->pending = pending;
     }
     pthread_mutex_unlock(&state->lock);
+    /* Once it is on the list, `pending` may be gone at any time. */
+    sent =
+        usable && connection_transmit(connection, message, message_id, XPC_MSG_FLAG_REPLY_EXPECTED);
+    connection_send_unlock(state);
     if (!usable) {
         pending_complete(pending, xpc_retain(XPC_ERROR_CONNECTION_INVALID));
         return;
     }
-    /* From here on `pending` may already be gone. */
-    if (!connection_transmit(connection, message, message_id, XPC_MSG_FLAG_REPLY_EXPECTED)) {
+    if (!sent) {
         pending = pending_take(state, message_id);
         if (pending != NULL) {
             pending_complete(pending, xpc_retain(XPC_ERROR_CONNECTION_INVALID));
@@ -1319,12 +1437,17 @@ void xpc_connection_send_message_with_reply(xpc_connection_t connection, xpc_obj
     if (handler == NULL || state == NULL) {
         return;
     }
+    handler = Block_copy(handler);
+    if (reply_queue == NULL) {
+        reply_queue = state->queue;
+    }
     pending = calloc(1, sizeof(*pending));
     if (pending == NULL) {
+        dispatch_async_f(reply_queue, handler, handler_invoke_invalid);
         return;
     }
-    pending->handler = Block_copy(handler);
-    pending->queue = reply_queue != NULL ? reply_queue : state->queue;
+    pending->handler = handler;
+    pending->queue = reply_queue;
     dispatch_retain(pending->queue);
     connection_request(connection, pending, message);
 }
@@ -1420,6 +1543,7 @@ void xpc_connection_dispose(xpc_object_t object)
     free(state->invalidation_reason);
     free(state->peers);
     pthread_mutex_destroy(&state->lock);
+    pthread_mutex_destroy(&state->send_lock);
     free(state);
     o->u.connection = NULL;
 }

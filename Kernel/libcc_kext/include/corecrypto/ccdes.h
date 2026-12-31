@@ -48,9 +48,18 @@ void ccdes_cbc_decrypt(const struct ccdes_key *key, void *iv, size_t nblocks, co
  * -1 with `out` zeroed when `in_nbytes` is zero or not a multiple of eight.
  * With an 8-byte key the two forms chain under the same schedule.
  */
-int ccdes_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out);
-/* See ccdes_cbc_cksum; EDE schedule, for a 24-byte key. */
-int ccdes3_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out);
+int ccdes_cbc_mac(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out);
+/* See ccdes_cbc_mac; EDE schedule, for a 24-byte key. */
+int ccdes3_cbc_mac(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out);
+
+/*
+ * The checksum of a message of any length: CBC encryption from the eight-byte
+ * `iv` under a key of 8 or 24 bytes, a short last block filled with zeros. The
+ * last block goes to `out`, which may be NULL, and its last four bytes come back
+ * as a big-endian number. A key of another length gives 0 and eight zeros.
+ */
+uint32_t ccdes_cbc_cksum(const void *in, void *out, size_t in_nbytes, const void *key,
+                         size_t key_nbytes, const void *iv);
 
 /* One-block 3DES (EDE) ECB; `in` and `out` are 8 bytes and may alias. */
 void ccdes3_ecb_encrypt(const struct ccdes_key *key, const void *in,
