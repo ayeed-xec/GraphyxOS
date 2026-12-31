@@ -977,10 +977,16 @@ start. A level is looked at whenever the job could start: when it becomes true, 
 the job is enabled. It stops being a reason as soon as it is false, also while the job waits for
 its throttle. Nothing stops a job because its condition went away.
 
-A moment whose start failed is tried again under the throttle, and still named as the reason. The
-watcher is another process, so its last word on a directory may come after the exit of the job that
-emptied it. A job that ran for longer than its throttle can then start once more and find nothing to
-do.
+A moment whose start failed is tried again under the throttle, and still named as the reason.
+
+The watcher is another process, so what launchd knows of a path is what the watcher saw some time
+ago. A job that empties its queue and ends would be started once more for a directory that is
+empty by then. So a level of paths (`QueueDirectories`, `PathState`) is known only until the job
+ends: at the exit it stops being a reason, launchd sends `look` for each such path, and the level
+counts again with `looked`, the watcher's answer from a look that began after the request came.
+What the watcher says in between is kept, and counts with that answer. The wait is one exchange
+with a process that has nothing else to do; a watcher that ended answers with its first word after
+the next start. Other reasons start the job meanwhile as they always do.
 
 The conditions of `KeepAlive` and `QueueDirectories` are OR-ed. `Crashed` true means an exit by
 `SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV` or `SIGSYS`, and false every other
@@ -1060,6 +1066,7 @@ It has one socketpair with launchd. Messages have a length of 4 bytes, a type an
 | --- | --- |
 | `watch` id, kind, path | `state` id, stamp (16 bytes); `content` id, stamp, bytes |
 | `forget` id | `forgotten` id |
+| `look` id | `looked` id, stamp |
 | | `note` id, code: something for the log |
 
 `stamp` is a digest of what the path is now: for `change` device, inode, generation, size, mtime
@@ -1070,6 +1077,12 @@ message that says the same twice starts nothing. launchd keeps the last stamp. W
 launchd starts another after 1 s, then 2, up to 60 s, and sends all requests again: a stamp that
 differs from the one it kept is a change that happened meanwhile. The first stamp after the load
 is the start of the comparison and no change. The answer to `bootstrap` waits for it.
+
+`look` is for `exists` and `not-empty` only. The watcher drops what a look found before the request,
+looks at once, and answers `looked` with the stamp even when it is the one it said last, without
+waiting for the path to be left alone. launchd sends one `look` at a time for a path: a second
+request before the answer is sent when that answer comes, and only the answer to the last one is
+called fresh. A `looked` that nobody asked for ends the watcher like any other wrong message.
 
 The kernel event is `EVFILT_VNODE` on a descriptor from `O_EVTONLY`, one for the target and one for
 each directory on the way to it, links included, but never more than 64 for one path:

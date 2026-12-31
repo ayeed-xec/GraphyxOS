@@ -337,6 +337,8 @@ struct demand_path {
     struct watch watch;
     struct demand *demand;
     bool value;  /* of a PathState; true for a queue */
+    bool is;     /* what the watcher said last is what value wants */
+    bool unsure; /* the job has ended since: that was said of the time before */
     bool counts; /* it is one of the conditions that are true */
 };
 
@@ -366,6 +368,7 @@ struct demand {
     struct demand_link mounts;
     unsigned moments;
     unsigned early;  /* those that the process being set up will see */
+    bool ran;        /* it had a process when it was looked at */
     uint64_t starts; /* of the service, when it was looked at */
 
     struct demand_clock interval;
@@ -549,16 +552,39 @@ static void path_changed(struct runtime *rt, struct watch *watch, const struct w
         }
         break;
     case WATCH_NOT_EMPTY:
-        count_condition(rt, d, &d->queues, &path->counts, state->holds);
-        break;
     case WATCH_EXISTS:
-        count_condition(rt, d, &d->paths, &path->counts, state->holds == path->value);
+        path->is = state->holds == path->value;
+        if (state->fresh) {
+            path->unsure = false;
+        }
+        count_condition(rt, d, watch->kind == WATCH_EXISTS ? &d->paths : &d->queues, &path->counts,
+                        path->is && !path->unsure);
         break;
     case WATCH_CONTENT:
         break;
     }
     if (state->first && --d->unseen == 0) {
         manage_service_ready(rt, d->svc);
+    }
+}
+
+/*
+ * The job has ended. It may have emptied its queue or made its path a moment ago, and the watcher
+ * is another process: what it said last can be older than that. Until it has looked again, a
+ * path is no reason to start the job.
+ */
+static void ask_paths(struct runtime *rt, struct demand *d)
+{
+    for (size_t i = 0; i < d->nwatched; i++) {
+        struct demand_path *path = &d->watched[i];
+        enum watch_kind kind = path->watch.kind;
+
+        if (kind == WATCH_EXISTS || kind == WATCH_NOT_EMPTY) {
+            path->unsure = true;
+            count_condition(rt, d, kind == WATCH_EXISTS ? &d->paths : &d->queues, &path->counts,
+                            false);
+            watch_look(rt, &path->watch);
+        }
     }
 }
 
@@ -1080,6 +1106,7 @@ int demand_load(struct runtime *rt, struct service *svc, const char **why)
     }
     add_clocks(rt, d);
     svc->conditions = d;
+    svc->condition_asked = def->nqueue_directories != 0 || def->npath_states != 0;
     job_changed(rt, svc, false);
     return 0;
 }
@@ -1092,6 +1119,7 @@ void demand_unload(struct runtime *rt, struct service *svc)
     if (svc->conditions != NULL) {
         drop(rt, svc->conditions);
         svc->conditions = NULL;
+        svc->condition_asked = false;
         engine_stop(rt);
     }
 }
@@ -1113,6 +1141,13 @@ void demand_service_changed(struct runtime *rt, struct service *svc)
                 mark(rt, d, d->early);
             }
             d->early = 0;
+        }
+        if (svc->pid > 0 && !svc->set_up) {
+            d->ran = true;
+        }
+        else if (d->ran) {
+            d->ran = false;
+            ask_paths(rt, d);
         }
         if (level(d) != svc->condition_holds) {
             mark(rt, d, 0);

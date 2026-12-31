@@ -37,6 +37,7 @@ struct watch;
  */
 struct watch_state {
     bool first; /* nothing was known before: the start of the comparison, not a change */
+    bool fresh; /* the answer to watch_look, which may say the same as before */
     bool holds; /* of WATCH_EXISTS and WATCH_NOT_EMPTY */
     const unsigned char *bytes;
     size_t length;
@@ -52,8 +53,11 @@ struct watch {
     struct watch *next; /* of the same watcher */
     struct watch **link;
     enum watch_kind kind;
-    const char *path; /* absolute; borrowed until watch_remove */
-    bool known;       /* stamp holds what was reported last */
+    const char *path;        /* absolute; borrowed until watch_remove */
+    bool known;              /* stamp holds what was reported last */
+    unsigned char look;      /* an enum watch_look (watch.c) */
+    struct watch *next_look; /* of those to ask for */
+    struct watch **link_look;
     unsigned char stamp[WATCH_STAMP_BYTES];
     watch_changed *changed;
     void *owner;
@@ -70,6 +74,13 @@ int watch_add(struct runtime *rt, struct watch *watch, uid_t uid, enum watch_kin
               const char *path, watch_changed *changed, void *owner);
 /* Allowed for one that was not added. */
 void watch_remove(struct runtime *rt, struct watch *watch);
+/*
+ * What launchd knows of a path is what the program saw some time ago. After this, changed is
+ * called once with fresh set, for what the path was at a moment after the call. For
+ * WATCH_EXISTS and WATCH_NOT_EMPTY that were added; any number of calls before the answer
+ * are one. It needs no memory and cannot fail.
+ */
+void watch_look(struct runtime *rt, struct watch *watch);
 
 /* ---- for runtime.c ---- */
 

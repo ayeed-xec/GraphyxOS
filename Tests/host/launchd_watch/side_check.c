@@ -79,8 +79,15 @@ static void told(struct runtime *runtime, struct watch *watch, const struct watc
     }
     else {
         CHECK(owner->firsts == 1);
-        owner->changes++;
+        /* An answer may say what was said before; nothing else may. */
+        if (memcmp(owner->stamp, watch->stamp, sizeof(owner->stamp)) != 0) {
+            owner->changes++;
+        }
+        else {
+            CHECK(state->fresh && state->bytes == NULL);
+        }
     }
+    owner->fresh += state->fresh;
     owner->holds = state->holds;
     owner->has_content = state->bytes != NULL;
     owner->length = state->length;
@@ -175,6 +182,14 @@ static void say_state(const struct owner *owner, unsigned char first_byte)
     unsigned char stamp[WATCH_STAMP_BYTES] = {first_byte};
 
     say(WATCH_WIRE_STATE, owner->watch.id, stamp, sizeof(stamp));
+    side_turn();
+}
+
+static void say_looked(const struct owner *owner, unsigned char first_byte)
+{
+    unsigned char stamp[WATCH_STAMP_BYTES] = {first_byte};
+
+    say(WATCH_WIRE_LOOKED, owner->watch.id, stamp, sizeof(stamp));
     side_turn();
 }
 
@@ -455,6 +470,130 @@ static void test_queue(void)
     CHECK_INT(requests(WATCH_WIRE_WATCH), count - i);
     side_close();
     free(owners);
+}
+
+/* An owner that wants to know what a path is now, not what it was. */
+static void test_look(void)
+{
+    struct owner a;
+    struct owner b;
+    struct owner c;
+    struct owner d;
+    const struct fake_helper *h;
+
+    side_open();
+    memset(&a, 0, sizeof(a));
+    watch_look(rt, &a.watch); /* one that was not added */
+    CHECK_INT(side_add(&a, USER, WATCH_NOT_EMPTY, "/a"), 0);
+    CHECK_INT(side_add(&b, USER, WATCH_EXISTS, "/b"), 0);
+    CHECK_INT(side_add(&c, USER, WATCH_CHANGE, "/c"), 0);
+    CHECK_INT(side_add(&d, USER, WATCH_EXISTS, "/d"), 0);
+    say_state(&a, 1);
+    say_state(&b, 0);
+    say_state(&c, 9);
+    say_state(&d, 0);
+    CHECK(a.holds && !b.holds);
+
+    /* Any number of requests before the answer are one, and the answer is one call. */
+    watch_look(rt, &a.watch);
+    h = side_program();
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 1);
+    CHECK_INT(watch_wire_get(h->sent + h->nsent - 4), a.watch.id);
+    CHECK_INT(watch_wire_get(h->sent + h->nsent - 12), WATCH_WIRE_HEADER - 4);
+    /* What it said before it read the request is no answer. */
+    say_state(&a, 0);
+    CHECK(a.changes == 1 && a.fresh == 0 && !a.holds);
+    say_looked(&a, 0);
+    CHECK(a.changes == 1 && a.fresh == 1 && !a.holds);
+    /* Nothing was asked now. */
+    say_state(&a, 0);
+    CHECK(a.changes == 1 && a.fresh == 1);
+    CHECK(side_program() != NULL);
+
+    /* A request after one was sent needs an answer of its own. */
+    watch_look(rt, &a.watch);
+    watch_look(rt, &b.watch);
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 3);
+    watch_look(rt, &a.watch);
+    watch_look(rt, &a.watch);
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 3);
+    say_looked(&a, 1);
+    CHECK(a.changes == 2 && a.fresh == 1 && a.holds); /* a change, and not the answer */
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 4);
+    say_looked(&b, 1);
+    CHECK(b.changes == 1 && b.fresh == 1 && b.holds);
+    say_looked(&a, 1);
+    CHECK(a.changes == 2 && a.fresh == 2 && a.holds);
+
+    /* Other kinds have nothing that could be out of date in a way that matters. */
+    watch_look(rt, &c.watch);
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 4);
+
+    /* A watch that goes takes its request with it, unless that is on its way. */
+    side_program()->takes = 0;
+    watch_look(rt, &b.watch);
+    watch_look(rt, &d.watch);
+    watch_look(rt, &a.watch);
+    side_remove(&d);
+    side_remove(&b);
+    side_program()->takes = SIZE_MAX;
+    CHECK(watch_ready(rt, (int)f->nhelpers, f->now_ms));
+    side_turn();
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 6);
+    CHECK_INT(requests(WATCH_WIRE_FORGET), 2);
+    say(WATCH_WIRE_FORGOTTEN, 4, NULL, 0);
+    watch_look(rt, &c.watch);
+    side_remove(&a);
+    say(WATCH_WIRE_LOOKED, 1, (unsigned char[WATCH_STAMP_BYTES]){1}, WATCH_STAMP_BYTES);
+    say(WATCH_WIRE_FORGOTTEN, 2, NULL, 0);
+    say(WATCH_WIRE_FORGOTTEN, 1, NULL, 0);
+    side_turn();
+    CHECK(side_program() != NULL);
+    CHECK(a.fresh == 2 && b.fresh == 1);
+
+    /* The program that ends has no answer: the first word of the next one is it. */
+    CHECK_INT(side_add(&a, USER, WATCH_NOT_EMPTY, "/a"), 0);
+    say_state(&a, 1);
+    watch_look(rt, &a.watch);
+    fake_helper_ends(f, side_program(), 1);
+    side_turn();
+    CHECK(side_program() == NULL);
+    /* Without a program, and for a path that the program has not heard of. */
+    CHECK_INT(side_add(&b, USER, WATCH_EXISTS, "/b"), 0);
+    watch_look(rt, &b.watch);
+    side_pass(1000);
+    CHECK(side_program() != NULL);
+    CHECK_INT(requests(WATCH_WIRE_LOOK), 0);
+    CHECK_INT(side_add(&d, USER, WATCH_EXISTS, "/d"), 0);
+    say_state(&a, 1);
+    CHECK(a.firsts == 1 && a.changes == 0 && a.fresh == 1 && a.holds);
+    say_state(&b, 0);
+    CHECK(b.firsts == 1 && b.changes == 0 && b.fresh == 1);
+    say_state(&d, 0);
+    CHECK(d.firsts == 1 && d.fresh == 0);
+    say_state(&a, 1);
+    CHECK(a.changes == 0 && a.fresh == 1);
+
+    /* An answer to nothing is a fault of the program. */
+    say_looked(&a, 1);
+    CHECK(side_program() == NULL);
+    CHECK_INT(fake_log_count_with(f, "an answer without a request"), 1);
+    side_pass(60000);
+    /* So is one of the wrong size or with a stamp that no such path has. */
+    watch_look(rt, &a.watch);
+    say(WATCH_WIRE_LOOKED, a.watch.id, NULL, 0);
+    side_turn();
+    CHECK(side_program() == NULL);
+    side_pass(60000);
+    say_state(&a, 1);
+    watch_look(rt, &a.watch);
+    say_looked(&a, 2);
+    CHECK(side_program() == NULL);
+    side_pass(60000);
+    side_remove(&a);
+    side_remove(&c);
+    side_remove(&d);
+    side_close();
 }
 
 static void test_restart(void)
@@ -890,7 +1029,7 @@ static void test_memory(void)
 /* Good messages, damaged ones and noise, in pieces. */
 static void test_noise(void)
 {
-    static const uint32_t types[] = {3, 3, 3, 4, 4, 5, 6, 7};
+    static const uint32_t types[] = {3, 3, 3, 4, 4, 5, 6, 7, 8, 8, 8, 9};
     struct owner owners[8];
     uint32_t seed = 4711;
 
@@ -907,8 +1046,14 @@ static void test_noise(void)
         side_remove(&owners[next_random(&seed) % 8]);
         for (int n = 0; n < 12 && side_program() != NULL; n++) {
             uint32_t dice = next_random(&seed);
-            uint32_t type = types[dice % 8];
-            size_t size = type == 3 ? 28 : type == 4 ? 28 + dice / 8 % 300 : type == 6 ? 16 : 12;
+            uint32_t type = types[dice % 12];
+            size_t size = type == 3 || type == 8 ? 28
+                          : type == 4            ? 28 + dice / 8 % 300
+                          : type == 6            ? 16
+                                                 : 12;
+
+            /* Some answers have their question. */
+            watch_look(rt, &owners[next_random(&seed) % 8].watch);
             size_t piece = 1 + dice / 64 % size;
 
             memset(bytes, 0, sizeof(bytes));
@@ -940,6 +1085,7 @@ void run_side_tests(void)
     test_limits();
     test_slow();
     test_queue();
+    test_look();
     test_restart();
     test_hung();
     test_wrong();

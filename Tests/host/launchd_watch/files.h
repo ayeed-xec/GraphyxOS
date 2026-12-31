@@ -61,6 +61,8 @@ struct heard { /* of one id */
     unsigned char fill;
     size_t forgotten;
     size_t notes[3];
+    size_t looked;     /* answers to files_look */
+    bool looked_there; /* what the last of them said */
 };
 
 struct files {
@@ -130,6 +132,7 @@ void files_change_something(struct files *f);
 
 int files_ask(struct files *f, uint32_t id, enum watch_kind kind, const char *path);
 int files_forget(struct files *f, uint32_t id);
+int files_look(struct files *f, uint32_t id);
 /* Events and turns for that long; returns what the program returned. */
 int files_run(struct files *f, uint64_t ms);
 void files_pass(struct files *f, uint64_t ms);
