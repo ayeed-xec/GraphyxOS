@@ -13,6 +13,8 @@
 #            needs a reviewed entry even where a licence file covers its tree.
 #
 # The reviewed entries are in Tools/ci/licence-notices.txt, which describes them.
+# Tools/ci/licence-baseline.txt names the files without a notice that were in the
+# repository when the gate was made and that the owner decided to keep.
 # An entry that no longer fits the tree fails the gate, so a new version of a
 # tree is reviewed again. A tree with `fetch = true` is not in the repository
 # and is not read here.
@@ -47,6 +49,7 @@ command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required for the licen
 export LC_ALL=C
 
 reviewed=Tools/ci/licence-notices.txt
+baseline=Tools/ci/licence-baseline.txt
 status=0
 fail() {
 	echo "error: $*" >&2
@@ -240,6 +243,23 @@ if [ "$list" -eq 0 ]; then
 	done <"$reviewed"
 fi
 
+# kept[file] holds the line number of a file of the baseline, met[file] whether
+# it was found without a notice.
+declare -A kept met
+if [ "$list" -eq 0 ]; then
+	[ -r "$baseline" ] || die "$baseline is missing"
+	n=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		case $line in
+		'' | '#'*) continue ;;
+		esac
+		validate_rel "$line" "$baseline:$n: path"
+		[ -z "${kept[$line]:-}" ] || die "$baseline:$n: a second entry for $line"
+		kept[$line]=$n
+	done <"$baseline"
+fi
+
 # --- source files without a notice ------------------------------------------
 
 without=0
@@ -260,7 +280,9 @@ for f in "${missing[@]}"; do
 		p=${p%/*}
 		by=${unlicensed[$p/]:-${covered[$p/]:-}}
 	done
-	if [ -z "$by" ]; then
+	if [ -n "${kept[$f]:-}" ] && [ -z "$by" ]; then
+		met[$f]=1
+	elif [ -z "$by" ]; then
 		fail "$f: no licence notice, and no licence file at the root of its tree"
 	else
 		used[$by]=$((${used[$by]:-0} + 1))
@@ -319,8 +341,13 @@ for key in "${!subject[@]}"; do
 	fi
 done
 
+for f in "${!kept[@]}"; do
+	[ -n "${met[$f]:-}" ] ||
+		fail "$baseline:${kept[$f]}: $f is gone, has a notice or has an entry of its own"
+done
+
 if [ "$status" -ne 0 ]; then
 	echo "licence notice gate: FAILED" >&2
 	exit 1
 fi
-echo "licence notice gate OK: ${#paths[@]} trees, ${#bare[@]} without a root licence file; $without files without a notice and $worded_n with contradicting wording are reviewed"
+echo "licence notice gate OK: ${#paths[@]} trees, ${#bare[@]} without a root licence file; $without files without a notice and $worded_n with contradicting wording are reviewed, ${#met[@]} of them in the baseline"
