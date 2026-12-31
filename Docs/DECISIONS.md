@@ -9730,6 +9730,11 @@ change what a descriptor can do to the kernel by patch:
   then a report could go round in the elements for ever (patch 0019).
 - A scaled value is computed without an overflow, and the data of a key are as long as a key and
   not as its array (patches 0020 and 0021).
+- The pairs of usages of a device are found in one pass (patch 0023). Each collection was
+  compared with all before it: a device with 10,880 collections took 103 s to make in QEMU and
+  takes 2.3 s now.
+- A game pad without a button that the driver knows has an empty list and not none. 34 bytes
+  stopped the kernel (patch 0027).
 
 `Tests/host/iohid_descriptor` runs the patched parser on the host with the address and
 undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
@@ -9739,8 +9744,8 @@ writes reports, on a small stand-in for the kernel's containers; every allocatio
 and its fuzzer gives a descriptor and then reports.
 
 `smoke-input.sh` gives the running kernel a descriptor with every usage of a page, which works,
-one with twice as many and one with large values, which are refused, the range above, and long
-arrays.
+one with twice as many and one with large values, which are refused, the range above, long
+arrays, the empty game pad and 10,880 collections.
 
 *Open.* The event driver, which makes events of the elements, runs only in the boot test.
 
@@ -9801,6 +9806,11 @@ collection, and ends. The kernel takes it only from root with the entitlement
 `com.apple.private.security.kext-collection-management`. A second request does no harm.
 Without this program there is no keyboard; launchd has to start it early.
 
+*Open.* Only the image of the input test starts `kernelmanagerd` and signs it with its
+entitlement. A system image needs a job for launchd and the entitlement from the signing
+authority (ADR-381). Later requests of the kernel, for an extension that is not in the boot
+collection, have nobody who answers.
+
 *Alternatives considered.* To delete `IOMatchDefer` from Apple's lists: a driver outside of the
 kernel could then never win, and every other deferred driver would still wait. To send the
 request from launchd: launchd would hold an entitlement over kernel extensions.
@@ -9815,7 +9825,8 @@ request from launchd: launchd would hold an entitlement over kernel extensions.
 | the kernel's own events, `IOHIDEventSystemUserClient` | the same |
 | events and the pointer as the server, `IOHIDUserClient` | `com.apple.hid.system.server-access` |
 | a virtual device, `IOHIDResource` | `com.apple.hid.manager.user-access-device`; or `com.apple.developer.hid.virtual.device` |
-| reports of a device, `IOHIDLibUserClient` | root; `com.apple.hid.manager.user-access-privileged` or `-keyboard`; the user at the console, but not for a keyboard, a keypad, a mouse or a touch pad |
+| reports of a device, `IOHIDLibUserClient` | root; `com.apple.hid.manager.user-access-privileged` or `-keyboard`; the user at the console, but not for a keyboard, a keypad, a mouse, a touch pad or any device with a key of a keyboard |
+| hold up the reports of a device until they are read, an option of `IOHIDLibUserClient` | root and the two entitlements of the row above |
 | move the pointer, set a lock key, add or change a screen that holds the pointer, `IOHIDParamUserClient` | root |
 | the modifiers that are held, and the answer whether a device is allowed, as a property of `IOHIDSystem` | root; the entitlements of the first and third row |
 | any property of an event service or of an older device, at its registry entry | the same |
@@ -9823,8 +9834,8 @@ request from launchd: launchd would hold an entitlement over kernel extensions.
 | post an event, `IOHIDParamUserClient` | root, and only while root is logged in at the console: in practice nobody. The event server posts through its own connection |
 
 The entitlements are Apple's and in Apple's code. The rows about devices, posting, the
-pointer and the first two about properties are narrower than that code, by patches 0013 and
-0017. In macOS a program of the user may listen to a keyboard or post an event only after
+pointer and the first two about properties are narrower than that code, by patches 0013,
+0017, 0022 and 0025. In macOS a program of the user may listen to a keyboard or post an event only after
 the user agreed. Apple's family marks such devices with `RequiresTCCAuthorization`, all but
 a keypad of its own, and leaves the question to others. We have no part that asks. Without
 the patch every program of the user at the console could read each key, passwords too. So
@@ -9832,7 +9843,9 @@ the answer is no until there is one that can ask; it then replaces these checks.
 still listen, as in Apple's code.
 
 A client that was refused gets nothing another way: reports and element values need an open
-client, and a queue made before stays disabled.
+client, and a queue made before stays disabled. A device that is still starting is in the
+registry before it knows that it is a keyboard; nobody opens it until it has said once who may
+listen (patch 0022).
 
 ### ADR-626 — Input: repeat, modifiers and acceleration are data
 
@@ -9853,3 +9866,50 @@ needs no new kernel.
 *The border to graphics.* `IOHIDSystem` calls four functions of `IOGraphicsDevice`: `showCursor`,
 `hideCursor`, `moveCursor` and `getBoundingRect`. ADR-611 has the other side. Without a display
 there is no such device, and events flow all the same.
+
+### ADR-627 — Input: a program that uses a device is hostile too
+
+**Accepted.** Any program of the user at the console may open a device that is not a keyboard,
+and one with an entitlement may make a device. Neither may stop the kernel, keep its memory or
+hold up the devices of others. A review of the clients of `IOHIDDevice` found where Apple's
+code allowed it, and these patches close it:
+
+- 0024: a call that fails gives back all that it took. A read of values that failed kept its
+  buffer and the client, whose stop then waited for ever.
+- 0025: a report that waits for space in a queue holds that queue. The queue could be freed
+  below it.
+- 0026: a transaction is read only as far as its buffer goes.
+- 0027: a driver that starts sends the state of the lamps once for each report. It sent a
+  report for each lamp, 64 for 64.
+- 0028: what waits for a device ends with the device, and an asynchronous request has its own
+  copy of its arguments.
+- 0029: a queue keeps its name until it is disposed of, and a client has at most 256 queues.
+
+`Tests/images/input/clients.c` does it to the running kernel: 10,880 collections, 64 lamps,
+calls that fail and must leave no client, and a listener that asks for every report and then
+leaves its queue or is suspended. Without the patches the checks fail and the kernel stops
+answering at the listener. The queue that leaves during a report is in
+`Tests/host/iohid_elements` too.
+
+*Not shown by a test:* patch 0022, that nobody opens a device while it starts, because the
+moment is too short to meet from a program; 0026, 0028 and 0029.
+
+*Open*, found by the same review and not changed:
+
+- The virtual device of a connection is handed out without a lock or a reference
+  (`IOHIDResourceDeviceUserClient::getService`), so its end can come in between.
+- A pending request of a device is found by its address, which a later one can have again.
+- The buffer of a long report stays mapped into the program that made the device when that never
+  answers, until it closes, and it sees the rest of the pages around the buffer.
+- A report of a digitizer is handled in a time that is quadratic in its fingers. A descriptor
+  can name some thousands. The time was not measured.
+- When a key was pressed, not which one, can be read by any program: in `DebugState` of the
+  services and in the head and tail of the queues.
+- Each asynchronous call keeps one send right.
+- A program that may make devices can change what a device says it is after it was made.
+- The ways for a driver outside of the kernel (`AppleUserHIDDevice`, `IOHIDInterface`): a header
+  that only an assertion guards, a mapping that is not given back, and stops that can wait for
+  ever. We ship no such driver.
+
+The parameter calls of `IOHIDSystem` and the report handlers of the event driver were not part of
+that review and have no fuzzer.
