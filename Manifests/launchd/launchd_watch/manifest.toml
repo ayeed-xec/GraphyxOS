@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/libexec/launchd_watch: watches paths with the rights of one user, so that process 1
+# never opens them (Docs/spec/launchd.md, "The watcher", ADR-423).
+name    = "launchd_watch"
+layer   = "server"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "executable"
+source_root = "Services/launchd"
+sources = ["src/launchd_watch.c", "src/watch_paths.c", "src/map.c", "src/timer.c"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]
