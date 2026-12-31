@@ -8413,10 +8413,13 @@ uses a heart rate event, a roll angle of the digitizer, a usage of the collectio
 more buttons of the game controller that they do not have. Programs read these structures, so
 a layout is not guessed: it is a probe request before it is written.
 
-*Names without a published value.* About twenty property keys and the usages of Apple's own
-pages are used and not defined in this release. The older licensed usage tables have some of
-the usages. The rest is a probe request; what no probe shows gets a value of our own, and is
-marked so.
+*Names without a published value.* About twenty property keys and many usages of Apple's own
+pages are used and not defined in this release. A search of the headers of all 116 published
+releases found every usage that a keyboard needs in `AppleHIDUsageTables.h` of
+IOHIDFamily-1035.70.7, which has the notice; a patch adds them. The event layouts and the
+property keys are probe requests R130 and R131 (`Docs/spec/iohid.md`). What is left are the
+usages of sensors, headphones and watches; no probe shows them, and what reads them is left
+out by a patch and gets no guessed value.
 
 *What it asks of others.*
 

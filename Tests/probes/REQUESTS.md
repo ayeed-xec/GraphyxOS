@@ -823,3 +823,27 @@ windows they open themselves, take no picture and ask for no permission.
   architecture, listens only on 127.0.0.1 and sends nothing to any other address.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
+
+### R130 iokit/hid-events: which HID events there are and where their fields are
+- Needed by: IOHIDFamily (ADR-622). The release that macOS 26.5 is built from does not have
+  the headers of the events, and the last one that has them is older than the code.
+- Spec: `Docs/spec/iohid.md`
+- Probe: `Tests/probes/iokit/hid-events`
+- Asks: `function` (which of IOKit's functions there are); `event` (the type numbers, their
+  names and the length of the serialized event); `bytes` (a new event); `field` (the bytes
+  that change when one field is set to 1, to all ones and to the real number 1.0).
+- Run: `Tests/probes/run.sh iokit/hid-events`. It creates events in memory and sends none.
+- State: open
+
+### R131 iokit/hid-registry: the classes and property names of input and USB devices
+- Needed by: IOHIDFamily (ADR-622), whose private property keys have no published spelling, and
+  the USB classes (step 3 of the input work), whose names programs see.
+- Spec: `Docs/spec/iohid.md`
+- Probe: `Tests/probes/iokit/hid-registry`
+- Asks: `class` and `found` (the bundle and the superclasses of a class); `access` (what
+  `IOHIDCheckAccess` says of a program that was granted nothing); `match` and `stack` (which
+  classes stand below which); `property` (names and types of the properties).
+- Run: `Tests/probes/run.sh iokit/hid-registry`. Connect a USB keyboard or mouse first if there
+  is one. It opens no device and asks for no permission. It prints no serial number, address,
+  location or product name, and of the drivers of other companies only how many there are.
+- State: open
