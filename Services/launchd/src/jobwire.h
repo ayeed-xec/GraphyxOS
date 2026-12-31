@@ -91,6 +91,13 @@ struct jobwire_spec {
     struct jobwire_limit limits[JOBWIRE_LIMIT_COUNT];
     bool nice_set;
     int32_t nice_value;
+    bool low_priority_io;
+    bool low_priority_background_io;
+    /*
+     * The program is stopped before its first instruction, until launchd continues it: the
+     * kernel forgets at an exec that a process is tracked, so launchd turns that on after it.
+     */
+    bool start_stopped;
 };
 
 /* The step reported in a failure record, in setup order. */
@@ -108,6 +115,7 @@ enum jobwire_step {
     JOBWIRE_STEP_USER,
     JOBWIRE_STEP_BUNDLE,  /* the bundle was refused */
     JOBWIRE_STEP_SESSION, /* the audit session */
+    JOBWIRE_STEP_IO,      /* the priority of its reads and writes */
     JOBWIRE_STEP_EXEC,
 };
 
