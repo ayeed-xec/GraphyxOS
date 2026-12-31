@@ -118,6 +118,8 @@ graphyx/
 │       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
 │       ├── IONetworkingFamily/   Apple's, APSL, pinned: IONetworkController, IOEthernetController (ADR-380)
 │       ├── IO82574L/              Intel 82574L ethernet controller, ours (ADR-380)
+│       ├── IOHIDFamily/          Apple's, APSL, pinned; keyboard and mouse (ADR-622)
+│       ├── IOHIDEventHeaders/    four headers of an older release of it
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)

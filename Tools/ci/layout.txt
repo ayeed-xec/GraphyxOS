@@ -57,6 +57,8 @@ comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/ECAMHostBridge
 comp  Kernel/Extensions/IONVMeFamily
+comp  Kernel/Extensions/IOHIDFamily
+comp  Kernel/Extensions/IOHIDEventHeaders
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IONetworkingFamily

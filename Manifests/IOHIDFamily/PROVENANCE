@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOHIDFamily.git
+* Tag: IOHIDFamily-2238.120.5
+* Commit: 2365347f5147a1e2a46de21acd08d27fe0906e85
+* Upstream URL: https://github.com/apple-oss-distributions/IOHIDFamily
+* Files vendored: the kernel part, folders IOHIDFamily, IOHIDSystem and HIDDriverKit, into
+  Kernel/Extensions/IOHIDFamily. Left out: the files that call themselves confidential, the
+  test drivers, IOHIDEventSystem and IOBSDConsole, which this release's own classes and
+  kernel headers no longer fit, and everything that runs outside the kernel (ADR-622)
+* License: APSL-2.0 (the notice of the files; the project has no licence file, and the files
+  without a notice are used by decision of the owner, ADR-622)
+* Local patches: none
+* Built from it: nothing yet
