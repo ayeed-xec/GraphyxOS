@@ -537,6 +537,13 @@ static int fake_next_signal(void *ctx)
     return sig;
 }
 
+/* As process_dirty gives them, Kernel/xnu/bsd/sys/proc_info.h. */
+#ifndef PROC_DIRTY_TRACKED
+#define PROC_DIRTY_TRACKED 0x1
+#define PROC_DIRTY_ALLOWS_IDLE_EXIT 0x2
+#define PROC_DIRTY_IS_DIRTY 0x4
+#endif
+
 static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     struct fake_platform *f = ctx;
@@ -566,7 +573,7 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     c->pid = f->next_pid++;
     f->last_pid = c->pid;
     c->set_up_due = true;
-    c->dirty = req->track_flags;
+    c->dirty = req->track_flags & (PROC_DIRTY_TRACKED | PROC_DIRTY_ALLOWS_IDLE_EXIT);
     c->coalition = req->coalition;
     f->last_low_priority_io = req->low_priority_io;
     *pid = c->pid;
@@ -628,12 +635,6 @@ struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid)
 }
 
 /* ---- the end of processes and of the machine ---- */
-
-/* As process_dirty gives them, Kernel/xnu/bsd/sys/proc_info.h. */
-#ifndef PROC_DIRTY_TRACKED
-#define PROC_DIRTY_TRACKED 0x1
-#define PROC_DIRTY_IS_DIRTY 0x4
-#endif
 
 static int fake_kill_pid(void *ctx, pid_t pid, int sig);
 
