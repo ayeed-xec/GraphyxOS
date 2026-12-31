@@ -5394,7 +5394,7 @@ kernel keeps for the next `fork()`.
 
 **Accepted.** `pthread_rwlock_t` counts in the program, and the kernel wakes the threads that
 an unlock has counted. A signal can end a thread's wait at any time, and the thread then asks
-again. Apple's `kern_synch.c` miscounted such a thread in two ways, and either leaves a thread
+again. Apple's libpthread miscounts such a thread in three ways, and each leaves a thread
 asleep that no one will wake. The program no longer knows of it, and every later thread queues
 behind it.
 
@@ -5407,22 +5407,34 @@ behind it.
   notes how many are still on their way. A thread that came, was interrupted and came back
   counted as two. The lock was granted while another thread was missing, and that one slept
   when it came.
+- **The thread reported a reset twice.** A writer that takes a free lock marks the lock's word,
+  and the kernel starts its record of the lock anew when it first sees the mark. The threads that
+  queue behind the writer carry the mark too. One that was interrupted asked again with the same
+  word, and could do so after the writer had unlocked and the next unlock had noted how many
+  threads were still on their way. The kernel then forgot that unlock, and no one was woken.
 
-Both were read from stopped machines. The first was a boot of `/bin/stress` on four processors,
+All three were read from stopped machines. The first was a boot of `/bin/stress` on four processors,
 once in about 57: twelve threads slept on one lock, the first had asked while a writer waited,
 and the lock's record showed one interrupted reader's grant, already taken. In the second the
-record expected one more thread, and three were missing.
+record expected one more thread, and three were missing. The third stopped continuous integration
+once, and a boot here once in about 45: all twelve threads were queued, no one held the lock, and
+the record was as new.
 
-`Manifests/Pthread/patches/0001-rwlock-counts-interrupted-waiters.patch` repairs both where the
+`Manifests/Pthread/patches/0001-rwlock-counts-interrupted-waiters.patch` repairs the first two where the
 wait returns, under the lock's spin lock. A thread that was granted the lock takes it: the
 unlock has already written the grant in the thread's own wait record, and the waiters of a
 condition variable do the same in that file. A thread that leaves without a grant is expected
 again. The signal is still delivered as the call returns. Mutexes keep the old way: whichever
 thread takes a kept grant owns the mutex, and its unlock wakes the next one.
 
+`Manifests/libpthread/patches/0001-rwlock-reports-its-reset-once.patch` repairs the third in the
+library, which owns the word: a thread that asks again leaves the mark out. The kernel has seen
+it by then, because it reads the mark before the thread can sleep.
+
 `/bin/stress` now interrupts threads that wait for a read-write lock, and reports threads that
-stop for 30 seconds. Without the patch, or with its first half alone, it stopped on its first
-boot.
+stop for 30 seconds. It does so with a lock that is never free, and with one that is free again
+and again. Without the first patch, or with its first half alone, it stopped on its first boot;
+without the second it did on three boots of three.
 
 *Alternatives considered.* Keeping the grant for a reader no later than the last one counted
 narrows the first race, but a late reader with an earlier number can still take it. Making the

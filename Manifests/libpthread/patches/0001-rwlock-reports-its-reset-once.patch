@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a writer that takes a free read-write lock marks its word as reset, and
+#      the kernel starts its record of the lock anew when it first sees the mark.
+#      The threads that queue behind that writer all carry it. One whose wait a
+#      signal ended asked again with the same word, mark and all. If the writer
+#      had unlocked by then, and the next unlock was waiting for the last of its
+#      threads to arrive, the mark wiped that unlock from the record. No one was
+#      granted the lock again, and every thread slept for good (ADR-205). A thread
+#      that asks again now leaves the mark out: the kernel saw it the first time.
+
+--- a/src/pthread_rwlock.c
++++ b/src/pthread_rwlock.c
+@@ -644,6 +644,9 @@
+ 		}
+ 		if (updateval == (uint32_t)-1) {
+ 			res = errno;
++			// The kernel has seen the reset. Told again after an unlock, it
++			// would forget the threads that the unlock is waiting for.
++			newseq.lcntval &= ~PTH_RWL_IBIT;
+ 		} else {
+ 			res = 0;
+ 		}
