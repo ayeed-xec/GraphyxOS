@@ -185,6 +185,7 @@ comp  Services/configd
 comp  Services/launchd
 comp  Services/Libnotify
 comp  Services/mDNSResponder
+comp  Services/WindowServer
 dir   Commands
 comp  Commands/adv_cmds
 comp  Commands/apfs_cmds
