@@ -16,7 +16,7 @@ mkdir -p "$out/clang" "$out/gcc14" "$out/bench" "$out/fuzz"
 
 warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
       -Wstrict-prototypes -Wmissing-prototypes)
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+san=("-fsanitize=address,undefined" -fno-sanitize-recover=all)
 bench_flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -Wpointer-arith
              -Wstrict-prototypes -Wmissing-prototypes)
 rename=(-Drealloc=ws_test_realloc)

@@ -66,9 +66,12 @@ attach.
   its services so, but not the main one (claim 5), and its job file has no `KeepAlive`
   (claim 2); both are our choices.
 - The Dock and window-tiling policy are programs, not parts of the server.
+- `ws_screen` is what the server keeps for one display: its pacer, the damage it owes, and what
+  the last frames drew. `ws_table.h` has the table by number and the list that both halves use.
 - Dependencies go one way: `ws_types` <- `ws_wire`, `ws_region`, `ws_router`, `ws_pacer`;
   `ws_region` <- `ws_scene`, `ws_composite`; `ws_composite` <- `ws_shadow`; `ws_router` <-
-  `ws_hid`; all of them <- `ws_server`. The client half uses only `ws_types` and `ws_wire`.
+  `ws_hid`; `ws_pacer`, `ws_region`, `ws_shadow` <- `ws_screen`; all of them <- `ws_server`. The client half
+  uses only `ws_types`, `ws_wire` and `ws_table`.
   No file under `shared/`, `server/` or `client/` includes a system header beyond C11's.
 
 ## Threads
@@ -207,15 +210,18 @@ fails cleanly.
 - Every request has one answer, so a client can wait for it. Events and notices have serial 0.
 - **Slow readers.** The server never waits for a client. When the transport is full, events stay
   in the router's queue. Of the notices, VISIBILITY keeps only the last for each window,
-  SURFACE_RELEASED the last for each surface, and PRESENTED cannot be more than the client's
-  commits. Only answers can grow without end: a request is open until its whole answer is taken,
+  SURFACE_RELEASED the last for each surface, and a client has at most 1024 commits without their
+  PRESENTED. A notice waits in the thing it is about and needs no memory (ADR-593). Only answers can grow without end: a request is open until its whole answer is taken,
   and a client with more than 1024 open ones is disconnected. A list is one request. So a
   stopped program keeps its windows (claim 60), and a hostile one cannot fill the server's
   memory.
 - **Order for one client:** the REPLY of a commit, then what the commit caused. When a full
   transport has room again: answers and notices in their order, then events.
-- **A commit that is refused** leaves the client's belief wrong, so the client half sends all it
-  remembers. A correct client meets this only when memory or a limit runs out.
+- **A commit that is refused** leaves the client's belief wrong, so the client half sends what all
+  its commits so far should have made (ADR-594). A correct client meets this only when memory or a
+  limit runs out.
+- **A window's number comes with a ticket** in WINDOW_CREATED, and RESTORE_WINDOW gives both back
+  after a restart (ADR-590).
 - **A commit's bytes** are private to the server and unchanged until all its ops are read; the
   reader reads to the end and checks that the ops read equal the commit's count before it
   applies any of them (`ws_wire.h`, `ws_server.h`).
@@ -226,22 +232,22 @@ fails cleanly.
 |---|---|
 | A program dies or calls `exec` | its port dies; `ws_server_disconnect` removes its windows, surfaces, queue, capture and focus (claims 58, 59) |
 | It stops or hangs | nothing (claim 60) |
-| It sends nonsense | it is disconnected; nothing of the message is applied. It may connect again as a new connection: new numbers, nothing restored (its old numbers of this epoch are not handed out again, ADR-402). After the server itself restarted, its token gives its old numbers back |
-| It asks for too much | WS_ERR_LIMIT: 4096 windows, 12288 surfaces, 1024 changes a commit, 1,048,576 windows made by one program in an epoch, over all its connections (ADR-403) |
+| It sends nonsense | it is disconnected; nothing of the message is applied. It may connect again as a new connection, with new numbers, and it may ask for its old windows by their tickets; nobody else gets those numbers (ADR-402, ADR-590) |
+| It asks for too much | WS_ERR_LIMIT: 4096 windows, 12288 surfaces, 1024 changes a commit, 1,048,576 windows made by one program in an epoch, over all its connections (ADR-403); 8 connections for a program and 4096 in all, given back when they end (ADR-591) |
 | Memory runs out in the server | the request fails with WS_ERR_NO_MEMORY, whole; the scene stays as it was |
-| No free display buffer | the frame waits for the next refresh |
+| No free display buffer, or drawing fails | the damage stays owed and the frame waits for the next refresh (ADR-592) |
 | The server dies | see below |
 
 **Restart.** launchd starts a new server with another epoch. The epoch is in the top bits of
 window numbers, so a new number is never one a program still holds. Each client sees its
-connection die, connects again, and presents the token its last WELCOME carried (ADR-401):
-with it the program takes back its numbers and surfaces (their memory lives on, claim 29),
-without it it starts over with new numbers; `ws_client_connected` has the steps, and
+connection die, connects again, and asks for each window with the ticket it got for it
+(ADR-590): a window comes back to the process it was made for, and to no other. Its surfaces are
+added again (their memory lives on, claim 29); `ws_client_connected` has the steps, and
 `ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
 frame hangs. The restore takes as many commits as it needs, so a program with very many
 windows may show them in steps. Order between programs is by who comes back first, except that
 levels hold. Input under way is lost. `/var/run` keeps the last epoch; after 127 it starts again
-at 1, and windows with a higher epoch are then not given back.
+at 1 with a new key, and windows of the round before are then not given back.
 
 ## Security
 
@@ -253,9 +259,11 @@ at 1, and windows with a higher epoch are then not given back.
 - LIST_WINDOWS and QUERY_WINDOW give place, level and owner of any window, as macOS does. They
   give no title and no pixels: the protocol has no way to ask for them yet.
 - A window number is never given to two connections in one epoch, and a number that belonged
-  to a connection of this epoch is never handed out again (ADR-402). After a restart a client
-  gets its old numbers back only with the token its WELCOME carried (ADR-401): one that lies
-  starts fresh, gets nothing of another program's, and loses nothing of its own.
+  to a connection of this epoch is never handed out again (ADR-402). A client gets an old number
+  back only with that window's ticket, which the server can check for its process without having
+  kept anything (ADR-590): one that lies gets nothing of another program's.
+- The token of a WELCOME (ADR-401) does one thing: it ends the same process's former connection
+  when that is still here.
 - A program can create WS_SERVER_CREATED_WINDOWS_MAX windows in an epoch, counted across its
   connections; reconnecting does not refill the budget (ADR-403).
 - A keystroke goes to the active client alone. There are no event taps.
@@ -300,7 +308,26 @@ one opaque window over the display 0.9 / 2.2 ms; 30 windows half see-through, al
 3.9 / 4.5 ms; 100x20 points damaged 0.001 / 0.009 ms; 4096 crossing one-point lines
 36.3 / 40.8 ms. The profile of the 30-window scene was 66 % `blend_row` and 34 % `copy_row`;
 `blend_row` now does four pixels at once in 16-bit lanes and `copy_row` sets the alpha byte
-in one pass. The input, presentation and exit budgets wait for the joined server (WS-11).
+in one pass.
+
+Through both halves, on 2026-12-31, with `Tests/host/skylight_joined/bench.c` on a slower machine
+(Linux, Intel Xeon 2.80 GHz virtual machine, clang 21.1.8, `-O2`):
+
+| What | Goal | Median | Worst |
+|---|---|---|---|
+| Input until the program has it, 500 windows | 1 ms | 0.002 ms | 0.04 ms |
+| Commit until PRESENTED at 60 Hz, simulated refreshes | 25, 34 ms | 12.5 ms | 20.6 ms |
+| 500 windows gone after their program dies, the frame included | 10 ms | 1.7 ms | one run |
+| 100x20 points of damage, 30 windows, scale 2 | 0.2 ms | 0.017 ms | 0.61 ms |
+| A full 1710x1112 display at scale 2, 30 windows | 8 ms | 13.0 ms | 16.5 ms |
+| A commit of 100 changes with 500 windows, both halves | 1 ms | 0.23 ms | 0.30 ms |
+| Restart and restore of 500 windows, the frame included | none | 2.7 ms | 3.3 ms |
+
+The full display is over its goal on this machine only: the compositor alone takes 10.9 ms there
+for the scene it does in 3.9 ms on the M4. The time between processes is not in these numbers, and
+the dropped frames of a steady load wait for GRAPHYX itself. At the limits (4096 windows, 12288
+surfaces), `skylight_server`'s benchmark gives: an empty commit 0.005 ms, CREATE_WINDOW 0.003 ms, a
+commit of 1024 changes up to 20 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
 
 The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
 M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):

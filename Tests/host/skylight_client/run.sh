@@ -39,10 +39,12 @@ fuzz_same() { # the same sessions each time
 }
 
 fuzz_new() { # a few seconds of new ones
-    if ! build clang fuzz-new "$here/fuzz.c" "${san[@]}" -fsanitize=fuzzer 2>/dev/null; then
+    if ! printf 'int LLVMFuzzerTestOneInput(const char *d, long n) { return !d && n; }\n' |
+        clang -x c - -fsanitize=fuzzer -o "$out/has-fuzzer" 2>/dev/null; then
         echo "skylight_client: PARTIAL SKIP libFuzzer: not in this clang"
         return 0
     fi
+    build clang fuzz-new "$here/fuzz.c" "${san[@]}" -fsanitize=fuzzer
     mkdir -p "$out/corpus"
     "$out/fuzz-new" -max_total_time="${FUZZ_SECONDS:-5}" -max_len=4096 -verbosity=0 \
         -artifact_prefix="$out/" "$out/corpus"

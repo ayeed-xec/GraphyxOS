@@ -138,8 +138,35 @@ int main(void)
     end("a client with 3072 windows and 12288 surfaces goes", 1, 50);
     mail_drop();
 
-    // Many clients that are there and do nothing.
+    // All the windows one program may make in an epoch, over two connections. Here and not in
+    // check.c, because it takes a million messages.
     M.unchecked = true;
+    struct peer *first = peer_ready(21);
+    struct peer *second = peer_ready(21);
+    struct ws_message create = request(WS_MSG_CREATE_WINDOW);
+    begin();
+    for (uint32_t made = 0; made < WS_SERVER_CREATED_WINDOWS_MAX; made += 1024) {
+        struct peer *maker = made / 1024 % 2 == 0 ? first : second;
+        for (uint32_t i = 0; i < 1024; i++) {
+            struct ws_message answer = ask(maker, create);
+            CHECK(answer.type == WS_MSG_WINDOW_CREATED);
+            ops[i] = op_destroy(answer.u.ticket.window);
+        }
+        CHECK(commit_ok(maker, ops, 1024) == WS_OK);
+        refresh();
+        mail_drop();
+    }
+    end("a window made and destroyed", WS_SERVER_CREATED_WINDOWS_MAX, 0.05);
+    CHECK(ask(first, create).u.reply.status == WS_ERR_LIMIT);
+    CHECK(ask(second, create).u.reply.status == WS_ERR_LIMIT);
+    CHECK(ask(peers[0], create).type == WS_MSG_WINDOW_CREATED);
+    peer_disconnect(first);
+    peer_disconnect(second);
+    struct peer *again = peer_ready(21);
+    CHECK(ask(again, create).u.reply.status == WS_ERR_LIMIT);
+    mail_drop();
+
+    // Many clients that are there and do nothing.
     ws_client_id id;
     struct ws_message query = request(WS_MSG_QUERY_WINDOW);
     query.u.window.window = window;

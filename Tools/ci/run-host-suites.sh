@@ -5,8 +5,8 @@
 # Run every Tests/host/libcc_kext*/, Tests/host/apfs_core/,
 # Tests/host/apfs_crash/, Tests/host/apfs_read/, Tests/host/apfs_codec/, Tests/host/mkapfs/,
 # Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_behaviour/ and
-# Tests/host/libxpc_plist/, Tests/host/launchd/ and
-# Tests/host/foundation_decimal/ run.sh suites,
+# Tests/host/libxpc_plist/, Tests/host/launchd/,
+# Tests/host/foundation_decimal/ and Tests/host/skylight_*/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
 # a passing suite printed is repeated here. Used by the corecrypto CI matrix.
 #
@@ -78,7 +78,7 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/apfs_core/ \
 	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
 	"$root"/Tests/host/libkeymgr_behaviour/ "$root"/Tests/host/libxpc_behaviour/ \
 	"$root"/Tests/host/libxpc_plist/ "$root"/Tests/host/launchd/ \
-	"$root"/Tests/host/foundation_decimal/; do
+	"$root"/Tests/host/foundation_decimal/ "$root"/Tests/host/skylight_*/; do
 	name=$(basename "$suite")
 	[ -f "$suite/run.sh" ] || continue
 	if [ "$only" != "  " ]; then

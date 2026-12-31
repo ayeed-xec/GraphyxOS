@@ -8503,8 +8503,8 @@ notice needs no memory when it is made and cannot fail, a newer one replaces the
 to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
 when they are sent. Events stay in the router's queue until then; only one that `send` refused is
 kept beside it. The memory of an answer is taken before the request does anything; each
-connection has one spare answer to say WS_ERR_NO_MEMORY with, and when that is under way too the
-connection is ended.
+connection has one spare answer for a request that finds no memory for its own, and when that is
+under way too the connection is ended.
 
 A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
 The client half is built the same way, so losing the connection, which must tell the program of

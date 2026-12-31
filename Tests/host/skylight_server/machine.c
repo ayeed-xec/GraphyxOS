@@ -217,8 +217,19 @@ void mail_drop(void)
 
 // ---- surfaces ----
 
+// Where it was put last, for the benchmark; what another one took the place of is searched.
+static uint32_t *held_place(ws_client_id client, uint32_t surface)
+{
+    static uint32_t places[1 << 16];
+    return &places[(client * 12289 + surface) % (1 << 16)];
+}
+
 static struct held_surface *held_find(ws_client_id client, uint32_t surface)
 {
+    size_t place = *held_place(client, surface);
+    if (place < M.surface_count && M.surfaces[place].client == client &&
+        M.surfaces[place].info.surface == surface)
+        return &M.surfaces[place];
     for (size_t i = 0; i < M.surface_count; i++) {
         if (M.surfaces[i].client == client && M.surfaces[i].info.surface == surface)
             return &M.surfaces[i];
@@ -253,6 +264,7 @@ static bool machine_map(void *context, ws_client_id client, const struct ws_surf
     }
     held->client = client;
     held->info = *info;
+    *held_place(client, info->surface) = (uint32_t)M.surface_count;
     M.surface_count++;
     out->pixels = M.map_null ? NULL : held->memory + M.map_offset;
     out->width = info->width;
@@ -271,6 +283,7 @@ static void machine_unmap(void *context, ws_client_id client, uint32_t surface)
     if (!held->shared)
         free(held->memory);
     *held = M.surfaces[--M.surface_count];
+    *held_place(held->client, held->info.surface) = (uint32_t)(held - M.surfaces);
 }
 
 const struct ws_surface_info *surface_info(const struct peer *peer, uint32_t surface)
