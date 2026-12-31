@@ -8182,3 +8182,236 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-460 — Window server: the transport is one Mach message per wire message, with identity and death from the kernel
+
+WS-20 needs the bytes of `ws_wire.c` to cross a process boundary without breaking any rule the
+host tests already hold the halves to: whole, in order, once; a full queue reports and nothing
+is lost; a stopped program cannot grow the server's memory; the sender's identity is the
+kernel's, never a message's word.
+
+Options. (a) A shared ring buffer per client with a semaphore. Fastest on the wire, but the
+kernel cannot stamp identity on a write into shared memory, so a lying client is only held
+back by our own discipline in the reader, and death needs a second channel — exactly the two
+things the design's Security section forbids trusting to ourselves. (b) XPC. Builds on the
+same mach messages, but adds its own serialization, lifetime rules and a dictionary model
+over bytes that already have a format; a copy and a second format to keep in step with the
+wire, for no rule gained. (c) One `mach_msg` per wire message, `MACH_PORT_QLIMIT_LARGE` for
+depth, the send-once right from HELLO for death, the trailer's audit token for identity.
+Chosen: every rule the host tests hold is kept by construction, the cost is one syscall per
+wire message, and a commit of 100 changes at 60 Hz is about 6,000 sends a second — estimated
+against the budget in `Docs/design/WS20-MACH-TRANSPORT.md`, under 1.5 percent of a core (not
+yet measured).
+
+The kernel-free core `ws_transport.c` (suite `Tests/host/skylight_transport`, 1,328,977
+checks) is the connection table and queue discipline the Mach code must use; a slot freed by
+an ended connection is reused, ids are never reused, a bad frame length ends that connection
+only, and the host is told once. The core has no deliver, writable or key/identity API —
+those are not built; identity is the Mach trailer's audit token, checked in the Mach half,
+which is planned and not written yet (probe list in the design doc). Pixels are out of scope here:
+ADD_SURFACE carries a port to an IOSurface (WS-21), not bytes.
+
+*Riskiest assumption first.* That one message per wire message is inside the input budget.
+The number above is from the public mach_msg cost figures; the design's budget re-measures it
+on the machine (not yet done), and the fallback is (a) for event fan-out only, with the
+audit-token check moved to the one place shared memory is written.
+
+*Not yet.* The Mach half and the QEMU probe; the two-process test of WS-11 over it.
+
+### ADR-461 — Window server: the surface is a kernel object with port-mediated mapping, and the use count is the kernel's
+
+WS-21 needs window pixels that cross a process boundary without a copy and that outlive their
+creator's death by exactly as long as the screen still shows them. The `ws_server.h` contract
+pins the map contract (its joined test is not on this branch): the mapped memory is
+height * row_bytes for the declared shape, and a reader's view stays valid until it is done.
+
+Options. (a) Copy on commit. Doubles every commit's bandwidth — about 15 MiB per full-window
+commit at the design's 1710x1112 scale 2 — and is outside the 8 ms compose budget the speed
+work pinned. Not chosen for the steady state; kept as the fallback for a program past its
+surface limit: map its extra surface read-only, copy once, drop the port. (b) A user-space
+registry in the server with fds. No kernel part, but a program can close its fd under a live
+frame and the server learns only at the next read fault. Kept as the kernel-free core's model:
+`ws_surface.c` (suite `Tests/host/skylight_surface`, 922 checks) proves the lifetime rules —
+last use frees, a reader's view outlives unmap and death and keeps its bytes charged until
+released, limits refuse before memory is taken, create validates every size before writing
+the surface number, the table total is per table with no global state, double unmap and use
+after death are refused — before the kernel part exists. (c) A
+kernel service: one IOService per surface, a port per surface, the use count the sum of send
+rights plus the creator's retain, byte limits enforced at create. Chosen for the machine: the
+counter is the kernel's, a dying holder's rights vanish with it, and a program cannot forge a
+use. What the kernel adds over the core is exactly one thing — the counter cannot be forged.
+
+Budgets (design doc, section Budgets): 24 surfaces and 96 MiB per program, 512 MiB for the
+server, map and unmap O(1). Riskiest assumption: that a kernel service in Kernel/Extensions
+following the vendored IOService families can enforce create-time limits without a copy path
+of its own; the QEMU probe list in Docs/design/WS21-IOSURFACE.md tests it first.
+
+### ADR-462 — Window server: the display family — Apple's published IOGraphicsFamily with our framebuffer driver below, or our own family (proposed)
+
+**Proposed.** Not decided: the owner reviews this comparison before a family is chosen.
+
+WS-22 needs the composed frame to reach glass without the compositor touching device memory,
+first over the boot framebuffer the loader describes in boot_args.Video, later over a real
+scanout device. The earlier draft rejected Apple's IOGraphicsFamily because it "does not fit
+ADR-17's licence rule" and "imports half of IOKit". Both reasons are false. IOGraphics is
+published under APSL-2.0 (APPLE_LICENSE in apple-oss-distributions/IOGraphics, HEAD
+7628538), which ADR-17 allows; our kernel is xnu and already runs Apple's published IOKit
+families — IOPCIFamily (32,364 lines / 1,091,774 bytes), IOStorageFamily (24,262 / 763,469),
+IONetworkingFamily (23,786 / 845,212) and IOUSBFamily (146,110 / 5,255,549) are in
+Kernel/Extensions. Our NVMe driver (IONVMeFamily, 1,787 lines / 61,475 bytes) and 82574L
+network driver (IO82574L, 2,393 / 72,226 bytes) are small drivers below Apple's published
+families (IOStorageFamily, IONetworkingFamily); the same pattern is available for display.
+
+What macOS programs expect: the display's IOKit entry point is IOFramebuffer. User space in
+our tree already carries Frameworks/IOKitUser/graphics.subproj (IOGraphicsLib.c/h):
+IOFramebufferOpen opens a connection with IOServiceOpen of kIOFBServerConnectType, and the
+IOFB functions run over the IOFramebuffer user client. A family of our own that does not
+publish an IOFramebuffer-compatible service and user client leaves those calls unanswered.
+
+Option A — build Apple's published IOGraphicsFamily with our own driver below it.
+
+- Missing parts: (1) IOGraphicsFamily source and kext are not in Kernel/Extensions; the
+  upstream release measures IOGraphicsFamily 30,152 lines / 1,127,294 bytes, plus
+  IONDRVSupport 8,101 / 308,532, GMetric 492 / 15,905 and GTrace 582 / 19,680 if the release
+  is taken whole; (2) its licence/provenance manifest and kext build wiring in
+  Kernel/Extensions; (3) our own IOFramebuffer provider driver below it — a boot-framebuffer
+  provider now and a virtio-gpu provider later — does not exist (only the host core
+  ws_display.c, 161 lines / 4,932 bytes, and its suite Tests/host/skylight_display exist);
+  (4) its IOPCIFamily and IOKit dependencies are in the tree and user-space IOGraphicsLib is
+  already vendored, but no conformance or QEMU test of the family plus provider runs yet.
+- Size: about 1.13 MB / 30,152 lines vendored for IOGraphicsFamily (about 1.46 MB / 39,327
+  lines with the other three directories), plus our provider driver, which is not written.
+
+Option B — write our own display family.
+
+- Existing parts: ws_display.c (161 lines / 4,932 bytes) with Tests/host/skylight_display
+  (1,777 checks) covers the provider list, the begin/end contract and the pacer.
+- Missing parts: the kernel framebuffer service and provider HAL; the display begin/end
+  kernel driver; and — if programs calling IOFramebuffer must work — an
+  IOFramebuffer-compatible class and user client carrying the IOGraphicsLib selectors
+  (IOServiceOpen against IOFramebuffer, IOFB functions). Without that compatibility surface
+  the programs' display calls fail. No kernel code is written before owner review.
+- Size: host core 161 lines / 4,932 bytes; the kernel service and any IOFramebuffer
+  compatibility layer are not written, so their size is not yet measured.
+
+IOKit calls programs on macOS use (both options): IOServiceOpen, IOFramebufferOpen and the
+IOFB functions of IOGraphicsLib on the IOFramebuffer user client. Decision: proposed, not
+decided. Next step is the owner's choice; for either option a QEMU probe must show
+IOFramebufferOpen, a mode list and a scanout before the choice is marked accepted. Budgets
+unchanged: a 1710x1112 scale-2 frame is 15.2 MiB; the flip never copies; Boot/run-xnu.sh and
+Boot/run-xnu-arm64.sh stay passing byte for byte and the display boot is a separate
+Boot/run-xnu-video.sh, not written yet.
+
+### ADR-463 — Window server: the input family — Apple's published IOHIDFamily with our xHCI driver below, or our own family (proposed)
+
+**Proposed.** Not decided: the owner reviews this comparison before a family is chosen.
+
+WS-23 needs a key press and a click to reach the router: a USB host controller drives the bus,
+a HID layer parses reports, and ws_hid.h turns them into router input. The earlier draft
+rejected Apple's IOHIDFamily and IOUSBFamily because they stand on IOKit and did not fit the
+licence rule; both reasons are false. IOHIDFamily is APSL-2.0, allowed by ADR-17; our xnu
+already runs IOPCIFamily (32,364 lines / 1,091,774 bytes), IOStorageFamily (24,262 / 763,469)
+and IONetworkingFamily (23,786 / 845,212), and carries IOUSBFamily (146,110 / 5,255,549
+bytes) in Kernel/Extensions. Our NVMe driver (IONVMeFamily, 1,787 / 61,475) below
+IOStorageFamily and our 82574L driver (IO82574L, 2,393 / 72,226) below IONetworkingFamily
+are the precedent of a small driver of ours under Apple's published family.
+
+What macOS programs expect: input has two IOKit entry points. IOHIDSystem is the older
+service programs post and read through; our tree's IOKitUser headers and libraries declare
+IOHIDPostEvent, IOHIDSetMouseLocation, IOHIDSetCursorEnable and IOHIDGetButtonEventNum
+(Frameworks/IOKitUser/hidsystem.subproj/IOHIDLib.h) over the IOHIDSystem user client, and
+IOHIDSystem itself uses IOGraphicsDevice (ADR-462). IOHIDEventSystem is the newer path:
+Frameworks/IOKitUser/hidsystem.subproj/IOHIDEventSystemClient.h declares
+IOHIDEventSystemClientCreateSimpleClient and IOHIDEventSystemClientCopyServices, and device
+access uses IOHIDManagerCreate and IOHIDManagerOpen (hid.subproj/IOHIDManager.h). Programs
+on macOS expect IOHIDSystem or IOHIDEventSystem.
+
+Option A — build Apple's published IOHIDFamily with our own drivers below it, as done for
+NVMe and the 82574L.
+
+- Missing parts: (1) IOHIDFamily source and kext are not in Kernel/Extensions; the upstream
+  release (apple-oss-distributions/IOHIDFamily, HEAD 777ccd9) measures IOHIDFamily 46,901
+  lines / 1,859,728 bytes, IOHIDSystem 25,836 / 896,240, HID 10,367 / 324,714, IOHIDLib
+  6,548 / 237,890 and IOHIDEventSystemPlugIns 9,489 / 340,223; (2) its published
+  dependencies IOReportFamily and CoreAnalyticsFamily are not in Kernel/Extensions (xnu has
+  IOReporter and coreanalytics internals, not the family kexts); (3) our own xHCI driver
+  below it has only the ring core (Kernel/Extensions/IOUSBXHCI/src/ws_xhci_ring.c, 158 lines
+  / 5,131 bytes, Tests/host/skylight_xhci, 3,464 checks); the register HAL, context setup,
+  doorbells and interrupt path are not written; AppleUSBXHCI and IOUSBHIDDriver are in the
+  vendored IOUSBFamily as reference, not run as our driver; (4) the descriptor parser
+  ws_hid_desc.c and Tests/host/skylight_hiddesc are not written yet; ws_hid.c (578 lines /
+  16,114 bytes) and Tests/host/skylight_hid cover boot reports only; (5) no QEMU test of
+  qemu-xhci with usb-kbd and usb-mouse runs yet.
+- Size: about 1.86 MB / 46,901 lines for IOHIDFamily alone, about 3.8 MB / 99,141 lines with
+  IOHIDSystem, HID, IOHIDLib and the event-system plugins, plus two missing dependency
+  families, plus our xHCI driver.
+
+Option B — write our own input family.
+
+- Existing parts: ws_hid.c (578 lines / 16,114 bytes) with Tests/host/skylight_hid for boot
+  keyboard and mouse reports; Kernel/Extensions/IOUSBXHCI/src/ws_xhci_ring.c (158 / 5,131)
+  with Tests/host/skylight_xhci (3,464 checks: Link TRBs at every segment end, only the wrap
+  link toggling, Data Stage 3 / Status 4 / Link 6, event ring read by cycle bit, full ring
+  refusing and changing nothing, hostile-ring isolation).
+- Missing parts: the xHCI register HAL and interrupt path; the HID descriptor parser
+  (ws_hid_desc.c and Tests/host/skylight_hiddesc are not written yet); the input service and
+  router bridge; and — if programs calling IOHIDSystem or IOHIDEventSystem must work —
+  compatible user clients carrying the IOHIDLib and IOHIDEventSystemClient entry points.
+  Without them those programs see no input service. No kernel code is written before owner
+  review.
+- Size: host cores today total 736 lines / 21,245 bytes (ws_hid.c plus ws_xhci_ring.c); the
+  kernel service, parser and any IOHIDSystem or IOHIDEventSystem compatibility layer are not
+  written, so their size is not yet measured.
+
+IOKit calls programs on macOS use (both options): the IOHIDSystem user client (IOHIDPostEvent,
+IOHIDSetMouseLocation, IOHIDSetCursorEnable, IOHIDGetButtonEventNum), the IOHIDEventSystem
+client (IOHIDEventSystemClientCreateSimpleClient, IOHIDEventSystemClientCopyServices and
+event callbacks), and IOHIDManagerCreate/IOHIDManagerOpen for device access. Decision:
+proposed, not decided. Next step is the owner's choice; the QEMU probe (boot with qemu-xhci,
+usb-kbd and usb-mouse; scripted sendkey and mouse_move) must show input reaching the router
+before either option is accepted. Budget: a keyboard report is 8 bytes, a mouse report 4 to 8
+bytes; a transfer ring of 252 data TRBs (4 segments of 63, one Link TRB per segment) holds
+up to 252 reports per endpoint.
+
+### ADR-464 — Window server: the service is a launchd job as _windowserver, its epoch in a one-byte /var/run file, and a crash loop is the programs' restore plus launchd's throttle
+
+WS-24 wraps the finished server in the system: the job that starts it, the user it runs as, the
+epoch file the design's Restart section pins, and the crash loop.
+
+Options. (a) A root daemon outside launchd with its own supervision: no — launchd exists and
+its throttle is tested by `Tests/host/launchd`, and that throttle is exactly the crash-loop
+behaviour the design wants; a second
+supervisor would be a second way to be wrong. (b) The epoch in a kernel variable: the kernel
+part of the window server is a later step (WS-21's service is the first), and the epoch must
+exist before any of it; the design already says /var/run keeps it. (c) The job as _windowserver
+over launchd, the epoch as a one-byte file read, incremented, written and fsynced before the
+first HELLO is answered, a corrupt file reset to 1, and the crash loop covered by what already
+exists: the connection dies (the transport's notice), the client half maps it to "lost" so
+nothing hangs, the program reconnects on its own backoff and presents its token (ADR-401), and
+launchd's throttle bounds a repeated crash. Chosen.
+
+What the user may touch: its bootstrap receive right and the epoch file, nothing else — the
+scanout and the bus belong to the kernel services (WS-22, WS-23), so a compromised window
+server holds pixels and input but not the machine. Failure cases and the QEMU probe list
+(kill -9 under load, five kills into the throttle, an unwritable epoch file) are in
+Docs/design/WS24-SERVICES-WINDOWSERVER.md. No kernel-free core is needed: the parts are a
+job definition, a user, and a one-byte file; the boot tests of the design's Done list that
+would exercise them are planned and not written yet.
+
+### ADR-465 — Window server: the compatibility surface is ordered by what real programs import, and a name without a census entry and a known behaviour is not added
+
+WS-25 fixes the SkyLight / CoreGraphics compatibility list before any shim is written. The
+design's own rule is kept and made testable: the list is ordered by what real programs import
+(window list, displays and modes, events, cursor, then the CG re-exports that map onto them),
+every entry carries its signature, its failure cases mapped to WS_ERR_* or empty results, the
+budget it must hold (a window list of 4096 is one bounded answer), and the source of its
+behaviour — header, spec, public documentation, or our own probe
+(Tests/probes/windowserver). A private SLS or CGS name without a census entry
+(Docs/spec/census) and a known behaviour is not added; a name alone is no specification.
+
+The alternatives — adding names as the shims discover them, or copying the full export table
+— are rejected in Docs/design/WS25-SKYLIGHT-EXPORTS.md: discovery-order gives programs a
+surface that moves under them, and the full table is mostly names whose behaviour nobody here
+knows. The kernel-free part is the list itself (data, in the spec and the census); the shims
+are transcription once WS-26's Foundation work starts. Riskiest assumption: that the census's
+import-frequency order is stable across the first real programs ported; the census reruns
