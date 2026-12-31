@@ -35,6 +35,7 @@
 #define SPIN_ROUNDS 20000000u
 #define MAX_SPINNERS 64
 #define LOCK_ROUNDS 8000
+#define FREE_ROUNDS 2000
 #define STUCK_SECONDS 30
 
 static struct worker {
@@ -245,6 +246,14 @@ static void interrupt(int number)
 
 static atomic_long lock_rounds;
 
+static void lock_rounds_done(void)
+{
+    atomic_fetch_add(&finished, 1);
+    while (atomic_load(&finished) < THREADS)
+        usleep(1000);
+}
+
+/* The threads ask for the lock without a break, so it is hardly ever free. */
 static void *lock_worker(void *argument)
 {
     self = (int)(intptr_t)argument;
@@ -252,9 +261,23 @@ static void *lock_worker(void *argument)
         wrong_pair += !pair_agrees((round + self) % 8 == 0);
         atomic_fetch_add(&lock_rounds, 1);
     }
-    atomic_fetch_add(&finished, 1);
-    while (atomic_load(&finished) < THREADS)
-        usleep(1000);
+    lock_rounds_done();
+    return NULL;
+}
+
+/*
+ * The threads pause between their locks, so it is free again and again. The kernel starts
+ * its record of the lock anew each time a writer takes it free.
+ */
+static void *free_lock_worker(void *argument)
+{
+    self = (int)(intptr_t)argument;
+    for (int round = 0; round < FREE_ROUNDS; round++) {
+        wrong_pair += !pair_agrees((round + self) % 2 == 0);
+        atomic_fetch_add(&lock_rounds, 1);
+        usleep((useconds_t)((round + self) % 5) * 20);
+    }
+    lock_rounds_done();
     return NULL;
 }
 
@@ -270,15 +293,16 @@ static long long milliseconds(void)
  * Threads wait for one read-write lock while signals interrupt their waits. A thread
  * that the kernel miscounts then is asleep for good, and every thread behind it (ADR-205).
  */
-static bool interrupted_locks_are_granted(void)
+static bool interrupted_locks_are_granted(void *(*body)(void *), int rounds)
 {
-    const long all = (long)THREADS * LOCK_ROUNDS;
+    const long all = (long)THREADS * rounds;
     long long moved = milliseconds();
     long last = 0;
 
     atomic_store(&finished, 0);
+    atomic_store(&lock_rounds, 0);
     for (intptr_t i = 0; i < THREADS; i++)
-        CHECK(pthread_create(&workers[i].thread, NULL, lock_worker, (void *)i) == 0);
+        CHECK(pthread_create(&workers[i].thread, NULL, body, (void *)i) == 0);
     for (unsigned next = 0; atomic_load(&finished) < THREADS; next++) {
         const long now = atomic_load(&lock_rounds);
 
@@ -369,7 +393,15 @@ int main(void)
     CHECK(wrong_child == 0);
 
     start = milliseconds();
-    if (!interrupted_locks_are_granted()) {
+    if (!interrupted_locks_are_granted(free_lock_worker, FREE_ROUNDS)) {
+        CHECK(!"every thread is granted a lock that is free at times");
+        return finish("stress"); /* its threads are asleep for good */
+    }
+    printf("stress: %d locks that are free at times, %lld ms\n", THREADS * FREE_ROUNDS,
+           milliseconds() - start);
+
+    start = milliseconds();
+    if (!interrupted_locks_are_granted(lock_worker, LOCK_ROUNDS)) {
         CHECK(!"every thread is granted the lock");
         return finish("stress"); /* its threads are asleep for good */
     }
