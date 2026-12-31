@@ -49,6 +49,8 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Frameworks/Foundation/src/Decimal.*"
+      - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -82,6 +84,8 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Frameworks/Foundation/src/Decimal.*"
+      - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -154,7 +158,7 @@ jobs:
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
               apfs_codec apfs_core apfs_crash mkapfs
-              libkeymgr_behaviour
+              libkeymgr_behaviour foundation_decimal
             bench: "0"
             gates: "0"
     steps:

@@ -3,8 +3,8 @@
 
 # Foundation exports
 
-Parity target for `Foundation.framework` on x86_64 and arm64 (F1a). The names
-below are the ones the F1a sources in `Frameworks/Foundation/src` define and
+Parity target for `Foundation.framework` on x86_64 and arm64 (F1a and F1c). The names
+below are the ones the sources in `Frameworks/Foundation/src` define and
 export; `Manifests/Foundation/Foundation.tbd` lists the same names for the
 linker. `Tools/ci/foundation-exports.sh` fails when the two disagree, and also
 checks the built dylib when a build directory is given.
@@ -37,3 +37,13 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_OBJC_CLASS_$_NSError` `_OBJC_METACLASS_$_NSError`
   `_OBJC_CLASS_$_NSAutoreleasePool` `_OBJC_METACLASS_$_NSAutoreleasePool`
   `_OBJC_CLASS_$_NSAssertionHandler` `_OBJC_METACLASS_$_NSAssertionHandler`
+  `_NSDecimalAdd` `_NSDecimalCompact` `_NSDecimalCompare` `_NSDecimalCopy`
+  `_NSDecimalDivide` `_NSDecimalMultiply` `_NSDecimalMultiplyByPowerOf10`
+  `_NSDecimalNormalize` `_NSDecimalPower` `_NSDecimalRound` `_NSDecimalString`
+  `_NSDecimalSubtract` `_NSDecimalNumberExactnessException`
+  `_NSDecimalNumberOverflowException` `_NSDecimalNumberUnderflowException`
+  `_NSDecimalNumberDivideByZeroException`
+  `_OBJC_CLASS_$_NSUUID` `_OBJC_METACLASS_$_NSUUID`
+  `_OBJC_CLASS_$_NSDecimalNumber` `_OBJC_METACLASS_$_NSDecimalNumber`
+  `_OBJC_CLASS_$_NSDecimalNumberHandler` `_OBJC_METACLASS_$_NSDecimalNumberHandler`
+  `_OBJC_CLASS_$_NSAffineTransform` `_OBJC_METACLASS_$_NSAffineTransform`

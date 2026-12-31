@@ -26,10 +26,11 @@
 #  11. oslog.c: our <os/log.h> compiles with -Wall -Wextra -Werror, and its
 #      format strings go to __TEXT,__os_log;
 #  12. dyld.c: dyld's mach-o headers compile with the cctools SDK headers
-#      staged from xnu (ADR-98) and the patched dyld.h (ADR-99).
+#      staged from xnu (ADR-98) and the patched dyld.h (ADR-99);
+#  13. math.c: <math.h> has the XSI constants and functions, and not for strict
+#      ANSI C.
 #
-# Headers that do not compile yet, each waiting for the component named:
-# <math.h> for Libm.
+# Not covered:
 # <mach/mach_eventlink.h> includes mach/mach_eventlink_types.h, which xnu
 # installs only among System.framework's PrivateHeaders, so it is not in a
 # probe that sees usr/include alone.
@@ -48,7 +49,8 @@ out=$(mktemp -d "$tests/sdk-headers.XXXXXX")
 
 components=(xnu-headers AvailabilityVersions TargetConditionals Libc-headers
     libpthread-headers libplatform-headers libmalloc-headers libclosure-headers
-    dyld-headers objc4-headers libsyscall-headers libsystem_trace-headers)
+    dyld-headers objc4-headers libsyscall-headers libsystem_trace-headers
+    libsystem_m-headers)
 
 passed=0
 failed=0
@@ -162,6 +164,9 @@ for arch in x86_64 arm64; do
     check "$arch: the version sets increase and match xnu's" version_sets "$sysroot/AvailabilityVersions"
     check "$arch: oslog.c compiles and its formats go to __TEXT,__os_log" oslog "$arch"
     check "$arch: dyld.c compiles" compiles "$arch" -fsyntax-only -Wall -Wextra "$here/dyld.c"
+    check "$arch: math.c compiles" compiles "$arch" -fsyntax-only -Wall -Wextra "$here/math.c"
+    check "$arch: math.c compiles as strict ANSI C" compiles "$arch" -fsyntax-only -Wall -Wextra \
+        -D_ANSI_SOURCE "$here/math.c"
 done
 
 echo "sdk-headers: $passed passed, $failed failed"

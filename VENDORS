@@ -226,6 +226,7 @@ commit     = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
 tree       = "2174b64c664eb8b474dd387f826ae57d6f8d18a9"
 license    = "APSL-2.0"
 provenance = "Manifests/libpthread/PROVENANCE"
+patches    = "Manifests/libpthread/patches"
 
 [[vendor]]
 name       = "libmalloc"

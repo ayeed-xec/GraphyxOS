@@ -1,0 +1,682 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-30T18:15:47Z
+commit: 821938e384b97c7ef4c66ba2664783f78cf3ef70
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe swift/libraries arch=arm64 translated=0
+link of=Core kind=id name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=Core kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Core kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libswiftPrespecialized.dylib current=0.0.0 compatibility=0.0.0
+exports of=Core count=15009 reexported=0 sha256=da1ced43a5c36ba3be85ea56f2427bc811323402f6ec1c587a676e69469ed884
+link of=SwiftOnoneSupport kind=id name=/usr/lib/swift/libswiftSwiftOnoneSupport.dylib current=0.0.0 compatibility=0.0.0
+link of=SwiftOnoneSupport kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=SwiftOnoneSupport kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=SwiftOnoneSupport count=1365 reexported=0 sha256=ceda4caab8d4486775ce8051f335df9f61d37e96666633a6de9ed233232bb327
+link of=_Concurrency kind=id name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=_Concurrency kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=_Concurrency count=1224 reexported=0 sha256=0b373090f00adc56d849b11ddde751139c577ebfa27a823c6f22ca32b598f030
+link of=_StringProcessing kind=id name=/usr/lib/swift/libswift_StringProcessing.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+exports of=_StringProcessing count=373 reexported=0 sha256=2dcc69f18f4338db13c3ac0971dddb617e1dd81f19b38a946037ca5adf9b6751
+link of=_RegexParser kind=id name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_RegexParser count=2557 reexported=0 sha256=e92855b767d9499f5e00d135d20b827b2b72b1c0dab964756f0b70191e227578
+link of=RegexBuilder kind=id name=/usr/lib/swift/libswiftRegexBuilder.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswift_StringProcessing.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=RegexBuilder count=207 reexported=0 sha256=4f194549b8b8ce22f2eacc081c42cfabb1d215f8daae20603904d31a4250f89c
+link of=Synchronization kind=id name=/usr/lib/swift/libswiftSynchronization.dylib current=0.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Synchronization kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=Synchronization count=228 reexported=0 sha256=31069eb31d24e12f5f245f5527813ef8fbc6245fbbf43b6c5067262290c9b48c
+link of=Observation kind=id name=/usr/lib/swift/libswiftObservation.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+exports of=Observation count=50 reexported=0 sha256=67ea13c9e626851b64bc7ae05bcdede42c295a7e37dc0275ff299b17c9b2cfc4
+link of=Distributed kind=id name=/usr/lib/swift/libswiftDistributed.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Distributed kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=Distributed count=274 reexported=0 sha256=e351f5605585a30ec62633992b1b3addf7b1ae67e8dba325dd115c48e1bfac2b
+link of=Runtime kind=id name=/usr/lib/swift/libswiftRuntime.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=Runtime kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+exports of=Runtime count=1290 reexported=0 sha256=00b88c10d3740c3a8fc5fce88c67c126f9e840925dd98829e49cedf3a94c1dea
+link of=_Volatile kind=id name=/usr/lib/swift/libswift_Volatile.dylib current=0.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_Volatile count=13 reexported=0 sha256=36b062073a88d7c1d5480e2acc9d303f4d25ecbe15ff7b606bc5e3d3860270b6
+link of=_Builtin_float kind=id name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_Builtin_float count=16 reexported=0 sha256=1b68aa05bea13f39b6b53693456aa65c10a377e606d6f1a366a488a9619ee923
+link of=_DarwinFoundation1 kind=id name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation1 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation1 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation1 count=94 reexported=0 sha256=9a69b0a80eb0e3af2d727f0ace3212e33c0c111b14b8830dcb78ecff59581a0d
+link of=_DarwinFoundation2 kind=id name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation2 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation2 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation2 count=15 reexported=0 sha256=90e01b3a355939d8bc747512a38dc46d093d159a2d89b826b71c4e8f8f805fce
+link of=_DarwinFoundation3 kind=id name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation3 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation3 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation3 count=6 reexported=0 sha256=a5925c0757ba859169ec765d1769b7f7cc4a19e3aa2996eafa17ad8cdbb5cb8f
+link of=_errno kind=id name=/usr/lib/swift/libswift_errno.dylib current=347.40.2 compatibility=1.0.0
+link of=_errno kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_errno kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_errno count=1 reexported=0 sha256=a6d550fb8a08849f2f9eca7d4281039d81e3a54a5c2a79b64d17e8a08320d340
+link of=_math kind=id name=/usr/lib/swift/libswift_math.dylib current=347.40.2 compatibility=1.0.0
+link of=_math kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_math kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_math count=1 reexported=0 sha256=015154e87e9385f06fc5b248cb029ea0ce314ad293ff2fab0aeebc43f2474a7b
+link of=_signal kind=id name=/usr/lib/swift/libswift_signal.dylib current=347.40.2 compatibility=1.0.0
+link of=_signal kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=_signal kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_signal count=1 reexported=0 sha256=59f41cc4f6de13b92e073145906062fbe7ee220080d02b926f9af9748af3d721
+link of=_stdio kind=id name=/usr/lib/swift/libswift_stdio.dylib current=347.40.2 compatibility=1.0.0
+link of=_stdio kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_stdio kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_stdio count=1 reexported=0 sha256=705643594ca64e5b171f0ad293ba4c5068ef0a749bfdb0f8d701f38c5a6da945
+link of=_time kind=id name=/usr/lib/swift/libswift_time.dylib current=347.40.2 compatibility=1.0.0
+link of=_time kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_time kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_time count=1 reexported=0 sha256=a6639a321460df52b32115e897714a9f311e3abdbbb7c089f3609f4445ec39d9
+link of=sys_time kind=id name=/usr/lib/swift/libswiftsys_time.dylib current=347.40.2 compatibility=1.0.0
+link of=sys_time kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=sys_time kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=sys_time count=1 reexported=0 sha256=d1d2b9c0a4fd1c9f2f911147db1d16b81fb17406ab3c65dc5ed5181b51f2b673
+link of=unistd kind=id name=/usr/lib/swift/libswiftunistd.dylib current=347.40.2 compatibility=1.0.0
+link of=unistd kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=unistd kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=unistd count=1 reexported=0 sha256=cb7f7a0877bb866e2a8bca28779860cab295e9aa24e03b8a048740790813f656
+link of=Darwin kind=id name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Darwin kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=Darwin count=154 reexported=0 sha256=e10348339302a533a6750fbb495abdaa325ee091342a45aab2ac64952592b332
+link of=ObjectiveC kind=id name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=ObjectiveC kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=ObjectiveC count=81 reexported=0 sha256=9d3a96090ff75eea9ca5a48130e4a1a0a3d49db4a14e54fe1bacc9eaefcc2f16
+link of=Dispatch kind=id name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Dispatch kind=weak name=/System/Library/Frameworks/Combine.framework/Versions/A/Combine current=3023.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=Dispatch kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Dispatch kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+exports of=Dispatch count=743 reexported=0 sha256=17f43487cda7d365b6d08c0f03f3aa6f28073dbce18e6715381cf3246e178d10
+link of=CoreFoundation kind=id name=/usr/lib/swift/libswiftCoreFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=CoreFoundation kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=150.0.0
+link of=CoreFoundation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=CoreFoundation kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=CoreFoundation count=153 reexported=0 sha256=0ff0307b9dc049bb53ad3fd2fce96bbc7ba10daffd8c2be3e028108f53a70714
+link of=Foundation kind=id name=/usr/lib/swift/libswiftFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=Foundation kind=reexport name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=300.0.0
+link of=Foundation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=Foundation count=2 reexported=0 sha256=744a47205f32af0692959f713b299304bb82b32d5e972c7bb246257e53cbab3b
+link of=System kind=id name=/usr/lib/swift/libswiftSystem.dylib current=72.2.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=System kind=load name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=System kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+exports of=System count=650 reexported=0 sha256=3694e119217b7337f9b932804740862a6b13a584f398c8915b5bbeec1e97d4fb
+link of=XPC kind=id name=/usr/lib/swift/libswiftXPC.dylib current=105.0.14 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=XPC count=523 reexported=0 sha256=9b41b06cd83385f32666fff865355f229e1690f0066fb3a4859384b2d72ed460
+link of=IOKit kind=id name=/usr/lib/swift/libswiftIOKit.dylib current=1.0.0 compatibility=1.0.0
+link of=IOKit kind=load name=/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit current=275.0.0 compatibility=1.0.0
+link of=IOKit kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftCoreFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=IOKit count=53 reexported=0 sha256=e019c1667f251e5cd867ec70e8c5ff8850f8641c820b3f8ea4c69266ca62af14
+link of=os kind=id name=/usr/lib/swift/libswiftos.dylib current=1076.40.2 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftXPC.dylib current=105.0.14 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=os count=741 reexported=0 sha256=ab663eccc44f8cddcbcd233867d65c97427b4849b44b1487efe2258aada2bc08
+link of=Demangle kind=id name=/usr/lib/swift/libswiftDemangle.dylib current=0.0.0 compatibility=1.0.0
+link of=Demangle kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Demangle kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=Demangle count=235 reexported=0 sha256=21987fc462332865f828eab221707ba0f20959cfa038951f3bc2d0eae1baa7a4
+link of=RemoteMirror kind=id name=/usr/lib/swift/libswiftRemoteMirror.dylib current=0.0.0 compatibility=1.0.0
+link of=RemoteMirror kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=RemoteMirror kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=RemoteMirror count=435 reexported=0 sha256=4f293ee4a7d7f7cb8bc08db33f183c1547b6ee23061e5e6fa88b25d099254ed4
+== exit 0
+== probe swift/values arch=arm64 translated=0
+version stdlib=6.2.0
+string equal=true hash=true
+string counts=4,4 utf8=5,6
+string flag=1 scalars=2 utf16=4
+string family=1 scalars=5 utf8=18
+string upper=STRASSE Σ lower=i̇stanbul σ
+string order=["", "10", "9", "Z", "a", "b", "é"]
+string repaired=[97, 65533, 65533, 98]
+string split=["a", "b", "c"] prefix=swi reversed=🇮🇳cba
+string debug="tab\t nul\0 quote\" \u{07}"
+string hangul=true indic=1
+string long=109 contains=true first=18
+number double=0.30000000000000004 1e+16 1000000000000000.0 5e-324 1.7976931348623157e+308 -0.0 nan -inf
+number float=0.1 16777216.0 1e-45
+number wrap=-128 overflow=(partialValue: -128, overflow: true) clamp=255
+number exactly=nil truncating=255
+number radix=ff -11111111 127 parse=nil
+number parse=3.0 inf nil
+number wide=(high: 1, low: 9223372036854775808) wide128=170141183460469231731687303715884105727
+number remainder=-1 (quotient: -2, remainder: -1) fp=-1.5 rounded=3.0 2.0
+number bits=3 31 8 16777216
+dictionary sorted=[(key: "ann", value: 3), (key: "cat", value: 7)] missing=nil
+dictionary grouped=[(key: 0, value: [3, 6]), (key: 1, value: [1, 4]), (key: 2, value: [2, 5])]
+dictionary one=[main.Point(x: 1, y: 2.5): "p"] empty=[:] hash=p
+set sorted=[1, 3] subset=true
+array changed=[91, 90, 9, 8, 7, 6, 5, 1, 0] copy=[0, 90, 91, 1, 5, 6, 7, 8, 9] slice=[9, 8, 7] lazy=[1, 9, 25]
+array print=[Optional(1), nil] nested=[[1], []] strings=["a\n"] tuple=(1, b: "x")
+cast type=Int int=true string=false named=- hashable=true array=false
+cast type=Double int=false string=false named=- hashable=true array=false
+cast type=String int=false string=true named=- hashable=true array=false
+cast type=Point int=false string=false named=- hashable=true array=false
+cast type=Dog int=false string=false named=hello rex hashable=false array=false
+cast type=Array<Int> int=false string=false named=- hashable=true array=true
+cast type=Dictionary<String, Int> int=false string=false named=- hashable=true array=false
+cast type=Optional<Int> int=false string=false named=- hashable=true array=false
+cast type=Shape int=false string=false named=- hashable=false array=false
+cast type=Int.Type int=false string=false named=- hashable=false array=false
+cast dog=woof any=true error=true
+cast nested=3 dictionary=["a": 1]
+mirror type=Point style=Optional(Swift.Mirror.DisplayStyle.struct) children=["x=1", "y=2.0"] super=nil
+mirror type=Shape style=Optional(Swift.Mirror.DisplayStyle.enum) children=["pair=(main.Shape.empty, main.Shape.circle(radius: 1.0))"] super=nil
+mirror type=Array<Int> style=Optional(Swift.Mirror.DisplayStyle.collection) children=["nil=1", "nil=2"] super=nil
+mirror type=Dictionary<String, Int> style=Optional(Swift.Mirror.DisplayStyle.dictionary) children=["nil=(key: \"a\", value: 1)"] super=nil
+mirror type=Dog style=Optional(Swift.Mirror.DisplayStyle.class) children=[] super=Animal
+mirror type=(Int, x: String) style=Optional(Swift.Mirror.DisplayStyle.tuple) children=[".0=1", "x=t"] super=nil
+mirror type=Optional<Int> style=Optional(Swift.Mirror.DisplayStyle.optional) children=["some=1"] super=nil
+mirror dump="▿ main.Point\n  - x: 3\n  - y: 4.0\n▿ 1 key/value pair\n  ▿ (2 elements)\n    - key: \"k\"\n    ▿ value: main.Shape.circle\n      ▿ circle: (1 element)\n        - radius: 2.0\n"
+mirror keypath=9 name=main.Point generic=Stack<Array<Optional<Int>>>
+generic pop=2 count=1 describe=numeric of Int largest=c
+error typed=code(7) any=code(7) optional=nil
+error defer
+error caught=Local(why: "because") type=Local
+class name=tom greeting=hello tom sound=...
+class gone=true deinit=4
+== exit 0
+== probe swift/objc arch=arm64 translated=0
+string class=__NSCFConstantString length=0 back=true hash=true equal=true
+string class=NSTaggedPointerString length=5 back=true hash=true equal=true
+string class=Swift.__StringStorage length=48 back=true hash=true equal=true
+string class=Swift.__StringStorage length=9 back=true hash=true equal=true
+string copied=mutable native=mutable! index=8
+array class=__NSArrayI objects=__NSArrayI count=3 back=[1, 2, 3] wrong=true
+dictionary class=__NSSingleEntryDictionaryI value=1 back=["a": 1]
+set class=_TtGCs19_SwiftDeferredNSSetSi_$ contains=true back=2
+box swift=Int object=__NSCFNumber int=Optional(1) double=Optional(1.0) bool=Optional(true)
+box swift=Double object=__NSCFNumber int=nil double=Optional(2.5) bool=nil
+box swift=Bool object=__NSCFBoolean int=Optional(1) double=Optional(1.0) bool=Optional(true)
+box swift=UInt8 object=__NSCFNumber int=Optional(7) double=Optional(7.0) bool=nil
+box opaque=__SwiftNativeNSError back=true null=NSNull
+class name=ProbeCounter super=NSObject responds=true lookup=true
+class kvc=5,5 description=Counter(5) hash=true
+protocol speak=said hi whisper=none conforms=true
+class observed=["5>6"]
+class plain=Plain root=_TtCs12_SwiftObject responds=true
+error domain=Opaque code=1 back=true
+error class=__SwiftNativeNSError localized=told nserror=true
+error cocoa=true
+weak alive=true
+weak gone=true
+block class=true called=2
+== exit 0
+== probe swift/concurrency arch=arm64 translated=0
+async let=55
+actor total=1000 reenter=2
+group sum=385
+group error=Stop()
+cancel result=CancellationError cancelled=true
+continuation result=resumed
+priority asked=9 at-least=true
+priority asked=17 at-least=true
+priority asked=21 at-least=true
+priority asked=25 at-least=true
+local child=bound detached=default
+local after=default
+stream received=[2, 3, 4]
+main actor=true global=1,2
+clock slept=true unit=1.5 seconds
+done
+== exit 0
+== probe swift/libraries arch=x86_64 translated=1
+link of=Core kind=id name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=Core kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Core kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Core kind=load name=/usr/lib/libswiftPrespecialized.dylib current=0.0.0 compatibility=0.0.0
+exports of=Core count=14869 reexported=0 sha256=8f881417c5a9e3f33410ca3a0a1ef03d781139be4eea03d31504adc7603bffa9
+link of=SwiftOnoneSupport kind=id name=/usr/lib/swift/libswiftSwiftOnoneSupport.dylib current=0.0.0 compatibility=0.0.0
+link of=SwiftOnoneSupport kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=SwiftOnoneSupport kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=SwiftOnoneSupport count=1365 reexported=0 sha256=ceda4caab8d4486775ce8051f335df9f61d37e96666633a6de9ed233232bb327
+link of=_Concurrency kind=id name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_Concurrency kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=_Concurrency kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=_Concurrency count=1224 reexported=0 sha256=0b373090f00adc56d849b11ddde751139c577ebfa27a823c6f22ca32b598f030
+link of=_StringProcessing kind=id name=/usr/lib/swift/libswift_StringProcessing.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_StringProcessing kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+exports of=_StringProcessing count=373 reexported=0 sha256=2dcc69f18f4338db13c3ac0971dddb617e1dd81f19b38a946037ca5adf9b6751
+link of=_RegexParser kind=id name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_RegexParser kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_RegexParser count=2557 reexported=0 sha256=e92855b767d9499f5e00d135d20b827b2b72b1c0dab964756f0b70191e227578
+link of=RegexBuilder kind=id name=/usr/lib/swift/libswiftRegexBuilder.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswift_StringProcessing.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswift_RegexParser.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=RegexBuilder kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=RegexBuilder count=207 reexported=0 sha256=4f194549b8b8ce22f2eacc081c42cfabb1d215f8daae20603904d31a4250f89c
+link of=Synchronization kind=id name=/usr/lib/swift/libswiftSynchronization.dylib current=0.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Synchronization kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Synchronization kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=Synchronization count=226 reexported=0 sha256=2e5073b2a6dcc63f5bbac353302f82fcd55db66ce6fa0eb2cd20e482ef7120e4
+link of=Observation kind=id name=/usr/lib/swift/libswiftObservation.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Observation kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+exports of=Observation count=50 reexported=0 sha256=67ea13c9e626851b64bc7ae05bcdede42c295a7e37dc0275ff299b17c9b2cfc4
+link of=Distributed kind=id name=/usr/lib/swift/libswiftDistributed.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Distributed kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Distributed kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=Distributed count=274 reexported=0 sha256=e351f5605585a30ec62633992b1b3addf7b1ae67e8dba325dd115c48e1bfac2b
+link of=Runtime kind=id name=/usr/lib/swift/libswiftRuntime.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=Runtime kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Runtime kind=load name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+exports of=Runtime count=1290 reexported=0 sha256=cd0f7923c11f7c69d99b563d6e4ba2f8614e61797dbf2bccb9dfe82acf40db1e
+link of=_Volatile kind=id name=/usr/lib/swift/libswift_Volatile.dylib current=0.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Volatile kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_Volatile count=13 reexported=0 sha256=36b062073a88d7c1d5480e2acc9d303f4d25ecbe15ff7b606bc5e3d3860270b6
+link of=_Builtin_float kind=id name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=_Builtin_float kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_Builtin_float count=23 reexported=0 sha256=0ff62300c6901dd2bda747ea00048be284f93e046dcea572018cdd63f8a04599
+link of=_DarwinFoundation1 kind=id name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation1 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation1 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation1 count=131 reexported=0 sha256=6ff31b1d6aac2016fb7982fd9d544fb799d3df9e4b32142c793e8ff8f3feac06
+link of=_DarwinFoundation2 kind=id name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation2 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation2 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation2 count=15 reexported=0 sha256=90e01b3a355939d8bc747512a38dc46d093d159a2d89b826b71c4e8f8f805fce
+link of=_DarwinFoundation3 kind=id name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=_DarwinFoundation3 kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=_DarwinFoundation3 kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=_DarwinFoundation3 count=6 reexported=0 sha256=a5925c0757ba859169ec765d1769b7f7cc4a19e3aa2996eafa17ad8cdbb5cb8f
+link of=_errno kind=id name=/usr/lib/swift/libswift_errno.dylib current=347.40.2 compatibility=1.0.0
+link of=_errno kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_errno kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_errno count=1 reexported=0 sha256=a6d550fb8a08849f2f9eca7d4281039d81e3a54a5c2a79b64d17e8a08320d340
+link of=_math kind=id name=/usr/lib/swift/libswift_math.dylib current=347.40.2 compatibility=1.0.0
+link of=_math kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=_math kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_math count=1 reexported=0 sha256=015154e87e9385f06fc5b248cb029ea0ce314ad293ff2fab0aeebc43f2474a7b
+link of=_signal kind=id name=/usr/lib/swift/libswift_signal.dylib current=347.40.2 compatibility=1.0.0
+link of=_signal kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=_signal kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_signal count=1 reexported=0 sha256=59f41cc4f6de13b92e073145906062fbe7ee220080d02b926f9af9748af3d721
+link of=_stdio kind=id name=/usr/lib/swift/libswift_stdio.dylib current=347.40.2 compatibility=1.0.0
+link of=_stdio kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_stdio kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_stdio count=1 reexported=0 sha256=705643594ca64e5b171f0ad293ba4c5068ef0a749bfdb0f8d701f38c5a6da945
+link of=_time kind=id name=/usr/lib/swift/libswift_time.dylib current=347.40.2 compatibility=1.0.0
+link of=_time kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=_time kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=_time count=1 reexported=0 sha256=a6639a321460df52b32115e897714a9f311e3abdbbb7c089f3609f4445ec39d9
+link of=sys_time kind=id name=/usr/lib/swift/libswiftsys_time.dylib current=347.40.2 compatibility=1.0.0
+link of=sys_time kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=sys_time kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=sys_time count=1 reexported=0 sha256=d1d2b9c0a4fd1c9f2f911147db1d16b81fb17406ab3c65dc5ed5181b51f2b673
+link of=unistd kind=id name=/usr/lib/swift/libswiftunistd.dylib current=347.40.2 compatibility=1.0.0
+link of=unistd kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=unistd kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=unistd count=1 reexported=0 sha256=cb7f7a0877bb866e2a8bca28779860cab295e9aa24e03b8a048740790813f656
+link of=Darwin kind=id name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation2.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=reexport name=/usr/lib/swift/libswift_DarwinFoundation3.dylib current=347.40.2 compatibility=1.0.0
+link of=Darwin kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Darwin kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+exports of=Darwin count=154 reexported=0 sha256=e10348339302a533a6750fbb495abdaa325ee091342a45aab2ac64952592b332
+link of=ObjectiveC kind=id name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=ObjectiveC kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=ObjectiveC kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=ObjectiveC count=81 reexported=0 sha256=07faece5f1eca485c7593344e5244888d4ed33a73a4da02e0444dd334f393855
+link of=Dispatch kind=id name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Dispatch kind=weak name=/System/Library/Frameworks/Combine.framework/Versions/A/Combine current=3023.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=Dispatch kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=Dispatch kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=Dispatch kind=load name=/usr/lib/swift/libswift_Concurrency.dylib current=0.0.0 compatibility=1.0.0
+exports of=Dispatch count=743 reexported=0 sha256=17f43487cda7d365b6d08c0f03f3aa6f28073dbce18e6715381cf3246e178d10
+link of=CoreFoundation kind=id name=/usr/lib/swift/libswiftCoreFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=CoreFoundation kind=load name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation current=4302.0.0 compatibility=150.0.0
+link of=CoreFoundation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=CoreFoundation kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=CoreFoundation kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=CoreFoundation count=154 reexported=0 sha256=46d7a7f267f118a7ad94698597c97efeb940046d99a052a2d3286db0e1658198
+link of=Foundation kind=id name=/usr/lib/swift/libswiftFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=Foundation kind=reexport name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation current=4302.0.0 compatibility=300.0.0
+link of=Foundation kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=Foundation count=2 reexported=0 sha256=744a47205f32af0692959f713b299304bb82b32d5e972c7bb246257e53cbab3b
+link of=System kind=id name=/usr/lib/swift/libswiftSystem.dylib current=72.2.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=System kind=load name=/usr/lib/swift/libswiftDarwin.dylib current=347.40.2 compatibility=1.0.0
+link of=System kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+link of=System kind=load name=/usr/lib/swift/libswift_DarwinFoundation1.dylib current=347.40.2 compatibility=1.0.0
+exports of=System count=650 reexported=0 sha256=2846e57c342b30fbc2c100da128b7ad090558f0fb9ffa6d3f690d4abd2ff1026
+link of=XPC kind=id name=/usr/lib/swift/libswiftXPC.dylib current=105.0.14 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=XPC kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=XPC kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=XPC count=523 reexported=0 sha256=9b41b06cd83385f32666fff865355f229e1690f0066fb3a4859384b2d72ed460
+link of=IOKit kind=id name=/usr/lib/swift/libswiftIOKit.dylib current=1.0.0 compatibility=1.0.0
+link of=IOKit kind=load name=/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit current=275.0.0 compatibility=1.0.0
+link of=IOKit kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftCoreFoundation.dylib current=120.100.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=IOKit kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=IOKit count=53 reexported=0 sha256=e019c1667f251e5cd867ec70e8c5ff8850f8641c820b3f8ea4c69266ca62af14
+link of=os kind=id name=/usr/lib/swift/libswiftos.dylib current=1076.40.2 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/libobjc.A.dylib current=228.0.0 compatibility=1.0.0
+link of=os kind=load name=/usr/lib/swift/libswiftCore.dylib current=0.0.0 compatibility=0.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftDispatch.dylib current=56.0.0 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftObjectiveC.dylib current=951.1.0 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswiftXPC.dylib current=105.0.14 compatibility=1.0.0
+link of=os kind=weak name=/usr/lib/swift/libswift_Builtin_float.dylib current=0.0.0 compatibility=1.0.0
+exports of=os count=741 reexported=0 sha256=ab663eccc44f8cddcbcd233867d65c97427b4849b44b1487efe2258aada2bc08
+link of=Demangle kind=id name=/usr/lib/swift/libswiftDemangle.dylib current=0.0.0 compatibility=1.0.0
+link of=Demangle kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=Demangle kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=Demangle count=235 reexported=0 sha256=5581087df5f75cd0871a9158f0d8dcdfd6e828910c2e8d22edb997ba941f3065
+link of=RemoteMirror kind=id name=/usr/lib/swift/libswiftRemoteMirror.dylib current=0.0.0 compatibility=1.0.0
+link of=RemoteMirror kind=load name=/usr/lib/libc++.1.dylib current=2000.67.0 compatibility=1.0.0
+link of=RemoteMirror kind=load name=/usr/lib/libSystem.B.dylib current=1356.0.0 compatibility=1.0.0
+exports of=RemoteMirror count=435 reexported=0 sha256=c5e250e97af67d04d387a84998b03cc6d5e9cda9f4e604ce7c5406fc70046e33
+== exit 0
+== probe swift/values arch=x86_64 translated=1
+version stdlib=6.2.0
+string equal=true hash=true
+string counts=4,4 utf8=5,6
+string flag=1 scalars=2 utf16=4
+string family=1 scalars=5 utf8=18
+string upper=STRASSE Σ lower=i̇stanbul σ
+string order=["", "10", "9", "Z", "a", "b", "é"]
+string repaired=[97, 65533, 65533, 98]
+string split=["a", "b", "c"] prefix=swi reversed=🇮🇳cba
+string debug="tab\t nul\0 quote\" \u{07}"
+string hangul=true indic=1
+string long=109 contains=true first=18
+number double=0.30000000000000004 1e+16 1000000000000000.0 5e-324 1.7976931348623157e+308 -0.0 nan -inf
+number float=0.1 16777216.0 1e-45
+number wrap=-128 overflow=(partialValue: -128, overflow: true) clamp=255
+number exactly=nil truncating=255
+number radix=ff -11111111 127 parse=nil
+number parse=3.0 inf nil
+number wide=(high: 1, low: 9223372036854775808) wide128=170141183460469231731687303715884105727
+number remainder=-1 (quotient: -2, remainder: -1) fp=-1.5 rounded=3.0 2.0
+number bits=3 31 8 16777216
+dictionary sorted=[(key: "ann", value: 3), (key: "cat", value: 7)] missing=nil
+dictionary grouped=[(key: 0, value: [3, 6]), (key: 1, value: [1, 4]), (key: 2, value: [2, 5])]
+dictionary one=[main.Point(x: 1, y: 2.5): "p"] empty=[:] hash=p
+set sorted=[1, 3] subset=true
+array changed=[91, 90, 9, 8, 7, 6, 5, 1, 0] copy=[0, 90, 91, 1, 5, 6, 7, 8, 9] slice=[9, 8, 7] lazy=[1, 9, 25]
+array print=[Optional(1), nil] nested=[[1], []] strings=["a\n"] tuple=(1, b: "x")
+cast type=Int int=true string=false named=- hashable=true array=false
+cast type=Double int=false string=false named=- hashable=true array=false
+cast type=String int=false string=true named=- hashable=true array=false
+cast type=Point int=false string=false named=- hashable=true array=false
+cast type=Dog int=false string=false named=hello rex hashable=false array=false
+cast type=Array<Int> int=false string=false named=- hashable=true array=true
+cast type=Dictionary<String, Int> int=false string=false named=- hashable=true array=false
+cast type=Optional<Int> int=false string=false named=- hashable=true array=false
+cast type=Shape int=false string=false named=- hashable=false array=false
+cast type=Int.Type int=false string=false named=- hashable=false array=false
+cast dog=woof any=true error=true
+cast nested=3 dictionary=["a": 1]
+mirror type=Point style=Optional(Swift.Mirror.DisplayStyle.struct) children=["x=1", "y=2.0"] super=nil
+mirror type=Shape style=Optional(Swift.Mirror.DisplayStyle.enum) children=["pair=(main.Shape.empty, main.Shape.circle(radius: 1.0))"] super=nil
+mirror type=Array<Int> style=Optional(Swift.Mirror.DisplayStyle.collection) children=["nil=1", "nil=2"] super=nil
+mirror type=Dictionary<String, Int> style=Optional(Swift.Mirror.DisplayStyle.dictionary) children=["nil=(key: \"a\", value: 1)"] super=nil
+mirror type=Dog style=Optional(Swift.Mirror.DisplayStyle.class) children=[] super=Animal
+mirror type=(Int, x: String) style=Optional(Swift.Mirror.DisplayStyle.tuple) children=[".0=1", "x=t"] super=nil
+mirror type=Optional<Int> style=Optional(Swift.Mirror.DisplayStyle.optional) children=["some=1"] super=nil
+mirror dump="▿ main.Point\n  - x: 3\n  - y: 4.0\n▿ 1 key/value pair\n  ▿ (2 elements)\n    - key: \"k\"\n    ▿ value: main.Shape.circle\n      ▿ circle: (1 element)\n        - radius: 2.0\n"
+mirror keypath=9 name=main.Point generic=Stack<Array<Optional<Int>>>
+generic pop=2 count=1 describe=numeric of Int largest=c
+error typed=code(7) any=code(7) optional=nil
+error defer
+error caught=Local(why: "because") type=Local
+class name=tom greeting=hello tom sound=...
+class gone=true deinit=4
+== exit 0
+== probe swift/objc arch=x86_64 translated=1
+string class=__NSCFConstantString length=0 back=true hash=true equal=true
+string class=NSTaggedPointerString length=5 back=true hash=true equal=true
+string class=Swift.__StringStorage length=48 back=true hash=true equal=true
+string class=Swift.__StringStorage length=9 back=true hash=true equal=true
+string copied=mutable native=mutable! index=8
+array class=__NSArrayI objects=__NSArrayI count=3 back=[1, 2, 3] wrong=true
+dictionary class=__NSSingleEntryDictionaryI value=1 back=["a": 1]
+set class=_TtGCs19_SwiftDeferredNSSetSi_$ contains=true back=2
+box swift=Int object=__NSCFNumber int=Optional(1) double=Optional(1.0) bool=Optional(true)
+box swift=Double object=__NSCFNumber int=nil double=Optional(2.5) bool=nil
+box swift=Bool object=__NSCFBoolean int=Optional(1) double=Optional(1.0) bool=Optional(true)
+box swift=UInt8 object=__NSCFNumber int=Optional(7) double=Optional(7.0) bool=nil
+box opaque=__SwiftNativeNSError back=true null=NSNull
+class name=ProbeCounter super=NSObject responds=true lookup=true
+class kvc=5,5 description=Counter(5) hash=true
+protocol speak=said hi whisper=none conforms=true
+class observed=["5>6"]
+class plain=Plain root=_TtCs12_SwiftObject responds=true
+error domain=Opaque code=1 back=true
+error class=__SwiftNativeNSError localized=told nserror=true
+error cocoa=true
+weak alive=true
+weak gone=true
+block class=true called=2
+== exit 0
+== probe swift/concurrency arch=x86_64 translated=1
+async let=55
+actor total=1000 reenter=2
+group sum=385
+group error=Stop()
+cancel result=CancellationError cancelled=true
+continuation result=resumed
+priority asked=9 at-least=true
+priority asked=17 at-least=true
+priority asked=21 at-least=true
+priority asked=25 at-least=true
+local child=bound detached=default
+local after=default
+stream received=[2, 3, 4]
+main actor=true global=1,2
+clock slept=true unit=1.5 seconds
+done
+== exit 0
