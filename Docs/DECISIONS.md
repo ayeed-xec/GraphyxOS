@@ -7573,7 +7573,7 @@ function fail to link instead of being misled. The export comparison stays far b
 
 ### ADR-521 — libDER from the last release that published it, completed by us and fuzzed
 
-**Proposed.** The owner decides whether a second, older Security release may be a source.
+**Accepted** by the owner on 2026-12-31. The older Security release may be a source for libDER.
 
 *Context.* All certificate code stands on libDER. The tree has its headers (from xnu) and no
 implementation. Security-58286.41.2 of February 2018 is the last release that contains it, under
@@ -7602,7 +7602,7 @@ inside a certificate has not been measured.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
-**Proposed.** The sandbox question in item 4 is the owner's.
+**Proposed**, except item 5, which the owner decided on 2026-12-31.
 
 *Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
 trustd owns the anchors, caches and network. The published client has a table of functions that can
@@ -7622,9 +7622,9 @@ sandbox yet (ADR-149).
 4. macOS sends ordinary programs to `com.apple.trustd.agent` in the user's domain. Our client uses
    `com.apple.trustd` for everyone until launchd has user domains (L3). The agent comes before the first
    setting kept per user.
-5. The failing sandbox call is not made to look successful. Either S5a waits for the kernel's sandbox
-   (recommended), or the owner accepts trustd without one under the seven conditions in the spec. Revocation
-   (S8) needs the sandbox in any case, because it brings the network.
+5. The failing sandbox call is not made to look successful. S5a and S5b are built and
+   tested without a sandbox, under the conditions in the spec. No released image contains trustd before the
+   kernel's sandbox confines it, and neither S5c nor S8 ships before that.
 6. Anchors that a program gives for its own evaluation need no right. Changing stored settings needs an
    entitlement, read from the kernel by audit token (ADR-381); this includes the reset, for which the
    published code asks none. If the entitlement cannot be read, the answer is no.
@@ -7657,7 +7657,7 @@ holds up trust for a separation that has nothing to separate yet.
 
 ### ADR-523 — No root store until its origin is decided; then our own list
 
-**Proposed.** Needs the owner's decision.
+**Accepted** by the owner on 2026-12-31. No anchors at first, then our own list.
 
 *Context.* Apple's list (security_certificates-55349.120.10) has no licence, and its scripts say "All
 rights reserved". Mozilla's list is MPL-2.0, which our policy prohibits. A root store decides which
@@ -7719,7 +7719,7 @@ values; S4c and S5b measure them.
 
 ### ADR-525 — One implementation of keys: the modern one
 
-**Proposed.** Needs the owner's decision on `SecKeyCreateRandomKey`.
+**Accepted** by the owner on 2026-12-31. Item 5 is still a recommendation.
 
 *Context.* macOS has two implementations behind SecKeyRef (R75). A random key without the data protection
 option is a CDSA key, with other limits, and ends the process with signal 11 when the size is missing.
@@ -7731,8 +7731,8 @@ only up to 4096 bits; the published code allows 8192.
 1. Build only the modern implementation: public keys in S3, private keys in S7. S3 has RSA and EC on P-256,
    P-384 and P-521. A patch removes Curve25519, Curve448, Kyber, ML-KEM, ML-DSA and CryptoTokenKit from
    `SecKey.m`; those types give the error for an unknown type and are listed as missing.
-2. `SecKeyCreateRandomKey` stays absent until the owner decides whether it may give a modern key where
-   macOS gives a CDSA key. A crash is never copied.
+2. `SecKeyCreateRandomKey` (S7) always gives a modern key, also where macOS gives a CDSA key. The difference
+   is on the public list. A crash is never copied.
 3. RSA with SHA-384 and SHA-512 is a condition for S3, not an addition for later.
 4. Private operations need an entry in the constant-time test.
 5. Recommended: equal keys get equal hashes, recorded as a difference, after a check on 26.5. A key
@@ -7827,7 +7827,8 @@ Foundation.
    forge rejects a manifest with both.
 4. CoreFoundation keeps finding its six CFNetwork functions by name. Its three functions that make socket
    streams get a permanent check for a library that did not load; today they call a null pointer.
-   That patch has no phase number and no owner yet, and N3 to N6 wait for it.
+   That patch is a pull request of its own by the Foundation work, after its current phase (owner,
+   2026-12-31). N3 to N6 wait for it.
 
 *Components and flows.* Program → Foundation → CFNetwork → CoreFoundation, Security, libcorecrypto.
 
@@ -7845,13 +7846,14 @@ the image show it before N7.
 
 ### ADR-531 — The classic loader first; a setting we cannot honour fails the task
 
-**Proposed.** The choice for unsupported settings is the owner's.
+**Accepted** by the owner on 2026-12-31. `waitsForConnectivity` is built with the first loader.
 
 *Context.* `NSURLSession` has two loaders with different behaviour. Classic is the default (R82) and the
 header says that may change. A program can ask for the modern one, for HTTP/3, a proxy or a background
 session.
 
-*Decision.* Build the classic loader (N11), the modern one last (N23). Until a part exists, a session whose
+*Decision.* Build the classic loader (N11), the modern one last (N23). `waitsForConnectivity` works from N11 on:
+it is common, and failing it would stop many programs. Until a part exists, a session whose
 configuration asks for it can be made, and each of its tasks ends with an error that names the setting. The
 same holds for settings of a request, a task and the proxy dictionary: SOCKS or PAC alone fails and never
 goes direct. Every setting works, fails by name, or is absent. Shared stores and background sessions are
@@ -7864,14 +7866,14 @@ works on a Mac.
 *Alternatives considered.* Use the classic loader silently: against ADR-305. Leave the property out, or
 raise: the program stops on a harmless line.
 
-*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, `waitsForConnectivity` to YES, or
-cellular, expensive or constrained access to NO. Each of them fails every task of the session or request. Not
+*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, or cellular,
+expensive or constrained access to NO. Each of them fails every task of the session or request. Not
 measured.
 
 ### ADR-532 — Refuse what cannot be framed safely, with an error
 
-**Proposed.** Owner decision, row by row (D1 to D19 in the spec). Recommended: all but D16,
-chunk extensions, which should be skipped instead.
+**Accepted** by the owner on 2026-12-31. All rows D1 to D19 of the spec, except D16: chunk
+extensions are skipped, not refused.
 
 *Context.* The classic loader sends CR LF inside header names and methods, takes a bad status line as an
 HTTP/0.9 answer, accepts a chunked body without an end, a cut gzip body and a head of any tested size (R83).
@@ -7890,8 +7892,8 @@ credential; 1 GiB for a completion handler. Transfer codings other than one `chu
 is one switch and one test.
 
 *Consequences.* Request injection and most smuggling are closed. Some careless servers that work with a Mac
-fail here. The list of differences is public. Refusing chunk extensions, as classic does, breaks a MUST of
-RFC 9112 7.1.1; the owner is asked whether to skip them instead.
+fail here. The list of differences is public. Chunk extensions are skipped within the line limit, as RFC 9112
+7.1.1 demands and the modern loader does; classic refuses them.
 
 *Alternatives considered.* (a) Copy classic exactly: copies the holes. (b) Copy modern: ends processes.
 (c) Refuse only D1: the smallest safe step, if the owner wants to be closer to macOS.
@@ -7900,7 +7902,7 @@ RFC 9112 7.1.1; the owner is asked whether to skip them instead.
 
 ### ADR-533 — TLS 1.3 from picotls, on our own cryptography
 
-**Proposed.** The owner decides on the library and on TLS 1.2.
+**Accepted** by the owner on 2026-12-31. picotls, and TLS 1.3 only at first.
 
 *Context.* ADR-12, as amended, excludes BoringSSL and makes TLS use our primitives. macOS keeps TLS in
 libraries of its own below Network.framework. libcorecrypto has X25519, P-256, P-384, AES-GCM,
