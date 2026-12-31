@@ -9820,3 +9820,60 @@ area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes 
 is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
 measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
 the above, and is speed too.
+
+### ADR-710 — Foundation: ordered collection differences compute in C, trial moves only when unambiguous
+
+**Accepted (December 2026).**
+
+- The difference between two arrays or ordered sets is Myers' shortest edit script in
+  `Frameworks/Foundation/src/NSCollectionDifferenceCore.c`, shared by every diffing method.
+  Up to 1024 edits the trace is kept; deeper inputs use the linear-space middle-snake
+  recursion, so memory stays O(N+M). Removals have indexes of `other`, insertions indexes
+  of the receiver; `other` applied with the difference gives the receiver (measured, R200).
+- With `InferMoves`, a removal is paired with an insertion of an equal object only when the
+  object appears exactly once among removals and exactly once among insertions. Duplicates
+  on either side leave both unpaired, as macOS 26.3 does.
+- A nil equivalence block, nil transform block or nil `other` raises
+  `NSInvalidArgumentException` where macOS crashes on the block and raises on `other`.
+- Applying removes from the highest index down and inserts from the lowest index up; an
+  invalid difference makes `arrayByApplyingDifference:` return nil and `applyDifference:`
+  raise.
+
+*Consequences.* One core, one test suite (`Tests/host/foundation_difference`) comparing
+against macOS in one process. Ordered-set application skips objects already present.
+
+*Alternatives considered.* An Objective-C only diff: cannot be compared side by side in one
+process with macOS's classes and would duplicate the algorithm for sets.
+
+### ADR-711 — Foundation: NSPurgeableData discards when no content access is held
+
+**Accepted (December 2026).**
+
+- `NSPurgeableData` starts with one access, counts `beginContentAccess`/`endContentAccess`,
+  and raises `NSGenericException` for an access it does not have. `discardContentIfPossible`
+  is a no-op while accessed and otherwise frees the buffer and marks the content discarded.
+- macOS keeps purgeable data in the VM and does not discard it in the probe (R201: length
+  and bytes intact, `isContentDiscarded=0` up to 16 MiB). GRAPHYX has no purgeable pages, so
+  discarding is immediate; this is a recorded difference until the VM supports them.
+- `autoContentAccessingProxy` is an `NSAutoContentAccessingProxy` that brackets the data
+  methods; until F2 it is not an `NSProxy` subclass and forwards declared methods only.
+
+*Consequences.* Deterministic lifetime without VM support; a discard observable through
+`isContentDiscarded` earlier than on macOS.
+
+*Alternatives considered.* Never discarding: hides the difference and leaks until release.
+
+### ADR-712 — Foundation: NSSimpleCString is an explicit 8-bit storage class
+
+**Accepted (December 2026).**
+
+- `NSSimpleCString` stores a malloc'd C string and a length, is immutable, returns itself
+  from `copyWithZone:`, and its convenience initializers accept ASCII, UTF-8 and Latin-1.
+- macOS 26.3 creates no `NSSimpleCString` from public constructors (R202); GRAPHYX keeps the
+  class for the class table and for internal 8-bit storage.
+- Out-of-range access raises `NSRangeException` with macOS's text.
+
+*Consequences.* One more string class to keep in sync with the public string contract.
+
+*Alternatives considered.* Dropping the class: the class table lists it and internal code
+can use it for plain bytes without an NSString object.

@@ -102,6 +102,11 @@ typedef NS_OPTIONS(NSUInteger, NSDataBase64DecodingOptions) {
 - (nullable instancetype)initWithLength:(NSUInteger)length;
 @end
 
+/* Mutable data whose bytes are released when no one has content access. */
+API_AVAILABLE(macos(10.6))
+@interface NSPurgeableData : NSMutableData <NSDiscardableContent>
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif

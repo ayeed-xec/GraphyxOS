@@ -1184,6 +1184,85 @@ half the instructions, and appending to it a seventh less. Reading one element t
 | `...UsingDescriptors:` | F3 |
 | `addObserver:...`, `removeObserver:...` on collections, collection operators in key paths | F2 |
 | `initWithCoder:`, `encodeWithCoder:`, and the methods of `NSCoder` for points, sizes and rectangles | F5 |
-| `differenceFrom...`, `...ApplyingDifference:`, `applyDifference:` | F1c |
 | `compressed...`, `decompress...` of data | when the system has a compression library |
 | `shuffledArray`, `shuffledArrayWithRandomSource:` (GameplayKit), OBEX headers (IOBluetooth), `section`, `row`, `item` and collection views (AppKit) | with those frameworks |
+
+## F1d ordered differences, purgeable data and simple strings
+
+The class table assigns `NSOrderedCollectionChange` and `NSOrderedCollectionDifference` to
+Foundation (F1), and `NSPurgeableData` is an `NSMutableData` subclass conforming to
+`NSDiscardableContent`; `NSSimpleCString` is the plain 8-bit `NSString` storage class.
+
+### Ordered collection differences
+
+`differenceFromArray:...`, `orderedSetByApplyingDifference:` and their mutating counterparts
+work on the same core in `Frameworks/Foundation/src/NSCollectionDifferenceCore.c`, written in C
+so it can be compared with macOS in one process (`Tests/host/foundation_difference`, 1,000,000
+fixed and random cases in both trace builds, 0 failed on macOS 26.3). The direction is
+Apple's (measured, R200): `[receiver differenceFromArray:other]` holds removals at indexes of
+`other` and insertions at indexes of `receiver`, and applied to `other` gives `receiver`.
+Removals are listed ascending, insertions ascending; enumeration yields removals from the
+highest index down and then insertions from the lowest index up; apply removes from the
+highest index down and inserts from the lowest index up.
+
+The diff is Myers' shortest edit script over the objects' hashes with `-hash`/`-isEqual:`
+(or the caller's block). Up to an edit distance of 1024 the trace is recorded; deeper diffs
+fall back to the linear-space middle-snake recursion, so memory is O(N+M) for any input. A
+million equal objects and a million different ones both finish (suite linear build,
+`-DGX_TRACE_DEPTH=0UL`).
+
+Moves with `NSOrderedCollectionDifferenceCalculationInferMoves` are inferred only for an
+object that appears exactly once among removals and exactly once among insertions; with a
+duplicate on either side no move is reported, as macOS 26.3 does (R200 `duplicate-infer`).
+A difference built with a custom equivalence block and `InferMoves` raises
+`NSInvalidArgumentException` "Inferring moves is not supported when using a custom
+equivalence test"; a nil `other` raises "Cannot diff nil parameter"; mismatched counts in
+`initWithInsertIndexes:...` raise "Count of inserted objects does not match count of inserted
+indexes" (and the removed variant). `arrayByApplyingDifference:` returns nil when a removal
+index is out of range, an insertion index is past the end, an inserted object is nil or its
+insert objects do not follow ascending index order; `applyDifference:` raises
+`NSInvalidArgumentException` in the same cases. Applying to an ordered set skips an insertion
+whose object is already a member.
+
+Differences from macOS 26.3 (each deliberate):
+- A nil equivalence block or nil transform block raises `NSInvalidArgumentException`; macOS
+  crashes (signal 11, R200 `equivalence nil-block`, `shape transform-nil-block`).
+- `debugDescription` is `description` followed by ` ()`.
+- `NSOrderedCollectionDifference` is not `NSCopying` or `NSSecureCoding`, matching macOS
+  (R200 `shape difference copying=0 coding=0`).
+- A change's `debugDescription` (`<NSOrderedCollectionChange: 0x...>(insertion of object ...
+  at index N associated with index M)`) follows the measured R200 spelling; addresses differ
+  and are not compared.
+
+### NSPurgeableData
+
+`NSPurgeableData` is Foundation's (`Manifests/Foundation`). It starts with one content access;
+`beginContentAccess` increments, `endContentAccess` decrements and raises `NSGenericException`
+when no access is held; while an access is held `discardContentIfPossible` does nothing. With
+no access held, `discardContentIfPossible` frees the bytes and marks the content discarded;
+a method that reads or writes the bytes raises `NSGenericException` with the text in R201
+until the content is accessed again (`beginContentAccess` then 0-length, discarded=0 when
+available). `setLength:` above `LONG_MAX` raises `NSMallocException`.
+
+Difference from macOS 26.3 (deliberate): macOS keeps purgeable memory in the VM and its
+`discardContentIfPossible` does not discard immediately — R201 shows `isContentDiscarded=0`,
+the length unchanged and the bytes intact through all sizes up to 16 MiB. GRAPHYX has no VM
+purgeable page support yet, so data is released at once when no access is held; the API
+`isContentDiscarded`, `length` and `bytes` therefore change earlier than on macOS. When the
+VM gains purgeable pages, this object will hand its buffer to them.
+
+`autoContentAccessingProxy` returns an object that brackets each `NSData` call with
+`beginContentAccess`/`endContentAccess` and returns nil when the content is discarded. On
+macOS it is an `NSAutoContentAccessingProxy` (`isProxy=1`, R201); ours is a Foundation class
+of that name that is not yet an `NSProxy` subclass until F2 adds `NSProxy` and
+`forwardInvocation:`; it forwards the public `NSData`/`NSMutableData` methods it declares.
+`NSObject`'s default `autoContentAccessingProxy` returns nil (R201 `plain class=(nil)`).
+
+### NSSimpleCString
+
+`NSSimpleCString` is `NSString`'s plain 8-bit storage: one malloc'd C string and a length.
+It is immutable, `copyWithZone:` returns itself, and it accepts only ASCII/UTF-8/Latin-1
+input in its convenience initializers. macOS 26.3 no longer creates an `NSSimpleCString` from
+any public constructor (R202: tagged pointers and `__NSCFString`), so its existence is
+compatibility with the class table. Index and range errors raise `NSRangeException` with
+macOS's text.

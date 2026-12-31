@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The ordered collection difference search against Apple's Foundation on this Mac:
+# fixed cases and a million random arrays, then the linear-space search on 50000 more.
+name   = "foundation_difference"
+kind   = "script"
+run    = "bash run.sh"
+timeout = 300
+expect = "foundation_difference: 1000000 rounds, 0 failed"

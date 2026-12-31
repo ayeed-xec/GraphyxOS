@@ -1010,3 +1010,37 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "F1d ordered differences").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/difference`
+- Asks: `diff` (plain, infer moves, omit inserted/removed, duplicates, custom equivalence,
+  numbers, same identity, descriptions), `shape` (classes, copying, coding, fast
+  enumeration, inverse, transform, hasChanges, instance size), `manual` (initWithChanges:,
+  index sets and objects in other orders, mismatched counts, additional changes),
+  `apply` and `omit-apply` (out of range, wrong or nil object, wrong order, mutable apply),
+  `set` (ordered-set difference and apply, duplicate member, invalid apply).
+- State: observed in `results/20261231T154718Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R201 foundation/purgeable: NSPurgeableData and NSDiscardableContent
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSPurgeableData").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/purgeable`
+- Asks: `class` and `protocol` (superclass, size, method types, conformance), `create`
+  and `responds`, `counts` (access counts, discard while held or after the last end),
+  `discard` (fresh discard, copies, after discard, append, mutate without access), `proxy`
+  (`autoContentAccessingProxy` class, `isProxy`, calls before and after discard, plain
+  `NSObject`), `big` (sizes up to 16 MiB, discard, bytes).
+- State: observed in `results/20261231T155234Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R202 foundation/simple-string: NSSimpleCString's existence and behaviour on macOS
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSSimpleCString").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/simple-string`
+- Asks: `make` (the class returned by each string constructor with a short plain string
+  and operations on it), `alloc init` (the class of an empty alloc/init).
+- State: observed in `results/20261231T155408Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
