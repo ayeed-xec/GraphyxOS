@@ -50,7 +50,7 @@ namespace, and it starts, watches, stops and reaps every service.
       recorded costs of lookup, check-in and first-message start.
       Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
       part on the Mac.
-- [ ] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
+- [x] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
       bundles with their own `Info.plist`, a domain for each client process with
       one instance of each of its services, `XPC_SERVICE_NAME` for every job,
       and the boot test of libxpc's `XPC_ERROR_CONNECTION_INTERRUPTED` at a
