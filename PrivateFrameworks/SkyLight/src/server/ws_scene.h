@@ -92,9 +92,9 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client);
 // once a frame and not for every change: a client must not pay for what another one shows. Does
 // nothing when nothing changed. A window is covered only by on-screen windows in front of it that
 // are WS_WINDOW_OPAQUE, have alpha 1 and have contents; the answer is exact, and takes time as
-// ws_cover.h says. When there is no memory, every window on screen and on a display counts as
-// visible, and the next call tries again.
-void ws_scene_update_visibility(struct ws_scene *scene);
+// ws_cover.h says. On WS_ERR_NO_MEMORY nothing has changed, and the next call tries again; it needs
+// no memory when no window or no display is there.
+enum ws_status ws_scene_update_visibility(struct ws_scene *scene);
 
 // Valid until the next call that changes the scene. NULL when there is none.
 const struct ws_window *ws_scene_find(const struct ws_scene *scene, ws_window_id id);
@@ -120,11 +120,10 @@ enum ws_status ws_scene_take_damage(struct ws_scene *scene, struct ws_region *ou
 
 // Windows whose `visible` is not what was last reported, one a call; a new window counts as
 // reported not visible, and one that changed and changed back is not reported. Those on
-// screen come first, front to back, then the others by number. A window that a client
-// destroyed is not reported. It says what the last ws_scene_update_visibility found. Allocates
-// nothing. Draining to the end
-// costs time linear in the number of windows and reports: each call resumes where the last
-// one stopped, through an index by window number that commits build.
+// screen come first, front to back, then the others in no order to rely on. A window that a client
+// destroyed is not reported. It says what the last ws_scene_update_visibility found, and allocates
+// nothing. A successful ws_scene_apply ends the reports; the next update has them again. Draining
+// to the end takes time linear in the number of reports, also when windows were made since.
 bool ws_scene_next_visibility(struct ws_scene *scene, ws_window_id *window, bool *visible);
 
 // Surfaces that stopped being any window's contents, one a call, in the order they were let

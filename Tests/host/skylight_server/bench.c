@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // How long the server takes for one message at its limits, without sanitizers. The times are
-// printed; a run fails only when one is ten times over what Docs/design/WINDOWSERVER.md allows, so
-// that a slow machine does not fail it and work that grows with the square of something does.
+// printed; a run fails when one is three times over what Docs/design/WINDOWSERVER.md allows, so
+// that a busy machine does not fail it and work that is not bounded does.
 
 #include <time.h>
 
@@ -17,6 +17,8 @@ static double now_ms(void)
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
+#define SLACK 3 // times what is allowed
+
 static double started;
 
 static void begin(void)
@@ -29,7 +31,33 @@ static void end(const char *what, int count, double allowed_ms)
 {
     double each = (now_ms() - started) / count;
     printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n", what, each, allowed_ms);
-    CHECK(each <= allowed_ms * 10);
+    CHECK(each <= allowed_ms * SLACK);
+}
+
+// The longest time without during_frame, from begin_pauses on.
+static double paused;
+static double longest;
+
+static void pause_seen(void)
+{
+    double now = now_ms();
+    longest = now - paused > longest ? now - paused : longest;
+    paused = now;
+}
+
+static void begin_pauses(void)
+{
+    M.during = pause_seen;
+    longest = 0;
+    paused = now_ms();
+}
+
+static void end_pauses(const char *what, double allowed_ms)
+{
+    pause_seen();
+    M.during = NULL;
+    printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n", what, longest, allowed_ms);
+    CHECK(longest <= allowed_ms * SLACK);
 }
 
 // Shows windows of the peer in front of all, the last at the front, with its surface 1.
@@ -64,9 +92,11 @@ static struct peer *bench_peer(uint32_t pid, uint32_t pixel)
 static void bench_frame(const char *what, double allowed_ms)
 {
     M.now = ws_server_wake_time(M.server);
+    begin_pauses();
     begin();
     CHECK(ws_server_compose(M.server, M.now) == WS_OK);
     end(what, 1, allowed_ms);
+    end_pauses("  the longest that an input waits meanwhile", 15);
 }
 
 // Windows of one program that lie as badly as they can, on the first target display.
@@ -141,8 +171,143 @@ static void bench_bad_windows(void)
     }
     printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n",
            "the slowest of 60 frames for the pointer over them", slowest, 4.0);
-    CHECK(slowest <= 40);
+    CHECK(slowest <= 4 * SLACK);
     peer_disconnect(glass);
+    refresh();
+    mail_drop();
+}
+
+// Narrow see-through windows, higher than the display, of one large picture that they squeeze or
+// show as it is: nearly all the time goes into reading memory.
+static void bench_large_picture(void)
+{
+    static const struct {
+        int count;
+        int32_t width;
+        int32_t height;
+        uint32_t flags;
+        const char *what;
+    } cases[] = {{427, 64, 2112, 0, "a frame, 427 windows 64 wide of a picture of 16384 by 8192"},
+                 {855, 32, 2112, 0, "the same, 855 windows 32 wide"},
+                 {1710, 16, 2112, 0, "the same, 1710 windows 16 wide"},
+                 {4000, 1, 2112, 0, "the same, 4000 windows 1 wide"},
+                 {400, 256, 4096, 0, "the same, 400 windows 256 wide"},
+                 {100, 1710, 4096, 0, "the same, 100 windows 1710 wide"},
+                 {60, 8192, 4096, 0, "the same, 60 windows that show it as it is"},
+                 {855, 32, 2112, WS_WINDOW_OPAQUE, "the same, 855 opaque windows 32 wide"},
+                 {400, 256, 4096, WS_WINDOW_OPAQUE, "the same, 400 opaque windows 256 wide"}};
+    struct ws_display target = {1, {0, 0, 1710, 1112}, 2, 60000};
+    machine_displays(&target, 1, WS_OK);
+    size_t limit = M.map_limit;
+    M.map_limit = SIZE_MAX;
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        struct peer *bad = peer_ready(40);
+        CHECK(surface_new(bad, 1, 16384, 8192, 16384 * 4) == WS_OK);
+        surface_fill(bad, 1, 0x40102030u);
+        static struct ws_op ops[WS_WIRE_MAX_OPS];
+        size_t n = 0;
+        for (int i = 0; i < cases[k].count; i++) {
+            ws_window_id id = window_new(bad, NULL);
+            int32_t room = 1710 - cases[k].width;
+            ops[n++] =
+                op_bounds(id, room > 0 ? i * 97 % room : -(i * 97 % (1 - room)),
+                          -(i * 7 % (cases[k].height - 1112)), cases[k].width, cases[k].height);
+            ops[n++] = op_surface(id, 1, 16384, 8192);
+            ops[n++] = op_flags(id, cases[k].flags);
+            ops[n++] = op_order(id, WS_PLACE_ABOVE, 0);
+            if (n + 4 > WS_WIRE_MAX_OPS || i == cases[k].count - 1) {
+                CHECK(commit_ok(bad, ops, n) == WS_OK);
+                n = 0;
+            }
+        }
+        M.now = ws_server_wake_time(M.server);
+        begin_pauses();
+        begin();
+        CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+        end(cases[k].what, 1, 400);
+        end_pauses("  the longest that an input waits meanwhile", 15);
+        peer_disconnect(bad);
+        refresh();
+        mail_drop();
+    }
+    M.map_limit = limit;
+}
+
+// All the windows there may be, of eight programs.
+static void bench_all_windows(void)
+{
+    enum { PROGRAMS = 8, EACH = 4095, MOST = WS_WIRE_MAX_OPS };
+    static ws_window_id windows[PROGRAMS][EACH];
+    static struct ws_op ops[MOST];
+    struct peer *peers[PROGRAMS];
+    for (uint32_t p = 0; p < PROGRAMS; p++) {
+        peers[p] = bench_peer(50 + p, 0xFF405060u);
+        for (uint32_t i = 0; p == 0 && i < 2000; i++)
+            CHECK(surface_new(peers[p], i + 2, 1, 1, 4) == WS_OK);
+        size_t n = 0;
+        for (int32_t i = 0; i < EACH; i++) {
+            ws_window_id id = windows[p][i] = window_new(peers[p], NULL);
+            int32_t at = (int32_t)p * EACH + i;
+            ops[n++] = op_bounds(id, at * 37 % 1650, at * 23 % 1060, 40, 40);
+            ops[n++] = op_surface(id, 1, 1, 1);
+            ops[n++] = op_flags(id, WS_WINDOW_OPAQUE | WS_WINDOW_SHADOW);
+            ops[n++] = op_order(id, WS_PLACE_ABOVE, 0);
+            if (n + 4 > MOST || i == EACH - 1) {
+                CHECK(commit_ok(peers[p], ops, n) == WS_OK);
+                n = 0;
+            }
+        }
+        mail_drop();
+    }
+    bench_frame("a frame of 32760 small windows of 8 programs", 100);
+    refresh();
+    mail_drop();
+    double slowest = 0;
+    for (uint32_t round = 0; round < 5; round++) {
+        for (uint32_t i = 0; i < MOST; i++)
+            ops[i] = op_surface(windows[0][i], 2 + (i + round) % 2000, 1, 1);
+        double before = now_ms();
+        CHECK(commit_ok(peers[0], ops, MOST) == WS_OK);
+        double took = now_ms() - before;
+        slowest = took > slowest ? took : slowest;
+    }
+    printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n",
+           "commit of 1024 other surfaces, 32760 windows of 8 programs", slowest, 10.0);
+    CHECK(slowest <= 10 * SLACK);
+    for (uint32_t i = 0; i < MOST; i++)
+        ops[i] = op_order(windows[0][i], i % 2 == 0 ? WS_PLACE_BELOW : WS_PLACE_ABOVE,
+                          windows[0][EACH - 1 - i]);
+    begin();
+    CHECK(commit_ok(peers[0], ops, MOST) == WS_OK);
+    end("commit that orders 1024 of them", 1, 20);
+    for (uint32_t i = 0; i < MOST; i++)
+        ops[i] = op_destroy(windows[1][i]);
+    begin();
+    CHECK(commit_ok(peers[1], ops, MOST) == WS_OK);
+    end("commit that destroys 1024 of them", 1, 20);
+    for (uint32_t i = 0; i < MOST; i++) {
+        windows[1][i] = window_new(peers[1], NULL);
+        ops[i] = op_order(windows[1][i], WS_PLACE_ABOVE, 0);
+    }
+    CHECK(commit_ok(peers[1], ops, MOST) == WS_OK);
+    mail_drop();
+    for (uint32_t p = 0; p < PROGRAMS; p++) {
+        for (int32_t i = 0; i < EACH; i += MOST) {
+            size_t n = 0;
+            for (int32_t k = i; k < EACH && n < MOST; k++)
+                ops[n++] = op_order(windows[p][k], WS_PLACE_OUT, 0);
+            CHECK(commit_ok(peers[p], ops, n) == WS_OK);
+        }
+    }
+    window_new(peers[0], NULL);
+    M.now = ws_server_wake_time(M.server);
+    begin_pauses();
+    begin();
+    CHECK(ws_server_compose(M.server, M.now) == WS_OK);
+    end("a frame after all 32760 went off the screen, and one new", 1, 20);
+    end_pauses("  the longest that an input waits meanwhile", 15);
+    for (uint32_t p = 0; p < PROGRAMS; p++)
+        peer_disconnect(peers[p]);
     refresh();
     mail_drop();
 }
@@ -213,7 +378,7 @@ int main(void)
         }
         CHECK(commit_ok(all, ops, 1024) == WS_OK);
     }
-    end("commit of 1024 ops that shows 256 windows, up to 4096", 16, 50);
+    end("commit of 1024 ops that shows 256 windows, up to 4096", 16, 10);
     begin();
     for (int i = 0; i < 50; i++)
         CHECK(commit_ok(all, NULL, 0) == WS_OK);
@@ -222,13 +387,13 @@ int main(void)
         ops[i] = op_surface(many[i], 5000 + i, 4, 4);
     begin();
     CHECK(commit_ok(all, ops, 1024) == WS_OK);
-    end("commit that gives 1024 windows another surface", 1, 50);
+    end("commit that gives 1024 windows another surface", 1, 20);
     for (uint32_t i = 0; i < 1024; i++)
         ops[i] =
             op_order(many[i * 3], i % 2 == 0 ? WS_PLACE_BELOW : WS_PLACE_ABOVE, many[4095 - i]);
     begin();
     CHECK(commit_ok(all, ops, 1024) == WS_OK);
-    end("commit that orders 1024 of 4096 windows", 1, 50);
+    end("commit that orders 1024 of 4096 windows", 1, 20);
     refresh();
     M.now += REFRESH_NS;
     op = op_flags(many[5], WS_WINDOW_OPAQUE);
@@ -247,10 +412,10 @@ int main(void)
         ops[i] = op_destroy(many[i]);
     begin();
     CHECK(commit_ok(all, ops, 1024) == WS_OK);
-    end("commit that destroys 1024 windows", 1, 50);
+    end("commit that destroys 1024 windows", 1, 20);
     begin();
     peer_disconnect(all);
-    end("a client with 3072 windows and 12288 surfaces goes", 1, 50);
+    end("a client with 3072 windows and 12288 surfaces goes", 1, 20);
     mail_drop();
 
     // As many full-size see-through windows as a program can have (ADR-595).
@@ -274,6 +439,8 @@ int main(void)
     refresh();
     mail_drop();
     bench_bad_windows();
+    bench_large_picture();
+    bench_all_windows();
     machine_displays(&big, 1, WS_OK);
 
     // All the windows one program may make in an epoch, over two connections. Here and not in

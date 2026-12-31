@@ -1147,7 +1147,7 @@ static void test_many_opaque(void)
     pauses = 0;
     CHECK(ws_composite(&target.img, display, 1, layers, 20, &damage, 0, &stats, &pause) == WS_OK);
     CHECK(stats.pixels_blended == 20ull * WIDTH * HEIGHT);
-    CHECK(pauses >= 15 && pauses <= 21);
+    CHECK(pauses >= 60 && pauses <= 100); // for stretched pixels it counts the time they take
     mem_image_destroy(&target);
 }
 

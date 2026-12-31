@@ -8683,16 +8683,24 @@ moved in that time.
 Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
 picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
 ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
-clock, and the picture would depend on the machine. (d) A share, counted in points. Chosen.
+clock, and the picture would depend on the machine. (d) A share, counted in what the drawing takes.
+Chosen.
 
-- In one frame of a display the layers of one program that are not opaque, shadows too, cover at
-  most 16 times the display's area. They are counted from its front window back. Contents that
+- In one frame of a display the layers of one program that are not opaque, shadows too, take at
+  most 16 times what one window of the display's size takes that shows a surface of as many pixels.
+  They are counted from its front window back. Contents that
   would go past that are not drawn, and neither is their shadow. When only the shadow would go
   past it, only the shadow is left out. Smaller ones behind may still be drawn.
 - Only what is drawn counts: the part on the display, no window that is wholly covered, and none
   with opacity 0. An
   ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
   display lie over each other before one is missing, and it is the one at the back.
+- To count the points alone is not enough: 427 windows of 64 by 2112 points, all showing one surface
+  of 16384 by 8192, have fewer points than the share and took 1.6 s a frame, because each pixel is
+  read from memory of its own. `ws_layer_cost` counts the pixels, the rows, and the cache lines that
+  are read; its numbers are measured and fixed, so the picture depends on no machine. The same
+  windows now take 0.09 s, and the back ones are missing. A stretched pixel counts twice: a program
+  that knows nothing of scale 2 has room for about 9 windows of the whole display, not 16.
 - The share is the program's, over all its connections, and no other program's changes with it.
 - What is missing can change far from the damage. The server remembers it for each window and
   display, and where it changes, the window's place is drawn again. A pointer that moves over
@@ -8701,8 +8709,9 @@ clock, and the picture would depend on the machine. (d) A share, counted in poin
   16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
   that long on one processor. A smaller share would cut honest windows, so only a GPU or more
   threads shorten it. Until then the picture stands still that long when all of it changes, and
-  input does not: about once for each million pixels, every few ms, the compositor stops for a
-  moment and the host may hand on what has come (`during_frame`).
+  input does not: every few ms the server stops for a moment and the host may hand on what has come
+  (`during_frame`). The longest wait we measured is 16 ms, with 32760 windows of eight programs: to
+  find what is seen of them is one step. Nothing but input may come then, and the server refuses it.
 - The program is not told. The window is there for input, and its visibility says what it did.
 
 *Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
@@ -8736,8 +8745,8 @@ every layer is still met at every pixel, which is what took the 76 s. (d) A swee
   visible because cover was too complex.
 - It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
   it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
-- One piece of memory is taken at the start. Without it the frame fails and is made good later, or
-  every window on a display counts as visible until the next frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later. It is
+  not drawn as if all were visible: hidden windows would then use up the share of seen ones.
 
 *Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
 1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several

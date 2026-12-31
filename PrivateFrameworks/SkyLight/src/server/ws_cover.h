@@ -38,6 +38,7 @@ struct ws_cover {
     // first, and only within the columns, they give the picture.
     const struct ws_cover_span *spans;
     size_t span_count;
+    size_t steps; // what it took to find them: layers and columns gone through
 
     struct cover_work *work;
 };

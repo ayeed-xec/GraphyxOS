@@ -207,9 +207,11 @@ static void band_fill(struct ws_cover *cover)
     uint32_t open = columns_open(cover);
     size_t count = 0;
     size_t i = w->area_count;
+    cover->steps = w->width;
     while (open > 0) {
         i = active_from(w, i, w->item_count);
         WS_WORK(1);
+        cover->steps++;
         // Behind all layers is one that covers everything.
         const struct item behind = {0, w->width, NO_ITEM, NO_ITEM, true};
         const struct item *item = i == w->item_count ? &behind : &w->items[i];

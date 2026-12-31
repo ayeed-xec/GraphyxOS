@@ -86,7 +86,9 @@ takes more than the budget, it moves to a second thread with a copy of the layer
 layer list is already a value for that reason. Until then the host may hand on input while a frame
 is drawn (`during_frame`), and nothing else.
 
-One message costs up to a few ms, refused or not: 1.3 ms for a refused commit of 1024 changes.
+One message costs up to about 15 ms, refused or not, and most far less: 1.3 ms for a refused commit
+of 1024 changes, 3 to 4 ms for one that orders or shows other surfaces, 14 ms for one that destroys
+1024 windows. What other programs have adds next to nothing.
 Nothing in the server limits how many a client sends. So the host takes one message of each client
 in turn, and looks for input and for a frame that is due between any two of them.
 
@@ -163,8 +165,8 @@ backend comes: both must give the same picture. It cuts
 the picture into pieces, each with the layer that is seen there. When that makes more than 1024
 uncovered pieces, more than 2048 planned for one damage rectangle, or a million comparisons, it
 draws by the row sweep of `ws_cover` instead, which has a bound: rows times layers, and no opaque
-pixel stored twice (ADR-596). While it draws it calls back about once for each million pixels, so
-that input can be taken in between.
+pixel stored twice (ADR-596). While it draws it calls back every few ms, so that input can be taken
+in between.
 
 Known cost: a window with round corners cannot say it is opaque, so its whole area is blended
 and it covers nothing. The answer, if the benchmark shows it matters, is a flag with an opaque
@@ -272,9 +274,10 @@ at 1 with a new key, and windows of the round before are then not given back.
   when that is still here.
 - A program can create WS_SERVER_CREATED_WINDOWS_MAX windows in an epoch, counted across its
   connections; reconnecting does not refill the budget (ADR-403).
-- In one frame a program's see-through layers cover at most 16 times the display (ADR-595), so one
-  that piles up glass cannot stop the picture for the others. Opaque windows cost at most the
-  display, however many there are and however they lie (ADR-596).
+- In one frame a program's see-through layers take at most 16 times what one window of the
+  display's size takes, the memory they read included (ADR-595), so one that piles up glass cannot
+  stop the picture for the others. Opaque windows cost at most the display, however many there are
+  and however they lie (ADR-596).
 - The server limits how many surfaces a client has, not their bytes: 12288 of up to 2 GB each. The
   host counts the bytes it maps for each program, over all its connections, and refuses
   the surface that goes past its limit (WS-20).
@@ -340,10 +343,10 @@ The full display is over its goal on this machine only: the compositor alone tak
 for the scene it does in 3.9 ms on the M4. The time between processes is not in these numbers, and
 the dropped frames of a steady load wait for GRAPHYX itself. At the limits (4096 windows, 12288
 surfaces), `skylight_server`'s benchmark gives: an empty commit 0.005 ms, CREATE_WINDOW 0.003 ms, a
-commit of 1024 changes up to 20 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
+commit of 1024 changes up to 14 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
 
 One program that lies its windows as badly as it can, on 1710x1112 at scale 2, on the same machine
-with the same benchmark, before ADR-596 and after:
+with the same benchmark, before the fix and after:
 
 | Case | Before | After |
 |---|---|---|
@@ -353,6 +356,13 @@ with the same benchmark, before ADR-596 and after:
 | Another program's commit of one change beside those | 34 ms | 0.43 ms |
 | A frame of a program past its share of see-through layers | 318 ms | 313 ms |
 | The pointer moved over them, a frame | 312 ms | 0.09 ms |
+| A frame, 427 to 1710 narrow see-through windows of one surface of 16384x8192 | 1.5 to 1.7 s | 90 to 104 ms |
+| The same surface as 60 see-through windows not stretched | 171 ms | 174 ms |
+| The same surface as 855 narrow opaque windows | not measured | 51 ms |
+| A frame after 32760 windows of eight programs went off the screen, and one was made | 2.0 s | 16 ms |
+| A commit of 1024 other surfaces beside those | 67 ms | 4 ms |
+| A commit that orders 1024 windows beside those | 33 ms | 3.4 ms |
+| The longest that an input waits, a frame of 32760 windows | 20 to 24 ms | 16 ms |
 
 The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
 M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):

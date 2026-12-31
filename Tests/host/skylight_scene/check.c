@@ -791,19 +791,16 @@ static void test_cover_limit(void)
     // The strips leave 1026 boxes uncovered.
     CHECK(!find(s, back)->visible);
     CHECK(find(s, cover)->visible);
-    // Without memory all that is on a display counts as seen, and the next call looks again. A
-    // commit does not look at all.
-    ok1(s, 1, op_level(cover, 0));
+    // Without memory nothing changes, and the next call looks again. A commit does not look at all.
     ok1(s, 1, op_alpha(cover, 0.5f));
-    ok1(s, 1, op_alpha(cover, 1));
     CHECK(!ws_scene_find(s, back)->visible);
     for (unsigned long k = 0; k < 2; k++) {
         alloc_fail_at = alloc_calls + k;
-        ws_scene_update_visibility(s);
+        CHECK(ws_scene_update_visibility(s) == WS_ERR_NO_MEMORY);
         alloc_fail_at = ~0UL;
-        CHECK(ws_scene_find(s, back)->visible);
+        CHECK(!ws_scene_find(s, back)->visible);
     }
-    CHECK(!find(s, back)->visible);
+    CHECK(ws_scene_update_visibility(s) == WS_OK && ws_scene_find(s, back)->visible);
     ws_scene_destroy(s);
 
     struct ws_scene *t = make_scene(1, big);
@@ -1515,21 +1512,35 @@ static void test_visibility_drain_work(void)
     CHECK(scene_work >= reports);
     CHECK(scene_work <= (unsigned long long)(N + reports) * 16);
 
-    // Off-screen reports come next, by ascending number, still with bounded work.
-    struct ws_op out[5];
-    for (int i = 0; i < 5; i++)
-        out[i] = op_order(ids[100 + i], WS_PLACE_OUT, 0);
-    ok(s, 1, out, 5);
+    // Those off screen are as cheap, also when windows are made, come back and go in between.
+    for (int i = 0; i < N; i++)
+        ops[i] = op_order(ids[i], WS_PLACE_OUT, 0);
+    ok(s, 1, ops, N);
+    CHECK(ws_scene_update_visibility(s) == WS_OK);
     scene_work = 0;
     reports = 0;
-    while (next_visibility(s, &id, &vis)) {
+    static bool told[N];
+    ws_window_id made = 0;
+    while (ws_scene_next_visibility(s, &id, &vis)) {
         CHECK(!vis);
-        CHECK(id == ids[100 + (int)reports]);
+        size_t at = 0;
+        while (at < N && ids[at] != id)
+            at++;
+        CHECK(at < N && !told[at]);
+        told[at] = true;
         reports++;
+        if (reports % 100 == 1)
+            CHECK(ws_scene_window_create(s, 2, &made) == WS_OK);
+        if (reports == 500)
+            CHECK(ws_scene_window_restore(s, 2, made + 1) == WS_ERR_INVALID);
     }
-    CHECK(reports == 5);
-    CHECK(scene_work >= reports);
+    CHECK(reports == N);
     CHECK(scene_work <= (unsigned long long)(N + reports) * 16);
+    // One that goes before its report has none.
+    ok1(s, 1, op_order(ids[7], WS_PLACE_ABOVE, 0));
+    CHECK(ws_scene_update_visibility(s) == WS_OK);
+    ws_scene_client_gone(s, 1);
+    CHECK(!ws_scene_next_visibility(s, &id, &vis));
     ws_scene_destroy(s);
 }
 
@@ -1584,6 +1595,26 @@ static void test_commit_work(void)
     ok1(s, 2, op_level(other, 8));
     CHECK(scene_work <= work + work / 4);
     ok1(s, 2, op_level(other, 7));
+
+    // Nor what they show: a commit that changes 200 surfaces beside them.
+    ws_window_id few[200];
+    struct ws_op many[200];
+    for (int i = 0; i < 200; i++) {
+        few[i] = new_window(s, 3, R(0, 0, 1, 1));
+        many[i] = op_surface(few[i], (uint32_t)i + 1, 1, 1, R(0, 0, 0, 0));
+    }
+    scene_work = 0;
+    ok(s, 3, many, 200);
+    CHECK(scene_work <= work + 200 * 64);
+    scene_work = 0;
+    for (int i = 0; i < 200; i++)
+        many[i] = op_order(few[i], i % 2 == 0 ? WS_PLACE_BELOW : WS_PLACE_ABOVE, few[199 - i]);
+    ok(s, 3, many, 200);
+    for (int i = 0; i < 200; i++)
+        many[i] = op_destroy(few[i]);
+    ok(s, 3, many, 200);
+    CHECK(scene_work <= 2 * (work + 200 * 64));
+    ws_scene_client_gone(s, 3);
 
     // The shown order is highest level first and keeps order among equal levels.
     static const struct ws_window *front[N + 1];

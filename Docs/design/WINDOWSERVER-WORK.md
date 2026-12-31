@@ -311,4 +311,7 @@ which packages must look again.
 | 2026-12-31 | `server/ws_composite.h` | `ws_composite` takes a `pause` to call while it draws; `ws_layer_draws`; opaque pixels are stored once in every case | WS-4, WS-7, WS-10 |
 | 2026-12-31 | `server/ws_scene.h` | `visible` is found by the new `ws_scene_update_visibility`, once a frame, and is exact | WS-3, WS-10 |
 | 2026-12-31 | `server/ws_server.h` | the callback `during_frame`; VISIBILITY comes with a frame; opacity 0 and shadows in the share (ADR-595); what the host must limit: mapped bytes, messages in turn | WS-20, WS-22, WS-24 |
+| 2026-12-31 | `server/ws_composite.h`, `server/ws_cover.h` | `ws_layer_cost`, what a layer takes (ADR-595); `pause` also while the drawing is planned; `ws_cover.steps` | WS-4, WS-7, WS-10 |
+| 2026-12-31 | `server/ws_scene.h` | `ws_scene_update_visibility` returns a status and changes nothing without memory; windows off screen are reported in no set order | WS-3, WS-10 |
+| 2026-12-31 | `server/ws_server.h` | the share counts what drawing takes, not points; `during_frame` may come before `begin_frame`, and everything but input is refused in it | WS-20, WS-22, WS-24 |
 | 2026-12-31 | `server/ws_screen.h`, `shared/ws_table.h` | new, used by `ws_server` and `ws_client` alone | WS-9, WS-10 |

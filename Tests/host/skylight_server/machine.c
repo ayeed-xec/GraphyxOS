@@ -547,11 +547,6 @@ static void display_check(const struct machine_display *d, const struct ws_layer
     free(expected);
 }
 
-static double area_of(struct ws_rect rect)
-{
-    return ws_rect_empty(rect) ? 0 : (double)rect.width * rect.height;
-}
-
 // Some point of the window is on a display and under no opaque window.
 static bool window_seen(const struct ws_window_info *infos, size_t at)
 {
@@ -573,7 +568,23 @@ static bool window_seen(const struct ws_window_info *infos, size_t at)
     return false;
 }
 
-// The points that the see-through parts of a window take, of its contents and of its shadow.
+// What ws_layer_cost says, for bounds that are drawn from an image of `across` by `down`.
+static double cost_of(const struct ws_display *display, struct ws_rect bounds, double across,
+                      double down)
+{
+    struct ws_rect part = ws_rect_intersect(bounds, display->bounds);
+    if (ws_rect_empty(part))
+        return 0;
+    double scale = display->scale;
+    double width = part.width * scale;
+    double height = part.height * scale;
+    double each = across == bounds.width * scale ? 1 : 2;
+    double rows = fmin(height, ceil(part.height * down / bounds.height));
+    double lines = fmin(width, 1 + floor(ceil(part.width * across / bounds.width) / 16));
+    return height * (32 + each * width) + rows * (224 + 16 * lines);
+}
+
+// What the see-through parts of a window take, its contents and its shadow.
 struct glass {
     double contents;
     double shadow;
@@ -590,12 +601,15 @@ static struct glass window_glass(const struct ws_display *display,
         return glass;
     if ((info->alpha < 1 || !(info->flags & WS_WINDOW_OPAQUE)) &&
         (!exact || window_seen(infos, at)))
-        glass.contents = area_of(ws_rect_intersect(info->bounds, display->bounds));
+        glass.contents =
+            cost_of(display, info->bounds, image_of(info->client, contents_of(info->window)).width,
+                    image_of(info->client, contents_of(info->window)).height);
     if ((info->flags & WS_WINDOW_SHADOW) != 0) {
         struct ws_layer layers[WS_SHADOW_LAYERS];
         size_t count = ws_shadow_layers(shadow, info->bounds, info->alpha, layers);
         for (size_t i = 0; i < count; i++)
-            glass.shadow += area_of(ws_rect_intersect(layers[i].bounds, display->bounds));
+            glass.shadow +=
+                cost_of(display, layers[i].bounds, layers[i].image.width, layers[i].image.height);
     }
     return glass;
 }
@@ -610,7 +624,10 @@ static struct left_out left_out(const struct ws_display *display,
                                 const struct ws_window_info *infos, size_t at,
                                 const struct ws_shadow *shadow)
 {
-    const double most = WS_SERVER_GLASS_MAX * area_of(display->bounds);
+    const double most =
+        WS_SERVER_GLASS_MAX * cost_of(display, display->bounds,
+                                      (double)display->bounds.width * display->scale,
+                                      (double)display->bounds.height * display->scale);
     struct left_out out = {false, false};
     double sum = 0;
     for (size_t k = 0; k <= at; k++) {
@@ -740,10 +757,6 @@ void refresh(void)
 static void machine_during(void *context)
 {
     CHECK(context == &M);
-    bool drawing = false;
-    for (size_t i = 0; i < M.display_count; i++)
-        drawing = drawing || M.displays[i].drawing != 0;
-    CHECK(drawing);
     if (M.during != NULL)
         M.during();
 }

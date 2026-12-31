@@ -713,6 +713,19 @@ static void verify(struct model *m, bool partial)
     }
 }
 
+static ws_window_id own_window(const struct model *m, ws_client_id client)
+{
+    size_t own[MAXW];
+    size_t count = 0;
+    for (size_t i = 0; i < m->nw; i++) {
+        if (m->w[i].client == client)
+            own[count++] = i;
+    }
+    return count == 0 ? 0 : m->w[own[pick((uint32_t)count)]].id;
+}
+
+// Mostly ops that are allowed: one that is not refuses the whole commit, and then nothing of the
+// others is tested.
 static struct ws_op gen_op(struct model *m, ws_client_id client)
 {
     int mode = (int)pick(12);
@@ -723,15 +736,19 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         id = m->nw > 0 && pick(2) ? m->w[0].id : 0x01000001u + pick(20);
     if (pick(7) == 0 && m->nw > 0)
         id = m->w[pick((uint32_t)m->nw)].id;
+    if (pick(20) != 0)
+        id = own_window(m, client);
+    if (mode == 11 && pick(3) != 0)
+        mode = 2; // windows should live long enough to lie over each other
     switch (mode) {
     case 0: {
         struct ws_op op = mkop(WS_OP_SET_BOUNDS, id);
         int x = (int)pick(7) - 1, y = (int)pick(7) - 1;
         int w = (int)pick(5), h = (int)pick(5);
-        if (pick(20) == 0) {
+        if (pick(60) == 0) {
             op.u.bounds = (struct ws_rect){x, y, -1, h};
         }
-        else if (pick(20) == 0) {
+        else if (pick(60) == 0) {
             op.u.bounds = (struct ws_rect){WS_COORD_MAX + 1, y, w, h};
         }
         else {
@@ -750,13 +767,17 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         struct ws_op op = mkop(WS_OP_ORDER, id);
         op.u.order.place = pick(3);
         ws_window_id rel = 0;
-        int c = (int)pick(5);
-        if (m->nw > 0 && c >= 2)
+        int c = (int)pick(8);
+        if (op.u.order.place == WS_PLACE_OUT)
+            rel = pick(20) == 0 ? id : 0;
+        else if (m->no > 0 && c >= 4)
+            rel = m->order[pick((uint32_t)m->no)];
+        else if (m->nw > 0 && c >= 2)
             rel = m->w[pick((uint32_t)m->nw)].id;
         else if (c == 1)
             rel = 0x01000000u | (uint32_t)(1 + pick(20));
         op.u.order.relative = rel;
-        if (pick(30) == 0) {
+        if (pick(60) == 0) {
             op.u.order.place = 9;
             op.u.order.relative = 0;
         }
@@ -765,7 +786,7 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
     case 4: {
         struct ws_op op = mkop(WS_OP_SET_ALPHA, id);
         static const float alphas[] = {0.0f, 0.5f, 1.0f, 1.5f, -1.0f, 1.0f, 1.0f, 1.0f};
-        int k = (int)pick(12);
+        int k = (int)pick(60);
         if (k == 10)
             op.u.alpha = NAN;
         else if (k == 11)
@@ -792,7 +813,7 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         uint32_t surface = (uint32_t)pick(4);
         uint32_t sw = (uint32_t)(1 + pick(5)), sh = (uint32_t)(1 + pick(5));
         struct ws_rect dmg = {0, 0, 0, 0};
-        int dm = (int)pick(8);
+        int dm = pick(8) == 0 ? (int)pick(8) : (int)pick(4);
         if (dm < 4) {
             dmg.x = (int)pick(sw);
             dmg.y = (int)pick(sh);
@@ -811,14 +832,14 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         else {
             dmg = (struct ws_rect){0, 0, (int)sw, (int)sh};
         }
-        if (surface == 0 && pick(4) != 0) {
+        if (surface == 0 && pick(20) != 0) {
             sw = sh = 0;
             dmg = (struct ws_rect){0, 0, 0, 0};
         }
         else if (surface == 0 && pick(2) == 1) {
             // Invalid: surface 0 with other values.
         }
-        if (surface != 0 && pick(30) == 0) {
+        if (surface != 0 && pick(60) == 0) {
             sw = 0;
             dmg = (struct ws_rect){0, 0, 0, 0};
         }
@@ -837,7 +858,6 @@ static struct ws_op gen_op(struct model *m, ws_client_id client)
         return mkop(WS_OP_DESTROY, id);
     }
     }
-    (void)client;
 }
 
 static void run_rounds(uint32_t seed, int rounds)
@@ -864,7 +884,7 @@ static void run_rounds(uint32_t seed, int rounds)
         cur_round = round;
         cur_what = action < 12   ? "create"
                    : action < 18 ? "displays"
-                   : action < 22 ? "client_gone"
+                   : action < 19 ? "client_gone"
                    : action < 27 ? "restore"
                                  : "apply";
         if (action < 12) {
@@ -907,7 +927,7 @@ static void run_rounds(uint32_t seed, int rounds)
                     m.need[y][x] = cell_in_displays(s, x, y);
             verify(&m, true);
         }
-        else if (action < 22) {
+        else if (action < 19) {
             ws_client_id client = 1 + pick(3);
             ws_scene_client_gone(s, client);
             model_gone(&m, client);

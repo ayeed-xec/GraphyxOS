@@ -1532,13 +1532,13 @@ static void t_glass(void)
     struct ws_rect all = {0, 0, 64, 48};
     static ws_window_id glass[40];
     ws_window_id behind = window_shown(b, 1, all, 0x80000080u);
-    CHECK(surface_new(a, 1, 1, 1, 4) == WS_OK && surface_new(second, 1, 1, 1, 4) == WS_OK);
+    CHECK(surface_new(a, 1, 64, 48, 256) == WS_OK && surface_new(second, 1, 64, 48, 256) == WS_OK);
     surface_fill(a, 1, 0x01010101u);
     surface_fill(second, 1, 0x01010101u);
     for (int i = 0; i < 40; i++) {
         struct peer *owner = i % 2 == 0 ? a : second;
         glass[i] = window_new(owner, NULL);
-        struct ws_op ops[3] = {op_bounds(glass[i], 0, 0, 64, 48), op_surface(glass[i], 1, 1, 1),
+        struct ws_op ops[3] = {op_bounds(glass[i], 0, 0, 64, 48), op_surface(glass[i], 1, 64, 48),
                                op_order(glass[i], WS_PLACE_ABOVE, 0)};
         CHECK(commit_ok(owner, ops, 3) == WS_OK);
     }
@@ -1646,7 +1646,7 @@ static void t_glass_share(void)
 // What is left out changes far from what the program changed, and on one display only.
 static void t_glass_far(void)
 {
-    enum { HALVES = 31 };
+    enum { HALVES = 25 };
     machine_start(EPOCH);
     M.buffers_in_turn = true;
     const struct ws_display two[2] = {display(1, 0, 0, 400, 300, 1, 60000),
@@ -1664,16 +1664,18 @@ static void t_glass_far(void)
     uint32_t with[3] = {pixel_at(1, 290, 277), pixel_at(1, 370, 240), pixel_at(1, 300, 100)};
     const uint32_t beside = pixel_at(2, 420, 240);
 
-    // The left half 31 times, and what leaves room for the shadow of `large` but not for it.
+    // The left half 25 times, and what leaves room for the shadow of `large` but not for it.
     ws_window_id half = 0;
     for (uint32_t i = 0; i < HALVES; i++)
         half = window_shown(a, 10 + i, (struct ws_rect){0, 0, 200, 300}, 0x01010101u);
-    ws_window_id rest = window_shown(a, 50, (struct ws_rect){0, 0, 200, 130}, 0x01010101u);
+    ws_window_id rest = window_shown(a, 50, (struct ws_rect){0, 0, 200, 230}, 0x01010101u);
+    struct ws_op less = op_bounds(rest, 0, 0, 200, 100);
+    CHECK(commit_ok(a, &less, 1) == WS_OK);
     picture_check();
     CHECK(pixel_at(1, 300, 100) != with[2] && pixel_at(1, 203, 100) == pixel_at(1, 300, 100));
     for (int i = 0; i < 4; i++) {
         // No room at all, then all of it.
-        struct ws_op op = op_bounds(rest, 0, 0, 200, 300);
+        struct ws_op op = op_bounds(rest, 0, 0, 200, 230);
         CHECK(commit_ok(a, &op, 1) == WS_OK);
         picture_check();
         CHECK(pixel_at(1, 290, 277) != with[0] && pixel_at(1, 370, 240) != with[1]);
@@ -1690,7 +1692,7 @@ static void t_glass_far(void)
         CHECK(commit_ok(a, &op, 1) == WS_OK);
     }
     // While it stays so, both displays draw no more than what the pointer between them touches.
-    ops[0] = op_bounds(rest, 0, 0, 200, 300);
+    ops[0] = op_bounds(rest, 0, 0, 200, 230);
     CHECK(commit_ok(a, ops, 1) == WS_OK);
     for (int i = 0; i < 16; i++) {
         pointer(393 + i % 4, 240);
@@ -1702,7 +1704,105 @@ static void t_glass_far(void)
     machine_stop();
 }
 
+// Many narrow windows of a large picture: the memory they read counts, not only what they fill.
+static void t_glass_memory(void)
+{
+    enum { MANY = 200 };
+    machine_start(EPOCH);
+    struct ws_display wide = display(1, 0, 0, 400, 300, 1, 60000);
+    machine_displays(&wide, 1, WS_OK);
+    struct peer *a = peer_ready(180);
+    CHECK(surface_new(a, 1, 4096, 2048, 4096 * 4) == WS_OK);
+    surface_fill(a, 1, 0x01010101u);
+    for (int i = 0; i < MANY; i++) {
+        ws_window_id id = window_new(a, NULL);
+        struct ws_op ops[3] = {op_bounds(id, 100, -i * 2, 32, 1000), op_surface(id, 1, 4096, 2048),
+                               op_order(id, WS_PLACE_ABOVE, 0)};
+        CHECK(commit_ok(a, ops, 3) == WS_OK);
+        if (i % 50 == 0)
+            refresh();
+    }
+    picture_check();
+    // By area all of them had room. By what they cost, 16 * (32 + 400 + 224 + 16 * 26) for a row
+    // and 32 + 2 * 32 + 224 + 16 * 32 for one of theirs, 20 do.
+    uint32_t red = pixel_at(1, 110, 100) >> 16 & 0xFF;
+    uint32_t bare = pixel_at(1, 200, 100) >> 16 & 0xFF;
+    CHECK(red < bare + 21 && red > bare + 10);
+    machine_stop();
+}
+
+// A frame that cannot find what is seen is made later, and not with something missing.
+static void t_no_memory_cover(void)
+{
+    enum { MANY = 40 };
+    machine_start(EPOCH);
+    struct peer *a = peer_ready(181);
+    const struct ws_rect all = {0, 0, 64, 48};
+    window_shown(a, 1, all, 0x80008000u); // seen, but for what is in front of it
+    ws_window_id wall = window_shown(a, 2, (struct ws_rect){32, 0, 32, 48}, BLUE);
+    struct ws_op op = op_flags(wall, WS_WINDOW_OPAQUE);
+    CHECK(commit_ok(a, &op, 1) == WS_OK);
+    for (uint32_t i = 0; i < MANY; i++) { // all hidden
+        ws_window_id id = window_shown(a, 3 + i, (struct ws_rect){33, 1, 30, 46}, 0x80800000u);
+        op = op_order(id, WS_PLACE_BELOW, wall);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+    }
+    picture_check();
+    uint32_t right = pixel_at(1, 10, 40);
+    for (long at = 1; at <= 12; at++) {
+        op = op_alpha(wall, at % 2 == 0 ? 1 : 0.999f);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        op = op_alpha(wall, 1);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        alloc_countdown = at;
+        refresh();
+        alloc_countdown = -1;
+        CHECK(pixel_at(1, 10, 40) == right);
+        refresh();
+        refresh();
+        picture_check();
+        CHECK(pixel_at(1, 10, 40) == right);
+    }
+    // The wall goes, and what it hid is seen, also when the frame that finds it fails at first.
+    for (long at = 1; at <= 12; at++) {
+        op = op_bounds(wall, at % 2 == 0 ? 32 : 48, 0, 32, 48);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        alloc_countdown = at;
+        refresh();
+        alloc_countdown = -1;
+        refresh();
+        refresh();
+        picture_check();
+    }
+    machine_stop();
+}
+
 static int during_calls;
+static struct peer *during_peer;
+
+// What a host must not do then. Nothing of it may happen.
+static void during_forbidden(void)
+{
+    ws_client_id id = 0;
+    CHECK(ws_server_connect(M.server, 7, &id) == WS_ERR_INVALID && id == 0);
+    ws_server_disconnect(M.server, during_peer->id, M.now);
+    CHECK(ws_server_set_displays(M.server, NULL, 0, M.now) == WS_ERR_INVALID);
+    CHECK(ws_server_compose(M.server, M.now) == WS_ERR_INVALID);
+    uint8_t bytes[4] = {0};
+    CHECK(ws_server_receive(M.server, during_peer->id, bytes, sizeof bytes, M.now) ==
+          WS_ERR_INVALID);
+    size_t letters = M.mail_count;
+    long room = during_peer->room;
+    peer_reads(during_peer, 9); // calls ws_server_writable
+    CHECK(M.mail_count == letters);
+    during_peer->room = room;
+    during_peer->full = room == 0;
+    uint64_t wake = ws_server_wake_time(M.server);
+    ws_server_vsync(M.server, 1, M.now + 1000000000, UINT64_MAX);
+    CHECK(ws_server_wake_time(M.server) == wake);
+    ws_server_destroy(M.server);
+    during_calls++;
+}
 
 static void during_input(void)
 {
@@ -1737,11 +1837,32 @@ static void t_during_frame(void)
     CHECK(mail_count(b, WS_MSG_EVENT) >= 3);
     CHECK(pixel_at(1, 5, 5) == 0xFF000000u); // the frame shows the pointer where it was
     event(b, WS_EVENT_MOUSE_ENTERED, front);
+    M.during = during_forbidden;
+    during_calls = 0;
+    during_peer = a;
+    peer_reads(a, 0);
+    CHECK(ask(a, request(WS_MSG_LIST_WINDOWS)).type == 0); // the answer waits
+    op = op_level(front, 2);
+    CHECK(commit_ok(b, &op, 1) == WS_OK);
+    refresh();
+    CHECK(during_calls >= 5);
+    during_calls = 5;
+    size_t letters = M.mail_count;
+    peer_reads(a, -1);
+    CHECK(M.mail_count > letters);
+    CHECK(commit_ok(a, NULL, 0) == WS_OK); // it is still there
+    pointer(100 + during_calls * 20, 300);
     M.during = NULL;
     M.forget_buffers = false;
     refresh(); // and the next one where it is, without anything else happening
     CHECK(pixel_at(1, 100 + during_calls * 20, 300) == 0xFF000000u);
     picture_check();
+    // Only while a frame is made: there is none without a display.
+    during_calls = 0;
+    M.during = during_input;
+    machine_displays(NULL, 0, WS_OK);
+    CHECK(during_calls == 0);
+    M.during = NULL;
     machine_stop();
 }
 
@@ -1762,6 +1883,7 @@ int main(void)
         t_frame_names,  t_input_refused,
         t_glass,        t_glass_share,
         t_during_frame, t_glass_far,
+        t_glass_memory, t_no_memory_cover,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();

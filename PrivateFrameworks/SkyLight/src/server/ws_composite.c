@@ -32,12 +32,14 @@
 #define PIECES_MAX 2048
 #define COMPARED_MAX (1ul << 20)
 
-// The caller's pause comes at least once for this many pixels stored, and once for what one piece
-// or band has of them. Finding a span, or a layer of a band, counts as a few pixels.
+// The caller's pause comes about once for this much work, counted in pixels stored: a few ms. The
+// rest of the work is counted as so many pixels.
 #ifndef PAUSE_PIXELS // the fuzzers have small displays
 #define PAUSE_PIXELS (1ul << 20)
 #endif
-#define SPAN_COST 32u
+#define STEP_COST 4u // a layer, a column or an uncovered piece gone through
+#define ROW_COST 64u
+#define STRETCHED_COST 4u // for each pixel
 
 #ifndef WS_WORK
 #define WS_WORK(n) ((void)(n))
@@ -121,6 +123,24 @@ bool ws_layer_draws(const struct ws_layer *layer)
            !ws_rect_empty(layer->bounds);
 }
 
+uint64_t ws_layer_cost(const struct ws_layer *layer, struct ws_rect display, uint32_t scale)
+{
+    struct ws_rect part = ws_rect_intersect(layer->bounds, display);
+    if (!ws_layer_draws(layer) || ws_rect_empty(part))
+        return 0;
+    const struct ws_image *image = &layer->image;
+    uint64_t width = (uint64_t)part.width * scale;
+    uint64_t height = (uint64_t)part.height * scale;
+    uint64_t drawn_width = (uint64_t)layer->bounds.width * scale;
+    uint64_t drawn_height = (uint64_t)layer->bounds.height * scale;
+    uint64_t rows = (height * image->height + drawn_height - 1) / drawn_height;
+    uint64_t lines = 1 + (width * image->width + drawn_width - 1) / drawn_width / 16;
+    rows = rows < height ? rows : height;
+    lines = lines < width ? lines : width;
+    uint64_t each = image->width == drawn_width ? 1 : 2;
+    return height * (32 + each * width) + rows * (224 + 16 * lines);
+}
+
 static bool layer_covers(const struct ws_layer *layer)
 {
     return layer->opaque && alpha_byte(layer->alpha) == 255;
@@ -193,10 +213,20 @@ static enum ws_status plan_add(struct plan *plan, struct piece piece)
     return WS_OK;
 }
 
+static void progress_add(struct progress *progress, uint64_t pixels)
+{
+    progress->pixels += pixels;
+    if (progress->pause == NULL || progress->pixels < PAUSE_PIXELS)
+        return;
+    progress->pixels = 0;
+    progress->pause->call(progress->pause->context);
+}
+
 // Lists the visible parts of the layers inside `clip`, front to back. `uncovered` is
 // working space, kept by the caller so that its memory serves every damage rectangle.
 static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, struct ws_rect clip,
-                                size_t damage, const struct ws_layer *layers, size_t count)
+                                size_t damage, const struct ws_layer *layers, size_t count,
+                                struct progress *progress)
 {
     size_t start = plan->count;
     ws_region_clear(uncovered);
@@ -206,6 +236,7 @@ static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, 
         if (!ws_layer_draws(layer) || ws_rect_empty(ws_rect_intersect(clip, layer->bounds)))
             continue;
         plan->compared += uncovered->count;
+        progress_add(progress, (uint64_t)uncovered->count * STEP_COST);
         plan->too_much = uncovered->count > UNCOVERED_MAX ||
                          uncovered->count > PIECES_MAX - (plan->count - start) ||
                          plan->compared > COMPARED_MAX;
@@ -526,15 +557,6 @@ static void draw_span(const struct canvas *canvas, struct span span, const struc
     }
 }
 
-static void progress_add(struct progress *progress, uint64_t pixels)
-{
-    progress->pixels += pixels;
-    if (progress->pause == NULL || progress->pixels < PAUSE_PIXELS)
-        return;
-    progress->pixels = 0;
-    progress->pause->call(progress->pause->context);
-}
-
 // Draws the part of a piece that lies in the target rows from `top` up to `bottom`.
 static void draw_piece(const struct canvas *canvas, const struct piece *piece, uint32_t top,
                        uint32_t bottom)
@@ -555,7 +577,10 @@ static void draw_piece(const struct canvas *canvas, const struct piece *piece, u
     uint64_t pixels = (uint64_t)span.width * span.height;
     canvas->stats->pixels_written += pixels;
     canvas->stats->pixels_blended += piece->blend ? pixels : 0;
-    progress_add(canvas->progress, pixels + SPAN_COST);
+    const struct ws_layer *layer = piece->layer == NO_LAYER ? NULL : &canvas->layers[piece->layer];
+    bool stretched = layer != NULL && layer->image.width != (uint64_t)layer->bounds.width * scale;
+    progress_add(canvas->progress,
+                 pixels * (stretched ? STRETCHED_COST : 1) + (uint64_t)span.height * ROW_COST);
 }
 
 // Draws the pieces of one damage rectangle. Those that store go first; they do not
@@ -635,7 +660,7 @@ static enum ws_status draw_swept(const struct canvas *canvas, size_t count,
     if (status != WS_OK)
         return status;
     while (ws_cover_next(&cover)) {
-        progress_add(canvas->progress, (uint64_t)cover.span_count);
+        progress_add(canvas->progress, (uint64_t)cover.steps * STEP_COST);
         for (size_t i = cover.span_count; i-- > 0;) {
             const struct ws_cover_span *span = &cover.spans[i];
             WS_WORK(1);
@@ -677,16 +702,16 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
     if (!arguments_valid(target, display, scale, layers, count, damage))
         return WS_ERR_INVALID;
 
+    struct progress progress = {pause, 0};
     struct plan plan = {.too_much = sweep_requested};
     struct ws_region space = {NULL, 0, 0};
     enum ws_status status = WS_OK;
     for (size_t d = 0; d < damage->count && status == WS_OK && !plan.too_much; d++) {
         struct ws_rect clip = ws_rect_intersect(damage->rects[d], display);
         if (!ws_rect_empty(clip))
-            status = plan_rect(&plan, &space, clip, d, layers, count);
+            status = plan_rect(&plan, &space, clip, d, layers, count, &progress);
     }
 
-    struct progress progress = {pause, 0};
     const struct canvas canvas = {
         .target = target,
         .display = display,

@@ -32,7 +32,7 @@ static void tell(const char *what, double *times, int count, double allowed)
     double median = times[count / 2];
     printf("skylight_joined bench: %-52s median %8.4f ms, worst %8.4f ms (allowed %.1f)\n", what,
            median, times[count - 1], allowed);
-    CHECK(median <= allowed * 10);
+    CHECK(median <= allowed * 3); // a busy machine passes, work without a bound does not
 }
 
 static struct program_surface shared; // one memory for all windows: only their number counts here

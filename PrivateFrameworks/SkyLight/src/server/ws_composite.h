@@ -41,6 +41,16 @@ struct ws_composite_pause {
 // Whether the layer draws anything anywhere.
 bool ws_layer_draws(const struct ws_layer *layer);
 
+// About what it takes to blend the layer's part on the display, in pixels blended from an image
+// of just that size. Not only the pixels count: a narrow part of a large image takes its time
+// in the memory it reads. With W by H the part's pixels:
+//     H * (32 + P * W) + R * (224 + 16 * L)
+// P is 2 when the image is stretched across, else 1. R is how many rows of the image are read,
+// at most H: H * image height / drawn height, rounded up. L is how many cache lines of 16 pixels
+// are read in each, at most W: 1 + (W * image width / drawn width, rounded up) / 16, rounded down.
+// 0 for a layer that draws nothing there.
+uint64_t ws_layer_cost(const struct ws_layer *layer, struct ws_rect display, uint32_t scale);
+
 // Draws the damaged part of one display. `display` is its place in global points and
 // target is exactly display size times `scale` (1..4) pixels. Pixels outside the damage
 // are not touched. Under all layers is `background`, an opaque 0xAARRGGBB. Layers are
@@ -59,7 +69,7 @@ bool ws_layer_draws(const struct ws_layer *layer);
 // the damage, also where it is hidden. So the pixels stored are never more than the damage and
 // what the see-through layers have of it.
 //
-// `pause`, when not NULL, is called about once for a million pixels.
+// `pause`, when not NULL, is called every few ms, also while the drawing is planned.
 //
 // WS_ERR_INVALID, with the target untouched, when a size, row length, scale or alpha is
 // out of range. WS_ERR_NO_MEMORY leaves the target untouched too. `stats` may be NULL.

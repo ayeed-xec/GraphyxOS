@@ -50,9 +50,11 @@ struct ws_server_host {
     // its contents are not known, and `drawn` is empty.
     void (*end_frame)(void *context, uint32_t display, uint64_t vsync_ns,
                       const struct ws_region *drawn);
-    // Called again and again while a frame is drawn, about once for a million pixels, so that an
-    // input does not wait for a frame that takes long. It may call ws_server_input with inputs that
-    // have come, and nothing else of the server. The frame shows what was before them.
+    // Called again and again while a frame is made, also before begin_frame, every few ms, so that
+    // an input does not wait for a frame that takes long. It may call ws_server_input with inputs
+    // that have come, and nothing else of the server: until the frame is done every other call that
+    // changes something does nothing, and returns WS_ERR_INVALID if it returns a status. The frame
+    // shows what was before the inputs.
     void (*during_frame)(void *context);
 };
 
@@ -120,9 +122,10 @@ void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_
 // private to the server and unchanged until all its ops are read (no other thread may see
 // or change that memory), and the server must read the ops to the end and check that the
 // number read equals the commit's count before it applies any of them.
-// One message takes a bounded time, up to a few ms for a COMMIT of WS_WIRE_MAX_OPS, refused or not,
-// but nothing here bounds how many a client sends. So the host takes one message of each client in
-// turn, and between two of them looks for input and for ws_server_wake_time.
+// One message takes a bounded time, up to about 15 ms for a COMMIT that destroys WS_WIRE_MAX_OPS
+// windows, refused or not, and next to nothing more for what other clients have. But nothing here
+// bounds how many a client sends. So the host takes one message of each client in turn, and between
+// two of them looks for input and for ws_server_wake_time.
 #define WS_SERVER_OPEN_REQUESTS_MAX 1024u
 // CREATE_WINDOW past this many by one program in this epoch, over all its connections, is
 // WS_ERR_LIMIT; RESTORE_WINDOW does not count (ADR-403, ADR-591). Both are WS_ERR_LIMIT when the
@@ -156,8 +159,9 @@ bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display);
 uint64_t ws_server_wake_time(const struct ws_server *server);
 
 // Draws every display whose time has come, and tells the clients which of their windows are seen.
-// In one frame the see-through layers of one program, those not opaque and shadows, cover at most
-// WS_SERVER_GLASS_MAX times the display, counted from its front window back. Contents that would go
+// In one frame the see-through layers of one program, those not opaque and shadows, take at most
+// WS_SERVER_GLASS_MAX times what one window of the display's size takes whose surface has as many
+// pixels, as ws_layer_cost counts it, from its front window back. Contents that would go
 // past it are not drawn, nor the window's shadow then; a shadow that would is left out alone
 // (ADR-595). Opaque layers cost at most the display, however they lie (ADR-596). On failure, or
 // without a free buffer, the damage is kept and the display's next refresh is asked for, and the

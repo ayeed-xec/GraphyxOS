@@ -178,6 +178,7 @@ struct ws_server {
     struct ws_op ops[WS_WIRE_MAX_OPS];  // of the commit being read
     ws_window_id gone[WS_WIRE_MAX_OPS]; // the windows it destroyed
     uint64_t layers_built;              // how often, see program.glass
+    bool composing;                     // only inputs may come
 };
 
 // ---- the outbox ----
@@ -528,17 +529,32 @@ static struct client *client_find(const struct ws_server *s, ws_client_id id)
     return ws_table_find(&s->clients, id);
 }
 
-static void visibility_settle(struct ws_server *s)
+#define PAUSE_WINDOWS 4096u // what is done for so many windows takes a few ms
+
+// Lets the host hand on inputs while a frame is made. They change nothing that the frame reads: the
+// cursor's layer is made before.
+static void frame_pause(void *context)
 {
-    ws_scene_update_visibility(s->scene);
+    const struct ws_server *s = context;
+    if (s->host.during_frame != NULL && s->composing)
+        s->host.during_frame(s->host.context);
+}
+
+static enum ws_status visibility_settle(struct ws_server *s)
+{
+    enum ws_status status = ws_scene_update_visibility(s->scene);
+    frame_pause(s);
     ws_window_id id;
     bool visible;
-    while (ws_scene_next_visibility(s->scene, &id, &visible)) {
+    for (size_t i = 1; ws_scene_next_visibility(s->scene, &id, &visible); i++) {
+        if (i % PAUSE_WINDOWS == 0)
+            frame_pause(s);
         struct client *c = client_find(s, ws_scene_find(s->scene, id)->client);
         struct window *window = ws_table_find(&c->windows, id);
         window->visible = visible;
         notice_post(s, c, &window->visibility);
     }
+    return status;
 }
 
 // Hands on what else the scene has to report. True when the main display must be drawn again.
@@ -746,6 +762,8 @@ static void client_free(struct ws_server *s, struct client *c)
 
 enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_client_id *out)
 {
+    if (server->composing)
+        return WS_ERR_INVALID;
     if (server->clients.count >= WS_SERVER_CONNECTIONS_MAX)
         return WS_ERR_LIMIT;
     const struct program *known = ws_table_find(&server->programs, pid);
@@ -787,6 +805,8 @@ static void client_disconnect(struct ws_server *s, struct client *c, uint64_t no
 
 void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_t now)
 {
+    if (server->composing)
+        return;
     struct client *c = client_find(server, client);
     if (c == NULL)
         return;
@@ -1284,6 +1304,8 @@ static bool is_request(uint16_t type)
 enum ws_status ws_server_receive(struct ws_server *server, ws_client_id client, const void *bytes,
                                  size_t length, uint64_t now)
 {
+    if (server->composing)
+        return WS_ERR_INVALID;
     struct client *c = client_find(server, client);
     if (c == NULL || c->gone)
         return WS_ERR_NOT_FOUND;
@@ -1321,6 +1343,8 @@ enum ws_status ws_server_receive(struct ws_server *server, ws_client_id client, 
 
 void ws_server_writable(struct ws_server *server, ws_client_id client)
 {
+    if (server->composing)
+        return;
     struct client *c = client_find(server, client);
     if (c == NULL)
         return;
@@ -1401,6 +1425,8 @@ static void screens_free(struct ws_screen *screens, size_t count)
 enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_display *displays,
                                       size_t count, uint64_t now)
 {
+    if (server->composing)
+        return WS_ERR_INVALID;
     if (count > WS_DISPLAYS_MAX)
         return WS_ERR_LIMIT;
     if (!displays_valid(displays, count))
@@ -1448,7 +1474,8 @@ enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_
     if (!same_main)
         commits_move(server, now);
     scene_settle(server, false, now);
-    visibility_settle(server); // without a display no frame will do it
+    // Without a display no frame will do it, and no memory is needed. Else a frame does it.
+    (void)visibility_settle(server);
     catch_up(server, now);
     flush(server);
     return WS_OK;
@@ -1465,6 +1492,8 @@ static struct ws_screen *screen_find(const struct ws_server *s, uint32_t display
 
 void ws_server_vsync(struct ws_server *server, uint32_t display, uint64_t vsync_ns, uint64_t shown)
 {
+    if (server->composing)
+        return;
     struct ws_screen *screen = screen_find(server, display);
     if (screen == NULL)
         return;
@@ -1498,22 +1527,36 @@ uint64_t ws_server_wake_time(const struct ws_server *server)
 
 _Static_assert(WS_DISPLAYS_MAX <= 16, "window.contents_left_out has a bit for each display");
 
+// What one see-through window of the display's size takes, with a surface of as many pixels.
+static uint64_t screen_cost(const struct ws_screen *screen)
+{
+    uint32_t pixel = 0; // is not looked at
+    const struct ws_display *display = &screen->display;
+    const struct ws_layer layer = {
+        .bounds = display->bounds,
+        .image = {.pixels = &pixel,
+                  .width = (uint32_t)display->bounds.width * display->scale,
+                  .height = (uint32_t)display->bounds.height * display->scale},
+        .alpha = 1.0f};
+    return ws_layer_cost(&layer, display->bounds, display->scale);
+}
+
 // Whether the program has room for these layers in this frame; then they take it.
 static bool glass_take(struct ws_server *s, const struct ws_screen *screen, struct program *program,
                        const struct ws_layer *layers, size_t count)
 {
     const struct ws_rect display = screen->display.bounds;
+    const uint32_t scale = screen->display.scale;
     uint64_t glass = 0;
     for (size_t i = 0; i < count; i++) {
-        struct ws_rect part = ws_rect_intersect(layers[i].bounds, display);
-        if (!ws_rect_empty(part) && !(layers[i].opaque && layers[i].alpha >= 1.0f))
-            glass += (uint64_t)part.width * (uint64_t)part.height;
+        if (!(layers[i].opaque && layers[i].alpha >= 1.0f))
+            glass += ws_layer_cost(&layers[i], display, scale);
     }
     if (program->glass_built != s->layers_built) {
         program->glass_built = s->layers_built;
         program->glass = 0;
     }
-    uint64_t most = (uint64_t)display.width * (uint64_t)display.height * WS_SERVER_GLASS_MAX;
+    uint64_t most = WS_SERVER_GLASS_MAX * screen_cost(screen);
     if (glass > most - program->glass)
         return false;
     program->glass += glass;
@@ -1578,10 +1621,18 @@ static size_t window_layers(struct ws_server *s, size_t display, const struct ws
     return contents + count;
 }
 
-// Front to back into s->layers.
-static enum ws_status layers_build(struct ws_server *s, size_t display, size_t *count)
+static struct ws_layer cursor_layer(struct ws_server *s)
 {
-    const struct ws_screen *screen = &s->screens[display];
+    const struct client *c = client_find(s, s->cursor_client);
+    const struct ws_image arrow = {s->arrow, ARROW_WIDTH, ARROW_HEIGHT, ARROW_WIDTH * 4};
+    bool own = c != NULL && c->cursor.shape == WS_CURSOR_SURFACE;
+    return (struct ws_layer){s->cursor_place, own ? c->cursor_surface->image : arrow, 1.0f, false};
+}
+
+// Front to back into s->layers.
+static enum ws_status layers_build(struct ws_server *s, size_t display,
+                                   const struct ws_layer *cursor, size_t *count)
+{
     s->layers_built++;
     view_refresh(s);
     size_t most = 1 + s->view_count * (1 + WS_SHADOW_LAYERS);
@@ -1593,23 +1644,15 @@ static enum ws_status layers_build(struct ws_server *s, size_t display, size_t *
         s->layer_capacity = most;
     }
     size_t n = 0;
-    if (!ws_rect_empty(ws_rect_intersect(s->cursor_place, screen->display.bounds))) {
-        const struct client *c = client_find(s, s->cursor_client);
-        struct ws_image arrow = {s->arrow, ARROW_WIDTH, ARROW_HEIGHT, ARROW_WIDTH * 4};
-        bool own = c != NULL && c->cursor.shape == WS_CURSOR_SURFACE;
-        s->layers[n++] =
-            (struct ws_layer){s->cursor_place, own ? c->cursor_surface->image : arrow, 1.0f, false};
-    }
-    for (size_t i = 0; i < s->view_count; i++)
+    if (!ws_rect_empty(ws_rect_intersect(cursor->bounds, s->screens[display].display.bounds)))
+        s->layers[n++] = *cursor;
+    for (size_t i = 0; i < s->view_count; i++) {
         n += window_layers(s, display, s->front[i], &s->layers[n]);
+        if (i % PAUSE_WINDOWS == PAUSE_WINDOWS - 1)
+            frame_pause(s);
+    }
     *count = n;
     return WS_OK;
-}
-
-static void frame_pause(void *context)
-{
-    const struct ws_server *s = context;
-    s->host.during_frame(s->host.context);
 }
 
 static enum ws_status screen_compose(struct ws_server *s, size_t display, uint64_t now)
@@ -1618,9 +1661,15 @@ static enum ws_status screen_compose(struct ws_server *s, size_t display, uint64
     uint64_t frame = ws_screen_frame_due(screen, now);
     if (frame == 0)
         return WS_OK;
-    visibility_settle(s);
+    const struct ws_layer cursor = cursor_layer(s); // before an input moves it
+    // Without memory the frame is made later. One made without knowing what is covered would leave
+    // out what a program has room for.
+    enum ws_status status = visibility_settle(s);
     size_t count = 0;
-    enum ws_status status = layers_build(s, display, &count);
+    if (status == WS_OK) {
+        frame_pause(s);
+        status = layers_build(s, display, &cursor, &count);
+    }
     struct ws_image target = {0};
     uint32_t age = 0;
     uint32_t id = screen->display.id;
@@ -1630,6 +1679,7 @@ static enum ws_status screen_compose(struct ws_server *s, size_t display, uint64
     }
     const struct ws_region *redraw = ws_screen_redraw(screen, age);
     const struct ws_composite_pause pause = {frame_pause, s};
+    frame_pause(s);
     status = ws_composite(&target, screen->display.bounds, screen->display.scale, s->layers, count,
                           redraw, s->config.background, NULL,
                           s->host.during_frame == NULL ? NULL : &pause);
@@ -1650,7 +1700,10 @@ static enum ws_status screen_compose(struct ws_server *s, size_t display, uint64
 
 enum ws_status ws_server_compose(struct ws_server *server, uint64_t now)
 {
+    if (server->composing)
+        return WS_ERR_INVALID;
     enum ws_status first = WS_OK;
+    server->composing = true;
     catch_up(server, now);
     for (size_t i = 0; i < server->screen_count; i++) {
         enum ws_status status = screen_compose(server, i, now);
@@ -1658,6 +1711,7 @@ enum ws_status ws_server_compose(struct ws_server *server, uint64_t now)
             first = status;
     }
     flush(server);
+    server->composing = false;
     return first;
 }
 
@@ -1708,7 +1762,7 @@ struct ws_server *ws_server_create(const struct ws_server_config *config,
 
 void ws_server_destroy(struct ws_server *server)
 {
-    if (server == NULL)
+    if (server == NULL || server->composing)
         return;
     while (server->clients.count > 0)
         client_free(server, server->clients.items[server->clients.count - 1]);
