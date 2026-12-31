@@ -324,7 +324,7 @@ static void test_six(void)
     int fd;
 
     if (!has_six()) {
-        printf("launchd_sockets: no IPv6 here, its tests are skipped\n");
+        printf("launchd_sockets: PARTIAL SKIP ipv6: this machine has no IPv6\n");
         CHECK(make(uid, &entry) < 0);
         return;
     }
@@ -530,7 +530,7 @@ static void test_account(void)
     int fd;
 
     if (geteuid() != 0) {
-        printf("launchd_sockets: not root, the tests of accounts are skipped\n");
+        printf("launchd_sockets: PARTIAL SKIP accounts: other owners need root (SUITE_SUDO=1)\n");
         return;
     }
     theirs = new_directory("theirs", NOBODY, 0755);

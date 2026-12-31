@@ -295,9 +295,11 @@ static size_t nchildren;
 
 static int real_start(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid)
 {
-    int error = helper_start(KQ, &mem, name, uid, channel, pid);
+    /* Only root can become somebody else; program_check.c has the tests of that. */
+    int error = helper_start(KQ, &mem, name, geteuid(), channel, pid);
 
     (void)ctx;
+    CHECK_INT(uid, 0);
     if (error == 0 && nchildren < 64) {
         children[nchildren++] = *pid;
     }

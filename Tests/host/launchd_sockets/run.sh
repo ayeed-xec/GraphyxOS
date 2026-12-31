@@ -7,6 +7,8 @@
 # all of them together, and launch_activate_socket of libxpc. Built into a fresh directory
 # under .scratch/launchd_sockets/, once with AddressSanitizer and
 # UndefinedBehaviorSanitizer and once optimised without them.
+#
+# Sockets of other accounts need root. SUITE_SUDO=1 takes it with sudo, as CI does.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -38,6 +40,11 @@ mkdir -p "$dir/include/servers"
 cp "$root/Manifests/Libc/include/servers/bootstrap.h" "$dir/include/servers/"
 cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
 
+as_root=()
+if [ "$(id -u)" -ne 0 ] && [ "${SUITE_SUDO:-0}" = 1 ]; then
+	as_root=(sudo -n)
+fi
+
 check()
 {
 	local name=$1 place
@@ -52,8 +59,9 @@ check()
 		"$here/message_check.c" "$src/map.c"
 	"$dir/messages-$name"
 	# A path of a socket has 103 bytes, and another account must get to it.
-	place=$(mktemp -d "${TMPDIR:-/tmp}/sockets.XXXXXX")
-	"$dir/check-$name" "$dir/$name/launchd_sockets" "$place"
+	place=$(${as_root[@]+"${as_root[@]}"} mktemp -d "${TMPDIR:-/tmp}/sockets.XXXXXX")
+	${as_root[@]+"${as_root[@]}"} env ASAN_OPTIONS="$ASAN_OPTIONS" UBSAN_OPTIONS="$UBSAN_OPTIONS" \
+		"$dir/check-$name" "$dir/$name/launchd_sockets" "$place"
 	"$cc" "${warnings[@]}" "$@" -I"$here/libxpc" -I"$here" \
 		-I"$root/Tests/host/libxpc_behaviour/include" -I"$dir/include" -I"$xpc/src" \
 		-I"$xpc/include" -Dmalloc=test_malloc -c -o "$dir/launch-$name.o" "$xpc/src/launch.c"
