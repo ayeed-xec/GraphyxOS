@@ -1053,17 +1053,25 @@ IOReturn VirtIOGPUFramebuffer::setInterruptState(void *interrupt, UInt32 state)
 
 /* Swapping buffers (ADR-616). */
 
+/* Whoever swaps sees and decides what is on the screen. Being root is not enough. */
+static bool may_swap(task_t task)
+{
+    OSObject *entitlement = IOUserClient::copyClientEntitlement(task, kIOFBSwapEntitlement);
+    const bool may = entitlement == kOSBooleanTrue;
+
+    OSSafeReleaseNULL(entitlement);
+    return may;
+}
+
 IOReturn VirtIOGPUFramebuffer::newUserClient(task_t task, void *security, UInt32 type,
                                              OSDictionary *properties, IOUserClient **client)
 {
     VirtIOGPUSwapClient *connection;
-    IOReturn result;
 
     if (type != kIOFBSwapConnectType)
         return IOService::newUserClient(task, security, type, properties, client);
-    result = IOUserClient::clientHasPrivilege(security, kIOClientPrivilegeAdministrator);
-    if (result != kIOReturnSuccess)
-        return result;
+    if (!may_swap(task))
+        return kIOReturnNotPrivileged;
     if (isInactive())
         return kIOReturnNoDevice;
     connection = OSTypeAlloc(VirtIOGPUSwapClient);

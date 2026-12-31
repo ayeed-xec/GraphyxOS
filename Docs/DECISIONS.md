@@ -9177,9 +9177,12 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
 - IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
   framebuffer before it changes the mode; one that does not keeps the old memory until its
   connection closes. It never sees memory that is used for something else.
-- One connection at a time, for a process with the right to be an administrator. When it closes
-  or its process dies, the console's buffer is shown again, and a call of it that comes later is
-  refused.
+- One connection at a time, for a process that was signed with `org.graphyx.iographics.swap` as
+  true (`kIOFBSwapEntitlement`). Root without it is refused, and any other value counts as none.
+  The window server runs as `_windowserver` and opens displays that come later, so it is no
+  administrator then; and what is on the screen is no more root's than a program's private windows.
+  When the connection closes or its process dies, the console's buffer is shown again, and a call of
+  it that comes later is refused.
 - A frame with more rectangles than the device's queue takes is sent as one around them all.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
   server connection instead.

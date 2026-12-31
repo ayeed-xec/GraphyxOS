@@ -63,6 +63,7 @@ typedef void *task_t;
 #define kIOReturnBusy ((int)0xe00002d5)
 #define kIOReturnOffline ((int)0xe00002d7)
 #define kIOReturnNotOpen ((int)0xe00002cd)
+#define kIOReturnNotPrivileged ((int)0xe00002c1)
 #define kIOReturnNotReady ((int)0xe00002d8)
 #define kIOReturnAborted ((int)0xe00002eb)
 #define kIOReturnUnsupportedMode ((int)0xe00002e6)
@@ -143,8 +144,7 @@ template <class C, class R, class... A, R (C::*F)(A...)> R Member<F>::call(OSObj
 
 class OSDictionary : public OSObject {};
 class OSBoolean : public OSObject {};
-#define kOSBooleanTrue ((OSBoolean *)NULL)
-#define kOSBooleanFalse ((OSBoolean *)NULL)
+extern OSBoolean *const kOSBooleanTrue, *const kOSBooleanFalse;
 class OSSymbol : public OSObject {};
 class OSData : public OSObject {
   public:
@@ -484,6 +484,8 @@ extern IOReturn answered;
 class IOUserClient : public IOService {
   public:
     static IOReturn clientHasPrivilege(void *, const char *) { return kIOReturnSuccess; }
+    /* What the task has been signed with, for the caller to release. NULL: not that key. */
+    static OSObject *copyClientEntitlement(task_t, const char *key);
     virtual bool initWithTask(task_t, void *, UInt32, OSDictionary *) { return may() && init(); }
     virtual IOReturn clientClose() { return kIOReturnSuccess; }
     virtual IOReturn clientMemoryForType(UInt32, IOOptionBits *, IOMemoryDescriptor **)
