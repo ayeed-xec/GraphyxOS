@@ -1314,7 +1314,8 @@ lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter
 `NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
 type underneath); the queue is a plain Foundation class, not a toll-free bridge.
 `NSMethodSignature` is in `Frameworks/Foundation/src/NSMethodSignature.m`, compared against
-Apple in `Tests/host/foundation_signature` (270 cases, 0 failed on macOS 26.3 arm64).
+Apple in `Tests/host/foundation_signature` (451 cases over signatures, invocation and
+forwarding, 0 failed on macOS 26.3 arm64).
 Measured and matched (R66 and the follow-up probe): `signatureWithObjCTypes:` returns nil
 for NULL and ""; the same type string returns the same instance; offsets between types
 (`16`, `+0`) are skipped and are not part of the stored type, so `v@:` equals `v16@0:8`
@@ -1338,7 +1339,9 @@ register by reference, a homogeneous float aggregate of 1 to 4 same-type `f`/`d`
 takes that many vector registers, arrays take none, empty and bitfield-only structs take a
 zero-size vector slot at 80 + 16·fpr and no register, and spilled arguments are stacked from
 224 with natural alignment capped at 16 bytes, advancing by the memory size, rounded up to
-8. `debugDescription` reproduces macOS's frame, memory, flags and modifiers lines: register
+8. Once an argument spills from a register bank (integer or vector) that bank closes for
+the arguments after it while the other bank stays open, as the compiler lays them out; a
+top-level union error reports the offset digits in front of the `(` Apple includes. `debugDescription` reproduces macOS's frame, memory, flags and modifiers lines: register
 offsets 0, 8, ...; vector offsets 80, 96, ...; a struct on the stack or in integer registers
 prints its fields at its own offset plus the field offset with adjust 0; a homogeneous
 aggregate in vector registers prints each member at a 16-byte slot (size 16, adjust = size
@@ -1354,6 +1357,40 @@ registers run past the eighth still take vector slots past the end of the save a
 (`v@:dddddd{a=ddd}` ends at 176 + 48 with frame size 224); we place it on the stack per
 AAPCS64 (frame 248), because a real callee reads the stack copy. `_typeString` and other
 private methods are not provided.
-Open in F2: `NSInvocation` and message forwarding, `NSProxy`, `NSProtocolChecker`,
-key-value coding, key-value observing with shared observers, `NSUndoManager`.
+`NSInvocation` is in `Frameworks/Foundation/src/NSInvocation.m`, its arm64 call and return
+trampoline in `NSInvocationTrampoline.c` and the forwarding half in `NSForwarding.m`
+(`+methodSignatureForSelector:`, `+instanceMethodSignatureForSelector:`,
+`-forwardingTargetForSelector:`, `-forwardInvocation:`, `-doesNotRecognizeSelector:` and
+the process-wide forward handler installed with `objc_setForwardHandler`); the header is
+`NSInvocation.h`. Measured and matched on macOS 26.3 arm64: `invocationWithMethodSignature:`
+returns nil for nil and raises `NSInvalidArgumentException` from the private frame initializer;
+`alloc`/`init` is nil; `methodSignature` is the same object; arguments and the return value
+live in the call frame after `invoke` so a callee may change them for the caller; returns
+are read from the saved registers (vectors at 80 + 16·index) or the indirect buffer;
+`getReturnValue:` before `invoke` gives zeros for scalar and struct returns and traps
+(SIGTRAP) for a void return as macOS does; `retainArguments` retains object, block and
+copied C-string arguments whether it is called before or after `setArgument:`, can be called
+again, and retains an object return value when called after `invoke`; the target is not
+retained by `setTarget:` (`argumentsRetained` stays NO); `invokeUsingIMP:` with a nil target
+passes nil as the receiver and a NULL implementation ends the process (SIGSEGV) as on macOS;
+`description` is `<NSInvocation: 0x…>` and `debugDescription` lists `return value`, `target`,
+`selector` and one `argument N` line per argument with the same layout; `copy` returns the
+same object. Forwarding follows the measured order: the runtime resolves with
+`+resolveInstanceMethod:`, then `forwardingTargetForSelector:`, then
+`methodSignatureForSelector:` (which resolves again through `class_getInstanceMethod`), then
+`forwardInvocation:` and finally `doesNotRecognizeSelector:`; the invocation handed to
+`forwardInvocation:` has target self, `argumentsRetained` NO and `numberOfArguments` from the
+signature; `forwardingTargetForSelector:` returning another object skips the signature and
+invocation steps; `resolveInstanceMethod:` adding a method answers the first send,
+`resolveClassMethod:` covers class objects, and `respondsToSelector:` and
+`methodSignatureForSelector:` both trigger resolution; unrecognized selectors name the
+receiver's class (subclass included) or the class object. The signature closes a register
+bank after an argument spills from it, so stacked aggregates that follow a spilled struct
+land at the ABI offsets (`takeStructs:` with eight aggregates). Differences from macOS 26.3
+(deliberate): `invoke` on an invocation whose selector is NULL raises
+`NSInvalidArgumentException` with the `(null selector)` message instead of crashing, and
+`getReturnValue:` before `invoke` on an indirect struct return gives zeros instead of
+crashing (the suite skips that case on macOS and checks the nil selector under `OURS`).
+Open in F2: `NSProxy` and `NSProtocolChecker`, key-value coding, key-value observing with
+shared observers, `NSUndoManager`.
 

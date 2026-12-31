@@ -20,6 +20,7 @@
 #include <Foundation/NSGeometry.h>
 #include <Foundation/NSIndexPath.h>
 #include <Foundation/NSIndexSet.h>
+#include <Foundation/NSInvocation.h>
 #include <Foundation/NSKeyValueCoding.h>
 #include <Foundation/NSMethodSignature.h>
 #include <Foundation/NSNotification.h>

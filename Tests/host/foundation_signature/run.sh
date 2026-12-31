@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
-# Runs the NSMethodSignature cases against Apple's Foundation and against our
-# NSMethodSignature.m built under another class name, and compares both outputs.
+# Runs the NSMethodSignature, NSInvocation and forwarding cases against Apple's
+# Foundation and against our NSMethodSignature.m, NSInvocation.m, NSInvocationTrampoline.c
+# and NSForwarding.m built under other class names, and compares both outputs.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -13,11 +14,16 @@ compiler=$(xcrun --find clang)
 SDKROOT=$(xcrun --show-sdk-path)
 export SDKROOT
 common=(-arch "$(uname -m)" -O1 -w -fobjc-arc -fblocks -fobjc-exceptions -fexceptions -framework Foundation)
+ours=("${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" -Wno-objc-designated-initializers
+    -Wno-objc-protocol-method-implementation)
 
 "$compiler" "${common[@]}" "$here/checks.m" -o "$out/apple"
-"$compiler" "${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" \
-    -Wno-objc-designated-initializers -c "$root/Frameworks/Foundation/src/NSMethodSignature.m" -o "$out/ours.o"
-"$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" "$out/ours.o" -o "$out/ours"
+"$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSMethodSignature.m" -o "$out/signature.o"
+"$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSInvocation.m" -o "$out/invocation.o"
+"$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSForwarding.m" -o "$out/forwarding.o"
+"$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/NSInvocationTrampoline.c" -o "$out/trampoline.o"
+"$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" \
+    "$out/signature.o" "$out/invocation.o" "$out/forwarding.o" "$out/trampoline.o" -o "$out/ours"
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"

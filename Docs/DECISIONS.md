@@ -9991,3 +9991,51 @@ length under `OURS`. Each placement is also exposed as `struct ns_sig_arg` throu
 *Alternatives considered.* Reusing `TypeEncoding.c` for layout (it accepts unions and
 rejects bitfields inside structs, while macOS does the opposite in this API, and it does
 not produce the normalised text or the error text).
+
+### ADR-717 — Foundation: NSInvocation calls through a register trampoline, and forwarding is a Foundation-installed handler
+
+**Accepted (December 2026).**
+
+- `NSInvocation` (`Frameworks/Foundation/src/NSInvocation.m`) stores every argument and the
+  return value in one call frame laid out by `NSMethodSignature`'s `struct ns_sig_arg`
+  places (integers 0..64, vectors 80 + 16·n, stack from 224). `NSInvocationInvokeFrame` in
+  `NSInvocationTrampoline.c` loads the eight integer and eight vector registers from that
+  frame, calls the IMP with the stack arguments already in place, and saves x0–x1 and
+  q0–q3 back as the return value; indirect (by-reference) returns use a separate buffer.
+  Because the frame is the caller's storage, a callee that changes an argument or the
+  return value changes what the caller reads afterwards, as on macOS.
+- Argument classes, the frame length and the return placement all come from the signature,
+  so the trampoline has no per-type code. Structs up to 16 bytes that are not homogeneous
+  floats use integer registers (measured: `{long, double}` is passed and returned in two
+  integer registers), and a spilled argument closes its own register bank for the rest of
+  the argument list while the other bank stays open — now also applied inside
+  `NSMethodSignature`'s placement, which fixed stacked aggregates after `takeStructs:`'s
+  spilled `TwoLongs` and the offset digits Apple includes in the top-level union error.
+- Behaviour measured against macOS 26.3 and reproduced: `retainArguments` (before or after
+  `setArgument:`, idempotent, copies C strings, retains blocks and object arguments, and
+  retains an object return value when called after `invoke`); the target is not retained;
+  `getReturnValue:` before `invoke` returns zeros, and traps (SIGTRAP) for a void return as
+  macOS does; `invokeUsingIMP:` with a nil target passes nil; `description` and
+  `debugDescription` text; `copy` returning the same object.
+- Forwarding (`Frameworks/Foundation/src/NSForwarding.m`) installs the process-wide forward
+  handler with `objc_setForwardHandler` in `+load`, builds the invocation on the caller's
+  frame with target self and `argumentsRetained` NO, and runs the measured sequence
+  `forwardingTargetForSelector:` → `methodSignatureForSelector:` → `forwardInvocation:` →
+  `doesNotRecognizeSelector:`. `methodSignatureForSelector:` relies on the runtime's
+  `class_getInstanceMethod`/`class_getClassMethod` to call `+resolveInstanceMethod:` /
+  `+resolveClassMethod:` once; calling resolve explicitly as well tripled those calls in
+  the probe log.
+- Deliberate differences: `invoke` with a NULL selector raises
+  `NSInvalidArgumentException` naming the null selector (macOS dies with a signal), and
+  `getReturnValue:` before `invoke` on an indirect struct return gives zeros (macOS dies
+  with a signal; the suite skips it on macOS).
+
+*Consequences.* `Tests/host/foundation_signature` now runs 451 cases (signature, invocation
+and forwarding) against Apple's Foundation in one process, each invocation case in a forked
+child so the runtime's method cache starts clean like the probe; 0 failed on macOS 26.3
+arm64. Not verified: the GRAPHYX build (not built here) and x86_64 (no trampoline).
+
+*Alternatives considered.* Writing the call in C with a switch per type instead of a frame:
+rejected because the callee may change arguments in place and by-reference structs need a
+shared buffer. Letting libffi do the call: rejected because the project has no libffi and
+the signature already knows every placement.

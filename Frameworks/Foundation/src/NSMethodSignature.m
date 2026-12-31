@@ -821,7 +821,11 @@ static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_lev
         }
         if (depth != 0)
             raise_size_malformed(ps->p, "union");
-        raise_top_unsupported(ps->p, '(');
+        /* Apple reports the offset digits that precede the union, as part of the spec. */
+        const char *at = ps->p;
+        while (at > ps->whole && at[-1] >= '0' && at[-1] <= '9')
+            at--;
+        raise_top_unsupported(at, '(');
     }
     ps->p++;
     if (!scalar_lookup(character, out)) {
@@ -963,6 +967,7 @@ static struct ns_sig_place place_argument(const struct sig_type *type, int *gpr,
             place.offset = SIG_STACK_BASE + (long)*stack;
             place.size = 8;
             *stack += 8;
+            *gpr = 8;
         }
         place.indirect = true;
         return place;
@@ -970,8 +975,7 @@ static struct ns_sig_place place_argument(const struct sig_type *type, int *gpr,
     if (type->kind == SIG_FPR) {
         /* Floating scalars and homogeneous float aggregates, unless the eight vector
            registers cannot hold them all; then the value goes on the stack in memory order
-           (AAPCS64; macOS allows one aggregate past the eighth register, which a callee
-           built to the ABI never reads). */
+           and the vector bank closes for later arguments (AAPCS64). */
         if (*fpr + type->regs <= 8) {
             place.slot = NS_SIG_SLOT_FPR;
             place.offset = 80 + (long)*fpr * 16;
@@ -981,10 +985,12 @@ static struct ns_sig_place place_argument(const struct sig_type *type, int *gpr,
         }
         else {
             place = place_stack(type, stack);
+            *fpr = 8;
         }
         return place;
     }
-    /* Integer class: scalars, pointers and non-homogeneous structs. */
+    /* Integer class: scalars, pointers and non-homogeneous structs. Once one of these goes
+       to the stack the integer register bank closes; the vector bank stays open. */
     if (type->regs > 0 && *gpr + type->regs <= 8) {
         place.slot = NS_SIG_SLOT_GPR;
         place.offset = (long)*gpr * 8;
@@ -994,6 +1000,7 @@ static struct ns_sig_place place_argument(const struct sig_type *type, int *gpr,
     }
     else {
         place = place_stack(type, stack);
+        *gpr = 8;
     }
     return place;
 }
