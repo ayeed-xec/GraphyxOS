@@ -25,7 +25,7 @@
 #define MAX_PORTS 40
 #define DEFAULT_QLIMIT 5u
 
-enum { RECEIVE = 1, SEND = 2, SEND_ONCE = 4, DEAD = 8 };
+enum { RECEIVE = 1, SEND = 2, SEND_ONCE = 4, DEAD = 8, SET = 16 };
 
 struct kmsg;
 
@@ -39,6 +39,8 @@ struct port {
     struct kmsg *head;
     struct kmsg *tail;
     struct port *no_senders;
+    /* The set it is in, in the task that has the receive right. */
+    mach_port_t set;
 };
 
 struct right {
@@ -452,15 +454,35 @@ void model_quiesce(bool quiet)
     }
 }
 
+/* Called with the lock held. */
+static void set_destroy(int task, mach_port_t set)
+{
+    for (mach_port_t name = 1; name < MAX_NAMES; name++) {
+        struct entry *entry = &tasks[task].names[name];
+
+        if ((entry->type & RECEIVE) != 0 && entry->port->set == set) {
+            entry->port->set = MACH_PORT_NULL;
+        }
+    }
+    entry_clear(&tasks[task].names[set]);
+}
+
 void task_kill(int task)
 {
     pthread_mutex_lock(&big);
     for (mach_port_t name = 1; name < MAX_NAMES; name++) {
         struct entry *entry = &tasks[task].names[name];
 
+        if (entry->type == SET) {
+            set_destroy(task, name);
+        }
         if ((entry->type & RECEIVE) != 0) {
             drop_receive(entry);
         }
+    }
+    for (mach_port_t name = 1; name < MAX_NAMES; name++) {
+        struct entry *entry = &tasks[task].names[name];
+
         if ((entry->type & (SEND | DEAD)) != 0) {
             (void)drop_send(entry, entry->refs);
         }
@@ -507,6 +529,7 @@ mach_port_t task_move_receive(int from, mach_port_t name, int to)
         right.port = entry->port;
         right.type = MACH_MSG_TYPE_PORT_RECEIVE;
         entry->port->refs++;
+        entry->port->set = MACH_PORT_NULL;
         entry->type &= ~(unsigned)RECEIVE;
         if (entry->type == 0) {
             port_unref(entry->port);
@@ -554,6 +577,13 @@ kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach
     struct port *port;
 
     (void)task;
+    if (right == MACH_PORT_RIGHT_PORT_SET) {
+        pthread_mutex_lock(&big);
+        *name = new_name(current);
+        tasks[current].names[*name].type = SET;
+        pthread_mutex_unlock(&big);
+        return KERN_SUCCESS;
+    }
     if (right != MACH_PORT_RIGHT_RECEIVE) {
         return KERN_INVALID_VALUE;
     }
@@ -571,6 +601,39 @@ kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach
     tasks[current].names[*name].port = port;
     pthread_mutex_unlock(&big);
     return KERN_SUCCESS;
+}
+
+kern_return_t mach_port_insert_member(mach_port_t task, mach_port_t name, mach_port_t set)
+{
+    struct entry *member;
+    struct entry *entry;
+    kern_return_t kr = KERN_INVALID_RIGHT;
+
+    (void)task;
+    pthread_mutex_lock(&big);
+    member = lookup(current, name);
+    entry = lookup(current, set);
+    if (member != NULL && (member->type & RECEIVE) != 0 && entry != NULL && entry->type == SET) {
+        member->port->set = set;
+        kr = KERN_SUCCESS;
+    }
+    pthread_mutex_unlock(&big);
+    return kr;
+}
+
+/* A member of the set that has a message, or NULL: the one named last, as a set
+ * promises no order and a notification port comes after the service's. */
+static struct entry *set_ready(int task, mach_port_t set, mach_port_t *member)
+{
+    for (mach_port_t name = MAX_NAMES - 1; name > 0; name--) {
+        struct entry *entry = &tasks[task].names[name];
+
+        if ((entry->type & RECEIVE) != 0 && entry->port->set == set && entry->port->head != NULL) {
+            *member = name;
+            return entry;
+        }
+    }
+    return NULL;
 }
 
 static _Thread_local mach_port_t reply_ports[MAX_TASKS];
@@ -622,6 +685,14 @@ kern_return_t mach_port_mod_refs(mach_port_t task, mach_port_t name, mach_port_r
     if (entry == NULL) {
         kr = KERN_INVALID_NAME;
     }
+    else if (right == MACH_PORT_RIGHT_PORT_SET) {
+        if (entry->type != SET || delta != -1) {
+            kr = KERN_INVALID_RIGHT;
+        }
+        else {
+            set_destroy(current, name);
+        }
+    }
     else if (right == MACH_PORT_RIGHT_RECEIVE) {
         if ((entry->type & RECEIVE) == 0 || delta != -1) {
             kr = KERN_INVALID_RIGHT;
@@ -668,6 +739,24 @@ kern_return_t mach_port_deallocate(mach_port_t task, mach_port_t name)
     }
     pthread_mutex_unlock(&big);
     return kr;
+}
+
+kern_return_t mach_port_type(mach_port_t task, mach_port_t name, mach_port_type_t *type)
+{
+    struct entry *entry;
+
+    (void)task;
+    pthread_mutex_lock(&big);
+    entry = lookup(current, name);
+    *type = 0;
+    if (entry != NULL) {
+        *type |= (entry->type & SEND) != 0 ? MACH_PORT_TYPE_SEND : 0;
+        *type |= (entry->type & RECEIVE) != 0 ? MACH_PORT_TYPE_RECEIVE : 0;
+        *type |= (entry->type & SEND_ONCE) != 0 ? MACH_PORT_TYPE_SEND_ONCE : 0;
+        *type |= (entry->type & DEAD) != 0 ? MACH_PORT_TYPE_DEAD_NAME : 0;
+    }
+    pthread_mutex_unlock(&big);
+    return entry != NULL ? KERN_SUCCESS : KERN_INVALID_NAME;
 }
 
 kern_return_t mach_port_destroy(mach_port_t task, mach_port_t name)
@@ -875,6 +964,17 @@ static mach_msg_return_t receive_message(mach_msg_header_t *header, mach_msg_opt
 
     for (;;) {
         entry = lookup(current, name);
+        if (entry != NULL && entry->type == SET) {
+            entry = set_ready(current, name, &name);
+            if (entry != NULL) {
+                port = entry->port;
+                break;
+            }
+            if (!wait_change(deadline)) {
+                return MACH_RCV_TIMED_OUT;
+            }
+            continue;
+        }
         if (entry == NULL || (entry->type & RECEIVE) == 0) {
             return MACH_RCV_INVALID_NAME;
         }

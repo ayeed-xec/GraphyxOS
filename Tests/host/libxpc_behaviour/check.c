@@ -8,6 +8,7 @@
  * ends by checking that no port name, queue or block is left.
  */
 
+#include "check.h"
 #include "message.h"
 #include "model.h"
 
@@ -30,12 +31,31 @@ void xpc_atfork_child(void);
 
 static int failures;
 
-static void check(bool ok, const char *what)
+void check(bool ok, const char *what)
 {
     if (!ok) {
         failures++;
         printf("  FAIL: %s\n", what);
     }
+}
+
+bool well_in_child(void (*part)(void))
+{
+    int status = 0;
+    pid_t child;
+
+    fflush(stdout);
+    child = fork();
+    if (child == 0) {
+        alarm(10);
+        failures = 0;
+        part();
+        fflush(stdout);
+        _exit(failures == 0 ? 0 : 1);
+    }
+    while (waitpid(child, &status, 0) < 0) {
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 static double now(void)
@@ -979,13 +999,13 @@ static void test_load(void)
 }
 
 /* A process serving `name`: `answer`s requests, records the rest. */
-static struct service *named_start(const char *name, uint32_t pid)
+static struct service *named_start_in(int task, const char *name)
 {
     struct service *service = calloc(1, sizeof(*service));
     struct box *peers = box_create();
     struct box *messages = box_create();
 
-    service->task = task_create(pid, 0, 0);
+    service->task = task;
     service->peers = peers;
     service->messages = messages;
     task_enter(service->task);
@@ -1008,6 +1028,11 @@ static struct service *named_start(const char *name, uint32_t pid)
     return service;
 }
 
+static struct service *named_start(const char *name, uint32_t pid)
+{
+    return named_start_in(task_create(pid, 0, 0), name);
+}
+
 /* The process stops, and launchd has the port again with what is queued in it.
  * Its other rights go in named_die(). */
 static void named_stop(struct service *service, const char *name)
@@ -1022,17 +1047,22 @@ static void named_stop(struct service *service, const char *name)
     port = state->port;
     pthread_mutex_unlock(&state->lock);
     task_stop(service->task);
-    launchd_reclaim(name, port);
+    launchd_reclaim(service->task, name, port);
 }
 
-static void named_die(struct service *service, const char *name)
+static void named_finish(struct service *service)
 {
-    named_stop(service, name);
     task_kill(service->task);
     task_enter(service->task);
     xpc_connection_cancel(service->listener);
     xpc_release(service->listener);
     free(service);
+}
+
+static void named_die(struct service *service, const char *name)
+{
+    named_stop(service, name);
+    named_finish(service);
 }
 
 static xpc_connection_t named_client(const char *name, int task, uint64_t flags, struct box *events)
@@ -1509,6 +1539,658 @@ static void test_sandboxed(void)
     check(!sandboxed_with("<plist><array><true/></array></plist>"), "one that makes no sense");
 }
 
+/* A program with a service of its own in its bundle, and launchd. */
+static void make_program(void)
+{
+    make_bundle("App.app/Contents/XPCServices/Echo.xpc", "org.example.echo", "");
+    set_program("App.app");
+    launchd_start();
+}
+
+static xpc_connection_t bundle_client(const char *name, int task, struct box *events)
+{
+    xpc_connection_t client;
+
+    task_enter(task);
+    client = xpc_connection_create(name, NULL);
+    xpc_connection_set_event_handler(client, ^(xpc_object_t event) {
+      box_put(events, event);
+    });
+    xpc_connection_activate(client);
+    return client;
+}
+
+/* The instance launchd starts for the client's message. */
+static struct service *instance_start(int client, const char *name, uint32_t pid)
+{
+    check(eventually(^bool(void) {
+            return launchd_waiting(client, name) > 0;
+          }),
+          "a message waits for the service");
+    return named_start_in(launchd_spawn(client, name, pid), name);
+}
+
+static void ask_later(xpc_connection_t client, int64_t n, bool mute, struct box *replies)
+{
+    xpc_object_t request = dict_with("n", n);
+
+    xpc_dictionary_set_bool(request, "mute", mute);
+    xpc_connection_send_message_with_reply(client, request, NULL, ^(xpc_object_t reply) {
+      box_put(replies, reply);
+    });
+    xpc_release(request);
+}
+
+static bool answered(xpc_object_t reply, int64_t n)
+{
+    return reply != NULL && xpc_get_type(reply) == XPC_TYPE_DICTIONARY &&
+           xpc_dictionary_get_int64(reply, "n") == n;
+}
+
+static void test_bundle_service(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int first = task_create(501, 1501, 20);
+    int second = task_create(502, 1501, 20);
+    struct service *service;
+    struct service *other;
+    xpc_connection_t client;
+    xpc_connection_t beside;
+    xpc_connection_t again;
+    char path[1024];
+
+    make_program();
+    client = bundle_client(name, first, events);
+    snprintf(path, sizeof(path), "%s/App.app/Contents/XPCServices/Echo.xpc", tree());
+    check(launchd_path(first, name) != NULL && strcmp(launchd_path(first, name), path) == 0,
+          "launchd is told where the bundle is");
+    check(strcmp(xpc_connection_get_name(client), name) == 0, "the connection has its name");
+    ask_later(client, 1, false, replies);
+    service = instance_start(first, name, 100);
+    check(answered(box_wait(replies, 0), 1), "the service answers");
+    task_enter(first);
+    check(xpc_connection_get_pid(client) == 100, "the client knows its process");
+
+    beside = bundle_client(name, second, events);
+    ask_later(beside, 2, false, replies);
+    nap();
+    check(box_count(replies) == 1, "another client's message does not reach it");
+    other = instance_start(second, name, 200);
+    check(answered(box_wait(replies, 1), 2), "it has an instance of its own");
+    task_enter(second);
+    check(xpc_connection_get_pid(beside) == 200, "in a process of its own");
+
+    again = bundle_client(name, first, events);
+    check(ask(again, 3) == 3 && xpc_connection_get_pid(again) == 100,
+          "a client's second connection goes to the same instance");
+    check(box_count(events) == 0, "nothing went wrong");
+    client_stop(again, first);
+    client_stop(client, first);
+    client_stop(beside, second);
+    named_die(service, name);
+    named_die(other, name);
+    launchd_stop();
+}
+
+static void test_bundle_or_mach_service(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    xpc_connection_t client;
+
+    make_program();
+    client = named_client(name, task, 0, events);
+    check(box_wait(events, 0) == XPC_ERROR_CONNECTION_INVALID && launchd_look_ups() == 0,
+          "a connection to a Mach service does not look at bundles");
+    client_stop(client, task);
+    launchd_add(name, false);
+    launchd_add("org.example.system", false);
+    service = named_start("org.example.system", 100);
+    client = bundle_client("org.example.system", task, events);
+    check(ask(client, 1) == 1 && launchd_look_ups() == 0,
+          "a name no bundle has is a Mach service's");
+    client_stop(client, task);
+    client = bundle_client(name, task, events);
+    check(launchd_look_ups() == 1 && launchd_path(task, name) != NULL,
+          "a bundle's name is the bundle's, whatever the system has");
+    client_stop(client, task);
+    client = bundle_client("org.example.none", task, events);
+    check(box_wait(events, 1) == XPC_ERROR_CONNECTION_INVALID, "nobody's name is invalid");
+    client_stop(client, task);
+    named_die(service, "org.example.system");
+    launchd_stop();
+}
+
+/* xpcproxy refuses the bundle after the messages were sent. */
+static void test_bundle_refused(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int task = task_create(501, 1501, 20);
+    xpc_object_t plain = dict_with("n", 9);
+    xpc_connection_t client;
+    xpc_connection_t idle;
+    dispatch_queue_t queue = dispatch_queue_create("refuse", NULL);
+    dispatch_block_t work = Block_copy(^{
+      (void)eventually(^bool(void) {
+        return launchd_waiting(task, name) == 4;
+      });
+      launchd_refuse(task, name);
+    });
+
+    make_program();
+    client = bundle_client(name, task, events);
+    idle = bundle_client(name, task, box_create());
+    ask_later(client, 1, false, replies);
+    ask_later(client, 2, false, replies);
+    xpc_connection_send_message(client, plain);
+    xpc_release(plain);
+    dispatch_async_f(queue, work, (dispatch_function_t)(uintptr_t)((void **)work)[2]);
+    {
+        xpc_object_t request = dict_with("n", 3);
+        xpc_object_t reply = xpc_connection_send_message_with_reply_sync(client, request);
+
+        check(reply == XPC_ERROR_CONNECTION_INVALID, "a waiting caller hears that it is invalid");
+        xpc_release(reply);
+        xpc_release(request);
+    }
+    check(box_wait(replies, 0) == XPC_ERROR_CONNECTION_INVALID &&
+              box_wait(replies, 1) == XPC_ERROR_CONNECTION_INVALID,
+          "so do the handlers of requests");
+    check(box_wait(events, 0) == XPC_ERROR_CONNECTION_INVALID, "and the connection's");
+    usleep(100000);
+    check(box_count(events) == 1 && box_count(replies) == 2, "each once, and nothing else");
+    check(ask(client, 4) == -1, "later requests fail at once");
+    check(ask(idle, 5) == -1, "also those of a connection that had sent nothing");
+    client_stop(client, task);
+    client_stop(idle, task);
+    client = bundle_client(name, task, events);
+    check(box_wait(events, 1) == XPC_ERROR_CONNECTION_INVALID, "a refusal is final");
+    client_stop(client, task);
+    launchd_client_ended(task);
+    dispatch_release(queue);
+    Block_release(work);
+    launchd_stop();
+}
+
+static void test_bundle_restarts(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    struct box *messages;
+    xpc_connection_t client;
+
+    make_program();
+    client = bundle_client(name, task, events);
+    ask_later(client, 1, true, replies);
+    service = instance_start(task, name, 100);
+    messages = service->messages;
+    check(box_wait(messages, 0) != NULL, "the service has the request");
+    named_die(service, name);
+    task_enter(task);
+    check(box_wait(replies, 0) == XPC_ERROR_CONNECTION_INTERRUPTED &&
+              box_wait(events, 0) == XPC_ERROR_CONNECTION_INTERRUPTED,
+          "its end is an interruption");
+    check(launchd_waiting(task, name) == 0, "which starts nothing");
+    ask_later(client, 2, false, replies);
+    service = instance_start(task, name, 101);
+    check(answered(box_wait(replies, 1), 2), "the next message starts another");
+
+    /* The bundle is replaced by one that is no good while it runs. */
+    task_enter(task);
+    ask_later(client, 3, true, replies);
+    messages = service->messages;
+    check(box_wait(messages, 1) != NULL, "it has a request");
+    named_stop(service, name);
+    task_enter(task);
+    ask_later(client, 4, false, replies);
+    launchd_refuse(task, name);
+    named_finish(service);
+    task_enter(task);
+    check(box_wait(replies, 2) != NULL && box_wait(replies, 3) != NULL, "no request is forgotten");
+    check(box_wait(events, 1) == XPC_ERROR_CONNECTION_INVALID, "and the connection ends");
+    client_stop(client, task);
+    launchd_client_ended(task);
+    launchd_stop();
+}
+
+/* Reads one message as an instance would, and says nothing. */
+static uint64_t take_message(mach_port_t port)
+{
+    unsigned char buffer[XPC_RECEIVE_BUFFER] __attribute__((aligned(8)));
+    mach_msg_header_t *header = (mach_msg_header_t *)(void *)buffer;
+    struct xpc_received received;
+    uint64_t id = 0;
+
+    if (mach_msg(header, XPC_RECEIVE_OPTIONS, 0, sizeof(buffer), port, 5000, MACH_PORT_NULL) ==
+        MACH_MSG_SUCCESS) {
+        if (xpc_message_parse(header, buffer, &received)) {
+            id = received.wire.message_id;
+        }
+        mach_msg_destroy(header);
+    }
+    return id;
+}
+
+/* The first process ends with a request in hand before it says that it has a
+ * session, and another request is in the port. */
+static void test_silent_death(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int task = task_create(501, 1501, 20);
+    int silent = task_create(100, 0, 0);
+    unsigned char buffer[XPC_RECEIVE_BUFFER] __attribute__((aligned(8)));
+    mach_port_t port = MACH_PORT_NULL;
+    struct service *service;
+    xpc_connection_t client;
+
+    launchd_start();
+    launchd_add(name, false);
+    client = named_client(name, task, 0, events);
+    ask_later(client, 1, false, replies);
+    ask_later(client, 2, false, replies);
+    task_enter(silent);
+    check(bootstrap_check_in(bootstrap_port, name, &port) == KERN_SUCCESS, "it checks in");
+    check(mach_msg((mach_msg_header_t *)(void *)buffer, XPC_RECEIVE_OPTIONS, 0, sizeof(buffer),
+                   port, 5000, MACH_PORT_NULL) == MACH_MSG_SUCCESS,
+          "and takes a request");
+    launchd_reclaim(silent, name, port);
+    task_kill(silent);
+    service = named_start(name, 101);
+    task_enter(task);
+    check(eventually(^bool(void) {
+            return box_count(replies) == 2;
+          }),
+          "both requests end");
+    {
+        xpc_object_t one = box_wait(replies, 0);
+        xpc_object_t two = box_wait(replies, 1);
+
+        check((one == XPC_ERROR_CONNECTION_INTERRUPTED && answered(two, 2)) ||
+                  (two == XPC_ERROR_CONNECTION_INTERRUPTED && answered(one, 2)),
+              "the lost one is interrupted, the other answered");
+    }
+    check(box_wait(events, 0) == XPC_ERROR_CONNECTION_INTERRUPTED, "the connection hears of it");
+    client_stop(client, task);
+    named_die(service, name);
+    launchd_stop();
+}
+
+struct senders {
+    xpc_connection_t client;
+    int task;
+};
+
+static void *send_many(void *argument)
+{
+    struct senders *senders = argument;
+
+    task_enter(senders->task);
+    for (int i = 0; i < 500; i++) {
+        xpc_object_t message = dict_with("n", i);
+
+        xpc_connection_send_message(senders->client, message);
+        xpc_release(message);
+    }
+    return NULL;
+}
+
+/* A session names the first message it took by number, so the numbers in the
+ * port must rise, whichever thread sends. */
+static void test_send_order(void)
+{
+    static const char name[] = "org.example.echo";
+    struct senders senders = {.task = task_create(501, 1501, 20)};
+    int server = task_create(100, 0, 0);
+    mach_port_limits_t limits = {.mpl_qlimit = MACH_PORT_QLIMIT_LARGE};
+    mach_port_t port = MACH_PORT_NULL;
+    pthread_t threads[4];
+    uint64_t last = 0;
+    int wrong = 0;
+
+    launchd_start();
+    launchd_add(name, false);
+    senders.client = named_client(name, senders.task, 0, box_create());
+    task_enter(server);
+    check(bootstrap_check_in(bootstrap_port, name, &port) == KERN_SUCCESS, "it checks in");
+    (void)mach_port_set_attributes(mach_task_self(), port, MACH_PORT_LIMITS_INFO,
+                                   (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
+    for (int i = 0; i < 4; i++) {
+        pthread_create(&threads[i], NULL, send_many, &senders);
+    }
+    for (int i = 0; i < 2000; i++) {
+        uint64_t id = take_message(port);
+
+        wrong += id <= last;
+        last = id;
+    }
+    check(wrong == 0, "messages are in the port in the order of their numbers");
+    for (int i = 0; i < 4; i++) {
+        pthread_join(threads[i], NULL);
+    }
+    task_kill(server);
+    client_stop(senders.client, senders.task);
+    launchd_stop();
+}
+
+/* A message that never left must not count: the kernel says how many it has
+ * seen, and the requests after that are taken to be on their way. */
+static void test_unsent(void)
+{
+    static const char name[] = "org.example.echo";
+    struct box *events = box_create();
+    struct box *replies = box_create();
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    struct box *messages;
+    xpc_connection_t client;
+    xpc_object_t message = dict_with("n", 1);
+    bool failed = true;
+    int unsent = 0;
+
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    messages = service->messages;
+    client = named_client(name, task, 0, events);
+    for (long nth = 1; failed; nth++) {
+        fail_allocation(nth);
+        xpc_connection_send_message(client, message);
+        failed = allocation_failed();
+        unsent += failed;
+    }
+    check(unsent != 0, "a message that there is no memory for is not sent");
+    ask_later(client, 2, true, replies);
+    check(box_wait(messages, 1) != NULL, "the next one is");
+    named_die(service, name);
+    task_enter(task);
+    check(box_wait(replies, 0) == XPC_ERROR_CONNECTION_INTERRUPTED,
+          "and is not taken for a later one when the service ends");
+
+    failed = true;
+    for (long nth = 1; failed; nth++) {
+        xpc_object_t request = dict_with("n", 3);
+        int before = box_count(replies);
+
+        fail_allocation(nth);
+        xpc_connection_send_message_with_reply(client, request, NULL, ^(xpc_object_t reply) {
+          box_put(replies, reply);
+        });
+        failed = allocation_failed();
+        check(!failed || box_wait(replies, before) == XPC_ERROR_CONNECTION_INVALID,
+              "a request that there is no memory for is answered all the same");
+        xpc_release(request);
+    }
+    xpc_release(message);
+    client_stop(client, task);
+    launchd_stop();
+}
+
+/* The session's first message finds no room: the client could never tell the
+ * answers from those of an earlier process, so it must hear of an end. */
+static void test_full_inbox(void)
+{
+    static const char name[] = "org.example.echo";
+    int task = task_create(501, 1501, 20);
+    struct service *service;
+    xpc_object_t request = dict_with("n", 1);
+    struct xpc_serialized plain = wire(request, 1, XPC_MSG_FLAG_REPLY_EXPECTED);
+    mach_port_t inbox = MACH_PORT_NULL;
+    mach_port_t port = MACH_PORT_NULL;
+    mach_port_t previous = MACH_PORT_NULL;
+    bool ended = false;
+
+    launchd_start();
+    launchd_add(name, false);
+    service = named_start(name, 100);
+    task_enter(task);
+    check(bootstrap_look_up(bootstrap_port, name, &port) == KERN_SUCCESS, "the service is there");
+    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &inbox);
+    mach_port_insert_right(mach_task_self(), inbox, inbox, MACH_MSG_TYPE_MAKE_SEND);
+    for (int i = 0; i < 5; i++) {
+        raw_send(inbox, 0, 0, 7, "full", 4, 0);
+    }
+    mach_port_deallocate(mach_task_self(), inbox);
+    raw_send(port, inbox, MACH_MSG_TYPE_MAKE_SEND, MESSAGE_ID, plain.data, plain.length, 0);
+    mach_port_request_notification(mach_task_self(), inbox, MACH_NOTIFY_NO_SENDERS, 2, inbox,
+                                   MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
+    ended = eventually(^bool(void) {
+      return task_queued(task, inbox) == 6;
+    });
+    check(ended, "the service keeps no right to an inbox it could not greet");
+    check(box_count(service->messages) == 0, "and does nothing for it");
+    xpc_serialized_dispose(&plain);
+    xpc_release(request);
+    mach_port_deallocate(mach_task_self(), port);
+    mach_port_mod_refs(mach_task_self(), inbox, MACH_PORT_RIGHT_RECEIVE, -1);
+    named_die(service, name);
+    launchd_stop();
+}
+
+/* The end of a child that ran xpc_main(): its signal, and the line it wrote. */
+static int main_ends(void (*part)(void), char line[1024])
+{
+    int ends[2];
+    int status = 0;
+    size_t length = 0;
+    ssize_t got;
+    pid_t child;
+
+    if (pipe(ends) != 0) {
+        abort();
+    }
+    fflush(stdout);
+    child = fork();
+    if (child == 0) {
+        alarm(10);
+        dup2(ends[1], STDERR_FILENO);
+        part();
+        _exit(3);
+    }
+    close(ends[1]);
+    while ((got = read(ends[0], line + length, 1023 - length)) > 0) {
+        length += (size_t)got;
+    }
+    line[length] = '\0';
+    close(ends[0]);
+    waitpid(child, &status, 0);
+    return WIFSIGNALED(status) ? WTERMSIG(status) : -WEXITSTATUS(status);
+}
+
+static void no_handler_call(xpc_connection_t peer)
+{
+    (void)peer;
+    _exit(4);
+}
+
+static void main_unnamed(void)
+{
+    unsetenv("XPC_SERVICE_NAME");
+    xpc_main(no_handler_call);
+}
+
+static void main_refused(void)
+{
+    launchd_start();
+    task_enter(task_create(100, 1501, 20));
+    setenv("XPC_SERVICE_NAME", "org.example.none", 1);
+    xpc_main(no_handler_call);
+}
+
+static void main_without_run_loop(void)
+{
+    set_program("Loop.xpc");
+    launchd_start();
+    launchd_add("org.example.loop", false);
+    setenv("XPC_SERVICE_NAME", "org.example.loop", 1);
+    xpc_main(no_handler_call);
+}
+
+static int main_client;
+static int main_peers;
+static int loop_runs;
+
+static void echo_message(xpc_object_t message)
+{
+    if (xpc_get_type(message) == XPC_TYPE_DICTIONARY) {
+        answer(message);
+    }
+}
+
+static void accept_peer(xpc_connection_t peer)
+{
+    check(on_main_queue(), "the handler runs on the main queue");
+    check(xpc_get_type(peer) == XPC_TYPE_CONNECTION, "it gets a connection");
+    __atomic_add_fetch(&main_peers, 1, __ATOMIC_ACQ_REL);
+    xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
+      echo_message(message);
+    });
+    xpc_connection_resume(peer);
+}
+
+/* The client of the program under test; ends the process with the verdict. */
+static void *main_clients(void *argument)
+{
+    const char *name = argument;
+    struct box *events = box_create();
+    xpc_connection_t one = bundle_client(name, main_client, events);
+    xpc_connection_t two = bundle_client(name, main_client, events);
+
+    check(ask(one, 1) == 1 && ask(two, 2) == 2 && ask(one, 3) == 3, "the service answers");
+    check(__atomic_load_n(&main_peers, __ATOMIC_ACQUIRE) == 2,
+          "the handler was called once for each connection");
+    if (strcmp(name, "org.example.loop") == 0) {
+        check(__atomic_load_n(&loop_runs, __ATOMIC_ACQUIRE) == 2, "a run loop goes on for ever");
+    }
+    fflush(stdout);
+    _exit(failures == 0 ? 0 : 1);
+}
+
+/* A run loop that ends once: xpc_main() must start it again. */
+static void run_loop(void)
+{
+    if (__atomic_add_fetch(&loop_runs, 1, __ATOMIC_ACQ_REL) == 1) {
+        return;
+    }
+    main_queue_run();
+    for (;;) {
+        pause();
+    }
+}
+
+static void main_serves(void)
+{
+    static char name[] = "org.example.echo";
+    pthread_t thread;
+    int runner;
+
+    make_program();
+    failures = 0;
+    main_client = task_create(501, 1501, 20);
+    task_enter(main_client);
+    xpc_release(xpc_connection_create(name, NULL));
+    runner = launchd_spawn(main_client, name, 100);
+    pthread_create(&thread, NULL, main_clients, name);
+    task_enter(runner);
+    setenv("XPC_SERVICE_NAME", name, 1);
+    xpc_main(accept_peer);
+}
+
+static void main_serves_on_run_loop(void)
+{
+    static char name[] = "org.example.loop";
+    pthread_t thread;
+
+    launchd_start();
+    launchd_add(name, false);
+    failures = 0;
+    main_client = task_create(501, 1501, 20);
+    task_enter(task_create(100, 1501, 20));
+    set_program("Loop.xpc");
+    core_foundation_set(run_loop);
+    pthread_create(&thread, NULL, main_clients, name);
+    setenv("XPC_SERVICE_NAME", name, 1);
+    xpc_main(accept_peer);
+}
+
+static void main_ignores_peer(xpc_connection_t peer)
+{
+    (void)peer;
+    __atomic_add_fetch(&main_peers, 1, __ATOMIC_ACQ_REL);
+}
+
+static void *main_waits(void *argument)
+{
+    struct box *replies = box_create();
+    xpc_connection_t client = bundle_client(argument, main_client, box_create());
+
+    ask_later(client, 1, false, replies);
+    check(eventually(^bool(void) {
+            return __atomic_load_n(&main_peers, __ATOMIC_ACQUIRE) == 1;
+          }),
+          "the handler sees the connection");
+    usleep(50000);
+    check(box_count(replies) == 0,
+          "a connection that nobody resumes hears nothing and ends nothing");
+    fflush(stdout);
+    _exit(failures == 0 ? 0 : 1);
+}
+
+static void main_forgets_peer(void)
+{
+    static char name[] = "org.example.echo";
+    pthread_t thread;
+
+    launchd_start();
+    launchd_add(name, false);
+    failures = 0;
+    main_client = task_create(501, 1501, 20);
+    task_enter(task_create(100, 1501, 20));
+    program_set("/usr/libexec/exampled");
+    pthread_create(&thread, NULL, main_waits, name);
+    setenv("XPC_SERVICE_NAME", name, 1);
+    xpc_main(main_ignores_peer);
+}
+
+static void test_main(void)
+{
+    char line[1024];
+    int end;
+
+    make_bundle("Loop.xpc", "org.example.loop",
+                "<key>XPCService</key><dict><key>RunLoopType</key><string>NSRunLoop</string>"
+                "</dict>");
+    check(main_ends(main_unnamed, line) == SIGABRT &&
+              strcmp(line, "xpc_main: XPC_SERVICE_NAME is not set: launchd did not start this "
+                           "program\n") == 0,
+          "a program nobody named says so and aborts");
+    check(main_ends(main_refused, line) == SIGABRT &&
+              strcmp(line, "xpc_main: org.example.none: launchd refused the check-in: Unknown "
+                           "service name\n") == 0,
+          "so does one whose name launchd refuses");
+    check(main_ends(main_without_run_loop, line) == SIGABRT &&
+              strcmp(line, "xpc_main: org.example.loop: RunLoopType is NSRunLoop, but "
+                           "CoreFoundation is not loaded\n") == 0,
+          "and one that wants a run loop and has none");
+    end = main_ends(main_serves, line);
+    check(end == 0, "a service in a bundle runs on the main queue");
+    if (end != 0) {
+        printf("  %d: %s\n", end, line);
+    }
+    check(main_ends(main_serves_on_run_loop, line) == 0, "or in a run loop");
+    check(main_ends(main_forgets_peer, line) == 0, "a peer waits until it is resumed");
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -1540,6 +2222,27 @@ static const struct {
     {"bootstrap", test_bootstrap},
     {"fork", test_fork},
     {"sandboxed", test_sandboxed},
+    {"bundle_service", test_bundle_service},
+    {"bundle_or_mach_service", test_bundle_or_mach_service},
+    {"bundle_refused", test_bundle_refused},
+    {"bundle_restarts", test_bundle_restarts},
+    {"silent_death", test_silent_death},
+    {"send_order", test_send_order},
+    {"unsent", test_unsent},
+    {"full_inbox", test_full_inbox},
+    {"main", test_main},
+    {"scan", test_scan},
+    {"scan_order", test_scan_order},
+    {"scan_odd_files", test_scan_odd_files},
+    {"scan_large", test_scan_large},
+    {"scan_frameworks", test_scan_frameworks},
+    {"scan_allocations", test_scan_allocations},
+    {"scan_images_unnoted", test_scan_images_unnoted},
+    {"scan_descriptors", test_scan_descriptors},
+    {"scan_threads", test_scan_threads},
+    {"scan_initializer", test_scan_initializer},
+    {"scan_fork", test_scan_fork},
+    {"scan_mutated", test_scan_mutated},
 };
 
 static int run_case(void (*run)(void))

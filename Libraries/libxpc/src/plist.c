@@ -9,6 +9,7 @@
  * bounded by the input's size, however often a binary list refers to one.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <time.h>
 #include <xpc/private.h>
@@ -381,6 +382,7 @@ static bool integer_parse(const char *digits, xpc_object_t *out)
  * scaled integer would lose precision, so the point is put in its place. */
 static bool real_parse(char *digits, xpc_object_t *out)
 {
+    int error;
     char point[8];
     char *dot = strchr(digits, '.');
     char *end = NULL;
@@ -393,7 +395,10 @@ static bool real_parse(char *digits, xpc_object_t *out)
         point[2] == '5') {
         *dot = point[1];
     }
+    /* ERANGE must not hide from the caller that some allocation failed. */
+    error = errno;
     value = strtod(digits, &end);
+    errno = error;
     if (*end != '\0') {
         return false;
     }

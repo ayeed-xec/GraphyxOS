@@ -17,6 +17,8 @@
 #include <xpc/endpoint.h>
 #include <xpc/xpc.h>
 
+#include "bootstrap_protocol_types.h"
+
 #define XPC_IMMORTAL_REFCOUNT 0x40000000
 
 struct _xpc_type_s {
@@ -87,6 +89,12 @@ char *xpc_strdup(const char *string);
 char *xpc_strndup(const char *string, size_t length);
 xpc_object_t xpc_string_create_owned(char *string);
 
+/* The listener of a name of launchd's, or launchd's reason why there is none. */
+kern_return_t xpc_connection_create_service(const char *name, dispatch_queue_t target_queue,
+                                            xpc_connection_t *listener);
+/* A send right to a service of this process's own, whose bundle is at `path`. */
+kern_return_t xpc_bootstrap_look_up_bundle(const char *name, bundle_path_t path,
+                                           mach_port_t *service);
 void xpc_connection_dispose(xpc_object_t object);
 void xpc_pipe_dispose(xpc_object_t object);
 extern const struct _xpc_type_s xpc_type_pipe;

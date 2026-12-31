@@ -29,6 +29,8 @@ The implementation lives in `Libraries/libxpc` and is BSD-2-Clause.
 | O1 | Apple's published launchd, `liblaunch/protocol_jobmgr.defs` (apple-oss-distributions/launchd): the bootstrap protocol's subsystem and routine numbers |
 | N1 | ADR-13 as amended (2026-12-22): symbol names recorded by the SDK name comparison, names only |
 | D5 | Apple's public XPC documentation pages for the type and error macros (for example https://developer.apple.com/documentation/xpc/xpc_type_array-c.macro and https://developer.apple.com/documentation/xpc/xpc_error_connection_invalid-c.macro): what the values of `_xpc_type_*` and `_xpc_error_*` mean |
+| D6 | Apple's Daemons and Services Programming Guide (archived), "Creating XPC Services": where a program's services live, `CFBundleIdentifier` as the name, the `XPCService` keys |
+| D7 | Apple's public XPC documentation pages of `xpc_main`, `xpc_connection_create` and `xpc_connection_handler_t` |
 
 ## Scope
 
@@ -37,14 +39,15 @@ data, string, uuid), arrays and dictionaries, deep equality, hashing,
 copying and description strings, the XPC error objects, endpoints, anonymous
 listener connections with endpoints and client connections built from them,
 asynchronous and synchronous request/reply, event handlers on a dispatch queue,
-context/finalizer, `xpc_main`, Mach-service connections, pipes, property lists,
+context/finalizer, `xpc_main`, Mach-service connections, connections to the XPC services in
+bundles, pipes, property lists,
 the fork hooks, and a process's side of the bootstrap protocol.
 
 Not implemented (see Gap in the exports spec): file descriptors and Mach send
 rights as XPC objects, shared memory, activities, the session interface,
 bundle/service/rich-error classes, the server's side of pipes, and the `launch_*`,
 `_vproc_*` and `_spawn_*` calls. launchd, the other end of the bootstrap protocol, is
-not built yet.
+`Docs/spec/launchd.md`.
 
 ## Objects
 
@@ -172,7 +175,8 @@ decodes to an endpoint that cannot be connected to.
 A connection is an object of type `connection`, one of these kinds:
 
 - `xpc_connection_create(NULL, targetq)` creates an anonymous **listener**, which owns a
-  receive right. With a name it is `xpc_connection_create_mach_service(name, targetq, 0)`.
+  receive right. With a name it creates a client of the XPC service of that name (Service
+  bundles, below), or else of the Mach service.
 - `xpc_connection_create_mach_service(name, targetq, flags)` creates the listener or a client
   of a Mach service (Mach services, below).
 - `xpc_connection_create_from_endpoint(endpoint)` creates a **client**, which owns a
@@ -221,7 +225,7 @@ they return pid 0 and `(uid_t)-1`, `(gid_t)-1`: an unknown remote is never root.
 ### Mach services
 
 `XPC_CONNECTION_MACH_SERVICE_LISTENER` makes a listener, which gets the service's receive right
-from launchd by `bootstrap_check_in` when it is activated; if launchd refuses, the connection
+from launchd by `bootstrap_check_in` when it is created; if launchd refuses, the connection
 ends. Without the flag it is a client, which gets a send right by `bootstrap_look_up2`, from the
 privileged bootstrap alone with `XPC_CONNECTION_MACH_SERVICE_PRIVILEGED`.
 
@@ -232,7 +236,58 @@ next message goes to the next process. The listener's side opens each session wi
 that has the session flag and repeats the id of the message that began it; from then on the
 client takes messages from that process and no other. Which requests are lost is known from the
 kernel's count of the send rights the client's messages carried: the no-senders notification
-says how many had been made, and a request sent later than that is still on its way.
+says how many had been made, and a request sent later than that is still on its way. The count
+is only right if messages leave in the order they were numbered, so a client of a service numbers
+and sends in one critical section, and takes a number back when the message did not leave.
+
+A process can also end before it said that it has the session. The next one's session message
+then settles it: requests older than the message that began the new session are interrupted.
+A listener sends that message before its handler sees the peer; if it cannot, it drops the peer,
+and the client hears an interruption rather than answers it would not believe.
+
+launchd destroys the port of a name for good when the bundle is refused or the service removed.
+A client learns it from its next message or from the no-senders notification of the messages in
+the port; when the right to the service is a dead name by then, the event is
+`XPC_ERROR_CONNECTION_INVALID`, not an interruption, for the connection and for each request
+that waits. An idle client learns it at its next message: the kernel allows one dead-name
+request for a name in a process, and two connections to one service share the name.
+
+The listener of a service gets its notifications on a port of its own and reads both as one port
+set. When a process ends, the kernel first gives the service's port back to launchd and then sends
+a notice for each request still open; in the service's port that would be a message, and launchd
+would start the service again for it.
+
+### Service bundles
+
+`xpc_connection_create(name, targetq)` looks for `name` in this order:
+
+1. `Contents/XPCServices` of the main bundle, which is `<X>` when the program is
+   `<X>/Contents/MacOS/<program>` and `<X>` ends in `.app`, `.xpc` or `.bundle`, as for launchd.
+2. `XPCServices` in the version directory of each framework that is loaded, in the order dyld
+   gives.
+3. Only for a name that none of them has: a look-up in launchd, as for a Mach service.
+
+`xpc_connection_create_mach_service` never looks at bundles. A bundle is a directory whose name
+ends in `.xpc`, and its name is the `CFBundleIdentifier` in its `Contents/Info.plist`. If two have
+the same one, the first counts; in one directory they are taken in the byte order of their file
+names. A bundle found is sent to launchd by its canonical path with `look_up_bundle` (407). Whether
+it is fit to run is for launchd and `xpcproxy` to say; what they refuse is an invalid connection,
+and there is no second look-up. An unreadable or malformed `Info.plist`, an identifier over
+127 bytes and a path over 1023 bytes leave a bundle out.
+
+The first named connection reads the directories; the result stays. dyld calls the library for
+every image, then and later, and only a framework whose `XPCServices` was not looked at yet
+costs the next search a call to open it. The callback runs under dyld's locks and only notes the
+name, so nothing here calls dyld with a lock held, and an initializer may make a connection. When
+memory or descriptors run out, the connection is invalid and the next one goes on where this one
+stopped: it is not mistaken for a name that no bundle has.
+
+Limits: 4096 entries and 256 bundles in a directory, 1024 bundles in all, 1 MB for an
+`Info.plist`. What is over a limit is left out.
+
+A fork's child keeps what was found, or searches again if the fork came in the middle of a search.
+After `chroot` the paths do not resolve, so no new bundle is found and the name is looked up in
+launchd. A bundle added to a directory after it was read is not seen until the program starts anew.
 
 ### The end of a connection
 
@@ -279,6 +334,7 @@ from `xpc_connection_set_finalizer_f` runs when the object is freed.
 | `parent` | 404 | `bootstrap_parent` |
 | `swap_integer` | 405 | `vproc_swap_integer` (`Docs/spec/vproc-priv.md`) |
 | `switch_session` | 406 | `_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`) |
+| `look_up_bundle` | 407 | `xpc_connection_create` with the name of a bundle (`Docs/spec/launchd.md`) |
 
 A name must be 1 to 127 bytes, else `BOOTSTRAP_BAD_COUNT`. `bootstrap_strerror` gives the text of
 a `BOOTSTRAP_*` code and `mach_error_string`'s for any other. With no server on the bootstrap
@@ -308,8 +364,19 @@ the last fork is inert: a call on it fails, and releasing it frees memory and to
 
 ## xpc_main
 
-`xpc_main(handler)` creates an anonymous listener (the service's name comes with launchd) on the main dispatch queue,
-resumes it, calls `handler(listener)`, and enters `dispatch_main()`.
+`xpc_main(handler)` (ADR-261) checks in the name launchd put in `XPC_SERVICE_NAME` as a listener on
+the main queue and never returns. It calls `handler(peer)` on the main queue once for each new
+client. As everywhere, a peer is suspended: the handler gives it an event handler and calls
+`xpc_connection_resume`. The messages of a peer that is never resumed wait, and it stays until its
+client is gone. `xpc_connection_handler_t` is a function pointer, not a block (D7).
+
+Then it runs `dispatch_main`, or the main run loop when `RunLoopType` in the `XPCService`
+dictionary of the program's own `Info.plist` is `NSRunLoop`. libxpc does not link CoreFoundation: it
+asks dyld for `CFRunLoopRun` in the CoreFoundation the program has loaded, and does not load it.
+
+These end the program with one line on standard error that starts with `xpc_main: `, and `abort`:
+no `XPC_SERVICE_NAME`; a check-in that launchd refuses; `NSRunLoop` in a program without
+CoreFoundation, told before the check-in; the loss of the service's port.
 
 ## Threading
 
@@ -331,7 +398,10 @@ model of Mach ports, libdispatch and the blocks runtime, with AddressSanitizer a
 ThreadSanitizer. It covers what Connections and Wire format say: identity, forged and
 malformed messages, either side ending in every way, requests both ways, suspension
 and load, and against a model of launchd it covers Mach services, sessions, pipes, the bootstrap
-calls and a fork. Every case ends by checking that no port name, queue or block is left.
+calls and a fork. It covers bundles in a real directory tree: their order and limits, frameworks
+loaded later, each allocation failing in turn, a fork at each allocation, threads that search at
+once, an initializer that searches under dyld's locks, and mutated `Info.plist` files; and private
+services, refused and restarted, and `xpc_main`. Every case ends by checking that no port name, queue or block is left.
 
 `Tests/host/libxpc_plist` runs the property list reader on lists written by Python's `plistlib`,
 on hand-made malformed ones and on mutations of both.
@@ -342,7 +412,9 @@ the behaviour the library relies on, and the model copies, with raw Mach traps.
 ## Open points
 
 Known limits: decoding a dictionary takes time quadratic in its number of keys; the events
-waiting on a suspended peer, and the peers one process may open, are not limited.
+waiting on a suspended peer, and the peers one process may open, are not limited. A message
+whose sender ended before the listener read it is lost: the kernel no longer names the sender's
+inbox, by which peers are told apart. An event is dropped when there is no memory to queue it.
 
 Of the 143 exports, 18 are the Mach service, pipe, property list, bootstrap, vproc, start-up
 and fork entries above: `xpc_connection_create_mach_service` is documented on D2, the bootstrap
