@@ -57,6 +57,7 @@ struct ws_device_picture {
     uint32_t refresh_mhz; // thousandths of a hertz, never 0
     size_t row_bytes;
     uint32_t count; // of buffers
+    uint32_t seen;  // the buffer on the screen, or `count`
     void *pixels[WS_SWAP_BUFFERS_MAX];
 };
 enum ws_device_state {

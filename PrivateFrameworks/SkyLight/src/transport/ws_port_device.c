@@ -273,6 +273,7 @@ static bool picture_swapped(struct ws_device *device, struct ws_device_picture *
     picture->height = info.height;
     picture->row_bytes = info.bytesPerRow;
     picture->count = info.bufferCount;
+    picture->seen = info.onScreen < info.bufferCount ? info.onScreen : info.bufferCount;
     for (uint32_t i = 0; i < info.bufferCount; i++) {
         if (!map(device->swap, i, 0, info.bytesPerBuffer, &device->buffers[i]))
             return false;
@@ -300,7 +301,7 @@ static bool picture_copied(struct ws_device *device, struct ws_device_picture *p
     picture->width = info.activeWidth;
     picture->height = info.activeHeight;
     picture->row_bytes = info.bytesPerRow;
-    picture->count = 1;
+    picture->count = picture->seen = 1;
     picture->pixels[0] = device->copy;
     return device->copy != NULL;
 }
