@@ -495,8 +495,10 @@ the client's.
   its names are destroyed, its services get SIGTERM and after `ExitTimeOut` SIGKILL,
   and the last one that is reaped frees the record.
 - Limits: 64 services for a client; 1024 private services for a user, counting those
-  that are still ending, 8192 for root. Above it: `BOOTSTRAP_NO_MEMORY` and one log
-  line.
+  that are still ending, 8192 for root. For a user it is a quarter of
+  `kern.maxprocperuid` when that is less: launchd starts services as root, where the
+  kernel's own limit does not count, and its jobs need processes too. Above it:
+  `BOOTSTRAP_NO_MEMORY` and one log line.
 
 Every name has a scope (`endpoint_add_owner`): 0 for the system's, the domain's id
 for a private one. The rules:
@@ -566,10 +568,6 @@ Each service keeps the uid, gid, groups and token that its client had when it as
 that service. A client that gives up its privileges gets no new service with the old
 ones, and does not find the ones it has: only root, or the same effective uid and gid,
 reach a service by name. A send right it already holds stays a send right.
-
-One user has at most 1024 private services, and no more than a quarter of
-`kern.maxprocperuid`: launchd starts them as root, where the kernel's own limit does not
-count, and must leave the system processes for its own jobs.
 
 ### Keys of the `XPCService` dictionary (ADR-259)
 
