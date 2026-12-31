@@ -334,6 +334,10 @@ static void answer(struct model *model, int number, uint16_t head)
         broken(model, "no room for the answer");
         return;
     }
+    if (number == 1 && !model->pointer_answers && !lies) {
+        length = 0;
+        goto taken;
+    }
     if (lies && model->lie == WRONG_TYPE)
         type = 0x1105;
     if (lies && model->lie == ERROR_CODE_WILD)
@@ -356,6 +360,7 @@ static void answer(struct model *model, int number, uint16_t head)
         id = head + 1u;
     if (lies && model->lie == USED_ID_IDLE)
         id = 15 * (head == 0);
+taken:
     put32(used + 4 + (model->queue[number].done % model->queue[number].size) * 8, id);
     put32(used + 8 + (model->queue[number].done % model->queue[number].size) * 8, length);
     index = ++model->queue[number].done;

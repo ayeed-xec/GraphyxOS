@@ -520,6 +520,10 @@ static int check_answer(struct vgpu *gpu, const struct vgpu_queue *queue, struct
     const struct descriptor *desc = queue->desc;
     struct header header;
 
+    /* QEMU takes a pointer command and writes nothing. There is nothing to learn
+     * from the answer either: a pointer that is refused stays as it was. */
+    if (queue == &gpu->pointer && length == 0)
+        return VGPU_OK;
     /* The driver's own descriptor, which the device cannot write to. */
     memcpy(&header,
            (const uint8_t *)gpu->memory.address +

@@ -525,13 +525,14 @@ static void check_takeover(void)
     finish(&m, "taking over");
 }
 
-static void check_pointer(void)
+static void check_pointer(bool answers)
 {
     struct machine m;
     struct vgpu_events events;
     uint32_t id, result = 0;
 
     prepare(&m);
+    m.model.pointer_answers = answers;
     CHECK(begin(&m) == VGPU_OK, "begins");
     CHECK(virtio_gpu_create_cursor(&m.gpu, list(&m, 3, 64 * 64 * 4), 2, &id) == VGPU_OK, "image");
     CHECK(virtio_gpu_set_cursor(&m.gpu, m.id[0], 0, 0) == VGPU_INVALID, "a buffer is no pointer");
@@ -616,7 +617,8 @@ int main(void)
     check_lies();
     check_refusals();
     check_takeover();
-    check_pointer();
+    check_pointer(false);
+    check_pointer(true);
     check_wrap();
     check_noise();
     printf("virtio_gpu: %d checks, %d failed\n", checks, failed);

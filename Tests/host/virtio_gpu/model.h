@@ -60,10 +60,11 @@ struct model {
     uint8_t edid[1024];
     bool no_vectors, stuck_reset, refuse_features, refuse_ok;
     enum lie lie;
-    int lie_after;    /* honest commands before the lie */
-    int refuse_after; /* the command after so many is refused, -1: none */
-    bool shuffle;     /* works on commands in any order */
-    bool paused;      /* works on nothing until it is let */
+    int lie_after;        /* honest commands before the lie */
+    int refuse_after;     /* the command after so many is refused, -1: none */
+    bool pointer_answers; /* writes an answer to a pointer command; QEMU only takes it */
+    bool shuffle;         /* works on commands in any order */
+    bool paused;          /* works on nothing until it is let */
     uint32_t seed;
 
     /* Its state. */
