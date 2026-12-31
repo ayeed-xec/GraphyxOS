@@ -40,5 +40,6 @@ void run_process_tests(void);
 void run_manage_tests(void);
 void run_model_tests(void);
 void run_whole_tests(void);
+void run_activity_tests(void);
 
 #endif
