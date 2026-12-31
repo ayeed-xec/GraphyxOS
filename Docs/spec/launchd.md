@@ -700,7 +700,11 @@ belonged to.
 Ending a domain ends its children first, then its services like `bootout` of each. The
 domain is refused to new requests from the start of its end; its name is free again when
 its last service has been reaped, and until then making it is `EBUSY`. `system` does not end
-(`ENOTSUP`).
+(`ENOTSUP`). A job with `ExitTimeOut` 0 that
+does not end on SIGTERM is never killed by launchd, as `launchd.plist(5)` says, so its domain stays in
+that state. `print` and `kill` still reach the jobs of such a domain, for root and its owner:
+`launchctl kill SIGKILL gui/501/<label>` ends it. Every other request says that there is no such
+domain. At shutdown such a job has the deadline of its state like any other.
 
 ### Which jobs a domain takes (ADR-411)
 

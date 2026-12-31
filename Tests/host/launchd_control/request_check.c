@@ -618,6 +618,14 @@ static void test_short_targets(void)
     ASK(501, 2, OK, "op", "s", "start", "label", "s", "u", "target", "s", "user/501");
     w.gui.ended = true;
     ASK_ERROR(501, 2, MANAGE_NO_DOMAIN, "op", "s", "list");
+    /* A job of it that still runs can be killed, and nothing else. */
+    ASK(501, 0, OK, "op", "s", "kill", "target", "s", "gui/501/g", "signal", "i", (int64_t)9);
+    CHECK_CALL("signal 9 to g");
+    ASK_ERROR(501, 0, MANAGE_NO_DOMAIN, "op", "s", "kill", "target", "s", "gui/501/none", "signal",
+              "i", (int64_t)9);
+    ASK_ERROR(502, 0, EPERM, "op", "s", "kill", "target", "s", "gui/501/g", "signal", "i",
+              (int64_t)9);
+    ASK_ERROR(501, 0, MANAGE_NO_DOMAIN, "op", "s", "kickstart", "target", "s", "gui/501/g");
     /* The port of an ended domain that is not the caller's shows nothing about it. */
     ASK(502, 2, "{version:1u error:0 " SYSTEM_LIST "}", "op", "s", "list");
     ASK_ERROR(0, 99, MANAGE_NO_DOMAIN, "op", "s", "list");

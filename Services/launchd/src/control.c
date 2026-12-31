@@ -702,7 +702,8 @@ static int run_kill(struct request *r)
     if (signal < 1 || signal > SIGNAL_MAX) {
         return fail(r, EINVAL, "no such signal");
     }
-    service = manage_find_service(r->rt, &r->target);
+    /* A job that does not end holds up its domain: the signal has to reach it there, too. */
+    service = manage_find_leaving(r->rt, &r->target);
     return service != NULL ? manage_signal(r->rt, service, (int)signal) : no_service(r);
 }
 
@@ -724,7 +725,7 @@ static int run_stop(struct request *r)
 static int run_print(struct request *r)
 {
     if (r->target.label[0] != '\0') {
-        const struct service *service = manage_find_service(r->rt, &r->target);
+        const struct service *service = manage_find_leaving(r->rt, &r->target);
 
         if (service == NULL) {
             return no_service(r);

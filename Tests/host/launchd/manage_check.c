@@ -1239,6 +1239,42 @@ static void test_too_large(void)
     close_world();
 }
 
+/* A job without a limit that does not end keeps its domain, and can still be reached. */
+static void test_job_without_limit(void)
+{
+    struct target target = target_of("gui/501/deaf");
+    struct answer ended;
+    struct answer again;
+    struct service *job;
+    struct domain *gui;
+    pid_t pid;
+
+    open_world();
+    gui = make("gui/501");
+    job = load(gui, LABEL("deaf") "<key>RunAtLoad</key><true/>"
+                                  "<key>ExitTimeOut</key><integer>0</integer>");
+    CHECK(job != NULL && job->pid > 0);
+    pid = job->pid;
+    CHECK_INT(manage_end_domain(&rt, gui, ask(&ended)), 0);
+    CHECK(fake_child_of(&f, pid)->terminated);
+    for (int minute = 0; minute < 120; minute++) {
+        f.now_ms += 60000;
+        turn();
+    }
+    CHECK(!fake_child_of(&f, pid)->killed);
+    CHECK_INT(create("gui/501", &again), EBUSY);
+    /* For every request but these two the domain is gone. */
+    CHECK(manage_find_service(&rt, &target) == NULL);
+    CHECK(manage_find_leaving(&rt, &target) == job);
+    CHECK_INT(manage_signal(&rt, job, SIGKILL), 0);
+    CHECK(fake_child_of(&f, pid)->killed);
+    fake_exit_child(&f, pid, SIGKILL);
+    turn();
+    CHECK(manage_find_leaving(&rt, &target) == NULL);
+    CHECK_INT(create("gui/501", &again), 0);
+    close_world();
+}
+
 static void test_shutdown(void)
 {
     struct domain *gui;
@@ -1952,6 +1988,7 @@ void run_manage_tests(void)
     test_slow_disk();
     test_log_of_users();
     test_too_large();
+    test_job_without_limit();
     test_shutdown();
     test_client_domain();
     test_no_memory();

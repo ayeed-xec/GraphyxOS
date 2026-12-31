@@ -333,6 +333,26 @@ struct service *manage_find_service(struct runtime *rt, const struct target *tar
     return NULL;
 }
 
+struct service *manage_find_leaving(struct runtime *rt, const struct target *target)
+{
+    struct domain *all[] = {&world->user, &world->gui, &world->other};
+    struct service *found = manage_find_service(rt, target);
+
+    for (size_t i = 0; i < 3 && found == NULL; i++) {
+        struct domain *d = all[i];
+
+        if (!d->ended || d->kind != target->kind || d->owner.uid != target->uid) {
+            continue;
+        }
+        for (struct service *s = d->services; s != NULL; s = s->next) {
+            if (strcmp(s->def.label, target->label) == 0) {
+                found = s;
+            }
+        }
+    }
+    return found;
+}
+
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
 {
     struct domain *all[] = {&world->system, &world->user, &world->gui, &world->other};
