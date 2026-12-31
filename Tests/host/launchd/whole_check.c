@@ -201,6 +201,55 @@ static bool killed(pid_t pid)
     return c != NULL && c->killed;
 }
 
+/* How the job j ends, after a minute; whether KeepAlive starts it again. */
+static bool comes_back(const char *keys, bool stop, int status, uint32_t space, uint64_t code)
+{
+    pid_t pid;
+    bool back;
+
+    open_world();
+    pid = start_job("system", "j", keys);
+    f.now_ms += 60000;
+    turn();
+    if (stop) {
+        ASK(0, "{version:1u error:0}", "op", "s", "stop", "label", "s", "j");
+    }
+    for (size_t i = 0; i < f.nchildren; i++) {
+        if (f.children[i].pid == pid) {
+            f.children[i].reason.space = space;
+            f.children[i].reason.code = code;
+        }
+    }
+    fake_exit_child(&f, pid, status);
+    turn();
+    turn();
+    back = f.last_pid != pid;
+    close_world();
+    return back;
+}
+
+/* What is a success and what a crash, of a job that says when it is busy and of others. */
+static void test_keep_alive_ends(void)
+{
+#define UNLESS_SUCCESS "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"
+#define AFTER_CRASH "<key>KeepAlive</key><dict><key>Crashed</key><true/></dict>"
+#define PRESSURED "<key>EnablePressuredExit</key><true/>"
+#define TRANSACTIONS "<key>EnableTransactions</key><true/>"
+    CHECK(!comes_back(PRESSURED UNLESS_SUCCESS, false, 0, 0, 0));
+    CHECK(comes_back(PRESSURED UNLESS_SUCCESS, false, 3 << 8, 0, 0));
+    CHECK(!comes_back(PRESSURED UNLESS_SUCCESS, false, SIGKILL, 1, 9));
+    /* Memory was so short that a busy one had to go; and somebody's kill -9. */
+    CHECK(comes_back(PRESSURED UNLESS_SUCCESS, false, SIGKILL, 1, 7));
+    CHECK(comes_back(PRESSURED UNLESS_SUCCESS, false, SIGKILL, 2, 9));
+    CHECK(comes_back(UNLESS_SUCCESS, false, SIGKILL, 1, 9));
+    CHECK(!comes_back(TRANSACTIONS UNLESS_SUCCESS, true, SIGKILL, 0, 0));
+    CHECK(comes_back(TRANSACTIONS UNLESS_SUCCESS, true, SIGABRT, 0, 0));
+
+    CHECK(comes_back(AFTER_CRASH, false, SIGABRT, 0, 0));
+    CHECK(!comes_back(AFTER_CRASH, true, SIGABRT, 0, 0));
+    CHECK(!comes_back(AFTER_CRASH, false, SIGKILL, 0, 0));
+}
+
 /* A job of a user, two of the system and one process that is no job's: all in their order. */
 static void test_reboot(void)
 {
@@ -490,6 +539,7 @@ static void test_random(uint32_t seed, bool no_memory)
 void run_whole_tests(void)
 {
     test_story();
+    test_keep_alive_ends();
     test_reboot();
     test_reboot_that_hangs();
     test_coalitions();

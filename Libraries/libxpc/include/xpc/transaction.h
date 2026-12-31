@@ -6,8 +6,8 @@
  * (Docs/spec/launchd.md, "Transactions"). <xpc/xpc.h> includes this.
  *
  * There is one count for the process. While it is above zero the process is busy. The library
- * counts a message from the time it is received: one that expects no answer until its last
- * reference is released, one that got a reply object until that is sent or released.
+ * counts a message from the time it is received until its last reference is released, and each
+ * reply object made for it until that is sent or released.
  */
 
 #ifndef XPC_TRANSACTION_H

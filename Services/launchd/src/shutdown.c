@@ -467,6 +467,12 @@ int shutdown_begin(struct runtime *rt, enum shutdown_mode mode, uint64_t now_ms)
 {
     struct shutdown *s = &rt->shutdown;
 
+    if ((s->state == SHUTDOWN_USERS || s->state == SHUTDOWN_SERVICES) &&
+        s->mode == SHUTDOWN_JOBS_ONLY && (mode == SHUTDOWN_RESTART || mode == SHUTDOWN_HALT)) {
+        /* That one would leave the machine without jobs. The caller wants it to go down. */
+        s->mode = mode;
+        return 0;
+    }
     if (s->state != SHUTDOWN_NONE) {
         return EALREADY;
     }

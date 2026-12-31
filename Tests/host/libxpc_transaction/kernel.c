@@ -60,6 +60,9 @@ int kernel_track(struct kernel_process *p, uint32_t control, bool *kill)
     if (p->internal) {
         return EPERM;
     }
+    if ((p->dirty & P_DIRTY_TERMINATED) != 0) {
+        return EBUSY; /* memorystatus_validate_track_flags looks at that first */
+    }
     error = validate(control);
     if (error != 0) {
         return error;

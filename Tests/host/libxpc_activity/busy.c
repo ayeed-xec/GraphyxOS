@@ -45,6 +45,7 @@ mach_msg_return_t xpc_transaction_receive(mach_msg_header_t *header, mach_msg_op
 
 void xpc_message_hold(xpc_object_t message)
 {
+    __atomic_store_n(&xpc_message_begin, xpc_transaction_begin, __ATOMIC_RELEASE);
     __atomic_store_n(&xpc_message_end, xpc_transaction_end, __ATOMIC_RELEASE);
     xpc_transaction_begin();
     ((struct _xpc_object_s *)message)->message_flags |= XPC_MESSAGE_HELD;

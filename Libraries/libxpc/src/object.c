@@ -86,6 +86,7 @@ xpc_object_t xpc_retain(xpc_object_t object)
     return object;
 }
 
+void (*xpc_message_begin)(void);
 void (*xpc_message_end)(void);
 
 void xpc_message_let_go(struct _xpc_object_s *message)

@@ -761,6 +761,30 @@ static void test_second_request(void)
     }
 }
 
+/* SIGTERM to process 1, and then somebody wants the machine to go down. */
+static void test_jobs_only_first(void)
+{
+    for (int state = SHUTDOWN_USERS; state <= SHUTDOWN_SERVICES; state++) {
+        for (int halt = 0; halt < 2; halt++) {
+            open_world();
+            add_job(STOP_USERS, 10, 0);
+            add_job(STOP_SYSTEM, 10, 0);
+            w.helper_takes_ms = 10;
+            begin(SHUTDOWN_JOBS_ONLY);
+            run_past((enum shutdown_state)(state - 1));
+            CHECK_INT(w.rt.shutdown.state, state);
+            CHECK_INT(shutdown_begin(&w.rt, SHUTDOWN_JOBS_ONLY, w.now_ms), EALREADY);
+            CHECK_INT(shutdown_begin(&w.rt, (enum shutdown_mode)9, w.now_ms), EALREADY);
+            CHECK_INT(shutdown_begin(&w.rt, halt != 0 ? SHUTDOWN_HALT : SHUTDOWN_RESTART, w.now_ms),
+                      0);
+            CHECK_INT(shutdown_begin(&w.rt, SHUTDOWN_RESTART, w.now_ms), EALREADY);
+            run_all();
+            check_tries(halt != 0, false);
+            close_world();
+        }
+    }
+}
+
 static void test_rest(void)
 {
     /* SIGTERM is enough: the state is over soon after the last one is. */
@@ -1175,8 +1199,12 @@ static void random_world(void)
 
         turn();
         if (random_below(4) == 0) {
-            CHECK_INT(shutdown_begin(&w.rt, (enum shutdown_mode)random_below(3), w.now_ms),
-                      EALREADY);
+            enum shutdown_mode wish = (enum shutdown_mode)random_below(3);
+            bool upgrade = mode == SHUTDOWN_JOBS_ONLY && wish != mode &&
+                           w.rt.shutdown.state <= SHUTDOWN_SERVICES;
+
+            CHECK_INT(shutdown_begin(&w.rt, wish, w.now_ms), upgrade ? 0 : EALREADY);
+            mode = upgrade ? wish : mode;
         }
         next = next_thing();
         if (next != NEVER && next > w.now_ms) {
@@ -1234,6 +1262,7 @@ int main(void)
     test_nothing_ends();
     test_jobs_only();
     test_second_request();
+    test_jobs_only_first();
     test_rest();
     test_never_a_group();
     test_fork_bomb();

@@ -1233,7 +1233,8 @@ may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
 - The answer to the request is sent when it has begun, before any job is asked. Who asked is ended with
   the rest.
 - SIGTERM and SIGINT to process 1 stop the jobs in the same way, but end after `services` and call
-  nothing: xnu sends SIGTERM to process 1 when some process has called `reboot(2)` itself.
+  nothing: xnu sends SIGTERM to process 1 when some process has called `reboot(2)` itself. A request that
+  comes before that end goes on as a whole shutdown, so the machine never stays without jobs.
 - `userspace`, `logout` and `apps` of `launchctl reboot` are `ENOTSUP`.
 
 ### The disks (ADR-431)
@@ -1283,10 +1284,13 @@ and cannot be claimed for somebody else.
   sends in one step. A job that says for ever that it is busy gets SIGKILL after `ExitTimeOut`, like any.
 - After SIGTERM the kernel kills a busy one as soon as it is clean. A job that has more to do then has
   to hold a transaction for it.
-- `EnablePressuredExit` lets the kernel end a clean one when memory is short. launchd sees an exit by
-  SIGKILL that is no crash, and the next demand starts the job.
+- `EnablePressuredExit` lets the kernel end a clean one when memory is short. That is no crash, and for
+  `KeepAlive` a successful exit, as is the SIGKILL of a clean job that launchd ended. The next demand
+  starts the job.
 - `TimeOut` with one of the two keys: `libxpc` ends the process after that many seconds without a
-  transaction. The process does it itself, as only it can look and leave in one step; launchd has every
+  transaction. The time begins with the first end of a transaction or when the service first listens, so
+  a slow start is not cut off. A job that `libxpc` brings no messages (sockets, MIG) has to hold
+  transactions for its work, or it looks clean. The process does it itself, as only it can look and leave in one step; launchd has every
   port, so nothing sent meanwhile is lost. Without `TimeOut` nothing ends for being idle (pending-probe
   R105).
 - Without the two keys nothing changes: SIGTERM, then `ExitTimeOut`.

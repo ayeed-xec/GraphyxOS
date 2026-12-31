@@ -252,8 +252,19 @@ static void begin_without_kill(void)
     xpc_transaction_end();
 }
 
+static void ended_before_tracked(void)
+{
+    CHECK_INT(ask_to_end(), SIGTERM);
+    start(PROC_DIRTY_TRACK, 0);
+    CHECK_INT(kernel_flags() & PROC_DIRTY_TRACKED, 0);
+    xpc_transaction_begin();
+    CHECK_INT(pauses, 0);
+    xpc_transaction_end();
+}
+
 static void test_ending_already(void)
 {
+    CHECK_INT(ending_of(ended_before_tracked), RETURNED);
     CHECK_INT(ending_of(begin_after_kill), KILLED);
     CHECK_INT(ending_of(begin_without_kill), LEFT);
 }
@@ -391,7 +402,8 @@ static void random_order(void)
     const uint64_t idle = seed % 3 == 0 ? 0 : 5 * SECOND;
     const bool tracked = seed % 5 != 0;
     os_transaction_t objects[4] = {NULL};
-    uint64_t idle_since = clock_now();
+    uint64_t idle_since = 0; /* from the first end of a transaction */
+    bool idling = false;
     int count = 0;
     bool asked = false;
     bool leaving = false;
@@ -424,7 +436,7 @@ static void random_order(void)
         case 5: {
             uint64_t step_ns = (r >> 12) % 3 * SECOND;
 
-            if (count == 0 && idle != 0 && clock_now() + step_ns >= idle_since + idle) {
+            if (count == 0 && idling && idle != 0 && clock_now() + step_ns >= idle_since + idle) {
                 shared->numbers[0] = LEFT;
                 shared->numbers[1] = (int)((idle_since + idle) / SECOND);
             }
@@ -457,6 +469,7 @@ static void random_order(void)
             count--;
             if (count == 0) {
                 idle_since = clock_now();
+                idling = true;
                 shared->numbers[0] = leaving ? LEFT : asked ? KILLED : RETURNED;
                 shared->numbers[1] = 0;
             }
@@ -495,13 +508,21 @@ static void test_random_orders(void)
 
 /* ---- idle exit ---- */
 
+static void service_start(void);
+
+/* However long the program takes to get ready. */
 static void idle_from_start(void)
 {
     start(PROC_DIRTY_TRACK, 10);
+    clock_advance(1000 * SECOND);
+    CHECK_INT(timers_set, 0);
+    service_start();
+    EVENTUALLY(__atomic_load_n(&timers_set, __ATOMIC_ACQUIRE) == 1);
     clock_advance(10 * SECOND - 1);
-    CHECK_INT(timers_set, 1);
+    usleep(20000);
     shared->numbers[0] = 1;
     clock_advance(1);
+    EVENTUALLY(false);
 }
 
 static void idle_after_work(void)
@@ -511,7 +532,7 @@ static void idle_after_work(void)
     xpc_transaction_begin();
     clock_advance(100 * SECOND);
     /* A busy process has no timer. */
-    CHECK_INT(timers_set, 1);
+    CHECK_INT(timers_set, 0);
     for (int i = 0; i < 1000; i++) {
         xpc_transaction_end();
         xpc_transaction_begin();
@@ -537,7 +558,7 @@ static void test_idle(void)
     shared->numbers[0] = 0;
     CHECK_INT(ending_of(idle_from_start), LEFT);
     CHECK_INT(shared->numbers[0], 1);
-    CHECK_INT(shared->end, 1 + 10 * SECOND);
+    CHECK_INT(shared->end, 1 + 1010 * SECOND);
     CHECK_INT(ending_of(idle_after_work), LEFT);
     CHECK_INT(shared->end / SECOND, shared->numbers[0] + 10);
     CHECK_INT(ending_of(never_idle), RETURNED);
@@ -616,6 +637,9 @@ static void try_value(const char *value)
     setenv(XPC_TRANSACTIONS_VARIABLE, value, 1);
     xpc_transaction_start();
     CHECK_INT((kernel_flags() & PROC_DIRTY_TRACKED) != 0, tracks);
+    CHECK_INT(timers_set, 0);
+    xpc_transaction_begin();
+    xpc_transaction_end();
     CHECK_INT(timers_set, valid && seconds != 0);
     CHECK(getenv(XPC_TRANSACTIONS_VARIABLE) == NULL);
     /* Takes the timer away again: there is no transaction, but nothing to leave for either. */
@@ -946,7 +970,11 @@ static void test_messages(void)
     usleep(20000);
     CHECK(kernel_busy());
     task_enter(service_task);
-    /* With a reply it is that which counts, not the request. */
+    /* A reply that is dropped leaves the request unanswered. */
+    kept_reply = xpc_dictionary_create_reply(kept);
+    xpc_release(kept_reply);
+    CHECK(kernel_busy());
+    /* The reply counts when the request is gone. */
     kept_reply = xpc_dictionary_create_reply(kept);
     CHECK(kept_reply != NULL);
     {
@@ -1011,10 +1039,13 @@ static void test_fork_message(void)
         model_quiesce(false);
         start(PROC_DIRTY_TRACK, 0);
         xpc_transaction_begin();
-        CHECK(xpc_dictionary_create_reply(kept) == NULL || kernel_busy());
+        /* Neither the message nor a reply to it counts here, or ends what does. */
+        xpc_release(xpc_dictionary_create_reply(kept));
+        CHECK(kernel_busy());
         xpc_release(kept);
         CHECK(kernel_busy());
-        _exit(kernel_busy() ? 0 : 1);
+        xpc_transaction_end();
+        _exit(kernel_busy() ? 1 : 0);
     }
     model_quiesce(false);
     waitpid(child, &status, 0);

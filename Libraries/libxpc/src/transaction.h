@@ -35,9 +35,10 @@ void xpc_message_hold(xpc_object_t message);
 /* Ends the one it has, if any. In object.c. */
 void xpc_message_let_go(struct _xpc_object_s *message);
 /*
- * Ends one transaction; set before the first message has one. A pointer, so that object.c links
- * without connections and what they need.
+ * Begin and end one; set before the first message has a transaction. Pointers, so that object.c
+ * and container.c link without connections and what they need.
  */
+extern void (*xpc_message_begin)(void);
 extern void (*xpc_message_end)(void);
 
 #endif

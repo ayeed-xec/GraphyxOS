@@ -210,7 +210,7 @@ void dispatch_after_f(dispatch_time_t when, dispatch_queue_t queue, void *contex
         abort();
     }
     timers[timer_count++] = (struct timer){when, work, context};
-    timers_set++;
+    __atomic_add_fetch(&timers_set, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_unlock(&clock_lock);
 }
 

@@ -997,6 +997,21 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     return settle_idle(svc);
 }
 
+/*
+ * For KeepAlive. A job that says when it is busy ends well by SIGKILL when it was not: launchd
+ * asked for that, or the kernel did it for want of memory. Else the job would come back at once
+ * and take the memory again.
+ */
+static bool is_success(const struct service *svc, const struct exit_record *record)
+{
+    if (record->signal == SIGKILL && svc->def.transactions.enabled) {
+        return (record->by_launchd && !record->timed_out) ||
+               (record->reason.space == EXIT_SPACE_JETSAM &&
+                record->reason.code == EXIT_JETSAM_IDLE);
+    }
+    return record->signal == 0 && record->status == 0;
+}
+
 static void keep_exit(struct service *svc, const struct event_arg *arg)
 {
     struct exit_record record;
@@ -1011,6 +1026,10 @@ static void keep_exit(struct service *svc, const struct event_arg *arg)
     record.by_launchd = svc->stop_requested || svc->remove_requested || svc->killed_by_us;
     record.timed_out = svc->killed_by_us;
     exits_add(&svc->exits, &record);
+    svc->keep_alive_demand =
+        (svc->def.keep_alive_after_exit &&
+         is_success(svc, &record) == svc->def.keep_alive_after_success) ||
+        (svc->def.keep_alive_crash_set && exits_is_crash(&record) == svc->def.keep_alive_crash);
     if (exits_is_crash(&record) && svc->crashes < UINT32_MAX) {
         svc->crashes++;
     }
@@ -1042,11 +1061,6 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pid = 0;
     svc->pgid = 0;
     svc->ignore_logged = false;
-    svc->keep_alive_demand =
-        (svc->def.keep_alive_after_exit &&
-         (arg->signal == 0 && arg->status == 0) == svc->def.keep_alive_after_success) ||
-        (svc->def.keep_alive_crash_set &&
-         (exits_is_fault(arg->signal) && !svc->killed_by_us) == svc->def.keep_alive_crash);
 
     if (svc->remove_requested) {
         svc->state = STATE_REMOVED;

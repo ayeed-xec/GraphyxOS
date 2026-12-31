@@ -412,11 +412,11 @@ xpc_object_t xpc_dictionary_create_reply(xpc_object_t original)
     reply->reply_connection = xpc_retain(request->reply_connection);
     reply->reply_message_id = request->reply_message_id;
     reply->message_flags = XPC_MSG_FLAG_REPLY;
-    if (!xpc_object_is_foreign(request)) {
-        /* From here on it is the answer that the transaction waits for. */
-        reply->message_flags |=
-            __atomic_fetch_and(&request->message_flags, ~XPC_MESSAGE_HELD, __ATOMIC_RELAXED) &
-            XPC_MESSAGE_HELD;
+    if (!xpc_object_is_foreign(request) &&
+        (__atomic_load_n(&request->message_flags, __ATOMIC_RELAXED) & XPC_MESSAGE_HELD) != 0) {
+        /* One of its own: the request may go first, or be answered with another reply. */
+        __atomic_load_n(&xpc_message_begin, __ATOMIC_ACQUIRE)();
+        reply->message_flags |= XPC_MESSAGE_HELD;
     }
     return reply;
 }

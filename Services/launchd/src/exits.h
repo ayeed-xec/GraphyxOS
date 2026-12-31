@@ -17,6 +17,10 @@ struct exit_reason {
     uint64_t code;
 };
 
+/* OS_REASON_JETSAM, and JETSAM_REASON_MEMORY_IDLE_EXIT of it: not busy, and memory was short. */
+#define EXIT_SPACE_JETSAM 1u
+#define EXIT_JETSAM_IDLE 9u
+
 struct exit_record {
     pid_t pid;
     int status; /* exit status; -1 when it ended by a signal */

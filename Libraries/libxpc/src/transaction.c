@@ -55,8 +55,8 @@ static _Noreturn void leave(void)
 /*
  * EBUSY: the kernel has already ended this process while it was clean, and SIGKILL is on its
  * way. Work that starts now would be cut off, so nothing starts: whoever begins waits here, and
- * all others for the lock. Only a process that was asked to end before it was tracked, and
- * ignores SIGTERM, gets no SIGKILL. It goes on after a second, and is not tracked any more.
+ * all others for the lock. Should the signal not come within a second, the process goes on and is
+ * not tracked any more: one that hangs for ever would be worse.
  */
 static void await_end(void)
 {
@@ -171,8 +171,8 @@ void xpc_transaction_start(void)
         pid == (uint64_t)getpid()) {
         pthread_mutex_lock(&transactions.lock);
         transactions.tracked = flags != 0 && proc_track_dirty(getpid(), (uint32_t)flags) == 0;
+        /* It runs from the first end of a transaction, or once the process can be asked. */
         transactions.idle_ns = (int64_t)(seconds * NSEC_PER_SEC);
-        start_idle_time();
         pthread_mutex_unlock(&transactions.lock);
     }
     (void)unsetenv(XPC_TRANSACTIONS_VARIABLE);
@@ -182,6 +182,16 @@ mach_msg_return_t xpc_transaction_receive(mach_msg_header_t *header, mach_msg_op
                                           mach_msg_size_t size, mach_port_t port,
                                           mach_msg_timeout_t timeout, bool *held)
 {
+    static bool listening;
+
+    if (!__atomic_exchange_n(&listening, true, __ATOMIC_RELAXED)) {
+        /* Not before: a program that takes long to start would never come to its messages. */
+        pthread_mutex_lock(&transactions.lock);
+        if (transactions.count == 0 && !transactions.timer) {
+            start_idle_time();
+        }
+        pthread_mutex_unlock(&transactions.lock);
+    }
     /* No message fits into a header with its trailer, and MACH_RCV_LARGE leaves it there. */
     mach_msg_return_t kr = mach_msg(header, options | MACH_RCV_LARGE, 0, sizeof(*header), port,
                                     timeout, MACH_PORT_NULL);
@@ -291,6 +301,7 @@ void xpc_transaction_fork_child(void)
 
 void xpc_message_hold(xpc_object_t message)
 {
+    __atomic_store_n(&xpc_message_begin, xpc_transaction_begin, __ATOMIC_RELEASE);
     __atomic_store_n(&xpc_message_end, xpc_transaction_end, __ATOMIC_RELEASE);
     xpc_transaction_begin();
     ((struct _xpc_object_s *)message)->message_flags |= XPC_MESSAGE_HELD;
