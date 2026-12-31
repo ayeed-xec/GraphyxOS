@@ -3,9 +3,8 @@
 
 #include "NSCollectionDifferenceCore.h"
 
+#include <System/surface.h>
 #include <limits.h>
-#include <stdlib.h>
-#include <string.h>
 
 #define GX_NO_INDEX (~(unsigned long)0)
 /* Trace snapshots take 8 * (D + 1)^2 bytes; beyond this depth the linear-space search runs. */
@@ -91,13 +90,12 @@ static int myers_trace(const DiffEnv *env, unsigned long otherCount, unsigned lo
     if (trace == NULL)
         return 1;
     size_t diagonalCount = (size_t)(2 * maxD + 3);
-    long *v = malloc(diagonalCount * sizeof(*v));
+    long *v = calloc(diagonalCount, sizeof(*v));
     if (v == NULL) {
         free(trace);
         return 1;
     }
     long offset = (long)maxD + 1;
-    memset(v, 0, diagonalCount * sizeof(*v));
     v[offset + 1] = 0;
 
     unsigned long found = 0;
