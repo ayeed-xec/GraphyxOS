@@ -19,5 +19,6 @@ internal = [
     "libpthread-headers",
     "libsyscall-headers",
     "libmalloc-headers",
+    "liblaunch-headers",
     "libSystem",
 ]
