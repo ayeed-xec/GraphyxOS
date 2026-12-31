@@ -74,6 +74,7 @@ enum {
 enum {
     NOTPERMITTED = 1,
     NOENT = 2,
+    IOFAILED = 5,
     NXIO = 6,
     BADF = 9,
     FAULT = 14,

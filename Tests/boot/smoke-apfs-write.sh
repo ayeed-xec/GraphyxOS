@@ -4,9 +4,11 @@
 #
 # What the kernel writes to APFS is there after a restart, and after a power cut (ADR-223).
 # An NVMe disk has two partitions: the root, which mkapfs made, and a volume of our own
-# newfs_apfs. xnu boots three times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
+# newfs_apfs. xnu boots four times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
 # operation and shuts down; finds its files again, measures, lets several processes work on the
-# same names and writes until the machine is stopped without a word; and checks what is left.
+# same names and writes until the machine is stopped without a word; checks what is left; and has a
+# disk that fails every flush, for which QEMU's blkdebug stands before the image. QEMU passes a
+# flush on only when something was written since the last one.
 # After each start the volumes are read here, outside of the machine: fsck_apfs -n and the
 # inspector of the crash tests, which shares no code with it, have to accept them.
 #
@@ -50,7 +52,7 @@ accepted() {
 			fail "$arch: fsck_apfs -n rejects the $name after start $start"
 		}
 		"$BUILD/inspected" "$image" || fail "$arch: the inspector rejects the $name after start $start"
-		if [[ -n "${APFS_IMAGES:-}" && "$start" != 2 ]]; then
+		if [[ -n "${APFS_IMAGES:-}" && "$start" = [13] ]]; then
 			mkdir -p "$APFS_IMAGES"
 			gzip -1 <"$image" >"$APFS_IMAGES/$arch-$name-$start.raw.gz"
 		fi
@@ -87,10 +89,17 @@ boot() {
 		"$BUILD/newfs_apfs" -v Written "$BUILD/$arch-new.raw"
 		"$BUILD/image" join "$BUILD/$arch.raw" "$from/apfs/write.img" "$BUILD/$arch-new.raw"
 	fi
-	bash "$ROOT/Boot/$run" \
+	local disk=(--disk "$BUILD/$arch.raw") broken=""
+	if [[ "$start" = 4 ]]; then
+		printf '[inject-error]\nevent = "none"\niotype = "flush"\nerrno = "5"\n' >"$BUILD/$arch.blkdebug"
+		disk=()
+		broken="-drive if=none,id=nvme0,format=raw,file=blkdebug:$BUILD/$arch.blkdebug:$BUILD/$arch.raw"
+		broken+=" -device nvme,drive=nvme0,serial=nvme0"
+	fi
+	QEMU_ARGS="${QEMU_ARGS:-} $broken" bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
 		--trustcache "$from/trustcache.img" \
-		--disk "$BUILD/$arch.raw" \
+		"${disk[@]+"${disk[@]}"}" \
 		--boot-args "debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20 rd=disk0s1 authenticated-root=0" \
 		--out "$out" \
 		--timeout "$timeout" \
@@ -129,6 +138,10 @@ for arch in "$@"; do
 		'^apfswrite: now the power goes$'
 	boot "$arch" 3 'MACH Reboot' \
 		'^apfswrite: start 3$' \
+		'^apfswrite: all checks passed$' \
+		'^MACH Reboot$'
+	boot "$arch" 4 'MACH Reboot' \
+		'^apfswrite: start 4$' \
 		'^apfswrite: all checks passed$' \
 		'^MACH Reboot$'
 done

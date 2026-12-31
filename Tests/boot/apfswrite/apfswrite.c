@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * Writes to an APFS volume, over two restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
+ * Writes to an APFS volume, over three restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
  *
  * It is /sbin/launchd on a volume in the first partition of the disk and mounts that of the second
  * in /mnt. A file there tells it which start this is:
@@ -11,6 +11,7 @@
  * 2. The files are all there. Processes work on the same names at once, and others write until
  *    the machine loses its power.
  * 3. What was synced before that is there, what is there is whole, and nothing else is.
+ * 4. The disk fails every flush: the volume says so, and stops where its last checkpoint is.
  *
  * It runs on Tests/boot/t0/start.S, prints a line per check and exits 42, or 44 if one failed.
  *
@@ -1064,6 +1065,23 @@ static long grow_and_look(int me)
     return fd < 0 ? fd : wrong;
 }
 
+/*
+ * Two make a folder that two others remove at once. Whoever makes one may be told that it is there,
+ * but not that it is missing. The VFS tries again by itself when open() makes a file, not here.
+ */
+static long make_and_remove(int me)
+{
+    long missing = 0;
+
+    for (int i = 0; i < 3000; i++) {
+        if (me % 2 == 0)
+            missing += trap(SYS_mkdir, P(SHARED "/short"), 0755, 0, 0, 0, 0) == -NOENT;
+        else
+            call1(SYS_rmdir, SHARED "/short");
+    }
+    return missing;
+}
+
 static void check_together(void)
 {
     call2(SYS_mkdir, SHARED, (void *)0755);
@@ -1075,6 +1093,7 @@ static void check_together(void)
     check("six on the same names", in_parallel(6, on_the_same_names), 0);
     check("four replace one file", in_parallel(4, replace_one), 0);
     check("three look for holes in a file that grows", in_parallel(4, grow_and_look), 0);
+    check("a folder is made and removed at once", in_parallel(4, make_and_remove), 0);
 }
 
 /* ---- Speed ---- */
@@ -1376,7 +1395,6 @@ static void check_mounts(void)
     check("statfs: the size of a transfer", volume.io_size, 2097152);
 }
 
-/* The volume the program is on: it was mounted read-only, and becomes writable like any other. */
 /* The bytes of /packed that are not what build.sh wrote. */
 static u64 packed_differences(const u8 *p, u64 at, u64 size)
 {
@@ -1435,6 +1453,7 @@ static void check_packed(void)
     close_file(fd);
 }
 
+/* The volume the program is on: it was mounted read-only, and becomes writable like any other. */
 static void check_root(int first)
 {
     static const char *const device = "/dev/disk0s1";
@@ -1445,6 +1464,26 @@ static void check_root(int first)
     else
         check("the file on the root", check_file("/kept", 70, 100000), 0);
     check_packed();
+}
+
+/*
+ * The disk fails every flush. Contents that are written over where they are change nothing else, so
+ * the flush that is asked for after them is one without a checkpoint. What the disk held back may
+ * be lost with it: nothing may be built on that any more.
+ */
+static void check_broken(void)
+{
+    long fd = open_file(KEEP "/large", O_RDWR);
+
+    check("the same contents again", write_range(fd, 30, 0, MIB, MIB), 0);
+    check("on their way to the disk", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    close_file(fd);
+    fd = open_file(KEEP "/sparse", O_RDONLY);
+    check("F_FULLFSYNC on a disk that cannot flush", control(fd, F_FULLFSYNC, 0), -IOFAILED);
+    close_file(fd);
+    check("nothing is written to it after that",
+          open_file(VOLUME "/after the fault", O_RDWR | O_CREAT), -ROFS);
+    check("what is there can be read", check_file(KEEP "/large", 30, 20 * MIB + 77), 0);
 }
 
 static int finish(void)
@@ -1493,12 +1532,17 @@ int t0_main(long *stack)
         check("the volume is mounted", 0, 1);
         return 44;
     }
-    started = get_status(VOLUME "/started twice") == 0  ? 3
-              : get_status(VOLUME "/started once") == 0 ? 2
-                                                        : 1;
+    started = get_status(VOLUME "/started three times") == 0 ? 4
+              : get_status(VOLUME "/started twice") == 0     ? 3
+              : get_status(VOLUME "/started once") == 0      ? 2
+                                                             : 1;
     say("apfswrite: start ");
     say_number(started);
     say("\n");
+    if (started == 4) {
+        check_broken();
+        return restart();
+    }
     check_root(started == 1);
     if (started == 1) {
         check("unmount", unmount_volume(), 0);
@@ -1534,6 +1578,7 @@ int t0_main(long *stack)
         return 44;
     }
     check_cut();
+    check("a mark for the next start", make_file(VOLUME "/started three times", 0, 0), 0);
     return restart();
 }
 #endif
