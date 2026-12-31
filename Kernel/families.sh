@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Build the I/O Kit families the disk and network stacks stand on (ADR-201,
-# ADR-380), from Apple's published sources: IOPCIFamily.kext, IOStorageFamily.kext
-# and IONetworkingFamily.kext. A family has two products, the kext and the
-# headers its drivers include, so <out> holds
+# Build the I/O Kit families the disk, network and display stacks stand on
+# (ADR-201, ADR-380, ADR-611), from Apple's published sources: IOPCIFamily.kext,
+# IOStorageFamily.kext, IONetworkingFamily.kext and IOGraphicsFamily.kext. A
+# family has two products, the kext and the headers its drivers include, so <out>
+# holds
 #
 #   IOPCIFamily.kext  IOStorageFamily.kext  IONetworkingFamily.kext
-#   include/          IOKit/pci, IOKit/storage, IOKit/network and what iig
-#                     writes of the DriverKit classes; a driver passes it as
-#                     --include-first
+#   IOGraphicsFamily.kext
+#   include/          IOKit/pci, IOKit/storage, IOKit/network, IOKit/graphics,
+#                     IOKit/i2c and what iig writes of the DriverKit classes; a
+#                     driver passes it as --include-first
 #
 # <out> is new for each run.
 
@@ -41,27 +43,36 @@ FORGE=${FORGE:?set FORGE to the forge binary}
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
 
-# The build works on copies: IOPCIFamily takes a patch series.
+# The build works on copies: IOPCIFamily and IOGraphicsFamily take a patch series.
 pci=$out/src/IOPCIFamily
 storage=$out/src/IOStorageFamily
 networking=$out/src/IONetworkingFamily
+graphics=$out/src/IOGraphicsFamily
 mkdir -p "$out/src"
 cp -R Kernel/Extensions/IOPCIFamily "$pci"
 cp -R Kernel/Extensions/IOStorageFamily "$storage"
 cp -R Kernel/Extensions/IONetworkingFamily "$networking"
-while read -r entry; do
-    case $entry in
-        '' | '#'*) continue ;;
-    esac
-    (cd "$pci" && patchseries -p 1 "$root/Manifests/IOPCIFamily/patches/$entry")
-done <Manifests/IOPCIFamily/patches/series
+cp -R Kernel/Extensions/IOGraphicsFamily "$graphics"
+patch_series() { # <component> <copy>
+    local entry
+    while read -r entry; do
+        case $entry in
+            '' | '#'*) continue ;;
+        esac
+        (cd "$2" && patchseries -p 1 "$root/Manifests/$1/patches/$entry")
+    done <"Manifests/$1/patches/series"
+}
+patch_series IOPCIFamily "$pci"
+patch_series IOGraphicsFamily "$graphics"
 
 # The headers, under the names Apple's projects install them.
 include=$out/include
-mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/network,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,BlockStorageDeviceDriverKit}
+mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/network,IOKit/graphics,IOKit/i2c,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,BlockStorageDeviceDriverKit}
 cp "$pci"/IOKit/pci/*.h "$include/IOKit/pci/"
 cp "$storage"/*.h "$include/IOKit/storage/"
 cp "$networking"/*.h "$include/IOKit/network/"
+cp "$graphics"/IOGraphicsFamily/IOKit/graphics/*.h "$include/IOKit/graphics/"
+cp "$graphics"/IOGraphicsFamily/IOKit/i2c/*.h "$include/IOKit/i2c/"
 # xnu exports this one to families only, not in Kernel.framework.
 cp "$xnu_src/iokit/IOKit/perfcontrol/IOPerfControl.h" "$include/IOKit/perfcontrol/"
 # Apple's Kernel.framework has AvailabilityVersions' headers too
@@ -86,14 +97,19 @@ interface BlockStorageDeviceDriverKit "$storage/BlockStorageDeviceDriverKit/IOUs
 
 # IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
 clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
-# IONetworkingFamily's Info.plist keeps Xcode's bundle identifier placeholder.
-dollar='$'
-placeholder="${dollar}(PRODUCT_BUNDLE_IDENTIFIER)"
-: > "$out/src/IONetworkingFamily.plist"
-while IFS= read -r line || [ -n "$line" ]; do
-    printf '%s\n' "${line//"$placeholder"/com.apple.iokit.IONetworkingFamily}" \
-        >> "$out/src/IONetworkingFamily.plist"
-done < "$networking/Info.plist"
+# The other two keep a placeholder that Xcode fills in: the bundle identifier, and
+# the version, which is the number of the release.
+fill_placeholder() { # <name> <value> <input> <output>
+    local dollar='$' line placeholder
+    placeholder="${dollar}($1)"
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "${line//"$placeholder"/$2}"
+    done <"$3" >"$4"
+}
+fill_placeholder PRODUCT_BUNDLE_IDENTIFIER com.apple.iokit.IONetworkingFamily \
+    "$networking/Info.plist" "$out/src/IONetworkingFamily.plist"
+fill_placeholder CURRENT_PROJECT_VERSION 600 \
+    "$graphics/Info-IOGraphicsFamily.plist" "$out/src/IOGraphicsFamily.plist"
 
 common=(--arch "$arch" --kernel-framework "$kframework" --xnu-src "$xnu_src" --private-first --vendored --no-module
     --include-first "$include" --cflag -Wno-inconsistent-missing-override --cflag -Wno-availability)
@@ -109,3 +125,18 @@ FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$storage" --include-first
 FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --cflag -D__PRIVATE_SPI__ \
     --src "$networking" --include-first "$networking" \
     --plist "$out/src/IONetworkingFamily.plist" --out "$out/IONetworkingFamily.kext"
+# The flags are those of Apple's project. The sources test TARGET_CPU_X86_64 with
+# #ifdef, so TargetConditionals.h, which defines it as 0 on arm64, goes first.
+support=$root/Kernel/Extensions/IOGraphicsFamily-support
+FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --start IOGraphicsFamilyModuleStart \
+    --src "$graphics/IOGraphicsFamily" --library-src "$support/src" \
+    --include-first "$support/include" \
+    --include-first "$graphics/IOGraphicsFamily" \
+    --include-first "$graphics/IOGraphicsFamily/IOKit/graphics/tl" \
+    --include-first "$graphics/IONDRVSupport" --include-first "$graphics/GTrace/Kernel" \
+    --cflag -include --cflag TargetConditionals.h --cflag -ftrivial-auto-var-init=pattern \
+    --define DEBG_CATEGORIES_BUILD=0 --define NDEBUG \
+    --define GTRACE_IMPL=1 \
+    --source "$graphics/GTrace/Kernel/GTrace.cpp" \
+    --source "$graphics/IOGraphicsFamily/IOKit/graphics/tl/osmemory.cpp" \
+    --plist "$out/src/IOGraphicsFamily.plist" --out "$out/IOGraphicsFamily.kext"

@@ -439,48 +439,7 @@ tree       = "c85f7b236087bc5a1239fc854cae74db764be14f"
 license    = "APSL-1.1 AND APSL-2.0"
 provenance = "Manifests/IOGraphicsFamily/PROVENANCE"
 patches    = "Manifests/IOGraphicsFamily/patches"
-prune      = [
-    "GMetric/GMetric.cpp",
-    "GMetric/GMetric.hpp",
-    "GMetric/GMetricTypes.h",
-    "IOBootFramebuffer/IOBootFramebuffer.c",
-    "IOGraphicsFamily/AppleLogo.h",
-    "IOGraphicsFamily/AppleLogo2X.h",
-    "iogdiagnose/iogdiagnose.cpp",
-    "tools/Utilities/IOGDiagnoseUtils.cpp",
-    "tools/Utilities/IOGDiagnoseUtils.hpp",
-    "tools/Utilities/iokit",
-    "tools/blowedid.c",
-    "tools/bootgamma.c",
-    "tools/capture.c",
-    "tools/ceamodes.c",
-    "tools/dp.c",
-    "tools/fbblob.cpp",
-    "tools/fbshared.c",
-    "tools/fitline.c",
-    "tools/gaussblur.c",
-    "tools/goidle.c",
-    "tools/gtf.c",
-    "tools/hibparse.c",
-    "tools/hibstat.c",
-    "tools/i2cexample.c",
-    "tools/idtest.c",
-    "tools/img.c",
-    "tools/iogctl.m",
-    "tools/isagp.c",
-    "tools/itvview.c",
-    "tools/mlist.c",
-    "tools/modelist.c",
-    "tools/modesuck.c",
-    "tools/png.m",
-    "tools/probe.c",
-    "tools/range.c",
-    "tools/readfb.c",
-    "tools/setaggro.c",
-    "tools/setclut.c",
-    "tools/setdparam.c",
-    "tools/timefb.c",
-]
+prune      = ["GMetric/GMetric.cpp", "GMetric/GMetric.hpp", "GMetric/GMetricTypes.h", "IOBootFramebuffer/IOBootFramebuffer.c", "IOGraphicsFamily/AppleLogo.h", "IOGraphicsFamily/AppleLogo2X.h", "iogdiagnose/iogdiagnose.cpp", "tools/Utilities/IOGDiagnoseUtils.cpp", "tools/Utilities/IOGDiagnoseUtils.hpp", "tools/Utilities/iokit", "tools/blowedid.c", "tools/bootgamma.c", "tools/capture.c", "tools/ceamodes.c", "tools/dp.c", "tools/fbblob.cpp", "tools/fbshared.c", "tools/fitline.c", "tools/gaussblur.c", "tools/goidle.c", "tools/gtf.c", "tools/hibparse.c", "tools/hibstat.c", "tools/i2cexample.c", "tools/idtest.c", "tools/img.c", "tools/iogctl.m", "tools/isagp.c", "tools/itvview.c", "tools/mlist.c", "tools/modelist.c", "tools/modesuck.c", "tools/png.m", "tools/probe.c", "tools/range.c", "tools/readfb.c", "tools/setaggro.c", "tools/setclut.c", "tools/setdparam.c", "tools/timefb.c"]
 
 [[vendor]]
 name       = "ionetworkingfamily"
