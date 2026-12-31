@@ -8,7 +8,7 @@
  *   report <name>   writes its limit of open files into a marker
  *   as, hostile     goes on as an ordinary user: launchctl, or a bad client of launchd
  * It measures launchd, so the last of the clients of the XPC services starts it, with
- * launchctl kickstart.
+ * launchctl kickstart, and it starts the demand job in the same way.
  */
 
 #include "../shared/guest.h"
@@ -564,5 +564,7 @@ int main(int argc, char **argv)
     test_hostile();
     test_end();
     mark_done("control");
+    /* It makes a thousand jobs, so it waits until launchd was measured. */
+    expect(0, 0, "kickstart system/org.graphyx.demand", NULL);
     return 0;
 }

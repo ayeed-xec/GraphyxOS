@@ -107,6 +107,7 @@ Tests/host/libxpc_plist/cases.bin
 Tests/images/launchd/plists/org.graphyx.badgroup.plist
 Tests/images/launchd/plists/org.graphyx.baduser.plist
 Tests/images/launchd/plists/org.graphyx.control.plist
+Tests/images/launchd/plists/org.graphyx.demand.plist
 Tests/images/launchd/agents/org.graphyx.agent.plist
 Tests/images/launchd/agents/org.graphyx.agent.background.plist
 Tests/images/launchd/agents/org.graphyx.agent.loud.plist
