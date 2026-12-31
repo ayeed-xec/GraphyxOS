@@ -434,12 +434,17 @@ static void test_replaced(void)
 
     side_begin();
     xpc_activity_register("two", criteria, ^(xpc_activity_t activity) {
+      long before;
+
       note(s, activity);
       CHECK(xpc_activity_set_state(activity, XPC_ACTIVITY_STATE_DONE));
+      before = busy();
       xpc_activity_register("two", criteria, ^(xpc_activity_t next) {
         note(s, next);
         left(s);
       });
+      /* launchd does not know of it yet. */
+      CHECK_INT(busy(), before + 1);
       usleep(100000);
       CHECK_INT(calls(s), 1);
       left(s);

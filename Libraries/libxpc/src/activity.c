@@ -805,6 +805,7 @@ static void begin(void *context)
         }
     }
     release(all, r);
+    xpc_transaction_end();
 }
 
 /* ---- the rest of the interface ---- */
@@ -850,9 +851,12 @@ void xpc_activity_register(const char *identifier, xpc_object_t criteria,
     if (old != NULL) {
         release(all, old);
     }
+    /* Until launchd has heard of it: a process that ended before would lose it. */
+    xpc_transaction_begin();
     if (!call_later(all, r, begin)) {
         drop(all, r);
         release(all, r);
+        xpc_transaction_end();
     }
 }
 
