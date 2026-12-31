@@ -1152,6 +1152,11 @@ fn stage(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
     if meta.is_dir() {
         return stage_tree(from, to);
     }
+    stage_file(from, to).map(|_| ())
+}
+
+/// `stage` of one file; true when it wrote the copy.
+fn stage_file(from: &std::path::Path, to: &std::path::Path) -> Result<bool, String> {
     let failed =
         |path: &std::path::Path, e: std::io::Error| format!("error: stage {}: {e}", path.display());
     let bytes = std::fs::read(from).map_err(|e| failed(from, e))?;
@@ -1164,7 +1169,7 @@ fn stage(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
             && std::fs::read(to).is_ok_and(|old| old == bytes)
     });
     if same {
-        return Ok(());
+        return Ok(false);
     }
     let name = to
         .file_name()
@@ -1173,74 +1178,92 @@ fn stage(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
     let temp = to.with_file_name(format!(".{name}.forge-stage-{}", std::process::id()));
     std::fs::write(&temp, &bytes).map_err(|e| failed(&temp, e))?;
     std::fs::set_permissions(&temp, mode).map_err(|e| failed(&temp, e))?;
-    std::fs::rename(&temp, to).map_err(|e| failed(to, e))
+    std::fs::rename(&temp, to).map_err(|e| failed(to, e))?;
+    Ok(true)
 }
 
 /// `forge stage` of a directory: every file below `from` lands at the same
 /// relative path below `to`, and anything in `to` the source no longer has
-/// (a file or a whole directory) is removed.
+/// (a file or a whole directory) is removed. ninja knows the copy by the mtime
+/// of `to` alone, which a change further down leaves as it was, so any change
+/// sets it and a run that changes nothing does not.
 fn stage_tree(root: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let mut changed = false;
+    let mirrored = mirror_tree(root, to, &mut changed);
+    if changed {
+        // Also after a failure: the next run may find nothing left to change.
+        std::fs::File::open(to)
+            .and_then(|dir| dir.set_modified(std::time::SystemTime::now()))
+            .map_err(|e| format!("error: stage {}: {e}", to.display()))?;
+    }
+    mirrored
+}
+
+fn mirror_tree(
+    root: &std::path::Path,
+    to: &std::path::Path,
+    changed: &mut bool,
+) -> Result<(), String> {
     let failed =
         |path: &std::path::Path, e: std::io::Error| format!("error: stage {}: {e}", path.display());
-    let mut files: Vec<std::path::PathBuf> = Vec::new();
-    let mut dirs: Vec<std::path::PathBuf> = vec![root.to_path_buf()];
+    // What the copy holds, by relative path: true for a directory. A directory
+    // sorts before what is in it.
+    let mut present: BTreeMap<std::path::PathBuf, bool> = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-            .map_err(|e| failed(&dir, e))?
-            .map(|e| e.map(|e| e.path()).map_err(|e| failed(&dir, e)))
-            .collect::<Result<_, _>>()?;
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                dirs.push(path.clone());
+        for entry in std::fs::read_dir(&dir).map_err(|e| failed(&dir, e))? {
+            let path = entry.map_err(|e| failed(&dir, e))?.path();
+            let is_dir = path.is_dir();
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            present.insert(rel, is_dir);
+            if is_dir {
                 pending.push(path);
-            } else {
-                files.push(path);
             }
         }
     }
     std::fs::create_dir_all(to).map_err(|e| failed(to, e))?;
-    for dir in &dirs {
-        let rel = dir.strip_prefix(root).unwrap_or(dir);
+    // First, so that a file can take the place of a directory and the reverse.
+    prune_staged(to, to, &present, changed)?;
+    for (rel, is_dir) in &present {
         let there = to.join(rel);
-        std::fs::create_dir_all(&there).map_err(|e| failed(&there, e))?;
+        if !is_dir {
+            *changed |= stage_file(&root.join(rel), &there)?;
+        } else if !there.is_dir() {
+            std::fs::create_dir(&there).map_err(|e| failed(&there, e))?;
+            *changed = true;
+        }
     }
-    for file in &files {
-        let rel = file.strip_prefix(root).unwrap_or(file);
-        stage(file, &to.join(rel))?;
-    }
-    let mut present: Vec<std::path::PathBuf> = dirs
-        .iter()
-        .chain(files.iter())
-        .map(|p| p.strip_prefix(root).unwrap_or(p).to_path_buf())
-        .filter(|p| !p.as_os_str().is_empty())
-        .collect();
-    present.sort();
-    prune_staged(to, to, &present)
+    Ok(())
 }
 
+/// Removes what `present` does not name, or names as the other of file and
+/// directory. A symlink is never a directory here, so nothing outside `to` is
+/// reached through one.
 fn prune_staged(
     to: &std::path::Path,
     dir: &std::path::Path,
-    present: &[std::path::PathBuf],
+    present: &BTreeMap<std::path::PathBuf, bool>,
+    changed: &mut bool,
 ) -> Result<(), String> {
     let failed =
         |path: &std::path::Path, e: std::io::Error| format!("error: stage {}: {e}", path.display());
     for entry in std::fs::read_dir(dir).map_err(|e| failed(dir, e))? {
-        let path = entry.map_err(|e| failed(dir, e))?.path();
+        let entry = entry.map_err(|e| failed(dir, e))?;
+        let path = entry.path();
+        let is_dir = entry.file_type().map_err(|e| failed(&path, e))?.is_dir();
         let rel = path.strip_prefix(to).unwrap_or(&path);
-        if !present.iter().any(|p| p == rel) {
-            if path.is_dir() {
-                std::fs::remove_dir_all(&path).map_err(|e| failed(&path, e))?;
-            } else {
-                std::fs::remove_file(&path).map_err(|e| failed(&path, e))?;
+        if present.get(rel) == Some(&is_dir) {
+            if is_dir {
+                prune_staged(to, &path, present, changed)?;
             }
             continue;
         }
-        if path.is_dir() {
-            prune_staged(to, &path, present)?;
+        if is_dir {
+            std::fs::remove_dir_all(&path).map_err(|e| failed(&path, e))?;
+        } else {
+            std::fs::remove_file(&path).map_err(|e| failed(&path, e))?;
         }
+        *changed = true;
     }
     Ok(())
 }
@@ -1740,6 +1763,69 @@ mod tests {
         );
         assert_eq!(added, "new");
         assert!(removed, "removed directory stays");
+    }
+
+    /// A name that was a file and is a directory now, or the reverse, is
+    /// mirrored too, and a symlink in the copy is replaced, not followed.
+    #[test]
+    fn stage_of_a_directory_swaps_files_and_directories() {
+        let dir = std::env::temp_dir().join(format!("forge-stage-swap-{}", std::process::id()));
+        let (from, to, outside) = (dir.join("from"), dir.join("to"), dir.join("outside"));
+        for d in [
+            from.join("a"),
+            from.join("l"),
+            to.join("b"),
+            outside.clone(),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(from.join("a/x"), "ax").unwrap();
+        std::fs::write(from.join("b"), "b").unwrap();
+        std::fs::write(to.join("a"), "was a file").unwrap();
+        std::fs::write(to.join("b/x"), "was in a directory").unwrap();
+        std::fs::write(outside.join("keep"), "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, to.join("l")).unwrap();
+        let staged = stage(&from, &to);
+        let a = std::fs::read_to_string(to.join("a/x")).ok();
+        let b = std::fs::read_to_string(to.join("b")).ok();
+        let kept = outside.join("keep").exists();
+        let link = std::fs::symlink_metadata(to.join("l")).map(|m| m.is_dir());
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(staged, Ok(()));
+        assert_eq!((a.as_deref(), b.as_deref()), (Some("ax"), Some("b")));
+        assert!(kept, "staging deleted a file outside the copy");
+        assert!(link.unwrap(), "the symlink stayed");
+    }
+
+    /// ninja sees only the mtime of the copy's top directory: a change below a
+    /// subdirectory moves it, and a run that changes nothing does not.
+    #[test]
+    fn stage_of_a_directory_dates_the_copy_by_its_last_change() {
+        let dir = std::env::temp_dir().join(format!("forge-stage-date-{}", std::process::id()));
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::create_dir_all(from.join("a/b")).unwrap();
+        std::fs::write(from.join("a/b/t"), "one").unwrap();
+        stage(&from, &to).unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        // Whether staging `from` again moves the mtime of `to`.
+        let moved = || {
+            let top = std::fs::File::open(&to).unwrap();
+            top.set_modified(old).unwrap();
+            stage(&from, &to).unwrap();
+            std::fs::metadata(&to).unwrap().modified().unwrap() != old
+        };
+        let unchanged = moved();
+        std::fs::write(from.join("a/b/t"), "two").unwrap();
+        let edited = moved();
+        std::fs::write(from.join("a/b/u"), "new").unwrap();
+        let added = moved();
+        std::fs::remove_file(from.join("a/b/t")).unwrap();
+        let removed = moved();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(
+            (unchanged, edited, added, removed),
+            (false, true, true, true)
+        );
     }
 
     /// `--reverse` names each component's dependents, and a name narrows the

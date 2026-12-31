@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name = "libcc_kext_kernel_vectors"
+kind   = "script"
+run    = "bash run.sh"
+expect = "libcc_kext_kernel_vectors: 0 of 17 algorithms use a vector register"

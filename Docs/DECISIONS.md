@@ -7363,6 +7363,9 @@ the stack, which is what the array-based code did (and cost 40% of the speed);
 both kernels state this in a comment, and the register contents are exactly the
 bytes the call has just written to `out`.
 
+*Corrected (2026-12-31).* That was not so on x86_64: the XOR of CTR and of GCM used SSE2 without
+asking the probe, in the kernel too. ADR-680 closes that and has the tests.
+
 ### ADR-337 — Differential testing: the portable code is the oracle
 
 **Accepted (2026-12-29).** Every fast path is compared with the portable path on
@@ -9639,3 +9642,41 @@ Secure Compression among the algorithms that are not published, but its files ar
 `comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
 `OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
 not compile by themselves.
+
+### ADR-680 — The kernel's crypto library uses no vector registers
+
+**Accepted (2026-12-31).**
+
+*What xnu does.* On x86_64 a system call or a page fault leaves the program's xmm, ymm and zmm
+registers in the CPU; `osfmk/i386/fpu.c` saves them when it switches to another thread. Only an
+interrupt is different: `hndl_allintrs` sets CR0.TS, so the first vector instruction traps and
+`fpnoextflt()` saves the registers. Before `init_fpu()` a vector instruction faults. xnu itself is
+compiled with `-msoft-float`; where Apple's published kernel code uses vectors on purpose
+(`bsd/dev/i386/cpu_copy_in_cksum.s`), it saves the registers on its stack and restores them. On
+arm64 the entry of every exception saves q0 to q31, and the return restores them.
+
+*What was wrong.* `libcc_kext` saves nothing. Its vector code asks `cc_cpu_has()`, which says no to
+everything in a kernel build, so the digests of signed pages were always computed by the scalar
+code. Two helpers did not ask, because every x86_64 CPU has SSE2: the XOR of CTR mode and that of
+GCM. A program that sent a datagram through IPsec with AES-GCM came back from `sendto` with other
+values in ymm0 and ymm1, left there by the kernel's encryption.
+
+*Decision.*
+
+- In a kernel build `cc_cpu_has()` keeps saying no, on both architectures, and all vector code of
+  the library asks it, SSE2 included. The scalar code is right at interrupt level, with interrupts
+  off, before `init_fpu()` and across preemption, because there is nothing to save.
+- `Tests/host/libcc_kext_kernel_vectors` builds the library with the kernel's flags and runs 17
+  algorithms between two looks at the registers. Before the change AES-CTR and both directions of
+  AES-GCM changed four of them.
+- `Tests/images/userland/vectors.c` holds known values in all vector registers across faults on
+  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. The
+  x86_64 boot has a CPU with AVX2 and the SHA extensions. In a kernel built without the mask, a
+  fault on a signed page changed ymm0 to ymm2, and `getentropy` changed all sixteen.
+
+*Alternatives considered.* Saving and restoring around the vector code, as Apple's checksum does: it
+needs a check that the FPU is up and that the CR0.TS trap is allowed where the caller is, and a save
+area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes before its allocator
+is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
+measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
+the above, and is speed too.
