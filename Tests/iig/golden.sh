@@ -4,7 +4,7 @@
 #
 # WP1.9: the generated output is checked in and byte-compared, so a change to
 # Tools/iig that alters a header is a visible diff rather than a silent one.
-# Every one of the 19 inputs is generated twice, into separate directories, and
+# Every one of the 20 inputs is generated twice, into separate directories, and
 # the two runs must agree with each other and with Tests/iig/golden/.
 #
 #   Tests/iig/golden.sh            compare
@@ -64,6 +64,12 @@ generate() {  # $1 = output root
 	       --impl "$out/Tests/TestServices/TestDextRematch.iig.cpp" \
 	       --framework-name DriverKit -- "${flags[@]}" \
 	       -I "$tree/Kernel/xnu/iokit/Tests/TestServices"
+	# A class of a kext, which its own header declares (ADR-622).
+	mkdir -p "$out/family"
+	"$iig" --def "$tree/Tests/iig/family/TestFamilyDevice.iig" \
+	       --header "$out/family/TestFamilyDevice.h" \
+	       --impl "$out/family/TestFamilyDevice.iig.cpp" \
+	       --framework-name TestDriverKit -- "${flags[@]}"
 }
 
 generate "$scratch/one"

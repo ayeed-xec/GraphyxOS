@@ -8426,8 +8426,12 @@ marked so.
 - IOGraphics: the types of a point and a rectangle, and `IOGraphicsDevice` with four
   functions (`showCursor`, `hideCursor`, `moveCursor`, `getBoundingRect`). The display side
   is a work package of its own.
-- `iig`: it declares `LOCALONLY` methods of a kext's class in the kernel class, where a call
-  then fits two functions, and it does not write `CreateAction_CompleteReport`.
+- `iig`: done. The `LOCALONLY` methods of a class that a kext declares are not declared in
+  the kernel, where a call then fitted two functions; a `TYPE` method of such a class gets
+  its `CreateAction`; and the action has the message id that `TYPE` names. It had the
+  method's own, also in `IOUserClient::CreateActionKernelCompletion`, and xnu refuses a
+  completion with another id than the action's. With it all three HIDDriverKit classes and
+  88 of the 90 source files compile.
 
 *Alternative considered.* Files with a notice only, and our own for the eight. That was the
 first decision; it left no doubt about the licence and cost 1,300 lines that would have had

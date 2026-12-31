@@ -71,8 +71,12 @@ std::string attrValue(const std::string &a, const std::string &key) {
 
 // The annotation string of an AnnotateAttr is its spelling. Its extent is not
 // usable: an attribute that came from a macro expands to the rest of the file.
+// The keyword is matched in lower case; the name in TYPE(C::M) keeps its own,
+// since the generated code spells it.
 std::string annotation(CXCursor attr) {
-	return lower(take(clang_getCursorSpelling(attr)));
+	std::string a = take(clang_getCursorSpelling(attr));
+	const std::size_t value = std::min(a.find_first_of("(="), a.size());
+	return lower(a.substr(0, value)) + a.substr(value);
 }
 
 std::vector<std::string> annotationsOf(CXCursor cursor, CXTranslationUnit tu) {
