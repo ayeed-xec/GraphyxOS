@@ -98,6 +98,7 @@ Tools/ci/check-format.sh
 Tools/ci/check-layout.sh
 Tools/ci/check-crate-licenses.sh
 Tools/ci/check-vendored-licenses.sh
+Tools/ci/check-licence-notices.sh
 Tools/ci/check-corecrypto-contract.sh
 Tools/ci/check-commit-subjects.sh "$RANGE"
 

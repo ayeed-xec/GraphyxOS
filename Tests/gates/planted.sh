@@ -701,6 +701,127 @@ test_host_tool_matrix() {
 }
 
 # shellcheck disable=SC2031 # the licence subshell taints $out for shellcheck
+test_licence_notice_gate() {
+	local d p sha wording n=0 gate=Tools/ci/check-licence-notices.sh
+	local apsl='/* This file is subject to the Apple Public\n * Source License Version 2.0. */\n'
+	d=$(fresh notice check-licence-notices.sh)
+	mkdir -p "$d/Vendored/whole/src" "$d/Vendored/bare/src" "$d/Vendored/bare/part"
+	cat >"$d/VENDORS" <<-'EOF'
+		[[vendor]]
+		name     = "whole"
+		path     = "Vendored/whole"
+		license  = "APSL-2.0"
+
+		[[vendor]]
+		name     = "bare"
+		path     = "Vendored/bare"
+		license  = "APSL-2.0"
+		prune    = ["src/gone.c"]
+
+		[[vendor]]
+		name     = "fetched"
+		path     = "build/vendor/fetched"
+		license  = "MIT"
+		fetch    = true
+	EOF
+	printf 'copyright and other proprietary notices and\ndisclaimers of Apple as they appear\n' \
+		>"$d/Vendored/whole/APPLE_LICENSE"
+	printf 'int a;\n' >"$d/Vendored/whole/src/a.c"
+	printf '%b' "${apsl}int b;\n" >"$d/Vendored/bare/src/b.c"
+	printf 'int c;\n' >"$d/Vendored/bare/part/c.c"
+	printf 'MIT text\n' >"$d/Vendored/bare/part/LICENSE"
+	printf 'int e;\n' >"$d/Vendored/bare/src/e.c"
+	printf 'not source\n' >"$d/Vendored/bare/README"
+	printf '/* a proprietary plug */\n' >"$d/Vendored/whole/src/plug.h"
+	sha=$(sha256sum "$d/Vendored/whole/src/plug.h")
+	{
+		printf '# reviewed\n'
+		printf 'licence\tVendored/bare/part/\tLICENSE\ta part with its own licence\n'
+		printf 'notice\tVendored/bare/src/e.c\t1\tone line that declares a number\n'
+		printf 'wording\tVendored/whole/src/plug.h\t%s\ta plug is called proprietary\n' "${sha%% *}"
+	} >"$d/Tools/ci/licence-notices.txt"
+	expect_clean "$d/$gate" "licence notice gate passes covered and reviewed files"
+
+	p=$(copy_of "$d" notice-bare)
+	printf '/* Copyright (c) 2020 Apple Inc. All rights reserved. */\nint x;\n' \
+		>"$p/Vendored/bare/src/bad.c"
+	expect_caught "$p/$gate" "licence notice gate catches a file without a notice" \
+		"Vendored/bare/src/bad.c: no licence notice"
+
+	# The licence file is what covers a tree: without it, or with an empty one,
+	# its files are on their own.
+	p=$(copy_of "$d" notice-empty-licence)
+	: >"$p/Vendored/whole/APPLE_LICENSE"
+	expect_caught "$p/$gate" "licence notice gate does not count an empty licence file" \
+		"Vendored/whole/src/a.c: no licence notice"
+
+	# A nested licence file covers nothing until an entry says that it does.
+	p=$(copy_of "$d" notice-nested)
+	mkdir -p "$p/Vendored/bare/other"
+	printf 'MIT text\n' >"$p/Vendored/bare/other/LICENSE"
+	printf 'int o;\n' >"$p/Vendored/bare/other/o.c"
+	expect_caught "$p/$gate" "licence notice gate wants a review of a nested licence file" \
+		"Vendored/bare/other/o.c: no licence notice"
+
+	# A licence file does not excuse wording that contradicts it, whatever the
+	# comment markers and lines between the words, and a notice does not either.
+	for wording in ' * Apple Confidential' ' * CONFIDENTIAL\n' \
+		' * this is an unpublished\n * work of Somebody' ' * PROPRIETARY information' \
+		' * SUBJECT\n * TO THE TERMS OF THE SIGNED "X' ' * should not be used\n   for commercial purposes' \
+		' * The NEXTSTEP Software License Agreement specifies the terms\n * and conditions for redistribution.'; do
+		n=$((n + 1))
+		p=$(copy_of "$d" "notice-wording-$n")
+		printf '%b' "/*\n$wording\n */\nint w;\n" >"$p/Vendored/whole/src/w.c"
+		expect_caught "$p/$gate" "licence notice gate catches wording $n under a licence file" \
+			"Vendored/whole/src/w.c: says it is confidential"
+	done
+	p=$(copy_of "$d" notice-wording-notice)
+	printf '%b' "$apsl/* CONFIDENTIAL */\n" >"$p/Vendored/bare/src/w.c"
+	expect_caught "$p/$gate" "licence notice gate catches wording beside a notice" \
+		"Vendored/bare/src/w.c: says it is confidential"
+	p=$(copy_of "$d" notice-wording-data)
+	printf 'Apple Confidential Profile\0\001\n' >"$p/Vendored/whole/profile.der"
+	expect_caught "$p/$gate" "licence notice gate reads files that are not text" \
+		"Vendored/whole/profile.der: says it is confidential"
+
+	# The sentence of NeXT is superseded by an APSL notice in the same file, and
+	# neither `confidentiality` nor a pruned file is a finding.
+	p=$(copy_of "$d" notice-fine)
+	printf '%b' "$apsl/* The NEXTSTEP Software License Agreement specifies the terms\n * and conditions for redistribution. */\n" \
+		>"$p/Vendored/bare/src/next.c"
+	printf '/* keeps confidentiality */\n' >"$p/Vendored/whole/src/f.c"
+	printf 'int gone;\n' >"$p/Vendored/bare/src/gone.c"
+	expect_clean "$p/$gate" "licence notice gate passes superseded, unrelated and pruned text"
+
+	# An entry holds for what was read, and for nothing that came later.
+	p=$(copy_of "$d" notice-changed)
+	printf '/* a proprietary plug, and more */\n' >"$p/Vendored/whole/src/plug.h"
+	expect_caught "$p/$gate" "licence notice gate catches a change after the review" \
+		"Vendored/whole/src/plug.h has changed since it was reviewed"
+	p=$(copy_of "$d" notice-stale)
+	printf '%b' "${apsl}int e;\n" >"$p/Vendored/bare/src/e.c"
+	expect_caught "$p/$gate" "licence notice gate catches an entry that accepts nothing" \
+		"Vendored/bare/src/e.c: the entry accepts nothing"
+	p=$(copy_of "$d" notice-count)
+	printf 'notice\tVendored/bare/src/\t1\tone file of the old version\n' \
+		>>"$p/Tools/ci/licence-notices.txt"
+	printf 'int y;\n' >"$p/Vendored/bare/src/y.c"
+	printf 'int z;\n' >"$p/Vendored/bare/src/z.c"
+	expect_caught "$p/$gate" "licence notice gate counts the files of a directory entry" \
+		"1 files were reviewed, 2 have no notice"
+	n=0
+	for wording in 'notice\tVendored/bare/src/b.c\t1\t' 'notice\tVendored/bare/src/b.c\t1\tfine' \
+		'notice\tTools/ci/vendors.sh\t1\tnot a vendored file' 'notice\tVendored/bare/../x\t1\tan odd path' \
+		'accept\tVendored/bare/src/b.c\t1\tan unknown kind' 'licence\tVendored/bare/src/\tNONE\tno such licence file'; do
+		n=$((n + 1))
+		p=$(copy_of "$d" "notice-entry-$n")
+		printf '%b\n' "$wording" >>"$p/Tools/ci/licence-notices.txt"
+		expect_caught "$p/$gate" "licence notice gate refuses malformed entry $n" \
+			"licence-notices.txt:5:"
+	done
+}
+
+# shellcheck disable=SC2031 # the licence subshell taints $out for shellcheck
 test_vendored_licence_gate() {
 	local d p line fetched gate=Tools/ci/check-vendored-licenses.sh
 	d=$(fresh vlic check-vendored-licenses.sh)
@@ -994,6 +1115,7 @@ test_layout_gate() {
 }
 test_crate_licence_gate
 test_vendored_licence_gate
+test_licence_notice_gate
 test_commit_gate
 test_pristine_gate
 test_layout_gate

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Findings of Tools/ci/check-licence-notices.sh in the vendored trees that were
+# read and accepted (ADR-620), each with the reason. Four fields parted by tabs:
+#
+#   licence  <directory>/  <licence file in it>  <reason>
+#     the licence file covers the source files under the directory
+#   notice   <file>, or <directory>/  <number of files>  <reason>
+#     the files have no notice and no licence file covers them
+#   wording  <file>  <sha256>  <reason>
+#     the file has a word like "proprietary", and it is not about its licence
+#
+# The entry nearest to a file decides. The gate fails when an entry accepts
+# nothing, when the number of files differs or when a sha256 has changed, so a
+# new version of a tree is read again. Find candidates with --list, and read each
+# file before it goes in here: an entry says that somebody did.
+
+licence	Commands/text_cmds/jq/	COPYING	jq is a project of its own, MIT, with its licence here
+licence	Libraries/ICU/icu/	LICENSE	ICU is imported below this directory with its Unicode licence
+licence	Libraries/bzip2/bzip2/	LICENSE	bzip2 is imported below this directory with its licence
+licence	Libraries/ncurses/ncurses/	COPYING	ncurses is imported below this directory with its MIT licence
+licence	Libraries/libmalloc/src/xzone_malloc/	LICENSE	xzone malloc carries its own licence file
+licence	Frameworks/Security/OSX/	APPLE_LICENSE	Apple keeps the APSL of the macOS part here
+licence	Frameworks/Security/OSX/libsecurity_codesigning/antlr2/	LICENSE.txt	ANTLR 2 is a project of its own, in the public domain
+licence	Frameworks/Security/SecurityTool/macOS/	APPLE_LICENSE	the security tool has its own copy of the APSL
+licence	Frameworks/Security/libsecurity_smime/	APPLE_LICENSE	libsecurity_smime has its own copy of the APSL
+licence	Frameworks/Security/securityd/	APPLE_LICENSE	securityd has its own copy of the APSL
+
+notice	Commands/file_cmds/cksum/crc32.c	1	part of FreeBSD, whose COPYRIGHT covers it; it names its author, and grants nothing itself
+notice	Commands/text_cmds/md5/md5.c	1	RSA test driver as FreeBSD ships it: "These notices must be retained in any copies"
+notice	Commands/text_cmds/ed/test/	32	the scripts and data of the ed test suite of BSD; .d files here are data, not DTrace
+notice	Commands/adv_cmds/pkill/tests/	24	the pkill test suite of FreeBSD, whose COPYRIGHT covers it
+notice	Commands/misc_cmds/calendar/tests/	6	the calendar test suite of FreeBSD, whose COPYRIGHT covers it
+notice	Libraries/msun/	19	FreeBSD wrappers that name a type and include a licensed file, and lists for make
+notice	Libraries/libedit/local/	9	made by the makelist script of libedit from its BSD sources, or three lines that include one
+notice	Libraries/libedit/config.h	1	written by configure: facts about the system, no code
+notice	Libraries/zlib/zlib/crc32.h	1	a table that zlib itself generates; the README beside it has the zlib licence
+notice	Libraries/zlib/zlib/trees.h	1	a table that zlib itself generates; the README beside it has the zlib licence
+notice	Libraries/zlib/zlib/inffixed.h	1	a table that zlib itself generates; the README beside it has the zlib licence
+notice	Libraries/zlib/zlib/examples/	3	examples of zlib by its author; the README of zlib has the zlib licence
+notice	Libraries/zlib/zlib/os400/	2	part of zlib; the README of zlib has the zlib licence
+notice	Libraries/zlib/zlib/old/os2/zlib.def	1	list of the names zlib exports; the README of zlib has the zlib licence
+notice	Libraries/zlib/zlib/win32/zlib.def	1	list of the names zlib exports; the README of zlib has the zlib licence
+
+wording	Kernel/xnu/bsd/net/bpf.h	4441c6c265ebd4f635fd4ffbca5067644ff3473e96b84d161aea8f37f1f3fd76	a link type number reserved for a "proprietary link-layer"
+wording	Kernel/xnu/bsd/net/if_types.h	d9dc8475578808d475f73858f6f98e8e6e0531cb401bcb356a7d43208c734c4d	names of interface types, such as "Proprietary PTP serial"
+wording	Kernel/xnu/bsd/netinet/ip_compat.h	671b96d31d1544134b52757eb4db21a975c0c5d591eb77e90ebbae16ab2accc4	a level of the IP security option of RFC 1108 is called Confidential
+wording	Frameworks/CoreFoundation/Sources/CoreFoundation/include/CFStringEncodingConverter.h	680fc211186cf58b171b69ede82a91e6a43c8877fdf3d3fa6eda78c1fbe906a6	characters of Apple in the private area of Unicode
+wording	Frameworks/Security/OSX/libsecurity_cssm/lib/cssmtype.h	647032d694ed3fd7aa394106ae1054f9ab384beb634f1f69efa2e4e094be4f56	a protocol constant is described as a "proprietary implementation"
+wording	Frameworks/Security/header_symlinks/macOS/Security/cssmtype.h	647032d694ed3fd7aa394106ae1054f9ab384beb634f1f69efa2e4e094be4f56	a protocol constant is described as a "proprietary implementation"
+wording	Frameworks/Security/OSX/libsecurity_asn1/asn1/sm_ess.asn	f120e8abefa66dd5c16fa13f3c6b2c0485c30acadda398687ad79edb02a29b46	confidential(3) is a value of SecurityClassification in RFC 2634
+wording	Frameworks/Security/OSX/README	86236f8ae84d7dfa5c11ade2cd24d9017d212606d0eb42459f6c75301c174c83	says that some algorithms of Apple are not published, and are not here
+wording	Frameworks/Security/OSX/libsecurity_apple_csp/README	c890e1bbc619fc0b61507d19e46a017c40cff705543686c2c30b79cc7751ea0e	says that some algorithms of Apple are not published, and are not here
+wording	Frameworks/Security/OSX/doc/AccessControlArchitecture.cwk	f91dad1bf6b9e0c9a3074686538aee73943e6b880a6e6407d4d5a10fe6431a57	published design document; "confidential" is about the data in a keychain
+wording	Frameworks/Security/OSX/doc/ArchitectureOverview.cwk	91514bb477b4956e28d194a99f5a933705e3a280f5841d8ff63f4e47c9673596	published design document; a protocol between two daemons is "proprietary"
+wording	Frameworks/Security/OSX/doc/AppleCSP.doc	5c02139b6159f30c257bc7e48f18c3e1cc2c1b6b891dbd5d6bc499c181d4ba98	published design document; says which parts of the CSP are not open source
+wording	Frameworks/Security/OSX/doc/SecuritySupport.doc	cbe10ace88f814835a2be7de1ba3a167488189e90043bb0fe6bb1b6c758d6ffc	published design document; says which libraries are not open source
+wording	Services/mDNSResponder/Documents/mDNSResponder.md	1a3633f562472ed99b3af9410f37155c5a4432bc57f8401be12086899ad32b92	explains why Apple did not keep Bonjour proprietary
+wording	Services/mDNSResponder/mDNSShared/CommonServices.h	1da01fbe2a1d50e1060ef4bcacb3360be428f644d5b36d7c9d3389af28343fe7	proprietary integer types of a Microsoft compiler
+wording	Kernel/Extensions/IOUSBFamily/IOUSBFamily/Classes/IOUSBController.cpp	7e199d25c7316bb89a6f4a129ac9fefb6570f0fa82846e9b7ccff5dd9047c154	a kind of USB connector in ACPI is called proprietary
+wording	Kernel/Extensions/IOUSBFamily/IOUSBFamily/Headers/USB.h	10402cccd4bbf9418c7998da58bdf5a39234ce852b83e2a3f1fa44e0dbb77820	a kind of USB connector in ACPI is called proprietary
+wording	Kernel/Extensions/IOUSBFamily/IOUSBFamily/Headers/USBTracepoints.h	6b1366023f180cc721d910d2a632ceef8775ee94ca2f0365f56e69ff11fafda6	advice to keep confidential information out of log strings
+wording	Kernel/Extensions/IOFireWireFamily/IOFireWireFamily.kmodproj/FWTracepoints.h	7fd50e817784faeefa1de0e69bc76ef9ee57af1e46771db4c04ba4effcff1ad1	advice to keep confidential information out of log strings
+wording	Libraries/libsystem_asl/newsyslog/newsyslog.conf	a27af5a5be37a725abe8587a803e601e243739c2ea4abfde9707199b66369deb	some sites hold their mail logs to be confidential
+wording	Libraries/libcxxabi/src/aix_state_tab_eh.inc	c7d1a49b267e6b13e48e2a7e80d273aceba1dded60d4185e55ff74eb92b70c31	the exception runtime of the AIX compiler is proprietary
+wording	Libraries/ncurses/ncurses/misc/terminfo.src	65b97422563b1905277a0aec5d8b889c28a670cd6a38a326bbacb87400adeb61	terminals with proprietary command sets

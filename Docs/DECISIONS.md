@@ -8290,3 +8290,34 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-620 — A vendored file without a licence notice needs a licence file or a review
+
+**Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the
+prohibited ones. It says nothing about a file that has none, and a file without a grant may
+not be copied at all. `Tools/ci/check-licence-notices.sh` closes that gap in about three
+seconds, over every tree of VENDORS that is in the repository:
+
+- *Notice.* A source file without a licence notice is accepted when its tree has a licence
+  file at the root. In the 19 trees without one, a line of `Tools/ci/licence-notices.txt`
+  must name the file, or its directory and the number of such files.
+- *A licence file further down* covers nothing by itself. A line says that it was read and
+  which directory it covers.
+- *Wording.* A file that calls itself confidential, proprietary or an unpublished work, or
+  that limits its use to an agreement, needs a reviewed line even under a licence file and
+  even beside a notice. The line pins the file's sha256.
+- *Old and new notice in one file.* NeXT's sentence "The NEXTSTEP Software License Agreement
+  specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
+  owns what NeXT owned and published the file under the later notice.
+- A line that no longer fits fails the gate, so a new version of a tree is read again.
+
+A notice is recognised by the words that grant something. A copyright line, "All rights
+reserved" and the name of a licence in `VENDORS` are not a grant.
+
+*Risk.* The words are a list, and a notice in other words is reported although it is good;
+that costs a review, not a mistake. A root licence file covers files that say "All rights
+reserved" and nothing else, because Apple put it there for the project; what such a file is
+used for is still a decision of its own.
+
+*Alternative considered.* The number of files without a notice for each tree. It is one line
+a tree, and nobody would read the files.
