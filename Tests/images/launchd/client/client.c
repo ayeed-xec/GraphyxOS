@@ -20,6 +20,7 @@
  */
 
 #include "../shared/guest.h"
+#include "../shared/test.h"
 
 #include <bootstrap_priv.h>
 #include <errno.h>
@@ -27,8 +28,6 @@
 #include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
-#include <spawn.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,8 +45,6 @@
 #define TWIN "org.graphyx.bundle.twin"
 #define SYSTEM_NAME "com.graphyx.mach.echo"
 
-/* No check needs this long; it only turns a hang into a line of the log. */
-#define WAIT_SECONDS 300
 #define TOKEN_ASID 6
 
 #define CLIENTS 200
@@ -63,65 +60,6 @@
 #define LOOK_UP_BUNDLE 407
 
 extern char **environ;
-
-static const char *tag = "xpc";
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void check(bool ok, const char *format, ...) __attribute__((format(printf, 2, 3)));
-
-/* One write for a line, so that lines of two jobs do not mix. */
-static void print_line(const char *format, va_list arguments, const char *end)
-{
-    char line[1024];
-
-    vsnprintf(line, sizeof(line), format, arguments);
-    printf("%s: %s%s\n", tag, line, end);
-    fflush(stdout);
-}
-
-static void say(const char *format, ...)
-{
-    va_list arguments;
-
-    va_start(arguments, format);
-    print_line(format, arguments, "");
-    va_end(arguments);
-}
-
-static void check(bool ok, const char *format, ...)
-{
-    va_list arguments;
-
-    if (ok) {
-        return;
-    }
-    va_start(arguments, format);
-    print_line(format, arguments, "; FAIL");
-    va_end(arguments);
-    mark_done("xpc-failed");
-    _exit(1);
-}
-
-static void wait_marker(const char *marker)
-{
-    int tries;
-
-    for (tries = 0; tries < WAIT_SECONDS * 10; tries++) {
-        if (marker_exists(marker)) {
-            return;
-        }
-        usleep(100000);
-    }
-    check(false, "waited too long for %s", marker);
-}
-
-static uint64_t now_us(void)
-{
-    struct timespec now;
-
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
-}
 
 /* ---- the ends of processes that are not our children ---- */
 
@@ -826,50 +764,6 @@ static void run_exec_after(pid_t before)
 
 /* ---- hand ---- */
 
-/* Runs a program with its output in a pipe, and reads that to the end. */
-static pid_t spawn_piped(const char *path, char *const *arguments, char *const *environment,
-                         int *from)
-{
-    posix_spawn_file_actions_t actions;
-    int pipes[2];
-    pid_t pid = 0;
-    int error;
-
-    check(pipe(pipes) == 0, "pipe: %d", errno);
-    check(posix_spawn_file_actions_init(&actions) == 0, "no memory for a spawn");
-    posix_spawn_file_actions_adddup2(&actions, pipes[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, pipes[1], STDERR_FILENO);
-    posix_spawn_file_actions_addclose(&actions, pipes[0]);
-    posix_spawn_file_actions_addclose(&actions, pipes[1]);
-    error = posix_spawn(&pid, path, &actions, NULL, arguments, environment);
-    check(error == 0, "cannot run %s: %d", path, error);
-    posix_spawn_file_actions_destroy(&actions);
-    close(pipes[1]);
-    *from = pipes[0];
-    return pid;
-}
-
-static int read_and_reap(pid_t pid, int from, char *text, size_t size)
-{
-    size_t used = 0;
-    ssize_t n;
-    int status = 0;
-
-    while (used < size - 1 && (n = read(from, text + used, size - 1 - used)) != 0) {
-        if (n < 0) {
-            check(errno == EINTR, "read: %d", errno);
-            continue;
-        }
-        used += (size_t)n;
-    }
-    text[used] = '\0';
-    close(from);
-    while (waitpid(pid, &status, 0) < 0) {
-        check(errno == EINTR, "waitpid: %d", errno);
-    }
-    return status;
-}
-
 static void run_by_hand(char *const *environment, const char *what)
 {
     char *arguments[] = {"launchd-service", NULL};
@@ -1056,7 +950,7 @@ int main(int argc, char **argv)
     else {
         snprintf(name, sizeof(name), "xpc-%s", mode);
     }
-    tag = name;
+    test_name = name;
 
     if (strcmp(mode, "once") == 0) {
         run_once();

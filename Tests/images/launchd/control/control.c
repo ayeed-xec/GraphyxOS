@@ -1,0 +1,549 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The test of domains and launchctl in the launchd test image.
+ *   control         the job: every command, an ordinary user's rights, hostile clients
+ *   agent           the program of the agents in /System/Library/LaunchAgents
+ *   report <name>   writes its limit of open files into a marker
+ *   as, hostile     goes on as an ordinary user: launchctl, or a bad client of launchd
+ * It waits until the clients of the XPC services have ended, because it measures
+ * launchd, and starts after them.
+ */
+
+#include "../shared/guest.h"
+#include "../shared/test.h"
+
+#include <errno.h>
+#include <servers/bootstrap.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define LAUNCHCTL "/bin/launchctl"
+#define USER 1001
+#define GUI "gui/1001"
+#define AGENT "org.graphyx.agent"
+#define AGENT_PORT "org.graphyx.agent.port"
+#define AGENTS "/System/Library/LaunchAgents/"
+#define SYSTEM_NAME "com.graphyx.mach.echo"
+#define DISABLED "/private/var/db/com.apple.xpc.launchd/disabled.1001.plist"
+
+/* What launchctl exits with: launchd's number (Docs/spec/launchd.md). */
+#define NO_DOMAIN 112
+#define NO_SERVICE 113
+#define SERVICE_DISABLED 119
+#define WRONG_SESSION 134
+
+#define FLOOD 10000
+#define SILENT 100
+#define DYING 16
+#define WARM_UP 200
+/* As in the mach-bad check: what one request leaves behind shows 10,000 times. */
+#define PORT_SLACK 8
+#define MEMORY_SLACK 65536
+
+/* Docs/spec/launchd.md, "The control protocol"; Docs/spec/libxpc.md, "Wire format". */
+#define CONTROL_MESSAGE 0x58504331
+#define WIRE_MAGIC 0x57435058u
+#define WIRE_REQUEST 0x10002u
+#define WIRE_HEADER 24
+#define WIRE_UINT64 3
+#define WIRE_STRING 6
+#define WIRE_DICTIONARY 10
+
+extern char **environ;
+
+/* What the last command printed. */
+static char printed[65536];
+
+/* ---- launchctl ---- */
+
+/* Runs "launchctl <arguments>" with the rights of uid, and returns its exit status. */
+static int launchctl_as(uid_t uid, const char *command)
+{
+    char words[1024];
+    char number[16];
+    char *arguments[16] = {"launchd-control", "as", number, "launchctl"};
+    int count = 4;
+    int from = -1;
+    int status;
+    pid_t pid;
+
+    snprintf(words, sizeof(words), "%s", command);
+    snprintf(number, sizeof(number), "%u", (unsigned)uid);
+    for (char *word = strtok(words, " "); word != NULL; word = strtok(NULL, " ")) {
+        check(count < 15, "too many words");
+        arguments[count++] = word;
+    }
+    pid = spawn_piped(uid == 0 ? LAUNCHCTL : "/bin/launchd-control",
+                      uid == 0 ? arguments + 3 : arguments, environ, &from);
+    status = read_and_reap(pid, from, printed, sizeof(printed));
+    check(WIFEXITED(status), "launchctl %s: status %#x", command, (unsigned)status);
+    return WEXITSTATUS(status);
+}
+
+/* Goes on as another user, for ever, and then as the program. */
+static void run_as(uid_t uid, char **arguments)
+{
+    if (setgid(uid) != 0 || setgroups(0, NULL) != 0 || setuid(uid) != 0) {
+        check(false, "cannot become %u: %d", (unsigned)uid, errno);
+    }
+    execv(LAUNCHCTL, arguments);
+    check(false, "cannot run " LAUNCHCTL ": %d", errno);
+}
+
+static void expect(uid_t uid, int want, const char *command, const char *text)
+{
+    int status = launchctl_as(uid, command);
+
+    check(status == want, "launchctl %s as %u: exit %d, not %d [%.400s]", command, (unsigned)uid,
+          status, want, printed);
+    check(text == NULL || strstr(printed, text) != NULL, "launchctl %s: no \"%s\" in [%.800s]",
+          command, text, printed);
+}
+
+static pid_t kickstart(const char *command)
+{
+    long pid;
+
+    expect(0, 0, command, NULL);
+    pid = strtol(printed, NULL, 10);
+    check(pid > 1, "launchctl %s: no pid in [%.200s]", command, printed);
+    return (pid_t)pid;
+}
+
+/* ---- agent and report ---- */
+
+static void run_agent(void)
+{
+    char marker[64];
+    char text[256];
+    const char *home = getenv("HOME");
+    const char *variable = getenv("CONTROL_VARIABLE");
+    mach_port_t own = MACH_PORT_NULL;
+    mach_port_t system = MACH_PORT_NULL;
+    char *set[] = {"launchctl", "setenv", "CONTROL_VARIABLE", "set", NULL};
+    char output[256];
+    int from = -1;
+    int status;
+
+    /* From inside of the domain a short command is about the domain. */
+    status =
+        read_and_reap(spawn_piped(LAUNCHCTL, set, environ, &from), from, output, sizeof(output));
+    snprintf(text, sizeof(text), "uid=%u gid=%u home=%s own=%d system=%d variable=%s setenv=%d",
+             (unsigned)getuid(), (unsigned)getgid(), home != NULL ? home : "(unset)",
+             (int)bootstrap_look_up(bootstrap_port, AGENT_PORT, &own),
+             (int)bootstrap_look_up(bootstrap_port, SYSTEM_NAME, &system),
+             variable != NULL ? variable : "(unset)", status);
+    snprintf(marker, sizeof(marker), "agent-%d", (int)getpid());
+    mark_done_with(marker, text);
+    for (;;) {
+        pause();
+    }
+}
+
+static void check_agent(pid_t pid, const char *variable)
+{
+    char marker[64];
+    char text[256];
+    char want[256];
+
+    snprintf(marker, sizeof(marker), "agent-%d", (int)pid);
+    wait_marker(marker);
+    check(marker_read(marker, text, sizeof(text)) == 0, "no text in %s", marker);
+    snprintf(want, sizeof(want),
+             "uid=1001 gid=1001 home=/private/tmp own=0 system=0 variable=%s setenv=0", variable);
+    check(strcmp(text, want) == 0, "the agent says [%s], not [%s]", text, want);
+}
+
+static void run_report(const char *name)
+{
+    struct rlimit limit = {0, 0};
+    char text[64];
+
+    (void)getrlimit(RLIMIT_NOFILE, &limit);
+    snprintf(text, sizeof(text), "%llu/%llu", (unsigned long long)limit.rlim_cur,
+             (unsigned long long)limit.rlim_max);
+    mark_done_with(name, text);
+}
+
+/* ---- every command ---- */
+
+static void test_state(void)
+{
+    char *mount[] = {"mount_tmpfs", "/private/var/db", NULL};
+    char text[4096];
+    struct stat st;
+    FILE *file;
+    size_t length;
+    int from = -1;
+    int status;
+
+    /* The root is read-only: the setting holds, and the output says that it will be lost. */
+    expect(0, 1, "disable system/org.graphyx.nobody", "not saved");
+    expect(0, 0, "print-disabled system", "\"org.graphyx.nobody\" => disabled");
+    status = read_and_reap(spawn_piped("/sbin/mount_tmpfs", mount, environ, &from), from, text,
+                           sizeof(text));
+    check(status == 0, "mount_tmpfs: %#x [%s]", (unsigned)status, text);
+    expect(USER, 0, "disable " GUI "/" AGENT, NULL);
+    check(stat(DISABLED, &st) == 0 && st.st_uid == 0 && (st.st_mode & 07777) == 0644,
+          "the file of the user is not there, or not root's");
+    file = fopen(DISABLED, "r");
+    check(file != NULL, "cannot open the file of the user");
+    length = fread(text, 1, sizeof(text) - 1, file);
+    text[length] = '\0';
+    fclose(file);
+    check(strstr(text, "<key>" AGENT "</key>") != NULL, "no label in [%s]", text);
+    say("a setting is on the disk, and one that cannot be is said to be lost");
+}
+
+static void test_commands(void)
+{
+    char marker[64];
+    char text[64];
+    pid_t first;
+    pid_t second;
+    pid_t third;
+
+    expect(0, NO_DOMAIN, "print " GUI, NULL);
+    expect(0, 0, "bootstrap " GUI, NULL);
+    expect(0, 0, "print " GUI, AGENT);
+    check(strstr(printed, "background") == NULL, "an agent of another session: [%s]", printed);
+    first = kickstart("kickstart -p " GUI "/" AGENT);
+    check_agent(first, "(unset)");
+    say("an agent runs as its user, in its own domain");
+    second = kickstart("kickstart -kp " GUI "/" AGENT);
+    check(second != first && kill(first, 0) != 0, "-k did not replace %d", (int)first);
+    check_agent(second, "set");
+    expect(0, 0, "blame " GUI "/" AGENT, "non-ipc demand");
+    say("kickstart -k replaced %d by %d, with the domain's variable", (int)first, (int)second);
+
+    expect(0, 0, "kill SIGKILL " GUI "/" AGENT, NULL);
+    for (int tries = 0; tries < WAIT_SECONDS * 10; tries++) {
+        expect(0, 0, "print " GUI "/" AGENT, "state");
+        if (strstr(printed, "last exit signal = 9") != NULL) {
+            break;
+        }
+        usleep(100000);
+    }
+    expect(0, 0, "print " GUI "/" AGENT, "last exit signal = 9");
+    expect(0, NO_SERVICE, "kickstart " GUI "/org.graphyx.nobody", NULL);
+
+    test_state();
+    expect(0, SERVICE_DISABLED, "kickstart " GUI "/" AGENT, NULL);
+    expect(USER, 0, "print-disabled user/1001", "\"" AGENT "\" => disabled");
+    expect(USER, 0, "enable user/1001/" AGENT, NULL);
+    third = kickstart("kickstart -p " GUI "/" AGENT);
+    check_agent(third, "set");
+
+    /* The domain of the user came with that of the session. */
+    expect(0, EALREADY, "bootstrap user/1001", NULL);
+    expect(0, WRONG_SESSION, "bootstrap " GUI " " AGENTS AGENT ".background.plist", NULL);
+    expect(0, 0, "bootstrap user/1001 " AGENTS AGENT ".background.plist", NULL);
+    expect(0, 0, "print user/1001/" AGENT ".background", "state");
+    expect(0, EALREADY, "bootstrap " GUI " " AGENTS AGENT ".plist", NULL);
+
+    expect(0, 0, "limit maxfiles 333 444", NULL);
+    expect(0, 0, "limit maxfiles", "444");
+    expect(0, 0, "submit -l org.graphyx.submitted -- /bin/launchd-control report submitted", NULL);
+    wait_marker("submitted");
+    check(marker_read("submitted", text, sizeof(text)) == 0 && strcmp(text, "333/444") == 0,
+          "the limits of a job are [%s]", text);
+    expect(0, 0, "limit maxfiles 256 unlimited", NULL);
+    expect(0, 0, "list org.graphyx.submitted", "org.graphyx.submitted");
+    expect(0, 0, "remove org.graphyx.submitted", NULL);
+    expect(0, NO_SERVICE, "list org.graphyx.submitted", NULL);
+    expect(0, ENOTSUP, "reboot", "not supported");
+    say("every command answers");
+
+    /* What an ordinary user may not do. */
+    expect(USER, 0, "print system", "org.graphyx.control");
+    expect(USER, 0, "print " GUI "/" AGENT, "state");
+    expect(USER, EPERM, "kickstart -k system/org.graphyx.mach", NULL);
+    expect(USER, EPERM, "bootout system/org.graphyx.control", NULL);
+    expect(USER, EPERM, "disable system/org.graphyx.control", NULL);
+    expect(USER, EPERM, "disable user/1002/" AGENT, NULL);
+    expect(USER, EPERM, "bootstrap user/1002", NULL);
+    expect(USER, EPERM, "bootstrap system " AGENTS AGENT ".plist", NULL);
+    expect(USER, EPERM, "setenv CONTROL_VARIABLE stolen", NULL);
+    expect(USER, EPERM, "limit maxfiles 1 1", NULL);
+    expect(USER, EPERM, "reboot", NULL);
+    expect(USER, 0, "kickstart -k " GUI "/" AGENT, NULL);
+    snprintf(marker, sizeof(marker), "kill 1 pid/%d/none", (int)getpid());
+    expect(USER, EPERM, marker, NULL);
+    say("an ordinary user changes its own domains and no others");
+}
+
+/* ---- hostile clients ---- */
+
+struct wire {
+    mach_msg_header_t header;
+    unsigned char bytes[8192];
+};
+
+static void put_u32(unsigned char *to, uint32_t value)
+{
+    for (int i = 0; i < 4; i++) {
+        to[i] = (unsigned char)(value >> (8 * i));
+    }
+}
+
+static size_t put_text(unsigned char *to, const char *text)
+{
+    put_u32(to, (uint32_t)strlen(text));
+    memcpy(to + 4, text, strlen(text));
+    return 4 + strlen(text);
+}
+
+/* A request that launchd accepts. */
+static size_t make_request(unsigned char *bytes, const char *op, const char *target)
+{
+    size_t at = WIRE_HEADER;
+
+    memset(bytes, 0, WIRE_HEADER);
+    bytes[at++] = WIRE_DICTIONARY;
+    put_u32(bytes + at, 3);
+    at += 4;
+    at += put_text(bytes + at, "version");
+    bytes[at++] = WIRE_UINT64;
+    put_u32(bytes + at, 1);
+    put_u32(bytes + at + 4, 0);
+    at += 8;
+    at += put_text(bytes + at, "op");
+    bytes[at++] = WIRE_STRING;
+    at += put_text(bytes + at, op);
+    at += put_text(bytes + at, "target");
+    bytes[at++] = WIRE_STRING;
+    at += put_text(bytes + at, target);
+    put_u32(bytes, WIRE_MAGIC);
+    put_u32(bytes + 4, WIRE_REQUEST);
+    put_u32(bytes + 8, (uint32_t)(at - WIRE_HEADER));
+    return at;
+}
+
+static mach_msg_return_t send_request(struct wire *message, size_t length, mach_port_t reply)
+{
+    message->header.msgh_bits = MACH_MSGH_BITS(
+        MACH_MSG_TYPE_COPY_SEND, reply != MACH_PORT_NULL ? MACH_MSG_TYPE_MAKE_SEND_ONCE : 0);
+    message->header.msgh_size =
+        (mach_msg_size_t)((sizeof(message->header) + length + 3) & ~(size_t)3);
+    message->header.msgh_remote_port = bootstrap_port;
+    message->header.msgh_local_port = reply;
+    message->header.msgh_voucher_port = MACH_PORT_NULL;
+    message->header.msgh_id = CONTROL_MESSAGE;
+    return mach_msg(&message->header, MACH_SEND_MSG, message->header.msgh_size, 0, MACH_PORT_NULL,
+                    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+}
+
+static uint32_t next_random(uint32_t *seed)
+{
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 17;
+    *seed ^= *seed << 5;
+    return *seed;
+}
+
+/* Bad ones of every kind. Each comes from an ordinary user and none may change a thing. */
+static void flood(int count)
+{
+    static struct wire message;
+    static struct {
+        mach_msg_header_t header;
+        unsigned char bytes[65536];
+    } answer;
+    mach_port_t reply = make_reply_port();
+    uint32_t seed = 12345;
+
+    check(reply != MACH_PORT_NULL, "no reply port");
+    for (int i = 0; i < count; i++) {
+        size_t length = make_request(message.bytes, "print", "system");
+        mach_port_t to = i % 10 == 9 ? MACH_PORT_NULL : reply;
+        mach_msg_return_t mr;
+
+        switch (i % 5) {
+        case 0:
+            length = next_random(&seed) % length;
+            break;
+        case 1:
+            for (int k = 0; k < 4; k++) {
+                message.bytes[WIRE_HEADER + next_random(&seed) % (length - WIRE_HEADER)] =
+                    (unsigned char)next_random(&seed);
+            }
+            break;
+        case 2:
+            length = sizeof(message.bytes);
+            for (size_t k = WIRE_HEADER; k < length; k++) {
+                message.bytes[k] = (unsigned char)next_random(&seed);
+            }
+            put_u32(message.bytes + 8, (uint32_t)(length - WIRE_HEADER));
+            break;
+        case 3:
+            put_u32(message.bytes + WIRE_HEADER + 1, next_random(&seed));
+            break;
+        default:
+            length = make_request(message.bytes, "bootout", "system/org.graphyx.control");
+            break;
+        }
+        mr = send_request(&message, length, to);
+        check(mr == MACH_MSG_SUCCESS, "bad request %d: %#x", i, (unsigned)mr);
+        if (to != MACH_PORT_NULL) {
+            /* An answer, or the kernel's word that there will be none. */
+            mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                          WAIT_SECONDS * 1000, MACH_PORT_NULL);
+            check(mr == MACH_MSG_SUCCESS, "no answer to %d: %#x", i, (unsigned)mr);
+        }
+    }
+}
+
+/* Asks for much and reads nothing. */
+static void ask_and_stay_silent(void)
+{
+    static struct wire message;
+
+    for (int i = 0; i < SILENT; i++) {
+        size_t length = make_request(message.bytes, "print", "system");
+        mach_port_t reply = make_reply_port();
+
+        check(reply != MACH_PORT_NULL, "no reply port");
+        check(send_request(&message, length, reply) == MACH_MSG_SUCCESS, "request %d", i);
+    }
+}
+
+/* Asks for what takes a while, and is gone before the answer. */
+static void ask_and_die(void)
+{
+    static struct wire message;
+    size_t length = make_request(message.bytes, "kickstart", GUI "/" AGENT);
+
+    check(send_request(&message, length, make_reply_port()) == MACH_MSG_SUCCESS, "kickstart");
+    length = make_request(message.bytes, "disable", GUI "/org.graphyx.nobody");
+    check(send_request(&message, length, make_reply_port()) == MACH_MSG_SUCCESS, "disable");
+    length = make_request(message.bytes, "enable", GUI "/org.graphyx.nobody");
+    check(send_request(&message, length, make_reply_port()) == MACH_MSG_SUCCESS, "enable");
+}
+
+/* The other end of hostile: one client, which is an ordinary user. */
+static void run_hostile(const char *kind, int count)
+{
+    if (setgid(USER) != 0 || setuid(USER) != 0) {
+        check(false, "cannot become the user: %d", errno);
+    }
+    if (strcmp(kind, "flood") == 0) {
+        flood(count);
+    }
+    else if (strcmp(kind, "silent") == 0) {
+        ask_and_stay_silent();
+    }
+    else {
+        ask_and_die();
+    }
+}
+
+static void hostile(const char *kind, int count)
+{
+    char number[16];
+    char *arguments[] = {"launchd-control", "hostile", (char *)(uintptr_t)kind, number, NULL};
+    int from = -1;
+    int status;
+    pid_t pid;
+
+    snprintf(number, sizeof(number), "%d", count);
+    pid = spawn_piped("/bin/launchd-control", arguments, environ, &from);
+    status = read_and_reap(pid, from, printed, sizeof(printed));
+    check(status == 0, "the hostile client %s ended with %#x [%.400s]", kind, (unsigned)status,
+          printed);
+}
+
+static void hostile_round(int requests)
+{
+    hostile("flood", requests);
+    hostile("silent", 0);
+    for (int i = 0; i < DYING; i++) {
+        hostile("dying", 0);
+    }
+    /* launchd has read all of it once it answers this. */
+    expect(0, 0, "print system/org.graphyx.control", "state");
+}
+
+static void test_hostile(void)
+{
+    task_t launchd = MACH_PORT_NULL;
+    kern_return_t kr = task_for_pid(mach_task_self(), 1, &launchd);
+    unsigned ports_before = 0;
+    unsigned ports_after = 0;
+    uint64_t memory_before = 0;
+    uint64_t memory_after = 0;
+    uint64_t begin;
+    bool stable = false;
+
+    check(kr == KERN_SUCCESS, "task_for_pid: %d", kr);
+    hostile_round(WARM_UP);
+    check(task_usage(launchd, &ports_before, &memory_before) == 0, "cannot measure launchd");
+    begin = now_us();
+    hostile_round(FLOOD);
+    begin = now_us() - begin;
+    for (int tries = 0; tries < WAIT_SECONDS && !stable; tries++) {
+        if (tries > 0) {
+            usleep(100000);
+        }
+        check(task_usage(launchd, &ports_after, &memory_after) == 0, "cannot measure launchd");
+        stable = ports_after <= ports_before + PORT_SLACK &&
+                 memory_after <= memory_before + MEMORY_SLACK;
+    }
+    say("launchd after %d bad requests, %d unread answers and %d dead clients: "
+        "ports %u -> %u, memory %llu -> %llu, %llu ms",
+        FLOOD, SILENT, DYING, ports_before, ports_after, memory_before, memory_after, begin / 1000);
+    check(stable, "launchd grew");
+    (void)mach_port_deallocate(mach_task_self(), launchd);
+}
+
+/* ---- the end ---- */
+
+static void test_end(void)
+{
+    pid_t agent = kickstart("kickstart -p " GUI "/" AGENT);
+    uint64_t begin = now_us();
+
+    for (int i = 0; i < 10; i++) {
+        expect(0, 0, "print system", "org.graphyx.control");
+    }
+    say("times: launchctl print system %llu us", (now_us() - begin) / 10);
+    expect(0, EBUSY, "bootout user/1001", NULL);
+    expect(USER, 0, "bootout " GUI, NULL);
+    check(kill(agent, 0) != 0 && errno == ESRCH, "the agent %d outlives its domain", (int)agent);
+    expect(0, 0, "bootout user/1001", NULL);
+    expect(0, NO_DOMAIN, "print " GUI, NULL);
+    expect(0, NO_DOMAIN, "print user/1001", NULL);
+    say("a domain ends with its agents");
+}
+
+int main(int argc, char **argv)
+{
+    test_name = "control";
+    if (argc > 1 && strcmp(argv[1], "agent") == 0) {
+        run_agent();
+    }
+    if (argc > 2 && strcmp(argv[1], "report") == 0) {
+        run_report(argv[2]);
+        return 0;
+    }
+    if (argc > 3 && strcmp(argv[1], "as") == 0) {
+        run_as((uid_t)strtoul(argv[2], NULL, 10), argv + 3);
+    }
+    if (argc > 3 && strcmp(argv[1], "hostile") == 0) {
+        run_hostile(argv[2], atoi(argv[3]));
+        return 0;
+    }
+    wait_marker("xpc-many");
+    test_commands();
+    test_hostile();
+    test_end();
+    mark_done("control");
+    return 0;
+}
