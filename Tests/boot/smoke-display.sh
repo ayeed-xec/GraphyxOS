@@ -114,7 +114,11 @@ boot() {
 	fi
 	wait "$looker" || status=$?
 	wait "$runner" || true
-	[[ $status = 0 ]] || tail -n 3 "$BUILD/display-$arch-$plan.txt" >&2
+	if [[ $status != 0 ]]; then
+		tail -n 3 "$BUILD/display-$arch-$plan.txt" >&2
+		echo "smoke-display: $arch: $plan: the end of the serial log:" >&2
+		tail -n 120 "$out/serial.log" >&2 || true
+	fi
 	[[ $status = 0 ]] || fail "$arch: $plan: the screen is not what it must be ($out/serial.log)"
 	[[ $plan != modes ]] || pointer "$BUILD/display-$arch-$plan.txt" ||
 		fail "$arch: the pointer is not where the program put it ($BUILD/display-$arch-$plan.txt)"
