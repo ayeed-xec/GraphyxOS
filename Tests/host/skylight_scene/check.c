@@ -320,6 +320,7 @@ static void test_numbers_and_epochs(void)
     CHECK(ws_scene_create(0) == NULL);
     CHECK(ws_scene_create(WS_EPOCH_MAX + 1) == NULL);
     struct ws_scene *s = make_scene(1, D1);
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 1);
     ws_window_id a = 0, b = 0, c = 0;
     CHECK(ws_scene_window_create(s, 5, &a) == WS_OK);
     CHECK(ws_scene_window_create(s, 5, &b) == WS_OK);
@@ -329,6 +330,10 @@ static void test_numbers_and_epochs(void)
     CHECK(c == (((ws_window_id)1 << WS_EPOCH_SHIFT) | 3u));
     CHECK((a >> 31) == 0);
     CHECK(ws_scene_window_create(s, 5, NULL) == WS_OK);
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 5);
+    ok(s, 5, &(struct ws_op){.kind = WS_OP_DESTROY, .window = a},
+       1); // its number is not free again
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 5);
     struct ws_scene *s2 = ws_scene_create(WS_EPOCH_MAX);
     CHECK(s2 != NULL);
     ws_window_id top = 0;

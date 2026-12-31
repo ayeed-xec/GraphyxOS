@@ -852,6 +852,11 @@ enum ws_status ws_scene_window_create(struct ws_scene *scene, ws_client_id clien
     return WS_OK;
 }
 
+uint32_t ws_scene_numbers_left(const struct ws_scene *scene)
+{
+    return WS_WINDOW_NUMBER_MAX + 1 - scene->next_count;
+}
+
 enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id client, ws_window_id id)
 {
     if (scene == NULL)

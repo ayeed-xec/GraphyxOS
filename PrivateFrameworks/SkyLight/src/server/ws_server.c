@@ -1556,6 +1556,11 @@ void ws_server_vsync(struct ws_server *server, uint32_t display, uint64_t vsync_
     flush(server);
 }
 
+uint32_t ws_server_numbers_left(const struct ws_server *server)
+{
+    return ws_scene_numbers_left(server->scene);
+}
+
 bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display)
 {
     const struct ws_screen *screen = screen_find(server, display);

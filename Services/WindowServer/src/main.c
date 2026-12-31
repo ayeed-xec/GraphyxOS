@@ -63,8 +63,12 @@ int main(int count, char **arguments)
         give_up("no memory");
     fprintf(stderr, "WindowServer: epoch %u, displays: %zu, with buffers to swap: %zu\n",
             epoch.number, ws_port_displays_count(displays), ws_port_displays_swapped(displays));
-    for (;;) {
+    // A server with too few numbers for new windows makes room for one that has them all.
+    const struct ws_server *logic = ws_port_server_logic(server);
+    while (ws_server_numbers_left(logic) >= WS_SERVER_CREATED_WINDOWS_MAX) {
         ws_port_server_turn(server, true);
         ws_port_displays_settle(displays);
     }
+    fprintf(stderr, "WindowServer: epoch %u has no more numbers for windows\n", epoch.number);
+    return EXIT_SUCCESS;
 }

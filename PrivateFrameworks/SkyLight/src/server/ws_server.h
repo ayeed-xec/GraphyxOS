@@ -168,6 +168,11 @@ bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display);
 // When to call ws_server_compose: 0 for no need.
 uint64_t ws_server_wake_time(const struct ws_server *server);
 
+// How many more windows this epoch has numbers for. A host whose server is started again when it
+// ends lets it end when WS_SERVER_CREATED_WINDOWS_MAX are not left: the next one has all numbers,
+// and no program loses a window by it.
+uint32_t ws_server_numbers_left(const struct ws_server *server);
+
 // Draws every display whose time has come, and tells the clients which of their windows are seen.
 // In one frame the see-through layers of one program, those not opaque and shadows, take at most
 // WS_SERVER_GLASS_MAX times what one window of the display's size takes whose surface has as many
