@@ -9,7 +9,9 @@
 #ifndef LAUNCHD_ENVIRONMENT_H
 #define LAUNCHD_ENVIRONMENT_H
 
-#include "launchd.h"
+#include <stddef.h>
+
+struct alloc;
 
 #define ENVIRONMENT_VARIABLES_MAX 512
 #define ENVIRONMENT_TOTAL_MAX (256u * 1024u) /* names, values, '=' and NUL */

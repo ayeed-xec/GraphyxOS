@@ -17,15 +17,18 @@ cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
 core=("$src/map.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
-	"$src/runtime.c" "$src/process.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c")
+	"$src/runtime.c" "$src/process.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c"
+	"$src/target.c" "$src/access.c" "$src/environment.c" "$src/overrides.c" "$src/manage.c"
+	"$src/store.c" "$src/control.c" "$src/control_wire.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"
-	"$here/process_check.c")
+	"$here/process_check.c" "$here/manage_check.c"
+	"$here/whole_check.c" "$here/../launchd_control/message.c")
 
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
-	-fno-omit-frame-pointer -I"$src" -I"$here" \
+	-fno-omit-frame-pointer -I"$src" -I"$here" -I"$here/../launchd_control" \
 	-o "$dir/check-asan" "${core[@]}" "${tests[@]}"
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/check-asan"
 
@@ -43,6 +46,6 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
 "$dir/mach-opt" >/dev/null
 
 "$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
-	-I"$src" -I"$here" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"
+	-I"$src" -I"$here" -I"$here/../launchd_control" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"
 "$dir/check-opt" >/dev/null
 echo "launchd: optimised build passed"

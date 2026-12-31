@@ -18,6 +18,7 @@
 #define FAKE_MAX_LOGS 1200
 #define FAKE_MAX_KILLS 560
 #define FAKE_MAX_CHILDREN 512
+#define FAKE_STATE_BYTES 4096
 #define FAKE_MAX_SIGNALS 32
 #define FAKE_MAX_ENV 16
 #define FAKE_MAX_PORTS 2048
@@ -83,6 +84,7 @@ struct fake_child {
     bool killed;            /* got SIGKILL */
     const char *setup_step; /* xpcproxy reported a failure with setup_error */
     int setup_error;
+    bool set_up_due; /* next_set_up has not given it yet */
 };
 
 /* A process that is a client, and launchd's watch on its pid. */
@@ -165,6 +167,10 @@ struct fake_platform {
     char last_workdir[256];
     char last_stdout[256];
     bool last_user_set;
+    bool last_for_user;
+    uint32_t last_bootstrap_port;
+    struct limit last_limits[LIMIT_COUNT];
+    bool hold_set_up; /* no job is set up until this is cleared */
     uid_t last_uid;
     bool last_client_changed_ids;
     bool client_changed_ids; /* what a client_watch finds */
@@ -198,6 +204,19 @@ struct fake_platform {
     struct fake_group groups[8];
     size_t ngroups;
     const char *env_base[FAKE_MAX_ENV + 1];
+
+    /* The program for the state files; fake_state_end ends its run. */
+    int state_error; /* the next start fails with it */
+    int state_runs;
+    bool state_running;
+    bool state_ended;
+    bool state_killed;
+    bool state_write;
+    bool state_aside;
+    char state_name[64];
+    char state_bytes[FAKE_STATE_BYTES]; /* of the write */
+    struct state_result state_result;
+    struct limit launchd_limit;
 
     int initproc_spawned_calls;
     int exit_calls;
@@ -233,6 +252,8 @@ void fake_add_signal(struct fake_platform *f, int sig);
 void fake_add_user(struct fake_platform *f, const char *name, uid_t uid, gid_t gid);
 void fake_add_group(struct fake_platform *f, const char *name, gid_t gid);
 void fake_exit_child(struct fake_platform *f, pid_t pid, int status);
+/* The program for the state files ends; text is what a read gives. */
+void fake_state_end(struct fake_platform *f, int error, const char *text);
 /* The child is xpcproxy, which reports that a step failed and exits. */
 void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error);
 struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid);

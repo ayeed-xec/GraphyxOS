@@ -292,7 +292,6 @@ static void test_bundle_encode_rejections(void)
     REFUSED(spec.user_name = "root");
     REFUSED(spec.root_directory = "/tmp");
     REFUSED(spec.nice_value = -1);
-    REFUSED(spec.limits[JOBWIRE_LIMIT_COUNT - 1].have_hard = true);
 #undef REFUSED
 }
 

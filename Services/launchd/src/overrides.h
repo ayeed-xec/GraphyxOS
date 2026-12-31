@@ -13,7 +13,8 @@
 #include "launchd.h"
 
 #define OVERRIDES_MAX 4096
-#define OVERRIDES_BYTES_MAX (2u * 1024u * 1024u)
+/* Not all labels of the full length fit; what is written can be read again. */
+#define OVERRIDES_BYTES_MAX MAX_PLIST_BYTES
 
 enum override {
     OVERRIDE_NONE,
@@ -35,25 +36,27 @@ struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t o
 void overrides_destroy(struct overrides *set);
 
 /* The bytes of the file, or error (ENOENT: there is none). Logs a damaged one, which
- * is empty and is to be set aside by the next write. Before this get says NONE. */
+ * is empty and is to be set aside by the next write. A label set before this counts
+ * more than the file. */
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
                       size_t length, int error);
 enum override overrides_get(const struct overrides *set, const char *label);
 /*
- * Changes the set, and queues waiter unless it is NULL. Returns 0, E2BIG or ENOMEM;
- * then nothing is changed and the waiter is not called. A value that the label has
- * and that is on the disk already calls the waiter at once with 0.
+ * Changes the set, and queues waiter unless it is NULL. Returns 0, or E2BIG,
+ * ENOMEM, EINVAL for no label, ECANCELED from a waiter of overrides_destroy; then nothing is
+ * changed and the waiter is not called. A value that the label has and that is on the disk already
+ * calls the waiter at once with 0.
  */
 int overrides_set(struct overrides *set, const char *label, bool enabled,
                   struct override_waiter *waiter);
-/* In the byte order of the labels, until callback returns false. */
+/* In the byte order of the labels, until callback returns false, which changes nothing. */
 void overrides_each(const struct overrides *set,
                     bool (*callback)(void *ctx, const char *label, bool enabled), void *ctx);
 
 /*
  * The next write, when there is one to make and none runs: 1 with the file's whole
  * content, which the caller frees with mem, and *set_aside true when the old file is
- * damaged. 0: nothing to do. ENOMEM is given to the waiters. overrides_written says
+ * damaged. 0: nothing to do. When memory runs out the waiters hear ENOMEM. overrides_written says
  * how it ended; changes made meanwhile need another write.
  */
 int overrides_next_write(struct overrides *set, unsigned char **bytes, size_t *length,

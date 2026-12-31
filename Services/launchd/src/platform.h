@@ -58,6 +58,21 @@ struct dir_entry {
 struct endpoint_domain;
 struct control_request;
 
+/* One run of the program that reads or writes a file with enabled and disabled labels. */
+struct state_request {
+    const char *name;
+    bool write;
+    bool set_aside;             /* keep the old file under another name */
+    const unsigned char *bytes; /* of a write; borrowed */
+    size_t length;
+};
+
+struct state_result {
+    int error;            /* 0, or an errno value */
+    unsigned char *bytes; /* of a read; allocated with alloc, for the caller to free */
+    size_t length;
+};
+
 /* Why xpcproxy could not start a job. */
 struct spawn_failure {
     const char *step; /* a static name */
@@ -123,6 +138,11 @@ struct platform {
      * channel either way.
      */
     int (*spawn_failure)(void *ctx, pid_t pid, struct spawn_failure *failure);
+    /*
+     * Gives a job whose program runs now (1), once for each start, or none (0). A
+     * job that ends first may never come. NULL: a job counts as set up at once.
+     */
+    int (*next_set_up)(void *ctx, pid_t *pid);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */
@@ -130,6 +150,21 @@ struct platform {
     int (*set_pgid)(void *ctx, pid_t pid, pid_t pgid);
 
     int (*sysctl_initproc_spawned)(void *ctx);
+
+    /*
+     * Starts the program for one file; one at a time. next_state_result gives its
+     * result (1) when it has been reaped, or none (0). state_cancel kills it: a
+     * result still comes, once the kernel lets the process go. reap does not report it.
+     */
+    int (*state_start)(void *ctx, const struct state_request *request);
+    int (*next_state_result)(void *ctx, struct state_result *result);
+    void (*state_cancel)(void *ctx);
+
+    /*
+     * One of launchd's own resource limits, which its jobs inherit; -1 is no limit.
+     * 0 or an errno value.
+     */
+    int (*limit_get)(void *ctx, enum rlimit_key key, struct limit *limit);
     void (*exit)(void *ctx, int status);
 
     /*

@@ -9,11 +9,18 @@
 #ifndef LAUNCHD_TARGET_H
 #define LAUNCHD_TARGET_H
 
-#include "launchd.h"
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
+
+#define LABEL_MAX 256
+
+enum domain_kind {
+    DOMAIN_SYSTEM,
+    DOMAIN_USER,
+    DOMAIN_GUI,
+    DOMAIN_PID,
+};
 
 struct target {
     enum domain_kind kind;

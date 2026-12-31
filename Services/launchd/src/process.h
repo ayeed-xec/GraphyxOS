@@ -17,7 +17,7 @@
 #include "endpoint.h"
 #include "launchd.h"
 
-/* Answers the look-ups in private domains from now on. */
+/* Answers the look-ups in all domains but the system's from now on. */
 void process_attach(struct runtime *rt);
 
 /*
@@ -34,7 +34,8 @@ static inline bool process_owns(const struct service *svc)
 }
 
 /* Fills in who a private service runs for. The request borrows from the service. */
-void process_spawn_request(const struct service *svc, struct spawn_request *req);
+void process_spawn_request(struct runtime *rt, const struct service *svc,
+                           struct spawn_request *req);
 /* Frees a private service that is in no other index, and its domain with the last one. */
 void process_remove_service(struct runtime *rt, struct service *svc);
 

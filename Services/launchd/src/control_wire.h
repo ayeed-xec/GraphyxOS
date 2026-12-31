@@ -10,7 +10,11 @@
 #ifndef LAUNCHD_CONTROL_WIRE_H
 #define LAUNCHD_CONTROL_WIRE_H
 
-#include "launchd.h"
+#include "alloc.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #define CONTROL_REQUEST_MAX (1024u * 1024u + 64u * 1024u)
 #define CONTROL_REPLY_MAX (1024u * 1024u)
@@ -23,7 +27,10 @@ struct control_view {
     uint64_t message_id;
 };
 
-/* 0; EPROTO: not a request of this format; EMSGSIZE: over a limit above. */
+/*
+ * 0; EPROTO: not a request of this format; EMSGSIZE: over a limit above. body and
+ * message_id are set whenever the header is a request's: such a client gets an answer.
+ */
 int control_view_init(struct control_view *view, const unsigned char *bytes, size_t length);
 /*
  * A value of the top dictionary: 0, ENOENT, or EINVAL when it has another type. Strings
@@ -65,7 +72,8 @@ void control_put_bool(struct control_writer *w, const char *key, bool value);
 void control_open_dictionary(struct control_writer *w, const char *key);
 void control_open_array(struct control_writer *w, const char *key);
 void control_close(struct control_writer *w);
-/* For a list that may not fit: rewind drops all that came after mark, and E2BIG. */
+/* For a list that may not fit, while the container of the mark is open: rewind drops all that came
+ * after mark, and E2BIG. */
 struct control_mark control_mark(const struct control_writer *w);
 void control_rewind(struct control_writer *w, struct control_mark mark);
 /* The payload with its header, which the caller frees with mem; 0, E2BIG or ENOMEM. */

@@ -37,5 +37,7 @@ void run_runtime_tests(void);
 void run_jobwire_tests(void);
 void run_endpoint_tests(void);
 void run_process_tests(void);
+void run_manage_tests(void);
+void run_whole_tests(void);
 
 #endif

@@ -15,10 +15,12 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#include "alloc.h"
+#include "environment.h"
 #include "map.h"
+#include "target.h"
 #include "timer.h"
 
-#define LABEL_MAX 256
 #define MAX_ARGV 256
 #define MAX_ENV 256
 #define MAX_STRING 65536
@@ -37,6 +39,9 @@
 #define USER_PRIVATE_SERVICES_MAX 1024u
 #define ROOT_PRIVATE_SERVICES_MAX 8192u
 #define DEFAULT_EXIT_TIMEOUT_MS 20000u
+#define DOMAINS_MAX 256u /* user and gui */
+#define SYSTEM_SERVICES_MAX 4096u
+#define DOMAIN_SERVICES_MAX 1024u
 #define MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
 
 enum log_level {
@@ -79,6 +84,22 @@ enum event {
     EV_COUNT
 };
 
+/* What a timer that belongs to no service has instead of an enum event. */
+enum timer_event {
+    TIMER_WAITER = EV_COUNT + 1, /* a service_waiter (manage.h) */
+    TIMER_STORE,                 /* the program that reads or writes a file (store.h) */
+};
+
+/* Why a job was started. */
+enum start_reason {
+    REASON_NONE,
+    REASON_LOAD,    /* RunAtLoad */
+    REASON_REQUEST, /* somebody asked for it */
+    REASON_MESSAGE, /* one waits on a port of the job */
+    REASON_EVENT,   /* a socket, a path or a timer */
+    REASON_KEEP_ALIVE,
+};
+
 enum rlimit_key {
     LIMIT_CORE,
     LIMIT_CPU,
@@ -104,14 +125,6 @@ enum process_type {
     PROC_BACKGROUND,
     PROC_ADAPTIVE,
     PROC_INTERACTIVE,
-};
-
-/* Allocation hooks; every allocation of the core goes through these. */
-struct alloc {
-    void *ctx;
-    void *(*alloc)(void *ctx, size_t size);
-    void *(*realloc)(void *ctx, void *ptr, size_t size);
-    void (*free)(void *ctx, void *ptr);
 };
 
 /* ---- property lists (plist.c) ---- */
@@ -228,6 +241,7 @@ struct spawn_request {
     char **argv; /* borrowed from the definition */
     char **envp; /* owned by the request */
     const char *program;
+    bool for_user;           /* a job of a user's domain: xpcproxy finds the account of uid */
     uint32_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
     const char *working_directory;
     const char *root_directory;
@@ -271,6 +285,8 @@ enum action {
     ACT_FREE = 1u << 7, /* removed: the runtime frees the service */
 };
 
+struct service_waiter;
+
 struct service {
     struct service *next; /* its domain's list, in load order */
     struct service *previous;
@@ -300,6 +316,11 @@ struct service {
     int last_status;
     int last_signal;
     unsigned runs;
+    uint64_t starts; /* processes made for it, counting those that never ran the program */
+    bool set_up;     /* the program of the present process runs */
+    enum start_reason wanted_by;
+    enum start_reason because; /* of the last start */
+    struct service_waiter *waiters;
     unsigned crashes;
 
     bool started;              /* last_start_ms holds the time of a start */
@@ -327,6 +348,7 @@ struct event_arg {
     int status;
     int signal;
     int error;
+    enum start_reason reason; /* of EV_START; none is a request */
     const char *spawn_step;
     const char *spawn_reason; /* NULL or empty: none */
     bool retry;
@@ -358,30 +380,28 @@ void definition_free(const struct alloc *mem, struct definition *def);
  * Turns a parsed plist into a definition. Returns 0 and fills *def on success;
  * returns an errno value and leaves *def empty on failure. Unknown keys are
  * logged and ignored; a wrong-type or out-of-range value rejects that one key
- * with a log, except Label/Program/ProgramArguments which reject the job.
+ * with a log, except Label/Program/ProgramArguments which reject the job. In a
+ * domain other than the system's, keys that need root are ignored with a log.
  */
-int definition_from_plist(const struct platform *platform, struct log *log,
+int definition_from_plist(const struct platform *platform, struct log *log, enum domain_kind kind,
                           const struct plist *plist, struct definition *def);
 
 void service_init(struct service *service, struct definition *def);
 uint32_t service_event(struct service *service, enum event event, const struct event_arg *arg,
                        struct log *log);
 uint64_t service_next_deadline(const struct service *service);
+/* Nothing starts it until it is enabled. */
+bool service_disabled(const struct service *service);
 
 /* ---- spawn requests (spawn.c) ---- */
 
-int spawn_request_build(const struct platform *platform, const struct definition *def,
+int spawn_request_build(const struct platform *platform, const struct service *service,
                         struct spawn_request *req);
 void spawn_request_free(const struct alloc *mem, struct spawn_request *req);
 
 /* ---- domains (domain.c) ---- */
 
-enum domain_kind {
-    DOMAIN_SYSTEM,
-    DOMAIN_USER,
-    DOMAIN_GUI,
-    DOMAIN_PID,
-};
+struct saved_set;
 
 struct domain {
     enum domain_kind kind;
@@ -394,12 +414,21 @@ struct domain {
     struct map labels;
     size_t count;
     unsigned generation;
+    uint64_t scope;                 /* the scope of its names (endpoint.h); 0 for the system */
+    struct environment environment; /* launchctl setenv */
+    bool ended;                     /* the last service that is reaped frees it */
+
+    /* DOMAIN_USER and DOMAIN_GUI only. */
+    uint32_t port; /* a bootstrap_port_t */
+    struct saved_set *saved;
+    struct map_node by_uid; /* these two until it is freed */
+    struct map_node by_scope;
+    struct service_waiter *waiters;
 
     /* DOMAIN_PID only. */
-    uint64_t scope; /* the scope of its names (endpoint.h); 0 for the system */
     struct client client;
+    uint64_t client_scope;     /* the domain whose bootstrap port the client had */
     struct map_node by_client; /* by pid, until the client has ended */
-    bool ended;                /* the last service that is reaped frees it */
 };
 
 struct platform_ext;
@@ -412,6 +441,12 @@ void domain_add(struct domain *domain, const struct alloc *mem, struct service *
 /* Unlinks service from its domain and frees it. */
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service);
 /*
+ * Adds the job of a property list. Returns 0 and the service, or an errno value,
+ * EALREADY when the label is there, and *why, a static text.
+ */
+int domain_load_plist(const struct platform *platform, struct log *log, struct domain *domain,
+                      const struct plist *plist, struct service **service, const char **why);
+/*
  * Loads every launchd property list in one directory into the domain. Each
  * plist that parsed and passed the owner/mode/type checks becomes a service
  * in the loaded state. Returns the number loaded.
@@ -421,11 +456,23 @@ int domain_load_dir(const struct platform *platform, struct log *log, struct dom
 
 /* ---- runtime (runtime.c) ---- */
 
+/* The files with what is enabled and disabled, and who reads and writes them (store.c). */
+struct store {
+    struct saved_set *system;
+    struct map users; /* struct saved_set, by uid */
+    struct saved_set *queue;
+    struct saved_set **queue_end;
+    struct saved_set *running; /* the program works on its file */
+    struct timer timer;
+    bool stuck; /* a program was killed and is not reaped yet: nothing else may run */
+};
+
 struct runtime {
     const struct platform *platform;
     struct alloc mem;
     struct log log;
     struct domain system;
+    struct control *control;
     struct endpoint_domain *endpoints;
     uint64_t next_service_id;
     struct map services_by_id;
@@ -433,6 +480,10 @@ struct runtime {
     struct map clients;        /* private domains whose client runs, by its pid */
     struct map private_counts; /* struct private_count (process.c), by uid */
     uint64_t next_scope;
+    struct map domains_by_uid; /* user and gui */
+    struct map domains_by_scope;
+    struct store store;
+    struct limit job_limits[LIMIT_COUNT]; /* launchctl limit; for jobs, never for launchd */
     struct timer_heap timers;
     struct service *deferred; /* starts that wait for a free descriptor or process */
     struct service **deferred_end;
@@ -456,5 +507,12 @@ void runtime_run(struct runtime *rt, unsigned long max_turns);
 /* Injects an event into a service by label, for tests and the control link. */
 uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
                        const struct event_arg *arg);
+/*
+ * Gives a service that was just added to its domain an id and registers its names.
+ * Fails only when the namespace of a user's domain has no room for it.
+ */
+int runtime_register(struct runtime *rt, struct service *service);
+/* Starts it when RunAtLoad or KeepAlive says so. */
+void runtime_start_loaded(struct runtime *rt, struct service *service);
 
 #endif

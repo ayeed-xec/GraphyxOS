@@ -170,6 +170,8 @@ struct endpoint_clients {
 
 void endpoint_set_clients(struct endpoint_domain *d, const struct endpoint_clients *clients);
 
+/* The names of an owner, from one to the next by owner_next. */
+const struct endpoint *endpoint_first_of(const struct endpoint_domain *d, uint64_t owner_id);
 /*
  * Creates the owner of names in a scope. The calls below create one in the
  * system's scope for an id they do not know. It lives until

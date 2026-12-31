@@ -20,7 +20,7 @@
 #define JOBWIRE_MAX_BYTES (1024u * 1024u)
 #define JOBWIRE_MAX_STRING 65536u
 #define JOBWIRE_MAX_ARGS 256u
-#define JOBWIRE_MAX_ENV 512u
+#define JOBWIRE_MAX_ENV 1024u /* a domain's variables, the job's and launchd's */
 #define JOBWIRE_MAX_GROUPS 16u
 #define JOBWIRE_FAIL_PREFIX "JOBFAIL "
 

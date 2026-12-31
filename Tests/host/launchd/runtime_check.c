@@ -139,6 +139,7 @@ static void test_spawn_request(void)
     struct fake_platform f;
     struct log log;
     struct definition def;
+    struct service job;
     struct spawn_request req;
     struct plist *plist;
     struct alloc mem;
@@ -178,13 +179,15 @@ static void test_spawn_request(void)
     CHECK(plist != NULL);
     memset(&def, 0, sizeof(def));
     if (plist != NULL) {
-        CHECK_INT(definition_from_plist(&f.p, &log, plist, &def), 0);
+        CHECK_INT(definition_from_plist(&f.p, &log, DOMAIN_SYSTEM, plist, &def), 0);
     }
     for (i = 0; i < sizeof(base_env) / sizeof(base_env[0]) - 1; i++) {
         f.env_base[i] = base_env[i];
     }
     f.env_base[i] = NULL;
-    CHECK_INT(spawn_request_build(&f.p, &def, &req), 0);
+    memset(&job, 0, sizeof(job));
+    job.def = def;
+    CHECK_INT(spawn_request_build(&f.p, &job, &req), 0);
     CHECK(strcmp(req.program, "/bin/req") == 0);
     CHECK(req.argv[0] != NULL && strcmp(req.argv[0], "/bin/req") == 0);
     CHECK(req.argv[1] != NULL && strcmp(req.argv[1], "one") == 0);
@@ -231,11 +234,12 @@ static void test_spawn_request(void)
         mem.free(mem.ctx, def.envp[i]);
     }
     mem.free(mem.ctx, def.envp);
-    memset(&def.envp, 0, sizeof(def.envp));
+    def.envp = NULL;
     def.nenvp = 0;
+    job.def = def;
     f.env_base[0] = base_nopath[0];
     f.env_base[1] = NULL;
-    CHECK_INT(spawn_request_build(&f.p, &def, &req), 0);
+    CHECK_INT(spawn_request_build(&f.p, &job, &req), 0);
     CHECK(req.envp != NULL);
     {
         bool has_default = false;

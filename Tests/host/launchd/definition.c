@@ -21,7 +21,7 @@ static bool define_text(struct fake_platform *f, struct log *log, const char *te
         *error = EINVAL;
         return false;
     }
-    r = definition_from_plist(&f->p, log, plist, def);
+    r = definition_from_plist(&f->p, log, DOMAIN_SYSTEM, plist, def);
     plist_free(&mem, plist);
     *error = r;
     return r == 0;
@@ -398,7 +398,7 @@ static void test_definition_oom(void)
         f.fail_at = fail;
         f.alloc_calls = 0;
         f.failed_allocs = 0;
-        error = definition_from_plist(&f.p, &log, plist, &def);
+        error = definition_from_plist(&f.p, &log, DOMAIN_SYSTEM, plist, &def);
         if (error == 0) {
             definition_free(&mem, &def);
         }

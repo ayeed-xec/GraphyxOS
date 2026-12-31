@@ -700,7 +700,11 @@ int main(int argc, char **argv)
         }
     }
     if (spec.for_user) {
-        /* Before anything that the user named is opened or entered. */
+        /*
+         * The hard limits are launchd's own, and only root can raise one. After them
+         * nothing that the user named is opened or entered with the rights of root.
+         */
+        apply_limits(JOBWIRE_FD, &spec);
         spec.envp = become_user(JOBWIRE_FD, &spec);
     }
     if (spec.root_directory != NULL) {
@@ -719,7 +723,9 @@ int main(int argc, char **argv)
     else if (spec.bundle_path != NULL && chdir("/") != 0) {
         report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
     }
-    apply_limits(JOBWIRE_FD, &spec);
+    if (!spec.for_user) {
+        apply_limits(JOBWIRE_FD, &spec);
+    }
     if (spec.nice_set) {
         errno = 0;
         if (setpriority(PRIO_PROCESS, 0, spec.nice_value) != 0) {

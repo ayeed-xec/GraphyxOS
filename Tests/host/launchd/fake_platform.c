@@ -269,6 +269,7 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     memset(c, 0, sizeof(*c));
     c->pid = f->next_pid++;
     f->last_pid = c->pid;
+    c->set_up_due = true;
     *pid = c->pid;
     f->channels_open++;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
@@ -296,6 +297,9 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     copy_str(f->last_stdout, sizeof(f->last_stdout), req->stdout_path);
     f->last_user_set = req->user_set;
     f->last_uid = req->uid;
+    f->last_for_user = req->for_user;
+    f->last_bootstrap_port = req->bootstrap_port;
+    memcpy(f->last_limits, req->limits, sizeof(f->last_limits));
     f->last_client_changed_ids = req->client_changed_ids;
     f->last_gid = req->gid;
     f->last_init_groups = req->init_groups;
@@ -391,6 +395,94 @@ static int fake_reap(void *ctx, pid_t *pid, int *status)
             return 1;
         }
     }
+    return 0;
+}
+
+static int fake_next_set_up(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+
+    for (size_t i = 0; i < f->nchildren && !f->hold_set_up; i++) {
+        struct fake_child *c = &f->children[i];
+
+        if (c->set_up_due && !c->reaped && c->setup_step == NULL) {
+            c->set_up_due = false;
+            *pid = c->pid;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fake_state_start(void *ctx, const struct state_request *request)
+{
+    struct fake_platform *f = ctx;
+    int error = f->state_error;
+
+    f->state_error = 0;
+    if (error != 0) {
+        return error;
+    }
+    if (f->state_running || f->state_ended) {
+        abort(); /* one at a time */
+    }
+    f->state_runs++;
+    f->state_running = true;
+    f->state_killed = false;
+    f->state_write = request->write;
+    f->state_aside = request->set_aside;
+    snprintf(f->state_name, sizeof(f->state_name), "%s", request->name);
+    snprintf(f->state_bytes, sizeof(f->state_bytes), "%.*s", (int)request->length,
+             request->bytes != NULL ? (const char *)request->bytes : "");
+    return 0;
+}
+
+void fake_state_end(struct fake_platform *f, int error, const char *text)
+{
+    if (!f->state_running) {
+        abort();
+    }
+    f->state_running = false;
+    f->state_ended = true;
+    memset(&f->state_result, 0, sizeof(f->state_result));
+    f->state_result.error = error;
+    if (text != NULL) {
+        /* Not through fake_alloc: this memory is not launchd's request. */
+        long at = f->fail_at;
+
+        f->fail_at = 0;
+        f->state_result.length = strlen(text);
+        f->state_result.bytes = f->p.alloc(f, strlen(text) + 1);
+        f->fail_at = at;
+        strcpy((char *)f->state_result.bytes, text);
+    }
+}
+
+static int fake_next_state_result(void *ctx, struct state_result *result)
+{
+    struct fake_platform *f = ctx;
+
+    if (!f->state_ended) {
+        return 0;
+    }
+    f->state_ended = false;
+    *result = f->state_result;
+    return 1;
+}
+
+static void fake_state_cancel(void *ctx)
+{
+    struct fake_platform *f = ctx;
+
+    f->state_killed = true;
+}
+
+static int fake_limit_get(void *ctx, enum rlimit_key key, struct limit *limit)
+{
+    struct fake_platform *f = ctx;
+
+    (void)key;
+    *limit = f->launchd_limit;
     return 0;
 }
 
@@ -1128,6 +1220,11 @@ void fake_platform_init(struct fake_platform *f)
     f->p.spawn_job = fake_spawn;
     f->p.spawn_failure = fake_spawn_failure;
     f->p.kill_pid = fake_kill_pid;
+    f->p.next_set_up = fake_next_set_up;
+    f->p.state_start = fake_state_start;
+    f->p.next_state_result = fake_next_state_result;
+    f->p.state_cancel = fake_state_cancel;
+    f->p.limit_get = fake_limit_get;
     f->p.kill_group = fake_kill_group;
     f->p.reap = fake_reap;
     f->p.set_pgid = fake_set_pgid;

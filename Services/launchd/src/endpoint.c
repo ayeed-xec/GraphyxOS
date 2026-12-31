@@ -64,7 +64,7 @@ static struct endpoint *find_by_notify(struct endpoint_domain *d, bootstrap_port
                : MAP_ENTRY(map_first(&d->notify_ports, notify_port), struct endpoint, by_notify);
 }
 
-static struct endpoint_owner *find_owner(struct endpoint_domain *d, uint64_t id)
+static struct endpoint_owner *find_owner(const struct endpoint_domain *d, uint64_t id)
 {
     return MAP_ENTRY(map_first(&d->owners, id), struct endpoint_owner, by_id);
 }
@@ -195,6 +195,13 @@ static void insert_endpoint(struct endpoint_domain *d, struct endpoint *ep,
     owner->endpoints = ep;
     map_insert(&d->names, &d->mem, &ep->by_name, map_hash_string(owner->scope, ep->name));
     d->count++;
+}
+
+const struct endpoint *endpoint_first_of(const struct endpoint_domain *d, uint64_t owner_id)
+{
+    const struct endpoint_owner *owner = find_owner(d, owner_id);
+
+    return owner != NULL ? owner->endpoints : NULL;
 }
 
 int endpoint_add_owner(struct endpoint_domain *d, uint64_t owner_id, const char *label,

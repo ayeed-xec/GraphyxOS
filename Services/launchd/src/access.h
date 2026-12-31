@@ -9,6 +9,7 @@
 #ifndef LAUNCHD_ACCESS_H
 #define LAUNCHD_ACCESS_H
 
+#include "launchd.h"
 #include "target.h"
 
 enum operation {

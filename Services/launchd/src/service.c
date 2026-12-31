@@ -10,6 +10,7 @@
 
 #include "launchd.h"
 #include "platform.h"
+#include "target.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -449,7 +450,20 @@ static bool process_type_parse(const char *s, enum process_type *out)
     return true;
 }
 
-int definition_from_plist(const struct platform *platform, struct log *log,
+/* What a user may not decide in a property list of their own. */
+static void note_root_keys(struct log *log, const struct plist *plist, const char *label)
+{
+    static const char *const keys[] = {"UserName", "GroupName", "RootDirectory",
+                                       "HardResourceLimits"};
+
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (plist_dict_get(plist, keys[i]) != NULL) {
+            log_message(log, LOG_NOTE, "%s: %s is for system jobs; ignored", label, keys[i]);
+        }
+    }
+}
+
+int definition_from_plist(const struct platform *platform, struct log *log, enum domain_kind kind,
                           const struct plist *plist, struct definition *def)
 {
     const struct alloc mem = plat_mem(platform);
@@ -477,6 +491,11 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     }
     memcpy(def->label, v->u.string.bytes, v->u.string.len);
     def->label[v->u.string.len] = '\0';
+    if (strlen(def->label) != v->u.string.len || !target_label_valid(def->label)) {
+        log_message(log, LOG_ERROR, "a Label has a character that no target can have");
+        def->label[0] = '\0';
+        return EINVAL;
+    }
 
     /* Program and ProgramArguments are checked together below. */
     v = plist_dict_get(plist, "Program");
@@ -555,7 +574,12 @@ int definition_from_plist(const struct platform *platform, struct log *log,
     }
 
     def->working_directory = path_key(platform, log, plist, "WorkingDirectory", &oom);
-    def->root_directory = path_key(platform, log, plist, "RootDirectory", &oom);
+    if (kind == DOMAIN_SYSTEM) {
+        def->root_directory = path_key(platform, log, plist, "RootDirectory", &oom);
+    }
+    else {
+        note_root_keys(log, plist, def->label);
+    }
     def->stdin_path = path_key(platform, log, plist, "StandardInPath", &oom);
     def->stdout_path = path_key(platform, log, plist, "StandardOutPath", &oom);
     def->stderr_path = path_key(platform, log, plist, "StandardErrorPath", &oom);
@@ -571,8 +595,13 @@ int definition_from_plist(const struct platform *platform, struct log *log,
         def->umask_value = (unsigned)value;
     }
     if (int_key(log, plist, "Nice", -20, 20, &value)) {
-        def->nice_set = true;
-        def->nice_value = (int)value;
+        if (value < 0 && kind != DOMAIN_SYSTEM) {
+            log_message(log, LOG_NOTE, "%s: Nice below 0 is for system jobs; ignored", def->label);
+        }
+        else {
+            def->nice_set = true;
+            def->nice_value = (int)value;
+        }
     }
     if (int_key(log, plist, "ThrottleInterval", -INT64_MAX, INT64_MAX, &value)) {
         if (value < 0 || (uint64_t)value > MAX_SECONDS) {
@@ -601,7 +630,7 @@ int definition_from_plist(const struct platform *platform, struct log *log,
             mem.free(mem.ctx, s);
         }
     }
-    {
+    if (kind == DOMAIN_SYSTEM) {
         char *user = string_key(platform, log, plist, "UserName", NULL, &oom);
         char *group = string_key(platform, log, plist, "GroupName", NULL, &oom);
         bool init_groups = true;
@@ -648,8 +677,13 @@ int definition_from_plist(const struct platform *platform, struct log *log,
         }
         def->init_groups = def->user_set && init_groups;
     }
+    else {
+        def->init_groups = false;
+    }
     limits_key(log, plist, "SoftResourceLimits", false, def->limits);
-    limits_key(log, plist, "HardResourceLimits", true, def->limits);
+    if (kind == DOMAIN_SYSTEM) {
+        limits_key(log, plist, "HardResourceLimits", true, def->limits);
+    }
     env_key(platform, log, &mem, plist, def, &oom);
     mach_services_key(log, &mem, plist, def, &oom);
 
@@ -707,6 +741,7 @@ static void clear_pending(struct service *svc)
     svc->pending_start = false;
     svc->start_now = false;
     svc->spawn_deferred = false;
+    svc->wanted_by = REASON_NONE;
 }
 
 void service_init(struct service *service, struct definition *def)
@@ -718,7 +753,7 @@ void service_init(struct service *service, struct definition *def)
     service->disabled_flag = service->def.disabled;
 }
 
-static bool disabled_now(const struct service *svc)
+bool service_disabled(const struct service *svc)
 {
     return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override || svc->refused;
 }
@@ -731,6 +766,12 @@ static bool wanted(const struct service *svc)
 
 static uint32_t enter_waiting(struct service *svc, struct log *log)
 {
+    if (svc->wanted_by != REASON_NONE) {
+        svc->because = svc->wanted_by;
+    }
+    else {
+        svc->because = svc->demand ? REASON_MESSAGE : REASON_KEEP_ALIVE;
+    }
     log_message(log, LOG_INFO, "%s: starting", svc->def.label);
     svc->state = STATE_WAITING;
     clear_pending(svc);
@@ -740,7 +781,7 @@ static uint32_t enter_waiting(struct service *svc, struct log *log)
 
 static uint32_t settle_idle(struct service *svc)
 {
-    svc->state = disabled_now(svc) ? STATE_DISABLED : STATE_LOADED;
+    svc->state = service_disabled(svc) ? STATE_DISABLED : STATE_LOADED;
     clear_pending(svc);
     svc->demand = false;
     svc->killed_by_us = false;
@@ -778,7 +819,7 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
 {
     uint64_t deadline;
 
-    if (disabled_now(svc)) {
+    if (service_disabled(svc)) {
         return settle_idle(svc);
     }
     if (!wanted(svc)) {
@@ -804,7 +845,7 @@ static uint32_t after_stop(struct service *svc, uint64_t now_ms, struct log *log
 {
     svc->stop_requested = false;
     svc->killed_by_us = false;
-    if (svc->start_now && !svc->halted && !disabled_now(svc)) {
+    if (svc->start_now && !svc->halted && !service_disabled(svc)) {
         return enter_waiting(svc, log);
     }
     return start_or_throttle(svc, now_ms, log);
@@ -816,6 +857,8 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
     count_start(svc, now_ms);
     svc->pid = pid;
     svc->pgid = pid;
+    svc->starts++;
+    svc->set_up = false;
     svc->started = true;
     svc->demand = false;
     svc->last_start_ms = now_ms;
@@ -905,7 +948,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
             return after_stop(svc, arg->now_ms, log);
         }
     }
-    if (disabled_now(svc)) {
+    if (service_disabled(svc)) {
         return settle_idle(svc);
     }
     if (wanted(svc) || arg->retry) {
@@ -1048,6 +1091,7 @@ static uint32_t handle_remove(struct service *svc, const struct event_arg *arg, 
 static uint32_t handle_demand(struct service *svc, enum event event, const struct event_arg *arg,
                               struct log *log)
 {
+    enum start_reason reason = event == EV_MESSAGE ? REASON_MESSAGE : REASON_EVENT;
     bool lasting = event != EV_TIMER;
 
     if (svc->spent || svc->halted) {
@@ -1056,6 +1100,7 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
     }
     switch (svc->state) {
     case STATE_LOADED:
+        svc->wanted_by = reason;
         svc->pending_start = true;
         svc->demand = lasting;
         return start_or_throttle(svc, arg->now_ms, log);
@@ -1067,6 +1112,7 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
     case STATE_RUNNING:
     case STATE_EXITING:
     case STATE_THROTTLED:
+        svc->wanted_by = reason;
         svc->pending_start = true;
         return ACT_NONE;
     case STATE_DISABLED:
@@ -1097,9 +1143,13 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
             set_ignored(svc, event, log);
             return ACT_NONE;
         }
+        if (svc->state != STATE_DISABLED && svc->state != STATE_REMOVED) {
+            svc->wanted_by = arg->reason != REASON_NONE ? arg->reason : REASON_REQUEST;
+        }
         switch (svc->state) {
         case STATE_LOADED:
             if (svc->spent) {
+                clear_pending(svc);
                 set_ignored(svc, event, log);
                 return ACT_NONE;
             }
@@ -1149,7 +1199,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         return ACT_NONE;
     case EV_THROTTLE_EXPIRED:
         if (svc->state == STATE_THROTTLED) {
-            if (!disabled_now(svc) && wanted(svc)) {
+            if (!service_disabled(svc) && wanted(svc)) {
                 return enter_waiting(svc, log);
             }
             return settle_idle(svc);
@@ -1207,6 +1257,9 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                 return ACT_NONE;
             }
             if (svc->def.run_at_load || wanted(svc)) {
+                if (svc->def.run_at_load) {
+                    svc->wanted_by = REASON_LOAD;
+                }
                 svc->pending_start = true;
                 return start_or_throttle(svc, arg->now_ms, log);
             }

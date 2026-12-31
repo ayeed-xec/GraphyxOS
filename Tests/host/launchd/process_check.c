@@ -245,7 +245,8 @@ static void test_look_up_and_start(void)
     CHECK(!w.f.last_init_groups && w.f.last_groups_set && w.f.last_new_session);
     CHECK_INT(w.f.last_ngroups, 3);
     CHECK(w.f.last_groups[0] == 20 && w.f.last_groups[1] == 80 && w.f.last_groups[2] == 12);
-    CHECK_INT(strcmp(w.f.last_env[w.f.last_envc - 1], "XPC_SERVICE_NAME=com.a.one"), 0);
+    CHECK(strcmp(w.f.last_env[0], "XPC_SERVICE_NAME=com.a.one") == 0 ||
+          strcmp(w.f.last_env[1], "XPC_SERVICE_NAME=com.a.one") == 0);
     CHECK_INT(w.f.last_envc, 2);
 
     CHECK_INT(check_in(bob.pid, "com.a.one"), BOOTSTRAP_UNKNOWN_SERVICE);

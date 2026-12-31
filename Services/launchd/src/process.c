@@ -10,6 +10,7 @@
 
 #include "process.h"
 
+#include "manage.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -303,6 +304,7 @@ static int create_service(struct runtime *rt, struct domain *domain,
         domain->owner.pid = req->pid;
         domain->scope = rt->next_scope + 1;
         domain->client = ps->client;
+        domain->client_scope = manage_domain_of_request(rt, req)->scope;
     }
     id = rt->next_service_id + 1;
     result = endpoint_add_owner(rt->endpoints, id, req->name, domain->scope);
@@ -371,15 +373,16 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
 
 void process_attach(struct runtime *rt)
 {
-    const struct endpoint_clients clients = {
+    struct endpoint_clients clients = {
         .ctx = rt,
-        .scope_of = scope_of,
-        .look_up_bundle = look_up_bundle,
     };
 
+    manage_set_callbacks(&clients);
     if (rt->platform->client_watch != NULL) {
-        endpoint_set_clients(rt->endpoints, &clients);
+        clients.scope_of = scope_of;
+        clients.look_up_bundle = look_up_bundle;
     }
+    endpoint_set_clients(rt->endpoints, &clients);
 }
 
 bool process_client_ends(struct runtime *rt, uint64_t now_ms)
@@ -420,9 +423,13 @@ void process_close_all(struct runtime *rt, uint64_t now_ms)
     }
 }
 
-void process_spawn_request(const struct service *svc, struct spawn_request *req)
+void process_spawn_request(struct runtime *rt, const struct service *svc, struct spawn_request *req)
 {
     const struct client *client = &private_of(svc)->client;
+    const struct domain *outer = manage_parent(rt, svc->domain);
+
+    /* It sees the names that its client sees. */
+    req->bootstrap_port = outer->ended ? 0 : outer->port;
 
     req->bundle_path = svc->def.bundle_path;
     req->service_name = svc->def.label;

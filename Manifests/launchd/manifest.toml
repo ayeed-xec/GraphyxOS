@@ -2,8 +2,6 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # /sbin/launchd: service manager and process 1 (Docs/spec/launchd.md).
-# Phase L1: system daemons, L1 keys, spawned through /usr/libexec/xpcproxy.
-# Phases L2-L5 are open.
 name    = "launchd"
 layer   = "server"
 license = "BSD-2-Clause"
@@ -28,6 +26,15 @@ sources = [
     "src/jobwire.c",
     "src/endpoint.c",
     "src/mach.c",
+    "src/target.c",
+    "src/access.c",
+    "src/environment.c",
+    "src/overrides.c",
+    "src/manage.c",
+    "src/store.c",
+    "src/state_program.c",
+    "src/control.c",
+    "src/control_wire.c",
     "src/bootstrap_protocol.defs",
 ]
 

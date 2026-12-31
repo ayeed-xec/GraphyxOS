@@ -21,6 +21,7 @@
 #include "mach.h"
 #include "map.h"
 #include "platform.h"
+#include "state_program.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -492,7 +493,9 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
             *woken |= WAKE_CLIENT;
         }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
-            channel_event(&ev[i]);
+            if (!state_program_event(&ev[i])) {
+                channel_event(&ev[i]);
+            }
             *woken |= WAKE_SOCKET;
         }
         else if (ev[i].filter == EVFILT_MACHPORT) {
@@ -542,6 +545,9 @@ struct job_channel {
     int fd;    /* -1 once it is closed */
     bool watching_write;
     bool failed;
+    bool set_up; /* the program runs; in the queue until next_set_up took it */
+    struct job_channel *set_up_next;
+    struct job_channel **set_up_link;
     struct spawn_failure failure;
     unsigned char buffer[JOBWIRE_FAILURE_MAX];
     size_t length;
@@ -555,6 +561,8 @@ _Static_assert(sizeof(((struct spawn_failure *)0)->reason) == JOBWIRE_REASON_MAX
 
 static struct map channels_by_fd;
 static struct map channels_by_pid;
+static struct job_channel *set_up_first;
+static struct job_channel **set_up_end = &set_up_first;
 static uint64_t jobs_coalition;
 static bool jobs_coalition_ready;
 
@@ -599,6 +607,15 @@ static void channel_close(struct job_channel *ch)
 static void channel_free(struct job_channel *ch)
 {
     channel_close(ch);
+    if (ch->set_up) {
+        *ch->set_up_link = ch->set_up_next;
+        if (ch->set_up_next != NULL) {
+            ch->set_up_next->set_up_link = ch->set_up_link;
+        }
+        else {
+            set_up_end = ch->set_up_link;
+        }
+    }
     if (ch->pid != 0) {
         map_remove(&channels_by_pid, &ch->by_pid);
     }
@@ -631,11 +648,26 @@ static void channel_finish(struct job_channel *ch)
         channel_fail(ch, JOBWIRE_STEP_REQUEST, EPIPE, "");
     }
     else {
-        channel_free(ch);
+        channel_close(ch);
+        ch->set_up = true;
+        ch->set_up_next = NULL;
+        ch->set_up_link = set_up_end;
+        *set_up_end = ch;
+        set_up_end = &ch->set_up_next;
     }
 }
 
-/* These two can free the channel. */
+static int posix_next_set_up(void *ctx, pid_t *pid)
+{
+    (void)ctx;
+    if (set_up_first == NULL) {
+        return 0;
+    }
+    *pid = set_up_first->pid;
+    channel_free(set_up_first);
+    return 1;
+}
+
 static void channel_read(struct job_channel *ch)
 {
     for (;;) {
@@ -784,6 +816,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     spec.umask_value = req->umask_value;
     spec.user_set = req->user_set;
     spec.uid = (uint32_t)req->uid;
+    spec.for_user = req->for_user;
     spec.group_set = req->group_set;
     spec.gid = (uint32_t)req->gid;
     spec.init_groups = req->init_groups;
@@ -1045,7 +1078,6 @@ static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failu
     (void)ctx;
     if (ch != NULL && ch->fd >= 0) {
         channel_read(ch);
-        ch = channel_of(pid);
     }
     if (ch == NULL) {
         return 0;
@@ -1057,6 +1089,46 @@ static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failu
     /* The process has ended: nothing more comes. */
     channel_free(ch);
     return failed ? 1 : 0;
+}
+
+static int posix_state_start(void *ctx, const struct state_request *request)
+{
+    (void)ctx;
+    return state_program_start(state.kq, &channel_mem, request);
+}
+
+static int posix_next_state_result(void *ctx, struct state_result *result)
+{
+    (void)ctx;
+    return state_program_result(result);
+}
+
+static void posix_state_cancel(void *ctx)
+{
+    (void)ctx;
+    state_program_cancel();
+}
+
+/* In the order of enum rlimit_key. */
+static const int resources[LIMIT_COUNT] = {
+    [LIMIT_CORE] = RLIMIT_CORE,   [LIMIT_CPU] = RLIMIT_CPU,         [LIMIT_DATA] = RLIMIT_DATA,
+    [LIMIT_FSIZE] = RLIMIT_FSIZE, [LIMIT_MEMLOCK] = RLIMIT_MEMLOCK, [LIMIT_NOFILE] = RLIMIT_NOFILE,
+    [LIMIT_NPROC] = RLIMIT_NPROC, [LIMIT_RSS] = RLIMIT_RSS,         [LIMIT_STACK] = RLIMIT_STACK,
+};
+
+static int posix_limit_get(void *ctx, enum rlimit_key key, struct limit *limit)
+{
+    struct rlimit r;
+
+    (void)ctx;
+    if (getrlimit(resources[key], &r) != 0) {
+        return errno;
+    }
+    limit->have_soft = true;
+    limit->soft = r.rlim_cur == RLIM_INFINITY ? -1 : (int64_t)r.rlim_cur;
+    limit->have_hard = true;
+    limit->hard = r.rlim_max == RLIM_INFINITY ? -1 : (int64_t)r.rlim_max;
+    return 0;
 }
 
 static int posix_kill_pid(void *ctx, pid_t pid, int signal)
@@ -1080,7 +1152,9 @@ static int posix_reap(void *ctx, pid_t *pid, int *status)
     pid_t got;
 
     (void)ctx;
-    got = waitpid(-1, &st, WNOHANG);
+    do {
+        got = waitpid(-1, &st, WNOHANG);
+    } while (got > 0 && state_program_reaped(got, st));
     if (got > 0) {
         *pid = got;
         *status = st;
@@ -1144,6 +1218,11 @@ static struct platform platform = {
     .ignore_signal = posix_ignore_signal,
     .spawn_job = posix_spawn_job,
     .spawn_failure = posix_spawn_failure,
+    .next_set_up = posix_next_set_up,
+    .state_start = posix_state_start,
+    .next_state_result = posix_next_state_result,
+    .state_cancel = posix_state_cancel,
+    .limit_get = posix_limit_get,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
     .reap = posix_reap,

@@ -1,0 +1,436 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The set of one owner. Its file is a dictionary of label to boolean, true for
+ * disabled.
+ *
+ * Every change gets the next number. A write takes the whole set and remembers the
+ * number it was made at; when it succeeds, every label whose last change is not
+ * younger is on the disk. A label that is changed and changed back during a write is
+ * younger than the write, so nobody takes the value in the middle for the last one.
+ * A write that failed proves nothing about what is in the file, but the labels that
+ * were saved before and did not change since are the same in the old and the new file.
+ */
+
+#include "overrides.h"
+
+#include "launchd.h"
+#include "map.h"
+#include "target.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+/* Above what plist_write_xml puts around the entries and around one label. */
+#define FILE_FRAME_BYTES 512u
+#define ENTRY_FRAME_BYTES 32u
+
+struct entry {
+    struct map_node node;
+    struct entry *next;
+    uint64_t changed; /* number of the last change; 0: as the file had it */
+    bool disabled;
+    char label[];
+};
+
+struct waiters {
+    struct override_waiter *first;
+    struct override_waiter **end; /* NULL while the queue is empty */
+};
+
+struct overrides {
+    struct alloc mem;
+    bool system;
+    uid_t owner;
+    bool loaded;
+    bool set_aside; /* the old file has something this set has not */
+    bool wanted;    /* a write is to be made */
+    bool writing;
+    bool ending;
+    bool sorted;
+    struct map by_label;
+    struct entry *entries;
+    size_t count;
+    size_t file_bytes;   /* at least the size of the file, were it written now */
+    uint64_t changes;    /* number of the last change */
+    uint64_t saved;      /* changes up to this one are on the disk */
+    uint64_t write_made; /* the running write has the changes up to this one */
+    struct waiters next_write;
+    struct waiters this_write;
+};
+
+static void waiters_add(struct waiters *queue, struct override_waiter *waiter)
+{
+    waiter->next = NULL;
+    if (queue->end == NULL) {
+        queue->first = waiter;
+    }
+    else {
+        *queue->end = waiter;
+    }
+    queue->end = &waiter->next;
+}
+
+static struct waiters waiters_take(struct waiters *queue)
+{
+    struct waiters taken = *queue;
+
+    memset(queue, 0, sizeof(*queue));
+    return taken;
+}
+
+/*
+ * done may free its waiter, change the set or end it, so this comes last and
+ * works on a queue that the set no longer has.
+ */
+static void waiters_answer(struct waiters queue, int error)
+{
+    struct override_waiter *waiter = queue.first;
+
+    while (waiter != NULL) {
+        struct override_waiter *next = waiter->next;
+
+        waiter->next = NULL;
+        waiter->done(waiter, error);
+        waiter = next;
+    }
+}
+
+struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t owner)
+{
+    struct overrides *set = mem->alloc(mem->ctx, sizeof(*set));
+
+    if (set == NULL) {
+        return NULL;
+    }
+    memset(set, 0, sizeof(*set));
+    set->mem = *mem;
+    set->system = system;
+    set->owner = owner;
+    set->sorted = true;
+    set->file_bytes = FILE_FRAME_BYTES;
+    return set;
+}
+
+void overrides_destroy(struct overrides *set)
+{
+    struct alloc mem;
+    struct entry *entry;
+
+    if (set == NULL || set->ending) {
+        return;
+    }
+    set->ending = true;
+    waiters_answer(waiters_take(&set->this_write), ECANCELED);
+    waiters_answer(waiters_take(&set->next_write), ECANCELED);
+    mem = set->mem;
+    entry = set->entries;
+    while (entry != NULL) {
+        struct entry *next = entry->next;
+
+        mem.free(mem.ctx, entry);
+        entry = next;
+    }
+    map_free(&set->by_label, &mem);
+    mem.free(mem.ctx, set);
+}
+
+/* The address of the set keeps users from preparing labels with equal hashes. */
+static uint64_t label_hash(const struct overrides *set, const char *label)
+{
+    return map_hash_string((uint64_t)(uintptr_t)set, label);
+}
+
+static struct entry *find(const struct overrides *set, const char *label)
+{
+    struct map_node *node = map_first(&set->by_label, label_hash(set, label));
+
+    for (; node != NULL; node = map_next(node)) {
+        struct entry *entry = MAP_ENTRY(node, struct entry, node);
+
+        if (strcmp(entry->label, label) == 0) {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+static size_t entry_bytes(const char *label)
+{
+    size_t bytes = ENTRY_FRAME_BYTES;
+
+    for (; *label != '\0'; label++) {
+        bytes += *label == '&' ? 5u : *label == '<' || *label == '>' ? 4u : 1u;
+    }
+    return bytes;
+}
+
+/* label is valid and not in the set. */
+static int add(struct overrides *set, const char *label, bool disabled, uint64_t changed)
+{
+    size_t length = strlen(label);
+    size_t bytes = entry_bytes(label);
+    struct entry *entry;
+
+    if (set->count >= OVERRIDES_MAX || bytes > OVERRIDES_BYTES_MAX - set->file_bytes) {
+        return E2BIG;
+    }
+    entry = set->mem.alloc(set->mem.ctx, sizeof(*entry) + length + 1);
+    if (entry == NULL) {
+        return ENOMEM;
+    }
+    memset(entry, 0, sizeof(*entry));
+    memcpy(entry->label, label, length + 1);
+    entry->disabled = disabled;
+    entry->changed = changed;
+    map_insert(&set->by_label, &set->mem, &entry->node, label_hash(set, label));
+    entry->next = set->entries;
+    set->entries = entry;
+    set->sorted = false;
+    set->count++;
+    set->file_bytes += bytes;
+    return 0;
+}
+
+static struct entry *merge(struct entry *a, struct entry *b)
+{
+    struct entry *first = NULL;
+    struct entry **end = &first;
+
+    while (a != NULL && b != NULL) {
+        struct entry **least = strcmp(a->label, b->label) <= 0 ? &a : &b;
+
+        *end = *least;
+        end = &(*least)->next;
+        *least = *end;
+    }
+    *end = a != NULL ? a : b;
+    return first;
+}
+
+/* A merge sort of the list itself: it needs no memory, so it cannot fail. */
+static void sort(struct overrides *set)
+{
+    struct entry *runs[16] = {NULL}; /* runs[i] is empty or has 2^i entries, the last any number */
+    const size_t last = sizeof(runs) / sizeof(runs[0]) - 1;
+    struct entry *all = NULL;
+
+    if (set->sorted) {
+        return;
+    }
+    while (set->entries != NULL) {
+        struct entry *run = set->entries;
+        size_t i = 0;
+
+        set->entries = run->next;
+        run->next = NULL;
+        for (; i < last && runs[i] != NULL; i++) {
+            run = merge(runs[i], run);
+            runs[i] = NULL;
+        }
+        runs[i] = merge(runs[i], run);
+    }
+    for (size_t i = 0; i <= last; i++) {
+        all = merge(runs[i], all);
+    }
+    set->entries = all;
+    set->sorted = true;
+}
+
+static void take_file(struct overrides *set, struct log *log, const char *name,
+                      const struct plist *file)
+{
+    size_t left_out = 0;
+
+    for (size_t i = 0; i < file->u.dict.count; i++) {
+        const char *label = file->u.dict.keys[i];
+        const struct plist *value = file->u.dict.values[i];
+
+        if (!target_label_valid(label)) {
+            /* The label is not printed: it can hold anything. */
+            log_message(log, LOG_ERROR, "%s: entry %zu has no valid label, ignored", name, i + 1);
+        }
+        else if (value->type != PLIST_BOOL) {
+            log_message(log, LOG_ERROR, "%s: the value of %s is no boolean, ignored", name, label);
+        }
+        else if (find(set, label) == NULL && add(set, label, value->u.boolean, 0) != 0) {
+            /* A label that is there was set before the file was read, and that is newer. */
+            left_out++;
+        }
+    }
+    if (left_out != 0) {
+        set->set_aside = true;
+        log_message(log, LOG_ERROR, "%s: no room for %zu labels, the next write keeps the old file",
+                    name, left_out);
+    }
+}
+
+void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
+                      size_t length, int error)
+{
+    const char *why = NULL;
+    struct plist *file;
+    char name[64];
+
+    if (set->loaded) {
+        return;
+    }
+    set->loaded = true;
+    overrides_file_name(set, name);
+    if (error == ENOENT) {
+        return;
+    }
+    if (error != 0) {
+        set->set_aside = true;
+        log_message(log, LOG_ERROR, "%s cannot be used (error %d), no label is set", name, error);
+        return;
+    }
+    file = plist_parse(&set->mem, bytes, length, &why);
+    if (file == NULL || file->type != PLIST_DICT) {
+        set->set_aside = true;
+        log_message(log, LOG_ERROR, "%s cannot be used (%s), no label is set", name,
+                    file != NULL ? "no dictionary" : why);
+    }
+    else {
+        take_file(set, log, name, file);
+    }
+    plist_free(&set->mem, file);
+}
+
+enum override overrides_get(const struct overrides *set, const char *label)
+{
+    const struct entry *entry = find(set, label);
+
+    if (entry == NULL) {
+        return OVERRIDE_NONE;
+    }
+    return entry->disabled ? OVERRIDE_DISABLED : OVERRIDE_ENABLED;
+}
+
+int overrides_set(struct overrides *set, const char *label, bool enabled,
+                  struct override_waiter *waiter)
+{
+    struct entry *entry;
+
+    if (set->ending) {
+        return ECANCELED;
+    }
+    /* One label that the reader refuses would make the whole file a damaged one. */
+    if (!target_label_valid(label)) {
+        return EINVAL;
+    }
+    entry = find(set, label);
+    if (entry == NULL) {
+        int error = add(set, label, !enabled, set->changes + 1);
+
+        if (error != 0) {
+            return error;
+        }
+        set->changes++;
+    }
+    else if (entry->disabled == enabled) {
+        entry->disabled = !enabled;
+        entry->changed = ++set->changes;
+    }
+    else if (entry->changed <= set->saved) {
+        if (waiter != NULL) {
+            waiter->next = NULL;
+            waiter->done(waiter, 0);
+        }
+        return 0;
+    }
+    /* Also for a value that a write failed to save: to say it again is to try again. */
+    set->wanted = true;
+    if (waiter != NULL) {
+        waiters_add(&set->next_write, waiter);
+    }
+    return 0;
+}
+
+void overrides_each(const struct overrides *set,
+                    bool (*callback)(void *ctx, const char *label, bool enabled), void *ctx)
+{
+    /* Sorting changes the order of the list and nothing that a caller can see. */
+    sort((struct overrides *)(uintptr_t)set);
+    for (const struct entry *entry = set->entries; entry != NULL; entry = entry->next) {
+        if (!callback(ctx, entry->label, !entry->disabled)) {
+            return;
+        }
+    }
+}
+
+static char *file_make(struct overrides *set, size_t *length)
+{
+    /* The writer changes nothing, so all entries can share two values. */
+    struct plist off = {.type = PLIST_BOOL, .u.boolean = false};
+    struct plist on = {.type = PLIST_BOOL, .u.boolean = true};
+    struct plist dict = {.type = PLIST_DICT};
+    size_t n = set->count != 0 ? set->count : 1;
+    struct alloc *mem = &set->mem;
+    char *text = NULL;
+
+    dict.u.dict.keys = mem->alloc(mem->ctx, n * sizeof(*dict.u.dict.keys));
+    dict.u.dict.values = mem->alloc(mem->ctx, n * sizeof(*dict.u.dict.values));
+    if (dict.u.dict.keys != NULL && dict.u.dict.values != NULL) {
+        sort(set);
+        for (struct entry *entry = set->entries; entry != NULL; entry = entry->next) {
+            dict.u.dict.keys[dict.u.dict.count] = entry->label;
+            dict.u.dict.values[dict.u.dict.count++] = entry->disabled ? &on : &off;
+        }
+        text = plist_write_xml(mem, &dict, length);
+    }
+    mem->free(mem->ctx, dict.u.dict.keys);
+    mem->free(mem->ctx, dict.u.dict.values);
+    return text;
+}
+
+int overrides_next_write(struct overrides *set, unsigned char **bytes, size_t *length,
+                         bool *set_aside)
+{
+    char *text;
+
+    *bytes = NULL;
+    *length = 0;
+    *set_aside = false;
+    /* Before the file is read a write would throw away what is in it. */
+    if (!set->loaded || !set->wanted || set->writing || set->ending) {
+        return 0;
+    }
+    set->wanted = false;
+    text = file_make(set, length);
+    if (text == NULL) {
+        waiters_answer(waiters_take(&set->next_write), ENOMEM);
+        return 0;
+    }
+    set->writing = true;
+    set->write_made = set->changes;
+    set->this_write = waiters_take(&set->next_write);
+    *bytes = (unsigned char *)text;
+    *set_aside = set->set_aside;
+    return 1;
+}
+
+void overrides_written(struct overrides *set, int error)
+{
+    if (!set->writing) {
+        return;
+    }
+    set->writing = false;
+    if (error == 0) {
+        set->saved = set->write_made;
+        set->set_aside = false;
+    }
+    waiters_answer(waiters_take(&set->this_write), error);
+}
+
+void overrides_file_name(const struct overrides *set, char name[64])
+{
+    if (set->system) {
+        snprintf(name, 64, "disabled.plist");
+    }
+    else {
+        snprintf(name, 64, "disabled.%u.plist", (unsigned)set->owner);
+    }
+}

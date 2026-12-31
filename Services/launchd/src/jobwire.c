@@ -189,13 +189,6 @@ static int put_u32_array(struct buffer *b, unsigned char tag, const uint32_t *va
 /* What only root may have, a job of a user's domain has not. */
 static bool fits_user(const struct jobwire_spec *spec)
 {
-    size_t i;
-
-    for (i = 0; i < JOBWIRE_LIMIT_COUNT; i++) {
-        if (spec->limits[i].have_hard) {
-            return false;
-        }
-    }
     return spec->user_set && !spec->group_set && !spec->groups_set && !spec->init_groups &&
            spec->user_name == NULL && spec->root_directory == NULL && spec->bundle_path == NULL &&
            (!spec->nice_set || spec->nice_value >= 0);

@@ -9,6 +9,8 @@
 
 #include "environment.h"
 
+#include "launchd.h"
+
 #include <errno.h>
 #include <string.h>
 
