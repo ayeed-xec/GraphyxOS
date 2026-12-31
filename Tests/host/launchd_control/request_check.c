@@ -684,6 +684,7 @@ static void test_allocations(void)
 
                 sample_world(&w);
                 w.when = (mode & 1) != 0 ? WAIT_LATER : WAIT_NOW;
+                w.unready = (mode & 1) != 0;
                 w.f.fail_sticky = (mode & 2) != 0;
                 w.f.fail_at = w.f.alloc_calls + at;
                 (void)world_send(&w, m.bytes, m.length, 0, 0);
@@ -846,6 +847,7 @@ static void test_random_requests(void)
             }
             memcpy(copy, m.bytes, m.length);
             w.when = next_random(&seed) % 2 != 0 ? WAIT_LATER : WAIT_NOW;
+            w.unready = next_random(&seed) % 2 != 0;
             w.wait_error = next_random(&seed) % 2 != 0 ? EIO : 0;
             w.error = next_random(&seed) % 8 == 0 ? EBUSY : 0;
             w.f.fail_at =

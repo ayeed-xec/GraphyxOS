@@ -416,6 +416,19 @@ static void queue(struct service_waiter *waiter)
     world->services[world->nservices++] = waiter;
 }
 
+bool manage_ready(const struct service *service)
+{
+    (void)service;
+    return !world->unready;
+}
+
+void manage_wait_ready(struct runtime *rt, struct service *service, struct service_waiter *waiter)
+{
+    (void)rt;
+    CHECK(world->unready && service != NULL);
+    queue(waiter);
+}
+
 int manage_create_domain(struct runtime *rt, const struct target *target,
                          struct service_waiter *waiter)
 {

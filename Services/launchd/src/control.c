@@ -70,6 +70,8 @@ struct waiting {
     uint64_t message_id;
     uid_t uid;
     enum operation op;
+    unsigned char *answer; /* what is said whatever the wait ends with, or NULL */
+    size_t length;
     union {
         struct service_waiter service;
         struct override_waiter override;
@@ -280,7 +282,13 @@ static int waiting_begun(struct waiting *w, int error)
 
 static void waiting_done(struct waiting *w, int error, pid_t pid)
 {
-    if (w->control != NULL) {
+    if (w->control != NULL && w->answer != NULL) {
+        const struct platform *platform = w->control->rt->platform;
+
+        waiting_unlink(w);
+        platform->control_reply(platform->ctx, w->reply, w->answer, w->length);
+    }
+    else if (w->control != NULL) {
         const struct platform *platform = w->control->rt->platform;
         bool saves = w->op == OP_ENABLE || w->op == OP_DISABLE;
         struct small small;
@@ -308,6 +316,7 @@ static void waiting_done(struct waiting *w, int error, pid_t pid)
             platform->control_reply(platform->ctx, w->reply, NULL, 0);
         }
     }
+    w->mem.free(w->mem.ctx, w->answer);
     w->mem.free(w->mem.ctx, w);
 }
 
@@ -488,6 +497,43 @@ static void describe_domain(struct request *r, struct domain *domain)
 /* ---- one function for each op ---- */
 
 /* bootstrap and submit of a service. */
+/*
+ * The job is loaded, and r->out says so. The answer goes out when the job is ready, so that who
+ * has it can touch a path or connect at once. Without room to wait it goes out now.
+ */
+static int answer_when_ready(struct request *r, struct service *service)
+{
+    const struct platform *platform = r->rt->platform;
+    struct waiting *w;
+    unsigned char *bytes;
+    size_t length;
+    int error;
+
+    if (manage_ready(service)) {
+        return 0;
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        r->reason = NULL;
+        return 0;
+    }
+    error = control_writer_finish(&r->out, r->view.message_id, &bytes, &length);
+    if (error != 0) {
+        return waiting_begun(w, error);
+    }
+    w->answer = w->mem.alloc(w->mem.ctx, length);
+    if (w->answer == NULL) {
+        (void)waiting_begun(w, ENOMEM);
+        platform->control_reply(platform->ctx, r->in->reply, bytes, length);
+        return ANSWERED_LATER;
+    }
+    memcpy(w->answer, bytes, length);
+    w->length = length;
+    w->on.service.done = service_done;
+    manage_wait_ready(r->rt, service, &w->on.service);
+    return ANSWERED_LATER;
+}
+
 static int load_service(struct request *r, bool with_disabled)
 {
     const unsigned char *plist;
@@ -517,6 +563,7 @@ static int load_service(struct request *r, bool with_disabled)
         if (with_disabled) {
             control_put_bool(&r->out, "disabled", service_disabled(service));
         }
+        return answer_when_ready(r, service);
     }
     return 0;
 }

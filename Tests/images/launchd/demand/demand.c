@@ -358,9 +358,7 @@ static void test_sockets(void)
          "<key>Sockets</key><dict><key>Listeners</key><dict><key>SockPathName</key>"
          "<string>" PLACE "/echo.socket</string><key>SockPathMode</key><integer>432</integer>"
          "<key>SockPathOwner</key><integer>1001</integer></dict></dict>");
-    for (int tries = 0; tries < WAIT_SECONDS * 20 && lstat(path, &st) != 0; tries++) {
-        usleep(50000);
-    }
+    /* launchctl came back, so it is there. */
     check(lstat(path, &st) == 0 && S_ISSOCK(st.st_mode) && (st.st_mode & 07777) == 0660 &&
               st.st_uid == USER,
           "the socket is mode %o of uid %u", (unsigned)st.st_mode, (unsigned)st.st_uid);

@@ -663,6 +663,7 @@ void runtime_sockets_ready(struct runtime *rt, struct service *svc)
         svc->sockets_deferred = false;
         sync_service(rt, svc); /* retry_deferred starts it */
     }
+    manage_service_ready(rt, svc);
 }
 
 void runtime_start_loaded(struct runtime *rt, struct service *svc)

@@ -43,6 +43,7 @@ struct world {
     const char *why; /* of manage_load */
     enum when when;
     int wait_error;
+    bool unready; /* what is loaded has to wait for its paths and sockets */
     pid_t wait_pid;
     char call[600]; /* the last change asked for */
     unsigned changes;

@@ -59,6 +59,8 @@ size_t demand_def_bytes(const struct demand_def *def);
  * ENOMEM, or ENOSPC with *why; then nothing is left behind.
  */
 int demand_load(struct runtime *rt, struct service *svc, const char **why);
+/* Whether each of its paths was looked at once, so that no later change is missed. */
+bool demand_ready(const struct service *svc);
 /* The service is about to be freed. Allowed for one that was never loaded. */
 void demand_unload(struct runtime *rt, struct service *svc);
 /*

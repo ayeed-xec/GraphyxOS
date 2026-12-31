@@ -119,6 +119,58 @@ static void test_destroy(void)
     world_end(&w);
 }
 
+static control_reply_t load(uid_t euid, uint64_t scope)
+{
+    message_begin(&m, ID);
+    message_add(&m, "version", "u", (uint64_t)1, "op", "s", "bootstrap", "plist", "d", "n",
+                (size_t)1, NULL);
+    return world_send(&w, m.bytes, m.length, euid, scope);
+}
+
+/* The job is loaded whatever becomes of the wait, and the answer says no more than that. */
+static void test_ready(void)
+{
+    static const char loaded[] = "{version:1u error:0 label:\"n\" disabled:false}";
+    static const int ends[] = {0, EINPROGRESS, MANAGE_NO_SERVICE};
+    control_reply_t right;
+
+    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+        sample_world(&w);
+        w.unready = true;
+        w.when = WAIT_LATER;
+        right = load(0, 0);
+        CHECK_INT(w.changes, 1);
+        CHECK_INT(w.answered[right], 0);
+        CHECK(w.answered[ask(0, "print", "user/502")]);
+        world_answer(&w, ends[i], 0);
+        CHECK_INT(w.answered[right], 1);
+        check_last(__LINE__, loaded);
+        world_end(&w);
+    }
+
+    /* Without a place to wait it is said at once. */
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    for (unsigned i = 0; i < 16; i++) {
+        (void)ask(501, "kickstart", "user/501/u");
+    }
+    w.unready = true;
+    right = load(501, 2);
+    CHECK_INT(w.answered[right], 1);
+    check_last(__LINE__, loaded);
+    CHECK_INT(w.nservices, 16);
+
+    /* The record of a destroyed control answers nothing. */
+    right = load(0, 0);
+    CHECK_INT(w.answered[right], 0);
+    control_destroy(w.control);
+    w.control = NULL;
+    CHECK_INT(w.answered[right], 1);
+    world_answer(&w, 0, 0);
+    CHECK_INT(w.answered[right], 1);
+    world_end(&w);
+}
+
 static void check_again(int line, uid_t euid, const char *op, const char *target)
 {
     unsigned changes = w.changes;
@@ -264,6 +316,7 @@ void run_waiting_tests(void)
     message_init(&m);
     test_answers();
     test_destroy();
+    test_ready();
     test_limits();
     test_places_of_root();
     test_next();

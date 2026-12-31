@@ -9,6 +9,7 @@
 
 #include "demand.h"
 
+#include "manage.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -383,6 +384,7 @@ struct demand {
 
     struct demand_path *watched;
     size_t nwatched;
+    size_t unseen; /* of them: the watcher has not said yet what they are */
     struct other_job *others;
     size_t nothers;
 };
@@ -550,6 +552,14 @@ static void path_changed(struct runtime *rt, struct watch *watch, const struct w
     case WATCH_CONTENT:
         break;
     }
+    if (state->first && --d->unseen == 0) {
+        manage_service_ready(rt, d->svc);
+    }
+}
+
+bool demand_ready(const struct service *svc)
+{
+    return svc->conditions == NULL || svc->conditions->unseen == 0;
 }
 
 static struct named_job *find_named(const struct demand_engine *engine, uint64_t scope,
@@ -957,6 +967,7 @@ static int add_path(struct runtime *rt, struct demand *d, enum watch_kind kind, 
     error = watch_add(rt, &watched->watch, uid, kind, path, path_changed, watched);
     if (error == 0) {
         d->nwatched++;
+        d->unseen++;
     }
     return error;
 }

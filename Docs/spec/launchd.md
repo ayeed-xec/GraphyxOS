@@ -873,6 +873,11 @@ file to the same name, and the damaged one is lost.
 
 ### Answers that wait
 
+`bootstrap` and `submit` answer when the job is ready: each of its paths was looked at once, so no
+later change is missed, and its sockets are there or have failed. After 5 s the answer comes anyway,
+since a path can hang for ever; it says that the job is loaded, which is true, and no more. The same
+holds without room for one more waiting request.
+
 `bootout` and `remove` answer when the process has been reaped, `kickstart` when the program
 runs or could not be started, `enable` and `disable` when the state is written. Such a request
 is a record on the service it waits for, with the reply right and a deadline: the service's
@@ -1044,7 +1049,7 @@ only when the stamp is a new one. So what happens between looking and watching i
 message that says the same twice starts nothing. launchd keeps the last stamp. When a watcher dies,
 launchd starts another after 1 s, then 2, up to 60 s, and sends all requests again: a stamp that
 differs from the one it kept is a change that happened meanwhile. The first stamp after the load
-is the start of the comparison and no change.
+is the start of the comparison and no change. The answer to `bootstrap` waits for it.
 
 The kernel event is `EVFILT_VNODE` on a descriptor from `O_EVTONLY`, one for the target and one for
 each directory on the way to it, links included, but never more than 64 for one path:

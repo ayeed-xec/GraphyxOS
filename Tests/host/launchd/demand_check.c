@@ -1316,6 +1316,84 @@ static void test_enable_while_held(void)
     close_world();
 }
 
+struct ready {
+    struct service_waiter waiter;
+    int calls;
+    int error;
+};
+
+static void ready_done(struct service_waiter *waiter, int error, pid_t pid)
+{
+    struct ready *ready = (struct ready *)waiter;
+
+    CHECK_INT(pid, 0);
+    ready->calls++;
+    ready->error = error;
+}
+
+static void wait_ready(struct service *svc, struct ready *ready)
+{
+    memset(ready, 0, sizeof(*ready));
+    ready->waiter.done = ready_done;
+    CHECK(!manage_ready(svc));
+    manage_wait_ready(&rt, svc, &ready->waiter);
+    settle();
+    CHECK_INT(ready->calls, 0);
+}
+
+/* Who loaded a job hears when no change can be missed any more. */
+static void test_ready(void)
+{
+#define ONE_SOCKET "<key>Sockets</key><dict><key>s</key><dict/></dict>"
+    struct ready ready;
+    struct service *svc;
+
+    open_world();
+    CHECK(manage_ready(load("plain", INTERVAL(30))));
+
+    svc = load("j", WATCHES("/w") QUEUE("/q") KEEP(PATH("/p", "true")));
+    wait_ready(svc, &ready);
+    say("/w", WATCH_CHANGE, false);
+    say("/p", WATCH_EXISTS, false);
+    CHECK_INT(ready.calls, 0);
+    say("/q", WATCH_NOT_EMPTY, false);
+    CHECK_INT(ready.calls, 1);
+    CHECK_INT(ready.error, 0);
+    CHECK(manage_ready(svc));
+    /* The next change is one. */
+    say("/w", WATCH_CHANGE, false);
+    settle();
+    CHECK_INT(svc->runs, 1);
+    CHECK_INT(ready.calls, 1);
+    unload(svc);
+
+    /* Paths and sockets. */
+    sockets_are_ready = false;
+    svc = load("s", ONE_SOCKET WATCHES("/w"));
+    wait_ready(svc, &ready);
+    say("/w", WATCH_CHANGE, false);
+    CHECK_INT(ready.calls, 0);
+    sockets_are_ready = true;
+    runtime_sockets_ready(&rt, svc);
+    CHECK_INT(ready.calls, 1);
+    CHECK_INT(ready.error, 0);
+    unload(svc);
+
+    /* A path that hangs, a job that goes first, and launchd's own end. */
+    svc = load("j", WATCHES("/w"));
+    wait_ready(svc, &ready);
+    pass(5000);
+    CHECK_INT(ready.calls, 1);
+    CHECK_INT(ready.error, EINPROGRESS);
+    wait_ready(svc, &ready);
+    unload(svc);
+    CHECK_INT(ready.calls, 1);
+    svc = load("j", WATCHES("/w"));
+    wait_ready(svc, &ready);
+    close_world();
+    CHECK_INT(ready.calls, 1);
+}
+
 static void test_path_state(void)
 {
     struct service *svc;
@@ -2192,6 +2270,7 @@ int main(int argc, char **argv)
     test_mounts();
     test_queue();
     test_waiting();
+    test_ready();
     test_failed_start();
     test_enable_while_held();
     test_path_state();
