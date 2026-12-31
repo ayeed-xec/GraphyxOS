@@ -393,7 +393,9 @@ build_disk() {
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
-        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext")
+        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
+        "$families/IOHIDEventDriverSafeBoot.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -480,30 +482,33 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
-# The root of Tests/boot/smoke-display.sh: a program that draws (ADR-616).
-build_display() {
-    local report root hash _
-    report=$("$FORGE" image -t "$arch-graphyx" display 2>&1) || {
-        printf '%s\n' "$report" >&2
-        exit 1
-    }
-    report=$(tail -n 1 <<<"$report")
-    printf '%s\n' "$report"
-    root=${report##* Mach-O files, }
-    root=${root%/root.img}
-    [ -f "$root/root.img" ] || {
-        echo "error: forge image wrote no display image for $arch" >&2
-        exit 1
-    }
-    display_cdhashes=()
-    while read -r hash _; do
-        display_cdhashes+=("$hash")
-    done <"$root/cdhashes"
-    cp "$root/root.img" "$boot_out/display.img"
+# The roots of Tests/boot/smoke-display.sh, a program that draws (ADR-616), and of
+# Tests/boot/smoke-input.sh, a program that types (ADR-624). Sets program_cdhashes.
+build_program_images() {
+    local name report root hash _
+    program_cdhashes=()
+    for name in display input; do
+        report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
+            printf '%s\n' "$report" >&2
+            exit 1
+        }
+        report=$(tail -n 1 <<<"$report")
+        printf '%s\n' "$report"
+        root=${report##* Mach-O files, }
+        root=${root%/root.img}
+        [ -f "$root/root.img" ] || {
+            echo "error: forge image wrote no $name image for $arch" >&2
+            exit 1
+        }
+        while read -r hash _; do
+            program_cdhashes+=("$hash")
+        done <"$root/cdhashes"
+        cp "$root/root.img" "$boot_out/$name.img"
+    done
 }
 
-# tcsign refuses a list that names one cdhash twice, and the userland, launchd
-# and display images share dyld and the system libraries, so each hash both carry
+# tcsign refuses a list that names one cdhash twice, and the userland, launchd,
+# display and input images share dyld and the system libraries, so each hash both carry
 # is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
 trustcache_args() {
     local hash
@@ -648,10 +653,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
-        build_display
+        build_program_images
         build_objc_suite
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${program_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -771,10 +776,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
-        build_display
+        build_program_images
         build_objc_suite
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${program_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
