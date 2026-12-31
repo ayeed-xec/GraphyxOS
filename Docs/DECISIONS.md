@@ -9794,7 +9794,16 @@ was not seen stays ours.
 
 *Alternatives considered.* Keep ours: the text of an error would differ for no reason.
 
-*Riskiest assumption first.* That nothing compares with a bare -1. Searched: no unit and no caller does.
+*Riskiest assumption first.* That nothing compares with a bare -1. One caller does: CommonCrypto's
+`CCCryptorGCMFinal` took -1 alone for an error, so -7 for a tag length above 16 became success without a tag.
+Patch 0013 keeps the error; R154 asks what macOS does. The kernel's callers and Security's files of S1 to S3
+and S7 have no such comparison.
+
+*Bare -1 in our own units.* It now reads as `CCERR_KEY_MISMATCH`. GCM, ChaCha20 and ChaCha20-Poly1305, whose
+numbers CommonCrypto turns into its own, name them: `CCERR_PARAMETER`, `CCERR_CALL_SEQUENCE`, `CCERR_INTEGRITY`.
+A GCM call before its IV is therefore `kCCUnspecifiedError`, no longer `kCCParamError`. The other units keep
+-1 where callers only ask whether a call failed. `ckg.c` is one of them: its interface is ours, and
+CommonCrypto's caller is not built.
 
 ### ADR-648 — RSA key pairs from 512 bits, and with an odd length
 
