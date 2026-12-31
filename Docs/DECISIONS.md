@@ -9686,6 +9686,8 @@ today, IOSurface's port next.
 
 - The server maps reading only. The client's entry allows only reading, so a fault in the server
   cannot change a program's pixels either.
+- An entry of more than one object is refused before it is mapped: its maker would choose how long the
+  server takes for it.
 - Memory of a file and purgeable memory are refused: both can make a read in the server fail after
   the checks. Copying the pixels instead would be safe with any memory and cost a display's worth of
   copying a frame.
