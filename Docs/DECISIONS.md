@@ -9714,27 +9714,35 @@ change what a descriptor can do to the kernel by patch:
   kernel stack is 16 KB. The boot keyboard has one level and the boot mouse two.
 - A descriptor that fails after it was parsed leaves nothing allocated.
 
-`Tests/host/iohid_descriptor` runs the patched parser on the host with the address and
-undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
-every length and every value of every byte of them, a failing allocation, and a fuzzer.
-
 - A report is at most 65,535 bytes and its number long, as a transfer is (patch 0011). The
   sizes are added up without an overflow.
 - A device has at most 69,632 elements: one item can name all 65,536 usages of a page, and the
-  rest is for everything else (patch 0012).
-
+  rest is for everything else (patch 0012). The values of all of them have 8 MB. One field of
+  8 KB with a usage range made 65,536 values of 8 KB, 550 MB from 34 bytes, and the last of
+  them was read outside the report (patch 0018).
 - The resolution of a pointer is computed with 64 bits and never divided by zero. A physical
   range of 2^28 with the exponent 7 is zero in 32 bits, and on x86_64 the division stopped the
   kernel (patch 0015).
 - The selectors of an array are compared in one pass. Each was compared with every other, up to
   65,536 of them for one report, with the input lock held. One report of 16,000 selectors took
   10.5 s in QEMU and takes 8 ms now (patch 0016).
+- Without memory for one of its links a device is refused. It was made without the link, and
+  then a report could go round in the elements for ever (patch 0019).
+- A scaled value is computed without an overflow, and the data of a key are as long as a key and
+  not as its array (patches 0020 and 0021).
+
+`Tests/host/iohid_descriptor` runs the patched parser on the host with the address and
+undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
+every length and every value of every byte of them, a failing allocation, and a fuzzer.
+`Tests/host/iohid_elements` does the same with the C++ that makes the elements and reads and
+writes reports, on a small stand-in for the kernel's containers; every allocation fails in turn,
+and its fuzzer gives a descriptor and then reports.
 
 `smoke-input.sh` gives the running kernel a descriptor with every usage of a page, which works,
-one with twice as many, which is refused, the range above, and long arrays.
+one with twice as many and one with large values, which are refused, the range above, and long
+arrays.
 
-*Open.* The C++ that makes the elements and reads reports is not in the host suite, and no
-fuzzer runs it.
+*Open.* The event driver, which makes events of the elements, runs only in the boot test.
 
 *Alternative considered.* A parser of our own. It would have to give the same elements for
 every odd descriptor that is sold, and only Apple's parser says what those are.
