@@ -21,6 +21,7 @@
 #include <Foundation/NSIndexPath.h>
 #include <Foundation/NSIndexSet.h>
 #include <Foundation/NSKeyValueCoding.h>
+#include <Foundation/NSMethodSignature.h>
 #include <Foundation/NSNotification.h>
 #include <Foundation/NSNull.h>
 #include <Foundation/NSNumber.h>

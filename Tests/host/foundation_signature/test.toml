@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# NSMethodSignature against Apple's Foundation on this Mac, under another class name.
+name    = "foundation_signature"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 120
+expect  = "foundation_signature: 216 cases, 0 failed"

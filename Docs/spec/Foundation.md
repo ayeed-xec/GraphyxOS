@@ -1313,7 +1313,34 @@ released while it has waiting notifications still posts them; observers are remo
 lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter is typed
 `NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
 type underneath); the queue is a plain Foundation class, not a toll-free bridge.
-Open in F2: `NSMethodSignature`, `NSInvocation` and message forwarding, `NSProxy`,
-`NSProtocolChecker`, key-value coding, key-value observing with shared observers,
-`NSUndoManager`.
+`NSMethodSignature` is in `Frameworks/Foundation/src/NSMethodSignature.m`, compared against
+Apple in `Tests/host/foundation_signature` (216 cases, 0 failed on macOS 26.3 arm64).
+Measured and matched (R66 and the follow-up probe): `signatureWithObjCTypes:` returns nil
+for NULL and ""; the same type string returns the same instance; offsets between types
+(`16`, `+0`) are skipped and are not part of the stored type, so `v@:` equals `v16@0:8`
+with the same hash; class info in an object type (`@"NSString"`) is kept in the stored type
+and in the hash but ignored by `-isEqual:`; qualifiers `r n N o O R V` are kept in the
+stored type and take part in equality; `[[NSMethodSignature alloc] init]` is nil; the class
+is `NSMethodSignature` and its superclass `NSObject`. Type text is normalised the way
+macOS does: struct field names and bitfields collapse a struct to `{name}` (the size still
+comes from the fields), a struct written without `=` stores `{}` and lays its content out
+as fields (0 when a field is not a type), an incomplete struct field collapses its parent,
+an array count outside 1..65536 collapses a struct that holds it and raises for a top-level
+argument, and an overflowing array count raises "malformed array spec". Errors match
+macOS's names and reasons: `NSGetSizeAndAlignment(): ...` for a bad type char or a
+malformed struct, union, array, extended class info or extended block spec, and
+`+[NSMethodSignature signatureWithObjCTypes:]: ...` for a dangling qualifier or pointer, a
+union, a leading quote or digit, return arrays and array counts.
+`frameLength` is 224 on arm64 when there are arguments (0 when there are none) plus the
+bytes spilled past 8 integer and 8 vector registers, following AAPCS64: scalars and
+non-homogeneous structs up to 16 bytes take 1 or 2 integer registers, larger structs one
+register by reference, a homogeneous float aggregate of 1 to 4 same-type `f`/`d` members
+takes that many vector registers, arrays take none, and spilled arguments are stacked with
+natural alignment rounded to 8. `debugDescription` reproduces macOS's frame, memory, flags
+and modifiers lines (register offsets 0, 8, ...; vector offsets 80, 96, ...; class line for
+`@"..."`). Differences from macOS 26.3 (deliberate): the x86_64 frame layout is not
+implemented or verified (F2 targets arm64); `_typeString` and other private methods are
+not provided.
+Open in F2: `NSInvocation` and message forwarding, `NSProxy`, `NSProtocolChecker`,
+key-value coding, key-value observing with shared observers, `NSUndoManager`.
 

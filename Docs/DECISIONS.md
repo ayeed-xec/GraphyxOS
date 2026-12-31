@@ -9953,3 +9953,34 @@ would retain observers and change lifetime; Apple does not retain observers.
 *Alternatives considered.* `NSTimer`/`NSRunLoop` (not implemented yet, F6); scheduling a
 per-notification timer (R66 shows a zero-timeout pass posts ASAP entries, which a 0-interval
 run loop timer does not guarantee).
+
+### ADR-716 — Foundation: a method signature parses its type encoding once, stores macOS's normalised text, and lays out an arm64 frame from AAPCS64
+
+**Accepted (December 2026).**
+
+- `NSMethodSignature` (`Frameworks/Foundation/src/NSMethodSignature.m`) parses the type
+  encoding into an immutable `struct sig_data` (return type, argument array, frame length)
+  the first time a type string is seen; the instance is kept in a class-wide dictionary
+  keyed by the exact type string, so a repeated string returns the same object as macOS.
+- The stored type text, the equality key and the layout are produced in one pass. The
+  stored text follows measured macOS 26.3 rules (struct field names and bitfields collapse
+  to `{name}`, structs without `=` store `{}` but lay out their content, nested bad arrays
+  collapse their parent); the equality key drops `@"..."` class info, while the hash uses
+  the stored text, which is why `v@:@` equals `v@:@"NSString"` with different hashes as on
+  macOS. Both are recorded in R66 and the follow-up probe; this is not corrected to a
+  consistent hash because the suite compares behaviour against Apple in one process.
+- Frame layout follows what macOS measures on arm64: base 224 when there is at least one
+  argument, 8 integer and 8 vector registers, homogeneous float aggregates of up to 4
+  same-type members in vector registers, larger structs by reference, arrays in no
+  register, spills stacked with natural alignment and the total rounded to 8.
+- Type validation is done in the same order as macOS raises, so the two error families
+  (`NSGetSizeAndAlignment(): ...` and `+[NSMethodSignature signatureWithObjCTypes:]: ...`)
+  and their text match the probe.
+
+*Consequences.* 216 cases (types, errors, frame lengths, equality, hashing, index bounds,
+debugDescription) match Apple in one process (`Tests/host/foundation_signature`). The
+x86_64 frame layout is not provided (not verified on x86_64).
+
+*Alternatives considered.* Reusing `TypeEncoding.c` for layout (it accepts unions and
+rejects bitfields inside structs, while macOS does the opposite in this API, and it does
+not produce the normalised text or the error text).
