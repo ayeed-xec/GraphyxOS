@@ -10,8 +10,6 @@
 	<array>
 		<string>/bin/launchd-control</string>
 	</array>
-	<key>RunAtLoad</key>
-	<true/>
 	<key>StandardOutPath</key>
 	<string>/dev/console</string>
 </dict>

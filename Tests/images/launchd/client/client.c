@@ -13,7 +13,8 @@
  *   twin               a private name that is also a name of the system
  *   exec               a client that replaces itself; goes on as exec-after
  *   hand               xpc_main in a program that is no service
- *   many               200 clients, launchd's ports and memory, times
+ *   many               200 clients, launchd's ports and memory, times; then it starts
+ *                      the control job, which measures launchd too
  *   once               one of these: prints its service's pid and the time
  * All wait until mach-bad has measured launchd, which they would disturb. A check
  * that fails says so, ends the job and lets the stopper end the test.
@@ -933,6 +934,17 @@ static void run_many(void)
     measure();
 }
 
+static void start_control(void)
+{
+    char *arguments[] = {"launchctl", "kickstart", "system/org.graphyx.control", NULL};
+    char text[1024];
+    int from = -1;
+    int status = read_and_reap(spawn_piped("/bin/launchctl", arguments, environ, &from), from, text,
+                               sizeof(text));
+
+    check(status == 0, "launchctl kickstart: status %#x [%s]", (unsigned)status, text);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -987,5 +999,8 @@ int main(int argc, char **argv)
         check(false, "unknown mode %s", mode);
     }
     mark_done(name);
+    if (strcmp(mode, "many") == 0) {
+        start_control();
+    }
     return 0;
 }

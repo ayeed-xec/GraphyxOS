@@ -29,8 +29,8 @@
 #   org.graphyx.bundle.twin  xpc_main in an ordinary job, started by a message
 #   org.graphyx.control      launchctl(1) as root and as an ordinary user, the agents
 #                            of a user's domain, and hostile control clients
-#                            (Tests/images/launchd/control/control.c); starts once
-#                            xpc-many is done
+#                            (Tests/images/launchd/control/control.c); xpc-many
+#                            starts it with launchctl kickstart
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 set -euo pipefail
@@ -344,9 +344,9 @@ boot() {
 	# launchctl, the domains of a user, and clients that mean harm.
 	expect_in_order "$log" \
 		"^xpc-many: launchd's ports and memory are back\$" \
-		'^control: a setting is on the disk, and one that cannot be is said to be lost$' \
 		'^control: an agent runs as its user, in its own domain$' \
 		"^control: kickstart -k replaced [0-9]+ by [0-9]+, with the domain's variable\$" \
+		'^control: a setting is on the disk, and one that cannot be is said to be lost$' \
 		'^control: every command answers$' \
 		'^control: an ordinary user changes its own domains and no others$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
