@@ -10,6 +10,12 @@ source_root = "Tests/images/launchd"
 sources = ["demand/demand.c", "shared/guest.c", "shared/test.c"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
+[flags.x86_64-graphyx]
+cflags = ["-fblocks"]
+
+[flags.arm64-graphyx]
+cflags = ["-fblocks"]
+
 [deps]
 internal = [
     "AvailabilityVersions",
@@ -19,6 +25,9 @@ internal = [
     "libpthread-headers",
     "libsyscall-headers",
     "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
     "liblaunch-headers",
+    "libxpc-headers",
     "libSystem",
 ]

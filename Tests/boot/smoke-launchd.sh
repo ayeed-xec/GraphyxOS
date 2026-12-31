@@ -371,6 +371,7 @@ boot() {
 		'^demand: a watched path starts its job when it is made, written, replaced and moved away$' \
 		'^demand: a queue runs its job until it is empty: 3 runs for 3 files$' \
 		'^demand: StartInterval 2: the fourth start came [0-9]+ ms after the first$' \
+		'^demand: an XPC activity starts its job when it is due, once, and runs in a process that is none$' \
 		'^demand: StartCalendarInterval: at its time, once after a jump of the clock, and again after one back$' \
 		'^demand: KeepAlive: Crashed, PathState and OtherJobEnabled hold and end; a mount starts a job$' \
 		'^demand: launchd after 1000 jobs, twice: ports [0-9]+ -> [0-9]+, memory [0-9]+ -> [0-9]+$' \

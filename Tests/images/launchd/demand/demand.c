@@ -31,6 +31,8 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <xpc/activity.h>
+#include <xpc/xpc.h>
 
 #define LAUNCHCTL "/bin/launchctl"
 #define SELF "/bin/launchd-demand"
@@ -168,9 +170,71 @@ static void eat(const char *name)
     closedir(directory);
 }
 
+/* What the handler of the activity saw; it runs on a thread of libxpc. */
+static _Atomic int handler_state = -1;
+
+static void wait_state(int state)
+{
+    for (int tries = 0; tries < WAIT_SECONDS * 100 && handler_state != state; tries++) {
+        usleep(10000);
+    }
+    check(handler_state == state, "the activity is in state %d, not %d", handler_state, state);
+}
+
+/* Registers an activity that is due after some seconds, or finds the one that is there. */
+static void activity(const char *name, bool find)
+{
+    xpc_object_t criteria = XPC_ACTIVITY_CHECK_IN;
+
+    if (!find) {
+        criteria = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_int64(criteria, XPC_ACTIVITY_DELAY, 3);
+        xpc_dictionary_set_int64(criteria, XPC_ACTIVITY_GRACE_PERIOD, 1);
+        xpc_dictionary_set_bool(criteria, XPC_ACTIVITY_REPEATING, false);
+    }
+    xpc_activity_register(name, criteria, ^(xpc_activity_t given) {
+      int state = (int)xpc_activity_get_state(given);
+
+      if (state == XPC_ACTIVITY_STATE_CHECK_IN && find) {
+          xpc_object_t kept = xpc_activity_copy_criteria(given);
+
+          check(kept != NULL && xpc_dictionary_get_int64(kept, XPC_ACTIVITY_DELAY) == 3,
+                "the criteria of the activity are lost");
+          xpc_release(kept);
+      }
+      if (state == XPC_ACTIVITY_STATE_RUN) {
+          check(xpc_activity_set_state(given, XPC_ACTIVITY_STATE_DONE), "DONE is refused");
+      }
+      handler_state = state;
+    });
+    if (!find) {
+        xpc_release(criteria);
+    }
+}
+
+/* The first process of the job makes the activity and ends; it brings the second one. */
+static void chore(const char *name)
+{
+    bool find = runs(name, NULL, NULL) > 1;
+
+    activity(PREFIX "chore", find);
+    wait_state(find ? XPC_ACTIVITY_STATE_RUN : XPC_ACTIVITY_STATE_CHECK_IN);
+    if (find) {
+        ran("chore.done");
+    }
+}
+
 static void run(const char *name, const char *what)
 {
+    if (strcmp(what, "visit") == 0) {
+        activity(PREFIX "visit", false);
+        wait_state(XPC_ACTIVITY_STATE_RUN);
+        return;
+    }
     ran(name);
+    if (strcmp(what, "chore") == 0) {
+        chore(name);
+    }
     if (strcmp(what, "crash") == 0) {
         raise(SIGSEGV);
     }
@@ -391,6 +455,35 @@ static void test_interval(void)
     check(last - first >= 5000, "four starts in %llu ms", last - first);
     unload("interval");
     say("StartInterval 2: the fourth start came %llu ms after the first", last - first);
+}
+
+/* ---- activities ---- */
+
+static void test_activities(void)
+{
+    char *arguments[] = {"launchd-demand", "run", "visitor", "visit", NULL};
+    unsigned long long made = 0;
+    unsigned long long due = 0;
+    int from = -1;
+    int status;
+    pid_t pid;
+
+    load("chore", "chore", "<key>RunAtLoad</key><true/>");
+    wait_run("chore", 0);
+    runs("chore", NULL, &made);
+    /* One of a process that is no job's, at the same time. */
+    pid = spawn_piped(SELF, arguments, environ, &from);
+    status = read_and_reap(pid, from, printed, sizeof(printed));
+    check(status == 0, "the activity of a process: status %#x [%.300s]", (unsigned)status, printed);
+    wait_run("chore.done", 0);
+    check(runs("chore", NULL, &due) == 2, "the activity started its job %d times",
+          runs("chore", NULL, NULL) - 1);
+    check(due - made >= 2900, "the activity was due after %llu ms, not 3000", due - made);
+    /* It is done, and does not come back. */
+    sleep(3);
+    check(runs("chore", NULL, NULL) == 2, "an activity that is done came again");
+    unload("chore");
+    say("an XPC activity starts its job when it is due, once, and runs in a process that is none");
 }
 
 static void set_clock(time_t to)
@@ -636,6 +729,7 @@ int main(int argc, char **argv)
     test_paths();
     test_queue();
     test_interval();
+    test_activities();
     test_calendar();
     test_keep_alive();
     test_crowd();
