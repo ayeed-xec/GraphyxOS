@@ -166,11 +166,10 @@ int VirtBoardPlatformExpert::haltRestart(unsigned int type)
         // Panic and paging notifications: nothing for the board to do.
         return super::haltRestart(type);
     }
-    int64_t ret = virtboard_psci(_psci, fn, 0, 0, 0);
+    int32_t ret = virtboard_psci(_psci, fn, 0, 0, 0);
     // Only reached when PSCI refused; IOLog is not safe once panicking.
     if (type == kPERestartCPU || type == kPEHaltCPU)
-        IOLog("VirtBoardPlatform: PSCI 0x%llx returned %lld\n", (unsigned long long)fn,
-              (long long)ret);
+        IOLog("VirtBoardPlatform: PSCI 0x%llx returned %d\n", (unsigned long long)fn, ret);
     return -1;
 }
 

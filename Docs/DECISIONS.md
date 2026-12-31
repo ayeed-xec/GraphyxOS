@@ -6082,15 +6082,138 @@ merge, so the two differ on a correct system.
 
 ### ADR-379 — arm64 SMP is designed here, implemented in the next PR
 
-**Accepted (2026-12-29).** Design only (design doc section 9): loader parses
-DT `/cpus` (MPIDR, `enable-method = "psci"`) and `/psci` and stops refusing
-`-smp > 1`; `VirtualBoardPlatform`/`ACPICPU::startCPU` issues PSCI `CPU_ON`
-for each registered CPU with the entry point and context id xnu passes, and
-logs/excludes a CPU refused or silent (ADR-365 semantics); each AP enables
-its GICv3 redistributor, `ICC_SRE_EL1`/`ICC_PMR_EL1`, SGI-based IPIs via
-`ICC_SGI1R_EL1` and its generic timer; time monotonicity is tested as on
-x86_64. Implementation and the second pull request follow review of the
-x86_64 PR.
+**Superseded by ADR-570 (2026-12-30).** The sketch named classes that arm64 does not have,
+left a refused processor to the kext, which is too late, and missed that each processor
+enables its own group 1. `Docs/design/w2d/design-smp-arm64.md` section 1 lists the differences.
+
+### ADR-570 — arm64 SMP: the loader names the processors, xnu starts them, the board powers them
+
+**Accepted (2026-12-30).** xnu's `AppleARMSMP.cpp` and `ml_parse_cpu_topology` already hold the
+whole start for Apple's machines: they read `/cpus`, register every processor, bring up the
+boot processor and then the others. Ours supplies what Apple's closed parts do: the loader
+describes the processors (iBoot), `VirtBoardPMGR` powers them (the `IOPMGR`), and `GICv3`
+carries the interprocessor interrupts (the AIC). xnu's machine-independent code does not change.
+The design is `Docs/design/w2d/design-smp-arm64.md`.
+
+*Alternatives considered.* Starting processors from our platform expert: it would repeat
+`cpu_boot_thread` and race it.
+
+### ADR-571 — The device tree holds the MPIDR, and only processors xnu can hold
+
+**Accepted (2026-12-30).** `/cpus/cpuN` has the affinity bits in `reg`, which is no index, and N
+in `cpu-id`. The running one is the one whose `MPIDR_EL1` the loader reads. A processor is left
+out, with a line in the log, when Aff3 or Aff2 is not zero, Aff1 is above 1, Aff0 is above 15,
+the affinity is there already, or its `enable-method` is not `psci`. xnu only asserts these
+limits, and a RELEASE kernel would write past its arrays.
+
+*Alternatives considered.* The first `cpu@` as the boot processor: the FDT does not promise
+that. Aff0 above 15 with the range selector of `ICC_SGI1R_EL1`: optional in the GIC, and
+no machine here can test it.
+
+### ADR-572 — The loader starts each processor once before it names it
+
+**Accepted (2026-12-30).** This answers ADR-365 for arm64. xnu cannot leave out a processor it
+has counted: it panics when one does not come. On Apple's machines the tree has only
+processors that work. So the loader calls `CPU_ON` for each of the others with a stub that
+reports its exception level and calls `CPU_OFF`, waits two seconds in all for the report and for
+`AFFINITY_INFO` to say OFF, and leaves out the refused, the silent and those that do not start at
+EL1. Each is logged. The page of the stub stays reserved in memory xnu never uses, for one that
+wakes up late.
+
+What is not covered: a processor that answers the loader and fails under the kernel still
+ends in xnu's panic, which names it. ADR-365 stays open for x86_64, whose loader has no such
+call.
+
+*Alternatives considered.* Logging the refusal in `enableCPUCore`: xnu panics some seconds
+later. A state in the scheduler for a processor that failed: a large change to
+machine-independent code, for a case that Apple's machines do not have. Trusting the FDT:
+`CPU_ON` is allowed to refuse.
+
+### ADR-573 — VIRTBOARD has two clusters of 16
+
+**Accepted (2026-12-30).** The board header defines `HAS_CLUSTER`, and `MAX_CPU_CLUSTERS` is 2.
+Without it `start.s` compares only Aff0, and processor `0x100` would run on the stack of
+processor 0. QEMU's machine numbers 16 processors in a cluster, so two make the 32 of `MAX_CPUS`.
+
+*Alternatives considered.* Refusing Aff1 above 0: 16 processors would be the limit, on a
+kernel built for 32.
+
+### ADR-574 — A private interrupt has a number for each processor
+
+**Accepted (2026-12-30).** Every cpu node names the same SGIs, and `IOInterruptController` takes one
+handler for a vector; xnu panics when a second registration fails. The loader writes
+`1024 + 32 * cpu-id + INTID` for an INTID below 32, and `GICv3` keeps a bank of 32 vectors for each
+processor. Apple's controller also gives each processor's interprocessor interrupt its own number.
+
+*Alternatives considered.* `vectorCanBeShared` for private interrupts: the shared handler
+would call each registered source on every processor, and disabling one would count for all.
+
+### ADR-575 — Each processor enables group 1, and an acknowledge is a barrier
+
+**Accepted (2026-12-30).** `ICC_IGRPEN1_EL1` belongs to one processor. `GICv3` sets it on each from
+xnu's `CPU_BOOTED` event, which comes on the new processor before its first interrupt.
+`DSB SY` and `ISB` follow the read of `ICC_IAR1_EL1`: without them a handler can read memory before
+the interrupt is acknowledged, and an interprocessor interrupt sent in between is lost.
+
+*Alternatives considered.* A change to `pe_fiq.c`: group 1 is the driver's, and xnu needs no
+patch for it.
+
+### ADR-576 — A PSCI result is 32 bits
+
+**Accepted (2026-12-30).** `virtboard_psci` returns the signed 32-bit value of `W0`; as 64 bits a
+refusal was a large positive number. `VirtBoardPMGR` and `GICv3` take the MPIDR of a logical
+processor from a table filled at start, not from the registry, which has locks.
+
+### ADR-577 — Device interrupts stay on the boot processor on arm64
+
+**Accepted (2026-12-30).** SPIs and LPIs are routed to the boot processor, as ADR-370 has it for
+x86_64 and for the same reasons.
+
+### ADR-578 — What our drivers promise about the order of memory
+
+**Accepted (2026-12-30).** Our kernel extensions were read for arm64 with several processors,
+because the tests cannot show such a fault (ADR-579). The rules, and what did not keep them:
+
+- *Before a device is told* of memory, `DMB OSHST`; after it says that it wrote, `DMB OSHLD`.
+  `IONVMeFamily` and `IO82574L` did so.
+- *Before a buffer goes back to a device* that may write to it, what the driver read of it has been
+  read. A store barrier does not order reads. The completion queue's doorbell and the
+  network card's receive ring lacked this.
+- *A cause is cleared before the work is looked at.* The write that clears it is posted: it
+  can arrive after the driver has read the ring, and take a new cause with it. `IO82574L` now
+  reads a register back first. x86_64 had the same fault.
+- *A write to PCI configuration space is complete* before the next access, for which
+  `ECAMHostBridge` has a `DSB`: arm64 does not order accesses to two devices.
+- *An interrupt is acknowledged* before its handler reads memory (ADR-575).
+
+`GICv3ITS` (`DSB ISHST` before the command and after a table), `tmpfs` (locks), `Image4` (a
+count published with release and read with acquire) and `PL031RTC` (single registers) needed no
+change. `OSSynchronizeIO` before an interrupt is enabled is xnu's own.
+
+### ADR-579 — arm64 runs the tests of ADR-378, and two boots of its own
+
+**Accepted (2026-12-30).** `Tests/boot/smoke-xnu-smp.sh` runs both architectures with the same
+programs and the same limits, and `Boot/run-xnu-arm64.sh` uses `thread=multi`. The disk, APFS
+and network tests take the number of processors from `BOOT_CPUS`. arm64 also has
+`Tests/boot/smoke-xnu-arm64-cpus.sh`: one boot whose MPIDRs are neither dense nor in order and
+where one processor is refused, one is silent and one has no place on the board, and the same
+boot with `cpus=2`. One boot for all of these keeps CI short.
+
+QEMU on an x86_64 host orders memory accesses more strongly than Arm does, so these tests do not
+show that no barrier is missing.
+
+### ADR-580 — The arm64 device tree gives xnu's time limits as times
+
+**Accepted (2026-12-30).** xnu's limits for a spin lock, a masked interrupt and the debugger's
+round are counts of timer ticks, chosen for Apple's 24 MHz. QEMU's `cortex-a710` counts at
+62.5 MHz and its `max` at 1 GHz, where 35.5 ms of masked interrupts became 0.85 ms and the 250 ms
+of a lock 6 ms. An APFS boot on four processors panicked by it: 19 ms, with the test's factor of
+20 on top. xnu takes each limit from `/machine-timeouts` as a time and converts it with the
+timer's real rate, so the loader writes them there, with the values xnu has.
+
+*Alternatives considered.* A larger `ml-timeout-global-scale`: that factor is for a slow
+emulator, and it would have to differ for each processor model. A change of the constants in xnu:
+the tree is where a board describes itself.
 
 ### ADR-290 — A Foundation class is built where the Mac puts it
 
@@ -7450,7 +7573,7 @@ function fail to link instead of being misled. The export comparison stays far b
 
 ### ADR-521 — libDER from the last release that published it, completed by us and fuzzed
 
-**Proposed.** The owner decides whether a second, older Security release may be a source.
+**Accepted** by the owner on 2026-12-31. The older Security release may be a source for libDER.
 
 *Context.* All certificate code stands on libDER. The tree has its headers (from xnu) and no
 implementation. Security-58286.41.2 of February 2018 is the last release that contains it, under
@@ -7479,7 +7602,7 @@ inside a certificate has not been measured.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
-**Proposed.** The sandbox question in item 4 is the owner's.
+**Proposed**, except item 5, which the owner decided on 2026-12-31.
 
 *Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
 trustd owns the anchors, caches and network. The published client has a table of functions that can
@@ -7499,9 +7622,9 @@ sandbox yet (ADR-149).
 4. macOS sends ordinary programs to `com.apple.trustd.agent` in the user's domain. Our client uses
    `com.apple.trustd` for everyone until launchd has user domains (L3). The agent comes before the first
    setting kept per user.
-5. The failing sandbox call is not made to look successful. Either S5a waits for the kernel's sandbox
-   (recommended), or the owner accepts trustd without one under the seven conditions in the spec. Revocation
-   (S8) needs the sandbox in any case, because it brings the network.
+5. The failing sandbox call is not made to look successful. S5a and S5b are built and
+   tested without a sandbox, under the conditions in the spec. No released image contains trustd before the
+   kernel's sandbox confines it, and neither S5c nor S8 ships before that.
 6. Anchors that a program gives for its own evaluation need no right. Changing stored settings needs an
    entitlement, read from the kernel by audit token (ADR-381); this includes the reset, for which the
    published code asks none. If the entitlement cannot be read, the answer is no.
@@ -7534,7 +7657,7 @@ holds up trust for a separation that has nothing to separate yet.
 
 ### ADR-523 — No root store until its origin is decided; then our own list
 
-**Proposed.** Needs the owner's decision.
+**Accepted** by the owner on 2026-12-31. No anchors at first, then our own list.
 
 *Context.* Apple's list (security_certificates-55349.120.10) has no licence, and its scripts say "All
 rights reserved". Mozilla's list is MPL-2.0, which our policy prohibits. A root store decides which
@@ -7596,7 +7719,7 @@ values; S4c and S5b measure them.
 
 ### ADR-525 — One implementation of keys: the modern one
 
-**Proposed.** Needs the owner's decision on `SecKeyCreateRandomKey`.
+**Accepted** by the owner on 2026-12-31. Item 5 is still a recommendation.
 
 *Context.* macOS has two implementations behind SecKeyRef (R75). A random key without the data protection
 option is a CDSA key, with other limits, and ends the process with signal 11 when the size is missing.
@@ -7608,8 +7731,8 @@ only up to 4096 bits; the published code allows 8192.
 1. Build only the modern implementation: public keys in S3, private keys in S7. S3 has RSA and EC on P-256,
    P-384 and P-521. A patch removes Curve25519, Curve448, Kyber, ML-KEM, ML-DSA and CryptoTokenKit from
    `SecKey.m`; those types give the error for an unknown type and are listed as missing.
-2. `SecKeyCreateRandomKey` stays absent until the owner decides whether it may give a modern key where
-   macOS gives a CDSA key. A crash is never copied.
+2. `SecKeyCreateRandomKey` (S7) always gives a modern key, also where macOS gives a CDSA key. The difference
+   is on the public list. A crash is never copied.
 3. RSA with SHA-384 and SHA-512 is a condition for S3, not an addition for later.
 4. Private operations need an entry in the constant-time test.
 5. Recommended: equal keys get equal hashes, recorded as a difference, after a check on 26.5. A key
@@ -7704,7 +7827,8 @@ Foundation.
    forge rejects a manifest with both.
 4. CoreFoundation keeps finding its six CFNetwork functions by name. Its three functions that make socket
    streams get a permanent check for a library that did not load; today they call a null pointer.
-   That patch has no phase number and no owner yet, and N3 to N6 wait for it.
+   That patch is a pull request of its own by the Foundation work, after its current phase (owner,
+   2026-12-31). N3 to N6 wait for it.
 
 *Components and flows.* Program → Foundation → CFNetwork → CoreFoundation, Security, libcorecrypto.
 
@@ -7722,13 +7846,14 @@ the image show it before N7.
 
 ### ADR-531 — The classic loader first; a setting we cannot honour fails the task
 
-**Proposed.** The choice for unsupported settings is the owner's.
+**Accepted** by the owner on 2026-12-31. `waitsForConnectivity` is built with the first loader.
 
 *Context.* `NSURLSession` has two loaders with different behaviour. Classic is the default (R82) and the
 header says that may change. A program can ask for the modern one, for HTTP/3, a proxy or a background
 session.
 
-*Decision.* Build the classic loader (N11), the modern one last (N23). Until a part exists, a session whose
+*Decision.* Build the classic loader (N11), the modern one last (N23). `waitsForConnectivity` works from N11 on:
+it is common, and failing it would stop many programs. Until a part exists, a session whose
 configuration asks for it can be made, and each of its tasks ends with an error that names the setting. The
 same holds for settings of a request, a task and the proxy dictionary: SOCKS or PAC alone fails and never
 goes direct. Every setting works, fails by name, or is absent. Shared stores and background sessions are
@@ -7741,14 +7866,14 @@ works on a Mac.
 *Alternatives considered.* Use the classic loader silently: against ADR-305. Leave the property out, or
 raise: the program stops on a harmless line.
 
-*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, `waitsForConnectivity` to YES, or
-cellular, expensive or constrained access to NO. Each of them fails every task of the session or request. Not
+*Riskiest assumption first.* That few programs set `usesClassicLoadingMode` to NO, or cellular,
+expensive or constrained access to NO. Each of them fails every task of the session or request. Not
 measured.
 
 ### ADR-532 — Refuse what cannot be framed safely, with an error
 
-**Proposed.** Owner decision, row by row (D1 to D19 in the spec). Recommended: all but D16,
-chunk extensions, which should be skipped instead.
+**Accepted** by the owner on 2026-12-31. All rows D1 to D19 of the spec, except D16: chunk
+extensions are skipped, not refused.
 
 *Context.* The classic loader sends CR LF inside header names and methods, takes a bad status line as an
 HTTP/0.9 answer, accepts a chunked body without an end, a cut gzip body and a head of any tested size (R83).
@@ -7767,8 +7892,8 @@ credential; 1 GiB for a completion handler. Transfer codings other than one `chu
 is one switch and one test.
 
 *Consequences.* Request injection and most smuggling are closed. Some careless servers that work with a Mac
-fail here. The list of differences is public. Refusing chunk extensions, as classic does, breaks a MUST of
-RFC 9112 7.1.1; the owner is asked whether to skip them instead.
+fail here. The list of differences is public. Chunk extensions are skipped within the line limit, as RFC 9112
+7.1.1 demands and the modern loader does; classic refuses them.
 
 *Alternatives considered.* (a) Copy classic exactly: copies the holes. (b) Copy modern: ends processes.
 (c) Refuse only D1: the smallest safe step, if the owner wants to be closer to macOS.
@@ -7777,7 +7902,7 @@ RFC 9112 7.1.1; the owner is asked whether to skip them instead.
 
 ### ADR-533 — TLS 1.3 from picotls, on our own cryptography
 
-**Proposed.** The owner decides on the library and on TLS 1.2.
+**Accepted** by the owner on 2026-12-31. picotls, and TLS 1.3 only at first.
 
 *Context.* ADR-12, as amended, excludes BoringSSL and makes TLS use our primitives. macOS keeps TLS in
 libraries of its own below Network.framework. libcorecrypto has X25519, P-256, P-384, AES-GCM,

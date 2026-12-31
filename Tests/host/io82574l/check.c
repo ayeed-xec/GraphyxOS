@@ -1023,6 +1023,10 @@ static void test_interrupts(void)
     model_raise_interrupt(fx.m, E82574_ICR_TXQ0);
     ev = e82574_interrupt(&fx.c);
     CHECK((ev & E82574_EV_TX) != 0);
+    /* The same cause again, before the driver looks at the rings, is not lost. */
+    model_raise_interrupt(fx.m, E82574_ICR_TXQ0);
+    CHECK((e82574_interrupt(&fx.c) & E82574_EV_TX) != 0);
+    CHECK(e82574_interrupt(&fx.c) == 0);
     teardown();
 }
 
