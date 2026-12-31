@@ -615,7 +615,13 @@ static pid_t make_noise(void)
             struct sockaddr_un address = {.sun_family = AF_UNIX, .sun_path = PLACE "/flood.socket"};
             int fd = socket(AF_UNIX, SOCK_STREAM, 0);
 
-            write_file(PLACE "/noise/file", i % 2 != 0 ? "one" : "three");
+            /* A directory changes when a name comes or goes, not when a file is written. */
+            if (i % 2 == 0) {
+                write_file(PLACE "/noise/file", "one");
+            }
+            else {
+                (void)unlink(PLACE "/noise/file");
+            }
             if (fd >= 0) {
                 (void)connect(fd, (struct sockaddr *)&address, sizeof(address));
                 close(fd);
@@ -696,6 +702,8 @@ static void test_crowd(void)
     for (int round = 0; round < 2; round++) {
         char command[64];
         char path[64];
+        int noises = runs("noise", NULL, NULL);
+        int floods = runs("flood", NULL, NULL);
 
         begin = now_us();
         bootstrap_crowd();
@@ -707,8 +715,9 @@ static void test_crowd(void)
              "<key>Sockets</key><dict><key>Listeners</key><dict><key>SockPathName</key>"
              "<string>" PLACE "/flood.socket</string></dict></dict>");
         noise = make_noise();
-        wait_run("noise", 2 * round);
-        wait_run("flood", 2 * round);
+        /* Twice: it went on while the first one ran, and the throttle lets the next one come. */
+        wait_run("noise", noises + 1);
+        wait_run("flood", floods);
         worst = look_up_worst();
         say("times: %d look-ups among them, the slowest %llu us", CALLS, worst);
         /* One of the crowd still hears of its own path. */
