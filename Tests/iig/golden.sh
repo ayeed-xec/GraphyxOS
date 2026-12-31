@@ -75,6 +75,24 @@ generate() {  # $1 = output root
 generate "$scratch/one"
 generate "$scratch/two"
 
+# A TYPE() with a wrong name is refused, in its own class and in another.
+mkdir -p "$scratch/wrong"
+for target in TestFamilyDevice::Completed Completed Nothing::CompleteReport IOService::Nothing; do
+	wrong="$scratch/wrong/${target//:/_}.iig"
+	while IFS= read -r line; do
+		printf '%s\n' "${line/TYPE(TestFamilyDevice::CompleteReport)/TYPE($target)}"
+	done <"$tree/Tests/iig/family/TestFamilyDevice.iig" >"$wrong"
+	if "$iig" --def "$wrong" --header "$scratch/wrong/out.h" --impl "$scratch/wrong/out.cpp" \
+		--framework-name TestDriverKit -- "${flags[@]}" 2>"$scratch/wrong/log"; then
+		echo "golden.sh: TYPE($target) was accepted" >&2
+		exit 1
+	fi
+	if ! grep -qF "TYPE($target) names no message" "$scratch/wrong/log"; then
+		cat "$scratch/wrong/log" >&2
+		exit 1
+	fi
+done
+
 # Determinism: two runs, byte-identical.
 if ! diff -r "$scratch/one" "$scratch/two" >/dev/null; then
 	echo "golden.sh: two runs disagree" >&2

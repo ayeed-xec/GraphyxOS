@@ -1384,8 +1384,9 @@ bool writeFile(const std::string &path, const std::string &text, std::string &er
         return false;
     }
     size_t written = std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
-    if (written != text.size()) {
+    // What the library still holds is written here, so a full disk can show only now.
+    bool closed = std::fclose(f) == 0;
+    if (written != text.size() || !closed) {
         error = "short write to " + tmp;
         std::remove(tmp.c_str());
         return false;
