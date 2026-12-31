@@ -317,6 +317,10 @@ static void creating(void)
     CHECK(object_getClass([ProbeSet setWithSet:mutable]) == [ProbeSet class]);
     CHECK(object_getClass([ProbeMutableSet setWithObject:@"a"]) == [ProbeMutableSet class]);
     CHECK(class_getSuperclass([NSMutableSet class]) == [NSSet class]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[NSMutableSet unionSet:]: set argument is not "
+                 "an NSSet",
+                 [mutable unionSet:(NSSet *)@[]]);
+    [mutable unionSet:(NSSet *)nothing];
     /* The names are documented and the texts assumed. */
     CHECK_RAISES("NSInvalidArgumentException: *** -[__NSSetM addObject:]: object cannot be nil",
                  [mutable addObject:nothing]);

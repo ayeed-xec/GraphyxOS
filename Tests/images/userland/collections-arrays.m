@@ -643,6 +643,10 @@ static void mistakes(void)
     CHECK_RAISES(
         "NSInvalidArgumentException: *** -[__NSArrayM insertObject:atIndex:]: object cannot be nil",
         [mutable addObject:nothing]);
+    CHECK_RAISES("NSInvalidArgumentException: *** -[NSMutableArray addObjectsFromArray:]: array "
+                 "argument is not an NSArray",
+                 [mutable addObjectsFromArray:(NSArray *)[NSSet set]]);
+    [mutable addObjectsFromArray:(NSArray *)nothing];
     /* The rest of the texts is assumed; the names of the exceptions are documented. */
     CHECK_RAISES(
         "NSRangeException: *** -[__NSSingleObjectArrayI objectAtIndex:]: index 1 beyond bounds "

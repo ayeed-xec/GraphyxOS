@@ -753,6 +753,12 @@ static NSComparator comparatorOf(id receiver, SEL selector, SEL comparison)
 
 - (void)addObjectsFromArray:(NSArray *)other
 {
+    /* The text names this class for a hidden one too (measured). */
+    if (other != nil && ![other isKindOfClass:[NSArray class]])
+        __CFRaise(
+            CFSTR("NSInvalidArgumentException"),
+            CFSTR("*** -[NSMutableArray addObjectsFromArray:]: array argument is not an NSArray"));
+
     NSUInteger const count = [other count];
     CF_OBJECT_LIST(objects, count);
 

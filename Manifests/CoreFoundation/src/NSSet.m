@@ -642,6 +642,10 @@ static NSSet *setByAdding(NSSet *self, SEL _cmd, id<NSFastEnumeration> others, N
 
 - (void)unionSet:(NSSet *)other
 {
+    /* The text names this class for a hidden one too (measured). */
+    if (other != nil && ![other isKindOfClass:[NSSet class]])
+        __CFRaise(CFSTR("NSInvalidArgumentException"),
+                  CFSTR("*** -[NSMutableSet unionSet:]: set argument is not an NSSet"));
     if (other == self)
         return;
     for (id object in other)
