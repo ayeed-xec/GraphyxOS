@@ -9,7 +9,7 @@
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
-# USERLAND_CPUS (1 without it) is the number of x86_64 processors.
+# BOOT_CPUS (1 without it) is the number of processors.
 # XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the kernel collections. The image,
 # userland.img, and trustcache.img, which lists every Mach-O file in it (ADR-165),
 # are beside them.
@@ -33,7 +33,7 @@ fail() {
 # boot ARCH PATTERN...: the serial log has to hold each pattern, in order.
 boot() {
 	local arch=$1 collection run timeout
-	local machine=()
+	local machine=(--smp "${BOOT_CPUS:-1}")
 	shift
 	case $arch in
 	x86_64)
@@ -41,15 +41,15 @@ boot() {
 		run="run-xnu.sh"
 		# CI takes 600 s, most of it in the shell's tests.
 		timeout=1800
-		machine=(--smp "${USERLAND_CPUS:-1}")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
-		timeout=900
+		# The leak check of the collections takes most of it.
+		timeout=1800
 		# QEMU's "max" has 52-bit virtual addresses, which XNU asserts
 		# against in vm_sanitize.c; smoke-xnu-arm64.sh still boots on it.
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
@@ -96,7 +96,7 @@ for arch in "$@"; do
 		'^init: memory exited with 0$' \
 		'^threads: 16 checks, 0 failed$' \
 		'^init: threads exited with 0$' \
-		'^queues: 7 checks, 0 failed$' \
+		'^queues: 10 checks, 0 failed$' \
 		'^init: queues exited with 0$' \
 		'^images: 12 checks, 0 failed$' \
 		'^init: images exited with 0$' \
@@ -116,6 +116,8 @@ for arch in "$@"; do
 		'^init: locale exited with 0$' \
 		'^commands: [0-9]+ checks, 0 failed$' \
 		'^init: commands exited with 0$' \
+		'^commoncrypto: [0-9]+ checks, 0 failed$' \
+		'^init: commoncrypto exited with 0$' \
 		'^corefoundation: [0-9]+ checks, 0 failed$' \
 		'^init: corefoundation exited with 0$' \
 		'^objc: [0-9]+ checks, 0 failed$' \
@@ -130,7 +132,10 @@ for arch in "$@"; do
 		'^init: en0 exited with 0$' \
 		'^en0-denied: [0-9]+ checks, 0 failed$' \
 		'^init: en0-denied exited with 0$' \
-		'^init: 0 of 21 programs failed$' \
+		'^collections: [0-9]+ checks, 0 failed$' \
+		'^collections, freed memory overwritten: [0-9]+ checks, 0 failed$' \
+		'^init: collections exited with 0$' \
+		'^init: 0 of 23 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

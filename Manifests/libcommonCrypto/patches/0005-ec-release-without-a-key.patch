@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# ccECCryptorFree() read the size of the key before it looked whether there is
+# one, so CCECCryptorRelease(NULL) crashed, and with it the error path of
+# CCECCryptorGenerateBlindingKeys() when memory runs out.
+--- a/lib/CommonECCryptor.c
++++ b/lib/CommonECCryptor.c
+@@ -93,6 +93,8 @@
+ static void
+ ccECCryptorFree(CCECCryptor *theKey)
+ {
++    if(!theKey) return;
++
+     size_t nbits = theKey->key_nbits;
+     size_t ctxSize = 0;
+     
+@@ -100,7 +102,6 @@
+     size_t len = ccec_ccn_size(cp);
+     
+     CCECCryptor *key = (CCECCryptor *) theKey;
+-    if(!key) return;
+     
+     switch(key->keyType) {
+         case ccECKeyPublic:

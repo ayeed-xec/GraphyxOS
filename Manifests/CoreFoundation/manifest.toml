@@ -146,6 +146,72 @@ outputs = ["NSObject.m"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSObject.m", "$out"]
 
+# The collections and data (ADR-491).
+[[generate]]
+outputs = ["CFCollections.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFCollections.h", "$out"]
+
+[[generate]]
+outputs = ["CFCollections.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFCollections.m", "$out"]
+
+[[generate]]
+outputs = ["NSArray.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSArray.m", "$out"]
+
+[[generate]]
+outputs = ["NSArrayStorage.inc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSArrayStorage.inc", "$out"]
+
+[[generate]]
+outputs = ["NSData.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSData.m", "$out"]
+
+[[generate]]
+outputs = ["NSDictionary.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSDictionary.m", "$out"]
+
+[[generate]]
+outputs = ["NSError.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSError.m", "$out"]
+
+[[generate]]
+outputs = ["NSDictionaryStorage.inc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSDictionaryStorage.inc", "$out"]
+
+[[generate]]
+outputs = ["NSEnumerator.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSEnumerator.m", "$out"]
+
+[[generate]]
+outputs = ["NSOrderedSet.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSOrderedSet.m", "$out"]
+
+[[generate]]
+outputs = ["NSOrderedSetStorage.inc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSOrderedSetStorage.inc", "$out"]
+
+[[generate]]
+outputs = ["NSSet.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSSet.m", "$out"]
+
+[[generate]]
+outputs = ["NSSetStorage.inc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/NSSetStorage.inc", "$out"]
+
 # The pin's .c files send messages, as Apple's build compiles them.
 [[file_flags]]
 files  = ["*.c"]

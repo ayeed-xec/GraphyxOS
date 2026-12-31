@@ -4,7 +4,6 @@
 # The patch series the pinned Libc tree takes, applied in order (ADR-118).
 
 0001-assumes-includes.patch
-0002-arc4random-corecrypto-api.patch
 0003-debug-section-symbols-weak.patch
 # libc_dyld.a (VARIANT_STATIC) only: no libsystem_trace in the dyld static link
 0004-assumes-no-libtrace-static.patch

@@ -3,6 +3,7 @@
 #include "acpi.h"
 #if defined(__aarch64__)
 #include "adt-arm64.h"
+#include "cpu-arm64.h"
 #endif
 #include "boot_args.h"
 #include "cmdline.h"
@@ -376,7 +377,7 @@ static void dump_memory_map(const struct firmware_memory_map *map)
  * a tree that outgrows the storage is refused, never truncated.
  */
 #define DT_STORAGE_WORDS 8192u
-#define DT_MAX_NODES 64u
+#define DT_MAX_NODES 96u
 static uint64_t dt_storage[DT_STORAGE_WORDS];
 
 struct boot_tree {
@@ -522,9 +523,9 @@ static int boot_args_have(const char *word)
  * The VIRTBOARD Apple device tree (design-arm64-board.md 4.3) when the firmware
  * publishes QEMU virt's FDT (it does with -machine virt,acpi=off). Without
  * one the tree keeps the minimal shape the arm64 test kernels check.
- * *virtboard says which was built.
+ * *virtboard says which was built. kernel_base is the kernel's lowest address.
  */
-static int tree_arm64(struct boot_tree *tree, int *virtboard)
+static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboard)
 {
     struct device_tree *dt = &tree->dt;
     const void *blob = firmware_dtb();
@@ -541,15 +542,16 @@ static int tree_arm64(struct boot_tree *tree, int *virtboard)
         return -1;
     }
     static struct arm64_platform platform;
-    int err = arm64_platform_from_fdt(&fdt, &platform);
-    if (err == ARM64_FDT_SMP)
-        serial_puts("LOADER ERR the VIRTBOARD board boots one CPU only (QEMU -smp 1)\n");
+    uint64_t mpidr = 0;
+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
+    int err = arm64_platform_from_fdt(&fdt, mpidr, &platform);
     if (err != ARM64_FDT_OK) {
         serial_puts("LOADER ERR fdt platform=");
         serial_hex16((uint32_t)err);
         serial_puts("\n");
         return -1;
     }
+    cpu_arm64_probe(gBS, kernel_base, &platform);
     // Four independent draws fill the 256 bytes arm64 xnu asks for. Each
     // must find a firmware or CPU source, as the one x86_64 draw must: a
     // failed draw leaves its 64 bytes zero, and QEMU's /chosen rng-seed only
@@ -1067,24 +1069,6 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
 // arena is sized from and the map ExitBootServices accepts.
 #define MAP_SLACK_DESCRIPTORS 64u
 
-#if defined(__aarch64__)
-// S04 (arm64): clean every byte the kernel and the loader wrote to the point of
-// coherency and invalidate the I-cache before the hand-off turns the MMU and
-// caches off; after that nothing can write back.
-static void arm64_flush(uint64_t start, uint64_t end)
-{
-    uint64_t ctr;
-    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
-    uint64_t line = 4ull << ((ctr >> 16) & 0xf);
-    for (uint64_t addr = start & ~(line - 1); addr < end; addr += line)
-        __asm__ volatile("dc civac, %0" ::"r"(addr) : "memory");
-    __asm__ volatile("dsb ish" ::: "memory");
-    __asm__ volatile("ic iallu" ::: "memory");
-    __asm__ volatile("dsb ish" ::: "memory");
-    __asm__ volatile("isb" ::: "memory");
-}
-#endif
-
 static int parse_any(const uint8_t *data, uint64_t size, struct kernel_image *image)
 {
     if (parse_elf(data, size, image) == 0)
@@ -1335,7 +1319,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
 #endif
 #if defined(__aarch64__)
     int virtboard = 0;
-    tree_ok = tree_ok && tree_arm64(&tree, &virtboard) == 0;
+    tree_ok = tree_ok && tree_arm64(&tree, plan.image.base_paddr, &virtboard) == 0;
     static const uint64_t ramdisk_zero64[2] = {0, 0};
     if (tree_ok && virtboard && ramdisk_size != 0 &&
         dt_prop(&tree.dt, tree.memory_map, "RAMDisk", ramdisk_zero64, sizeof(ramdisk_zero64)) != 0)
@@ -1634,6 +1618,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                                   (uint64_t)(uintptr_t)moves);
     }
 #elif defined(__aarch64__)
+    // S04: every byte the kernel and the loader wrote goes to the point of
+    // coherency before the hand-off turns the MMU and the caches off; after
+    // that nothing can write back.
     arm64_flush(plan.image.base_paddr, plan.arena.end);
     if (plan.image.kind == KERNEL_MACHO)
         macho_handoff(plan.image.entry_paddr, bootargs);

@@ -20,6 +20,7 @@
  */
 
 #include <corecrypto/cc.h>
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccctrdrbg.h>
 #include <corecrypto/cckext.h>
 #include <corecrypto/ccrand.h>
@@ -128,48 +129,55 @@ int ccrng_reseed(size_t entropy_len, const void *entropy, size_t additional_len,
 
 #endif /* CC_USERSPACE */
 
-uint64_t ccrng_uniform(struct ccrng_state *rng, uint64_t bound)
+struct ccrng_state *ccrng(int *error)
 {
-    unsigned char buf[8];
-    uint64_t threshold;
-    unsigned attempt;
+    struct ccrng_state *rng = ccrng_get();
 
+    if (error != NULL) {
+        *error = rng != NULL ? 0 : -1;
+    }
+    return rng;
+}
+
+/*
+ * Lemire's method: the high half of draw * bound, a 128-bit product, maps 2^64
+ * draws onto bound results, and is even once the draws are rejected whose low
+ * half is below 2^64 mod bound. That is less than half of them, so a generator
+ * that is rejected UNIFORM_TRIES times in a row is broken.
+ */
+#define UNIFORM_TRIES 128
+
+int ccrng_uniform(struct ccrng_state *rng, uint64_t bound, uint64_t *rand)
+{
+    unsigned char bytes[8];
+    uint64_t rejected;
+    int status = CCERR_INTERNAL;
+
+    if (rand == NULL) {
+        return CCERR_PARAMETER;
+    }
+    *rand = 0;
     if (bound <= 1) {
-        return 0;
+        return bound == 1 ? CCERR_OK : CCERR_PARAMETER;
     }
+    rejected = (0 - bound) % bound;
+    for (int i = 0; i < UNIFORM_TRIES; i++) {
+        unsigned __int128 product;
+        uint64_t draw = 0;
 
-    /*
-     * Lemire's multiply-and-reject method. For a full-width draw x the product
-     * x * bound is taken in 128 bits; its high 64 bits are floor(x*bound/2^64),
-     * an unbiased map onto [0, bound). The only correction is to reject the
-     * `threshold` low fractions where the rounding would favour small outputs,
-     * where threshold = 2^64 mod bound. `bound` is public, so the two-draw cap
-     * leaks nothing and the probability of a second draw is at most 1/2.
-     */
-    threshold = (uint64_t)(0 - bound) % bound;
-
-    for (attempt = 0; attempt < 2; attempt++) {
-        uint64_t x = 0;
-        __uint128_t product;
-        uint64_t low;
-
-        if (ccrng_generate(rng, sizeof(buf), buf) != 0) {
-            cc_clear(sizeof(buf), buf);
-            return 0;
+        if (ccrng_generate(rng, sizeof(bytes), bytes) != 0) {
+            break;
         }
-        for (size_t i = 0; i < sizeof(buf); i++) {
-            x |= (uint64_t)buf[i] << ((unsigned)i * 8);
+        for (size_t j = 0; j < sizeof(bytes); j++) {
+            draw |= (uint64_t)bytes[j] << (8 * j);
         }
-        product = (__uint128_t)x * bound;
-        low = (uint64_t)product;
-        if (low >= threshold || attempt == 1) {
-            uint64_t high = (uint64_t)(product >> 64);
-
-            cc_clear(sizeof(buf), buf);
-            return high;
+        product = (unsigned __int128)draw * bound;
+        if ((uint64_t)product >= rejected) {
+            *rand = (uint64_t)(product >> 64);
+            status = CCERR_OK;
+            break;
         }
     }
-
-    cc_clear(sizeof(buf), buf);
-    return 0;
+    cc_clear(sizeof(bytes), bytes);
+    return status;
 }

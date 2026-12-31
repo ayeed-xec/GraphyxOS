@@ -39,6 +39,8 @@ Parity counts are at the top of `Docs/spec/CoreFoundation-exports.md`.
   - `0011-foundation-string-and-number-bridge.patch`, `0012-foundation-strings-and-numbers.patch`
     — strings and numbers that are not CoreFoundation's own (ADR-321).
   - `0013-geometry-types.patch` — `CFCGTypes.h`, ours (ADR-328).
+  - `0017-socket-streams-without-cfnetwork.patch` — the functions that make the streams of a
+    socket give none where CFNetwork did not load. They called a null pointer.
 - `Manifests/CoreFoundation/src/{NSObject,NSBlock,NSException}.m`, `CFForwarding.S` and
   `CFBridgedClasses.h` — ours: CoreFoundation's side of the Objective-C runtime.
 - `Manifests/CoreFoundation/src/CFURLResource.m` — ours: the resource properties of

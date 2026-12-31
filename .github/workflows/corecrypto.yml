@@ -24,6 +24,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -52,6 +54,11 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
+      - "Frameworks/Foundation/src/Decimal.*"
+      - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -60,6 +67,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -88,6 +97,11 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
+      - "Frameworks/Foundation/src/Decimal.*"
+      - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -160,7 +174,7 @@ jobs:
               libcc_kext_chapoly_diff libcc_kext_digest_diff libcc_kext_ec_diff
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
               apfs_codec apfs_core apfs_crash apfs_files apfs_tools mkapfs
-              libkeymgr_behaviour
+              libkeymgr_behaviour foundation_decimal
             bench: "0"
             gates: "0"
     steps:
@@ -194,6 +208,8 @@ jobs:
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
           BLOCKS_CC: ${{ matrix.blocks_cc }}
+          # xpcproxy is checked with real users, groups and owners.
+          SUITE_SUDO: "1"
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh
@@ -311,7 +327,8 @@ jobs:
                 "$PWD/.scratch/bench/$side-build/bench" >".scratch/bench/$side-$run.log"
             done
           done
-          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new
+          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
+            .scratch/bench/old-build/bench .scratch/bench/new-build/bench
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'

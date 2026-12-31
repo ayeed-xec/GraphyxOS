@@ -19,6 +19,9 @@ library="$root/Kernel/libcc_kext"
 units=()
 while IFS= read -r line; do units+=("$line"); done < <(find "$library/src/digest" -name '*.c' | sort)
 units+=(
+	"$library/src/ccn/ccn.c"
+	"$library/src/ccn/ccn_div.c"
+	"$library/src/ccn/ccn_mul.c"
 	"$library/src/ccn/zp.c"
 	"$library/src/ccn/prime.c"
 	"$library/src/rand/rng.c"

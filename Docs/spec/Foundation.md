@@ -731,8 +731,9 @@ a crash.
 For each class: normal use, limits, wrong input, subclassing with primitives
 only, bridging in both directions, and many threads. Host tests run with the
 sanitizers where the code allows it. On GRAPHYX the same tests run from the
-userland image in `Tests/boot/smoke-userland.sh` on x86_64 and arm64. The objc4
-tests that wait for Foundation run after F1. `Tools/ci/objc-exports.sh` checks
+userland image in `Tests/boot/smoke-userland.sh` on x86_64 and arm64. Those of
+Apple's objc4 tests that use Foundation run in `Tests/boot/smoke-objc.sh`;
+`Tests/conformance/objc4/known-failures.txt` names what the others wait for. `Tools/ci/objc-exports.sh` checks
 that library, stub and spec agree; `Tools/ci/check-parity.sh` checks that the
 Foundation parity ratchet rises and never falls. Benchmarks begin in F1 using
 the same source on GRAPHYX and on a Mac; emulator results are reported only as
@@ -789,8 +790,8 @@ Constant strings use clang's 32-byte CFString constant layout
 not built in F1a: the pinned `llvmorg-21.1.6` clang does not emit them and their
 layout has not been measured on a Mac; they stay out of headers, sources and exports
 until the `foundation/values` probe records the layout. Constant arrays and
-dictionaries use `NSConstantArray` and `NSConstantDictionary` in CoreFoundation (F1b
-for the collection class implementations). The layout source is
+dictionaries are `NSConstantArray` and `NSConstantDictionary` in CoreFoundation and are
+left out for the same reason (ADR-498). The layout source is
 `clang/lib/CodeGen/CGObjCMac.cpp`, `CGObjCCommonMac::GenerateConstantObject`
 (llvm-project commit `154d2267b897`); number/array/dictionary constants remain an
 open point, with the probes recording the class and first words on macOS.
@@ -834,3 +835,349 @@ yet. A change of its own has to correct them after the same run on 26.5:
 | `[string hasPrefix:@""]` (`string-empty`) | NO | YES |
 | `[value isEqual:number]`, both holding the int 5 (`value-equal`) | YES; the reverse is NO | NO both ways |
 | Two bytes of UTF-16 without a mark, `NSUnicodeStringEncoding` (`mark case=utf16-none`) | read as big-endian | read in the order of the machine |
+
+## F1c values
+
+`NSUUID`, `NSDecimal` with its twelve C functions, `NSDecimalNumber`,
+`NSDecimalNumberHandler`, `NSDecimalNumberBehaviors`, `-[NSNumber decimalValue]` and
+`NSAffineTransform`. The decisions are ADR-545 to ADR-549. The expected values were measured
+on macOS 26.3 (25D125), arm64 and x86_64 under Rosetta, with the probes `foundation/uuid`,
+`foundation/decimal`, `foundation/decimal-number` and `foundation/affine-transform` (O15 to
+O22, requests R60 to R63); 26.5 and a native x86_64 Mac are not measured.
+
+### Parts
+
+| File in `Frameworks/Foundation/src` | What it holds |
+|---|---|
+| `Decimal.c`, `Decimal.h` | the arithmetic, in plain C without any system type of Foundation |
+| `Allocation.m` | makes an object or raises `NSMallocException` |
+| `NSDecimal.m` | the exported C functions and the text with a locale |
+| `NSDecimalNumber.m` | the number, its placeholder, the handler, `decimalValue` of `NSNumber` |
+| `NSUUID.m` | `NSUUID` and the hidden class `__NSConcreteUUID` that `+alloc` gives |
+| `NSAffineTransform.m` | the transform |
+
+`NSDecimalNumber` is an `NSNumber` that CoreFoundation reads through `_cfNumberType` and
+`_getValue:forType:`, the two messages of ADR-321, so `CFNumberGetValue` and `CFEqual` work
+without a change to CoreFoundation.
+
+### Rules
+
+- **NSDecimal.** 20 bytes: a signed exponent of 8 bits, a length of 4 bits, sign, compact flag,
+  18 reserved bits and eight 16-bit words, lowest first. Length 0 with the sign set is NaN.
+- **Adding** brings both numbers to one exponent (`NSDecimalNormalize`): the number with the
+  higher exponent is scaled up as far as 128 bits hold it exactly; if they do not, it is scaled
+  by 10^38, 33, 28, 24, 19, 14, 9, 4 or 0, by its length in words, and the other one loses its
+  last digits. Only then is loss of precision reported, and only by adding and normalizing.
+- **Multiplying and dividing** keep 128 bits and cut off the rest. A quotient is the left mantissa
+  times 10^38 divided by the right one.
+- **The rounding mode** given to the arithmetic functions has no effect; `NSDecimalRound` alone
+  rounds. `NSRoundDown` goes to minus infinity, `NSRoundUp` to plus infinity.
+- **A power** of 2^63 or more is a negative one: 2 to `NSUIntegerMax` is 0.5.
+- **NaN** is below every other `NSDecimalNumber` and equal to itself. Against any other number an
+  `NSDecimalNumber` compares as its `doubleValue` does (ADR-322).
+- **Reading a double** has two rules. `+[NSDecimalNumber numberWithDouble:]` scales it in steps of
+  ten to 64 bits, so 1/3 is 0.333333333333333248. `-[NSNumber decimalValue]` takes 16 significant
+  digits, 7 for a float, so 1/3 is 0.3333333333333333.
+- **`longLongValue`** and its unsigned and long forms scale the low 64 bits of the mantissa, so
+  the value of 9223372036854775807.9 is 0 and that of NaN is 9. `doubleValue` goes in steps of
+  ten and is not always the nearest double: 1e23 reads 9.9999999999999992e22.
+- **Behaviors.** The scale is asked first, then the mode, then the operation runs, and an error is
+  put to the behavior. A nil behavior means scale 0. The default behavior belongs to a thread.
+- **NSUUID** reads exactly 36 characters 8-4-4-4-12, prints capitals, compares unsigned bytes and
+  hashes them as `CFHashBytes`. A subclass does not store bytes: its two initializers return nil.
+- **NSAffineTransform.** Translating, scaling and rotating come before what is there. A
+  determinant of at most 2^-52 has no inverse and raises `NSGenericException`.
+
+### Where the expected values come from
+
+| Expected values | Origin |
+|---|---|
+| layout, encoding and constants of `NSDecimal`; canonical results; every rule above | measured |
+| parsing, texts, conversions, hashes, exceptions with name and reason, order of the behavior's calls | measured |
+| UUID forms accepted and refused, version and variant, subclasses, nil arguments | measured |
+| products, inverse, its limit, nil arguments, hash and texts of the transform | measured |
+| fused products on arm64, unfused on x86_64 | measured, x86_64 under Rosetta |
+| multiplying or raising to an exponent below -128 is NaN with `NSCalculationUnderflow` | documented |
+| rounding modes and calculation errors as named values | documented |
+| powers of 2^63 and the scale `NSIntegerMin` | assumed: the same rule as their neighbours |
+| words of the mantissa past the length are never read | assumed |
+| lengths over 8 count as 8 | assumed |
+| a `NULL` decimal is not allowed and ends the program | assumed |
+| out of memory raises `NSMallocException` | assumed, as `NSString` and `NSValue` do |
+
+### Differences from macOS
+
+Meant:
+
+1. Multiplying and raising to a power below the least exponent give NaN and
+   `NSCalculationUnderflow`. macOS wraps the exponent: 1e-128 times 1e-128 is 1 there (ADR-546).
+2. The scale `NSIntegerMin` and the power 2^63 give a result. macOS traps (ADR-546).
+3. Conversions out of range give the arm64 result on x86_64 too (ADR-547).
+4. Words past the length are ignored. macOS reads them in some functions (ADR-548).
+5. A zero with a length above 0, which no function makes, is added as a plain zero; macOS leaves
+   the compact flag of the sum set.
+6. The classes that hold static numbers and the bridge to Swift do not exist, and the sizes of
+   the objects differ: 32 bytes for a number and 16 for a handler, 16 and 32 on macOS.
+7. `NSString` is not accepted as an operand. macOS does, through a method it does not document.
+8. A mixed comparison of an integer and a decimal is exact in the sense of ADR-322.
+9. `-[NSDecimalNumber isEqualToValue:]` of nil is NO. macOS crashes.
+10. `-[NSUUID compare:]` of nil compares with sixteen zero bytes, as on arm64. On x86_64 macOS
+    the result for the zero UUID differs, so it appears to depend on bytes it never set.
+11. `+notANumber` is one object from the first call on. On macOS threads that ask for it first at
+    the same time can get different ones.
+12. Clang's constant numbers do not exist here. On macOS `[@(1.0 / 3) decimalValue]` of such a
+    constant follows the rule of `numberWithDouble:`; here it follows that of `NSNumber`.
+13. A decimal separator that is also an exponent mark or a sign ("e", "E", "-", "+", "e-") is read
+    as the separator wherever one may stand. macOS reads the mark: with the separator "e",
+    "6045e072" is 6045e72 there and 6045.072 here, and with "-", "1-5" is 1 there and 1.5 here.
+
+Copied although they look like mistakes, for the owner to know: the two readings of a double,
+the wrapped exponent of doubles near 1e-110, the low 64 bits in `longLongValue`, a quotient too
+small to hold that reads as NaN without an error, 0 to a negative power as NaN without an error,
+1 divided by 1e91 and 10 to the power -100 as NaN with `NSCalculationUnderflow` although both
+numbers can be written, separators of several characters printed backwards, and zero matrices
+for nil transforms.
+
+### Missing
+
+- `NSCoding` and `NSSecureCoding` of `NSUUID`, `NSDecimalNumber`, `NSDecimalNumberHandler` and
+  `NSAffineTransform`, with `initWithCoder:`, `encodeWithCoder:`, `supportsSecureCoding` and
+  `classForCoder` (F5). The headers do not declare them.
+- `-[NSScanner scanDecimal:]` and `NSDecimalNumber` in `NSNumberFormatter`, with those classes.
+- `NSPurgeableData`, `NSOrderedCollectionDifference` and `NSOrderedCollectionChange`, after F1b.
+
+### Tests
+
+- `Tests/host/foundation_decimal` runs `Decimal.c` against exact arithmetic on decimal digits
+  and against measured values, under ASan and UBSan, on Linux and on a Mac.
+- `foundation-uuid.m`, `foundation-decimal.m` and `foundation-transform.m` in
+  `Tests/images/userland` run in the image on both processors.
+- `Tools/ci/run-host-suites.sh` runs that suite on Linux with clang and gcc and on a Mac.
+- `Tests/host/foundation_values/memory.m` makes each allocation of F1c fail in turn, uses up the
+  `pthread` keys, and counts blocks for leaks.
+- `Tests/host/foundation_values/run.sh` compares with Apple's Foundation on a Mac, line by line:
+  the four probes, random values, the image checks, threads. `exceptions.txt` names each difference allowed.
+  `run.sh speed` measures both. The usage is `run.sh [compare|speed] [arm64|x86_64]...`;
+  `ROUNDS` and `SEED` set the random comparison.
+
+## F1b collections and data design
+
+The choices are ADR-329 and ADR-490 to ADR-501. F1b lands in two changes: collections, data
+and `NSError.userInfo` first; counted sets, index sets, index paths, the methods that take
+or give index sets, and the class of `CFError` second.
+
+Words used below: **measured** is a line of `Tests/probes/results` (macOS 26.3, arm64),
+**documented** is Apple's public documentation or published source, and **assumed** is
+neither, with a question in the probe `Tests/probes/foundation/collections` (R40).
+
+### Where the code is
+
+| Part | Library | Files |
+|---|---|---|
+| `NSArray`, `NSDictionary`, `NSSet`, `NSOrderedSet`, their mutable classes, `NSEnumerator`, and the hidden classes behind them | CoreFoundation (measured) | `Manifests/CoreFoundation/src` |
+| `NSData` and `NSMutableData`: the primitives and what CoreFoundation sends | CoreFoundation (measured) | `Manifests/CoreFoundation/src` |
+| `_NSInlineData`, `_NSZeroData`, `NSConcreteData`, `NSConcreteMutableData`, `_NSPlaceholderData` | Foundation (measured) | `Frameworks/Foundation/src` |
+| Creating data, Base64, searching in data | Foundation (assumed) | `Frameworks/Foundation/src` |
+| `NSIndexSet`, `NSIndexPath`, `NSCountedSet` | Foundation (measured) | `Frameworks/Foundation/src` |
+| `__NSCFError` | CoreFoundation (measured) | `Manifests/CoreFoundation/src/NSError.m` |
+| Methods of collections that take or give an `NSIndexSet` | Foundation (it has the class; CoreFoundation cannot name it) | `Frameworks/Foundation/src` |
+
+The public headers are Foundation's (ADR-312). CoreFoundation's sources keep to
+`CFBridgedClasses.h` (ADR-311), and `CFCollections.h` declares what its collection classes
+send each other.
+
+### Which class serves which object
+
+| Object | Class | Storage |
+|---|---|---|
+| empty array | `__NSArray0` (measured) | one object for the process |
+| array of one | `__NSSingleObjectArrayI` (measured) | class and object, 16 bytes |
+| array of more | `__NSArrayI` (measured) | class, count and the objects in one block |
+| mutable array | `__NSArrayM` (measured) | `CFArray`'s deque |
+| array of a CF function | `__NSCFArray` (measured) | `CFArray` |
+| empty dictionary | `__NSDictionary0` (measured) | one object for the process |
+| dictionary of one | `__NSSingleEntryDictionaryI` (measured) | class, key and object |
+| dictionary of more | `__NSDictionaryI` (measured) | `CFBasicHash` |
+| mutable dictionary | `__NSDictionaryM` (measured) | `CFBasicHash` |
+| dictionary of a CF function | `__NSCFDictionary` (measured) | `CFBasicHash` |
+| empty set | `__NSSetI` (assumed) | one object for the process |
+| set of one | `__NSSingleObjectSetI` (measured) | class and object |
+| set of more, mutable set, set of a CF function | `__NSSetI`, `__NSSetM`, `__NSCFSet` (measured) | `CFBasicHash` |
+| ordered set, mutable ordered set | `__NSOrderedSetI`, `__NSOrderedSetM` (names measured) | the objects in order, and above eight of them a table from object to index |
+| `-array` and `-set` of an ordered set | `__NSOrderedSetArrayProxy`, `__NSOrderedSetSetProxy` (names measured) | the ordered set itself |
+| empty data | `_NSZeroData` (measured) | one object for the process |
+| data of up to 64 KiB | `_NSInlineData` (assumed limit) | class, length and the bytes in one block |
+| longer data, or bytes that are not copied | `NSConcreteData` | class, length, pointer, deallocator |
+| mutable data | `NSConcreteMutableData` | class, length, capacity, pointer |
+| data of a CF function | `__NSCFData` (measured) | `CFData` |
+| index sets | `NSIndexSet`, `NSMutableIndexSet` | sorted ranges, one of them in the object (ADR-499) |
+| index path of up to four small indexes | `NSIndexPath`, a tagged pointer (measured for one index) | in the pointer |
+| longer index path, or with larger indexes | `NSIndexPath` | class, length and the indexes in one block |
+| counted set | `NSCountedSet` | a mutable dictionary from object to count |
+| error of a CF function | `__NSCFError` (name measured) | `CFError` (ADR-500) |
+| `+alloc` | `__NSPlaceholderArray`, `__NSPlaceholderDictionary`, `__NSPlaceholderSet`, `__NSPlaceholderOrderedSet`, `_NSPlaceholderData` | one object each for the immutable and the mutable class |
+
+`__NSArrayI_Transfer`, `__NSFrozenArrayM` and the other frozen classes, `NSSharedKeySet` and
+`NSSubrangeData` are names that 26.3 has and that no measured public call gives. They are not
+built. `sharedKeySetForKeys:` and `dictionaryWithSharedKeySet:` are built without a class of
+their own: the documentation allows any object as the key set and only promises less memory.
+
+### Growth, hashing and mutation
+
+- An `__NSArrayM` grows as `CFArray` does: a deque of doubled capacity, so an insertion or a
+  removal moves the shorter side and one at either end moves nothing. When the shorter side has
+  no room, the free room is shared out again; the deque grows once less than a 32nd is free.
+- A dictionary and a set grow through `CFBasicHash`'s table of primes, at a load below 0.62
+  above the smallest sizes, and shrink again.
+- A key's hash is `CFHash`, equality `CFEqual`; both reach `-hash` and `-isEqual:` of an object.
+  An object is itself without a call.
+- The hash of an array, a dictionary and a set is its count (measured for 2, 1 and 1), so equal
+  collections of any class and of either library have equal hashes.
+- `setObject:forKey:` copies a key that is new and keeps the one that is there. The CF functions
+  retain the key, which is why CoreFoundation sends other selectors for them.
+- Every change counts up a word in the storage. Fast enumeration, the block methods and the
+  enumerators compare it, and raise `NSGenericException`, `*** Collection <class: address> was
+  mutated while being enumerated.` For a subclass of a program's own the count stands in for it.
+- An object leaves the storage before it is released, so its `-dealloc` finds the collection
+  whole.
+
+### Copies
+
+`-copy` of an immutable collection or data is the object itself (measured), of a mutable one a
+new immutable object of the class its count asks for (measured), and `-mutableCopy` always a new
+mutable one (measured). A subclass of a program's own gets a real copy: whether it changes is
+not known. The objects in a collection are never copied, unless `copyItems:` says so.
+
+### What CoreFoundation sends to a subclass
+
+A subclass with only the primitives below works with every CF function, because the public
+classes implement the rest on them. The table in `CFBridgedClasses.h` is the whole contract.
+
+| Class | Primitives |
+|---|---|
+| `NSArray` | `count`, `objectAtIndex:` |
+| `NSMutableArray` | and `insertObject:atIndex:`, `removeObjectAtIndex:`, `addObject:`, `removeLastObject`, `replaceObjectAtIndex:withObject:` |
+| `NSDictionary` | `count`, `objectForKey:`, `keyEnumerator` |
+| `NSMutableDictionary` | and `setObject:forKey:`, `removeObjectForKey:` |
+| `NSSet` | `count`, `member:`, `objectEnumerator` |
+| `NSMutableSet` | and `addObject:`, `removeObject:` |
+| `NSOrderedSet` | `count`, `objectAtIndex:`, `indexOfObject:` |
+| `NSMutableOrderedSet` | and `insertObject:atIndex:`, `removeObjectAtIndex:`, `replaceObjectAtIndex:withObject:` |
+| `NSData` | `length`, `bytes` |
+| `NSMutableData` | and `mutableBytes`, `setLength:` |
+
+A primitive that a subclass leaves out raises `NSInvalidArgumentException`.
+
+### Threads and ownership
+
+An immutable collection or data may be read from any number of threads, and so may a mutable
+one while no thread changes it: a read never writes, not even a cache. The shared empty objects
+and the placeholders are made once and ignore `retain` and `release`. All files are manual
+retain and release (ADR-297). `NSEnumerationConcurrent` and `NSSortConcurrent` run the block on
+`dispatch_apply`; the caller sees them end before the method returns.
+
+### Errors
+
+| Mistake | Exception | Text |
+|---|---|---|
+| `addObject:nil`, `insertObject:nil` | `NSInvalidArgumentException` | `*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil` (measured) |
+| index past the end | `NSRangeException` | `*** -[__NSArrayM objectAtIndex:]: index 5 beyond bounds [0 .. 1]` (measured), `... for empty array` when there is none (measured) |
+| an argument of another class for `addObjectsFromArray:` or `unionSet:` | `NSInvalidArgumentException` | `*** -[NSMutableArray addObjectsFromArray:]: array argument is not an NSArray`, `*** -[NSMutableSet unionSet:]: set argument is not an NSSet`, also for a hidden class (measured) |
+| nil in a list of objects | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithObjects:count:]: attempt to insert nil object from objects[0]` (assumed) |
+| nil object or key for a dictionary | `NSInvalidArgumentException` | `*** -[__NSDictionaryM setObject:forKey:]: object cannot be nil (key: k)`, `key cannot be nil` (assumed) |
+| a mutating message to an immutable CF object | `NSInternalInconsistencyException` | `-[__NSCFArray addObject:]: mutating method sent to immutable object` (assumed) |
+| a capacity or a count that no memory holds | `NSInvalidArgumentException` | `*** -[__NSPlaceholderArray initWithCapacity:]: capacity (N) is ridiculous` (assumed) |
+| no memory | `NSMallocException` | `*** -[class selector]: no memory for N objects`, or `bytes` for data (assumed) |
+
+`objectForKey:nil` gives nil (measured). `removeLastObject` of an empty array does nothing
+(assumed; the documentation says that it raises `NSRangeException`, and request R40 asks). When an
+exception ends a mutating method the collection is as it was before. The methods that insert or
+replace objects at the indexes of an index set make several changes, and without memory for one of
+them those before it stay.
+
+### Speed and memory
+
+`Tests/boot/bench-collections.sh` counts the instructions of each operation in the emulator,
+whose clock counts them. They say nothing about the time on a Mac. On arm64, for each element or
+byte (for all of it with no element, and for a new data object), and the same with the CF
+functions in brackets:
+
+| Operation, number of elements | 0 | 1 | 10 | 1,000 | 1,000,000 |
+|---|---|---|---|---|---|
+| array, create | 235 (1,219) | 893 (1,349) | 259 (269) | 173 (154) | 172 (148) |
+| array, add | 1,156 (1,202) | 2,229 (2,092) | 612 (523) | 362 (302) | 365 (287) |
+| array, insert first | 1,129 (1,195) | 2,203 (2,086) | 767 (672) | 469 (403) | 463 (387) |
+| array, read | 8 (9) | 51 (59) | 36 (42) | 40 (40) | 40 (40) |
+| array, find missing | 190 (59) | 364 (218) | 187 (163) | 167 (157) | 167 (157) |
+| array, enumerate | 63 (28) | 130 (83) | 22 (45) | 10 (41) | 10 (41) |
+| array, copy | 1,422 (1,226) | 2,291 (2,096) | 380 (342) | 154 (155) | 151 (148) |
+| array, sort | 2,078 (1,276) | 3,181 (2,170) | 2,455 (1,767) | 7,463 (4,794) | - |
+| array, bytes | 0 (48) | 16 (64) | 96 (128) | 8,192 (8,192) | 8,011,776 (8,011,776) |
+| dictionary, create | 263 (2,167) | 1,268 (3,942) | 1,160 (1,094) | 1,071 (1,072) | 866 (856) |
+| dictionary, set | 2,331 (2,167) | 4,335 (3,945) | 2,008 (1,915) | 2,660 (2,826) | 2,050 (2,078) |
+| dictionary, look up | 8 (9) | 394 (669) | 664 (651) | 935 (928) | 388 (383) |
+| dictionary, look up missing | 44 (55) | 188 (192) | 786 (772) | 347 (339) | 368 (368) |
+| dictionary, enumerate | 167 (75) | 130 (212) | 100 (92) | 103 (97) | 126 (116) |
+| dictionary, copy | 2,555 (1,370) | 4,534 (2,861) | 636 (637) | 391 (412) | 403 (429) |
+| dictionary, set and remove | 2,320 (2,177) | 4,743 (4,378) | 2,635 (2,539) | 3,784 (4,054) | 5,000 (5,307) |
+| dictionary, bytes | 0 (64) | 32 (128) | 288 (288) | 28,736 (28,736) | 38,043,712 (38,043,712) |
+| set, create | 411 (2,068) | 923 (3,149) | 853 (849) | 863 (887) | 635 (664) |
+| set, add | 2,123 (2,067) | 3,340 (3,148) | 1,554 (1,539) | 2,405 (2,555) | 1,766 (1,818) |
+| set, look up | 8 (9) | 423 (677) | 665 (659) | 942 (936) | 394 (388) |
+| set, enumerate | 98 (75) | 130 (210) | 100 (90) | 102 (95) | 125 (114) |
+| set, copy | 1,201 (1,280) | 3,702 (2,073) | 386 (392) | 206 (216) | 216 (229) |
+| set, bytes | 0 (48) | 16 (80) | 112 (160) | 14,336 (14,384) | 19,021,824 (19,021,872) |
+| ordered set, create | 290 | 1,014 | 1,010 | 917 | 687 |
+| ordered set, add | 1,760 | 2,814 | 2,696 | 4,221 | 2,803 |
+| ordered set, insert first | 1,733 | 2,801 | 2,853 | 4,330 | 2,901 |
+| ordered set, look up | 8 | 424 | 703 | 980 | 433 |
+| ordered set, remove first | 1,808 | 3,215 | 2,717 | 3,008 | 4,704 |
+| ordered set, enumerate | 111 | 198 | 29 | 10 | 10 |
+| ordered set, bytes | 0 | 32 | 400 | 36,928 | 46,055,488 |
+| index set, add | 771 | 930 | 464 | 190 | 184 |
+| index set, add first | 742 | 898 | 498 | 296 | 390 |
+| index set, remove first | 807 | 1,010 | 347 | 281 | 380 |
+| index set, look up | 8 | 77 | 82 | 144 | 244 |
+| index set, enumerate | 245 | 344 | 104 | 74 | 74 |
+| index set, copy | 761 | 769 | 128 | 5 | 4 |
+| index set, bytes | 64 | 64 | 224 | 16,448 | 19,021,888 |
+| index path, create | 991 | 935 | 170 | 5 | 2 |
+| index path, read | 8 | 132 | 76 | 74 | 74 |
+| index path, compare | 115 | 157 | 14 | 6 | 6 |
+| index path, bytes | 0 | 0 | 112 | 8,192 | 8,404,992 |
+| counted set, add | 2,813 | 5,098 | 2,550 | 4,326 | 2,902 |
+| counted set, look up | 8 | 956 | 911 | 1,188 | 641 |
+| counted set, enumerate | 131 | 369 | 104 | 104 | 127 |
+| counted set, copy | 4,105 | 5,483 | 774 | 290 | 303 |
+| counted set, bytes | 80 | 144 | 240 | 28,688 | 38,043,664 |
+| data, create | 453 (1,179) | 903 (1,186) | 911 (1,272) | 1,194 (1,616) | 372,208 (591,184) |
+| data, append | 1,071 (1,603) | 1,657 (1,733) | 258 (289) | 131 (133) | 122 (129) |
+| data, to Base64 | 1,707 | 2,727 | 288 | 16 | 14 |
+| data, from Base64 | 2,722 | 3,105 | 344 | 34 | 31 |
+| data, bytes | 0 (64) | 32 (64) | 32 (80) | 1,024 (1,280) | 1,015,840 (1,015,856) |
+
+In the index sets no two indexes are next to each other, so each has a range of its own. `malloc`
+can give a large block that it kept from before and that is larger than what was asked for: the
+ranges of a million such indexes need 16,000,000 bytes.
+
+The cost of an element does not grow with the number of elements, apart from the logarithm of a
+sort and the misses of a larger table, so nothing here is quadratic. The rows `bytes` are what
+`malloc` gives out for the whole collection of immutable objects: an empty one takes nothing, as
+the process has one of each class. x86_64 has the same picture.
+
+Compared with the published functions, copying a CFArray of a thousand objects takes less than
+half the instructions, and appending to it a seventh less. Reading one element takes 11 more: the published
+`CFArrayGetValueAtIndex` did not look at the class, and read any other array as a CFArray.
+
+### Methods that wait
+
+| Methods | Phase |
+|---|---|
+| `...ContentsOfFile:`, `...ContentsOfURL:`, `writeTo...`, `pathsMatchingExtensions:`, the file attributes of `NSDictionary`, `descriptionInStringsFileFormat`, `initWithContentsOfMappedFile:` | F4 |
+| `...UsingPredicate:` | F7 |
+| `...UsingDescriptors:` | F3 |
+| `addObserver:...`, `removeObserver:...` on collections, collection operators in key paths | F2 |
+| `initWithCoder:`, `encodeWithCoder:`, and the methods of `NSCoder` for points, sizes and rectangles | F5 |
+| `differenceFrom...`, `...ApplyingDifference:`, `applyDifference:` | F1c |
+| `compressed...`, `decompress...` of data | when the system has a compression library |
+| `shuffledArray`, `shuffledArrayWithRandomSource:` (GameplayKit), OBEX headers (IOBluetooth), `section`, `row`, `item` and collection views (AppKit) | with those frameworks |

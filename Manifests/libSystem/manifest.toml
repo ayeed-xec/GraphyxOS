@@ -84,6 +84,7 @@ internal = [
     "libdispatch",
     "compiler-rt",
     "libcorecrypto",
+    "libcommonCrypto",
     "libsystem_m",
     "libxpc",
     "libdyld",

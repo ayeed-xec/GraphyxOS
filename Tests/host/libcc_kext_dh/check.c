@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * `ccdh` over Curve25519 against RFC 7748 section 6.1's key exchange, plus the
+ * The X25519 key exchange against RFC 7748 section 6.1's key exchange, plus the
  * rejections the header promises: a short key, a low-order public point (whose
  * secret is all zero), and a NULL output.
  */
@@ -11,7 +11,7 @@
 #include <string.h>
 
 #include <corecrypto/cc.h>
-#include <corecrypto/ccdh.h>
+#include <corecrypto/cccurve25519.h>
 
 #define EXPECTED_CHECKS 8
 
@@ -52,29 +52,24 @@ static void check(int condition, const char *what)
 
 int main(void)
 {
-    const struct ccdh_gp *gp = ccdh_gp_curve25519();
     uint8_t secret[32];
     size_t n;
 
-    check(gp != NULL, "group exists");
-    check(ccdh_gp_public_key_nbytes(gp) == 32 && ccdh_gp_shared_secret_nbytes(gp) == 32,
-          "group is 32 bytes");
-
     n = sizeof(secret);
-    check(ccdh_compute_shared_secret(gp, 32, alice_priv, 32, bob_pub, &n, secret) == 0 && n == 32 &&
+    check(ccx25519_shared_secret(32, alice_priv, 32, bob_pub, &n, secret) == 0 && n == 32 &&
               memcmp(secret, shared, 32) == 0,
           "alice+bob");
     n = sizeof(secret);
-    check(ccdh_compute_shared_secret(gp, 32, bob_priv, 32, alice_pub, &n, secret) == 0 && n == 32 &&
+    check(ccx25519_shared_secret(32, bob_priv, 32, alice_pub, &n, secret) == 0 && n == 32 &&
               memcmp(secret, shared, 32) == 0,
           "bob+alice");
 
     /* A wrong key length is refused before any arithmetic. */
     n = sizeof(secret);
-    check(ccdh_compute_shared_secret(gp, 31, alice_priv, 32, bob_pub, &n, secret) == -1,
+    check(ccx25519_shared_secret(31, alice_priv, 32, bob_pub, &n, secret) == -1,
           "short private key");
     n = sizeof(secret);
-    check(ccdh_compute_shared_secret(gp, 32, alice_priv, 16, bob_pub, &n, secret) == -1,
+    check(ccx25519_shared_secret(32, alice_priv, 16, bob_pub, &n, secret) == -1,
           "short public key");
 
     /* u = 0 is a low-order point: the secret would be all zero. */
@@ -84,12 +79,18 @@ int main(void)
 
         cc_clear(sizeof(zero_point), zero_point);
         n = sizeof(secret);
-        rc = ccdh_compute_shared_secret(gp, 32, alice_priv, 32, zero_point, &n, secret);
+        rc = ccx25519_shared_secret(32, alice_priv, 32, zero_point, &n, secret);
         check(rc == -1, "low-order point refused");
     }
 
-    check(ccdh_compute_shared_secret(gp, 32, alice_priv, 32, bob_pub, NULL, secret) == -1,
+    check(ccx25519_shared_secret(32, alice_priv, 32, bob_pub, NULL, secret) == -1,
           "NULL length refused");
+
+    n = 31;
+    cc_clear(sizeof(secret), secret);
+    check(ccx25519_shared_secret(32, alice_priv, 32, bob_pub, &n, secret) == -1 && n == 31,
+          "short room refused");
+    check(ccx25519_verify_zero(secret) == 1, "a refusal writes nothing");
 
     if (passed + failed != EXPECTED_CHECKS) {
         fprintf(stderr, "  expected %d checks, ran %d\n", EXPECTED_CHECKS, passed + failed);

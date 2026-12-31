@@ -5,8 +5,6 @@
 
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
-#include <dispatch/dispatch.h>
-
 NSErrorDomain const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
 NSErrorDomain const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
 NSErrorDomain const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
@@ -34,25 +32,6 @@ NSErrorUserInfoKey const NSDebugDescriptionErrorKey = @"NSDebugDescription";
 }
 @end
 
-/* Every error without user information has this one. It becomes an NSDictionary when Foundation
-   has the class. */
-static NSDictionary *EmptyDictionary(void)
-{
-    static dispatch_once_t once;
-    static CFDictionaryRef empty;
-
-    dispatch_once(&once, ^{
-      empty = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks,
-                                 &kCFTypeDictionaryValueCallBacks);
-    });
-    return (NSDictionary *)empty;
-}
-
-static id UserInfoValue(NSError *error, NSString *key)
-{
-    return (id)CFDictionaryGetValue((CFDictionaryRef)[error userInfo], (CFStringRef)key);
-}
-
 @implementation NSError
 
 - (instancetype)initWithDomain:(NSErrorDomain)domain
@@ -67,9 +46,8 @@ static id UserInfoValue(NSError *error, NSString *key)
     }
     _domain = [domain copy];
     _code = code;
-    _userInfo = dict == nil ? [(id)EmptyDictionary() retain]
-                            : (NSDictionary *)CFDictionaryCreateCopy(kCFAllocatorDefault,
-                                                                     (CFDictionaryRef)dict);
+    /* Without user information it is the empty dictionary, of which the process has one. */
+    _userInfo = dict == nil ? [[NSDictionary alloc] init] : [dict copy];
     return self;
 }
 
@@ -83,7 +61,7 @@ static id UserInfoValue(NSError *error, NSString *key)
 - (void)dealloc
 {
     [_domain release];
-    [(id)_userInfo release];
+    [_userInfo release];
     [super dealloc];
 }
 
@@ -100,7 +78,7 @@ static id UserInfoValue(NSError *error, NSString *key)
 /* An error of a subclass that does not call the initializer above has an empty one as well. */
 - (NSDictionary *)userInfo
 {
-    return _userInfo != nil ? _userInfo : EmptyDictionary();
+    return _userInfo != nil ? _userInfo : [NSDictionary dictionary];
 }
 
 - (NSString *)localizedDescription
@@ -120,17 +98,17 @@ static id UserInfoValue(NSError *error, NSString *key)
 
 - (nullable NSArray *)localizedRecoveryOptions
 {
-    return UserInfoValue(self, NSLocalizedRecoveryOptionsErrorKey);
+    return [[self userInfo] objectForKey:NSLocalizedRecoveryOptionsErrorKey];
 }
 
 - (nullable id)recoveryAttempter
 {
-    return UserInfoValue(self, NSRecoveryAttempterErrorKey);
+    return [[self userInfo] objectForKey:NSRecoveryAttempterErrorKey];
 }
 
 - (nullable NSString *)helpAnchor
 {
-    return UserInfoValue(self, NSHelpAnchorErrorKey);
+    return [[self userInfo] objectForKey:NSHelpAnchorErrorKey];
 }
 
 - (NSString *)description
@@ -146,7 +124,7 @@ static id UserInfoValue(NSError *error, NSString *key)
         return YES;
     return [object isKindOfClass:[NSError class]] && [self code] == [other code] &&
            [[self domain] isEqualToString:[other domain]] &&
-           CFEqual((CFDictionaryRef)[self userInfo], (CFDictionaryRef)[other userInfo]);
+           [[self userInfo] isEqualToDictionary:[other userInfo]];
 }
 
 - (NSUInteger)hash

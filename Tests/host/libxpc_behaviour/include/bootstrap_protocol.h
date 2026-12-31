@@ -21,5 +21,7 @@ kern_return_t bootstrap_send_swap_integer(mach_port_t bootstrap, int in_key, int
                                           int64_t in_value, int64_t *out_value);
 kern_return_t bootstrap_send_switch_session(mach_port_t bootstrap, mach_port_t *session,
                                             service_name_t name);
+kern_return_t bootstrap_send_look_up_bundle(mach_port_t bootstrap, mach_port_t *service,
+                                            service_name_t name, bundle_path_t path);
 
 #endif

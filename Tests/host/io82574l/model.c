@@ -158,6 +158,8 @@ static uint32_t model_read32(void *ctx, uint32_t off)
         return 0xFFFFFFFFu;
     if ((off & 3u) != 0 || off >= 0x20000u)
         return 0xFFFFFFFFu;
+    m->pending_icr &= ~m->posted_icr;
+    m->posted_icr = 0;
     if (off == M_REG_STATUS) {
         st = (m->link_full ? 1u : 0u) | (m->link_up ? 2u : 0u) |
              (((uint32_t)m->link_speed_code & 3u) << 6);
@@ -206,7 +208,7 @@ static void model_write32(void *ctx, uint32_t off, uint32_t val)
         return;
     }
     if (off == M_REG_ICR) {
-        m->pending_icr &= ~val;
+        m->posted_icr = val;
         return;
     }
     if (off == M_REG_ICS) {
@@ -599,7 +601,7 @@ uint32_t model_reg(const struct e82574_model *m, uint32_t off)
     if (off == M_REG_IMS)
         return m->ims;
     if (off == M_REG_ICR)
-        return m->pending_icr;
+        return m->pending_icr & ~m->posted_icr;
     if (off == M_REG_RDH)
         return m->rx_hw;
     if (off == M_REG_TDH)

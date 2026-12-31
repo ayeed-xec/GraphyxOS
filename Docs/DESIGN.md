@@ -158,7 +158,8 @@ graphyx/
 │   │                             libplatform-headers, libpthread-headers, objc4-headers,
 │   │                             libSystem-headers, libsystem_trace-headers,
 │   │                             libsystem_coreservices-headers, libmacho-headers,
-│   │                             libxpc-headers, libunwind-headers)
+│   │                             libxpc-headers, libunwind-headers,
+│   │                             libcommonCrypto-headers)
 │   │                             (objc4-trampolines is a second library from objc4's tree)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)

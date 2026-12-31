@@ -34,7 +34,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define EXPECTED_CHECKS 86
+#define EXPECTED_CHECKS 90
 #define MAXBYTES 192
 
 static int failed;
@@ -380,6 +380,13 @@ static void fake_init(struct fake_rng *fake, const unsigned char *bytes, size_t 
     fake->len = len;
 }
 
+static uint64_t uniform(struct ccrng_state *rng, uint64_t bound)
+{
+    uint64_t value;
+
+    return ccrng_uniform(rng, bound, &value) == 0 ? value : UINT64_MAX;
+}
+
 static void test_uniform(void)
 {
     /* Each attempt draws 8 little-endian bytes (Lemire's method):
@@ -392,38 +399,53 @@ static void test_uniform(void)
     };
     static const unsigned char wide_reject[] = {
         0x00, 0, 0, 0, 0, 0, 0, 0x40, /* x = 2^62: low 0 < 616, rejected */
-        0x00, 0, 0, 0, 0, 0, 0, 0x80, /* x = 2^63: 500 */
+        0x01, 0, 0, 0, 0, 0, 0, 0x80, /* x = 2^63+1: low 1000, 500 */
     };
     static const unsigned char all_ones[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    /* Two draws once were all that was tried, and the second was taken as it was. */
+    static const unsigned char reject_thrice[] = {
+        0x00, 0, 0, 0, 0, 0, 0, 0x80, 0x00, 0, 0, 0, 0, 0, 0, 0x80,
+        0x00, 0, 0, 0, 0, 0, 0, 0x80, 0x01, 0, 0, 0, 0, 0, 0, 0x80,
+    };
     struct fake_rng fake;
+    uint64_t value;
 
     fake_init(&fake, accept_5, sizeof(accept_5));
-    expect_true("uniform 10 maps one draw to 5", ccrng_uniform(&fake.base, 10) == 5);
+    expect_true("uniform 10 maps one draw to 5", uniform(&fake.base, 10) == 5);
     expect_true("uniform 10 took one draw", fake.calls == 1);
 
     fake_init(&fake, reject_then_accept, sizeof(reject_then_accept));
-    expect_true("uniform 10 rejects the biased draw", ccrng_uniform(&fake.base, 10) == 5);
+    expect_true("uniform 10 rejects the biased draw", uniform(&fake.base, 10) == 5);
     expect_true("uniform 10 drew twice", fake.calls == 2);
 
     fake_init(&fake, wide_reject, sizeof(wide_reject));
-    expect_true("uniform 1000 rejects the biased draw", ccrng_uniform(&fake.base, 1000) == 500);
+    expect_true("uniform 1000 rejects the biased draw", uniform(&fake.base, 1000) == 500);
     expect_true("uniform 1000 drew twice", fake.calls == 2);
 
     fake_init(&fake, all_ones, sizeof(all_ones));
     expect_true("uniform max bound reaches the top of the range",
-                ccrng_uniform(&fake.base, UINT64_MAX) == UINT64_MAX - 1);
+                uniform(&fake.base, UINT64_MAX) == UINT64_MAX - 1);
 
     fake_init(&fake, all_ones, sizeof(all_ones));
-    expect_true("uniform 1 returns 0", ccrng_uniform(&fake.base, 1) == 0);
+    expect_true("uniform 1 returns 0", uniform(&fake.base, 1) == 0);
     expect_true("uniform 1 draws nothing", fake.calls == 0);
 
     fake_init(&fake, all_ones, sizeof(all_ones));
-    expect_true("uniform 0 returns 0", ccrng_uniform(&fake.base, 0) == 0);
+    expect_true("uniform 0 is refused", ccrng_uniform(&fake.base, 0, &value) != 0 && value == 0);
 
     fake_init(&fake, all_ones, sizeof(all_ones));
     fake.fail = 1;
-    expect_true("uniform propagates a source failure", ccrng_uniform(&fake.base, 7) == 0);
+    value = 1;
+    expect_true("uniform reports a source failure",
+                ccrng_uniform(&fake.base, 7, &value) != 0 && value == 0);
     expect_true("uniform failure drew once", fake.calls == 1);
+
+    fake_init(&fake, reject_thrice, sizeof(reject_thrice));
+    expect_true("uniform 10 rejects three biased draws", uniform(&fake.base, 10) == 5);
+    expect_true("uniform 10 drew four times", fake.calls == 4);
+
+    expect_true("uniform needs a generator", ccrng_uniform(NULL, 7, &value) != 0);
+    expect_true("uniform needs room for the number", ccrng_uniform(&fake.base, 7, NULL) != 0);
 }
 
 /* An LCG source: enough bytes for a coarse bias check on the rejection path. */
@@ -454,7 +476,7 @@ static void test_uniform_distribution(void)
     lcg.base.generate = lcg_generate;
     lcg.x = 0x12345678u;
     for (int i = 0; i < 3000; i++) {
-        uint64_t v = ccrng_uniform(&lcg.base, 3);
+        uint64_t v = uniform(&lcg.base, 3);
 
         if (v > 2) {
             sane = 0;
@@ -502,7 +524,7 @@ static void test_ccrng_singleton(void)
         }
         expect_true("one-byte draws never trip the repetition test", all);
     }
-    small = ccrng_uniform(rng, 100);
+    small = uniform(rng, 100);
     expect_true("ccrng_uniform on the live instance stays in range", small < 100);
 
     {

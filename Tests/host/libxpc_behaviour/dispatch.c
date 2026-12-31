@@ -33,7 +33,16 @@ struct dispatch_object {
     struct work *head;
     struct work *tail;
     intptr_t value;
+    /* The main queue as a target; no other target is modelled. */
+    bool on_main;
 };
+
+/* Work on the main queue waits for dispatch_main() or a run loop. */
+static struct dispatch_object main_queue;
+static pthread_mutex_t main_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t main_changed = PTHREAD_COND_INITIALIZER;
+static bool main_runs;
+static _Thread_local bool in_main;
 
 static int live_objects;
 static int live_blocks;
@@ -91,7 +100,19 @@ static void *queue_thread(void *argument)
         }
         pthread_mutex_unlock(&queue->lock);
         task_enter(work->task);
-        work->function(work->context);
+        if (__atomic_load_n(&queue->on_main, __ATOMIC_ACQUIRE)) {
+            pthread_mutex_lock(&main_lock);
+            while (!main_runs) {
+                pthread_cond_wait(&main_changed, &main_lock);
+            }
+            in_main = true;
+            work->function(work->context);
+            in_main = false;
+            pthread_mutex_unlock(&main_lock);
+        }
+        else {
+            work->function(work->context);
+        }
         free(work);
     }
 }
@@ -112,8 +133,7 @@ dispatch_queue_t dispatch_queue_create(const char *label, void *attributes)
 
 void dispatch_set_target_queue(dispatch_queue_t queue, dispatch_queue_t target)
 {
-    (void)queue;
-    (void)target;
+    __atomic_store_n(&queue->on_main, target == &main_queue, __ATOMIC_RELEASE);
 }
 
 void dispatch_async_f(dispatch_queue_t queue, void *context, dispatch_function_t function)
@@ -201,11 +221,25 @@ void dispatch_release(struct dispatch_object *object)
 
 dispatch_queue_t dispatch_get_main_queue(void)
 {
-    return NULL;
+    return &main_queue;
+}
+
+void main_queue_run(void)
+{
+    pthread_mutex_lock(&main_lock);
+    main_runs = true;
+    pthread_cond_broadcast(&main_changed);
+    pthread_mutex_unlock(&main_lock);
+}
+
+bool on_main_queue(void)
+{
+    return in_main;
 }
 
 void dispatch_main(void)
 {
+    main_queue_run();
     for (;;) {
         pause();
     }

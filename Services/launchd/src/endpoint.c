@@ -17,32 +17,19 @@
 
 #include "endpoint.h"
 
-struct child_entry {
-    pid_t pid;
-    uint64_t owner_id;
-    bool privileged;
-};
-
 struct endpoint_domain {
     const struct platform *p;
-    struct endpoint **buckets;
-    size_t nbuckets;
+    struct alloc mem;
+    struct map names;
+    struct map ports;
+    struct map notify_ports;
+    struct map owners;
+    struct map children; /* owners with a live process, by its pid */
     size_t count;
-    struct child_entry *children;
-    size_t nchildren;
-    size_t children_cap;
+    struct endpoint *ready; /* services to start, in the order they became ready */
+    struct endpoint **ready_end;
+    struct endpoint_clients clients;
 };
-
-static uint64_t hash_name(const char *name)
-{
-    uint64_t h = 1469598103934665603ULL;
-
-    for (const unsigned char *c = (const unsigned char *)name; *c != '\0'; c++) {
-        h ^= (uint64_t)*c;
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
 
 static bool valid_name(const char *name)
 {
@@ -67,45 +54,72 @@ static uint64_t endpoint_guard(const struct endpoint *ep)
 
 static struct endpoint *find_by_port(struct endpoint_domain *d, bootstrap_port_t port)
 {
-    if (port == 0) {
-        return NULL;
-    }
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        for (struct endpoint *ep = d->buckets[i]; ep != NULL; ep = ep->next) {
-            if (!ep->registered && ep->port == port) {
-                return ep;
-            }
-        }
-    }
-    return NULL;
+    return port == 0 ? NULL : MAP_ENTRY(map_first(&d->ports, port), struct endpoint, by_port);
 }
 
 static struct endpoint *find_by_notify(struct endpoint_domain *d, bootstrap_port_t notify_port)
 {
-    if (notify_port == 0) {
-        return NULL;
-    }
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        for (struct endpoint *ep = d->buckets[i]; ep != NULL; ep = ep->next) {
-            if (ep->notify_port == notify_port) {
-                return ep;
-            }
-        }
-    }
-    return NULL;
+    return notify_port == 0
+               ? NULL
+               : MAP_ENTRY(map_first(&d->notify_ports, notify_port), struct endpoint, by_notify);
 }
 
-static struct child_entry *find_child(struct endpoint_domain *d, pid_t pid)
+static struct endpoint_owner *find_owner(struct endpoint_domain *d, uint64_t id)
 {
-    if (pid <= 0) {
-        return NULL;
+    return MAP_ENTRY(map_first(&d->owners, id), struct endpoint_owner, by_id);
+}
+
+static struct endpoint_owner *find_child(struct endpoint_domain *d, pid_t pid)
+{
+    return pid <= 0
+               ? NULL
+               : MAP_ENTRY(map_first(&d->children, (uint64_t)pid), struct endpoint_owner, by_pid);
+}
+
+static void set_ready(struct endpoint_domain *d, struct endpoint *ep, bool ready)
+{
+    if (ready == (ep->ready_link != NULL)) {
+        return;
     }
-    for (size_t i = 0; i < d->nchildren; i++) {
-        if (d->children[i].pid == pid) {
-            return &d->children[i];
-        }
+    if (ready) {
+        ep->ready_next = NULL;
+        ep->ready_link = d->ready_end;
+        *d->ready_end = ep;
+        d->ready_end = &ep->ready_next;
+        return;
     }
-    return NULL;
+    *ep->ready_link = ep->ready_next;
+    if (ep->ready_next != NULL) {
+        ep->ready_next->ready_link = ep->ready_link;
+    }
+    else {
+        d->ready_end = ep->ready_link;
+    }
+    ep->ready_next = NULL;
+    ep->ready_link = NULL;
+}
+
+/*
+ * Gives the endpoint its ports, or takes them (0, 0). A registered name's port
+ * is a client's right, which no message event ever names.
+ */
+static void set_ports(struct endpoint_domain *d, struct endpoint *ep, bootstrap_port_t port,
+                      bootstrap_port_t notify)
+{
+    if (ep->port != 0 && !ep->registered) {
+        map_remove(&d->ports, &ep->by_port);
+    }
+    if (ep->notify_port != 0) {
+        map_remove(&d->notify_ports, &ep->by_notify);
+    }
+    ep->port = port;
+    ep->notify_port = notify;
+    if (port != 0 && !ep->registered) {
+        map_insert(&d->ports, &d->mem, &ep->by_port, port);
+    }
+    if (notify != 0) {
+        map_insert(&d->notify_ports, &d->mem, &ep->by_notify, notify);
+    }
 }
 
 static void release_endpoint_ports(struct endpoint_domain *d, struct endpoint *ep)
@@ -124,8 +138,7 @@ static void release_endpoint_ports(struct endpoint_domain *d, struct endpoint *e
     else if (ep->port != 0) {
         d->p->bootstrap_port_release(d->p->ctx, ep->port);
     }
-    ep->port = 0;
-    ep->notify_port = 0;
+    set_ports(d, ep, 0, 0);
 }
 
 /*
@@ -146,92 +159,71 @@ static int renew_port(struct endpoint_domain *d, struct endpoint *ep)
     if (r != 0) {
         return map_platform_error(r);
     }
-    ep->port = port;
-    ep->notify_port = notify;
+    set_ports(d, ep, port, notify);
     return 0;
-}
-
-static void unlink_endpoint(struct endpoint_domain *d, struct endpoint *ep)
-{
-    size_t b = (size_t)(hash_name(ep->name) % d->nbuckets);
-    struct endpoint **pp = &d->buckets[b];
-
-    while (*pp != NULL) {
-        if (*pp == ep) {
-            *pp = ep->next;
-            d->count--;
-            return;
-        }
-        pp = &(*pp)->next;
-    }
 }
 
 static void destroy_endpoint(struct endpoint_domain *d, struct endpoint *ep)
 {
-    unlink_endpoint(d, ep);
+    set_ready(d, ep, false);
+    map_remove(&d->names, &ep->by_name);
+    *ep->owner_link = ep->owner_next;
+    if (ep->owner_next != NULL) {
+        ep->owner_next->owner_link = ep->owner_link;
+    }
+    d->count--;
     release_endpoint_ports(d, ep);
     d->p->free(d->p->ctx, ep);
 }
 
-static void evaluate(struct endpoint *ep)
+static void evaluate(struct endpoint_domain *d, struct endpoint *ep)
 {
-    if (ep->registered) {
-        return;
-    }
-    if (ep->state == ENDPOINT_MOVED || ep->child_live) {
-        return;
-    }
-    if (ep->pending_start) {
-        ep->ready_start = true;
-    }
+    set_ready(d, ep,
+              !ep->registered && ep->state != ENDPOINT_MOVED && ep->owner->pid == 0 &&
+                  ep->pending_start);
 }
 
-static int ensure_capacity(struct endpoint_domain *d, int *error)
+static void insert_endpoint(struct endpoint_domain *d, struct endpoint *ep,
+                            struct endpoint_owner *owner)
 {
-    size_t nb;
-    struct endpoint **grown;
+    ep->owner = owner;
+    ep->owner_next = owner->endpoints;
+    ep->owner_link = &owner->endpoints;
+    if (ep->owner_next != NULL) {
+        ep->owner_next->owner_link = &ep->owner_next;
+    }
+    owner->endpoints = ep;
+    map_insert(&d->names, &d->mem, &ep->by_name, map_hash_string(owner->scope, ep->name));
+    d->count++;
+}
 
-    if (d->nbuckets != 0 && (d->count + 1) * 4 <= d->nbuckets * 3) {
+int endpoint_add_owner(struct endpoint_domain *d, uint64_t owner_id, const char *label,
+                       uint64_t scope)
+{
+    struct endpoint_owner *owner;
+
+    if (d == NULL) {
+        return ENDPOINT_KERN_INVALID_ARGUMENT;
+    }
+    if (find_owner(d, owner_id) != NULL) {
         return 0;
     }
-    nb = d->nbuckets == 0 ? 16 : d->nbuckets * 2;
-    grown = d->p->alloc(d->p->ctx, nb * sizeof(*grown));
-    if (grown == NULL) {
-        *error = BOOTSTRAP_NO_MEMORY;
-        return -1;
+    owner = d->p->alloc(d->p->ctx, sizeof(*owner));
+    if (owner == NULL) {
+        return BOOTSTRAP_NO_MEMORY;
     }
-    memset(grown, 0, nb * sizeof(*grown));
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        struct endpoint *ep = d->buckets[i];
+    memset(owner, 0, sizeof(*owner));
+    owner->id = owner_id;
+    owner->scope = scope;
+    if (label != NULL) {
+        size_t n = strlen(label);
 
-        while (ep != NULL) {
-            struct endpoint *next = ep->next;
-            size_t b = (size_t)(hash_name(ep->name) % nb);
-
-            ep->next = grown[b];
-            grown[b] = ep;
-            ep = next;
+        if (n > sizeof(owner->label) - 1) {
+            n = sizeof(owner->label) - 1;
         }
+        memcpy(owner->label, label, n);
     }
-    if (d->buckets != NULL) {
-        d->p->free(d->p->ctx, d->buckets);
-    }
-    d->buckets = grown;
-    d->nbuckets = nb;
-    return 0;
-}
-
-static int insert_endpoint(struct endpoint_domain *d, struct endpoint *ep, int *error)
-{
-    size_t b;
-
-    if (ensure_capacity(d, error) != 0) {
-        return -1;
-    }
-    b = (size_t)(hash_name(ep->name) % d->nbuckets);
-    ep->next = d->buckets[b];
-    d->buckets[b] = ep;
-    d->count++;
+    map_insert(&d->owners, &d->mem, &owner->by_id, owner_id);
     return 0;
 }
 
@@ -248,47 +240,55 @@ struct endpoint_domain *endpoint_domain_create(const struct platform *p)
     }
     memset(d, 0, sizeof(*d));
     d->p = p;
+    d->mem = platform_alloc(p);
+    d->ready_end = &d->ready;
     return d;
+}
+
+void endpoint_set_clients(struct endpoint_domain *d, const struct endpoint_clients *clients)
+{
+    d->clients = *clients;
 }
 
 void endpoint_domain_destroy(struct endpoint_domain *d)
 {
+    struct map_node *node;
+
     if (d == NULL) {
         return;
     }
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        struct endpoint *ep = d->buckets[i];
-
-        while (ep != NULL) {
-            struct endpoint *next = ep->next;
-
-            release_endpoint_ports(d, ep);
-            d->p->free(d->p->ctx, ep);
-            ep = next;
-        }
+    while ((node = map_any(&d->owners)) != NULL) {
+        endpoint_remove_owner(d, node->key);
     }
-    if (d->buckets != NULL) {
-        d->p->free(d->p->ctx, d->buckets);
-    }
-    if (d->children != NULL) {
-        d->p->free(d->p->ctx, d->children);
-    }
+    map_free(&d->names, &d->mem);
+    map_free(&d->ports, &d->mem);
+    map_free(&d->notify_ports, &d->mem);
+    map_free(&d->owners, &d->mem);
+    map_free(&d->children, &d->mem);
     d->p->free(d->p->ctx, d);
 }
 
-struct endpoint *endpoint_find(struct endpoint_domain *d, const char *name)
+struct endpoint *endpoint_find_in(struct endpoint_domain *d, uint64_t scope, const char *name)
 {
-    struct endpoint *ep;
+    struct map_node *node;
 
-    if (d == NULL || d->nbuckets == 0 || !valid_name(name)) {
+    if (d == NULL || !valid_name(name)) {
         return NULL;
     }
-    for (ep = d->buckets[hash_name(name) % d->nbuckets]; ep != NULL; ep = ep->next) {
-        if (strcmp(ep->name, name) == 0) {
+    for (node = map_first(&d->names, map_hash_string(scope, name)); node != NULL;
+         node = map_next(node)) {
+        struct endpoint *ep = MAP_ENTRY(node, struct endpoint, by_name);
+
+        if (ep->owner->scope == scope && strcmp(ep->name, name) == 0) {
             return ep;
         }
     }
     return NULL;
+}
+
+struct endpoint *endpoint_find(struct endpoint_domain *d, const char *name)
+{
+    return endpoint_find_in(d, 0, name);
 }
 
 size_t endpoint_count(const struct endpoint_domain *d)
@@ -299,57 +299,56 @@ size_t endpoint_count(const struct endpoint_domain *d)
 int endpoint_add_service(struct endpoint_domain *d, uint64_t owner_id, const char *owner_label,
                          bool privileged, const char *name, bool hide, bool reset)
 {
+    struct endpoint_owner *owner;
     struct endpoint *ep;
-    bootstrap_port_t port = 0;
-    bootstrap_port_t notify = 0;
-    int error = 0;
+    bool new_owner;
     int r;
 
     if (d == NULL || !valid_name(name)) {
         return ENDPOINT_KERN_INVALID_ARGUMENT;
     }
-    if (endpoint_find(d, name) != NULL) {
+    owner = find_owner(d, owner_id);
+    if (endpoint_find_in(d, owner != NULL ? owner->scope : 0, name) != NULL) {
         return BOOTSTRAP_SERVICE_ACTIVE;
+    }
+    new_owner = owner == NULL;
+    if (new_owner) {
+        r = endpoint_add_owner(d, owner_id, owner_label, 0);
+        if (r != 0) {
+            return r;
+        }
+        owner = find_owner(d, owner_id);
     }
     ep = d->p->alloc(d->p->ctx, sizeof(*ep));
     if (ep == NULL) {
-        return BOOTSTRAP_NO_MEMORY;
+        r = BOOTSTRAP_NO_MEMORY;
+        goto fail;
     }
     memset(ep, 0, sizeof(*ep));
     strcpy(ep->name, name);
-    if (owner_label != NULL) {
-        size_t n = strlen(owner_label);
-        if (n > sizeof(ep->owner_label) - 1) {
-            n = sizeof(ep->owner_label) - 1;
-        }
-        memcpy(ep->owner_label, owner_label, n);
-        ep->owner_label[n] = '\0';
-    }
-    ep->owner_id = owner_id;
     ep->privileged = privileged;
     ep->hide_until_check_in = hide;
     ep->reset_at_close = reset;
     ep->visible = !hide;
     ep->state = ENDPOINT_HELD;
-
-    r = d->p->bootstrap_port_create(d->p->ctx, name, endpoint_guard(ep), &port, &notify);
+    r = renew_port(d, ep);
     if (r != 0) {
         d->p->free(d->p->ctx, ep);
-        return map_platform_error(r);
+        goto fail;
     }
-    ep->port = port;
-    ep->notify_port = notify;
-    if (insert_endpoint(d, ep, &error) != 0) {
-        release_endpoint_ports(d, ep);
-        d->p->free(d->p->ctx, ep);
-        return error;
-    }
+    insert_endpoint(d, ep, owner);
     return 0;
+
+fail:
+    if (new_owner) {
+        endpoint_remove_owner(d, owner_id);
+    }
+    return r;
 }
 
 int endpoint_add_child(struct endpoint_domain *d, uint64_t owner_id, pid_t pid, bool privileged)
 {
-    struct child_entry *child;
+    struct endpoint_owner *owner;
 
     if (d == NULL || pid <= 0) {
         return ENDPOINT_KERN_INVALID_ARGUMENT;
@@ -357,126 +356,81 @@ int endpoint_add_child(struct endpoint_domain *d, uint64_t owner_id, pid_t pid, 
     if (find_child(d, pid) != NULL) {
         return 0;
     }
-    if (d->nchildren == d->children_cap) {
-        size_t cap = d->children_cap == 0 ? 8 : d->children_cap * 2;
-        struct child_entry *grown = NULL;
+    owner = find_owner(d, owner_id);
+    if (owner == NULL) {
+        int r = endpoint_add_owner(d, owner_id, NULL, 0);
 
-        if (cap > SIZE_MAX / sizeof(*grown)) {
-            return BOOTSTRAP_NO_MEMORY;
+        if (r != 0) {
+            return r;
         }
-        grown = d->p->realloc(d->p->ctx, d->children, cap * sizeof(*grown));
-        if (grown == NULL) {
-            return BOOTSTRAP_NO_MEMORY;
-        }
-        d->children = grown;
-        d->children_cap = cap;
+        owner = find_owner(d, owner_id);
     }
-    child = &d->children[d->nchildren++];
-    child->pid = pid;
-    child->owner_id = owner_id;
-    child->privileged = privileged;
-
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        for (struct endpoint *ep = d->buckets[i]; ep != NULL; ep = ep->next) {
-            if (ep->registered || ep->owner_id != owner_id) {
-                continue;
-            }
-            ep->child_live = true;
-            ep->child_pid = pid;
-            ep->checked_in_pid = 0;
-            ep->start_delivered = false;
-            ep->stop_sent = false;
-            ep->ready_start = false;
-            ep->ready_stop = false;
-            if (ep->state == ENDPOINT_RETURNED) {
-                ep->state = ENDPOINT_HELD;
-            }
+    if (owner->pid != 0) {
+        map_remove(&d->children, &owner->by_pid);
+    }
+    owner->pid = pid;
+    owner->privileged = privileged;
+    map_insert(&d->children, &d->mem, &owner->by_pid, (uint64_t)pid);
+    for (struct endpoint *ep = owner->endpoints; ep != NULL; ep = ep->owner_next) {
+        if (ep->registered) {
+            continue;
+        }
+        set_ready(d, ep, false);
+        if (ep->state == ENDPOINT_RETURNED) {
+            ep->state = ENDPOINT_HELD;
         }
     }
     return 0;
 }
 
-static void remove_registered_for_owner(struct endpoint_domain *d, uint64_t owner_id)
-{
-    for (size_t i = 0; i < d->nbuckets;) {
-        struct endpoint *ep = d->buckets[i];
-        bool removed = false;
-
-        while (ep != NULL) {
-            struct endpoint *next = ep->next;
-
-            if (ep->registered && ep->owner_id == owner_id) {
-                destroy_endpoint(d, ep);
-                removed = true;
-                break;
-            }
-            ep = next;
-        }
-        if (!removed) {
-            i++;
-        }
-    }
-}
-
 void endpoint_drop_child(struct endpoint_domain *d, pid_t pid)
 {
-    struct child_entry *child;
-    uint64_t owner_id;
+    struct endpoint_owner *owner;
+    struct endpoint *ep;
 
     if (d == NULL) {
         return;
     }
-    child = find_child(d, pid);
-    if (child == NULL) {
+    owner = find_child(d, pid);
+    if (owner == NULL) {
         return;
     }
-    owner_id = child->owner_id;
-    *child = d->children[d->nchildren - 1];
-    d->nchildren--;
+    map_remove(&d->children, &owner->by_pid);
+    owner->pid = 0;
+    ep = owner->endpoints;
+    while (ep != NULL) {
+        struct endpoint *next = ep->owner_next;
 
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        for (struct endpoint *ep = d->buckets[i]; ep != NULL; ep = ep->next) {
-            if (ep->registered || ep->owner_id != owner_id || ep->child_pid != pid) {
-                continue;
-            }
-            ep->child_live = false;
-            ep->child_pid = 0;
-            ep->checked_in_pid = 0;
-            if (ep->state == ENDPOINT_RETURNED) {
-                /* The notification already arrived; reaping unblocks it. */
-                evaluate(ep);
-            }
-            else if (ep->state == ENDPOINT_HELD && ep->pending_start) {
-                ep->ready_start = true;
-            }
+        if (ep->registered) {
+            destroy_endpoint(d, ep);
         }
+        else {
+            /* A port that is still away is decided when it comes back. */
+            evaluate(d, ep);
+        }
+        ep = next;
     }
-    remove_registered_for_owner(d, owner_id);
 }
 
 void endpoint_remove_owner(struct endpoint_domain *d, uint64_t owner_id)
 {
+    struct endpoint_owner *owner;
+
     if (d == NULL) {
         return;
     }
-    for (size_t i = 0; i < d->nbuckets;) {
-        struct endpoint *ep = d->buckets[i];
-        bool removed = false;
-
-        while (ep != NULL) {
-            struct endpoint *next = ep->next;
-
-            if (ep->owner_id == owner_id) {
-                destroy_endpoint(d, ep);
-                removed = true;
-                break;
-            }
-            ep = next;
-        }
-        if (!removed) {
-            i++;
-        }
+    owner = find_owner(d, owner_id);
+    if (owner == NULL) {
+        return;
     }
+    while (owner->endpoints != NULL) {
+        destroy_endpoint(d, owner->endpoints);
+    }
+    if (owner->pid != 0) {
+        map_remove(&d->children, &owner->by_pid);
+    }
+    map_remove(&d->owners, &owner->by_id);
+    d->p->free(d->p->ctx, owner);
 }
 
 int endpoint_message_event(struct endpoint_domain *d, bootstrap_port_t port)
@@ -495,7 +449,7 @@ int endpoint_message_event(struct endpoint_domain *d, bootstrap_port_t port)
         return 0;
     }
     ep->pending_start = true;
-    evaluate(ep);
+    evaluate(d, ep);
     return 0;
 }
 
@@ -522,8 +476,6 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
         }
         ep->state = ENDPOINT_RETURNED;
         ep->notification_armed = false;
-        ep->checked_in_pid = 0;
-        ep->stop_sent = false;
         if (ep->reset_at_close) {
             /*
              * launchd.plist(5): ResetAtClose destroys the old port so
@@ -531,9 +483,7 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
              * makes a new port under the same name before any look-up is
              * served. Queued messages belong to the destroyed port.
              */
-            d->p->bootstrap_port_release(d->p->ctx, ep->port);
-            ep->port = 0;
-            ep->notify_port = 0;
+            release_endpoint_ports(d, ep);
             ep->state = ENDPOINT_HELD;
             ep->pending_start = false;
             return renew_port(d, ep);
@@ -545,7 +495,7 @@ int endpoint_notification(struct endpoint_domain *d, bootstrap_port_t notify_por
         if (messages > 0) {
             ep->pending_start = true;
         }
-        evaluate(ep);
+        evaluate(d, ep);
         return 0;
     case BOOTSTRAP_EVENT_NO_SENDERS:
         return 0;
@@ -579,9 +529,8 @@ int endpoint_reply_failed(struct endpoint_domain *d, bootstrap_port_t port)
      * original receive right back, so keep that port and its queued messages.
      */
     ep->state = ENDPOINT_HELD;
-    ep->checked_in_pid = 0;
     ep->pending_start = false;
-    evaluate(ep);
+    evaluate(d, ep);
     return 0;
 }
 
@@ -601,7 +550,7 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
                            struct endpoint_reply *rep)
 {
     struct endpoint *ep;
-    struct child_entry *child;
+    struct endpoint_owner *child;
     int r;
 
     if (req->kernel) {
@@ -610,12 +559,12 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
     if (!valid_name(req->name)) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
-    ep = endpoint_find(d, req->name);
+    child = find_child(d, req->pid);
+    ep = endpoint_find_in(d, child != NULL ? child->scope : 0, req->name);
     if (ep == NULL || ep->registered) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
-    child = find_child(d, req->pid);
-    if (child == NULL || child->owner_id != ep->owner_id) {
+    if (child != ep->owner) {
         return BOOTSTRAP_NOT_PRIVILEGED;
     }
     if (ep->state == ENDPOINT_MOVED) {
@@ -633,13 +582,8 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
         ep->notification_armed = true;
     }
     ep->state = ENDPOINT_MOVED;
-    ep->checked_in_pid = req->pid;
     ep->pending_start = false;
-    ep->start_delivered = false;
-    ep->ready_start = false;
-    ep->ready_stop = false;
-    ep->stop_sent = false;
-    ep->child_live = true;
+    set_ready(d, ep, false);
     rep->kind = ENDPOINT_REPLY_MOVE_RECEIVE;
     rep->port = ep->port;
     return 0;
@@ -648,11 +592,9 @@ static int handle_check_in(struct endpoint_domain *d, const struct endpoint_requ
 static int handle_register(struct endpoint_domain *d, const struct endpoint_request *req)
 {
     struct endpoint *ep;
-    struct child_entry *child;
+    struct endpoint_owner *owner;
     bootstrap_port_t notify = 0;
-    uint64_t owner_id;
     int r;
-    int error = 0;
 
     if (req->kernel || req->euid != 0) {
         return BOOTSTRAP_NOT_PRIVILEGED;
@@ -664,16 +606,19 @@ static int handle_register(struct endpoint_domain *d, const struct endpoint_requ
         return BOOTSTRAP_BAD_COUNT;
     }
     if (req->pid == 1) {
-        owner_id = 0;
+        r = endpoint_add_owner(d, 0, "launchd", 0);
+        if (r != 0) {
+            return r;
+        }
+        owner = find_owner(d, 0);
     }
     else {
-        child = find_child(d, req->pid);
-        if (child == NULL || !child->privileged) {
+        owner = find_child(d, req->pid);
+        if (owner == NULL || !owner->privileged) {
             return BOOTSTRAP_NOT_PRIVILEGED;
         }
-        owner_id = child->owner_id;
     }
-    if (endpoint_find(d, req->name) != NULL) {
+    if (endpoint_find_in(d, owner->scope, req->name) != NULL) {
         return BOOTSTRAP_SERVICE_ACTIVE;
     }
     ep = d->p->alloc(d->p->ctx, sizeof(*ep));
@@ -682,7 +627,6 @@ static int handle_register(struct endpoint_domain *d, const struct endpoint_requ
     }
     memset(ep, 0, sizeof(*ep));
     strcpy(ep->name, req->name);
-    ep->owner_id = owner_id;
     ep->privileged = true;
     ep->registered = true;
     ep->visible = true;
@@ -699,34 +643,18 @@ static int handle_register(struct endpoint_domain *d, const struct endpoint_requ
         d->p->free(d->p->ctx, ep);
         return map_platform_error(r);
     }
-    ep->port = req->port;
-    ep->notify_port = notify;
-    if (insert_endpoint(d, ep, &error) != 0) {
-        release_endpoint_ports(d, ep);
-        d->p->free(d->p->ctx, ep);
-        return error;
-    }
+    set_ports(d, ep, req->port, notify);
+    insert_endpoint(d, ep, owner);
     return 0;
 }
 
-static int handle_look_up(struct endpoint_domain *d, const struct endpoint_request *req,
-                          struct endpoint_reply *rep)
+static int reply_with_send(struct endpoint_domain *d, struct endpoint *ep,
+                           const struct endpoint_request *req, struct endpoint_reply *rep)
 {
-    struct endpoint *ep;
     bootstrap_port_t send = 0;
     int r;
 
-    if (!valid_name(req->name)) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    if ((req->flags & BOOTSTRAP_PER_PID_SERVICE) != 0 || req->target != 0) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    ep = endpoint_find(d, req->name);
-    if (ep == NULL) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    if (!ep->visible) {
+    if (ep == NULL || !ep->visible) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 && !ep->privileged) {
@@ -746,6 +674,53 @@ static int handle_look_up(struct endpoint_domain *d, const struct endpoint_reque
     rep->kind = ENDPOINT_REPLY_SEND;
     rep->port = send;
     return 0;
+}
+
+/*
+ * The caller's own domain, then the system. A privileged look-up skips the
+ * first, so that no private name hides a system name from it, and one that asks
+ * for a process's names skips the second and sees the caller's only.
+ */
+static int handle_look_up(struct endpoint_domain *d, const struct endpoint_request *req,
+                          struct endpoint_reply *rep)
+{
+    bool own_only = (req->flags & BOOTSTRAP_PER_PID_SERVICE) != 0 || req->target != 0;
+    struct endpoint *ep = NULL;
+    uint64_t scope = 0;
+
+    if (!valid_name(req->name) || (req->target != 0 && (req->kernel || req->target != req->pid))) {
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    }
+    if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) == 0 && !req->kernel &&
+        d->clients.scope_of != NULL) {
+        scope = d->clients.scope_of(d->clients.ctx, req);
+    }
+    if (scope != 0) {
+        ep = endpoint_find_in(d, scope, req->name);
+    }
+    if (ep == NULL && !own_only) {
+        ep = endpoint_find(d, req->name);
+    }
+    return reply_with_send(d, ep, req, rep);
+}
+
+static int handle_look_up_bundle(struct endpoint_domain *d, const struct endpoint_request *req,
+                                 struct endpoint_reply *rep)
+{
+    uint64_t scope = 0;
+    int r;
+
+    if (req->kernel || req->pid <= 1 || d->clients.look_up_bundle == NULL) {
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    if (!valid_name(req->name) || req->path == NULL) {
+        return ENDPOINT_KERN_INVALID_ARGUMENT;
+    }
+    r = d->clients.look_up_bundle(d->clients.ctx, req, &scope);
+    if (r != 0) {
+        return r;
+    }
+    return reply_with_send(d, scope != 0 ? endpoint_find_in(d, scope, req->name) : NULL, req, rep);
 }
 
 static int handle_parent(struct endpoint_domain *d, const struct endpoint_request *req,
@@ -793,46 +768,25 @@ int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *r
         return handle_swap_integer(d, req, rep);
     case ENDPOINT_ROUTINE_SWITCH_SESSION:
         return BOOTSTRAP_NOT_PRIVILEGED;
+    case ENDPOINT_ROUTINE_LOOK_UP_BUNDLE:
+        return handle_look_up_bundle(d, req, rep);
     }
     return ENDPOINT_KERN_INVALID_ARGUMENT;
 }
 
 bool endpoint_next_action(struct endpoint_domain *d, struct endpoint_action *out)
 {
-    if (d == NULL || out == NULL) {
+    struct endpoint *ep;
+
+    if (d == NULL || out == NULL || d->ready == NULL) {
         return false;
     }
-    for (size_t i = 0; i < d->nbuckets; i++) {
-        for (struct endpoint *ep = d->buckets[i]; ep != NULL; ep = ep->next) {
-            if (ep->ready_start) {
-                ep->ready_start = false;
-                if (ep->registered || ep->state == ENDPOINT_MOVED || ep->child_live ||
-                    !ep->pending_start) {
-                    continue;
-                }
-                ep->start_delivered = true;
-                memset(out, 0, sizeof(*out));
-                out->kind = ENDPOINT_ACTION_START;
-                out->owner_id = ep->owner_id;
-                out->port = ep->port;
-                strcpy(out->label, ep->owner_label);
-                return true;
-            }
-            if (ep->ready_stop) {
-                ep->ready_stop = false;
-                if (ep->registered || ep->state != ENDPOINT_MOVED || ep->stop_sent) {
-                    continue;
-                }
-                ep->stop_sent = true;
-                memset(out, 0, sizeof(*out));
-                out->kind = ENDPOINT_ACTION_STOP;
-                out->owner_id = ep->owner_id;
-                out->pid = ep->checked_in_pid;
-                out->port = ep->port;
-                strcpy(out->label, ep->owner_label);
-                return true;
-            }
-        }
-    }
-    return false;
+    ep = d->ready;
+    set_ready(d, ep, false);
+    memset(out, 0, sizeof(*out));
+    out->kind = ENDPOINT_ACTION_START;
+    out->owner_id = ep->owner->id;
+    out->port = ep->port;
+    strcpy(out->label, ep->owner->label);
+    return true;
 }

@@ -301,7 +301,7 @@ void ccdes_cbc_decrypt(const struct ccdes_key *key, void *iv, size_t nblocks, co
  * caller cannot take a partial chain for a checksum. The single-DES form and
  * the EDE form differ only in which schedule the chain runs under.
  */
-int ccdes_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out)
+int ccdes_cbc_mac(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out)
 {
     const unsigned char *src = (const unsigned char *)in;
     unsigned char *dst = (unsigned char *)out;
@@ -325,8 +325,8 @@ int ccdes_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbyte
     return 0;
 }
 
-/* See ccdes_cbc_cksum; EDE schedule. */
-int ccdes3_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out)
+/* See ccdes_cbc_mac; EDE schedule. */
+int ccdes3_cbc_mac(const struct ccdes_key *key, const void *in, size_t in_nbytes, void *out)
 {
     const unsigned char *src = (const unsigned char *)in;
     unsigned char *dst = (unsigned char *)out;
@@ -348,6 +348,45 @@ int ccdes3_cbc_cksum(const struct ccdes_key *key, const void *in, size_t in_nbyt
     memcpy(dst, chain, sizeof(chain));
     cc_clear(sizeof(chain), chain);
     return 0;
+}
+
+/* DES_cbc_cksum() of the DES library that CommonCrypto's interface comes from. */
+uint32_t ccdes_cbc_cksum(const void *in, void *out, size_t in_nbytes, const void *key,
+                         size_t key_nbytes, const void *iv)
+{
+    const unsigned char *src = (const unsigned char *)in;
+    struct ccdes_key schedule;
+    unsigned char chain[8] = {0};
+    uint32_t last;
+
+    if (key == NULL || iv == NULL || (in == NULL && in_nbytes != 0) ||
+        (key_nbytes != CCDES_KEY_SIZE && key_nbytes != CCDES3_KEY_SIZE)) {
+        if (out != NULL) {
+            memset(out, 0, sizeof(chain));
+        }
+        return 0;
+    }
+    ccdes_init(&schedule, key_nbytes, key);
+    memcpy(chain, iv, sizeof(chain));
+    while (in_nbytes > 0) {
+        const size_t take = in_nbytes < sizeof(chain) ? in_nbytes : sizeof(chain);
+
+        /* What a short last block lacks counts as zeros. */
+        for (size_t b = 0; b < take; b++) {
+            chain[b] = (unsigned char)(chain[b] ^ src[b]);
+        }
+        /* One key fills all three schedules, which gives plain DES. */
+        des3_crypt(&schedule, chain, chain, 0);
+        src += take;
+        in_nbytes -= take;
+    }
+    if (out != NULL) {
+        memcpy(out, chain, sizeof(chain));
+    }
+    last = (uint32_t)chain[4] << 24 | (uint32_t)chain[5] << 16 | (uint32_t)chain[6] << 8 | chain[7];
+    cc_clear(sizeof(schedule), &schedule);
+    cc_clear(sizeof(chain), chain);
+    return last;
 }
 
 void ccdes3_ecb_encrypt(const struct ccdes_key *key, const void *in, void *out)

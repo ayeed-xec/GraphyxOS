@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers CommonCrypto installs (CommonCrypto.xcodeproj, targets
+# CommonCrypto_Headers and CommonNumerics_Headers): the public ones and the
+# module map under usr/include, the private ones under usr/local/include.
+* - usr/include/CommonCrypto/CommonCrypto.h include/CommonCrypto.h
+* - usr/include/CommonCrypto/CommonCryptoError.h include/CommonCryptoError.h
+* - usr/include/CommonCrypto/CommonCryptor.h include/CommonCryptor.h
+* - usr/include/CommonCrypto/CommonDigest.h include/CommonDigest.h
+* - usr/include/CommonCrypto/CommonHMAC.h include/CommonHMAC.h
+* - usr/include/CommonCrypto/CommonKeyDerivation.h include/CommonKeyDerivation.h
+* - usr/include/CommonCrypto/CommonRandom.h include/CommonRandom.h
+* - usr/include/CommonCrypto/CommonSymmetricKeywrap.h include/CommonSymmetricKeywrap.h
+* - usr/include/CommonCrypto/module.modulemap include/module.modulemap
+
+* - usr/local/include/CommonCrypto/CommonBaseXX.h include/Private/CommonBaseXX.h
+* - usr/local/include/CommonCrypto/CommonBigNum.h include/Private/CommonBigNum.h
+* - usr/local/include/CommonCrypto/CommonCMACSPI.h include/Private/CommonCMACSPI.h
+* - usr/local/include/CommonCrypto/CommonCRC.h include/Private/CommonCRC.h
+* - usr/local/include/CommonCrypto/CommonCollabKeyGen.h include/Private/CommonCollabKeyGen.h
+* - usr/local/include/CommonCrypto/CommonCryptoErrorSPI.h include/Private/CommonCryptoErrorSPI.h
+* - usr/local/include/CommonCrypto/CommonCryptoPriv.h include/Private/CommonCryptoPriv.h
+* - usr/local/include/CommonCrypto/CommonCryptorSPI.h include/Private/CommonCryptorSPI.h
+* - usr/local/include/CommonCrypto/CommonDH.h include/Private/CommonDH.h
+* - usr/local/include/CommonCrypto/CommonDigestSPI.h include/Private/CommonDigestSPI.h
+* - usr/local/include/CommonCrypto/CommonECCryptor.h include/Private/CommonECCryptor.h
+* - usr/local/include/CommonCrypto/CommonHMacSPI.h include/Private/CommonHMacSPI.h
+* - usr/local/include/CommonCrypto/CommonKeyDerivationSPI.h include/Private/CommonKeyDerivationSPI.h
+* - usr/local/include/CommonCrypto/CommonNumerics.h include/Private/CommonNumerics.h
+* - usr/local/include/CommonCrypto/CommonRSACryptor.h include/Private/CommonRSACryptor.h
+* - usr/local/include/CommonCrypto/CommonRSACryptorSPI.h include/Private/CommonRSACryptorSPI.h
+* - usr/local/include/CommonCrypto/CommonRandomSPI.h include/Private/CommonRandomSPI.h
+* - usr/local/include/CommonCrypto_private.modulemap include/Private/CommonCrypto_private.modulemap
+
+* - usr/local/include/CommonNumerics/CommonBaseXX.h include/Private/CommonBaseXX.h
+* - usr/local/include/CommonNumerics/CommonCRC.h include/Private/CommonCRC.h
+* - usr/local/include/CommonNumerics/CommonNumerics.h include/Private/CommonNumerics.h

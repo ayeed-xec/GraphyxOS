@@ -62,6 +62,7 @@ expected_reexports() {
     cat <<'EOF' | LC_ALL=C sort
 /usr/lib/system/libcorecrypto.dylib
 /usr/lib/system/libcache.dylib
+/usr/lib/system/libcommonCrypto.dylib
 /usr/lib/system/libcompiler_rt.dylib
 /usr/lib/system/libcopyfile.dylib
 /usr/lib/system/libdispatch.dylib
@@ -150,6 +151,7 @@ extern void dispatch_async_f(void *, void *, void (*)(void *));
 extern unsigned long long __udivti3(unsigned long long, unsigned long long,
     unsigned long long, unsigned long long);
 extern const void *ccaes_cbc_encrypt_mode(void);
+extern unsigned char *CC_SHA256(const void *, unsigned int, unsigned char *);
 extern double sin(double);
 extern void *xpc_dictionary_create(const void *, const void *const *, unsigned long);
 extern unsigned int _dyld_image_count(void);
@@ -164,6 +166,7 @@ __attribute__((used)) static raw_fn const probe_table[] = {
     (raw_fn)dispatch_async_f,
     (raw_fn)__udivti3,
     (raw_fn)ccaes_cbc_encrypt_mode,
+    (raw_fn)CC_SHA256,
     (raw_fn)sin,
     (raw_fn)xpc_dictionary_create,
     (raw_fn)_dyld_image_count,
@@ -191,7 +194,7 @@ EOF
     syms=$(llvm-nm -m "$dylib") || return 1
     for s in _fork _mach_absolute_time _os_unfair_lock_lock _pthread_create \
         _malloc __Block_copy _dispatch_async_f ___udivti3 \
-        _ccaes_cbc_encrypt_mode _sin _xpc_dictionary_create \
+        _ccaes_cbc_encrypt_mode _CC_SHA256 _sin _xpc_dictionary_create \
         __dyld_image_count; do
         grep -q "(undefined) external $s (from lib" <<<"$syms" || {
             echo "probe symbol $s is not bound to a library"

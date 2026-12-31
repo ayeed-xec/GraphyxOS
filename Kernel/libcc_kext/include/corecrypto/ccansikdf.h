@@ -15,8 +15,10 @@
 
 #include <corecrypto/ccdigest.h>
 
-void ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void *z,
-                    size_t shared_info_nbytes, const void *shared_info, size_t key_nbytes,
-                    void *key);
+/* Returns 0, or -1 for no digest, a missing buffer or more output than the
+ * counter can number, with nothing written. */
+int ccansikdf_x963(const struct ccdigest_info *di, size_t z_nbytes, const void *z,
+                   size_t shared_info_nbytes, const void *shared_info, size_t key_nbytes,
+                   void *key);
 
 #endif /* _CORECRYPTO_CCANSIKDF_H_ */

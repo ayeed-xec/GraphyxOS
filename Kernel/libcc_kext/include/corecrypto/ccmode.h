@@ -71,6 +71,7 @@ typedef cccbc_iv *cccbc_iv_t;
 #define cccfb8_ctx_decl(_size_, _name_) cc_ctx_decl_vla(cccfb8_ctx, (_size_), _name_)
 #define ccctr_ctx_decl(_size_, _name_) cc_ctx_decl_vla(ccctr_ctx, (_size_), _name_)
 #define ccofb_ctx_decl(_size_, _name_) cc_ctx_decl_vla(ccofb_ctx, (_size_), _name_)
+#define ccecb_ctx_clear(_size_, _name_) cc_clear((_size_), (_name_))
 #define cccbc_ctx_clear(_size_, _name_) cc_clear((_size_), (_name_))
 /* Apple's contract: `cccbc_iv_n` is the IV length in bytes, read from the mode
  * the caller already holds, and `cccbc_iv_decl` takes that length. */

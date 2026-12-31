@@ -4,8 +4,9 @@
 /*
  * Builds the spawn request for one job from its definition: the inherited
  * environment taken from the platform, with the job's EnvironmentVariables
- * replacing entries of the same name, and PATH defaulting to DEFAULT_PATH
- * when neither sets it.
+ * replacing entries of the same name, PATH defaulting to DEFAULT_PATH when
+ * neither sets it, and XPC_SERVICE_NAME, which nothing replaces: xpc_main in
+ * the job relies on it.
  */
 
 #include "launchd.h"
@@ -15,6 +16,7 @@
 #include <string.h>
 
 #define ENV_MAX (MAX_ENV * 2)
+#define SERVICE_NAME_VARIABLE "XPC_SERVICE_NAME="
 
 static char *env_dup(const struct alloc *mem, const char *s)
 {
@@ -42,6 +44,11 @@ static bool overrides(const struct definition *def, const char *entry)
         }
     }
     return false;
+}
+
+static bool is_service_name(const char *entry)
+{
+    return strncmp(entry, SERVICE_NAME_VARIABLE, sizeof(SERVICE_NAME_VARIABLE) - 1) == 0;
 }
 
 static bool has_path(char *const *envp, size_t count)
@@ -91,7 +98,7 @@ int spawn_request_build(const struct platform *platform, const struct definition
     envp[0] = NULL;
     req->envp = envp;
     for (i = 0; i < nbase; i++) {
-        if (overrides(def, base[i])) {
+        if (overrides(def, base[i]) || is_service_name(base[i])) {
             continue;
         }
         if (count >= ENV_MAX) {
@@ -107,6 +114,9 @@ int spawn_request_build(const struct platform *platform, const struct definition
         envp[count] = NULL;
     }
     for (i = 0; i < def->nenvp; i++) {
+        if (is_service_name(def->envp[i])) {
+            continue;
+        }
         if (count >= ENV_MAX) {
             error = E2BIG;
             goto fail;
@@ -132,6 +142,23 @@ int spawn_request_build(const struct platform *platform, const struct definition
         count++;
         envp[count] = NULL;
     }
+    {
+        char entry[sizeof(SERVICE_NAME_VARIABLE) + LABEL_MAX];
+
+        if (count >= ENV_MAX) {
+            error = E2BIG;
+            goto fail;
+        }
+        memcpy(entry, SERVICE_NAME_VARIABLE, sizeof(SERVICE_NAME_VARIABLE));
+        strcat(entry, def->label);
+        envp[count] = env_dup(&mem, entry);
+        if (envp[count] == NULL) {
+            error = ENOMEM;
+            goto fail;
+        }
+        count++;
+        envp[count] = NULL;
+    }
 
     req->new_session = true;
     req->new_pgroup = false;
@@ -147,8 +174,6 @@ int spawn_request_build(const struct platform *platform, const struct definition
     req->gid = def->gid;
     req->init_groups = def->init_groups;
     req->user_name = def->user_name;
-    req->groups = NULL;
-    req->ngroups = 0;
     req->stdin_path = def->stdin_path;
     req->stdout_path = def->stdout_path;
     req->stderr_path = def->stderr_path;

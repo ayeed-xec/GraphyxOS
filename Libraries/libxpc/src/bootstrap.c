@@ -51,6 +51,19 @@ XPC_EXPORT kern_return_t bootstrap_look_up(mach_port_t bp, const char *name, mac
     return bootstrap_look_up2(bp, name, service, 0, 0);
 }
 
+kern_return_t xpc_bootstrap_look_up_bundle(const char *name, bundle_path_t path,
+                                           mach_port_t *service)
+{
+    service_name_t field;
+    kern_return_t kr = service_name(name, field);
+
+    *service = MACH_PORT_NULL;
+    if (kr != KERN_SUCCESS) {
+        return kr;
+    }
+    return bootstrap_send_look_up_bundle(bootstrap_port, service, field, path);
+}
+
 static kern_return_t check_in(mach_port_t bp, const char *name, mach_port_t *service,
                               uint64_t flags)
 {

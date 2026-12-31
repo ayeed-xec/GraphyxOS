@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "test-collections-speed"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images/collections-speed"
+sources = ["objects.m"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-fblocks", "-fobjc-exceptions", "-fexceptions", "-funwind-tables"]
+
+[flags.arm64-graphyx]
+cflags = ["-fblocks", "-fobjc-exceptions", "-fexceptions", "-funwind-tables"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "objc4-headers",
+    "libcxxabi",
+    "objc4",
+    "CarbonHeaders-headers",
+    "CoreFoundation-headers",
+    "Foundation-headers",
+    "CoreFoundation",
+    "Foundation",
+    "libSystem",
+]

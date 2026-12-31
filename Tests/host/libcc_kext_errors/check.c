@@ -12,8 +12,9 @@
 #include <corecrypto/ccchacha20poly1305.h>
 #include <corecrypto/ccgcm.h>
 #include <corecrypto/cck_der.h>
-#include <corecrypto/ccrsa_pub.h>
 #include <corecrypto/cryptodispatch.h>
+
+#include "../libcc_kext_rsa/keys.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -532,7 +533,7 @@ int main(void)
     /* ---- RSA public-key import, malformed input ------------------------ */
 
     {
-        struct ccrsa_pub_ctx pub;
+        struct rsa_public pub;
         static const unsigned char empty[] = {0x30, 0x00};
         static const unsigned char trailing[] = {0x30, 0x06, 0x02, 0x01, 0x03,
                                                  0x02, 0x01, 0x03, 0xff};
@@ -541,20 +542,20 @@ int main(void)
         static const unsigned char one[] = {0x03};
 
         memset(&pub, 0, sizeof(pub));
-        ok(ccrsa_make_pub(NULL, (const uint8_t *)trailing, sizeof(trailing)) != 0,
+        ok(rsa_public_import(NULL, (const uint8_t *)trailing, sizeof(trailing)) != 0,
            "rsa: a NULL context is refused");
-        ok(ccrsa_make_pub(&pub, NULL, 0) != 0, "rsa: no key at all is refused");
-        ok(ccrsa_make_pub(&pub, (const uint8_t *)empty, sizeof(empty)) != 0,
+        ok(rsa_public_import(&pub, NULL, 0) != 0, "rsa: no key at all is refused");
+        ok(rsa_public_import(&pub, (const uint8_t *)empty, sizeof(empty)) != 0,
            "rsa: an empty sequence is refused");
-        ok(ccrsa_make_pub(&pub, (const uint8_t *)trailing, sizeof(trailing)) != 0,
-           "rsa: a trailing byte after the key is refused");
-        ok(ccrsa_make_pub(&pub, (const uint8_t *)no_exp, sizeof(no_exp)) != 0,
+        ok(rsa_public_import(&pub, (const uint8_t *)trailing, sizeof(trailing)) != 0,
+           "rsa: a key whose exponent is its modulus is refused");
+        ok(rsa_public_import(&pub, (const uint8_t *)no_exp, sizeof(no_exp)) != 0,
            "rsa: a missing exponent is refused");
-        ok(ccrsa_make_pub(&pub, (const uint8_t *)neg_mod, sizeof(neg_mod)) != 0,
+        ok(rsa_public_import(&pub, (const uint8_t *)neg_mod, sizeof(neg_mod)) != 0,
            "rsa: a negative modulus is refused");
 
-        ok(ccrsa_make_pub_exp_mod(&pub, 0, one, 1, one) != 0, "rsa: an empty exponent is refused");
-        ok(ccrsa_make_pub_exp_mod(&pub, 1, one, 0, one) != 0, "rsa: an empty modulus is refused");
+        ok(rsa_public_init(&pub, 0, one, 1, one) != 0, "rsa: an empty exponent is refused");
+        ok(rsa_public_init(&pub, 1, one, 0, one) != 0, "rsa: an empty modulus is refused");
     }
 
     /* ---- random, before the generator has any entropy ------------------ */

@@ -229,6 +229,5 @@ void random_uniform(crypto_random_ctx_t ctx, uint64_t bound, uint64_t *random);
 size_t random_kmem_ctx_size(void);
 /* Seeds the kernel-memory PRNG; without entropy random_generate fails closed. */
 void random_kmem_init(crypto_random_ctx_t ctx);
-struct ccrng_state *ccrng_get_fn(int *error);
 
 #endif /* _CORECRYPTO_CRYPTODISPATCH_H_ */

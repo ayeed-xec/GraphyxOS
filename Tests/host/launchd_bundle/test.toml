@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Services/launchd: the reader of XPC service bundles over a tree in memory and
+# under a fuzzer, and xpcproxy as root with real files, users and groups.
+name = "launchd_bundle"
+kind   = "script"
+run    = "bash run.sh"
+expect = "launchd_bundle: both builds passed"

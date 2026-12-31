@@ -18,6 +18,7 @@ serverprefix bootstrap_handle_;
 #include <mach/mach_types.defs>
 
 type service_name_t = c_string[128];
+type bundle_path_t = c_string[1024];
 
 import <mach/message.h>;
 import "bootstrap_protocol_types.h";
@@ -65,3 +66,10 @@ routine switch_session(
 		requestport	bootstrap	: mach_port_t;
 	out	session		: mach_port_move_send_t;
 		name		: service_name_t);
+
+/* A send right to a service of the caller's own, whose bundle is at `path`. */
+routine look_up_bundle(
+		requestport	bootstrap	: mach_port_t;
+	out	service		: mach_port_move_send_t;
+		name		: service_name_t;
+		path		: bundle_path_t);

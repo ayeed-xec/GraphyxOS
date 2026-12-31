@@ -13,7 +13,7 @@ while IFS= read -r line; do units+=("$line"); done < <(find "$library/src" -name
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-I"$library/include" \
 	-o "$dir/diff" \
-	"${units[@]}" "$root/Tests/host/libcc_kext_rsa_diff/diff.c"
+	"${units[@]}" "$root"/Tests/host/libcc_kext_rsa_diff/{diff,reference}.c
 
 "$dir/diff" >"$dir/out.bin"
 echo "libcc_kext_rsa_diff: modular exponentiation equals the reference ($(wc -c <"$dir/out.bin" | tr -d ' ') bytes)"

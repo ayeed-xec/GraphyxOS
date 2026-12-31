@@ -12,7 +12,7 @@ XPC_BEGIN_DECLS
 
 typedef void (^xpc_handler_t)(xpc_object_t event);
 typedef void (*xpc_finalizer_t)(void *value);
-typedef void (^xpc_connection_handler_t)(xpc_connection_t connection);
+typedef void (*xpc_connection_handler_t)(xpc_connection_t connection);
 
 /* Flags of xpc_connection_create_mach_service(). */
 #define XPC_CONNECTION_MACH_SERVICE_LISTENER (1ull << 0)
@@ -48,7 +48,12 @@ XPC_EXPORT xpc_object_t xpc_connection_send_message_with_reply_sync(xpc_connecti
                                                                     xpc_object_t message);
 XPC_EXPORT void xpc_connection_send_barrier(xpc_connection_t connection, dispatch_block_t barrier);
 XPC_EXPORT char *xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
-XPC_EXPORT void xpc_main(xpc_connection_handler_t handler);
+/*
+ * Runs an XPC service, or another program launchd starts for a name. `handler`
+ * gets each new connection on the main queue. It gives the connection an event
+ * handler and resumes it; until then what the client sent waits.
+ */
+XPC_EXPORT void xpc_main(xpc_connection_handler_t handler) __attribute__((noreturn));
 
 XPC_END_DECLS
 

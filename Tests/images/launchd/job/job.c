@@ -11,8 +11,11 @@
  *                    kills it with its process group unless AbandonProcessGroup
  *   crash            kills itself with SIGSEGV so the throttle can be observed
  *   stubborn         ignores SIGTERM until ExitTimeOut's SIGKILL
- *   stopper          waits for every marker, checks kill(1, SIGTERM) is EPERM,
+ *   stopper          waits for every marker, or for one that says a check of the
+ *                    XPC services failed, checks kill(1, SIGTERM) is EPERM,
  *                    then calls reboot(RB_HALT); the kernel signals process 1 */
+
+#include "../shared/guest.h"
 
 #include <bootstrap_priv.h>
 #include <errno.h>
@@ -21,7 +24,6 @@
 #include <mach/mach.h>
 #include <mach/mach_traps.h>
 #include <mach/mig_errors.h>
-#include <mach/task_info.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
@@ -34,35 +36,6 @@
 #include <unistd.h>
 
 #define MARKER_DIR "/private/tmp"
-
-static void mark_done(const char *tag)
-{
-    char path[256];
-    int tries;
-
-    snprintf(path, sizeof(path), "%s/done-%s", MARKER_DIR, tag);
-    for (tries = 0; tries < 1000; tries++) {
-        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-
-        if (fd >= 0) {
-            close(fd);
-            return;
-        }
-        if (errno != EROFS && errno != ENOENT) {
-            return;
-        }
-        usleep(10000);
-    }
-}
-
-static int marker_exists(const char *tag)
-{
-    char path[256];
-    struct stat st;
-
-    snprintf(path, sizeof(path), "%s/done-%s", MARKER_DIR, tag);
-    return stat(path, &st) == 0;
-}
 
 /* Counts the starts of a job that launchd restarts, up to three: <tag>-1 to <tag>-3. */
 static void mark_start(const char *tag)
@@ -234,12 +207,13 @@ static void run_stopper(void)
     static const char *const wait_for[] = {
         "keys",       "reader",       "abandon-true",  "crash-3",    "fail-3",
         "mach-start", "mach-lookups", "mach-echo-2",   "mach-queue", "mach-wrong",
-        "mach-bad",   "mach-die-2",   "mach-register",
+        "mach-bad",   "mach-die-2",   "mach-register", "xpc-many",
     };
     int tries, i;
     int missing = 1;
 
-    for (tries = 0; tries < 1200; tries++) {
+    /* The clients of the XPC services take most of this time in the emulator. */
+    for (tries = 0; tries < 9000 && !marker_exists("xpc-failed"); tries++) {
         missing = 0;
         for (i = 0; i < (int)(sizeof(wait_for) / sizeof(wait_for[0])); i++) {
             if (!marker_exists(wait_for[i])) {
@@ -251,7 +225,7 @@ static void run_stopper(void)
         }
         usleep(100000);
     }
-    if (missing) {
+    if (missing && !marker_exists("xpc-failed")) {
         printf("job: stopper timeout\n");
         fflush(stdout);
     }
@@ -295,16 +269,6 @@ static void mach_wait_marker(const char *tag, int seconds)
     }
     printf("mach: timeout waiting for %s\n", tag);
     fflush(stdout);
-}
-
-/* A reply port: xnu ends a process that sends launchd any other kind. */
-static mach_port_t mach_make_reply_port(void)
-{
-    mach_port_options_t options = {.flags = MPO_REPLY_PORT};
-    mach_port_t port = MACH_PORT_NULL;
-    kern_return_t kr = mach_port_construct(mach_task_self(), &options, 0, &port);
-
-    return kr == KERN_SUCCESS ? port : MACH_PORT_NULL;
 }
 
 static kern_return_t mach_send_raw(mach_port_t to, mach_msg_id_t id, int complex, mach_port_t reply)
@@ -536,49 +500,6 @@ static mach_msg_return_t mach_send_bad_complex(mach_port_t to, mach_msg_id_t id)
                     1000, MACH_PORT_NULL);
 }
 
-static int launchd_port_count(task_t task, unsigned *count)
-{
-    mach_port_name_array_t names = NULL;
-    mach_port_type_array_t types = NULL;
-    mach_msg_type_number_t namesCnt = 0;
-    mach_msg_type_number_t typesCnt = 0;
-    kern_return_t kr;
-
-    kr = mach_port_names(task, &names, &namesCnt, &types, &typesCnt);
-    if (kr != KERN_SUCCESS) {
-        return -1;
-    }
-    *count = (unsigned)namesCnt;
-    if (names != NULL && namesCnt > 0) {
-        (void)vm_deallocate(mach_task_self(), (vm_address_t)names, namesCnt * sizeof(*names));
-    }
-    if (types != NULL && typesCnt > 0) {
-        (void)vm_deallocate(mach_task_self(), (vm_address_t)types, typesCnt * sizeof(*types));
-    }
-    return 0;
-}
-
-static int launchd_resident_bytes(task_t task, uint64_t *bytes)
-{
-    task_basic_info_64_data_t info;
-    mach_msg_type_number_t count = TASK_BASIC_INFO_64_COUNT;
-    kern_return_t kr;
-
-    memset(&info, 0, sizeof(info));
-    kr = task_info(task, TASK_BASIC_INFO_64, (task_info_t)&info, &count);
-    if (kr != KERN_SUCCESS) {
-        return -1;
-    }
-    *bytes = (uint64_t)info.resident_size;
-    return 0;
-}
-
-static int mach_bad_stats(task_t task, unsigned *ports, uint64_t *bytes)
-{
-    return launchd_port_count(task, ports) == 0 && launchd_resident_bytes(task, bytes) == 0 ? 0
-                                                                                            : -1;
-}
-
 static int mach_wait_reply_code(mach_port_t reply, kern_return_t *code)
 {
     unsigned char buf[64];
@@ -603,7 +524,7 @@ static void mach_bad_main(void)
     mach_port_t reply;
     kern_return_t kr;
 
-    reply = mach_make_reply_port();
+    reply = make_reply_port();
     if (reply == MACH_PORT_NULL) {
         printf("mach-bad: no reply port\n");
         fflush(stdout);
@@ -618,7 +539,7 @@ static void mach_bad_main(void)
     mach_expect_reply("mach-bad", reply);
     (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
 
-    reply = mach_make_reply_port();
+    reply = make_reply_port();
     if (reply == MACH_PORT_NULL) {
         printf("mach-bad: no reply port\n");
         fflush(stdout);
@@ -649,7 +570,7 @@ static void mach_bad_main(void)
             fflush(stdout);
             _exit(1);
         }
-        if (mach_bad_stats(ltask, &ports_before, &mem_before) != 0) {
+        if (task_usage(ltask, &ports_before, &mem_before) != 0) {
             printf("mach-bad: launchd stats failed\n");
             fflush(stdout);
             _exit(1);
@@ -669,7 +590,7 @@ static void mach_bad_main(void)
             }
             sent++;
         }
-        reply = mach_make_reply_port();
+        reply = make_reply_port();
         if (reply == MACH_PORT_NULL) {
             printf("mach-bad: no sentinel reply port\n");
             fflush(stdout);
@@ -682,7 +603,7 @@ static void mach_bad_main(void)
             _exit(1);
         }
         (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
-        if (mach_bad_stats(ltask, &ports_after, &mem_after) != 0) {
+        if (task_usage(ltask, &ports_after, &mem_after) != 0) {
             printf("mach-bad: launchd stats failed\n");
             fflush(stdout);
             _exit(1);
@@ -917,6 +838,11 @@ int main(int argc, char **argv)
         pid_t pgrp = getpgrp();
 
         if (sid == self && pgrp == self) {
+            struct rlimit files = {0, 0};
+
+            /* What launchd was started with, not what it takes for itself. */
+            (void)getrlimit(RLIMIT_NOFILE, &files);
+            printf("job: session nofile=%llu\n", (unsigned long long)files.rlim_cur);
             printf("job: session sid=self pgrp=self\n");
             fflush(stdout);
             return 0;

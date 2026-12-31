@@ -17,6 +17,9 @@ class VirtBoardPMGR : public IOPMGR {
     OSDeclareDefaultStructors(VirtBoardPMGR);
 
     enum virtboard_conduit _conduit;
+    // By logical id: enableCPUCore is no place for the registry's locks.
+    uint64_t _mpidr[VIRTBOARD_MAX_CPUS];
+    bool _known[VIRTBOARD_MAX_CPUS];
 
   public:
     virtual bool start(IOService *provider) override;
