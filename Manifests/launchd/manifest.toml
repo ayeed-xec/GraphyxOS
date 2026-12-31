@@ -15,6 +15,7 @@ sources = [
     "src/main.c",
     "src/posix.c",
     "src/map.c",
+    "src/hash.c",
     "src/timer.c",
     "src/plist.c",
     "src/log.c",

@@ -215,15 +215,18 @@ is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
 would make xnu set the effective gid to 0), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
 system's domain needs root first and drops it last. A job of a user's domain takes on its
-account right after the limits, before any path is opened (ADR-416). The job's own code
-never runs as root. User
+account right after the hard limits, before any path is opened (ADR-416): groups, the login name
+of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
+may have. The job's own code never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
 `JOBFAIL <step> <errno>[ <reason>]\n` to fd 3 and exits 127 without exec. A successful
-exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
-job's own exit, reported by its wait status. Launchd watches each parent end
+exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes). But the channel ends in the
+same way when something ends xpcproxy, so a job counts as set up only when the kernel has said
+too that its process runs the program (`EVFILT_PROC` with `NOTE_EXEC`, watched before the request
+is written). From then on an exit is the job's own, reported by its wait status. Launchd watches each parent end
 in kqueue and frees the channel as soon as xpcproxy closes it, so running
 jobs hold no channel (500 running jobs are tested). The channel table starts
 at 64 slots and grows as needed (200 RunAtLoad jobs are tested), and a slot is
@@ -241,8 +244,9 @@ processes of one user at a time, who wait in a queue of that user, and has room 
 holds up is their own. At close and at
 reap launchd reads the channel to EOF: a non-empty record is a setup failure,
 delivered as `spawn_fail(step, errno)` and never as an exit; a record that
-does not parse is failure at step `request` with `EPROTO`; a channel with no
-record returns the normal exit.
+does not parse is failure at step `request` with `EPROTO`; a process that ends with no
+record and without having run the program is a failure at step `request` with `EPIPE`, which
+counts as a shortage and may be tried again; anything else is the normal exit.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, enter a loop that reaps every child with `waitpid` and
@@ -259,9 +263,11 @@ the line.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LOG_LINE_MAX` bytes and rate-limited per level (at most `LOG_BURST`
-lines per second, then `[N] launchd: (log lines suppressed)` at the next
-window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
+`LOG_LINE_MAX` bytes. A write to the console can block, so the lines of one second are limited. The
+system has 100 of each level, which nobody can take from it. What a user's job or request is
+about counts for that user, who has 5 lines and shares 60 more with all other users; from the eighth
+user in one second on they count as one. The number that was lost is said with the first line after
+that second: `launchd: user 501: 8935 log lines suppressed`, without the user for the system. Job lifecycle lines are `<label>: starting`, `<label>: throttled for
 <n> ms`, `<label>: started pid <pid>`, `<label>: setup failed at <step>:
 <errno>`, `<label>: spawn failed: <errno>`, `<label>: exited with status <n>`,
 `<label>: exited on signal <n>`, `<label>: did not exit on SIGTERM; sending
@@ -429,6 +435,10 @@ inserted).
   it holds a copy of the supplied send right and is removed when the
   registering job exits. `register` of a name that is in any job's
   `MachServices` is `SERVICE_ACTIVE`.
+  A right that may not be sent on (of a connection, notification or reply
+  port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
+- A request with a reply right that is no send-once right is destroyed
+  unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
   nonzero target) never resolves a system name; see "The per-process domain".
 - User/session domains (`user/<uid>`, `gui/<uid>`), per-user
@@ -748,7 +758,7 @@ success, else a number that `launchctl error` explains) and, when there is more 
 | `kickstart` | `kill` (bool) | `pid`; answered when the process runs |
 | `kill` | `signal` (int64) | none |
 | `print` | none | `domain` or `service` (below) |
-| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled) |
+| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled); `problem` (string) and `problem_error` (int64) when settings of the file do not count |
 | `blame` | none | `because` (string) |
 | `list` | `label` (string, optional) | `services` (array) or `service` |
 | `setenv`, `getenv`, `unsetenv` | `name`, `value` (strings) | `value` |
@@ -806,6 +816,9 @@ number says what a new job would get.
 A property list can give one of the two numbers and `launchctl limit` the other. When the soft one
 is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse the pair.
 
+A user's job with a soft limit of processes never gets more than `kern.maxprocperuid`, wherever the
+number comes from. To give users more, raise that value.
+
 ### What one user can take (ADR-417)
 
 A user's jobs use memory, ports, descriptors and processes of launchd, which everybody needs. So
@@ -813,7 +826,7 @@ the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the u
 
 | What | Limit | Over it |
 | --- | --- | --- |
-| the text of one definition | 1 MB, as more does not fit in the request to xpcproxy | `ENOSPC` |
+| the strings of one definition, in every domain | 704 KB, so that it fits in the request to xpcproxy with all the variables its domain can get (`jobwire.h`) | `ENOSPC` |
 | the text of all definitions and their records | 16 MB | `ENOSPC` |
 | `MachServices` names | 4096 | `ENOSPC` |
 | processes that launchd started | half of `kern.maxprocperuid`, 1024 at most | the job waits until one ends |
@@ -858,8 +871,13 @@ input is never written. The new file is `<name>.new-<16 hex digits>`.
 
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
 user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
-root's or writable by others is reported in the log, renamed to `<name>.damaged` with the next
-write and counts as empty; launchd starts all the same.
+root's or writable by others counts as empty, and launchd starts all the same. The next write keeps it
+as `<name>.damaged`, and moves what is there and cannot be replaced, such as a directory, to
+`<name>.damaged-<16 hex digits>`. When nothing can keep it, the setting is saved all the same: what
+the user asked for counts more than a file that nobody can use. A file with entries of no use, as one
+without a valid label, is kept in the same way, and its other entries count. A second link to the file is
+no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
+the reason as long as settings of the file do not count.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
@@ -907,6 +925,7 @@ was not saved, are said on standard error with status 1.
 | `target.h`, `target.c` | `system/x`, `gui/501/x`: parsing and writing, shared with `launchctl` |
 | `access.h`, `access.c` | the table of rights above, and session types |
 | `environment.h`, `environment.c` | the variables of a domain |
+| `hash.h`, `hash.c` | the hash of names (SipHash-2-4), with a key that is random at each start, as users choose the names |
 | `overrides.h`, `overrides.c` | the sets of enabled and disabled labels and when they are written |
 | `state_file.h`, `state_file.c`, `launchd_state.c` | reading and writing one file safely, and the program that does it |
 | `control_wire.h`, `control_wire.c` | the wire format, bounded and kernel-free |
@@ -926,7 +945,8 @@ was not saved, are said on standard error with status 1.
 
 A job gets the variables set in its own domain with `setenv`, after launchd's own and before
 its `EnvironmentVariables`. Those of a parent domain are not passed on: `launchctl(1)` says
-that `setenv` is for the caller's context.
+that `setenv` is for the caller's context. One variable has at most 65536 bytes with its name, and all
+of a domain 256 KB; more is `E2BIG`.
 
 ## Starting on demand (L4)
 

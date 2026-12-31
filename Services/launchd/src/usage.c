@@ -10,6 +10,11 @@
 #include <errno.h>
 #include <string.h>
 
+uid_t usage_owner(const struct service *svc)
+{
+    return svc->usage != NULL ? svc->usage->uid : 0;
+}
+
 struct usage *usage_find(const struct runtime *rt, uid_t uid)
 {
     return MAP_ENTRY(map_first(&rt->usages, uid), struct usage, by_uid);
@@ -163,9 +168,9 @@ bool usage_may_start(struct runtime *rt, struct usage *usage)
     }
     if (!usage->processes_logged) {
         usage->processes_logged = true;
-        log_message(&rt->log, LOG_ERROR,
-                    "user %u: has %zu processes of launchd; the next waits for one to end",
-                    (unsigned)usage->uid, limit);
+        log_message_for(&rt->log, usage->uid, LOG_ERROR,
+                        "user %u: has %zu processes of launchd; the next waits for one to end",
+                        (unsigned)usage->uid, limit);
     }
     return false;
 }

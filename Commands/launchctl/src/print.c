@@ -153,6 +153,20 @@ int print_disabled_services(struct context *c, const struct value *services)
     return status;
 }
 
+void print_state_problem(struct context *c, const char *domain, const struct value *reply)
+{
+    const struct value *problem = value_get_typed(reply, "problem", VALUE_STRING);
+    const struct value *error = value_get_typed(reply, "problem_error", VALUE_INT64);
+
+    if (problem != NULL && error != NULL) {
+        output(c->err, TEXT_STATE_PROBLEM_ERROR, domain, problem->u.data.bytes,
+               strerror((int)error->u.int64));
+    }
+    else if (problem != NULL) {
+        output(c->err, TEXT_STATE_PROBLEM, domain, problem->u.data.bytes);
+    }
+}
+
 int print_service_list(struct context *c, const struct value *services)
 {
     int status = 0;

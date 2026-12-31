@@ -284,6 +284,16 @@ static void test_standard_directories(void)
     CHECK(run("bootstrap", "gui/501", NULL) == 1 && said("not owned") && fake.requests == 3);
     CHECK(chown(at(home_list), 501, 20) == 0);
 
+    /* Named by its path, too: for the user's domain, and for no other. */
+    CHECK(run("bootstrap", "gui/501", at(home_list), NULL) == 0 &&
+          asked("op=bootstrap target=gui/501 plist;"));
+    CHECK(run("bootstrap", "user/501", at(home_list), NULL) == 0 && fake.requests == 1);
+    CHECK(run("bootout", "gui/501", at(home_list), NULL) == 0 && fake.requests == 1);
+    CHECK(run("bootstrap", "gui/502", at(home_list), NULL) == 1 && said("not owned") &&
+          fake.requests == 0);
+    CHECK(run("bootstrap", "system", at(home_list), NULL) == 1 && said("not owned by root") &&
+          fake.requests == 0);
+
     /* The user's own list is good at home, and in no directory of the system. */
     CHECK(chown(at("root/System/Library/LaunchAgents/s1.plist"), 501, 20) == 0);
     fake.euid = 501;

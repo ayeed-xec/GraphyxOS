@@ -50,6 +50,9 @@ int environment_set(struct environment *env, const struct alloc *mem, const char
         return E2BIG;
     }
     size = name_length + value_length + 2;
+    if (size - 1 > JOBWIRE_MAX_STRING) {
+        return E2BIG; /* no job of the domain could start with it */
+    }
     index = find(env, name);
     others = env->bytes;
     if (index < env->count) {
@@ -128,6 +131,36 @@ void environment_free(struct environment *env, const struct alloc *mem)
         mem->free(mem->ctx, env->entries);
     }
     memset(env, 0, sizeof(*env));
+}
+
+/* ---- the room in a request ---- */
+
+/* What a definition can have in one string has to fit in one of a request. */
+_Static_assert(MAX_STRING <= JOBWIRE_MAX_STRING, "a string of a definition");
+
+static size_t string_bytes(const char *text)
+{
+    return text != NULL ? strlen(text) + JOBWIRE_STRING_BYTES : 0;
+}
+
+bool environment_leaves_room(const struct definition *def)
+{
+    const char *const single[] = {
+        def->program,    def->working_directory, def->root_directory, def->user_name,
+        def->stdin_path, def->stdout_path,       def->stderr_path,    def->bundle_path,
+    };
+    size_t bytes = 0;
+
+    for (size_t i = 0; i < sizeof(single) / sizeof(single[0]); i++) {
+        bytes += string_bytes(single[i]);
+    }
+    for (size_t i = 0; i < def->nargv; i++) {
+        bytes += string_bytes(def->argv[i]);
+    }
+    for (size_t i = 0; i < def->nenvp; i++) {
+        bytes += string_bytes(def->envp[i]);
+    }
+    return bytes <= JOBWIRE_DEFINITION_BYTES;
 }
 
 /* ---- the environment of a job ---- */

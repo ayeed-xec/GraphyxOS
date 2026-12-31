@@ -36,6 +36,7 @@
 #include "control_wire.h"
 #include "endpoint.h"
 
+#define NO_SPECIAL_PORT (-1)
 #define MACH_TURN_MESSAGES 32
 #define MACH_TURN_CONTROL 16
 #define MACH_MAX_SLOTS ((1u << 20) - 1u)
@@ -555,6 +556,17 @@ kern_return_t bootstrap_handle_check_in(mach_port_t bootstrap, mach_port_t *serv
     return KERN_SUCCESS;
 }
 
+/*
+ * Whether launchd may send the right on. The kernel ends whoever sends an immovable one in a
+ * message, and has no call that says which are. But it refuses one as a special port before
+ * it looks which port is meant, so for a port that does not exist its answer changes nothing.
+ */
+static bool can_send_on(mach_port_name_t right)
+{
+    return task_set_special_port(mach_task_self(), NO_SPECIAL_PORT, (mach_port_t)right) ==
+           KERN_INVALID_ARGUMENT;
+}
+
 kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t service,
                                         service_name_t name, uint64_t flags)
 {
@@ -568,6 +580,10 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     (void)bootstrap;
     if (M.domain == NULL) {
         return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    if (!can_send_on(service_name)) {
+        (void)mach_port_deallocate(mach_task_self(), service_name);
+        return KERN_INVALID_RIGHT;
     }
     token = slot_alloc(TK_REGISTERED);
     if (token == 0) {
@@ -701,6 +717,12 @@ kern_return_t bootstrap_handle_switch_session(mach_port_t bootstrap, mach_port_t
 
 /* --- message send/receive ---------------------------------------------- */
 
+/*
+ * Sends an answer to a port that a client named (ADR-418). The kernel ends a sender that
+ * takes a timer port, or an object of the kernel, for a message queue, and what the client
+ * named is not for launchd to know. MACH64_SEND_ANY says so. mach_msg chooses its flag by
+ * how libdispatch was built, so launchd does not leave the choice to it.
+ */
 static bool send_reply(mach_msg_header_t *reply)
 {
     mach_msg_return_t mr;
@@ -709,8 +731,8 @@ static bool send_reply(mach_msg_header_t *reply)
     unsigned remote_disp;
 
     for (;;) {
-        mr = mach_msg(reply, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply->msgh_size, 0, MACH_PORT_NULL,
-                      0, MACH_PORT_NULL);
+        mr = mach_msg2(reply, MACH64_SEND_MSG | MACH64_SEND_TIMEOUT | MACH64_SEND_ANY, *reply,
+                       reply->msgh_size, 0, MACH_PORT_NULL, 0, 0);
         if (mr == MACH_MSG_SUCCESS) {
             return true;
         }
@@ -779,14 +801,11 @@ static void clear_reply_send_descriptors(mach_msg_header_t *reply)
 
 static void reply_sender_error(mach_msg_header_t *in, int code)
 {
-    unsigned reply_disp = MACH_MSGH_BITS_REMOTE(in->msgh_bits);
-
-    if (in->msgh_remote_port == MACH_PORT_NULL || in->msgh_remote_port == MACH_PORT_DEAD ||
-        reply_disp == MACH_MSG_TYPE_MAKE_SEND || reply_disp == MACH_MSG_TYPE_COPY_SEND) {
+    if (in->msgh_remote_port == MACH_PORT_NULL || in->msgh_remote_port == MACH_PORT_DEAD) {
         return;
     }
     memset(&outbox, 0, sizeof(outbox));
-    outbox.head.msgh_bits = MACH_MSGH_BITS(reply_disp, 0);
+    outbox.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0);
     outbox.head.msgh_remote_port = in->msgh_remote_port;
     outbox.head.msgh_local_port = MACH_PORT_NULL;
     outbox.head.msgh_id = in->msgh_id + 100;
@@ -941,7 +960,8 @@ static void drain_bootstrap(uint32_t token)
         }
         if (mr == MACH_RCV_TOO_LARGE) {
             if (M.log != NULL) {
-                log_message(M.log, LOG_ERROR, "bootstrap: oversized message dropped");
+                log_message_for(M.log, LOG_NOBODY, LOG_ERROR,
+                                "bootstrap: oversized message dropped");
             }
             continue;
         }
@@ -967,6 +987,17 @@ static void drain_bootstrap(uint32_t token)
         cur.pending_check_in = 0;
         cur.pending_send = 0;
 
+        /*
+         * Only a send-once right gets an answer (ADR-418). It comes from whoever receives at
+         * the port; a send right may name anything, an object of the kernel too, and the
+         * answer would be a call of it in launchd's name.
+         */
+        if (in->msgh_remote_port != MACH_PORT_NULL && in->msgh_remote_port != MACH_PORT_DEAD &&
+            MACH_MSGH_BITS_REMOTE(in->msgh_bits) != MACH_MSG_TYPE_MOVE_SEND_ONCE) {
+            mach_msg_destroy(in);
+            cur.active = false;
+            continue;
+        }
         if (in->msgh_id == CONTROL_MESSAGE_ID) {
             controls++;
             if (!take_control(in)) {

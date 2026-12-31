@@ -228,7 +228,21 @@ struct overrides {
         bool enabled;
     } *entries;
     size_t count;
+    const char *problem;
+    int problem_error;
 };
+
+void overrides_break(struct overrides *set, const char *problem, int error)
+{
+    set->problem = problem;
+    set->problem_error = error;
+}
+
+const char *overrides_problem(const struct overrides *set, int *error)
+{
+    *error = set->problem_error;
+    return set->problem;
+}
 
 void overrides_fill(struct overrides *set, const char *label, bool enabled)
 {
@@ -324,7 +338,7 @@ struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
     struct domain *all[] = {&world->system, &world->user, &world->gui, &world->other};
 
     CHECK(rt == &world->rt);
-    return scope < 4 && !all[scope]->ended ? all[scope] : NULL;
+    return scope < 4 ? all[scope] : NULL;
 }
 
 void manage_target_of(const struct domain *domain, struct target *target)

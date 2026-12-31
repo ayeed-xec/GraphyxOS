@@ -29,7 +29,7 @@ xpc="$root/Libraries/libxpc"
 warnings=(-std=gnu11 -Wall -Wextra -Werror -Wshadow)
 sanitize=(-O1 -g -fno-omit-frame-pointer "-fsanitize=address,undefined"
 	-fno-sanitize-recover=undefined)
-core=("$tested/control.c" "$tested/control_wire.c" "$src/endpoint.c" "$src/map.c" "$src/log.c"
+core=("$tested/control.c" "$tested/control_wire.c" "$src/endpoint.c" "$src/map.c" "$src/hash.c" "$src/log.c"
 	"$launchd/fake_platform.c" "$here/fakes.c" "$here/samples.c"
 	"$here/message.c")
 check=("${core[@]}" "$here/check.c" "$here/wire_check.c" "$here/request_check.c"

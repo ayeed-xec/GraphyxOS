@@ -35,6 +35,10 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.damaged.xpc/Contents/MacOS/damaged-service" = "launchd-service"
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.system.xpc/Contents/MacOS/system-service" = "launchd-service"
 
+[entitlements]
+# A reply port that may have a send right, to show that launchd does not answer to one.
+"/bin/launchd-control" = "Tests/images/launchd/control/control.plist"
+
 [directories]
 "/dev"               = "755"
 "/private/etc"       = "755"

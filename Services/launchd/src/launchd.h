@@ -338,6 +338,7 @@ struct service {
     uint64_t run_started_ms;
     uint64_t exit_deadline_ms;
     uint64_t throttle_deadline_ms;
+    uint64_t pause_until_ms; /* after a failed start: no start before it but by hand */
     int last_status;
     int last_signal;
     unsigned runs;
@@ -385,25 +386,48 @@ struct event_arg {
     enum start_reason reason; /* of EV_START; none is a request */
     const char *spawn_step;
     const char *spawn_reason; /* NULL or empty: none */
-    bool retry;
-    bool holds; /* of EV_KEEPALIVE */
+    bool holds;               /* of EV_KEEPALIVE */
 };
 
 /* ---- logging (log.c) ---- */
 
 #define LOG_LINE_MAX 400
-#define LOG_BURST 100u /* lines per level per second */
+/* The owner of what cannot be told any more: a process that is gone, a message cut short. */
+#define LOG_NOBODY ((uid_t) - 2)
+/* In one second: */
+#define LOG_BURST 100u       /* lines of the system, for each level */
+#define LOG_USER_LINES 5u    /* that nobody can take from a user */
+#define LOG_SHARED_LINES 60u /* more for all users, first come first served */
+#define LOG_USERS 8          /* with a place of their own, less one that all others share */
+
+struct log_user {
+    uid_t uid;
+    unsigned count; /* of LOG_USER_LINES */
+    unsigned lost;
+};
 
 struct log {
     const struct platform *platform;
-    uint64_t window_ms[3];
-    unsigned count[3];
-    unsigned suppressed[3];
+    uid_t subject;      /* whose lines those of log_message are */
+    uint64_t window_ms; /* the start of this second; the rest is about it */
+    unsigned count[3];  /* the system's, by level */
+    unsigned lost[3];
+    struct log_user users[LOG_USERS];
+    size_t nusers;
+    unsigned shared; /* of LOG_SHARED_LINES */
 };
 
 void log_init(struct log *log, const struct platform *platform);
+/*
+ * From now on lines are about a job or a request of the user, 0 for the system. Returns
+ * whom they were about, for the caller to put back.
+ */
+uid_t log_about(struct log *log, uid_t uid);
 void log_message(struct log *log, enum log_level level, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
+/* One line about somebody else. */
+void log_message_for(struct log *log, uid_t uid, enum log_level level, const char *format, ...)
+    __attribute__((format(printf, 4, 5)));
 
 /* ---- services ---- */
 

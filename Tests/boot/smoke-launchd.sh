@@ -388,6 +388,11 @@ boot() {
 		'^control: an ordinary user changes its own domains and no others$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
 		'^control: times: launchctl print system [0-9]+ us$' \
+		'^control: an agent gets no more processes than a user may have$' \
+		'^control: a set-up that is killed is a failure$' \
+		'^control: launchd sends nothing to a port that came as a send right$' \
+		'^control: launchd outlives clients that name a semaphore or a timer$' \
+		'^control: a right that cannot be sent on is refused$' \
 		'^control: a domain ends with its agents$' \
 		'^job: stopper calling reboot\(RB_HALT\)$'
 	expect_absent "$log" '^control: .*FAIL'

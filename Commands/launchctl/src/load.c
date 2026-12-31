@@ -194,9 +194,17 @@ static int visit_paths(struct context *c, int count, char **paths, job_visitor v
 
     for (int i = 0; i < count; i++) {
         struct source source = {.path = paths[i]};
+        const struct target *target = work->target;
         size_t found = 0;
-        int status = files_visit(c, &source, visit, work, &found);
+        int status;
 
+        if (c->euid == 0 && target != NULL &&
+            (target->kind == DOMAIN_USER || target->kind == DOMAIN_GUI)) {
+            /* What the user may load into the domain root may load there for them. */
+            source.for_user = true;
+            source.user = target->uid;
+        }
+        status = files_visit(c, &source, visit, work, &found);
         if (status == 0 && found == 0) {
             output(c->err, TEXT_NOTHING_FOUND, paths[i]);
             status = STATUS_FAILED;

@@ -41,7 +41,7 @@ struct service_waiter {
 /* A domain that is ending is not found. */
 struct domain *manage_find_domain(struct runtime *rt, const struct target *target);
 struct service *manage_find_service(struct runtime *rt, const struct target *target);
-/* The domain whose bootstrap port has the scope: what a short target means. */
+/* The domain whose bootstrap port has the scope, one that is ending too. */
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope);
 void manage_target_of(const struct domain *domain, struct target *target);
 struct domain *manage_parent(struct runtime *rt, const struct domain *domain);

@@ -10,6 +10,9 @@
  */
 
 #include "launchd.h"
+
+#include "environment.h"
+#include "hash.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -35,7 +38,7 @@ void domain_init_system(struct domain *domain)
 
 struct service *domain_find(struct domain *domain, const char *label)
 {
-    struct map_node *node = map_first(&domain->labels, map_hash_string(0, label));
+    struct map_node *node = map_first(&domain->labels, hash_string(0, label));
 
     while (node != NULL) {
         struct service *s = MAP_ENTRY(node, struct service, by_label);
@@ -61,7 +64,7 @@ void domain_add(struct domain *domain, const struct alloc *mem, struct service *
     domain->last = service;
     service->domain = domain;
     domain->count++;
-    map_insert(&domain->labels, mem, &service->by_label, map_hash_string(0, service->def.label));
+    map_insert(&domain->labels, mem, &service->by_label, hash_string(0, service->def.label));
 }
 
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service)
@@ -213,6 +216,11 @@ int domain_load_plist(const struct platform *platform, struct log *log, struct d
     if (error != 0) {
         *why = "the property list describes no job that can run";
         return error;
+    }
+    if (!environment_leaves_room(&def)) {
+        *why = "the job is too large to start";
+        definition_free(&mem, &def);
+        return ENOSPC;
     }
     if (domain_find(domain, def.label) != NULL) {
         *why = "label already loaded";
