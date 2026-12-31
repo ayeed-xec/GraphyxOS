@@ -65,7 +65,7 @@ static int gcm_init(const struct ccmode_gcm *mode, void *vctx, size_t key_len, c
      * ctx->flags, so the error path has to write it. */
     memset(ctx, 0, sizeof(*ctx));
     if (key_len != 16 && key_len != 24 && key_len != 32) {
-        return -1;
+        return CCERR_PARAMETER;
     }
 
     ccaes_expand_key(&ctx->key, key_len, key);
@@ -82,7 +82,10 @@ int ccgcm_set_iv_legacy(const struct ccmode_gcm *mode, void *vctx, size_t iv_len
     struct ccgcm_ctx *ctx = (struct ccgcm_ctx *)vctx;
 
     (void)mode;
-    if (!(ctx->flags & CCGCM_KEY_SET) || (iv == NULL && iv_len != 0)) {
+    if (!(ctx->flags & CCGCM_KEY_SET)) {
+        return CCERR_CALL_SEQUENCE;
+    }
+    if (iv == NULL && iv_len != 0) {
         return CCERR_PARAMETER;
     }
 
@@ -141,10 +144,10 @@ static int gcm_aad(const struct ccmode_gcm *mode, void *vctx, size_t aad_len, co
 
     (void)mode;
     if (!(ctx->flags & CCGCM_IV_SET) || (ctx->flags & CCGCM_AAD_DONE)) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
     if (aad_len != 0 && aad == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
 
     while (aad_len != 0) {
@@ -372,13 +375,13 @@ static int gcm_crypt(void *vctx, size_t nbytes, const void *in, void *out, int d
     size_t i = 0;
 
     if (!(ctx->flags & CCGCM_IV_SET)) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
     if (nbytes != 0 && (in == NULL || out == NULL)) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     if ((uint64_t)nbytes > GCM_MAX_TEXT_BYTES - (ctx->text_bits >> 3)) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     gcm_flush_aad(ctx);
 
@@ -494,7 +497,7 @@ static int gcm_reset(const struct ccmode_gcm *mode, void *vctx)
 
     (void)mode;
     if (!(ctx->flags & CCGCM_KEY_SET)) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
     /* H and the AES key schedule belong to the key; the IV, AAD and text
        state belong to the message, and a new message starts without them.
@@ -524,7 +527,7 @@ static int gcm_tag(const struct ccmode_gcm *mode, void *vctx,
     unsigned char mask[CCGHASH_BLOCK_SIZE];
 
     if (!(ctx->flags & CCGCM_IV_SET)) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
 
     gcm_flush_aad(ctx);
@@ -551,9 +554,14 @@ static int gcm_tag(const struct ccmode_gcm *mode, void *vctx,
 static int gcm_encrypt_finalize(const struct ccmode_gcm *mode, void *ctx, size_t tag_len, void *tag)
 {
     unsigned char full[CCGCM_TAG_SIZE];
+    int status;
 
-    if (tag_len > sizeof(full) || (tag_len != 0 && tag == NULL) || gcm_tag(mode, ctx, full) != 0) {
+    if (tag_len > sizeof(full) || (tag_len != 0 && tag == NULL)) {
         return CCERR_PARAMETER;
+    }
+    status = gcm_tag(mode, ctx, full);
+    if (status != CCERR_OK) {
+        return status;
     }
     if (tag_len != 0) {
         memcpy(tag, full, tag_len);
@@ -567,9 +575,14 @@ static int gcm_decrypt_finalize(const struct ccmode_gcm *mode, void *ctx, size_t
 {
     unsigned char full[CCGCM_TAG_SIZE];
     int differ;
+    int status;
 
-    if (tag_len == 0 || tag_len > sizeof(full) || tag == NULL || gcm_tag(mode, ctx, full) != 0) {
+    if (tag_len == 0 || tag_len > sizeof(full) || tag == NULL) {
         return CCERR_PARAMETER;
+    }
+    status = gcm_tag(mode, ctx, full);
+    if (status != CCERR_OK) {
+        return status;
     }
     differ = cc_cmp_safe(tag_len, full, tag);
     memcpy(tag, full, tag_len);
