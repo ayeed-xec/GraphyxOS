@@ -59,6 +59,7 @@ void domain_add(struct domain *domain, const struct alloc *mem, struct service *
         domain->services = service;
     }
     domain->last = service;
+    service->domain = domain;
     domain->count++;
     map_insert(&domain->labels, mem, &service->by_label, map_hash_string(0, service->def.label));
 }

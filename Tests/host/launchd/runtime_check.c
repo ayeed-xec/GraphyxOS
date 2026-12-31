@@ -157,14 +157,17 @@ static void test_spawn_request(void)
                        "<integer>64</integer></dict>"
                        "<key>EnvironmentVariables</key><dict>"
                        "<key>FOO</key><string>bar</string>"
+                       "<key>XPC_SERVICE_NAME</key><string>other</string>"
                        "<key>PATH</key><string>/custom</string></dict>"
                        "</dict></plist>";
-    static const char *base_env[] = {"HOME=/root", "PATH=/old", "X=1", NULL};
+    static const char *base_env[] = {"HOME=/root", "PATH=/old", "X=1", "XPC_SERVICE_NAME=base",
+                                     NULL};
     static const char *base_nopath[] = {"HOME=/root", NULL};
     size_t i;
     bool saw_home = false, saw_x = false, saw_foo = false;
     bool saw_custom = false, saw_old = false;
     int path_count = 0;
+    int name_count = 0;
 
     fake_platform_init(&f);
     fake_add_user(&f, "daemon", 1, 1);
@@ -180,7 +183,7 @@ static void test_spawn_request(void)
     for (i = 0; i < sizeof(base_env) / sizeof(base_env[0]) - 1; i++) {
         f.env_base[i] = base_env[i];
     }
-    f.env_base[3] = NULL;
+    f.env_base[i] = NULL;
     CHECK_INT(spawn_request_build(&f.p, &def, &req), 0);
     CHECK(strcmp(req.program, "/bin/req") == 0);
     CHECK(req.argv[0] != NULL && strcmp(req.argv[0], "/bin/req") == 0);
@@ -211,7 +214,13 @@ static void test_spawn_request(void)
             saw_old = true;
         if (strncmp(req.envp[i], "PATH=", 5) == 0)
             path_count++;
+        if (strncmp(req.envp[i], "XPC_SERVICE_NAME=", 17) == 0) {
+            CHECK_INT(strcmp(req.envp[i] + 17, "com.test.req"), 0);
+            name_count++;
+        }
     }
+    CHECK_INT(name_count, 1);
+    CHECK(!req.groups_set && req.bundle_path == NULL && req.client_token == NULL);
     CHECK(saw_home && saw_x && saw_foo && saw_custom);
     CHECK(!saw_old);
     CHECK_INT(path_count, 1);
@@ -764,6 +773,36 @@ static void test_budget_does_not_block(void)
     fake_platform_free(&f);
 }
 
+/* A message that comes while launchd stops its jobs starts none. */
+static void test_no_start_in_shutdown(void)
+{
+    static const char plist[] = "<plist><dict><key>Label</key><string>com.test.late</string>"
+                                "<key>Program</key><string>/bin/late</string>"
+                                "<key>MachServices</key><dict><key>com.test.late</key><true/>"
+                                "</dict></dict></plist>";
+    static const char *const paths[] = {"/System/Library/LaunchDaemons"};
+    static struct fake_platform f;
+    struct runtime rt;
+
+    fake_platform_init(&f);
+    add_job(&f, dir_system, "late.plist", plist);
+    add_job(&f, dir_system, "a.plist", plist_a);
+    CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+    CHECK_INT(runtime_load(&rt), 2);
+    CHECK_INT(f.spawn_calls, 1);
+    fake_add_signal(&f, SIGTERM);
+    runtime_turn(&rt, 0);
+    fake_send_message(&f, fake_port_find(&f, "com.test.late"));
+    runtime_turn(&rt, 0);
+    CHECK_INT(f.spawn_calls, 1);
+    fake_exit_child(&f, fake_last_child(&f), 0);
+    runtime_run(&rt, 0);
+    CHECK_INT(rt.services_by_pid.count, 0);
+    runtime_free(&rt);
+    CHECK_INT(f.live, 0);
+    fake_platform_free(&f);
+}
+
 /* A Mach service that dies before check-in must not spin on its queued message. */
 static void test_early_death_is_throttled(void)
 {
@@ -822,4 +861,5 @@ void run_runtime_tests(void)
     test_bootstrap_port_created();
     test_budget_does_not_block();
     test_early_death_is_throttled();
+    test_no_start_in_shutdown();
 }

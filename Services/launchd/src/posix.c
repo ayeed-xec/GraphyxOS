@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <libproc.h>
 #include <mach/mach.h>
 #include <mach/task_special_ports.h>
 #include <pwd.h>
@@ -36,6 +37,7 @@
 #include <string.h>
 #include <sys/coalition.h>
 #include <sys/event.h>
+#include <sys/proc_info_private.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -67,12 +69,13 @@ extern char **environ;
 
 struct posix_state {
     int kq;
+    int client_kq; /* process events of clients; readable in kq while it has one */
     int console_fd;
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
 };
 
-static struct posix_state state = {-1, -1, {0}, 0};
+static struct posix_state state = {-1, -1, -1, {0}, 0};
 
 static void channel_event(const struct kevent *ev);
 
@@ -410,9 +413,22 @@ static int posix_stdio_init(void)
     return 0;
 }
 
+static void close_kqueues(void)
+{
+    int saved = errno;
+
+    if (state.client_kq >= 0) {
+        (void)close(state.client_kq);
+    }
+    (void)close(state.kq);
+    state.client_kq = -1;
+    state.kq = -1;
+    errno = saved;
+}
+
 static int posix_init(void)
 {
-    struct kevent ev[4];
+    struct kevent ev[5];
     static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
@@ -423,20 +439,17 @@ static int posix_init(void)
     if (state.kq < 0) {
         return -1;
     }
+    state.client_kq = kqueue();
+    if (state.client_kq < 0) {
+        close_kqueues();
+        return -1;
+    }
     for (i = 0; i < 4; i++) {
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
-    if (kevent(state.kq, ev, 4, NULL, 0, NULL) != 0) {
-        int saved = errno;
-
-        close(state.kq);
-        state.kq = -1;
-        errno = saved;
-        return -1;
-    }
-    if (mach_init(state.kq) != 0) {
-        close(state.kq);
-        state.kq = -1;
+    EV_SET(&ev[4], (uintptr_t)state.client_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    if (kevent(state.kq, ev, 5, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
+        close_kqueues();
         return -1;
     }
     return 0;
@@ -473,6 +486,9 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
             if (sig == SIGCHLD) {
                 *woken |= WAKE_CHILD;
             }
+        }
+        else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.client_kq) {
+            *woken |= WAKE_CLIENT;
         }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
             channel_event(&ev[i]);
@@ -846,6 +862,14 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     spec.gid = (uint32_t)req->gid;
     spec.init_groups = req->init_groups;
     spec.user_name = req->user_name;
+    spec.groups_set = req->groups_set;
+    spec.groups = req->groups;
+    spec.ngroups = req->ngroups;
+    spec.bundle_path = req->bundle_path;
+    spec.service_name = req->service_name;
+    if (req->client_token != NULL) {
+        memcpy(spec.client_token, req->client_token, sizeof(spec.client_token));
+    }
     spec.stdin_path = req->stdin_path;
     spec.stdout_path = req->stdout_path;
     spec.stderr_path = req->stderr_path;
@@ -990,6 +1014,90 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     return 0;
 }
 
+/*
+ * The supplementary groups of the process that has the pid now. The kernel puts
+ * them in the credential of the process's entry in the process table.
+ */
+static int read_groups(struct client *client)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, client->pid};
+    struct kinfo_proc info;
+    size_t size = sizeof(info);
+    int count;
+
+    if (sysctl(mib, 4, &info, &size, NULL, 0) != 0) {
+        return errno;
+    }
+    if (size < sizeof(info)) {
+        return ESRCH;
+    }
+    count = info.kp_eproc.e_ucred.cr_ngroups;
+    if (count < 0 || count > CLIENT_GROUPS_MAX) {
+        return EINVAL;
+    }
+    memcpy(client->groups, info.kp_eproc.e_ucred.cr_groups, (size_t)count * sizeof(gid_t));
+    client->ngroups = (size_t)count;
+    return 0;
+}
+
+static bool has_version(pid_t pid, uint32_t version)
+{
+    struct proc_uniqidentifierinfo info;
+
+    return proc_pidinfo(pid, PROC_PIDUNIQIDENTIFIERINFO, 0, &info, sizeof(info)) ==
+               (int)sizeof(info) &&
+           (uint32_t)info.p_idversion == version;
+}
+
+static void posix_client_unwatch(void *ctx, pid_t pid)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, (uintptr_t)pid, EVFILT_PROC, EV_DELETE, 0, 0, NULL);
+    /* ENOENT when the client's end was already taken from the queue. */
+    (void)kevent(state.client_kq, &ev, 1, NULL, 0, NULL);
+}
+
+/*
+ * The version is compared last. The client had it when it sent its request, and
+ * no process ever gets the version of another, so when it still has it the
+ * groups are its own and its end comes after the watch was set. Adding a watch
+ * that is there already keeps it, so nothing that can fail for want of memory
+ * takes away the watch of a client that has one.
+ */
+static int posix_client_watch(void *ctx, struct client *client)
+{
+    struct kevent ev;
+    int error = read_groups(client);
+
+    if (error == 0) {
+        EV_SET(&ev, (uintptr_t)client->pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT,
+               NOTE_EXIT | NOTE_EXEC, 0, NULL);
+        if (kevent(state.client_kq, &ev, 1, NULL, 0, NULL) != 0) {
+            error = errno;
+        }
+    }
+    if (error == ESRCH || (error == 0 && !has_version(client->pid, client->pid_version))) {
+        posix_client_unwatch(ctx, client->pid);
+        return ESRCH;
+    }
+    return error;
+}
+
+static int posix_next_client_end(void *ctx, pid_t *pid)
+{
+    static const struct timespec now = {0, 0};
+    struct kevent ev;
+
+    (void)ctx;
+    if (kevent(state.client_kq, NULL, 0, &ev, 1, &now) <= 0) {
+        return 0;
+    }
+    *pid = (pid_t)ev.ident;
+    return 1;
+}
+
 static int posix_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
 {
     enum jobwire_step failed_step = JOBWIRE_STEP_REQUEST;
@@ -1123,6 +1231,9 @@ static struct platform platform = {
     .bootstrap_port_service_name = mach_port_service_name,
     .next_bootstrap_event = mach_next_bootstrap_event,
     .bootstrap_attach = mach_set_domain,
+    .client_watch = posix_client_watch,
+    .client_unwatch = posix_client_unwatch,
+    .next_client_end = posix_next_client_end,
     .bootstrap_set_log = mach_set_log,
     .exit = posix_exit,
     .environ = posix_environ,

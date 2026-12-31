@@ -5,5 +5,6 @@
 #define _bootstrap_protocol_types_
 
 typedef char service_name_t[128];
+typedef char bundle_path_t[1024];
 
 #endif

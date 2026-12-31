@@ -288,6 +288,8 @@ struct service {
     pid_t pgid;
     pid_t dead_pgid; /* group to kill after the job exited (ACT_KILL_GROUP) */
     uint64_t last_start_ms;
+    uint64_t burst_start_ms; /* the first of burst_starts, with def.start_burst over 1 */
+    unsigned burst_starts;
     uint64_t last_exit_ms;
     uint64_t run_started_ms;
     uint64_t exit_deadline_ms;

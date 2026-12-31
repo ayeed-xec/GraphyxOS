@@ -22,6 +22,7 @@
 #define FAKE_MAX_ENV 16
 #define FAKE_MAX_PORTS 2048
 #define FAKE_MAX_EVENTS 256
+#define FAKE_MAX_CLIENTS 4096 /* pids that are equal modulo this never run together */
 
 enum fake_port_kind {
     FAKE_PORT_SERVICE,
@@ -46,6 +47,7 @@ struct fake_port {
     bool armed_dead_name;
     uint32_t notify; /* SERVICE/REGISTERED root -> NOTIFY slot index + 1 */
     uint32_t gen;
+    uint32_t next_free; /* index + 1 */
 };
 
 struct fake_event {
@@ -77,6 +79,20 @@ struct fake_child {
     int status;
     bool exited;
     bool reaped;
+    bool terminated;        /* got SIGTERM */
+    bool killed;            /* got SIGKILL */
+    const char *setup_step; /* xpcproxy reported a failure with setup_error */
+    int setup_error;
+};
+
+/* A process that is a client, and launchd's watch on its pid. */
+struct fake_client {
+    pid_t pid; /* 0 when no such process runs */
+    uint32_t version;
+    gid_t groups[CLIENT_GROUPS_MAX];
+    size_t ngroups;
+    bool watched;
+    uint32_t watched_version; /* the process the watch is on */
 };
 
 struct fake_kill {
@@ -122,6 +138,7 @@ struct fake_platform {
     struct fake_child children[FAKE_MAX_CHILDREN];
     size_t nchildren;
     pid_t next_pid;
+    pid_t last_pid;
     int spawn_error;
     int channel_limit;
     int channels_open;
@@ -153,6 +170,12 @@ struct fake_platform {
     bool last_new_session;
     bool last_new_pgroup;
     enum process_type last_proc_type;
+    char last_bundle_path[BUNDLE_PATH_MAX];
+    char last_service_name[LABEL_MAX];
+    uint32_t last_client_token[8];
+    bool last_groups_set;
+    gid_t last_groups[CLIENT_GROUPS_MAX];
+    size_t last_ngroups;
 
     struct fake_kill kills[FAKE_MAX_KILLS];
     size_t nkills;
@@ -176,9 +199,21 @@ struct fake_platform {
     int exit_calls;
     int exit_status;
 
-    struct fake_port ports[FAKE_MAX_PORTS];
+    struct fake_port few_ports[FAKE_MAX_PORTS];
+    struct fake_port *ports; /* few_ports, or what fake_more_ports allocated */
+    size_t ports_cap;
+    size_t nports;       /* slots used at least once */
+    uint32_t free_ports; /* index + 1 of the first unused slot below nports */
+    long fail_port_at;   /* the port creation that fails, counted down */
     struct fake_event events[FAKE_MAX_EVENTS];
     size_t nevents;
+
+    struct fake_client clients[FAKE_MAX_CLIENTS];
+    pid_t client_ends[FAKE_MAX_CLIENTS]; /* a ring */
+    size_t client_ends_head;
+    size_t nclient_ends;
+    size_t nwatches;
+    int watch_error; /* the next watch fails with it */
 };
 
 void fake_platform_init(struct fake_platform *f);
@@ -194,6 +229,9 @@ void fake_add_signal(struct fake_platform *f, int sig);
 void fake_add_user(struct fake_platform *f, const char *name, uid_t uid, gid_t gid);
 void fake_add_group(struct fake_platform *f, const char *name, gid_t gid);
 void fake_exit_child(struct fake_platform *f, pid_t pid, int status);
+/* The child is xpcproxy, which reports that a step failed and exits. */
+void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error);
+struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid);
 pid_t fake_last_child(struct fake_platform *f);
 size_t fake_log_count_with(const struct fake_platform *f, const char *needle);
 size_t fake_kill_count(const struct fake_platform *f, int sig, bool group);
@@ -217,6 +255,14 @@ uint32_t fake_port_messages(const struct fake_platform *f, bootstrap_port_t port
 size_t fake_event_count(const struct fake_platform *f);
 uint32_t fake_port_ext_sends(const struct fake_platform *f, bootstrap_port_t port);
 bool fake_port_is_moved(const struct fake_platform *f, bootstrap_port_t port);
+/* Room for count ports instead of FAKE_MAX_PORTS; before the first one is made. */
+void fake_more_ports(struct fake_platform *f, size_t count);
+
+/* A process starts, or the one with the pid calls exec, with this version. */
+void fake_client_start(struct fake_platform *f, pid_t pid, uint32_t version);
+void fake_client_exec(struct fake_platform *f, pid_t pid, uint32_t version);
+void fake_client_exit(struct fake_platform *f, pid_t pid);
+
 void fake_clear_events(struct fake_platform *f);
 void fake_take_messages(struct fake_platform *f, bootstrap_port_t port, uint32_t count);
 

@@ -11,6 +11,7 @@
 #include "endpoint.h"
 #include "launchd.h"
 #include "platform.h"
+#include "process.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -79,7 +80,12 @@ static void free_service(struct runtime *rt, struct service *svc)
             endpoint_remove_owner(rt->endpoints, svc->id);
         }
     }
-    domain_remove(&rt->system, &rt->mem, svc);
+    if (process_owns(svc)) {
+        process_remove_service(rt, svc);
+    }
+    else {
+        domain_remove(svc->domain, &rt->mem, svc);
+    }
 }
 
 static struct service *find_pid(struct runtime *rt, pid_t pid)
@@ -123,6 +129,9 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
         a.error = error;
         (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
+    }
+    if (process_owns(svc)) {
+        process_spawn_request(svc, &req);
     }
     error = rt->platform->spawn_job(rt->platform->ctx, &req, &pid);
     spawn_request_free(&rt->mem, &req);
@@ -182,6 +191,10 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
     if ((actions & ACT_FREE) != 0) {
         free_service(rt, svc);
         return actions;
+    }
+    if (event == EV_SPAWN_FAIL && svc->refused) {
+        /* Final: the clients' send rights die with the names. */
+        endpoint_remove_owner(rt->endpoints, svc->id);
     }
     sync_service(rt, svc);
     return actions;
@@ -264,6 +277,7 @@ static void stop_all(struct runtime *rt, uint64_t now_ms)
 {
     struct service *s = rt->system.services;
 
+    process_close_all(rt, now_ms);
     while (s != NULL) {
         struct service *next = s->next;
 
@@ -308,17 +322,10 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
     }
 }
 
+/* Whether a job of any domain has a process, or waits for one. */
 static bool any_active(const struct runtime *rt)
 {
-    const struct service *s;
-
-    for (s = rt->system.services; s != NULL; s = s->next) {
-        if (s->state == STATE_WAITING || s->state == STATE_SPAWNING || s->state == STATE_RUNNING ||
-            s->state == STATE_EXITING) {
-            return true;
-        }
-    }
-    return false;
+    return rt->services_by_pid.count != 0 || rt->deferred != NULL;
 }
 
 int runtime_init(struct runtime *rt, const struct platform *platform, const char *const *load_paths,
@@ -354,6 +361,7 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     if (platform->bootstrap_attach != NULL) {
         platform->bootstrap_attach(platform->ctx, rt->endpoints);
     }
+    process_attach(rt);
     {
         int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
                                      "com.apple.xpc.launchd.domain.system", false, false);
@@ -370,8 +378,27 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
     return 0;
 }
 
+static void free_private_services(struct runtime *rt)
+{
+    for (size_t i = 0; i < process_map_buckets(&rt->services_by_id); i++) {
+        struct map_node *node = process_map_bucket(&rt->services_by_id, i);
+
+        while (node != NULL) {
+            struct service *svc = MAP_ENTRY(node, struct service, by_id);
+
+            node = node->next;
+            if (process_owns(svc)) {
+                free_service(rt, svc);
+            }
+        }
+    }
+}
+
 void runtime_free(struct runtime *rt)
 {
+    free_private_services(rt);
+    map_free(&rt->clients, &rt->mem);
+    map_free(&rt->private_counts, &rt->mem);
     domain_free(&rt->mem, &rt->system);
     map_free(&rt->services_by_id, &rt->mem);
     map_free(&rt->services_by_pid, &rt->mem);
@@ -502,7 +529,7 @@ static bool drain_endpoint_actions(struct runtime *rt, uint64_t now_ms)
             return false;
         }
         svc = find_service_by_id(rt, act.owner_id);
-        if (svc == NULL) {
+        if (svc == NULL || rt->shutting_down) {
             continue;
         }
         memset(&a, 0, sizeof(a));
@@ -554,9 +581,11 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     uint64_t deadline;
     uint32_t woken = 0;
     int wait_ms = timeout_ms;
+    bool more_ends;
     bool more;
 
     handle_signals(rt, now_ms);
+    more_ends = rt->clients.count != 0 && process_client_ends(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
@@ -584,14 +613,18 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && rt->deferred != NULL) {
         wait_ms = DEFERRED_RETRY_MS;
     }
-    if (more) {
+    if (more || more_ends) {
         wait_ms = 0;
     }
-    p->wait_events(p->ctx, WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE,
+    p->wait_events(p->ctx,
+                   WAKE_SIGNAL | WAKE_CHILD | WAKE_TIMER | WAKE_SOCKET | WAKE_MESSAGE | WAKE_CLIENT,
                    wait_ms, &woken);
     now_ms = p->clock_monotonic_ms(p->ctx);
     if ((woken & WAKE_SIGNAL) != 0) {
         handle_signals(rt, now_ms);
+    }
+    if ((woken & WAKE_CLIENT) != 0) {
+        (void)process_client_ends(rt, now_ms);
     }
     if ((woken & WAKE_CHILD) != 0) {
         reap_children(rt, now_ms);

@@ -12,6 +12,7 @@
 #include "platform.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <string.h>
 
 static const char *state_names[] = {
@@ -104,6 +105,7 @@ void definition_free(const struct alloc *mem, struct definition *def)
     mem->free(mem->ctx, def->stdout_path);
     mem->free(mem->ctx, def->stderr_path);
     mem->free(mem->ctx, def->mach_services);
+    mem->free(mem->ctx, def->bundle_path);
     memset(def, 0, sizeof(*def));
 }
 
@@ -717,7 +719,7 @@ void service_init(struct service *service, struct definition *def)
 
 static bool disabled_now(const struct service *svc)
 {
-    return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override;
+    return svc->def.disabled || svc->disabled_flag || svc->disabled_by_override || svc->refused;
 }
 
 static bool wanted(const struct service *svc)
@@ -747,6 +749,31 @@ static uint32_t settle_idle(struct service *svc)
     return ACT_CANCEL_TIMERS;
 }
 
+/*
+ * When the job may start again. One with a burst counts its starts since the
+ * first of them: they are free until the burst is used up, and the next one
+ * waits until ThrottleInterval has passed since that first one.
+ */
+static uint64_t next_start_ms(const struct service *svc)
+{
+    if (svc->def.start_burst <= 1) {
+        return svc->last_start_ms + svc->def.throttle_ms;
+    }
+    return svc->burst_starts < svc->def.start_burst ? 0
+                                                    : svc->burst_start_ms + svc->def.throttle_ms;
+}
+
+static void count_start(struct service *svc, uint64_t now_ms)
+{
+    if (!svc->started || now_ms >= svc->burst_start_ms + svc->def.throttle_ms) {
+        svc->burst_start_ms = now_ms;
+        svc->burst_starts = 0;
+    }
+    if (svc->burst_starts < UINT_MAX) {
+        svc->burst_starts++;
+    }
+}
+
 static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct log *log)
 {
     uint64_t deadline;
@@ -757,7 +784,7 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
     if (!wanted(svc)) {
         return settle_idle(svc);
     }
-    deadline = svc->last_start_ms + svc->def.throttle_ms;
+    deadline = next_start_ms(svc);
     if (!svc->started || now_ms >= deadline) {
         return enter_waiting(svc, log);
     }
@@ -772,6 +799,7 @@ static uint32_t start_or_throttle(struct service *svc, uint64_t now_ms, struct l
 static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bool remove_after,
                              struct log *log)
 {
+    count_start(svc, now_ms);
     svc->pid = pid;
     svc->pgid = pid;
     svc->started = true;
@@ -808,6 +836,12 @@ static uint32_t handle_spawn_ok(struct service *svc, const struct event_arg *arg
     return ACT_NONE;
 }
 
+/* What may be there again the next time; every other error of a bundle is an answer. */
+static bool is_shortage(int error)
+{
+    return error == ENOMEM || error == EAGAIN || error == EMFILE || error == ENFILE;
+}
+
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool async = svc->state == STATE_RUNNING || svc->state == STATE_EXITING;
@@ -823,6 +857,9 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     }
     else {
         log_message(log, LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);
+    }
+    if (svc->def.bundle_path != NULL && arg->spawn_step != NULL && !is_shortage(arg->error)) {
+        svc->refused = true;
     }
     if (async) {
         bool remove = was_exiting && svc->remove_requested;
@@ -854,6 +891,8 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
         svc->throttle_deadline_ms = deadline;
         svc->started = true;
         svc->last_start_ms = arg->now_ms;
+        svc->burst_start_ms = arg->now_ms;
+        svc->burst_starts = svc->def.start_burst;
         svc->ignore_logged = false;
         return ACT_ARM_THROTTLE | ACT_CANCEL_TIMERS;
     }
@@ -1144,7 +1183,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
         return ACT_NONE;
     }
     case EV_JOB_ENABLE:
-        if (svc->state == STATE_DISABLED) {
+        if (svc->state == STATE_DISABLED && !svc->refused) {
             svc->disabled_flag = false;
             svc->disabled_by_override = false;
             svc->def.disabled = false;

@@ -702,6 +702,114 @@ static void test_demand_rules(void)
     fake_platform_free(&f);
 }
 
+/*
+ * Starts that end 100 ms later, wanted again at once by a message, until one is
+ * throttled: how many there were before it.
+ */
+static unsigned starts_until_throttled(unsigned burst, struct service *svc, struct log *log,
+                                       struct event_arg *arg)
+{
+    unsigned starts = 0;
+
+    while (starts < 100) {
+        if ((service_event(svc, EV_MESSAGE, arg, log) & ACT_SPAWN) == 0) {
+            break;
+        }
+        arg->pid = 500;
+        (void)service_event(svc, EV_SPAWN_OK, arg, log);
+        arg->now_ms += 100;
+        arg->signal = 11;
+        (void)service_event(svc, EV_EXIT, arg, log);
+        CHECK(svc->state == STATE_LOADED);
+        starts++;
+    }
+    CHECK(svc->state == STATE_THROTTLED);
+    CHECK_INT(svc->throttle_deadline_ms, arg->now_ms - 100ull * burst + svc->def.throttle_ms);
+    return starts;
+}
+
+/* start_burst (ADR-260): so many starts in one ThrottleInterval. */
+static void test_start_burst(void)
+{
+    static const unsigned bursts[] = {0, 1, 2, 5};
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct service svc;
+    struct event_arg arg;
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    for (size_t i = 0; i < sizeof(bursts) / sizeof(bursts[0]); i++) {
+        unsigned want = bursts[i] > 1 ? bursts[i] : 1;
+
+        base_def(&def);
+        def.start_burst = bursts[i];
+        setup_state(&svc, &def, STATE_LOADED, 0);
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = 1000;
+        for (int round = 0; round < 3; round++) {
+            CHECK_INT(starts_until_throttled(want, &svc, &log, &arg), want);
+            /* The interval is over; the burst is whole again after this start. */
+            arg.now_ms = svc.throttle_deadline_ms;
+            CHECK((service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log) & ACT_SPAWN) != 0);
+            (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
+            (void)service_event(&svc, EV_EXIT, &arg, &log);
+            arg.now_ms += 20000;
+        }
+
+        /* A spawn that failed waits for a whole interval, burst or not. */
+        CHECK((service_event(&svc, EV_MESSAGE, &arg, &log) & ACT_SPAWN) != 0);
+        arg.error = 12;
+        CHECK((service_event(&svc, EV_SPAWN_FAIL, &arg, &log) & ACT_ARM_THROTTLE) != 0);
+        CHECK_INT(svc.throttle_deadline_ms, arg.now_ms + svc.def.throttle_ms);
+        arg.now_ms += 100;
+        (void)service_event(&svc, EV_JOB_DISABLE, &arg, &log);
+        CHECK((service_event(&svc, EV_JOB_ENABLE, &arg, &log) & ACT_SPAWN) == 0);
+        CHECK(svc.state == STATE_THROTTLED);
+        CHECK_INT(svc.throttle_deadline_ms, arg.now_ms - 100 + svc.def.throttle_ms);
+    }
+    fake_platform_free(&f);
+}
+
+/* A setup failure ends an XPC service for good; no other job. */
+static void test_refused(void)
+{
+    static const int errors[] = {1, 2, 12, 11, 24, 23};
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct service svc;
+    struct event_arg arg;
+    char path[] = "/a.xpc";
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    for (size_t i = 0; i < 2 * sizeof(errors) / sizeof(errors[0]); i++) {
+        bool bundle = i % 2 == 0;
+        bool refused = bundle && i / 2 < 2;
+
+        base_def(&def);
+        def.bundle_path = bundle ? path : NULL;
+        setup_state(&svc, &def, STATE_RUNNING, 1000);
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = 30000;
+        arg.spawn_step = "exec";
+        arg.error = errors[i / 2];
+        svc.pending_start = true;
+        (void)service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
+        CHECK(svc.refused == refused);
+        CHECK(svc.state == (refused ? STATE_DISABLED : STATE_THROTTLED));
+        if (refused) {
+            (void)service_event(&svc, EV_JOB_ENABLE, &arg, &log);
+            CHECK_INT(service_event(&svc, EV_MESSAGE, &arg, &log), ACT_NONE);
+            CHECK_INT(service_event(&svc, EV_START, &arg, &log), ACT_NONE);
+            CHECK((service_event(&svc, EV_REMOVE, &arg, &log) & ACT_FREE) != 0);
+        }
+    }
+    fake_platform_free(&f);
+}
+
 void run_state_tests(void)
 {
     test_matrix();
@@ -709,4 +817,6 @@ void run_state_tests(void)
     test_stop_exit_remove();
     test_ignore_once();
     test_demand_rules();
+    test_start_burst();
+    test_refused();
 }

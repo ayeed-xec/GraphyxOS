@@ -122,6 +122,7 @@ static struct {
     bool kernel;
     pid_t pid;
     uid_t euid;
+    uint32_t token[8];
     bootstrap_port_t pending_check_in;
     bootstrap_port_t pending_send;
 } cur;
@@ -465,6 +466,7 @@ static int fill_request(struct endpoint_request *req, enum endpoint_routine rout
     req->pid = cur.pid;
     req->euid = cur.euid;
     req->kernel = cur.kernel;
+    memcpy(req->token, cur.token, sizeof(req->token));
     req->name = name;
     req->flags = flags;
     req->has_port = has_port;
@@ -474,6 +476,33 @@ static int fill_request(struct endpoint_request *req, enum endpoint_routine rout
     req->out_key = out_key;
     req->in_value = in_value;
     return 0;
+}
+
+/* Asks for a send right, and hands it to the reply that is sent next. */
+static kern_return_t request_send_right(const struct endpoint_request *req, mach_port_t *service)
+{
+    struct endpoint_reply rep;
+    struct slot *s;
+    int error;
+
+    if (M.domain == NULL) {
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    error = endpoint_request(M.domain, req, &rep);
+    if (error != 0) {
+        return (kern_return_t)error;
+    }
+    if (rep.kind != ENDPOINT_REPLY_SEND) {
+        return KERN_FAILURE;
+    }
+    s = slot_get(rep.port);
+    if (s == NULL || s->name == MACH_PORT_NULL) {
+        mach_port_release_send(NULL, rep.port);
+        return KERN_FAILURE;
+    }
+    cur.pending_send = rep.port;
+    *service = (mach_port_t)s->name;
+    return KERN_SUCCESS;
 }
 
 kern_return_t bootstrap_handle_check_in(mach_port_t bootstrap, mach_port_t *service,
@@ -549,33 +578,21 @@ kern_return_t bootstrap_handle_look_up(mach_port_t bootstrap, mach_port_t *servi
                                        service_name_t name, int target, uint64_t flags)
 {
     struct endpoint_request req;
-    struct endpoint_reply rep;
-    struct slot *s;
-    int error;
 
     (void)bootstrap;
-    if (M.domain == NULL) {
-        return BOOTSTRAP_NOT_PRIVILEGED;
-    }
     fill_request(&req, ENDPOINT_ROUTINE_LOOK_UP, name, flags, false, 0, target, 0, 0, 0);
-    memset(&rep, 0, sizeof(rep));
-    error = endpoint_request(M.domain, &req, &rep);
-    if (error != 0) {
-        return (kern_return_t)error;
-    }
-    if (rep.kind != ENDPOINT_REPLY_SEND) {
-        return KERN_FAILURE;
-    }
-    s = slot_get(rep.port);
-    if (s == NULL || s->name == MACH_PORT_NULL) {
-        if (s != NULL) {
-            mach_port_release_send(NULL, rep.port);
-        }
-        return KERN_FAILURE;
-    }
-    cur.pending_send = rep.port;
-    *service = (mach_port_t)s->name;
-    return KERN_SUCCESS;
+    return request_send_right(&req, service);
+}
+
+kern_return_t bootstrap_handle_look_up_bundle(mach_port_t bootstrap, mach_port_t *service,
+                                              service_name_t name, bundle_path_t path)
+{
+    struct endpoint_request req;
+
+    (void)bootstrap;
+    fill_request(&req, ENDPOINT_ROUTINE_LOOK_UP_BUNDLE, name, 0, false, 0, 0, 0, 0, 0);
+    req.path = path;
+    return request_send_right(&req, service);
 }
 
 kern_return_t bootstrap_handle_parent(mach_port_t bootstrap, mach_port_t *parent_port)
@@ -637,34 +654,10 @@ kern_return_t bootstrap_handle_switch_session(mach_port_t bootstrap, mach_port_t
                                               service_name_t name)
 {
     struct endpoint_request req;
-    struct endpoint_reply rep;
-    struct slot *s;
-    int error;
 
     (void)bootstrap;
-    (void)name;
-    if (M.domain == NULL) {
-        return BOOTSTRAP_NOT_PRIVILEGED;
-    }
     fill_request(&req, ENDPOINT_ROUTINE_SWITCH_SESSION, name, 0, false, 0, 0, 0, 0, 0);
-    memset(&rep, 0, sizeof(rep));
-    error = endpoint_request(M.domain, &req, &rep);
-    if (error != 0) {
-        return (kern_return_t)error;
-    }
-    if (rep.kind != ENDPOINT_REPLY_SEND) {
-        return KERN_FAILURE;
-    }
-    s = slot_get(rep.port);
-    if (s == NULL || s->name == MACH_PORT_NULL) {
-        if (s != NULL) {
-            mach_port_release_send(NULL, rep.port);
-        }
-        return KERN_FAILURE;
-    }
-    cur.pending_send = rep.port;
-    *session = (mach_port_t)s->name;
-    return KERN_SUCCESS;
+    return request_send_right(&req, session);
 }
 
 /* --- message send/receive ---------------------------------------------- */
@@ -769,6 +762,11 @@ static bool token_name_valid(const service_name_t name)
     return memchr(name, '\0', sizeof(service_name_t)) != NULL;
 }
 
+static bool token_path_valid(const bundle_path_t path)
+{
+    return memchr(path, '\0', sizeof(bundle_path_t)) != NULL;
+}
+
 static int expected_request_size(mach_msg_id_t id)
 {
     switch (id) {
@@ -784,6 +782,8 @@ static int expected_request_size(mach_msg_id_t id)
         return (int)sizeof(__Request__swap_integer_t);
     case 406:
         return (int)sizeof(__Request__switch_session_t);
+    case 407:
+        return (int)sizeof(__Request__look_up_bundle_t);
     default:
         return -1;
     }
@@ -896,6 +896,7 @@ static void drain_bootstrap(void)
         cur.kernel = kernel;
         cur.pid = kernel ? 1 : (pid_t)audit.val[5];
         cur.euid = kernel ? 0 : (uid_t)audit.val[1];
+        memcpy(cur.token, audit.val, sizeof(cur.token));
         cur.pending_check_in = 0;
         cur.pending_send = 0;
 
@@ -959,6 +960,13 @@ static void drain_bootstrap(void)
         case 406: {
             __Request__switch_session_t *r = (__Request__switch_session_t *)(void *)in;
             if (!token_name_valid(r->name)) {
+                code = MIG_BAD_ARGUMENTS;
+            }
+            break;
+        }
+        case 407: {
+            __Request__look_up_bundle_t *r = (__Request__look_up_bundle_t *)(void *)in;
+            if (!token_name_valid(r->name) || !token_path_valid(r->path)) {
                 code = MIG_BAD_ARGUMENTS;
             }
             break;
