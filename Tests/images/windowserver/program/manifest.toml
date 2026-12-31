@@ -50,6 +50,11 @@ tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h", "$out"]
 
 [[generate]]
+outputs = ["IOKit/graphics/IOGraphicsTypesPrivate.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypesPrivate.h", "$out"]
+
+[[generate]]
 outputs = ["IOFramebufferSwap.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebufferSwap.h", "$out"]

@@ -221,6 +221,12 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
                                              0) == KERN_SUCCESS) {
             device->swap = connection_open(service, kIOFBSwapConnectType);
             attribute(device, kIOFBWSStartAttribute); // the family may wait for this after a wake
+            // The family has no memory of the screen to give before somebody sets a mode. This one
+            // stays as it is. Without a display it fails, and the mode set for the next one does
+            // it.
+            const uint64_t current[2] = {kIODisplayModeIDCurrent, 0};
+            if (device->swap == MACH_PORT_NULL)
+                call(device->server, SET_MODE, current, 2, NULL, 0, NULL);
             *out = device;
             return true;
         }
