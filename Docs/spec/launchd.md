@@ -50,7 +50,7 @@ namespace, and it starts, watches, stops and reaps every service.
       recorded costs of lookup, check-in and first-message start.
       Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
       part on the Mac.
-- [ ] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
+- [x] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
       bundles with their own `Info.plist`, a domain for each client process with
       one instance of each of its services, `XPC_SERVICE_NAME` for every job,
       and the boot test of libxpc's `XPC_ERROR_CONNECTION_INTERRUPTED` at a
@@ -1439,6 +1439,11 @@ each allocation.
   round trip, truncation and corruption rejection, failure-record parsing,
   pipe I/O and a mutation fuzzer; and the setup-failure transition with step
   and errno.
+- The evidence of the guest tests is the serial log, which the programs share
+  with the kernel. xnu keeps only pieces of at most 80 bytes of a terminal's
+  output whole, so a kernel message can land inside a longer line.
+  `Tests/boot/serial-text.sh` joins such a line again: the two writers end their
+  lines differently, and only a whole, known message of the kernel is moved.
 - Guest tests: `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` on
   x86_64 and arm64 in CI. The daemons check every L1 key: one job reports
   from inside itself its ids, supplementary groups, working directory, umask,

@@ -133,11 +133,8 @@ typedef struct {
 @end
 
 /*
- * Foundation's public root classes (ADR-314). CoreFoundation never references their
- * class symbols: it looks them up by name at startup and attaches them as
- * superclasses of __NSCFString and __NSCFNumber when Foundation is linked. In a
- * CoreFoundation-only process these names are only declarations for the message
- * signatures it compiles.
+ * Foundation has NSString, NSMutableString, NSNumber, NSValue and NSError. CoreFoundation links it
+ * upward and names the classes only as superclasses of its own (ADR-327).
  */
 @interface NSString : NSObject
 - (NSUInteger)length;
@@ -402,9 +399,9 @@ __attribute__((visibility("hidden")))
 @interface __NSCFData : NSMutableData
 @end
 
-/* NSError is its superclass when there is a Foundation (ADR-500). */
+/* What CFErrorCreate makes (ADR-500). */
 __attribute__((visibility("hidden")))
-@interface __NSCFError : NSObject
+@interface __NSCFError : NSError
 @end
 
 @interface NSStream : NSObject

@@ -9,6 +9,8 @@
 # RSA, EC and DH: 85% of the lower of two jobs of commit ccafe2aa, 163588094656 and
 # 163588223416, whose machines are not alike: P-256 is 1.5 times faster against
 # OpenSSL's on one than on the other.
+# RSA-6144 and RSA-8192: 60% and 76% of one run on a cloud machine, until the hosted
+# runner has measured them; OpenSSL's vector code ends at 4096 bits.
 # arm64: from two runs on an Apple M3 Pro against OpenSSL 3.6.4; the bench step
 # runs on the x86_64 job only, so these are for a local run.
 
@@ -30,6 +32,10 @@ x86_64 0.28 RSA-3072 sign
 x86_64 0.84 RSA-3072 verify
 x86_64 0.27 RSA-4096 sign
 x86_64 0.85 RSA-4096 verify
+x86_64 0.60 RSA-6144 sign
+x86_64 0.80 RSA-6144 verify
+x86_64 0.60 RSA-8192 sign
+x86_64 0.80 RSA-8192 verify
 x86_64 0.73 P-192 generate
 x86_64 0.69 P-192 sign
 x86_64 0.38 P-192 verify

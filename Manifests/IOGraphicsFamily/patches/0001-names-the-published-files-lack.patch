@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The published sources use names no published header or source has: two
+#      members of IOFramebufferPrivate, triggerEvent(), clearEvent(),
+#      sysAssertGated(), IODisplayConnect's trace functions, the body of
+#      diagnoseReport(), and event numbers. The bodies are the shortest ones the
+#      callers allow; triggerEvent() does what IOGraphics-519.15.1 did inline.
+#      Numbers and types are in IOGraphicsFamily-support/IOGraphicsUnpublished.h.
+#      fServerMsgIDSentDim was renamed fServerMsgIDSentPower everywhere else.
+#      The two decoders of trace breadcrumbs are not published: no breadcrumbs.
+--- a/IOGraphicsFamily/IODisplay.cpp
++++ b/IOGraphicsFamily/IODisplay.cpp
+@@ -41,6 +41,7 @@
+ #include <IOKit/graphics/IOGraphicsPrivate.h>
+ 
+ #include "IOGraphicsKTrace.h"
++#include "IOGraphicsUnpublished.h"
+ #include "GMetric.hpp"
+ 
+ #ifdef TARGET_CPU_X86_64
+--- a/IOGraphicsFamily/IODisplayWrangler.cpp
++++ b/IOGraphicsFamily/IODisplayWrangler.cpp
+@@ -36,6 +36,7 @@
+ #include "IODisplayWranglerUserClients.hpp"
+ 
+ #include "IOGraphicsKTrace.h"
++#include "IOGraphicsUnpublished.h"
+ #include "GMetric.hpp"
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+--- a/IOGraphicsFamily/IOFramebuffer.cpp
++++ b/IOGraphicsFamily/IOFramebuffer.cpp
+@@ -67,6 +67,7 @@
+ 
+ #include "IOGraphicsDiagnose.h"
+ #include "IOGraphicsKTrace.h"
++#include "IOGraphicsUnpublished.h"
+ #include "GMetric/GMetric.hpp"
+ 
+ #ifdef TARGET_CPU_X86_64
+@@ -678,6 +679,10 @@ struct IOFramebufferPrivate
+     uint16_t                    fServerMsgCount;     // Current sent server msg
+     integer_t                   fServerMsgIDSentPower;
+     integer_t                   fServerMsgIDAckedPower;
++
++    // extClose() waits on these for closeWork(), on the system work loop.
++    IOInterruptEventSource *    fCloseWorkES;
++    bool                        fClosePending;
+ };
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+@@ -1964,12 +1969,12 @@ static void setupGTraceBuffers()
+     {
+         gGTrace = GTraceBuffer::make(
+                 "iogdecoder", "IOGraphicsFamily", gIOGATLines,
+-                &IOFramebuffer::gTraceData, NULL);
++                NULL, NULL);
+     }
+     // Always create an AGDC gtrace buffer.
+     sAGDCGTrace = GTraceBuffer::make(
+             "agdcdecoder", "AppleGraphicsControl", kGTraceMinimumLineCount,
+-            &IOFramebuffer::agdcTraceData, NULL);
++            NULL, NULL);
+     // TODO(gvdl): Implement a ModuleStop routine to clear up on unload
+     // GTraceBuffer::destroy(iog::move(sAGDCGTrace));
+     // GTraceBuffer::destroy(iog::move(gGTrace));
+@@ -2426,6 +2431,22 @@ static void IOFramebufferBootInitFB(IOVirtualAddress frameBuffer,
+ 	if (logoData) IODelete(logoData, uint8_t, lw * lh);
+ }
+ 
++/* static */ void IOFramebuffer::triggerEvent(unsigned events)
++{
++    atomic_fetch_or(&gIOFBGlobalEvents, events);
++    startThread(false);
++}
++
++/* static */ unsigned IOFramebuffer::clearEvent(unsigned events)
++{
++    return static_cast<unsigned>(atomic_fetch_and(&gIOFBGlobalEvents, ~events));
++}
++
++IOReturn IOFramebuffer::diagnoseReport(void *, void *, void *, void *)
++{
++    return kIOReturnUnsupported;
++}
++
+ void IOFramebuffer::sysAssertGated(void)
+ {
+     SYSASSERTGATED();
+@@ -8666,7 +8687,7 @@ IOFramebuffer::serverAcknowledgeNotification(integer_t msgh_id)
+ 
+     // Convenience aliases and instrumentation support
+     auto& aliasAckedPower      = __private->fServerMsgIDAckedPower;
+-    const auto& aliasSentPower = __private->fServerMsgIDSentDim;
++    const auto& aliasSentPower = __private->fServerMsgIDSentPower;
+     sentAckedPower = GPACKUINT32T(1, aliasSentPower)
+                    | GPACKUINT32T(0, aliasAckedPower);
+ 
+--- a/IOGraphicsFamily/IOKit/graphics/IODisplay.h
++++ b/IOGraphicsFamily/IOKit/graphics/IODisplay.h
+@@ -133,6 +133,20 @@ public:
+     virtual IOReturn setAttributeForConnection( IOSelect selector, uintptr_t value );
+     virtual void joinPMtree ( IOService * driver ) APPLE_KEXT_OVERRIDE;
+ 
++    // What IODisplayWrangler.cpp and IODisplay.cpp use of this class.
++    uint64_t getFBRegistryID( void ) const { return fFBRegID; }
++    static void recordGTraceToken(
++        const uint16_t line,
++        const uint16_t tag0, const uint64_t fbRegID,
++        const uint16_t tag1, const uint64_t arg1,
++        const uint16_t tag2, const uint64_t arg2,
++        const uint16_t tag3, const uint64_t arg3);
++    void recordGTraceToken(
++        const uint16_t line,
++        const uint16_t fnID, const uint8_t fnType,
++        const uint16_t tag1, const uint64_t arg1,
++        const uint16_t tag2, const uint64_t arg2,
++        const uint16_t tag3, const uint64_t arg3);
+ };
+ 
+ class IODisplay : public IOService
+--- a/IOGraphicsFamily/IOKit/graphics/IOFramebufferPrivate.h
++++ b/IOGraphicsFamily/IOKit/graphics/IOFramebufferPrivate.h
+@@ -190,6 +190,9 @@ protected:
+ #endif
+ 
+     static void startThread(bool highPri);
++    // Work for the system loop; clearEvent() returns what was set.
++    static void triggerEvent(unsigned events);
++    static unsigned clearEvent(unsigned events);
+     static void sleepWork( void * arg );
+     static void clamshellWork( thread_call_param_t p0, thread_call_param_t p1 );
+     void saveFramebuffer(void);
+@@ -296,6 +299,7 @@ protected:
+ public:
+     void fbLock( void );
+     void fbUnlock( void );
++    void sysAssertGated( void );
+ 
+     /*! True when the device is powered on. */
+     bool isPowered() { return 0 != pendingPowerState; }

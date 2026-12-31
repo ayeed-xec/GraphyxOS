@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The files of Security's phases S1 to S3 and S7 (Docs/spec/Security.md) that use
+# corecrypto, and what else stops each: the headers that do not exist yet, or -
+# for one that compiles.
+Frameworks/Security/OSX/sec/Security/SecCFAllocator.c -
+Frameworks/Security/OSX/sec/Security/SecDigest.c -
+Frameworks/Security/OSX/sec/Security/SecSignatureVerificationSupport.c -
+Frameworks/Security/OSX/sec/Security/SecRSAKey.c -
+Frameworks/Security/OSX/sec/Security/SecECKey.m -
+Frameworks/Security/OSX/sec/Security/SecKeyAdaptors.m -
+Frameworks/Security/OSX/sec/Security/SecKey.m os/activity.h
+Frameworks/Security/OSX/sec/Security/SecCertificate.c Security/SecAppleCorporateAnchors.h CoreFoundation/CFXPCBridge.h libaks.h libaks_acl_cf_keys.h Security/SecItemFetchOutOfBandPriv.h Security/SecureObjectSync/SOSTypes.h Security/SecureObjectSync/SOSPeerInfo.h Security/SecureObjectSync/SOSCloudCircle.h Security/SecureObjectSync/SOSBackupSliceKeyBag.h CoreTrust/CTCompress.h
+Frameworks/Security/OSX/utilities/SecCFWrappers.c -
+Frameworks/Security/OSX/utilities/SecCFCCWrappers.c -
+Frameworks/Security/OSX/utilities/SecCoreCrypto.c -
+Frameworks/Security/trust/trustd/SecCertificateSource.c Security/SecAppleCorporateAnchors.h sqlite3.h Security/SecureObjectSync/SOSPeerInfo.h Security/SecureObjectSync/SOSCloudCircle.h Security/SecureObjectSync/SOSTypes.h libaks.h libaks_acl_cf_keys.h Security/SecItemFetchOutOfBandPriv.h Security/SecureObjectSync/SOSBackupSliceKeyBag.h CoreFoundation/CFXPCBridge.h os/transaction_private.h os/variant_private.h

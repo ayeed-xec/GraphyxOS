@@ -4,8 +4,14 @@
 // Works in two steps. The first walks the layers front to back and lists what is to be
 // drawn; it makes every allocation, so running out of memory leaves the target as it
 // was. The second only draws, and cannot fail.
+//
+// The list has the pieces that the layers cut each other into. That is fast for windows as people
+// have them. When it takes too much, no list is made: ws_cover finds what to draw band by band,
+// with a bound that no arrangement of windows gets past (ADR-596).
 
 #include "ws_composite.h"
+
+#include "ws_cover.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,15 +26,20 @@
 // Stretched rows are gathered in pieces of this many pixels, on the stack.
 #define GATHER_PIXELS 256
 
-// Past this many uncovered pieces, opaque layers are painted over what is below instead of
-// cut out of it. Otherwise crossing windows would make the pieces grow with the square of
-// their number.
+// The pieces are given up for the sweep past this many uncovered ones, this many planned for one
+// damage rectangle, or this many comparisons of a layer with an uncovered piece in all.
 #define UNCOVERED_MAX 1024
-
-// Past this many planned pieces for one damage rectangle, every layer is painted over the
-// whole clip, back to front. See-through layers never cut the uncovered region down, so
-// without this bound each one would be split by every uncovered piece made before it.
 #define PIECES_MAX 2048
+#define COMPARED_MAX (1ul << 20)
+
+// The caller's pause comes about once for this much work, counted in pixels stored: a few ms. The
+// rest of the work is counted as so many pixels.
+#ifndef PAUSE_PIXELS // the fuzzers have small displays
+#define PAUSE_PIXELS (1ul << 20)
+#endif
+#define STEP_COST 4u // a layer, a column or an uncovered piece gone through
+#define ROW_COST 64u
+#define STRETCHED_COST 4u // for each pixel
 
 #ifndef WS_WORK
 #define WS_WORK(n) ((void)(n))
@@ -50,6 +61,8 @@ struct plan {
     struct piece *pieces;
     size_t count;
     size_t capacity;
+    size_t compared;
+    bool too_much; // the pieces are given up
 };
 
 // Where a rectangle lies in the target, in pixels.
@@ -60,17 +73,77 @@ struct span {
     uint32_t height;
 };
 
+// Counts towards the next pause.
+struct progress {
+    const struct ws_composite_pause *pause;
+    uint64_t pixels;
+};
+
 struct canvas {
     const struct ws_image *target;
     struct ws_rect display;
     uint32_t scale;
     const struct ws_layer *layers;
     uint32_t background;
+    bool plain;
+    struct progress *progress;
+    struct ws_composite_stats *stats;
 };
+
+// The host test composes scenes twice, once on the plain kernels, to prove that the vector
+// kernels paint the same bytes. Only its own build has the switch.
+#ifdef WS_COMPOSITE_TEST
+static bool plain_requested;
+void ws_composite_force_plain(int enable);
+void ws_composite_force_plain(int enable)
+{
+    plain_requested = enable != 0;
+}
+
+// And a third time by the sweep, which else only the largest scenes reach.
+static bool sweep_requested;
+void ws_composite_force_sweep(int enable);
+void ws_composite_force_sweep(int enable)
+{
+    sweep_requested = enable != 0;
+}
+#else
+static const bool plain_requested = false;
+static const bool sweep_requested = false;
+#endif
 
 static uint32_t alpha_byte(float alpha)
 {
     return (uint32_t)((double)alpha * 255.0 + 0.5);
+}
+
+bool ws_layer_draws(const struct ws_layer *layer)
+{
+    return layer->image.pixels != NULL && alpha_byte(layer->alpha) > 0 &&
+           !ws_rect_empty(layer->bounds);
+}
+
+uint64_t ws_layer_cost(const struct ws_layer *layer, struct ws_rect display, uint32_t scale)
+{
+    struct ws_rect part = ws_rect_intersect(layer->bounds, display);
+    if (!ws_layer_draws(layer) || ws_rect_empty(part))
+        return 0;
+    const struct ws_image *image = &layer->image;
+    uint64_t width = (uint64_t)part.width * scale;
+    uint64_t height = (uint64_t)part.height * scale;
+    uint64_t drawn_width = (uint64_t)layer->bounds.width * scale;
+    uint64_t drawn_height = (uint64_t)layer->bounds.height * scale;
+    uint64_t rows = (height * image->height + drawn_height - 1) / drawn_height;
+    uint64_t lines = 1 + (width * image->width + drawn_width - 1) / drawn_width / 16;
+    rows = rows < height ? rows : height;
+    lines = lines < width ? lines : width;
+    uint64_t each = image->width == drawn_width ? 1 : 2;
+    return height * (32 + each * width) + rows * (224 + 16 * lines);
+}
+
+static bool layer_covers(const struct ws_layer *layer)
+{
+    return layer->opaque && alpha_byte(layer->alpha) == 255;
 }
 
 // --- checking what the caller gave -------------------------------------------------
@@ -140,44 +213,36 @@ static enum ws_status plan_add(struct plan *plan, struct piece piece)
     return WS_OK;
 }
 
-// Once the front-to-back cut-out saving stops, every layer is painted over the whole
-// clip in ordinary back-to-front order instead of being cut into uncovered pieces.
-static enum ws_status plan_plain(struct plan *plan, size_t start, struct ws_rect clip,
-                                 size_t damage, const struct ws_layer *layers, size_t count)
+static void progress_add(struct progress *progress, uint64_t pixels)
 {
-    plan->count = start;
-    enum ws_status status = plan_add(plan, (struct piece){clip, damage, NO_LAYER, false});
-    for (size_t i = 0; i < count && status == WS_OK; i++) {
-        const struct ws_layer *layer = &layers[i];
-        if (layer->image.pixels == NULL || alpha_byte(layer->alpha) == 0)
-            continue;
-        struct ws_rect rect = ws_rect_intersect(clip, layer->bounds);
-        if (!ws_rect_empty(rect))
-            status = plan_add(plan, (struct piece){rect, damage, i, true});
-    }
-    return status;
+    progress->pixels += pixels;
+    if (progress->pause == NULL || progress->pixels < PAUSE_PIXELS)
+        return;
+    progress->pixels = 0;
+    progress->pause->call(progress->pause->context);
 }
 
 // Lists the visible parts of the layers inside `clip`, front to back. `uncovered` is
 // working space, kept by the caller so that its memory serves every damage rectangle.
 static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, struct ws_rect clip,
-                                size_t damage, const struct ws_layer *layers, size_t count)
+                                size_t damage, const struct ws_layer *layers, size_t count,
+                                struct progress *progress)
 {
     size_t start = plan->count;
     ws_region_clear(uncovered);
     enum ws_status status = ws_region_add(uncovered, clip);
     for (size_t i = 0; i < count && uncovered->count > 0 && status == WS_OK; i++) {
         const struct ws_layer *layer = &layers[i];
-        uint32_t alpha = alpha_byte(layer->alpha);
-        if (layer->image.pixels == NULL || alpha == 0 ||
-            ws_rect_empty(ws_rect_intersect(clip, layer->bounds)))
+        if (!ws_layer_draws(layer) || ws_rect_empty(ws_rect_intersect(clip, layer->bounds)))
             continue;
-        bool full = layer->opaque && alpha == 255;
-        if (full && uncovered->count > UNCOVERED_MAX)
-            return plan_plain(plan, start, clip, damage, layers, count);
-        if (uncovered->count > PIECES_MAX - (plan->count - start))
-            return plan_plain(plan, start, clip, damage, layers, count);
-        bool covers = full;
+        plan->compared += uncovered->count;
+        progress_add(progress, (uint64_t)uncovered->count * STEP_COST);
+        plan->too_much = uncovered->count > UNCOVERED_MAX ||
+                         uncovered->count > PIECES_MAX - (plan->count - start) ||
+                         plan->compared > COMPARED_MAX;
+        if (plan->too_much)
+            return WS_OK;
+        bool covers = layer_covers(layer);
         for (size_t r = 0; r < uncovered->count && status == WS_OK; r++) {
             struct ws_rect rect = ws_rect_intersect(uncovered->rects[r], layer->bounds);
             if (!ws_rect_empty(rect))
@@ -186,9 +251,8 @@ static enum ws_status plan_rect(struct plan *plan, struct ws_region *uncovered, 
         if (covers && status == WS_OK)
             status = ws_region_subtract(uncovered, layer->bounds);
     }
-    if (uncovered->count > PIECES_MAX - (plan->count - start))
-        return plan_plain(plan, start, clip, damage, layers, count);
-    for (size_t r = 0; r < uncovered->count && status == WS_OK; r++)
+    plan->too_much = uncovered->count > PIECES_MAX - (plan->count - start);
+    for (size_t r = 0; r < uncovered->count && status == WS_OK && !plan->too_much; r++)
         status = plan_add(plan, (struct piece){uncovered->rects[r], damage, NO_LAYER, false});
     return status;
 }
@@ -217,6 +281,40 @@ static inline uint32_t blend_pixel(uint32_t under, uint32_t rb, uint32_t ag)
     uint32_t rest = 255u - (ag >> 16);
     return add_pair(rb, scale_pair(under & PAIR_MASK, rest)) |
            add_pair(ag, scale_pair((under >> 8) & PAIR_MASK, rest)) << 8;
+}
+
+// The plain kernels are the reference and the fallback, always compiled: a composition
+// can be forced onto them, and the host test requires the vector kernels to paint
+// byte-identical pixels. A run shorter than one vector also takes the plain road, where
+// the vector constants would cost more than they save.
+
+static void blend_row_plain(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                            uint32_t alpha, uint32_t fill)
+{
+    if (alpha == 255) {
+        for (size_t i = 0; i < count; i++) {
+            uint32_t s = from[i] | fill;
+            to[i] = blend_pixel(to[i], s & PAIR_MASK, (s >> 8) & PAIR_MASK);
+        }
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint32_t s = from[i] | fill;
+        to[i] = blend_pixel(to[i], scale_pair(s & PAIR_MASK, alpha),
+                            scale_pair((s >> 8) & PAIR_MASK, alpha));
+    }
+}
+
+static void copy_row_plain(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        to[i] = from[i] | FULL_ALPHA;
+}
+
+static void fill_row_plain(uint32_t *to, uint32_t value, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        to[i] = value;
 }
 
 // The same scale and add over four pixels at once, with the eight 8-bit channels in
@@ -259,16 +357,14 @@ static inline v8u16 sat16(v8u16 x)
 #endif
 }
 
-// `fill` is FULL_ALPHA for a layer whose own alpha is ignored, else 0. The two loops are
-// one formula: with full layer alpha the first scaling changes nothing and is left out.
-static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
-                      uint32_t alpha, uint32_t fill)
+// `fill` is FULL_ALPHA for a layer whose own alpha is ignored, else 0. With full layer
+// alpha the first scaling changes nothing, and the vector loop leaves it in: scaling by
+// 255 is the identity for every byte, so one body serves both.
+static void blend_row_vector(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                             uint32_t alpha, uint32_t fill)
 {
-    if (alpha == 255) {
-        for (size_t i = 0; i < count; i++) {
-            uint32_t s = from[i] | fill;
-            to[i] = blend_pixel(to[i], s & PAIR_MASK, (s >> 8) & PAIR_MASK);
-        }
+    if (count < 4) {
+        blend_row_plain(to, from, count, alpha, fill);
         return;
     }
     v4u32 pair_mask = {PAIR_MASK, PAIR_MASK, PAIR_MASK, PAIR_MASK};
@@ -293,28 +389,76 @@ static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size
         v4u32 out = (as_u32(out_rb) & pair_mask) | ((as_u32(out_ag) & pair_mask) << 8);
         memcpy(to + i, &out, sizeof out);
     }
-    for (; i < count; i++) {
-        uint32_t s = from[i] | fill;
-        to[i] = blend_pixel(to[i], scale_pair(s & PAIR_MASK, alpha),
-                            scale_pair((s >> 8) & PAIR_MASK, alpha));
-    }
+    blend_row_plain(to + i, from + i, count - i, alpha, fill);
 }
 
 // The unused alpha byte of an opaque image may hold anything, and the target's must be
 // full, so the copy sets it on the way.
-static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
+static void copy_row_vector(uint32_t *restrict to, const uint32_t *restrict from, size_t count)
 {
-    for (size_t i = 0; i < count; i++)
-        to[i] = from[i] | FULL_ALPHA;
+    if (count < 4) {
+        copy_row_plain(to, from, count);
+        return;
+    }
+    const v4u32 full = {FULL_ALPHA, FULL_ALPHA, FULL_ALPHA, FULL_ALPHA};
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        v4u32 s;
+        memcpy(&s, from + i, sizeof s);
+        s |= full;
+        memcpy(to + i, &s, sizeof s);
+    }
+    copy_row_plain(to + i, from + i, count - i);
 }
 
-static void draw_row(uint32_t *to, const uint32_t *from, size_t count, const struct ws_layer *layer,
-                     bool blend)
+static void fill_row_vector(uint32_t *to, uint32_t value, size_t count)
+{
+    if (count < 4) {
+        fill_row_plain(to, value, count);
+        return;
+    }
+    const v4u32 value_v = {value, value, value, value};
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4)
+        memcpy(to + i, &value_v, sizeof value_v);
+    fill_row_plain(to + i, value, count - i);
+}
+
+static void blend_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count,
+                      uint32_t alpha, uint32_t fill, bool plain)
+{
+    if (plain)
+        blend_row_plain(to, from, count, alpha, fill);
+    else
+        blend_row_vector(to, from, count, alpha, fill);
+}
+
+static void copy_row(uint32_t *restrict to, const uint32_t *restrict from, size_t count, bool plain)
+{
+    if (plain)
+        copy_row_plain(to, from, count);
+    else
+        copy_row_vector(to, from, count);
+}
+
+static void fill_row(uint32_t *to, uint32_t value, size_t count, bool plain)
+{
+    if (plain)
+        fill_row_plain(to, value, count);
+    else
+        fill_row_vector(to, value, count);
+}
+
+// One row of a piece, with the layer's alpha and fill already worked out: computing them
+// here once per span, not once per row, matters when a span is one 2-pixel line repeated
+// over two thousand rows.
+static void draw_pixels(uint32_t *to, const uint32_t *from, size_t count, uint32_t alpha,
+                        uint32_t fill, bool blend, bool plain)
 {
     if (blend)
-        blend_row(to, from, count, alpha_byte(layer->alpha), layer->opaque ? FULL_ALPHA : 0);
+        blend_row(to, from, count, alpha, fill, plain);
     else
-        copy_row(to, from, count);
+        copy_row(to, from, count, plain);
 }
 
 // Which source pixel each target pixel takes, stepped without a division per pixel:
@@ -348,7 +492,8 @@ static inline void sampler_next(struct sampler *s)
 }
 
 static void draw_stretched_row(uint32_t *to, const uint32_t *from, size_t count,
-                               struct sampler columns, const struct ws_layer *layer, bool blend)
+                               struct sampler columns, uint32_t alpha, uint32_t fill, bool blend,
+                               bool plain)
 {
     uint32_t gathered[GATHER_PIXELS];
     while (count > 0) {
@@ -357,7 +502,7 @@ static void draw_stretched_row(uint32_t *to, const uint32_t *from, size_t count,
             gathered[i] = from[columns.at];
             sampler_next(&columns);
         }
-        draw_row(to, gathered, n, layer, blend);
+        draw_pixels(to, gathered, n, alpha, fill, blend, plain);
         to += n;
         count -= n;
     }
@@ -374,8 +519,7 @@ static void fill_span(const struct canvas *canvas, struct span span)
 {
     for (uint32_t y = 0; y < span.height; y++) {
         uint32_t *to = target_row(canvas->target, span.left, span.top + y);
-        for (uint32_t x = 0; x < span.width; x++)
-            to[x] = canvas->background;
+        fill_row(to, canvas->background, span.width, canvas->plain);
     }
 }
 
@@ -393,19 +537,22 @@ static void draw_span(const struct canvas *canvas, struct span span, const struc
     struct sampler columns = sampler_start((uint64_t)dx, image->width, drawn_width);
     struct sampler rows = sampler_start((uint64_t)dy, image->height, drawn_height);
     uint64_t last_row = UINT64_MAX;
+    // Once for the whole span, not once per row: the kernels take numbers, not layers.
+    uint32_t alpha = alpha_byte(layer->alpha);
+    uint32_t fill = layer->opaque ? FULL_ALPHA : 0;
 
     for (uint32_t y = 0; y < span.height; y++, sampler_next(&rows)) {
         uint32_t *to = target_row(canvas->target, span.left, span.top + y);
         const uint32_t *from = (const uint32_t *)(const void *)((const char *)image->pixels +
                                                                 (size_t)rows.at * image->row_bytes);
         if (!stretched)
-            draw_row(to, from + dx, span.width, layer, blend);
+            draw_pixels(to, from + dx, span.width, alpha, fill, blend, canvas->plain);
         else if (!blend && rows.at == last_row)
             // An enlarged image repeats rows, and the one above is already complete.
             memcpy(to, target_row(canvas->target, span.left, span.top + y - 1),
                    span.width * sizeof(*to));
         else
-            draw_stretched_row(to, from, span.width, columns, layer, blend);
+            draw_stretched_row(to, from, span.width, columns, alpha, fill, blend, canvas->plain);
         last_row = rows.at;
     }
 }
@@ -427,6 +574,13 @@ static void draw_piece(const struct canvas *canvas, const struct piece *piece, u
         fill_span(canvas, span);
     else
         draw_span(canvas, span, &canvas->layers[piece->layer], piece->blend);
+    uint64_t pixels = (uint64_t)span.width * span.height;
+    canvas->stats->pixels_written += pixels;
+    canvas->stats->pixels_blended += piece->blend ? pixels : 0;
+    const struct ws_layer *layer = piece->layer == NO_LAYER ? NULL : &canvas->layers[piece->layer];
+    bool stretched = layer != NULL && layer->image.width != (uint64_t)layer->bounds.width * scale;
+    progress_add(canvas->progress,
+                 pixels * (stretched ? STRETCHED_COST : 1) + (uint64_t)span.height * ROW_COST);
 }
 
 // Draws the pieces of one damage rectangle. Those that store go first; they do not
@@ -451,10 +605,96 @@ static void draw_rect(const struct canvas *canvas, const struct piece *pieces, s
     }
 }
 
+static void draw_plan(const struct canvas *canvas, const struct plan *plan,
+                      const struct ws_region *damage)
+{
+    size_t start = 0;
+    while (start < plan->count) {
+        size_t d = plan->pieces[start].damage;
+        size_t end = start;
+        while (end < plan->count && plan->pieces[end].damage == d)
+            end++;
+        draw_rect(canvas, plan->pieces + start, end - start,
+                  ws_rect_intersect(damage->rects[d], canvas->display));
+        start = end;
+    }
+}
+
+// --- drawing by the sweep ----------------------------------------------------------
+
+// The first column that ends after `x`.
+static size_t column_at(const struct ws_cover *cover, int32_t x)
+{
+    size_t low = 0;
+    size_t high = cover->column_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (cover->columns[middle].right > x)
+            high = middle;
+        else
+            low = middle + 1;
+    }
+    return low;
+}
+
+// `area` is the damage inside the display. Everything is painted from back to front, a layer that
+// covers only where it is seen.
+static enum ws_status draw_swept(const struct canvas *canvas, size_t count,
+                                 const struct ws_region *area)
+{
+    struct ws_cover cover;
+    struct ws_cover_layer *layers = NULL;
+    if (count > 0) {
+        if (count > SIZE_MAX / sizeof *layers || (layers = malloc(count * sizeof *layers)) == NULL)
+            return WS_ERR_NO_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const struct ws_layer *layer = &canvas->layers[i];
+        layers[i] = (struct ws_cover_layer){.covers = layer_covers(layer)};
+        if (ws_layer_draws(layer))
+            layers[i].bounds = layer->bounds;
+    }
+    uint32_t rows = BAND_ROWS / canvas->scale;
+    enum ws_status status = ws_cover_start(&cover, area->rects, area->count, layers, count, rows);
+    free(layers);
+    if (status != WS_OK)
+        return status;
+    while (ws_cover_next(&cover)) {
+        progress_add(canvas->progress, (uint64_t)cover.steps * STEP_COST);
+        for (size_t i = cover.span_count; i-- > 0;) {
+            const struct ws_cover_span *span = &cover.spans[i];
+            WS_WORK(1);
+            size_t layer = span->layer == WS_COVER_NOTHING ? NO_LAYER : span->layer;
+            bool blend = layer != NO_LAYER && !layer_covers(&canvas->layers[layer]);
+            struct piece piece = {.damage = 0, .layer = layer, .blend = blend};
+            // What covers lies in the area already, in one column. The rest is cut to the columns.
+            for (size_t k = blend ? column_at(&cover, span->left) : 0; k < cover.column_count;
+                 k++) {
+                int32_t left = span->left;
+                int32_t right = span->right;
+                if (blend) {
+                    left = left > cover.columns[k].left ? left : cover.columns[k].left;
+                    right = right < cover.columns[k].right ? right : cover.columns[k].right;
+                }
+                if (left >= right)
+                    break;
+                piece.rect =
+                    (struct ws_rect){left, cover.top, right - left, cover.bottom - cover.top};
+                draw_piece(canvas, &piece, 0, canvas->target->height);
+                if (!blend)
+                    break;
+            }
+        }
+    }
+    ws_cover_end(&cover);
+    return WS_OK;
+}
+
 enum ws_status ws_composite(const struct ws_image *target, struct ws_rect display, uint32_t scale,
                             const struct ws_layer *layers, size_t count,
                             const struct ws_region *damage, uint32_t background,
-                            struct ws_composite_stats *stats)
+                            struct ws_composite_stats *stats,
+                            const struct ws_composite_pause *pause)
 {
     struct ws_composite_stats done = {0, 0};
     if (stats != NULL)
@@ -462,36 +702,43 @@ enum ws_status ws_composite(const struct ws_image *target, struct ws_rect displa
     if (!arguments_valid(target, display, scale, layers, count, damage))
         return WS_ERR_INVALID;
 
-    struct plan plan = {NULL, 0, 0};
-    struct ws_region uncovered = {NULL, 0, 0};
+    struct progress progress = {pause, 0};
+    struct plan plan = {.too_much = sweep_requested};
+    struct ws_region space = {NULL, 0, 0};
     enum ws_status status = WS_OK;
-    for (size_t d = 0; d < damage->count && status == WS_OK; d++) {
+    for (size_t d = 0; d < damage->count && status == WS_OK && !plan.too_much; d++) {
         struct ws_rect clip = ws_rect_intersect(damage->rects[d], display);
         if (!ws_rect_empty(clip))
-            status = plan_rect(&plan, &uncovered, clip, d, layers, count);
+            status = plan_rect(&plan, &space, clip, d, layers, count, &progress);
     }
 
-    if (status == WS_OK) {
-        struct canvas canvas = {target, display, scale, layers, background | FULL_ALPHA};
-        size_t start = 0;
-        while (start < plan.count) {
-            size_t d = plan.pieces[start].damage;
-            size_t end = start;
-            for (; end < plan.count && plan.pieces[end].damage == d; end++) {
-                struct ws_rect rect = plan.pieces[end].rect;
-                uint64_t pixels = (uint64_t)rect.width * scale * ((uint64_t)rect.height * scale);
-                done.pixels_written += pixels;
-                if (plan.pieces[end].blend)
-                    done.pixels_blended += pixels;
-            }
-            draw_rect(&canvas, plan.pieces + start, end - start,
-                      ws_rect_intersect(damage->rects[d], display));
-            start = end;
-        }
-        if (stats != NULL)
-            *stats = done;
+    const struct canvas canvas = {
+        .target = target,
+        .display = display,
+        .scale = scale,
+        .layers = layers,
+        .background = background | FULL_ALPHA,
+        .plain = plain_requested,
+        .progress = &progress,
+        .stats = &done,
+    };
+    if (status == WS_OK && !plan.too_much) {
+        draw_plan(&canvas, &plan, damage);
     }
+    else if (status == WS_OK) {
+        // Its rectangles may reach outside the display, or lie over each other.
+        ws_region_clear(&space);
+        for (size_t d = 0; d < damage->count && status == WS_OK; d++) {
+            struct ws_rect clip = ws_rect_intersect(damage->rects[d], display);
+            if (!ws_rect_empty(clip))
+                status = ws_region_add(&space, clip);
+        }
+        if (status == WS_OK)
+            status = draw_swept(&canvas, count, &space);
+    }
+    if (status == WS_OK && stats != NULL)
+        *stats = done;
     free(plan.pieces);
-    ws_region_free(&uncovered);
+    ws_region_free(&space);
     return status;
 }

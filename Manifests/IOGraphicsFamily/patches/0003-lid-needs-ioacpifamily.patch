@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: readClamshellState() asks the ACPI device PNP0C0D for the lid. Apple does
+#      not publish IOACPIFamily (IOPCIFamily's 0001 has the same reason).
+--- a/IOGraphicsFamily/IOFramebuffer.cpp
++++ b/IOGraphicsFamily/IOFramebuffer.cpp
+@@ -37,10 +37,6 @@
+ #include <IOKit/IODeviceTreeSupport.h>
+ 
+ #include <IOKit/i2c/IOI2CInterface.h>
+-#pragma clang diagnostic push
+-#pragma clang diagnostic ignored "-Winconsistent-missing-override"
+-#include <IOKit/acpi/IOACPIPlatformExpert.h>
+-#pragma clang diagnostic pop
+ 
+ #include <IOKit/pwr_mgt/RootDomain.h>
+ #include <IOKit/pwr_mgt/IOPMPrivate.h>
+@@ -11765,38 +11761,8 @@ void IOFramebuffer::readClamshellState(uint64_t where)
+     // zero -> lid open
+     const uint32_t oldState = gIOFBLastClamshellState;
+ 
+-    static IOACPIPlatformDevice * lidDevice;
+-    UInt32 lidState;
+-
+-    if (!lidDevice)
+-    {
+-        OSIterator *   iter;
+-        IOService *    service;
+-        OSDictionary * matching;
+-
+-		matching = IOService::nameMatching("PNP0C0D");
+-        iter = IOService::getMatchingServices(matching);
+-        if (matching) matching->release();
+-        if (iter)
+-        {                       
+-            service = (IOService *)iter->getNextObject();
+-            if (service->metaCast("IOACPIPlatformDevice"))
+-            {
+-                lidDevice = (IOACPIPlatformDevice *) service;
+-                lidDevice->retain();
+-            }
+-            iter->release();
+-        }
+-    }
+-
+-    if (lidDevice)
+-    {
+-    	IOReturn ret;
+-        ret = lidDevice->evaluateInteger("_LID", &lidState);
+-        if (kIOReturnSuccess == ret)
+-            gIOFBLastClamshellState = (lidState == 0);
+-    }
+-
++    // The lid is an ACPI device, and no IOACPIFamily is published to ask it
++    // with, so the state stays what it was at the start: open.
+     DEBG1("S", " %d\n", (int) gIOFBLastClamshellState);
+     IOG_KTRACE(DBG_IOG_CLAMSHELL, DBG_FUNC_NONE,
+                0, DBG_IOG_SOURCE_READ_CLAMSHELL,

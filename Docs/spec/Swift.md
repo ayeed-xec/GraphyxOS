@@ -165,7 +165,7 @@ The runtime does not link CoreFoundation or Foundation. It finds them while it r
 | What | How | In our tree |
 |---|---|---|
 | `NSString`, `NSError`, `NSNull` | `objc_lookUpClass` | yes |
-| `NSArray`, `NSMutableArray`, `NSDictionary`, `NSSet`, `NSEnumerator` | `objc_lookUpClass` | **no**; planned as F1b, not on its branch yet |
+| `NSArray`, `NSMutableArray`, `NSDictionary`, `NSSet`, `NSEnumerator` | `objc_lookUpClass` | yes (F1b) |
 | `NSProxy`, `NSBundle` | `objc_lookUpClass` | **no** |
 | `-isNSString__` | sent to any object | **no** |
 | `-newTaggedNSStringWithASCIIBytes_:length_:` | sent to a string class | **no** |

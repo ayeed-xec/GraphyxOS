@@ -245,13 +245,37 @@ int ccprime_fixed_bases(cczp_const_t zp, size_t bases, cc_unit *ws)
     return 1;
 }
 
-int ccprime_is_probable(const uint8_t *n, size_t n_len, size_t rounds)
+/* A number without zeros in front of it. */
+static int probable(const uint8_t *n, size_t n_len, size_t rounds)
 {
-    cczp_decl_n(CCZP_MAX_N, zp);
-    cc_unit ws[CCPRIME_TEST_WS(CCZP_MAX_N)];
-    cc_size limbs;
+    const cc_size limbs = ccn_nof_size(n_len);
+    ccn_ws_decl(cczp_nof_n(limbs), number);
+    ccn_ws_decl(CCPRIME_TEST_WS(limbs), ws);
+    const cczp_t zp = (cczp_t)(void *)number;
     int answer;
 
+    CCZP_N(zp) = limbs;
+    (void)ccn_read_uint(limbs, cczp_prime_writable(zp), n_len, n);
+    answer = ccprime_trial_division(limbs, cczp_prime(zp));
+    if ((n[n_len - 1] & 1) == 0) {
+        answer = answer != 0 ? 1 : -1; /* 2, or another even number */
+    }
+    else if (cczp_init_ws(zp, ws) != CCERR_OK) {
+        answer = 0; /* 1 */
+    }
+    else if (answer != 0) {
+        answer = ccprime_fixed_bases(zp, rounds == 0 ? FIXED_BASES : rounds, ws);
+        if (answer > 0 && rounds > FIXED_BASES) {
+            answer = ccprime_miller_rabin(zp, rounds - FIXED_BASES, ccrng_get(), ws);
+        }
+    }
+    ccn_clear(CCPRIME_TEST_WS(limbs), ws);
+    ccn_clear(cczp_nof_n(limbs), number);
+    return answer < 0 ? -1 : answer;
+}
+
+int ccprime_is_probable(const uint8_t *n, size_t n_len, size_t rounds)
+{
     if (n == NULL || n_len == 0 || n_len > CCZP_MAX_MODULUS_BYTES) {
         return -1;
     }
@@ -262,44 +286,27 @@ int ccprime_is_probable(const uint8_t *n, size_t n_len, size_t rounds)
             return 0;
         }
     }
-    limbs = ccn_nof_size(n_len);
-    CCZP_N(zp) = limbs;
-    (void)ccn_read_uint(limbs, cczp_prime_writable(zp), n_len, n);
-    if ((n[n_len - 1] & 1) == 0) {
-        return ccprime_trial_division(limbs, cczp_prime(zp)) != 0 ? 1 : -1;
-    }
-    if (cczp_init(zp) != CCERR_OK) {
-        return 0; /* 1 */
-    }
-    answer = ccprime_trial_division(limbs, cczp_prime(zp));
-    if (answer != 0) {
-        answer = ccprime_fixed_bases(zp, rounds == 0 ? FIXED_BASES : rounds, ws);
-    }
-    if (answer > 0 && rounds > FIXED_BASES) {
-        answer = ccprime_miller_rabin(zp, rounds - FIXED_BASES, ccrng_get(), ws);
-    }
-    cc_clear(sizeof(ws), ws);
-    cc_clear(sizeof(zp), zp);
-    return answer < 0 ? -1 : answer;
+    return probable(n, n_len, rounds);
 }
 
 int ccprime_random(const struct ccdigest_info *di, size_t bits, uint8_t *out)
 {
-    cc_unit candidate[CCZP_MAX_N];
-    cc_size n;
-
     (void)di;
     if (out == NULL || bits < 2 || bits > ccn_bitsof_n(CCZP_MAX_N)) {
         return -1;
     }
-    n = ccn_nof(bits);
-    if (ccn_random_bits(bits, candidate, ccrng_get()) != CCERR_OK) {
-        return -1;
+    {
+        const cc_size n = ccn_nof(bits);
+        ccn_ws_decl(n, candidate);
+
+        if (ccn_random_bits(bits, candidate, ccrng_get()) != CCERR_OK) {
+            return -1;
+        }
+        ccn_set_bit(candidate, bits - 1);
+        ccn_set_bit(candidate, bits - 2);
+        candidate[0] |= 1;
+        ccn_write_uint(n, candidate, CC_BITLEN_TO_BYTELEN(bits), out);
+        ccn_clear(n, candidate);
     }
-    ccn_set_bit(candidate, bits - 1);
-    ccn_set_bit(candidate, bits - 2);
-    candidate[0] |= 1;
-    ccn_write_uint(n, candidate, CC_BITLEN_TO_BYTELEN(bits), out);
-    ccn_clear(n, candidate);
     return 0;
 }

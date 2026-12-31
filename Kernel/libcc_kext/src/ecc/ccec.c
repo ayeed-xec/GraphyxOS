@@ -53,6 +53,19 @@ static size_t bits_of_size(size_t bytes)
     return ccec_keysize_is_supported(bits) ? bits : 0;
 }
 
+ccec_const_cp_t ccec_curve_for_length_lookup(size_t nbits, ...)
+{
+    ccec_const_cp_t cp;
+    __builtin_va_list curves;
+
+    __builtin_va_start(curves, nbits);
+    do {
+        cp = __builtin_va_arg(curves, ccec_const_cp_t);
+    } while (cp != NULL && curve_bytes(cp) != CC_BITLEN_TO_BYTELEN(nbits));
+    __builtin_va_end(curves);
+    return cp;
+}
+
 /* The two coordinates of a key as bytes, and back. */
 static void write_xy(ccec_pub_ctx_t key, uint8_t *out)
 {
@@ -118,6 +131,32 @@ int ccec_generate_key(ccec_const_cp_t cp, struct ccrng_state *rng, ccec_full_ctx
         ccn_clear(3 * curve_n(cp), ccec_ctx_x(key));
     }
     return status;
+}
+
+int ccec_generate_key_fips(ccec_const_cp_t cp, struct ccrng_state *rng, ccec_full_ctx_t key)
+{
+    static const uint8_t digest[32] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40,
+        0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17,
+        0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+    }; /* of "abc" */
+    uint8_t sig[SIG_MAX_BYTES];
+    size_t sig_len = sizeof(sig);
+    bool valid = false;
+    int status = ccec_generate_key(cp, rng, key);
+
+    if (status != CCERR_OK) {
+        return status;
+    }
+    status = ccec_sign(key, sizeof(digest), digest, &sig_len, sig, rng);
+    if (status == CCERR_OK) {
+        status = ccec_verify(ccec_ctx_public(key), sizeof(digest), digest, sig_len, sig, &valid);
+    }
+    if (status != CCERR_OK || !valid) {
+        ccn_clear(3 * curve_n(cp), ccec_ctx_x(key));
+        return CCERR_INTERNAL;
+    }
+    return CCERR_OK;
 }
 
 static int read_long(cc_size n, cc_unit *r, size_t len, const uint8_t *in)
@@ -214,6 +253,19 @@ int ccec_x963_import_pub(ccec_const_cp_t cp, size_t in_len, const uint8_t *in, c
     return import_xy(cp, key, in + 1);
 }
 
+int ccec_set_priv(ccec_const_cp_t cp, const uint8_t *number, ccec_full_ctx_t key)
+{
+    int status;
+
+    ccec_ctx_init(cp, ccec_ctx_public(key));
+    (void)ccn_read_uint(curve_n(cp), ccec_ctx_k(key), curve_bytes(cp), number);
+    status = derive(key);
+    if (status != CCERR_OK) {
+        ccn_clear(3 * curve_n(cp), ccec_ctx_x(key));
+    }
+    return status;
+}
+
 int ccec_x963_import_priv(ccec_const_cp_t cp, size_t in_len, const uint8_t *in, ccec_full_ctx_t key)
 {
     uint8_t xy[2 * CURVE_MAX_BYTES];
@@ -255,6 +307,25 @@ void ccec_x963_export(int full, void *out, ccec_full_ctx_t key)
     if (full) {
         ccn_write_uint_padded(ccec_ctx_n(key), ccec_ctx_k(key), bytes, to + 1 + 2 * bytes);
     }
+}
+
+int ccec_import_pub(ccec_const_cp_t cp, size_t in_len, const uint8_t *in, ccec_pub_ctx_t key)
+{
+    return ccec_x963_import_pub(cp, in_len, in, key);
+}
+
+size_t ccec_export_pub_size(ccec_pub_ctx_t key)
+{
+    return ccec_x963_export_size(0, key);
+}
+
+int ccec_export_pub(ccec_pub_ctx_t key, void *out)
+{
+    if (key == NULL || out == NULL) {
+        return CCERR_PARAMETER;
+    }
+    ccec_x963_export(0, out, (ccec_full_ctx_t)(void *)key);
+    return CCERR_OK;
 }
 
 size_t ccec_compact_import_pub_size(size_t in_len)
@@ -463,8 +534,11 @@ static int multiply_keys(ccec_full_ctx_t a, ccec_pub_ctx_t b, uint8_t *xy)
     uint8_t k[CURVE_MAX_BYTES];
     int status;
 
-    if (cp == NULL || cp != ccec_ctx_cp(b)) {
+    if (cp == NULL || ccec_ctx_cp(b) == NULL) {
         return CCERR_PARAMETER;
+    }
+    if (cp != ccec_ctx_cp(b)) {
+        return CCERR_KEY_MISMATCH;
     }
     ccn_write_uint_padded(curve_n(cp), ccec_ctx_k(a), curve_bytes(cp), k);
     write_xy(b, xy);

@@ -43,11 +43,6 @@ static NSIndexPath *taggedPath(NSUInteger const *indexes, NSUInteger length)
     return (NSIndexPath *)_objc_makeTaggedPointer(OBJC_TAG_NSIndexPath, payload);
 }
 
-__attribute__((constructor)) static void registerTaggedClass(void)
-{
-    _objc_registerTaggedPointerClass(OBJC_TAG_NSIndexPath, [NSIndexPath class]);
-}
-
 /* The indexes of any path. `buffer` is for those of a tagged one. */
 static NSUInteger const *indexesOf(NSIndexPath *path, NSUInteger buffer[TAGGED_MAX],
                                    NSUInteger *length)
@@ -109,6 +104,14 @@ static NSIndexPath *newPath(SEL selector, NSUInteger const *indexes, NSUInteger 
 }
 
 @implementation NSIndexPath
+
+/* Before there can be a path in a pointer. An initializer of the library would be too late: a
+   program that links CoreFoundation alone runs its own before those of Foundation (ADR-327). */
++ (void)initialize
+{
+    if (self == [NSIndexPath class])
+        _objc_registerTaggedPointerClass(OBJC_TAG_NSIndexPath, self);
+}
 
 /* Without memory it raises, as the other collections do, where NSObject ends the program. */
 + (instancetype)allocWithZone:(NSZone *)zone

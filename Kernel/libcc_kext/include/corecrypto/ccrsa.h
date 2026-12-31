@@ -35,7 +35,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* 8192, and in the kernel, whose own limit is RSA_MAX_KEY_BITSIZE, 4096. */
+#if defined(KERNEL) || defined(__KERNEL__)
 #define CCRSA_MAX_MODULUS_BITS 4096
+#else
+#define CCRSA_MAX_MODULUS_BITS 8192
+#endif
 #define CCRSA_MAX_MODULUS_BYTES (CCRSA_MAX_MODULUS_BITS / 8)
 
 /* Both are only the header of their modulus; the limbs follow it. */

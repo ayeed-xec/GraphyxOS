@@ -14,3 +14,4 @@
 0010-gcm-calls-need-gcm.patch
 0011-padding-fits-the-mode.patch
 0012-held-blocks-stay-in-the-buffer.patch
+0013-gcm-final-reports-a-refused-tag.patch

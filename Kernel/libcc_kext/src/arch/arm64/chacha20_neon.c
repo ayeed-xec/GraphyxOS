@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/cchacha.h>
 #include <corecrypto/ccmem.h>
 #include <corecrypto/ccpoly1305.h>
@@ -230,11 +231,14 @@ int ccchacha20_crypt_neon(struct ccchacha20_ctx *ctx, size_t nbytes, const void 
     size_t left = nbytes;
     size_t blocks;
 
-    if (ctx == NULL || (ctx->flags & CCCHACHA20_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     if (nbytes != 0 && (in == NULL || out == NULL)) {
-        return -1;
+        return CCERR_PARAMETER;
     }
 
     while (left > 0 && ctx->used < CCCHACHA20_BLOCK_SIZE) {
@@ -275,7 +279,7 @@ int ccchacha20_crypt_neon(struct ccchacha20_ctx *ctx, size_t nbytes, const void 
 
         if (ctx->used == CCCHACHA20_BLOCK_SIZE) {
             if (cc_chacha_room(ctx, 1) == 0) {
-                return -1;
+                return CCERR_PARAMETER;
             }
             ccchacha20_block(ctx->state, ctx->keystream);
             ctx->state[12] = ctx->state[12] + 1;
