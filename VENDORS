@@ -429,6 +429,7 @@ commit     = "2365347f5147a1e2a46de21acd08d27fe0906e85"
 tree       = "b8cf2010c705d070c7db5d4d9c83530efeb9bf6d"
 license    = "APSL-2.0"
 provenance = "Manifests/IOHIDFamily/PROVENANCE"
+patches    = "Manifests/IOHIDFamily/patches"
 prune      = ["HID", "IOHIDEventSystemPlugIns", "IOHIDFamily.xcodeproj", "IOHIDFamily/FeatureFlags", "IOHIDFamily/IOFastPath", "IOHIDFamily/IOHIDActionQueueTestDriver.cpp", "IOHIDFamily/IOHIDActionQueueTestDriver.h", "IOHIDFamily/IOHIDAsyncReportTestDriver", "IOHIDFamily/IOHIDComplexEventDriver", "IOHIDFamily/IOHIDEventDummyService", "IOHIDFamily/IOHIDEventSystem.cpp", "IOHIDFamily/IOHIDEventSystem.h", "IOHIDFamily/IOHIDFamily.xcconfig", "IOHIDFamily/IOHIDTestDriver.cpp", "IOHIDFamily/IOHIDTestDriver.h", "IOHIDFamily/Info-IOHIDActionQueueTestDriver.plist", "IOHIDFamily/Info-IOHIDFamily-Embedded-eOS.plist", "IOHIDFamily/Info-IOHIDFamily-Embedded.plist", "IOHIDFamily/Info-IOHIDTestDriver.plist", "IOHIDLib", "IOHIDSystem/IOBSDConsole.cpp", "IOHIDSystem/IOBSDConsole.h", "LoggingProfiles", "hidd", "kext.xcconfig", "tools"]
 
 [[vendor]]
