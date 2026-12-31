@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: every collection was compared with all pairs found before it, so a descriptor of 64 KB took
+#      more than a second, again each time that somebody asked what the device is. A table of the
+#      pairs seen makes it one pass.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1641,13 +1641,26 @@
+     IOHIDElementPrivate *   element     = NULL;
+     OSArray *               functions   = NULL;
+     OSDictionary *          pair        = NULL;
++    uint64_t *              seen        = NULL;
++    uint32_t                slots       = 16;
+ 
+     if ( !elements || elements->getCount() <= start )
+         return NULL;
+ 
++    // Open addressing, at most half full. A slot in use has bit 32 set, above the page and
++    // the usage, 16 bits each.
++    while (slots < elements->getCount() * 2) {
++        slots *= 2;
++    }
++    seen = IONewZeroData(uint64_t, slots);
++    if ( !seen )
++        return NULL;
++
+     functions = OSArray::withCapacity(2);
+-    if ( !functions )
++    if ( !functions ) {
++        IODeleteData(seen, uint64_t, slots);
+         return NULL;
++    }
+ 
+     for (unsigned i=start; i<elements->getCount(); i++)
+     {
+@@ -1657,26 +1670,23 @@
+             ((element->getCollectionType() == kIOHIDElementCollectionTypeApplication) ||
+              (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)))
+         {
+-            pair = CreateDeviceUsagePairFromElement(element);
++            uint64_t key  = (1ULL << 32) | (uint64_t)(element->getUsagePage() & 0xffff) << 16 | (element->getUsage() & 0xffff);
++            uint32_t slot = (uint32_t)((key * 0x9e3779b97f4a7c15ULL) >> 32) & (slots - 1);
+ 
+-            UInt32     pairCount = functions->getCount();
+-            bool     found = false;
+-            for(unsigned j=0; j<pairCount; j++)
+-            {
+-                OSDictionary *tempPair = (OSDictionary *)functions->getObject(j);
+-                found = tempPair->isEqualTo(pair);
+-                if (found)
+-                    break;
++            while (seen[slot] && seen[slot] != key) {
++                slot = (slot + 1) & (slots - 1);
+             }
+-
+-            if (!found)
+-            {
+-                functions->setObject(functions->getCount(), pair);
++            if (seen[slot]) {
++                continue;
+             }
++            seen[slot] = key;
+ 
++            pair = CreateDeviceUsagePairFromElement(element);
++            functions->setObject(functions->getCount(), pair);
+             pair->release();
+         }
+     }
++    IODeleteData(seen, uint64_t, slots);
+ 
+     if ( ! functions->getCount() ) {
+         pair = CreateDeviceUsagePairFromElement((IOHIDElementPrivate *)elements->getObject(start));

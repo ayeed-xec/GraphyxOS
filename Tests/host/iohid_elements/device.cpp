@@ -63,6 +63,13 @@ bool IOHIDEventQueue::enqueue(void *data, UInt32 size)
         abort();
     memcpy(&value, data, min(size, sizeof(value)));
     values.push_back(value);
+    if (leaves) {
+        IOHIDElementPrivate *const from = leaves;
+
+        leaves = NULL;
+        from->removeEventQueue(this);
+        release(); /* the client's own reference */
+    }
     return true;
 }
 
@@ -107,6 +114,7 @@ void use_device(IOHIDElementContainer *device)
         if (element->getType() == kIOHIDElementTypeCollection)
             continue;
         (void)element->fillElementStruct(&description);
+        element->setCalibration(0, 1, 0, 1, 0, 0, 0);
         (void)element->getValue(0);
         (void)element->getScaledValue(kIOHIDValueScaleTypePhysical);
         (void)element->getScaledFixedValue(kIOHIDValueScaleTypeCalibrated);

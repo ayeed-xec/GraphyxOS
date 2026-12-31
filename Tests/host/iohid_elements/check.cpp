@@ -114,6 +114,32 @@ static void keys()
     CHECK(bytes_in_use == 0);
 }
 
+/* A program disposes of its queue while a key waits for space in it. */
+static void queue_leaves()
+{
+    static const UInt8 a[] = {0, 0, 0x04, 0, 0, 0, 0, 0};
+    IOHIDEventQueue *const queue = new IOHIDEventQueue;
+    IOHIDElementContainer *const device = open_device(keyboard, NULL);
+    IOHIDElementPrivate *key = NULL;
+
+    CHECK(device != NULL);
+    for (unsigned i = device->getDataElementIndex(); i < device->getElements()->getCount(); i++) {
+        IOHIDElementPrivate *const element =
+            (IOHIDElementPrivate *)device->getElements()->getObject(i);
+
+        if (element->getUsagePage() == kHIDPage_KeyboardOrKeypad && element->getUsage() == 0x04)
+            key = element;
+    }
+    CHECK(key != NULL);
+    queue->elements = device->getElements();
+    queue->leaves = key;
+    key->addEventQueue(queue);
+    give_report(device, kIOHIDReportTypeInput, a, sizeof(a), 1);
+    CHECK(!key->hasEventQueue(queue)); /* only the address is compared */
+    device->release();
+    CHECK(bytes_in_use == 0);
+}
+
 /* A field for each usage of a page, small enough and too large (ADR-623). */
 static void large_fields()
 {
@@ -177,6 +203,7 @@ static void no_memory()
 int main()
 {
     keys();
+    queue_leaves();
     large_fields();
     no_memory();
     printf("iohid_elements: %d checks, %d failed\n", checks, failures);

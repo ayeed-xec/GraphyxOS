@@ -24,3 +24,11 @@
 0019-an-element-is-linked-or-refused.patch
 0020-a-scaled-value-has-no-overflow.patch
 0021-a-key-is-one-bit.patch
+0022-a-device-is-opened-once-it-has-started.patch
+0023-usage-pairs-in-one-pass.patch
+0024-a-failed-call-leaves-nothing.patch
+0025-a-waiting-report-keeps-its-queue.patch
+0026-a-transaction-is-read-in-its-bounds.patch
+0027-the-event-driver-and-odd-descriptors.patch
+0028-what-outlives-a-device.patch
+0029-a-queue-keeps-its-name.patch

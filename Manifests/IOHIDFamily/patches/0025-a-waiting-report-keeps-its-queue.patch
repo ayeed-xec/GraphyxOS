@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a program can ask that no report is dropped. A report then waits, with the gate free, until
+#      the queue has space, and the queue could be freed meanwhile, or the report taken off its list
+#      twice when the program was suspended. The thread that waits stops the reports of the device
+#      for everybody, so the option now needs the right to listen to any device.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -1059,14 +1059,18 @@
+     bool result = false;
+     IOHIDEventQueue *queue = NULL;
+     IOHIDReportElementQueue *reportQueue = NULL;
++    OSArray *queues = _queueArray;
+ 
+-    __Require(_queueArray, exit);
++    __Require(queues, exit);
+ 
+-    for (UInt32 i = 0; i < _queueArray->getCount(); i++) {
+-        queue = OSDynamicCast(IOHIDEventQueue, _queueArray->getObject(i));
++    // enqueue can wait with the gate free, and the queue can be disposed of then.
++    queues->retain();
++    for (UInt32 i = 0; i < queues->getCount(); i++) {
++        queue = OSDynamicCast(IOHIDEventQueue, queues->getObject(i));
+         if (!queue) {
+             continue;
+         }
++        queue->retain();
+ 
+         reportQueue = OSDynamicCast(IOHIDReportElementQueue, queue);
+         if (reportQueue) {
+@@ -1078,7 +1082,9 @@
+         if (!result) {
+             IOHID_DEBUG(kIOHIDDebugCode_HIDDeviceEnqueueFail, mach_continuous_time(), 0, 0, 0);
+         }
++        queue->release();
+     }
++    queues->release();
+     
+ exit:
+     return result;
+--- a/IOHIDFamily/IOHIDLibUserClient.cpp
++++ b/IOHIDFamily/IOHIDLibUserClient.cpp
+@@ -709,6 +709,7 @@
+ 
+     if (!_privilegedClient) {
+         HIDLibUserClientLogInfo("open client not privileged");
++        __Require_Action(!(options & kIOHIDOptionsPrivateTypeNoDroppedReports), exit, ret = kIOReturnNotPrivileged);
+ 
+         // If this is a keyboard and the client is attempting to seize, the client needs to be admin
+         __Require_Action(!fNubIsKeyboard || ((options & kIOHIDOptionsTypeSeizeDevice) == 0), exit, ret = kIOReturnNotPrivileged);
+@@ -847,9 +848,8 @@
+                 fClientSuspended = true;
+                 // Clear any waiting reports.
+                 if (!queue_empty(&fBlockedReports)) {
+-                    IOHIDBlockedReport *report = NULL;
+-                    queue_remove_first(&fBlockedReports, report, IOHIDBlockedReport *, qc);
+-                    fGate->commandWakeup(report);
++                    // The thread that waits takes its report off the list, and wakes the next.
++                    fGate->commandWakeup(queue_first(&fBlockedReports));
+                     HIDLibUserClientLog("Woke blocked report thread due to suspended client");
+                 }
+             } else {
