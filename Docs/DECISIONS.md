@@ -9926,3 +9926,30 @@ proves the 30 R66 notification cases against Apple in one process.
 *Alternatives considered.* Strong observer references plus removal in `NSObject` dealloc:
 would retain observers and change lifetime; Apple does not retain observers.
 
+
+### ADR-715 — Foundation: NSNotificationQueue posts from the enqueuing thread's run loop with two observers and keeps the oldest coalesced entry
+
+**Accepted (December 2026).**
+
+- A queue keeps two arrays (ASAP and idle) of entries with a sequence number, guarded by a
+  recursive pthread mutex; entries are posted without the lock. Per run loop (thread) the
+  queue keeps one `CFRunLoopObserver` per style and the modes it registered it in; the run
+  loop owns the observers and each observer's context owns the queue, so no `CFRetain` of
+  an ObjC object is needed and a released queue still posts what it queued.
+- ASAP posts at `kCFRunLoopBeforeSources`, idle at `kCFRunLoopBeforeWaiting`; both were
+  chosen because R66 places ASAP before run loop blocks and timers and idle after blocks,
+  and shows idle not firing on zero-timeout passes (the BeforeWaiting observer is skipped
+  when the run loop polls).
+- Coalescing rules come from R66: oldest matching entry stays in its place, newer matching
+  entries and the new notification are dropped, except that a new ASAP notification replaces
+  matching idle ones; matching ignores run loop modes; `NSPostNow` first dequeues matches.
+- Modes are stored as CFStrings (`CFStringCreateCopy`); the default mode is kept as NULL so
+  the code does not assume `kCFRunLoopDefaultMode` can be messaged as an `NSString`.
+
+*Consequences.* 41 queue cases from R66 match Apple in one process
+(`Tests/host/foundation_notification/center.m`). The `forModes:` parameter waits for the
+`NSRunLoopMode` typedef (F6) and is `NSArray<NSString *> *` meanwhile.
+
+*Alternatives considered.* `NSTimer`/`NSRunLoop` (not implemented yet, F6); scheduling a
+per-notification timer (R66 shows a zero-timeout pass posts ASAP entries, which a 0-interval
+run loop timer does not guarantee).

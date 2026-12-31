@@ -1290,7 +1290,30 @@ from macOS 26.3 (deliberate): the center is not toll-free bridged to `CFNotifica
 `<NSNotificationCenter: 0x...>`; posting on a non-nil `NSOperationQueue` raises
 `NSGenericException` until F6 provides the queue; the block token's class is a plain-named
 Foundation class.
-Open in F2: `NSNotificationQueue`, `NSMethodSignature`, `NSInvocation` and message
-forwarding, `NSProxy`, `NSProtocolChecker`, key-value coding, key-value observing with
-shared observers, `NSUndoManager`.
+`NSNotificationQueue` is in `Frameworks/Foundation/src/NSNotificationQueue.m`, compared in the
+same suite (102 cases: 61 notification/center, 41 queue, 0 failed on macOS 26.3). Measured and
+matched (R66): `+defaultQueue` is one queue per thread (pthread thread-specific data, weak on
+the thread); `-init` uses the default center and `initWithNotificationCenter:nil` is accepted;
+description is `<NSNotificationQueue: 0x...>`; the queue posts from the run loop of the thread
+that enqueued each notification, through two `CFRunLoopObserver`s (`kCFRunLoopBeforeSources`
+for `NSPostASAP`, `kCFRunLoopBeforeWaiting` for `NSPostWhenIdle`, neither on a zero-timeout
+poll pass) registered in the entry's modes on the current run loop; nil or empty modes mean
+the default mode, `NSRunLoopCommonModes` matches the common modes, a mode with no sources
+never runs so nothing is posted; an entry is posted once, the first time its mode runs;
+`NSPostNow`, `NSPostASAP`, `NSPostWhenIdle` are 3, 2, 1, styles 0, 4 and 5 enqueue and are
+never posted; a nil notification raises `NSInvalidArgumentException` (reason text differs:
+ours names the queue, macOS names `__NSArrayM`). Coalescing (OnName = 1, OnSender = 2, sender
+by pointer identity, names by `-isEqual:`): a matching new notification is dropped in favour
+of the oldest match (which keeps its place), newer waiting duplicates of that match are
+removed too, a new ASAP notification replaces waiting idle matches, and matching ignores
+modes; `NSPostNow` first removes the waiting matches; `dequeueNotificationsMatching:` with
+mask 0 removes nothing, with both bits requires name and sender to match; the short form uses
+both bits and nil modes. Observers are owned by the run loop and retain the queue, so a queue
+released while it has waiting notifications still posts them; observers are removed when both
+lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter is typed
+`NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
+type underneath); the queue is a plain Foundation class, not a toll-free bridge.
+Open in F2: `NSMethodSignature`, `NSInvocation` and message forwarding, `NSProxy`,
+`NSProtocolChecker`, key-value coding, key-value observing with shared observers,
+`NSUndoManager`.
 

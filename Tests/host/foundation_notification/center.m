@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-/* The NSNotificationCenter cases of probe foundation/notifications (R66), one per line. */
+/* The NSNotificationCenter and NSNotificationQueue cases of probe foundation/notifications
+   (R66), one per line. */
 
 #import <Foundation/Foundation.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #ifdef OURS
 #include "ours.h"
@@ -125,8 +127,384 @@ static NSString *raised(void (^body)(void))
     }
 }
 
+/* ---- NSNotificationQueue: the queue cases of R66, side by side ---- */
+
+static NSString *q_norm(NSString *text)
+{
+    NSString *const named =
+        [text stringByReplacingOccurrencesOfString:NSStringFromClass([NSNotificationQueue class])
+                                        withString:@"NSNotificationQueue"];
+    return [named stringByReplacingOccurrencesOfString:@"0x[0-9a-f]+"
+                                            withString:@"<address>"
+                                               options:NSRegularExpressionSearch
+                                                 range:NSMakeRange(0, [named length])];
+}
+
+static NSNotification *q_note(NSString *name, id object, NSDictionary *info)
+{
+    return [NSNotification notificationWithName:name object:object userInfo:info];
+}
+
+static void q_run_mode(NSString *mode)
+{
+    CFRunLoopRunInMode((__bridge CFStringRef)mode, 0.05, false);
+}
+
+static void q_queue_note(NSNotificationQueue *queue, NSString *name, id object, NSString *info,
+                         NSPostingStyle style, NSNotificationCoalescing mask, NSArray *modes)
+{
+    [queue enqueueNotification:q_note(name, object, info != nil ? @{@"i" : info} : nil)
+                  postingStyle:style
+                  coalesceMask:mask
+                      forModes:modes];
+}
+
+static NSString *q_raised_name(void (^body)(void))
+{
+    @try {
+        body();
+        return @"no-raise";
+    }
+    @catch (NSException *exception) {
+        return [@"raised=" stringByAppendingString:exception.name];
+    }
+}
+
+static int q_alive;
+
+@interface QLiving : NSObject
+@end
+@implementation QLiving
+- (instancetype)init
+{
+    self = [super init];
+    q_alive++;
+    return self;
+}
+- (void)dealloc
+{
+    q_alive--;
+}
+@end
+
+static void probe_queue(void)
+{
+    static NSString *const other_mode = @"other-mode";
+    NSNotificationCenter *const own = [[NSNotificationCenter alloc] init];
+    NSNotificationQueue *const queue = [[NSNotificationQueue alloc] initWithNotificationCenter:own];
+    NSNotificationCoalescing const both =
+        NSNotificationCoalescingOnName | NSNotificationCoalescingOnSender;
+    id const token = [own addObserverForName:nil
+                                      object:nil
+                                       queue:nil
+                                  usingBlock:^(NSNotification *notification) {
+                                    id const info = [[notification userInfo] objectForKey:@"i"];
+                                    event([NSString stringWithFormat:@"%@%@", [notification name],
+                                                                     info != nil ? info : @""]);
+                                  }];
+    NSTimer *const keeps_mode = [NSTimer timerWithTimeInterval:1000
+                                                       repeats:NO
+                                                         block:^(NSTimer *fired) {
+                                                           (void)fired;
+                                                         }];
+
+    [[NSRunLoop currentRunLoop] addTimer:keeps_mode forMode:other_mode];
+    {
+        __block NSNotificationQueue *elsewhere = nil;
+        __block BOOL stable = NO;
+        dispatch_semaphore_t const done = dispatch_semaphore_create(0);
+        [NSThread detachNewThreadWithBlock:^{
+          elsewhere = [NSNotificationQueue defaultQueue];
+          stable = elsewhere == [NSNotificationQueue defaultQueue];
+          dispatch_semaphore_signal(done);
+        }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        out("queue-default", "identity",
+            [NSString stringWithFormat:
+                          @"same=%d other-thread-same=%d other-thread-stable=%d own-class=%d %@",
+                          [NSNotificationQueue defaultQueue] == [NSNotificationQueue defaultQueue],
+                          [NSNotificationQueue defaultQueue] == elsewhere, stable,
+                          [queue isKindOfClass:[NSNotificationQueue class]],
+                          q_norm([queue description])]);
+    }
+    {
+        id const heard = [[NSNotificationCenter defaultCenter]
+            addObserverForName:@"D"
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *notification) {
+                      (void)notification;
+                      event(@"default-center");
+                    }];
+        [[NSNotificationQueue defaultQueue] enqueueNotification:q_note(@"D", nil, nil)
+                                                   postingStyle:NSPostNow];
+        [[NSNotificationQueue new] enqueueNotification:q_note(@"D", nil, nil)
+                                          postingStyle:NSPostNow];
+        [[NSNotificationCenter defaultCenter] removeObserver:heard];
+        out("queue-default", "posts-to-default-center", taken());
+    }
+    {
+        NSNotificationQueue *const noCenter =
+            [[NSNotificationQueue alloc] initWithNotificationCenter:nil];
+        out("queue-default", "nil-center", q_norm([noCenter description]));
+    }
+    {
+        [queue enqueueNotification:q_note(@"A", nil, nil) postingStyle:NSPostNow];
+        event(@"enqueued");
+        out("queue-style", "now", taken());
+    }
+    {
+        [queue enqueueNotification:q_note(@"A", nil, nil) postingStyle:NSPostASAP];
+        event(@"enqueued");
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-style", "asap", taken());
+    }
+    {
+        [queue enqueueNotification:q_note(@"A", nil, nil) postingStyle:NSPostWhenIdle];
+        event(@"enqueued");
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-style", "idle", taken());
+    }
+    {
+        q_queue_note(queue, @"I", nil, @"1", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", nil, @"2", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"I", nil, @"3", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", nil, @"4", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-style", "idle-then-asap", taken());
+    }
+    {
+        NSTimer *const timer = [NSTimer scheduledTimerWithTimeInterval:0
+                                                               repeats:NO
+                                                                 block:^(NSTimer *fired) {
+                                                                   (void)fired;
+                                                                   event(@"timer");
+                                                                 }];
+        q_queue_note(queue, @"I", nil, nil, NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", nil, nil, NSPostASAP, 0, nil);
+        [[NSRunLoop currentRunLoop] performBlock:^{
+          event(@"performed");
+        }];
+        q_run_mode(NSDefaultRunLoopMode);
+        [timer invalidate];
+        out("queue-style", "against-timer-and-performer", taken());
+    }
+    {
+        q_queue_note(queue, @"I", nil, @"1", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"I", nil, @"2", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", nil, @"3", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", nil, @"4", NSPostASAP, 0, nil);
+        for (int i = 0; i < 4; i++) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true);
+            event(@"|");
+        }
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-style", "idle-and-zero-timeout-passes", taken());
+    }
+    {
+        __block int times = 0;
+        id const again = [own addObserverForName:@"A"
+                                          object:nil
+                                           queue:nil
+                                      usingBlock:^(NSNotification *notification) {
+                                        (void)notification;
+                                        if (times++ == 0)
+                                            q_queue_note(queue, @"B", nil, nil, NSPostASAP, 0, nil);
+                                      }];
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"C", nil, @"2", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        [own removeObserver:again];
+        out("queue-style", "enqueued-in-observer", taken());
+    }
+    for (int style = 0; style < 6; style++) {
+        char name[20];
+        if (style >= 1 && style <= 3)
+            continue;
+        snprintf(name, sizeof(name), "style-%d", style);
+        [queue enqueueNotification:q_note(@"A", nil, nil) postingStyle:(NSPostingStyle)style];
+        event(@"enqueued");
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-style", name, taken());
+    }
+    out("queue-style", "nil-notification", q_raised_name(^{
+          [queue enqueueNotification:nil postingStyle:NSPostASAP];
+        }));
+    for (int mask = 0; mask < 4; mask++) {
+        char name[20];
+        snprintf(name, sizeof(name), "mask-%d", mask);
+        NSNotificationCoalescing const chosen = (NSNotificationCoalescing)mask;
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, chosen, nil);
+        q_queue_note(queue, @"B", @"x", @"2", NSPostASAP, chosen, nil);
+        q_queue_note(queue, @"A", @"y", @"3", NSPostASAP, chosen, nil);
+        q_queue_note(queue, @"A", @"x", @"4", NSPostASAP, chosen, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", name, taken());
+    }
+    {
+        [queue enqueueNotification:q_note(@"A", @"x", @{@"i" : @"1"}) postingStyle:NSPostASAP];
+        [queue enqueueNotification:q_note(@"A", @"y", @{@"i" : @"2"}) postingStyle:NSPostASAP];
+        [queue enqueueNotification:q_note(@"A", @"x", @{@"i" : @"3"}) postingStyle:NSPostASAP];
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "short-form-uses", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"2", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"3", NSPostASAP, both, nil);
+        q_queue_note(queue, @"A", @"x", @"4", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "later-mask-decides", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, both, nil);
+        q_queue_note(queue, @"A", [NSMutableString stringWithString:@"x"], @"2", NSPostASAP, both,
+                     nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "equal-sender-other-pointer", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, both, nil);
+        q_queue_note(queue, @"A", @"x", @"2", NSPostNow, both, nil);
+        event(@"enqueued");
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "now-clears-waiting", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostWhenIdle, both, nil);
+        q_queue_note(queue, @"A", @"x", @"2", NSPostASAP, both, nil);
+        q_queue_note(queue, @"A", @"x", @"3", NSPostWhenIdle, both, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "across-styles", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, both, nil);
+        q_queue_note(queue, @"A", @"x", @"2", NSPostWhenIdle, both, nil);
+        q_queue_note(queue, @"C", nil, @"3", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "asap-then-idle", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostWhenIdle, both, nil);
+        q_queue_note(queue, @"C", nil, @"2", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"3", NSPostASAP, both, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "idle-then-asap", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, both, nil);
+        q_queue_note(queue, @"C", nil, @"2", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"3", NSPostASAP, both, nil);
+        q_queue_note(queue, @"D", nil, @"4", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "place-kept", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"C", nil, @"2", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"3", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"4", NSPostASAP, both, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "three-equal-then-one", taken());
+    }
+    {
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, both, @[ other_mode ]);
+        q_queue_note(queue, @"A", @"x", @"2", NSPostASAP, both, nil);
+        q_run_mode(other_mode);
+        event(@"|");
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-coalesce", "across-modes", taken());
+    }
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, @[ other_mode ]);
+        q_queue_note(queue, @"A", nil, @"2", NSPostWhenIdle, 0, @[ other_mode ]);
+        q_queue_note(queue, @"A", nil, @"3", NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        event(@"|");
+        q_run_mode(other_mode);
+        out("queue-modes", "other-mode", taken());
+    }
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, @[ other_mode, NSDefaultRunLoopMode ]);
+        q_run_mode(NSDefaultRunLoopMode);
+        event(@"|");
+        q_run_mode(other_mode);
+        out("queue-modes", "two-modes-delivered-once", taken());
+    }
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, @[ NSRunLoopCommonModes ]);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-modes", "common-modes", taken());
+    }
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, @[]);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-modes", "empty-list", taken());
+    }
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostNow, 0, @[ other_mode ]);
+        event(@"|");
+        q_run_mode(other_mode);
+        out("queue-modes", "now-in-other-mode", taken());
+    }
+    for (int mask = 0; mask < 4; mask++) {
+        char name[20];
+        snprintf(name, sizeof(name), "mask-%d", mask);
+        q_queue_note(queue, @"A", @"x", @"1", NSPostASAP, 0, nil);
+        q_queue_note(queue, @"B", @"x", @"2", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", @"y", @"3", NSPostWhenIdle, 0, nil);
+        q_queue_note(queue, @"A", @"x", @"4", NSPostASAP, 0, @[ other_mode ]);
+        [queue dequeueNotificationsMatching:q_note(@"A", @"x", nil) coalesceMask:(NSUInteger)mask];
+        q_run_mode(NSDefaultRunLoopMode);
+        event(@"|");
+        q_run_mode(other_mode);
+        out("queue-dequeue", name, taken());
+    }
+    {
+        @autoreleasepool {
+            NSNotificationQueue *const dropped =
+                [[NSNotificationQueue alloc] initWithNotificationCenter:own];
+            q_queue_note(dropped, @"A", nil, @"1", NSPostASAP, 0, nil);
+        }
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-lifetime", "queue-dropped-before-run", taken());
+    }
+    {
+        int const before = q_alive;
+        @autoreleasepool {
+            q_queue_note(queue, @"A", [QLiving new], nil, NSPostASAP, 0, nil);
+        }
+        int const waiting = q_alive - before;
+        @autoreleasepool {
+            q_run_mode(NSDefaultRunLoopMode);
+        }
+        (void)taken();
+        out("queue-lifetime", "object-retained-while-waiting",
+            [NSString stringWithFormat:@"waiting=%d after=%d", waiting, q_alive - before]);
+    }
+    {
+        dispatch_semaphore_t const done = dispatch_semaphore_create(0);
+        [NSThread detachNewThreadWithBlock:^{
+          q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, nil);
+          dispatch_semaphore_signal(done);
+        }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        usleep(50000);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-lifetime", "enqueued-on-other-thread", taken());
+    }
+    [keeps_mode invalidate];
+    {
+        q_queue_note(queue, @"A", nil, @"1", NSPostASAP, 0, @[ @"empty-mode" ]);
+        q_run_mode(@"empty-mode");
+        out("queue-modes", "mode-without-sources", taken());
+    }
+    [own removeObserver:token];
+}
+
 int main(void)
 {
+    setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         events = [[NSMutableArray alloc] init];
 
@@ -468,6 +846,7 @@ int main(void)
               return [NSString
                   stringWithFormat:@"own-post-missed=%d own-post-after-removal=%d", missed, after];
             }));
+        probe_queue();
     }
     return 0;
 }

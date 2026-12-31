@@ -10,6 +10,14 @@
 #define NSNotification OurNSNotification
 #define NSConcreteNotification OurNSConcreteNotification
 #define NSNotificationCenter OurNSNotificationCenter
+#define NSNotificationQueue OurNSNotificationQueue
+#define NSPostingStyle OurNSPostingStyle
+#define NSPostWhenIdle OurNSPostWhenIdle
+#define NSPostASAP OurNSPostASAP
+#define NSPostNow OurNSPostNow
+#define NSNotificationCoalescing OurNSNotificationCoalescing
+#define NSNotificationCoalescingOnName OurNSNotificationCoalescingOnName
+#define NSNotificationCoalescingOnSender OurNSNotificationCoalescingOnSender
 #define FOUNDATION_PRIVATE_H 1
 #import "../../../Frameworks/Foundation/include/Foundation/NSNotification.h"
 

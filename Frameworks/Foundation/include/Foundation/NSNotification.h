@@ -9,7 +9,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSString, NSDictionary;
+@class NSString, NSDictionary, NSArray;
 
 typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
 
@@ -52,6 +52,32 @@ typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
 - (void)removeObserver:(id)observer
                   name:(nullable NSNotificationName)aName
                 object:(nullable id)anObject;
+@end
+
+typedef NS_ENUM(NSUInteger, NSPostingStyle) { NSPostWhenIdle = 1, NSPostASAP = 2, NSPostNow = 3 };
+
+typedef NS_OPTIONS(NSUInteger, NSNotificationCoalescing) {
+    NSNotificationCoalescingOnName = 1,
+    NSNotificationCoalescingOnSender = 2
+};
+
+/* Posts queued notifications from the run loop of the thread that enqueued each one: NSPostASAP
+   before that run loop waits in its next pass, NSPostWhenIdle only as it is about to wait, and
+   NSPostNow at once. Coalescing drops a new notification that matches a waiting one (by name,
+   by sender, or by both) and drops waiting duplicates newer than the oldest match. */
+@interface NSNotificationQueue : NSObject
++ (NSNotificationQueue *)defaultQueue;
+- (instancetype)initWithNotificationCenter:(nullable NSNotificationCenter *)notificationCenter
+    NS_DESIGNATED_INITIALIZER;
+- (instancetype)init;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle;
+- (void)enqueueNotification:(NSNotification *)notification
+               postingStyle:(NSPostingStyle)postingStyle
+               coalesceMask:(NSNotificationCoalescing)coalesceMask
+                   forModes:(nullable NSArray<NSString *> *)modes;
+- (void)dequeueNotificationsMatching:(NSNotification *)notification
+                        coalesceMask:(NSUInteger)coalesceMask;
 @end
 
 NS_ASSUME_NONNULL_END
