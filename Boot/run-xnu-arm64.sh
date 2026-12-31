@@ -45,6 +45,7 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
+RESTARTS=0
 AAVMF_DIR=${AAVMF_DIR:-/usr/share/AAVMF}
 
 usage() {
@@ -52,7 +53,7 @@ usage() {
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
-	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
+	echo "                  [--until TEXT [--restarts N]] [--aavmf-dir DIR]" >&2
 	exit 2
 }
 
@@ -73,6 +74,7 @@ while [[ $# -gt 0 ]]; do
 	--dtb) DTB="$2" ;;
 	--timeout) TIMEOUT="$2" ;;
 	--until) UNTIL="$2" ;;
+	--restarts) RESTARTS="$2" ;;
 	--aavmf-dir) AAVMF_DIR="$2" ;;
 	*)
 		echo "run-xnu-arm64.sh: unknown option $1" >&2
@@ -203,6 +205,15 @@ truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
 echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu-arm64.sh: serial log $LOG"
 
+# seen: the text of --until is there, once for each start of the machine.
+seen() {
+	[[ $(grep -a -c -F -- "$UNTIL" "$LOG") -gt "$RESTARTS" ]]
+}
+
+# Without --restarts a machine that restarts stands still, so that a loop is not missed.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
+
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
 	-accel tcg,thread=multi \
@@ -212,7 +223,7 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-display none \
 	-serial "file:$LOG" \
 	-monitor none \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
 	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
@@ -230,7 +241,7 @@ if [[ -n "$UNTIL" ]]; then
 	# Stop the machine as soon as the text is on the serial port; the
 	# timeout above still ends a machine that never prints it.
 	while kill -0 "$QEMU" 2>/dev/null; do
-		if grep -a -q -F -- "$UNTIL" "$LOG"; then
+		if seen; then
 			found=1
 			kill "$QEMU" 2>/dev/null || true
 			break
@@ -240,7 +251,7 @@ if [[ -n "$UNTIL" ]]; then
 fi
 STATUS=0
 wait "$QEMU" || STATUS=$?
-if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+if [[ -n "$UNTIL" && "$found" == 0 ]] && seen; then
 	found=1
 fi
 

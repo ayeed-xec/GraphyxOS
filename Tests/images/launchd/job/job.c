@@ -13,7 +13,9 @@
  *   stubborn         ignores SIGTERM until ExitTimeOut's SIGKILL
  *   stopper          waits for every marker, or for one that says a check of the
  *                    XPC services failed, checks kill(1, SIGTERM) is EPERM,
- *                    then calls reboot(RB_HALT); the kernel signals process 1 */
+ *                    then becomes shutdown -h now. With launchd-restarts=1 in the
+ *                    boot arguments it restarts the machine a moment after the start,
+ *                    whatever the other jobs do by then */
 
 #include "../shared/guest.h"
 
@@ -29,9 +31,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -202,15 +204,39 @@ static void run_orphan(const char *tag)
     _exit(0);
 }
 
+static void restart_soon(void)
+{
+    static const char *const words[][4] = {{"/sbin/shutdown", "shutdown", "-r", "now"},
+                                           {"/sbin/reboot", "reboot", NULL, NULL},
+                                           {"/bin/launchctl", "launchctl", "reboot", NULL}};
+    const char *const *w = words[arc4random_uniform(3)];
+    unsigned wait_ms = arc4random_uniform(4000);
+
+    printf("job: stopper running %s in %u ms\n", w[0], wait_ms);
+    fflush(stdout);
+    usleep(wait_ms * 1000);
+    execl(w[0], w[1], w[2], w[3], NULL);
+    printf("job: stopper has no %s: %d\n", w[0], errno);
+    fflush(stdout);
+}
+
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
         "keys",          "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
         "mach-lookups",  "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
-        "mach-register", "xpc-many",    "control",      "demand",
+        "mach-register", "xpc-many",    "control",      "demand",     "leave",
     };
+    char boot_arguments[1024] = "";
+    size_t size = sizeof(boot_arguments) - 1;
     int tries, i;
     int missing = 1;
+
+    if (sysctlbyname("kern.bootargs", boot_arguments, &size, NULL, 0) == 0 &&
+        strstr(boot_arguments, "launchd-restarts=1") != NULL) {
+        restart_soon();
+        return;
+    }
 
     /* The clients of the XPC services take most of this time in the emulator. */
     for (tries = 0; tries < 9000 && !marker_exists("xpc-failed"); tries++) {
@@ -237,11 +263,10 @@ static void run_stopper(void)
         }
         else {
             printf("job: stopper kill(1, SIGTERM) failed with EPERM\n");
-            printf("job: stopper calling reboot(RB_HALT)\n");
+            printf("job: stopper running shutdown -h now\n");
             fflush(stdout);
-            if (reboot(RB_HALT) != 0) {
-                printf("job: stopper reboot failed: %d\n", errno);
-            }
+            execl("/sbin/shutdown", "shutdown", "-h", "now", NULL);
+            printf("job: stopper has no shutdown: %d\n", errno);
         }
     }
     fflush(stdout);

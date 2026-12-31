@@ -8,7 +8,7 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd-leave", "shutdown", "reboot", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
@@ -21,6 +21,9 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/bin/launchctl" = "launchctl"
 "/bin/launchd-control" = "launchd-control"
 "/bin/launchd-demand" = "launchd-demand"
+"/bin/launchd-leave" = "launchd-leave"
+"/sbin/shutdown" = "shutdown"
+"/sbin/reboot" = "reboot"
 "/sbin/launchd-init" = "test-init"
 "/sbin/mount_tmpfs" = "mount_tmpfs"
 
@@ -51,6 +54,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/etc" = "private/etc"
 "/tmp" = "private/tmp"
 "/var" = "private/var"
+"/sbin/halt" = "reboot"
 # A program that is outside of its bundle.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 

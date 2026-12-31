@@ -106,6 +106,7 @@
 /* How print names the values of a domain or service; others keep their key. */
 #define TEXT_PRINT_NAMES(X)                                                                        \
     X("last_exit_status", "last exit code", "")                                                    \
+    X("last_exit", "last exit reason", "")                                                         \
     X("last_exit_signal", "last exit signal", "")                                                  \
     X("because", "last start reason", "")                                                          \
     X("throttle_ms", "throttle interval", " ms")                                                   \
