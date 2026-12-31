@@ -406,6 +406,7 @@ int main(int argc, char **argv)
               prop_is_u64s(n, "interrupt-masked-b", &masked, 1),
           "/machine-timeouts has xnu's limits as times, not as ticks of 24 MHz (machine.c)");
 
+    n = adt_path(tree, end, "chosen");
     check(n != NULL && prop_is_u32(n, "embedded-panic-log-size", 0x80000),
           "/chosen embedded-panic-log-size is 512 KiB");
     n = adt_path(tree, end, "pram");
