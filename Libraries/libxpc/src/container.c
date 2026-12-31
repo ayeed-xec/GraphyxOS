@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 #include "internal.h"
+#include "transaction.h"
 
 static int array_reserve(struct _xpc_object_s *array, size_t needed)
 {
@@ -411,6 +412,12 @@ xpc_object_t xpc_dictionary_create_reply(xpc_object_t original)
     reply->reply_connection = xpc_retain(request->reply_connection);
     reply->reply_message_id = request->reply_message_id;
     reply->message_flags = XPC_MSG_FLAG_REPLY;
+    if (!xpc_object_is_foreign(request)) {
+        /* From here on it is the answer that the transaction waits for. */
+        reply->message_flags |=
+            __atomic_fetch_and(&request->message_flags, ~XPC_MESSAGE_HELD, __ATOMIC_RELAXED) &
+            XPC_MESSAGE_HELD;
+    }
     return reply;
 }
 
