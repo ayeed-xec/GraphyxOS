@@ -481,11 +481,12 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616) and one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655).
+# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655); and one with the window
+# server as launchd's job (Tests/boot/smoke-windowserver-display.sh).
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver; do
+    for name in display windowserver windowserver-service; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

@@ -8,12 +8,13 @@
 #
 #   single  the framebuffer the firmware set up, which has one buffer
 #   modes   virtio-gpu: buffers that are swapped, and other modes
+#   service the window server as launchd's job, of its own user, killed under load
 #
 #   smoke-windowserver-display.sh [x86_64|arm64]...      (both without an argument)
 #
 # BOOT_CPUS (1 without it) is the number of processors, and DISPLAY_PLANS names the
-# plans. The kernel collection, windowserver.img and trustcache.img are beside each
-# other, as Tools/ci/gates.sh builds them; XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE
+# plans. The kernel collection, windowserver.img, windowserver-service.img and
+# trustcache.img are beside each other, as Tools/ci/gates.sh builds them; XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE
 # name the collections.
 set -euo pipefail
 
@@ -40,7 +41,7 @@ clang -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld \
 
 # boot ARCH PLAN: one machine, looked at while it runs.
 boot() {
-	local arch=$1 plan=$2 collection run timeout args device from file status=0 runner looker
+	local arch=$1 plan=$2 collection run timeout args device from file image=windowserver.img status=0 runner looker
 	local name=windowserver-display-$1-$2 socket=$SOCKETS/$1-$2 machine=(--smp "${BOOT_CPUS:-1}")
 	case $arch in
 	x86_64)
@@ -61,14 +62,15 @@ boot() {
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
 	[[ $plan = single ]] || device=virtio-gpu-pci
+	[[ $plan != service ]] || image=windowserver-service.img
 	from=$(dirname "$collection")
-	for file in "$collection" "$from/windowserver.img" "$from/trustcache.img"; do
+	for file in "$collection" "$from/$image" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
 	done
 	QEMU_ARGS="-device $device -qmp unix:$socket,server=on,wait=off" \
 		bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
-		--ramdisk "$from/windowserver.img" \
+		--ramdisk "$from/$image" \
 		--trustcache "$from/trustcache.img" \
 		--boot-args "$args display=$plan" \
 		--out "$BUILD/$name" \
@@ -93,7 +95,7 @@ boot() {
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64
-read -r -a plans <<<"${DISPLAY_PLANS:-single modes}"
+read -r -a plans <<<"${DISPLAY_PLANS:-single modes service}"
 for arch in "$@"; do
 	for plan in "${plans[@]}"; do
 		boot "$arch" "$plan"

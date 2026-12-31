@@ -27,6 +27,7 @@ include_dirs = [
     "PrivateFrameworks/SkyLight/src/transport",
 ]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
 [[generate]]
 outputs = ["device.h", "deviceUser.c"]
 argv = [
@@ -49,6 +50,11 @@ argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/I
 outputs = ["IOFramebufferSwap.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebufferSwap.h", "$out"]
+
+[[generate]]
+outputs = ["org.graphyx.windowserver.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/WindowServer/launchd/org.graphyx.windowserver.plist", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = ["-DIOKIT=1"]
