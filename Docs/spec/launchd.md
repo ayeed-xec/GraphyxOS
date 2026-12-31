@@ -660,6 +660,9 @@ only jobs of root there, so no other domain can stand in for a system name.
 everybody else. `switch_session` gives root the port of `user/<uid>`, which it makes when
 it is missing; anybody else gets `BOOTSTRAP_NOT_PRIVILEGED`.
 
+A label is 1 to 255 printable ASCII characters without `/`. A job with another one is refused
+when it is loaded, because no target could name it.
+
 Jobs of `user/<uid>` and `gui/<uid>` run with that uid, the account's group and its
 groups. `UserName`, `GroupName`, `RootDirectory` and `HardResourceLimits` are for the
 system domain: in another they are ignored with a log line.
@@ -748,15 +751,16 @@ The default is to refuse. "Owner" is a caller whose effective uid is the domain'
 | make `user/<uid>` | yes | yes | `EPERM` |
 | make `gui/<uid>` | yes | `EPERM` | `EPERM` |
 | `bootstrap`, `submit` a service, `bootout`, `remove`, `enable`, `disable`, `kickstart`, `kill`, `start`, `stop` | yes | yes | `EPERM` |
-| `setenv`, `unsetenv` | yes | yes | `EPERM` |
-| `getenv` | yes | yes | in `system` only |
+| `setenv`, `unsetenv`, `getenv` | yes | yes | `EPERM` |
 | `print`, `print-disabled`, `blame`, `list` | yes | yes | `system`, without `environment` and `arguments`; another uid's domain: `EPERM` |
 | read `limit` | yes | yes | yes |
 | set `limit`, `reboot` | yes | `EPERM` | `EPERM` |
-| anything in `pid/<pid>` but `print` | `ENOTSUP` | `ENOTSUP` | `EPERM` |
+| `print` in `pid/<pid>` | yes | `EPERM` | `EPERM` |
+| anything else in `pid/<pid>` | `ENOTSUP` | `EPERM` | `EPERM` |
 
 Rights are checked before anything is looked up, and `EPERM` for a domain of another user
-comes whether it exists or not. Nothing is protected from root.
+comes whether it exists or not. So `pid/<pid>` is for root alone: who owns it is known only after
+a look-up. Nothing is protected from root.
 
 ### Enabled and disabled (ADR-414)
 

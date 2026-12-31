@@ -12,7 +12,7 @@
 #include "target.h"
 
 enum operation {
-    OP_BOOTSTRAP, /* a domain without a label in the target, else a service */
+    OP_BOOTSTRAP, /* a service when the request has a property list, else a domain */
     OP_BOOTOUT,
     OP_ENABLE,
     OP_DISABLE,
@@ -65,9 +65,9 @@ unsigned session_type_named(const char *name);
 unsigned session_type_of(enum domain_kind kind);
 const char *session_type_name(unsigned type);
 /*
- * Reads the key. Returns 0 with *types (0: the key is not there), or EINVAL when
- * it is no string or array of strings. Unknown names are logged and add no bit;
- * *present says that there was a key.
+ * Reads the key, which counts in every domain but system. Returns 0 with *types (0: the key is not
+ * there), or EINVAL when it is no string or array of strings. Unknown names are logged and add no
+ * bit; *present says that there was a key.
  */
 int session_types_from_plist(struct log *log, const struct plist *job, unsigned *types,
                              bool *present);
