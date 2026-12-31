@@ -124,6 +124,8 @@ Files in `Services/launchd/src`, one job each:
 | `endpoint.h`, `endpoint.c` | kernel-free service names, owners and endpoint state; `MachServices` rules (L2a) |
 | `mach.c` | real Mach port functions, the bootstrap server loop and the generated MIG server (L2a) |
 | `spawn.c` | building the spawn request from the definition |
+| `process.h`, `process.c` | the domains of client processes and the services in them |
+| `bundle.h`, `bundle.c` | reads and checks the bundle of an XPC service, in xpcproxy; kernel-free |
 | `jobwire.h`, `jobwire.c` | the job request wire between launchd and xpcproxy, and its failure record |
 | `xpcproxy.c` | `/usr/libexec/xpcproxy`: root-first job setup, then `POSIX_SPAWN_SETEXEC` |
 | `posix.c` | the real platform: spawn xpcproxy with the job's attributes, job channels, files, kqueue |
@@ -185,7 +187,9 @@ magic `JOB1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
 zero tag and length. Tags in order: program, one frame per argv (at most 256),
 one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
-per key (key, soft/hard flags, two `i64`), nice. Strings are at most 64 KiB and
+per key (key, soft/hard flags, two `i64`), nice, group list (16), and for an XPC
+service the bundle's path (17), its name (18) and the client's audit token (19), which
+need uid, gid and groups and exclude a program and arguments. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
 allocation. The parent end carries `SO_NOSIGPIPE` so an early xpcproxy exit
 cannot kill process 1. Launchd queues the request on the channel and writes
@@ -204,14 +208,15 @@ leader job cannot take the console as its controlling terminal; each source
 is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
 0/1/2 replaces a different descriptor and clears close-on-exec), groups
 (`setgid`, then
-`initgroups` for a named user or `setgroups(0, NULL)`), user (`setuid`), exec
+`initgroups` for a named user, else the job's own group and no other; an empty list
+would make xnu set the effective gid to 0), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
 needed first and dropped last; the job's own code never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
-`JOBFAIL <step> <errno>\n` to fd 3 and exits 127 without exec. A successful
+`JOBFAIL <step> <errno>[ <reason>]\n` to fd 3 and exits 127 without exec. A successful
 exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
 job's own exit, reported by its wait status. Launchd watches each parent end
 in kqueue and frees the channel as soon as xpcproxy closes it, so running
@@ -539,10 +544,20 @@ then, with `openat` and `O_NOFOLLOW` for each component:
    `CFBundleExecutable` is one file name.
 5. The program is a regular file, in `Contents/MacOS`.
 
+Only mode bits count; access control lists are not read. A framework inside another
+framework's `Frameworks` directory counts as a framework.
+
 A refusal is final for the life of the client: launchd destroys the name, the client
 hears `XPC_ERROR_CONNECTION_INVALID`, and later look-ups of the name in that domain
-get `BOOTSTRAP_UNKNOWN_SERVICE`. A shortage (`ENOMEM`, `EAGAIN`, `EMFILE`, `ENFILE`)
-is not a refusal: the start is tried again under the throttle.
+get `BOOTSTRAP_UNKNOWN_SERVICE`. launchd logs one line with the step, the errno and the
+reason in words (`setup failed at bundle: 22 (CFBundlePackageType is not XPC!)`). Not a
+refusal are a shortage (`ENOMEM`, `EAGAIN`, `EMFILE`, `ENFILE`) and an `xpcproxy` that
+something killed before it read its request (`EPIPE`): the start is tried again under the
+throttle. `ESRCH`, the client has ended, is logged as information.
+
+Each service keeps the uid, gid, groups and token that its client had when it asked for
+that service. A client that gives up its privileges gets no new service with the old
+ones.
 
 ### Keys of the `XPCService` dictionary (ADR-259)
 
@@ -550,12 +565,12 @@ is not a refusal: the start is tried again under the throttle.
 | --- | --- | --- |
 | `ServiceType` = `Application` (default) | yes | one instance for each client |
 | `ServiceType` = `User`, `System` | refused | one instance for a user or the machine belongs in `user/<uid>` and `system`; `User` comes with L3. `System` is for system frameworks and there is none yet |
-| `EnvironmentVariables` | yes | strings only, 256 at most; `XPC_SERVICE_NAME` cannot be set |
+| `EnvironmentVariables` | yes | strings only, 256 and 512 KB at most; an `XPC_SERVICE_NAME` there is ignored |
 | `RunLoopType` = `dispatch_main` (default), `NSRunLoop` | yes | read by `xpc_main` in the service |
 | `JoinExistingSession` | yes | false (default): a new audit session; true: the client's |
-| any other key | ignored, logged once | it may be for a newer system; the service still runs |
+| any other key | ignored | it may be for a newer system; the service still runs |
 
-A key of a wrong type refuses the bundle.
+A key of a wrong type, or an unknown value of a key above, refuses the bundle.
 
 ### The service's process
 
@@ -563,6 +578,10 @@ A key of a wrong type refuses the bundle.
   account, then `EnvironmentVariables`, then `XPC_SERVICE_NAME`, which every job of
   launchd gets (its label, or the name of the XPC service). Nothing of the client's
   environment is passed on.
+- Audit session: with `JoinExistingSession`, the client's, taken with
+  `audit_session_port` and `audit_session_join`. `setaudit_addr` would open a new session
+  under the old number when the client's has just ended. Without it, a new one.
+- Groups: the client's list with its gid first, where xnu keeps the effective gid.
 - Working directory `/`, standard input, output and error `/dev/null`, a new session
   and process group.
 - It may start 5 times in one `ThrottleInterval` (10 s) without waiting (ADR-260):
@@ -594,6 +613,9 @@ each statement is ours and `pending-probe`:
 | audit session with and without `JoinExistingSession` | `xpc-session` |
 | an unknown key does not stop the service | `xpc-key` |
 | the name is `CFBundleIdentifier` | `xpc-identifier` |
+
+Not asked yet: a bundle that its group can write, unknown values of `RunLoopType` and
+`ServiceType`, services of nested frameworks, the process type of a service.
 
 ## Service state machine
 
