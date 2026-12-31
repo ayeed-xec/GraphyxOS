@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "ws_composite.h"
+#include "ws_cover.h"
 #include "ws_region.h"
 
 #define MAX_LAYERS 8u
@@ -1016,6 +1017,79 @@ static void test_failed_allocation(int sweep)
     random_scene_free(&sc);
 }
 
+// ws_cover.h against a grid of cells, each asked for by itself.
+static void test_cover(void)
+{
+    enum { SIDE = 24, LAYERS = 20 };
+    rng_seed(FIXED_SEED ^ 0x7777ULL);
+    size_t wrong = 0;
+    for (int round = 0; round < 400; round++) {
+        struct ws_region area = {0};
+        for (uint64_t n = rng_next() % 6; n > 0; n--) {
+            struct ws_rect r = {(int32_t)(rng_next() % SIDE), (int32_t)(rng_next() % SIDE),
+                                (int32_t)(rng_next() % 9), (int32_t)(rng_next() % 9)};
+            CHECK(ws_region_add(&area, r) == WS_OK);
+        }
+        struct ws_cover_layer layers[LAYERS];
+        size_t count = (size_t)(rng_next() % (LAYERS + 1));
+        for (size_t i = 0; i < count; i++) {
+            layers[i].bounds =
+                (struct ws_rect){(int32_t)(rng_next() % 30) - 5, (int32_t)(rng_next() % 30) - 5,
+                                 (int32_t)(rng_next() % 20), (int32_t)(rng_next() % 20)};
+            layers[i].covers = rng_next() % 2 == 0;
+        }
+        uint32_t rows_max = (uint32_t)(rng_next() % 5);
+        struct ws_cover cover;
+        CHECK(ws_cover_start(&cover, area.rects, area.count, layers, count, rows_max) == WS_OK);
+        int32_t row = -1; // the last one given
+        uint64_t cells = 0;
+        while (ws_cover_next(&cover)) {
+            wrong += cover.top <= row || cover.bottom <= cover.top || cover.column_count == 0 ||
+                     (uint32_t)(cover.bottom - cover.top) > (rows_max == 0 ? 1 : rows_max);
+            row = cover.bottom - 1;
+            for (size_t k = 0; k < cover.column_count; k++)
+                wrong += cover.columns[k].left >= cover.columns[k].right ||
+                         (k > 0 && cover.columns[k].left <= cover.columns[k - 1].right);
+            for (int32_t y = cover.top; y < cover.bottom; y++) {
+                for (int32_t x = -5; x < SIDE + 10; x++) {
+                    bool inside = false;
+                    for (size_t k = 0; k < cover.column_count; k++)
+                        inside =
+                            inside || (x >= cover.columns[k].left && x < cover.columns[k].right);
+                    wrong += inside != ws_region_contains(&area, x, y);
+                    // The covering layer that is seen here, and the spans that say so.
+                    size_t seen = 0;
+                    while (seen < count &&
+                           !(layers[seen].covers && ws_rect_contains(layers[seen].bounds, x, y)))
+                        seen++;
+                    size_t given = 0;
+                    size_t before = 0;
+                    for (size_t s = 0; s < cover.span_count; s++) {
+                        const struct ws_cover_span *span = &cover.spans[s];
+                        bool here = x >= span->left && x < span->right;
+                        bool covers = span->layer == WS_COVER_NOTHING || layers[span->layer].covers;
+                        wrong += s > 0 && span->layer < cover.spans[s - 1].layer;
+                        given += here && covers;
+                        wrong += here && covers &&
+                                 span->layer != (seen == count ? WS_COVER_NOTHING : seen);
+                        before += here && !covers && span->layer < seen;
+                    }
+                    wrong += given != (inside ? 1 : 0);
+                    size_t glass = 0;
+                    for (size_t i = 0; i < seen; i++)
+                        glass += ws_rect_contains(layers[i].bounds, x, y);
+                    wrong += inside && before != glass;
+                    cells += inside;
+                }
+            }
+        }
+        CHECK(cells == ws_region_area(&area));
+        ws_cover_end(&cover);
+        ws_region_free(&area);
+    }
+    CHECK(wrong == 0);
+}
+
 static unsigned long pauses;
 
 static void count_pause(void *context)
@@ -1236,6 +1310,7 @@ int main(void)
     test_failed_allocation(0);
     test_failed_allocation(1);
     test_many_opaque();
+    test_cover();
     for (uint32_t i = 0; i < RANDOM_SCENES; i++) {
         rng_seed(FIXED_SEED + (uint64_t)i * 0x100000001b3ULL);
         run_random_scene();

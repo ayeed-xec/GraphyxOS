@@ -16,7 +16,7 @@ mkdir -p "$out"
 inc=(-I "$src" -I "$here")
 warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion
       -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+san=("-fsanitize=address,undefined" -fno-sanitize-recover=all)
 sources=("$here/check.c" "$src/ws_shadow.c" "$src/ws_composite.c" "$src/ws_region.c" "$src/ws_cover.c")
 
 echo "skylight_shadow: building and running the fuzzer"

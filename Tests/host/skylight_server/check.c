@@ -1643,6 +1643,65 @@ static void t_glass_share(void)
     machine_stop();
 }
 
+// What is left out changes far from what the program changed, and on one display only.
+static void t_glass_far(void)
+{
+    enum { HALVES = 31 };
+    machine_start(EPOCH);
+    M.buffers_in_turn = true;
+    const struct ws_display two[2] = {display(1, 0, 0, 400, 300, 1, 60000),
+                                      display(2, 400, 0, 400, 300, 1, 60000)};
+    machine_displays(two, 2, WS_OK);
+    struct peer *a = peer_ready(179);
+    // On both displays; behind it one of which contents or shadow alone would have room.
+    ws_window_id opaque = window_shown(a, 1, (struct ws_rect){240, 215, 100, 60}, BLUE);
+    window_shown(a, 2, (struct ws_rect){350, 200, 100, 80}, 0x80800000u);
+    ws_window_id large = window_shown(a, 3, (struct ws_rect){210, 5, 185, 185}, 0x80008000u);
+    struct ws_op ops[2] = {op_flags(opaque, WS_WINDOW_OPAQUE | WS_WINDOW_SHADOW),
+                           op_flags(large, WS_WINDOW_SHADOW)};
+    CHECK(commit_ok(a, ops, 2) == WS_OK);
+    picture_check();
+    uint32_t with[3] = {pixel_at(1, 290, 277), pixel_at(1, 370, 240), pixel_at(1, 300, 100)};
+    const uint32_t beside = pixel_at(2, 420, 240);
+
+    // The left half 31 times, and what leaves room for the shadow of `large` but not for it.
+    ws_window_id half = 0;
+    for (uint32_t i = 0; i < HALVES; i++)
+        half = window_shown(a, 10 + i, (struct ws_rect){0, 0, 200, 300}, 0x01010101u);
+    ws_window_id rest = window_shown(a, 50, (struct ws_rect){0, 0, 200, 130}, 0x01010101u);
+    picture_check();
+    CHECK(pixel_at(1, 300, 100) != with[2] && pixel_at(1, 203, 100) == pixel_at(1, 300, 100));
+    for (int i = 0; i < 4; i++) {
+        // No room at all, then all of it.
+        struct ws_op op = op_bounds(rest, 0, 0, 200, 300);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+        picture_check();
+        CHECK(pixel_at(1, 290, 277) != with[0] && pixel_at(1, 370, 240) != with[1]);
+        CHECK(pixel_at(2, 420, 240) == beside);
+        ops[0] = op_bounds(rest, 0, 0, 1, 1);
+        ops[1] = op_bounds(half, 0, 0, i % 2 == 0 ? 1 : 200, 1);
+        if (i == 2)
+            M.buffers_busy = 1;
+        CHECK(commit_ok(a, ops, 2) == WS_OK);
+        picture_check();
+        CHECK(pixel_at(1, 290, 277) == with[0] && pixel_at(1, 370, 240) == with[1]);
+        CHECK(pixel_at(1, 300, 100) == with[2] && pixel_at(2, 420, 240) == beside);
+        op = op_bounds(half, 0, 0, 200, 300);
+        CHECK(commit_ok(a, &op, 1) == WS_OK);
+    }
+    // While it stays so, both displays draw no more than what the pointer between them touches.
+    ops[0] = op_bounds(rest, 0, 0, 200, 300);
+    CHECK(commit_ok(a, ops, 1) == WS_OK);
+    for (int i = 0; i < 16; i++) {
+        pointer(393 + i % 4, 240);
+        refresh();
+    }
+    CHECK(M.displays[0].last_area > 0 && M.displays[0].last_area < 1000);
+    CHECK(M.displays[1].last_area > 0 && M.displays[1].last_area < 1000);
+    picture_check();
+    machine_stop();
+}
+
 static int during_calls;
 
 static void during_input(void)
@@ -1702,7 +1761,7 @@ int main(void)
         t_garbage,      t_no_memory_window,
         t_frame_names,  t_input_refused,
         t_glass,        t_glass_share,
-        t_during_frame,
+        t_during_frame, t_glass_far,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();
