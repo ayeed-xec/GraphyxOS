@@ -7,14 +7,13 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**143** exports on `x86_64-graphyx` and **143** on `arm64-graphyx` (measured
-with `llvm-nm -gUj` before `_launch_activate_socket` was added, which makes
-**144**); both targets export the same symbols. The library
+**174** exports on `x86_64-graphyx` (measured with `llvm-nm -gUj`); both
+targets export the same symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 144 here are among
+records **798** symbols for each of its targets, and all 174 here are among
 them. Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
