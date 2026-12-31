@@ -801,10 +801,16 @@ kern_return_t mach_port_get_attributes(mach_port_t task, mach_port_name_t name, 
 
 kern_return_t task_set_special_port(mach_port_t task, int which, mach_port_name_t port)
 {
+    const struct mk_entry *e = tab_name(lents, port);
+
     (void)task;
-    (void)which;
-    (void)port;
-    return KERN_SUCCESS;
+    if (port != MACH_PORT_NULL && e == NULL) {
+        return MACH_SEND_INVALID_RIGHT;
+    }
+    if (e != NULL && !ports[e->port].dead && ports[e->port].kind == MK_IMMOVABLE) {
+        return KERN_INVALID_RIGHT;
+    }
+    return which == TASK_BOOTSTRAP_PORT ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
 }
 
 kern_return_t task_get_special_port(mach_port_t task, int which, mach_port_t *port)
@@ -884,6 +890,10 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
             }
             if (ports[de->port].dead) {
                 return MACH_SEND_INVALID_DEST;
+            }
+            if (ports[de->port].kind == MK_IMMOVABLE) {
+                guards++;
+                return MACH_SEND_INVALID_RIGHT;
             }
             switch (descs[i].disposition) {
             case MACH_MSG_TYPE_MOVE_SEND:
@@ -1027,7 +1037,8 @@ mach_msg_return_t mach_msg2(void *data, mach_msg_option64_t option, mach_msg_hea
     if ((option & MACH64_SEND_MSG) != 0 && any == 0) {
         /* ipc_validate_kmsg_dest_from_user, for a sender that is a platform program */
         e = tab_name(lents, msg->msgh_remote_port);
-        if (e != NULL && ports[e->port].kind != MK_QUEUE) {
+        if (e != NULL &&
+            (ports[e->port].kind == MK_KERNEL_OBJECT || ports[e->port].kind == MK_TIMER)) {
             guards++;
             return MACH_SEND_INVALID_OPTIONS;
         }

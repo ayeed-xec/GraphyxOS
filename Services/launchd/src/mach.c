@@ -34,6 +34,7 @@
 #include "control_wire.h"
 #include "endpoint.h"
 
+#define NO_SPECIAL_PORT (-1)
 #define MACH_TURN_MESSAGES 32
 #define MACH_TURN_CONTROL 16
 #define MACH_MAX_SLOTS ((1u << 20) - 1u)
@@ -550,6 +551,17 @@ kern_return_t bootstrap_handle_check_in(mach_port_t bootstrap, mach_port_t *serv
     return KERN_SUCCESS;
 }
 
+/*
+ * Whether launchd may send the right on. The kernel ends whoever sends an immovable one in a
+ * message, and has no call that says which are. But it refuses one as a special port before
+ * it looks which port is meant, so for a port that does not exist its answer changes nothing.
+ */
+static bool can_send_on(mach_port_name_t right)
+{
+    return task_set_special_port(mach_task_self(), NO_SPECIAL_PORT, (mach_port_t)right) ==
+           KERN_INVALID_ARGUMENT;
+}
+
 kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t service,
                                         service_name_t name, uint64_t flags)
 {
@@ -563,6 +575,10 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     (void)bootstrap;
     if (M.domain == NULL) {
         return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    if (!can_send_on(service_name)) {
+        (void)mach_port_deallocate(mach_task_self(), service_name);
+        return KERN_INVALID_RIGHT;
     }
     token = slot_alloc(TK_REGISTERED);
     if (token == 0) {

@@ -17,6 +17,7 @@ enum mk_kind {
     MK_QUEUE,
     MK_KERNEL_OBJECT,
     MK_TIMER,
+    MK_IMMOVABLE, /* a queue whose send rights stay where they are: whoever sends one on ends */
 };
 
 void mk_reset(void);

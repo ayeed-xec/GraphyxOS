@@ -9868,10 +9868,11 @@ and nothing could raise a hard limit again but root's rights in that same proces
 
 ### ADR-416 — A user's job takes on its account before any path is opened
 
-**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the limits,
-then the account's groups, gid and uid, and only then opens the files, the directory and the program
-that the property list names. The kernel then checks every path for the user. Opening first would let
-a user read or create files as root through a link.
+**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
+limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
+the files, the directory and the program that the property list names. The kernel then checks every
+path for the user. Opening first would let a user read or create files as root through a link. Soft
+limits set by root would let a user have as many processes as root.
 
 ### ADR-417 — One user can take only a part of launchd
 
@@ -9895,3 +9896,19 @@ breaks the promise, and process 1 must not end.
 
 *Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
 kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.
+
+*Open.* macOS carries that activity data. Before libdispatch here does, every other server that
+answers with `mach_msg` to a port that a client named needs the same rule, or a client can end it:
+libxpc's replies, the MIG servers of libdispatch and `mach_msg_server`, and with them notifyd,
+syslogd, configd, kextd and the window server.
+
+### ADR-419 — launchd keeps no right that it may not send on
+
+**Accepted.** `register` is the only request with a right that launchd keeps and hands out later. The
+send rights of a connection, notification or reply port may not be sent on, and xnu ends who tries.
+launchd asks the kernel first: `task_set_special_port` refuses such a right with `KERN_INVALID_RIGHT`
+before it looks which port is meant, so the call names a port that does not exist and changes nothing.
+Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
+
+*Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
+itself first: that attempt is what ends launchd.

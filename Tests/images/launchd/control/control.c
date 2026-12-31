@@ -16,6 +16,8 @@
 #include "../shared/test.h"
 
 #include <errno.h>
+#include <mach/mach.h>
+#include <mach/semaphore.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
@@ -63,6 +65,7 @@
 #define WIRE_DICTIONARY 10
 
 extern char **environ;
+extern mach_port_name_t mk_timer_create(void);
 
 /* What the last command printed. */
 static char printed[65536];
@@ -538,6 +541,74 @@ static void ask_and_die(void)
     check(send_request(&message, length, make_reply_port()) == MACH_MSG_SUCCESS, "enable");
 }
 
+/*
+ * Names a send right for the answer. launchd cannot know what is behind one, so it sends
+ * nothing there (ADR-418). Here it is a port that would show a message; the kernel lets a
+ * platform program name no other kind.
+ */
+static void ask_with_send_right(void)
+{
+    static struct wire message;
+    static struct {
+        mach_msg_header_t header;
+        unsigned char bytes[65536];
+    } answer;
+    mach_port_options_t options = {.flags = MPO_WEAK_REPLY_PORT | MPO_INSERT_SEND_RIGHT};
+    mach_port_t named = MACH_PORT_NULL;
+    mach_port_t reply = make_reply_port();
+    kern_return_t kr = mach_port_construct(mach_task_self(), &options, 0, &named);
+    size_t length = make_request(message.bytes, "print", "system");
+    mach_msg_return_t mr;
+
+    check(kr == KERN_SUCCESS && reply != MACH_PORT_NULL, "no port to name: %d", kr);
+    for (int i = 0; i < 6; i++) {
+        message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_COPY_SEND);
+        message.header.msgh_size =
+            (mach_msg_size_t)((sizeof(message.header) + length + 3) & ~(size_t)3);
+        message.header.msgh_remote_port = bootstrap_port;
+        message.header.msgh_local_port = named;
+        message.header.msgh_voucher_port = MACH_PORT_NULL;
+        /* A control request, one of no routine and a look-up of the wrong size. */
+        message.header.msgh_id = i % 3 == 0 ? CONTROL_MESSAGE : i % 3 == 1 ? 9999 : 403;
+        mr = mach_msg(&message.header, MACH_SEND_MSG, message.header.msgh_size, 0, MACH_PORT_NULL,
+                      MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+        check(mr == MACH_MSG_SUCCESS, "request %d with a send right: %#x", i, (unsigned)mr);
+    }
+    /* launchd reads in order: with this answer it is through with those. */
+    check(send_request(&message, length, reply) == MACH_MSG_SUCCESS, "cannot ask");
+    mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                  WAIT_SECONDS * 1000, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "no answer to a good request: %#x", (unsigned)mr);
+    mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), named, 0,
+                  MACH_PORT_NULL);
+    check(mr == MACH_RCV_TIMED_OUT, "launchd sent %d to a send right: %#x", answer.header.msgh_id,
+          (unsigned)mr);
+}
+
+/* Names what is no message queue. The kernel may end this program for it, but not launchd. */
+static void ask_with_object(bool timer)
+{
+    mach_msg_header_t header;
+    mach_port_t object = MACH_PORT_NULL;
+
+    if (timer) {
+        object = mk_timer_create();
+    }
+    else {
+        (void)semaphore_create(mach_task_self(), &object, SYNC_POLICY_FIFO, 0);
+    }
+    check(object != MACH_PORT_NULL, "no object to name");
+    memset(&header, 0, sizeof(header));
+    header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, timer ? MACH_MSG_TYPE_MAKE_SEND_ONCE
+                                                                     : MACH_MSG_TYPE_COPY_SEND);
+    header.msgh_size = sizeof(header);
+    header.msgh_remote_port = bootstrap_port;
+    header.msgh_local_port = object;
+    header.msgh_id = 9999;
+    (void)mach_msg(&header, MACH_SEND_MSG, sizeof(header), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+                   MACH_PORT_NULL);
+}
+
 /* The other end of hostile: one client, which is an ordinary user. */
 static void run_hostile(const char *kind, int count)
 {
@@ -550,22 +621,33 @@ static void run_hostile(const char *kind, int count)
     else if (strcmp(kind, "silent") == 0) {
         ask_and_stay_silent();
     }
+    else if (strcmp(kind, "send-right") == 0) {
+        ask_with_send_right();
+    }
+    else if (strcmp(kind, "timer") == 0 || strcmp(kind, "semaphore") == 0) {
+        ask_with_object(strcmp(kind, "timer") == 0);
+    }
     else {
         ask_and_die();
     }
 }
 
-static void hostile(const char *kind, int count)
+static int hostile_status(const char *kind, int count)
 {
     char number[16];
     char *arguments[] = {"launchd-control", "hostile", (char *)(uintptr_t)kind, number, NULL};
     int from = -1;
-    int status;
     pid_t pid;
 
     snprintf(number, sizeof(number), "%d", count);
     pid = spawn_piped("/bin/launchd-control", arguments, environ, &from);
-    status = read_and_reap(pid, from, printed, sizeof(printed));
+    return read_and_reap(pid, from, printed, sizeof(printed));
+}
+
+static void hostile(const char *kind, int count)
+{
+    int status = hostile_status(kind, count);
+
     check(status == 0, "the hostile client %s ended with %#x [%.400s]", kind, (unsigned)status,
           printed);
 }
@@ -613,6 +695,83 @@ static void test_hostile(void)
     (void)mach_port_deallocate(mach_task_self(), launchd);
 }
 
+/* What bootstrap_register sends, but with a right made from the receive right. */
+static int register_made_right(const char *name, mach_port_t port)
+{
+    struct {
+        mach_msg_header_t header;
+        mach_msg_body_t body;
+        mach_msg_port_descriptor_t service;
+        NDR_record_t NDR;
+        char name[128];
+        uint64_t flags;
+    } __attribute__((packed, aligned(4))) request;
+    struct {
+        mig_reply_error_t error;
+        mach_msg_max_trailer_t trailer;
+    } answer;
+    mach_port_t reply = make_reply_port();
+    mach_msg_return_t mr;
+
+    memset(&request, 0, sizeof(request));
+    request.header.msgh_bits =
+        MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE) |
+        MACH_MSGH_BITS_COMPLEX;
+    request.header.msgh_size = sizeof(request);
+    request.header.msgh_remote_port = bootstrap_port;
+    request.header.msgh_local_port = reply;
+    request.header.msgh_id = 402;
+    request.body.msgh_descriptor_count = 1;
+    request.service.name = port;
+    request.service.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    request.service.type = MACH_MSG_PORT_DESCRIPTOR;
+    request.NDR = NDR_record;
+    snprintf(request.name, sizeof(request.name), "%s", name);
+    mr = mach_msg(&request.header, MACH_SEND_MSG, sizeof(request), 0, MACH_PORT_NULL,
+                  MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "cannot ask to register: %#x", (unsigned)mr);
+    mr = mach_msg(&answer.error.Head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                  WAIT_SECONDS * 1000, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "no answer to register: %#x", (unsigned)mr);
+    return answer.error.RetCode;
+}
+
+/* launchd could not hand out a right that the kernel lets nobody send on. */
+static void test_immovable_right(void)
+{
+    mach_port_options_t options = {.flags = MPO_NOTIFICATION_PORT};
+    mach_port_t port = MACH_PORT_NULL;
+    mach_port_t found = MACH_PORT_NULL;
+    kern_return_t kr = mach_port_construct(mach_task_self(), &options, 0, &port);
+    int error;
+
+    check(kr == KERN_SUCCESS, "no notification port: %d", kr);
+    error = register_made_right("org.graphyx.immovable", port);
+    check(error == KERN_INVALID_RIGHT, "register of an immovable right: %d", error);
+    error = (int)bootstrap_look_up(bootstrap_port, "org.graphyx.immovable", &found);
+    check(error == BOOTSTRAP_UNKNOWN_SERVICE, "look-up of an immovable right: %d", error);
+    options.flags = 0;
+    kr = mach_port_construct(mach_task_self(), &options, 0, &port);
+    check(kr == KERN_SUCCESS, "no port: %d", kr);
+    error = register_made_right("org.graphyx.movable", port);
+    check(error == KERN_SUCCESS, "register of a movable right: %d", error);
+    error = (int)bootstrap_look_up(bootstrap_port, "org.graphyx.movable", &found);
+    check(error == KERN_SUCCESS && found == port, "look-up of a movable right: %d", error);
+    say("a right that cannot be sent on is refused");
+}
+
+/* Ports that end whoever sends the wrong thing there. */
+static void test_hostile_ports(void)
+{
+    hostile("send-right", 0);
+    say("launchd sends nothing to a port that came as a send right");
+    (void)hostile_status("semaphore", 0);
+    (void)hostile_status("timer", 0);
+    expect(0, 0, "print system/org.graphyx.control", "state");
+    say("launchd outlives clients that name a semaphore or a timer");
+    test_immovable_right();
+}
+
 /* ---- the end ---- */
 
 static void test_end(void)
@@ -656,6 +815,7 @@ int main(int argc, char **argv)
     }
     test_commands();
     test_hostile();
+    test_hostile_ports();
     test_end();
     mark_done("control");
     return 0;

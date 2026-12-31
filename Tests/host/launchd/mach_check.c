@@ -835,6 +835,31 @@ static void test_registered_name_is_served(void)
     stop_launchd();
 }
 
+/* A right that launchd could not send on is refused before anybody can look it up. */
+static void test_immovable_right_is_refused(void)
+{
+    mach_port_name_t owned;
+    int code = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    for (int i = 0; i < 20; i++) {
+        owned = mk_client_port(MK_IMMOVABLE);
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        check_int(register_port("reg.i", owned, 200), KERN_INVALID_RIGHT, "register refused");
+        check_int(look_up("reg.i", &code), 0, "the name does not exist");
+        check_int(code, BOOTSTRAP_UNKNOWN_SERVICE, "look-up of the refused name");
+        mk_client_destroy_receive(owned);
+    }
+    check_int(mk_guards(), 0, "the kernel had no reason to end launchd");
+    check_int(mk_launchd_right_count(), base_rights, "refused rights released");
+    owned = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    check_int(register_port("reg.i", owned, 200), KERN_SUCCESS, "the name is free");
+    stop_launchd();
+}
+
 /* A job registers a second name for its own service port. launchd's send right
  * for the service has to outlive the alias: it keeps the port's name, and xnu
  * panics when a service port returns to launchd under another one. */
@@ -1355,6 +1380,7 @@ int main(void)
     test_look_up_bundle_complex();
     test_look_up_bundle_reply_failure();
     test_registered_name_is_served();
+    test_immovable_right_is_refused();
     test_alias_keeps_service_reachable();
     test_full_reply_queue_releases_right();
     test_unwatched_service_is_refused();

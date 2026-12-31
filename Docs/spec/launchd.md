@@ -215,15 +215,18 @@ is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
 would make xnu set the effective gid to 0), user (`setuid`), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
 system's domain needs root first and drops it last. A job of a user's domain takes on its
-account right after the limits, before any path is opened (ADR-416). The job's own code
-never runs as root. User
+account right after the hard limits, before any path is opened (ADR-416): groups, the login name
+of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
+may have. The job's own code never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
 `JOBFAIL <step> <errno>[ <reason>]\n` to fd 3 and exits 127 without exec. A successful
-exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
-job's own exit, reported by its wait status. Launchd watches each parent end
+exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes). But the channel ends in the
+same way when something ends xpcproxy, so a job counts as set up only when the kernel has said
+too that its process runs the program (`EVFILT_PROC` with `NOTE_EXEC`, watched before the request
+is written). From then on an exit is the job's own, reported by its wait status. Launchd watches each parent end
 in kqueue and frees the channel as soon as xpcproxy closes it, so running
 jobs hold no channel (500 running jobs are tested). The channel table starts
 at 64 slots and grows as needed (200 RunAtLoad jobs are tested), and a slot is
@@ -241,8 +244,9 @@ processes of one user at a time, who wait in a queue of that user, and has room 
 holds up is their own. At close and at
 reap launchd reads the channel to EOF: a non-empty record is a setup failure,
 delivered as `spawn_fail(step, errno)` and never as an exit; a record that
-does not parse is failure at step `request` with `EPROTO`; a channel with no
-record returns the normal exit.
+does not parse is failure at step `request` with `EPROTO`; a process that ends with no
+record and without having run the program is a failure at step `request` with `EPIPE`, which
+counts as a shortage and may be tried again; anything else is the normal exit.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, enter a loop that reaps every child with `waitpid` and
@@ -429,11 +433,8 @@ inserted).
   it holds a copy of the supplied send right and is removed when the
   registering job exits. `register` of a name that is in any job's
   `MachServices` is `SERVICE_ACTIVE`.
-  `bootstrap_register` copies the caller's send right, so the kernel stops a
-  caller whose right may not move. A root job that builds the message by
-  hand can make such a right from its receive right; the kernel tells
-  launchd nothing about it, and handing it out would end launchd. Only a
-  root job can do that, and root can end the system anyway.
+  A right that may not be sent on (of a connection, notification or reply
+  port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
 - A request with a reply right that is no send-once right is destroyed
   unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
@@ -812,6 +813,9 @@ number says what a new job would get.
 
 A property list can give one of the two numbers and `launchctl limit` the other. When the soft one
 is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse the pair.
+
+A user's job with a soft limit of processes never gets more than `kern.maxprocperuid`, wherever the
+number comes from. To give users more, raise that value.
 
 ### What one user can take (ADR-417)
 
