@@ -577,6 +577,24 @@ windows they open themselves, take no picture and ask for no permission.
   `checksum`. Keys are made for the run, and none is printed.
 - Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
   into a new folder under `.scratch/probes`.
+- State: observed in `results/20261231T112923Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta
+  only). `number-random` ended by its alarm and settles nothing: R51. The other rows of
+  `Docs/spec/commoncrypto.md` are settled for 26.3, and `Tests/host/libcommonCrypto/run.sh`
+  holds our library to the same lines, less the undefined ones of `checksum` (ADR-357).
+
+### R51 commoncrypto/publickey: what R50 left open
+- Needed by: `libcommonCrypto` Group C (ADR-357).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/publickey`
+- Asks: `number-random` (each request in a child of its own, so one that never ends takes
+  only its own answer); `no-answer` (whether a division without an answer sets its result or
+  leaves it, also for `CCBigNumMulMod`, `CCBigNumModI` and a negative modulus); `dh-edge`
+  (peer values around the prime); `rsa-modulus` (even and short moduli); `rsa-lengths` (how
+  far apart the lengths of two primes may be); `rsa-size` (the smallest key that is made).
+  The other lines are those of R50 and have to come out the same.
+- Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
 - State: open
 
 ### R60 foundation/uuid: how NSUUID is built, parsed, printed, hashed and subclassed
