@@ -179,16 +179,18 @@ void cczp_pow_vartime(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebit
 
 int cczp_init(cczp_t zp)
 {
-    cc_unit ws[CCZP_INIT_WS(CCZP_MAX_N)];
     const cc_size n = zp->n;
-    int status;
 
     if (n == 0 || n > CCZP_MAX_N) {
         return CCERR_PARAMETER;
     }
-    status = cczp_init_ws(zp, ws);
-    ccn_clear(CCZP_INIT_WS(n), ws);
-    return status;
+    {
+        ccn_ws_decl(CCZP_INIT_WS(n), ws);
+        const int status = cczp_init_ws(zp, ws);
+
+        ccn_clear(CCZP_INIT_WS(n), ws);
+        return status;
+    }
 }
 
 void cczp_add(cczp_const_t zp, cc_unit *r, const cc_unit *a, const cc_unit *b)
@@ -211,7 +213,7 @@ void cczp_sub(cczp_const_t zp, cc_unit *r, const cc_unit *a, const cc_unit *b)
 void cczp_mul(cczp_const_t zp, cc_unit *r, const cc_unit *a, const cc_unit *b)
 {
     const cc_size n = cczp_n(zp);
-    cc_unit ws[CCZP_MUL_WS(CCZP_MAX_N) + CCZP_MAX_N];
+    ccn_ws_decl(CCZP_MUL_WS(n) + n, ws);
     cc_unit *lifted = ws + CCZP_MUL_WS(n);
 
     cczp_to_mont(zp, lifted, a, ws);
@@ -227,8 +229,8 @@ void cczp_sqr(cczp_const_t zp, cc_unit *r, const cc_unit *a)
 int cczp_inv(cczp_const_t zp, cc_unit *r, const cc_unit *a)
 {
     const cc_size n = cczp_n(zp);
-    cc_unit ws[CCN_INVMOD_WS(CCZP_MAX_N)];
-    int status = ccn_invmod(n, r, a, cczp_prime(zp), ws);
+    ccn_ws_decl(CCN_INVMOD_WS(n), ws);
+    const int status = ccn_invmod(n, r, a, cczp_prime(zp), ws);
 
     ccn_clear(CCN_INVMOD_WS(n), ws);
     return status;
@@ -237,7 +239,7 @@ int cczp_inv(cczp_const_t zp, cc_unit *r, const cc_unit *a)
 void cczp_power(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits, const cc_unit *e)
 {
     const cc_size n = cczp_n(zp);
-    cc_unit ws[CCZP_POW_WS(CCZP_MAX_N) + CCZP_MAX_N];
+    ccn_ws_decl(CCZP_POW_WS(n) + n, ws);
     cc_unit *lifted = ws + CCZP_POW_WS(n);
 
     cczp_to_mont(zp, lifted, a, ws);
@@ -250,15 +252,18 @@ int cczp_modn(cczp_const_t zp, cc_unit *r, cc_size na, const cc_unit *a)
 {
     const cc_size n = cczp_n(zp);
     const cc_size top = ccn_nof(cczp_bitlen(zp));
-    cc_unit ws[CCN_DIVMOD_WS(2 * CCZP_MAX_N, CCZP_MAX_N)];
 
     if (na > 2 * CCZP_MAX_N) {
         return CCERR_PARAMETER;
     }
-    ccn_divmod(na, NULL, a, top, r, cczp_prime(zp), ws);
+    {
+        ccn_ws_decl(CCN_DIVMOD_WS(na, n), ws);
+
+        ccn_divmod(na, NULL, a, top, r, cczp_prime(zp), ws);
+        ccn_clear(CCN_DIVMOD_WS(na, n), ws);
+    }
     for (cc_size i = top; i < n; i++) {
         r[i] = 0;
     }
-    ccn_clear(CCN_DIVMOD_WS(na, n), ws);
     return CCERR_OK;
 }

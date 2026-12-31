@@ -135,7 +135,7 @@ static int crt_matches(ccrsa_full_ctx_t fk, int swapped, const cc_unit *dp, cons
 {
     const cczp_const_t zq = ccrsa_ctx_private_zq(fk);
     const cc_size np = cczp_n(zq);
-    cc_unit product[CCZP_MAX_N / 2 + 1];
+    ccn_ws_decl(np, product);
     int same;
 
     if (ccn_cmp(np, dp, swapped ? ccrsa_ctx_private_dq(fk) : ccrsa_ctx_private_dp(fk)) != 0 ||
