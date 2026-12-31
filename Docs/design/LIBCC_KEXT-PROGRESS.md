@@ -149,3 +149,53 @@ reach, so the failing suite is not identified yet. The same command passes here
 with GCC 12 and the local shims (`80 suites passed, 0 skipped`), so the failure
 depends on the CI toolchain (clang 18 / GCC 14) or the runner image.
 Not verified: the GitHub matrix.
+
+## Placement of the code and the bench (2026-12-31)
+
+A CI run had P-224 signing 5.1% slower on one runner CPU (EPYC 9V74) and 0.3%
+on another (EPYC 7763), with the same instructions on both sides at other
+addresses. The question was whether the place of the code alone can move a row
+that far, and whether aligning the functions takes that away.
+
+How it was measured: one set of objects, linked in 32 orders (the sorted one
+and 31 shuffles with fixed seeds), every program started 13 times in turns on
+pinned cores. A link order counts with its upper quartile, as
+`Tools/ci/bench-compare.sh` counts a side; the spread of a row is its fastest
+order over its slowest. The machine is a 4-core Intel Xeon at 2.1 GHz in the
+cloud, with clang 18.1.3; no AMD machine was at hand.
+
+| Bench built with | Text | Mean spread | Largest | Rows over 3% | Rows over 5% |
+|---|---:|---:|---:|---:|---:|
+| `-O2` | 977 KiB | 1.74% | 7.2% | 7 | 3 |
+| `-O2 -falign-functions=32` | 988 KiB | 1.64% | 7.1% | 6 | 2 |
+| `-O2 -falign-functions=64` | 1012 KiB | 1.12% | 5.1% | 1 | 1 |
+
+- The place alone is enough. With the same objects P-384 signing ran 7.2%
+  apart, P-521 agreement 6.3% and AES-128 one block at a time 6.0%. The gate
+  itself, given two link orders of the same code as old and new, failed 5 of
+  150 pairs.
+- P-224 signing is not such a row on this CPU: 0.8% between the 32 orders. The
+  5.1% of the EPYC 9V74 is therefore neither confirmed nor ruled out here.
+- With every function on a cache line the spread is smaller in 26 of the 45 rows
+  and larger in 9, the gate failed 0 of 150 pairs, and the median speed is the same (0.1% lower
+  in the mean of the rows, 1.4% in the worst). The bench is built that way on
+  x86_64 now (`Tests/host/libcc_kext_bench/run.sh`). The limit stays at 5%.
+- What it does not take away: P-384 signing keeps 5.1%. Moving the whole
+  program 64 bytes at a time shows that row 3 to 4% slower in a window of about
+  190 bytes that comes back every 1024 bytes. That follows the address, not the
+  start of a function, and no alignment removes it.
+- Aligning the loops as well (`-falign-loops=64`, 8 orders) grew the text by 9%
+  and narrowed nothing; 32 bytes for the functions is not enough.
+
+Not verified: any of this on an AMD CPU, on arm64, or in the kernel.
+
+Open, and larger than the alignment: forge compiles the archive and the dylib
+with `-Os`, the bench with `-O2`. Built with `-Os` on the same machine the bench
+is far slower in the rows that are plain C: AES-256-GCM 65%, P-256 40 to 50%,
+P-384 29 to 39%, P-521 17 to 21%, RSA-2048 signing 16%, P-224 8%; the hashes
+and ChaCha20, which have their own vector code, are within 4%. That build also
+answers to its place far more (mean spread 6.7%, AES one block at a time 60%),
+because `-Os` leaves the functions unaligned. This is a Linux build with the
+bench's flags and `-Os`, not the Mach-O archive itself, so the figures are a
+sign and not the measure of what ships; the bench does not measure the
+optimisation level the system is built with.
