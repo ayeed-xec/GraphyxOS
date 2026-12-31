@@ -14,11 +14,33 @@
 #endif
 
 #include <errno.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+static inline void leave_on_signal(int number)
+{
+    _exit(100 + number);
+}
+
+static inline void quiet_signals(void)
+{
+    static int const signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGFPE, SIGSYS};
+
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
+        signal(signals[i], leave_on_signal);
+}
+
+static inline int signal_of(int status)
+{
+    if (WIFSIGNALED(status))
+        return WTERMSIG(status);
+    return WEXITSTATUS(status) > 100 ? WEXITSTATUS(status) - 100 : 0;
+}
 
 static inline const char *probe_errno_name(int e)
 {
