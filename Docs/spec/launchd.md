@@ -1097,6 +1097,8 @@ Inputs and attackers:
 - Root-owned but malformed plists or plist files from an untrusted package.
 - Any job's process tree: orphaned children, processes ignoring SIGTERM,
   crashing loops, processes running with dropped privileges.
+- A local user who stops xpcproxy while it sets up their services, to use up launchd's descriptors,
+  or who links a set-user-ID or set-group-ID program into a bundle of their own (ADR-258).
 
 Controls:
 
