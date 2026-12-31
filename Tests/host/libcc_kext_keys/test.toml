@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The functions of Kernel/libcc_kext that Security's key files call, against
+# published answers and input that has to be refused: DER of X.690, the P-256 key
+# of RFC 6979 A.2.5 in an RFC 5915 file with every bit 0 changed and every length
+# cut, session keys of RFC 6637 made by another implementation, the paddings of
+# RFC 8017 with SHA-1, SHA-256, SHA-384 and SHA-512 at eight modulus lengths, the
+# made-up messages of refused PKCS #1 blocks, a private exponent of another key,
+# and CBC of SP 800-38A F.2.1.
+name = "libcc_kext_keys"
+kind = "script"
+run = "bash run.sh"
+expect = "libcc_kext_keys: 1475 passed, 0 failed"

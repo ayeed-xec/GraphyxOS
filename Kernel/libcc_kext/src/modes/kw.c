@@ -20,6 +20,7 @@
 
 #include <corecrypto/ccmem.h>
 
+#include "../ccn/ccn_priv.h"
 #include "../cpu/cc_cpu.h"
 #include "aes_priv.h"
 
@@ -118,6 +119,7 @@ int cckw_unwrap(size_t key_len, const void *key, size_t nbytes, const void *in, 
     unsigned char iv[SEMI];
     unsigned char *r = (unsigned char *)out + SEMI;
     size_t n;
+    int differ;
 
     if (key == NULL || in == NULL || out == NULL || !key_len_ok(key_len) || nbytes < 24 ||
         nbytes % SEMI != 0) {
@@ -132,7 +134,9 @@ int cckw_unwrap(size_t key_len, const void *key, size_t nbytes, const void *in, 
     cc_clear(sizeof(sched), &sched);
 
     put_be64(iv, RFC3394_IV);
-    if (cc_cmp_safe(SEMI, a, iv) != 0) {
+    differ = cc_cmp_safe(SEMI, a, iv);
+    cc_declassify(sizeof(differ), &differ);
+    if (differ != 0) {
         cc_clear(nbytes, out);
         return -1;
     }

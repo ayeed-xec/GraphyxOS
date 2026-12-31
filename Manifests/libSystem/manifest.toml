@@ -26,7 +26,6 @@ sources = [
 install_name          = "/usr/lib/libSystem.B.dylib"
 current_version       = "1356.0.0"
 compatibility_version = "1.0.0"
-umbrella              = "System"
 private_headers       = true
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]

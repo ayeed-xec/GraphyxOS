@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/* What published headers mark their functions with: nothing, in a test. */
+#pragma once
+
+#define __OSX_AVAILABLE_STARTING(...)
+#define __OSX_AVAILABLE_BUT_DEPRECATED(...)
+#define __OSX_AVAILABLE_BUT_DEPRECATED_MSG(...)
+#define __OSX_AVAILABLE(...)
+#define __OSX_DEPRECATED(...)
+#define __OSX_EXTENSION_UNAVAILABLE(...)
+#define __OSX_UNAVAILABLE
+#define __OSX_PROHIBITED
+#define __IOS_AVAILABLE(...)
+#define __IOS_DEPRECATED(...)
+#define __IOS_PROHIBITED
+#define __IOS_UNAVAILABLE
+#define __TVOS_AVAILABLE(...)
+#define __TVOS_DEPRECATED(...)
+#define __TVOS_PROHIBITED
+#define __TVOS_UNAVAILABLE
+#define __WATCHOS_AVAILABLE(...)
+#define __WATCHOS_DEPRECATED(...)
+#define __WATCHOS_PROHIBITED
+#define __WATCHOS_UNAVAILABLE
+#define __BRIDGEOS_UNAVAILABLE
+#define __API_AVAILABLE(...)
+#define __API_UNAVAILABLE(...)
+#define __API_DEPRECATED(...)
+#define __API_DEPRECATED_WITH_REPLACEMENT(...)
+#define __SPI_AVAILABLE(...)
+#define __SPI_DEPRECATED(...)
+#define __SPI_DEPRECATED_WITH_REPLACEMENT(...)
+#define __API_AVAILABLE_BEGIN(...)
+#define __API_AVAILABLE_END
+#define __SWIFT_UNAVAILABLE
+#define __SWIFT_UNAVAILABLE_MSG(...)
+#define API_AVAILABLE(...)
+#define API_UNAVAILABLE(...)
+#define API_DEPRECATED(...)
+#define API_DEPRECATED_WITH_REPLACEMENT(...)
+#define API_AVAILABLE_BEGIN(...)
+#define API_AVAILABLE_END
+#define API_UNAVAILABLE_BEGIN(...)
+#define API_UNAVAILABLE_END
+#define API_DEPRECATED_BEGIN(...)
+#define API_DEPRECATED_END
+#define SPI_AVAILABLE(...)
+#define SPI_DEPRECATED(...)
+#define SPI_DEPRECATED_WITH_REPLACEMENT(...)
+#define __MAC_OS_X_VERSION_MIN_REQUIRED 260000
+#define __MAC_OS_X_VERSION_MAX_ALLOWED 260000
+#define MAC_OS_X_VERSION_MIN_REQUIRED 260000
+#define MAC_OS_X_VERSION_MAX_ALLOWED 260000
+#define AVAILABLE_MAC_OS_X_VERSION_10_0_AND_LATER
+#define __OS_AVAILABILITY(...)
+#define __OS_AVAILABILITY_MSG(...)
+#define UNAVAILABLE_ATTRIBUTE
+#define DEPRECATED_ATTRIBUTE
