@@ -33,7 +33,13 @@ enum jobwire_tag {
     TAG_STDERR = 13,
     TAG_LIMIT = 14,
     TAG_NICE = 15,
+    TAG_GROUPS = 16,
+    TAG_BUNDLE = 17,
+    TAG_SERVICE = 18,
+    TAG_CLIENT = 19,
 };
+
+#define CLIENT_TOKEN_WORDS (sizeof(((struct jobwire_spec *)0)->client_token) / sizeof(uint32_t))
 
 struct buffer {
     const struct jobwire_alloc *mem;
@@ -165,6 +171,40 @@ static int put_limit(struct buffer *b, int key, const struct jobwire_limit *limi
     return put_frame(b, TAG_LIMIT, p, sizeof(p));
 }
 
+static int put_u32_array(struct buffer *b, unsigned char tag, const uint32_t *values, size_t count)
+{
+    unsigned char p[4 * JOBWIRE_MAX_GROUPS];
+    size_t i;
+
+    if (count > JOBWIRE_MAX_GROUPS) {
+        return E2BIG;
+    }
+    for (i = 0; i < count; i++) {
+        put_u32(p + 4 * i, values[i]);
+    }
+    return put_frame(b, tag, p, 4 * count);
+}
+
+/*
+ * A request names a program with its arguments, or a bundle with all that
+ * xpcproxy needs to act for the client; never both and never half of one.
+ */
+static bool request_is_whole(const struct jobwire_spec *spec)
+{
+    bool has_argv = spec->argv != NULL && spec->argv[0] != NULL;
+
+    if (spec->ngroups > JOBWIRE_MAX_GROUPS || (spec->ngroups > 0 && spec->groups == NULL)) {
+        return false;
+    }
+    if (spec->bundle_path == NULL) {
+        return spec->service_name == NULL && spec->program != NULL && spec->program[0] == '/' &&
+               has_argv;
+    }
+    return spec->bundle_path[0] == '/' && spec->service_name != NULL &&
+           spec->service_name[0] != '\0' && spec->program == NULL && !has_argv &&
+           spec->root_directory == NULL && spec->user_set && spec->group_set && spec->groups_set;
+}
+
 int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *spec,
                    unsigned char **bytes, size_t *length)
 {
@@ -172,8 +212,7 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     size_t i;
     int error;
 
-    if (mem == NULL || spec == NULL || bytes == NULL || length == NULL || spec->program == NULL ||
-        spec->program[0] != '/' || spec->argv == NULL || spec->argv[0] == NULL ||
+    if (mem == NULL || spec == NULL || bytes == NULL || length == NULL || !request_is_whole(spec) ||
         (spec->umask_set && spec->umask_value > 0777)) {
         return EINVAL;
     }
@@ -189,7 +228,7 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     if (error == 0) {
         error = put_string(&b, TAG_PROGRAM, spec->program);
     }
-    for (i = 0; error == 0 && spec->argv[i] != NULL; i++) {
+    for (i = 0; error == 0 && spec->argv != NULL && spec->argv[i] != NULL; i++) {
         if (i >= JOBWIRE_MAX_ARGS) {
             error = E2BIG;
             break;
@@ -244,6 +283,22 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     }
     if (error == 0 && spec->nice_set) {
         error = put_i32_frame(&b, TAG_NICE, spec->nice_value);
+    }
+    if (error == 0 && spec->groups_set) {
+        error = put_u32_array(&b, TAG_GROUPS, spec->groups, spec->ngroups);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_BUNDLE, spec->bundle_path);
+    }
+    if (error == 0) {
+        error = put_string(&b, TAG_SERVICE, spec->service_name);
+    }
+    if (error == 0 && spec->bundle_path != NULL) {
+        uint32_t client[CLIENT_TOKEN_WORDS + 1];
+
+        memcpy(client, spec->client_token, sizeof(spec->client_token));
+        client[CLIENT_TOKEN_WORDS] = spec->client_changed_ids ? 1 : 0;
+        error = put_u32_array(&b, TAG_CLIENT, client, CLIENT_TOKEN_WORDS + 1);
     }
     if (error == 0) {
         error = put_frame(&b, TAG_END, NULL, 0);
@@ -312,9 +367,34 @@ static int add_string(const struct jobwire_alloc *mem, const unsigned char *p, s
     return 0;
 }
 
+static int set_groups(const struct jobwire_alloc *mem, const unsigned char *p, size_t length,
+                      struct jobwire_spec *spec)
+{
+    size_t count = length / 4;
+    uint32_t *groups;
+    size_t i;
+
+    if (length % 4 != 0 || count > JOBWIRE_MAX_GROUPS || spec->groups_set) {
+        return EPROTO;
+    }
+    if (count > 0) {
+        groups = mem->alloc(mem->ctx, count * sizeof(*groups));
+        if (groups == NULL) {
+            return ENOMEM;
+        }
+        for (i = 0; i < count; i++) {
+            groups[i] = get_u32(p + 4 * i);
+        }
+        spec->groups = groups;
+    }
+    spec->ngroups = count;
+    spec->groups_set = true;
+    return 0;
+}
+
 static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *payload,
                         size_t length, unsigned char tag, struct jobwire_spec *spec, char **argv,
-                        size_t *nargv, char **envp, size_t *nenvp)
+                        size_t *nargv, char **envp, size_t *nenvp, bool *client_set)
 {
     switch (tag) {
     case TAG_PROGRAM:
@@ -369,6 +449,30 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
         spec->nice_set = true;
         spec->nice_value = (int32_t)get_u32(payload);
         return 0;
+    case TAG_GROUPS:
+        return set_groups(mem, payload, length, spec);
+    case TAG_BUNDLE:
+        return set_text(mem, payload, length, &spec->bundle_path);
+    case TAG_SERVICE:
+        return set_text(mem, payload, length, &spec->service_name);
+    case TAG_CLIENT: {
+        uint32_t changed_ids;
+        size_t i;
+
+        if (length != 4 * (CLIENT_TOKEN_WORDS + 1) || *client_set) {
+            return EPROTO;
+        }
+        changed_ids = get_u32(payload + 4 * CLIENT_TOKEN_WORDS);
+        if (changed_ids > 1) {
+            return EPROTO;
+        }
+        spec->client_changed_ids = changed_ids != 0;
+        for (i = 0; i < CLIENT_TOKEN_WORDS; i++) {
+            spec->client_token[i] = get_u32(payload + 4 * i);
+        }
+        *client_set = true;
+        return 0;
+    }
     case TAG_LIMIT: {
         int key;
         struct jobwire_limit *limit;
@@ -404,6 +508,7 @@ int jobwire_decode(const struct jobwire_alloc *mem, const unsigned char *bytes, 
     size_t nenvp = 0;
     size_t off;
     size_t i;
+    bool client_set = false;
     int error = 0;
 
     if (mem == NULL || spec == NULL || bytes == NULL) {
@@ -448,14 +553,19 @@ int jobwire_decode(const struct jobwire_alloc *mem, const unsigned char *bytes, 
             }
             break;
         }
-        error = decode_frame(mem, bytes + off, frame, tag, spec, argv, &nargv, envp, &nenvp);
+        error = decode_frame(mem, bytes + off, frame, tag, spec, argv, &nargv, envp, &nenvp,
+                             &client_set);
         off += frame;
         if (error != 0) {
             break;
         }
     }
-    if (error == 0 && (spec->program == NULL || spec->program[0] != '/' || nargv == 0)) {
-        error = EPROTO;
+    if (error == 0) {
+        spec->argv = (const char *const *)argv;
+        if (!request_is_whole(spec) || client_set != (spec->bundle_path != NULL)) {
+            error = EPROTO;
+        }
+        spec->argv = NULL;
     }
     if (error != 0) {
         for (i = 0; i < nargv; i++) {
@@ -500,6 +610,9 @@ void jobwire_spec_free(const struct jobwire_alloc *mem, struct jobwire_spec *spe
     mem->free(mem->ctx, (void *)spec->stdin_path);
     mem->free(mem->ctx, (void *)spec->stdout_path);
     mem->free(mem->ctx, (void *)spec->stderr_path);
+    mem->free(mem->ctx, (void *)spec->groups);
+    mem->free(mem->ctx, (void *)spec->bundle_path);
+    mem->free(mem->ctx, (void *)spec->service_name);
     memset(spec, 0, sizeof(*spec));
 }
 
@@ -719,6 +832,10 @@ const char *jobwire_step_name(enum jobwire_step step)
         return "stdout";
     case JOBWIRE_STEP_STDERR:
         return "stderr";
+    case JOBWIRE_STEP_BUNDLE:
+        return "bundle";
+    case JOBWIRE_STEP_SESSION:
+        return "session";
     case JOBWIRE_STEP_EXEC:
         return "exec";
     default:
@@ -726,14 +843,19 @@ const char *jobwire_step_name(enum jobwire_step step)
     }
 }
 
-int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity)
+int jobwire_format_failure(enum jobwire_step step, int error, const char *reason, char *buffer,
+                           size_t capacity)
 {
     int n;
 
     if (buffer == NULL || capacity == 0) {
         return -1;
     }
-    n = snprintf(buffer, capacity, JOBWIRE_FAIL_PREFIX "%d %d\n", (int)step, error);
+    if (reason == NULL) {
+        reason = "";
+    }
+    n = snprintf(buffer, capacity, JOBWIRE_FAIL_PREFIX "%d %d%s%.*s\n", (int)step, error,
+                 reason[0] != '\0' ? " " : "", JOBWIRE_REASON_MAX - 1, reason);
     if (n < 0 || (size_t)n >= capacity) {
         return -1;
     }
@@ -763,10 +885,11 @@ static bool take_uint(const char **cursor, int *out)
 }
 
 int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
-                          int *error)
+                          int *error, char reason[JOBWIRE_REASON_MAX])
 {
-    char text[64];
+    char text[JOBWIRE_FAILURE_MAX];
     const char *p;
+    size_t n = 0;
     int a = 0;
     int b = 0;
 
@@ -783,10 +906,23 @@ int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwir
         return -1;
     }
     p++;
-    if (!take_uint(&p, &b) || p[0] != '\n' || p[1] != '\0' || a < JOBWIRE_STEP_REQUEST ||
-        a > JOBWIRE_STEP_EXEC) {
+    if (!take_uint(&p, &b) || a < JOBWIRE_STEP_REQUEST || a > JOBWIRE_STEP_EXEC) {
         return -1;
     }
+    if (*p == ' ') {
+        p++;
+        while (p[n] >= ' ' && p[n] <= '~') {
+            n++;
+        }
+        if (n == 0 || n >= JOBWIRE_REASON_MAX) {
+            return -1;
+        }
+    }
+    if (p[n] != '\n' || p + n + 1 != text + length) {
+        return -1;
+    }
+    memcpy(reason, p, n);
+    reason[n] = '\0';
     *step = (enum jobwire_step)a;
     *error = b;
     return 0;

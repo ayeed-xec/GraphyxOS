@@ -24,6 +24,11 @@ static boolean_t name_ok(const service_name_t name)
     return memchr(name, '\0', sizeof(service_name_t)) != NULL;
 }
 
+static boolean_t path_ok(const bundle_path_t path)
+{
+    return memchr(path, '\0', sizeof(bundle_path_t)) != NULL;
+}
+
 static void error_reply(mach_msg_header_t *out, int code)
 {
     mig_reply_error_t *err = (mig_reply_error_t *)out;
@@ -204,6 +209,29 @@ boolean_t bootstrap_protocol_server(mach_msg_header_t *in, mach_msg_header_t *ou
         kr = bootstrap_handle_switch_session(bootstrap, &session, r->name);
         if (kr == KERN_SUCCESS) {
             port_reply(out, session, sizeof(__Reply__switch_session_t));
+            return TRUE;
+        }
+        break;
+    }
+    case 407: {
+        __Request__look_up_bundle_t *r = (__Request__look_up_bundle_t *)in;
+        mach_port_t service = MACH_PORT_NULL;
+
+        if (in->msgh_bits & MACH_MSGH_BITS_COMPLEX) {
+            kr = MIG_BAD_ARGUMENTS;
+            break;
+        }
+        if (in->msgh_size != sizeof(*r)) {
+            kr = MIG_BAD_ARGUMENTS;
+            break;
+        }
+        if (!name_ok(r->name) || !path_ok(r->path)) {
+            kr = MIG_BAD_ARGUMENTS;
+            break;
+        }
+        kr = bootstrap_handle_look_up_bundle(bootstrap, &service, r->name, r->path);
+        if (kr == KERN_SUCCESS) {
+            port_reply(out, service, sizeof(__Reply__look_up_bundle_t));
             return TRUE;
         }
         break;

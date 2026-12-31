@@ -5859,6 +5859,66 @@ changes no state. Every other `swap_integer` key or direction and every
 performing the action. A later phase that implements a key replaces that error
 with the action and its test.
 
+### ADR-257 — A client's private services live in a domain keyed by pid and pid version
+
+**Accepted.** The first look-up of a bundled XPC service creates a domain for the calling
+process. Its key is the pid and the pid version of the kernel's audit token, so a pid that is
+used again never reaches the domain of the process before it. launchd watches the client with a
+process event on a kqueue of its own; the domain, its names and its services end with the client.
+Only the client itself can look a private name up. A privileged look-up never sees private names.
+
+*Alternatives.* A bootstrap port for each client would make the port the key, but a port can be
+sent to another process and then the domain with it. Waiting for the client's rights to die says
+when it dropped a right, not when it ended.
+
+### ADR-258 — launchd opens no file for a client; xpcproxy checks the bundle
+
+**Accepted.** libxpc in the client finds the bundle and names its path. launchd notes the path and
+passes it to `xpcproxy`, which takes on the client's rights, checks that the bundle belongs to the
+client's program or to a framework of the system, and reads the `Info.plist`. A wrong path or name
+costs the client its own service and nobody else anything.
+
+What was checked is executed by path, because xnu starts programs by path only. So the check covers
+every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
+may be able to rename one. A bundle in a directory that any user can write is refused.
+A client that changed its ids may be a set-user-ID or set-group-ID program that a user linked into
+a bundle of their own, so for it everything has to belong to root.
+
+xpcproxy runs with the client's rights, so the client's user can stop it, and it then keeps the
+descriptor with which it reports to launchd. No more than 16 programs of one user are being set up at
+a time; the next ones wait, and only for that user. A deadline would also end a job that rightly
+waits for a FIFO.
+
+*Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
+every user, into process 1. Believing what the client says about the bundle would let any program
+run the service of another one, with whatever rights that service has later.
+
+### ADR-259 — One instance for each client; keys that need other domains are refused
+
+**Accepted.** `ServiceType` `Application` is supported. `User` and `System` name one instance for
+many clients. Running one for each client instead would break what such a service promises, so the
+bundle is refused with a log line until the domain for it exists.
+
+### ADR-260 — An XPC service may start five times in one ThrottleInterval
+
+**Accepted.** A job of a property list starts once in `ThrottleInterval`, as `launchd.plist(5)`
+says. An XPC service crashes because of what one client sent, and that client's next message should
+not wait ten seconds, so the first five starts in an interval are immediate. The number is ours;
+the probe R26 measures what macOS does.
+
+### ADR-261 — `xpc_main` finds its name in XPC_SERVICE_NAME and never runs unnamed
+
+**Accepted.** launchd sets `XPC_SERVICE_NAME` for every job. `xpc_main` checks that name in and
+aborts with a message when there is none or launchd refuses it. An anonymous listener, which it
+made before, can never have a peer: the program would run for ever and serve nobody.
+
+### ADR-262 — launchd's indexes and timers live inside the objects
+
+**Accepted.** With a domain for each client there can be thousands of names, and process 1 may not
+walk them for each event. Names, ports, processes and services are in hash tables and deadlines in
+a pairing heap, all with their nodes inside the objects. Entering one allocates nothing and cannot
+fail; a table that cannot grow has longer chains until it can.
+
 ### ADR-273 — Components are built with `-Os` unless they say otherwise
 
 **Accepted (2026-12-29).**

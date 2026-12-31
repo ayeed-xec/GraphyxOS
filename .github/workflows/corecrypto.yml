@@ -54,6 +54,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
@@ -94,6 +97,9 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "Tests/probes/keymgr/**"
@@ -202,6 +208,8 @@ jobs:
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
           BLOCKS_CC: ${{ matrix.blocks_cc }}
+          # xpcproxy is checked with real users, groups and owners.
+          SUITE_SUDO: "1"
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh

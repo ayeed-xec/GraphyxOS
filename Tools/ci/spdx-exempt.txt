@@ -102,7 +102,7 @@ Tests/fixtures/apfs/xattrs.raw.manifest.json
 # Property lists, binary ones among them, that libxpc_plist/cases.py writes.
 Tests/host/libxpc_plist/cases.bin
 
-# launchd L1 job plists (Tests/images/launchd/plists): the XML declaration and
+# launchd job plists (Tests/images/launchd/plists): the XML declaration and
 # DOCTYPE must be the first lines, so the SPDX comment sits inside <plist>.
 Tests/images/launchd/plists/org.graphyx.badgroup.plist
 Tests/images/launchd/plists/org.graphyx.baduser.plist
@@ -132,6 +132,25 @@ Tests/images/launchd/plists/org.graphyx.stdio.plist
 Tests/images/launchd/plists/org.graphyx.stopper.plist
 Tests/images/launchd/plists/org.graphyx.stubborn.plist
 Tests/images/launchd/plists/org.graphyx.workmissing.plist
+Tests/images/launchd/plists/org.graphyx.bundle.twin.plist
+Tests/images/launchd/plists/org.graphyx.xpc-bad.plist
+Tests/images/launchd/plists/org.graphyx.xpc-exec.plist
+Tests/images/launchd/plists/org.graphyx.xpc-hand.plist
+Tests/images/launchd/plists/org.graphyx.xpc-many.plist
+Tests/images/launchd/plists/org.graphyx.xpc-outsider.plist
+Tests/images/launchd/plists/org.graphyx.xpc-root.plist
+Tests/images/launchd/plists/org.graphyx.xpc-twin.plist
+Tests/images/launchd/plists/org.graphyx.xpc-user.plist
+
+# The Info.plists of its application and XPC services, for the same reason.
+Tests/images/launchd/bundles/client.plist
+Tests/images/launchd/bundles/damaged.plist
+Tests/images/launchd/bundles/echo.plist
+Tests/images/launchd/bundles/link.plist
+Tests/images/launchd/bundles/open.plist
+Tests/images/launchd/bundles/system.plist
+Tests/images/launchd/bundles/twin.plist
+Tests/images/launchd/bundles/wrong-id.plist
 
 # The stdin content the keys job reads whole through redirection; a header
 # would change the bytes the job sees.

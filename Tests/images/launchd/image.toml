@@ -8,7 +8,7 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
@@ -17,17 +17,33 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "objc4", "objc4-tram
 "/sbin/launchd-init" = "test-init"
 "/sbin/mount_tmpfs" = "mount_tmpfs"
 
+# An application with XPC services, good ones (echo, twin) and ones that xpcproxy refuses.
+# The client is once more outside of the bundle, where it may use none of them.
+"/Applications/BundleClient.app/Contents/MacOS/client" = "launchd-client"
+"/bin/launchd-outsider" = "launchd-client"
+"/bin/launchd-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.echo.xpc/Contents/MacOS/echo-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.twin.xpc/Contents/MacOS/twin-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.wrong-id.xpc/Contents/MacOS/wrong-id-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/MacOS/open-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.damaged.xpc/Contents/MacOS/damaged-service" = "launchd-service"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.system.xpc/Contents/MacOS/system-service" = "launchd-service"
+
 [directories]
 "/dev"               = "755"
 "/private/etc"       = "755"
 "/private/tmp"       = "1777"
 "/private/var/tmp"   = "1777"
 "/private/rootfs"    = "755"
+# Writable by a group: what is in it may be anybody's program.
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/MacOS" = "775"
 
 [links]
 "/etc" = "private/etc"
 "/tmp" = "private/tmp"
 "/var" = "private/var"
+# A program that is outside of its bundle.
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 
 [files]
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
@@ -35,3 +51,11 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "objc4", "objc4-tram
 "/private/etc/master.passwd" = "launchd-job:gen/etc/master.passwd"
 "/private/etc/group" = "launchd-job:gen/etc/group"
 "/private/etc/launchd-stdin.txt" = "launchd-job:gen/data/stdin.txt"
+"/Applications/BundleClient.app/Contents/Info.plist" = "launchd-job:gen/bundles/client.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.echo.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/echo.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.twin.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/twin.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.wrong-id.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/wrong-id.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/link.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/open.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.damaged.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/damaged.plist"
+"/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.system.xpc/Contents/Info.plist" = "launchd-job:gen/bundles/system.plist"
