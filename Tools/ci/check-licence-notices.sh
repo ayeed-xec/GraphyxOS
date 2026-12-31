@@ -57,13 +57,14 @@ fail() {
 
 # The files a compiler, an assembler, a generator or an interpreter reads. A
 # build description, a document or a data file needs no notice of its own.
-source_exts=(c cc cp cpp cxx 'c++' m mm h hh hp hpp hxx inc inl ipp tcc def defs iig
-	s asm S swift rs go d y l js py pl pm rb sh ksh csh tcl lua java ada adb ads
-	pas cs vb modulemap apinotes gyb td tbl)
-include=()
-for ext in "${source_exts[@]}"; do
-	include+=("--include=*.$ext")
-done
+source_globs=(
+	'*.c' '*.cc' '*.cp' '*.cpp' '*.cxx' '*.c++' '*.m' '*.mm' '*.h' '*.hh' '*.hp' '*.hpp'
+	'*.hxx' '*.inc' '*.inl' '*.ipp' '*.tcc' '*.def' '*.defs' '*.iig' '*.s' '*.asm' '*.S'
+	'*.swift' '*.rs' '*.go' '*.d' '*.y' '*.l' '*.js' '*.py' '*.pl' '*.pm' '*.rb' '*.sh'
+	'*.ksh' '*.csh' '*.tcl' '*.lua' '*.java' '*.ada' '*.adb' '*.ads' '*.pas' '*.cs' '*.vb'
+	'*.modulemap' '*.apinotes' '*.gyb' '*.td' '*.tbl'
+)
+include=("${source_globs[@]/#/--include=}")
 
 # phrase_regex <phrase>: its words may be parted by anything that is not a
 # letter or a digit, so a phrase is found across lines and comment markers.
