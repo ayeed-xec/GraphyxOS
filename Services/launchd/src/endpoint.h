@@ -93,14 +93,17 @@ enum endpoint_routine {
     ENDPOINT_ROUTINE_PARENT,
     ENDPOINT_ROUTINE_SWAP_INTEGER,
     ENDPOINT_ROUTINE_SWITCH_SESSION,
+    ENDPOINT_ROUTINE_LOOK_UP_BUNDLE,
 };
 
 struct endpoint_request {
     enum endpoint_routine routine;
     pid_t pid; /* from the audit token */
     uid_t euid;
-    bool kernel; /* all-zero audit token */
+    bool kernel;       /* all-zero audit token */
+    uint32_t token[8]; /* the audit token itself */
     const char *name;
+    const char *path; /* LOOK_UP_BUNDLE */
     uint64_t flags;
     int32_t target;
     bool has_port;
@@ -137,6 +140,20 @@ struct endpoint_action {
 
 struct endpoint_domain *endpoint_domain_create(const struct platform *p);
 void endpoint_domain_destroy(struct endpoint_domain *d);
+
+/*
+ * What the names of private domains need from the runtime. scope_of returns the
+ * scope of the caller's own domain, 0 when it has none. look_up_bundle makes
+ * sure that the domain has the service and sets *scope, or returns a bootstrap
+ * error; the look-up itself is then done here.
+ */
+struct endpoint_clients {
+    void *ctx;
+    uint64_t (*scope_of)(void *ctx, const struct endpoint_request *req);
+    int (*look_up_bundle)(void *ctx, const struct endpoint_request *req, uint64_t *scope);
+};
+
+void endpoint_set_clients(struct endpoint_domain *d, const struct endpoint_clients *clients);
 
 /*
  * Creates the owner of names in a scope. The calls below create one in the

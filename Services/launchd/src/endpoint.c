@@ -28,6 +28,7 @@ struct endpoint_domain {
     size_t count;
     struct endpoint *ready; /* services to start, in the order they became ready */
     struct endpoint **ready_end;
+    struct endpoint_clients clients;
 };
 
 static bool valid_name(const char *name)
@@ -242,6 +243,11 @@ struct endpoint_domain *endpoint_domain_create(const struct platform *p)
     d->mem = platform_alloc(p);
     d->ready_end = &d->ready;
     return d;
+}
+
+void endpoint_set_clients(struct endpoint_domain *d, const struct endpoint_clients *clients)
+{
+    d->clients = *clients;
 }
 
 void endpoint_domain_destroy(struct endpoint_domain *d)
@@ -642,24 +648,13 @@ static int handle_register(struct endpoint_domain *d, const struct endpoint_requ
     return 0;
 }
 
-static int handle_look_up(struct endpoint_domain *d, const struct endpoint_request *req,
-                          struct endpoint_reply *rep)
+static int reply_with_send(struct endpoint_domain *d, struct endpoint *ep,
+                           const struct endpoint_request *req, struct endpoint_reply *rep)
 {
-    struct endpoint *ep;
     bootstrap_port_t send = 0;
     int r;
 
-    if (!valid_name(req->name)) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    if ((req->flags & BOOTSTRAP_PER_PID_SERVICE) != 0 || req->target != 0) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    ep = endpoint_find(d, req->name);
-    if (ep == NULL) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    if (!ep->visible) {
+    if (ep == NULL || !ep->visible) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
     if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 && !ep->privileged) {
@@ -679,6 +674,53 @@ static int handle_look_up(struct endpoint_domain *d, const struct endpoint_reque
     rep->kind = ENDPOINT_REPLY_SEND;
     rep->port = send;
     return 0;
+}
+
+/*
+ * The caller's own domain, then the system. A privileged look-up skips the
+ * first, so that no private name hides a system name from it, and one that asks
+ * for a process's names skips the second and sees the caller's only.
+ */
+static int handle_look_up(struct endpoint_domain *d, const struct endpoint_request *req,
+                          struct endpoint_reply *rep)
+{
+    bool own_only = (req->flags & BOOTSTRAP_PER_PID_SERVICE) != 0 || req->target != 0;
+    struct endpoint *ep = NULL;
+    uint64_t scope = 0;
+
+    if (!valid_name(req->name) || (req->target != 0 && (req->kernel || req->target != req->pid))) {
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    }
+    if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) == 0 && !req->kernel &&
+        d->clients.scope_of != NULL) {
+        scope = d->clients.scope_of(d->clients.ctx, req);
+    }
+    if (scope != 0) {
+        ep = endpoint_find_in(d, scope, req->name);
+    }
+    if (ep == NULL && !own_only) {
+        ep = endpoint_find(d, req->name);
+    }
+    return reply_with_send(d, ep, req, rep);
+}
+
+static int handle_look_up_bundle(struct endpoint_domain *d, const struct endpoint_request *req,
+                                 struct endpoint_reply *rep)
+{
+    uint64_t scope = 0;
+    int r;
+
+    if (req->kernel || req->pid <= 1 || d->clients.look_up_bundle == NULL) {
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    if (!valid_name(req->name) || req->path == NULL) {
+        return ENDPOINT_KERN_INVALID_ARGUMENT;
+    }
+    r = d->clients.look_up_bundle(d->clients.ctx, req, &scope);
+    if (r != 0) {
+        return r;
+    }
+    return reply_with_send(d, scope != 0 ? endpoint_find_in(d, scope, req->name) : NULL, req, rep);
 }
 
 static int handle_parent(struct endpoint_domain *d, const struct endpoint_request *req,
@@ -726,6 +768,8 @@ int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *r
         return handle_swap_integer(d, req, rep);
     case ENDPOINT_ROUTINE_SWITCH_SESSION:
         return BOOTSTRAP_NOT_PRIVILEGED;
+    case ENDPOINT_ROUTINE_LOOK_UP_BUNDLE:
+        return handle_look_up_bundle(d, req, rep);
     }
     return ENDPOINT_KERN_INVALID_ARGUMENT;
 }

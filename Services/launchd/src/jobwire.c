@@ -719,6 +719,10 @@ const char *jobwire_step_name(enum jobwire_step step)
         return "stdout";
     case JOBWIRE_STEP_STDERR:
         return "stderr";
+    case JOBWIRE_STEP_BUNDLE:
+        return "bundle";
+    case JOBWIRE_STEP_SESSION:
+        return "session";
     case JOBWIRE_STEP_EXEC:
         return "exec";
     default:

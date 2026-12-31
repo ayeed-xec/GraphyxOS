@@ -20,6 +20,7 @@ enum wake {
     WAKE_TIMER = 1u << 2,
     WAKE_SOCKET = 1u << 3,
     WAKE_MESSAGE = 1u << 4,
+    WAKE_CLIENT = 1u << 5, /* a watched client ended */
 };
 
 /* A bootstrap port handle. 0 is none. The backend owns the real right. */
@@ -168,6 +169,16 @@ struct platform {
     int (*next_bootstrap_event)(void *ctx, struct bootstrap_event *event);
     /* Binds the domain that owns the service ports; NULL on shutdown. */
     void (*bootstrap_attach)(void *ctx, struct endpoint_domain *domain);
+    /*
+     * Watches a client that is no child of launchd until it exits or calls
+     * exec, and fills in its supplementary groups. Returns ESRCH, and watches
+     * nothing, unless the process with client->pid has client->pid_version
+     * after the watch was set. next_client_end gives the pid of one watched
+     * client that ended (1), or none (0); its watch is gone with it.
+     */
+    int (*client_watch)(void *ctx, struct client *client);
+    void (*client_unwatch)(void *ctx, pid_t pid);
+    int (*next_client_end)(void *ctx, pid_t *pid);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

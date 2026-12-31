@@ -30,6 +30,12 @@
 #define MAX_PLIST_FILES 512
 #define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_THROTTLE_MS 10000u
+#define XPC_SERVICE_START_BURST 5u
+#define BUNDLE_PATH_MAX 1024
+#define CLIENT_GROUPS_MAX 16
+#define CLIENT_SERVICES_MAX 64u
+#define USER_PRIVATE_SERVICES_MAX 1024u
+#define ROOT_PRIVATE_SERVICES_MAX 8192u
 #define DEFAULT_EXIT_TIMEOUT_MS 20000u
 #define MAX_SECONDS (100ull * 365 * 24 * 60 * 60)
 
@@ -202,6 +208,19 @@ struct definition {
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;
     size_t nmach_services;
+    unsigned start_burst; /* starts in one ThrottleInterval; 0 is 1 */
+    char *bundle_path;    /* an XPC service: its bundle, and no program or argv */
+};
+
+/* The process a private domain belongs to, as the kernel described it. */
+struct client {
+    uint32_t token[8]; /* the audit token */
+    pid_t pid;
+    uint32_t pid_version;
+    uid_t uid; /* effective */
+    gid_t gid;
+    gid_t groups[CLIENT_GROUPS_MAX];
+    size_t ngroups;
 };
 
 struct spawn_request {
@@ -218,8 +237,12 @@ struct spawn_request {
     gid_t gid;
     bool init_groups;
     const char *user_name;
-    const gid_t *groups;
+    const gid_t *groups; /* with groups_set: exactly these */
     size_t ngroups;
+    bool groups_set;
+    const char *bundle_path; /* an XPC service, with the next two */
+    const char *service_name;
+    const uint32_t *client_token;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
@@ -257,7 +280,9 @@ struct service {
     struct service **deferred_link; /* what points here; NULL when not deferred */
     struct definition def;
     enum state state;
-    uint64_t id; /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
+    struct domain *domain;
+    bool refused; /* an XPC service whose bundle xpcproxy turned down */
+    uint64_t id;  /* runtime owner id of its bootstrap endpoints; 0 when not loaded */
 
     pid_t pid;
     pid_t pgid;
@@ -361,6 +386,12 @@ struct domain {
     struct map labels;
     size_t count;
     unsigned generation;
+
+    /* DOMAIN_PID only. */
+    uint64_t scope; /* the scope of its names (endpoint.h); 0 for the system */
+    struct client client;
+    struct map_node by_client; /* by pid, until the client has ended */
+    bool ended;                /* the last service that is reaped frees it */
 };
 
 struct platform_ext;
@@ -391,6 +422,9 @@ struct runtime {
     uint64_t next_service_id;
     struct map services_by_id;
     struct map services_by_pid;
+    struct map clients;        /* private domains whose client runs, by its pid */
+    struct map private_counts; /* struct private_count (process.c), by uid */
+    uint64_t next_scope;
     struct timer_heap timers;
     struct service *deferred; /* starts that wait for a free descriptor or process */
     struct service **deferred_end;

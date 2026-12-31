@@ -940,6 +940,87 @@ static void test_cost_does_not_grow(void)
     CHECK(many < few * 12);
 }
 
+static uint64_t test_scope_of(void *ctx, const struct endpoint_request *req)
+{
+    (void)ctx;
+    return req->pid == 1000 ? 77 : 0;
+}
+
+static int test_bundle(void *ctx, const struct endpoint_request *req, uint64_t *scope)
+{
+    CHECK(strcmp(req->path, "/A.app/Contents/XPCServices/own.xpc") == 0);
+    *scope = test_scope_of(ctx, req);
+    return *scope != 0 ? 0 : BOOTSTRAP_NOT_PRIVILEGED;
+}
+
+/* Who sees which of a system name, a private name and a name that is both. */
+static void test_private_look_up(void)
+{
+    static const struct endpoint_clients clients = {NULL, test_scope_of, test_bundle};
+    struct env e;
+    struct endpoint_reply rep;
+    struct endpoint_request req;
+
+    env_init(&e);
+    endpoint_set_clients(e.d, &clients);
+    endpoint_add_service(e.d, 1, "sys", true, "both", false, false);
+    endpoint_add_service(e.d, 1, "sys", true, "sysname", false, false);
+    endpoint_add_owner(e.d, 2, "mine", 77);
+    endpoint_add_service(e.d, 2, "mine", false, "both", false, false);
+    endpoint_add_service(e.d, 2, "mine", false, "own", false, false);
+#define SEES(pid_, name_, flags_, target_, id_)                                                    \
+    do {                                                                                           \
+        uint32_t held;                                                                             \
+        struct endpoint *want = NULL;                                                              \
+        memset(&req, 0, sizeof(req));                                                              \
+        req.routine = ENDPOINT_ROUTINE_LOOK_UP;                                                    \
+        req.pid = (pid_);                                                                          \
+        req.name = (name_);                                                                        \
+        req.flags = (flags_);                                                                      \
+        req.target = (target_);                                                                    \
+        if ((id_) != 0) {                                                                          \
+            want = endpoint_find_in(e.d, (id_) == 1 ? 0 : 77, name_);                              \
+        }                                                                                          \
+        held = want != NULL ? fake_port_ext_sends(&e.f, want->port) : 0;                           \
+        CHECK_INT(endpoint_request(e.d, &req, &rep), want ? 0 : BOOTSTRAP_UNKNOWN_SERVICE);        \
+        if (want != NULL) {                                                                        \
+            CHECK_INT(fake_port_ext_sends(&e.f, want->port), held + 1);                            \
+            fake_release_send(&e.f, rep.port);                                                     \
+        }                                                                                          \
+    } while (0)
+    SEES(1000, "both", 0, 0, 2);
+    SEES(1000, "own", 0, 0, 2);
+    SEES(1000, "sysname", 0, 0, 1);
+    SEES(1000, "both", BOOTSTRAP_PRIVILEGED_SERVER, 0, 1);
+    SEES(1000, "own", BOOTSTRAP_PRIVILEGED_SERVER, 0, 0);
+    SEES(1000, "own", BOOTSTRAP_PER_PID_SERVICE, 0, 2);
+    SEES(1000, "own", BOOTSTRAP_PER_PID_SERVICE, 1000, 2);
+    SEES(1000, "sysname", BOOTSTRAP_PER_PID_SERVICE, 0, 0);
+    SEES(1000, "sysname", 0, 1000, 0);
+    SEES(1000, "own", BOOTSTRAP_PER_PID_SERVICE | BOOTSTRAP_PRIVILEGED_SERVER, 0, 0);
+    SEES(2000, "both", 0, 0, 1);
+    SEES(2000, "own", 0, 0, 0);
+    SEES(2000, "own", BOOTSTRAP_PER_PID_SERVICE, 1000, 0);
+    SEES(2000, "both", 0, 1000, 0);
+#undef SEES
+    memset(&req, 0, sizeof(req));
+    req.routine = ENDPOINT_ROUTINE_LOOK_UP_BUNDLE;
+    req.pid = 1000;
+    req.name = "own";
+    CHECK_INT(endpoint_request(e.d, &req, &rep), ENDPOINT_KERN_INVALID_ARGUMENT);
+    req.path = "/A.app/Contents/XPCServices/own.xpc";
+    CHECK_INT(endpoint_request(e.d, &req, &rep), 0);
+    CHECK_INT(fake_port_ext_sends(&e.f, endpoint_find_in(e.d, 77, "own")->port), 1);
+    fake_release_send(&e.f, rep.port);
+    req.pid = 2000;
+    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NOT_PRIVILEGED);
+    req.pid = 1000;
+    req.kernel = true;
+    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NOT_PRIVILEGED);
+    env_free(&e);
+    CHECK_INT(e.f.live, 0);
+}
+
 /* Equal names in two scopes are two services, and each job sees only its own. */
 static void test_scopes(void)
 {
@@ -993,4 +1074,5 @@ void run_endpoint_tests(void)
     test_cost();
     test_cost_does_not_grow();
     test_scopes();
+    test_private_look_up();
 }

@@ -50,9 +50,9 @@ namespace, and it starts, watches, stops and reaps every service.
       recorded costs of lookup, check-in and first-message start.
       Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
       part on the Mac.
-- [ ] L2b Mach and XPC services: `xpc_main` for a named service from libxpc,
-      XPC service bundles (`BundleProgram`) and their per-process bootstrap
-      domain, per-process lookup by target (L3 wires the per-pid domain),
+- [ ] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
+      bundles with their own `Info.plist`, a domain for each client process with
+      one instance of each of its services, `XPC_SERVICE_NAME` for every job,
       and the boot test of libxpc's `XPC_ERROR_CONNECTION_INTERRUPTED` at a
       service restart.
 - [ ] L3 domains and `launchctl`: `system`, `user/<uid>`, `gui/<uid>`,
@@ -259,8 +259,8 @@ levels.
 
 ## Mach services and the bootstrap server (L2a)
 
-This section is the design of L2a (ADR-252 to ADR-256); L2b adds `xpc_main`,
-service bundles and per-process domains on top of it.
+This section is the design of L2a (ADR-252 to ADR-256). "XPC services (L2b)" below
+adds `xpc_main`, service bundles and a domain for each client process.
 
 ### One loop, no second thread (ADR-252)
 
@@ -413,10 +413,9 @@ inserted).
   registering job exits. `register` of a name that is in any job's
   `MachServices` is `SERVICE_ACTIVE`.
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
-  nonzero target): L3. In L2a any such look-up returns `UNKNOWN_SERVICE` and
-  never resolves a system name.
-- User/session domains (`user/<uid>`, `gui/<uid>`, `pid/<pid>`), per-user
-  look-up flags and `create_server`: L3. L2a has only the system domain;
+  nonzero target) never resolves a system name; see "The per-process domain".
+- User/session domains (`user/<uid>`, `gui/<uid>`), per-user
+  look-up flags and `create_server`: L3. Until then
   `create_server` and the per-user flags return `NOT_PRIVILEGED` or
   `UNKNOWN_SERVICE` as listed above, never success.
 
@@ -454,15 +453,130 @@ Recorded in `Tests/probes/launchd-probe.sh`; not guessed:
 6. The exact error `bootstrap_register` returns for a non-root caller
    (`NOT_PRIVILEGED` vs. `UNKNOWN_SERVICE`).
 
-### What L2b adds on top
+## XPC services (L2b)
 
-`xpc_main` in libxpc creates an anonymous listener today; L2b makes it check
-in a named service from `XPC_SERVICE_NAME`/the job's `MachServices` entry
-through the routine above, loads XPC service bundles (`BundleProgram`,
-per-process domain lookup by target, `XPC_SERVICE_BUNDLE_ID`), and adds the
-service bundle's per-process bootstrap port. `launchd`'s L2a server already
-returns the right for that check-in and keeps the port working across
-restarts; the per-process domain and bundle lookup wait for L2b/L3.
+An XPC service is a program in a bundle, `<name>.xpc`, inside an application or a
+framework. It has no launchd property list. Its own `Info.plist` describes it
+(`xpcservice.plist(5)`), and launchd runs one instance of it for each client.
+`BundleProgram` has nothing to do with it: `launchd.plist(5)` gives that key to
+property lists an application installs with `SMAppService`, with a path relative to
+the application.
+
+### Who does what (ADR-257, ADR-258)
+
+| Step | Where | What it may trust |
+| --- | --- | --- |
+| Find the bundle of a name | libxpc, in the client | its own files, with its own rights |
+| Create the name, start on a message | launchd | the audit token, nothing else of the request |
+| Read and check the bundle, then run it | `xpcproxy`, a process of its own | the token and the path from launchd, the files after the checks below |
+
+launchd opens no file for a client and looks at no path. A bundle on a dead network
+disk or a damaged `Info.plist` can hold up or end one `xpcproxy`, never process 1.
+The client gains nothing by sending a wrong path or name: what runs has the client's
+own rights, in the client's own domain, and `xpcproxy` refuses a bundle that is not
+the client's.
+
+### The per-process domain (ADR-257)
+
+- Key: the pid **and** the pid version of the audit token. A pid that is used again,
+  or a program that called `exec`, has another version and never meets the domain
+  that was there before.
+- Created by the first `look_up_bundle` (407) of a client. Before it is entered,
+  launchd watches the process (`EVFILT_PROC`, `NOTE_EXIT | NOTE_EXEC`) and then
+  compares its pid version (`PROC_PIDUNIQIDENTIFIERINFO`), so a client that ended in
+  between leaves nothing behind. The watch is on a kqueue of its own: an exit waits
+  in the kernel and needs no memory of launchd's.
+- Ended when the client exits or calls `exec`: the domain leaves the index at once,
+  its names are destroyed, its services get SIGTERM and after `ExitTimeOut` SIGKILL,
+  and the last one that is reaped frees the record.
+- Limits: 64 services for a client; 1024 private services for a user, counting those
+  that are still ending, 8192 for root. Above it: `BOOTSTRAP_NO_MEMORY` and one log
+  line.
+
+Every name has a scope (`endpoint_add_owner`): 0 for the system's, the domain's id
+for a private one. The rules:
+
+| Request | Order |
+| --- | --- |
+| `look_up`, no flag | the caller's own domain, then the system |
+| `look_up`, `BOOTSTRAP_PRIVILEGED_SERVER` | the system only: a private name never hides a system name |
+| `look_up`, `BOOTSTRAP_PER_PID_SERVICE`, target 0 or the caller's pid | the caller's own domain only |
+| `look_up` with the pid of another process | `BOOTSTRAP_UNKNOWN_SERVICE`, also for root, whether it exists or not |
+| `look_up_bundle` | the caller's own domain; creates the name there when it is new |
+| `check_in` of a private service | the domain the service belongs to |
+| `register` from a private service | refused, as from any job that is not root |
+
+A service in a client's domain is a client itself: services in its own bundle get a
+domain that belongs to it. L3 puts `user/<uid>` and `gui/<uid>` between the two steps
+of the first row; `struct domain` has the kinds for it.
+
+### `look_up_bundle` (407)
+
+In: the name (1 to 127 bytes) and the bundle's path (absolute, up to 1023 bytes, no
+`.` or `..` or empty component, last component ending in `.xpc`). Out: a send right.
+For a name the domain has, the path must be the one it was created with, else
+`BOOTSTRAP_NOT_PRIVILEGED`. The service is created in state `loaded`, and its program
+starts with the first message, like any `MachServices` name.
+
+### Checks of xpcproxy (ADR-258)
+
+`xpcproxy` gets the path, the name, the client's audit token, its uid, gid and
+groups. It takes on the client's uid, gid and groups before it opens anything, and
+then, with `openat` and `O_NOFOLLOW` for each component:
+
+1. The client's program is the one of the token (`proc_pidpath_audittoken`, which
+   compares the pid version). Its main bundle is `<X>` when the path is
+   `<X>/Contents/MacOS/<program>` and `<X>` ends in `.app`, `.xpc` or `.bundle`.
+2. The bundle is below the client's main bundle, or in the `XPCServices` directory of
+   a framework in `/System/Library/Frameworks`, `/System/Library/PrivateFrameworks`
+   or `/Library/Frameworks`.
+3. From there down to the program, every directory and file is a real one, no
+   symbolic link, and not writable by group or others. Its owner is root, or, below
+   the client's main bundle, the owner of the client's program: who can change that
+   program needs no service to act for the client.
+4. `Contents/Info.plist` is at most 1 MB and parses within the limits of `plist.c`.
+   `CFBundleIdentifier` is the name, `CFBundlePackageType` is `XPC!`, and
+   `CFBundleExecutable` is one file name.
+5. The program is a regular file, in `Contents/MacOS`.
+
+A refusal is final for the life of the client: launchd destroys the name, the client
+hears `XPC_ERROR_CONNECTION_INVALID`, and later look-ups of the name in that domain
+get `BOOTSTRAP_UNKNOWN_SERVICE`. A shortage (`ENOMEM`, `EAGAIN`, `EMFILE`, `ENFILE`)
+is not a refusal: the start is tried again under the throttle.
+
+### Keys of the `XPCService` dictionary (ADR-259)
+
+| Key | L2b | Reason |
+| --- | --- | --- |
+| `ServiceType` = `Application` (default) | yes | one instance for each client |
+| `ServiceType` = `User`, `System` | refused | one instance for a user or the machine belongs in `user/<uid>` and `system`; `User` comes with L3. `System` is for system frameworks and there is none yet |
+| `EnvironmentVariables` | yes | strings only, 256 at most; `XPC_SERVICE_NAME` cannot be set |
+| `RunLoopType` = `dispatch_main` (default), `NSRunLoop` | yes | read by `xpc_main` in the service |
+| `JoinExistingSession` | yes | false (default): a new audit session; true: the client's |
+| any other key | ignored, logged once | it may be for a newer system; the service still runs |
+
+A key of a wrong type refuses the bundle.
+
+### The service's process
+
+- Environment: launchd's own, `HOME`, `USER`, `LOGNAME` and `SHELL` of the user's
+  account, then `EnvironmentVariables`, then `XPC_SERVICE_NAME`, which every job of
+  launchd gets (its label, or the name of the XPC service). Nothing of the client's
+  environment is passed on.
+- Working directory `/`, standard input, output and error `/dev/null`, a new session
+  and process group.
+- It may start 5 times in one `ThrottleInterval` (10 s) without waiting (ADR-260):
+  a service that a message killed must answer the next one at once, and one that dies
+  every time must not take the processor.
+
+### `xpc_main` (ADR-261)
+
+`xpc_main` takes the name in `XPC_SERVICE_NAME`, checks it in, makes a listener on
+the main queue and calls the handler once for each new peer, on the main queue, as
+`xpc_main(3)` says. Then it runs `dispatch_main`, or the main run loop for
+`RunLoopType` `NSRunLoop`. It never returns. Without the variable, or when launchd
+refuses the check-in, the program was not started as a service: one line on standard
+error, then `abort`.
 
 ## Service state machine
 
@@ -586,7 +700,7 @@ not.
 | `QueueDirectories` | array of strings | L4 | start while non-empty directory |
 | `StartOnMount` | boolean | L4 | start on each mount |
 | `LimitLoadToSessionType` | string | L3 | `System`, `Aqua`, `Background`, `LoginWindow`, `StandardIO`; applies per domain |
-| `BundleProgram` | string | L2 | program relative to the XPC service bundle |
+| `BundleProgram` | string | no | program relative to the application that installed the property list with `SMAppService`; there is no `SMAppService` yet, so no property list can have an application |
 | `inetdCompatibility` | dict (`Wait`) | no | needs inetd socket activation semantics beyond macOS 26 XPC; revisit if a real service needs it |
 | `EnableGlobbing` | boolean | no | macOS-only convenience, not used by any service shipped; revisit on need |
 | `Debug` | boolean | no | log-mask toggle of Apple's launchd; our log level is per-launchd |

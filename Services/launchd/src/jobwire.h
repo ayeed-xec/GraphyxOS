@@ -21,6 +21,7 @@
 #define JOBWIRE_MAX_STRING 65536u
 #define JOBWIRE_MAX_ARGS 256u
 #define JOBWIRE_MAX_ENV 512u
+#define JOBWIRE_MAX_GROUPS 16u
 #define JOBWIRE_FAIL_PREFIX "JOBFAIL "
 
 struct jobwire_alloc {
@@ -65,6 +66,18 @@ struct jobwire_spec {
     uint32_t gid;
     bool init_groups;
     const char *user_name;
+    /* The exact supplementary groups; with groups_set, init_groups is not used. */
+    bool groups_set;
+    const uint32_t *groups;
+    size_t ngroups;
+    /*
+     * An XPC service (Docs/spec/launchd.md, "Checks of xpcproxy"): the bundle
+     * and the service's name instead of program and argv, and the audit token
+     * of the client it runs for.
+     */
+    const char *bundle_path;
+    const char *service_name;
+    uint32_t client_token[8];
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
@@ -86,6 +99,8 @@ enum jobwire_step {
     JOBWIRE_STEP_STDERR,
     JOBWIRE_STEP_GROUPS,
     JOBWIRE_STEP_USER,
+    JOBWIRE_STEP_BUNDLE,  /* the bundle was refused */
+    JOBWIRE_STEP_SESSION, /* the audit session */
     JOBWIRE_STEP_EXEC,
 };
 
